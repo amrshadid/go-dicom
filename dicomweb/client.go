@@ -223,8 +223,12 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 		// One byte more decides between a body of exactly the bound and one
 		// that runs past it.
 		var one [1]byte
-		if n, _ := b.r.Read(one[:]); n > 0 {
+		n, err := io.ReadFull(b.r, one[:])
+		if n > 0 {
 			return 0, fmt.Errorf("dicomweb: the response is larger than the %d bytes allowed", b.max)
+		}
+		if err != nil && err != io.EOF {
+			return 0, err
 		}
 		return 0, io.EOF
 	}

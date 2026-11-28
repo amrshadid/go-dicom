@@ -163,9 +163,17 @@ func (b *boundedPart) Read(p []byte) (int, error) {
 		// One more byte decides between a part of exactly the bound and one
 		// that runs past it.
 		var one [1]byte
-		if n, _ := b.r.Read(one[:]); n > 0 {
+		n, err := io.ReadFull(b.r, one[:])
+		if n > 0 {
 			b.err = &PartTooLargeError{Index: b.part.Index, Limit: b.limit, ContentType: b.part.ContentType}
 			return 0, b.err
+		}
+		// The end of the part is the end, and a read that failed, a body cut
+		// short or a response over its bound, is what it is: not a part that
+		// ended at the bound.
+		if err != nil && err != io.EOF {
+			b.err = err
+			return 0, err
 		}
 		return 0, io.EOF
 	}

@@ -494,9 +494,12 @@ type FrameReader interface {
 // the frame. profile is the instance's ICC profile, which is embedded when
 // the request asked for it (ICCProfile) and left out when it is nil.
 //
-// A viewport region outside the frame is refused with a *RequestError of
-// status 400. A profile that cannot be embedded is a warning, not a refusal.
+// A frame number below 1, and a viewport region outside the frame, are refused
+// with a *RequestError of status 400. A profile that cannot be embedded is a warning, not a refusal.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
+	if n < 1 {
+		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
+	}
 	ds, err := aloneOf(attrs, frames, n)
 	if err != nil {
 		return nil, err
