@@ -244,6 +244,14 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 			"Image Orientation (Patient) %v is not two perpendicular unit vectors", first.orientation)
 	}
 	normal := cross(row, column)
+	// Direction cosines that are unit vectors to within a tolerance make a
+	// normal that is not one, and distances along it, Offset and Spacing, that
+	// are off by as much. They are measured along a normal of length one.
+	if length := math.Sqrt(dot(normal, normal)); length > 0 {
+		for k := range normal {
+			normal[k] /= length
+		}
+	}
 
 	order := make([]int, len(slices))
 	distance := make([]float64, len(slices))

@@ -3,6 +3,7 @@ package volume_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -432,5 +433,27 @@ func TestReadFrameInStackOrder(t *testing.T) {
 	}
 	if _, err := v.ReadFrame(read, 3); err == nil {
 		t.Error("a slice past the end was read")
+	}
+}
+
+// TestOffsetsAreAlongAUnitNormal: direction cosines that are 1.0004 long, which
+// the check of the orientation allows, give a normal of length one all the
+// same, so a stack of slices 2.5 mm apart reads as 2.5 mm apart.
+func TestOffsetsAreAlongAUnitNormal(t *testing.T) {
+	g := axial()
+	g.orientation = `1.0004\0\0\0\1.0004\0`
+	var series []*dataset.Dataset
+	for _, z := range []float64{0, 2.5, 5, 7.5, 10} {
+		series = append(series, image(t, g.at(z)))
+	}
+	v, err := volume.Assemble(series, volume.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if length := v.Normal[0]*v.Normal[0] + v.Normal[1]*v.Normal[1] + v.Normal[2]*v.Normal[2]; math.Abs(length-1) > 1e-12 {
+		t.Errorf("the normal %v is not of length one", v.Normal)
+	}
+	if math.Abs(v.Spacing-2.5) > 1e-9 || math.Abs(v.Frames[4].Offset-10) > 1e-9 {
+		t.Errorf("spacing %g, last offset %g; want 2.5 and 10", v.Spacing, v.Frames[4].Offset)
 	}
 }
