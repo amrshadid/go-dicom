@@ -40,13 +40,26 @@ const copyChunk = 1 << 20
 // Native Pixel Data is filled in place of being decompressed: see
 // RedactPixelRegions. The layouts that cannot be filled are refused as there.
 func (ds *Dataset) DecompressRedactingRegions(regions ...PixelRegion) error {
+	return ds.decompressRedacting(regions, nil)
+}
+
+// DecompressRedactingRegionsWith is DecompressRedactingRegions with a value to
+// fill with and regions of any shape: see RedactOptions. The regions are
+// placed in the image as it is once decoded, a frame at a time as there.
+func (ds *Dataset) DecompressRedactingRegionsWith(options RedactOptions, regions ...PixelRegion) error {
+	return ds.decompressRedacting(regions, &options)
+}
+
+// decompressRedacting is DecompressRedactingRegions with the options of the
+// With variant, or nil.
+func (ds *Dataset) decompressRedacting(regions []PixelRegion, options *RedactOptions) error {
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
 	if !ok {
-		return ds.redact(-1, regions)
+		return ds.redactWith(-1, regions, options)
 	}
 	if pending := pendingOf(elem); pending != nil {
-		return ds.redact(-1, regions)
+		return ds.redactWith(-1, regions, options)
 	}
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
@@ -70,12 +83,12 @@ func (ds *Dataset) DecompressRedactingRegions(regions ...PixelRegion) error {
 		compression, compressed = ds.pixelCompression(stored, info)
 	}
 	if !compressed {
-		return ds.redact(-1, regions)
+		return ds.redactWith(-1, regions, options)
 	}
 	if compression == "" {
 		return fmt.Errorf("decompress: %w", ds.undecodedSyntax())
 	}
-	if len(regions) == 0 {
+	if len(regions) == 0 && (options == nil || len(options.Masks) == 0) {
 		return fmt.Errorf("redact: no region given")
 	}
 
@@ -88,7 +101,7 @@ func (ds *Dataset) DecompressRedactingRegions(regions ...PixelRegion) error {
 		return fmt.Errorf("redact: %w", err)
 	}
 	size := int64(after.BytesPerFrame) * int64(after.NumberOfFrames)
-	fill, err := newRegionFill(described, after, -1, regions, size)
+	fill, err := newRegionFill(described, after, -1, regions, size, options)
 	if err != nil {
 		return err
 	}

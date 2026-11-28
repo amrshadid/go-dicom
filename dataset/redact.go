@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
@@ -11,6 +12,48 @@ import (
 type PixelRegion struct {
 	X, Y          int
 	Width, Height int
+}
+
+// PixelRun is a run of pixels in one row of a frame: Length pixels from X, in
+// row Y, counted from the top left corner.
+type PixelRun struct {
+	Y, X, Length int
+}
+
+// PixelMask is a region of any shape, as the runs of pixels that make it up.
+// A run is a row of the region from one pixel to another, so a rounded or a
+// ragged outline is a list of them.
+type PixelMask struct {
+	// Frame is the frame the runs are in, counted from 0, or -1 for every
+	// frame. The zero value is the first frame.
+	Frame int
+	Runs  []PixelRun
+}
+
+// RedactOptions are what RedactPixelRegionsWith and
+// DecompressRedactingRegionsWith add to RedactPixelRegions and
+// DecompressRedactingRegions.
+type RedactOptions struct {
+	// Fill is the stored pixel value to fill with, in place of black. It is
+	// the value as the samples hold it, so a CT's air is
+	// PixelDataInfo.StoredValue(-1000), not -1000. It has to be a value the
+	// samples can hold (Bits Stored and Pixel Representation), or the
+	// redaction is refused. It is for an image of one sample a pixel; a
+	// color image is refused with it. Nil fills with black, as
+	// RedactPixelRegions does.
+	Fill *int64
+	// Masks are regions of other shapes, filled with the rectangles. With
+	// them, rectangles may be none.
+	Masks []PixelMask
+}
+
+// RedactPixelRegionsWith is RedactPixelRegions with a value to fill with and
+// regions of any shape: see RedactOptions. Everything else about it is as
+// there: the regions are clipped, one that covers no pixel is an error, native
+// Pixel Data is filled in place, and Pixel Data left in the file is filled as
+// it is written.
+func (ds *Dataset) RedactPixelRegionsWith(options RedactOptions, regions ...PixelRegion) error {
+	return ds.redactWith(-1, regions, &options)
 }
 
 // RedactPixelRegions fills the regions with black in every frame.
@@ -54,7 +97,12 @@ func (ds *Dataset) RedactFrameRegions(frame int, regions ...PixelRegion) error {
 // writer copies it from the file, a chunk at a time, so no more than a chunk
 // of the image is ever held.
 func (ds *Dataset) redact(frame int, regions []PixelRegion) error {
-	if len(regions) == 0 {
+	return ds.redactWith(frame, regions, nil)
+}
+
+// redactWith is redact with the options of RedactPixelRegionsWith, or nil.
+func (ds *Dataset) redactWith(frame int, regions []PixelRegion, options *RedactOptions) error {
+	if len(regions) == 0 && (options == nil || len(options.Masks) == 0) {
 		return fmt.Errorf("redact: no region given")
 	}
 	info, err := ds.GetPixelDataInfo()
@@ -68,7 +116,7 @@ func (ds *Dataset) redact(frame int, regions []PixelRegion) error {
 	}
 	if p := pendingOf(elem); p != nil {
 		// Already to be filled as it is written, and now with more.
-		fill, err := newRegionFill(p.view, p.infoAfter, frame, regions, p.size())
+		fill, err := newRegionFill(p.view, p.infoAfter, frame, regions, p.size(), options)
 		if err != nil {
 			return err
 		}
@@ -79,7 +127,7 @@ func (ds *Dataset) redact(frame int, regions []PixelRegion) error {
 		if err := ds.refuseEncapsulatedInFile(); err != nil {
 			return fmt.Errorf("redact: %w", err)
 		}
-		fill, err := newRegionFill(ds, info, frame, regions, ref.Length)
+		fill, err := newRegionFill(ds, info, frame, regions, ref.Length, options)
 		if err != nil {
 			return err
 		}
@@ -104,7 +152,7 @@ func (ds *Dataset) redact(frame int, regions []PixelRegion) error {
 		return fmt.Errorf("redact: the pixel data is compressed (%s); "+
 			"it has to be decompressed before a region of it can be filled", compression)
 	}
-	fill, err := newRegionFill(ds, info, frame, regions, int64(len(stored)))
+	fill, err := newRegionFill(ds, info, frame, regions, int64(len(stored)), options)
 	if err != nil {
 		return err
 	}
@@ -131,14 +179,20 @@ type regionFill struct {
 	planes    [][]byte
 	byPlane   bool
 	planeSize int
-	// first and last are the frames filled.
-	first, last int
+	// first and last are the frames filled: the rectangles' and the masks'
+	// together. rectFirst and rectLast are the rectangles' alone.
+	first, last         int
+	rectFirst, rectLast int
+	// masks are the runs to fill, as regions of one row, by frame; the runs
+	// of every frame are under -1.
+	masks map[int][]PixelRegion
 }
 
 // newRegionFill works out where regions lie in an image of info, in frame
 // (counted from 0) or in every frame when it is -1, and refuses what cannot
 // be filled. stored is how many bytes of Pixel Data there are.
-func newRegionFill(ds *Dataset, info *PixelDataInfo, frame int, regions []PixelRegion, stored int64) (*regionFill, error) {
+func newRegionFill(ds *Dataset, info *PixelDataInfo, frame int, regions []PixelRegion, stored int64,
+	options *RedactOptions) (*regionFill, error) {
 	if frame >= info.NumberOfFrames {
 		return nil, fmt.Errorf("redact: frame %d does not exist; the image has %d, counted from 0",
 			frame, info.NumberOfFrames)
@@ -146,6 +200,11 @@ func newRegionFill(ds *Dataset, info *PixelDataInfo, frame int, regions []PixelR
 	black, err := blackSamples(ds, info)
 	if err != nil {
 		return nil, err
+	}
+	if options != nil && options.Fill != nil {
+		if black, err = fillSamples(info, *options.Fill); err != nil {
+			return nil, err
+		}
 	}
 	if need := int64(info.BytesPerFrame) * int64(info.NumberOfFrames); stored < need {
 		return nil, fmt.Errorf("redact: Pixel Data holds %d bytes and the image needs %d", stored, need)
@@ -167,6 +226,34 @@ func newRegionFill(ds *Dataset, info *PixelDataInfo, frame int, regions []PixelR
 	}
 	if frame >= 0 {
 		f.first, f.last = frame, frame
+	}
+	f.rectFirst, f.rectLast = f.first, f.last
+	if len(regions) == 0 {
+		f.rectFirst, f.rectLast = 1, 0
+	}
+	if options != nil && len(options.Masks) > 0 {
+		f.masks = map[int][]PixelRegion{}
+		for _, mask := range options.Masks {
+			if mask.Frame < -1 || mask.Frame >= info.NumberOfFrames {
+				return nil, fmt.Errorf("redact: a mask is for frame %d; the image has %d, counted from 0",
+					mask.Frame, info.NumberOfFrames)
+			}
+			if len(mask.Runs) == 0 {
+				return nil, fmt.Errorf("redact: a mask for frame %d has no run", mask.Frame)
+			}
+			for _, run := range mask.Runs {
+				c, ok := clip(PixelRegion{X: run.X, Y: run.Y, Width: run.Length, Height: 1}, info.Columns, info.Rows)
+				if !ok {
+					return nil, fmt.Errorf("redact: the run at (%d,%d), %d long, covers no pixel of a %d by %d image",
+						run.X, run.Y, run.Length, info.Columns, info.Rows)
+				}
+				f.masks[mask.Frame] = append(f.masks[mask.Frame], c)
+			}
+		}
+		// The frames to visit are those of the rectangles and of the masks.
+		if frame < 0 {
+			f.first, f.last = 0, info.NumberOfFrames-1
+		}
 	}
 	for _, r := range regions {
 		c, ok := clip(r, info.Columns, info.Rows)
@@ -201,7 +288,7 @@ func (f *regionFill) apply(buf []byte, start int64) {
 	cols, spp, width := int64(f.info.Columns), int64(f.info.SamplesPerPixel), int64(f.width)
 	for frame := max(f.first, int(start/perFrame)); frame <= min(f.last, int((end-1)/perFrame)); frame++ {
 		base := int64(frame) * perFrame
-		for _, r := range f.regions {
+		fillRegion := func(r PixelRegion) {
 			for y := int64(r.Y); y < int64(r.Y+r.Height); y++ {
 				if !f.byPlane {
 					// The samples of a pixel are adjacent.
@@ -214,6 +301,17 @@ func (f *regionFill) apply(buf []byte, start int64) {
 					fillRun(buf, start, at, int64(r.Width)*width, f.planes[s])
 				}
 			}
+		}
+		if frame >= f.rectFirst && frame <= f.rectLast {
+			for _, r := range f.regions {
+				fillRegion(r)
+			}
+		}
+		for _, r := range f.masks[-1] {
+			fillRegion(r)
+		}
+		for _, r := range f.masks[frame] {
+			fillRegion(r)
 		}
 	}
 }
@@ -328,4 +426,87 @@ func darkestPaletteValue(ds *Dataset, info *PixelDataInfo, fallback uint64) uint
 		return uint64(int64(value))
 	}
 	return uint64(value)
+}
+
+// storedRange is the lowest and highest value a sample of the image can hold:
+// Bits Stored wide, signed or not as Pixel Representation says.
+func storedRange(info *PixelDataInfo) (lowest, highest int64) {
+	stored := info.BitsStored
+	if stored <= 0 || stored > info.BitsAllocated {
+		stored = info.BitsAllocated
+	}
+	if stored > 63 {
+		stored = 63
+	}
+	if info.PixelRepresentation == 1 {
+		return -(int64(1) << (stored - 1)), int64(1)<<(stored-1) - 1
+	}
+	return 0, int64(1)<<stored - 1
+}
+
+// fillSamples is the samples of a pixel that holds value, which is refused
+// when the samples cannot hold it or the pixel has more than one.
+func fillSamples(info *PixelDataInfo, value int64) ([]uint64, error) {
+	switch info.BitsAllocated {
+	case 8, 16, 32:
+	default:
+		return nil, fmt.Errorf("redact: %d bits allocated is not supported", info.BitsAllocated)
+	}
+	if info.SamplesPerPixel != 1 {
+		return nil, fmt.Errorf("redact: a fill value is for one sample a pixel; the image has %d", info.SamplesPerPixel)
+	}
+	lowest, highest := storedRange(info)
+	if value < lowest || value > highest {
+		return nil, fmt.Errorf("redact: the fill value %d is outside what %d bits stored, %s, can hold: %d to %d",
+			value, info.BitsStored, signedness(info), lowest, highest)
+	}
+	// Two's complement in the allocated bits, which is how the samples are
+	// written whatever Pixel Representation says.
+	return []uint64{uint64(value)}, nil
+}
+
+func signedness(info *PixelDataInfo) string {
+	if info.PixelRepresentation == 1 {
+		return "signed"
+	}
+	return "unsigned"
+}
+
+// ErrNotRepresentable is what StoredValue returns for a physical value the
+// pixel data cannot hold.
+var ErrNotRepresentable = fmt.Errorf("the value cannot be stored in the pixel data")
+
+// StoredValue is the stored pixel value for a physical one, through the
+// image's Rescale Slope and Intercept: (physical - intercept) / slope, to the
+// nearest integer. It is what a Fill is given for a physical value, a CT's
+// air at -1000 HU for one.
+//
+// The result is within what Bits Stored and Pixel Representation can hold, or
+// the error wraps ErrNotRepresentable: rounding is the only adjustment, so a
+// value that rounds to one past the range is refused and not clamped into it,
+// which would fill with a different value than was asked for. A slope of zero
+// is refused too.
+func (info *PixelDataInfo) StoredValue(physical float64) (int64, error) {
+	slope, intercept := info.RescaleSlope, info.RescaleIntercept
+	if slope == 0 {
+		// A PixelDataInfo made by hand has none; the standard's default.
+		slope = 1
+	}
+	stored := (physical - intercept) / slope
+	lowest, highest := storedRange(info)
+	rounded := math.Round(stored)
+	if math.IsNaN(rounded) || rounded < float64(lowest) || rounded > float64(highest) {
+		return 0, fmt.Errorf("%w: %g with slope %g and intercept %g is %g, and %d bits stored, %s, hold %d to %d",
+			ErrNotRepresentable, physical, slope, intercept, stored, info.BitsStored, signedness(info), lowest, highest)
+	}
+	return int64(rounded), nil
+}
+
+// StoredValue is PixelDataInfo.StoredValue for this data set's image.
+func (ds *Dataset) StoredValue(physical float64) (int64, error) {
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return 0, fmt.Errorf("stored value: %w", err)
+	}
+	return info.StoredValue(physical)
 }
