@@ -217,29 +217,95 @@ func (f *frameSource) frame(n int, decode bool) ([]byte, error) {
 	return f.attributes.DecodeFrame(data)
 }
 
-// choose picks the first form the request accepts that this instance can
-// be sent in: its media type and transfer syntax, and whether the frames
-// are to be decoded for it. It reports false when there is none.
-func (f *frameSource) choose(wants []frameWant) (media, syntax string, decode, ok bool) {
-	encapsulated := compress.IsEncapsulated(f.syntax)
-	stored, known := frameMedia[f.syntax]
-	if !encapsulated {
-		stored, known = mediaOctetStream, true
+// FrameForm is the form a request for frames is answered in.
+type FrameForm struct {
+	// Media and Syntax are the media type of each frame part and its
+	// transfer-syntax parameter. Uncompressed frames are
+	// application/octet-stream in Explicit VR Little Endian.
+	Media, Syntax string
+	// Decode is set when the frames are held compressed and are sent
+	// uncompressed, so each has to be decoded.
+	Decode bool
+}
+
+// ChooseFrames picks the form a request for frames is answered in (PS3.18
+// 8.7.3), from its Accept header or accept parameter, for frames held in
+// storedSyntax. It takes the first form the request lists that the frames
+// can be sent in: as stored, decoded to Explicit VR Little Endian, or
+// encoded into the compressed syntax the request names. A form whose Media
+// is compressed and whose Syntax is not storedSyntax means the frames are to
+// be encoded into that syntax.
+//
+// lossy says the frames have been through a lossy coding, which Lossy Image
+// Compression (0028,2110) records. They are not encoded again, whether or
+// not storedSyntax is lossy itself. The refusal, when no form will do, is a
+// *RequestError of status 406.
+func ChooseFrames(r *http.Request, storedSyntax string, lossy bool) (FrameForm, error) {
+	wants, accept := frameWantsOf(r)
+	form, _, err := pickForm(wants, accept, storedSyntax, lossy)
+	return form, err
+}
+
+// pickForm is ChooseFrames over wants already read. It says as well which
+// syntax to encode into, empty when the frames are sent as they are or
+// decoded.
+func pickForm(wants []frameWant, accept, stored string, lossy bool) (FrameForm, string, error) {
+	// Each form in the order the request lists them: as held or decoded
+	// when that will do, else encoded, so a viewer that prefers a type it
+	// decodes is given that type.
+	var why []string
+	for _, want := range wants {
+		if form, ok := chooseForm([]frameWant{want}, stored); ok {
+			return form, "", nil
+		}
+		if want.media == "" || want.asStored {
+			continue
+		}
+		target, err := encodeTarget(want, stored, lossy)
+		if err != nil {
+			why = append(why, err.Error())
+			continue
+		}
+		return FrameForm{Media: want.media, Syntax: target}, target, nil
 	}
-	_, decodable := compress.TransferSyntaxToCompressionType(f.syntax)
+	reason := "it cannot be sent in any form the request accepts"
+	if len(why) > 0 {
+		reason = strings.Join(why, "; ")
+	}
+	return FrameForm{}, "", refuse(http.StatusNotAcceptable,
+		"the frames are held in transfer syntax %s, and %s; the request accepts %q", stored, reason, accept)
+}
+
+// choose picks the first form the request accepts that this instance can
+// be sent in, without encoding: its media type and transfer syntax, and
+// whether the frames are to be decoded for it. It reports false when there
+// is none.
+func (f *frameSource) choose(wants []frameWant) (media, syntax string, decode, ok bool) {
+	form, ok := chooseForm(wants, f.syntax)
+	return form.Media, form.Syntax, form.Decode, ok
+}
+
+// chooseForm is choose for frames held in the syntax stored.
+func chooseForm(wants []frameWant, stored string) (FrameForm, bool) {
+	encapsulated := compress.IsEncapsulated(stored)
+	media, known := frameMedia[stored]
+	if !encapsulated {
+		media, known = mediaOctetStream, true
+	}
+	_, decodable := compress.TransferSyntaxToCompressionType(stored)
 	for _, want := range wants {
 		switch {
 		case want.asStored && known && !encapsulated:
-			return mediaOctetStream, explicitVRLittleEndian, false, true
+			return FrameForm{Media: mediaOctetStream, Syntax: explicitVRLittleEndian}, true
 		case want.asStored && known:
-			return stored, f.syntax, false, true
-		case want.media != "" && encapsulated && want.media == stored && (want.syntax == "" || want.syntax == f.syntax):
-			return stored, f.syntax, false, true
+			return FrameForm{Media: media, Syntax: stored}, true
+		case want.media != "" && encapsulated && want.media == media && (want.syntax == "" || want.syntax == stored):
+			return FrameForm{Media: media, Syntax: stored}, true
 		case want.media == "" && !want.asStored && (!encapsulated || decodable == nil):
-			return mediaOctetStream, explicitVRLittleEndian, encapsulated, true
+			return FrameForm{Media: mediaOctetStream, Syntax: explicitVRLittleEndian, Decode: encapsulated}, true
 		}
 	}
-	return "", "", false, false
+	return FrameForm{}, false
 }
 
 // frames answers a request for frames of an instance.
@@ -290,36 +356,13 @@ func (s *Server) openInstance(r *http.Request, target retrieveTarget) (io.ReadSe
 // as bulk data.
 func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *frameSource, numbers []int, joined bool) {
 	wants, accept := frameWantsOf(r)
-	// Each form in the order the request lists them: as held or decoded
-	// when that will do, else encoded, so a viewer that prefers a type it
-	// decodes is given that type.
-	var media, syntax, encode string
-	var decode, ok bool
-	var why []string
-	for _, want := range wants {
-		if media, syntax, decode, ok = source.choose([]frameWant{want}); ok {
-			break
-		}
-		if want.media == "" || want.asStored {
-			continue
-		}
-		target, err := source.encodeTo(want)
-		if err != nil {
-			why = append(why, err.Error())
-			continue
-		}
-		media, syntax, encode, ok = want.media, target, target, true
-		break
-	}
-	if !ok {
-		reason := "it cannot be sent in any form the request accepts"
-		if len(why) > 0 {
-			reason = strings.Join(why, "; ")
-		}
-		s.fail(w, refuse(http.StatusNotAcceptable,
-			"the frames are held in transfer syntax %s, and %s; the request accepts %q", source.syntax, reason, accept))
+	form, encode, err := pickForm(wants, accept, source.syntax, source.lossy())
+	if err != nil {
+		s.fail(w, err)
 		return
 	}
+	media, decode := form.Media, form.Decode
+	syntax := form.Syntax
 	joined = joined && media == mediaOctetStream
 
 	// The first frame is made ready before anything is written, so a frame

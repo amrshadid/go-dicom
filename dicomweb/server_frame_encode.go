@@ -98,6 +98,17 @@ var tagLossyImageCompression = tag.New(0x0028, 0x2110)
 // encodeTo returns the syntax a want asks the frames to be encoded into, or
 // the reason they cannot be.
 func (f *frameSource) encodeTo(want frameWant) (string, error) {
+	return encodeTarget(want, f.syntax, f.lossy())
+}
+
+// lossy reports whether the frames have been through a lossy coding.
+func (f *frameSource) lossy() bool {
+	return strings.TrimSpace(text(f.attributes, tagLossyImageCompression)) == "01"
+}
+
+// encodeTarget is encodeTo for frames held in the syntax stored, lossy when
+// they have been through a lossy coding at some time.
+func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 	target := want.syntax
 	if target == "" {
 		target = mediaDefault[want.media]
@@ -108,12 +119,12 @@ func (f *frameSource) encodeTo(want frameWant) (string, error) {
 	if _, ok := frameEncoder(target); !ok {
 		return "", fmt.Errorf("this server does not encode %s", target)
 	}
-	if lossySyntaxes[f.syntax] || strings.TrimSpace(text(f.attributes, tagLossyImageCompression)) == "01" {
+	if lossySyntaxes[stored] || lossy {
 		return "", fmt.Errorf("the frames are held lossy, and are not encoded again into %s", target)
 	}
-	if compress.IsEncapsulated(f.syntax) {
-		if _, err := compress.TransferSyntaxToCompressionType(f.syntax); err != nil {
-			return "", fmt.Errorf("the frames are held in %s, which this server does not decode", f.syntax)
+	if compress.IsEncapsulated(stored) {
+		if _, err := compress.TransferSyntaxToCompressionType(stored); err != nil {
+			return "", fmt.Errorf("the frames are held in %s, which this server does not decode", stored)
 		}
 	}
 	return target, nil
