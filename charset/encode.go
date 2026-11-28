@@ -111,17 +111,32 @@ func encodeDelimited(ctx context.Context, value string, encodings []string, vali
 
 // encodeStringParts encodes a string using multiple encodings, trying each
 // encoding in sequence and automatically inserting escape sequences.
+//
+// The text is converted to runes once and walked by position. Finding where
+// each run ends costs the length of the run for each set, so the whole is
+// linear in the text and the number of sets.
 func encodeStringParts(ctx context.Context, value string, encodings []string, validationMode config.ValidationMode) ([]byte, error) {
 	var result []byte
-	remaining := value
+	runes := []rune(value)
+	at := 0
 	currentEncoding := encodings[0]
+	encoders := make([]*encoding.Encoder, len(encodings))
+	for i, name := range encodings {
+		encoders[i] = getEncoder(name)
+	}
 
-	for len(remaining) > 0 {
+	for at < len(runes) {
 		// Find the longest substring that can be encoded with any encoding
-		encoded, usedEncoding, consumed := findLongestEncodable(remaining, encodings)
+		encoded, usedEncoding, consumed := longestEncodable(runes[at:], encodings, encoders)
 		if consumed == 0 {
 			// Can't encode any part - fail
-			return nil, fmt.Errorf("cannot encode character at position %d", len(value)-len(remaining))
+			// Counted against what is left once it has been read as runes,
+			// which is how the position has always been reckoned.
+			left := value
+			if at > 0 {
+				left = string(runes[at:])
+			}
+			return nil, fmt.Errorf("cannot encode character at position %d", len(value)-len(left))
 		}
 
 		// Add escape sequence if switching encodings. Not for an encoder that
@@ -138,10 +153,10 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 		// Add the encoded data
 		result = append(result, encoded...)
 
-		// Move to next part. consumed counts runes, as findLongestEncodable
+		// Move to next part. consumed counts runes, as longestEncodable
 		// does; cutting that many bytes split a UTF-8 character, the next
 		// encode failed, and the value fell back to raw UTF-8 (#197).
-		remaining = string([]rune(remaining)[consumed:])
+		at += consumed
 	}
 
 	// Add tail escape if the last encoding requires it and has not already.
@@ -153,38 +168,50 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 }
 
 // findLongestEncodable finds the longest prefix of the string that can be encoded with one of the given encodings.
-func findLongestEncodable(s string, encodings []string) (encoded []byte, encoding string, consumed int) {
-	maxConsumed := 0
-	var maxEncoded []byte
-	maxEncoding := ""
+func findLongestEncodable(s string, encodings []string) (encoded []byte, name string, consumed int) {
+	encoders := make([]*encoding.Encoder, len(encodings))
+	for i, name := range encodings {
+		encoders[i] = getEncoder(name)
+	}
+	return longestEncodable([]rune(s), encodings, encoders)
+}
 
-	// Try each encoding
-	for _, enc := range encodings {
-		encoder := getEncoder(enc)
+// longestEncodable is findLongestEncodable for runes, with each encoding's
+// encoder made once by the caller (nil for an encoding that is not known).
+// Where two encodings reach the same length the earlier one is used.
+//
+// A prefix encodes with an encoding exactly when each of its runes does, so
+// the longest one ends before the first rune the encoding cannot write. That
+// is found by trying the whole text, which is all one set often covers, and
+// otherwise by trying one rune at a time; the prefix is then encoded once.
+func longestEncodable(runes []rune, encodings []string, encoders []*encoding.Encoder) (encoded []byte, name string, consumed int) {
+	for i, encoder := range encoders {
 		if encoder == nil {
 			continue
 		}
-
-		// Try encoding increasingly longer prefixes
-		runes := []rune(s)
-		for i := 1; i <= len(runes); i++ {
-			prefix := string(runes[:i])
-			encoded, err := encoder.Bytes([]byte(prefix))
-			if err == nil {
-				// Successfully encoded this prefix
-				if i > maxConsumed {
-					maxConsumed = i
-					maxEncoded = encoded
-					maxEncoding = enc
-				}
-			} else {
-				// Failed, try next encoding
+		whole, err := encoder.Bytes([]byte(string(runes)))
+		if err == nil {
+			if len(runes) > consumed {
+				return whole, encodings[i], len(runes)
+			}
+			continue
+		}
+		n := 0
+		for n < len(runes) {
+			if _, err := encoder.Bytes([]byte(string(runes[n]))); err != nil {
 				break
 			}
+			n++
+		}
+		if n > consumed {
+			prefix, err := encoder.Bytes([]byte(string(runes[:n])))
+			if err != nil {
+				continue
+			}
+			encoded, name, consumed = prefix, encodings[i], n
 		}
 	}
-
-	return maxEncoded, maxEncoding, maxConsumed
+	return encoded, name, consumed
 }
 
 // handleEncodingError handles encoding errors based on validation mode.
