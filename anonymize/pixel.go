@@ -267,7 +267,8 @@ const (
 	// visible light photography and microscopy, ophthalmic photography.
 	BurnedInSOPClass BurnedInReason = "sop-class"
 	// BurnedInSlideLabel is a whole slide image whose Image Type says LABEL
-	// or OVERVIEW.
+	// or OVERVIEW, or whose Specimen Label in Image (0048,0010) is YES,
+	// whatever Burned In Annotation says.
 	BurnedInSlideLabel BurnedInReason = "slide-label"
 	// BurnedInModality is a modality of images commonly drawn on.
 	BurnedInModality BurnedInReason = "modality"
@@ -283,27 +284,38 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
 		return false, BurnedInNone
 	}
-	switch strings.ToUpper(textOf(ds, tagBurnedInAnnotation)) {
-	case "YES":
+	declared := strings.ToUpper(textOf(ds, tagBurnedInAnnotation))
+	if declared == "YES" {
 		return true, BurnedInDeclared
-	case "NO":
-		return false, BurnedInNone
 	}
 
 	sopClass := textOf(ds, tag.New(0x0008, 0x0016))
-	if sopClass == secondaryCaptureClasses || strings.HasPrefix(sopClass, secondaryCaptureClasses+".") {
-		return true, BurnedInSecondaryCapture
-	}
 	if sopClass == wholeSlideClass {
-		// The pyramid of a slide is the specimen, whatever the modality
-		// says; only its label and overview are photographs of the glass.
+		// Burned In Annotation is Type 1 in a whole slide image, so it is
+		// always there and "NO" always an answer; but a label says NO and
+		// holds the specimen's identifier, which can be an accession number
+		// (PS3.3 C.8.12.4). A LABEL or OVERVIEW image, or one that says its
+		// Specimen Label in Image (0048,0010) is YES, is a risk whatever
+		// Burned In Annotation says. The pyramid of a slide is the specimen,
+		// whatever the modality says; only its label and overview are
+		// photographs of the glass.
 		for _, value := range strings.Split(textOf(ds, tag.New(0x0008, 0x0008)), `\`) {
 			switch strings.ToUpper(strings.TrimSpace(value)) {
 			case "LABEL", "OVERVIEW":
 				return true, BurnedInSlideLabel
 			}
 		}
+		if strings.ToUpper(textOf(ds, tag.New(0x0048, 0x0010))) == "YES" {
+			return true, BurnedInSlideLabel
+		}
 		return false, BurnedInNone
+	}
+	if declared == "NO" {
+		return false, BurnedInNone
+	}
+
+	if sopClass == secondaryCaptureClasses || strings.HasPrefix(sopClass, secondaryCaptureClasses+".") {
+		return true, BurnedInSecondaryCapture
 	}
 	if _, ok := drawnOnModalities[strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))]; ok {
 		return true, BurnedInModality
