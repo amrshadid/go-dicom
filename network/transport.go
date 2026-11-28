@@ -301,7 +301,7 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 			// Only while the connection is idle: once the first byte of a PDU
 			// is in, the PDU is read whole, so the stream is never left inside
 			// one (see idleInterrupt).
-			idle = &idleInterrupt{conn: t.conn, deadline: deadline, armed: true}
+			idle = &idleInterrupt{conn: t.conn, deadline: deadline, wholeWithin: timeout, armed: true}
 			stop := context.AfterFunc(ctx, idle.fire)
 			defer stop()
 		} else {
@@ -374,7 +374,12 @@ type idleInterrupt struct {
 	mu       sync.Mutex
 	conn     net.Conn
 	deadline time.Time
-	armed    bool
+	// wholeWithin bounds the rest of a PDU once it has begun, when the read
+	// had no deadline of its own (the watcher waits without one): a peer that
+	// sends a byte and stops would otherwise hold the read, and the
+	// operation's end that waits for it, past the association's read timeout.
+	wholeWithin time.Duration
+	armed       bool
 }
 
 // fire is the interruption.
@@ -393,7 +398,11 @@ func (i *idleInterrupt) disarm() {
 	defer i.mu.Unlock()
 	if i.armed {
 		i.armed = false
-		_ = i.conn.SetReadDeadline(i.deadline)
+		deadline := i.deadline
+		if deadline.IsZero() && i.wholeWithin > 0 {
+			deadline = time.Now().Add(i.wholeWithin)
+		}
+		_ = i.conn.SetReadDeadline(deadline)
 	}
 }
 
