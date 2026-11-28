@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -612,8 +613,38 @@ func TestStreamedStoreHostilePeer(t *testing.T) {
 	}
 }
 
+// peakLiveHeap samples the live heap, the bytes that were still reachable at
+// the end of the last collection, until stop is closed, and returns the most.
+// HeapAlloc, which peakHeap reads, counts the garbage allocated since the
+// collection began as well, and during a long concurrent mark of eight
+// associations that is far more than anything the stores hold (110 MB for a
+// live heap of 4 to 25 MB). Stores that held their data sets would hold up to
+// 8 x 128 MiB of live heap, which this sees.
+func peakLiveHeap(stop <-chan struct{}) <-chan uint64 {
+	out := make(chan uint64, 1)
+	go func() {
+		sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		var peak uint64
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			metrics.Read(sample)
+			if sample[0].Value.Kind() == metrics.KindUint64 {
+				peak = max(peak, sample[0].Value.Uint64())
+			}
+			select {
+			case <-stop:
+				out <- peak
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return out
+}
+
 // TestStreamedStoresAtOnceStayBounded: eight associations each streaming an
-// instance at once keep the heap under the limit one would.
+// instance at once keep the live heap under the limit one would.
 func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("sends a gigabyte")
@@ -633,7 +664,7 @@ func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 	}
 	runtime.GC()
 	stop := make(chan struct{})
-	peak := peakHeap(stop)
+	peak := peakLiveHeap(stop)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -659,7 +690,7 @@ func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	got := <-peak
-	t.Logf("8 x 128 MiB at once, peak heap %.1f MiB", float64(got)/(1<<20))
+	t.Logf("8 x 128 MiB at once, peak live heap %.1f MiB", float64(got)/(1<<20))
 	if overHeapLimit(t, got, limit) {
 		t.Errorf("peak heap %.1f MiB, over the %d MiB limit", float64(got)/(1<<20), limit>>20)
 	}
