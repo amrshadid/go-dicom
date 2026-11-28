@@ -26,7 +26,9 @@ func NewByteOrderDetector(reader filebase.Reader) *ByteOrderDetector {
 func DetectFromTransferSyntax(ts uid.UID) (filebase.ByteOrder, error) {
 	uidStr := ts.String()
 	info := uid.GetUIDInfo(uidStr)
-	if info == nil {
+	// The registry is every UID of PS3.6 Annex A, SOP classes and the rest as
+	// well, and only a transfer syntax has a byte order.
+	if info == nil || info.Type != "TransferSyntax" {
 		return filebase.LittleEndian, fmt.Errorf("unknown transfer syntax: %s", uidStr)
 	}
 
