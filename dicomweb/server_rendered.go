@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -55,8 +56,13 @@ const defaultQuality = 90
 // no viewport. It is never enlarged to fill it.
 const thumbnailSize = 128
 
-// renderTarget is what a rendered or thumbnail resource asks for.
-type renderTarget struct {
+// Render is what a rendered or thumbnail request asks for, read by
+// ParseRender and applied to a frame by Picture. The server and a caller
+// that answers the same requests from its own store share this code, so the
+// two cannot drift apart.
+//
+// Picture adds to its warnings, so one Render is made for each request.
+type Render struct {
 	thumbnail bool
 	media     string
 	// bare allows one picture to be sent as itself, multipart allows
@@ -66,19 +72,57 @@ type renderTarget struct {
 	window          *dataset.Window
 	viewport        *viewport
 	// warnings are for a Warning header: parameters understood and not
-	// applied (PS3.18 8.3.5.1.1).
+	// applied (PS3.18 8.3.5.1.1). A mutex guards them because the pictures
+	// of one request may be made on several goroutines.
+	mu       sync.Mutex
 	warnings []string
-	// iccProfile is iccprofile=yes, and profile the instance's profile
-	// that each picture carries then, nil when there is none to carry.
+	// iccProfile is iccprofile=yes.
 	iccProfile bool
-	profile    []byte
 }
 
 // warn adds a warning once.
-func (t *renderTarget) warn(text string) {
+func (t *Render) warn(text string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if !slices.Contains(t.warnings, text) {
 		t.warnings = append(t.warnings, text)
 	}
+}
+
+// Media is the media type of each picture: image/jpeg or image/png.
+func (t *Render) Media() string { return t.media }
+
+// Bare reports whether the request accepts one picture sent as itself, with
+// the picture's media type as the body's.
+func (t *Render) Bare() bool { return t.bare }
+
+// Multipart reports whether the request accepts pictures in a
+// multipart/related body, which is the only way to send more than one.
+func (t *Render) Multipart() bool { return t.multipart }
+
+// ICCProfile reports whether the request asked for the instance's own ICC
+// profile in each picture (iccprofile=yes). The profile is passed to
+// Picture.
+func (t *Render) ICCProfile() bool { return t.iccProfile }
+
+// Warnings are the texts for a Warning header with warn code 299: what the
+// request asked that was understood and not applied (PS3.18 8.3.5.1.1).
+// Read them after the pictures are made, since Picture can add one.
+func (t *Render) Warnings() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.warnings)
+}
+
+// WarnNoProfile records that iccprofile=yes could not be met because the
+// profile was not read (err is why) or the instance has none (err is nil).
+// The caller reads the profile from its own copy of the instance.
+func (t *Render) WarnNoProfile(err error) {
+	if err != nil {
+		t.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
+		return
+	}
+	t.warn("iccprofile=yes: the instance has no ICC Profile, so no profile is embedded")
 }
 
 // viewport is the viewport query parameter (PS3.18 8.3.5.1.3): the box to
@@ -90,13 +134,23 @@ type viewport struct {
 	hasRegion, regionWidth, regionHeight bool
 }
 
+// ParseRender reads what a rendered or thumbnail request asks for: its
+// media type from Accept (bare or multipart), and the query parameters
+// quality, window, viewport, annotation and iccprofile of PS3.18 8.3.5.1. A
+// parameter that is not well formed, or asks for what the library does not
+// do, is refused with 400, and a media type it does not write with 406. The
+// refusal is a *RequestError, which says the status to answer with.
+func ParseRender(r *http.Request, thumbnail bool) (*Render, error) {
+	return renderTargetOf(r, thumbnail)
+}
+
 // renderTargetOf reads what a rendered or thumbnail request asks for: its
 // media type from Accept, and the query parameters of PS3.18 8.3.5.1. A
 // parameter that is not well formed, or asks for what this server does not
 // do, is 400, as the standard says for each; a media type it does not write
 // is 406.
-func renderTargetOf(r *http.Request, thumbnail bool) (*renderTarget, *requestError) {
-	target := &renderTarget{thumbnail: thumbnail, quality: defaultQuality}
+func renderTargetOf(r *http.Request, thumbnail bool) (*Render, error) {
+	target := &Render{thumbnail: thumbnail, quality: defaultQuality}
 	query := r.URL.Query()
 
 	accept := strings.Join(r.Header.Values("Accept"), ",")
@@ -265,12 +319,13 @@ func viewportOf(value string, thumbnail bool) (*viewport, *requestError) {
 // rendered answers a request for rendered images or a thumbnail.
 func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	thumbnail := target.render == "thumbnail"
-	want, refused := renderTargetOf(r, thumbnail)
-	if refused != nil {
-		s.fail(w, refused)
+	want, err := renderTargetOf(r, thumbnail)
+	if err != nil {
+		s.fail(w, err)
 		return
 	}
 	var numbers []int
+	var refused *requestError
 	if target.frames != "" {
 		if numbers, refused = frameList(target.frames); refused != nil {
 			s.fail(w, refused)
@@ -291,15 +346,13 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 	defer func() { _ = file.Close() }()
+	var profile []byte
 	if want.iccProfile {
-		profile, err := iccProfileOf(file)
-		switch {
-		case err != nil:
-			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
-		case profile == nil:
-			want.warn("iccprofile=yes: the instance has no ICC Profile, so no profile is embedded")
+		var err error
+		profile, err = iccProfileOf(file)
+		if err != nil || profile == nil {
+			want.WarnNoProfile(err)
 		}
-		want.profile = profile
 	}
 	for _, n := range numbers {
 		if n > source.count() {
@@ -327,12 +380,12 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 
 	// The first picture is made before anything is written, so one that
 	// cannot be rendered can still be answered with a status.
-	first, err := s.picture(source, numbers[0], want)
+	first, err := want.Picture(source.attributes, source.frames, numbers[0], profile)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	for _, warning := range want.warnings {
+	for _, warning := range want.Warnings() {
 		w.Header().Add("Warning", `299 `+warningAgent(r)+` "`+warning+`"`)
 	}
 	if len(numbers) == 1 && want.bare {
@@ -350,7 +403,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	for i, n := range numbers {
 		data := first
 		if i > 0 {
-			if data, err = s.picture(source, n, want); err != nil {
+			if data, err = want.Picture(source.attributes, source.frames, n, profile); err != nil {
 				panic(http.ErrAbortHandler)
 			}
 		}
@@ -425,10 +478,26 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 	return nil, nil, refuse(http.StatusNotImplemented, "none of the instances has Pixel Data this server draws, so there is nothing to draw")
 }
 
-// picture renders one frame, counted from 1, and writes it as the request
-// asks: cut to the viewport's region, fitted to its box, and encoded.
-func (s *Server) picture(source *frameSource, n int, want *renderTarget) ([]byte, error) {
-	ds, err := source.alone(n)
+// FrameReader reads the frames of one instance. *filereader.FrameReader is
+// one; a caller that checks or meters its reads passes its own.
+type FrameReader interface {
+	// ReadFrame returns frame i, counted from 0, as the file holds it: a
+	// compressed frame as its fragments joined, and native samples little
+	// endian.
+	ReadFrame(i int) ([]byte, error)
+}
+
+// Picture renders frame n, counted from 1, of the instance whose attributes
+// are attrs, and writes it as the request asks: cut to the viewport's
+// region, fitted to its box, and encoded as JPEG or PNG. attrs is the data
+// set without its Pixel Data, and knows its transfer syntax; frames reads
+// the frame. profile is the instance's ICC profile, which is embedded when
+// the request asked for it (ICCProfile) and left out when it is nil.
+//
+// A viewport region outside the frame is refused with a *RequestError of
+// status 400. A profile that cannot be embedded is a warning, not a refusal.
+func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
+	ds, err := aloneOf(attrs, frames, n)
 	if err != nil {
 		return nil, err
 	}
@@ -467,16 +536,16 @@ func (s *Server) picture(source *frameSource, n int, want *renderTarget) ([]byte
 
 	var out bytes.Buffer
 	var encoder io.Writer = &out
-	if want.profile != nil {
+	if want.iccProfile && profile != nil {
 		format := "jpeg"
 		if want.media == mediaPNG {
 			format = "png"
 		}
-		if err := iccembed.Fits(want.profile, img, format); err != nil {
+		if err := iccembed.Fits(profile, img, format); err != nil {
 			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
 		} else if want.media == mediaPNG {
-			encoder = iccembed.PNG(&out, want.profile)
-		} else if encoder, err = iccembed.JPEG(&out, want.profile); err != nil {
+			encoder = iccembed.PNG(&out, profile)
+		} else if encoder, err = iccembed.JPEG(&out, profile); err != nil {
 			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
 			encoder = &out
 		}
@@ -523,12 +592,17 @@ var (
 // picture of it without a window is drawn over the stored range instead
 // (RenderOptions.StoredRange).
 func (f *frameSource) alone(n int) (*dataset.Dataset, error) {
-	data, err := f.read(n - 1)
+	return aloneOf(f.attributes, f.frames, n)
+}
+
+// aloneOf is alone for attributes and a reader of frames.
+func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.Dataset, error) {
+	data, err := frames.ReadFrame(n - 1)
 	if err != nil {
 		return nil, err
 	}
-	ds := f.attributes.Clone()
-	syntax := f.syntax
+	ds := attributes.Clone()
+	syntax := attributes.TransferSyntaxUID()
 	value := data
 	vr := dataelem.OB
 	if compress.IsEncapsulated(syntax) {

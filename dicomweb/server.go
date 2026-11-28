@@ -112,15 +112,22 @@ func NewServer(backend Backend, options ...ServerOption) *Server {
 	return server
 }
 
-// requestError is a request the server will not answer, and the status that
-// says why. Its message is sent to the client, so it describes the request
-// and never the archive.
-type requestError struct {
+// RequestError is a request that is not answered, and the status that says
+// why. Its message is sent to the client, so it describes the request and
+// never the archive. ParseRender, Render.Picture and ChooseFrames return
+// it; find it with errors.As.
+type RequestError struct {
 	status  int
 	message string
 }
 
-func (e *requestError) Error() string { return e.message }
+// requestError is the name the server's own code uses for it.
+type requestError = RequestError
+
+func (e *RequestError) Error() string { return e.message }
+
+// Status is the HTTP status to answer with.
+func (e *RequestError) Status() int { return e.status }
 
 // refuse makes a requestError.
 func refuse(status int, format string, args ...any) *requestError {
