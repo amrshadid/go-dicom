@@ -28,9 +28,13 @@ import (
 // final status, and PS3.4 C.4.2.1.4 defines what each means. Keeping them together
 // is what stops one path incrementing warning where another increments failed.
 type subOperationCounts struct {
-	completed uint16
-	failed    uint16
-	warning   uint16
+	// completed, failed and warning count in int, which does not wrap at
+	// 65,536 as the uint16 of the response does: the status of the final
+	// response is decided from these, and they are saturated at 0xFFFF only
+	// when they are written (sat).
+	completed int
+	failed    int
+	warning   int
 	// failedUIDs are the SOP Instance UIDs of the sub-operations that failed,
 	// for the Failed SOP Instance UID List (0008,0058) of the final response
 	// (PS3.4 C.4.2.1.4.2). A failure of an instance with no UID is counted
@@ -90,7 +94,7 @@ func (s *SCP) sendPendingRetrieveRSP(ctx context.Context, assoc *Association, ct
 	remaining uint16, counts subOperationCounts) bool {
 
 	pendingDS := build(messageID, sopClassUID, StatusPending,
-		remaining, counts.completed, counts.failed, counts.warning)
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning))
 
 	pendingBytes, err := EncodeCommandDataset(pendingDS)
 	if err != nil {
@@ -226,5 +230,19 @@ func remainingAfter(total, sent int) uint16 {
 	if total <= sent {
 		return 0
 	}
-	return uint16(total - sent)
+	return sat(total - sent)
+}
+
+// sat is n as the unsigned short a response carries a count in, held at its
+// largest, 65,535, where it would wrap: a retrieval of 70,000 instances has
+// 4,464 remaining after 65,536, if it is allowed to say so, and 65,536 failures
+// read as none.
+func sat(n int) uint16 {
+	switch {
+	case n < 0:
+		return 0
+	case n > 0xFFFF:
+		return 0xFFFF
+	}
+	return uint16(n)
 }

@@ -328,7 +328,7 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 		status = finalSubOperationStatus(counts)
 	}
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
+		sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, counts.comment)
 }
 
 // sendStoredGetItem sends one instance back as a C-STORE sub-operation on the

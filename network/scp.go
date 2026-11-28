@@ -936,7 +936,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	if watcher.wasCanceled() {
 		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID,
-			StatusQRCancelMatchingTerminated, uint16(len(instances)), 0, 0)
+			StatusQRCancelMatchingTerminated, sat(len(instances)), 0, 0)
 		return
 	}
 
@@ -950,7 +950,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	target, ok := s.resolveMoveDestinationOrReport(ctx, moveDest)
 	if !ok {
 		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID,
-			StatusMoveDestUnknown, 0, uint16(len(instances)), 0)
+			StatusMoveDestUnknown, 0, sat(len(instances)), 0)
 		return
 	}
 
@@ -972,7 +972,7 @@ func (s *SCP) sendMoveFinal(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, status, completed, failed, warning uint16) {
 
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		0, subOperationCounts{completed: completed, failed: failed, warning: warning})
+		0, subOperationCounts{completed: int(completed), failed: int(failed), warning: int(warning)})
 }
 
 // sendMoveFinalRemaining sends the terminating C-MOVE-RSP, reporting how many
@@ -985,7 +985,7 @@ func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ct
 	messageID uint16, sopClassUID string, status, remaining uint16, counts subOperationCounts) {
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-MOVE", BuildCMoveRSP(messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, counts.comment)
 }
 
 // sendMoveFailure sends the final C-MOVE-RSP for a request whose handler
@@ -1037,12 +1037,12 @@ func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctx
 	defer func() { _ = dest.Release(ctx) }()
 
 	for i, inst := range instances {
-		left := uint16(len(instances) - i - 1)
+		left := sat(len(instances) - i - 1)
 
 		// Checked before each instance rather than only at the top: the point of
 		// a cancel is to stop work that has not happened yet.
 		if watcher != nil && watcher.wasCanceled() {
-			return counts, uint16(len(instances) - i)
+			return counts, sat(len(instances) - i)
 		}
 
 		s.sendOneMoveSubOperation(ctx, dest, inst, &counts)
@@ -1164,7 +1164,7 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 	}
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs, "")
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, "")
 }
 
 // sendGetSubOperations transfers instances to the requestor as C-STORE
@@ -1180,13 +1180,13 @@ func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxI
 	var subMessageID uint16
 
 	for i, inst := range instances {
-		remaining := uint16(len(instances) - i - 1)
+		remaining := sat(len(instances) - i - 1)
 
 		// A cancel seen while collecting the previous response ends the
 		// retrieval here. What has already been sent stays sent; the rest is
 		// reported as remaining, which is what the requestor asked for.
 		if canceled.wasSet() {
-			return counts, uint16(len(instances) - i)
+			return counts, sat(len(instances) - i)
 		}
 
 		subMessageID++

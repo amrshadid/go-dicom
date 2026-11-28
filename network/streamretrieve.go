@@ -88,7 +88,7 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 	}
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
+		sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, counts.comment)
 	return status
 }
 
