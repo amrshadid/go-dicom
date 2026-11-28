@@ -149,6 +149,13 @@ func newRegionFill(ds *Dataset, info *PixelDataInfo, frame int, regions []PixelR
 	}
 	if need := int64(info.BytesPerFrame) * int64(info.NumberOfFrames); stored < need {
 		return nil, fmt.Errorf("redact: Pixel Data holds %d bytes and the image needs %d", stored, need)
+	} else if stored > need+1 {
+		// One byte more is the pad of an odd length. Beyond that the image
+		// holds frames its attributes do not count, which would be left
+		// unfilled while the data set goes on to say it holds no burned-in
+		// annotation.
+		return nil, fmt.Errorf("redact: Pixel Data holds %d bytes and the image needs %d; "+
+			"the %d bytes beyond it would be left unfilled, so check Number of Frames", stored, need, stored-need)
 	}
 	f := &regionFill{
 		info:      info,
