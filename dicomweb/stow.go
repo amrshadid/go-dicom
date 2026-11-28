@@ -191,7 +191,13 @@ func (c *Client) StoreStream(ctx context.Context, studyUID string, next func() (
 	<-done
 	// The stop this asked for is not a failure of the instances: a server that
 	// refused the request early has said so in its response.
-	if sourceErr != nil && !errors.Is(sourceErr, errBodyNotWanted) {
+	//
+	// A request that failed before it read its body, on a dial, a lookup or
+	// a handshake, closes the pipe under the producer. That closed pipe is
+	// the effect of the failure and not a second one, so the failure is
+	// what is returned.
+	pipeClosed := errors.Is(sourceErr, errBodyNotWanted) || (err != nil && errors.Is(sourceErr, io.ErrClosedPipe))
+	if sourceErr != nil && !pipeClosed {
 		if err == nil {
 			_ = response.Body.Close()
 		}
