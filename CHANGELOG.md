@@ -228,10 +228,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on Pending and Cancel; a retrieval whose sub-operations all failed ends with
   A702, not B000, so `SCU.Get` and `Move` return an error there. go-dicom's
   SCU reads the Identifier; an SCU of 1.11.0 or earlier does not.
-- **`BurnedInRisk` covers more images:** the ultrasound, VL, ophthalmic and
-  whole-slide classes and the modalities OP, SM, PX and IO. A whole-slide
-  LABEL or OVERVIEW image, or one with Specimen Label in Image YES, is a risk
-  even with Burned In Annotation NO. `share` and `anonymize` refuse more
+- **`BurnedInRisk` covers more images:** the ultrasound, VL, ophthalmic
+  photography and tomography, and whole-slide classes, and the modalities OP,
+  OPT, SM, PX and IO. A whole-slide LABEL or OVERVIEW image, or one with
+  Specimen Label in Image YES, is a risk even with Burned In Annotation NO. `share` and `anonymize` refuse more
   images without `-redact` or `-allow-burned-in`.
 - **`RemoveJPEGText` leaves only defined bytes.** JPG, JPGn and reserved-marker
   segments are removed and reported; APP8 mrfx is cut to 5 bytes; a table or

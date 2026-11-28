@@ -214,6 +214,7 @@ var drawnOnModalities = map[string]string{
 	"XA":   "X-ray angiography",
 	"RF":   "radiofluoroscopy",
 	"OP":   "ophthalmic photography",
+	"OPT":  "ophthalmic tomography",
 	"SM":   "slide microscopy",
 	"PX":   "panoramic X-ray",
 	"IO":   "intra-oral radiography",
@@ -226,8 +227,9 @@ const secondaryCaptureClasses = "1.2.840.10008.5.1.4.1.1.7"
 // drawnOnClasses are the SOP classes, from PS3.6, of images that are
 // commonly drawn on whatever their modality says: ultrasound, single and
 // multi-frame, the visible light classes (endoscopic, microscopic, slide
-// coordinates microscopic, photographic, still and video) and ophthalmic
-// photography.
+// coordinates microscopic, photographic, still and video), ophthalmic
+// photography, and ophthalmic tomography, whose B-scans and en face images
+// are commonly exported with the patient's details drawn on.
 var drawnOnClasses = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.6.1":      "Ultrasound Image Storage",
 	"1.2.840.10008.5.1.4.1.1.6":        "Ultrasound Image Storage (retired)",
@@ -242,8 +244,11 @@ var drawnOnClasses = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.77.1.4.1": "Video Photographic Image Storage",
 	"1.2.840.10008.5.1.4.1.1.77.1.5.1": "Ophthalmic Photography 8 Bit Image Storage",
 	"1.2.840.10008.5.1.4.1.1.77.1.5.2": "Ophthalmic Photography 16 Bit Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.4": "Ophthalmic Tomography Image Storage",
 	"1.2.840.10008.5.1.4.1.1.77.1.5.5": "Wide Field Ophthalmic Photography Stereographic Projection Image Storage",
 	"1.2.840.10008.5.1.4.1.1.77.1.5.6": "Wide Field Ophthalmic Photography 3D Coordinates Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.7": "Ophthalmic Optical Coherence Tomography En Face Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.8": "Ophthalmic Optical Coherence Tomography B-scan Volume Analysis Storage",
 }
 
 // wholeSlideClass is VL Whole Slide Microscopy Image Storage. Its pyramid
@@ -264,7 +269,8 @@ const (
 	// BurnedInSecondaryCapture is a Secondary Capture SOP class.
 	BurnedInSecondaryCapture BurnedInReason = "secondary-capture"
 	// BurnedInSOPClass is a SOP class of images commonly drawn on: ultrasound,
-	// visible light photography and microscopy, ophthalmic photography.
+	// visible light photography and microscopy, ophthalmic photography and
+	// tomography.
 	BurnedInSOPClass BurnedInReason = "sop-class"
 	// BurnedInSlideLabel is a whole slide image whose Image Type says LABEL
 	// or OVERVIEW, or whose Specimen Label in Image (0048,0010) is YES,

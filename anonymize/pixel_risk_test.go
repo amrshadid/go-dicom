@@ -10,8 +10,8 @@ import (
 
 // TestBurnedInRiskReasonCodes: the kinds of image commonly drawn on beyond
 // secondary capture and a few modalities (ultrasound by SOP class, the
-// visible light classes, ophthalmic photography, the label and overview of a
-// whole slide, and the modalities OP, SM, PX and IO), each with the code that
+// visible light classes, ophthalmic photography and tomography, the label and overview of a
+// whole slide, and the modalities OP, OPT, SM, PX and IO), each with the code that
 // says why; and an explicit NO clears them all.
 func TestBurnedInRiskReasonCodes(t *testing.T) {
 	const (
@@ -36,7 +36,11 @@ func TestBurnedInRiskReasonCodes(t *testing.T) {
 		{name: "whole slide label", modality: ct, sopClass: wholeSlide, imageType: `DERIVED\PRIMARY\LABEL\NONE`, want: anonymize.BurnedInSlideLabel},
 		{name: "whole slide overview", modality: "SM", sopClass: wholeSlide, imageType: `ORIGINAL\PRIMARY\OVERVIEW\NONE`, want: anonymize.BurnedInSlideLabel},
 		{name: "whole slide volume", modality: "SM", sopClass: wholeSlide, imageType: `ORIGINAL\PRIMARY\VOLUME\NONE`, want: anonymize.BurnedInNone},
+		{name: "ophthalmic tomography", modality: ct, sopClass: "1.2.840.10008.5.1.4.1.1.77.1.5.4", want: anonymize.BurnedInSOPClass},
+		{name: "OCT en face", modality: ct, sopClass: "1.2.840.10008.5.1.4.1.1.77.1.5.7", want: anonymize.BurnedInSOPClass},
+		{name: "OCT B-scan volume analysis", modality: ct, sopClass: "1.2.840.10008.5.1.4.1.1.77.1.5.8", want: anonymize.BurnedInSOPClass},
 		{name: "OP", modality: "OP", want: anonymize.BurnedInModality},
+		{name: "OPT", modality: "OPT", want: anonymize.BurnedInModality},
 		{name: "SM", modality: "SM", want: anonymize.BurnedInModality},
 		{name: "PX", modality: "PX", want: anonymize.BurnedInModality},
 		{name: "IO", modality: "IO", want: anonymize.BurnedInModality},
