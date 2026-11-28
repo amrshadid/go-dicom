@@ -325,3 +325,91 @@ func TestRemoveJPEGTextFromReadsTheFile(t *testing.T) {
 		t.Errorf("a frame with nothing to remove left the Pixel Data as %T, not in the file", element.GetValue())
 	}
 }
+
+// TestRemoveJPEGTextRemovesJPGAndReservedMarkers: a segment of the JPG marker
+// (0xFFC8) or of one of the reserved markers 0xFF02 to 0xFFBF holds whatever its
+// writer put there and is skipped by a decoder by its length. Each is reported,
+// by name, and removed, and the samples are the same.
+func TestRemoveJPEGTextRemovesJPGAndReservedMarkers(t *testing.T) {
+	for _, c := range []struct {
+		marker byte
+		name   string
+	}{{0xC8, "JPG"}, {0x02, "RES02"}, {0x7F, "RES7F"}, {0xBF, "RESBF"}} {
+		ds, samples := noisyJPEGImage(t, 1, 24, 24, losslessJPEG)
+		frames := frameBytes(t, ds)
+		frames[0] = withSegmentsBeforeScan(t, frames[0], segmentOf(c.marker, "PATIENT^JOHN 19700101 MRN12345"))
+		setFrames(t, ds, frames)
+
+		found, err := JPEGSegmentText(ds)
+		if err != nil || len(found) != 1 || found[0].Name() != c.name || found[0].Text == "" {
+			t.Fatalf("%s: found %v, %v", c.name, found, err)
+		}
+		removed, err := RemoveJPEGText(ds)
+		if err != nil || len(removed) != 1 || removed[0].Kept {
+			t.Fatalf("%s: removed %v, %v", c.name, removed, err)
+		}
+		after, err := JPEGSegmentText(ds)
+		if err != nil || len(after) != 0 {
+			t.Errorf("%s: still there: %v, %v", c.name, after, err)
+		}
+		if got, err := ds.DecodedPixelData(); err != nil || !bytes.Equal(got, samples) {
+			t.Errorf("%s: the samples changed: %v", c.name, err)
+		}
+	}
+}
+
+// TestRemoveJPEGTextChecksTheOtherSegments: the arithmetic conditioning table
+// (DAC), the number of lines (DNL), the hierarchical frame header (DHP), the
+// expand segment (EXP) and the JPEG-LS mapping table (LSE types 2 and 3) are
+// kept, being what a decoder reads, and refused with ErrJPEGSegmentOverlong
+// when their length holds more than they define. LSE of a type this does not
+// know the layout of is refused as well. The well formed ones are left in
+// place.
+func TestRemoveJPEGTextChecksTheOtherSegments(t *testing.T) {
+	const note = "PATIENT^JOHN"
+	good := []struct {
+		name    string
+		segment []byte
+	}{
+		{"DAC", segmentOf(0xCC, "\x00\x11\x10\x05")},
+		{"DNL", segmentOf(0xDC, "\x00\x10")},
+		{"EXP", segmentOf(0xDF, "\x11")},
+		{"DHP", segmentOf(0xDE, "\x08\x00\x10\x00\x10\x01\x01\x11\x00")},
+		{"LSE type 2", segmentOf(0xF8, "\x02\x01\x02\x00\x01\x00\x02")},
+	}
+	bad := []struct {
+		name    string
+		segment []byte
+	}{
+		{"DAC", segmentOf(0xCC, "\x00\x11"+note)},
+		{"DNL", segmentOf(0xDC, "\x00\x10"+note)},
+		{"EXP", segmentOf(0xDF, "\x11"+note)},
+		{"DHP", segmentOf(0xDE, "\x08\x00\x10\x00\x10\x01\x01\x11\x00"+note)},
+		{"LSE type 2", segmentOf(0xF8, "\x02\x01\x02\x00\x01\x00\x02\x09")},
+		{"LSE type 3", segmentOf(0xF8, "\x03\x01\x04\x00\x01\x00\x02\x00\x03\x09")},
+		{"LSE type 4", segmentOf(0xF8, "\x04\x00\x01\x00\x02")},
+	}
+	build := func(segment []byte) *dataset.Dataset {
+		ds, _ := noisyJPEGImage(t, 1, 24, 24, losslessJPEG)
+		frames := frameBytes(t, ds)
+		frames[0] = withSegmentsBeforeScan(t, frames[0], segment, segmentOf(0xFE, hiddenComment))
+		setFrames(t, ds, frames)
+		return ds
+	}
+	for _, c := range good {
+		ds := build(c.segment)
+		if _, err := RemoveJPEGText(ds); err != nil {
+			t.Errorf("%s: a well formed segment was refused: %v", c.name, err)
+		}
+	}
+	for _, c := range bad {
+		ds := build(c.segment)
+		want := frameBytes(t, ds)[0]
+		if _, err := RemoveJPEGText(ds); !errors.Is(err, ErrJPEGSegmentOverlong) {
+			t.Errorf("%s: %v, want ErrJPEGSegmentOverlong", c.name, err)
+		}
+		if !bytes.Equal(frameBytes(t, ds)[0], want) {
+			t.Errorf("%s: a refused frame was changed", c.name)
+		}
+	}
+}

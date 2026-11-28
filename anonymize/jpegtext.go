@@ -43,8 +43,9 @@ type JPEGSegment struct {
 	Frame int
 	// Marker is the marker's second byte: 0xFE for COM, 0xE0 to 0xEF for APP0
 	// to APP15, 0xF0 to 0xFD for JPG0 to JPG13 (the extension markers, other
-	// than 0xF7 and 0xF8, which JPEG-LS uses), and 0 for the bytes after the
-	// end of the image, which the decoder does not read either.
+	// than 0xF7 and 0xF8, which JPEG-LS uses), 0xC8 for JPG, 0x02 to 0xBF for
+	// the reserved markers (ITU-T T.81 Table B.1), and 0 for the bytes after
+	// the end of the image, which the decoder does not read either.
 	Marker byte
 	// Offset is where the segment begins in the frame, at the first byte of
 	// the marker.
@@ -62,7 +63,8 @@ type JPEGSegment struct {
 	Kept bool
 }
 
-// Name is the segment's marker name: COM, APP0 to APP15, JPG0 to JPG13, or
+// Name is the segment's marker name: COM, APP0 to APP15, JPG0 to JPG13, JPG
+// for 0xC8, RES02 to RESBF for the reserved markers 0xFF02 to 0xFFBF, or
 // "trailing data".
 func (s JPEGSegment) Name() string {
 	switch {
@@ -72,6 +74,10 @@ func (s JPEGSegment) Name() string {
 		return fmt.Sprintf("APP%d", s.Marker-0xE0)
 	case isJPGn(s.Marker):
 		return fmt.Sprintf("JPG%d", s.Marker-0xF0)
+	case s.Marker == 0xC8:
+		return "JPG"
+	case isReservedMarker(s.Marker):
+		return fmt.Sprintf("RES%02X", s.Marker)
 	}
 	return "trailing data"
 }
@@ -441,7 +447,7 @@ func definedLength(marker byte, payload []byte) (int, bool) {
 			return 0, false
 		}
 		return 1 + 2*int(payload[0]) + 3, true
-	case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC, marker == 0xF7:
+	case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC, marker == 0xF7, marker == 0xDE:
 		// SOF: P, Y, X, Nf, and three bytes for each component.
 		if len(payload) < 6 {
 			return 0, false
@@ -481,8 +487,45 @@ func definedLength(marker byte, payload []byte) (int, bool) {
 			at += 17 + values
 		}
 		return at, true
+	case marker == 0xDC: // DNL: the number of lines
+		return 2, true
+	case marker == 0xDF: // EXP: the expand parameters
+		return 1, true
+	case marker == 0xCC: // DAC: two bytes for each conditioning entry
+		// Tc/Tb then Cs: Tc is 0 for a DC or lossless table and 1 for an AC
+		// one, Tb 0 to 3; Cs is L and U in its nibbles with L at most U for DC,
+		// and Kx from 1 to 63 for AC (T.81 B.2.4.3). What is not an entry is
+		// not defined.
+		at := 0
+		for at+2 <= len(payload) {
+			class, id, value := payload[at]>>4, payload[at]&0x0F, payload[at+1]
+			valid := class <= 1 && id <= 3
+			if class == 0 {
+				valid = valid && value&0x0F <= value>>4
+			} else {
+				valid = valid && value >= 1 && value <= 63
+			}
+			if !valid {
+				break
+			}
+			at += 2
+		}
+		return at, true
 	case marker == 0xF8 && len(payload) >= 1 && payload[0] == 1: // LSE preset coding parameters
 		return 11, true
+	case marker == 0xF8 && len(payload) >= 3 && (payload[0] == 2 || payload[0] == 3):
+		// LSE mapping table specification (type 2) or continuation (type 3):
+		// the type, a table identifier, the width Wt of an entry, and entries
+		// of Wt bytes each. How many entries there are is not stated, so what
+		// can be checked is that the bytes after the three are a whole number
+		// of entries; a segment with bytes beyond the last whole entry has them
+		// as its excess. Text that happens to fill a whole number of entries is
+		// not told from a table.
+		width := int(payload[2])
+		if width == 0 {
+			return 3, true
+		}
+		return 3 + (len(payload)-3)/width*width, true
 	}
 	return 0, false
 }
@@ -561,6 +604,12 @@ func scanJPEG(frame []byte) (*jpegScan, error) {
 			return nil, fmt.Errorf("the segment at offset %d declares %d bytes and the frame has %d left",
 				pos, length, n-pos-2)
 		}
+		if payload := frame[pos+4 : pos+2+length]; m == 0xF8 && (len(payload) == 0 || payload[0] == 0 || payload[0] > 3) {
+			// A JPEG-LS extension (ISO/IEC 14495-2, such as LSE type 4) whose
+			// layout is not one this knows, so that nothing can be said of
+			// whether its length holds only what it defines.
+			scan.overlong = append(scan.overlong, fmt.Sprintf("the LSE segment at offset %d is of a type whose layout is not checked", pos))
+		}
 		if want, ok := definedLength(m, frame[pos+4:pos+2+length]); ok && want < length-2 {
 			scan.overlong = append(scan.overlong, fmt.Sprintf("the segment 0xFF%02X at offset %d holds %d bytes and defines %d",
 				m, pos, length-2, want))
@@ -577,7 +626,17 @@ func scanJPEG(frame []byte) (*jpegScan, error) {
 
 // isText says whether a segment is one this package searches for text.
 func (s jpegSegment) isText() bool {
-	return s.marker == 0xFE || (s.marker >= 0xE0 && s.marker <= 0xEF) || isJPGn(s.marker)
+	return s.marker == 0xFE || (s.marker >= 0xE0 && s.marker <= 0xEF) || isJPGn(s.marker) ||
+		s.marker == 0xC8 || isReservedMarker(s.marker)
+}
+
+// isReservedMarker says whether a marker is one of the reserved markers
+// 0xFF02 to 0xFFBF (ITU-T T.81 Table B.1), which a decoder skips by their
+// length when it meets one and which hold whatever their writer put there.
+// 0xC8, JPG, is reserved for extensions and is treated alike, apart from this
+// range.
+func isReservedMarker(marker byte) bool {
+	return marker >= 0x02 && marker <= 0xBF
 }
 
 // isJPGn says whether a marker is one of the JPEG extension markers JPG0 to
