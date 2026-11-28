@@ -135,7 +135,7 @@ func kindErr(fallback ReadErrorKind, err error) error {
 		return err
 	}
 	kind := fallback
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errTruncatedValue) ||
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isCut(err) ||
 		strings.Contains(err.Error(), "reached end of file") {
 		kind = ReadErrorTruncated
 	}

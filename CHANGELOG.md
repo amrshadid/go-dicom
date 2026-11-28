@@ -321,6 +321,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`RetrieveStream` and the response bound** took a part cut short at the bound
   for a whole one; **`writePDU`** left an earlier write deadline in place.
 - **Sub-operation counts** wrapped at 65,536 and could report success.
+- **A data set cut inside an element header read as whole.** A cut 2, 4 or 6
+  bytes into the header was taken for the end of the data set, and an odd one
+  failed as a malformed element. Any cut inside an element now drops it and
+  sets `Truncated`, and so does a sequence, item or encapsulated pixel data
+  that ends with the file before its delimiter. `ReadTag` and
+  `ReadDataElement` return `io.EOF` only where the stream ends before an
+  element; a cut is of kind `ReadErrorTruncated`. `filebase.ReadBytes` reads
+  until its buffer is full, as `io.ReadFull` does.
 - **Encoding text in several character sets** was slow on long values; it is
   linear now.
 - **The server's frames dropped palette and LUT data**, failing palette images.

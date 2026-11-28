@@ -511,19 +511,44 @@ func (dfr *Reader) ReadFileMetaInfo() (*FileMetaInfo, error) {
 }
 
 // ReadTag reads a DICOM tag (4 bytes: group + element).
+//
+// It returns io.EOF when the stream ends before the tag's first byte, which
+// is where a data set ends, and an error of kind ReadErrorTruncated when it
+// ends inside the tag.
 func (dfr *Reader) ReadTag() (tag.Tag, error) {
-	group, err := dfr.reader.ReadUint16()
-	if err != nil {
+	var b [4]byte
+	n, err := io.ReadFull(dfr.reader, b[:])
+	switch {
+	case err == io.EOF:
+		return tag.Tag(0), io.EOF
+	case err == io.ErrUnexpectedEOF:
+		return tag.Tag(0), fmt.Errorf("%w: %d of the 4 bytes of a tag", errEndsInsideElement, n)
+	case err != nil:
 		return tag.Tag(0), err
 	}
-
-	element, err := dfr.reader.ReadUint16()
-	if err != nil {
-		return tag.Tag(0), err
-	}
-
 	dfr.position += 4
-	return tag.New(uint16(group), uint16(element)), nil
+	if dfr.reader.GetByteOrder() == filebase.BigEndian {
+		return tag.New(binary.BigEndian.Uint16(b[:2]), binary.BigEndian.Uint16(b[2:])), nil
+	}
+	return tag.New(binary.LittleEndian.Uint16(b[:2]), binary.LittleEndian.Uint16(b[2:])), nil
+}
+
+// errEndsInsideElement marks a stream that ends after an element's first
+// byte and before its last: inside its tag, VR, length or value. It is a
+// truncation, as errTruncatedValue is, found by reading instead of by
+// measuring the stream.
+var errEndsInsideElement = errors.New("the stream ends inside an element")
+
+// isCut reports whether err is the stream ending inside an element.
+func isCut(err error) bool {
+	return errors.Is(err, errTruncatedValue) || errors.Is(err, errEndsInsideElement)
+}
+
+// endOfStream reports whether err is a read that found the end of the
+// stream, in any of the forms the readers below give it.
+func endOfStream(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), "reached end of file")
 }
 
 // UndefinedLength is the DICOM sentinel value (0xFFFFFFFF) used in the Value
@@ -630,6 +655,10 @@ type SequenceItemValue struct {
 const MaxSequenceDepth = 64
 
 // ReadDataElement reads a data element, including any nested sequence content.
+//
+// It returns io.EOF when the stream ends before the element's first byte,
+// which is where a data set ends. A stream that ends anywhere inside the
+// element is an error of kind ReadErrorTruncated.
 func (dfr *Reader) ReadDataElement(explicitVR bool) (*DataElementValue, error) {
 	element, err := dfr.readDataElement(explicitVR, 0)
 	if err != nil && err != io.EOF {
@@ -641,6 +670,13 @@ func (dfr *Reader) ReadDataElement(explicitVR bool) (*DataElementValue, error) {
 // readDataElement reads one data element at the given sequence nesting depth.
 func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataElementValue, err error) {
 	start := dfr.position
+	// Past the tag's first byte, the end of the stream is a cut, wherever
+	// in the element it falls. Only io.EOF from ReadTag is the end.
+	defer func() {
+		if err != nil && err != io.EOF && !isCut(err) && endOfStream(err) {
+			err = fmt.Errorf("%w: %w", errEndsInsideElement, err)
+		}
+	}()
 	tagValue, err := dfr.ReadTag()
 	if err != nil {
 		return nil, err
@@ -1168,7 +1204,13 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 
 		marker, err := dfr.readItemHeader()
 		if err != nil {
-			if err == io.EOF {
+			// A sequence that is whole has ended before here, at its length
+			// or its delimiter, so the end of the stream is a cut. The items
+			// read are whole, and kept, as below.
+			if err == io.EOF || isCut(err) && len(items) > 0 {
+				dfr.truncated = true
+				dfr.warn("sequence ends with the stream, without its end; keeping the %d complete items before it",
+					len(items))
 				return items, 0, nil
 			}
 			return nil, 0, err
@@ -1226,7 +1268,7 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				// Only for truncation. Any other error means the bytes did not
 				// mean what they claimed, and continuing past that would build
 				// a data set out of a misreading.
-				if errors.Is(err, errTruncatedValue) && len(items) > 0 {
+				if isCut(err) && len(items) > 0 {
 					dfr.truncated = true
 					dfr.warn("sequence is truncated; keeping the %d complete items before it: %v",
 						len(items), err)
@@ -1259,6 +1301,9 @@ func (dfr *Reader) readItemHeader() (*itemHeader, error) {
 	}
 	length, err := dfr.reader.ReadUint32()
 	if err != nil {
+		if endOfStream(err) {
+			return nil, fmt.Errorf("%w: failed to read item length: %w", errEndsInsideElement, err)
+		}
 		return nil, fmt.Errorf("failed to read item length: %w", err)
 	}
 	dfr.position += 4
@@ -1285,7 +1330,13 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 
 		elem, err := dfr.readDataElement(explicitVR, depth)
 		if err != nil {
+			// An item that is whole has ended before here, at its length or
+			// its delimiter, so the end of the stream is a cut. Its elements
+			// are whole, and kept.
 			if err == io.EOF {
+				dfr.truncated = true
+				dfr.warn("sequence item ends with the stream, without its end; keeping its %d complete elements",
+					len(item.Elements))
 				return item, nil
 			}
 			return nil, err
@@ -1330,7 +1381,12 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 	for {
 		marker, err := dfr.readItemHeader()
 		if err != nil {
+			// Encapsulated pixel data ends at its delimiter, so the end of the
+			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
+				dfr.truncated = true
+				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
+					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
 			}
 			return nil, nil, 0, err
@@ -1751,9 +1807,6 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 				return nil, err
 			}
 			errMsg := err.Error()
-			if strings.Contains(errMsg, "reached end of file") {
-				break
-			}
 			// An element declaring more bytes than the file holds means the file
 			// is truncated. Everything read so far is kept and the incomplete
 			// element is dropped, with a warning naming it.
@@ -1766,7 +1819,12 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			// tell is short, dropping it is safer than shortening it. Callers
 			// wanting the partial bytes have the file and the offset from the
 			// warning.
-			if strings.Contains(errMsg, "claimed") && strings.Contains(errMsg, "bytes") ||
+			//
+			// So is a stream that ends anywhere else inside an element: in its
+			// tag, VR or length. Only the end before an element's first byte
+			// is the end of the data set.
+			if isCut(err) || endOfStream(err) ||
+				strings.Contains(errMsg, "claimed") && strings.Contains(errMsg, "bytes") ||
 				strings.Contains(errMsg, "exceeds") {
 				dfr.logger().Warn("filereader: file is truncated; dropping the incomplete element",
 					"position", dfr.position, "err", err)
