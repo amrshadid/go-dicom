@@ -85,6 +85,14 @@ type ValueTooLongError = fileparse.ValueTooLongError
 // matches with errors.Is. It is filereader.ErrValueTooLong.
 var ErrValueTooLong = fileparse.ErrValueTooLong
 
+// HeaderTooLargeError is a read that ended because the tree it had parsed
+// would have passed ReadOptions.MaxHeaderBytes.
+type HeaderTooLargeError = fileparse.HeaderTooLargeError
+
+// ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
+// matches with errors.Is. It is filereader.ErrHeaderTooLarge.
+var ErrHeaderTooLarge = fileparse.ErrHeaderTooLarge
+
 // UndefinedLength is the Value Length 0xFFFFFFFF, which says an element is
 // closed by a delimiter rather than measured (PS3.5 7.1).
 const UndefinedLength uint32 = fileparse.UndefinedLength

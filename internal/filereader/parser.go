@@ -53,6 +53,9 @@ type Reader struct {
 	// has thousands.
 	orderViolations int
 
+	// held is what ReadOptions.MaxHeaderBytes has counted so far.
+	held int64
+
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
 
@@ -146,6 +149,23 @@ type ReadOptions struct {
 	// to the maximum.
 	MaxValueLength uint32
 
+	// MaxHeaderBytes bounds what the whole parsed tree holds, which
+	// MaxValueLength does not: it bounds each value, and a sequence of a
+	// million items, each within it, still fills memory. The read counts
+	// ElementCost bytes for each data element and ItemCost for each sequence
+	// item, at any depth, and the bytes of each value it holds in memory;
+	// when the count would pass this, the read ends with a
+	// *HeaderTooLargeError, before the value that would pass it is
+	// allocated. A value SkipBulkData leaves in the file costs its element
+	// and nothing more.
+	//
+	// The count is a bound on the tree, within a small factor of what it
+	// takes, and not an exact measure. Read with SkipBulkData, it is how
+	// large a header may be, and with both options memory stays within
+	// about MaxHeaderBytes however the file is built. Zero is no bound, as
+	// before it existed.
+	MaxHeaderBytes int64
+
 	// Logger is where the read logs, and everything it calls: the
 	// character set decisions and the validation run as GetDataset builds
 	// the data set, later, for the File it returns. Nothing the read
@@ -165,6 +185,52 @@ type ReadOptions struct {
 // logger is where this reader logs: its read's logger, or config.Logger.
 func (dfr *Reader) logger() *slog.Logger {
 	return config.LoggerFromContext(dfr.ctx)
+}
+
+// ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
+// data element and for a sequence item, besides the bytes of its value.
+const (
+	ElementCost = 64
+	ItemCost    = 32
+)
+
+// ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
+// matches with errors.Is.
+var ErrHeaderTooLarge = errors.New("header is larger than the read allows")
+
+// HeaderTooLargeError is a read that ended because what it had parsed would
+// have passed ReadOptions.MaxHeaderBytes. Nothing of the file's values is in
+// it.
+type HeaderTooLargeError struct {
+	// Tag is the element the read had reached.
+	Tag tag.Tag
+	// Offset is where that element's tag begins.
+	Offset int64
+	// Max is the maximum the read was given.
+	Max int64
+}
+
+// Error says where the read stopped.
+func (e *HeaderTooLargeError) Error() string {
+	return fmt.Sprintf("the header is larger than the %d bytes this read holds; it ended at %s, offset %d",
+		e.Max, e.Tag.String(), e.Offset)
+}
+
+// Is makes the error match ErrHeaderTooLarge.
+func (e *HeaderTooLargeError) Is(target error) bool { return target == ErrHeaderTooLarge }
+
+// charge adds n to what the read holds and refuses it when that is more than
+// ReadOptions.MaxHeaderBytes.
+func (dfr *Reader) charge(t tag.Tag, n, offset int64) error {
+	limit := dfr.options.MaxHeaderBytes
+	if limit <= 0 {
+		return nil
+	}
+	dfr.held += n
+	if dfr.held > limit {
+		return &HeaderTooLargeError{Tag: t, Offset: offset, Max: limit}
+	}
+	return nil
 }
 
 // ErrValueTooLong is what a read refused by ReadOptions.MaxValueLength
@@ -603,6 +669,10 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		return element, nil
 	}
 
+	if err := dfr.charge(tagValue, ElementCost, start); err != nil {
+		return nil, err
+	}
+
 	// Set when this element turns out to be implicitly encoded despite the data
 	// set declaring explicit VR, so its nested items are parsed the same way.
 	elementIsImplicit := false
@@ -795,6 +865,9 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			}
 			element.ValueSkipped = true
 			return element, nil
+		}
+		if err := dfr.charge(element.Tag, int64(element.Length), start); err != nil {
+			return nil, err
 		}
 		value, err := dfr.readValue(element.Length)
 		if err != nil {
@@ -1105,6 +1178,9 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			// Where the item tag started, which is 8 bytes back: 4 for the tag
 			// and 4 for the length that readItemHeader has already consumed.
 			itemStart := dfr.position - 8
+			if err := dfr.charge(marker.tag, ItemCost, itemStart); err != nil {
+				return nil, 0, err
+			}
 
 			// An item whose declared body runs past the end of its sequence is
 			// still an item: its elements are all there, and only the length
@@ -1278,6 +1354,11 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 		}
 		if marker.length > 0 {
 			if err := dfr.checkValueLength(marker.length); err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if !dfr.options.SkipBulkData {
+			if err := dfr.charge(t, 8+int64(marker.length), start); err != nil {
 				return nil, nil, 0, err
 			}
 		}

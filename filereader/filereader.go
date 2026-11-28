@@ -58,6 +58,21 @@ type TagOrderViolation = fileparse.TagOrderViolation
 // matches with errors.Is.
 var ErrValueTooLong = fileparse.ErrValueTooLong
 
+// HeaderTooLargeError is a read that ended because the tree it had parsed
+// would have passed ReadOptions.MaxHeaderBytes.
+type HeaderTooLargeError = fileparse.HeaderTooLargeError
+
+// ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
+// matches with errors.Is.
+var ErrHeaderTooLarge = fileparse.ErrHeaderTooLarge
+
+// ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
+// data element and for a sequence item, besides the bytes of its value.
+const (
+	ElementCost = fileparse.ElementCost
+	ItemCost    = fileparse.ItemCost
+)
+
 // UndefinedLength is the DICOM sentinel value (0xFFFFFFFF) used in the Value
 // Length field to indicate that an element's extent is delimited by a
 // Sequence/Item Delimitation Item rather than stated up front. It is legal for
