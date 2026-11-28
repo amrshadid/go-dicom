@@ -152,6 +152,10 @@ def gen_uids(root, edition, out_path):
         if len(cells) < 4 or not re.match(r"^[0-9][0-9.]*$", cells[0]):
             continue
         value, name, keyword, kind = cells[0], cells[1], cells[2], cells[3]
+        if name in ("", "(Retired)") or not keyword:
+            # A retired UID the table keeps without a name, as it does for
+            # data elements: nothing to register it by.
+            continue
         retired = False
         if name.endswith(" (Retired)"):
             name, retired = name[: -len(" (Retired)")], True
