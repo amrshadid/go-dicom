@@ -324,7 +324,7 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 // data set with no Pixel Data is no risk. BurnedInRiskReason gives the cause
 // as a code.
 func BurnedInRisk(ds *dataset.Dataset) (risk bool, reason string) {
-	risk, code := BurnedInRiskReason(ds)
+	_, code := BurnedInRiskReason(ds)
 	const unsaid = "and Burned In Annotation (0028,0301) does not say there is none"
 	switch code {
 	case BurnedInNone:

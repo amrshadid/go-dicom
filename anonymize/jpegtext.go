@@ -32,13 +32,19 @@ import (
 // and not an empty result because an empty result would say there is no text.
 var ErrJPEGSegmentsNotSearched = errors.New("anonymize: the segments of this pixel data are not searched")
 
+// ErrJPEGSegmentOverlong is wrapped by the error RemoveJPEGText returns for a
+// frame with a table or header segment that declares more bytes than it
+// defines.
+var ErrJPEGSegmentOverlong = errors.New("anonymize: a JPEG table or header segment is longer than its contents")
+
 // JPEGSegment is a comment or application segment of one frame of JPEG data.
 type JPEGSegment struct {
 	// Frame is the frame the segment is in, counted from 0.
 	Frame int
 	// Marker is the marker's second byte: 0xFE for COM, 0xE0 to 0xEF for APP0
-	// to APP15, and 0 for the bytes after the end of the image, which the
-	// decoder does not read either.
+	// to APP15, 0xF0 to 0xFD for JPG0 to JPG13 (the extension markers, other
+	// than 0xF7 and 0xF8, which JPEG-LS uses), and 0 for the bytes after the
+	// end of the image, which the decoder does not read either.
 	Marker byte
 	// Offset is where the segment begins in the frame, at the first byte of
 	// the marker.
@@ -56,13 +62,16 @@ type JPEGSegment struct {
 	Kept bool
 }
 
-// Name is the segment's marker name: COM, APP0 to APP15, or "trailing data".
+// Name is the segment's marker name: COM, APP0 to APP15, JPG0 to JPG13, or
+// "trailing data".
 func (s JPEGSegment) Name() string {
 	switch {
 	case s.Marker == 0xFE:
 		return "COM"
 	case s.Marker >= 0xE0 && s.Marker <= 0xEF:
 		return fmt.Sprintf("APP%d", s.Marker-0xE0)
+	case isJPGn(s.Marker):
+		return fmt.Sprintf("JPG%d", s.Marker-0xF0)
 	}
 	return "trailing data"
 }
@@ -79,37 +88,121 @@ func jpegSyntax(ts string) bool {
 	return false
 }
 
-// jpegFrames returns the compressed frames of ds, or nil when its pixel data
-// is not one the segments are searched in and that is not a reason to refuse.
-func jpegFrames(ds *dataset.Dataset) ([][]byte, error) {
+// searchesSegments says whether ds's pixel data is one the segments are
+// searched in. It is false with no error for pixel data that has no segments
+// (native, RLE), and an error wrapping ErrJPEGSegmentsNotSearched for an
+// encapsulated syntax that is not searched.
+func searchesSegments(ds *dataset.Dataset) (bool, error) {
+	ts := ds.TransferSyntaxUID()
+	if jpegSyntax(ts) {
+		return true, nil
+	}
+	// RLE segments are packed samples and hold no text; native pixel data
+	// has no segments. Anything else that is encapsulated has some this
+	// does not read.
+	if ts == "" || !compress.IsEncapsulated(ts) || ts == compress.RLELossless {
+		return false, nil
+	}
+	return false, fmt.Errorf("%w: transfer syntax %s", ErrJPEGSegmentsNotSearched, ts)
+}
+
+// memoryFrames reads the frames of encapsulated Pixel Data held in memory,
+// one at a time, from where they lie in the value: the fragments are not
+// copied out ahead of the frame that is wanted.
+type memoryFrames struct {
+	raw    []byte
+	src    *bytes.Reader
+	ranges [][]encaps.Range
+	frames int
+}
+
+// read returns frame i, its fragments joined.
+func (m *memoryFrames) read(i int) ([]byte, error) {
+	if len(m.ranges[i]) == 1 {
+		// One fragment: the frame is where it lies in the value, which is
+		// read and not changed.
+		part := m.ranges[i][0]
+		return m.raw[part.Offset : part.Offset+part.Length : part.Offset+part.Length], nil
+	}
+	var frame []byte
+	for _, part := range m.ranges[i] {
+		at := len(frame)
+		frame = append(frame, make([]byte, part.Length)...)
+		if _, err := m.src.ReadAt(frame[at:], part.Offset); err != nil {
+			return nil, err
+		}
+	}
+	return frame, nil
+}
+
+// itemsOf finds the items of an encapsulated value, the Basic Offset Table
+// first, each as the bytes that follow its 8-byte header.
+func itemsOf(raw []byte) ([]encaps.Range, error) {
+	var items []encaps.Range
+	for at := 0; at+8 <= len(raw); {
+		group, element := binary.LittleEndian.Uint16(raw[at:]), binary.LittleEndian.Uint16(raw[at+2:])
+		if group != 0xFFFE || (element != 0xE000 && element != 0xE0DD) {
+			return nil, fmt.Errorf("(%04X,%04X) where an item should be, at offset %d", group, element, at)
+		}
+		if element == 0xE0DD {
+			break
+		}
+		length := int(binary.LittleEndian.Uint32(raw[at+4:]))
+		if length < 0 || at+8+length > len(raw) {
+			return nil, fmt.Errorf("the item at offset %d is %d bytes and runs past the value", at, length)
+		}
+		items = append(items, encaps.Range{Offset: int64(at + 8), Length: int64(length)})
+		at += 8 + length
+	}
+	return items, nil
+}
+
+// jpegFrameReader returns a reader of the compressed frames of ds, or nil
+// when its pixel data is not one the segments are searched in and that is
+// not a reason to refuse.
+func jpegFrameReader(ds *dataset.Dataset) (*memoryFrames, error) {
 	elem, ok := ds.Get(tag.New(0x7FE0, 0x0010))
 	if !ok {
 		return nil, nil
 	}
-	ts := ds.TransferSyntaxUID()
-	if !jpegSyntax(ts) {
-		// RLE segments are packed samples and hold no text; native pixel data
-		// has no segments. Anything else that is encapsulated has some this
-		// does not read.
-		if ts == "" || !compress.IsEncapsulated(ts) || ts == compress.RLELossless {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("%w: transfer syntax %s", ErrJPEGSegmentsNotSearched, ts)
+	if searched, err := searchesSegments(ds); err != nil || !searched {
+		return nil, err
 	}
 	raw, ok := elem.Bytes()
 	if !ok {
 		return nil, fmt.Errorf("anonymize: Pixel Data holds no bytes to search")
 	}
-	encData, err := encaps.NewParser(bytes.NewReader(raw), true).ParseEncapsulatedData()
+	ts := ds.TransferSyntaxUID()
+	items, err := itemsOf(raw)
 	if err != nil {
 		return nil, fmt.Errorf("anonymize: Pixel Data is not encapsulated as %s says: %w", ts, err)
 	}
 	frames := 0
 	if info, err := ds.GetPixelDataInfo(); err == nil {
 		frames = info.NumberOfFrames
-		encData.NumberOfFrames = frames
 	}
-	return encaps.Frames(encData, frames)
+	src := bytes.NewReader(raw)
+	ranges, err := encaps.FrameRanges(src, items, nil, frames)
+	if err != nil {
+		return nil, fmt.Errorf("anonymize: Pixel Data is not encapsulated as %s says: %w", ts, err)
+	}
+	return &memoryFrames{raw: raw, src: src, ranges: ranges, frames: len(ranges)}, nil
+}
+
+// jpegFrames returns the compressed frames of ds, or nil when its pixel data
+// is not one the segments are searched in and that is not a reason to refuse.
+func jpegFrames(ds *dataset.Dataset) ([][]byte, error) {
+	reader, err := jpegFrameReader(ds)
+	if err != nil || reader == nil {
+		return nil, err
+	}
+	frames := make([][]byte, reader.frames)
+	for i := range frames {
+		if frames[i], err = reader.read(i); err != nil {
+			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
+		}
+	}
+	return frames, nil
 }
 
 // JPEGSegmentText reads the comment and application segments of every frame
@@ -127,12 +220,16 @@ func JPEGSegmentText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("dataset is nil")
 	}
-	frames, err := jpegFrames(ds)
-	if err != nil {
+	reader, err := jpegFrameReader(ds)
+	if err != nil || reader == nil {
 		return nil, err
 	}
 	var out []JPEGSegment
-	for i, frame := range frames {
+	for i := 0; i < reader.frames; i++ {
+		frame, err := reader.read(i)
+		if err != nil {
+			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
+		}
 		parsed, err := scanJPEG(frame)
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
@@ -160,15 +257,23 @@ func JPEGSegmentText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 //     the text the full one does. Any other APP0, JFXX included, is removed.
 //   - APP14 holding Adobe is kept, cut to its 12 defined bytes, because its
 //     transform byte says whether three components are YCbCr or RGB.
-//   - APP8 holding mrfx in a JPEG-LS frame is kept, because it is the HP color
-//     transform extension: a decoder undoes the transform with it, and without
-//     it the samples come out as the transformed ones.
+//   - APP8 holding mrfx in a JPEG-LS frame is kept, cut to its 5 defined
+//     bytes, because it is the HP color transform extension: a decoder undoes
+//     the transform with it, and without it the samples come out as the
+//     transformed ones.
 //   - Every other APPn is removed: Exif and XMP (APP1), an ICC profile (APP2,
 //     which no decoder applies to the samples; DICOM carries the profile in
 //     ICC Profile (0028,2000)), SPIFF (APP8), Photoshop (APP13) and the rest
 //     hold metadata, not samples. A decoder that does not know a segment
 //     skips it by its length, which is the whole point of a segment.
-//   - Every COM is removed.
+//   - Every COM is removed, and so is every JPG0 to JPG13 extension marker
+//     segment (0xF0 to 0xFD, other than the 0xF7 and 0xF8 JPEG-LS uses).
+//
+// A frame whose table or header segments (DQT, DHT, DRI, SOF, SOS, and the
+// JPEG-LS preset parameters) are longer than what they define is refused
+// with an error wrapping [ErrJPEGSegmentOverlong], for the extra bytes are
+// room for text that a decoder does not read and that cannot be cut out
+// without rewriting the header.
 //
 // The data set is changed only when something is removed, and then only its
 // Pixel Data and Extended Offset Table; on an error it is left as it was.
@@ -178,36 +283,110 @@ func RemoveJPEGText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("dataset is nil")
 	}
-	frames, err := jpegFrames(ds)
-	if err != nil || len(frames) == 0 {
+	reader, err := jpegFrameReader(ds)
+	if err != nil || reader == nil {
 		return nil, err
 	}
+	return removeJPEGText(ds, reader.frames, reader.read)
+}
+
+// RemoveJPEGTextFrom is RemoveJPEGText for a data set that does not hold its
+// Pixel Data: it was read with filereader.ReadOptions.SkipBulkData and
+// filereader.DICOMFile.GetDatasetWithValuesInFile, and frames
+// (filereader.DICOMFile.FrameReader) reads each compressed frame from the
+// file. A frame is read, cleaned and put in its place before the next is
+// read, so beside the result, which is the image as one encapsulated value,
+// memory holds one frame and its copy, not the fragments, the frames and the
+// cleaned frames at once as holding the image does. The Pixel Data is read
+// twice, once to find what to remove and once to write it, so that a frame
+// that needs nothing removed costs no memory at all.
+//
+// It removes, keeps, reports and refuses what RemoveJPEGText does. When
+// nothing is removed the data set is not changed, and its Pixel Data is still
+// in the file.
+func RemoveJPEGTextFrom(ds *dataset.Dataset, frames dataset.FrameReader) ([]JPEGSegment, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("dataset is nil")
+	}
+	if frames == nil {
+		return nil, fmt.Errorf("anonymize: no frames to read")
+	}
+	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
+		return nil, nil
+	}
+	if searched, err := searchesSegments(ds); err != nil || !searched {
+		return nil, err
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil, fmt.Errorf("anonymize: the image's attributes: %w", err)
+	}
+	return removeJPEGText(ds, info.NumberOfFrames, frames.ReadFrame)
+}
+
+// removeJPEGText cleans count frames, read one at a time by read, and
+// replaces ds's Pixel Data with the result when anything changed.
+func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, error)) ([]JPEGSegment, error) {
 	var report []JPEGSegment
 	changed := false
-	cleaned := make([][]byte, len(frames))
-	for i, frame := range frames {
+	// The size of the encapsulated value: its Basic Offset Table and an item
+	// for each frame, padded to an even length.
+	sizes := make([]int, count)
+	var scratch []byte
+	for i := range sizes {
+		frame, err := read(i)
+		if err != nil {
+			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
+		}
 		parsed, err := scanJPEG(frame)
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
 		}
-		out, segments := parsed.clean(frame, i)
+		if len(parsed.overlong) > 0 {
+			return nil, fmt.Errorf("%w: frame %d: %s", ErrJPEGSegmentOverlong, i, strings.Join(parsed.overlong, "; "))
+		}
+		out, segments := parsed.cleanInto(scratch[:0], frame, i)
+		scratch = out
 		report = append(report, segments...)
 		if !bytes.Equal(out, frame) {
 			changed = true
 		}
-		cleaned[i] = out
+		sizes[i] = len(out) + len(out)%2
 	}
 	if !changed {
 		return report, nil
 	}
-	for i := range cleaned {
-		if len(cleaned[i])%2 == 1 {
-			cleaned[i] = append(append([]byte{}, cleaned[i]...), 0x00)
+
+	total := 8 + 4*count
+	offsets := make([]uint32, count)
+	for i, size := range sizes {
+		if uint64(total-8-4*count) > 0xFFFFFFFF {
+			return nil, fmt.Errorf("anonymize: encapsulating the cleaned frames: total data size exceeds 32-bit limit")
 		}
+		offsets[i] = uint32(total - 8 - 4*count)
+		total += 8 + size
 	}
-	value, err := compress.EncapsulateFrames(cleaned, 1, true)
-	if err != nil {
-		return nil, fmt.Errorf("anonymize: encapsulating the cleaned frames: %w", err)
+	value := make([]byte, 0, total)
+	value = append(value, 0xFE, 0xFF, 0x00, 0xE0)
+	value = binary.LittleEndian.AppendUint32(value, uint32(4*count))
+	for _, offset := range offsets {
+		value = binary.LittleEndian.AppendUint32(value, offset)
+	}
+	for i := range sizes {
+		frame, err := read(i)
+		if err != nil {
+			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
+		}
+		parsed, err := scanJPEG(frame)
+		if err != nil {
+			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
+		}
+		value = append(value, 0xFE, 0xFF, 0x00, 0xE0)
+		value = binary.LittleEndian.AppendUint32(value, uint32(sizes[i]))
+		value, _ = parsed.cleanInto(value, frame, i)
+		if len(value)%2 == 1 {
+			value = append(value, 0x00)
+		}
 	}
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, _ := ds.Get(pixelData)
@@ -246,6 +425,66 @@ type jpegScan struct {
 	eoi int
 	// ls is set for JPEG-LS, which a start-of-frame of 0xF7 says.
 	ls bool
+	// overlong describes the table and header segments that declare more
+	// bytes than they define.
+	overlong []string
+}
+
+// definedLength is how many bytes of payload a table or header segment
+// defines, and false for one whose layout is not checked or that is cut short.
+func definedLength(marker byte, payload []byte) (int, bool) {
+	switch {
+	case marker == 0xDD: // DRI
+		return 2, true
+	case marker == 0xDA: // SOS: Ns, a pair for each component, Ss, Se, Ah/Al
+		if len(payload) < 1 {
+			return 0, false
+		}
+		return 1 + 2*int(payload[0]) + 3, true
+	case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC, marker == 0xF7:
+		// SOF: P, Y, X, Nf, and three bytes for each component.
+		if len(payload) < 6 {
+			return 0, false
+		}
+		return 6 + 3*int(payload[5]), true
+	case marker == 0xDB: // DQT: Pq/Tq and 64 entries of one or two bytes, repeated
+		// What does not make a whole table is not defined: the walk stops
+		// at the first byte that is not a table's first, or whose table does
+		// not fit.
+		at := 0
+		for at < len(payload) {
+			precision, id := payload[at]>>4, payload[at]&0x0F
+			if precision > 1 || id > 3 {
+				break
+			}
+			size := 1 + 64*(1+int(precision))
+			if at+size > len(payload) {
+				break
+			}
+			at += size
+		}
+		return at, true
+	case marker == 0xC4: // DHT: Tc/Th, 16 counts and that many values, repeated
+		at := 0
+		for at < len(payload) {
+			class, id := payload[at]>>4, payload[at]&0x0F
+			if class > 1 || id > 3 || at+17 > len(payload) {
+				break
+			}
+			values := 0
+			for _, count := range payload[at+1 : at+17] {
+				values += int(count)
+			}
+			if at+17+values > len(payload) {
+				break
+			}
+			at += 17 + values
+		}
+		return at, true
+	case marker == 0xF8 && len(payload) >= 1 && payload[0] == 1: // LSE preset coding parameters
+		return 11, true
+	}
+	return 0, false
 }
 
 // scanJPEG walks a frame's markers: each segment by its length, and the
@@ -322,6 +561,10 @@ func scanJPEG(frame []byte) (*jpegScan, error) {
 			return nil, fmt.Errorf("the segment at offset %d declares %d bytes and the frame has %d left",
 				pos, length, n-pos-2)
 		}
+		if want, ok := definedLength(m, frame[pos+4:pos+2+length]); ok && want < length-2 {
+			scan.overlong = append(scan.overlong, fmt.Sprintf("the segment 0xFF%02X at offset %d holds %d bytes and defines %d",
+				m, pos, length-2, want))
+		}
 		scan.segments = append(scan.segments, jpegSegment{marker: m, start: pos, end: pos + 2 + length})
 		if m == 0xF7 {
 			scan.ls = true
@@ -333,7 +576,17 @@ func scanJPEG(frame []byte) (*jpegScan, error) {
 }
 
 // isText says whether a segment is one this package searches for text.
-func (s jpegSegment) isText() bool { return s.marker == 0xFE || (s.marker >= 0xE0 && s.marker <= 0xEF) }
+func (s jpegSegment) isText() bool {
+	return s.marker == 0xFE || (s.marker >= 0xE0 && s.marker <= 0xEF) || isJPGn(s.marker)
+}
+
+// isJPGn says whether a marker is one of the JPEG extension markers JPG0 to
+// JPG13, which a decoder skips by their length and which hold whatever their
+// writer put there. 0xF7 and 0xF8 are not among them: JPEG-LS uses them for
+// its frame header (SOF55) and its preset parameters (LSE).
+func isJPGn(marker byte) bool {
+	return marker >= 0xF0 && marker <= 0xFD && marker != 0xF7 && marker != 0xF8
+}
 
 // trailing returns the bytes after the end-of-image marker that are not the
 // pad byte, or nil.
@@ -408,11 +661,11 @@ func segmentText(marker byte, data []byte) string {
 	return strings.Join(runs, " ")
 }
 
-// clean returns the frame without the segments a decoder does not need, and
-// the report of what was removed and kept.
-func (p *jpegScan) clean(frame []byte, index int) ([]byte, []JPEGSegment) {
+// cleanInto appends the frame, without the segments a decoder does not need,
+// to out, and returns it with the report. A caller that has room for it, or
+// reuses one buffer for every frame, allocates nothing.
+func (p *jpegScan) cleanInto(out, frame []byte, index int) ([]byte, []JPEGSegment) {
 	var report []JPEGSegment
-	out := make([]byte, 0, len(frame))
 	at := 0
 	for _, s := range p.segments {
 		if !s.isText() {
@@ -465,7 +718,12 @@ func (p *jpegScan) keepSegment(s jpegSegment, payload []byte) (keep bool, replac
 		}
 		return true, append([]byte{0xFF, 0xEE, 0, 14}, payload[:12]...)
 	case s.marker == 0xE8 && p.ls && bytes.HasPrefix(payload, []byte("mrfx")):
-		return true, nil
+		// "mrfx" and the one byte that names the transform: the 5 bytes
+		// that are defined.
+		if len(payload) <= 5 {
+			return true, nil
+		}
+		return true, append([]byte{0xFF, 0xE8, 0, 7}, payload[:5]...)
 	}
 	return false, nil
 }

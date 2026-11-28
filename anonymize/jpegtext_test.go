@@ -70,7 +70,7 @@ func writeDICOM(t *testing.T, ds *dataset.Dataset, path string) {
 }
 
 // setFrames replaces a data set's encapsulated Pixel Data with the frames.
-func setFrames(t *testing.T, ds *dataset.Dataset, frames [][]byte) {
+func setFrames(t testing.TB, ds *dataset.Dataset, frames [][]byte) {
 	t.Helper()
 	for i := range frames {
 		if len(frames[i])%2 == 1 {
@@ -134,7 +134,7 @@ func injectText(t *testing.T, frame []byte) []byte {
 }
 
 // frameBytes returns the frames of a data set, copied.
-func frameBytes(t *testing.T, ds *dataset.Dataset) [][]byte {
+func frameBytes(t testing.TB, ds *dataset.Dataset) [][]byte {
 	t.Helper()
 	frames, err := jpegFrames(ds)
 	if err != nil {
