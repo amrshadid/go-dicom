@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 )
@@ -39,8 +40,9 @@ type StoreStreamRequest struct {
 	// Message ID (0000,1031) of the C-STORE-RQ (PS3.7 9.1.1.1 and 9.3.1.1).
 	// A C-STORE sent as a sub-operation of a C-MOVE carries who asked for the
 	// move and the Message ID of its C-MOVE-RQ, so that the destination can
-	// tell which move the instance belongs to. Each is put in the command only
-	// when it is set: an empty title and a message ID of 0 leave them out.
+	// tell which move the instance belongs to. They are a pair: with a title
+	// the message ID is sent too, even when it is 0, which is a Message ID
+	// like any other. With no title, a message ID of 0 leaves both out.
 	MoveOriginatorAETitle   string
 	MoveOriginatorMessageID uint16
 }
@@ -105,12 +107,7 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 
 	messageID := s.nextMessageID()
 	command := BuildCStoreRQ(messageID, req.SOPClassUID, req.SOPInstanceUID, PriorityMedium)
-	if req.MoveOriginatorAETitle != "" {
-		addAEElement(command, tagMoveOriginatorAE, req.MoveOriginatorAETitle)
-	}
-	if req.MoveOriginatorMessageID != 0 {
-		addUSElement(command, tagMoveOriginatorMessageID, req.MoveOriginatorMessageID)
-	}
+	addMoveOriginator(command, req)
 	cmdBytes, err := EncodeCommandDataset(command)
 	if err != nil {
 		return 0, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
@@ -328,4 +325,16 @@ func StoreStreamRequestFromFile(r io.ReaderAt, size int64) (StoreStreamRequest, 
 		TransferSyntaxUID: meta.TransferSyntaxUID,
 		DataSet:           io.NewSectionReader(r, df.DataSetOffset, size-df.DataSetOffset),
 	}, nil
+}
+
+// addMoveOriginator puts the request's Move Originator in a C-STORE-RQ: the
+// title when there is one, and the message ID with it, or alone when it is
+// not 0.
+func addMoveOriginator(command *dataset.Dataset, req StoreStreamRequest) {
+	if req.MoveOriginatorAETitle != "" {
+		addAEElement(command, tagMoveOriginatorAE, req.MoveOriginatorAETitle)
+	}
+	if req.MoveOriginatorAETitle != "" || req.MoveOriginatorMessageID != 0 {
+		addUSElement(command, tagMoveOriginatorMessageID, req.MoveOriginatorMessageID)
+	}
 }
