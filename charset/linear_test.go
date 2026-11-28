@@ -39,23 +39,35 @@ var multiSets = func() []string {
 	return sets
 }()
 
-// TestEncodeMixedTextIsLinear: 64 KB of text that needs several character
-// sets encoded in well under a second. Searching for the longest encodable
-// prefix by encoding every prefix took 83 s for it.
+// TestEncodeMixedTextIsLinear: text that needs several character sets
+// encodes in time that follows its length. Searching for the longest
+// encodable prefix by encoding every prefix took 83 s for 64 KB; trying the
+// rest of the text first for each run was still quadratic in the runs.
+// What is compared is the growth, not a time, so a slow machine passes.
 func TestEncodeMixedTextIsLinear(t *testing.T) {
-	// The long single-set stretch is the worst case: every prefix of it
-	// encodes.
-	text := "Müller^" + strings.Repeat("山田太郎", 2500) + mixedText(32<<10, 1) + strings.Repeat("Дельта", 1500)
-	start := time.Now()
-	out, err := charset.EncodeString(text, multiSets)
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatal(err)
+	// A long single-set stretch, where every prefix encodes, and text that
+	// changes set often, where the runs are many.
+	text := func(n int) string {
+		return "Müller^" + strings.Repeat("山田太郎", n/64) + mixedText(n/2, 1) + strings.Repeat("Дельта", n/96)
 	}
-	if elapsed > time.Second {
-		t.Errorf("encoding %d bytes in several sets took %v", len(text), elapsed)
+	best := func(s string) time.Duration {
+		fastest := time.Hour
+		for range 3 {
+			start := time.Now()
+			if _, err := charset.EncodeString(s, multiSets); err != nil {
+				t.Fatal(err)
+			}
+			fastest = min(fastest, time.Since(start))
+		}
+		return fastest
 	}
-	_ = out
+	small, large := text(64<<10), text(512<<10)
+	ratio := float64(best(large)) / float64(max(best(small), time.Microsecond))
+	t.Logf("encode: %d bytes, then %d bytes took %.1f times as long", len(small), len(large), ratio)
+	// Eight times the text: about 8 when linear, about 64 when quadratic.
+	if ratio > 24 {
+		t.Errorf("8 times the text took %.0f times as long; the encode is not linear", ratio)
+	}
 }
 
 // TestDecodeMixedTextIsLinear: the same value decodes in time that follows
@@ -79,9 +91,6 @@ func TestDecodeMixedTextIsLinear(t *testing.T) {
 			fastest = min(fastest, time.Since(start))
 		}
 		return fastest
-	}
-	if limit := 5 * time.Second; best(large) > limit {
-		t.Errorf("decoding %d bytes took %v", len(large), best(large))
 	}
 	// 16 times the bytes should cost nowhere near 16 times 16 the time.
 	ratio := float64(best(large)) / float64(max(best(small), time.Microsecond))

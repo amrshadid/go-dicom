@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/errors"
@@ -124,10 +125,11 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 	for i, name := range encodings {
 		encoders[i] = getEncoder(name)
 	}
+	known := make([]map[rune]bool, len(encoders))
 
 	for at < len(runes) {
 		// Find the longest substring that can be encoded with any encoding
-		encoded, usedEncoding, consumed := longestEncodable(runes[at:], encodings, encoders)
+		encoded, usedEncoding, consumed := longestEncodableWith(runes[at:], encodings, encoders, known)
 		if consumed == 0 {
 			// Can't encode any part - fail
 			// Counted against what is left once it has been read as runes,
@@ -181,37 +183,55 @@ func findLongestEncodable(s string, encodings []string) (encoded []byte, name st
 // Where two encodings reach the same length the earlier one is used.
 //
 // A prefix encodes with an encoding exactly when each of its runes does, so
-// the longest one ends before the first rune the encoding cannot write. That
-// is found by trying the whole text, which is all one set often covers, and
-// otherwise by trying one rune at a time; the prefix is then encoded once.
+// the longest one ends before the first rune the encoding cannot write. Each
+// encoding is walked rune by rune only that far, and the prefix chosen is
+// encoded once. Nothing looks past the longest prefix, so each run costs its
+// own length for each set and the whole text is linear: trying the rest of
+// the text first, as a shortcut, made text that changes set often quadratic.
 func longestEncodable(runes []rune, encodings []string, encoders []*encoding.Encoder) (encoded []byte, name string, consumed int) {
+	return longestEncodableWith(runes, encodings, encoders, make([]map[rune]bool, len(encoders)))
+}
+
+// longestEncodableWith is longestEncodable with a cache per encoding of
+// whether a rune encodes, kept by the caller across the runs of one value,
+// so that a rune the text repeats is tried once.
+func longestEncodableWith(runes []rune, encodings []string, encoders []*encoding.Encoder, known []map[rune]bool) (encoded []byte, name string, consumed int) {
+	best := -1
+	var one [utf8.UTFMax]byte
 	for i, encoder := range encoders {
 		if encoder == nil {
 			continue
 		}
-		whole, err := encoder.Bytes([]byte(string(runes)))
-		if err == nil {
-			if len(runes) > consumed {
-				return whole, encodings[i], len(runes)
-			}
-			continue
+		if known[i] == nil {
+			known[i] = make(map[rune]bool)
 		}
 		n := 0
 		for n < len(runes) {
-			if _, err := encoder.Bytes([]byte(string(runes[n]))); err != nil {
+			r := runes[n]
+			ok, seen := known[i][r]
+			if !seen {
+				_, err := encoder.Bytes(one[:utf8.EncodeRune(one[:], r)])
+				ok = err == nil
+				known[i][r] = ok
+			}
+			if !ok {
 				break
 			}
 			n++
 		}
 		if n > consumed {
-			prefix, err := encoder.Bytes([]byte(string(runes[:n])))
-			if err != nil {
-				continue
-			}
-			encoded, name, consumed = prefix, encodings[i], n
+			best, consumed = i, n
 		}
 	}
-	return encoded, name, consumed
+	if best < 0 {
+		return nil, "", 0
+	}
+	prefix, err := encoders[best].Bytes([]byte(string(runes[:consumed])))
+	if err != nil {
+		// Not expected, since each rune encoded alone; nothing is claimed.
+		return nil, "", 0
+	}
+	return prefix, encodings[best], consumed
 }
 
 // handleEncodingError handles encoding errors based on validation mode.
