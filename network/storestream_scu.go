@@ -117,6 +117,11 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 		return 0, fmt.Errorf("network: reading the data set to send: %w", source.err)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			// A message cut off partway cannot be finished or followed by
+			// another, so the connection is over.
+			_ = assoc.transport.Close()
+		}
 		return 0, fmt.Errorf("failed to send C-STORE-RQ: %w", err)
 	}
 

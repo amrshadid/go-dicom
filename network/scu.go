@@ -179,6 +179,7 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	// long as it ran, forever with context.Background (#206): the response to
 	// the request has ARTIM, and each PDU after it DIMSETimeout.
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	transport.observe(s.config.Events, s.ownLog)
 	s.association = NewAssociation(transport)
@@ -207,6 +208,7 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	s.slots = newOperationSlots(window)
 	s.association.setMaxDataSetSize(s.config.Network.MaxDataSetSize)
 	transport.SetReadTimeout(s.config.Network.DIMSETimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 
 	return nil
 }

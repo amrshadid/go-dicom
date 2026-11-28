@@ -58,6 +58,13 @@ type NetworkConfig struct {
 	// NetworkTimeout is the timeout for establishing TCP connections.
 	NetworkTimeout time.Duration
 
+	// WriteTimeout is how long each PDU has to be written to the peer. A
+	// peer that stops reading fills the connection's buffers and holds the
+	// write for as long as it likes; with this set the write fails instead.
+	// When the context of the call has a deadline too, the earlier of the two
+	// applies. Zero, the default, is no bound.
+	WriteTimeout time.Duration
+
 	// JPEGQuality allows an image to be sent as JPEG Baseline or JPEG
 	// Extended, at this quality from 1 to 100, when that is the only syntax
 	// the peer accepts for it. Both are lossy, so nothing is sent that way

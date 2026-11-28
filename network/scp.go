@@ -320,6 +320,7 @@ func (s *SCP) Close() error {
 func (s *SCP) rejectOverLimit(ctx context.Context, transport *Transport) {
 	defer transport.Close()
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 
 	// Only an A-ASSOCIATE-RQ can be answered with an A-ASSOCIATE-RJ; anything
@@ -362,6 +363,7 @@ func (s *SCP) rejectAndAwaitClose(ctx context.Context, assoc *Association, trans
 		return
 	}
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	_, _ = transport.ReadPDU(ctx)
 }
@@ -433,6 +435,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// ARTIM runs from the accepted connection to the A-ASSOCIATE-RQ, and
 	// closes the connection when it expires (PS3.8 9.1.5, AE-5 and AA-2).
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	// The only PDU due is an A-ASSOCIATE-RQ, which has its own bound. A
 	// P-DATA-TF sent in its place is not read past the Maximum Length this
@@ -518,6 +521,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// Each PDU of the association has DIMSETimeout to arrive, so a peer that
 	// goes quiet, or stops partway through a PDU, gives up its slot.
 	transport.SetReadTimeout(s.config.Network.DIMSETimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	s.handleAssociation(ctx, assoc, handler, transport, rq)
 }
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,7 +17,17 @@ type Transport struct {
 	conn       net.Conn
 	mu         sync.Mutex
 	maxPDUSize uint32
-	closed     bool
+
+	// closed is atomic so that Close can end a connection a blocked write is
+	// holding, without waiting for the write to finish.
+	closed atomic.Bool
+
+	// writing serializes writes, as a channel of one so that a caller waiting
+	// to write can give up when its context ends. mu is not held across a
+	// write, so what needs mu is never behind one.
+	writing      chan struct{}
+	writeOnce    sync.Once
+	writeTimeout atomic.Int64
 
 	// receiveLimit is the Maximum Length this side advertised, which bounds
 	// each P-DATA-TF it reads (#208). Zero is no bound.
@@ -72,11 +83,14 @@ const abortLinger = time.Second
 func (t *Transport) closeAfterPeer(ctx context.Context) error {
 	t.mu.Lock()
 	wait := min(t.closeWait, abortLinger)
-	if t.closed || wait <= 0 || ctx.Err() != nil {
+	if t.closed.Load() || wait <= 0 || ctx.Err() != nil {
 		t.mu.Unlock()
 		return t.Close()
 	}
-	t.closed = true
+	if !t.closed.CompareAndSwap(false, true) {
+		t.mu.Unlock()
+		return nil
+	}
 	conn, obs := t.conn, t.obs
 	t.mu.Unlock()
 	if obs != nil {
@@ -160,12 +174,39 @@ func (t *Transport) writeAbort(ctx context.Context, pdu *AbortPDU, local *LocalA
 	return nil
 }
 
-// writePDU encodes and sends a PDU, and returns the bytes it sent.
-func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// SetWriteTimeout bounds how long each PDU may take to write, whatever the
+// caller's context; when the context has a deadline too, the earlier one
+// applies. Zero or less removes the bound.
+func (t *Transport) SetWriteTimeout(d time.Duration) {
+	t.writeTimeout.Store(int64(d))
+}
 
-	if t.closed {
+// writeLock waits for the write turn, or for ctx to end.
+func (t *Transport) writeLock(ctx context.Context) error {
+	t.writeOnce.Do(func() { t.writing = make(chan struct{}, 1) })
+	select {
+	case t.writing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return NewCommunicationError("WRITE", "gave up waiting to write", ctx.Err())
+	}
+}
+
+func (t *Transport) writeUnlock() { <-t.writing }
+
+// writePDU encodes and sends a PDU, and returns the bytes it sent.
+//
+// A write blocked on a peer that does not read is ended by its context, by
+// the write timeout, or by Close, none of which wait for the write: the
+// context's end moves the connection's write deadline into the past, from
+// outside the write turn.
+func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
+	if err := t.writeLock(ctx); err != nil {
+		return nil, err
+	}
+	defer t.writeUnlock()
+
+	if t.closed.Load() {
 		return nil, NewCommunicationError("CLOSED", "transport is closed", nil)
 	}
 
@@ -180,12 +221,24 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 	if ctxDeadline, ok := ctx.Deadline(); ok {
 		deadline = ctxDeadline
 	}
+	if d := time.Duration(t.writeTimeout.Load()); d > 0 {
+		if limit := time.Now().Add(d); deadline.IsZero() || limit.Before(deadline) {
+			deadline = limit
+		}
+	}
 	if err := t.conn.SetWriteDeadline(deadline); err != nil {
 		return nil, NewCommunicationError("DEADLINE", "failed to set write deadline", err)
 	}
+	// A deadline alone does not end a write when the context is canceled
+	// before it.
+	stop := context.AfterFunc(ctx, func() { _ = t.conn.SetWriteDeadline(time.Unix(1, 0)) })
+	defer stop()
 
 	_, err = t.conn.Write(data)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, NewCommunicationError("WRITE", "write ended by its context", ctxErr)
+		}
 		// errors.As rather than a type assertion, for the same reason as in
 		// ReadPDU: a wrapped network error does not satisfy the assertion, so a
 		// write that timed out was reported as a generic write failure.
@@ -203,10 +256,9 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// Under the lock: Shutdown closes a transport from another goroutine.
 	t.mu.Lock()
-	closed := t.closed
 	timeout := t.readTimeout
 	t.mu.Unlock()
-	if closed {
+	if t.closed.Load() {
 		return nil, NewCommunicationError("CLOSED", "transport is closed", nil)
 	}
 
@@ -339,21 +391,18 @@ func (t *Transport) MaxPDUSize() uint32 {
 	return t.maxPDUSize
 }
 
-// Close closes the underlying TCP connection.
+// Close closes the underlying TCP connection. It does not wait for a write
+// in progress: closing the connection is what ends it.
 func (t *Transport) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.closed {
+	if !t.closed.CompareAndSwap(false, true) {
 		return nil
 	}
-	t.closed = true
 	err := t.conn.Close()
-	if o := t.obs; o != nil {
-		// Not under the lock a handler might want.
-		t.mu.Unlock()
+	t.mu.Lock()
+	o := t.obs
+	t.mu.Unlock()
+	if o != nil {
 		o.emit(o.event(EVTConnClose))
-		t.mu.Lock()
 	}
 	return err
 }
@@ -370,9 +419,7 @@ func (t *Transport) RemoteAddr() net.Addr {
 
 // IsClosed returns whether the transport has been closed.
 func (t *Transport) IsClosed() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.closed
+	return t.closed.Load()
 }
 
 // Listener wraps a TCP listener for accepting DICOM associations.
