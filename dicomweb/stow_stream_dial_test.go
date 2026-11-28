@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -33,7 +32,10 @@ func TestStoreStreamReportsTheDialError(t *testing.T) {
 	if strings.Contains(err.Error(), "closed pipe") {
 		t.Errorf("the error hides the request's failure: %v", err)
 	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Errorf("the error is %v; want the refused connection", err)
+	// The refusal's errno differs by system (WSAECONNREFUSED on Windows), so
+	// what is checked is that the dial's own error came back.
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "dial" {
+		t.Errorf("the error is %v; want the failed dial", err)
 	}
 }
