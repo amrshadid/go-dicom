@@ -36,12 +36,56 @@ type Options struct {
 	// It is asked about every element but Specific Character Set and group
 	// lengths, which are never keys, including elements with no value.
 	Skip func(parent tag.Tag, key *dataelem.DataElement) bool
+
+	// CombinedDateTime is set when the peer and this side have agreed by
+	// Extended Negotiation to combined datetime matching (PS3.4 C.5.1.1.4
+	// and C.2.2.2.5.4). A pair of keys of VR DA and TM, in one data set of the
+	// query and both ranges of the same form, "a-b", "-a" or "a-", is then
+	// matched as one datetime range: a Study Date of 20060705-20060707 and a
+	// Study Time of 1000-1800 are the period from July 5 at 10:00 until July
+	// 7 at 18:00, and not the hours 10:00 to 18:00 of each of the three days.
+	// The pairs are the date and time attributes the standard names together:
+	// Study, Series, Acquisition, Content, Instance Creation, Scheduled
+	// Procedure Step Start and End, and Performed Procedure Step Start and End.
+	//
+	// Without it, which is the zero value and the default of every service
+	// before it is negotiated, each is matched alone. The timezone adjustment
+	// of C.2.2.2.5.4, from Timezone Offset From UTC (0008,0201), is the
+	// application's to make to the values it gives.
+	CombinedDateTime bool
 }
 
 // Identifier is a query identifier read once to be matched against many
 // candidates. It is safe for concurrent use.
 type Identifier struct {
 	keys []key
+	// universal are the keys that select nothing and are answered with their
+	// values: Keys lists them, and matching does not look at them.
+	universal []key
+	// pairs are the date and time keys matched as one range, when the
+	// options ask for it.
+	pairs []datePair
+}
+
+// datePair is a date key and the time key paired with it, matched together.
+type datePair struct {
+	date, clock tag.Tag
+	dateText    string
+	timeText    string
+}
+
+// datePairs are the date and time attributes PS3.4 names as pairs, which are
+// matched as one range under combined datetime matching (C.2.2.2.5.4).
+var datePairs = [][2]tag.Tag{
+	{tag.New(0x0008, 0x0012), tag.New(0x0008, 0x0013)}, // Instance Creation
+	{tag.New(0x0008, 0x0020), tag.New(0x0008, 0x0030)}, // Study
+	{tag.New(0x0008, 0x0021), tag.New(0x0008, 0x0031)}, // Series
+	{tag.New(0x0008, 0x0022), tag.New(0x0008, 0x0032)}, // Acquisition
+	{tag.New(0x0008, 0x0023), tag.New(0x0008, 0x0033)}, // Content
+	{tag.New(0x0040, 0x0002), tag.New(0x0040, 0x0003)}, // Scheduled Procedure Step Start
+	{tag.New(0x0040, 0x0004), tag.New(0x0040, 0x0005)}, // Scheduled Procedure Step End
+	{tag.New(0x0040, 0x0244), tag.New(0x0040, 0x0245)}, // Performed Procedure Step Start
+	{tag.New(0x0040, 0x0250), tag.New(0x0040, 0x0251)}, // Performed Procedure Step End
 }
 
 // key is one key of a query that selects something: universal keys select
@@ -60,6 +104,10 @@ type key struct {
 	// item is the identifier of a sequence key's item (C.2.2.2.6); nil for
 	// any other key.
 	item *Identifier
+
+	// pairedWith is the tag of the key this one is matched together with as
+	// one datetime range, zero for a key matched alone.
+	pairedWith tag.Tag
 }
 
 // emptyValueVRs are the VRs for which a value of "" asks for the candidates
@@ -98,11 +146,13 @@ func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Op
 			item, ok := queryItem(elem)
 			if !ok {
 				// No item: universal matching of the sequence.
+				id.universal = append(id.universal, key{tag: t, vr: dataelem.SQ})
 				continue
 			}
 			sub := compile(item, t, encodings, opts)
 			if len(sub.keys) == 0 {
 				// An item of universal keys selects nothing either.
+				id.universal = append(id.universal, key{tag: t, vr: dataelem.SQ, item: sub})
 				continue
 			}
 			id.keys = append(id.keys, key{tag: t, vr: dataelem.SQ, item: sub})
@@ -112,6 +162,7 @@ func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Op
 		if attrmatch.ElementString(elem) == "" {
 			// Universal matching (C.2.2.2.3): it selects nothing, and is
 			// returned in the answer, which is Response's.
+			id.universal = append(id.universal, key{tag: t, vr: keyVR(elem, t)})
 			continue
 		}
 
@@ -125,7 +176,33 @@ func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Op
 			id.keys = append(id.keys, key{tag: t, vr: vr, values: values})
 		}
 	}
+	if opts.CombinedDateTime {
+		id.pairDates()
+	}
 	return id
+}
+
+// pairDates finds the pairs of date and time keys that are ranges of the
+// same form, and marks them to be matched together.
+func (id *Identifier) pairDates() {
+	find := func(t tag.Tag, vr dataelem.VR) *key {
+		for i := range id.keys {
+			k := &id.keys[i]
+			if k.tag == t && k.vr == vr && k.item == nil && !k.empty && len(k.values) == 1 {
+				return k
+			}
+		}
+		return nil
+	}
+	for _, pair := range datePairs {
+		date, clock := find(pair[0], dataelem.DA), find(pair[1], dataelem.TM)
+		if date == nil || clock == nil || !attrmatch.CombinedRanges(date.values[0], clock.values[0]) {
+			continue
+		}
+		date.pairedWith, clock.pairedWith = clock.tag, date.tag
+		id.pairs = append(id.pairs, datePair{date: date.tag, clock: clock.tag,
+			dateText: date.values[0], timeText: clock.values[0]})
+	}
 }
 
 // keyValues splits a key into the values a candidate is matched against.
@@ -151,7 +228,17 @@ func keyValues(vr dataelem.VR, text string) []string {
 // Match reports whether a candidate satisfies every key of the identifier.
 func (id *Identifier) Match(candidate Attributes) bool {
 	for _, k := range id.keys {
+		if k.pairedWith != 0 {
+			continue
+		}
 		if !k.match(candidate) {
+			return false
+		}
+	}
+	for _, pair := range id.pairs {
+		date, _ := candidate.Value(pair.date)
+		clock, _ := candidate.Value(pair.clock)
+		if !attrmatch.MatchCombinedDateTime(pair.dateText, pair.timeText, date, clock) {
 			return false
 		}
 	}
