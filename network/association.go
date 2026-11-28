@@ -697,10 +697,22 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 	var contextID byte
 	var isCommand bool
 
+	readCtx := ctx
 	for {
-		pdv, err := a.readFragment(ctx)
+		pdv, err := a.readFragment(readCtx)
 		if err != nil {
 			return 0, nil, false, err
+		}
+		if assembled == nil && readCtx.Value(idleInterruptKey{}) != nil {
+			// The cancel watcher's read may be stopped only between messages.
+			// Once a message has begun, the rest of it is read whole, within
+			// the read timeout; stopping between two of its PDUs would drop
+			// the fragments gathered, and the next reader would take the next
+			// fragment for the start of a message.
+			readCtx = wholeMessage(ctx)
+		}
+		if testHookFragmentGathered != nil {
+			testHookFragmentGathered()
 		}
 
 		// The fragments of one message share its context and its kind
@@ -834,4 +846,17 @@ func (a *Association) PushBack(contextID byte, data []byte, isCommand bool) {
 		data:      data,
 		isCommand: isCommand,
 	})
+}
+
+// testHookFragmentGathered, when set by a test, runs after each fragment of
+// a message is read.
+var testHookFragmentGathered func()
+
+// wholeMessage is ctx for reading the rest of a message the cancel watcher
+// has begun: not ended by the watcher's stop, and bounded by the read timeout
+// that the watcher's own wait leaves out.
+func wholeMessage(ctx context.Context) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithValue(ctx, idleInterruptKey{}, nil)
+	return context.WithValue(ctx, noReadTimeoutKey{}, nil)
 }
