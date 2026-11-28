@@ -165,19 +165,14 @@ func indexKeys(ds *dataset.Dataset) map[string]IndexedValue {
 
 // QueryLevel reads the level a query asks for.
 func QueryLevel(query *dataset.Dataset) (Level, error) {
-	value := strings.ToUpper(strings.TrimSpace(stringValue(query, tagQueryRetrieveLevel)))
-	if value == "" {
-		return "", fmt.Errorf("the query has no QueryRetrieveLevel (0008,0052), " +
-			"so there is no way to tell what it is asking for")
+	// The reading is package matching's, so that the archive and anything
+	// else built on it ask one question; its messages are the ones this has
+	// always given.
+	level, err := matching.QueryLevel(query)
+	if err != nil {
+		return "", err
 	}
-
-	level := Level(value)
-	for _, known := range levelOrder {
-		if level == known {
-			return level, nil
-		}
-	}
-	return "", fmt.Errorf("QueryRetrieveLevel %q is not one of PATIENT, STUDY, SERIES or IMAGE", value)
+	return Level(level), nil
 }
 
 // Query answers a C-FIND, returning one data set per matching entity at the

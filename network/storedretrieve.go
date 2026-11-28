@@ -139,7 +139,7 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 	plan, err := guardedPlan(func() (*RetrievePlan, error) { return sender.PlanCMove(ctx, req) })
 	if err != nil {
 		s.log().Error("C-MOVE could not plan the retrieval: %v", err)
-		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0)
+		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 	if plan.Count == 0 {
@@ -218,7 +218,7 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("C-MOVE handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	default:
 		// Whatever the plan promised and the handler did not emit failed.
 		for ; sent < plan.Count; sent++ {
@@ -262,13 +262,14 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 	plan, err := guardedPlan(func() (*RetrievePlan, error) { return sender.PlanCGet(ctx, req) })
 	if err != nil {
 		s.log().Error("C-GET could not plan the retrieval: %v", err)
+		status, comment := statusOf(err)
 		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
-			BuildCGetRSP(messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0, 0), nil)
+			BuildCGetRSP(messageID, sopClassUID, status, 0, 0, 0, 0), nil, comment)
 		return
 	}
 	if plan.Count == 0 {
 		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
-			BuildCGetRSP(messageID, sopClassUID, StatusSuccess, 0, 0, 0, 0), nil)
+			BuildCGetRSP(messageID, sopClassUID, StatusSuccess, 0, 0, 0, 0), nil, "")
 		return
 	}
 
@@ -318,7 +319,7 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("C-GET handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	default:
 		for ; sent < plan.Count; sent++ {
 			counts.fail("")
@@ -327,7 +328,7 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 		status = finalSubOperationStatus(counts)
 	}
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning), counts.failedUIDs)
+		counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
 }
 
 // sendStoredGetItem sends one instance back as a C-STORE sub-operation on the
@@ -416,7 +417,9 @@ func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item Re
 // Failed SOP Instance UID List (0008,0058) when any sub-operation failed;
 // Success has none and no data set.
 func (s *SCP) sendFinalRetrieveRSP(ctx context.Context, assoc *Association, ctxID byte, service string,
-	rsp *dataset.Dataset, failedUIDs []string) {
+	rsp *dataset.Dataset, failedUIDs []string, comment string) {
+
+	addErrorComment(rsp, comment)
 
 	status, _ := getUSValue(rsp, tagStatus)
 	if status != StatusQRCancelMatchingTerminated {

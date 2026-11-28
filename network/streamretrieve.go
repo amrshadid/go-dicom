@@ -27,7 +27,10 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 	total, err := streamer.CountCGetMatches(ctx, req)
 	if err != nil {
 		s.log().Error("streaming C-GET could not count matches: %v", err)
-		return StatusUnableToProcess
+		status, comment := statusOf(err)
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, status, 0, 0, 0, 0), nil, comment)
+		return status
 	}
 
 	handlerCtx, stopHandler := context.WithCancel(ctx)
@@ -76,7 +79,7 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("streaming C-GET handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
 		status = finalSubOperationStatus(counts)
 	default:
@@ -85,7 +88,7 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 	}
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning), counts.failedUIDs)
+		counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
 	return status
 }
 
@@ -101,7 +104,7 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 	total, err := streamer.CountCMoveMatches(ctx, req)
 	if err != nil {
 		s.log().Error("streaming C-MOVE could not count matches: %v", err)
-		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0)
+		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 
@@ -171,7 +174,7 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("streaming C-MOVE handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
 		status = finalSubOperationStatus(counts)
 	default:

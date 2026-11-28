@@ -231,6 +231,28 @@ type SCPConfig struct {
 	// admission function answers only to AETitle.
 	AcceptAnyCalledAE bool
 
+	// NarrowAbstractSyntaxes, when set, chooses the SOP classes a caller may
+	// negotiate, after Admit has admitted it and before its presentation
+	// contexts are negotiated. It returns the abstract syntaxes allowed for
+	// this association: a proposed context whose abstract syntax is not in the
+	// list, or is not one the SCP supports to begin with, is rejected with the
+	// result "abstract syntax not supported" (PS3.8 9.3.3.2, Table 9-18,
+	// result 3), and the association goes on with the rest. A caller whose
+	// every context is rejected has an association with none to use, as one
+	// that proposed only classes the SCP does not support has.
+	//
+	// It narrows and never widens: a class that is not among AbstractSyntaxes
+	// is not accepted because the function lists it. A nil result leaves the
+	// SCP's own set as it is, and an empty, non-nil one accepts nothing. A
+	// store-only caller is given the storage and verification classes, and
+	// never negotiates a Query/Retrieve one.
+	//
+	// It is given what Admit is, and runs under the same bounds: on a
+	// goroutine of its own, with ARTIMTimeout to answer, a panic or a timeout
+	// refusing the caller as they do there. It is called concurrently for
+	// different connections and must be safe for concurrent use.
+	NarrowAbstractSyntaxes func(ctx context.Context, req *AssociationRequest) []string
+
 	// Events, when set, is told what happens on each association the SCP
 	// accepts, and on those it opens itself: C-MOVE sub-operations, storage
 	// commitment results and UPS event reports. A Server started with it

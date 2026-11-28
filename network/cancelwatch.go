@@ -187,7 +187,7 @@ func (w *cancelWatcher) wasCanceled() bool {
 // Returns the status to report in the final response: success when the handler
 // finished, or the cancel status when the requestor asked it to stop.
 func (s *SCP) streamCFindResponses(ctx context.Context, assoc *Association, streamer CFindStreamer,
-	req *CFindRequest, ctxID byte, messageID uint16, sopClassUID string) uint16 {
+	req *CFindRequest, ctxID byte, messageID uint16, sopClassUID string) (uint16, string) {
 
 	opCtx, watcher := watchForCancel(ctx, assoc, messageID)
 	defer watcher.finish()
@@ -213,20 +213,31 @@ func (s *SCP) streamCFindResponses(ctx context.Context, assoc *Association, stre
 
 	if err := awaitHandler(handlerDone); err != nil && !watcher.wasCanceled() {
 		s.log().Error("streaming C-FIND handler failed: %v", err)
-		return StatusUnableToProcess
+		return statusOf(err)
 	}
 
 	if watcher.wasCanceled() {
-		return StatusQRCancelMatchingTerminated
+		return StatusQRCancelMatchingTerminated, ""
 	}
-	return StatusSuccess
+	return StatusSuccess, ""
+}
+
+// pendingStatusOf is the status of the pending response for a match: FF01,
+// Matches are continuing - Warning that one or more Optional Keys were not
+// supported for existence and/or matching for this Identifier (PS3.4
+// C.4.1.1.4), when the handler says so, and FF00 for anything else.
+func pendingStatusOf(resp *CFindResponse) uint16 {
+	if resp.Status == StatusPendingWarning {
+		return StatusPendingWarning
+	}
+	return StatusPending
 }
 
 // sendCFindPending sends one pending C-FIND response and its data set.
 func (s *SCP) sendCFindPending(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, resp *CFindResponse) error {
 
-	rspDS := BuildCFindRSP(messageID, sopClassUID, StatusPending, resp.DataSet != nil)
+	rspDS := BuildCFindRSP(messageID, sopClassUID, pendingStatusOf(resp), resp.DataSet != nil)
 	rspBytes, err := EncodeCommandDataset(rspDS)
 	if err != nil {
 		return err

@@ -511,6 +511,14 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	supportedAS = withoutUnprovidedServices(supportedAS, handler)
 
+	// Which classes this caller may negotiate, when that is decided per
+	// caller. What is not allowed is rejected context by context below.
+	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, supportedAS)
+	if rejection != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
+		return
+	}
+
 	// Accept association
 	if err := assoc.AcceptAssociation(ctx, rq, supportedAS, supportedTS, s.config.Network.MaxPDUSize); err != nil {
 		s.log().Error("failed to accept association: %v", err)
@@ -804,8 +812,9 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 	// a C-CANCEL. The slice-returning path below cannot: it computes every
 	// match before the first is sent, so a cancel has nowhere to arrive.
 	if streamer, ok := handler.(CFindStreamer); ok {
-		status := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
+		status, comment := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
 		rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
+		addErrorComment(rspDS, comment)
 		rspBytes, _ := EncodeCommandDataset(rspDS)
 		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 		return
@@ -814,7 +823,9 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 	responses, err := handler.HandleCFind(ctx, req)
 	if err != nil {
 		// Send failure response
-		rspDS := BuildCFindRSP(messageID, sopClassUID, StatusUnableToProcess, false)
+		status, comment := statusOf(err)
+		rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
+		addErrorComment(rspDS, comment)
 		rspBytes, _ := EncodeCommandDataset(rspDS)
 		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 		return
@@ -823,7 +834,7 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 	// Send pending responses
 	for _, resp := range responses {
 		// Send pending command
-		rspDS := BuildCFindRSP(messageID, sopClassUID, StatusPending, resp.DataSet != nil)
+		rspDS := BuildCFindRSP(messageID, sopClassUID, pendingStatusOf(resp), resp.DataSet != nil)
 		rspBytes, err := EncodeCommandDataset(rspDS)
 		if err != nil {
 			continue
@@ -912,7 +923,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 				StatusQRCancelMatchingTerminated, 0, 0, 0)
 			return
 		}
-		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0)
+		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 
@@ -974,7 +985,18 @@ func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ct
 	messageID uint16, sopClassUID string, status, remaining uint16, counts subOperationCounts) {
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-MOVE", BuildCMoveRSP(messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs)
+		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs, counts.comment)
+}
+
+// sendMoveFailure sends the final C-MOVE-RSP for a request whose handler
+// failed with err: the status and Error Comment of a StatusError it returned,
+// and Unable to process otherwise.
+func (s *SCP) sendMoveFailure(ctx context.Context, assoc *Association, ctxID byte,
+	messageID uint16, sopClassUID string, err error) {
+
+	status, comment := statusOf(err)
+	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status, 0,
+		subOperationCounts{comment: comment})
 }
 
 // sendMoveSubOperations opens an association to the move destination and sends
@@ -1110,9 +1132,9 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 
 	resp, err := handler.HandleCGet(ctx, req)
 	if err != nil {
-		rspDS := BuildCGetRSP(messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0, 0)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+		status, comment := statusOf(err)
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, status, 0, 0, 0, 0), nil, comment)
 		return
 	}
 
@@ -1142,7 +1164,7 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 	}
 
 	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs)
+		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs, "")
 }
 
 // sendGetSubOperations transfers instances to the requestor as C-STORE

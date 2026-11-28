@@ -187,6 +187,7 @@ type final struct {
 	hasIdentifier              bool
 	failedUIDs                 string
 	pendingRemaining           []uint16
+	comment                    string
 }
 
 // retrieveRaw sends a C-MOVE or C-GET and reads every response, answering the
@@ -260,6 +261,9 @@ func retrieveRaw(t *testing.T, ctx context.Context, scu *SCU, get bool, destinat
 			continue
 		}
 		out.status = status
+		if elem, ok := cmd.Get(tagErrorComment); ok {
+			out.comment = extractStringValue(elem)
+		}
 		out.hasRemaining = errRemaining == nil
 		out.completed, _ = getUSValue(cmd, tagNumberOfCompletedSuboperations)
 		out.failed, _ = getUSValue(cmd, tagNumberOfFailedSuboperations)

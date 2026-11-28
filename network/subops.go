@@ -36,6 +36,9 @@ type subOperationCounts struct {
 	// (PS3.4 C.4.2.1.4.2). A failure of an instance with no UID is counted
 	// and not listed.
 	failedUIDs []string
+	// comment is the Error Comment (0000,0902) of the final response, when a
+	// handler's error chose one.
+	comment string
 }
 
 // fail counts a failed sub-operation and remembers which instance it was.
