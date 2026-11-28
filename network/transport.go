@@ -295,11 +295,21 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// leaving the stream positioned inside a message with no way to
 	// resynchronize — so a cancellation that never fires costs nothing, while a
 	// poll that fires at the wrong moment corrupts the association.
+	var idle *idleInterrupt
 	if ctx.Done() != nil {
-		stop := context.AfterFunc(ctx, func() {
-			_ = t.conn.SetReadDeadline(time.Now())
-		})
-		defer stop()
+		if ctx.Value(idleInterruptKey{}) != nil {
+			// Only while the connection is idle: once the first byte of a PDU
+			// is in, the PDU is read whole, so the stream is never left inside
+			// one (see idleInterrupt).
+			idle = &idleInterrupt{conn: t.conn, deadline: deadline, armed: true}
+			stop := context.AfterFunc(ctx, idle.fire)
+			defer stop()
+		} else {
+			stop := context.AfterFunc(ctx, func() {
+				_ = t.conn.SetReadDeadline(time.Now())
+			})
+			defer stop()
+		}
 	}
 
 	t.mu.Lock()
@@ -310,10 +320,13 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// of them, and for a P-DATA-TF only when a handler is registered that is
 	// given them (observer.wantsBytes).
 	var source io.Reader = t.conn
+	if idle != nil {
+		source = &disarmOnData{r: t.conn, idle: idle}
+	}
 	var raw *pduCopy
 	if obs != nil {
 		raw = &pduCopy{keep: obs.wantsBytes}
-		source = io.TeeReader(t.conn, raw)
+		source = io.TeeReader(source, raw)
 	}
 	pdu, err := decodePDU(source, limit)
 	if err != nil {
@@ -342,6 +355,61 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 		obs.pdu(false, pdu, raw.bytes())
 	}
 	return pdu, nil
+}
+
+// idleInterruptKey marks a context whose cancellation interrupts a read only
+// while the connection is idle, between PDUs: the C-CANCEL watcher's, which is
+// stopped when its operation ends, by when the peer's next request may be
+// arriving. Interrupting a read halfway through a PDU leaves the stream inside
+// it, and the next reader takes the bytes of its body for a header.
+type idleInterruptKey struct{}
+
+func withIdleInterrupt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, idleInterruptKey{}, true)
+}
+
+// idleInterrupt moves the read deadline into the past when the context ends,
+// unless a PDU has begun, in which case the deadline is the one the read had.
+type idleInterrupt struct {
+	mu       sync.Mutex
+	conn     net.Conn
+	deadline time.Time
+	armed    bool
+}
+
+// fire is the interruption.
+func (i *idleInterrupt) fire() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.armed {
+		_ = i.conn.SetReadDeadline(time.Now())
+	}
+}
+
+// disarm ends the interruption's power, and puts back the deadline the read
+// had if it had already used it.
+func (i *idleInterrupt) disarm() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.armed {
+		i.armed = false
+		_ = i.conn.SetReadDeadline(i.deadline)
+	}
+}
+
+// disarmOnData is the connection as a PDU is read from it, disarming the
+// interruption on the first byte.
+type disarmOnData struct {
+	r    io.Reader
+	idle *idleInterrupt
+}
+
+func (d *disarmOnData) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	if n > 0 {
+		d.idle.disarm()
+	}
+	return n, err
 }
 
 // pduCopy keeps the bytes of one PDU as they are read, or none of them.

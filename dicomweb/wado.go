@@ -3,11 +3,13 @@ package dicomweb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
@@ -94,6 +96,160 @@ func (c *Client) RetrieveEach(ctx context.Context, studyUID, seriesUID, instance
 			return fmt.Errorf("dicomweb: reading the response: %w", err)
 		}
 		if err := fn(Part{Data: data, ContentType: part.Header.Get("Content-Type")}); err != nil {
+			return err
+		}
+	}
+}
+
+// StreamPart is one part of a WADO-RS response as it is read: the headers
+// first and the body as a reader, so that an instance is landed as it
+// arrives and never held whole.
+type StreamPart struct {
+	// Data reads the part's body. It is valid until the function it was given
+	// to returns, and what the function leaves of it is read and dropped. A
+	// part longer than the bound RetrieveStream was given ends in a
+	// *PartTooLargeError, not in io.EOF.
+	Data io.Reader
+	// ContentType is the part's own Content-Type header, as sent.
+	ContentType string
+	// MediaType is its media type without parameters, such as
+	// "application/dicom", and TransferSyntax the transfer-syntax parameter
+	// of the Content-Type, empty when it has none (PS3.18 8.7.3.3).
+	MediaType, TransferSyntax string
+	// Header holds all of the part's headers, Content-Location and
+	// Content-Length among them when the server sent them.
+	Header textproto.MIMEHeader
+	// Index counts the parts of the response from 0.
+	Index int
+}
+
+// ErrPartTooLarge is what errors.Is finds in the error of a part that runs
+// past the bound RetrieveStream was given.
+var ErrPartTooLarge = errors.New("dicomweb: a part is larger than the bound allows")
+
+// PartTooLargeError is a part of a response that ran past the per-part bound.
+type PartTooLargeError struct {
+	// Index is the part, counted from 0, and Limit the bound in bytes.
+	Index int
+	Limit int64
+	// ContentType is the part's Content-Type.
+	ContentType string
+}
+
+func (e *PartTooLargeError) Error() string {
+	return fmt.Sprintf("dicomweb: part %d (%s) is larger than the %d bytes allowed a part", e.Index, e.ContentType, e.Limit)
+}
+
+// Is makes the error match ErrPartTooLarge.
+func (e *PartTooLargeError) Is(target error) bool { return target == ErrPartTooLarge }
+
+// boundedPart reads a part up to its bound and fails past it.
+type boundedPart struct {
+	r     io.Reader
+	left  int64
+	limit int64
+	part  *StreamPart
+	err   error
+}
+
+func (b *boundedPart) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	if b.limit <= 0 {
+		return b.r.Read(p)
+	}
+	if b.left <= 0 {
+		// One more byte decides between a part of exactly the bound and one
+		// that runs past it.
+		var one [1]byte
+		if n, _ := b.r.Read(one[:]); n > 0 {
+			b.err = &PartTooLargeError{Index: b.part.Index, Limit: b.limit, ContentType: b.part.ContentType}
+			return 0, b.err
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
+
+// RetrieveStream is RetrieveEach with each part handed over as a reader, with
+// its media type, transfer syntax and headers, and a bound on how long a part
+// may be. Memory is a buffer, not an instance: a part is read from the
+// response as fn reads it, and one fn leaves unread is skipped without being
+// held. Part, and the Data of RetrieveEach, are for the instance that fits in
+// memory; this is for the one that does not.
+//
+// maxPartBytes bounds each part's body, and a part past it ends the retrieval
+// with a *PartTooLargeError, which errors.Is(err, ErrPartTooLarge) matches,
+// whether fn was reading it or left it unread. Zero or less is no bound beyond
+// the whole response's (WithMaxResponseBytes). An error from fn stops the
+// retrieval and is returned.
+func (c *Client) RetrieveStream(ctx context.Context, studyUID, seriesUID, instanceUID string,
+	maxPartBytes int64, fn func(StreamPart) error) error {
+
+	segments, err := instancePath(studyUID, seriesUID, instanceUID)
+	if err != nil {
+		return err
+	}
+	accept := `multipart/related; type="application/dicom"; transfer-syntax=` + c.transfer
+	response, err := c.do(ctx, http.MethodGet, c.resource(segments...), accept, "", nil,
+		http.StatusOK, http.StatusPartialContent)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	contentType := response.Header.Get("Content-Type")
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return fmt.Errorf("dicomweb: the response's Content-Type %q: %w", contentType, err)
+	}
+	body := c.limited(response.Body)
+
+	// hand gives fn one part, then reads what it left, to know whether the
+	// part was within its bound.
+	hand := func(index int, r io.Reader, header textproto.MIMEHeader) error {
+		partType := header.Get("Content-Type")
+		partMedia, partParams, _ := mime.ParseMediaType(partType)
+		part := StreamPart{ContentType: partType, MediaType: partMedia, TransferSyntax: partParams["transfer-syntax"],
+			Header: header, Index: index}
+		bounded := &boundedPart{r: r, left: maxPartBytes, limit: maxPartBytes, part: &part}
+		part.Data = bounded
+		if err := fn(part); err != nil {
+			return err
+		}
+		if _, err := io.Copy(io.Discard, bounded); err != nil {
+			var tooLarge *PartTooLargeError
+			if errors.As(err, &tooLarge) {
+				return err
+			}
+			return fmt.Errorf("dicomweb: reading the response: %w", err)
+		}
+		return nil
+	}
+
+	// A server answering for one instance may send the file itself.
+	if mediaType == "application/dicom" {
+		return hand(0, body, textproto.MIMEHeader{"Content-Type": {contentType}})
+	}
+	if mediaType != "multipart/related" || params["boundary"] == "" {
+		return fmt.Errorf("dicomweb: the response is %q, not multipart/related with a boundary", contentType)
+	}
+	reader := multipart.NewReader(body, params["boundary"])
+	for index := 0; ; index++ {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("dicomweb: reading the response: %w", err)
+		}
+		if err := hand(index, part, textproto.MIMEHeader(part.Header)); err != nil {
 			return err
 		}
 	}

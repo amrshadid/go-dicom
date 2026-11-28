@@ -45,6 +45,11 @@ type SCU struct {
 	messageID   atomic.Uint32
 	mu          sync.Mutex
 
+	// operations maps the message ID of each C-FIND, C-MOVE and C-GET in
+	// progress to the presentation context it was sent on, which is the one
+	// its C-CANCEL goes on.
+	operations sync.Map
+
 	// sendMu serializes the sending of one complete message — its command and the
 	// data set that follows.
 	//
@@ -527,20 +532,24 @@ func (s *SCU) findOnContext(ctx context.Context, assoc *Association, queryDS *da
 
 	// Build and send C-FIND-RQ
 	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
 	cmdDS := BuildCFindRQ(messageID, sopClassUID, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to encode C-FIND-RQ: %w", err)
 	}
 
 	dataBytes, err := EncodeDataset(queryDS, assoc.TransferSyntaxFor(pcID))
 	if err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to encode query dataset: %w", err)
 	}
 
 	if err := s.sendMessage(ctx, assoc, pcID, cmdBytes, dataBytes, true); err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to send C-FIND-RQ: %w", err)
 	}
@@ -553,6 +562,7 @@ func (s *SCU) findOnContext(ctx context.Context, assoc *Association, queryDS *da
 	results := make(chan *CFindResult, 16)
 	go func() {
 		defer release()
+		defer s.operations.Delete(messageID)
 		s.receiveFindResults(ctx, assoc, messageID, results)
 	}()
 	return results, nil
@@ -657,7 +667,10 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 		}
 	}
 
-	cmdDS := BuildCMoveRQ(s.nextMessageID(), sopClassUID, moveDestination, PriorityMedium)
+	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
+	defer s.operations.Delete(messageID)
+	cmdDS := BuildCMoveRQ(messageID, sopClassUID, moveDestination, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
 		return fmt.Errorf("failed to encode C-MOVE-RQ: %w", err)
@@ -748,7 +761,10 @@ func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 		}
 	}
 
-	cmdDS := BuildCGetRQ(s.nextMessageID(), sopClassUID, PriorityMedium)
+	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
+	defer s.operations.Delete(messageID)
+	cmdDS := BuildCGetRQ(messageID, sopClassUID, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
 		return fmt.Errorf("failed to encode C-GET-RQ: %w", err)
@@ -838,6 +854,23 @@ func (s *SCU) handleGetSubOperation(ctx context.Context, assoc *Association,
 	sopClassUID, _ := GetAffectedSOPClassUID(cmdDS)
 	sopInstanceUID, _ := GetAffectedSOPInstanceUID(cmdDS)
 
+	// A callback that takes the bytes is given the data set as it arrives, a
+	// fragment at a time, and wins over OnCStore.
+	if s.config.OnCStoreStream != nil && HasDataSet(cmdDS) {
+		stream := newDataSetStream(ctx, assoc, ctxID)
+		status := s.config.OnCStoreStream(assoc.logContext(ctx), sopClassUID, sopInstanceUID,
+			assoc.TransferSyntaxFor(ctxID), stream)
+		if !stream.finish() {
+			// The data set did not arrive whole: a message is half read and no
+			// response can follow it.
+			if assoc.State() == StateAssociated {
+				_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0, streamAbort(stream.err))
+			}
+			return stream.err
+		}
+		return s.respondToSubOperation(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status)
+	}
+
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
 		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
@@ -881,6 +914,13 @@ func (s *SCU) respondToSubOperation(ctx context.Context, assoc *Association, ctx
 }
 
 // Cancel sends a C-CANCEL-RQ to cancel an in-progress C-FIND, C-MOVE, or C-GET.
+//
+// The C-CANCEL-RQ names the operation only by its Message ID Being Responded
+// To and carries no SOP Class UID (PS3.7 9.3.2.3), so the presentation context
+// it is sent on is what tells the peer which service it is for. It is sent on
+// the context the operation was sent on. For a message ID that is not an
+// operation of this SCU in progress, it goes on the lowest accepted
+// presentation context, the same one each time.
 func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 	s.mu.Lock()
 	assoc := s.association
@@ -896,14 +936,18 @@ func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 		return fmt.Errorf("failed to encode C-CANCEL-RQ: %w", err)
 	}
 
-	// Send on any accepted presentation context
-	var pcID byte
-	for id := range assoc.AcceptedContexts() {
-		pcID = id
-		break
+	pcID, known := s.operations.Load(messageID)
+	if !known {
+		var lowest byte
+		for id := range assoc.AcceptedContexts() {
+			if lowest == 0 || id < lowest {
+				lowest = id
+			}
+		}
+		pcID = lowest
 	}
 
-	return assoc.SendPData(ctx, pcID, cmdBytes, true)
+	return assoc.SendPData(ctx, pcID.(byte), cmdBytes, true)
 }
 
 // NEventReport sends an N-EVENT-REPORT-RQ.

@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net"
 	"time"
@@ -156,7 +157,33 @@ type SCUConfig struct {
 	// discarded — the C-GET still completes, but nothing is retained. Set this
 	// to actually keep what a C-GET retrieves.
 	OnCStore CStoreSubOperationFunc
+
+	// OnCStoreStream receives the instances of a C-GET as the bytes the peer
+	// sent, a fragment at a time, in place of OnCStore's decoded data set. It
+	// is given the instance's SOP class and SOP instance UID, the transfer
+	// syntax of the presentation context it arrived on, and data, an io.Reader
+	// of the data set's encoded bytes: no preamble and no File Meta
+	// Information, as StoreStreamRequest.DataSet has them.
+	//
+	// What is held at any moment is the P-DATA-TF last read, so memory stays
+	// bounded whatever the instance's size, and a callback that reads slowly
+	// slows the peer. Read returns io.EOF once the last fragment has been read,
+	// and any other end is an error for which errors.Is(err,
+	// io.ErrUnexpectedEOF) is true, after which the association is over and
+	// whatever was made of the bytes is incomplete (see CStoreStreamer, which
+	// the SCP side of this is). A callback that returns before reading to the
+	// end has the rest read and discarded. data is valid only until it
+	// returns. The returned status is sent as the C-STORE-RSP.
+	//
+	// When both OnCStoreStream and OnCStore are set, OnCStoreStream is used and
+	// OnCStore is not called.
+	OnCStoreStream CStoreSubOperationStreamFunc
 }
+
+// CStoreSubOperationStreamFunc handles an instance pushed by a peer as a
+// C-STORE sub-operation during a C-GET, as the bytes of its data set.
+type CStoreSubOperationStreamFunc func(ctx context.Context, sopClassUID, sopInstanceUID, transferSyntaxUID string,
+	data io.Reader) uint16
 
 // CStoreSubOperationFunc handles an instance pushed by a peer as a C-STORE
 // sub-operation during a C-GET.

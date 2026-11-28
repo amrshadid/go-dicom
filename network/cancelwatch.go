@@ -121,7 +121,7 @@ func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (
 	// operation: finishing normally must not look like a cancellation.
 	// Nor is it bounded by the read timeout: no message is expected while the
 	// operation runs, however long that is.
-	readCtx, stop := context.WithCancel(withoutReadTimeout(ctx))
+	readCtx, stop := context.WithCancel(withIdleInterrupt(withoutReadTimeout(ctx)))
 
 	w := &cancelWatcher{
 		assoc:    assoc,
