@@ -259,6 +259,12 @@ func TestConvertWritesWhatTheWholeFileRenders(t *testing.T) {
 	for _, name := range []string{"CT_small.dcm", "MR_small_bigendian.dcm", "examples_palette.dcm",
 		"examples_ybr_color.dcm", "SC_rgb_rle_2frame.dcm", "rtdose.dcm"} {
 		in := filepath.Join(corpus, name)
+		if _, err := os.Stat(in); err != nil {
+			// A release of pydicom that does not carry the file is not a
+			// failure: the others are still converted.
+			t.Logf("skipping pydicom's test file %s, which is absent: %v", name, err)
+			continue
+		}
 		ds, err := readImageDataset(in)
 		if err != nil {
 			t.Fatal(err)
