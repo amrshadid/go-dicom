@@ -237,6 +237,16 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 	}, nil
 }
 
+// DeclaredCharacterSet is the Specific Character Set (0008,0005) the file
+// declared, as it was read: its values as written, trimmed of padding, in
+// order, and nil when the file has none. GetDataset decodes the text to
+// UTF-8 and the data set it builds then says ISO_IR 192; the declaration the
+// file made, which still governs the bytes of its UN and private values, is
+// here.
+func (df *DICOMFile) DeclaredCharacterSet() []string {
+	return (&fileparse.File{DataElements: df.DataElements}).DeclaredCharacterSet()
+}
+
 // context carries the logger the file was read with, for what it does
 // afterwards on the read's behalf: GetDataset and the character set
 // methods. A DICOMFile not made by a read has none, and logs to

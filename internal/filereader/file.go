@@ -55,6 +55,24 @@ type File struct {
 	TagOrderViolationCount int
 }
 
+// DeclaredCharacterSet is the Specific Character Set (0008,0005) the file
+// declared, as it was read: its values as written, trimmed of padding, in
+// order, and nil when the file has none. The data set GetDataset builds says
+// ISO_IR 192 once its text is decoded to UTF-8; the file's own declaration,
+// which is still the character set of its UN and private values, is here.
+func (f *File) DeclaredCharacterSet() []string {
+	for _, elem := range f.DataElements {
+		if elem.Tag == SpecificCharacterSetTag {
+			value := strings.Trim(string(elem.Value), " \x00")
+			if value == "" {
+				return nil
+			}
+			return ParseSpecificCharacterSet(value)
+		}
+	}
+	return nil
+}
+
 // ParseSpecificCharacterSet splits a Specific Character Set (0008,0005)
 // value into its defined terms, each trimmed; a value may name several,
 // separated by backslashes (PS3.3 C.12.1.1.2).
