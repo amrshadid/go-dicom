@@ -181,6 +181,16 @@ func (t *Transport) writeAbort(ctx context.Context, pdu *AbortPDU, local *LocalA
 	return nil
 }
 
+// testHookWriteCancel and testHookAfterStop let a test run the callback that
+// ends a write late, which is when a callback already running is not waited
+// for. testHookWriteCancel runs first in the callback; testHookAfterStop runs
+// when the write is over, with whether the callback was stopped before it
+// began.
+var (
+	testHookWriteCancel func()
+	testHookAfterStop   func(stopped bool)
+)
+
 // SetWriteTimeout bounds how long each PDU may take to write, whatever the
 // caller's context; when the context has a deadline too, the earlier one
 // applies. Zero or less removes the bound.
@@ -191,6 +201,14 @@ func (t *Transport) SetWriteTimeout(d time.Duration) {
 // writeLock waits for the write turn, or for ctx to end.
 func (t *Transport) writeLock(ctx context.Context) error {
 	t.writeOnce.Do(func() { t.writing = make(chan struct{}, 1) })
+	// The turn first, without waiting: when it is free it is taken, whatever
+	// the context says, so that a select does not choose between a free turn
+	// and a context that is done.
+	select {
+	case t.writing <- struct{}{}:
+		return nil
+	default:
+	}
 	select {
 	case t.writing <- struct{}{}:
 		return nil
@@ -208,6 +226,20 @@ func (t *Transport) writeUnlock() { <-t.writing }
 // context's end moves the connection's write deadline into the past, from
 // outside the write turn.
 func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
+	if ctx.Err() != nil {
+		// A context that is over before the write begins is a caller closing
+		// down, as `defer scu.Release(ctx)` does, and what it sends still has
+		// to go: the write is not cut by that context, and is bounded instead,
+		// by the write timeout or, when there is none, by abortLinger, as the
+		// A-ABORT's is, so that it cannot block for good.
+		bound := time.Duration(t.writeTimeout.Load())
+		if bound <= 0 {
+			bound = abortLinger
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), bound)
+		defer cancel()
+	}
 	if err := t.writeLock(ctx); err != nil {
 		return nil, err
 	}
@@ -238,8 +270,26 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 	}
 	// A deadline alone does not end a write when the context is canceled
 	// before it.
-	stop := context.AfterFunc(ctx, func() { _ = t.conn.SetWriteDeadline(time.Unix(1, 0)) })
-	defer stop()
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(fired)
+		if testHookWriteCancel != nil {
+			testHookWriteCancel()
+		}
+		_ = t.conn.SetWriteDeadline(time.Unix(1, 0))
+	})
+	// Before the turn is given up, which is a deferred call that runs after
+	// this one: stop does not wait for a callback already running, and one
+	// that ran late would move the deadline of the next write into the past.
+	defer func() {
+		stopped := stop()
+		if testHookAfterStop != nil {
+			testHookAfterStop(stopped)
+		}
+		if !stopped {
+			<-fired
+		}
+	}()
 
 	_, err = t.conn.Write(data)
 	if err != nil {
