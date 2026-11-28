@@ -213,42 +213,131 @@ var drawnOnModalities = map[string]string{
 	"OT":   "other",
 	"XA":   "X-ray angiography",
 	"RF":   "radiofluoroscopy",
+	"OP":   "ophthalmic photography",
+	"SM":   "slide microscopy",
+	"PX":   "panoramic X-ray",
+	"IO":   "intra-oral radiography",
 }
 
 // secondaryCaptureClasses is the prefix of the Secondary Capture Image
 // Storage SOP classes, single and multi-frame.
 const secondaryCaptureClasses = "1.2.840.10008.5.1.4.1.1.7"
 
-// BurnedInRisk reports whether an image may hold identifying text drawn into
-// its pixels, and why.
-//
-// Burned In Annotation (0028,0301) decides when it is present. When it is
-// not, the modality and SOP class do: this answers for the kinds of image
-// that are commonly drawn on, and is no finding about this one. False means
-// nothing suggests text, not that the pixels were examined. A data set with
-// no Pixel Data is no risk.
-func BurnedInRisk(ds *dataset.Dataset) (risk bool, reason string) {
+// drawnOnClasses are the SOP classes, from PS3.6, of images that are
+// commonly drawn on whatever their modality says: ultrasound, single and
+// multi-frame, the visible light classes (endoscopic, microscopic, slide
+// coordinates microscopic, photographic, still and video) and ophthalmic
+// photography.
+var drawnOnClasses = map[string]string{
+	"1.2.840.10008.5.1.4.1.1.6.1":      "Ultrasound Image Storage",
+	"1.2.840.10008.5.1.4.1.1.6":        "Ultrasound Image Storage (retired)",
+	"1.2.840.10008.5.1.4.1.1.3.1":      "Ultrasound Multi-frame Image Storage",
+	"1.2.840.10008.5.1.4.1.1.3":        "Ultrasound Multi-frame Image Storage (retired)",
+	"1.2.840.10008.5.1.4.1.1.77.1.1":   "VL Endoscopic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.1.1": "Video Endoscopic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.2":   "VL Microscopic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.2.1": "Video Microscopic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.3":   "VL Slide-Coordinates Microscopic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.4":   "VL Photographic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.4.1": "Video Photographic Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.1": "Ophthalmic Photography 8 Bit Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.2": "Ophthalmic Photography 16 Bit Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.5": "Wide Field Ophthalmic Photography Stereographic Projection Image Storage",
+	"1.2.840.10008.5.1.4.1.1.77.1.5.6": "Wide Field Ophthalmic Photography 3D Coordinates Image Storage",
+}
+
+// wholeSlideClass is VL Whole Slide Microscopy Image Storage. Its pyramid
+// of VOLUME images is the specimen; the LABEL and OVERVIEW images are
+// photographs of the slide, whose label often carries a name or an accession
+// number.
+const wholeSlideClass = "1.2.840.10008.5.1.4.1.1.77.1.6"
+
+// BurnedInReason is why BurnedInRisk reports a risk, as a fixed code a
+// program can act on; the words BurnedInRisk gives may change.
+type BurnedInReason string
+
+const (
+	// BurnedInNone is no risk found.
+	BurnedInNone BurnedInReason = ""
+	// BurnedInDeclared is Burned In Annotation (0028,0301) saying YES.
+	BurnedInDeclared BurnedInReason = "declared"
+	// BurnedInSecondaryCapture is a Secondary Capture SOP class.
+	BurnedInSecondaryCapture BurnedInReason = "secondary-capture"
+	// BurnedInSOPClass is a SOP class of images commonly drawn on: ultrasound,
+	// visible light photography and microscopy, ophthalmic photography.
+	BurnedInSOPClass BurnedInReason = "sop-class"
+	// BurnedInSlideLabel is a whole slide image whose Image Type says LABEL
+	// or OVERVIEW.
+	BurnedInSlideLabel BurnedInReason = "slide-label"
+	// BurnedInModality is a modality of images commonly drawn on.
+	BurnedInModality BurnedInReason = "modality"
+)
+
+// BurnedInRiskReason is BurnedInRisk with the cause as a code, which is
+// BurnedInNone when nothing suggests burned-in text. An explicit Burned In
+// Annotation NO clears every risk.
+func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if ds == nil {
-		return false, ""
+		return false, BurnedInNone
 	}
 	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
-		return false, ""
+		return false, BurnedInNone
 	}
 	switch strings.ToUpper(textOf(ds, tagBurnedInAnnotation)) {
 	case "YES":
-		return true, "Burned In Annotation (0028,0301) is YES"
+		return true, BurnedInDeclared
 	case "NO":
-		return false, ""
+		return false, BurnedInNone
 	}
 
 	sopClass := textOf(ds, tag.New(0x0008, 0x0016))
 	if sopClass == secondaryCaptureClasses || strings.HasPrefix(sopClass, secondaryCaptureClasses+".") {
-		return true, "it is a secondary capture, and Burned In Annotation (0028,0301) does not say there is none"
+		return true, BurnedInSecondaryCapture
+	}
+	if sopClass == wholeSlideClass {
+		// The pyramid of a slide is the specimen, whatever the modality
+		// says; only its label and overview are photographs of the glass.
+		for _, value := range strings.Split(textOf(ds, tag.New(0x0008, 0x0008)), `\`) {
+			switch strings.ToUpper(strings.TrimSpace(value)) {
+			case "LABEL", "OVERVIEW":
+				return true, BurnedInSlideLabel
+			}
+		}
+		return false, BurnedInNone
+	}
+	if _, ok := drawnOnModalities[strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))]; ok {
+		return true, BurnedInModality
+	}
+	if _, ok := drawnOnClasses[sopClass]; ok {
+		return true, BurnedInSOPClass
+	}
+	return false, BurnedInNone
+}
+
+// BurnedInRisk reports whether an image may hold identifying text drawn into
+// its pixels, and why.
+//
+// Burned In Annotation (0028,0301) decides when it is present. When it is
+// not, the SOP class, Image Type and modality do: this answers for the kinds
+// of image that are commonly drawn on, and is no finding about this one.
+// False means nothing suggests text, not that the pixels were examined. A
+// data set with no Pixel Data is no risk. BurnedInRiskReason gives the cause
+// as a code.
+func BurnedInRisk(ds *dataset.Dataset) (risk bool, reason string) {
+	risk, code := BurnedInRiskReason(ds)
+	const unsaid = "and Burned In Annotation (0028,0301) does not say there is none"
+	switch code {
+	case BurnedInNone:
+		return false, ""
+	case BurnedInDeclared:
+		return true, "Burned In Annotation (0028,0301) is YES"
+	case BurnedInSecondaryCapture:
+		return true, "it is a secondary capture, " + unsaid
+	case BurnedInSOPClass:
+		return true, fmt.Sprintf("its SOP class is %s, %s", drawnOnClasses[textOf(ds, tag.New(0x0008, 0x0016))], unsaid)
+	case BurnedInSlideLabel:
+		return true, "it is a whole slide LABEL or OVERVIEW image, which photographs the slide's label, " + unsaid
 	}
 	modality := strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))
-	if kind, ok := drawnOnModalities[modality]; ok {
-		return true, fmt.Sprintf("its modality is %s (%s), and Burned In Annotation (0028,0301) does not say there is none",
-			modality, kind)
-	}
-	return false, ""
+	return true, fmt.Sprintf("its modality is %s (%s), %s", modality, drawnOnModalities[modality], unsaid)
 }
