@@ -174,11 +174,14 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 		return nil, NewPDUErrorf("ENCODE", "failed to encode PDU: %v", err)
 	}
 
-	// Set write deadline from context
-	if deadline, ok := ctx.Deadline(); ok {
-		if err := t.conn.SetWriteDeadline(deadline); err != nil {
-			return nil, NewCommunicationError("DEADLINE", "failed to set write deadline", err)
-		}
+	// Set on every write, as ReadPDU does: a deadline left by an earlier
+	// write would otherwise still apply to one whose context has none.
+	var deadline time.Time
+	if ctxDeadline, ok := ctx.Deadline(); ok {
+		deadline = ctxDeadline
+	}
+	if err := t.conn.SetWriteDeadline(deadline); err != nil {
+		return nil, NewCommunicationError("DEADLINE", "failed to set write deadline", err)
 	}
 
 	_, err = t.conn.Write(data)
