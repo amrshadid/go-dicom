@@ -49,6 +49,10 @@ type Association struct {
 	state     AssociationState
 	transport *Transport
 
+	// watcher is the C-CANCEL watcher reading for the operation in progress,
+	// if any. A final response stops it first: see endCancelWatch.
+	watcher *cancelWatcher
+
 	// Negotiated parameters
 	callingAE        string
 	calledAE         string

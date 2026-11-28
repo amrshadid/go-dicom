@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -94,11 +95,18 @@ func isCancelFor(cmdDS *dataset.Dataset, messageID uint16) bool {
 // reader at a time. Anything read that is not the awaited C-CANCEL is pushed
 // back, so a message the peer believes it delivered is not lost.
 type cancelWatcher struct {
+	assoc    *Association
 	cancel   context.CancelFunc
 	stop     context.CancelFunc
 	done     chan struct{}
 	canceled chan struct{}
+	finished sync.Once
 }
+
+// testHookRetrieveEvent, when set by a test, is told "watcher stopped" when
+// a cancel watcher has released the association and "final sent" when a
+// final C-MOVE or C-GET response has been written.
+var testHookRetrieveEvent func(event string)
 
 // watchForCancel starts watching for a C-CANCEL naming messageID.
 //
@@ -116,6 +124,7 @@ func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (
 	readCtx, stop := context.WithCancel(withoutReadTimeout(ctx))
 
 	w := &cancelWatcher{
+		assoc:    assoc,
 		cancel:   cancel,
 		stop:     stop,
 		done:     make(chan struct{}),
@@ -158,17 +167,49 @@ func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (
 		assoc.PushBack(ctxID, data, isCmd)
 	}()
 
+	assoc.mu.Lock()
+	assoc.watcher = w
+	assoc.mu.Unlock()
+
 	return opCtx, w
+}
+
+// endCancelWatch stops the watcher of the operation in progress, if any, and
+// waits for it to release the association. It is called before a final
+// response is sent. The watcher's read is cut by moving the read deadline;
+// once the final response is out, the requestor may send its next request at
+// once, and a read cut partway through that PDU would lose its first bytes,
+// so that the next read began inside it and found no PDU type it knew.
+func (a *Association) endCancelWatch() {
+	a.mu.Lock()
+	w := a.watcher
+	a.mu.Unlock()
+	if w != nil {
+		w.finish()
+	}
 }
 
 // finish stops the watcher and waits for it to release the association.
 //
 // Waiting matters: returning while the watcher is still inside ReceivePData
 // leaves two readers on one connection, and two readers interleave PDU bodies.
+//
+// It may be called more than once: a final response ends the watch, and the
+// handler's deferred call then does nothing.
 func (w *cancelWatcher) finish() {
-	w.stop()
-	<-w.done
-	w.cancel()
+	w.finished.Do(func() {
+		w.stop()
+		<-w.done
+		w.cancel()
+		w.assoc.mu.Lock()
+		if w.assoc.watcher == w {
+			w.assoc.watcher = nil
+		}
+		w.assoc.mu.Unlock()
+		if testHookRetrieveEvent != nil {
+			testHookRetrieveEvent("watcher stopped")
+		}
+	})
 }
 
 // wasCanceled reports whether a C-CANCEL for the watched message arrived.

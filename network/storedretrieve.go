@@ -419,6 +419,13 @@ func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item Re
 func (s *SCP) sendFinalRetrieveRSP(ctx context.Context, assoc *Association, ctxID byte, service string,
 	rsp *dataset.Dataset, failedUIDs []string, comment string) {
 
+	// The requestor may send its next request as soon as this response
+	// arrives, so nothing else may be reading the association by then.
+	assoc.endCancelWatch()
+	if testHookRetrieveEvent != nil {
+		defer testHookRetrieveEvent("final sent")
+	}
+
 	addErrorComment(rsp, comment)
 
 	status, _ := getUSValue(rsp, tagStatus)
