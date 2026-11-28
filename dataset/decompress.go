@@ -18,7 +18,9 @@ import (
 //
 //   - Planar Configuration becomes 0 for a color image;
 //   - YBR_FULL_422 becomes YBR_FULL, the same color space at full resolution;
-//   - YBR_RCT and YBR_ICT become RGB.
+//   - YBR_RCT and YBR_ICT become RGB;
+//   - the Extended Offset Table (7FE0,0001) and its lengths (7FE0,0002), which
+//     only encapsulated Pixel Data has, are removed.
 //
 // Left as they were, a reader takes the native bytes for a layout they are
 // not in. Lossy Image Compression and its ratio are not touched: decoding
@@ -75,6 +77,12 @@ func (ds *Dataset) DecompressInPlace() error {
 // changes. info is what ds described before.
 func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
+
+	// The Extended Offset Table and its lengths locate frames inside
+	// encapsulated Pixel Data. Left beside native samples they point into
+	// bytes that are no longer fragments.
+	ds.Remove(tag.New(0x7FE0, 0x0001))
+	ds.Remove(tag.New(0x7FE0, 0x0002))
 
 	if info.SamplesPerPixel > 1 {
 		planar := make([]byte, 2)
