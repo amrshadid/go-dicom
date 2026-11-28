@@ -180,6 +180,7 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 
 		TagOrderViolations:     parsed.TagOrderViolations,
 		TagOrderViolationCount: parsed.TagOrderViolationCount,
+		Truncated:              parsed.Truncated,
 	}, nil
 }
 
@@ -315,6 +316,13 @@ type DICOMFile struct {
 	// reads these and not the text of a warning.
 	TagOrderViolations     []TagOrderViolation
 	TagOrderViolationCount int
+
+	// Truncated reports that the file ended inside an element, or inside a
+	// sequence. An element cut short is not in DataElements; a sequence cut
+	// short holds the items that were whole before the cut and none after,
+	// so it is not the sequence the file meant. Each is also among Warnings,
+	// in words; a program that acts on it reads this and not their text.
+	Truncated bool
 
 	// ctx carries the logger the file was read with; see context.
 	ctx context.Context

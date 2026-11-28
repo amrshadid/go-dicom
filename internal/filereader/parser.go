@@ -53,6 +53,9 @@ type Reader struct {
 	// has thousands.
 	orderViolations int
 
+	// truncated is set when a sequence was cut short, for File.Truncated.
+	truncated bool
+
 	// orderKept holds the first maxOrderKept of those violations, for
 	// File.TagOrderViolations.
 	orderKept []TagOrderViolation
@@ -1144,6 +1147,7 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				// mean what they claimed, and continuing past that would build
 				// a data set out of a misreading.
 				if errors.Is(err, errTruncatedValue) && len(items) > 0 {
+					dfr.truncated = true
 					dfr.warn("sequence is truncated; keeping the %d complete items before it: %v",
 						len(items), err)
 					return items, 0, nil
@@ -1685,6 +1689,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
+				dicomFile.Truncated = true
 				break
 			}
 			return nil, fmt.Errorf("failed to read data element: %w", err)
@@ -1736,6 +1741,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	}
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
+	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
 
 	return dicomFile, nil
 }

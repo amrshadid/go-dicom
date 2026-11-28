@@ -40,6 +40,13 @@ type File struct {
 	// past these; inspect the slice to surface them.
 	Warnings []string
 
+	// Truncated reports that the file ended inside an element, or inside a
+	// sequence. An element cut short is not in DataElements; a sequence cut
+	// short holds the items that were whole before the cut and none after,
+	// so it is not the sequence the file meant. Each is also among
+	// Warnings, in words; this is for a program to act on.
+	Truncated bool
+
 	// TagOrderViolations are the data elements, up to a thousand, whose tag
 	// is not greater than the one before them in the same data set (PS3.5
 	// 7.1), in the order read; TagOrderViolationCount counts them all. Each
