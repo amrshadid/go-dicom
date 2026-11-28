@@ -889,14 +889,19 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	opCtx, watcher := watchForCancel(ctx, assoc, messageID)
 	defer watcher.finish()
 
+	if sender, ok := handler.(CMoveStoredSender); ok {
+		s.storedMoveSubOperations(ctx, assoc, sender, req, ctxID, messageID, sopClassUID, watcher)
+		return
+	}
+
 	if streamer, ok := handler.(CMoveStreamer); ok {
-		address, ok := s.resolveMoveDestinationOrReport(moveDest)
+		target, ok := s.resolveMoveDestinationOrReport(ctx, moveDest)
 		if !ok {
 			s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusMoveDestUnknown, 0, 0, 0)
 			return
 		}
 		s.streamMoveSubOperations(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID,
-			address, watcher)
+			target, watcher)
 		return
 	}
 
@@ -931,24 +936,24 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	// Unlike C-GET, the instances go to a third party named only by AE title,
 	// so the title must be resolvable to an address.
-	address, ok := s.resolveMoveDestinationOrReport(moveDest)
+	target, ok := s.resolveMoveDestinationOrReport(ctx, moveDest)
 	if !ok {
 		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID,
 			StatusMoveDestUnknown, 0, uint16(len(instances)), 0)
 		return
 	}
 
-	completed, failed, warning, remaining := s.sendMoveSubOperations(ctx, assoc, ctxID,
-		messageID, sopClassUID, moveDest, address, instances, watcher)
+	counts, remaining := s.sendMoveSubOperations(ctx, assoc, ctxID,
+		messageID, sopClassUID, target, instances, watcher)
 
-	if failed > 0 && status == StatusSuccess {
-		status = StatusGetWarningPartial
+	if counts.failed > 0 && status == StatusSuccess {
+		status = finalSubOperationStatus(counts)
 	}
 	if watcher.wasCanceled() {
 		status = StatusQRCancelMatchingTerminated
 	}
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		remaining, completed, failed, warning)
+		remaining, counts)
 }
 
 // sendMoveFinal sends the terminating C-MOVE-RSP with nothing outstanding.
@@ -956,7 +961,7 @@ func (s *SCP) sendMoveFinal(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, status, completed, failed, warning uint16) {
 
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		0, completed, failed, warning)
+		0, subOperationCounts{completed: completed, failed: failed, warning: warning})
 }
 
 // sendMoveFinalRemaining sends the terminating C-MOVE-RSP, reporting how many
@@ -966,15 +971,10 @@ func (s *SCP) sendMoveFinal(ctx context.Context, assoc *Association, ctxID byte,
 // stopped the transfer and is owed the number still outstanding, which a final
 // response claiming zero remaining would misreport as a completed retrieval.
 func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID string, status, remaining, completed, failed, warning uint16) {
+	messageID uint16, sopClassUID string, status, remaining uint16, counts subOperationCounts) {
 
-	rspDS := BuildCMoveRSP(messageID, sopClassUID, status, remaining, completed, failed, warning)
-	rspBytes, err := EncodeCommandDataset(rspDS)
-	if err != nil {
-		s.log().Error("failed to encode C-MOVE-RSP: %v", err)
-		return
-	}
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-MOVE", BuildCMoveRSP(messageID, sopClassUID, status,
+		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs)
 }
 
 // sendMoveSubOperations opens an association to the move destination and sends
@@ -985,23 +985,34 @@ func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ct
 // party over a separate association, while the requestor only watches the
 // counts (PS3.4 Annex C.4.2).
 func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID, destAE, destAddress string,
-	instances []*dataset.Dataset, watcher *cancelWatcher) (completed, failed, warning, remaining uint16) {
+	messageID uint16, sopClassUID string, target *OutboundTarget,
+	instances []*dataset.Dataset, watcher *cancelWatcher) (counts subOperationCounts, remaining uint16) {
+
+	// failAll counts every instance from i on as failed.
+	failAll := func(from int) {
+		for _, inst := range instances[from:] {
+			uid := ""
+			if inst != nil {
+				_, uid, _ = instanceUIDs(inst)
+			}
+			counts.fail(uid)
+		}
+	}
 
 	// Propose a presentation context for each distinct SOP Class being sent,
 	// so every instance has a context to travel on.
 	contexts := storageContextsFor(instances)
 	if len(contexts) == 0 {
-		return 0, uint16(len(instances)), 0, 0
+		failAll(0)
+		return counts, 0
 	}
 
-	dest := s.associateWithMoveDestination(ctx, destAE, destAddress, contexts)
+	dest := s.associateWithMoveDestination(ctx, target, contexts)
 	if dest == nil {
-		return 0, uint16(len(instances)), 0, 0
+		failAll(0)
+		return counts, 0
 	}
 	defer func() { _ = dest.Release(ctx) }()
-
-	var counts subOperationCounts
 
 	for i, inst := range instances {
 		left := uint16(len(instances) - i - 1)
@@ -1009,7 +1020,7 @@ func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctx
 		// Checked before each instance rather than only at the top: the point of
 		// a cancel is to stop work that has not happened yet.
 		if watcher != nil && watcher.wasCanceled() {
-			return counts.completed, counts.failed, counts.warning, uint16(len(instances) - i)
+			return counts, uint16(len(instances) - i)
 		}
 
 		s.sendOneMoveSubOperation(ctx, dest, inst, &counts)
@@ -1017,12 +1028,12 @@ func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctx
 		// Progress goes back to the requestor, not the destination.
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCMoveRSP,
 			messageID, sopClassUID, left, counts) {
-			counts.failed += left
-			return counts.completed, counts.failed, counts.warning, 0
+			failAll(i + 1)
+			return counts, 0
 		}
 	}
 
-	return counts.completed, counts.failed, counts.warning, 0
+	return counts, 0
 }
 
 // storageContextsFor builds presentation contexts covering the distinct SOP
@@ -1084,6 +1095,12 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		DataSet:          queryDS,
 	}
 
+	// A handler that sends stored bytes plans first, then emits them.
+	if sender, ok := handler.(CGetStoredSender); ok {
+		s.storedGetSubOperations(ctx, assoc, sender, req, ctxID, messageID, sopClassUID)
+		return
+	}
+
 	// A streaming handler produces instances one at a time and can be stopped
 	// mid-match; the slice path below cannot.
 	if streamer, ok := handler.(CGetStreamer); ok {
@@ -1109,12 +1126,13 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 	// Transfer each matching instance as a C-STORE sub-operation over this
 	// same association (PS3.4 Annex C.4.3), reporting progress as we go.
 	canceled := &cancelFlag{}
-	completed, failed, warning, remaining := s.sendGetSubOperations(ctx, assoc, ctxID,
+	counts, remaining := s.sendGetSubOperations(ctx, assoc, ctxID,
 		messageID, sopClassUID, instances, canceled)
 
-	// A partial failure is reported as a warning rather than success.
-	if failed > 0 && status == StatusSuccess {
-		status = StatusGetWarningPartial
+	// A partial failure is a warning, and every sub-operation failing is a
+	// failure, rather than success (PS3.4 C.4.3.3.1).
+	if counts.failed > 0 && status == StatusSuccess {
+		status = finalSubOperationStatus(counts)
 	}
 
 	// A cancel outranks both: the requestor is owed the cancel status and the
@@ -1123,23 +1141,21 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		status = StatusQRCancelMatchingTerminated
 	}
 
-	rspDS := BuildCGetRSP(messageID, sopClassUID, status, remaining, completed, failed, warning)
-	rspBytes, _ := EncodeCommandDataset(rspDS)
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status,
+		remaining, counts.completed, counts.failed, counts.warning), counts.failedUIDs)
 }
 
 // sendGetSubOperations transfers instances to the requestor as C-STORE
 // sub-operations on the association the C-GET arrived on, emitting a pending
 // C-GET-RSP after each one so the requestor can track progress.
 //
-// Returns the completed, failed, and warning counts.
+// Returns the counts, and how many were never attempted because of a cancel.
 func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, instances []*dataset.Dataset,
-	canceled *cancelFlag) (completed, failed, warning uint16, remainingAtCancel uint16) {
+	canceled *cancelFlag) (counts subOperationCounts, remainingAtCancel uint16) {
 
 	// Sub-operations carry their own message IDs, independent of the C-GET's.
 	var subMessageID uint16
-	var counts subOperationCounts
 
 	for i, inst := range instances {
 		remaining := uint16(len(instances) - i - 1)
@@ -1148,7 +1164,7 @@ func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxI
 		// retrieval here. What has already been sent stays sent; the rest is
 		// reported as remaining, which is what the requestor asked for.
 		if canceled.wasSet() {
-			return counts.completed, counts.failed, counts.warning, uint16(len(instances) - i)
+			return counts, uint16(len(instances) - i)
 		}
 
 		subMessageID++
@@ -1158,12 +1174,18 @@ func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxI
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCGetRSP,
 			messageID, sopClassUID, remaining, counts) {
 			// The association is gone; further sub-operations cannot succeed.
-			counts.failed += remaining
-			return counts.completed, counts.failed, counts.warning, 0
+			for _, rest := range instances[i+1:] {
+				uid := ""
+				if rest != nil {
+					_, uid, _ = instanceUIDs(rest)
+				}
+				counts.fail(uid)
+			}
+			return counts, 0
 		}
 	}
 
-	return counts.completed, counts.failed, counts.warning, 0
+	return counts, 0
 }
 
 // sendCStoreSubOperation issues one C-STORE-RQ and waits for its response.

@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,7 +167,15 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 
 	var transport *Transport
 	var err error
-	if s.config.TLS != nil {
+	if s.config.DialFunc != nil {
+		var conn net.Conn
+		if conn, err = s.config.DialFunc(ctx); err == nil && conn == nil {
+			err = NewCommunicationError("CONNECT", "the dial function returned no connection", nil)
+		}
+		if err == nil {
+			transport = NewTransport(conn, DefaultMaxPDUSize)
+		}
+	} else if s.config.TLS != nil {
 		transport, err = DialTLS(ctx, s.config.Address, s.config.Network.NetworkTimeout, s.config.TLS)
 	} else {
 		transport, err = Dial(ctx, s.config.Address, s.config.Network.NetworkTimeout)
@@ -688,6 +697,12 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 		}
 
 		if !IsPending(status) {
+			// A final response may be followed by the Failed SOP Instance UID
+			// List as its Identifier (PS3.4 C.4.2.1.4.2); it is read off the
+			// association, which would otherwise hold it for the next operation.
+			if err := discardFinalIdentifier(ctx, assoc, respDS); err != nil {
+				return err
+			}
 			if status != StatusSuccess && status != StatusWarning {
 				return NewDIMSEError("MOVE_FAILED",
 					fmt.Sprintf("C-MOVE failed with status 0x%04X", status), status)
@@ -784,11 +799,31 @@ func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 		}
 
 		if !IsPending(status) {
+			if err := discardFinalIdentifier(ctx, assoc, cmdDS); err != nil {
+				return err
+			}
 			if status != StatusSuccess && status != StatusWarning &&
 				status != StatusGetWarningPartial {
 				return NewDIMSEError("GET_FAILED",
 					fmt.Sprintf("C-GET failed with status 0x%04X", status), status)
 			}
+			return nil
+		}
+	}
+}
+
+// discardFinalIdentifier reads the Identifier that follows a final C-MOVE-RSP
+// or C-GET-RSP when its command says there is one.
+func discardFinalIdentifier(ctx context.Context, assoc *Association, rsp *dataset.Dataset) error {
+	if !HasDataSet(rsp) {
+		return nil
+	}
+	for {
+		_, _, isCmd, err := assoc.ReceivePData(ctx)
+		if err != nil {
+			return err
+		}
+		if !isCmd {
 			return nil
 		}
 	}

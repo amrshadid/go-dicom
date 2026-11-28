@@ -29,17 +29,21 @@ const (
 
 // DICOM status values.
 const (
-	StatusSuccess              uint16 = 0x0000
-	StatusCancel               uint16 = 0xFE00
-	StatusPending              uint16 = 0xFF00
-	StatusPendingWarning       uint16 = 0xFF01
-	StatusWarning              uint16 = 0x0001 // Coercion of Data Elements warning
-	StatusOutOfResources       uint16 = 0xA700
-	StatusUnableToProcess      uint16 = 0xC000
-	StatusDataSetNotMatch      uint16 = 0xA900
-	StatusMoveDestUnknown      uint16 = 0xA801
-	StatusClassNotSupported    uint16 = 0x0122
-	StatusDuplicateSOPInstance uint16 = 0x0111
+	StatusSuccess        uint16 = 0x0000
+	StatusCancel         uint16 = 0xFE00
+	StatusPending        uint16 = 0xFF00
+	StatusPendingWarning uint16 = 0xFF01
+	StatusWarning        uint16 = 0x0001 // Coercion of Data Elements warning
+	StatusOutOfResources uint16 = 0xA700
+	// StatusOutOfResourcesSubOperations is A702, Refused: Out of resources -
+	// Unable to perform sub-operations (PS3.4 C.4.2.1.5): the failure status of
+	// a retrieval whose every sub-operation failed.
+	StatusOutOfResourcesSubOperations uint16 = 0xA702
+	StatusUnableToProcess             uint16 = 0xC000
+	StatusDataSetNotMatch             uint16 = 0xA900
+	StatusMoveDestUnknown             uint16 = 0xA801
+	StatusClassNotSupported           uint16 = 0x0122
+	StatusDuplicateSOPInstance        uint16 = 0x0111
 
 	// StatusGetWarningPartial reports that a C-GET or C-MOVE completed but one
 	// or more sub-operations failed (PS3.4 Annex C.4.3.1.4).
@@ -87,6 +91,7 @@ var (
 	// (PS3.7 Table 10.1-4 and neighbors). Sending the wrong one produced a
 	// command with no target at all as far as any other implementation was
 	tagRequestedSOPInstanceUID        = tag.New(0x0000, 0x1001)
+	tagFailedSOPInstanceUIDList       = tag.New(0x0008, 0x0058)
 	tagNumberOfRemainingSuboperations = tag.New(0x0000, 0x1020)
 	tagNumberOfCompletedSuboperations = tag.New(0x0000, 0x1021)
 	tagNumberOfFailedSuboperations    = tag.New(0x0000, 0x1022)

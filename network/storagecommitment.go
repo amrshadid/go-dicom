@@ -464,6 +464,11 @@ func (s *SCU) ReceiveStorageCommitmentResult(ctx context.Context) (*StorageCommi
 // there is nowhere to send the result and this reports that rather than
 // silently dropping a promise the requestor is waiting on.
 //
+// With SCPConfig.ResolveOutbound the association is made as that resolver
+// says, given the association the context carries, if any: a handler's context
+// has it, and a deferred result keeps it by passing the handler's context on
+// or attaching it with ContextWithAssociationInfo.
+//
 // The Transaction UID must be the one from the request. It is the only thing
 // tying this result to it, and the requestor has no other way to match them.
 func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
@@ -477,28 +482,21 @@ func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
 			"a Transaction UID is required; the requestor cannot match a result without it")
 	}
 
-	address, ok := s.config.resolveCommitmentRequestor(requestorAE)
-	if !ok {
+	target, err := s.config.resolveOutbound(ctx, OutboundCommitment, requestorAE)
+	if err != nil {
 		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"no address known for requestor %q; set SCPConfig.CommitmentRequestors or "+
-				"ResolveCommitmentRequestor so a deferred result can be delivered", requestorAE)
+			"no way known to reach requestor %q (%v); set SCPConfig.CommitmentRequestors, "+
+				"ResolveCommitmentRequestor or ResolveOutbound so a deferred result can be delivered",
+			requestorAE, err)
 	}
 
 	// The roles invert for this exchange: the archive is the one initiating,
 	// so it associates as an SCU on the Storage Commitment SOP Class.
-	requestor := NewSCU(SCUConfig{
-		Logger:    s.config.Logger,
-		CallingAE: s.config.AETitle,
-		CalledAE:  requestorAE,
-		Address:   address,
-		Network:   s.config.Network,
-		TLS:       s.config.OutboundTLS,
-		Events:    s.config.Events,
-	})
+	requestor := s.config.outboundSCU(target)
 
 	if err := requestor.Associate(ctx, StorageCommitmentPresentationContexts()); err != nil {
 		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"could not associate with requestor %s at %s: %v", requestorAE, address, err)
+			"could not associate with requestor %s at %s: %v", requestorAE, target.where(), err)
 	}
 	defer func() { _ = requestor.Release(ctx) }()
 

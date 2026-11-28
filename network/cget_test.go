@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -203,8 +204,9 @@ func TestCGetWithoutOnCStoreStillCompletes(t *testing.T) {
 }
 
 // TestCGetReportsFailedSubOperations verifies that an instance the requestor
-// refuses is counted as failed and surfaces as a partial warning rather than
-// an unqualified success.
+// refuses is counted as failed and does not surface as success. It is the
+// only instance, so every sub-operation failed, and that is a failure
+// (PS3.4 C.4.3.3.1, status A702), not the warning of a partly done retrieval.
 func TestCGetReportsFailedSubOperations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -237,10 +239,10 @@ func TestCGetReportsFailedSubOperations(t *testing.T) {
 	}
 	defer func() { _ = scu.Release(ctx) }()
 
-	// A refused sub-operation is a partial warning, which Get treats as
-	// completion rather than an error.
-	if err := scu.Get(ctx, dataset.NewDataset()); err != nil {
-		t.Fatalf("Get: %v", err)
+	err = scu.Get(ctx, dataset.NewDataset())
+	var dimse *DIMSEError
+	if !errors.As(err, &dimse) || dimse.Status != StatusOutOfResourcesSubOperations {
+		t.Fatalf("Get: %v, want a DIMSE error with status 0xA702", err)
 	}
 }
 

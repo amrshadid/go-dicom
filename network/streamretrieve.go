@@ -78,19 +78,14 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 		s.log().Error("streaming C-GET handler failed: %v", handlerErr)
 		status = StatusUnableToProcess
 	case counts.failed > 0:
-		status = StatusGetWarningPartial
+		status = finalSubOperationStatus(counts)
 	default:
 		status = StatusSuccess
 		remaining = 0
 	}
 
-	rspDS := BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning)
-	rspBytes, err := EncodeCommandDataset(rspDS)
-	if err != nil {
-		return status
-	}
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
+		counts.completed, counts.failed, counts.warning), counts.failedUIDs)
 	return status
 }
 
@@ -100,7 +95,7 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 // so nothing reads the requestor's association and a cancelWatcher can hold it,
 // exactly as in the slice path.
 func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, streamer CMoveStreamer,
-	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID, destAddress string,
+	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID string, target *OutboundTarget,
 	watcher *cancelWatcher) {
 
 	total, err := streamer.CountCMoveMatches(ctx, req)
@@ -140,15 +135,16 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 		sent++
 
 		if inst == nil {
-			counts.failed++
+			counts.fail("")
 			continue
 		}
 
 		if dest == nil {
-			dest = s.associateWithMoveDestination(ctx, req.MoveDestination, destAddress,
+			dest = s.associateWithMoveDestination(ctx, target,
 				storageContextsFor([]*dataset.Dataset{inst}))
 			if dest == nil {
-				counts.failed++
+				_, uid, _ := instanceUIDs(inst)
+				counts.fail(uid)
 				continue
 			}
 		}
@@ -177,11 +173,10 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 		s.log().Error("streaming C-MOVE handler failed: %v", handlerErr)
 		status = StatusUnableToProcess
 	case counts.failed > 0:
-		status = StatusGetWarningPartial
+		status = finalSubOperationStatus(counts)
 	default:
 		remaining = 0
 	}
 
-	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning)
+	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status, remaining, counts)
 }

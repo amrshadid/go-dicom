@@ -33,6 +33,16 @@ type StoreStreamRequest struct {
 	// Information of a Part 10 file, with no preamble and no meta group, in
 	// TransferSyntaxUID. It is read once, to its end.
 	DataSet io.Reader
+
+	// MoveOriginatorAETitle and MoveOriginatorMessageID are the Move
+	// Originator Application Entity Title (0000,1030) and Move Originator
+	// Message ID (0000,1031) of the C-STORE-RQ (PS3.7 9.1.1.1 and 9.3.1.1).
+	// A C-STORE sent as a sub-operation of a C-MOVE carries who asked for the
+	// move and the Message ID of its C-MOVE-RQ, so that the destination can
+	// tell which move the instance belongs to. Each is put in the command only
+	// when it is set: an empty title and a message ID of 0 leave them out.
+	MoveOriginatorAETitle   string
+	MoveOriginatorMessageID uint16
 }
 
 // StoreStream sends one instance with C-STORE as the bytes it is held in,
@@ -94,8 +104,14 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 	}
 
 	messageID := s.nextMessageID()
-	cmdBytes, err := EncodeCommandDataset(
-		BuildCStoreRQ(messageID, req.SOPClassUID, req.SOPInstanceUID, PriorityMedium))
+	command := BuildCStoreRQ(messageID, req.SOPClassUID, req.SOPInstanceUID, PriorityMedium)
+	if req.MoveOriginatorAETitle != "" {
+		addAEElement(command, tagMoveOriginatorAE, req.MoveOriginatorAETitle)
+	}
+	if req.MoveOriginatorMessageID != 0 {
+		addUSElement(command, tagMoveOriginatorMessageID, req.MoveOriginatorMessageID)
+	}
+	cmdBytes, err := EncodeCommandDataset(command)
 	if err != nil {
 		return 0, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
 	}

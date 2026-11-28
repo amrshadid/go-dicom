@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"log/slog"
+	"net"
 	"time"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -127,6 +128,11 @@ type SCUConfig struct {
 
 	// TLS, when set, makes Associate connect over TLS.
 	TLS *TLSConfig
+
+	// DialFunc, when set, makes the connection in place of dialing Address.
+	// It returns the connection the association runs on, with any TLS already
+	// done, so TLS is not applied to it.
+	DialFunc func(ctx context.Context) (net.Conn, error)
 
 	// Events, when set, is told what happens on each association: every
 	// PDU, the association's own events and every DIMSE message. See
@@ -302,6 +308,16 @@ type SCPConfig struct {
 	// ResolveCommitmentRequestor resolves a requestor AE title to a "host:port"
 	// address, taking precedence over CommitmentRequestors.
 	ResolveCommitmentRequestor func(aeTitle string) (address string, ok bool)
+
+	// ResolveOutbound, when set, decides how every association the SCP opens
+	// for a request is made, in place of MoveDestinations,
+	// ResolveMoveDestination, CommitmentRequestors, ResolveCommitmentRequestor
+	// and OutboundTLS: the C-MOVE sub-operation associations and the storage
+	// commitment results of ReportStorageCommitment. It is given the request's
+	// association, and returns the AE titles, the address or dial function,
+	// the TLS settings and the timeouts to use, so a result goes out as the
+	// sender the request belonged to. Nil keeps the address lookups, as before.
+	ResolveOutbound OutboundResolver
 }
 
 // resolveCommitmentRequestor maps a requestor AE title to an address,
