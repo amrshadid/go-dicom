@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -363,16 +364,21 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 		return report, nil
 	}
 
-	total := 8 + 4*count
+	// Counted in int64, which a 32-bit int would overflow before the check
+	// past 2 GiB; the value must also fit a 32-bit length and an int.
+	total := int64(8 + 4*count)
 	offsets := make([]uint32, count)
 	for i, size := range sizes {
-		if uint64(total-8-4*count) > 0xFFFFFFFF {
+		if total-int64(8+4*count) > 0xFFFFFFFF {
 			return nil, fmt.Errorf("anonymize: encapsulating the cleaned frames: total data size exceeds 32-bit limit")
 		}
-		offsets[i] = uint32(total - 8 - 4*count)
-		total += 8 + size
+		offsets[i] = uint32(total - int64(8+4*count))
+		total += 8 + int64(size)
 	}
-	value := make([]byte, 0, total)
+	if total > 0xFFFFFFFF || total > int64(math.MaxInt) {
+		return nil, fmt.Errorf("anonymize: encapsulating the cleaned frames: total data size exceeds 32-bit limit")
+	}
+	value := make([]byte, 0, int(total))
 	value = append(value, 0xFE, 0xFF, 0x00, 0xE0)
 	value = binary.LittleEndian.AppendUint32(value, uint32(4*count))
 	for _, offset := range offsets {
