@@ -111,11 +111,21 @@ func finalError(service string, status uint16) error {
 }
 
 // sendCancel sends a C-CANCEL-RQ for an operation on the context it was sent on.
+//
+// It is a message of its own, sent whole under the lock that keeps the
+// messages of operations from interleaving (PS3.8 Annex E.1): with an
+// asynchronous operations window above one, another operation may be in the
+// middle of its own, and a cancel put between two of its fragments would be
+// read as part of it. No operation holds that lock while it waits for a
+// response, only while it sends, so the cancel waits for a send and not for an
+// answer.
 func (s *SCU) sendCancel(ctx context.Context, assoc *Association, messageID uint16, pcID byte) error {
 	cmdBytes, err := EncodeCommandDataset(BuildCCancelRQ(messageID))
 	if err != nil {
 		return fmt.Errorf("failed to encode C-CANCEL-RQ: %w", err)
 	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	return assoc.SendPData(ctx, pcID, cmdBytes, true)
 }
 

@@ -930,12 +930,6 @@ func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 		return NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
 
-	cmdDS := BuildCCancelRQ(messageID)
-	cmdBytes, err := EncodeCommandDataset(cmdDS)
-	if err != nil {
-		return fmt.Errorf("failed to encode C-CANCEL-RQ: %w", err)
-	}
-
 	pcID, known := s.operations.Load(messageID)
 	if !known {
 		var lowest byte
@@ -947,7 +941,7 @@ func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 		pcID = lowest
 	}
 
-	return assoc.SendPData(ctx, pcID.(byte), cmdBytes, true)
+	return s.sendCancel(ctx, assoc, messageID, pcID.(byte))
 }
 
 // NEventReport sends an N-EVENT-REPORT-RQ.
