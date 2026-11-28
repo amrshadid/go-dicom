@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`ErrHeaderTooLarge`); `ErrorKind` and `ReadErrorKind` give a read error's
   kind with a phrase holding no file bytes; `DICOMFile.Truncated` and
   `DeclaredCharacterSet`.
+- **`charset.CharacterLength`** gives the bytes of the character a value
+  begins with, as the package's decoder reads it, for any bytes, valid or
+  not, so a long value can be cut into pieces that decode alone to the text
+  of the whole.
 - **PS3.6 2026d.** The tag dictionary (5,261 entries) and the UID registry (494
   UIDs, with `UIDInfo.Keyword`) are generated from the standard by
   `scripts/ps36-tables.py`.
