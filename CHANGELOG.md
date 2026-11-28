@@ -9,6 +9,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Rendered and decoded frames for a caller's own routes.** `dicomweb.ParseRender`
+  reads a rendered or thumbnail request (PS3.18 8.3.5) and refuses with a
+  `*RequestError` that carries its HTTP status; `Render.Picture` cuts, fits and
+  encodes one frame from the caller's own frame reader. `ChooseFrames` picks
+  the form a frames request is answered in (PS3.18 8.7.3). The server uses the
+  same code.
+- **Streams on the client.** `Client.RetrieveStream` hands each WADO-RS part as
+  a reader with a per-part bound (`ErrPartTooLarge`); `SCUConfig.OnCStoreStream`
+  receives each C-GET sub-operation as a stream.
+- **SCU operations that report.** `MoveWithSOPClass`, `GetWithSOPClass` and
+  `FindEach` return the final status, counts, Failed SOP Instance UID List and
+  Error Comment, call back on each pending response, give the message ID, and
+  send a C-CANCEL on the operation's own context when the caller's context
+  ends.
+- **Retrieval from stored bytes.** `CMoveStoredSender` and `CGetStoredSender`
+  give a plan and then items sent with `StoreStream` on a context of exactly
+  the stored syntax, so a study of several classes and syntaxes moves whole.
+  `StoreStreamRequest` carries Move Originator AE Title and Message ID.
+- **Outbound associations resolved by the caller.** `SCPConfig.ResolveOutbound`
+  gives the called and calling AE, dial function, TLS and timeouts for C-MOVE
+  sub-associations and storage commitment results. `SCUConfig.DialFunc`.
+- **Statuses a handler chooses.** `StatusError` (or any error with
+  `DIMSEStatus()`) sets the final status and Error Comment of a C-FIND, C-MOVE
+  or C-GET; a pending C-FIND match may be FF01. `WorklistStreamer` and
+  `WorklistStreamHandler` stream worklist matches.
+- **Contexts narrowed per caller.** `SCPConfig.NarrowAbstractSyntaxes` rejects
+  the others with result 3 (PS3.8 9.3.3.2).
+- **Query helpers.** `matching.CheckHierarchy` and `QueryLevel` check a Patient
+  Root or Study Root identifier (A900 through `HierarchyError`);
+  `Identifier.Keys` is a read-only view of a query's keys;
+  `Options.CombinedDateTime` matches a date and time range pair as one range
+  when combined datetime matching was negotiated (PS3.4 C.2.2.2.5.4).
+- **A write bound per PDU.** `NetworkConfig.WriteTimeout` and
+  `Transport.SetWriteTimeout`; a context's end, or `Close`, ends a write
+  blocked on a peer that does not read.
+- **Reading.** `ReadOptions.MaxHeaderBytes` bounds the whole parsed tree
+  (`ErrHeaderTooLarge`); `ErrorKind` and `ReadErrorKind` give a read error's
+  kind with a phrase holding no file bytes; `DICOMFile.Truncated` and
+  `DeclaredCharacterSet`.
+- **PS3.6 2026d.** The tag dictionary (5,261 entries) and the UID registry (494
+  UIDs, with `UIDInfo.Keyword`) are generated from the standard by
+  `scripts/ps36-tables.py`.
+- **Pixels.** `RedactPixelRegionsWith` and `DecompressRedactingRegionsWith`
+  take a fill value and run-length masks; `StoredValue` converts a physical
+  value through the rescale. `BurnedInRiskReason` gives a fixed reason code.
+  `RemoveJPEGTextFrom` cleans an image a frame at a time from the file.
+- **The `volume` package.** `Assemble` stacks a series by its geometry, with
+  typed refusals for gaps, uneven spacing, tilt, mixed geometry and
+  duplicates, for one file per slice and for enhanced multi-frame.
+
 - **A deflated file can be read and rewritten with its values left in it.**
   `GetDatasetWithValuesInFile` refused a deflated file, because its values are
   in the inflated bytes and not in the file to be copied from, so a program
@@ -172,6 +222,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Final C-MOVE and C-GET responses follow PS3.4 C.4.2.1.4 to C.4.2.1.9.**
+  When any sub-operation failed the response carries the Failed SOP Instance
+  UID List as its Identifier; Number of Remaining Sub-operations is sent only
+  on Pending and Cancel; a retrieval whose sub-operations all failed ends with
+  A702, not B000, so `SCU.Get` and `Move` return an error there. go-dicom's
+  SCU reads the Identifier; an SCU of 1.11.0 or earlier does not.
+- **`BurnedInRisk` covers more images:** the ultrasound, VL, ophthalmic and
+  whole-slide classes and the modalities OP, SM, PX and IO. A whole-slide
+  LABEL or OVERVIEW image, or one with Specimen Label in Image YES, is a risk
+  even with Burned In Annotation NO. `share` and `anonymize` refuse more
+  images without `-redact` or `-allow-burned-in`.
+- **`RemoveJPEGText` leaves only defined bytes.** JPG, JPGn and reserved-marker
+  segments are removed and reported; APP8 mrfx is cut to 5 bytes; a table or
+  header segment longer than its contents is refused
+  (`ErrJPEGSegmentOverlong`).
+- **Region fills refuse Pixel Data longer than its frames**, and decoding drops
+  the Extended Offset Table (7FE0,0001) and (7FE0,0002).
+- **`Cancel` sends the C-CANCEL on the context of the operation it cancels,**
+  as one whole message.
+- **Dictionary and registry follow PS3.6 2026d:** Ethnic Group is retired, four
+  tag names and four transfer syntax names changed, and
+  `fileutil.DetectFromTransferSyntax` accepts transfer syntaxes only.
+
 - **A deflated file is no longer inflated into memory to be read in place.**
   A read with `SkipBulkData` of a deflated file inflated the whole data set into
   one slice to find where the values end, so a 200 MB value cost 200 MB, and
@@ -237,6 +310,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+
+- **A C-MOVE could abort the association that asked for it.** Its cancel watcher
+  was stopped after the final response, so a requestor that sent its next
+  request at once could lose that request's first bytes. The watcher now stops
+  first, and once a PDU has begun it is read whole, within the read timeout.
+- **A write whose context had ended** before it began failed, and a late cancel
+  callback could cut the next write; both fixed.
+- **`Client.StoreStream`** returned "closed pipe" instead of the request's error;
+  **`RetrieveStream` and the response bound** took a part cut short at the bound
+  for a whole one; **`writePDU`** left an earlier write deadline in place.
+- **Sub-operation counts** wrapped at 65,536 and could report success.
+- **Encoding text in several character sets** was slow on long values; it is
+  linear now.
+- **The server's frames dropped palette and LUT data**, failing palette images.
+- **A streamed C-GET whose match count failed** sent no final response.
 
 - **A server that is stopping admits no caller, whatever its admission
   function answers.** An admission function that returns once its context

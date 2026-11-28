@@ -219,6 +219,25 @@ when a C-CANCEL naming its message arrives, so it can stop searching. A handler
 returning a complete result set cannot be interrupted — it has finished before
 the first result is sent — and for those the cancel stops the transfer only.
 
+As SCU, `FindEach`, `MoveWithSOPClass` and `GetWithSOPClass` send a C-CANCEL
+when the caller's context ends, on the presentation context of the operation
+being cancelled, as one whole message, and read on to its Cancel (FE00) final
+response.
+
+### 2.5.1 Retrieve responses and statuses
+
+Final C-MOVE and C-GET responses follow PS3.4 C.4.2.1.4 to C.4.2.1.9 and
+C.4.3: Success when no sub-operation failed, Warning (B000) when some did,
+Failure A702 when all did. A Cancel, Failure or Warning response carries the
+Failed SOP Instance UID List (0008,0058) as its only Identifier element when
+any sub-operation failed; Number of Remaining Sub-operations is sent on
+Pending and Cancel only. Counts above 65,535 are sent as 65,535. A list too
+long for a 16-bit value length is left out, and logged.
+
+A handler chooses a failure status and Error Comment (at most 64 characters)
+with `StatusError`: A700, A701, A702, A801, A900 or Cxxx. Any other error is
+C000. A C-FIND match may be pending FF01.
+
 ### 2.6 Storage commitment
 
 Both timings in PS3.4 Annex J are implemented:
@@ -229,7 +248,9 @@ Both timings in PS3.4 Annex J are implemented:
   N-ACTION is acknowledged with nothing promised, and
   `ReportStorageCommitment` delivers the outcome later on an association the
   archive opens back to the requestor. Its address comes from
-  `SCPConfig.CommitmentRequestors` or `ResolveCommitmentRequestor`.
+  `SCPConfig.CommitmentRequestors` or `ResolveCommitmentRequestor`, or the
+  whole outbound configuration from `ResolveOutbound`, which C-MOVE
+  sub-associations use too.
 
 An archive that verifies durability before promising it needs the second form.
 Answering immediately is a promise made before it is true.
@@ -358,6 +379,13 @@ decodes JPEG XL, and no JPEG XL file in DICOM was found to check one against.
 
 Supported in both directions: asynchronous operations window, SCP/SCU role
 selection, and user identity negotiation. The window defaults to one.
+
+`SCPConfig.NarrowAbstractSyntaxes` may narrow the abstract syntaxes accepted
+for one caller after admission; the others are rejected with result 3,
+abstract syntax not supported (PS3.8 9.3.3.2). SOP Class Extended Negotiation
+for C-FIND (relational queries, combined datetime, fuzzy matching, timezone)
+is not answered; `matching.Options.CombinedDateTime` is for a caller that
+negotiates combined datetime matching itself.
 
 ---
 
