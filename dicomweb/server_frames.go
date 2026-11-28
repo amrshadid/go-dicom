@@ -173,10 +173,15 @@ var tagPixelData = tag.New(0x7FE0, 0x0010)
 // errNoFrames is an instance with no Pixel Data, which has no frames.
 var errNoFrames = refuse(http.StatusNotFound, "the instance has no Pixel Data, so no frames")
 
+// attributeThreshold is the longest binary value openFrames keeps. Drawing a
+// frame needs the lookup tables (a palette or a modality table is up to
+// 128 KiB a channel), and the bulk data skipped by default includes them.
+const attributeThreshold = 1 << 20
+
 // openFrames reads an instance's structure and where its frames lie.
 func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	parsed, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file),
-		filereader.ReadOptions{SkipBulkData: true})
+		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: attributeThreshold})
 	if err != nil {
 		return nil, err
 	}
