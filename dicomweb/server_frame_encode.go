@@ -95,19 +95,14 @@ func (e FrameEncoding) encoderParams() dataset.EncoderParams {
 // when the pixels have been through a lossy coding at some time.
 var tagLossyImageCompression = tag.New(0x0028, 0x2110)
 
-// encodeTo returns the syntax a want asks the frames to be encoded into, or
-// the reason they cannot be.
-func (f *frameSource) encodeTo(want frameWant) (string, error) {
-	return encodeTarget(want, f.syntax, f.lossy())
-}
-
 // lossy reports whether the frames have been through a lossy coding.
 func (f *frameSource) lossy() bool {
 	return strings.TrimSpace(text(f.attributes, tagLossyImageCompression)) == "01"
 }
 
-// encodeTarget is encodeTo for frames held in the syntax stored, lossy when
-// they have been through a lossy coding at some time.
+// encodeTarget returns the syntax a want asks the frames to be encoded into,
+// or the reason they cannot be, for frames held in the syntax stored, lossy
+// when they have been through a lossy coding at some time.
 func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 	target := want.syntax
 	if target == "" {
@@ -143,7 +138,7 @@ func (f *frameSource) encode(n int, syntax string, encoding FrameEncoding) ([]by
 			return nil, err
 		}
 	}
-	// encodeTo has found the coder; one that is not there refuses through
+	// encodeTarget has found the coder; one that is not there refuses through
 	// EncodeInPlace rather than being called.
 	encoder, _ := frameEncoder(syntax)
 	if err := encoder.EncodeInPlace(ds, encoding.encoderParams()); err != nil {
