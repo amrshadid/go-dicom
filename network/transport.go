@@ -163,7 +163,14 @@ func (t *Transport) WritePDU(ctx context.Context, pdu PDU) error {
 }
 
 // writeAbort sends an A-ABORT and reports it with why this side sent it.
+//
+// The abort is the last thing said on the connection, and is often sent
+// because the context ended (the server stopping), so that context's end
+// does not stop it. It has abortLinger of its own instead: a peer that does
+// not read is not waited on, and the caller closes the connection after.
 func (t *Transport) writeAbort(ctx context.Context, pdu *AbortPDU, local *LocalAbort) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortLinger)
+	defer cancel()
 	data, err := t.writePDU(ctx, pdu)
 	if err != nil {
 		return err
