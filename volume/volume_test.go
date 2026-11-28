@@ -1,0 +1,436 @@
+package volume_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/volume"
+)
+
+func add(t *testing.T, ds *dataset.Dataset, g, e uint16, vr dataelem.VR, value any) {
+	t.Helper()
+	ds.Remove(tag.New(g, e))
+	if err := ds.Add(dataelem.NewDataElement(tag.New(g, e), vr, value)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func us(v uint16) []byte { return []byte{byte(v), byte(v >> 8)} }
+
+func padded(s string) []byte {
+	if len(s)%2 == 1 {
+		s += " "
+	}
+	return []byte(s)
+}
+
+// geometry describes one slice of a synthetic series.
+type geometry struct {
+	rows, columns int
+	position      [3]float64
+	orientation   string
+	spacing       string
+	tilt          string
+}
+
+func (g geometry) at(z float64) geometry {
+	g.position = [3]float64{0, 0, z}
+	return g
+}
+
+func axial() geometry {
+	return geometry{rows: 4, columns: 5, orientation: `1\0\0\0\1\0`, spacing: `0.5\0.5`}
+}
+
+func positionText(p [3]float64) string { return fmt.Sprintf(`%g\%g\%g`, p[0], p[1], p[2]) }
+
+// image is a data set of one slice, as a file of its own.
+func image(t *testing.T, g geometry) *dataset.Dataset {
+	t.Helper()
+	ds := dataset.NewDataset()
+	add(t, ds, 0x0028, 0x0010, dataelem.US, us(uint16(g.rows)))
+	add(t, ds, 0x0028, 0x0011, dataelem.US, us(uint16(g.columns)))
+	if g.orientation != "" {
+		add(t, ds, 0x0020, 0x0037, dataelem.DS, padded(g.orientation))
+	}
+	if g.spacing != "" {
+		add(t, ds, 0x0028, 0x0030, dataelem.DS, padded(g.spacing))
+	}
+	if g.position != [3]float64{} || g.rows != 0 {
+		add(t, ds, 0x0020, 0x0032, dataelem.DS, padded(positionText(g.position)))
+	}
+	if g.tilt != "" {
+		add(t, ds, 0x0018, 0x1120, dataelem.DS, padded(g.tilt))
+	}
+	return ds
+}
+
+// series makes an image at each z.
+func series(t *testing.T, zs ...float64) []*dataset.Dataset {
+	t.Helper()
+	var out []*dataset.Dataset
+	for _, z := range zs {
+		out = append(out, image(t, axial().at(z)))
+	}
+	return out
+}
+
+func sources(v *volume.Volume) []int {
+	var out []int
+	for _, f := range v.Frames {
+		out = append(out, f.Source)
+	}
+	return out
+}
+
+func equal(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestAssembleInOrderShuffledAndReversed(t *testing.T) {
+	v, err := volume.Assemble(series(t, 0, 2.5, 5, 7.5, 10), volume.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equal(sources(v), []int{0, 1, 2, 3, 4}) || v.Spacing != 2.5 || v.Rows != 4 || v.Columns != 5 ||
+		v.PixelSpacing != [2]float64{0.5, 0.5} || v.Normal != [3]float64{0, 0, 1} {
+		t.Errorf("in order: %+v", v)
+	}
+	if v.Frames[4].Offset != 10 || v.Frames[0].Offset != 0 {
+		t.Errorf("offsets %v", v.Frames)
+	}
+
+	// Shuffled: the files come in any order, the stack does not.
+	v, err = volume.Assemble(series(t, 7.5, 0, 10, 5, 2.5), volume.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equal(sources(v), []int{1, 4, 3, 0, 2}) {
+		t.Errorf("shuffled: stack order of the sources is %v", sources(v))
+	}
+
+	// Descending along z in the files.
+	v, err = volume.Assemble(series(t, 10, 7.5, 5, 2.5, 0), volume.Options{})
+	if err != nil || !equal(sources(v), []int{4, 3, 2, 1, 0}) {
+		t.Errorf("descending: %v, %v", v, err)
+	}
+
+	// A reversed normal: rows along x and columns along -y make the normal
+	// -z, so the stack runs toward lower z.
+	flipped := axial()
+	flipped.orientation = `1\0\0\0\-1\0`
+	var flippedSeries []*dataset.Dataset
+	for _, z := range []float64{0, 2.5, 5} {
+		flippedSeries = append(flippedSeries, image(t, flipped.at(z)))
+	}
+	v, err = volume.Assemble(flippedSeries, volume.Options{})
+	if err != nil || v.Normal != [3]float64{0, 0, -1} || !equal(sources(v), []int{2, 1, 0}) {
+		t.Errorf("reversed normal: %+v, %v", v, err)
+	}
+
+	// One slice is a stack of one.
+	v, err = volume.Assemble(series(t, 3), volume.Options{})
+	if err != nil || len(v.Frames) != 1 || v.Spacing != 0 {
+		t.Errorf("one slice: %+v, %v", v, err)
+	}
+}
+
+func TestAssembleRefusals(t *testing.T) {
+	tilted := axial()
+	tilted.tilt = "15"
+	skew := series(t, 0, 2, 4, 6)
+	for i, ds := range skew {
+		add(t, ds, 0x0020, 0x0032, dataelem.DS, padded(fmt.Sprintf(`%g\0\%g`, float64(i)*0.8, float64(i)*2)))
+	}
+	mixedRows := series(t, 0, 2, 4)
+	add(t, mixedRows[1], 0x0028, 0x0010, dataelem.US, us(9))
+	mixedSpacing := series(t, 0, 2, 4)
+	add(t, mixedSpacing[2], 0x0028, 0x0030, dataelem.DS, padded(`0.5\0.6`))
+	mixedOrientation := series(t, 0, 2, 4)
+	add(t, mixedOrientation[1], 0x0020, 0x0037, dataelem.DS, padded(`0\1\0\1\0\0`))
+	noPosition := series(t, 0, 2, 4)
+	noPosition[1].Remove(tag.New(0x0020, 0x0032))
+	noOrientation := series(t, 0, 2, 4)
+	noOrientation[2].Remove(tag.New(0x0020, 0x0037))
+	noSpacing := series(t, 0, 2, 4)
+	noSpacing[0].Remove(tag.New(0x0028, 0x0030))
+	noSize := series(t, 0, 2, 4)
+	noSize[0].Remove(tag.New(0x0028, 0x0011))
+	skewedAxes := series(t, 0, 2)
+	add(t, skewedAxes[0], 0x0020, 0x0037, dataelem.DS, padded(`1\0\0\1\1\0`))
+	add(t, skewedAxes[1], 0x0020, 0x0037, dataelem.DS, padded(`1\0\0\1\1\0`))
+
+	cases := []struct {
+		name   string
+		series []*dataset.Dataset
+		kind   volume.ErrorKind
+	}{
+		{"a gap", series(t, 0, 2, 4, 8, 10), volume.KindGap},
+		{"uneven spacing", series(t, 0, 2, 4, 6.6, 8.6), volume.KindUnevenSpacing},
+		{"gantry tilt", []*dataset.Dataset{image(t, tilted.at(0)), image(t, tilted.at(2))}, volume.KindTilt},
+		{"a stack off its normal", skew, volume.KindTilt},
+		{"mixed rows", mixedRows, volume.KindMixedGeometry},
+		{"mixed pixel spacing", mixedSpacing, volume.KindMixedGeometry},
+		{"mixed orientation", mixedOrientation, volume.KindMixedGeometry},
+		{"two slices at one position", series(t, 0, 2, 2, 4), volume.KindDuplicatePosition},
+		{"no position", noPosition, volume.KindMissingGeometry},
+		{"no orientation", noOrientation, volume.KindMissingGeometry},
+		{"no pixel spacing", noSpacing, volume.KindMissingGeometry},
+		{"no columns", noSize, volume.KindMissingGeometry},
+		{"axes that are not perpendicular", skewedAxes, volume.KindMissingGeometry},
+		{"nothing", nil, volume.KindNoSlices},
+	}
+	for _, c := range cases {
+		v, err := volume.Assemble(c.series, volume.Options{})
+		var refused *volume.Error
+		if v != nil || !errors.As(err, &refused) || refused.Kind != c.kind || !volume.IsKind(err, c.kind) {
+			t.Errorf("%s: %v, %v; want a refusal of kind %v", c.name, v, err, c.kind)
+			continue
+		}
+		if refused.Kind.String() == "unknown" || refused.Error() == "" {
+			t.Errorf("%s: %v", c.name, refused)
+		}
+	}
+	// The refusal says which data set it is about.
+	_, err := volume.Assemble(noPosition, volume.Options{})
+	var refused *volume.Error
+	if !errors.As(err, &refused) || refused.Source != 1 {
+		t.Errorf("a slice without a position: %+v", refused)
+	}
+}
+
+// TestAssembleTolerance: the tolerance decides what is even; a slice 0.004 mm
+// off its place is the stack's for the default, and not for a tighter one.
+func TestAssembleTolerance(t *testing.T) {
+	jitter := series(t, 0, 2, 4.004, 6)
+	if _, err := volume.Assemble(jitter, volume.Options{}); err != nil {
+		t.Errorf("a jitter of 0.004 mm under the default: %v", err)
+	}
+	if _, err := volume.Assemble(jitter, volume.Options{SpacingTolerance: 0.001}); !volume.IsKind(err, volume.KindUnevenSpacing) {
+		t.Errorf("a jitter of 0.004 mm under 0.001: %v", err)
+	}
+	if _, err := volume.Assemble(series(t, 0, 2, 4, 6.6), volume.Options{SpacingTolerance: 1}); err != nil {
+		t.Errorf("a step of 2.6 mm among 2s under a tolerance of 1: %v", err)
+	}
+	// A tilt of one degree is refused by the default, and not by a tolerance
+	// of two.
+	tilted := axial()
+	tilted.tilt = "1"
+	two := []*dataset.Dataset{image(t, tilted.at(0)), image(t, tilted.at(2))}
+	if !volume.IsKind(func() error { _, err := volume.Assemble(two, volume.Options{}); return err }(), volume.KindTilt) {
+		t.Error("a tilt of 1 degree was accepted")
+	}
+	if _, err := volume.Assemble(two, volume.Options{AngleTolerance: 2}); err != nil {
+		t.Errorf("a tilt of 1 degree under a tolerance of 2: %v", err)
+	}
+}
+
+// functionalGroup is an item holding one sequence item of its own.
+func functionalGroup(t *testing.T, sequenceTag tag.Tag, inner *dataset.Dataset) *dataset.Dataset {
+	t.Helper()
+	group := dataset.NewDataset()
+	if err := group.Add(dataelem.NewDataElement(sequenceTag, dataelem.SQ, sequence.NewFromItems(inner))); err != nil {
+		t.Fatal(err)
+	}
+	return group
+}
+
+func positionGroup(t *testing.T, z float64) *dataset.Dataset {
+	inner := dataset.NewDataset()
+	add(t, inner, 0x0020, 0x0032, dataelem.DS, padded(positionText([3]float64{0, 0, z})))
+	return functionalGroup(t, tag.New(0x0020, 0x9113), inner)
+}
+
+func orientationGroup(t *testing.T) *dataset.Dataset {
+	inner := dataset.NewDataset()
+	add(t, inner, 0x0020, 0x0037, dataelem.DS, padded(`1\0\0\0\1\0`))
+	return functionalGroup(t, tag.New(0x0020, 0x9116), inner)
+}
+
+func measuresGroup(t *testing.T) *dataset.Dataset {
+	inner := dataset.NewDataset()
+	add(t, inner, 0x0028, 0x0030, dataelem.DS, padded(`0.5\0.5`))
+	return functionalGroup(t, tag.New(0x0028, 0x9110), inner)
+}
+
+// merge puts the sequences of several groups in one item.
+func merge(t *testing.T, groups ...*dataset.Dataset) *dataset.Dataset {
+	t.Helper()
+	out := dataset.NewDataset()
+	for _, g := range groups {
+		for _, tg := range []tag.Tag{tag.New(0x0020, 0x9113), tag.New(0x0020, 0x9116), tag.New(0x0028, 0x9110)} {
+			if elem, ok := g.Get(tg); ok {
+				if err := out.Add(elem); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// enhanced is a multi-frame image with a frame at each z. shared says which
+// groups are in the Shared Functional Groups, and the rest are per frame.
+func enhanced(t *testing.T, zs []float64, sharedOrientation, sharedMeasures bool) *dataset.Dataset {
+	t.Helper()
+	ds := dataset.NewDataset()
+	add(t, ds, 0x0028, 0x0010, dataelem.US, us(4))
+	add(t, ds, 0x0028, 0x0011, dataelem.US, us(5))
+	add(t, ds, 0x0028, 0x0008, dataelem.IS, padded(fmt.Sprint(len(zs))))
+	var frames []sequence.Item
+	for _, z := range zs {
+		groups := []*dataset.Dataset{positionGroup(t, z)}
+		if !sharedOrientation {
+			groups = append(groups, orientationGroup(t))
+		}
+		if !sharedMeasures {
+			groups = append(groups, measuresGroup(t))
+		}
+		frames = append(frames, merge(t, groups...))
+	}
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x5200, 0x9230), dataelem.SQ, sequence.NewFromItems(frames...))); err != nil {
+		t.Fatal(err)
+	}
+	var shared []*dataset.Dataset
+	if sharedOrientation {
+		shared = append(shared, orientationGroup(t))
+	}
+	if sharedMeasures {
+		shared = append(shared, measuresGroup(t))
+	}
+	if len(shared) > 0 {
+		if err := ds.Add(dataelem.NewDataElement(tag.New(0x5200, 0x9229), dataelem.SQ, sequence.NewFromItems(merge(t, shared...)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ds
+}
+
+// TestAssembleEnhancedMultiFrame: the frames of one Enhanced or Legacy
+// Converted image are the slices, their positions per frame and their
+// orientation and pixel measures shared or per frame; frames given in any
+// order are stacked in the right one, and a file of such frames may be
+// stacked with others.
+func TestAssembleEnhancedMultiFrame(t *testing.T) {
+	zs := []float64{6, 0, 3, 9}
+	for _, c := range []struct {
+		name                       string
+		sharedOrientation, sharedM bool
+	}{
+		{"orientation and measures shared", true, true},
+		{"everything per frame", false, false},
+		{"orientation shared only", true, false},
+		{"measures shared only", false, true},
+	} {
+		v, err := volume.Assemble([]*dataset.Dataset{enhanced(t, zs, c.sharedOrientation, c.sharedM)}, volume.Options{})
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		var indexes []int
+		for _, f := range v.Frames {
+			indexes = append(indexes, f.Index)
+			if f.Source != 0 {
+				t.Errorf("%s: source %d", c.name, f.Source)
+			}
+		}
+		if !equal(indexes, []int{1, 2, 0, 3}) || v.Spacing != 3 || v.PixelSpacing != [2]float64{0.5, 0.5} {
+			t.Errorf("%s: frames %v, spacing %g", c.name, indexes, v.Spacing)
+		}
+	}
+
+	// Frames of one file and slices of others, in one stack.
+	mixed := []*dataset.Dataset{enhanced(t, []float64{0, 2}, true, true), image(t, axial().at(4)), image(t, axial().at(6))}
+	v, err := volume.Assemble(mixed, volume.Options{})
+	if err != nil || len(v.Frames) != 4 || !equal(sources(v), []int{0, 0, 1, 2}) {
+		t.Errorf("an enhanced image with single images: %+v, %v", v, err)
+	}
+
+	// A frame with no position of its own or a shared one is refused.
+	broken := enhanced(t, []float64{0, 2}, true, true)
+	perFrame, _ := broken.Get(tag.New(0x5200, 0x9230))
+	seq := perFrame.GetValue().(*sequence.Sequence)
+	item, _ := seq.Get(1)
+	item.(*dataset.Dataset).Remove(tag.New(0x0020, 0x9113))
+	if _, err := volume.Assemble([]*dataset.Dataset{broken}, volume.Options{}); !volume.IsKind(err, volume.KindMissingGeometry) {
+		t.Errorf("a frame with no position: %v", err)
+	}
+
+	// A gap among the frames is refused as in files.
+	if _, err := volume.Assemble([]*dataset.Dataset{enhanced(t, []float64{0, 2, 4, 8}, true, true)}, volume.Options{}); !volume.IsKind(err, volume.KindGap) {
+		t.Errorf("a gap among frames: %v", err)
+	}
+
+	// Gantry tilt in the CT Acquisition Details of the shared groups.
+	tilted := enhanced(t, []float64{0, 2}, true, true)
+	details := dataset.NewDataset()
+	add(t, details, 0x0018, 0x1120, dataelem.DS, padded("12"))
+	sharedElem, _ := tilted.Get(tag.New(0x5200, 0x9229))
+	sharedItem, _ := sharedElem.GetValue().(*sequence.Sequence).Get(0)
+	if err := sharedItem.(*dataset.Dataset).Add(dataelem.NewDataElement(tag.New(0x0018, 0x9301), dataelem.SQ, sequence.NewFromItems(details))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := volume.Assemble([]*dataset.Dataset{tilted}, volume.Options{}); !volume.IsKind(err, volume.KindTilt) {
+		t.Errorf("a tilt in the shared groups: %v", err)
+	}
+}
+
+func TestAssembleReportsPixelPadding(t *testing.T) {
+	s := series(t, 0, 2, 4)
+	if v, err := volume.Assemble(s, volume.Options{}); err != nil || v.Padding != nil {
+		t.Errorf("no padding declared: %+v, %v", v, err)
+	}
+	for _, ds := range s {
+		add(t, ds, 0x0028, 0x0103, dataelem.US, us(1))
+		add(t, ds, 0x0028, 0x0120, dataelem.SS, []byte{0x00, 0xF8}) // -2048 as a signed 16 bit value
+		add(t, ds, 0x0028, 0x0121, dataelem.SS, []byte{0x00, 0xFC}) // -1024
+	}
+	v, err := volume.Assemble(s, volume.Options{})
+	if err != nil || v.Padding == nil || v.Padding.Value != -2048 || v.Padding.RangeLimit == nil || *v.Padding.RangeLimit != -1024 {
+		t.Fatalf("padding: %+v, %v", v, err)
+	}
+	// Unsigned.
+	u := series(t, 0, 2)
+	for _, ds := range u {
+		add(t, ds, 0x0028, 0x0103, dataelem.US, us(0))
+		add(t, ds, 0x0028, 0x0120, dataelem.US, []byte{0xFF, 0xFF})
+	}
+	if v, err := volume.Assemble(u, volume.Options{}); err != nil || v.Padding == nil || v.Padding.Value != 65535 || v.Padding.RangeLimit != nil {
+		t.Errorf("unsigned padding: %+v, %v", v.Padding, err)
+	}
+	// Slices that disagree.
+	add(t, s[1], 0x0028, 0x0120, dataelem.SS, []byte{0x01, 0x00})
+	if _, err := volume.Assemble(s, volume.Options{}); !volume.IsKind(err, volume.KindMixedGeometry) {
+		t.Errorf("padding that differs: %v", err)
+	}
+}
+
+func TestReadFrameInStackOrder(t *testing.T) {
+	v, err := volume.Assemble(series(t, 4, 0, 2), volume.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(source, frame int) ([]byte, error) { return []byte{byte(source), byte(frame)}, nil }
+	for i, want := range []byte{1, 2, 0} {
+		got, err := v.ReadFrame(read, i)
+		if err != nil || got[0] != want {
+			t.Errorf("slice %d: %v, %v; want data set %d", i, got, err, want)
+		}
+	}
+	if _, err := v.ReadFrame(read, 3); err == nil {
+		t.Error("a slice past the end was read")
+	}
+}
