@@ -284,7 +284,7 @@ func (dfr *Reader) ReadDICMPrefix() error {
 	}
 
 	if string(prefix) != "DICM" {
-		return fmt.Errorf("invalid DICM prefix: got %q, expected 'DICM'", string(prefix))
+		return kindErr(ReadErrorBadPreamble, fmt.Errorf("invalid DICM prefix: got %q, expected 'DICM'", string(prefix)))
 	}
 
 	dfr.position += 4
@@ -631,7 +631,11 @@ const MaxSequenceDepth = 64
 
 // ReadDataElement reads a data element, including any nested sequence content.
 func (dfr *Reader) ReadDataElement(explicitVR bool) (*DataElementValue, error) {
-	return dfr.readDataElement(explicitVR, 0)
+	element, err := dfr.readDataElement(explicitVR, 0)
+	if err != nil && err != io.EOF {
+		err = kindErr(ReadErrorMalformedElement, err)
+	}
+	return element, err
 }
 
 // readDataElement reads one data element at the given sequence nesting depth.
@@ -783,8 +787,8 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 	// Sequences are parsed into items rather than read as an opaque value.
 	if IsSequenceVR(element.VR) {
 		if depth >= MaxSequenceDepth {
-			return nil, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
-				MaxSequenceDepth, element.Tag.String())
+			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
+				MaxSequenceDepth, element.Tag.String()))
 		}
 		items, delimiter, err := dfr.readSequenceItems(explicitVR && !elementIsImplicit, depth+1, element.Length)
 		if err != nil {
@@ -807,8 +811,8 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 	// for that reason while pydicom read them.
 	if element.UndefinedLength && !element.Tag.IsPixelData() {
 		if depth >= MaxSequenceDepth {
-			return nil, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
-				MaxSequenceDepth, element.Tag.String())
+			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
+				MaxSequenceDepth, element.Tag.String()))
 		}
 		if element.VR == "UN" {
 			dfr.insideUnknown++
@@ -1235,8 +1239,8 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			item.End = dfr.position
 			items = append(items, item)
 		default:
-			return nil, 0, fmt.Errorf("unexpected tag %s inside sequence (expected item or delimiter)",
-				marker.tag.String())
+			return nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("unexpected tag %s inside sequence (expected item or delimiter)",
+				marker.tag.String()))
 		}
 	}
 }
@@ -1337,11 +1341,11 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			return raw.Bytes(), fragments, dfr.position - 8, nil
 		}
 		if marker.tag != tag.ItemTag {
-			return nil, nil, 0, fmt.Errorf("unexpected tag %s in encapsulated data (expected item or delimiter)",
-				marker.tag.String())
+			return nil, nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("unexpected tag %s in encapsulated data (expected item or delimiter)",
+				marker.tag.String()))
 		}
 		if marker.length == UndefinedLength {
-			return nil, nil, 0, fmt.Errorf("encapsulated data item has undefined length")
+			return nil, nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("encapsulated data item has undefined length"))
 		}
 
 		// The value held is the whole encapsulation, each item's header
@@ -1622,7 +1626,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	// set. Detect which this is rather than assuming.
 	hasPreamble, err := dfr.detectPreamble()
 	if err != nil {
-		return nil, err
+		return nil, kindErr(ReadErrorBadPreamble, err)
 	}
 	dicomFile.HasPreamble = hasPreamble
 
@@ -1630,7 +1634,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	if hasPreamble {
 		metaInfo, err = dfr.ReadFileMetaInfo()
 		if err != nil {
-			return nil, fmt.Errorf("failed to read file meta information: %w", err)
+			return nil, kindErr(ReadErrorBadFileMeta, fmt.Errorf("failed to read file meta information: %w", err))
 		}
 		dicomFile.FileMetaInfo = metaInfo
 		dicomFile.MetaElements = dfr.metaElements
@@ -1711,13 +1715,13 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			// with the memory of its attributes.
 			stream, err := inflate.Open(reader, compressedSize, MaxInflatedDatasetSize)
 			if err != nil {
-				return nil, fmt.Errorf("failed to inflate deflated data set: %w", err)
+				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
 			reader = filebase.NewFileReader(stream)
 		} else {
 			inflated, err := inflateRemainder(reader, compressedSize)
 			if err != nil {
-				return nil, fmt.Errorf("failed to inflate deflated data set: %w", err)
+				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
 			reader = filebase.NewFileReader(bytes.NewReader(inflated))
 		}
@@ -1770,10 +1774,12 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
-				dicomFile.Truncated = true
+				// Sequences nested too deep trip the test above on the word
+				// "exceeds" and are passed over as a cut, but they are not one.
+				dicomFile.Truncated = !errors.Is(err, ErrNestingTooDeep)
 				break
 			}
-			return nil, fmt.Errorf("failed to read data element: %w", err)
+			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
 		}
 
 		// Big endian values are converted once here so that everything
@@ -1862,8 +1868,8 @@ func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, err
 		return nil, err
 	}
 	if int64(len(out)) > limit {
-		return nil, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
-			compressedSize, limit)
+		return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
+			compressedSize, limit))
 	}
 	return out, nil
 }

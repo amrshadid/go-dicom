@@ -85,6 +85,15 @@ type ValueTooLongError = fileparse.ValueTooLongError
 // matches with errors.Is. It is filereader.ErrValueTooLong.
 var ErrValueTooLong = fileparse.ErrValueTooLong
 
+// ReadErrorKind says what went wrong with a read; see filereader.ReadErrorKind.
+type ReadErrorKind = fileparse.ReadErrorKind
+
+// ReadError is a read's error with its kind; see filereader.ReadError.
+type ReadError = fileparse.ReadError
+
+// ErrorKind says what kind of failure a read's error is.
+func ErrorKind(err error) ReadErrorKind { return fileparse.ErrorKind(err) }
+
 // HeaderTooLargeError is a read that ended because the tree it had parsed
 // would have passed ReadOptions.MaxHeaderBytes.
 type HeaderTooLargeError = fileparse.HeaderTooLargeError

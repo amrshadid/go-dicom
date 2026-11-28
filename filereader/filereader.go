@@ -58,6 +58,44 @@ type TagOrderViolation = fileparse.TagOrderViolation
 // matches with errors.Is.
 var ErrValueTooLong = fileparse.ErrValueTooLong
 
+// ReadErrorKind says what went wrong with a read, as one of a fixed set, so
+// that a program can decide what to do, and log what happened, without the
+// text of an error that was built from a file it does not trust. ErrorKind
+// gives it, and String is a fixed phrase with nothing of the file in it.
+type ReadErrorKind = fileparse.ReadErrorKind
+
+// ReadError is a read's error with its kind. Its Error is the message the
+// read has always given, which can quote what the file held; use the kind's
+// String where the file is not trusted.
+type ReadError = fileparse.ReadError
+
+// The kinds of read failure.
+const (
+	ReadErrorUnclassified     = fileparse.ReadErrorUnclassified
+	ReadErrorTruncated        = fileparse.ReadErrorTruncated
+	ReadErrorBadPreamble      = fileparse.ReadErrorBadPreamble
+	ReadErrorBadFileMeta      = fileparse.ReadErrorBadFileMeta
+	ReadErrorMalformedElement = fileparse.ReadErrorMalformedElement
+	ReadErrorNestingTooDeep   = fileparse.ReadErrorNestingTooDeep
+	ReadErrorBadDeflate       = fileparse.ReadErrorBadDeflate
+	ReadErrorValueTooLong     = fileparse.ReadErrorValueTooLong
+	ReadErrorHeaderTooLarge   = fileparse.ReadErrorHeaderTooLarge
+)
+
+// The sentinels errors.Is finds in a read's error. ErrValueTooLong and
+// ErrHeaderTooLarge are the sentinels of the two limits.
+var (
+	ErrTruncated        = fileparse.ErrTruncated
+	ErrBadPreamble      = fileparse.ErrBadPreamble
+	ErrBadFileMeta      = fileparse.ErrBadFileMeta
+	ErrMalformedElement = fileparse.ErrMalformedElement
+	ErrNestingTooDeep   = fileparse.ErrNestingTooDeep
+	ErrBadDeflate       = fileparse.ErrBadDeflate
+)
+
+// ErrorKind says what kind of failure a read's error is.
+func ErrorKind(err error) ReadErrorKind { return fileparse.ErrorKind(err) }
+
 // HeaderTooLargeError is a read that ended because the tree it had parsed
 // would have passed ReadOptions.MaxHeaderBytes.
 type HeaderTooLargeError = fileparse.HeaderTooLargeError
