@@ -3,6 +3,7 @@ package dataset
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -892,9 +893,25 @@ func looksEncapsulated(pixelBytes []byte) bool {
 // undecodedSyntax is the refusal for encapsulated Pixel Data in a transfer
 // syntax this package has no decoder for, naming the syntax.
 func (ds *Dataset) undecodedSyntax() error {
-	return fmt.Errorf("the pixel data is in %s, which is read and carried and not decoded",
-		transferSyntaxName(ds.TransferSyntaxUID()))
+	return undecodedSyntaxError{fmt.Sprintf("the pixel data is in %s, which is read and carried and not decoded",
+		transferSyntaxName(ds.TransferSyntaxUID()))}
 }
+
+// ErrUndecodedSyntax is what decoding, rendering, redacting or
+// decompressing pixel data reports, through errors.Is, when the data is
+// encapsulated in a transfer syntax this module has no decoder for: JPEG
+// 2000 Part 2 Multi-component (1.2.840.10008.1.2.4.92 and .93) and JPEG XL
+// (1.2.840.10008.1.2.4.110, .111 and .112) among them. Such a file is read,
+// stored and sent as it is; only its pixels cannot be had. A server answers
+// a request that needs them with 406 Not Acceptable, as dicomweb's does.
+var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
+
+// undecodedSyntaxError names the syntax in its text and is
+// ErrUndecodedSyntax to errors.Is.
+type undecodedSyntaxError struct{ text string }
+
+func (e undecodedSyntaxError) Error() string        { return e.text }
+func (e undecodedSyntaxError) Is(target error) bool { return target == ErrUndecodedSyntax }
 
 // transferSyntaxName is a transfer syntax's name and UID, or the UID alone
 // when the dictionary does not know it.

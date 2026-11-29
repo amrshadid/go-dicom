@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   begins with, as the package's decoder reads it, for any bytes, valid or
   not, so a long value can be cut into pieces that decode alone to the text
   of the whole.
+- **`dataset.ErrUndecodedSyntax`** is what decoding, rendering, redacting
+  or decompressing reports, through `errors.Is`, for pixel data in a syntax
+  this module carries and does not decode: JPEG 2000 Part 2 (.92, .93) and
+  JPEG XL (.110, .111, .112). The text, naming the syntax, is unchanged.
+  `dicomweb.RequestError` gains `Unwrap`, so a refusal still finds its cause.
+- **WADO-RS serves JPEG XL frames as stored**, as `image/jxl` (PS3.18
+  8.7.3.3.2); they had no media type and could only be refused.
 - **PS3.6 2026d.** The tag dictionary (5,261 entries) and the UID registry (494
   UIDs, with `UIDInfo.Keyword`) are generated from the standard by
   `scripts/ps36-tables.py`.
@@ -315,6 +322,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Rendering a frame the module does not decode failed with 500.**
+  `Render.Picture` now refuses it with a `*RequestError` of status 406, and
+  the server answers 406 wherever such pixels are needed (rendered,
+  thumbnail, frames decoded or encoded, an instance in Explicit VR Little
+  Endian). Asked for as stored, they are sent.
 - **A C-MOVE could abort the association that asked for it.** Its cancel watcher
   was stopped after the final response, so a requestor that sent its next
   request at once could lose that request's first bytes. The watcher now stops

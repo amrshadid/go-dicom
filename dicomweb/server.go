@@ -119,6 +119,9 @@ func NewServer(backend Backend, options ...ServerOption) *Server {
 type RequestError struct {
 	status  int
 	message string
+	// cause is the error the refusal stands for, when there is one, so
+	// errors.Is still finds it (dataset.ErrUndecodedSyntax, for one).
+	cause error
 }
 
 // requestError is the name the server's own code uses for it.
@@ -128,6 +131,9 @@ func (e *RequestError) Error() string { return e.message }
 
 // Status is the HTTP status to answer with.
 func (e *RequestError) Status() int { return e.status }
+
+// Unwrap is the error the refusal stands for, or nil.
+func (e *RequestError) Unwrap() error { return e.cause }
 
 // refuse makes a requestError.
 func refuse(status int, format string, args ...any) *requestError {
@@ -183,7 +189,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // fail writes the answer to a request that was not served.
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var refused *requestError
-	if !errors.As(err, &refused) {
+	if !errors.As(err, &refused) && errors.Is(err, dataset.ErrUndecodedSyntax) {
+		// The instance is whole, in a syntax whose pixels this module does
+		// not decode: no form that needs them can be made, which is the
+		// request's to change (PS3.18 8.7.3.5), not the archive's fault.
+		refused = refuse(http.StatusNotAcceptable,
+			"the pixel data is held in a transfer syntax this server does not decode; ask for it as stored")
+	}
+	if refused == nil {
 		// What went wrong inside the archive may name its files. The client
 		// is told that it failed, not how.
 		refused = refuse(http.StatusInternalServerError, "the archive could not answer the request")

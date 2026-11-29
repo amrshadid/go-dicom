@@ -45,6 +45,12 @@ var frameMedia = map[string]string{
 	compress.JPEG2000Lossy:           "image/jp2",
 	"1.2.840.10008.1.2.4.92":         "image/jpx",
 	"1.2.840.10008.1.2.4.93":         "image/jpx",
+	// JPEG XL: lossless, the lossless recompression of a JPEG Baseline
+	// image, and lossless or lossy. Carried, not decoded, so served as
+	// stored only.
+	"1.2.840.10008.1.2.4.110": "image/jxl",
+	"1.2.840.10008.1.2.4.111": "image/jxl",
+	"1.2.840.10008.1.2.4.112": "image/jxl",
 	// A single HTJ2K codestream (T.814 Annex E.3).
 	compress.HTJ2KLossless:     "image/jphc",
 	compress.HTJ2KLosslessRPCL: "image/jphc",

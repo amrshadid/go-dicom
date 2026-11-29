@@ -495,7 +495,9 @@ type FrameReader interface {
 // the request asked for it (ICCProfile) and left out when it is nil.
 //
 // A frame number below 1, and a viewport region outside the frame, are refused
-// with a *RequestError of status 400. A profile that cannot be embedded is a warning, not a refusal.
+// with a *RequestError of status 400. A frame held in a transfer syntax this
+// module does not decode (JPEG 2000 Part 2, JPEG XL) is refused with one of
+// status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
 	if n < 1 {
 		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
@@ -511,6 +513,15 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 	// would be stretched to its own: the same gray a different value in each.
 	options := &dataset.RenderOptions{Window: want.window, StoredRange: true}
 	img, err := ds.RenderFrame(0, options)
+	if errors.Is(err, dataset.ErrUndecodedSyntax) {
+		// The frame is there and whole; this module only cannot decode
+		// its syntax, so no picture of it can be made in any media type
+		// the request may ask for (PS3.18 8.3.5.1).
+		refused := refuse(http.StatusNotAcceptable,
+			"frame %d is held in a transfer syntax this server does not decode, so it cannot be rendered", n)
+		refused.cause = err
+		return nil, refused
+	}
 	if err != nil {
 		return nil, err
 	}
