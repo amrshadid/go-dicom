@@ -50,7 +50,8 @@ type File struct {
 	// Overrun reports that an element ran past the end of the item holding
 	// it, or an item past the end of its sequence, once read or as
 	// declared (an item claiming more than its sequence has left is read
-	// to the sequence's end, and this is set): the lengths do not
+	// to the sequence's end, and this is set), or elements that follow a
+	// stray delimitation item at the top level: the lengths do not
 	// describe the bytes. Reading goes on, as pydicom's does, and what came
 	// after may have been read from the wrong place. Each is also among
 	// Warnings, in words; this is for a program to act on.

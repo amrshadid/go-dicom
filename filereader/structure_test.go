@@ -89,3 +89,56 @@ func TestElementPastItsItemIsAnOverrun(t *testing.T) {
 		}
 	}
 }
+
+// TestStrayDelimiterAtTheTopLevel: a sequence or item delimitation item at
+// the top level closes nothing. It used to end the data set there, with no
+// error, no flag and no warning, so every element after it was dropped
+// unseen. It is now stepped over with a warning, the elements after it are
+// read, and Overrun is set because they sit where no length placed them,
+// each said in a warning. One that ends the file misreads nothing: a warning,
+// no Overrun. Many are said once, and then counted.
+func TestStrayDelimiterAtTheTopLevel(t *testing.T) {
+	stray := func(element uint16, count int) []byte {
+		var b bytes.Buffer
+		for range count {
+			le16(&b, 0xFFFE)
+			le16(&b, element)
+			le32(&b, 0)
+		}
+		return b.Bytes()
+	}
+	modality := explicitElement(0x0008, 0x0060, "CS", []byte("MR"))
+	name := explicitElement(0x0010, 0x0010, "PN", []byte("A^B "))
+	for _, c := range []struct {
+		name         string
+		body         []byte
+		elements     int
+		overrun      bool
+		strayWarning int
+	}{
+		{"sequence delimiter between elements", join(modality, stray(0xE0DD, 1), name), 2, true, 2},
+		{"item delimiter between elements", join(modality, stray(0xE00D, 1), name), 2, true, 2},
+		{"a delimiter that ends the file", join(modality, name, stray(0xE0DD, 1)), 2, false, 1},
+		{"a thousand of them", join(modality, stray(0xE00D, 1000), name), 2, true, 3},
+		{"none", join(modality, name), 2, false, 0},
+	} {
+		df, err := readRaw(buildFile("1.2.840.10008.1.2.1", c.body, false))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		warnings := 0
+		for _, w := range df.Warnings {
+			if bytes.Contains([]byte(w), []byte("stray delimitation")) {
+				warnings++
+			}
+		}
+		if len(df.DataElements) != c.elements || df.Overrun != c.overrun || df.Truncated || warnings != c.strayWarning {
+			t.Errorf("%s: %d elements, Overrun %v, Truncated %v, %d stray warnings; want %d, %v, false, %d: %q",
+				c.name, len(df.DataElements), df.Overrun, df.Truncated, warnings,
+				c.elements, c.overrun, c.strayWarning, df.Warnings)
+		}
+	}
+}
+
+func join(parts ...[]byte) []byte { return bytes.Join(parts, nil) }

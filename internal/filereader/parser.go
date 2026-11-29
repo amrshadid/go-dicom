@@ -1826,6 +1826,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	}
 
 	var topOrder tagOrder
+	// strayAt is where a delimitation item stood at the top level, -1 when
+	// none has; an element read after it sets Overrun.
+	strayAt := int64(-1)
+	strays := 0
 	for {
 		element, err := dfr.ReadDataElement(dicomFile.ExplicitVR)
 		if err != nil {
@@ -1891,17 +1895,40 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 				fmt.Sprintf("tag %s: %v", element.Tag.String(), err))
 		}
 
-		// A delimitation item at the top level is stray — sequence content is
-		// consumed by the sequence parser, so one appearing here marks the end
-		// of readable data rather than an element to keep.
+		// A delimitation item at the top level is stray: the sequence parser
+		// consumes every one that closes a sequence or an item, so one here
+		// closes nothing. It used to end the data set, dropping every element
+		// after it with no flag and no warning; pydicom does that for an item
+		// delimiter and reads on past a sequence delimiter. It is stepped
+		// over and the elements after it are read. Most often a sequence or
+		// item before it declared a length shorter than what it held, so what
+		// follows was meant to be inside it and is read at the top level
+		// instead: once an element follows, the lengths did not describe the
+		// bytes, and Overrun says so. One that ends the file misreads nothing
+		// and is a warning only.
 		if element.Tag == tag.SequenceDelimiterTag || element.Tag == tag.ItemDelimiterTag {
-			break
+			// Said once: a file of nothing else must not grow a warning for
+			// every 8 bytes.
+			if strays++; strayAt < 0 {
+				strayAt = element.Position.Offset
+				dfr.warn("stray delimitation item %s at %d at the top level, outside any sequence or item; "+
+					"stepped over", element.Tag.String(), element.Position.Offset)
+			}
+			continue
+		}
+		if strayAt >= 0 && !dfr.overrun {
+			dfr.overrun = true
+			dfr.warn("elements follow the stray delimitation item at %d and are read at the top level, "+
+				"where the lengths before them did not place them", strayAt)
 		}
 
 		dfr.checkTagOrder(&topOrder, element.Tag, element.Position.Offset, false)
 		dicomFile.DataElements = append(dicomFile.DataElements, element)
 	}
 	dfr.orderSummary()
+	if strays > 1 {
+		dfr.warn("%d stray delimitation items at the top level in all, the first at %d", strays, strayAt)
+	}
 
 	// A file that declares explicit VR and holds elements without one is
 	// not conformant, and readable: the reader took each as implicit, with

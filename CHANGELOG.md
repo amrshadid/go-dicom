@@ -349,6 +349,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping what came before and dropping the rest of the data set with only a
   warning. The file is now refused with `ErrNestingTooDeep`, as a value past
   `MaxValueLength` is.
+- **A stray delimitation item at the top level ended the data set** in
+  silence: (FFFE,E0DD) or (FFFE,E00D) outside any sequence dropped every
+  element after it, with no error, flag or warning (pydicom does the same for
+  the item delimiter). It is now stepped over with a warning, the elements
+  after it are read, and `Overrun` is set, since they sit where no length
+  placed them. One that ends the file is a warning only.
 - **An element that ran past the end of its item**, or an item past its
   sequence (once read, or as declared: an item claiming more than its
   sequence has left is still read to the sequence's end), went unremarked. Reading goes on, as pydicom's does, and the new
