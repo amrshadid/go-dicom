@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -110,6 +111,14 @@ func (ds *Dataset) DecodeFrame(codestream []byte) ([]byte, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
+	}
+	// A frame of an encapsulated syntax with no decoder here. With no Pixel
+	// Data to look at, pixelCompression would take it for native and say
+	// the syntax does not compress frames, which is wrong and not typed.
+	if uid := ds.TransferSyntaxUID(); compress.IsEncapsulated(uid) {
+		if _, err := compress.TransferSyntaxToCompressionType(uid); err != nil {
+			return nil, fmt.Errorf("decode frame: %w", ds.undecodedSyntax())
+		}
 	}
 	compression, encapsulated := ds.pixelCompression(nil, info)
 	if !encapsulated {

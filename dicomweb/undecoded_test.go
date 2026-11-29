@@ -113,6 +113,9 @@ func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Fatalf("RenderFrame: %v", err)
 	}
+	if _, err := ds.DecodeFrame([]byte{0xFF, 0x0A}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+		t.Errorf("DecodeFrame: %v", err)
+	}
 	if err := ds.DecompressInPlace(); !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Errorf("DecompressInPlace: %v", err)
 	}
