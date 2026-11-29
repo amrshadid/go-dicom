@@ -789,6 +789,7 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG-LS Lossless / Near-Lossless (`.80`, `.81`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
 | HTJ2K (`.201`-`.203`) | Read/Write | **Yes** (not encoded) | As it is, or decoded for a peer that takes only uncompressed |
+| JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | No: refused by name | As it is |
 | JPEG XL (`.110`-`.112`) | Read/Write | No: refused by name | As it is |
 
 Pixel data is returned in the color space the Photometric Interpretation names, so a
@@ -799,6 +800,13 @@ say, as in dcmtk. Both planar configurations, 1 to 64 bits, and subsampled
 
 High-Throughput JPEG 2000 (ITU-T T.814) decodes through the same decoder: its
 HT code-blocks, cleanup and refinement passes, beside everything below.
+
+JPEG 2000 Part 2 and JPEG XL are carried and not decoded, a limit that may be
+lifted later. A file in either is read, stored, de-identified and sent as it
+is; decoding, rendering or redacting its pixels fails with an error that is
+`dataset.ErrUndecodedSyntax` to `errors.Is`, and the DICOMweb server answers
+406 where the pixels are needed and sends the frames as stored (`image/jpx`,
+`image/jxl`).
 
 JPEG 2000 decodes both wavelets at 1 to 16 bits, signed or unsigned, with any
 number of tiles and quality layers.
