@@ -1248,11 +1248,22 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			if !undefined && length != UndefinedLength {
 				remaining := int64(declaredLength) - (dfr.position - start)
 				if remaining <= 0 {
+					// A body declared with no room left goes on past the
+					// sequence, read at the level above: an overrun, as below.
+					if length > 0 {
+						dfr.overrun = true
+					}
 					dfr.warn("sequence item header at the end of the sequence, "+
 						"declaring %d bytes with none left; ending the sequence", length)
 					return items, 0, nil
 				}
 				if int64(length) > remaining {
+					// The read still keeps the item's complete elements, but the
+					// lengths do not describe the bytes: what the item claimed
+					// past the sequence is read at the level above, under that
+					// level's character set. A program that refuses on Overrun
+					// must see it.
+					dfr.overrun = true
 					dfr.warn("sequence item declares %d bytes with %d left in the sequence; "+
 						"keeping the complete elements it holds", length, remaining)
 					length = uint32(remaining)

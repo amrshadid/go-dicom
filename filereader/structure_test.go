@@ -53,10 +53,14 @@ func TestElementPastItsItemIsAnOverrun(t *testing.T) {
 		name            string
 		seqLen, itemLen uint32
 		want            bool
+		elements        int
 	}{
-		{"element past its item", 0xFFFFFFFF, uint32(len(inner)) - 4, true},
-		{"item past its sequence", uint32(8+len(inner)) - 4, uint32(len(inner)), true},
-		{"lengths that hold", uint32(8 + len(inner)), uint32(len(inner)), false},
+		{"element past its item", 0xFFFFFFFF, uint32(len(inner)) - 4, true, 3},
+		{"item past its sequence", uint32(8+len(inner)) - 4, uint32(len(inner)), true, 3},
+		{"item declaring more than its sequence has left", uint32(8 + len(inner)), uint32(len(inner)) + 16, true, 3},
+		// The item's element is read at the top level, after the sequence.
+		{"item header with no room left", 8, uint32(len(inner)), true, 4},
+		{"lengths that hold", uint32(8 + len(inner)), uint32(len(inner)), false, 3},
 	} {
 		var ds bytes.Buffer
 		ds.Write(explicitElement(0x0008, 0x0060, "CS", []byte("MR")))
@@ -79,9 +83,9 @@ func TestElementPastItsItemIsAnOverrun(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		if df.Overrun != c.want || len(df.DataElements) != 3 {
-			t.Errorf("%s: Overrun %v with %d elements, want %v with 3; warnings %q",
-				c.name, df.Overrun, len(df.DataElements), c.want, df.Warnings)
+		if df.Overrun != c.want || len(df.DataElements) != c.elements {
+			t.Errorf("%s: Overrun %v with %d elements, want %v with %d; warnings %q",
+				c.name, df.Overrun, len(df.DataElements), c.want, c.elements, df.Warnings)
 		}
 	}
 }

@@ -338,7 +338,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning. The file is now refused with `ErrNestingTooDeep`, as a value past
   `MaxValueLength` is.
 - **An element that ran past the end of its item**, or an item past its
-  sequence, went unremarked. Reading goes on, as pydicom's does, and the new
+  sequence (once read, or as declared: an item claiming more than its
+  sequence has left is still read to the sequence's end), went unremarked. Reading goes on, as pydicom's does, and the new
   `DICOMFile.Overrun` says so, with a warning.
 - **Encoding text in several character sets** was slow on long values; it is
   linear now.
