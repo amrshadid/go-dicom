@@ -234,6 +234,7 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 		TagOrderViolations:     parsed.TagOrderViolations,
 		TagOrderViolationCount: parsed.TagOrderViolationCount,
 		Truncated:              parsed.Truncated,
+		Overrun:                parsed.Overrun,
 	}, nil
 }
 
@@ -386,6 +387,14 @@ type DICOMFile struct {
 	// so it is not the sequence the file meant. Each is also among Warnings,
 	// in words; a program that acts on it reads this and not their text.
 	Truncated bool
+
+	// Overrun reports that an element ran past the end of the item holding
+	// it, or an item past the end of its sequence: the lengths do not
+	// describe the bytes. Reading goes on, as pydicom's does, and what came
+	// after may have been read from the wrong place. Each is also among
+	// Warnings, in words; a program that acts on it reads this and not
+	// their text.
+	Overrun bool
 
 	// ctx carries the logger the file was read with; see context.
 	ctx context.Context

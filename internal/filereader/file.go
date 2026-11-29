@@ -47,6 +47,13 @@ type File struct {
 	// Warnings, in words; this is for a program to act on.
 	Truncated bool
 
+	// Overrun reports that an element ran past the end of the item holding
+	// it, or an item past the end of its sequence: the lengths do not
+	// describe the bytes. Reading goes on, as pydicom's does, and what came
+	// after may have been read from the wrong place. Each is also among
+	// Warnings, in words; this is for a program to act on.
+	Overrun bool
+
 	// TagOrderViolations are the data elements, up to a thousand, whose tag
 	// is not greater than the one before them in the same data set (PS3.5
 	// 7.1), in the order read; TagOrderViolationCount counts them all. Each

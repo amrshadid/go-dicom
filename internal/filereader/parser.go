@@ -59,6 +59,10 @@ type Reader struct {
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
 
+	// overrun is set when an element ran past its item, or an item past its
+	// sequence, for File.Overrun.
+	overrun bool
+
 	// orderKept holds the first maxOrderKept of those violations, for
 	// File.TagOrderViolations.
 	orderKept []TagOrderViolation
@@ -1276,6 +1280,12 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				}
 				return nil, 0, err
 			}
+			// The same for an item that runs past the end of its sequence.
+			if !undefined && dfr.position-start > int64(declaredLength) {
+				dfr.overrun = true
+				dfr.warn("item at %d runs %d bytes past the end of its sequence of %d bytes",
+					itemStart, dfr.position-start-int64(declaredLength), declaredLength)
+			}
 			item.Offset = itemStart
 			item.DeclaredLength = marker.length
 			item.End = dfr.position
@@ -1351,6 +1361,16 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 		// without an explicit item delimiter; treat the item as complete.
 		if elem.Tag == tag.SequenceDelimiterTag {
 			return item, nil
+		}
+
+		// An element that runs past the end of its item means the lengths do
+		// not describe the bytes, and what is read next may be read from the
+		// wrong place. Reading goes on, as pydicom's does; File.Overrun says
+		// so for a program that refuses such a file.
+		if !undefined && dfr.position-start > int64(declaredLength) {
+			dfr.overrun = true
+			dfr.warn("element %s at %d runs %d bytes past the end of its item of %d bytes",
+				elem.Tag.String(), elem.Position.Offset, dfr.position-start-int64(declaredLength), declaredLength)
 		}
 
 		dfr.checkTagOrder(&order, elem.Tag, elem.Position.Offset, true)
@@ -1806,6 +1826,12 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			if errors.Is(err, ErrValueTooLong) {
 				return nil, err
 			}
+			// So does the maximum depth of nesting. Stopping there and
+			// keeping what came before, as this did, dropped every element
+			// from the deep sequence on with no sign but a warning.
+			if errors.Is(err, ErrNestingTooDeep) {
+				return nil, err
+			}
 			errMsg := err.Error()
 			// An element declaring more bytes than the file holds means the file
 			// is truncated. Everything read so far is kept and the incomplete
@@ -1832,9 +1858,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
-				// Sequences nested too deep trip the test above on the word
-				// "exceeds" and are passed over as a cut, but they are not one.
-				dicomFile.Truncated = !errors.Is(err, ErrNestingTooDeep)
+				dicomFile.Truncated = true
 				break
 			}
 			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
@@ -1887,6 +1911,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
 }

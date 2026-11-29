@@ -333,6 +333,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReadDataElement` return `io.EOF` only where the stream ends before an
   element; a cut is of kind `ReadErrorTruncated`. `filebase.ReadBytes` reads
   until its buffer is full, as `io.ReadFull` does.
+- **Sequences nested past the reader's maximum** stopped the read in silence,
+  keeping what came before and dropping the rest of the data set with only a
+  warning. The file is now refused with `ErrNestingTooDeep`, as a value past
+  `MaxValueLength` is.
+- **An element that ran past the end of its item**, or an item past its
+  sequence, went unremarked. Reading goes on, as pydicom's does, and the new
+  `DICOMFile.Overrun` says so, with a warning.
 - **Encoding text in several character sets** was slow on long values; it is
   linear now.
 - **The server's frames dropped palette and LUT data**, failing palette images.
