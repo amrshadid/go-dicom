@@ -53,6 +53,41 @@ type Options struct {
 	// of C.2.2.2.5.4, from Timezone Offset From UTC (0008,0201), is the
 	// application's to make to the values it gives.
 	CombinedDateTime bool
+
+	// CombineDateTime, when set, names the pairs of date and time keys to
+	// match as one datetime range whether or not CombinedDateTime is set, as
+	// a service may require with no negotiation: Modality Worklist does for
+	// Scheduled Procedure Step Start Date and Time (PS3.4 Table K.6-1),
+	// which WorklistDateTime names. It is asked about each pair CombinedDateTime
+	// knows, with the tags of the date and of the time; the pair must still be
+	// ranges of the same form, as under CombinedDateTime. Every other pair is
+	// matched as CombinedDateTime says.
+	CombineDateTime func(date, time tag.Tag) bool
+
+	// Literal, when set, names the keys matched by single value matching
+	// alone: a "*" or "?" in their value is a character, and a "\" does not
+	// separate a list. A model may say a key takes single value matching,
+	// as Table K.6-1 does for Scheduled Station AE Title, Modality and
+	// Patient ID, and IHE does for Accession Number and Requested Procedure
+	// ID. parent is the sequence the key is in an item of, and the zero Tag
+	// at the top. The key is still returned by Response.
+	Literal func(parent, t tag.Tag) bool
+
+	// AnswerCharacterSet, when set, is the Specific Character Set Response
+	// writes its text in, as the values of (0008,0005): {"ISO_IR 100"} for
+	// Latin-1, say. An answer whose text is all ASCII declares none, as
+	// without it. A value that cannot be written in the set makes Response
+	// fail with a *CharacterSetError, so a caller can answer in UTF-8
+	// instead. Nil writes UTF-8 and declares ISO_IR 192, as before.
+	AnswerCharacterSet []string
+}
+
+// WorklistDateTime is an Options.CombineDateTime for Modality Worklist: it
+// names Scheduled Procedure Step Start Date (0040,0002) and Time
+// (0040,0003), which PS3.4 Table K.6-1 matches as one period with no
+// negotiation, and no other pair.
+func WorklistDateTime(date, time tag.Tag) bool {
+	return date == tag.New(0x0040, 0x0002) && time == tag.New(0x0040, 0x0003)
 }
 
 // Identifier is a query identifier read once to be matched against many
@@ -95,8 +130,14 @@ type key struct {
 	vr  dataelem.VR
 
 	// values are the query's values, read as UTF-8; a candidate matching any
-	// one of them matches (C.2.2.2.8).
+	// one of them matches. That is this library's reading of a key of more
+	// than one value: PS3.4 C.2.2.2.8 defines multiple value matching only
+	// under Extended Negotiation, as every value matching, and leaves it
+	// undefined otherwise; matching any one is what archives do.
 	values []string
+
+	// literal is single value matching alone, by Options.Literal.
+	literal bool
 
 	// empty is empty value matching (C.2.2.2.7).
 	empty bool
@@ -172,19 +213,23 @@ func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Op
 			id.keys = append(id.keys, key{tag: t, vr: vr, empty: true})
 			continue
 		}
+		if opts.Literal != nil && opts.Literal(parent, t) {
+			id.keys = append(id.keys, key{tag: t, vr: vr, values: []string{text}, literal: true})
+			continue
+		}
 		if values := keyValues(vr, text); len(values) > 0 {
 			id.keys = append(id.keys, key{tag: t, vr: vr, values: values})
 		}
 	}
-	if opts.CombinedDateTime {
-		id.pairDates()
+	if opts.CombinedDateTime || opts.CombineDateTime != nil {
+		id.pairDates(opts)
 	}
 	return id
 }
 
 // pairDates finds the pairs of date and time keys that are ranges of the
 // same form, and marks them to be matched together.
-func (id *Identifier) pairDates() {
+func (id *Identifier) pairDates(opts Options) {
 	find := func(t tag.Tag, vr dataelem.VR) *key {
 		for i := range id.keys {
 			k := &id.keys[i]
@@ -195,6 +240,9 @@ func (id *Identifier) pairDates() {
 		return nil
 	}
 	for _, pair := range datePairs {
+		if !opts.CombinedDateTime && !opts.CombineDateTime(pair[0], pair[1]) {
+			continue
+		}
 		date, clock := find(pair[0], dataelem.DA), find(pair[1], dataelem.TM)
 		if date == nil || clock == nil || !attrmatch.CombinedRanges(date.values[0], clock.values[0]) {
 			continue
@@ -262,6 +310,12 @@ func (k key) match(candidate Attributes) bool {
 		return attrmatch.TrimPadding(stored) == ""
 	}
 	for _, value := range k.values {
+		if k.literal {
+			if attrmatch.MatchLiteral(k.vr, value, stored) {
+				return true
+			}
+			continue
+		}
 		if attrmatch.MatchValue(k.vr, value, stored) {
 			return true
 		}
