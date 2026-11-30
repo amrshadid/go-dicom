@@ -2,7 +2,10 @@ package dicomweb
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -64,29 +67,34 @@ func (c *Client) SearchForStudies(ctx context.Context, q Query) ([]*dataset.Data
 // SearchForSeries returns the series that match q, within the study when
 // studyUID is given and across the service when it is empty.
 func (c *Client) SearchForSeries(ctx context.Context, studyUID string, q Query) ([]*dataset.Dataset, error) {
-	if studyUID == "" {
-		return c.search(ctx, q, "series")
+	segments, err := searchSegments(SearchSeries, studyUID, "")
+	if err != nil {
+		return nil, err
 	}
-	return c.search(ctx, q, "studies", studyUID, "series")
+	return c.search(ctx, q, segments...)
 }
 
 // SearchForInstances returns the instances that match q: within a series of
 // a study, within a study when seriesUID is empty, or across the service
 // when both are.
 func (c *Client) SearchForInstances(ctx context.Context, studyUID, seriesUID string, q Query) ([]*dataset.Dataset, error) {
-	switch {
-	case studyUID == "" && seriesUID != "":
-		// PS3.18 has no resource for a series outside its study.
-		return nil, fmt.Errorf("dicomweb: instances of series %s cannot be searched for without its study", seriesUID)
-	case studyUID == "":
-		return c.search(ctx, q, "instances")
-	case seriesUID == "":
-		return c.search(ctx, q, "studies", studyUID, "instances")
+	segments, err := searchSegments(SearchInstances, studyUID, seriesUID)
+	if err != nil {
+		return nil, err
 	}
-	return c.search(ctx, q, "studies", studyUID, "series", seriesUID, "instances")
+	return c.search(ctx, q, segments...)
 }
 
 func (c *Client) search(ctx context.Context, q Query, segments ...string) ([]*dataset.Dataset, error) {
+	response, err := c.searchResponse(ctx, q, segments...)
+	if err != nil {
+		return nil, err
+	}
+	return c.jsonDatasets(response)
+}
+
+// searchResponse sends a search and returns the response to read.
+func (c *Client) searchResponse(ctx context.Context, q Query, segments ...string) (*http.Response, error) {
 	u := c.resource(segments...)
 	values := q.values()
 	// Encoded in a fixed order, so the same query is always the same URL.
@@ -107,10 +115,176 @@ func (c *Client) search(ctx context.Context, q Query, segments ...string) ([]*da
 	u.RawQuery = query
 
 	// No match is 204 with no body (PS3.18 10.6.3).
-	response, err := c.do(ctx, http.MethodGet, u, jsonMedia, "", nil, http.StatusOK, http.StatusNoContent,
+	return c.do(ctx, http.MethodGet, u, jsonMedia, "", nil, http.StatusOK, http.StatusNoContent,
 		http.StatusPartialContent)
-	if err != nil {
-		return nil, err
+}
+
+// SearchLevel is what a SearchEach searches for.
+type SearchLevel int
+
+const (
+	// SearchStudies is SearchForStudies.
+	SearchStudies SearchLevel = iota + 1
+	// SearchSeries is SearchForSeries.
+	SearchSeries
+	// SearchInstances is SearchForInstances.
+	SearchInstances
+)
+
+// searchSegments is the resource of a search, as the SearchFor methods name
+// it.
+func searchSegments(level SearchLevel, studyUID, seriesUID string) ([]string, error) {
+	switch level {
+	case SearchStudies:
+		return []string{"studies"}, nil
+	case SearchSeries:
+		if studyUID == "" {
+			return []string{"series"}, nil
+		}
+		return []string{"studies", studyUID, "series"}, nil
+	case SearchInstances:
+		switch {
+		case studyUID == "" && seriesUID != "":
+			// PS3.18 has no resource for a series outside its study.
+			return nil, fmt.Errorf("dicomweb: instances of series %s cannot be searched for without its study", seriesUID)
+		case studyUID == "":
+			return []string{"instances"}, nil
+		case seriesUID == "":
+			return []string{"studies", studyUID, "instances"}, nil
+		}
+		return []string{"studies", studyUID, "series", seriesUID, "instances"}, nil
 	}
-	return c.jsonDatasets(response)
+	return nil, fmt.Errorf("dicomweb: search level %d is not one of SearchStudies, SearchSeries, SearchInstances", level)
+}
+
+// ErrMatchTooLarge is what errors.Is finds in the error of a search match
+// longer than the bound SearchEach was given.
+var ErrMatchTooLarge = errors.New("dicomweb: a search match is larger than the bound allows")
+
+// MatchTooLargeError is a search match that ran past the per-match bound.
+type MatchTooLargeError struct {
+	// Index is the match, counted from 0, and Limit the bound in bytes.
+	Index int
+	Limit int64
+}
+
+func (e *MatchTooLargeError) Error() string {
+	return fmt.Sprintf("dicomweb: search match %d is larger than the %d bytes allowed a match", e.Index, e.Limit)
+}
+
+// Is makes the error match ErrMatchTooLarge.
+func (e *MatchTooLargeError) Is(target error) bool { return target == ErrMatchTooLarge }
+
+// searchReadChunk bounds each read of a streamed search, and so how far the
+// JSON decoder reads past the end of a match.
+const searchReadChunk = 32 << 10
+
+// matchBudget is the response body as SearchEach reads it: reads are cut to
+// searchReadChunk, and fail once more than left bytes have been read since
+// the budget was last set.
+type matchBudget struct {
+	r       io.Reader
+	left    int64
+	bounded bool
+	over    bool
+}
+
+func (b *matchBudget) Read(p []byte) (int, error) {
+	if len(p) > searchReadChunk {
+		p = p[:searchReadChunk]
+	}
+	if b.bounded && b.left <= 0 {
+		b.over = true
+		return 0, ErrMatchTooLarge
+	}
+	if b.bounded && int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
+
+// SearchEach is a search whose matches are handed to fn one at a time, each
+// as soon as it is decoded, so memory holds a match and not the answer: a
+// search of a hundred thousand matches is read in the memory of one.
+// level, studyUID and seriesUID name the resource as SearchForStudies,
+// SearchForSeries and SearchForInstances do.
+//
+// maxMatchBytes bounds the DICOM JSON of each match. A match longer than it
+// ends the search with a *MatchTooLargeError, which errors.Is(err,
+// ErrMatchTooLarge) matches; the whole response is then not bounded. Zero
+// or less bounds the whole response instead, as the SearchFor methods do
+// (WithMaxResponseBytes). An error from fn stops the search and is
+// returned. A response with no match calls fn never.
+func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, seriesUID string, q Query,
+	maxMatchBytes int64, fn func(*dataset.Dataset) error) error {
+
+	segments, err := searchSegments(level, studyUID, seriesUID)
+	if err != nil {
+		return err
+	}
+	response, err := c.searchResponse(ctx, q, segments...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNoContent {
+		return nil
+	}
+
+	var body io.Reader = response.Body
+	if maxMatchBytes <= 0 {
+		body = c.limited(body)
+	}
+	budget := &matchBudget{r: body, bounded: maxMatchBytes > 0}
+	reset := func() { budget.left = maxMatchBytes + searchReadChunk }
+	reset()
+	decoder := json.NewDecoder(budget)
+	decoder.UseNumber()
+
+	first, err := decoder.Token()
+	if err == io.EOF {
+		return nil
+	}
+	if err != nil {
+		return c.matchError(budget, 0, maxMatchBytes, err)
+	}
+	if first != json.Delim('[') {
+		// A search answers an array (PS3.18 10.6.3). A static store may serve
+		// one object, which the SearchFor methods read.
+		return fmt.Errorf("dicomweb: the search response is not an array of matches; it begins with %v", first)
+	}
+	for index := 0; decoder.More(); index++ {
+		reset()
+		start := decoder.InputOffset()
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return c.matchError(budget, index, maxMatchBytes, err)
+		}
+		if maxMatchBytes > 0 && decoder.InputOffset()-start > maxMatchBytes {
+			return &MatchTooLargeError{Index: index, Limit: maxMatchBytes}
+		}
+		ds := dataset.NewDataset()
+		if err := ds.FromDICOMJSONString(string(raw)); err != nil {
+			return fmt.Errorf("dicomweb: result %d: %w", index, err)
+		}
+		raw = nil
+		if err := fn(ds); err != nil {
+			return err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return c.matchError(budget, -1, maxMatchBytes, err)
+	}
+	return nil
+}
+
+// matchError is the error of reading a streamed search: the match too large
+// when the budget ran out, and the decoder's error otherwise.
+func (c *Client) matchError(budget *matchBudget, index int, limit int64, err error) error {
+	if budget.over || errors.Is(err, ErrMatchTooLarge) {
+		return &MatchTooLargeError{Index: max(index, 0), Limit: limit}
+	}
+	return fmt.Errorf("dicomweb: reading the search response: %w", err)
 }
