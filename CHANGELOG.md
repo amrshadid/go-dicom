@@ -73,6 +73,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Little Endian first, or another uncompressed syntax, or failing those coded
   losslessly. A C-MOVE then also proposes Explicit and Implicit VR Little
   Endian for each class. Off by default, which sends byte for byte as before.
+- **Worklist matching.** `matching.Options.CombineDateTime` matches named
+  date and time pairs as one period without negotiation, and
+  `matching.WorklistDateTime` names the Scheduled Procedure Step Start pair
+  that Table K.6-1 always combines. `Options.Literal` names keys matched by
+  single value matching alone, so `CT*` is literal. `Options.AnswerCharacterSet`
+  writes an answer in a chosen Specific Character Set, failing with
+  `*matching.CharacterSetError` for a value the set cannot hold. The `wlmscp`
+  command uses the first two as `wlmscpfs` does.
+- **N-service status fields.** `StatusDetail` (Error Comment, Error ID,
+  Offending Element, Attribute Identifier List) on every N-service response
+  type, sent by the SCP and read by the SCU (PS3.7 C.4.2).
+- **A streamed QIDO-RS search.** `Client.SearchEach` hands each match as it
+  is decoded, with a per-match bound (`ErrMatchTooLarge`), so a search of
+  any size is read in the memory of one match.
+- **Contexts for a C-GET.** `GetContexts` and `DefaultGetContexts` propose
+  each storage class uncompressed and in each compressed syntax alone,
+  within the 128 contexts of an association, and `DefaultGetRoleSelections`
+  the SCP role for them, so a retrieve receives instances as stored.
 - **A lenient C-FIND hierarchy check.** `matching.CheckHierarchyWith` with
   `HierarchyOptions{Lenient: true}` allows keys of upper levels that are not
   unique keys, listing them in `Hierarchy.ParentKeys`, and an IMAGE query with
@@ -342,6 +360,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A sequence key with one empty item was answered with an empty item.**
+  `matching.Response` now answers it with the candidate's items whole, as
+  PS3.4 C.2.2.2.6 and K.2.2.1.2 ask and `wlmscpfs` does.
+- **The SOP Instance UID an SCP assigns to an N-CREATE was dropped.** A
+  request with no Affected SOP Instance UID is answered with the one the
+  handler returns (PS3.7 10.1.5), and the SCU's `NCreate` reports it.
+- **An N-service handler's error was answered C000**, a C-service status. It
+  is answered 0110 Processing failure, or with the status a `*StatusError`
+  (or an error with `DIMSEStatus()`) chooses, with its comment. The same for
+  storage commitment and the UPS handler without a store.
 - **A peer that went away mid-operation held its association for good.**
   When a requestor sent an A-ABORT, or reset or closed the connection, during
   a streaming C-FIND, the C-CANCEL watcher's read failed and canceled nothing;
