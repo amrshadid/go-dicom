@@ -134,3 +134,42 @@ func mustClient(t *testing.T, url string, options ...Option) *Client {
 	}
 	return client
 }
+
+// TestResponseTooLargeIsTyped: a response one byte over the client's bound
+// fails with an error errors.Is finds ErrResponseTooLarge in, for a search,
+// a streamed search and a retrieve; one of exactly the bound does not.
+func TestResponseTooLargeIsTyped(t *testing.T) {
+	const match = `[{"0020000D":{"vr":"UI","Value":["1.2.3"]}}]`
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/studies/1.2.3/series/4/instances/5") {
+			w.Header().Set("Content-Type", `multipart/related; type="application/dicom"; boundary=b`)
+			_, _ = w.Write([]byte("--b\r\nContent-Type: application/dicom\r\n\r\n" + strings.Repeat("x", 4096) + "\r\n--b--\r\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/dicom+json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	body = match
+	exact := mustClient(t, server.URL, WithMaxResponseBytes(int64(len(match))))
+	if _, err := exact.SearchForStudies(context.Background(), Query{}); err != nil {
+		t.Errorf("a response of exactly the bound: %v", err)
+	}
+	over := mustClient(t, server.URL, WithMaxResponseBytes(int64(len(match)-1)))
+	_, err := over.SearchForStudies(context.Background(), Query{})
+	var tooLarge *ResponseTooLargeError
+	if !errors.Is(err, ErrResponseTooLarge) || !errors.As(err, &tooLarge) || tooLarge.Limit != int64(len(match)-1) {
+		t.Errorf("one byte over, search: %v", err)
+	}
+	err = over.SearchEach(context.Background(), SearchStudies, "", "", Query{}, 0, func(*dataset.Dataset) error { return nil })
+	if !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("one byte over, streamed search: %v", err)
+	}
+	err = mustClient(t, server.URL, WithMaxResponseBytes(1024)).RetrieveEach(context.Background(), "1.2.3", "4", "5",
+		func(Part) error { return nil })
+	if !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("over the bound, retrieve: %v", err)
+	}
+}

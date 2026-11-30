@@ -187,6 +187,9 @@ type matchBudget struct {
 	left    int64
 	bounded bool
 	over    bool
+	// err is the first error of the body other than its end, kept because
+	// the decoder's More reports any error as the end of the array.
+	err error
 }
 
 func (b *matchBudget) Read(p []byte) (int, error) {
@@ -202,6 +205,9 @@ func (b *matchBudget) Read(p []byte) (int, error) {
 	}
 	n, err := b.r.Read(p)
 	b.left -= int64(n)
+	if err != nil && err != io.EOF && b.err == nil {
+		b.err = err
+	}
 	return n, err
 }
 
@@ -283,6 +289,9 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 // matchError is the error of reading a streamed search: the match too large
 // when the budget ran out, and the decoder's error otherwise.
 func (c *Client) matchError(budget *matchBudget, index int, limit int64, err error) error {
+	if budget.err != nil {
+		err = budget.err
+	}
 	if budget.over || errors.Is(err, ErrMatchTooLarge) {
 		return &MatchTooLargeError{Index: max(index, 0), Limit: limit}
 	}

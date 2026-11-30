@@ -87,6 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A streamed QIDO-RS search.** `Client.SearchEach` hands each match as it
   is decoded, with a per-match bound (`ErrMatchTooLarge`), so a search of
   any size is read in the memory of one match.
+- **A typed error for the DICOMweb response bound.** A response past
+  `WithMaxResponseBytes` fails with `*ResponseTooLargeError`, which
+  `errors.Is(err, ErrResponseTooLarge)` matches, so it is told from a server
+  that cannot be reached.
 - **Contexts for a C-GET.** `GetContexts` and `DefaultGetContexts` propose
   each storage class uncompressed and in each compressed syntax alone,
   within the 128 contexts of an association, and `DefaultGetRoleSelections`
