@@ -31,11 +31,14 @@ func identifier(t *testing.T, level string, pairs ...string) *dataset.Dataset {
 		"Series": tag.New(0x0020, 0x000E), "SOP": tag.New(0x0008, 0x0018), "StudyDate": tag.New(0x0008, 0x0020),
 		"Modality": tag.New(0x0008, 0x0060), "InstanceNumber": tag.New(0x0020, 0x0013),
 		"SeriesNumber": tag.New(0x0020, 0x0011), "Accession": tag.New(0x0008, 0x0050),
+		"Referring": tag.New(0x0008, 0x0090), "StudyComments": tag.New(0x0032, 0x4000),
+		"Interpretation": tag.New(0x4008, 0x0212),
 	}
 	vrs := map[string]dataelem.VR{
 		"PatientID": dataelem.LO, "PatientName": dataelem.PN, "Study": dataelem.UI, "Series": dataelem.UI,
 		"SOP": dataelem.UI, "StudyDate": dataelem.DA, "Modality": dataelem.CS, "InstanceNumber": dataelem.IS,
 		"SeriesNumber": dataelem.IS, "Accession": dataelem.SH,
+		"Referring": dataelem.PN, "StudyComments": dataelem.LT, "Interpretation": dataelem.CS,
 	}
 	for i := 0; i+1 < len(pairs); i += 2 {
 		tg := names[pairs[i]]
