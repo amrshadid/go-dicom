@@ -59,6 +59,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dicomweb.RequestError` gains `Unwrap`, so a refusal still finds its cause.
 - **WADO-RS serves JPEG XL frames as stored**, as `image/jxl` (PS3.18
   8.7.3.3.2); they had no media type and could only be refused.
+- **What became of each instance of a stored retrieval.** `RetrieveItem.Done`
+  is called once per item with a `RetrieveOutcome`: the peer's C-STORE status,
+  or why there was none (`ErrRetrieveNoContext`,
+  `ErrRetrieveDestinationUnavailable`, `ErrRetrieveCanceled`,
+  `ErrRetrieveAssociationEnded`, or the error of opening, reading or sending
+  the bytes), and the syntax the instance went out in. Every item the handler
+  emits gets one, those skipped after a cancel included, before the final
+  response.
+- **A stored retrieval can decode for a peer that takes only uncompressed.**
+  With `RetrievePlan.Transcode`, an instance whose own syntax the peer did not
+  accept is re-encoded in one it did for its class: decoded to Explicit VR
+  Little Endian first, or another uncompressed syntax, or failing those coded
+  losslessly. A C-MOVE then also proposes Explicit and Implicit VR Little
+  Endian for each class. Off by default, which sends byte for byte as before.
+- **A lenient C-FIND hierarchy check.** `matching.CheckHierarchyWith` with
+  `HierarchyOptions{Lenient: true}` allows keys of upper levels that are not
+  unique keys, listing them in `Hierarchy.ParentKeys`, and an IMAGE query with
+  a universal Series Instance UID under its study's, as viewers send and
+  dcmqrscp and Orthanc answer. Relational queries are refused with
+  `RelationalQueryError` (C000). `CheckHierarchy` is unchanged.
 - **PS3.6 2026d.** The tag dictionary (5,261 entries) and the UID registry (494
   UIDs, with `UIDInfo.Keyword`) are generated from the standard by
   `scripts/ps36-tables.py`.
@@ -322,6 +342,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A peer that went away mid-operation held its association for good.**
+  When a requestor sent an A-ABORT, or reset or closed the connection, during
+  a streaming C-FIND, the C-CANCEL watcher's read failed and canceled nothing;
+  the send loop stopped at the next failed send and the SCP waited for a
+  handler blocked sending its next match, so the association, and its slot of
+  the listener, never ended. The operation's context is now canceled when the
+  watcher's read fails or a send fails, and what the handler still sends is
+  drained. The same for C-MOVE, whose handlers now run under that context.
 - **Rendering a frame the module does not decode failed with 500.**
   `Render.Picture` now refuses it with a `*RequestError` of status 406, and
   the server answers 406 wherever such pixels are needed (rendered,
