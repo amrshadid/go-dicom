@@ -44,6 +44,24 @@ type RetrievePlan struct {
 	// Contexts is every distinct pair of SOP class and transfer syntax among
 	// the instances.
 	Contexts []RetrieveContext
+	// Transcode lets an instance travel in a transfer syntax other than its
+	// own when the peer accepted no context of its own: it is decoded and
+	// sent in an uncompressed syntax the peer accepted for its class,
+	// Explicit VR Little Endian first, or re-encoded between uncompressed
+	// syntaxes; failing those, encoded in a lossless compressed syntax the
+	// peer accepted. Lossy encoding is never chosen unless NetworkConfig
+	// allows it, as for any send. An instance in a syntax this library does
+	// not decode, such as JPEG XL, still fails, with an error that
+	// errors.Is dataset.ErrUndecodedSyntax.
+	//
+	// A C-MOVE then also proposes, for each SOP class of the plan, a context
+	// of Explicit and Implicit VR Little Endian, after the plan's own pairs.
+	// A C-GET can only use the contexts its requestor offered.
+	//
+	// An instance re-encoded is read whole into memory first, one at a time.
+	// Without Transcode, which is the default, every instance goes out byte
+	// for byte as stored, or fails.
+	Transcode bool
 }
 
 // RetrieveItem is one instance to send.
@@ -57,6 +75,14 @@ type RetrieveItem struct {
 	// It is called when the instance is about to be sent, so a retrieval holds
 	// one open at a time, and the reader is always closed.
 	Open func(ctx context.Context) (io.ReadCloser, error)
+	// Done, when set, is called once with how the instance's sub-operation
+	// ended: the peer's C-STORE status, or why there was none. It is called
+	// for every item the handler emits, those skipped after a C-CANCEL or
+	// after the requestor went away included, and every call is made before
+	// the final response is sent. It runs on the association's goroutine,
+	// so it should be quick; a panic in it ends the association as a
+	// handler's does.
+	Done func(RetrieveOutcome)
 }
 
 // CMoveStoredSender is a handler that answers C-MOVE with stored bytes.
@@ -81,9 +107,14 @@ type CGetStoredSender interface {
 // the syntax the bytes are in. Presentation context IDs are odd and at most 255
 // (PS3.8 9.3.2.2), which allows 128 of them; a plan with more pairs has the
 // instances of the rest fail for want of a context.
+//
+// Under RetrievePlan.Transcode each class also has a context of Explicit and
+// Implicit VR Little Endian, after every pair, unless the plan holds it in
+// Explicit VR Little Endian already.
 func movePresentationContexts(plan *RetrievePlan) []PresentationContextItem {
 	var contexts []PresentationContextItem
 	seen := map[RetrieveContext]bool{}
+	var classes []string
 	id := 1
 	for _, c := range plan.Contexts {
 		if seen[c] || c.SOPClassUID == "" || c.TransferSyntaxUID == "" {
@@ -96,6 +127,27 @@ func movePresentationContexts(plan *RetrievePlan) []PresentationContextItem {
 		contexts = append(contexts, PresentationContextItem{
 			ID: byte(id), AbstractSyntax: c.SOPClassUID, TransferSyntaxes: []string{c.TransferSyntaxUID},
 		})
+		id += 2
+	}
+	if !plan.Transcode {
+		return contexts
+	}
+	added := map[string]bool{}
+	for _, c := range plan.Contexts {
+		if c.SOPClassUID != "" && !added[c.SOPClassUID] {
+			added[c.SOPClassUID] = true
+			classes = append(classes, c.SOPClassUID)
+		}
+	}
+	for _, class := range classes {
+		if seen[RetrieveContext{class, ExplicitVRLittleEndianUID}] {
+			continue
+		}
+		if id > 255 {
+			break
+		}
+		contexts = append(contexts, PresentationContextItem{ID: byte(id), AbstractSyntax: class,
+			TransferSyntaxes: []string{ExplicitVRLittleEndianUID, ImplicitVRLittleEndianUID}})
 		id += 2
 	}
 	return contexts
@@ -179,34 +231,19 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 	for item := range out {
 		if watcher.stopped() {
 			stopHandler()
+			why := ErrRetrieveCanceled
+			if !watcher.wasCanceled() {
+				why = ErrRetrieveAssociationEnded
+			}
+			item.report(RetrieveOutcome{Err: why})
 			continue
 		}
 		sent++
-		if dest == nil {
-			counts.failItem(item)
-		} else {
-			request, closer, err := openItem(ctx, item)
-			if err != nil {
-				s.log().Error("C-MOVE sub-operation failed: %v", err)
-				counts.failItem(item)
-			} else {
-				request.MoveOriginatorAETitle = originatorAE
-				request.MoveOriginatorMessageID = messageID
-				status, err := dest.StoreStream(ctx, request)
-				_ = closer.Close()
-				if err != nil {
-					s.log().Error("C-MOVE sub-operation for %s failed: %v", item.Request.SOPInstanceUID, err)
-					counts.failItem(item)
-				} else {
-					counts.storeStatus(item, status)
-				}
-			}
-		}
+		counts.finishItem(item, s.sendStoredMoveItem(ctx, dest, item, plan.Transcode, originatorAE, messageID))
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCMoveRSP,
 			messageID, sopClassUID, remainingAfter(plan.Count, sent), counts) {
 			stopHandler()
-			for range out { //nolint:revive // draining so the handler can return
-			}
+			drainItems(out, ErrRetrieveAssociationEnded)
 			_ = awaitHandler(handlerDone)
 			return
 		}
@@ -230,6 +267,36 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 		status = finalSubOperationStatus(counts)
 	}
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status, remaining, counts)
+}
+
+// sendStoredMoveItem sends one instance to a C-MOVE's destination and says
+// how it went.
+func (s *SCP) sendStoredMoveItem(ctx context.Context, dest *SCU, item RetrieveItem, transcode bool,
+	originatorAE string, messageID uint16) RetrieveOutcome {
+
+	if dest == nil {
+		return RetrieveOutcome{Err: ErrRetrieveDestinationUnavailable}
+	}
+	_, syntax, ok := storedContext(dest.Association().AcceptedContexts(), item, transcode)
+	if !ok {
+		s.log().Warn("C-MOVE sub-operation for %s skipped: the destination accepted no presentation context "+
+			"for %s in %s", item.Request.SOPInstanceUID, item.Request.SOPClassUID, item.Request.TransferSyntaxUID)
+		return RetrieveOutcome{Err: noContext(item)}
+	}
+	request, closer, err := openForContext(ctx, item, syntax, s.config.Network)
+	if err != nil {
+		s.log().Error("C-MOVE sub-operation failed: %v", err)
+		return RetrieveOutcome{Err: err}
+	}
+	defer func() { _ = closer.Close() }()
+	request.MoveOriginatorAETitle = originatorAE
+	request.MoveOriginatorMessageID = messageID
+	status, err := dest.StoreStream(ctx, request)
+	if err != nil {
+		s.log().Error("C-MOVE sub-operation for %s failed: %v", item.Request.SOPInstanceUID, err)
+		return RetrieveOutcome{Err: err, TransferSyntaxUID: syntax}
+	}
+	return RetrieveOutcome{Status: status, TransferSyntaxUID: syntax}
 }
 
 // guardedPlan runs a planning call so that a handler's panic is the handler's
@@ -291,23 +358,23 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 	for item := range out {
 		if canceled.wasSet() {
 			stopHandler()
+			item.report(RetrieveOutcome{Err: ErrRetrieveCanceled})
 			continue
 		}
 		sent++
 		subMessageID++
-		fatal := s.sendStoredGetItem(ctx, assoc, item, subMessageID, messageID, canceled, &counts)
+		outcome, fatal := s.sendStoredGetItem(ctx, assoc, item, plan.Transcode, subMessageID, messageID, canceled)
+		counts.finishItem(item, outcome)
 		if fatal {
 			stopHandler()
-			for range out { //nolint:revive // draining so the handler can return
-			}
+			drainItems(out, ErrRetrieveAssociationEnded)
 			_ = awaitHandler(handlerDone)
 			return
 		}
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCGetRSP,
 			messageID, sopClassUID, remainingAfter(plan.Count, sent), counts) {
 			stopHandler()
-			for range out { //nolint:revive // draining so the handler can return
-			}
+			drainItems(out, ErrRetrieveAssociationEnded)
 			_ = awaitHandler(handlerDone)
 			return
 		}
@@ -334,34 +401,32 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 }
 
 // sendStoredGetItem sends one instance back as a C-STORE sub-operation on the
-// requestor's presentation context for exactly its class and syntax, and counts
-// how it came out. An instance the requestor offered no such context for fails
-// alone. The result is true when the association can go no further: the
+// requestor's presentation context for exactly its class and syntax, or,
+// under transcode, on another of its class with the instance re-encoded, and
+// says how it came out. An instance the requestor offered no context for
+// fails alone. fatal is true when the association can go no further: the
 // instance's bytes could not be read after the message was begun, and the
-// message is disowned with an A-ABORT.
-func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item RetrieveItem,
-	subMessageID, parentMessageID uint16, canceled *cancelFlag, counts *subOperationCounts) (fatal bool) {
+// message is disowned with an A-ABORT, or the connection failed.
+func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item RetrieveItem, transcode bool,
+	subMessageID, parentMessageID uint16, canceled *cancelFlag) (outcome RetrieveOutcome, fatal bool) {
 
-	class, syntax := item.Request.SOPClassUID, item.Request.TransferSyntaxUID
-	subCtxID, ok := exactStoreContext(assoc.AcceptedContexts(), class, syntax)
+	class := item.Request.SOPClassUID
+	subCtxID, syntax, ok := storedContext(assoc.AcceptedContexts(), item, transcode)
 	if !ok {
 		s.log().Warn("C-GET sub-operation for %s skipped: no presentation context was accepted for %s in %s",
-			item.Request.SOPInstanceUID, class, syntax)
-		counts.failItem(item)
-		return false
+			item.Request.SOPInstanceUID, class, item.Request.TransferSyntaxUID)
+		return RetrieveOutcome{Err: noContext(item)}, false
 	}
-	request, closer, err := openItem(ctx, item)
+	request, closer, err := openForContext(ctx, item, syntax, s.config.Network)
 	if err != nil {
 		s.log().Error("C-GET sub-operation failed: %v", err)
-		counts.failItem(item)
-		return false
+		return RetrieveOutcome{Err: err}, false
 	}
 	defer func() { _ = closer.Close() }()
 
 	cmdBytes, err := EncodeCommandDataset(BuildCStoreRQ(subMessageID, class, request.SOPInstanceUID, PriorityMedium))
 	if err != nil {
-		counts.failItem(item)
-		return false
+		return RetrieveOutcome{Err: err}, false
 	}
 	err = assoc.SendPData(ctx, subCtxID, cmdBytes, true)
 	if err == nil {
@@ -371,13 +436,11 @@ func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item Re
 	switch {
 	case errors.As(err, &source):
 		s.log().Error("C-GET sub-operation for %s: reading the stored bytes failed: %v", request.SOPInstanceUID, source.err)
-		counts.failItem(item)
 		_ = assoc.Abort(ctx, abortSourceServiceUser, abortReasonNotSpecified)
-		return true
+		return RetrieveOutcome{Err: source.err, TransferSyntaxUID: syntax}, true
 	case err != nil:
 		s.log().Error("C-GET sub-operation for %s failed: %v", request.SOPInstanceUID, err)
-		counts.failItem(item)
-		return true
+		return RetrieveOutcome{Err: err, TransferSyntaxUID: syntax}, true
 	}
 
 	// A C-CANCEL for the C-GET may arrive in place of the response, as it can
@@ -386,17 +449,15 @@ func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item Re
 		_, respData, isCmd, err := assoc.ReceivePData(ctx)
 		if err != nil {
 			s.log().Error("C-GET sub-operation for %s: no C-STORE-RSP: %v", request.SOPInstanceUID, err)
-			counts.failItem(item)
-			return true
+			return RetrieveOutcome{Err: fmt.Errorf("no C-STORE-RSP: %w", err), TransferSyntaxUID: syntax}, true
 		}
 		if !isCmd {
-			counts.failItem(item)
-			return true
+			return RetrieveOutcome{Err: errors.New("a data set came where the C-STORE-RSP was due"),
+				TransferSyntaxUID: syntax}, true
 		}
 		decoded, err := decodeCommandDataset(assoc.logContext(ctx), respData)
 		if err != nil {
-			counts.failItem(item)
-			return true
+			return RetrieveOutcome{Err: fmt.Errorf("the C-STORE-RSP: %w", err), TransferSyntaxUID: syntax}, true
 		}
 		if canceled != nil && isCancelFor(decoded, parentMessageID) {
 			canceled.set()
@@ -404,11 +465,9 @@ func (s *SCP) sendStoredGetItem(ctx context.Context, assoc *Association, item Re
 		}
 		_, _, status, err := ParseCommandDataset(decoded)
 		if err != nil {
-			counts.failItem(item)
-			return false
+			return RetrieveOutcome{Err: fmt.Errorf("the C-STORE-RSP: %w", err), TransferSyntaxUID: syntax}, false
 		}
-		counts.storeStatus(item, status)
-		return false
+		return RetrieveOutcome{Status: status, TransferSyntaxUID: syntax}, false
 	}
 }
 

@@ -386,6 +386,16 @@ added later without changing how such files are read, stored or sent.
 Supported in both directions: asynchronous operations window, SCP/SCU role
 selection, and user identity negotiation. The window defaults to one.
 
+As a C-GET SCP, this library sends its C-STORE sub-operations on any storage
+context the requestor proposed and it accepted, whether or not the requestor
+proposed SCP/SCU role selection for that class. PS3.7 D.3.3.4 allows treating
+a requestor without role selection as SCU only, and some archives refuse such
+a C-GET; viewers such as Horos propose none and expect the instances. Each
+context is accepted in the first proposed transfer syntax this SCP supports.
+A stored-bytes retrieval sends an instance on a context of exactly its own
+syntax, or, with `RetrievePlan.Transcode`, re-encodes it into the syntax that
+was accepted.
+
 `SCPConfig.NarrowAbstractSyntaxes` may narrow the abstract syntaxes accepted
 for one caller after admission; the others are rejected with result 3,
 abstract syntax not supported (PS3.8 9.3.3.2). SOP Class Extended Negotiation
