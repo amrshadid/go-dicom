@@ -976,7 +976,8 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-EVENT-REPORT-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-EVENT-REPORT-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -988,6 +989,7 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 		AffectedSOPInstance:  sopInstanceUID,
 		EventTypeID:          eventTypeID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1036,7 +1038,8 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 		return nil, err
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-GET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-GET-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -1046,6 +1049,7 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
 		DataSet:              respSet,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1078,7 +1082,8 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 		return nil, err
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-SET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-SET-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -1089,6 +1094,7 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 		AffectedSOPClass:     sopClassUID,
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1124,7 +1130,8 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-ACTION-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-ACTION-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -1136,6 +1143,7 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 		AffectedSOPInstance:  sopInstanceUID,
 		ActionTypeID:         actionTypeID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1171,17 +1179,23 @@ func (s *SCU) NCreate(ctx context.Context, sopClassUID, sopInstanceUID string, d
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-CREATE-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-CREATE-RSP")
 	if err != nil {
 		return nil, err
+	}
+	// Sent with no instance UID, the request leaves the SCP to assign one,
+	// which the response carries (PS3.7 10.1.5.1.4).
+	if sopInstanceUID == "" {
+		sopInstanceUID = reply.instance
 	}
 
 	return &NCreateResponse{
 		MessageIDRespondedTo: messageID,
-		DataSet:              respSet,
+		DataSet:              reply.data,
 		AffectedSOPClass:     sopClassUID,
 		AffectedSOPInstance:  sopInstanceUID,
-		Status:               status,
+		Status:               reply.status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1220,6 +1234,7 @@ func (s *SCU) NDelete(ctx context.Context, sopClassUID, sopInstanceUID string) (
 		AffectedSOPClass:    sopClassUID,
 		AffectedSOPInstance: sopInstanceUID,
 		Status:              status,
+		Detail:              statusDetailOf(respDS),
 	}, nil
 }
 
@@ -1309,37 +1324,40 @@ func extractStringValue(elem *dataelem.DataElement) string {
 	return strings.TrimRight(string(raw), "\x00 ")
 }
 
-// receiveNResponse reads the response to an N-service request: its command,
-// and the data set that follows when the command says one does. Each of the
-// N-service responses may carry one (PS3.7 10.1): the attribute list of an
-// N-CREATE, N-SET or N-GET, the reply of an N-ACTION or N-EVENT-REPORT.
-//
-// Only N-GET read it. The others read the command and stopped, so the data
-// set stayed on the association and the next operation took it for its own
-// response: an MPPS N-SET after an N-CREATE that returned its attributes
-// panicked decoding it as a command, and where it decoded, read status 0 and
-// reported a failure as success (#379). The whole message is read by its
-// message ID, as the C-services read theirs, and a response that does not
-// decode is an error rather than a status of zero.
-func receiveNResponse(ctx context.Context, assoc *Association, messageID uint16, name string) (uint16, *dataset.Dataset, error) {
+// nResponseRead is an N-service response as received: its status, what the command
+// said of it, the Affected SOP Instance UID it carried, and its data set.
+type nResponseRead struct {
+	status   uint16
+	detail   StatusDetail
+	instance string
+	data     *dataset.Dataset
+}
+
+// receiveNReply reads the response to an N-service request.
+func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, name string) (nResponseRead, error) {
+	var reply nResponseRead
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to receive %s: %w", name, err)
+		return reply, fmt.Errorf("failed to receive %s: %w", name, err)
 	}
 	respDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to decode %s: %w", name, err)
+		return reply, fmt.Errorf("failed to decode %s: %w", name, err)
 	}
 	_, _, status, err := ParseCommandDataset(respDS)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to parse %s: %w", name, err)
+		return reply, fmt.Errorf("failed to parse %s: %w", name, err)
 	}
+	reply.status = status
+	reply.detail = statusDetailOf(respDS)
+	reply.instance, _ = GetAffectedSOPInstanceUID(respDS)
 	if !msg.hasDataSet {
-		return status, nil, nil
+		return reply, nil
 	}
 	ds, err := decodeDataset(assoc.logContext(ctx), msg.dataSet, assoc.TransferSyntaxFor(msg.contextID))
 	if err != nil {
-		return status, nil, fmt.Errorf("failed to decode the data set of %s: %w", name, err)
+		return reply, fmt.Errorf("failed to decode the data set of %s: %w", name, err)
 	}
-	return status, ds, nil
+	reply.data = ds
+	return reply, nil
 }

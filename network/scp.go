@@ -1342,6 +1342,14 @@ func (s *SCP) sendNResponse(ctx context.Context, assoc *Association, ctxID byte,
 	_ = assoc.SendPData(ctx, ctxID, dataBytes, false)
 }
 
+// nFailure logs an N-service handler's error and returns the status and
+// detail to answer it with (nStatusOf).
+func (s *SCP) nFailure(service string, err error) (uint16, StatusDetail) {
+	status, detail := nStatusOf(err)
+	s.log().Error("%s handler failed; answering 0x%04X: %v", service, status, err)
+	return status, detail
+}
+
 func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handler Handler,
 	ctxID byte, messageID uint16, cmdDS *dataset.Dataset) {
 
@@ -1383,10 +1391,10 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 			result, parseErr := ParseStorageCommitmentResult(ds)
 			if parseErr != nil {
 				s.log().Error("storage commitment result could not be read: %v", parseErr)
-				status = StatusUnableToProcess
+				status = StatusProcessingFailure
 			} else if err := receiver.HandleStorageCommitmentResult(ctx, result); err != nil {
 				s.log().Error("storage commitment result handler failed: %v", err)
-				status = StatusUnableToProcess
+				status, _ = nStatusOf(err)
 			}
 
 			rspDS := BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status)
@@ -1398,15 +1406,17 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 
 	resp, err := handler.HandleNEventReport(ctx, req)
 	var reply *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-EVENT-REPORT", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		reply = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-EVENT-REPORT",
-		BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status), reply)
+	rsp := BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-EVENT-REPORT", rsp, reply)
 }
 
 func (s *SCP) handleNGet(ctx context.Context, assoc *Association, handler Handler,
@@ -1439,15 +1449,17 @@ func (s *SCP) handleNGet(ctx context.Context, assoc *Association, handler Handle
 	resp, err := handler.HandleNGet(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-GET", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-GET",
-		BuildNGetRSP(messageID, sopClassUID, sopInstanceUID, status, false), attrs)
+	rsp := BuildNGetRSP(messageID, sopClassUID, sopInstanceUID, status, false)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-GET", rsp, attrs)
 }
 
 func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handler,
@@ -1480,15 +1492,17 @@ func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handle
 	resp, err := handler.HandleNSet(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-SET", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-SET",
-		BuildNSetRSP(messageID, sopClassUID, sopInstanceUID, status), attrs)
+	rsp := BuildNSetRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-SET", rsp, attrs)
 }
 
 func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Handler,
@@ -1532,15 +1546,17 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 	resp, err := handler.HandleNAction(ctx, req)
 	status := StatusSuccess
 	var reply *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-ACTION", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		reply = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-ACTION",
-		BuildNActionRSP(messageID, sopClassUID, sopInstanceUID, actionTypeID, status), reply)
+	rsp := BuildNActionRSP(messageID, sopClassUID, sopInstanceUID, actionTypeID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-ACTION", rsp, reply)
 }
 
 // handleStorageCommitment answers a commitment request and then reports the
@@ -1570,17 +1586,18 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	if err != nil {
 		s.log().Error("storage commitment request could not be read: %v", err)
 		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusUnableToProcess)
+			StatusProcessingFailure)
 		return
 	}
 
 	result, err := commitHandler.HandleStorageCommitment(ctx, req)
 	if err != nil || result == nil {
+		status := StatusProcessingFailure
 		if err != nil {
 			s.log().Error("storage commitment handler failed: %v", err)
+			status, _ = nStatusOf(err)
 		}
-		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusUnableToProcess)
+		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status)
 		return
 	}
 
@@ -1689,15 +1706,23 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 	resp, err := handler.HandleNCreate(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-CREATE", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
+		// A request with no Affected SOP Instance UID leaves the SCP to
+		// assign one, and the response carries it (PS3.7 10.1.5.1.4): the
+		// handler's. A request that named one is answered with that one.
+		if sopInstanceUID == "" {
+			sopInstanceUID = resp.AffectedSOPInstance
+		}
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-CREATE",
-		BuildNCreateRSP(messageID, sopClassUID, sopInstanceUID, status), attrs)
+	rsp := BuildNCreateRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-CREATE", rsp, attrs)
 }
 
 func (s *SCP) handleNDelete(ctx context.Context, assoc *Association, handler Handler,
@@ -1714,13 +1739,15 @@ func (s *SCP) handleNDelete(ctx context.Context, assoc *Association, handler Han
 
 	resp, err := handler.HandleNDelete(ctx, req)
 	status := StatusSuccess
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-DELETE", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 	}
 
 	rspDS := BuildNDeleteRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rspDS, detail)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 }

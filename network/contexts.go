@@ -244,3 +244,113 @@ func contextsFor(abstractSyntaxes ...string) []PresentationContextItem {
 	}
 	return contexts
 }
+
+// maxPresentationContexts is how many presentation contexts an association
+// may propose: their IDs are the odd numbers from 1 to 255 (PS3.8 9.3.2.2).
+const maxPresentationContexts = 128
+
+// uncompressedSyntaxes are the syntaxes of the uncompressed context GetContexts
+// proposes for each class.
+var uncompressedSyntaxes = []string{ExplicitVRLittleEndianUID, ImplicitVRLittleEndianUID}
+
+// GetContexts proposes the presentation contexts of a C-GET: retrieveClass
+// first, then, for each storage class in the order given, one context of
+// Explicit and Implicit VR Little Endian and one context for each syntax of
+// compressed, each alone, so that an instance stored in any of them can be
+// sent back as stored. A peer that accepts a context of several syntaxes
+// takes one of them, so only a context of one syntax promises that syntax.
+//
+// An association holds at most 128 contexts. Classes that do not fit are
+// left out, and the last class that fits only in part keeps its uncompressed
+// context and as many of its compressed ones as fit.
+//
+// As a C-GET requestor this side is the SCP of the storage contexts, and a
+// peer that holds to PS3.7 D.3.3.4 sends on them only when the requestor
+// proposed the SCP role for their classes; propose it with
+// ExtendedNegotiation.RoleSelections, which DefaultGetRoleSelections gives
+// for these contexts.
+func GetContexts(retrieveClass string, classes, compressed []string) []PresentationContextItem {
+	contexts := []PresentationContextItem{{ID: 1, AbstractSyntax: retrieveClass,
+		TransferSyntaxes: []string{ExplicitVRLittleEndianUID, ImplicitVRLittleEndianUID}}}
+	return appendStorageContexts(contexts, classes, compressed)
+}
+
+// appendStorageContexts adds GetContexts' storage contexts for classes to
+// contexts, numbering on from the last, up to the limit.
+func appendStorageContexts(contexts []PresentationContextItem, classes, compressed []string) []PresentationContextItem {
+	add := func(class string, syntaxes []string) bool {
+		if len(contexts) >= maxPresentationContexts {
+			return false
+		}
+		contexts = append(contexts, PresentationContextItem{ID: byte(2*len(contexts) + 1),
+			AbstractSyntax: class, TransferSyntaxes: append([]string(nil), syntaxes...)})
+		return true
+	}
+	for _, class := range classes {
+		if !add(class, uncompressedSyntaxes) {
+			break
+		}
+		for _, syntax := range compressed {
+			if !add(class, []string{syntax}) {
+				break
+			}
+		}
+	}
+	return contexts
+}
+
+// GetImageClasses are the image storage classes DefaultGetContexts proposes
+// in compressed syntaxes, the commonest first.
+func GetImageClasses() []string {
+	return []string{
+		CTImageStorageUID, MRImageStorageUID, CRImageStorageUID, DigitalXRayImageStorageUID,
+		DigitalMammographyImageStoragePresentUID, USImageStorageUID, UltrasoundMultiFrameImageStorageUID,
+		SecondaryCaptureImageStorageUID, XRayAngiographicImageStorageUID, XRayRadiofluoroscopicImageStorageUID,
+		PositronEmissionTomographyImageUID, NuclearMedicineImageStorageUID, EnhancedCTImageStorageUID,
+		EnhancedMRImageStorageUID,
+	}
+}
+
+// GetDocumentClasses are the classes DefaultGetContexts proposes in the
+// uncompressed syntaxes alone, which have no pixel data to compress.
+func GetDocumentClasses() []string {
+	return []string{
+		BasicTextSRStorageUID, EnhancedSRStorageUID, ComprehensiveSRStorageUID, KeyObjectSelectionDocumentUID,
+		GrayscaleSoftcopyPresentationStateUID, EncapsulatedPDFStorageUID,
+	}
+}
+
+// GetCompressedSyntaxes are the compressed syntaxes DefaultGetContexts
+// proposes for each image class: those an archive most often holds.
+func GetCompressedSyntaxes() []string {
+	return []string{
+		JPEGLosslessUID, JPEGLosslessProcess14UID, JPEGBaselineUID, JPEG2000LosslessUID, JPEG2000UID,
+		JPEGLSLosslessUID, RLELosslessUID,
+	}
+}
+
+// DefaultGetContexts is GetContexts for a retrieve whose SOP classes are not
+// known beforehand, as when a node does not answer SOP Classes in Study:
+// GetDocumentClasses in the uncompressed syntaxes, then GetImageClasses each
+// uncompressed and in each of GetCompressedSyntaxes. That is 119
+// contexts, within the 128 an association holds.
+func DefaultGetContexts(retrieveClass string) []PresentationContextItem {
+	contexts := GetContexts(retrieveClass, GetDocumentClasses(), nil)
+	return appendStorageContexts(contexts, GetImageClasses(), GetCompressedSyntaxes())
+}
+
+// DefaultGetRoleSelections proposes the SCP role for every storage class of
+// contexts, as GetContexts made them with the retrieve class first: what a
+// C-GET requestor proposes so that a peer that holds to PS3.7 D.3.3.4 sends
+// on them.
+func DefaultGetRoleSelections(contexts []PresentationContextItem) []SCPSCURoleSelection {
+	var roles []SCPSCURoleSelection
+	seen := map[string]bool{}
+	for _, c := range contexts[min(1, len(contexts)):] {
+		if !seen[c.AbstractSyntax] {
+			seen[c.AbstractSyntax] = true
+			roles = append(roles, SCPSCURoleSelection{SOPClassUID: c.AbstractSyntax, SCPRole: true})
+		}
+	}
+	return roles
+}
