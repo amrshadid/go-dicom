@@ -101,14 +101,14 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID string, target *OutboundTarget,
 	watcher *cancelWatcher) {
 
-	total, err := streamer.CountCMoveMatches(ctx, req)
+	total, err := streamer.CountCMoveMatches(watcher.handlerContext(ctx), req)
 	if err != nil {
 		s.log().Error("streaming C-MOVE could not count matches: %v", err)
 		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 
-	handlerCtx, stopHandler := context.WithCancel(ctx)
+	handlerCtx, stopHandler := context.WithCancel(watcher.handlerContext(ctx))
 	defer stopHandler()
 
 	out := make(chan *dataset.Dataset)
@@ -131,7 +131,7 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 	sent := 0
 
 	for inst := range out {
-		if watcher != nil && watcher.wasCanceled() {
+		if watcher.stopped() {
 			stopHandler()
 			continue
 		}

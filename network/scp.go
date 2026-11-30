@@ -1041,7 +1041,7 @@ func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctx
 
 		// Checked before each instance rather than only at the top: the point of
 		// a cancel is to stop work that has not happened yet.
-		if watcher != nil && watcher.wasCanceled() {
+		if watcher.stopped() {
 			return counts, sat(len(instances) - i)
 		}
 

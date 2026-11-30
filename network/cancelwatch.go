@@ -96,10 +96,14 @@ func isCancelFor(cmdDS *dataset.Dataset, messageID uint16) bool {
 // back, so a message the peer believes it delivered is not lost.
 type cancelWatcher struct {
 	assoc    *Association
+	opCtx    context.Context
 	cancel   context.CancelFunc
 	stop     context.CancelFunc
 	done     chan struct{}
 	canceled chan struct{}
+	// lost is closed when the watcher's read failed while the operation was
+	// still running: the association has gone.
+	lost     chan struct{}
 	finished sync.Once
 }
 
@@ -125,10 +129,12 @@ func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (
 
 	w := &cancelWatcher{
 		assoc:    assoc,
+		opCtx:    opCtx,
 		cancel:   cancel,
 		stop:     stop,
 		done:     make(chan struct{}),
 		canceled: make(chan struct{}),
+		lost:     make(chan struct{}),
 	}
 
 	go func() {
@@ -148,7 +154,17 @@ func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (
 		ctxID, data, isCmd, err := assoc.ReceivePData(readCtx)
 		if err != nil {
 			// Stopped because the operation finished, or the association
-			// failed. Either way there is nothing left to watch.
+			// failed. Either way there is nothing left to watch. A failure
+			// ends the operation too: the peer sent an A-ABORT, or reset or
+			// closed the connection, and nobody waits for what the handler
+			// would still produce. A handler left running would hold the
+			// association, and with it a slot of the listener, until it
+			// finished, and one blocked on sending a match would never
+			// finish.
+			if readCtx.Err() == nil {
+				close(w.lost)
+				w.cancel()
+			}
 			return
 		}
 
@@ -222,6 +238,31 @@ func (w *cancelWatcher) wasCanceled() bool {
 	}
 }
 
+// wasLost reports whether the association failed while the operation ran,
+// as the watcher saw it.
+func (w *cancelWatcher) wasLost() bool {
+	select {
+	case <-w.lost:
+		return true
+	default:
+		return false
+	}
+}
+
+// handlerContext is the context a handler of the watched operation runs
+// under: done when the peer cancels or the association goes. With no watcher
+// it is ctx.
+func (w *cancelWatcher) handlerContext(ctx context.Context) context.Context {
+	if w == nil {
+		return ctx
+	}
+	return w.opCtx
+}
+
+// stopped reports whether the operation should send nothing more: the peer
+// canceled it, or the association has gone.
+func (w *cancelWatcher) stopped() bool { return w != nil && (w.wasCanceled() || w.wasLost()) }
+
 // streamCFindResponses runs a streaming C-FIND handler, sending each match as
 // it arrives and stopping if the requestor cancels.
 //
@@ -240,21 +281,30 @@ func (s *SCP) streamCFindResponses(ctx context.Context, assoc *Association, stre
 		handlerDone <- guardHandler(func() error { return streamer.StreamCFind(opCtx, req, out) })
 	}()
 
+	sendFailed := false
 	for resp := range out {
-		if watcher.wasCanceled() {
+		if sendFailed || watcher.stopped() {
 			// Drain rather than return: the handler may still be sending, and
-			// leaving it blocked on an unread channel would leak the goroutine.
+			// leaving it blocked on an unread channel would leak the goroutine
+			// and hold the association open for good.
 			continue
 		}
 		if err := s.sendCFindPending(ctx, assoc, ctxID, messageID, sopClassUID, resp); err != nil {
 			s.log().Error("failed to send C-FIND match: %v", err)
-			break
+			// The handler is told to stop and what it still sends is drained.
+			sendFailed = true
+			watcher.cancel()
 		}
 	}
 
-	if err := awaitHandler(handlerDone); err != nil && !watcher.wasCanceled() {
-		s.log().Error("streaming C-FIND handler failed: %v", err)
-		return statusOf(err)
+	handlerErr := awaitHandler(handlerDone)
+	if sendFailed || watcher.wasLost() {
+		// No final response can reach the peer; the status is for the log.
+		return StatusUnableToProcess, ""
+	}
+	if handlerErr != nil && !watcher.wasCanceled() {
+		s.log().Error("streaming C-FIND handler failed: %v", handlerErr)
+		return statusOf(handlerErr)
 	}
 
 	if watcher.wasCanceled() {

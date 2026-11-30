@@ -136,7 +136,9 @@ func openItem(ctx context.Context, item RetrieveItem) (StoreStreamRequest, io.Cl
 func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, sender CMoveStoredSender,
 	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID string, watcher *cancelWatcher) {
 
-	plan, err := guardedPlan(func() (*RetrievePlan, error) { return sender.PlanCMove(ctx, req) })
+	plan, err := guardedPlan(func() (*RetrievePlan, error) {
+		return sender.PlanCMove(watcher.handlerContext(ctx), req)
+	})
 	if err != nil {
 		s.log().Error("C-MOVE could not plan the retrieval: %v", err)
 		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
@@ -163,7 +165,7 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 		originatorAE = info.CallingAE
 	}
 
-	handlerCtx, stopHandler := context.WithCancel(ctx)
+	handlerCtx, stopHandler := context.WithCancel(watcher.handlerContext(ctx))
 	defer stopHandler()
 	out := make(chan RetrieveItem)
 	handlerDone := make(chan error, 1)
@@ -175,7 +177,7 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 	var counts subOperationCounts
 	sent := 0
 	for item := range out {
-		if watcher != nil && watcher.wasCanceled() {
+		if watcher.stopped() {
 			stopHandler()
 			continue
 		}
