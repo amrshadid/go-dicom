@@ -69,6 +69,13 @@ func NewSCP(config SCPConfig) *SCP {
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
 	}
+	// An identity that cannot be sent is not sent: the SCP answers as this
+	// library rather than refusing every association.
+	if err := checkIdentity(config.Network); err != nil {
+		scp.log().Error("keeping the default implementation identity: %v", err)
+		scp.config.Network.ImplementationClassUID = ""
+		scp.config.Network.ImplementationVersionName = ""
+	}
 	// Taken here, before any listener exists, so the first association is
 	// negotiated with them. Nil keeps the defaults; an empty list is a
 	// choice, and is kept.
@@ -422,6 +429,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc := NewAssociation(transport)
 	defer s.track(transport, assoc)()
 	assoc.logger = s.ownLog
+	assoc.setIdentity(s.config.Network.ImplementationClassUID, s.config.Network.ImplementationVersionName)
 	// Every handler of this association is given the server's logger in its
 	// context, so that what it builds with dataset.AddWithContext, or anything
 	// else that asks config.LoggerFromContext, logs where the server does. The
@@ -548,6 +556,8 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		PeerImplementationVersion:  rq.UserInformation.ImplementationVersion,
 	}
 	ctx = ContextWithAssociationInfo(ctx, info)
+	// A storage commitment report still unanswered is not answered now.
+	defer assoc.failReplies(notReported("the association ended before the requestor answered the report"))
 
 	// servedWhileStopping is set once an operation has finished after a
 	// Shutdown began: the peer's next PDU is then waited for, to answer a
@@ -609,11 +619,41 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 			return
 		}
 
+		// The answer to a storage commitment result this side reported on
+		// the association goes to the Report waiting for it.
+		if commandField == CommandNEventReportRSP {
+			if reply, ok := assoc.takeReply(messageID); ok {
+				if HasDataSet(cmdDS) {
+					if err := assoc.discardDataSet(ctx, ctxID); err != nil {
+						reply <- notReported(err.Error())
+						return
+					}
+				}
+				reply <- commitmentReportOutcome(cmdDS)
+				continue
+			}
+		}
+
 		// A request read after an operation finished during a Shutdown is
 		// not started: the peer is aborted and knows it was not answered.
 		if servedWhileStopping {
 			s.abortStopping(assoc)
 			return
+		}
+
+		// A request other than a C-STORE carries a query or an attribute
+		// list, held whole while it arrives; it may be held to a tighter
+		// bound than an image, read past or kept.
+		if commandField != CommandCStoreRQ {
+			assoc.boundRequestDataSet(s.config.Network.MaxNonStoreDataSetSize)
+		}
+		refused, up := s.refuseOffContext(ctx, assoc, ctxID, commandField, messageID, cmdDS)
+		if !up {
+			return
+		}
+		if refused {
+			assoc.boundRequestDataSet(0)
+			continue
 		}
 
 		// Handle based on command type
@@ -656,6 +696,7 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 				abortedBy(AbortCauseProtocolViolation, fmt.Errorf("unsupported command 0x%04X", commandField)))
 			return
 		}
+		assoc.boundRequestDataSet(0)
 		if s.draining() {
 			servedWhileStopping = true
 		}
@@ -1568,9 +1609,10 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 // therefore decides first, the acknowledgement goes out, and the result follows
 // as an N-EVENT-REPORT on this same association.
 //
-// Reporting on a new association is also permitted and is what an archive that
-// commits slowly would do. That is the caller's to arrange: hold the request,
-// release, and use SCU.SendStorageCommitmentResult later.
+// A handler that decides later returns a Deferred result. If it took the
+// StorageCommitmentReporter from its context, the acknowledgement goes at
+// once and the association is held for the report; if not, the report is
+// the handler's to send on a new association with ReportStorageCommitment.
 func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, handler Handler,
 	ctxID byte, messageID uint16, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) {
 
@@ -1578,7 +1620,7 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	if !ok {
 		s.log().Warn("storage commitment requested but the handler does not provide it")
 		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusStorageCommitmentRefused)
+			StatusStorageCommitmentRefused, StatusDetail{ErrorComment: "storage commitment is not provided"})
 		return
 	}
 
@@ -1586,18 +1628,22 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	if err != nil {
 		s.log().Error("storage commitment request could not be read: %v", err)
 		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusProcessingFailure)
+			StatusProcessingFailure, StatusDetail{ErrorComment: "the storage commitment request could not be read"})
 		return
 	}
 
-	result, err := commitHandler.HandleStorageCommitment(ctx, req)
+	reporter := newCommitmentReporter()
+	reporter.setInHandler(true)
+	result, err := commitHandler.HandleStorageCommitment(
+		context.WithValue(ctx, commitmentReporterKey{}, reporter), req)
+	reporter.setInHandler(false)
 	if err != nil || result == nil {
-		status := StatusProcessingFailure
+		status, detail := StatusProcessingFailure, StatusDetail{ErrorComment: "the storage commitment handler gave no result"}
 		if err != nil {
-			s.log().Error("storage commitment handler failed: %v", err)
-			status, _ = nStatusOf(err)
+			status, detail = s.nFailure("storage commitment", err)
 		}
-		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status)
+		reporter.end(notReported("the request was refused"))
+		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status, detail)
 		return
 	}
 
@@ -1605,14 +1651,22 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	// request, so it is echoed rather than trusted from the handler.
 	result.TransactionUID = req.TransactionUID
 
-	s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, StatusSuccess)
+	s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, StatusSuccess, StatusDetail{})
 
-	// A deferred result is not ready to be reported. The handler will send it
-	// with ReportStorageCommitment once the commitment is genuinely decided,
-	// on an association it opens for the purpose.
+	// A deferred result is not ready to be reported. A handler that took the
+	// reporter reports it on this association, which is held for it; one
+	// that did not sends it with ReportStorageCommitment once the commitment
+	// is decided, on an association it opens for the purpose.
 	if result.Deferred {
+		if reporter.isClaimed() {
+			s.awaitCommitmentReport(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
+				req.TransactionUID, reporter)
+			return
+		}
+		reporter.end(notReported("the handler did not take the reporter"))
 		return
 	}
+	reporter.end(notReported("the result was reported when the handler returned"))
 
 	if err := s.sendCommitmentReport(ctx, assoc, ctxID, sopClassUID, sopInstanceUID, result); err != nil {
 		s.log().Error("failed to report storage commitment (%s): %v",
@@ -1620,12 +1674,13 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	}
 }
 
-// replyNAction sends an N-ACTION-RSP with the given status.
+// replyNAction sends an N-ACTION-RSP with the given status and status fields.
 func (s *SCP) replyNAction(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID, sopInstanceUID string, status uint16) {
+	messageID uint16, sopClassUID, sopInstanceUID string, status uint16, detail StatusDetail) {
 
 	rspDS := BuildNActionRSP(messageID, sopClassUID, sopInstanceUID,
 		StorageCommitmentActionType, status)
+	addStatusDetail(rspDS, detail)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 }
@@ -1635,26 +1690,7 @@ func (s *SCP) replyNAction(ctx context.Context, assoc *Association, ctxID byte,
 func (s *SCP) sendCommitmentReport(ctx context.Context, assoc *Association, ctxID byte,
 	sopClassUID, sopInstanceUID string, result *StorageCommitmentResult) error {
 
-	ds, err := BuildStorageCommitmentResult(result)
-	if err != nil {
-		return err
-	}
-
-	messageID := s.nextMessageID()
-	cmdDS := BuildNEventReportRQ(messageID, sopClassUID, sopInstanceUID, result.EventTypeID(), true)
-	cmdBytes, err := EncodeCommandDataset(cmdDS)
-	if err != nil {
-		return err
-	}
-	if err := assoc.SendPData(ctx, ctxID, cmdBytes, true); err != nil {
-		return err
-	}
-
-	dsBytes, err := EncodeDataset(ds, assoc.TransferSyntaxFor(ctxID))
-	if err != nil {
-		return err
-	}
-	if err := assoc.SendPData(ctx, ctxID, dsBytes, false); err != nil {
+	if _, err := s.sendCommitmentEvent(ctx, assoc, ctxID, sopClassUID, sopInstanceUID, result); err != nil {
 		return err
 	}
 
@@ -1669,11 +1705,7 @@ func (s *SCP) sendCommitmentReport(ctx context.Context, assoc *Association, ctxI
 	if err != nil {
 		return err
 	}
-	if _, _, status, _ := ParseCommandDataset(respDS); status != StatusSuccess {
-		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"the requestor rejected the commitment report with status 0x%04X", status)
-	}
-	return nil
+	return commitmentReportOutcome(respDS)
 }
 
 func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Handler,

@@ -96,6 +96,29 @@ type NetworkConfig struct {
 	// no limit. A C-STORE given to a CStoreStreamer is not held whole; the
 	// bound still applies to it, counted as its bytes are read.
 	MaxDataSetSize int64
+
+	// MaxNonStoreDataSetSize bounds, on an SCP, the data set of every request
+	// other than a C-STORE: a C-FIND, C-MOVE or C-GET identifier, and the
+	// attribute list of an N-ACTION, N-CREATE, N-SET or N-EVENT-REPORT. These
+	// are held in memory whole before the handler sees them, and are
+	// kilobytes in practice, so an SCP that sets MaxDataSetSize high to
+	// receive large images can still refuse a 256 MiB query from a peer
+	// admitted only to search. A peer sending more is aborted once this many
+	// bytes have arrived. Zero leaves these requests to MaxDataSetSize; a
+	// value above MaxDataSetSize is held to MaxDataSetSize. An SCU does not
+	// read it.
+	MaxNonStoreDataSetSize int64
+
+	// ImplementationClassUID and ImplementationVersionName are the identity
+	// sent in every A-ASSOCIATE-RQ and A-ASSOCIATE-AC (PS3.7 D.3.3.2), in place
+	// of this library's DefaultImplementationClassUID and
+	// DefaultImplementationVersionName. An application with a UID root of its
+	// own names itself with them; an empty one keeps the default. The class
+	// UID is at most 64 characters of digits and dots, and the version name
+	// at most 16 characters of the default repertoire. An SCU given one that
+	// is not refuses to associate; an SCP keeps the default and logs it.
+	ImplementationClassUID    string
+	ImplementationVersionName string
 }
 
 // DefaultNetworkConfig returns a NetworkConfig with sensible defaults.
@@ -343,6 +366,12 @@ type SCPConfig struct {
 	// address. It takes precedence over MoveDestinations, for callers that look
 	// destinations up in a database or configuration service.
 	ResolveMoveDestination func(aeTitle string) (address string, ok bool)
+
+	// StorageCommitmentReportWait is how long an association is held open,
+	// after the N-ACTION-RSP of a storage commitment request, for a
+	// StorageCommitmentReporter to report the result on it. Zero is
+	// DefaultStorageCommitmentReportWait.
+	StorageCommitmentReportWait time.Duration
 
 	// CommitmentRequestors maps a requestor's AE title to its "host:port"
 	// address, for reporting a storage commitment result on a new association.

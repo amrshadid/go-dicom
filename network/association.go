@@ -102,6 +102,22 @@ type Association struct {
 	// Zero is no bound.
 	maxDataSetSize int64
 
+	// requestDataSetBound, when above zero, bounds the data set of the
+	// request being served in place of a higher maxDataSetSize: an SCP sets
+	// it for a request that is not a C-STORE (NetworkConfig.
+	// MaxNonStoreDataSetSize) and clears it once the request is served.
+	requestDataSetBound int64
+
+	// replies routes the answer to a request this side sent on an SCP's
+	// association, read by the association's loop: the N-EVENT-REPORT-RSP to
+	// a storage commitment result, keyed by the report's message ID.
+	replies map[uint16]chan error
+
+	// implementationClassUID and implementationVersion are the identity sent
+	// in this side's A-ASSOCIATE-RQ or -AC. Empty is the library's own.
+	implementationClassUID string
+	implementationVersion  string
+
 	// requestor is true on the side that sent the A-ASSOCIATE-RQ, which
 	// decides who answers first when both sides release at once (PS3.8 9.2.7).
 	requestor bool
@@ -124,6 +140,46 @@ func (a *Association) setMaxDataSetSize(n int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.maxDataSetSize = n
+}
+
+// boundRequestDataSet bounds the data set of the request being served at n,
+// when that is tighter than maxDataSetSize. Zero clears it.
+func (a *Association) boundRequestDataSet(n int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.requestDataSetBound = n
+}
+
+// dataSetBound is the bound on the next data set read, and the setting that
+// names it, for the abort's reason. Zero is no bound. Called with a.mu held.
+func (a *Association) dataSetBound() (int64, string) {
+	bound, name := a.maxDataSetSize, "MaxDataSetSize"
+	if r := a.requestDataSetBound; r > 0 && (bound <= 0 || r < bound) {
+		bound, name = r, "MaxNonStoreDataSetSize"
+	}
+	return bound, name
+}
+
+// setIdentity names the implementation this side announces. Empty values
+// keep the library's own.
+func (a *Association) setIdentity(classUID, version string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.implementationClassUID, a.implementationVersion = classUID, version
+}
+
+// identity is the implementation class UID and version name to announce.
+func (a *Association) identity() (string, string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	classUID, version := a.implementationClassUID, a.implementationVersion
+	if classUID == "" {
+		classUID = DefaultImplementationClassUID
+	}
+	if version == "" {
+		version = DefaultImplementationVersionName
+	}
+	return classUID, version
 }
 
 // abortReceive aborts an association whose peer broke a bound or the framing
@@ -345,10 +401,11 @@ func (a *Association) RequestAssociationWithNegotiation(ctx context.Context, cal
 		}
 	}()
 
+	classUID, version := a.identity()
 	userInfo := UserInformationItem{
 		MaxPDULength:           maxPDUSize,
-		ImplementationClassUID: DefaultImplementationClassUID,
-		ImplementationVersion:  DefaultImplementationVersionName,
+		ImplementationClassUID: classUID,
+		ImplementationVersion:  version,
 	}
 	if ext != nil {
 		userInfo.AsyncOperations = truthfulAsyncWindow(ext.AsyncOperations, a.logger.orDefault())
@@ -445,10 +502,11 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		negotiatedPDU = peerMaxPDU
 	}
 
+	classUID, version := a.identity()
 	userInfo := UserInformationItem{
 		MaxPDULength:           maxPDUSize,
-		ImplementationClassUID: DefaultImplementationClassUID,
-		ImplementationVersion:  DefaultImplementationVersionName,
+		ImplementationClassUID: classUID,
+		ImplementationVersion:  version,
 	}
 
 	// Acknowledge extended negotiation the peer proposed. Role selection must be
@@ -682,7 +740,7 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 		a.mu.Unlock()
 		return 0, nil, false, NewAssociationError("INVALID_STATE", fmt.Sprintf("cannot receive data in state %s", a.state))
 	}
-	maxDataSet := a.maxDataSetSize
+	maxDataSet, boundName := a.dataSetBound()
 	// Anything read ahead is delivered before touching the connection, so a
 	// message queued by a cancel watcher reaches its real recipient in order.
 	if len(a.pending) > 0 {
@@ -740,11 +798,53 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 		}
 		if !isCommand && maxDataSet > 0 && int64(len(assembled)) > maxDataSet {
 			return 0, nil, false, a.abortReceive(ctx, abortInvalidPDUParameter,
-				fmt.Sprintf("data set over the %d bytes MaxDataSetSize allows", maxDataSet))
+				fmt.Sprintf("data set over the %d bytes %s allows", maxDataSet, boundName))
 		}
 
 		if pdv.IsLast {
 			return contextID, assembled, isCommand, nil
+		}
+	}
+}
+
+// discardDataSet reads the data set that follows a command on contextID and
+// keeps none of it, for a request refused before its data set is read: the
+// peer sends it all the same, and the next request begins after it. It is
+// read fragment by fragment, so a large one costs time, not memory, and it is
+// held to the same bound as a data set that is kept.
+func (a *Association) discardDataSet(ctx context.Context, contextID byte) error {
+	a.mu.Lock()
+	bound, boundName := a.dataSetBound()
+	if len(a.pending) > 0 {
+		// Read ahead whole by a watcher: already in memory, and now dropped.
+		msg := a.pending[0]
+		a.pending = a.pending[1:]
+		a.mu.Unlock()
+		if msg.isCommand || msg.contextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		return nil
+	}
+	a.mu.Unlock()
+
+	var read int64
+	for {
+		pdv, err := a.readFragment(ctx)
+		if err != nil {
+			return err
+		}
+		if pdv.IsCommand || pdv.PresentationContextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		read += int64(len(pdv.Data))
+		if bound > 0 && read > bound {
+			return a.abortReceive(ctx, abortInvalidPDUParameter,
+				fmt.Sprintf("data set over the %d bytes %s allows", bound, boundName))
+		}
+		if pdv.IsLast {
+			return nil
 		}
 	}
 }

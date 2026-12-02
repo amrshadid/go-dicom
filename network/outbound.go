@@ -109,9 +109,21 @@ func (c *SCPConfig) resolveOutbound(ctx context.Context, purpose OutboundPurpose
 	return &OutboundTarget{CalledAE: peerAE, Address: address}, nil
 }
 
-// outboundSCU makes the SCU that opens an association to target, with what
-// the target leaves unsaid taken from the SCP's own configuration.
+// outboundSCU makes the SCU that opens an association to target.
 func (c *SCPConfig) outboundSCU(target *OutboundTarget) *SCU {
+	return NewSCU(c.OutboundSCUConfig(target))
+}
+
+// OutboundSCUConfig is the configuration of an SCU that opens an association
+// to target as the SCP opens its own, for C-MOVE sub-operations and storage
+// commitment reports: what the target leaves unsaid (calling AE title, TLS,
+// network settings and implementation identity, logger, events) is taken
+// from this configuration, and a nil target takes all of it. The result is
+// the caller's to change before NewSCU, to add extended negotiation say.
+func (c *SCPConfig) OutboundSCUConfig(target *OutboundTarget) SCUConfig {
+	if target == nil {
+		target = &OutboundTarget{}
+	}
 	config := SCUConfig{
 		Logger:    c.Logger,
 		CallingAE: c.AETitle,
@@ -130,6 +142,12 @@ func (c *SCPConfig) outboundSCU(target *OutboundTarget) *SCU {
 	}
 	if target.Network != nil {
 		config.Network = *target.Network
+		// The identity is the application's, not the target's: one the
+		// target's settings leave out is the SCP's own.
+		if config.Network.ImplementationClassUID == "" && config.Network.ImplementationVersionName == "" {
+			config.Network.ImplementationClassUID = c.Network.ImplementationClassUID
+			config.Network.ImplementationVersionName = c.Network.ImplementationVersionName
+		}
 	}
-	return NewSCU(config)
+	return config
 }

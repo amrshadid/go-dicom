@@ -169,6 +169,9 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	if s.association != nil && s.association.State() == StateAssociated {
 		return NewAssociationError("ALREADY_ASSOCIATED", "already associated")
 	}
+	if err := checkIdentity(s.config.Network); err != nil {
+		return NewAssociationError("INVALID_CONFIG", err.Error())
+	}
 
 	var transport *Transport
 	var err error
@@ -198,6 +201,7 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	transport.observe(s.config.Events, s.ownLog)
 	s.association = NewAssociation(transport)
 	s.association.logger = s.ownLog
+	s.association.setIdentity(s.config.Network.ImplementationClassUID, s.config.Network.ImplementationVersionName)
 
 	if contexts == nil {
 		contexts = s.defaultContexts()

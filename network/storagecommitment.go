@@ -119,11 +119,13 @@ type StorageCommitmentResult struct {
 	// to permanent storage, confirming a backup, whatever its policy requires.
 	// Reporting success on the spot would be a promise made before it was true.
 	//
-	// The SCP still acknowledges the request. Send the result later with
-	// SCP.ReportStorageCommitment, which opens an association back to the
-	// requestor. Nothing else will send it: a deferred result the caller
-	// forgets leaves the requestor waiting indefinitely, which is why this is
-	// opt-in rather than the default.
+	// The SCP still acknowledges the request. Send the result later on the
+	// request's own association, with the StorageCommitmentReporter the
+	// handler took from its context, or with SCP.ReportStorageCommitment,
+	// which opens an association back to the requestor. Nothing else will
+	// send it: a deferred result the caller forgets leaves the requestor
+	// waiting indefinitely, which is why this is opt-in rather than the
+	// default.
 	Deferred bool
 
 	// TransactionUID echoes the request this result answers.
@@ -297,14 +299,18 @@ func readReferencedSequence(ds *dataset.Dataset, t tag.Tag) ([]SOPInstanceRefere
 
 	var refs []SOPInstanceReference
 	var reasons []uint16
+	// An item that cannot be read is an error, not skipped: skipped, the
+	// instance it named was neither committed nor listed as failed, and the
+	// request could not be refused as malformed.
 	for i := 0; i < seq.Length(); i++ {
 		raw, err := seq.Get(i)
 		if err != nil {
-			continue
+			return nil, nil, NewPDUErrorf("STORAGE_COMMITMENT", "item %d of %s: %v", i+1, t, err)
 		}
 		item, ok := raw.(*dataset.Dataset)
-		if !ok {
-			continue
+		if !ok || item == nil {
+			return nil, nil, NewPDUErrorf("STORAGE_COMMITMENT",
+				"item %d of %s is not a data set (%T)", i+1, t, raw)
 		}
 		refs = append(refs, SOPInstanceReference{
 			SOPClassUID:    uidValue(item, tagReferencedSOPClass),
@@ -469,6 +475,10 @@ func (s *SCU) ReceiveStorageCommitmentResult(ctx context.Context) (*StorageCommi
 // has it, and a deferred result keeps it by passing the handler's context on
 // or attaching it with ContextWithAssociationInfo.
 //
+// The association proposes the SCP role for Storage Commitment (PS3.4 J.3.3).
+// A requestor that answers the report with a failure status has refused it,
+// and the error returned is a *StatusError carrying that status.
+//
 // The Transaction UID must be the one from the request. It is the only thing
 // tying this result to it, and the requestor has no other way to match them.
 func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
@@ -490,9 +500,14 @@ func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
 			requestorAE, err)
 	}
 
-	// The roles invert for this exchange: the archive is the one initiating,
-	// so it associates as an SCU on the Storage Commitment SOP Class.
-	requestor := s.config.outboundSCU(target)
+	// The archive initiates this association but stays the SCP of Storage
+	// Commitment, which it proposes with role selection (PS3.4 J.3.3, PS3.7
+	// D.3.3.4): SCP role only. A requestor that holds to roles refuses an
+	// N-EVENT-REPORT from a peer that took the default SCU role.
+	config := s.config.OutboundSCUConfig(target)
+	config.ExtendedNegotiation = &ExtendedNegotiation{RoleSelections: []SCPSCURoleSelection{
+		{SOPClassUID: StorageCommitmentPushModelUID, SCURole: false, SCPRole: true}}}
+	requestor := NewSCU(config)
 
 	if err := requestor.Associate(ctx, StorageCommitmentPresentationContexts()); err != nil {
 		return NewPDUErrorf("STORAGE_COMMITMENT",
@@ -500,9 +515,16 @@ func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
 	}
 	defer func() { _ = requestor.Release(ctx) }()
 
-	if _, err := requestor.SendStorageCommitmentResult(ctx, result); err != nil {
+	rsp, err := requestor.SendStorageCommitmentResult(ctx, result)
+	if err != nil {
 		return NewPDUErrorf("STORAGE_COMMITMENT",
 			"failed to report %s to %s: %v", storageCommitmentSummary(result), requestorAE, err)
+	}
+	// A report the requestor refused was not delivered: it does not hold the
+	// result, and the caller must not take it for sent.
+	if rsp.Status != StatusSuccess && !IsWarning(rsp.Status) {
+		return fmt.Errorf("requestor %s refused the report of %s: %w", requestorAE,
+			storageCommitmentSummary(result), NewStatusError(rsp.Status, rsp.Detail.ErrorComment))
 	}
 	return nil
 }
