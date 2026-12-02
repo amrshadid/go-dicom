@@ -17,6 +17,7 @@ the library falls short of the standard, that appears in
 |---|---|
 | Implementation Class UID | `1.2.826.0.1.3680043.10.511` |
 | Implementation Version Name | `GO-DICOM-1.11.0` |
+| Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
 | Documented against | `v1.11.0` |
 | Last verified | 2026-11-19 |
 
@@ -103,11 +104,13 @@ responses, and a C-MOVE has a cancel watcher reading the association while nothi
 else does. Two readers with different ideas of what belongs to them is how a
 retrieval loses a sub-operation.
 
-**As an SCP, dispatch is still one message at a time per association.**
-`MaxOperationsPerformed` is proposed as asked but does not yet bound concurrent
-dispatch, because nothing is dispatched concurrently — a server answers a
-requestor's operations in the order received however many it has outstanding. That
-is the remaining half of asynchronous operations and it is not implemented.
+**As an SCP, dispatch is one message at a time per association.** The window a
+requestor proposes is answered as proposed, and it is kept: requests the
+requestor has outstanding are read in turn and each is answered, in the order
+received, so a requestor that pipelines N of them gets N responses. What the
+SCP itself invokes on the requestor (C-STORE sub-operations of a C-GET, a
+storage commitment N-EVENT-REPORT) is one at a time, within any window.
+Performing several of a requestor's operations at once is not implemented.
 
 An `SCU` is safe to share between goroutines whatever the window. With the default
 window of one, operations serialize and sharing bounds the number of associations a
@@ -244,6 +247,16 @@ Both timings in PS3.4 Annex J are implemented:
 
 - **Same association.** The handler returns a result; the SCP sends
   N-EVENT-REPORT before the association closes.
+- **Same association, later.** The handler takes the
+  `StorageCommitmentReporter` from its context
+  (`StorageCommitmentReporterFromContext`) and returns a result marked
+  `Deferred`. The N-ACTION-RSP is sent at once, and the association is held
+  for the report until the reporter's `Report` delivers it, the requestor
+  ends the association, or `SCPConfig.StorageCommitmentReportWait` (one
+  minute by default) passes. `Report` returns once the requestor has answered,
+  an error matching `ErrStorageCommitmentNotReported` when the result could not
+  be sent there, and a `*StatusError` when the requestor refused it. Requests
+  the requestor sends meanwhile are served after the wait.
 - **Second association.** The handler returns a result marked `Deferred`; the
   N-ACTION is acknowledged with nothing promised, and
   `ReportStorageCommitment` delivers the outcome later on an association the
@@ -252,8 +265,16 @@ Both timings in PS3.4 Annex J are implemented:
   whole outbound configuration from `ResolveOutbound`, which C-MOVE
   sub-associations use too.
 
-An archive that verifies durability before promising it needs the second form.
-Answering immediately is a promise made before it is true.
+`ReportStorageCommitment` proposes SCP/SCU role selection with the SCP role
+only for Storage Commitment (PS3.4 J.3.3, PS3.7 D.3.3.4), and a requestor that
+answers its N-EVENT-REPORT with a failure status has refused the report: the
+error is a `*StatusError` carrying that status. A refused N-ACTION carries the
+status and Error Comment the handler's `*StatusError` chose, and a request
+whose Referenced SOP Sequence holds an item that is not a data set is refused
+as unreadable, 0110H.
+
+An archive that verifies durability before promising it needs one of the
+deferred forms. Answering immediately is a promise made before it is true.
 
 `dcmstore`, and so `qrscp`, answers on the same association, because a C-STORE
 there is complete when it is acknowledged. An instance is committed only if the
@@ -395,6 +416,13 @@ context is accepted in the first proposed transfer syntax this SCP supports.
 A stored-bytes retrieval sends an instance on a context of exactly its own
 syntax, or, with `RetrievePlan.Transcode`, re-encodes it into the syntax that
 was accepted.
+
+A request whose SOP class is not the abstract syntax of the presentation
+context it was sent on is answered 0122H, SOP Class not supported, before its
+data set is read, and the data set is then read past without being kept; the
+association continues. A print management Meta SOP Class context and its
+member classes, and the Unified Procedure Step classes among themselves, are
+taken to fit, as PS3.4 Annexes H and CC use them.
 
 `SCPConfig.NarrowAbstractSyntaxes` may narrow the abstract syntaxes accepted
 for one caller after admission; the others are rejected with result 3,
@@ -558,6 +586,7 @@ advisory.
 | The Maximum Length advertised in the A-ASSOCIATE-RQ or -AC | `NetworkConfig.MaxPDUSize` | A P-DATA-TF longer than the receiver agreed to; aborted (PS3.8 D.1) |
 | Command set being assembled | 1 MiB | Command fragments never marked last; aborted |
 | `NetworkConfig.MaxDataSetSize` | no limit unless set | A data set larger than the receiver will hold in memory, or will take from a stream; aborted |
+| `NetworkConfig.MaxNonStoreDataSetSize` | `MaxDataSetSize` unless set | On an SCP, the data set of a request other than a C-STORE (an identifier, an N-service attribute list), held whole before the handler runs: an SCP that admits large images need not admit a 256 MiB query; aborted once that much has arrived |
 | `NetworkConfig.ARTIMTimeout` / `DIMSETimeout` | 30 s / 60 s | A peer that connects and sends nothing, or stops partway through a PDU |
 | `network.MaxInflatedDatasetSize` | 256 MiB | Decompression bombs in a deflated data set received over an association |
 | `filereader.MaxInflatedDatasetSize` | 256 MiB | Decompression bombs in a deflated file, a read that leaves its bulk values in the file measured against it first and then not holding the inflated bytes |

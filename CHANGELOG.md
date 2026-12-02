@@ -272,9 +272,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dcmtk's `dcmdjpeg` and `dcmdjpls` and in pydicom, to the same samples as the
   untouched file, and the image data is the same bytes. JPEG 2000 is not
   searched and returns `ErrJPEGSegmentsNotSearched`.
+- **A separate bound for requests that are not a C-STORE.**
+  `NetworkConfig.MaxNonStoreDataSetSize` bounds, on an SCP, the identifier of
+  a C-FIND, C-MOVE or C-GET and the attribute list of an N-service request,
+  which are held whole before the handler runs, so an SCP whose
+  `MaxDataSetSize` admits large images no longer admits a query of the same
+  size. A request past it is aborted once that much has arrived: a 64 MiB
+  identifier against a 1 MiB bound leaves the heap a few MiB larger.
+- **A storage commitment result reported later on the request's own
+  association.** A handler that takes the `StorageCommitmentReporter` from its
+  context (`StorageCommitmentReporterFromContext`) and returns a Deferred result
+  has the N-ACTION-RSP sent at once; `Report` sends the N-EVENT-REPORT on the
+  same association and returns when the requestor has answered, or an error
+  matching `ErrStorageCommitmentNotReported` when the requestor ended the
+  association or `SCPConfig.StorageCommitmentReportWait` passed.
+- **An application's own implementation identity.**
+  `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName` are
+  sent in every A-ASSOCIATE-RQ and -AC in place of this library's, and carry to
+  the associations an SCP opens itself.
+- **`SCPConfig.OutboundSCUConfig`** gives the configuration of an SCU that opens
+  an association as the SCP opens its own, from an `OutboundTarget`.
 
 ### Changed
 
+- **A request whose SOP class is not its context's is refused with 0122.** A
+  C-FIND sent on a context accepted only for Verification reached the C-FIND
+  handler, its identifier read whole first. Such a request is now answered
+  0122H, SOP Class not supported, before its data set is read, which is read
+  past without being kept, and the association continues. Print management
+  Meta SOP Class members and the UPS classes keep fitting one another's
+  contexts.
+- **`ReportStorageCommitment` proposes the SCP role** for Storage Commitment
+  (PS3.4 J.3.3), and fails with a `*StatusError` when the requestor answers its
+  N-EVENT-REPORT with a failure status; it returned nil.
 - **Final C-MOVE and C-GET responses follow PS3.4 C.4.2.1.4 to C.4.2.1.9.**
   When any sub-operation failed the response carries the Failed SOP Instance
   UID List as its Identifier; Number of Remaining Sub-operations is sent only
@@ -363,6 +393,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+
+- **JPEG Lossless Process 14 (`.57`) was missing from
+  `AllTransferSyntaxUIDs`,** which listed SV1 (`.70`) twice through the
+  deprecated `JPEGLosslessUID`, so an SCP accepting that list refused a
+  context proposing `.57` alone.
+- **A storage commitment N-ACTION refusal carries its Error Comment** and the
+  status a handler's `*StatusError` chooses, as the other N-services do.
+- **A Referenced SOP Sequence item that is not a data set is an error.**
+  `ParseStorageCommitmentRequest` skipped it, so its instance was neither
+  committed nor listed as failed; the request is now refused as unreadable.
 
 - **A sequence key with one empty item was answered with an empty item.**
   `matching.Response` now answers it with the candidate's items whole, as
