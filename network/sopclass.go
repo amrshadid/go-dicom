@@ -610,8 +610,8 @@ func AllTransferSyntaxUIDs() []string {
 		// JPEG
 		JPEGBaselineUID,
 		JPEGExtendedUID,
+		JPEGLosslessProcess14UID,
 		JPEGLosslessSV1UID,
-		JPEGLosslessUID,
 
 		// JPEG-LS
 		JPEGLSLosslessUID,

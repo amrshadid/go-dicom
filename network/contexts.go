@@ -324,7 +324,7 @@ func GetDocumentClasses() []string {
 // proposes for each image class: those an archive most often holds.
 func GetCompressedSyntaxes() []string {
 	return []string{
-		JPEGLosslessUID, JPEGLosslessProcess14UID, JPEGBaselineUID, JPEG2000LosslessUID, JPEG2000UID,
+		JPEGLosslessSV1UID, JPEGLosslessProcess14UID, JPEGBaselineUID, JPEG2000LosslessUID, JPEG2000UID,
 		JPEGLSLosslessUID, RLELosslessUID,
 	}
 }
