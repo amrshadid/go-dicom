@@ -290,9 +290,6 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 	if len(opts.outline) > 0 {
 		img = outlined(img, opts.outline)
 	}
-	if opts.format == "jpeg" {
-		img = asGray(img)
-	}
 	f, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".*.partial")
 	if err != nil {
 		return err
@@ -302,10 +299,21 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 	// A megabyte at a time: the encoders write in small pieces, and a write
 	// to the file for each made a hundred frames take twice as long.
 	out := bufio.NewWriterSize(f, 1<<20)
-	encoder := p.carrying(out, img, opts.format)
-	if opts.format == "jpeg" {
+	// A grayscale picture is written as JPEG with one component, by
+	// encodeGrayJPEG, whatever its type; iccembed.Fits judges a picture by
+	// what image/jpeg would write, one component only for an *image.Gray,
+	// so it is shown one.
+	described := img
+	if opts.format == "jpeg" && img.ColorModel() == color.GrayModel {
+		described = image.NewGray(image.Rectangle{})
+	}
+	encoder := p.carrying(out, described, opts.format)
+	switch {
+	case opts.format == "jpeg" && img.ColorModel() == color.GrayModel:
+		err = encodeGrayJPEG(encoder, img, opts.quality)
+	case opts.format == "jpeg":
 		err = jpeg.Encode(encoder, img, &jpeg.Options{Quality: opts.quality})
-	} else {
+	default:
 		err = png.Encode(encoder, img)
 	}
 	if err != nil {
@@ -349,23 +357,25 @@ func (p *imageFiles) discard() {
 	}
 }
 
-// asGray returns a grayscale picture that is not an *image.Gray, a frame
-// RenderFramesFrom draws a band at a time, as an *image.Gray, and any other
-// picture as it is. image/jpeg writes one component only for an
-// *image.Gray, and three for any other grayscale picture: a larger file
-// than the one this command has always written.
-func asGray(img image.Image) image.Image {
-	if _, ok := img.(*image.Gray); ok || img.ColorModel() != color.GrayModel {
-		return img
-	}
+// encodeGrayJPEG writes a grayscale picture as a JPEG Baseline image of one
+// component, a row at a time, so a frame RenderFramesFrom draws a band at a
+// time is written in the memory of a band (#533). image/jpeg writes one
+// component only for an *image.Gray, so such a frame had to be copied whole
+// into one first: 200 MB held for a 200 MB frame.
+func encodeGrayJPEG(w io.Writer, img image.Image, quality int) error {
 	bounds := img.Bounds()
-	gray := image.NewGray(bounds)
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			gray.Pix[gray.PixOffset(x, y)] = img.At(x, y).(color.Gray).Y
+	gray, whole := img.(*image.Gray)
+	return compress.EncodeJPEGBaselineGray(w, bounds.Dx(), bounds.Dy(), quality, func(y int, dst []byte) error {
+		y += bounds.Min.Y
+		if whole {
+			copy(dst, gray.Pix[gray.PixOffset(bounds.Min.X, y):])
+			return nil
 		}
-	}
-	return gray
+		for x := range dst {
+			dst[x] = img.At(bounds.Min.X+x, y).(color.Gray).Y
+		}
+		return nil
+	})
 }
 
 // parseWindow reads --window center,width.

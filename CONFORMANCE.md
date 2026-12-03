@@ -954,7 +954,8 @@ how decoded samples are shaped and coloured, and the one tolerance.
   and a Presentation LUT Shape other than IDENTITY or INVERSE by name.
   `go-dicom convert --format png|jpeg` is the same rendering, read from the
   file a frame at a time, and a native frame a band of rows at a time
-  (`RenderFramesFrom`); a grayscale JPEG holds its whole picture. Grayscale
+  (`RenderFramesFrom`), a grayscale JPEG too, coded eight rows at a time
+  (`compress.EncodeJPEGBaselineGray`; a 200 MB frame in 28 MB). Grayscale
   output is checked against pydicom, the lookup tables on generated files
   since no corpus file has one, and color against the lossless copy of the
   same picture.

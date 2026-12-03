@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`compress.EncodeJPEGBaselineGray`** writes a grayscale JPEG Baseline image
+  to an `io.Writer`, reading its rows in order from a callback, so a picture
+  drawn a band at a time is never held whole. Its bytes are those of
+  `EncodeJPEGBaseline` with one component.
 - **`validate` evaluates conditions of clauses joined by "and":** "Required if
   Patient Identity Removed (0012,0062) is present and has a Value of YES and
   De-identification Method (0012,0063) is not present" and 21 more attribute
@@ -466,6 +470,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an association as the SCP opens its own, from an `OutboundTarget`.
 
 ### Changed
+- **`convert --format jpeg` writes a grayscale picture in the memory of a
+  band:** it was copied whole into an `image.Gray` for `image/jpeg`, which
+  writes one component only for that type. A 10000 x 10000 frame of 200 MB
+  peaked at 128 MB and now at 28 MB. Grayscale JPEGs come from the library's
+  own baseline encoder: the bytes differ from before, at the same quality
+  (46.52 against 46.53 dB PSNR on that frame, decoded by Pillow and macOS
+  sips alike) and 3% smaller. A color picture is still written by
+  `image/jpeg`.
 - **Lossless JPEG decodes about 30% faster:** a Huffman code of up to eight
   bits is decoded with one table lookup instead of bit by bit (1024 x 1024
   12-bit frame: 111 ms to 77 ms on Apple M-series, one core). The output is

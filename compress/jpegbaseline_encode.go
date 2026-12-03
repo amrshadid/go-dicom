@@ -2,6 +2,7 @@ package compress
 
 import (
 	"fmt"
+	"io"
 	"math"
 )
 
@@ -194,6 +195,47 @@ func encodeJPEGBaseline(samples []byte, width, height, components, quality int, 
 	}
 
 	e := &baselineEncoder{}
+	e.header(width, height, components, quality, subsample)
+
+	// One block of each component per minimum coded unit, left to right and
+	// top to bottom. A block that reaches past an edge repeats the edge.
+	var previousDC [3]int
+	var block [64]float64
+	if subsample {
+		e.subsampledScan(samples, width, height)
+	}
+	for by := 0; by < height && !subsample; by += 8 {
+		for bx := 0; bx < width; bx += 8 {
+			for c := 0; c < components; c++ {
+				for y := 0; y < 8; y++ {
+					sy := min(by+y, height-1)
+					for x := 0; x < 8; x++ {
+						sx := min(bx+x, width-1)
+						block[y*8+x] = float64(samples[(sy*width+sx)*components+c]) - 128
+					}
+				}
+				table := min(c, 1)
+				previousDC[c] = e.block(&block, table, previousDC[c])
+			}
+		}
+	}
+
+	// The last byte is filled out with ones (T.81 F.1.2.3).
+	if e.pending > 0 {
+		e.emit(1<<(8-e.pending)-1, uint8(8-e.pending))
+	}
+	e.marker(0xD9) // EOI
+	// A fragment is of even length, and a zero after EOI is how that is done.
+	if len(e.out)%2 == 1 {
+		e.out = append(e.out, 0x00)
+	}
+	return e.out, nil
+}
+
+// header writes SOI and the tables, frame and scan headers of an image of
+// components components, every one at full resolution or, with subsample,
+// chroma at half the horizontal resolution.
+func (e *baselineEncoder) header(width, height, components, quality int, subsample bool) {
 	tables := 1
 	if components == 3 {
 		tables = 2
@@ -241,40 +283,6 @@ func encodeJPEGBaseline(samples []byte, width, height, components, quality int, 
 		e.out = append(e.out, byte(c+1), table<<4|table)
 	}
 	e.out = append(e.out, 0, 63, 0) // the whole spectrum, in one scan
-
-	// One block of each component per minimum coded unit, left to right and
-	// top to bottom. A block that reaches past an edge repeats the edge.
-	var previousDC [3]int
-	var block [64]float64
-	if subsample {
-		e.subsampledScan(samples, width, height)
-	}
-	for by := 0; by < height && !subsample; by += 8 {
-		for bx := 0; bx < width; bx += 8 {
-			for c := 0; c < components; c++ {
-				for y := 0; y < 8; y++ {
-					sy := min(by+y, height-1)
-					for x := 0; x < 8; x++ {
-						sx := min(bx+x, width-1)
-						block[y*8+x] = float64(samples[(sy*width+sx)*components+c]) - 128
-					}
-				}
-				table := min(c, 1)
-				previousDC[c] = e.block(&block, table, previousDC[c])
-			}
-		}
-	}
-
-	// The last byte is filled out with ones (T.81 F.1.2.3).
-	if e.pending > 0 {
-		e.emit(1<<(8-e.pending)-1, uint8(8-e.pending))
-	}
-	e.marker(0xD9) // EOI
-	// A fragment is of even length, and a zero after EOI is how that is done.
-	if len(e.out)%2 == 1 {
-		e.out = append(e.out, 0x00)
-	}
-	return e.out, nil
 }
 
 // subsampledScan codes the scan of a 4:2:2 frame: minimum coded units of
@@ -426,4 +434,60 @@ func (e *baselineEncoder) block(samples *[64]float64, table, previousDC int) int
 		e.emitCode(ac, 0x00) // end of block
 	}
 	return quantized[0]
+}
+
+// EncodeJPEGBaselineGray writes a grayscale picture of width x height 8-bit
+// samples to w as a JPEG Baseline (Process 1) image of quality 1 to 100,
+// reading it a row at a time from row, which fills dst with the width
+// samples of row y. Rows are asked for in order, each once, so a picture
+// drawn a band at a time is never held whole: memory holds eight rows and
+// the coded bytes of one row of blocks, which are written to w as each is
+// done.
+//
+// The bytes are those EncodeJPEGBaseline writes for the same samples and one
+// component, without the zero it adds after EOI to give a fragment an even
+// length, which a file does not need.
+func EncodeJPEGBaselineGray(w io.Writer, width, height, quality int, row func(y int, dst []byte) error) error {
+	// SOF0 holds each dimension in 16 bits.
+	if width < 1 || height < 1 || width > 65535 || height > 65535 {
+		return fmt.Errorf("jpeg baseline: a frame of %dx%d cannot be coded", width, height)
+	}
+	if quality < 1 || quality > 100 {
+		return fmt.Errorf("jpeg baseline: quality %d; it runs from 1 to 100", quality)
+	}
+	e := &baselineEncoder{}
+	e.header(width, height, 1, quality, false)
+
+	band := make([]byte, 8*width)
+	var block [64]float64
+	previousDC := 0
+	for by := 0; by < height; by += 8 {
+		// The rows of this row of blocks; one past the bottom edge repeats
+		// the last row, as the whole-frame encoder does.
+		for y := 0; y < 8 && by+y < height; y++ {
+			if err := row(by+y, band[y*width:(y+1)*width]); err != nil {
+				return err
+			}
+		}
+		for bx := 0; bx < width; bx += 8 {
+			for y := 0; y < 8; y++ {
+				sy := min(by+y, height-1) - by
+				for x := 0; x < 8; x++ {
+					block[y*8+x] = float64(band[sy*width+min(bx+x, width-1)]) - 128
+				}
+			}
+			previousDC = e.block(&block, 0, previousDC)
+		}
+		if _, err := w.Write(e.out); err != nil {
+			return err
+		}
+		e.out = e.out[:0]
+	}
+	// The last byte is filled out with ones (T.81 F.1.2.3).
+	if e.pending > 0 {
+		e.emit(1<<(8-e.pending)-1, uint8(8-e.pending))
+	}
+	e.marker(0xD9) // EOI
+	_, err := w.Write(e.out)
+	return err
 }
