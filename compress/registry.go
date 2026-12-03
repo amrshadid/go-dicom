@@ -47,6 +47,12 @@ const (
 	HTJ2KLossless     = "1.2.840.10008.1.2.4.201"
 	HTJ2KLosslessRPCL = "1.2.840.10008.1.2.4.202"
 	HTJ2K             = "1.2.840.10008.1.2.4.203"
+	// The three JPEG XL syntaxes (PS3.5 8.2.15): lossless, the reversible
+	// recompression of a JPEG, and any JPEG XL coding. All three decode
+	// through one decoder; what a frame needs is in its codestream.
+	JPEGXLLossless          = "1.2.840.10008.1.2.4.110"
+	JPEGXLJPEGRecompression = "1.2.840.10008.1.2.4.111"
+	JPEGXL                  = "1.2.840.10008.1.2.4.112"
 	// DeflatedImageFrameCompression holds each frame's native bytes deflated
 	// (RFC 1951) in a fragment of its own (PS3.5 8.2.16 and A.4.13). Unlike
 	// Deflated Explicit VR Little Endian it compresses Pixel Data alone, and
@@ -73,6 +79,8 @@ func TransferSyntaxToCompressionType(uid string) (CompressionType, error) {
 		return JPEG_LS, nil
 	case JPEG2000Lossless, JPEG2000Lossy, HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
 		return JPEG_2000, nil
+	case JPEGXLLossless, JPEGXLJPEGRecompression, JPEGXL:
+		return JPEG_XL, nil
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE, nil
 	case DeflatedImageFrameCompression:
@@ -134,6 +142,8 @@ func GetCompressionType(uid string) CompressionType {
 		return JPEG_LS
 	case JPEG2000Lossless, JPEG2000Lossy, HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
 		return JPEG_2000
+	case JPEGXLLossless, JPEGXLJPEGRecompression, JPEGXL:
+		return JPEG_XL
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE
 	case DeflatedImageFrameCompression:

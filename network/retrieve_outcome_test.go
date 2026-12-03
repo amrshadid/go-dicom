@@ -293,8 +293,9 @@ func storedIn(t *testing.T, ds *dataset.Dataset, syntax string) []byte {
 // requestor offers Explicit VR Little Endian alone, as Horos and 3D Slicer
 // often do, receives instances stored in RLE, JPEG Lossless and JPEG 2000
 // Lossless decoded, pixel for pixel what was coded, and one stored in
-// Implicit VR Little Endian re-encoded. An instance in JPEG XL, which this
-// library does not decode, fails with ErrUndecodedSyntax. Without
+// Implicit VR Little Endian re-encoded. An instance in JPEG 2000 Part 2
+// Multi-component, which this library does not decode, fails with
+// ErrUndecodedSyntax. Without
 // Transcode, each instance not in Explicit VR Little Endian fails as before.
 func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 	syntaxes := map[string]string{
@@ -312,18 +313,19 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 		instances = append(instances, storedInstance{class: CTImageStorageUID, uid: uid,
 			syntax: syntaxes[uid], data: storedIn(t, ds, syntaxes[uid])})
 	}
-	// Encapsulated fragments under the JPEG XL syntax: RLE's, relabeled.
+	// Encapsulated fragments under the JPEG 2000 Part 2 syntax: RLE's,
+	// relabeled.
 	jxl, _ := nativeCT("1.6.6")
 	if err := jxl.CompressRLELosslessInPlace(); err != nil {
 		t.Fatal(err)
 	}
-	jxl.SetTransferSyntaxUID("1.2.840.10008.1.2.4.110")
-	jxlData, err := EncodeDataset(jxl, "1.2.840.10008.1.2.4.110")
+	jxl.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
+	jxlData, err := EncodeDataset(jxl, "1.2.840.10008.1.2.4.92")
 	if err != nil {
 		t.Fatal(err)
 	}
 	instances = append(instances, storedInstance{class: CTImageStorageUID, uid: "1.6.6",
-		syntax: "1.2.840.10008.1.2.4.110", data: jxlData})
+		syntax: "1.2.840.10008.1.2.4.92", data: jxlData})
 
 	for _, transcode := range []bool{true, false} {
 		name := map[bool]string{true: "Transcode", false: "as stored"}[transcode]
@@ -381,7 +383,7 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 			}
 			r := o.only(t, "1.6.6")
 			if transcode && !errors.Is(r.Err, dataset.ErrUndecodedSyntax) {
-				t.Errorf("JPEG XL: %+v, want dataset.ErrUndecodedSyntax", r)
+				t.Errorf("JPEG 2000 Part 2: %+v, want dataset.ErrUndecodedSyntax", r)
 			}
 			if !transcode {
 				for _, uid := range []string{"1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.6"} {

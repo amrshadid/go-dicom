@@ -810,7 +810,7 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
 | HTJ2K (`.201`-`.203`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | No: refused by name | As it is |
-| JPEG XL (`.110`-`.112`) | Read/Write | No: refused by name | As it is |
+| JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, Modular (lossless) frames; VarDCT refused by name | Yes, as far as decoded |
 
 Pixel data is returned in the color space the Photometric Interpretation names, so a
 `YBR_FULL` instance yields YBR rather than RGB — the same as pydicom — and a JPEG
@@ -824,12 +824,18 @@ encoded too, in pure Go, in all three syntaxes: lossless (`.201`), lossless in
 RPCL order with a tile-part for each resolution (`.202`), and lossy at a ratio
 or a PSNR (`.203`).
 
-JPEG 2000 Part 2 and JPEG XL are carried and not decoded, a limit that may be
-lifted later. A file in either is read, stored, de-identified and sent as it
-is; decoding, rendering or redacting its pixels fails with an error that is
-`dataset.ErrUndecodedSyntax` to `errors.Is`, and the DICOMweb server answers
-406 where the pixels are needed and sends the frames as stored (`image/jpx`,
-`image/jxl`).
+JPEG XL decodes in pure Go (`compress/jpegxl`) for frames in Modular mode,
+the mode JPEG XL Lossless (`.110`) is coded in: everything libjxl's `cjxl`
+writes losslessly, checked sample for sample against its `djxl`. Frames in VarDCT mode, which lossy `.112` and the pixel
+decode of a recompressed JPEG (`.111`) use, are not decoded yet, and are
+treated as JPEG 2000 Part 2 is.
+
+JPEG 2000 Part 2 is carried and not decoded, a limit that may be lifted
+later. A file in it, or a JPEG XL file in VarDCT mode, is read, stored,
+de-identified and sent as it is; decoding, rendering or redacting its pixels
+fails with an error that is `dataset.ErrUndecodedSyntax` to `errors.Is`, and
+the DICOMweb server answers 406 where the pixels are needed and sends the
+frames as stored (`image/jpx`, `image/jxl`).
 
 JPEG 2000 decodes both wavelets at 1 to 16 bits, signed or unsigned, with any
 number of tiles and quality layers.

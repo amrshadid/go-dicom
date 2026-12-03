@@ -33,6 +33,9 @@ const (
 	JPEG_LS CompressionType = "JPEG_LS"
 	// JPEG_2000 represents JPEG 2000 compression
 	JPEG_2000 CompressionType = "JPEG_2000"
+	// JPEG_XL is JPEG XL (ISO/IEC 18181), the codec of transfer syntaxes
+	// 1.2.840.10008.1.2.4.110, .111 and .112 (PS3.5 8.2.15).
+	JPEG_XL CompressionType = "JPEG_XL"
 )
 
 // Interfaces
@@ -321,6 +324,16 @@ var compressionInfoMap = map[CompressionType]CompressionInfo{
 		IsSupported:      true,
 		RequiresExternal: false,
 		Description:      "JPEG 2000 compression, HTJ2K included",
+	},
+	// JPEG XL may be lossless (.110) or not (.112); IsLossless says what
+	// the codec can be, as it does for JPEG 2000.
+	JPEG_XL: {
+		Type:             JPEG_XL,
+		Name:             "JPEG XL",
+		IsLossless:       true,
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "JPEG XL compression; modular (lossless) frames are decoded, VarDCT frames are not yet",
 	},
 }
 

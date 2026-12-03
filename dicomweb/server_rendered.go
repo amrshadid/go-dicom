@@ -522,7 +522,7 @@ type FrameReader interface {
 //
 // A frame number below 1, and a viewport region outside the frame, are refused
 // with a *RequestError of status 400. A frame held in a transfer syntax this
-// module does not decode (JPEG 2000 Part 2, JPEG XL) is refused with one of
+// module does not decode (JPEG 2000 Part 2, JPEG XL in VarDCT mode) is refused with one of
 // status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
 	if n < 1 {

@@ -40,6 +40,12 @@ func codestream(data []byte) ([]byte, error) {
 	expectIndex := uint32(0)
 	rest := data
 	for len(rest) > 0 {
+		// A DICOM fragment is of even length (PS3.5 §A.4), so a container
+		// of odd length arrives with a zero byte after its last box. One
+		// trailing zero is that padding, not a truncated box.
+		if len(rest) == 1 && rest[0] == 0 {
+			break
+		}
 		if len(rest) < 8 {
 			return nil, errors.New("jpegxl: truncated container box header")
 		}

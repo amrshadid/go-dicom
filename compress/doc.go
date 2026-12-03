@@ -3,7 +3,7 @@
 // # Overview
 //
 // The compress package implements the DICOM PS3.5 standard for handling compressed and encapsulated
-// pixel data. It supports multiple compression formats (JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000, etc.)
+// pixel data. It supports multiple compression formats (JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000, JPEG XL, etc.)
 // and provides efficient parsing, encoding, and decoding of encapsulated datasets.
 //
 // # Core Concepts
@@ -156,6 +156,9 @@
 //     without restart intervals
 //   - JPEG_2000: JPEG 2000, .90 and .91, both wavelets, tiled and layered,
 //     and High-Throughput JPEG 2000, .201, .202 and .203
+//   - JPEG_XL: JPEG XL, .110, .111 and .112, frames in Modular mode (the
+//     mode of lossless coding), through package compress/jpegxl; frames in
+//     VarDCT mode are refused with ErrJPEGXLNotDecoded
 //
 // ## Substituting your own decoder
 //

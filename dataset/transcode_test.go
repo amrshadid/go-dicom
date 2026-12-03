@@ -130,12 +130,12 @@ func TestTranscodeRefusals(t *testing.T) {
 		t.Error("no target syntax was accepted")
 	}
 
-	jxl := ds.Clone()
-	jxl.SetTransferSyntaxUID("1.2.840.10008.1.2.4.110")
-	_ = jxl.SetValue(tagPixels, encapsulatedOne([]byte{0xFF, 0x0A, 1, 2}))
+	multi := ds.Clone()
+	multi.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
+	_ = multi.SetValue(tagPixels, encapsulatedOne([]byte{0xFF, 0x4F, 0xFF, 0x51}))
 	for _, target := range []string{compress.ExplicitVRLittleEndian, compress.RLELossless} {
-		if _, err := jxl.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
-			t.Errorf("JPEG XL to %s: %v, want ErrUndecodedSyntax", target, err)
+		if _, err := multi.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+			t.Errorf("JPEG 2000 Part 2 to %s: %v, want ErrUndecodedSyntax", target, err)
 		}
 	}
 

@@ -902,7 +902,7 @@ func (ds *Dataset) pixelCompression(pixelBytes []byte, info *PixelDataInfo) (com
 	if uid := ds.TransferSyntaxUID(); uid != "" {
 		compression, err := compress.TransferSyntaxToCompressionType(uid)
 		if err != nil {
-			// A syntax with no decoder here, such as JPEG XL, whose
+			// A syntax with no decoder here, such as JPEG 2000 Part 2, whose
 			// Pixel Data is fragments: encapsulated, of no known compression.
 			// Taken for native, its fragments were read as samples, and the
 			// refusal was a count of bytes ("holds 4330 bytes and the image
@@ -947,10 +947,11 @@ func (ds *Dataset) undecodedSyntax() error {
 
 // ErrUndecodedSyntax is what decoding, rendering, redacting or
 // decompressing pixel data reports, through errors.Is, when the data is
-// encapsulated in a transfer syntax this module has no decoder for: JPEG
-// 2000 Part 2 Multi-component (1.2.840.10008.1.2.4.92 and .93) and JPEG XL
-// (1.2.840.10008.1.2.4.110, .111 and .112) among them. Such a file is read,
-// stored and sent as it is; only its pixels cannot be had. A server answers
+// encapsulated in a transfer syntax this module has no decoder for, JPEG
+// 2000 Part 2 Multi-component (1.2.840.10008.1.2.4.92 and .93) among them,
+// and for a JPEG XL frame (1.2.840.10008.1.2.4.111 and .112) in VarDCT mode,
+// which is not decoded yet. Such a file is read, stored and sent as it is;
+// only its pixels cannot be had. A server answers
 // a request that needs them with 406 Not Acceptable, as dicomweb's does.
 var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
 
@@ -960,6 +961,17 @@ type undecodedSyntaxError struct{ text string }
 
 func (e undecodedSyntaxError) Error() string        { return e.text }
 func (e undecodedSyntaxError) Is(target error) bool { return target == ErrUndecodedSyntax }
+
+// undecodedCodingError is the refusal of a frame in a syntax this module
+// decodes in part: a JPEG XL frame in VarDCT mode, which .112 and .111 may
+// use and .110 may not. It is ErrUndecodedSyntax to errors.Is, so the frame
+// is carried and served as stored and a request for its pixels is refused as
+// one in an undecoded syntax is, and it unwraps to the decoder's reason.
+type undecodedCodingError struct{ err error }
+
+func (e undecodedCodingError) Error() string        { return e.err.Error() }
+func (e undecodedCodingError) Is(target error) bool { return target == ErrUndecodedSyntax }
+func (e undecodedCodingError) Unwrap() error        { return e.err }
 
 // transferSyntaxName is a transfer syntax's name and UID, or the UID alone
 // when the dictionary does not know it.
@@ -1034,6 +1046,9 @@ func decompressPixelFrame(compression compress.CompressionType, fragment []byte,
 	}
 	frame, err := decodePixelFrame(compression, fragment, info)
 	if err != nil {
+		if errors.Is(err, compress.ErrJPEGXLNotDecoded) {
+			return nil, undecodedCodingError{err}
+		}
 		return nil, err
 	}
 	if err := checkFrameSize(frame, info); err != nil {

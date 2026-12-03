@@ -11,10 +11,11 @@ import (
 )
 
 // undecodedSyntaxes are the transfer syntaxes whose Pixel Data this module
-// carries and does not decode: JPEG 2000 Part 2 Multi-component and JPEG XL.
+// carries and does not decode: JPEG 2000 Part 2 Multi-component. JPEG XL
+// was one until it had a decoder; a JPEG XL frame it does not decode yet is
+// in jpegxl_test.go.
 var undecodedSyntaxes = []string{
 	"1.2.840.10008.1.2.4.92", "1.2.840.10008.1.2.4.93",
-	"1.2.840.10008.1.2.4.110", "1.2.840.10008.1.2.4.111", "1.2.840.10008.1.2.4.112",
 }
 
 // heldIn is an encapsulated instance of three frames that says it is held in
@@ -34,8 +35,8 @@ func heldIn(t *testing.T, uid, syntax string) []byte {
 	return file
 }
 
-// TestUndecodedSyntaxIsNotAcceptable: frames held in JPEG 2000 Part 2 or JPEG
-// XL cannot be decoded here, and every request that needs them decoded is
+// TestUndecodedSyntaxIsNotAcceptable: frames held in JPEG 2000 Part 2 cannot
+// be decoded here, and every request that needs them decoded is
 // refused with 406, never 500:
 //   - ChooseFrames, for frames asked for uncompressed;
 //   - Picture, with a *RequestError that is also dataset.ErrUndecodedSyntax;
@@ -108,12 +109,12 @@ func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
 	if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
 		t.Fatal(err)
 	}
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.110")
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
 	_, err := ds.RenderFrame(0, nil)
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Fatalf("RenderFrame: %v", err)
 	}
-	if _, err := ds.DecodeFrame([]byte{0xFF, 0x0A}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+	if _, err := ds.DecodeFrame([]byte{0xFF, 0x4F}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Errorf("DecodeFrame: %v", err)
 	}
 	if err := ds.DecompressInPlace(); !errors.Is(err, dataset.ErrUndecodedSyntax) {

@@ -51,7 +51,7 @@ type RetrievePlan struct {
 	// syntaxes; failing those, encoded in a lossless compressed syntax the
 	// peer accepted. Lossy encoding is never chosen unless NetworkConfig
 	// allows it, as for any send. An instance in a syntax this library does
-	// not decode, such as JPEG XL, still fails, with an error that
+	// not decode, such as JPEG 2000 Part 2, still fails, with an error that
 	// errors.Is dataset.ErrUndecodedSyntax.
 	//
 	// A C-MOVE then also proposes, for each SOP class of the plan, a context

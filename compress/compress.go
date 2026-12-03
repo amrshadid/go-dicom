@@ -1330,7 +1330,7 @@ func (d *JPEGDecompressor) CanDecompress(data []byte) bool {
 // NewDecompressorRegistry creates a new decompressor registry with built-in decompressors.
 //
 // Every codec this package decodes is registered: Deflate, RLE, JPEG, JPEG
-// Lossless, JPEG-LS and JPEG 2000 (HTJ2K included). Register replaces any of
+// Lossless, JPEG-LS, JPEG 2000 (HTJ2K included) and JPEG XL. Register replaces any of
 // them. JPEG Lossless, JPEG-LS and JPEG 2000 were once left out, as if they
 // needed an outside library, long after this package decoded them.
 func NewDecompressorRegistry() *DecompressorRegistry {
@@ -1345,6 +1345,7 @@ func NewDecompressorRegistry() *DecompressorRegistry {
 	_ = registry.Register(JPEG_LOSSLESS, NewJPEGLosslessDecompressor())
 	_ = registry.Register(JPEG_LS, NewJPEGLSDecompressor())
 	_ = registry.Register(JPEG_2000, NewJPEG2000Decompressor())
+	_ = registry.Register(JPEG_XL, NewJPEGXLDecompressor())
 
 	return registry
 }

@@ -287,9 +287,9 @@
 //     unless SCPConfig.MaxOperationsPerformed is above one; then C-GET and
 //     storage commitment still run alone. An SCU enforces its own window.
 //   - Pixel data is compressed *to* the thirteen syntaxes dataset.PixelEncoders
-//     lists, and decoded from every syntax but JPEG 2000 Part 2, JPEG XL and
-//     the video syntaxes. It is transcoded in both directions as the
-//     negotiated context requires; the lossy targets need their
+//     lists, and decoded from every syntax but JPEG 2000 Part 2, lossy
+//     (VarDCT) JPEG XL and the video syntaxes. It is transcoded in both
+//     directions as the negotiated context requires; the lossy targets need their
 //     NetworkConfig parameter. A context needing any other compressed target
 //     fails rather than sending bytes described as something they are not.
 //   - C-MOVE and C-GET take the association exclusively, so neither overlaps with

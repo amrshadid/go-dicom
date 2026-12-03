@@ -421,7 +421,7 @@ are using that package.
 | JPEG Extended, Lossless, JPEG-LS, JPEG 2000 | read/write | **yes**, all in pure Go |
 | High-Throughput JPEG 2000 (`.201`, `.202`, `.203`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write, carried | **no**: refused by name |
-| JPEG XL (`.110`, `.111`, `.112`) | read/write, carried | **no**: refused by name |
+| JPEG XL (`.110`, `.111`, `.112`) | read/write | **yes**, in pure Go, frames in Modular mode; VarDCT frames refused by name |
 
 Values in a big endian file are normalized to little endian while parsing and
 converted back on write, so byte order does not reach code above the reader.
@@ -438,16 +438,30 @@ OpenJPEG), and its `.203` file within the tolerance of §8.1; no third-party
 file in `.202` exists, so the tests carry a generated one, an RPCL codestream
 wrapped by pydicom 3, and decode it to pydicom's samples too.
 
-A file in JPEG XL or JPEG 2000 Part 2 Multi-component is read, stored,
-de-identified and sent as it is, to a peer that accepts its syntax. Its pixel
-data is not decoded: rendering, reading the samples, redacting, and sending it
-over a context that needs it decoded are refused with the syntax's name, by an
-error that is `dataset.ErrUndecodedSyntax` to `errors.Is`. Nothing in pydicom,
-dcmtk 3.7.0 or this library decodes JPEG XL, and no JPEG XL file in DICOM was
-found to check one against. The JPEG 2000 decoder is Part 1 and HTJ2K; Part 2's
-multi-component transforms, wavelets and quantization styles are refused (§8.2).
-Both are limits of this release, not of the design: a decoder for either can be
-added later without changing how such files are read, stored or sent.
+JPEG XL pixel data (PS3.5 8.2.15) decodes in pure Go, `compress/jpegxl`,
+for frames in Modular mode: the container or a bare codestream, prefix
+and ANS entropy coding, every predictor and transform (RCT, Palette, Squeeze),
+extra channels, groups, progressive passes and patches. That is everything
+libjxl writes for JPEG XL Lossless (`.110`). The decode is checked sample for sample against libjxl
+0.13's `djxl` on files from `cjxl -d 0` at every effort, at 1, 8, 12 and 16
+bits, gray, gray and alpha, RGB and RGBA; the samples of 23 such files are
+committed as digests. Color comes out RGB and alpha is left out, as DICOM has
+no place for it; with Pixel Representation 1 the Bits Stored bits are read as
+two's complement, as PS3.5 allows. Frames in VarDCT mode, which lossy `.112`
+uses and so does the pixel decode of a recompressed JPEG (`.111`), are not
+decoded yet; nor are the XYB color space, upsampling, splines, noise and
+blended frames. Such a frame is refused as a syntax not decoded is, below.
+
+A file in JPEG 2000 Part 2 Multi-component, or in JPEG XL in VarDCT mode, is
+read, stored, de-identified and sent as it is, to a peer that accepts its
+syntax. Its pixel data is not decoded: rendering, reading the samples,
+redacting, and sending it over a context that needs it decoded are refused by
+an error that is `dataset.ErrUndecodedSyntax` to `errors.Is`, naming the
+syntax, or for JPEG XL the coding. The JPEG 2000 decoder is Part 1 and HTJ2K;
+Part 2's multi-component transforms, wavelets and quantization styles are
+refused (§8.2). Both are limits of this release, not of the design: a
+decoder for either can be added later without changing how such files are
+read, stored or sent.
 
 ### 3.3 Extended negotiation
 
@@ -1276,7 +1290,7 @@ how decoded samples are shaped and coloured, and the one tolerance.
   encoder shipped with in 1.3.0.
 
   Decoding has gaps of its own. Every compressed image syntax in the table of
-  §3.2 but JPEG XL and JPEG 2000 Part 2 decodes here, so an instance stored
+  §3.2 but JPEG 2000 Part 2 decodes here (JPEG XL in Modular mode only), so an instance stored
   under any of the others can be transcoded onto whichever context a peer
   accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
   as they are, and refused for decoding with `ErrUndecodedSyntax`; JPIP carries

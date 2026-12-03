@@ -9,19 +9,19 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
-// A file in JPEG XL is read and carried, and its pixel data is not decoded. It
-// used to be taken for native: the fragments were read as samples, and every
-// refusal was a count of bytes ("the pixel data holds 4330 bytes and the image
-// needs 8192") that named neither the syntax nor the reason. High-Throughput
-// JPEG 2000 was refused the same way until it had a decoder; see
-// htj2k_test.go.
+// A file in JPEG 2000 Part 2 Multi-component is read and carried, and its
+// pixel data is not decoded. Such a file used to be taken for native: the
+// fragments were read as samples, and every refusal was a count of bytes
+// ("the pixel data holds 4330 bytes and the image needs 8192") that named
+// neither the syntax nor the reason. High-Throughput JPEG 2000 and JPEG XL
+// were refused the same way until they had decoders; see htj2k_test.go and
+// jpegxl_test.go.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
 var undecodedSyntaxes = map[string]string{
-	"1.2.840.10008.1.2.4.110": "JPEG XL Lossless",
-	"1.2.840.10008.1.2.4.111": "JPEG XL JPEG Recompression",
-	"1.2.840.10008.1.2.4.112": "JPEG XL",
+	"1.2.840.10008.1.2.4.92": "JPEG 2000 Part 2 Multi-component Image Compression (Lossless Only)",
+	"1.2.840.10008.1.2.4.93": "JPEG 2000 Part 2 Multi-component Image Compression",
 }
 
 // encapsulatedImage is a one-row 8-bit image of four pixels whose Pixel Data
@@ -76,7 +76,7 @@ func TestUndecodedSyntaxIsRefusedByName(t *testing.T) {
 // pixel data that is fragments is refused.
 func TestUnknownSyntaxWithNativePixelsStillDecodes(t *testing.T) {
 	ds := picture{allocated: 8, stored: 8, photometric: "MONOCHROME2", px: []byte{0, 85, 170, 255}}.dataset()
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.110")
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
 	if got := grays(t, ds, nil); !sameLevels(got, []uint8{0, 85, 170, 255}) {
 		t.Errorf("levels %v", got)
 	}

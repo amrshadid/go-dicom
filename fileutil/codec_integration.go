@@ -206,6 +206,7 @@ func (ci *CodecIntegration) GetSupportedCompressions() []compress.CompressionTyp
 		compress.JPEG_LOSSLESS,
 		compress.JPEG_LS,
 		compress.JPEG_2000,
+		compress.JPEG_XL,
 	}
 }
 

@@ -93,7 +93,9 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 	switch info.PhotometricInterpretation {
 	case "YBR_FULL_422":
 		replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_FULL"))
-	case "YBR_RCT", "YBR_ICT":
+	case "YBR_RCT", "YBR_ICT", "XYB":
+		// XYB is JPEG XL's (PS3.5 8.2.15); its decoder hands back RGB, as
+		// JPEG 2000's undoes the RCT and ICT.
 		replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB "))
 	}
 }

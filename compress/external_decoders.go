@@ -15,6 +15,7 @@ type ExternalDecoderRegistry struct {
 	jpegLSDecoder       Decompressor
 	jpeg2000Decoder     Decompressor
 	jpegLosslessDecoder Decompressor
+	jpegXLDecoder       Decompressor
 }
 
 var externalRegistry *ExternalDecoderRegistry
@@ -37,6 +38,7 @@ func initializeExternalDecoders() {
 	registry.jpegLSDecoder = defaultJPEGLSDecoder()
 	registry.jpeg2000Decoder = defaultJPEG2000Decoder()
 	registry.jpegLosslessDecoder = defaultJPEGLosslessDecoder()
+	registry.jpegXLDecoder = NewJPEGXLDecompressor()
 }
 
 // RegisterExternalDecoder registers an external decoder
@@ -58,6 +60,9 @@ func (reg *ExternalDecoderRegistry) RegisterExternalDecoder(compressionType Comp
 		return nil
 	case JPEG_LOSSLESS:
 		reg.jpegLosslessDecoder = decoder
+		return nil
+	case JPEG_XL:
+		reg.jpegXLDecoder = decoder
 		return nil
 	default:
 		return fmt.Errorf("unsupported external compression type: %s", compressionType)
@@ -84,6 +89,12 @@ func (reg *ExternalDecoderRegistry) GetExternalDecoder(compressionType Compressi
 			return nil, errNoDecoder(JPEG_LOSSLESS)
 		}
 		return reg.jpegLosslessDecoder, nil
+
+	case JPEG_XL:
+		if reg.jpegXLDecoder == nil {
+			return nil, errNoDecoder(JPEG_XL)
+		}
+		return reg.jpegXLDecoder, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported external compression type: %s", compressionType)

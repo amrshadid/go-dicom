@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Imaging Agent Administration, Enhanced X-Ray Radiation Dose and Waveform
   Annotation SR IODs and the two Planar MPR Volumetric Presentation States.
 
+- **JPEG XL pixel data decodes**, in pure Go (`compress/jpegxl`, ISO/IEC
+  18181-1 and -2): frames in Modular mode, the mode JPEG XL Lossless
+  (`.110`) is coded in, and `.111` and `.112` frames coded that way, checked
+  sample for sample against libjxl's `djxl` on files from `cjxl -d 0` at
+  every effort. Rendering, the samples, `decompress`, redaction, transcoding,
+  sends to a peer that needs another syntax and DICOMweb frames all decode
+  it. Lossy frames (VarDCT, also used by the pixel decode of a recompressed
+  JPEG) are not decoded yet: they are refused as before, by an error that is
+  `dataset.ErrUndecodedSyntax` and wraps the new
+  `compress.ErrJPEGXLNotDecoded`, and are still carried and served as
+  stored. New: `compress.JPEG_XL`, `compress.JPEGXLDecompressor`, and the
+  constants `compress.JPEGXLLossless`, `JPEGXLJPEGRecompression` and
+  `JPEGXL`.
 - **One instance transcoder:** `Dataset.Transcode(target, TranscodeOptions)`
   changes an instance's transfer syntax: between native syntaxes, decoding,
   and coding losslessly, or lossily when `TranscodeOptions` allows it, with

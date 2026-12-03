@@ -281,6 +281,19 @@ jobs:
           sudo apt-get install -y -qq libopenjp2-tools
           opj_decompress -h | head -3
 
+      # The reference JPEG XL codec: cjxl codes each test image afresh and the
+      # decoder in compress/jpegxl must return what djxl returns, sample for
+      # sample. The committed fixtures check the same without the tools; this
+      # checks the installed release's output too. Skipped without libjxl,
+      # so required here.
+      - name: Verify the JPEG XL decoder against libjxl
+        run: |
+          sudo apt-get install -y -qq libjxl-tools
+          cjxl --version | head -1
+          go test ./compress/jpegxl -run TestReferenceLossless -v > libjxl.log
+          grep -E "match on|refuses|cannot write" libjxl.log || true
+          grep -q "djxl and this decoder match on" libjxl.log
+
       # Skipped where there is no opj_decompress, so it is run here, where
       # there is: every generated image, decoded by OpenJPEG, sample for sample.
       - name: Verify the JPEG 2000 encoder against OpenJPEG

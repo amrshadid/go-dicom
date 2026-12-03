@@ -197,3 +197,45 @@ func TestDecodeConfig(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", cfg, want)
 	}
 }
+
+// TestFragmentPadding proves the zero byte that pads an odd-length DICOM
+// fragment (PS3.5 A.4) after a container or a bare codestream does not
+// change the decode.
+func TestFragmentPadding(t *testing.T) {
+	for _, name := range []string{"container_gray", "gray8_e9"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name+".jxl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := Decode(append(append([]byte(nil), data...), 0))
+		if err != nil {
+			t.Fatalf("%s padded: %v", name, err)
+		}
+		if planesDigest(a.Width, a.Height, a.Planes) != planesDigest(b.Width, b.Height, b.Planes) {
+			t.Errorf("%s: the padded fragment decodes differently", name)
+		}
+	}
+}
+
+// TestVarDCTRefused proves a lossy (VarDCT) frame, made by cjxl -d 1, is
+// refused with an *UnsupportedError naming VarDCT while its header still
+// reads.
+func TestVarDCTRefused(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "vardct_gray.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := DecodeConfig(data)
+	if err != nil || cfg.Width != 16 || cfg.Height != 16 || cfg.ColorChannels != 1 {
+		t.Fatalf("DecodeConfig: %+v, %v", cfg, err)
+	}
+	_, err = Decode(data)
+	var unsup *UnsupportedError
+	if !errors.As(err, &unsup) || unsup.Feature != "VarDCT frames" {
+		t.Fatalf("Decode: %v, want an *UnsupportedError for VarDCT", err)
+	}
+}
