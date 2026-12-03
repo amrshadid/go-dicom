@@ -133,8 +133,8 @@ func (ds *Dataset) GetPixelDataInfo() (*PixelDataInfo, error) {
 			continue
 		}
 		if bits > uint64(math.MaxInt)/uint64(n) {
-			return nil, fmt.Errorf("pixel data of %dx%d, %d sample(s) of %d bits and %d frame(s) is larger than this platform can address",
-				info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames)
+			return nil, pixelSizeOverflowError{fmt.Sprintf("pixel data of %dx%d, %d sample(s) of %d bits and %d frame(s) is larger than this platform can address",
+				info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames)}
 		}
 		bits *= uint64(n)
 	}

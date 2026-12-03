@@ -8,6 +8,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/encaps"
+	"github.com/amrshadid/go-dicom/internal/pixelsize"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -100,10 +101,15 @@ func (df *DICOMFile) FrameFirstBit(i int) (int, error) {
 }
 
 // frameBits is how many bits one frame of native pixel data takes.
+// It is 0 when the image describes frames that are not positive or do not
+// fit an int64.
 func frameBits(info *dataset.PixelDataInfo) int64 {
-	bits := int64(info.Rows) * int64(info.Columns) * int64(info.SamplesPerPixel) * int64(info.BitsAllocated)
-	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 && info.BitsAllocated == 8 {
-		bits = bits * 2 / 3
+	bits, ok := pixelsize.FrameBits(info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated)
+	if !ok {
+		return 0
+	}
+	if pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, info.BitsAllocated) {
+		bits = bits / 3 * 2
 	}
 	return bits
 }
