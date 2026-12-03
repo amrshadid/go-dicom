@@ -283,9 +283,10 @@ jobs:
 
       # The reference JPEG XL codec: cjxl codes each test image afresh and the
       # decoder in compress/jpegxl must return what djxl returns, sample for
-      # sample. The committed fixtures check the same without the tools; this
-      # checks the installed release's output too. Skipped without libjxl,
-      # so required here.
+      # sample when lossless and within each fixture's tolerance when lossy.
+      # The committed fixtures check the same without the tools; this checks
+      # the installed release's output too. Skipped without libjxl, so
+      # required here.
       - name: Verify the JPEG XL decoder against libjxl
         run: |
           sudo apt-get install -y -qq libjxl-tools
@@ -293,6 +294,9 @@ jobs:
           go test ./compress/jpegxl -run TestReferenceLossless -v > libjxl.log
           grep -E "match on|refuses|cannot write" libjxl.log || true
           grep -q "djxl and this decoder match on" libjxl.log
+          go test ./compress/jpegxl -run TestReferenceLossy -v > libjxl-lossy.log || { cat libjxl-lossy.log; exit 1; }
+          grep -E "max difference|refuses|cannot write" libjxl-lossy.log || true
+          grep -q "max difference" libjxl-lossy.log
 
       # The encoder's codestreams must decode in libjxl too, to exactly the
       # samples given; skipped without djxl, so required here.
