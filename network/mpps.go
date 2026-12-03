@@ -153,9 +153,10 @@ func (inst *MPPSInstance) copy() *MPPSInstance {
 //   - N-SET moves a step from IN PROGRESS to COMPLETED or DISCONTINUED, after
 //     which it is final.
 //
-// The SCP accepts the MPPS SOP class only when SCPConfig.AbstractSyntaxes
-// names it (ModalityPerformedProcedureStepUID): it is not among the
-// defaults. Anything other than N-CREATE and N-SET falls through to
+// An SCP on its default abstract syntaxes accepts the MPPS SOP class
+// (ModalityPerformedProcedureStepUID) when its handler is an MPPSHandler or
+// embeds one; one given SCPConfig.AbstractSyntaxes accepts it when they name
+// it. Anything other than N-CREATE and N-SET falls through to
 // BaseHandler; embed MPPSHandler to serve more.
 type MPPSHandler struct {
 	BaseHandler
@@ -181,6 +182,10 @@ type MPPSHandler struct {
 }
 
 // store returns Store, or the handler's own in-memory one.
+// servesMPPS marks a handler, or one embedding MPPSHandler, whose default
+// abstract syntaxes include Modality Performed Procedure Step.
+func (h *MPPSHandler) servesMPPS() {}
+
 func (h *MPPSHandler) store() MPPSStore {
 	if h.Store != nil {
 		return h.Store

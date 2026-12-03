@@ -209,3 +209,42 @@ func TestMPPSOverTheNetwork(t *testing.T) {
 		t.Errorf("N-SET to an unknown step: %v, %+v; want 0x0112", err, rsp)
 	}
 }
+
+// TestADefaultSCPServesMPPSForAnMPPSHandler: an SCP on its default abstract
+// syntaxes accepts MPPS when its handler is an MPPSHandler, or embeds one,
+// and not otherwise.
+func TestADefaultSCPServesMPPSForAnMPPSHandler(t *testing.T) {
+	type embedding struct{ network.MPPSHandler }
+	for _, c := range []struct {
+		name    string
+		handler network.Handler
+		serves  bool
+	}{
+		{"MPPSHandler", &network.MPPSHandler{}, true},
+		{"embedded", &embedding{}, true},
+		{"echo", &network.EchoHandler{}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			server, err := network.StartServer(ctx, network.SCPConfig{AETitle: "MPPS_SCP", Port: 0, BindAddress: "127.0.0.1"},
+				c.handler)
+			if err != nil {
+				t.Fatalf("StartServer: %v", err)
+			}
+			defer server.Stop()
+			scu := network.NewSCU(network.SCUConfig{CallingAE: "MODALITY", CalledAE: "MPPS_SCP", Address: server.Addr()})
+			contexts := append(network.ModalityPerformedProcedurePresentationContexts(),
+				network.PresentationContextItem{ID: 99, AbstractSyntax: network.VerificationSOPClassUID,
+					TransferSyntaxes: []string{network.ExplicitVRLittleEndianUID}})
+			if err := scu.Associate(ctx, contexts); err != nil {
+				t.Fatalf("Associate: %v", err)
+			}
+			defer func() { _ = scu.Release(ctx) }()
+			_, err = scu.CreateMPPS(ctx, "", mppsDataSet("IN PROGRESS"))
+			if served := err == nil; served != c.serves {
+				t.Errorf("served %v (%v), want %v", served, err, c.serves)
+			}
+		})
+	}
+}

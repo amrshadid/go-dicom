@@ -25,6 +25,9 @@ type SCP struct {
 	// Supported abstract syntaxes and transfer syntaxes
 	supportedAbstractSyntaxes map[string]bool
 	supportedTransferSyntaxes map[string]bool
+	// defaultSyntaxes is true while the abstract syntaxes are the defaults,
+	// which grow by the services the handler provides (servedByHandler).
+	defaultSyntaxes bool
 
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
@@ -79,6 +82,7 @@ func NewSCP(config SCPConfig) *SCP {
 	// Taken here, before any listener exists, so the first association is
 	// negotiated with them. Nil keeps the defaults; an empty list is a
 	// choice, and is kept.
+	scp.defaultSyntaxes = config.AbstractSyntaxes == nil
 	if config.AbstractSyntaxes != nil {
 		scp.supportedAbstractSyntaxes = syntaxSet(config.AbstractSyntaxes)
 	}
@@ -102,6 +106,7 @@ func (s *SCP) SetSupportedAbstractSyntaxes(syntaxes []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.supportedAbstractSyntaxes = syntaxSet(syntaxes)
+	s.defaultSyntaxes = false
 }
 
 // SetSupportedTransferSyntaxes sets the transfer syntaxes this SCP supports,
@@ -515,9 +520,13 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	supportedAS := s.supportedAbstractSyntaxes
 	supportedTS := s.supportedTransferSyntaxes
 	handler := s.handler
+	defaults := s.defaultSyntaxes
 	s.mu.RUnlock()
 
 	supportedAS = withoutUnprovidedServices(supportedAS, handler)
+	if defaults {
+		supportedAS = servedByHandler(supportedAS, handler)
+	}
 
 	// Which classes this caller may negotiate, when that is decided per
 	// caller. What is not allowed is rejected context by context below.
@@ -1918,6 +1927,22 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 		filtered[syntax] = ok
 	}
 	return filtered
+}
+
+// servedByHandler adds to the default abstract syntaxes the SOP classes a
+// ready-made handler serves beyond them: Modality Performed Procedure Step
+// for an MPPSHandler, or a handler that embeds one. Only the defaults grow;
+// classes named in SCPConfig.AbstractSyntaxes are the caller's choice.
+func servedByHandler(supported map[string]bool, handler Handler) map[string]bool {
+	if _, ok := handler.(interface{ servesMPPS() }); !ok || supported[ModalityPerformedProcedureStepUID] {
+		return supported
+	}
+	grown := make(map[string]bool, len(supported)+1)
+	for syntax, ok := range supported {
+		grown[syntax] = ok
+	}
+	grown[ModalityPerformedProcedureStepUID] = true
+	return grown
 }
 
 // defaultSupportedAbstractSyntaxes is what an SCP accepts when its

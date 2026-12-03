@@ -63,6 +63,8 @@ var upsEventNames = map[uint16]string{
 	network.UPSEventStateReport:     "UPS State Report",
 	network.UPSEventCancelRequested: "UPS Cancel Requested",
 	network.UPSEventProgressReport:  "UPS Progress Report",
+	network.UPSEventSCPStatusChange: "SCP Status Change",
+	network.UPSEventAssigned:        "UPS Assigned",
 }
 
 // printEvent prints one event report, and stops -watch once -max-events
