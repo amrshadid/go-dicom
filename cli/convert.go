@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -45,7 +46,7 @@ func (cc *ConvertCommand) Description() string {
 func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&cc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&cc.help, "help", false, "Show help for this command")
-	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, csv, nifti, png, jpeg")
+	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg")
 	fs.BoolVar(&cc.compressed, "compress", false, "Apply compression to output")
 	fs.StringVar(&cc.window, "window", "", "For png and jpeg: window as center,width (default: the file's)")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
@@ -88,6 +89,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		"jpeg":  true,
 
 		"dicom-json": true,
+		"dicom-xml":  true,
 	}
 	if !validFormats[cc.format] {
 		return fmt.Errorf("convert: unsupported format: %s", cc.format)
@@ -100,6 +102,12 @@ func (cc *ConvertCommand) Execute(args []string) error {
 			return fmt.Errorf("convert: --compress does not apply to dicom-json")
 		}
 		return convertToDICOMJSON(cc.inputFile, cc.outputFile)
+	}
+	if cc.format == "dicom-xml" {
+		if cc.compressed {
+			return fmt.Errorf("convert: --compress does not apply to dicom-xml")
+		}
+		return convertToDICOMXML(cc.inputFile, cc.outputFile)
 	}
 
 	// An image is rendered from the data set, not from the element list the
@@ -200,6 +208,33 @@ func convertToDICOMJSON(input, output string) error {
 	return nil
 }
 
+// convertToDICOMXML writes the data set as the Native DICOM Model (PS3.19
+// Annex A), binary values inline, which `create` reads back, as DICOM JSON
+// is written; what holds for the transfer syntax there holds here.
+func convertToDICOMXML(input, output string) error {
+	df, ds, err := readForRewrite("convert", input)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(output)
+	if err != nil {
+		return fmt.Errorf("convert: %w", err)
+	}
+	if err := ds.WriteDICOMXML(f, dataset.DICOMXMLOptions{}); err != nil {
+		_ = f.Close()
+		_ = os.Remove(output)
+		return fmt.Errorf("convert: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("convert: %w", err)
+	}
+	fmt.Printf("Wrote %s: Native DICOM Model XML, %d top-level elements\n", output, ds.Length())
+	if syntax := instanceMeta(df, ds).TransferSyntaxUID; compress.IsEncapsulated(syntax) && ds.Contains(tag.New(0x7FE0, 0x0010)) {
+		fmt.Printf("  its Pixel Data is compressed, in %s; create it back with -syntax %s\n", syntax, syntax)
+	}
+	return nil
+}
+
 // showHelp displays help information for the convert command.
 func (cc *ConvertCommand) showHelp() {
 	printHelp(`COMMAND: convert - Convert DICOM to other formats
@@ -213,8 +248,8 @@ DESCRIPTION:
 
 OPTIONS:
   -h, --help          Show help for this command
-  --format <format>   Output format: json, dicom-json, csv, nifti, png, jpeg
-                      (default: json)
+  --format <format>   Output format: json, dicom-json, dicom-xml, csv, nifti,
+                      png, jpeg (default: json)
   --compress          Apply compression to output (json, csv, nifti)
 
 DICOM JSON (--format dicom-json):
@@ -222,6 +257,11 @@ DICOM JSON (--format dicom-json):
   element, sequences and binary values (as InlineBinary) included, which
   "go-dicom create" reads back into a file. "json" is a flat rendering for
   reading, without sequences or binary values, and cannot be read back.
+
+DICOM XML (--format dicom-xml):
+  The Native DICOM Model of PS3.19 Annex A, as dcmtk's dcm2xml
+  --native-format writes it: the same data set as dicom-json, in XML, with
+  DS and IS kept as written. "go-dicom create" reads it back into a file.
 
 IMAGES (--format png or jpeg):
   --window <c,w>      Window center and width, in the image's output units
@@ -244,6 +284,7 @@ EXAMPLES:
   go-dicom convert patient.dcm output.json
   go-dicom convert patient.dcm output.json --format json
   go-dicom convert patient.dcm dicom.json --format dicom-json
+  go-dicom convert patient.dcm dicom.xml --format dicom-xml
   go-dicom convert patient.dcm data.csv --format csv
   go-dicom convert patient.dcm image.nii --format nifti
   go-dicom convert ct.dcm ct.png --format png --window 40,400
