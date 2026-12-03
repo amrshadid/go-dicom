@@ -62,16 +62,16 @@ type RenderOptions struct {
 // image; the two agree whenever the image reaches both ends of the range.
 //
 // A color frame is converted to RGB: YBR_FULL and YBR_FULL_422 by the
-// standard's equations, PALETTE COLOR through its lookup tables. Samples
-// wider than 8 bits keep their most significant 8.
+// standard's equations, PALETTE COLOR through its lookup tables, segmented
+// ones (PS3.3 C.7.9.2) expanded first. Samples wider than 8 bits keep their
+// most significant 8.
 //
 // ApplyWindowing, which this does not replace, reads samples as unsigned and
 // applies no rescale. An ICC Profile (PS3.3 C.11.15) is not applied: color is
 // shown as the samples say, without color management. ICCProfile returns
 // it, for a PNG or JPEG to carry, so that a viewer that manages color does
-// the managing. Samples of 64 bits,
-// segmented palettes and a Presentation LUT Shape other than IDENTITY or
-// INVERSE are refused.
+// the managing. Samples of 64 bits and a Presentation LUT Shape other than
+// IDENTITY or INVERSE are refused.
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
 	r, err := ds.newRenderer(opts)
 	if err != nil {
@@ -973,10 +973,8 @@ func (r *renderer) paletteTable(c uint16) (paletteTable, error) {
 	name := []string{"Red", "Green", "Blue"}[c]
 	descriptor, okDescriptor := r.ds.Get(tag.New(0x0028, 0x1101+c))
 	data, okData := r.ds.Get(tag.New(0x0028, 0x1201+c))
-	if !okDescriptor || !okData {
-		if _, segmented := r.ds.Get(tag.New(0x0028, 0x1221+c)); segmented {
-			return paletteTable{}, fmt.Errorf("render: a segmented %s Palette Color Lookup Table is not supported", name)
-		}
+	segmented, okSegmented := r.ds.Get(tag.New(0x0028, 0x1221+c))
+	if !okDescriptor || (!okData && !okSegmented) {
 		return paletteTable{}, fmt.Errorf("render: the image has no %s Palette Color Lookup Table", name)
 	}
 	d, err := extractBytesValue(descriptor)
@@ -992,6 +990,9 @@ func (r *renderer) paletteTable(c uint16) (paletteTable, error) {
 		first = int(int16(binary.LittleEndian.Uint16(d[2:])))
 	}
 	bits := int(binary.LittleEndian.Uint16(d[4:]))
+	if !okData {
+		return segmentedPaletteTable(segmented, name, first, count, bits)
+	}
 
 	raw, err := extractBytesValue(data)
 	if err != nil {
