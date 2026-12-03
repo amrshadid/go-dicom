@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is read and
+  written:** `compress.DeflateFrame` and `InflateFrame`,
+  `Dataset.CompressDeflatedImageFrameInPlace`, a thirteenth entry in
+  `dataset.PixelEncoders`, transcoding on a send, `uid` and `compress` names
+  for it, and `go-dicom compress -syntax deflated-frame`. Lossless, for any
+  image, 1-bit segmentations included; a frame is inflated to no more than one
+  byte past its size.
+- **JPEG Baseline with 4:2:2 chroma:** `NetworkConfig.JPEGChroma422`,
+  `EncoderParams.JPEGChroma422` and `go-dicom compress -chroma 422` code a
+  color image with its chroma halved across, described as YBR_FULL_422. Full
+  chroma (YBR_FULL) stays the default.
+- **Segmented palettes are rendered:** Segmented Palette Color Lookup Table
+  Data (PS3.3 C.7.9.2) is expanded, discrete, linear and indirect segments
+  alike, held to the descriptor's entries and a bound on segments visited.
+  Rendering a PALETTE COLOR image with one used to be refused.
+
 - **An SCP performs several operations of one association at once:**
   `SCPConfig.MaxOperationsPerformed` above one lowers the window of operations
   a requestor may invoke to it (PS3.7 D.3.3.3) and performs that many at once:

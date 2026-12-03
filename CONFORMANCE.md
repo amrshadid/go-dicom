@@ -918,7 +918,9 @@ how decoded samples are shaped and coloured, and the one tolerance.
   color one only an RGB profile, as PNG requires; otherwise the picture is
   written without it and a warning says so. pydicom converts only when
   `apply_icc_profile` is called, through LittleCMS; dcmtk 3.7.0 and Orthanc
-  1.13 neither apply nor embed one. It refuses 64-bit samples, segmented palettes
+  1.13 neither apply nor embed one. Segmented palettes (PS3.3 C.7.9.2) are
+  expanded, their discrete, linear and indirect segments held to the
+  descriptor's entries and to a bound on segments visited. It refuses 64-bit samples
   and a Presentation LUT Shape other than IDENTITY or INVERSE by name.
   `go-dicom convert --format png|jpeg` is the same rendering, read from the
   file a frame at a time, and a native frame a band of rows at a time
@@ -943,9 +945,9 @@ how decoded samples are shaped and coloured, and the one tolerance.
   slice or stream. `IsCanceled` tells a cancel apart from a failure, since a
   canceled retrieval is reported as status 0xFE00 with the number of
   sub-operations still outstanding.
-- **Twelve syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
+- **Thirteen syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
   Near-Lossless, JPEG 2000 Lossless, HTJ2K Lossless and Lossless RPCL, JPEG
-  Lossless (`.57` and `.70`), and JPEG Baseline, JPEG Extended, lossy JPEG
+  Lossless (`.57` and `.70`), Deflated Image Frame Compression, and JPEG Baseline, JPEG Extended, lossy JPEG
   2000 and lossy HTJ2K when asked.** Pixel data is
   transcoded in both directions as the negotiated context requires.
 
@@ -1248,7 +1250,10 @@ how decoded samples are shaped and coloured, and the one tolerance.
   accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
   as they are, and refused for decoding with `ErrUndecodedSyntax`; JPIP carries
   no pixel data. Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
-  not supported.
+  read and written: each frame's native bytes deflated by themselves (RFC
+  1951), inflated to no more than one byte past the frame's size so that a
+  small fragment cannot stand for gigabytes. JPEG Baseline is written at full
+  chroma as YBR_FULL, or with `JPEGChroma422` halved across as YBR_FULL_422.
 
 ### 8.3 Writing
 
