@@ -466,6 +466,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an association as the SCP opens its own, from an `OutboundTarget`.
 
 ### Changed
+- **Lossless JPEG decodes about 30% faster:** a Huffman code of up to eight
+  bits is decoded with one table lookup instead of bit by bit (1024 x 1024
+  12-bit frame: 111 ms to 77 ms on Apple M-series, one core). The output is
+  unchanged: decoding 104 streams (dcmtk's seven predictors and this library's
+  own) and 4,488 damaged copies gives the same pixels or the same error as
+  before.
 - **Every encapsulated syntax is negotiated by `AllTransferSyntaxes()`:** MPEG-2
   Main Profile Fragmentable (`.100.1`) and the three JPEG XL syntaxes (`.110`,
   `.111`, `.112`) were missing, so `storescp`, `qrscp` and a store built on
