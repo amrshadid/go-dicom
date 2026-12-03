@@ -1,9 +1,15 @@
 package dicomweb
 
 import (
+	"bytes"
+	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -50,5 +56,43 @@ func TestRenderedPaletteColorKeepsItsLookupTables(t *testing.T) {
 	}
 	if !lit {
 		t.Error("every pixel is black")
+	}
+}
+
+// TestRenderedCorpusPaletteIsRenderFrame: the corpus's palette color image,
+// whose tables and Pixel Data are both bulk data, is drawn by every rendered
+// and thumbnail resource as RenderFrame draws the whole file read. Each
+// answered 500 while the read that finds the frames left the tables in the
+// file.
+func TestRenderedCorpusPaletteIsRenderFrame(t *testing.T) {
+	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	if corpus == "" {
+		t.Skip("GODICOM_PYDICOM_DATA is not set")
+	}
+	file, err := os.ReadFile(filepath.Join(corpus, "examples_palette.dcm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := parsed.GetDataset().RenderFrame(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &recorder{}
+	backend.hold("1.2.3.41", file)
+	for _, path := range []string{heldInstances + "1.2.3.41/frames/1/rendered", heldInstances + "1.2.3.41/rendered"} {
+		response, body := get(t, backend, path, "Accept", mediaPNG)
+		if got := decodePNG(t, response, body); !samePicture(got, want) {
+			t.Errorf("%s is not RenderFrame's picture", path)
+		}
+	}
+	for _, path := range []string{heldInstances + "1.2.3.41/thumbnail", heldInstances + "1.2.3.41/frames/1/thumbnail",
+		"/studies/1.2.3.100/series/1.2.3.9/thumbnail", "/studies/1.2.3.100/thumbnail"} {
+		if response, body := get(t, backend, path, "Accept", mediaPNG); response.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d, %s", path, response.StatusCode, body)
+		}
 	}
 }
