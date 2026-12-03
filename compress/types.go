@@ -333,7 +333,7 @@ var compressionInfoMap = map[CompressionType]CompressionInfo{
 		IsLossless:       true,
 		IsSupported:      true,
 		RequiresExternal: false,
-		Description:      "JPEG XL compression; modular (lossless) frames are decoded, VarDCT frames are not yet",
+		Description:      "JPEG XL compression; lossless (Modular) and lossy (VarDCT) frames are decoded",
 	},
 }
 

@@ -156,9 +156,10 @@
 //     without restart intervals
 //   - JPEG_2000: JPEG 2000, .90 and .91, both wavelets, tiled and layered,
 //     and High-Throughput JPEG 2000, .201, .202 and .203
-//   - JPEG_XL: JPEG XL, .110, .111 and .112, frames in Modular mode (the
-//     mode of lossless coding), through package compress/jpegxl; frames in
-//     VarDCT mode are refused with ErrJPEGXLNotDecoded
+//   - JPEG_XL: JPEG XL, .110, .111 and .112, lossless (Modular) and lossy
+//     (VarDCT) frames and recompressed JPEG files, through package
+//     compress/jpegxl; the few features it does not decode are refused
+//     with ErrJPEGXLNotDecoded
 //
 // ## Substituting your own decoder
 //

@@ -25,10 +25,12 @@ import (
 var errEmptyJPEGXLFrame = errors.New("jpegxl: the frame is empty")
 
 // ErrJPEGXLNotDecoded is wrapped by the refusal of a JPEG XL frame coded
-// with a part of the standard compress/jpegxl does not decode: today the
-// VarDCT mode that lossy coding (.112) and the pixel decode of a recompressed
-// JPEG (.111) use. dataset reports it as dataset.ErrUndecodedSyntax, so such
-// a frame is carried and served as stored, as every JPEG XL frame was before.
+// with a part of the standard compress/jpegxl does not decode, which it
+// reports as a *jpegxl.UnsupportedError: floating point samples, the HLG
+// transfer function, splines and the few others its documentation lists.
+// Lossless (Modular) and lossy (VarDCT) frames, and recompressed JPEG files,
+// decode. dataset reports it as dataset.ErrUndecodedSyntax, so such a frame
+// is carried and served as stored.
 var ErrJPEGXLNotDecoded = errors.New("the JPEG XL frame uses coding this package does not decode")
 
 // JPEGXLDecompressor decodes JPEG XL frames. It needs no C library.

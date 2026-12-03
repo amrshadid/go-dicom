@@ -956,8 +956,9 @@ func (ds *Dataset) undecodedSyntax() error {
 // ErrUndecodedSyntax is what decoding, rendering, redacting or
 // decompressing pixel data reports, through errors.Is, when the data is
 // encapsulated in a transfer syntax this module has no decoder for, and for
-// a JPEG XL frame (1.2.840.10008.1.2.4.111 and .112) in VarDCT mode, which
-// is not decoded yet. Such a file is read, stored and sent as it is; only
+// a JPEG XL frame that uses a feature compress/jpegxl does not decode
+// (floating point samples, the HLG transfer function, splines and the few
+// others compress/jpegxl's documentation lists). Such a file is read, stored and sent as it is; only
 // its pixels cannot be had. A server answers
 // a request that needs them with 406 Not Acceptable, as dicomweb's does.
 var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
@@ -970,8 +971,8 @@ func (e undecodedSyntaxError) Error() string        { return e.text }
 func (e undecodedSyntaxError) Is(target error) bool { return target == ErrUndecodedSyntax }
 
 // undecodedCodingError is the refusal of a frame in a syntax this module
-// decodes in part: a JPEG XL frame in VarDCT mode, which .112 and .111 may
-// use and .110 may not. It is ErrUndecodedSyntax to errors.Is, so the frame
+// decodes in part: a JPEG XL frame using a feature compress/jpegxl does not
+// decode. It is ErrUndecodedSyntax to errors.Is, so the frame
 // is carried and served as stored and a request for its pixels is refused as
 // one in an undecoded syntax is, and it unwraps to the decoder's reason.
 type undecodedCodingError struct{ err error }

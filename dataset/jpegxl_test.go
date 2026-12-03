@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress/jpegxl"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // jpegXLFixture reads one of compress/jpegxl's fixtures, whose decode that
@@ -67,8 +68,10 @@ func interleaved(img *jpegxl.Image, allocated int) []byte {
 
 // TestJPEGXLDecodes: a frame in each JPEG XL syntax decompresses in place to
 // the codec's samples, gray and color, at 8 and 16 bits, with Bits Allocated
-// wider than the codestream's depth as well. Alpha, which DICOM has no place
-// for, is left out, and the data set then says Explicit VR Little Endian.
+// wider than the codestream's depth as well, lossless (Modular) and lossy
+// (VarDCT, and a recompressed JPEG) frames alike. Alpha, which DICOM has no
+// place for, is left out, and the data set then says Explicit VR Little
+// Endian.
 func TestJPEGXLDecodes(t *testing.T) {
 	for _, c := range []struct {
 		fixture, syntax string
@@ -80,6 +83,11 @@ func TestJPEGXLDecodes(t *testing.T) {
 		{"rgba8_e7", "1.2.840.10008.1.2.4.110", 8},
 		{"gray16_e7", "1.2.840.10008.1.2.4.110", 16},
 		{"gray12_e2", "1.2.840.10008.1.2.4.111", 16},
+		{"lossy_rgb8_d1", "1.2.840.10008.1.2.4.112", 8},
+		{"lossy_gray16_d1", "1.2.840.10008.1.2.4.112", 16},
+		{"lossy_rgba8_d1", "1.2.840.10008.1.2.4.112", 8},
+		{"jpeg_gray8", "1.2.840.10008.1.2.4.111", 8},
+		{"jpeg_rgb8_420", "1.2.840.10008.1.2.4.111", 8},
 	} {
 		fixture := jpegXLFixture(t, c.fixture)
 		img, err := jpegxl.Decode(fixture)
@@ -97,6 +105,44 @@ func TestJPEGXLDecodes(t *testing.T) {
 		}
 		if ds.TransferSyntaxUID() != "1.2.840.10008.1.2.1" {
 			t.Errorf("%s: syntax %s after decompressing", c.fixture, ds.TransferSyntaxUID())
+		}
+	}
+}
+
+// TestJPEGXLRecompressedJPEGIsRGB: a recompressed JPEG (.111) whose data
+// set says YBR_FULL_422, as the JPEG's would, decodes to the RGB the codec
+// produces. Decompressed in place, the data set then says RGB; rendered, the
+// pixels are those RGB samples, not converted from YCbCr a second time.
+func TestJPEGXLRecompressedJPEGIsRGB(t *testing.T) {
+	fixture := jpegXLFixture(t, "jpeg_rgb8_420")
+	img, err := jpegxl.Decode(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, photometric := range []string{"YBR_FULL_422", "YBR_FULL"} {
+		ds := jpegXLImage(t, fixture, "1.2.840.10008.1.2.4.111", 8, false)
+		if err := ds.SetValue(tag.New(0x0028, 0x0004), []byte(photometric)); err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := ds.RenderFrame(0, nil)
+		if err != nil {
+			t.Fatalf("%s: RenderFrame: %v", photometric, err)
+		}
+		for _, p := range [][2]int{{0, 0}, {17, 9}, {img.Width - 1, img.Height - 1}} {
+			r, g, b, _ := rendered.At(p[0], p[1]).RGBA()
+			i := p[1]*img.Width + p[0]
+			if got, want := [3]uint32{r >> 8, g >> 8, b >> 8}, [3]uint32{uint32(img.Planes[0][i]), uint32(img.Planes[1][i]), uint32(img.Planes[2][i])}; got != want {
+				t.Errorf("%s: rendered pixel %v is %v, want the decoded %v", photometric, p, got, want)
+			}
+		}
+		if err := ds.DecompressInPlace(); err != nil {
+			t.Fatalf("%s: %v", photometric, err)
+		}
+		if got := textAttr(ds, tag.New(0x0028, 0x0004)); got != "RGB" {
+			t.Errorf("%s: Photometric Interpretation %q after decompressing, want RGB", photometric, got)
+		}
+		if !bytes.Equal(storedPixels(t, ds), interleaved(img, 8)) {
+			t.Errorf("%s: decompressed samples differ from the codec's", photometric)
 		}
 	}
 }

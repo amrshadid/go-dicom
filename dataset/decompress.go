@@ -77,6 +77,7 @@ func (ds *Dataset) DecompressInPlace() error {
 // Planar Configuration and the photometric interpretation that decoding
 // changes. info is what ds described before.
 func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
+	toRGB := decodesToRGB(ds.TransferSyntaxUID())
 	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
 
 	// The Extended Offset Table and its lengths locate frames inside
@@ -91,13 +92,31 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 		replaceElement(ds, tag.New(0x0028, 0x0006), dataelem.US, planar)
 	}
 	switch info.PhotometricInterpretation {
-	case "YBR_FULL_422":
-		replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_FULL"))
+	case "YBR_FULL_422", "YBR_FULL":
+		if toRGB {
+			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB "))
+		} else if info.PhotometricInterpretation == "YBR_FULL_422" {
+			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_FULL"))
+		}
 	case "YBR_RCT", "YBR_ICT", "XYB":
 		// XYB is JPEG XL's (PS3.5 8.2.15); its decoder hands back RGB, as
 		// JPEG 2000's undoes the RCT and ICT.
 		replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB "))
 	}
+}
+
+// decodesToRGB reports whether the decoder of syntax hands back RGB for a
+// frame the data set describes as YBR_FULL or YBR_FULL_422. JPEG XL's does:
+// a JPEG recompressed as JPEG XL (1.2.840.10008.1.2.4.111) keeps the
+// JPEG's YCbCr samples, so its data set says YBR_FULL_422 or YBR_FULL as
+// the JPEG's would, and the decoder of ISO/IEC 18181-1 converts them to RGB
+// (and upsamples subsampled chroma), as it does every image it decodes.
+func decodesToRGB(syntax string) bool {
+	switch syntax {
+	case "1.2.840.10008.1.2.4.110", "1.2.840.10008.1.2.4.111", "1.2.840.10008.1.2.4.112":
+		return true
+	}
+	return false
 }
 
 // DecodeFrame decodes one compressed frame of this image into its samples:

@@ -951,11 +951,12 @@ func clamp8(v float64) uint8 {
 func (r *renderer) color() (painter, error) {
 	var ybr bool
 	switch r.info.PhotometricInterpretation {
-	case "RGB", "YBR_RCT", "YBR_ICT":
-		// The two JPEG 2000 transforms are undone by the decoder, so what is
-		// in hand is RGB whatever the attribute still says.
+	case "RGB", "YBR_RCT", "YBR_ICT", "XYB":
+		// The two JPEG 2000 transforms are undone by the decoder, as JPEG
+		// XL's XYB is, so what is in hand is RGB whatever the attribute
+		// still says.
 	case "YBR_FULL", "YBR_FULL_422":
-		ybr = true
+		ybr = !decodesToRGB(r.ds.TransferSyntaxUID())
 	default:
 		return painter{}, fmt.Errorf("render: photometric interpretation %q is not supported",
 			r.info.PhotometricInterpretation)
