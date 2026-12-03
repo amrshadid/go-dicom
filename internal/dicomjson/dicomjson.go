@@ -148,6 +148,10 @@ func (it *Item) Bytes(t tag.Tag) ([]byte, bool) {
 	return it.attrs[at].bytes()
 }
 
+// Attributes returns the data set's attributes in order. The slice is the
+// item's own; do not modify it.
+func (it *Item) Attributes() []Attribute { return it.attrs }
+
 // Step is one sequence a value is nested in: the sequence's tag and the
 // zero-based index of the item the value is in.
 type Step struct {
@@ -328,6 +332,14 @@ func resolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
 		return "UN"
 	}
 	return vr.Resolve(a.Tag, a.VR, false, raw, ok, item, outers)
+}
+
+// ResolveVR is the VR an attribute of item is written with, by the rules
+// Convert uses, for a writer of another model of the same data set (the
+// Native DICOM Model of PS3.19) to agree with this one on every element.
+// outers are the data sets item is nested in, nearest first.
+func ResolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
+	return resolveVR(item, a, outers)
 }
 
 // renderValues renders a non-sequence, non-binary value.

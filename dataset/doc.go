@@ -625,6 +625,19 @@
 // writing is shared with filereader/attributes.DICOMJSON, which writes the same
 // document from a file's elements without linking this package and the codecs.
 //
+// ### ToDICOMXML and FromDICOMXML
+//
+//	func (ds *Dataset) ToDICOMXML() ([]byte, error)
+//	func (ds *Dataset) FromDICOMXML(data []byte) error
+//
+// Write and read the Native DICOM Model of PS3.19 Annex A, the XML form of a
+// data set that dcmtk's dcm2xml --native-format writes. The writer settles
+// every VR as the DICOM JSON writer does, converts text to UTF-8 from the
+// declared character set, writes a private attribute as gggg00ee beside its
+// creator, and can hold large binary values out of line as BulkData
+// (DICOMXMLOptions). The reader puts a private attribute back in a block of
+// its creator, and can fetch BulkData through DICOMXMLReadOptions.
+//
 // ## Validation
 //
 // ### Validate
