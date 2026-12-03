@@ -508,7 +508,10 @@ when a sample uses the bits above it, and at least 9 bits for an unsigned
 Stored bit patterns, which the decoder above, told Pixel Representation 1,
 reads back as the signed values; a signed sample that does not fit in Bits
 Stored is refused, since a decoder would read its upper bits as the sign.
-Other channel counts and Bits Allocated are refused. *Verified:* libjxl
+Other channel counts and Bits Allocated are refused. A YBR_FULL image is
+coded as its samples are, with no YCbCr transform in the frame, so it decodes
+to the same samples and stays YBR_FULL; only a recompressed JPEG (`.111`)
+decodes to RGB. *Verified:* libjxl
 0.13's `djxl` decodes every generated test image (1x1, 3x5, 255x257,
 300x700, 1024x1024 and more, gray at 1, 8, 12 and 16 bits, RGB at 8 and 16,
 one group and many, more than one LF group) to exactly the samples given,

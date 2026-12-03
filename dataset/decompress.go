@@ -106,17 +106,16 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 }
 
 // decodesToRGB reports whether the decoder of syntax hands back RGB for a
-// frame the data set describes as YBR_FULL or YBR_FULL_422. JPEG XL's does:
-// a JPEG recompressed as JPEG XL (1.2.840.10008.1.2.4.111) keeps the
-// JPEG's YCbCr samples, so its data set says YBR_FULL_422 or YBR_FULL as
-// the JPEG's would, and the decoder of ISO/IEC 18181-1 converts them to RGB
-// (and upsamples subsampled chroma), as it does every image it decodes.
+// frame the data set describes as YBR_FULL or YBR_FULL_422. JPEG XL JPEG
+// Recompression's (1.2.840.10008.1.2.4.111) does: a recompressed JPEG keeps
+// the JPEG's YCbCr samples, so its data set says YBR_FULL_422 or YBR_FULL
+// as the JPEG's would, and its frames carry the YCbCr transform, which the
+// decoder of ISO/IEC 18181-1 undoes to RGB (upsampling subsampled chroma).
+// A JPEG XL Lossless frame (.110), as this module's encoder writes one,
+// carries no such transform: its three samples come back as they were coded,
+// YCbCr when the data set says so.
 func decodesToRGB(syntax string) bool {
-	switch syntax {
-	case "1.2.840.10008.1.2.4.110", "1.2.840.10008.1.2.4.111", "1.2.840.10008.1.2.4.112":
-		return true
-	}
-	return false
+	return syntax == "1.2.840.10008.1.2.4.111"
 }
 
 // DecodeFrame decodes one compressed frame of this image into its samples:

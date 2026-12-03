@@ -145,3 +145,29 @@ func TestCompressJPEGXLCorpus(t *testing.T) {
 		})
 	}
 }
+
+// TestJPEGXLLosslessKeepsYBRFull: a YBR_FULL image coded as JPEG XL Lossless
+// keeps its samples and its photometric interpretation through a decode. The
+// encoder codes the three samples as they are, with no YCbCr transform in
+// the frame, so the decoder hands back the YCbCr samples, not RGB; only a
+// recompressed JPEG (.111), whose frames carry that transform, decodes to
+// RGB. The decoded value may end in the pad byte of an odd length.
+func TestJPEGXLLosslessKeepsYBRFull(t *testing.T) {
+	ds, pixels := nativeImage(5, 3, 3, 1, 8, 8, false, "YBR_FULL", 0)
+	if err := ds.CompressJPEGXLLosslessInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.DecompressInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.PhotometricInterpretation != "YBR_FULL" {
+		t.Errorf("photometric interpretation %q after a decode, want YBR_FULL", info.PhotometricInterpretation)
+	}
+	if got := storedPixels(t, ds); len(got) < len(pixels) || !bytes.Equal(got[:len(pixels)], pixels) {
+		t.Errorf("the samples changed through JPEG XL Lossless:\n got %v\nwant %v", got, pixels)
+	}
+}
