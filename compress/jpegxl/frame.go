@@ -224,6 +224,11 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 	useLF := fh.flags&flagUseLFFrame != 0
 	v := d.vd
 	if v != nil && useLF {
+		// A frame at LF level n draws on the LF frame of level n+1; there
+		// is none above level 4.
+		if fh.lfLevel >= uint32(len(st.lfImages)) {
+			return nil, errors.New("jpegxl: an LF frame of level 4 uses an LF frame")
+		}
 		lf := st.lfImages[fh.lfLevel]
 		if lf == nil || lf[0].w != v.bw || lf[0].h != v.bh {
 			return nil, errors.New("jpegxl: frame uses an LF frame that was not decoded")
@@ -607,6 +612,11 @@ func (d *frameDecoder) render() (*frameImage, error) {
 		op := newOpsinParams(hd)
 		xybToLinear(planes, &op)
 		tf := transferFunc(hd)
+		if tf == nil {
+			// checkFrame lets a reference-only frame through, which needs
+			// the transform only when it is saved after it.
+			return nil, unsupported("transfer function %d", hd.transfer)
+		}
 		for c := 0; c < 3; c++ {
 			px := planes[c].pix
 			for i, v := range px {
