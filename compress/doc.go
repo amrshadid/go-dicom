@@ -181,7 +181,10 @@
 // one scan, with Huffman tables built for each frame; JPEG Baseline through
 // EncodeJPEGBaseline — lossy, 8 bits, one or three components at full
 // resolution; and JPEG Extended through EncodeJPEGExtended — lossy, 8 or 12
-// bits, its Huffman tables built for each frame. Decoding is broader than
+// bits, its Huffman tables built for each frame; and Deflated Image Frame
+// Compression through DeflateFrame — lossless, any image, a frame's native
+// bytes deflated by themselves, which InflateFrame decodes, held to the
+// frame's size. Decoding is broader than
 // encoding, and a request to compress to any other syntax fails rather than
 // producing bytes described as something they are not.
 //
@@ -394,6 +397,7 @@
 //   - 1.2.840.10008.1.2.4.81: JPEG-LS Lossy (Near-Lossless)
 //   - 1.2.840.10008.1.2.4.90: JPEG 2000 Lossless
 //   - 1.2.840.10008.1.2.4.91: JPEG 2000 Lossy
+//   - 1.2.840.10008.1.2.8.1: Deflated Image Frame Compression
 //
 // # Thread Safety
 //

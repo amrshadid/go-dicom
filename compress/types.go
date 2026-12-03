@@ -19,6 +19,10 @@ const (
 	UNCOMPRESSED CompressionType = "UNCOMPRESSED"
 	// DEFLATE represents DEFLATE (zlib) compression
 	DEFLATE CompressionType = "DEFLATE"
+	// DEFLATED_IMAGE_FRAME is Deflated Image Frame Compression: each frame
+	// deflated by itself (RFC 1951, no zlib wrapper), where DEFLATE is the
+	// whole data set of Deflated Explicit VR Little Endian.
+	DEFLATED_IMAGE_FRAME CompressionType = "DEFLATED_IMAGE_FRAME"
 	// RLE represents Run-Length Encoding compression
 	RLE CompressionType = "RLE"
 	// JPEG represents JPEG baseline compression (lossy)
@@ -269,6 +273,14 @@ var compressionInfoMap = map[CompressionType]CompressionInfo{
 		IsSupported:      true,
 		RequiresExternal: false,
 		Description:      "DEFLATE compression (zlib)",
+	},
+	DEFLATED_IMAGE_FRAME: {
+		Type:             DEFLATED_IMAGE_FRAME,
+		Name:             "Deflated Image Frame",
+		IsLossless:       true,
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "Each frame deflated by itself (RFC 1951)",
 	},
 	RLE: {
 		Type:             RLE,

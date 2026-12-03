@@ -47,6 +47,11 @@ const (
 	HTJ2KLossless     = "1.2.840.10008.1.2.4.201"
 	HTJ2KLosslessRPCL = "1.2.840.10008.1.2.4.202"
 	HTJ2K             = "1.2.840.10008.1.2.4.203"
+	// DeflatedImageFrameCompression holds each frame's native bytes deflated
+	// (RFC 1951) in a fragment of its own (PS3.5 8.2.16 and A.4.13). Unlike
+	// Deflated Explicit VR Little Endian it compresses Pixel Data alone, and
+	// the Pixel Data is encapsulated.
+	DeflatedImageFrameCompression = "1.2.840.10008.1.2.8.1"
 )
 
 // ========================================================================
@@ -70,6 +75,8 @@ func TransferSyntaxToCompressionType(uid string) (CompressionType, error) {
 		return JPEG_2000, nil
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE, nil
+	case DeflatedImageFrameCompression:
+		return DEFLATED_IMAGE_FRAME, nil
 	default:
 		return "", fmt.Errorf("unknown transfer syntax: %s", uid)
 	}
@@ -129,6 +136,8 @@ func GetCompressionType(uid string) CompressionType {
 		return JPEG_2000
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE
+	case DeflatedImageFrameCompression:
+		return DEFLATED_IMAGE_FRAME
 	default:
 		return UNCOMPRESSED
 	}

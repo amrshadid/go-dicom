@@ -629,7 +629,8 @@ func AllWorklistSOPClassUIDs() []string {
 }
 
 // AllTransferSyntaxUIDs returns all supported Transfer Syntax UIDs (45 total).
-// Matches pynetdicom's ALL_TRANSFER_SYNTAXES.
+// Matches pynetdicom's ALL_TRANSFER_SYNTAXES, with Deflated Image Frame
+// Compression added after it, which this library also writes.
 func AllTransferSyntaxUIDs() []string {
 	return []string{
 		// Uncompressed
@@ -699,6 +700,9 @@ func AllTransferSyntaxUIDs() []string {
 		SMPTEST2110UncompressedProgressiveUID,
 		SMPTEST2110UncompressedInterlacedUID,
 		SMPTEST2110PCMDigitalAudioUID,
+
+		// Deflated Image Frame Compression
+		DeflatedImageFrameCompressionUID,
 	}
 }
 

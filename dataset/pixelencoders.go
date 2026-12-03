@@ -128,6 +128,8 @@ var pixelEncoders = []PixelEncoder{
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessInPlace() }},
 	{compress.JPEGLossless, "JPEG Lossless, Selection Value 1", false, EncoderParamNone,
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessSV1InPlace() }},
+	{compress.DeflatedImageFrameCompression, "Deflated Image Frame Compression", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressDeflatedImageFrameInPlace() }},
 	{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
 		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGBaselineInPlace(p.JPEGQuality) }},
 	{compress.JPEGExtended, "JPEG Extended", true, EncoderParamJPEGQuality,

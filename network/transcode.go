@@ -79,12 +79,14 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 			// could not detect.
 			return nil, &sendRefusal{kind: dataset.ErrNoEncoder, reason: fmt.Sprintf("cannot encode pixel data as %s: this library writes "+
 				"RLE Lossless (%s), JPEG-LS Lossless (%s), JPEG-LS Near-Lossless (%s), "+
-				"JPEG 2000 Lossless (%s), HTJ2K Lossless (%s, %s) and JPEG Lossless (%s, %s), and "+
+				"JPEG 2000 Lossless (%s), HTJ2K Lossless (%s, %s), JPEG Lossless (%s, %s) and "+
+				"Deflated Image Frame Compression (%s), and "+
 				"JPEG Baseline (%s) and JPEG Extended (%s) when NetworkConfig.JPEGQuality is set, and "+
 				"JPEG 2000 (%s) and HTJ2K (%s) when NetworkConfig.JPEG2000Rate is",
 				targetSyntax, RLELosslessUID, JPEGLSLosslessUID, JPEGLSNearLosslessUID,
 				JPEG2000LosslessUID, HTJ2KLosslessUID, HTJ2KLosslessRPCLUID, JPEGLosslessProcess14UID,
-				JPEGLosslessSV1UID, JPEGBaselineUID, JPEGExtendedUID, JPEG2000UID, HTJ2KUID)}
+				JPEGLosslessSV1UID, DeflatedImageFrameCompressionUID, JPEGBaselineUID, JPEGExtendedUID,
+				JPEG2000UID, HTJ2KUID)}
 		}
 		switch encoder.Param {
 		case dataset.EncoderParamJPEGQuality:

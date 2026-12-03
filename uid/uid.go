@@ -97,6 +97,7 @@ var descriptions = map[string]string{
 	"1.2.840.10008.1.2.4.202":     "HTJ2K lossless compression, RPCL progression order",
 	"1.2.840.10008.1.2.4.203":     "HTJ2K compression, lossless or lossy",
 	"1.2.840.10008.1.2.5":         "Run-Length Encoding lossless compression",
+	"1.2.840.10008.1.2.8.1":       "Each frame deflated by itself, lossless",
 	"1.2.840.10008.1.1":           "Used for verification of DICOM communication",
 	"1.2.840.10008.5.1.4.1.1.1":   "Computed Radiography image storage",
 	"1.2.840.10008.5.1.4.1.1.2":   "Computed Tomography image storage",
@@ -224,6 +225,7 @@ func CompressedTransferSyntaxes() []UID {
 		New("1.2.840.10008.1.2.4.90"), // JPEG 2000 Lossless
 		New("1.2.840.10008.1.2.4.91"), // JPEG 2000 Lossy
 		New("1.2.840.10008.1.2.5"),    // RLE Lossless
+		New("1.2.840.10008.1.2.8.1"),  // Deflated Image Frame Compression
 	}
 }
 
@@ -250,6 +252,7 @@ func IsLossless(uid UID) bool {
 		"1.2.840.10008.1.2.4.90", // JPEG 2000 Lossless
 		"1.2.840.10008.1.2.4.92", // JPEG 2000 Part 2 Multicomponent Lossless
 		"1.2.840.10008.1.2.5",    // RLE Lossless
+		"1.2.840.10008.1.2.8.1",  // Deflated Image Frame Compression
 	}
 	for _, l := range lossless {
 		if uid.String() == l {

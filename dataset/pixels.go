@@ -734,19 +734,54 @@ func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
 		return nil, err
 	}
 
+	// Single-bit frames of Deflated Image Frame Compression are each packed
+	// by themselves, and are joined bit by bit below rather than byte by byte.
+	bitFrames := info.BitsAllocated == 1 && compression == compress.DEFLATED_IMAGE_FRAME
 	var out []byte
+	var decoded [][]byte
 	for i, fragment := range frames {
 		frame, err := decompressPixelFrame(compression, fragment, info)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode %s frame %d: %w", compression, i, err)
 		}
-		out = append(out, frame...)
+		if bitFrames {
+			decoded = append(decoded, frame)
+		} else {
+			out = append(out, frame...)
+		}
+	}
+	if bitFrames {
+		out = joinBitFrames(decoded, info.Rows*info.Columns*info.SamplesPerPixel)
 	}
 
 	if len(out) == 0 {
 		return nil, fmt.Errorf("encapsulated pixel data held no frames")
 	}
 	return out, nil
+}
+
+// joinBitFrames packs single-bit frames, each packed from bit 0 of its own
+// first byte, into one run of bits, as native Pixel Data holds them (PS3.5
+// 8.2): the second frame of a 3 by 5 image starts at bit 7 of the second
+// byte, not at the third byte. Everything that reads single-bit samples from
+// the whole value counts bits that way.
+func joinBitFrames(frames [][]byte, bitsPerFrame int) []byte {
+	if bitsPerFrame%8 == 0 {
+		var out []byte
+		for _, f := range frames {
+			out = append(out, f[:bitsPerFrame/8]...)
+		}
+		return out
+	}
+	out := make([]byte, (bitsPerFrame*len(frames)+7)/8)
+	bit := 0
+	for _, f := range frames {
+		for i := 0; i < bitsPerFrame; i++ {
+			out[bit/8] |= (f[i/8] >> (i % 8) & 1) << (bit % 8)
+			bit++
+		}
+	}
+	return out
 }
 
 // normalizeNativePixelBytes puts native pixel data into the layout every
@@ -981,6 +1016,9 @@ func checkFrameSize(frame []byte, info *PixelDataInfo) error {
 // so the size the data set declares, not the codestream's, is what a frame
 // may cost. Every frame is then held to the frame length the data set gives.
 func decompressPixelFrame(compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
+	if compression == compress.DEFLATED_IMAGE_FRAME {
+		return inflatePixelFrame(fragment, info)
+	}
 	frame, err := decodePixelFrame(compression, fragment, info)
 	if err != nil {
 		return nil, err
@@ -989,6 +1027,31 @@ func decompressPixelFrame(compression compress.CompressionType, fragment []byte,
 		return nil, err
 	}
 	return frame, nil
+}
+
+// inflatePixelFrame decodes one frame of Deflated Image Frame Compression.
+//
+// The frame inflates to native bytes, laid out as Pixel Data in Explicit VR
+// Little Endian lays out one frame, and not to what a codec hands back: it
+// keeps Planar Configuration 1 and 4:2:2 chroma, which every other decoder
+// here has already undone. So it is held to the native frame's length, and
+// then given the corrections native data gets. A single-bit frame is packed
+// by itself from bit 0, and is a whole number of bytes, rounded up.
+func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
+	one := *info
+	one.NumberOfFrames = 1
+	pixels := info.Rows * info.Columns
+	size := (pixels*info.SamplesPerPixel*info.BitsAllocated + 7) / 8
+	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 &&
+		info.BitsAllocated == 8 && pixels%2 == 0 {
+		// Two luminance samples and one chroma pair for every two pixels.
+		size = pixels * 2
+	}
+	frame, err := compress.InflateFrame(fragment, size)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeNativePixelBytes(frame, &one), nil
 }
 
 // decodePixelFrame chooses the decoder for one frame and runs it.

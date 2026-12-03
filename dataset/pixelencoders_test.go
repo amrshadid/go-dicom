@@ -24,18 +24,19 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		lossy bool
 		param dataset.EncoderParam
 	}{
-		compress.RLELossless:             {false, dataset.EncoderParamNone},
-		compress.JPEGLSLossless:          {false, dataset.EncoderParamNone},
-		compress.JPEGLSNearLossless:      {true, dataset.EncoderParamJPEGLSNear},
-		compress.JPEG2000Lossless:        {false, dataset.EncoderParamNone},
-		compress.JPEG2000Lossy:           {true, dataset.EncoderParamJPEG2000Rate},
-		compress.HTJ2KLossless:           {false, dataset.EncoderParamNone},
-		compress.HTJ2KLosslessRPCL:       {false, dataset.EncoderParamNone},
-		compress.HTJ2K:                   {true, dataset.EncoderParamJPEG2000Rate},
-		compress.JPEGLosslessNonHierarch: {false, dataset.EncoderParamNone},
-		compress.JPEGLossless:            {false, dataset.EncoderParamNone},
-		compress.JPEGBaseline:            {true, dataset.EncoderParamJPEGQuality},
-		compress.JPEGExtended:            {true, dataset.EncoderParamJPEGQuality},
+		compress.RLELossless:                   {false, dataset.EncoderParamNone},
+		compress.JPEGLSLossless:                {false, dataset.EncoderParamNone},
+		compress.JPEGLSNearLossless:            {true, dataset.EncoderParamJPEGLSNear},
+		compress.JPEG2000Lossless:              {false, dataset.EncoderParamNone},
+		compress.JPEG2000Lossy:                 {true, dataset.EncoderParamJPEG2000Rate},
+		compress.HTJ2KLossless:                 {false, dataset.EncoderParamNone},
+		compress.HTJ2KLosslessRPCL:             {false, dataset.EncoderParamNone},
+		compress.HTJ2K:                         {true, dataset.EncoderParamJPEG2000Rate},
+		compress.JPEGLosslessNonHierarch:       {false, dataset.EncoderParamNone},
+		compress.JPEGLossless:                  {false, dataset.EncoderParamNone},
+		compress.JPEGBaseline:                  {true, dataset.EncoderParamJPEGQuality},
+		compress.JPEGExtended:                  {true, dataset.EncoderParamJPEGQuality},
+		compress.DeflatedImageFrameCompression: {false, dataset.EncoderParamNone},
 	}
 	encoders := dataset.PixelEncoders()
 	if len(encoders) != len(want) {
@@ -101,11 +102,12 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 	}
 	params := dataset.EncoderParams{JPEGQuality: 80, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}}
 	methods := map[string]func(*dataset.Dataset) error{
-		compress.RLELossless:             (*dataset.Dataset).CompressRLELosslessInPlace,
-		compress.JPEGLSLossless:          (*dataset.Dataset).CompressJPEGLSLosslessInPlace,
-		compress.JPEG2000Lossless:        (*dataset.Dataset).CompressJPEG2000LosslessInPlace,
-		compress.JPEGLosslessNonHierarch: (*dataset.Dataset).CompressJPEGLosslessInPlace,
-		compress.JPEGLossless:            (*dataset.Dataset).CompressJPEGLosslessSV1InPlace,
+		compress.RLELossless:                   (*dataset.Dataset).CompressRLELosslessInPlace,
+		compress.JPEGLSLossless:                (*dataset.Dataset).CompressJPEGLSLosslessInPlace,
+		compress.JPEG2000Lossless:              (*dataset.Dataset).CompressJPEG2000LosslessInPlace,
+		compress.JPEGLosslessNonHierarch:       (*dataset.Dataset).CompressJPEGLosslessInPlace,
+		compress.JPEGLossless:                  (*dataset.Dataset).CompressJPEGLosslessSV1InPlace,
+		compress.DeflatedImageFrameCompression: (*dataset.Dataset).CompressDeflatedImageFrameInPlace,
 		compress.JPEGLSNearLossless: func(ds *dataset.Dataset) error {
 			return ds.CompressJPEGLSNearLosslessInPlace(params.JPEGLSNear)
 		},

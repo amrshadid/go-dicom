@@ -141,3 +141,31 @@ func TestCompressedInstanceCanBeStored(t *testing.T) {
 	}
 	_ = storedSyntax
 }
+
+// TestDeflatedImageFrameCompressionIsNegotiated: the syntax is offered where
+// every other compressed one is, and a send can be transcoded to it, since
+// this library writes it.
+func TestDeflatedImageFrameCompressionIsNegotiated(t *testing.T) {
+	if DeflatedImageFrameCompressionUID != "1.2.840.10008.1.2.8.1" {
+		t.Fatalf("the constant is %s", DeflatedImageFrameCompressionUID)
+	}
+	for name, list := range map[string][]string{
+		"AllTransferSyntaxes": AllTransferSyntaxes(), "AllTransferSyntaxUIDs": AllTransferSyntaxUIDs(),
+	} {
+		found := false
+		for _, ts := range list {
+			found = found || ts == DeflatedImageFrameCompressionUID
+		}
+		if !found {
+			t.Errorf("%s does not list it", name)
+		}
+	}
+	for _, ts := range DefaultTransferSyntaxes() {
+		if ts == DeflatedImageFrameCompressionUID {
+			t.Error("it is in the default set; compressed syntaxes are opt-in")
+		}
+	}
+	if _, ok := dataset.PixelEncoderFor(DeflatedImageFrameCompressionUID); !ok {
+		t.Error("there is no coder to transcode a send to it")
+	}
+}

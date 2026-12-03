@@ -109,6 +109,10 @@ var compressNames = map[string]string{
 	"jpeg-baseline":     "1.2.840.10008.1.2.4.50",
 	"jpeg-extended":     "1.2.840.10008.1.2.4.51",
 	"jpeg-12bit":        "1.2.840.10008.1.2.4.51",
+	// Not "deflate": that reads as Deflated Explicit VR Little Endian, which
+	// deflates the data set and is no compressed pixel syntax.
+	"deflated-frame":       "1.2.840.10008.1.2.8.1",
+	"deflated-image-frame": "1.2.840.10008.1.2.8.1",
 }
 
 // findTarget reads -syntax: a name or a UID.
@@ -139,7 +143,7 @@ func findTarget(given string) (compressTarget, error) {
 // targetNames lists the targets by their main names.
 func targetNames() string {
 	return "rle, jpeg-ls, jpeg-ls-near (with -near), jpeg2000, jpeg2000-lossy (with -ratio or -psnr), " +
-		"htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, jpeg and jpeg-extended (lossy, with -quality)"
+		"htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, deflated-frame, jpeg and jpeg-extended (lossy, with -quality)"
 }
 
 // checkParams says whether the parameters given are the ones target takes:
@@ -204,7 +208,7 @@ func (cc *CompressCommand) Name() string { return "compress" }
 
 // Description returns the command description.
 func (cc *CompressCommand) Description() string {
-	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K or JPEG"
+	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG or Deflated Image Frame"
 }
 
 // AddFlags adds command flags to the flag set.
@@ -309,6 +313,9 @@ SYNTAXES:
                             -psnr
   jpeg-lossless           JPEG Lossless, Process 14     1.2.840.10008.1.2.4.57
   jpeg-lossless-sv1       JPEG Lossless, predictor 1    1.2.840.10008.1.2.4.70
+  deflated-frame          Deflated Image Frame          1.2.840.10008.1.2.8.1
+    (deflated-image-frame)  Compression, any image,
+                            1-bit segmentations too
   jpeg (jpeg-baseline)    JPEG Baseline, lossy,         1.2.840.10008.1.2.4.50
                             -quality
   jpeg-extended           JPEG Extended (12-bit),       1.2.840.10008.1.2.4.51
@@ -351,6 +358,7 @@ EXAMPLES:
   go-dicom compress -syntax rle ct.dcm ct-rle.dcm
   go-dicom compress -syntax jpeg-ls -in-place mr.dcm
   go-dicom compress -syntax jpeg-lossless-sv1 ct.dcm ct-jpll.dcm
+  go-dicom compress -syntax deflated-frame seg.dcm seg-deflated.dcm
   go-dicom compress -syntax 1.2.840.10008.1.2.4.90 us.dcm us-j2k.dcm
   go-dicom compress -syntax jpeg -quality 90 sc.dcm sc-jpeg.dcm
   go-dicom compress -syntax jpeg-extended -quality 90 cr.dcm cr-jpeg12.dcm
@@ -424,8 +432,9 @@ USAGE:
   go-dicom decompress [options] -in-place <file>
 
   Decodes the pixel data of a compressed file, in any syntax this tool
-  reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000, HTJ2K), and
-  writes it as Explicit VR Little Endian.
+  reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000, HTJ2K,
+  Deflated Image Frame Compression), and writes it as Explicit VR Little
+  Endian.
 
 OPTIONS:
   -in-place   Write over the input, through a new file renamed over it.

@@ -73,6 +73,9 @@ func TestCompressWritesEachLosslessSyntax(t *testing.T) {
 		"jpeg-lossless":          "1.2.840.10008.1.2.4.57",
 		"jpeg-lossless-sv1":      "1.2.840.10008.1.2.4.70",
 		"1.2.840.10008.1.2.4.70": "1.2.840.10008.1.2.4.70",
+		"deflated-frame":         "1.2.840.10008.1.2.8.1",
+		"deflated-image-frame":   "1.2.840.10008.1.2.8.1",
+		"1.2.840.10008.1.2.8.1":  "1.2.840.10008.1.2.8.1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.dcm")

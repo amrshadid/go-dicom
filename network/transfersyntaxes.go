@@ -63,4 +63,5 @@ var compressedTransferSyntaxes = []string{
 	JPIPHTJ2KReferencedUID,
 	JPIPHTJ2KReferencedDeflateUID,
 	RLELosslessUID,
+	DeflatedImageFrameCompressionUID,
 }
