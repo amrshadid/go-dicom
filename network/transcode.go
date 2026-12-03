@@ -114,7 +114,8 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 		// is coded losslessly, which this syntax includes. Always a copy:
 		// sending must not make the caller's image lossy, or recode it.
 		params := dataset.EncoderParams{
-			JPEGQuality: config.JPEGQuality, JPEGLSNear: config.JPEGLSNear, JPEG2000Rate: config.JPEG2000Rate,
+			JPEGQuality: config.JPEGQuality, JPEGChroma422: config.JPEGChroma422, JPEGLSNear: config.JPEGLSNear,
+			JPEG2000Rate: config.JPEG2000Rate,
 		}
 		return compressCopy(ds, source, targetSyntax, func(out *dataset.Dataset) error {
 			return encoder.EncodeInPlace(out, params)

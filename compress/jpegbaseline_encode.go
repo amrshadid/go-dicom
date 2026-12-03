@@ -12,7 +12,8 @@ import (
 // always subsamples chroma 4:2:0, and DICOM has no Photometric Interpretation
 // for that in a JPEG Baseline image: YBR_FULL_422 is 4:2:2, and
 // YBR_PARTIAL_420 belongs to MPEG. This one writes every component at full
-// resolution, which YBR_FULL names exactly (#243).
+// resolution, which YBR_FULL names exactly (#243), or, asked for 4:2:2, the
+// chroma at half the horizontal resolution, which YBR_FULL_422 names.
 
 // The example quantization tables of T.81 Annex K.1, in block order. They
 // are what "quality" scales, as libjpeg does, so a quality here means what
@@ -156,6 +157,27 @@ var dctCosine = func() (table [8][8]float64) {
 // Annex K as libjpeg does. The coding is lossy at every quality, 100
 // included.
 func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) ([]byte, error) {
+	return encodeJPEGBaseline(samples, width, height, components, quality, false)
+}
+
+// EncodeJPEGBaseline422 encodes one frame of Y, Cb and Cr as a JPEG
+// Baseline codestream with its chroma subsampled 2:1 horizontally: Y at
+// sampling factors 2x1 and Cb and Cr at 1x1, which is what Photometric
+// Interpretation YBR_FULL_422 names in a JPEG Baseline image (PS3.5 8.2.1).
+//
+// samples is as for EncodeJPEGBaseline with three components. Each chroma
+// sample coded is the mean of a pair of pixels', the right one of a pair at
+// an odd width's edge being the edge pixel again; a decoder that upsamples
+// by interpolating puts it between the two, where it was taken. Halving the
+// chroma makes the stream smaller for the same quality, at the cost of
+// color detail finer than two pixels.
+func EncodeJPEGBaseline422(samples []byte, width, height, quality int) ([]byte, error) {
+	return encodeJPEGBaseline(samples, width, height, 3, quality, true)
+}
+
+// encodeJPEGBaseline is both encoders; subsample codes chroma at half the
+// horizontal resolution.
+func encodeJPEGBaseline(samples []byte, width, height, components, quality int, subsample bool) ([]byte, error) {
 	if components != 1 && components != 3 {
 		return nil, fmt.Errorf("jpeg baseline: %d components; this encoder codes 1 or 3", components)
 	}
@@ -192,9 +214,14 @@ func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) 
 	e.segment(0xC0, 6+3*components) // SOF0
 	e.out = append(e.out, 8, byte(height>>8), byte(height), byte(width>>8), byte(width), byte(components))
 	for c := 0; c < components; c++ {
-		// Every component at 1x1: no subsampling. The first uses the
-		// luminance quantization table and the others the chrominance one.
-		e.out = append(e.out, byte(c+1), 0x11, byte(min(c, 1)))
+		// Every component at 1x1, or Y at 2x1 when chroma is subsampled.
+		// The first uses the luminance quantization table and the others
+		// the chrominance one.
+		sampling := byte(0x11)
+		if subsample && c == 0 {
+			sampling = 0x21
+		}
+		e.out = append(e.out, byte(c+1), sampling, byte(min(c, 1)))
 	}
 
 	for t := 0; t < 2*tables; t++ {
@@ -219,7 +246,10 @@ func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) 
 	// top to bottom. A block that reaches past an edge repeats the edge.
 	var previousDC [3]int
 	var block [64]float64
-	for by := 0; by < height; by += 8 {
+	if subsample {
+		e.subsampledScan(samples, width, height)
+	}
+	for by := 0; by < height && !subsample; by += 8 {
 		for bx := 0; bx < width; bx += 8 {
 			for c := 0; c < components; c++ {
 				for y := 0; y < 8; y++ {
@@ -245,6 +275,40 @@ func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) 
 		e.out = append(e.out, 0x00)
 	}
 	return e.out, nil
+}
+
+// subsampledScan codes the scan of a 4:2:2 frame: minimum coded units of
+// 16 by 8 pixels, each two luminance blocks side by side and then one block
+// of each chroma component covering both. A block that reaches past an edge
+// repeats the edge, and the chroma is averaged after the repeat, as the
+// samples a decoder will crop away are.
+func (e *baselineEncoder) subsampledScan(samples []byte, width, height int) {
+	var previousDC [3]int
+	var block [64]float64
+	at := func(x, y, c int) float64 {
+		return float64(samples[(min(y, height-1)*width+min(x, width-1))*3+c])
+	}
+	for by := 0; by < height; by += 8 {
+		for bx := 0; bx < width; bx += 16 {
+			for half := 0; half < 2; half++ {
+				for y := 0; y < 8; y++ {
+					for x := 0; x < 8; x++ {
+						block[y*8+x] = at(bx+8*half+x, by+y, 0) - 128
+					}
+				}
+				previousDC[0] = e.block(&block, 0, previousDC[0])
+			}
+			for c := 1; c < 3; c++ {
+				for y := 0; y < 8; y++ {
+					for x := 0; x < 8; x++ {
+						// Unrounded: the mean goes into the transform as it is.
+						block[y*8+x] = (at(bx+2*x, by+y, c)+at(bx+2*x+1, by+y, c))/2 - 128
+					}
+				}
+				previousDC[c] = e.block(&block, 1, previousDC[c])
+			}
+		}
+	}
 }
 
 // scaledQuantization scales a base table for a quality, as libjpeg's

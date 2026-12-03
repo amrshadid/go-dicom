@@ -44,6 +44,11 @@ const (
 type EncoderParams struct {
 	// JPEGQuality is for JPEG Baseline and JPEG Extended.
 	JPEGQuality int
+	// JPEGChroma422 has JPEG Baseline code a color image with its chroma
+	// halved horizontally, as YBR_FULL_422 (CompressJPEGBaseline422InPlace),
+	// instead of at full resolution as YBR_FULL. It changes nothing else,
+	// and JPEG Extended does not read it.
+	JPEGChroma422 bool
 	// JPEGLSNear is for JPEG-LS Near-Lossless.
 	JPEGLSNear int
 	// JPEG2000Rate is for lossy JPEG 2000 and lossy HTJ2K.
@@ -131,7 +136,9 @@ var pixelEncoders = []PixelEncoder{
 	{compress.DeflatedImageFrameCompression, "Deflated Image Frame Compression", false, EncoderParamNone,
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressDeflatedImageFrameInPlace() }},
 	{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGBaselineInPlace(p.JPEGQuality) }},
+		func(ds *Dataset, p EncoderParams) error {
+			return ds.compressJPEGBaseline(p.JPEGQuality, p.JPEGChroma422)
+		}},
 	{compress.JPEGExtended, "JPEG Extended", true, EncoderParamJPEGQuality,
 		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGExtendedInPlace(p.JPEGQuality) }},
 }

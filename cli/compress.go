@@ -19,6 +19,7 @@ type CompressCommand struct {
 	near    int
 	ratio   float64
 	psnr    float64
+	chroma  string
 	inPlace bool
 	help    bool
 }
@@ -30,12 +31,13 @@ type DecompressCommand struct {
 }
 
 // compressParams are what a lossy target is asked with: one of them, the one
-// its param names.
+// its param names, and for JPEG Baseline whether chroma is halved.
 type compressParams struct {
-	quality int
-	near    int
-	ratio   float64
-	psnr    float64
+	quality   int
+	near      int
+	ratio     float64
+	psnr      float64
+	chroma422 bool
 }
 
 // The parameter a target takes. Every lossy coder takes one, and is used only
@@ -71,7 +73,7 @@ func targetOf(e dataset.PixelEncoder) compressTarget {
 
 // encoderParams are p as the data set's coders take them.
 func (p compressParams) encoderParams() dataset.EncoderParams {
-	return dataset.EncoderParams{JPEGQuality: p.quality, JPEGLSNear: p.near,
+	return dataset.EncoderParams{JPEGQuality: p.quality, JPEGChroma422: p.chroma422, JPEGLSNear: p.near,
 		JPEG2000Rate: compress.JPEG2000Rate{Ratio: p.ratio, PSNR: p.psnr}}
 }
 
@@ -197,6 +199,24 @@ func checkParams(target compressTarget, p compressParams, nearGiven bool) error 
 	return nil
 }
 
+// checkChroma reads -chroma, which only JPEG Baseline takes: the one coder
+// here that can halve chroma, and the syntax YBR_FULL_422 is written in.
+func checkChroma(target compressTarget, chroma string) (bool, error) {
+	if chroma == "" {
+		return false, nil
+	}
+	if target.uid != compress.JPEGBaseline {
+		return false, fmt.Errorf("-chroma is for jpeg (JPEG Baseline), not %s", target.name)
+	}
+	switch chroma {
+	case "422", "4:2:2":
+		return true, nil
+	case "444", "4:4:4":
+		return false, nil
+	}
+	return false, fmt.Errorf("-chroma %s; it is 422 or 444", chroma)
+}
+
 // withoutPrefix drops the "compress: " a data set's coder starts its error
 // with, which the command's own prefix already says.
 func withoutPrefix(err error) string {
@@ -220,6 +240,7 @@ func (cc *CompressCommand) AddFlags(fs *flag.FlagSet) {
 	fs.IntVar(&cc.near, "near", 0, "For jpeg-ls-near: the error allowed on each sample, 0 to 255 (0 is lossless)")
 	fs.Float64Var(&cc.ratio, "ratio", 0, "For jpeg2000-lossy and htj2k-lossy: the compression ratio to meet, such as 10")
 	fs.Float64Var(&cc.psnr, "psnr", 0, "For jpeg2000-lossy and htj2k-lossy: the PSNR to meet, in decibels, such as 45")
+	fs.StringVar(&cc.chroma, "chroma", "", "For jpeg: 422 halves color resolution across (YBR_FULL_422); 444, the default, keeps it (YBR_FULL)")
 	fs.BoolVar(&cc.inPlace, "in-place", false, "Write over the input instead of to a new file")
 }
 
@@ -250,6 +271,9 @@ func (cc *CompressCommand) Execute(args []string) error {
 	})
 	params := compressParams{quality: cc.quality, near: cc.near, ratio: cc.ratio, psnr: cc.psnr}
 	if err := checkParams(target, params, nearGiven); err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+	if params.chroma422, err = checkChroma(target, cc.chroma); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	input, output, err := outputPaths("compress", positional, cc.inPlace)
@@ -329,6 +353,10 @@ OPTIONS:
   -syntax <name|uid>   The syntax to write (required).
   -quality <1-100>     For jpeg and jpeg-extended, and required with them. They
                        lose detail at every quality.
+  -chroma <422|444>    For jpeg: 422 codes color with its chroma halved across,
+                       YBR_FULL_422, smaller and losing color detail finer than
+                       two pixels; 444, the default, keeps every pixel's
+                       chroma, YBR_FULL.
   -near <0-255>        For jpeg-ls-near, and required with it: every sample
                        comes back within this much of its value. 0 is lossless.
   -ratio <r>           For jpeg2000-lossy and htj2k-lossy: the compression
@@ -361,6 +389,7 @@ EXAMPLES:
   go-dicom compress -syntax deflated-frame seg.dcm seg-deflated.dcm
   go-dicom compress -syntax 1.2.840.10008.1.2.4.90 us.dcm us-j2k.dcm
   go-dicom compress -syntax jpeg -quality 90 sc.dcm sc-jpeg.dcm
+  go-dicom compress -syntax jpeg -quality 90 -chroma 422 us.dcm us-jpeg.dcm
   go-dicom compress -syntax jpeg-extended -quality 90 cr.dcm cr-jpeg12.dcm
   go-dicom compress -syntax jpeg-ls-near -near 2 us.dcm us-jls.dcm
   go-dicom compress -syntax jpeg2000-lossy -ratio 10 mr.dcm mr-j2k.dcm

@@ -151,6 +151,26 @@ func TestCompressLossyOnlyWhenAskedAndAsANewInstance(t *testing.T) {
 	}
 }
 
+// TestCompressJPEGChroma422: -chroma 422 writes the color fixture as JPEG
+// Baseline described as YBR_FULL_422, -chroma 444 as YBR_FULL, the default.
+func TestCompressJPEGChroma422(t *testing.T) {
+	in := compressFixture(t)
+	for chroma, want := range map[string]string{"422": "YBR_FULL_422", "444": "YBR_FULL", "": "YBR_FULL"} {
+		out := filepath.Join(t.TempDir(), "out.dcm")
+		args := []string{"-syntax", "jpeg", "-quality", "90"}
+		if chroma != "" {
+			args = append(args, "-chroma", chroma)
+		}
+		if err := runCompress(append(args, in, out)...); err != nil {
+			t.Fatalf("-chroma %q: %v", chroma, err)
+		}
+		_, ds := readAnonymized(t, out)
+		if got := text(ds, tag.New(0x0028, 0x0004)); got != want {
+			t.Errorf("-chroma %q: Photometric Interpretation %q, want %q", chroma, got, want)
+		}
+	}
+}
+
 // TestCompressRefusesWhatItDoesNotWrite names each syntax it does not write,
 // refuses each lossy syntax without its parameter, and refuses the options
 // that do not go together.
@@ -178,6 +198,9 @@ func TestCompressRefusesWhatItDoesNotWrite(t *testing.T) {
 		{[]string{}, "-syntax"},
 		{[]string{"-syntax", "rle", "-quality", "50"}, "lossless"},
 		{[]string{"-syntax", "jpeg", "-quality", "101"}, "1 to 100"},
+		{[]string{"-syntax", "jpeg", "-quality", "90", "-chroma", "420"}, "422 or 444"},
+		{[]string{"-syntax", "jpeg-extended", "-quality", "90", "-chroma", "422"}, "-chroma is for jpeg"},
+		{[]string{"-syntax", "rle", "-chroma", "422"}, "-chroma is for jpeg"},
 	} {
 		out := filepath.Join(t.TempDir(), "out.dcm")
 		err := runCompress(append(c.args, in, out)...)

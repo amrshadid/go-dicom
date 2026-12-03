@@ -76,6 +76,14 @@ type NetworkConfig struct {
 	// this says.
 	JPEGQuality int
 
+	// JPEGChroma422 has a color image sent as JPEG Baseline coded with its
+	// chroma halved horizontally, described as YBR_FULL_422, rather than at
+	// full resolution as YBR_FULL: a smaller image for the same quality, and
+	// a second loss, of color detail finer than two pixels, which is why it
+	// is not the default. It takes effect only with JPEGQuality, and changes
+	// nothing for grayscale or for JPEG Extended.
+	JPEGChroma422 bool
+
 	// JPEGLSNear is the allowed error, NEAR of ITU-T T.87, for an image sent
 	// as JPEG-LS Lossless and Near-Lossless (1.2.840.10008.1.2.4.81) when that
 	// is the only syntax the peer accepts for it: every sample arrives within
