@@ -145,7 +145,9 @@
 // [StorageHandler] for C-STORE, [QueryRetrieveHandler] for C-FIND, C-MOVE, and
 // C-GET, [WorklistHandler] for Modality Worklist, and [CompositeHandler] to
 // combine separate handlers per service. For full control, implement [Handler]
-// directly, embedding [BaseHandler] to inherit defaults for the rest.
+// directly, embedding [BaseHandler] to inherit defaults for the rest. Its
+// defaults answer C-ECHO and refuse everything else, C-STORE included: a
+// handler says Success for an instance only when it has kept it.
 //
 // A C-STORE handler that also implements [CStoreStreamer] is given the data
 // set as the bytes the peer sent, read from the association as it reads,

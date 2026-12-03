@@ -360,6 +360,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`BaseHandler.HandleCStore` refuses with Error C000 instead of answering
+  Success.** A Success status tells a modality its instance is stored (PS3.4
+  B.2.3), and a modality may then delete its copy; BaseHandler kept nothing.
+  Since every storage class is accepted by default, an echo-only server, or
+  any handler embedding BaseHandler without its own HandleCStore, told
+  senders their instances were stored. A handler that means to accept and
+  discard, such as a test sink, implements HandleCStore, or uses a
+  StorageHandler whose OnStore returns StatusSuccess.
+
 - **A default SCP accepts every storage SOP class.** With no
   `SCPConfig.AbstractSyntaxes`, it accepted CT, Enhanced CT, MR, Enhanced MR,
   US, Secondary Capture, CR and DX storage alone, and refused at negotiation
