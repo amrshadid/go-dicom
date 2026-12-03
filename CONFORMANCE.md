@@ -369,14 +369,11 @@ These four are the same default pynetdicom uses, and all four are fully
 supported: the data set codec encodes and decodes each, including the byte swap
 for big endian and the deflate stream.
 
-**Compressed syntaxes are opt-in.** `AllTransferSyntaxes()` returns 37: the
-four above and 33 that carry compressed pixel data. Pass it to
-`SetSupportedTransferSyntaxes` on an SCP, or use it when building presentation
-contexts on an SCU. The three JPEG XL transfer syntaxes (`.110`, `.111`,
-`.112`) are not among the 37, so no server here accepts them unasked. A list
-is used exactly as given, so naming their UIDs in `SCPConfig.TransferSyntaxes`
-or `SetSupportedTransferSyntaxes` beside the others has an SCP accept a JPEG
-XL context, and the instance is then carried as it is, not decoded (§3.2). It is not the default for the
+**Compressed syntaxes are opt-in.** `AllTransferSyntaxes()` returns 41: the
+four above and 37 that carry compressed pixel data, every encapsulated syntax
+of PS3.5. Pass it to `SetSupportedTransferSyntaxes` on an SCP, or use it when
+building presentation contexts on an SCU. The three SMPTE ST 2110 syntaxes are
+not among them: PS3.5 8.2.13 defines them for DICOM-RTV, not for a C-STORE. It is not the default for the
 same reason it is not pynetdicom's: a context list grows with the product of SOP
 classes and transfer syntaxes, and proposing every combination makes an
 association request large enough to matter.
@@ -397,8 +394,8 @@ distribution accept everything:
 
 | Server | Transfer syntaxes |
 |---|---|
-| `go-dicom storescp` | the 37 of `AllTransferSyntaxes()` |
-| `go-dicom qrscp` | the same 37, via `dcmstore.SupportedTransferSyntaxes()` |
+| `go-dicom storescp` | the 41 of `AllTransferSyntaxes()` |
+| `go-dicom qrscp` | the same 41, via `dcmstore.SupportedTransferSyntaxes()` |
 | `go-dicom echoscp` | the default four; verification carries no data set |
 | `go-dicom wlmscp` | the default four; a worklist query and its answers carry no pixel data |
 

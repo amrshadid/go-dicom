@@ -504,7 +504,7 @@ go-dicom's `network` package provides feature parity with [pynetdicom](https://g
 | Extended Negotiation | Yes | Yes | Async ops, SCP/SCU role selection, user identity — negotiated on the wire |
 | Storage SOP Classes | 165 | 169 | Every one pynetdicom lists, plus 4 recent standard additions |
 | SOP Class UIDs named | 256 | 256 | Full parity, checked against pynetdicom's own table |
-| Transfer Syntax Support | 37 | 37 | 4 negotiated by default, all via `AllTransferSyntaxes()` |
+| Transfer Syntax Support | 39 | 41 | 4 negotiated by default; `AllTransferSyntaxes()` gives every encapsulated syntax but the SMPTE ST 2110 ones, which are for DICOM-RTV (pynetdicom 2.1 with pydicom 3.0) |
 | Storage Commitment | Yes | Yes | N-ACTION request, N-EVENT-REPORT result |
 | Query/Retrieve Models | 2 | 4 | Patient Root, Study Root, Patient/Study Only, Modality Worklist |
 | Modality Worklist | Yes | Yes | MWL SOP Class with WorklistHandler, matched by package `matching`; `wlmscp` serves a directory of worklist files |

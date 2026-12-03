@@ -169,3 +169,34 @@ func TestDeflatedImageFrameCompressionIsNegotiated(t *testing.T) {
 		t.Error("there is no coder to transcode a send to it")
 	}
 }
+
+// TestAllTransferSyntaxesNegotiatesEveryEncapsulatedSyntax: the list a store
+// opts into holds every syntax of AllTransferSyntaxUIDs but the SMPTE ST 2110
+// ones, which are for DICOM-RTV (PS3.5 8.2.13). It fell behind twice: MPEG-2
+// Main Profile Fragmentable and the three JPEG XL syntaxes were left out, so a
+// store built on it refused instances in them.
+func TestAllTransferSyntaxesNegotiatesEveryEncapsulatedSyntax(t *testing.T) {
+	negotiated := make(map[string]bool)
+	for _, ts := range AllTransferSyntaxes() {
+		if negotiated[ts] {
+			t.Errorf("%s is listed twice", ts)
+		}
+		negotiated[ts] = true
+	}
+	rtv := map[string]bool{
+		SMPTEST2110UncompressedProgressiveUID: true,
+		SMPTEST2110UncompressedInterlacedUID:  true,
+		SMPTEST2110PCMDigitalAudioUID:         true,
+	}
+	for _, ts := range AllTransferSyntaxUIDs() {
+		if rtv[ts] {
+			if negotiated[ts] {
+				t.Errorf("%s is for DICOM-RTV and is not sent in a C-STORE", ts)
+			}
+			continue
+		}
+		if !negotiated[ts] {
+			t.Errorf("%s is not negotiated, so a store built on AllTransferSyntaxes refuses it", ts)
+		}
+	}
+}

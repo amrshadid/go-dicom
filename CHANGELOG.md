@@ -454,6 +454,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an association as the SCP opens its own, from an `OutboundTarget`.
 
 ### Changed
+- **Every encapsulated syntax is negotiated by `AllTransferSyntaxes()`:** MPEG-2
+  Main Profile Fragmentable (`.100.1`) and the three JPEG XL syntaxes (`.110`,
+  `.111`, `.112`) were missing, so `storescp`, `qrscp` and a store built on
+  `dcmstore.SupportedTransferSyntaxes()` refused instances in them. It now
+  returns 41. The SMPTE ST 2110 syntaxes stay out: PS3.5 8.2.13 defines them for
+  DICOM-RTV.
 
 - **A send no longer codes pixel data that is already lossy lossily again,**
   even with `JPEGQuality` or `JPEG2000Rate` set: it fails with
