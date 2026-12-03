@@ -28,6 +28,16 @@ type StoreSCUCommand struct {
 	// jpegQuality is the quality to send 8-bit images as JPEG Baseline at,
 	// or 0 to send nothing that way.
 	jpegQuality int
+
+	// -syntax and the parameters of a lossy one, as compress takes them.
+	syntax  string
+	quality int
+	near    int
+	ratio   float64
+	psnr    float64
+	chroma  string
+	// target is -syntax read, nil without it.
+	target *storeTarget
 }
 
 func (c *StoreSCUCommand) Name() string        { return "storescu" }
@@ -41,6 +51,14 @@ func (c *StoreSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.timeout, "timeout", 60, "Connection timeout in seconds")
 	fs.IntVar(&c.jpegQuality, "jpeg-quality", 0,
 		"Send uncompressed 8-bit images as JPEG Baseline at this quality, 1 to 100, when the peer accepts it. Lossy; the SOP Instance UID is kept")
+	fs.StringVar(&c.syntax, "syntax", "",
+		"Send images in this transfer syntax when the peer accepts it: a name compress -syntax takes ("+targetNames()+
+			"), "+nativeTargetNames+", or a UID. Others go as they are")
+	fs.IntVar(&c.quality, "quality", 0, "With -syntax jpeg or jpeg-extended, which are lossy: quality from 1 to 100")
+	fs.IntVar(&c.near, "near", 0, "With -syntax jpeg-ls-near: the error allowed on each sample, 0 to 255 (0 is lossless)")
+	fs.Float64Var(&c.ratio, "ratio", 0, "With -syntax jpeg2000-lossy or htj2k-lossy: the compression ratio to meet, such as 10")
+	fs.Float64Var(&c.psnr, "psnr", 0, "With -syntax jpeg2000-lossy or htj2k-lossy: the PSNR to meet, in decibels, such as 45")
+	fs.StringVar(&c.chroma, "chroma", "", "With -syntax jpeg: 422 halves color resolution across (YBR_FULL_422); 444, the default, keeps it")
 }
 
 func (c *StoreSCUCommand) Execute(args []string) error {
@@ -63,6 +81,9 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 
 	if c.jpegQuality < 0 || c.jpegQuality > 100 {
 		return fmt.Errorf("-jpeg-quality runs from 1 to 100, got %d", c.jpegQuality)
+	}
+	if c.target, err = c.readTarget(fs); err != nil {
+		return err
 	}
 
 	if fs.NArg() < 2 {
@@ -91,7 +112,11 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
 
-	for _, batch := range planStoreBatches(readable, c.jpegQuality > 0) {
+	batches := planStoreBatches(readable, c.jpegQuality > 0)
+	if c.target != nil {
+		batches = planStoreOffer(readable, c.target.uid, func(f storeFile) bool { return f.syntax != c.target.uid })
+	}
+	for _, batch := range batches {
 		s, f := c.sendBatch(ctx, address, batch)
 		sent += s
 		failed += f
@@ -147,6 +172,9 @@ func (c *StoreSCUCommand) sendBatch(ctx context.Context, address string, batch s
 		fmt.Printf("Sending: %s\n", sf.path)
 		if c.jpegQuality > 0 && isNativeSyntax(sf.syntax) {
 			c.compressForPeer(scu, ds, sf)
+		}
+		if c.target != nil && sf.syntax != c.target.uid {
+			ds = c.target.convertForPeer(scu, ds, sf)
 		}
 		if err := scu.Store(ctx, ds); err != nil {
 			fmt.Fprintf(os.Stderr, "C-STORE failed for %s: %v\n", sf.path, err)
@@ -272,6 +300,16 @@ type storeBatch struct {
 // Baseline alone, so that whether the peer takes it is known before a file
 // is compressed for it.
 func planStoreBatches(files []storeFile, jpeg bool) []storeBatch {
+	if !jpeg {
+		return planStoreOffer(files, "", nil)
+	}
+	return planStoreOffer(files, network.JPEGBaselineUID, func(f storeFile) bool { return isNativeSyntax(f.syntax) })
+}
+
+// planStoreOffer is planStoreBatches with offer, when not empty, proposed
+// alone in a context of its own for the class of each file offerFor
+// chooses: JPEG Baseline for -jpeg-quality, the -syntax target for -syntax.
+func planStoreOffer(files []storeFile, offer string, offerFor func(storeFile) bool) []storeBatch {
 	type key struct{ class, syntax string }
 	var keys []key
 	byKey := map[key][]storeFile{}
@@ -281,7 +319,7 @@ func planStoreBatches(files []storeFile, jpeg bool) []storeBatch {
 			keys = append(keys, k)
 		}
 		byKey[k] = append(byKey[k], f)
-		if jk := (key{f.sopClass, network.JPEGBaselineUID}); jpeg && isNativeSyntax(f.syntax) {
+		if jk := (key{f.sopClass, offer}); offer != "" && offerFor(f) {
 			if _, seen := byKey[jk]; !seen {
 				keys = append(keys, jk)
 				byKey[jk] = nil
@@ -295,9 +333,9 @@ func planStoreBatches(files []storeFile, jpeg bool) []storeBatch {
 		var batch storeBatch
 		for i, k := range keys[start:end] {
 			syntaxes := []string{k.syntax}
-			// A context with no file of its own is the JPEG Baseline offer.
+			// A context with no file of its own is the offer, alone.
 			for _, s := range []string{network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID} {
-				if s != k.syntax && (len(byKey[k]) > 0 || !jpeg) {
+				if s != k.syntax && (len(byKey[k]) > 0 || offer == "") {
 					syntaxes = append(syntaxes, s)
 				}
 			}
