@@ -1,6 +1,7 @@
 // Copyright 2026 Go DICOM authors. See LICENSE file for details.
 
-// Package jpegxl is a pure Go JPEG XL decoder (ISO/IEC 18181-1 codestream,
+// Package jpegxl is a pure Go JPEG XL decoder, and lossless encoder
+// (ISO/IEC 18181-1 codestream,
 // ISO/IEC 18181-2 container), written for DICOM's JPEG XL transfer syntaxes
 // (PS3.5 §8.2.15 and §A.4.12): 1.2.840.10008.1.2.4.110 (JPEG XL Lossless),
 // .111 (JPEG XL JPEG Recompression) and .112 (JPEG XL).
@@ -8,6 +9,12 @@
 // Decode takes a bare codestream or a container and returns integer samples,
 // one plane per channel; DecodeConfig reads the header alone, so a caller
 // can check the dimensions against what it expects before decoding.
+//
+// EncodeLossless writes a bare codestream in Modular mode, gray or RGB at 1
+// to 16 bits per sample, that Decode and libjxl's djxl both return exactly:
+// the gradient predictor, the RCT (YCoCg) for RGB, prefix codes, runs of a
+// repeated value as LZ77 copies, and a frame larger than 256 by 256 coded
+// group by group.
 //
 // # What is decoded
 //
