@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -23,10 +24,10 @@ import (
 // PROGRESS, and made COMPLETED or CANCELED by that performer alone, the
 // Transaction UID proving it is the one (CC.1.1).
 //
-// The library's SCU has no UPS call of its own; the command is built on its
-// N-CREATE, N-SET, N-GET, N-ACTION and C-FIND. Watch is not here: a
-// subscription is only of use to a system that receives the event reports,
-// and no command receives them.
+// It is built on the SCU's N-CREATE, N-SET, N-GET, N-ACTION and C-FIND.
+// -watch is UPS Watch: it subscribes and prints each event report until
+// interrupted, receiving them on its own association, as an SCP may send
+// them, and with -port on associations the SCP opens to it as well.
 type UPSSCUCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
@@ -45,12 +46,24 @@ type UPSSCUCommand struct {
 	patientName, patientID string
 	label, priority, start string
 	state, reason          string
+
+	attrs        upsTagList
+	watch        string
+	deletionLock bool
+	maxEvents    int
+	port         int
+
+	// What -watch has printed, and how it is stopped once -max-events is
+	// reached. Events can arrive on two associations at once.
+	watchMu   sync.Mutex
+	watchSeen int
+	watchStop context.CancelFunc
 }
 
 func (c *UPSSCUCommand) Name() string { return "upsscu" }
 
 func (c *UPSSCUCommand) Description() string {
-	return "DICOM Unified Procedure Step SCU (N-CREATE, N-SET, N-GET, N-ACTION, C-FIND)"
+	return "DICOM Unified Procedure Step SCU (N-CREATE, N-SET, N-GET, N-ACTION, C-FIND, N-EVENT-REPORT)"
 }
 
 func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
@@ -63,7 +76,15 @@ func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 
 	fs.BoolVar(&c.create, "create", false, "N-CREATE a step, SCHEDULED (UPS Push)")
 	fs.BoolVar(&c.query, "query", false, "C-FIND steps (UPS Query); -patient-id, -state and -json are the keys")
-	fs.StringVar(&c.get, "get", "", "N-GET every attribute of the step with this UID (UPS Pull)")
+	fs.StringVar(&c.get, "get", "", "N-GET the attributes of the step with this UID (UPS Pull): every one, or those -attrs names")
+	fs.Var(&c.attrs, "attrs", "With -get: the attributes to ask for, as tags or keywords separated by commas, "+
+		"such as 0074,1000,0010,0010 or ProcedureStepState,PatientName (repeatable)")
+	fs.StringVar(&c.watch, "watch", "",
+		"Subscribe to the step with this UID, or to every step with 'global' (UPS Watch), and print each event report until interrupted")
+	fs.BoolVar(&c.deletionLock, "deletion-lock", false, "With -watch: ask the SCP to keep finished steps until unsubscribed")
+	fs.IntVar(&c.maxEvents, "max-events", 0, "With -watch: stop after this many event reports (0: until interrupted)")
+	fs.IntVar(&c.port, "port", 0,
+		"With -watch: also receive event reports on associations the SCP opens to this port, under the -aet title (0: only on this association)")
 	fs.StringVar(&c.claim, "claim", "", "Set the step with this UID IN PROGRESS; prints the Transaction UID (generated unless -transaction)")
 	fs.StringVar(&c.set, "set", "", "N-SET the step with this UID to the -json attributes; needs -transaction")
 	fs.StringVar(&c.complete, "complete", "", "Set the step with this UID COMPLETED; needs -transaction")
@@ -72,7 +93,8 @@ func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.transaction, "transaction", "", "The Transaction UID the step was claimed with")
 	fs.StringVar(&c.uid, "uid", "", "With -create: the new step's SOP Instance UID (generated if empty)")
 	fs.StringVar(&c.jsonFile, "json", "",
-		"A DICOM JSON object: with -create, -set and -query, its attributes are added to what the other flags give, replacing any with the same tag")
+		"A DICOM JSON object: with -create, -set and -query, its attributes are added to what the other flags give, replacing any with the same tag; "+
+			"with -watch global, they are the keys a step must match (a Filtered Global Subscription)")
 
 	fs.StringVar(&c.patientName, "patient-name", "", "With -create or -query: Patient's Name")
 	fs.StringVar(&c.patientID, "patient-id", "", "With -create or -query: Patient ID")
@@ -100,13 +122,14 @@ func (c *UPSSCUCommand) action() (upsAction, error) {
 	for _, a := range []upsAction{
 		{"get", c.get}, {"claim", c.claim}, {"set", c.set},
 		{"complete", c.complete}, {"cancel", c.cancel}, {"request-cancel", c.requestCancel},
+		{"watch", c.watch},
 	} {
 		if a.uid != "" {
 			chosen = append(chosen, a)
 		}
 	}
 	if len(chosen) != 1 {
-		return upsAction{}, errors.New("give one of -create, -query, -get, -claim, -set, -complete, -cancel and -request-cancel")
+		return upsAction{}, errors.New("give one of -create, -query, -get, -claim, -set, -complete, -cancel, -request-cancel and -watch")
 	}
 	a := chosen[0]
 	switch a.name {
@@ -126,6 +149,20 @@ func (c *UPSSCUCommand) action() (upsAction, error) {
 	if c.uid != "" && a.name != "create" {
 		return a, errors.New("-uid names the step -create makes")
 	}
+	if len(c.attrs) > 0 && a.name != "get" {
+		return a, errors.New("-attrs names what -get asks for")
+	}
+	if a.name != "watch" && (c.deletionLock || c.maxEvents != 0 || c.port != 0) {
+		return a, errors.New("-deletion-lock, -max-events and -port are for -watch")
+	}
+	if a.name == "watch" {
+		if c.maxEvents < 0 {
+			return a, errors.New("-max-events is a count, 0 for no limit")
+		}
+		if c.jsonFile != "" && a.uid != "global" {
+			return a, errors.New("-json with -watch gives the keys of a filtered subscription, which is to every step: use -watch global")
+		}
+	}
 	return a, nil
 }
 
@@ -140,7 +177,7 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return errors.New("usage: upsscu [options] -create|-query|-get UID|-claim UID|-set UID|-complete UID|-cancel UID|-request-cancel UID host:port")
+		return errors.New("usage: upsscu [options] -create|-query|-get UID|-claim UID|-set UID|-complete UID|-cancel UID|-request-cancel UID|-watch UID|global host:port")
 	}
 	act, err := c.action()
 	if err != nil {
@@ -159,8 +196,12 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
 		TLS: tlsCfg, Events: events, CallingAE: c.callingAE, CalledAE: c.calledAE, Address: address,
-		Network: network.NetworkConfig{NetworkTimeout: time.Duration(c.timeout) * time.Second},
+		Network:    network.NetworkConfig{NetworkTimeout: time.Duration(c.timeout) * time.Second},
+		OnUPSEvent: c.printEvent,
 	})
+	if act.name == "watch" {
+		return c.runWatch(scu, address, act.uid, ds)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
 
@@ -207,7 +248,7 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 		code, returned = resp.Status, resp.DataSet
 	case "get":
 		operation = "N-GET"
-		resp, err := scu.NGet(ctx, sopClass, act.uid)
+		resp, err := scu.NGetAttributes(ctx, sopClass, act.uid, c.attrs)
 		if err != nil {
 			return fmt.Errorf("N-GET failed: %w", err)
 		}
@@ -287,6 +328,10 @@ func (c *UPSSCUCommand) dataSet(act upsAction, now time.Time) (*dataset.Dataset,
 	switch act.name {
 	case "get":
 		return nil, nil
+	case "watch":
+		if c.jsonFile == "" {
+			return nil, nil
+		}
 	case "create":
 		start := c.start
 		if start == "" {
@@ -362,7 +407,7 @@ func (c *UPSSCUCommand) dataSet(act upsAction, now time.Time) (*dataset.Dataset,
 	}
 	if c.jsonFile != "" {
 		switch act.name {
-		case "create", "set", "query":
+		case "create", "set", "query", "watch":
 		default:
 			return nil, fmt.Errorf("-json is for -create, -set and -query, not -%s", act.name)
 		}
