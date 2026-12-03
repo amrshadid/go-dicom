@@ -174,7 +174,7 @@ Type 1C or 2C attribute whose condition is prose, and a macro included under
 a condition, are each reported as `NotChecked`, with the condition, never
 passed. So is a condition in a sequence item that names an attribute outside
 the item, and one testing "a Value" of an attribute holding several. Also
-reported as not checked: repeating groups such as (60xx,eeee), the functional
+reported as not checked: the functional
 groups of Enhanced MR Color Image, whose Functional Group Macros table is
 another IOD's, and SR content nested deeper than twelve levels.
 

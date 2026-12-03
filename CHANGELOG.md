@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Native DICOM Model (PS3.19 Annex A), read and written:**
+  `dataset.ToDICOMXML`, `ToDICOMXMLWithOptions`, `WriteDICOMXML`,
+  `FromDICOMXML` and `FromDICOMXMLWithOptions`, with `DICOMXMLOptions`,
+  `DICOMXMLReadOptions` and `DICOMXMLBulkData`. Every VR, person name
+  components, sequences, private creators, InlineBinary and BulkData (uri or
+  uuid, fetched on read through a callback), text converted to UTF-8 from the
+  Specific Character Set, and documents in an ISO-8859 XML encoding. On the
+  command line, `go-dicom convert --format dicom-xml`, and `go-dicom create`
+  from a `.xml` file (`-from xml`), with `-syntax` and `-bulk-dir` as for DICOM
+  JSON.
+- **`validate` checks overlay groups:** each even group 6000 to 601E against
+  Overlay Plane, and against Multi-frame Overlay, Overlay Activation and the US
+  overlay subtype when it uses them, its findings named by its own tag, such as
+  (6002,0010). The "repeating groups not checked" finding is gone, and an odd,
+  private 60xx group no longer counts as an overlay.
+
 - **Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is read and
   written:** `compress.DeflateFrame` and `InflateFrame`,
   `Dataset.CompressDeflatedImageFrameInPlace`, a thirteenth entry in

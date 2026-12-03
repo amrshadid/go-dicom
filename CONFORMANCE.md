@@ -1458,7 +1458,11 @@ table are checked against it: usage, where a macro may be, one per-frame
 item for each frame, and each macro's attributes.
 Any other condition is prose, and a Conditional module, an absent Type 1C or
 2C attribute and a macro included under a condition whose condition is prose
-are reported as not checked. Repeating groups (60xx), context groups (PS3.16), rules
+are reported as not checked. Each overlay group (6000 to 601E, even) is
+checked on its own against Overlay Plane, and against Multi-frame Overlay,
+Overlay Activation and the US overlay subtype when it holds one of their
+attributes, its findings named by the group's own tag; odd 60xx groups are
+private and not checked. Context groups (PS3.16), rules
 between attributes and attributes the IOD does not name are not checked.
 
 It has not been compared with another validator: neither `dciodvfy`

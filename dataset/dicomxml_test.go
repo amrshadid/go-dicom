@@ -386,6 +386,8 @@ func TestADocumentThatIsNotTheNativeDICOMModelIsRefused(t *testing.T) {
 		`<NativeDicomModel><DicomAttribute tag="0010" vr="PN"/></NativeDicomModel>`,
 		`<NativeDicomModel><DicomAttribute tag="00280010" vr="US"><Value number="1">sixty</Value></DicomAttribute></NativeDicomModel>`,
 		`<NativeDicomModel><DicomAttribute tag="00280010" vr="US"><Value number="99999999">1</Value></DicomAttribute></NativeDicomModel>`,
+		// Far enough past its one value to cost a thousand times its size.
+		`<NativeDicomModel><DicomAttribute tag="00100020" vr="LO"><Value number="65536">A</Value></DicomAttribute></NativeDicomModel>`,
 	} {
 		if err := dataset.NewDataset().FromDICOMXML([]byte(doc)); err == nil {
 			t.Errorf("read without an error: %s", doc)

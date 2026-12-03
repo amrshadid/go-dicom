@@ -108,7 +108,7 @@
 // dictionary), PS3.7 (message exchange), PS3.8 (network communication),
 // PS3.10 (media storage and the file format), PS3.15 (security profiles), and
 // from PS3.18 the DICOM JSON Model and DICOMweb (QIDO-RS, WADO-RS and
-// STOW-RS).
+// STOW-RS), and from PS3.19 the Native DICOM Model.
 //
 // Known gaps are listed in Section 8 of CONFORMANCE.md and the Limitations
 // section of the README rather than left implicit. The most significant:

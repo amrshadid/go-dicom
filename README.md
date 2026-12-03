@@ -308,6 +308,8 @@ go build -o go-dicom .
 ./go-dicom decompress ct-jls.dcm ct.dcm                  # Native pixel data again
 ./go-dicom convert scan.dcm scan.json --format dicom-json   # DICOM JSON (PS3.18 Annex F), sequences and binary values included
 ./go-dicom create scan.json copy.dcm                         # ...and back; also from a PNG or JPEG, or a PDF
+./go-dicom convert scan.dcm scan.xml --format dicom-xml     # The Native DICOM Model (PS3.19 Annex A), dcm2xml's native XML
+./go-dicom create scan.xml copy.dcm                          # ...and back
 ./go-dicom create study.json instances/                         # DICOM JSON array (a WADO-RS metadata response): one file each, by SOP Instance UID
 ./go-dicom create -template ct.dcm report.pdf report.dcm     # An Encapsulated PDF in the CT's study
 ./go-dicom anonymize study/ clean/    # De-identify a file or a directory (PS3.15 Annex E)
@@ -665,6 +667,7 @@ scp.SetHandler(&network.StorageHandler{
 | DICOM PS3.8 - Network Communication (Upper Layer) | Supported |
 | DICOM PS3.10 - Media Storage and File Format | Supported |
 | DICOM PS3.15 - Security (TLS, de-identification) | Supported — the Basic Profile covers every attribute in Table E.1-1, verified to leave none of them unchanged across pydicom's corpus |
+| Native DICOM Model (Part 19, XML) | Supported — `dataset.ToDICOMXML`, `WriteDICOMXML`, `FromDICOMXML`: every VR, person name components, sequences, private creators, InlineBinary and BulkData (uri or uuid), text converted to UTF-8 from the Specific Character Set, and documents in an ISO-8859 XML encoding read. Base64 binary is little endian, as in DICOM JSON (dcmtk 3.7.0 writes OW big endian). Checked against dcm2xml 3.7.0 and the PS3.19 A.1.6 schema on 195 files |
 | DICOM JSON Model (Part 18) | Supported — `dataset.ToDICOMJSON`, `FromDICOMJSON`, verified against pydicom's `to_json` across its corpus. `filereader/attributes.DICOMJSON` writes the same document, byte for byte, from a file's elements without linking `dataset` or the codecs, and gives a `BulkDataURI` for the values a caller chooses. A private attribute whose VR the file does not state takes GDCM's, resolved through the file's own private creator, and is UN with its value as InlineBinary when that is unknown or does not fit |
 | ISO 2022 - Character set escape sequences | Supported |
 

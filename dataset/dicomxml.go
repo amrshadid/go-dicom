@@ -250,8 +250,10 @@ type xmlBulkData struct {
 // maxValueNumberGap is how far past the values present a Value's number may
 // point. An empty value is written as a Value with no text, but a reader of
 // a missing number has to fill the gap with empty ones, and a number of a
-// billion would have it make a billion.
-const maxValueNumberGap = 1 << 16
+// billion would have it make a billion. The gap is small because it is paid
+// for every element: a document of many short elements each numbered far
+// past its one value would otherwise cost a thousand times its size.
+const maxValueNumberGap = 64
 
 // fromDICOMXML reads the attributes of one data set, top level or item, and
 // relabels a declaration the item carries; only the top level adds one.
@@ -445,7 +447,7 @@ func inOrder(values []numbered) ([]string, error) {
 		}
 		highest = max(highest, values[i].number)
 	}
-	if highest > len(values)+maxValueNumberGap {
+	if highest > 2*len(values)+maxValueNumberGap {
 		return nil, fmt.Errorf("a value numbered %d among %d values", highest, len(values))
 	}
 	out := make([]string, highest)
