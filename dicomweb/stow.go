@@ -363,6 +363,15 @@ func encodeFile(ds *dataset.Dataset) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
+	return encodeFileIn(ds, filewriter.StorageTransferSyntax(ds))
+}
+
+// encodeFileIn writes a data set as a DICOM Part 10 file in the transfer
+// syntax given, which for encapsulated pixel data must be the data set's own.
+func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("no data set")
+	}
 	sopClass, sopInstance := text(ds, tag.New(0x0008, 0x0016)), text(ds, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
 		return nil, fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
@@ -372,7 +381,7 @@ func encodeFile(ds *dataset.Dataset) ([]byte, error) {
 	writer.SetFileMetaInfo(&filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: sopInstance,
-		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
+		TransferSyntaxUID:          syntax,
 	})
 	if err := writer.AddDataElements(filewriter.ElementsFromDataset(ds)); err != nil {
 		return nil, err

@@ -113,7 +113,10 @@ func TestRetrieveAccept(t *testing.T) {
 		{"the default syntax, which the files are in", study, acceptDICOM, http.StatusOK, false},
 		{"the stored syntax by name", study, acceptDICOM + "; transfer-syntax=" + syntaxExplicitLE, http.StatusOK, false},
 		{"as stored", study, acceptDICOM + "; transfer-syntax=*", http.StatusOK, false},
-		{"a syntax the files are not in", study, acceptDICOM + "; transfer-syntax=" + syntaxJPEGLossless, http.StatusNotAcceptable, false},
+		// Transcoded: nothing is lost.
+		{"a lossless syntax the files are not in", study, acceptDICOM + "; transfer-syntax=" + syntaxJPEGLossless, http.StatusOK, false},
+		// A lossy copy would be a new instance, with a UID of its own.
+		{"a lossy syntax the files are not in", study, acceptDICOM + "; transfer-syntax=" + syntaxJPEGBaseline, http.StatusNotAcceptable, false},
 		{"another media type", study, `multipart/related; type="application/octet-stream"`, http.StatusNotAcceptable, false},
 		{"a page", study, "text/html", http.StatusNotAcceptable, false},
 		{"several instances as one file", study, "application/dicom", http.StatusNotAcceptable, false},

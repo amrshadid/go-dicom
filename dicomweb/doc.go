@@ -106,10 +106,14 @@
 // type="application/dicom". With transfer-syntax=*, or a request that
 // accepts anything, each instance is the file the archive holds, byte for
 // byte. A request that names no transfer syntax asks for Explicit VR Little
-// Endian, and an instance held compressed is decoded for it. Any other
-// syntax is served only to the instances already in it. /metadata returns
-// the instances as DICOM JSON with Pixel Data and other bulk values named
-// and not carried.
+// Endian, and an instance held compressed is decoded for it. Another native
+// syntax, or a lossless compressed one the library codes, is made with
+// dataset.Dataset.Transcode; a lossy syntax is served only to the instances
+// already in it, since a lossy copy would need a new SOP Instance UID, and
+// an instance held lossy is not coded again into a compressed syntax.
+// [ChooseInstances] makes the same choice for a server of one's own.
+// /metadata returns the instances as DICOM JSON with Pixel Data and other
+// bulk values named and not carried.
 //
 // Frames of an instance, …/instances/{instance}/frames/1,2, come one part a
 // frame in the order asked. A request that says nothing gets them
