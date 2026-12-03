@@ -3,6 +3,8 @@ package network
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -215,4 +217,124 @@ func TestCommitmentRefusalCarriesItsComment(t *testing.T) {
 	if resp.Status != 0x0213 || resp.Detail.ErrorComment != "the archive is full" {
 		t.Errorf("refusal: 0x%04X %q, want 0x0213 with its comment", resp.Status, resp.Detail.ErrorComment)
 	}
+}
+
+// TestReleaseEndsTheWait: a reporter released after the handler returned
+// gives the association back at once, though the wait is long; the requestor's
+// next request is served, and a Report after it fails as not reported.
+func TestReleaseEndsTheWait(t *testing.T) {
+	h := &laterCommit{reporters: make(chan *StorageCommitmentReporter, 1)}
+	scu, ctx := startLaterCommit(t, h, 20*time.Second)
+	defer func() { _ = scu.Release(ctx) }()
+	requestLater(t, ctx, scu)
+	reporter := <-h.reporters
+	reporter.Release()
+	start := time.Now()
+	if err := scu.Echo(ctx); err != nil {
+		t.Fatalf("C-ECHO after the release: %v", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the C-ECHO after the release took %v; the wait was not ended", took)
+	}
+	if err := reporter.Report(ctx, &StorageCommitmentResult{}); !errors.Is(err, ErrStorageCommitmentNotReported) {
+		t.Errorf("Report after Release: %v, want ErrStorageCommitmentNotReported", err)
+	}
+	reporter.Release() // again, and on nil: nothing happens
+	(*StorageCommitmentReporter)(nil).Release()
+}
+
+// releasingCommit takes the reporter, releases it within the handler, and
+// returns a Deferred result.
+type releasingCommit struct {
+	BaseHandler
+	reporter *StorageCommitmentReporter
+}
+
+func (h *releasingCommit) HandleStorageCommitment(ctx context.Context, _ *StorageCommitmentRequest) (*StorageCommitmentResult, error) {
+	h.reporter = StorageCommitmentReporterFromContext(ctx)
+	h.reporter.Release()
+	return &StorageCommitmentResult{Deferred: true}, nil
+}
+
+// TestReleaseWithinTheHandler: a handler that takes the reporter and releases
+// it before returning holds nothing: the next request is served at once.
+func TestReleaseWithinTheHandler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h := &releasingCommit{}
+	server, err := StartServer(ctx, SCPConfig{AETitle: "COMMIT_SCP", Port: 0, BindAddress: "127.0.0.1",
+		StorageCommitmentReportWait: 20 * time.Second}, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	scu := NewSCU(SCUConfig{CallingAE: "COMMIT_SCU", CalledAE: "COMMIT_SCP", Address: server.Addr()})
+	if err := scu.Associate(ctx, []PresentationContextItem{
+		{ID: 1, AbstractSyntax: StorageCommitmentPushModelUID, TransferSyntaxes: DefaultTransferSyntaxes()},
+		{ID: 3, AbstractSyntax: VerificationSOPClassUID, TransferSyntaxes: DefaultTransferSyntaxes()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = scu.Release(ctx) }()
+	requestLater(t, ctx, scu)
+	start := time.Now()
+	if err := scu.Echo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the C-ECHO took %v after a release within the handler", took)
+	}
+	if err := h.reporter.Report(ctx, &StorageCommitmentResult{}); !errors.Is(err, ErrStorageCommitmentNotReported) {
+		t.Errorf("Report after Release: %v, want ErrStorageCommitmentNotReported", err)
+	}
+}
+
+// TestReportStorageCommitmentErrorsAreTyped: a report that cannot be
+// delivered fails with a *StorageCommitmentReportError naming the stage, the
+// requestor and the transaction, through which the *PDUError of before is
+// still found, and whose stage phrase holds neither.
+func TestReportStorageCommitmentErrorsAreTyped(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	closed := freePortAddr(t)
+	scp := NewSCP(SCPConfig{AETitle: "COMMIT_SCP", CommitmentRequestors: map[string]string{"GONE": closed}})
+	result := &StorageCommitmentResult{TransactionUID: laterTransaction, Successful: instanceRefs("1.2.3.1")}
+	for _, c := range []struct {
+		requestor string
+		stage     StorageCommitmentReportStage
+	}{
+		{"NOBODY", StorageCommitmentReportUnreachable},
+		{"GONE", StorageCommitmentReportNotAssociated},
+	} {
+		err := scp.ReportStorageCommitment(ctx, c.requestor, result)
+		var typed *StorageCommitmentReportError
+		if !errors.As(err, &typed) {
+			t.Fatalf("%s: %v (%T), want a *StorageCommitmentReportError", c.requestor, err, err)
+		}
+		if typed.Stage != c.stage || typed.RequestorAE != c.requestor || typed.TransactionUID != laterTransaction {
+			t.Errorf("%s: stage %v, requestor %q, transaction %q", c.requestor, typed.Stage, typed.RequestorAE, typed.TransactionUID)
+		}
+		var pdu *PDUError
+		if !errors.As(err, &pdu) {
+			t.Errorf("%s: the *PDUError is no longer found in %v", c.requestor, err)
+		}
+		if phrase := typed.Stage.String(); strings.Contains(phrase, laterTransaction) || strings.Contains(phrase, c.requestor) {
+			t.Errorf("%s: the stage phrase %q names the request", c.requestor, phrase)
+		}
+	}
+	if err := scp.ReportStorageCommitment(ctx, "NOBODY", nil); err == nil {
+		t.Error("a nil result was reported")
+	}
+}
+
+// freePortAddr is an address on which nothing listens.
+func freePortAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
 }

@@ -30,8 +30,8 @@ var ErrStorageCommitmentNotReported = errors.New("the storage commitment result 
 // context with StorageCommitmentReporterFromContext and returns a result
 // marked Deferred. The N-ACTION-RSP then goes at once, and the association is
 // held open for the report: until Report delivers it, the requestor ends the
-// association, or SCPConfig.StorageCommitmentReportWait passes. Requests the
-// requestor sends meanwhile are served after the wait. A handler that does
+// association, Release is called, or SCPConfig.StorageCommitmentReportWait
+// passes. Requests the requestor sends meanwhile are served after the wait. A handler that does
 // not take the reporter is served as before: a Deferred result is left to
 // SCP.ReportStorageCommitment on a new association.
 type StorageCommitmentReporter struct {
@@ -126,6 +126,29 @@ func (r *StorageCommitmentReporter) Report(ctx context.Context, result *StorageC
 	}
 }
 
+// Release gives the association back without a report: a handler that took
+// the reporter and then finds it will not report on this association, such as
+// one whose sender has gone, ends the wait at once instead of holding the
+// requestor's association until SCPConfig.StorageCommitmentReportWait passes.
+// Requests the requestor sent meanwhile are then served. A Report after it
+// returns an error matching ErrStorageCommitmentNotReported, and the result
+// may still go on a new association with SCP.ReportStorageCommitment.
+//
+// It may be called from the handler or after it returns. It does nothing once
+// the result has been reported or the wait has ended, and on a nil reporter.
+func (r *StorageCommitmentReporter) Release() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.used || r.ended {
+		return
+	}
+	r.ended, r.endErr = true, notReported("it was released")
+	close(r.done)
+}
+
 // end closes the wait: a Report from then on returns err.
 func (r *StorageCommitmentReporter) end(err error) {
 	r.mu.Lock()
@@ -193,6 +216,9 @@ func (s *SCP) awaitCommitmentReport(ctx context.Context, assoc *Association, ctx
 	case <-watcher.lost:
 		watcher.finish()
 		r.end(notReported("the requestor ended the association"))
+	case <-r.done:
+		// Released: the wait is over and the association serves again.
+		watcher.finish()
 	case <-timer.C:
 		watcher.finish()
 		r.end(notReported(fmt.Sprintf("no report within %v", wait)))

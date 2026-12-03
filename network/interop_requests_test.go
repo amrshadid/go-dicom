@@ -66,6 +66,10 @@ time.sleep(120)
 	if !errors.As(err, &refused) || refused.Status != 0x0110 {
 		t.Fatalf("a report answered 0110 returned %v, want a *StatusError with 0x0110", err)
 	}
+	var typed *network.StorageCommitmentReportError
+	if !errors.As(err, &typed) || typed.Stage != network.StorageCommitmentReportRefused {
+		t.Errorf("a refused report returned %v, want a *StorageCommitmentReportError at the refused stage", err)
+	}
 
 	lines := collectLines(t, record, 2)
 	for _, line := range lines {

@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -481,7 +482,79 @@ func (s *SCU) ReceiveStorageCommitmentResult(ctx context.Context) (*StorageCommi
 //
 // The Transaction UID must be the one from the request. It is the only thing
 // tying this result to it, and the requestor has no other way to match them.
+//
+// An error once the result has been checked is a *StorageCommitmentReportError,
+// whose Stage says where the report failed and whose Err is the cause, so that
+// a caller can record or act on them without its text, which names the
+// requestor and the Transaction UID.
 func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
+	result *StorageCommitmentResult) error {
+	err := s.reportStorageCommitment(ctx, requestorAE, result)
+	var stage *StorageCommitmentReportError
+	if errors.As(err, &stage) {
+		stage.RequestorAE = requestorAE
+		stage.TransactionUID = result.TransactionUID
+	}
+	return err
+}
+
+// StorageCommitmentReportStage is where SCP.ReportStorageCommitment failed.
+type StorageCommitmentReportStage int
+
+const (
+	// StorageCommitmentReportUnreachable: no way to reach the requestor is
+	// configured or resolved.
+	StorageCommitmentReportUnreachable StorageCommitmentReportStage = iota + 1
+	// StorageCommitmentReportNotAssociated: the association with the
+	// requestor could not be made.
+	StorageCommitmentReportNotAssociated
+	// StorageCommitmentReportNotSent: the N-EVENT-REPORT could not be sent,
+	// or its answer was not read.
+	StorageCommitmentReportNotSent
+	// StorageCommitmentReportRefused: the requestor answered with a failure
+	// status; Err is a *StatusError carrying it.
+	StorageCommitmentReportRefused
+)
+
+// String is a fixed phrase for the stage, which holds nothing of the request.
+func (s StorageCommitmentReportStage) String() string {
+	switch s {
+	case StorageCommitmentReportUnreachable:
+		return "requestor unreachable"
+	case StorageCommitmentReportNotAssociated:
+		return "association failed"
+	case StorageCommitmentReportNotSent:
+		return "report not sent"
+	case StorageCommitmentReportRefused:
+		return "report refused"
+	}
+	return "unknown"
+}
+
+// StorageCommitmentReportError is the error of SCP.ReportStorageCommitment
+// once the result has been checked: where it failed, the cause, and which
+// report it was. Its text is the cause's, which names the requestor and the
+// Transaction UID; Stage.String and Err without them are for a caller that
+// records errors without identifiers. errors.As and errors.Is see through it
+// to the cause, a *PDUError or a *StatusError as before.
+type StorageCommitmentReportError struct {
+	Stage          StorageCommitmentReportStage
+	RequestorAE    string
+	TransactionUID string
+	// Err is the cause. For StorageCommitmentReportRefused it wraps a
+	// *StatusError with the requestor's status.
+	Err error
+}
+
+func (e *StorageCommitmentReportError) Error() string { return e.Err.Error() }
+
+func (e *StorageCommitmentReportError) Unwrap() error { return e.Err }
+
+func reportFailed(stage StorageCommitmentReportStage, err error) error {
+	return &StorageCommitmentReportError{Stage: stage, Err: err}
+}
+
+func (s *SCP) reportStorageCommitment(ctx context.Context, requestorAE string,
 	result *StorageCommitmentResult) error {
 
 	if result == nil {
@@ -494,10 +567,10 @@ func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
 
 	target, err := s.config.resolveOutbound(ctx, OutboundCommitment, requestorAE)
 	if err != nil {
-		return NewPDUErrorf("STORAGE_COMMITMENT",
+		return reportFailed(StorageCommitmentReportUnreachable, NewPDUErrorf("STORAGE_COMMITMENT",
 			"no way known to reach requestor %q (%v); set SCPConfig.CommitmentRequestors, "+
 				"ResolveCommitmentRequestor or ResolveOutbound so a deferred result can be delivered",
-			requestorAE, err)
+			requestorAE, err))
 	}
 
 	// The archive initiates this association but stays the SCP of Storage
@@ -510,21 +583,21 @@ func (s *SCP) ReportStorageCommitment(ctx context.Context, requestorAE string,
 	requestor := NewSCU(config)
 
 	if err := requestor.Associate(ctx, StorageCommitmentPresentationContexts()); err != nil {
-		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"could not associate with requestor %s at %s: %v", requestorAE, target.where(), err)
+		return reportFailed(StorageCommitmentReportNotAssociated, NewPDUErrorf("STORAGE_COMMITMENT",
+			"could not associate with requestor %s at %s: %v", requestorAE, target.where(), err))
 	}
 	defer func() { _ = requestor.Release(ctx) }()
 
 	rsp, err := requestor.SendStorageCommitmentResult(ctx, result)
 	if err != nil {
-		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"failed to report %s to %s: %v", storageCommitmentSummary(result), requestorAE, err)
+		return reportFailed(StorageCommitmentReportNotSent, NewPDUErrorf("STORAGE_COMMITMENT",
+			"failed to report %s to %s: %v", storageCommitmentSummary(result), requestorAE, err))
 	}
 	// A report the requestor refused was not delivered: it does not hold the
 	// result, and the caller must not take it for sent.
 	if rsp.Status != StatusSuccess && !IsWarning(rsp.Status) {
-		return fmt.Errorf("requestor %s refused the report of %s: %w", requestorAE,
-			storageCommitmentSummary(result), NewStatusError(rsp.Status, rsp.Detail.ErrorComment))
+		return reportFailed(StorageCommitmentReportRefused, fmt.Errorf("requestor %s refused the report of %s: %w",
+			requestorAE, storageCommitmentSummary(result), NewStatusError(rsp.Status, rsp.Detail.ErrorComment)))
 	}
 	return nil
 }
