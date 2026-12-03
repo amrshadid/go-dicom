@@ -182,3 +182,34 @@ func BenchmarkCharacterLength(b *testing.B) {
 		}
 	}
 }
+
+// TestDelimitersAreFoundCharacterByCharacter: in a run of JIS X 0208 the
+// delimiter scan steps as CharacterLength does, so a byte from 0x80, one byte
+// there, does not shift the scan onto second bytes. After ESC $ B, 0xFF and
+// LF are a byte each, and the ^ that follows at an odd offset from the run's
+// start is a delimiter; stepping two bytes at a time from the start missed
+// it. A ^ that is the second byte of a character is still not one.
+func TestDelimitersAreFoundCharacterByCharacter(t *testing.T) {
+	pn := NewDelimiterSet('^', '=')
+	for _, c := range []struct {
+		name  string
+		value []byte
+		want  []int
+	}{
+		{"after an invalid byte and LF", []byte("\x1b$B\xff\nA^B"), []int{6}},
+		{"after an invalid byte alone", []byte("\x1b$B\xff^"), []int{4}},
+		{"the second byte of a character", []byte("\x1b$B\x24\x5e\x24\x40"), nil},
+		{"after a whole character", []byte("\x1b$B\x24\x5e^"), []int{5}},
+	} {
+		got := findDelimiters(c.value, pn, "ISO-2022-JP")
+		if len(got) != len(c.want) {
+			t.Errorf("%s: delimiters at %v, want %v", c.name, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%s: delimiters at %v, want %v", c.name, got, c.want)
+			}
+		}
+	}
+}
