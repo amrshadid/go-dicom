@@ -146,6 +146,26 @@ Negotiated by default:
 | SOP Class | UID |
 |---|---|
 | Verification | `1.2.840.10008.1.1` |
+| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others |
+| Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` | |
+| Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
+| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; offered because archives still expose it |
+| Modality Worklist — FIND | `1.2.840.10008.5.1.4.31` | Not proposed by default; pass `BasicWorklistPresentationContexts()`. On the command line, `findscu -worklist` sends the keys of PS3.4 Table K.6-1 with the Scheduled Procedure Step Sequence, and no Query/Retrieve Level; `wlmscp` answers them |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION out, N-EVENT-REPORT in |
+
+`SCU.Find` chooses an information model from what the peer accepted, in the order
+Patient Root, Study Root, Patient/Study Only, Modality Worklist. Use
+`FindWithSOPClass` to name one — the right call whenever more than one was
+negotiated, since these models answer different questions and picking by
+availability is a convenience rather than a substitute for saying what you meant.
+
+### 2.2 SOP classes supported as SCP
+
+Negotiated by default:
+
+| SOP Class | UID |
+|---|---|
+| Verification | `1.2.840.10008.1.1` |
 | CT Image Storage | `1.2.840.10008.5.1.4.1.1.2` |
 | Enhanced CT Image Storage | `1.2.840.10008.5.1.4.1.1.2.1` |
 | MR Image Storage | `1.2.840.10008.5.1.4.1.1.4` |
@@ -180,6 +200,11 @@ modality, date and date range, time range, station AE title, patient name
 with wildcards, universal matching and one that matches nothing. They
 differ on a person's name in another case: `wlmscp` matches `vivaldi*` to
 VIVALDI^ANTONIO and `wlmscpfs` does not.
+
+Until this release the default storage classes were the nine image classes
+CT, Enhanced CT, MR, Enhanced MR, US, Secondary Capture, CR and DX, so a default
+SCP refused PET, NM, RT and the rest at negotiation. A server that should take
+fewer names them in `SCPConfig.AbstractSyntaxes`.
 
 Any other SOP class may be added with `SetSupportedAbstractSyntaxes`. The
 dictionary holds UID constants for far more classes than this list; a constant is

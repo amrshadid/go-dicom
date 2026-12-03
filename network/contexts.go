@@ -3,14 +3,23 @@ package network
 // Pre-built presentation context collections for all DICOM service types.
 // Equivalent to pynetdicom's presentation module collections.
 
-// AllStoragePresentationContexts returns presentation contexts for all storage SOP classes.
+// AllStoragePresentationContexts returns presentation contexts for the first
+// 128 storage SOP classes of AllStorageSOPClassUIDs, the common ones.
+//
+// An association carries at most 128 presentation contexts, since an ID is
+// an odd number from 1 to 255 (PS3.8 9.3.2.2). With more classes than that,
+// the IDs wrapped and repeated, and a peer refused or misread the request.
+// To offer every class, split them over associations, as storescu does.
 func AllStoragePresentationContexts() []PresentationContextItem {
 	uids := AllStorageSOPClassUIDs()
+	if len(uids) > maxPresentationContexts {
+		uids = uids[:maxPresentationContexts]
+	}
 	ts := DefaultTransferSyntaxes()
 	contexts := make([]PresentationContextItem, len(uids))
 	for i, uid := range uids {
 		contexts[i] = PresentationContextItem{
-			ID:               byte((2*i + 1) % 256),
+			ID:               byte(2*i + 1),
 			AbstractSyntax:   uid,
 			TransferSyntaxes: ts,
 		}

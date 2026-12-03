@@ -1830,23 +1830,24 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 	return filtered
 }
 
+// defaultSupportedAbstractSyntaxes is what an SCP accepts when its
+// configuration names nothing: verification, every storage class, query and
+// retrieve, and storage commitment.
+//
+// Storage was CT, MR, US, CR, DX and Secondary Capture alone, so a default
+// archive refused PET, NM, mammography, XA, RT, structured reports, PDFs and
+// every other kind of instance a modality sends, at negotiation, where the
+// reason is easy to miss. Whoever wants fewer names them in
+// SCPConfig.AbstractSyntaxes.
 func defaultSupportedAbstractSyntaxes() map[string]bool {
-	return map[string]bool{
-		VerificationSOPClassUID:         true,
-		CTImageStorageUID:               true,
-		EnhancedCTImageStorageUID:       true,
-		MRImageStorageUID:               true,
-		EnhancedMRImageStorageUID:       true,
-		USImageStorageUID:               true,
-		SecondaryCaptureImageStorageUID: true,
-		CRImageStorageUID:               true,
-		DigitalXRayImageStorageUID:      true,
-		PatientRootQueryRetrieveFind:    true,
-		PatientRootQueryRetrieveMove:    true,
-		PatientRootQueryRetrieveGet:     true,
-		StudyRootQueryRetrieveFind:      true,
-		StudyRootQueryRetrieveMove:      true,
-		StudyRootQueryRetrieveGet:       true,
+	supported := map[string]bool{
+		VerificationSOPClassUID:      true,
+		PatientRootQueryRetrieveFind: true,
+		PatientRootQueryRetrieveMove: true,
+		PatientRootQueryRetrieveGet:  true,
+		StudyRootQueryRetrieveFind:   true,
+		StudyRootQueryRetrieveMove:   true,
+		StudyRootQueryRetrieveGet:    true,
 
 		// Retired in the current standard, but still offered by some archives.
 		PatientStudyOnlyQueryRetrieveFind: true,
@@ -1857,6 +1858,10 @@ func defaultSupportedAbstractSyntaxes() map[string]bool {
 		// StorageCommitmentProvider — see withoutUnprovidedServices.
 		StorageCommitmentPushModelUID: true,
 	}
+	for _, class := range AllStorageSOPClassUIDs() {
+		supported[class] = true
+	}
+	return supported
 }
 
 func defaultSupportedTransferSyntaxes() map[string]bool {

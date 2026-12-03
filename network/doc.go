@@ -50,7 +50,8 @@
 //	}
 //
 // Passing nil for the presentation contexts proposes a default set covering
-// verification, common storage SOP classes, and query/retrieve. Pass an
+// verification, the common storage SOP classes, and query/retrieve; an
+// association carries at most 128 contexts. Pass an
 // explicit slice to narrow or extend that.
 //
 // Query results stream on a channel, since a C-FIND can match arbitrarily many

@@ -323,6 +323,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A default SCP accepts every storage SOP class.** With no
+  `SCPConfig.AbstractSyntaxes`, it accepted CT, Enhanced CT, MR, Enhanced MR,
+  US, Secondary Capture, CR and DX storage alone, and refused at negotiation
+  PET, NM, mammography, XA, RT, structured reports, PDFs and every other kind
+  of instance a modality sends. A server that should take fewer names them in
+  `AbstractSyntaxes`; a handler that stores nothing answers C-STORE for these
+  classes as it did for CT.
+
 - **A request whose SOP class is not its context's is refused with 0122.** A
   C-FIND sent on a context accepted only for Verification reached the C-FIND
   handler, its identifier read whole first. Such a request is now answered
@@ -422,6 +430,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`AllStorageSOPClassUIDs` lists all 194 current storage classes** of
+  PS3.4 Table B.5-1; 25 were missing, among them CT Image Storage - For
+  Processing, Height Map Segmentation, Ultrasound Waveform, Thermography,
+  Hanging Protocol and the implant templates. A test now fails when the UID
+  registry holds a storage class the list lacks.
+- **`AllStoragePresentationContexts` proposes at most 128 contexts,** the
+  common classes first, each with its own odd ID. Past 128 the IDs wrapped
+  and repeated, which no peer accepts.
 - **A C-CANCEL reaches a handler that returns a slice.** A C-FIND or C-GET
   handler of that kind ran under a context no cancel touched, so a search over
   a large archive ran to its end, and a C-FIND then sent every match after

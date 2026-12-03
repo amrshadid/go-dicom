@@ -318,8 +318,8 @@ type SCPConfig struct {
 	//
 	// Nil and empty are different. Nil keeps the defaults, which include
 	// query and retrieve (Patient Root, Study Root and Patient/Study Only
-	// FIND, MOVE and GET) as well as verification, the common storage
-	// classes and storage commitment. A non-nil list is used exactly as
+	// FIND, MOVE and GET) as well as verification, every storage class
+	// (AllStorageSOPClassUIDs) and storage commitment. A non-nil list is used exactly as
 	// given, so an empty one accepts nothing. StorageAndVerificationSyntaxes
 	// is the list for a storage-only archive.
 	AbstractSyntaxes []string
