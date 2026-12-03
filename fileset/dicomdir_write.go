@@ -109,12 +109,39 @@ func (fs *FileSet) GenerateDICOMDIRWithOptions(opts DICOMDIROptions) (*dataset.D
 // The bytes are what belongs at DICOMDIR in the file-set's root directory.
 func (fs *FileSet) WriteDICOMDIR(opts DICOMDIROptions) ([]byte, error) {
 	fs.mu.RLock()
-	records := make([]*FileRecord, len(fs.FileRecords))
-	copy(records, fs.FileRecords)
+	entries := make([]treeEntry, len(fs.FileRecords))
+	for i, file := range fs.FileRecords {
+		entries[i].path = file.FilePath
+		if file.Dataset != nil {
+			entries[i].keys = datasetKeys{file.Dataset}
+		}
+	}
 	root := fs.RootDir
 	fs.mu.RUnlock()
 
-	tree, err := buildRecordTree(records, root, opts.AllowNonConformantFileIDs)
+	return writeDICOMDIR(entries, root, opts)
+}
+
+// treeEntry is one instance as the record tree sees it: where it is, and
+// where its record keys come from. FileSet.WriteDICOMDIR reads the keys from
+// the whole data set it holds and Builder from the few it kept, and both go
+// through writeDICOMDIR, so the two cannot group, type or fill records
+// differently.
+type treeEntry struct {
+	// path orders the records and names the instance in messages.
+	path string
+
+	// keys is nil when there is no data set to read.
+	keys recordKeySource
+
+	// fileID is the Referenced File ID when it is already known. When nil it
+	// is derived from path, relative to the root directory.
+	fileID []string
+}
+
+// writeDICOMDIR builds the tree of entries and encodes it as a DICOMDIR.
+func writeDICOMDIR(entries []treeEntry, rootDir string, opts DICOMDIROptions) ([]byte, error) {
+	tree, err := buildRecordTree(entries, rootDir, opts.AllowNonConformantFileIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +157,7 @@ func (fs *FileSet) WriteDICOMDIR(opts DICOMDIROptions) ([]byte, error) {
 
 	// First pass: offsets zeroed, to learn the layout.
 	flat := flattenRecords(tree)
-	first, err := encodeDICOMDIR(flat, opts)
+	first, err := encodeDICOMDIR(flat, tree, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +178,7 @@ func (fs *FileSet) WriteDICOMDIR(opts DICOMDIROptions) ([]byte, error) {
 	applyOffsets(tree, flat)
 
 	// Second pass. Nothing changed size, so nothing moved.
-	final, err := encodeDICOMDIR(flat, opts)
+	final, err := encodeDICOMDIR(flat, tree, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +201,8 @@ func (fs *FileSet) WriteDICOMDIR(opts DICOMDIROptions) ([]byte, error) {
 	return final, nil
 }
 
-// buildRecordTree groups the scanned files into the PS3.3 F.5 hierarchy.
-func buildRecordTree(files []*FileRecord, rootDir string, allowNonConformantIDs bool) ([]*Record, error) {
+// buildRecordTree groups the instances into the PS3.3 F.5 hierarchy.
+func buildRecordTree(files []treeEntry, rootDir string, allowNonConformantIDs bool) ([]*Record, error) {
 	type seriesKey struct{ study, series string }
 
 	var roots []*Record
@@ -185,45 +212,46 @@ func buildRecordTree(files []*FileRecord, rootDir string, allowNonConformantIDs 
 
 	// Sorted so the same file-set always produces the same file, which matters
 	// for anything that compares or caches media.
-	sorted := make([]*FileRecord, len(files))
+	sorted := make([]treeEntry, len(files))
 	copy(sorted, files)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].FilePath < sorted[j].FilePath })
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].path < sorted[j].path })
 
 	var unplaceable []string
-	for _, file := range sorted {
-		if file.Dataset == nil {
-			unplaceable = append(unplaceable, file.FilePath+" (no data set)")
+	for i := range sorted {
+		file := &sorted[i]
+		if file.keys == nil {
+			unplaceable = append(unplaceable, file.path+" (no data set)")
 			continue
 		}
-		studyUID := recordString(file.Dataset, tag.New(0x0020, 0x000D))
-		seriesUID := recordString(file.Dataset, tag.New(0x0020, 0x000E))
+		studyUID := keyString(file.keys, tag.New(0x0020, 0x000D))
+		seriesUID := keyString(file.keys, tag.New(0x0020, 0x000E))
 		if studyUID == "" || seriesUID == "" {
-			unplaceable = append(unplaceable, file.FilePath+" (no study or series UID)")
+			unplaceable = append(unplaceable, file.path+" (no study or series UID)")
 			continue
 		}
-		patientID := recordString(file.Dataset, tag.New(0x0010, 0x0020))
+		patientID := keyString(file.keys, tag.New(0x0010, 0x0020))
 
 		patient, ok := patients[patientID]
 		if !ok {
-			patient = newRecord(RecordPatient, file.Dataset)
+			patient = newRecord(RecordPatient, file.keys)
 			patients[patientID] = patient
 			roots = append(roots, patient)
 		}
 		study, ok := studies[studyUID]
 		if !ok {
-			study = newRecord(RecordStudy, file.Dataset)
+			study = newRecord(RecordStudy, file.keys)
 			studies[studyUID] = study
 			patient.Children = append(patient.Children, study)
 		}
 		key := seriesKey{studyUID, seriesUID}
 		series, ok := seriesByKey[key]
 		if !ok {
-			series = newRecord(RecordSeries, file.Dataset)
+			series = newRecord(RecordSeries, file.keys)
 			seriesByKey[key] = series
 			study.Children = append(study.Children, series)
 		}
 
-		image := newRecord(leafRecordType(recordString(file.Dataset, tag.New(0x0008, 0x0016))), file.Dataset)
+		image := newRecord(leafRecordType(keyString(file.keys, tag.New(0x0008, 0x0016))), file.keys)
 		if err := setReferencedFile(image, file, rootDir, allowNonConformantIDs); err != nil {
 			return nil, err
 		}
@@ -239,7 +267,7 @@ func buildRecordTree(files []*FileRecord, rootDir string, allowNonConformantIDs 
 }
 
 // newRecord builds one directory record, copying the keys its type requires.
-func newRecord(recordType string, source *dataset.Dataset) *Record {
+func newRecord(recordType string, source recordKeySource) *Record {
 	ds := dataset.NewDataset()
 
 	// The four attributes every record carries. The offsets are written as
@@ -254,10 +282,8 @@ func newRecord(recordType string, source *dataset.Dataset) *Record {
 	// PS3.3 F.3 makes Specific Character Set Type 1C in a record whose keys
 	// use an extended set. GetDataset gives text as UTF-8 and the set to
 	// match, so the source's is the one the copied keys are in (#215).
-	if elem, ok := source.Get(tagSpecificCharacterSet); ok {
-		if raw, ok := elem.Bytes(); ok && len(raw) > 0 {
-			_ = ds.Add(dataelem.NewDataElement(tagSpecificCharacterSet, dataelem.CS, raw))
-		}
+	if raw, ok := source.raw(tagSpecificCharacterSet); ok && len(raw) > 0 {
+		_ = ds.Add(dataelem.NewDataElement(tagSpecificCharacterSet, dataelem.CS, raw))
 	}
 
 	keys, ok := leafRecordKeys[recordType]
@@ -265,7 +291,7 @@ func newRecord(recordType string, source *dataset.Dataset) *Record {
 		keys = requiredRecordKeys[recordType]
 	}
 	for _, t := range conditionalRecordKeys[recordType] {
-		if elem, ok := source.Get(t); ok {
+		if elem, ok := source.element(t); ok {
 			_ = ds.Add(elem)
 		}
 	}
@@ -273,17 +299,15 @@ func newRecord(recordType string, source *dataset.Dataset) *Record {
 		value := ""
 		vr := dataelem.VR(t.GetVR())
 		if vr == dataelem.SQ {
-			if elem, ok := source.Get(t); ok {
+			if elem, ok := source.element(t); ok {
 				_ = ds.Add(elem)
 			} else {
 				_ = ds.Add(dataelem.NewDataElement(t, dataelem.SQ, sequence.New()))
 			}
 			continue
 		}
-		if elem, ok := source.Get(t); ok {
-			if raw, ok := elem.Bytes(); ok {
-				value = strings.TrimRight(string(raw), " \x00")
-			}
+		if raw, ok := source.raw(t); ok {
+			value = strings.TrimRight(string(raw), " \x00")
 		}
 		// A required key that the source lacks is written empty rather than
 		// omitted: PS3.3 requires the attribute to be present, and a type 2
@@ -298,18 +322,21 @@ func newRecord(recordType string, source *dataset.Dataset) *Record {
 }
 
 // setReferencedFile fills in the attributes that point a leaf record at a file.
-func setReferencedFile(rec *Record, file *FileRecord, rootDir string, allowNonConformant bool) error {
-	relative := file.FilePath
-	if rootDir != "" {
-		if rel, err := filepath.Rel(rootDir, file.FilePath); err == nil {
-			relative = rel
+func setReferencedFile(rec *Record, file *treeEntry, rootDir string, allowNonConformant bool) error {
+	components := file.fileID
+	if components == nil {
+		relative := file.path
+		if rootDir != "" {
+			if rel, err := filepath.Rel(rootDir, file.path); err == nil {
+				relative = rel
+			}
 		}
-	}
-	components := strings.Split(filepath.ToSlash(relative), "/")
-	if !allowNonConformant && !conformantFileID(components) {
-		return fmt.Errorf("fileset: %s is not a valid File ID: PS3.10 8.5 allows at most 8 "+
-			"components of at most 8 characters from A-Z, 0-9 and _ (set "+
-			"AllowNonConformantFileIDs to index it anyway)", relative)
+		components = strings.Split(filepath.ToSlash(relative), "/")
+		if !allowNonConformant && !conformantFileID(components) {
+			return fmt.Errorf("fileset: %s is not a valid File ID: PS3.10 8.5 allows at most 8 "+
+				"components of at most 8 characters from A-Z, 0-9 and _ (set "+
+				"AllowNonConformantFileIDs to index it anyway)", relative)
+		}
 	}
 	rec.ReferencedFileID = components
 
@@ -319,13 +346,13 @@ func setReferencedFile(rec *Record, file *FileRecord, rootDir string, allowNonCo
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedFileID, dataelem.CS,
 		[]byte(evenLength(strings.Join(components, "\\")))))
 
-	sopClass := recordString(file.Dataset, tag.New(0x0008, 0x0016))
-	sopInstance := recordString(file.Dataset, tag.New(0x0008, 0x0018))
+	sopClass := keyString(file.keys, tag.New(0x0008, 0x0016))
+	sopInstance := keyString(file.keys, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
 		return fmt.Errorf("fileset: %s has no SOP Class or SOP Instance UID, and a "+
-			"directory record cannot reference a file without them", file.FilePath)
+			"directory record cannot reference a file without them", file.path)
 	}
-	transferSyntax := file.Dataset.TransferSyntaxUID()
+	transferSyntax := file.keys.transferSyntax()
 	if transferSyntax == "" {
 		transferSyntax = ExplicitVRLittleEndianUID
 	}
@@ -414,7 +441,7 @@ func recordItemPositions(data []byte) ([]int64, error) {
 const ExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
 
 // encodeDICOMDIR writes the file.
-func encodeDICOMDIR(flat []*Record, opts DICOMDIROptions) ([]byte, error) {
+func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error) {
 	items := make([]*filewriter.SequenceItem, 0, len(flat))
 	for _, rec := range flat {
 		item, err := recordToWriterItem(rec.Dataset)
@@ -430,8 +457,8 @@ func encodeDICOMDIR(flat []*Record, opts DICOMDIROptions) ([]byte, error) {
 		// The last root, not the last record: the value names the end of the
 		// top-level chain, and the last record in the sequence is a leaf far
 		// below it.
-		for _, rec := range flat {
-			if rec.Offset > int64(rootLast) && isRoot(flat, rec) {
+		for _, rec := range roots {
+			if rec.Offset > int64(rootLast) {
 				rootLast = uint32(rec.Offset)
 			}
 		}
@@ -570,18 +597,6 @@ func generateDICOMDIRInstanceUID() string {
 
 // dicomdirUIDRoot is this implementation's registered UID root.
 const dicomdirUIDRoot = "1.2.826.0.1.3680043.10.511.5"
-
-// isRoot reports whether a record is at the top level of the tree.
-func isRoot(flat []*Record, rec *Record) bool {
-	for _, other := range flat {
-		for _, child := range other.Children {
-			if child == rec {
-				return false
-			}
-		}
-	}
-	return true
-}
 
 // setUint32 replaces a four-byte unsigned value in place, so the element keeps
 // its position and its size.
