@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An HTJ2K encoder.** High-Throughput JPEG 2000 (ITU-T T.814) is written in
+  pure Go, in all three of its DICOM syntaxes. `.201` and `.202` are
+  lossless and return every sample. `.202` is in RPCL order, with each
+  resolution in a tile-part of its own and a TLM marker. `.203` is lossy, at
+  a ratio or a PSNR. They are `Dataset.CompressHTJ2KLosslessInPlace`,
+  `CompressHTJ2KLosslessRPCLInPlace` and `CompressHTJ2KInPlace`, and are in
+  `dataset.PixelEncoders`. That table is what `compress -syntax htj2k`,
+  `htj2k-rpcl` and `htj2k-lossy`, a send to a peer that accepts only HTJ2K,
+  and a DICOMweb frame asked for as `image/jphc` all use. The codec
+  functions are `compress.EncodeHTJ2KLossless` and `EncodeHTJ2K`, and the
+  `HighThroughput` and `RPCL` fields of `jpeg2000.EncodeOptions` and
+  `LossyOptions`. OpenJPEG decodes what it writes, exactly where lossless.
+  Part 1 JPEG 2000 output is unchanged, byte for byte.
+- **`dataset.ErrNoEncoder`.** `PixelEncoder.EncodeInPlace` returns an error
+  that matches it through `errors.Is` when the library has no coder for the
+  syntax. A caller can then tell "this syntax cannot be written" from a
+  coding that failed. On a miss, `PixelEncoderFor` returns an encoder that
+  carries the syntax, so the error names it. The text is unchanged.
 - **Rendered and decoded frames for a caller's own routes.** `dicomweb.ParseRender`
   reads a rendered or thumbnail request (PS3.18 8.3.5) and refuses with a
   `*RequestError` that carries its HTTP status; `Render.Picture` cuts, fits and
@@ -461,6 +479,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DICOMFile.Overrun` says so, with a warning.
 - **Encoding text in several character sets** was slow on long values; it is
   linear now.
+- **Delimiters after a malformed byte in a multi-byte run.** The delimiter
+  scan in an ISO 2022 multi-byte run stepped two bytes at a time from the
+  run's start. After a byte that is one character there, such as 0xFF or LF
+  in JIS X 0208, it missed a delimiter at an odd offset. It now steps as
+  `charset.CharacterLength` counts, so a whole value and one decoded in
+  pieces split in the same places.
 - **The server's frames dropped palette and LUT data**, failing palette images.
 - **A streamed C-GET whose match count failed** sent no final response.
 

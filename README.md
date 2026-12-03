@@ -446,8 +446,8 @@ The library is organized into focused packages, each handling a specific DICOM a
 | Package | Description |
 |---------|-------------|
 | [charset](./charset/) | 30+ encodings (ISO 2022, Unicode, CJK), applied automatically on read |
-| [compress](./compress/) | The pixel data coders, each read and written: DEFLATE, RLE Lossless, JPEG Baseline and Extended, JPEG Lossless, JPEG-LS lossless and near-lossless, and JPEG 2000 through `compress/jpeg2000`; the limits on what a decode may cost, and the registry for a decoder of your own |
-| [compress/jpeg2000](./compress/jpeg2000/) | JPEG 2000 Part 1 codestreams in pure Go, decoded and encoded, lossless and lossy; High-Throughput JPEG 2000 (Part 15) decoded and not encoded |
+| [compress](./compress/) | The pixel data coders, each read and written: DEFLATE, RLE Lossless, JPEG Baseline and Extended, JPEG Lossless, JPEG-LS lossless and near-lossless, and JPEG 2000 and HTJ2K through `compress/jpeg2000`; the limits on what a decode may cost, and the registry for a decoder of your own |
+| [compress/jpeg2000](./compress/jpeg2000/) | JPEG 2000 Part 1 codestreams in pure Go, decoded and encoded, lossless and lossy; High-Throughput JPEG 2000 (Part 15) decoded and encoded too |
 | [encaps](./encaps/) | Encapsulated pixel data parsing and frame extraction |
 
 #### Imaging and Clinical
@@ -788,7 +788,7 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG Lossless (`.57`, `.70`) | Read/Write | **Yes** | Yes |
 | JPEG-LS Lossless / Near-Lossless (`.80`, `.81`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
-| HTJ2K (`.201`-`.203`) | Read/Write | **Yes** (not encoded) | As it is, or decoded for a peer that takes only uncompressed |
+| HTJ2K (`.201`-`.203`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | No: refused by name | As it is |
 | JPEG XL (`.110`-`.112`) | Read/Write | No: refused by name | As it is |
 
@@ -799,7 +799,10 @@ say, as in dcmtk. Both planar configurations, 1 to 64 bits, and subsampled
 `YBR_FULL_422` are handled.
 
 High-Throughput JPEG 2000 (ITU-T T.814) decodes through the same decoder: its
-HT code-blocks, cleanup and refinement passes, beside everything below.
+HT code-blocks, cleanup and refinement passes, beside everything below. It is
+encoded too, in pure Go, in all three syntaxes: lossless (`.201`), lossless in
+RPCL order with a tile-part for each resolution (`.202`), and lossy at a ratio
+or a PSNR (`.203`).
 
 JPEG 2000 Part 2 and JPEG XL are carried and not decoded, a limit that may be
 lifted later. A file in either is read, stored, de-identified and sent as it
