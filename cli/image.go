@@ -32,6 +32,9 @@ type imageOptions struct {
 	// outline is regions to draw a line around in each picture, for a
 	// preview of what a detector found.
 	outline []dataset.PixelRegion
+	// colorSpace, when set, is the color space the pictures are converted
+	// into through the image's ICC profile, and whose profile they carry.
+	colorSpace dataset.RenderColorSpace
 }
 
 // convertToImages renders the frames asked for and writes them, returning the
@@ -44,8 +47,9 @@ type imageOptions struct {
 // frame written as PNG costs a band. A file that cannot be read that way
 // is read whole, as before.
 //
-// The files hold pixels and, when the image has one, its ICC profile, which
-// describes a device and not a patient: neither encoder is given any other
+// The files hold pixels and, when the image has one, its ICC profile, or
+// with --icc the profile of the color space they were converted into,
+// which describes a device and not a patient: neither encoder is given any other
 // attribute, so no name, date or identifier can ride along.
 func convertToImages(input, output string, opts imageOptions) ([]string, error) {
 	if err := opts.check(); err != nil {
@@ -109,6 +113,11 @@ func (opts imageOptions) check() error {
 	if opts.format == "jpeg" && (opts.quality < 1 || opts.quality > 100) {
 		return fmt.Errorf("--quality is %d; it runs from 1 to 100", opts.quality)
 	}
+	if opts.colorSpace != "" {
+		if _, err := opts.colorSpace.ICCProfile(false); err != nil {
+			return fmt.Errorf("--icc is %q; it is srgb, adobergb, rommrgb or displayp3", string(opts.colorSpace))
+		}
+	}
 	return nil
 }
 
@@ -168,10 +177,18 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 
 	var pending imageFiles
 	defer pending.discard()
-	// The image's ICC profile goes into every picture, unchanged: it says
-	// what color space the samples are in, so a viewer that manages color
-	// shows them as the image means. Nothing is converted (#546).
-	if pending.profile, err = ds.ICCProfile(); err != nil {
+	if opts.colorSpace != "" {
+		// Converted into the color space asked for, the pictures carry its
+		// profile; a profile that cannot be applied is the render's error.
+		if options == nil {
+			options = &dataset.RenderOptions{}
+		}
+		options.ColorSpace = opts.colorSpace
+		pending.space = opts.colorSpace
+	} else if pending.profile, err = ds.ICCProfile(); err != nil {
+		// The image's ICC profile goes into every picture, unchanged: it
+		// says what color space the samples are in, so a viewer that
+		// manages color shows them as the image means (#546).
 		pending.warn(err)
 	}
 
@@ -224,7 +241,10 @@ type imageFiles struct {
 	names, temporary []string
 	// profile is the ICC profile each picture carries, nil for none.
 	profile []byte
-	warned  bool
+	// space is the color space the pictures were converted into, whose
+	// profile, gray or RGB as the picture is written, each carries.
+	space  dataset.RenderColorSpace
+	warned bool
 }
 
 // warn says once that the pictures are written without the image's ICC
@@ -239,17 +259,24 @@ func (p *imageFiles) warn(err error) {
 // carrying returns the writer to encode img into: out itself, or one that
 // writes the profile into the PNG or JPEG as it goes.
 func (p *imageFiles) carrying(out io.Writer, img image.Image, format string) io.Writer {
-	if p.profile == nil {
+	profile := p.profile
+	if p.space != "" {
+		profile, _ = p.space.ICCProfile(true)
+		if iccembed.Fits(profile, img, format) != nil {
+			profile, _ = p.space.ICCProfile(false)
+		}
+	}
+	if profile == nil {
 		return out
 	}
-	if err := iccembed.Fits(p.profile, img, format); err != nil {
+	if err := iccembed.Fits(profile, img, format); err != nil {
 		p.warn(err)
 		return out
 	}
 	if format != "jpeg" {
-		return iccembed.PNG(out, p.profile)
+		return iccembed.PNG(out, profile)
 	}
-	w, err := iccembed.JPEG(out, p.profile)
+	w, err := iccembed.JPEG(out, profile)
 	if err != nil {
 		p.warn(err)
 		return out

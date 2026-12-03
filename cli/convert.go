@@ -23,6 +23,7 @@ type ConvertCommand struct {
 	window  string
 	frame   string
 	quality int
+	icc     string
 }
 
 // NewConvertCommand creates a new convert command.
@@ -51,6 +52,7 @@ func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.window, "window", "", "For png and jpeg: window as center,width (default: the file's)")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
+	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
 }
 
 // Execute runs the convert command.
@@ -118,6 +120,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		}
 		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
 			format: cc.format, window: cc.window, frame: cc.frame, quality: cc.quality,
+			colorSpace: dataset.RenderColorSpace(cc.icc),
 		})
 		if err != nil {
 			return fmt.Errorf("convert: %v", err)
@@ -271,14 +274,21 @@ IMAGES (--format png or jpeg):
                       "all", each frame is written beside the output name as
                       name-0001.png, name-0002.png and so on.
   --quality <1-100>   JPEG quality (default: 90). PNG is lossless.
+  --icc <space>       Convert the picture through the image's ICC profile
+                      into srgb, adobergb, rommrgb or displayp3, and embed
+                      that color space's profile instead of the image's. An
+                      image without a profile is taken to be sRGB. Matrix
+                      and tone curve profiles are applied; one built from
+                      lookup tables is refused.
 
   The image is what a viewer shows: through the file's lookup tables or its
   rescale and window, inverted where MONOCHROME1 or Presentation LUT Shape
   says, and color converted to RGB, at 8 bits. An image's ICC profile goes
   into the PNG or JPEG as it is, so a viewer that manages color shows it as
-  the image means; the samples are not converted. Apart from that profile,
-  which describes a device, it holds pixels only, so none of the file's
-  attributes are in it. Text burned into the picture itself still is.
+  the image means; the samples are not converted unless --icc asks. Apart
+  from that profile, which describes a device, it holds pixels only, so
+  none of the file's attributes are in it. Text burned into the picture
+  itself still is.
 
 EXAMPLES:
   go-dicom convert patient.dcm output.json
@@ -289,6 +299,7 @@ EXAMPLES:
   go-dicom convert patient.dcm image.nii --format nifti
   go-dicom convert ct.dcm ct.png --format png --window 40,400
   go-dicom convert cine.dcm frame.jpg --format jpeg --frame all
+  go-dicom convert slide.dcm slide.png --format png --icc srgb
   go-dicom convert patient.dcm output.json --compress
   go-dicom convert -h
 `)
