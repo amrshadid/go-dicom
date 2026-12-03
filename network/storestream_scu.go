@@ -1,6 +1,7 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,9 +26,10 @@ type StoreStreamRequest struct {
 	// Affected SOP Instance UID of the C-STORE-RQ.
 	SOPClassUID, SOPInstanceUID string
 
-	// TransferSyntaxUID is the transfer syntax DataSet is encoded in. Only an
+	// TransferSyntaxUID is the transfer syntax DataSet is encoded in. An
 	// accepted presentation context for SOPClassUID with exactly this transfer
-	// syntax is used; nothing is transcoded.
+	// syntax is used when there is one; without Transcode it is the only one
+	// used, and nothing is transcoded.
 	TransferSyntaxUID string
 
 	// DataSet is the encoded data set: the bytes that follow the File Meta
@@ -45,7 +47,41 @@ type StoreStreamRequest struct {
 	// like any other. With no title, a message ID of 0 leaves both out.
 	MoveOriginatorAETitle   string
 	MoveOriginatorMessageID uint16
+
+	// Transcode lets the instance travel in another transfer syntax when the
+	// peer accepted no context for SOPClassUID in TransferSyntaxUID. It goes
+	// on the best context accepted for its class, as [SCU.Store] picks one:
+	// an uncompressed syntax, Explicit VR Little Endian first, then any
+	// other. It is re-encoded with dataset.Dataset.Transcode, as Store
+	// re-encodes a data set: decoded, or coded losslessly, and coded lossily
+	// only when the SCU's NetworkConfig allows that loss. To do so DataSet is
+	// read whole into memory before anything is sent. With a context of the
+	// instance's own syntax accepted it is streamed as stored, as without
+	// Transcode.
+	Transcode bool
+
+	// MaxBytes bounds what Transcode reads into memory. A data set longer
+	// than MaxBytes is not sent, and the error matches
+	// ErrStoreStreamTooLarge. 0, or less, sets no bound. It is not read
+	// when the instance is streamed as stored.
+	MaxBytes int64
 }
+
+// StoreStreamResponse is how a C-STORE of [SCU.StoreStreamWithResponse]
+// ended.
+type StoreStreamResponse struct {
+	// Status is the peer's C-STORE status.
+	Status uint16
+	// TransferSyntaxUID is the transfer syntax the data set went out in: the
+	// request's own, or the one it was re-encoded in under
+	// StoreStreamRequest.Transcode.
+	TransferSyntaxUID string
+}
+
+// ErrStoreStreamTooLarge is matched, through errors.Is, by the error of a
+// StoreStream that had to read the data set into memory to transcode it and
+// found it longer than StoreStreamRequest.MaxBytes. Nothing was sent.
+var ErrStoreStreamTooLarge = errors.New("network: the data set to transcode is longer than StoreStreamRequest.MaxBytes")
 
 // StoreStream sends one instance with C-STORE as the bytes it is held in,
 // reading them from req.DataSet as they are sent.
@@ -56,7 +92,12 @@ type StoreStreamRequest struct {
 // of that. StoreStream uses the presentation context whose abstract syntax is
 // the SOP class and whose transfer syntax is req.TransferSyntaxUID, and no
 // other: when the peer accepted none, the error names both, and the caller can
-// associate again proposing it. Nothing is ever transcoded.
+// associate again proposing it (StoreStreamContexts proposes them).
+//
+// With req.Transcode set, and only when the peer accepted no context of the
+// instance's own syntax, the data set is read whole (up to req.MaxBytes),
+// re-encoded as Store would, and sent on the context Store would pick.
+// StoreStreamWithResponse says which syntax was sent.
 //
 // The command is sent, then the data set in P-DATA-TF fragments as large as
 // the peer's Maximum Length allows (at most 1 MiB), each read from the reader
@@ -81,26 +122,56 @@ type StoreStreamRequest struct {
 // message is on the wire at a time: it holds the association's send lock for
 // as long as the data set takes to read and send.
 func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status uint16, err error) {
+	response, err := s.StoreStreamWithResponse(ctx, req)
+	return response.Status, err
+}
+
+// StoreStreamWithResponse is StoreStream that says, as well as the peer's
+// status, the transfer syntax the data set went out in, which under
+// req.Transcode may not be req.TransferSyntaxUID.
+func (s *SCU) StoreStreamWithResponse(ctx context.Context, req StoreStreamRequest) (StoreStreamResponse, error) {
 	if req.DataSet == nil {
-		return 0, fmt.Errorf("network: StoreStream was given no data set to send")
+		return StoreStreamResponse{}, fmt.Errorf("network: StoreStream was given no data set to send")
 	}
 	release, err := s.beginOperation(ctx)
 	if err != nil {
-		return 0, err
+		return StoreStreamResponse{}, err
 	}
 	defer release()
+	status, syntax, err := s.storeStream(ctx, req)
+	if err != nil {
+		return StoreStreamResponse{}, err
+	}
+	return StoreStreamResponse{Status: status, TransferSyntaxUID: syntax}, nil
+}
+
+// storeStream is StoreStreamWithResponse once the operation has begun.
+func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status uint16, syntax string, err error) {
 
 	s.mu.Lock()
 	assoc := s.association
 	s.mu.Unlock()
 
 	if assoc == nil || assoc.State() != StateAssociated {
-		return 0, NewAssociationError("NOT_ASSOCIATED", "not associated")
+		return 0, "", NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
 
-	pcID, ok := exactStoreContext(assoc.AcceptedContexts(), req.SOPClassUID, req.TransferSyntaxUID)
+	accepted := assoc.AcceptedContexts()
+	syntax = req.TransferSyntaxUID
+	pcID, ok := exactStoreContext(accepted, req.SOPClassUID, syntax)
+	if !ok && req.Transcode {
+		pcID, ok = storeContextFor(accepted, req.SOPClassUID, syntax)
+		if ok {
+			syntax = accepted[pcID].TransferSyntax
+			data, err := s.transcodeStream(ctx, req, syntax)
+			if err != nil {
+				return 0, "", err
+			}
+			req.DataSet = bytes.NewReader(data)
+		}
+	}
 	if !ok {
-		return 0, NewAssociationError("NO_CONTEXT",
+		return 0, "", NewAssociationError("NO_CONTEXT",
 			fmt.Sprintf("no accepted presentation context for SOP Class %s with transfer syntax %s: %s",
 				req.SOPClassUID, req.TransferSyntaxUID, assoc.ExplainNoContextFor(req.SOPClassUID)))
 	}
@@ -110,7 +181,7 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 	addMoveOriginator(command, req)
 	cmdBytes, err := EncodeCommandDataset(command)
 	if err != nil {
-		return 0, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
+		return 0, "", fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
 	}
 
 	// The command and the data set go out as one message: nothing of another's
@@ -127,7 +198,7 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 		// The peer has been told a data set follows and has not been given its
 		// last fragment. An abort is the only way to say it will not come.
 		_ = assoc.Abort(ctx, abortSourceServiceUser, abortReasonNotSpecified)
-		return 0, fmt.Errorf("network: reading the data set to send: %w", source.err)
+		return 0, "", fmt.Errorf("network: reading the data set to send: %w", source.err)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -135,22 +206,61 @@ func (s *SCU) StoreStream(ctx context.Context, req StoreStreamRequest) (status u
 			// another, so the connection is over.
 			_ = assoc.transport.Close()
 		}
-		return 0, fmt.Errorf("failed to send C-STORE-RQ: %w", err)
+		return 0, "", fmt.Errorf("failed to send C-STORE-RQ: %w", err)
 	}
 
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
-		return 0, fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
+		return 0, "", fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
 	}
 	respDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
 	if err != nil {
-		return 0, fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
+		return 0, "", fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
 	}
 	_, _, status, err = ParseCommandDataset(respDS)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return status, nil
+	return status, syntax, nil
+}
+
+// transcodeStream reads the data set of a request whole, up to its MaxBytes,
+// and re-encodes it in target as Store would: lossily only as the SCU's
+// NetworkConfig allows.
+func (s *SCU) transcodeStream(ctx context.Context, req StoreStreamRequest, target string) ([]byte, error) {
+	r := req.DataSet
+	if req.MaxBytes > 0 {
+		r = io.LimitReader(r, req.MaxBytes+1)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("network: reading the data set to transcode: %w", err)
+	}
+	if req.MaxBytes > 0 && int64(len(data)) > req.MaxBytes {
+		return nil, fmt.Errorf("%w: %s is longer than %d bytes", ErrStoreStreamTooLarge, req.SOPInstanceUID, req.MaxBytes)
+	}
+	out, err := reencodeStored(ctx, bytes.NewReader(data), req.TransferSyntaxUID, target, s.config.Network)
+	if err != nil {
+		return nil, fmt.Errorf("network: re-encoding %s from %s in %s: %w",
+			req.SOPInstanceUID, req.TransferSyntaxUID, target, err)
+	}
+	return out, nil
+}
+
+// StoreStreamContexts proposes the presentation contexts to send a set of
+// stored instances with [SCU.StoreStream], given every distinct pair of SOP
+// class and transfer syntax among them: one context for each pair, with that
+// syntax alone, so the peer accepts or refuses the syntax the bytes are in.
+// With transcode, which StoreStreamRequest.Transcode then needs, each class
+// has as well a context of Explicit and Implicit VR Little Endian, after
+// every pair, unless a pair holds it in Explicit VR Little Endian already.
+//
+// These are the contexts a C-MOVE of stored instances proposes to its
+// destination (RetrievePlan). An association holds at most 128: pairs past
+// that are left out, and the fallback contexts are proposed only as far as
+// they fit after the pairs.
+func StoreStreamContexts(instances []RetrieveContext, transcode bool) []PresentationContextItem {
+	return movePresentationContexts(&RetrievePlan{Contexts: instances, Transcode: transcode})
 }
 
 // A-ABORT source and reason (PS3.8 Table 9-26) for an abort the application
