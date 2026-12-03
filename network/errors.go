@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"syscall"
+
+	"github.com/amrshadid/go-dicom/dataset"
 )
 
 // NetworkError is the base interface for all network-specific errors.
@@ -36,9 +38,15 @@ func (e *PDUError) Unwrap() error { return e.Err }
 // ErrLossyNotAllowed is matched, through errors.Is, by the error of a send
 // that would have to code pixel data lossily, as JPEG Baseline, JPEG Extended,
 // JPEG 2000 or HTJ2K, when NetworkConfig does not allow that loss: the coder
-// exists, and JPEGQuality or JPEG2000Rate would let it be used. A send with
+// exists, and JPEGQuality or JPEG2000Rate would let it be used. It is matched
+// too by a send of pixel data that has been through a lossy coding already
+// (Lossy Image Compression (0028,2110) "01", or a lossy source syntax) on a
+// context that would code it lossily again, which is never done. A send with
 // no coder for its syntax at all matches dataset.ErrNoEncoder instead.
-var ErrLossyNotAllowed = errors.New("network: the send would code pixel data lossily, which NetworkConfig does not allow")
+//
+// It is dataset.ErrLossyNotAllowed, the refusal of dataset.Dataset.Transcode,
+// which does a send's coding, so an error matches either.
+var ErrLossyNotAllowed = dataset.ErrLossyNotAllowed
 
 // sendRefusal is the error of a send refused before any pixel data is coded.
 // Its text is the reason in full; Is matches the sentinel that classifies it.
