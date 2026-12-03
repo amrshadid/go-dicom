@@ -76,6 +76,8 @@ func TestCompressWritesEachLosslessSyntax(t *testing.T) {
 		"deflated-frame":         "1.2.840.10008.1.2.8.1",
 		"deflated-image-frame":   "1.2.840.10008.1.2.8.1",
 		"1.2.840.10008.1.2.8.1":  "1.2.840.10008.1.2.8.1",
+		"jpeg-xl":                "1.2.840.10008.1.2.4.110",
+		"jxl":                    "1.2.840.10008.1.2.4.110",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.dcm")
@@ -192,7 +194,7 @@ func TestCompressRefusesWhatItDoesNotWrite(t *testing.T) {
 		{[]string{"-syntax", "jpeg-ls-near", "-near", "2", "-quality", "90"}, "-quality is not for JPEG-LS"},
 		{[]string{"-syntax", "jpeg-lossless", "-near", "2"}, "lossless"},
 		{[]string{"-syntax", "jpeg", "-psnr", "40", "-quality", "90"}, "-ratio or -psnr is not for JPEG Baseline"},
-		{[]string{"-syntax", "1.2.840.10008.1.2.4.110"}, "does not write"},
+		{[]string{"-syntax", "1.2.840.10008.1.2.4.112"}, "does not write"},
 		{[]string{"-syntax", "1.2.840.10008.1.2"}, "not a compressed syntax"},
 		{[]string{"-syntax", "zip"}, "neither"},
 		{[]string{}, "-syntax"},

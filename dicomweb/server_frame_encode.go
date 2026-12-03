@@ -28,7 +28,7 @@ var mediaDefault = map[string]string{
 	"image/jp2":  compress.JPEG2000Lossless,
 	"image/jpx":  "1.2.840.10008.1.2.4.92",
 	"image/jphc": compress.HTJ2KLossless,
-	// JPEG XL is decoded (its modular frames) and not encoded.
+	// JPEG XL Lossless is written by the Modular encoder in compress/jpegxl.
 	"image/jxl": "1.2.840.10008.1.2.4.110",
 	mediaRLE:    compress.RLELossless,
 }

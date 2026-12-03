@@ -115,6 +115,9 @@ var compressNames = map[string]string{
 	"jpeg-baseline":        "1.2.840.10008.1.2.4.50",
 	"jpeg-extended":        "1.2.840.10008.1.2.4.51",
 	"jpeg-12bit":           "1.2.840.10008.1.2.4.51",
+	"jpeg-xl":              "1.2.840.10008.1.2.4.110",
+	"jpegxl":               "1.2.840.10008.1.2.4.110",
+	"jxl":                  "1.2.840.10008.1.2.4.110",
 	// Not "deflate": that reads as Deflated Explicit VR Little Endian, which
 	// deflates the data set and is no compressed pixel syntax.
 	"deflated-frame":       "1.2.840.10008.1.2.8.1",
@@ -149,7 +152,7 @@ func findTarget(given string) (compressTarget, error) {
 // targetNames lists the targets by their main names.
 func targetNames() string {
 	return "rle, jpeg-ls, jpeg-ls-near (with -near), jpeg2000, jpeg2000-lossy (with -ratio or -psnr), " +
-		"jpeg2000-part2, jpeg2000-part2-lossy (with -ratio or -psnr), htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, deflated-frame, jpeg and jpeg-extended (lossy, with -quality)"
+		"jpeg2000-part2, jpeg2000-part2-lossy (with -ratio or -psnr), htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, deflated-frame, jpeg-xl, jpeg and jpeg-extended (lossy, with -quality)"
 }
 
 // checkParams says whether the parameters given are the ones target takes:
@@ -348,6 +351,7 @@ SYNTAXES:
   deflated-frame          Deflated Image Frame          1.2.840.10008.1.2.8.1
     (deflated-image-frame)  Compression, any image,
                             1-bit segmentations too
+  jpeg-xl (jpegxl, jxl)   JPEG XL Lossless              1.2.840.10008.1.2.4.110
   jpeg (jpeg-baseline)    JPEG Baseline, lossy,         1.2.840.10008.1.2.4.50
                             -quality
   jpeg-extended           JPEG Extended (12-bit),       1.2.840.10008.1.2.4.51

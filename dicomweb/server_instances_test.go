@@ -50,7 +50,7 @@ func TestChooseInstances(t *testing.T) {
 		{"lossy JPEG 2000", ts + compress.JPEG2000Lossy, "", compress.JPEG2000Lossless, false, InstanceForm{}, true},
 		{"lossy pixels coded again", ts + compress.JPEG2000Lossless, "", compress.ExplicitVRLittleEndian, true, InstanceForm{}, true},
 		{"a lossy stored syntax coded again", ts + compress.RLELossless, "", compress.JPEGBaseline, false, InstanceForm{}, true},
-		{"a syntax not coded", ts + "1.2.840.10008.1.2.4.110", "", compress.ExplicitVRLittleEndian, false, InstanceForm{}, true},
+		{"a syntax not coded", ts + "1.2.840.10008.1.2.4.111", "", compress.ExplicitVRLittleEndian, false, InstanceForm{}, true},
 		{"a stored syntax not decoded", ts + compress.ExplicitVRLittleEndian, "", "1.2.840.10008.1.2.4.100", false, InstanceForm{}, true},
 		{"another media type", "text/html", "", compress.ExplicitVRLittleEndian, false, InstanceForm{}, true},
 	}

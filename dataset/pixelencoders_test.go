@@ -39,6 +39,7 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		compress.JPEGBaseline:                  {true, dataset.EncoderParamJPEGQuality},
 		compress.JPEGExtended:                  {true, dataset.EncoderParamJPEGQuality},
 		compress.DeflatedImageFrameCompression: {false, dataset.EncoderParamNone},
+		compress.JPEGXLLossless:                {false, dataset.EncoderParamNone},
 	}
 	encoders := dataset.PixelEncoders()
 	if len(encoders) != len(want) {
@@ -60,7 +61,7 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		delete(want, e.UID)
 	}
 	for _, syntax := range []string{"1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.1.99",
-		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.112", "1.2.840.10008.1.2.4.110", ""} {
+		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.112", "1.2.840.10008.1.2.4.111", ""} {
 		e, ok := dataset.PixelEncoderFor(syntax)
 		if ok {
 			t.Errorf("PixelEncoderFor(%q) = %s, want none", syntax, e.Name)
@@ -110,6 +111,7 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 		compress.JPEGLosslessNonHierarch:       (*dataset.Dataset).CompressJPEGLosslessInPlace,
 		compress.JPEGLossless:                  (*dataset.Dataset).CompressJPEGLosslessSV1InPlace,
 		compress.DeflatedImageFrameCompression: (*dataset.Dataset).CompressDeflatedImageFrameInPlace,
+		compress.JPEGXLLossless:                (*dataset.Dataset).CompressJPEGXLLosslessInPlace,
 		compress.JPEGLSNearLossless: func(ds *dataset.Dataset) error {
 			return ds.CompressJPEGLSNearLosslessInPlace(params.JPEGLSNear)
 		},

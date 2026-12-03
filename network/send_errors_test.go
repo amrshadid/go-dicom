@@ -48,9 +48,9 @@ func storeOnlyAs(t *testing.T, ds *dataset.Dataset, syntax string) error {
 // coding that failed. Before, the reason survived only as text.
 func TestASendWithNoCoderIsErrNoEncoder(t *testing.T) {
 	ds, _ := nativeGray(t)
-	err := storeOnlyAs(t, ds, network.JPEGXLLosslessUID)
+	err := storeOnlyAs(t, ds, network.JPEGXLUID)
 	if err == nil {
-		t.Fatal("a native image was sent as JPEG XL")
+		t.Fatal("a native image was sent as lossy JPEG XL")
 	}
 	if !errors.Is(err, dataset.ErrNoEncoder) || errors.Is(err, network.ErrLossyNotAllowed) {
 		t.Errorf("the refusal %q is not ErrNoEncoder alone", err)

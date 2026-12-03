@@ -94,6 +94,7 @@ func TestFramesEncodedOnRequest(t *testing.T) {
 		compress.JPEGLossless: "image/jpeg", compress.JPEGLSNearLossless: "image/jls",
 		compress.JPEG2000Lossy: "image/jp2", compress.JPEGBaseline: "image/jpeg", compress.JPEGExtended: "image/jpeg",
 		compress.JPEG2000Part2MCLossless: "image/jpx", compress.JPEG2000Part2MC: "image/jpx",
+		compress.JPEGXLLossless: "image/jxl",
 	} {
 		accept := `multipart/related; type="` + media + `"; transfer-syntax=` + syntax
 		bodies, types, frames, status := encodedFrames(t, accept)
@@ -128,7 +129,7 @@ func TestFramesEncodedIntoTheDefault(t *testing.T) {
 	for media, syntax := range map[string]string{
 		"image/jpeg": compress.JPEGLossless, "image/jls": compress.JPEGLSLossless,
 		"image/jp2": compress.JPEG2000Lossless, "image/dicom-rle": compress.RLELossless,
-		"image/x-dicom-rle": compress.RLELossless,
+		"image/x-dicom-rle": compress.RLELossless, "image/jxl": compress.JPEGXLLossless,
 	} {
 		bodies, types, frames, status := encodedFrames(t, `multipart/related; type="`+media+`"`)
 		if status != http.StatusOK {
@@ -169,13 +170,13 @@ func TestFrameEncodingIsTheServers(t *testing.T) {
 }
 
 // TestFramesNotEncoded checks what is refused, 406 with the reason: a
-// syntax that is not of the type named, one no encoder here writes (JPEG
+// syntax that is not of the type named, one no encoder here writes (lossy JPEG
 // XL), an image a coder does not take (16 bits to JPEG Baseline),
 // and a frame held lossy, which is not coded again.
 func TestFramesNotEncoded(t *testing.T) {
 	for _, c := range []struct{ accept, reason string }{
 		{`multipart/related; type="image/jls"; transfer-syntax=` + compress.JPEG2000Lossless, "not a transfer syntax of image/jls"},
-		{`multipart/related; type="image/jxl"`, "does not encode 1.2.840.10008.1.2.4.110"},
+		{`multipart/related; type="image/jxl"; transfer-syntax=` + compress.JPEGXL, "does not encode 1.2.840.10008.1.2.4.112"},
 	} {
 		request := httpGet(heldInstances+"1.2.3.7/frames/1", c.accept)
 		ds := multiFrame(t, "1.2.3.7", 2, 4, 4)
