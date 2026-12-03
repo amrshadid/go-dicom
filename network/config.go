@@ -210,6 +210,14 @@ type SCUConfig struct {
 	// When both OnCStoreStream and OnCStore are set, OnCStoreStream is used and
 	// OnCStore is not called.
 	OnCStoreStream CStoreSubOperationStreamFunc
+
+	// OnUPSEvent handles the UPS N-EVENT-REPORTs the peer sends on this
+	// SCU's association, as ReceiveUPSEvent and ServeUPSEvents read them: an
+	// SCP may report the events of a subscription on the association the
+	// subscription came on. The status it returns is sent in the
+	// N-EVENT-REPORT-RSP. When nil, each report is acknowledged with
+	// StatusSuccess and only returned by ReceiveUPSEvent.
+	OnUPSEvent UPSEventFunc
 }
 
 // CStoreSubOperationStreamFunc handles an instance pushed by a peer as a

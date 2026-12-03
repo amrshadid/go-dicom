@@ -45,7 +45,7 @@ const (
 
 var (
 	tagReceivingAE         = tag.New(0x0074, 0x1234)
-	tagDeletionLock        = tag.New(0x0074, 0x1200)
+	tagDeletionLock        = tag.New(0x0074, 0x1230)
 	tagInputReadinessState = tag.New(0x0040, 0x4041)
 )
 
