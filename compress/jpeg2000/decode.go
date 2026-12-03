@@ -80,8 +80,9 @@ func Decode(c *Codestream) (*Image, error) {
 	// the image and the coefficients are sized by the header, and are not
 	// allocated until every tile has shown the data the header promised.
 	tiles := make([]*TileData, c.NumTiles())
-	for tile, bytes := range c.tileData() {
-		data, err := c.readTilePackets(tile, bytes)
+	tileBytes, tileHeaders := c.tileData()
+	for tile, bytes := range tileBytes {
+		data, err := c.readTilePackets(tile, bytes, tileHeaders[tile])
 		if err != nil {
 			return nil, err
 		}

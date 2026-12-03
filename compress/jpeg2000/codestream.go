@@ -190,6 +190,11 @@ type TilePart struct {
 	Tile  int
 	Index int // TPsot, the part's place within the tile
 	Data  []byte
+
+	// Headers are the tile-part's packet headers when the codestream packs
+	// them into PPM or PPT segments (A.7.4, A.7.5), and Data then holds the
+	// packet bodies alone. Nil when the headers are in Data, as usual.
+	Headers []byte
 }
 
 // Codestream is a parsed main header plus the tile-parts that follow it.
@@ -243,6 +248,15 @@ type Codestream struct {
 	// the multiple component transformation segments (mct.go).
 	rsiz  uint16
 	part2 *part2State
+
+	// ppm is the main header's packed packet headers, its PPM segments'
+	// Nppm and Ippm fields end to end (A.7.4), and pptSeen says a tile-part
+	// header held a PPT segment (ppm.go), pptCounts how many each tile's
+	// tile-part headers have held.
+	ppm       []byte
+	ppmCount  int
+	pptSeen   bool
+	pptCounts map[int]int
 }
 
 // ProgressionChange is one entry of a POC segment (A.6.6, B.12.2): a volume
@@ -440,8 +454,10 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 			// skipping them is what the standard expects of a reader that does
 			// not use them. CPF names the Part 1 profile an HTJ2K codestream
 			// can be transcoded back to, which decoding does not need either.
-		case markerPPM, markerPPT:
-			err = &ErrUnsupported{Feature: "packed packet headers (PPM/PPT)"}
+		case markerPPM:
+			err = parsePPM(c, segment)
+		case markerPPT:
+			err = fmt.Errorf("jpeg2000: PPT in the main header")
 		case markerCBD:
 			err = parseCBD(c, segment)
 		case markerMCT:
@@ -961,6 +977,8 @@ func parseTilePart(c *Codestream, data []byte, pos int) (int, error) {
 
 	// Between the SOT segment and SOD there may be tile-part header segments.
 	cursor := pos + sotLength
+	var ppt []byte // this tile-part's packed packet headers, from its PPT segments
+	pptCount := 0
 	for cursor+1 < end {
 		marker := be16(data[cursor:])
 		if marker == markerSOD {
@@ -1001,7 +1019,8 @@ func parseTilePart(c *Codestream, data []byte, pos int) (int, error) {
 				c.TileROIShift[TileComponentKey{Tile: tile, Component: index}] = shift
 			}
 		case markerPPT:
-			err = &ErrUnsupported{Feature: "packed packet headers (PPT)"}
+			ppt, err = appendPPT(c, tile, ppt, pptCount, segment)
+			pptCount++
 		case markerMCT, markerMCC, markerMCO:
 			// A tile's own transform is stated in its first tile-part
 			// header (T.801 A.3.7 to A.3.9).
@@ -1045,9 +1064,10 @@ func parseTilePart(c *Codestream, data []byte, pos int) (int, error) {
 		return 0, fmt.Errorf("jpeg2000: tile-part %d ends before its header does", tile)
 	}
 	c.TileParts = append(c.TileParts, TilePart{
-		Tile:  tile,
-		Index: partIndex,
-		Data:  data[cursor:end],
+		Tile:    tile,
+		Index:   partIndex,
+		Data:    data[cursor:end],
+		Headers: ppt,
 	})
 	return end, nil
 }
@@ -1075,6 +1095,9 @@ func validate(c *Codestream, seenSIZ, seenCOD, seenQCD bool) error {
 	if c.Coding.MCT && len(c.Components) < 3 {
 		return fmt.Errorf("jpeg2000: the multiple component transform needs three components, not %d",
 			len(c.Components))
+	}
+	if err := distributePPM(c); err != nil {
+		return err
 	}
 	return validatePart2(c)
 }
