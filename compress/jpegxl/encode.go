@@ -195,7 +195,7 @@ func (e *encImage) writeImageHeader(bw *encBitWriter) {
 	bw.writeBool(true) // CustomTransformData.all_default
 }
 
-// csGreyEnc is ColourEncoding's Grey colour space (§D.3.8).
+// csGreyEnc is ColourEncoding's Grey color space (§D.3.8).
 const csGreyEnc = 1
 
 // writeFrameHeader writes the FrameHeader (§F.2) of a single regular frame
