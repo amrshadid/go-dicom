@@ -37,11 +37,10 @@ var mediaDefault = map[string]string{
 // is not encoded into another compressed syntax: the copy would carry a loss
 // its syntax does not say, or add a second one. They are the lossy syntaxes
 // of the library's table of coders, and the ones it reads but does not
-// write: JPEG 2000 Part 2, lossy, and JPEG XL, which may be lossy (.112) or
-// recompress a lossy JPEG (.111).
+// write: JPEG XL, which may be lossy (.112) or recompress a lossy JPEG
+// (.111).
 var lossySyntaxes = func() map[string]bool {
 	lossy := map[string]bool{
-		"1.2.840.10008.1.2.4.93":  true,
 		"1.2.840.10008.1.2.4.111": true,
 		"1.2.840.10008.1.2.4.112": true,
 	}

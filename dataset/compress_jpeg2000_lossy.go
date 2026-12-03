@@ -55,7 +55,22 @@ func (ds *Dataset) CompressHTJ2KInPlace(rate compress.JPEG2000Rate) error {
 	return ds.compressJPEG2000Lossy(compress.HTJ2K, rate)
 }
 
-// compressJPEG2000Lossy is the two lossy JPEG 2000 syntaxes' coding.
+// CompressJPEG2000Part2InPlace replaces the Pixel Data with lossy JPEG 2000
+// Part 2 frames under transfer syntax 1.2.840.10008.1.2.4.93 and makes the
+// data set describe them.
+//
+// It is CompressJPEG2000InPlace but for the transfer syntax and the
+// codestreams' Rsiz, which declares Part 2: the same images, rates and
+// changes to the data set, an RGB image becoming YBR_ICT. The coding is
+// Part 1's 9/7 wavelet and ICT, which Part 2 includes, so the method
+// recorded is ISO_15444_1: PS3.3 C.7.6.1.1.5.1 has no term for Part 2,
+// and the loss is Part 1's. As CompressJPEG2000Part2LosslessInPlace has
+// it, each frame is a codestream of its own.
+func (ds *Dataset) CompressJPEG2000Part2InPlace(rate compress.JPEG2000Rate) error {
+	return ds.compressJPEG2000Lossy(compress.JPEG2000Part2MC, rate)
+}
+
+// compressJPEG2000Lossy is the three lossy JPEG 2000 syntaxes' coding.
 func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Rate) error {
 	if (rate.Ratio > 0) == (rate.PSNR > 0) || rate.Ratio < 0 || rate.PSNR < 0 {
 		return fmt.Errorf("compress: lossy JPEG 2000 takes a ratio or a PSNR, one of them and above zero")
@@ -119,10 +134,14 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 	compressed := 0
 	for f := range frames {
 		frame := samples[f*frameLen : (f+1)*frameLen]
-		if ht {
+		switch {
+		case ht:
 			frames[f], err = compress.EncodeHTJ2K(frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
-		} else {
+		case syntax == compress.JPEG2000Part2MC:
+			frames[f], err = compress.EncodeJPEG2000Part2(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
+		default:
 			frames[f], err = compress.EncodeJPEG2000(frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
 		}

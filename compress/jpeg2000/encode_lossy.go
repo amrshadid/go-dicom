@@ -65,6 +65,13 @@ type LossyOptions struct {
 	// irreversibly, in one layer, a ratio by the largest step whose
 	// codestream fits and a PSNR as it is met without HT.
 	HighThroughput bool
+
+	// Part2 declares the codestream JPEG 2000 Part 2 (ISO/IEC 15444-2) in
+	// Rsiz, as DICOM transfer syntax 1.2.840.10008.1.2.4.93 asks, and codes
+	// it with Part 1's tools, which Part 2 includes, as EncodeOptions.Part2
+	// does: three components take Part 1's ICT, or RCT when Reversible. It
+	// cannot be combined with HighThroughput.
+	Part2 bool
 }
 
 // lossySearchSteps bounds the search for a base step: each halves the
@@ -260,6 +267,8 @@ type lossyEncoder struct {
 	reversible bool
 	// ht codes the blocks with the HT block coder, whole.
 	ht bool
+	// part2 declares Part 2 in Rsiz (writePart2Rsiz).
+	part2 bool
 }
 
 type lossyComponent struct {
@@ -295,8 +304,11 @@ func newLossyEncoder(img *Image, options LossyOptions) (*lossyEncoder, error) {
 	}
 
 	planes := levelShifted(img)
+	if options.Part2 && options.HighThroughput {
+		return nil, errorf("a Part 2 codestream with HT code-blocks is not written")
+	}
 	l := &lossyEncoder{c: c, depth: depth, levels: levels, pixels: img.Width * img.Height,
-		reversible: options.Reversible, ht: options.HighThroughput}
+		reversible: options.Reversible, ht: options.HighThroughput, part2: options.Part2}
 	for range planes {
 		l.componentWeights = append(l.componentWeights, 1)
 	}
@@ -477,7 +489,7 @@ func (l *lossyEncoder) encode(base float64) ([]byte, error) {
 			tile = append(tile, writePacket(res, bands)...)
 		}
 	}
-	return writeCodestreamForm(&c, [][]byte{tile}, codestreamForm{ht: l.ht, maxBits: maxBits}), nil
+	return writeCodestreamForm(&c, [][]byte{tile}, codestreamForm{ht: l.ht, maxBits: maxBits, part2: l.part2}), nil
 }
 
 // truncatedCode is the image coded once at a fine step, for cutting: every
@@ -612,7 +624,7 @@ func (l *lossyEncoder) writeCuts(code *truncatedCode, layers int) []byte {
 			}
 		}
 	}
-	return writeCodestream(&c, tile)
+	return writeCodestreamForm(&c, [][]byte{tile}, codestreamForm{part2: l.part2})
 }
 
 // fillTruncated spends what the slope left of the target. One slope for every

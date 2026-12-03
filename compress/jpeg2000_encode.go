@@ -62,6 +62,44 @@ func EncodeJPEG2000(samples []byte, width, height, components, bitsAllocated, de
 	})
 }
 
+// EncodeJPEG2000Part2Lossless encodes one frame as a lossless JPEG 2000
+// Part 2 codestream, which is what goes in an encapsulated pixel data
+// fragment under transfer syntax 1.2.840.10008.1.2.4.92.
+//
+// The arguments are EncodeJPEG2000Lossless's, and so is the codestream but
+// for its Rsiz, which declares Part 2 (ISO/IEC 15444-2): the frame is coded
+// with Part 1's tools, which Part 2 includes, and three components with the
+// reversible component transform, so a data set coded so says YBR_RCT as
+// under .90. jpeg2000.EncodeOptions.Part2 says why no Annex J transform is
+// written.
+func EncodeJPEG2000Part2Lossless(samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool) ([]byte, error) {
+	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
+	if err != nil {
+		return nil, err
+	}
+	return jpeg2000.EncodeWithOptions(img, jpeg2000.EncodeOptions{NoComponentTransform: !colorTransform, Part2: true})
+}
+
+// EncodeJPEG2000Part2 encodes one frame as a lossy JPEG 2000 Part 2
+// codestream, the irreversible 9/7 wavelet and scalar quantization at the
+// rate given, which is what goes in an encapsulated pixel data fragment
+// under transfer syntax 1.2.840.10008.1.2.4.93.
+//
+// The arguments are EncodeJPEG2000's, and so is the codestream but for its
+// Rsiz, as EncodeJPEG2000Part2Lossless has it: three components coded with
+// the irreversible component transform make a data set YBR_ICT.
+func EncodeJPEG2000Part2(samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
+	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
+	if err != nil {
+		return nil, err
+	}
+	return jpeg2000.EncodeLossy(img, jpeg2000.LossyOptions{
+		NoComponentTransform: !colorTransform, Ratio: rate.Ratio, PSNR: rate.PSNR, Part2: true,
+	})
+}
+
 // EncodeHTJ2KLossless encodes one frame as a lossless High-Throughput JPEG
 // 2000 codestream (ITU-T T.814), which is what goes in an encapsulated pixel
 // data fragment under transfer syntax 1.2.840.10008.1.2.4.201, or with rpcl

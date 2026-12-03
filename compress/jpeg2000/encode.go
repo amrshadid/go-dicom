@@ -55,6 +55,16 @@ type EncodeOptions struct {
 	// reading those before. With HighThroughput it is what DICOM transfer
 	// syntax 1.2.840.10008.1.2.4.202 asks for.
 	RPCL bool
+
+	// Part2 declares the codestream JPEG 2000 Part 2 (ISO/IEC 15444-2) in
+	// Rsiz, as DICOM transfer syntax 1.2.840.10008.1.2.4.92 asks, and codes
+	// it with Part 1's tools, which Part 2 includes. No multiple component
+	// transformation of Part 2's Annex J is written: for one component there
+	// is nothing to decorrelate, and for three the best it can write is Part
+	// 1's RCT again, at the cost of the frame to every reader without Annex
+	// J. The codestream is otherwise the one written without Part2. It
+	// cannot be combined with HighThroughput.
+	Part2 bool
 }
 
 // Encode writes an image as a lossless JPEG 2000 codestream.
@@ -75,6 +85,9 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 	}
 	depth, signed := img.Depths[0], img.Signed[0]
 	components := len(img.Components)
+	if options.Part2 && options.HighThroughput {
+		return nil, errorf("a Part 2 codestream with HT code-blocks is not written")
+	}
 
 	levels := 0
 	for levels < encodeLevels && minInt(img.Width, img.Height)>>uint(levels+1) >= 1 {
@@ -190,7 +203,8 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 			parts[len(parts)-1] = append(parts[len(parts)-1], writePacket(res, bands)...)
 		}
 	}
-	return writeCodestreamForm(c, parts, codestreamForm{ht: options.HighThroughput, maxBits: maxBits}), nil
+	return writeCodestreamForm(c, parts, codestreamForm{ht: options.HighThroughput, maxBits: maxBits,
+		part2: options.Part2}), nil
 }
 
 // zeroBitPlanes is what a packet header declares of a block in a band of
@@ -322,7 +336,31 @@ type codestreamForm struct {
 	// holds, the bound CAP declares.
 	ht      bool
 	maxBits int
+
+	// part2 declares Part 2 in Rsiz (writePart2Rsiz).
+	part2 bool
 }
+
+// writePart2Rsiz is the Rsiz of a codestream written for DICOM's Part 2
+// transfer syntaxes, 1.2.840.10008.1.2.4.92 and .93 (PS3.5 A.4.4): bit 15,
+// Part 2, with no extension listed below it (T.801 A.2).
+//
+// The codestream is a frame, its components the frame's samples, as for .90
+// and .91: each frame stays a fragment of its own, which everything that
+// reads a frame by itself relies on. DICOM also lets one Part 2 codestream
+// hold a volume's frames as its components with a transform running across
+// them; the decoder reads that, and the encoder does not write it.
+//
+// A frame has one component or three, and for neither does an array-based
+// transform of Annex J help: one has nothing to decorrelate, and for three
+// the best Annex J can write is Part 1's own RCT or ICT again, which Part 2
+// includes and the encoder uses. Writing them as Annex J arrays instead
+// would gain nothing and cost every reader without Annex J the frame:
+// OpenJPEG 2.5.4 refuses SGcod's transformation type 2, and Apple's ImageIO
+// (Kakadu) refuses a codestream whose Rsiz lists the transformations, while
+// both decode this one. The data set then describes three components as
+// .90 and .91 do: YBR_RCT or YBR_ICT (PS3.5 8.2.4).
+const writePart2Rsiz = rsizPart2
 
 // htBlockStyle is the code-block style of an HT block (T.814 Table A.5).
 const htBlockStyle = 0x40
@@ -350,6 +388,9 @@ func writeCodestreamForm(c *Codestream, parts [][]byte, form codestreamForm) []b
 	rsiz := uint16(0)
 	if form.ht {
 		rsiz = 0x4000
+	}
+	if form.part2 {
+		rsiz = writePart2Rsiz
 	}
 	siz := be.AppendUint16(nil, rsiz)
 	for _, v := range []uint32{c.Width, c.Height, 0, 0, c.TileWidth, c.TileHeight, 0, 0} {

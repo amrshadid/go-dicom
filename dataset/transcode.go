@@ -63,11 +63,10 @@ func (e lossyRefusal) Error() string        { return e.reason }
 func (e lossyRefusal) Is(target error) bool { return target == ErrLossyNotAllowed }
 
 // lossyReadSyntaxes are the syntaxes that may hold pixels coded with loss
-// and that this library reads but does not write: JPEG 2000 Part 2 lossy,
-// and JPEG XL, which may be lossy (.112) or recompress a lossy JPEG (.111).
-// The ones it writes are known from their coders.
+// and that this library reads but does not write: JPEG XL, which may be
+// lossy (.112) or recompress a lossy JPEG (.111). The ones it writes are
+// known from their coders.
 var lossyReadSyntaxes = map[string]bool{
-	"1.2.840.10008.1.2.4.93":  true,
 	"1.2.840.10008.1.2.4.111": true,
 	"1.2.840.10008.1.2.4.112": true,
 }

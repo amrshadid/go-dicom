@@ -29,6 +29,8 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		compress.JPEGLSNearLossless:            {true, dataset.EncoderParamJPEGLSNear},
 		compress.JPEG2000Lossless:              {false, dataset.EncoderParamNone},
 		compress.JPEG2000Lossy:                 {true, dataset.EncoderParamJPEG2000Rate},
+		compress.JPEG2000Part2MCLossless:       {false, dataset.EncoderParamNone},
+		compress.JPEG2000Part2MC:               {true, dataset.EncoderParamJPEG2000Rate},
 		compress.HTJ2KLossless:                 {false, dataset.EncoderParamNone},
 		compress.HTJ2KLosslessRPCL:             {false, dataset.EncoderParamNone},
 		compress.HTJ2K:                         {true, dataset.EncoderParamJPEG2000Rate},
@@ -58,7 +60,7 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		delete(want, e.UID)
 	}
 	for _, syntax := range []string{"1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.1.99",
-		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.93", "1.2.840.10008.1.2.4.110", ""} {
+		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.112", "1.2.840.10008.1.2.4.110", ""} {
 		e, ok := dataset.PixelEncoderFor(syntax)
 		if ok {
 			t.Errorf("PixelEncoderFor(%q) = %s, want none", syntax, e.Name)

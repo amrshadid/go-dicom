@@ -63,8 +63,24 @@ func (ds *Dataset) CompressHTJ2KLosslessRPCLInPlace() error {
 	return ds.compressJPEG2000Lossless(compress.HTJ2KLosslessRPCL)
 }
 
-// compressJPEG2000Lossless is the three lossless JPEG 2000 syntaxes' coding,
-// the block coder and the progression being the syntax's.
+// CompressJPEG2000Part2LosslessInPlace replaces the Pixel Data with lossless
+// JPEG 2000 Part 2 frames under transfer syntax 1.2.840.10008.1.2.4.92 and
+// makes the data set describe them.
+//
+// It is CompressJPEG2000LosslessInPlace but for the transfer syntax and the
+// codestreams' Rsiz, which declares Part 2: the frames are coded with Part
+// 1's tools, which Part 2 includes, one frame to a codestream and a
+// fragment, and an RGB image becomes YBR_RCT as there. PS3.5 A.4.4 lets
+// this syntax also hold several frames as the components of one codestream
+// with a multiple component transformation across them; that is decoded,
+// and not written, since a frame by itself is what every reader here and
+// elsewhere takes from a fragment.
+func (ds *Dataset) CompressJPEG2000Part2LosslessInPlace() error {
+	return ds.compressJPEG2000Lossless(compress.JPEG2000Part2MCLossless)
+}
+
+// compressJPEG2000Lossless is the four lossless JPEG 2000 syntaxes' coding,
+// the block coder, the progression and the Rsiz being the syntax's.
 func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
@@ -74,7 +90,8 @@ func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 	if ds.TransferSyntaxUID() == syntax {
 		return nil
 	}
-	ht, rpcl := syntax != jpeg2000LosslessSyntax, syntax == compress.HTJ2KLosslessRPCL
+	ht := syntax == compress.HTJ2KLossless || syntax == compress.HTJ2KLosslessRPCL
+	rpcl, part2 := syntax == compress.HTJ2KLosslessRPCL, syntax == compress.JPEG2000Part2MCLossless
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
@@ -116,10 +133,14 @@ func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 	frames := make([][]byte, info.NumberOfFrames)
 	for f := range frames {
 		frame := samples[f*frameLen : (f+1)*frameLen]
-		if ht {
+		switch {
+		case ht:
 			frames[f], err = compress.EncodeHTJ2KLossless(frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rpcl)
-		} else {
+		case part2:
+			frames[f], err = compress.EncodeJPEG2000Part2Lossless(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
+		default:
 			frames[f], err = compress.EncodeJPEG2000Lossless(frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
 		}
