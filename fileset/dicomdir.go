@@ -1,6 +1,7 @@
 package fileset
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -87,8 +88,23 @@ type Record struct {
 }
 
 // Path joins the Referenced File ID with the given separator.
+//
+// It does not validate: the components are joined as the file holds them,
+// and a file can hold "..", an absolute-looking component or a separator
+// inside a component. A caller that opens the result as a path under the
+// file-set root should check HasValidFileID first, or confine the path
+// itself.
 func (r *Record) Path(separator string) string {
 	return strings.Join(r.ReferencedFileID, separator)
+}
+
+// HasValidFileID reports whether the record's Referenced File ID is one
+// PS3.10 8.5 allows: one to eight components of one to eight characters
+// from A-Z, 0-9 and underscore, as ValidFileID checks. Such a File ID cannot
+// climb out of the file-set root — ".", ".." and separators are not among
+// its characters. A record that references no file reports false.
+func (r *Record) HasValidFileID() bool {
+	return conformantFileID(r.ReferencedFileID)
 }
 
 // StringValue reads a text attribute of the record.
@@ -152,7 +168,30 @@ func (d *DICOMDIR) RecordsOfType(recordType string) []*Record {
 // It takes the file rather than the data set because the tree is built from
 // byte offsets, and those survive only on the parsed file — a data set on its
 // own no longer knows where its sequence items came from.
+//
+// It reads every record; ReadDICOMDIRWithOptions can bound them.
 func ReadDICOMDIR(df *filereader.DICOMFile) (*DICOMDIR, error) {
+	return ReadDICOMDIRWithOptions(df, ReadOptions{})
+}
+
+// ReadOptions bounds what ReadDICOMDIRWithOptions builds.
+type ReadOptions struct {
+	// MaxRecords is the most directory records to take. A file holding more
+	// is refused with an error wrapping ErrTooManyRecords, before any record
+	// is built. Zero means no limit.
+	//
+	// It bounds the tree, not the parse: the records are already items of
+	// the parsed file, so a caller reading media it does not trust should
+	// also bound the file it reads.
+	MaxRecords int
+}
+
+// ErrTooManyRecords is the reason ReadDICOMDIRWithOptions refuses a DICOMDIR
+// with more records than ReadOptions.MaxRecords allows.
+var ErrTooManyRecords = errors.New("fileset: the DICOMDIR holds more directory records than allowed")
+
+// ReadDICOMDIRWithOptions is ReadDICOMDIR with limits.
+func ReadDICOMDIRWithOptions(df *filereader.DICOMFile, opts ReadOptions) (*DICOMDIR, error) {
 	if df == nil {
 		return nil, fmt.Errorf("fileset: no file to read a DICOMDIR from")
 	}
@@ -168,6 +207,10 @@ func ReadDICOMDIR(df *filereader.DICOMFile) (*DICOMDIR, error) {
 	if !ok {
 		return nil, fmt.Errorf("fileset: the Directory Record Sequence is not a sequence (%T)",
 			seqElem.GetValue())
+	}
+
+	if opts.MaxRecords > 0 && seq.Length() > opts.MaxRecords {
+		return nil, fmt.Errorf("%w: %d records, at most %d", ErrTooManyRecords, seq.Length(), opts.MaxRecords)
 	}
 
 	offsets := recordOffsets(df)

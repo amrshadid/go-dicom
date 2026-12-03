@@ -84,8 +84,8 @@ type builderEntry struct {
 
 // NewBuilder starts an empty file-set. FileSetID and SOPInstanceUID are used
 // as WriteDICOMDIR uses them, and AllowNonConformantFileIDs lets Add take a
-// File ID ValidFileID refuses — though never an empty one, an empty
-// component or one holding a backslash, which cannot be stored at all.
+// File ID ValidFileID refuses — though never an empty one, an empty, "." or
+// ".." component, or one holding a backslash or slash.
 func NewBuilder(opts DICOMDIROptions) *Builder {
 	return &Builder{
 		opts:      opts,
@@ -172,7 +172,7 @@ func (b *Builder) fileIDAllowed(fileID []string) bool {
 		return false
 	}
 	for _, c := range fileID {
-		if c == "" || strings.ContainsAny(c, "\\/") {
+		if c == "" || c == "." || c == ".." || strings.ContainsAny(c, "\\/") {
 			return false
 		}
 	}
