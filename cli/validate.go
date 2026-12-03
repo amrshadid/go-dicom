@@ -185,6 +185,10 @@ USAGE:
   the IOD requires is there for every frame, none is in both or where the
   table forbids it, and each is checked like a module.
 
+  Each overlay group (6000 to 601E, even) is checked against the Overlay
+  Plane module on its own, and what it lacks is reported by its tag in that
+  group: an overlay with no Overlay Rows is an error for (6002,0010).
+
   The rules are generated from the standard (the edition is printed), not
   written by hand. Pixel Data and other bulk values are left in the file:
   their presence and length are checked, not their bytes.
@@ -212,9 +216,8 @@ USAGE:
 
 NOT CHECKED:
   A condition PS3.3 states in prose is reported as "not checked", never
-  passed. Also not checked: attributes of repeating groups such as
-  (60xx,eeee), context groups (PS3.16), rules that tie one attribute to
-  another, and attributes the IOD does not name.
+  passed. Also not checked: context groups (PS3.16), rules that tie one
+  attribute to another, and attributes the IOD does not name.
 
 OPTIONS:
   --json       Print the findings as JSON

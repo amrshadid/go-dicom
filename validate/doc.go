@@ -41,6 +41,19 @@
 // checked as if it had been read whole; the value's length says whether it is
 // empty. go-dicom validate reads files that way.
 //
+// # Repeating groups
+//
+// The attributes of an overlay, (60xx,eeee), are in a repeating group: the
+// even groups 6000 to 601E each hold an overlay of their own (PS3.5 7.6). Each
+// such group the data set holds is checked against the Overlay Plane module
+// (PS3.3 C.9.2) as an attribute of a single tag is, and what it lacks is
+// reported by its tag in that group: an overlay with no Overlay Rows is an
+// Error for (6002,0010). The other modules with attributes in these groups,
+// Multi-frame Overlay (C.9.3), Overlay Activation (C.11.7) and the Overlay
+// Subtype of the US Image module, apply in full to the groups holding one of
+// their attributes; in the other groups only their Type 1C and 2C attributes
+// are looked at. An odd group 60xx is private (PS3.5 7.8), not an overlay.
+//
 // # Conditions
 //
 // PS3.3 states a share of its conditions in a few fixed sentence forms that
@@ -87,8 +100,7 @@
 // condition ("if and only if Value Type (0040,A040) is NUM") with none of
 // its attributes present, are each reported as NotChecked, with the
 // condition as PS3.3 states it: never passed in silence. Also reported as
-// not checked: attributes of repeating groups such as (60xx,eeee), the
-// functional groups of an enhanced IOD whose Functional Group Macros table
+// not checked: the functional groups of an enhanced IOD whose Functional Group Macros table
 // is not its own (Enhanced MR Color Image), and items of an SR content tree
 // nested deeper than twelve levels of one table. Not
 // checked, and not reported per instance: context groups (PS3.16), rules
