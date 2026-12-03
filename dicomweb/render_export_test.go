@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/icctest"
 )
 
@@ -38,7 +39,7 @@ func TestParseRenderRefusalsCarryTheirStatus(t *testing.T) {
 		{"/x/rendered?quality=0", "", http.StatusBadRequest},
 		{"/x/rendered?window=1,2", "", http.StatusBadRequest},
 		{"/x/rendered?viewport=0,5", "", http.StatusBadRequest},
-		{"/x/rendered?iccprofile=srgb", "", http.StatusBadRequest},
+		{"/x/rendered?iccprofile=cmyk", "", http.StatusBadRequest},
 		{"/x/rendered", "text/html", http.StatusNotAcceptable},
 	}
 	for _, c := range cases {
@@ -63,6 +64,13 @@ func TestParseRenderAccessors(t *testing.T) {
 	}
 	if render.Media() != mediaPNG || render.Bare() || !render.Multipart() || !render.ICCProfile() {
 		t.Errorf("media %q bare %v multipart %v icc %v", render.Media(), render.Bare(), render.Multipart(), render.ICCProfile())
+	}
+	if render.ColorSpace() != "" {
+		t.Errorf("iccprofile=yes names color space %q", render.ColorSpace())
+	}
+	r = httptest.NewRequest(http.MethodGet, "/x/rendered?iccprofile=displayp3", nil)
+	if p3, err := ParseRender(r, false); err != nil || p3.ColorSpace() != dataset.RenderDisplayP3 || p3.ICCProfile() {
+		t.Errorf("iccprofile=displayp3: %v, %v", p3, err)
 	}
 	if w := render.Warnings(); len(w) != 1 || !strings.Contains(w[0], "annotation") {
 		t.Errorf("warnings %q", w)

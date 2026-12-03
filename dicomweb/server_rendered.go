@@ -78,6 +78,9 @@ type Render struct {
 	warnings []string
 	// iccProfile is iccprofile=yes.
 	iccProfile bool
+	// colorSpace is iccprofile=srgb, adobergb, rommrgb or displayp3: the
+	// pixels converted into it and its profile embedded.
+	colorSpace dataset.RenderColorSpace
 }
 
 // warn adds a warning once.
@@ -104,6 +107,13 @@ func (t *Render) Multipart() bool { return t.multipart }
 // profile in each picture (iccprofile=yes). The profile is passed to
 // Picture.
 func (t *Render) ICCProfile() bool { return t.iccProfile }
+
+// ColorSpace is the color space the request asked for the pictures in
+// (iccprofile=srgb, adobergb, rommrgb or displayp3), empty for none. The
+// instance's ICC profile, which the pixels are converted from, is passed
+// to Picture; nil is the profile the attributes hold, and an instance
+// without one is taken to be sRGB.
+func (t *Render) ColorSpace() dataset.RenderColorSpace { return t.colorSpace }
 
 // Warnings are the texts for a Warning header with warn code 299: what the
 // request asked that was understood and not applied (PS3.18 8.3.5.1.1).
@@ -224,16 +234,15 @@ func renderTargetOf(r *http.Request, thumbnail bool) (*Render, error) {
 	if values, ok := query["iccprofile"]; ok {
 		// PS3.18 8.3.5.1.5. yes is the instance's own profile with the
 		// pixels as they are, which PNG (iCCP) and JPEG (APP2) both carry.
-		// A named color space means the pixels converted into it, which
-		// needs a color management engine this server does not have.
+		// A named color space means the pixels converted into it and its
+		// profile embedded; whether the instance's profile can be applied
+		// is known only once it is read.
 		switch values[0] {
 		case "no":
 		case "yes":
 			target.iccProfile = true
 		case "srgb", "adobergb", "rommrgb", "displayp3":
-			return nil, refuse(http.StatusBadRequest,
-				"iccprofile=%q asks for the picture converted into that color space, which this server does not do; "+
-					"iccprofile=yes embeds the instance's own profile, the pixels unchanged", values[0])
+			target.colorSpace = dataset.RenderColorSpace(values[0])
 		default:
 			return nil, refuse(http.StatusBadRequest,
 				"iccprofile=%q; it is no, yes, srgb, adobergb, rommrgb or displayp3", values[0])
@@ -352,6 +361,15 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		profile, err = iccProfileOf(file)
 		if err != nil || profile == nil {
 			want.WarnNoProfile(err)
+		}
+	}
+	if want.colorSpace != "" {
+		var err error
+		if profile, err = iccProfileOf(file); err != nil {
+			s.fail(w, refuse(http.StatusBadRequest,
+				"iccprofile=%s asks for the picture converted from the instance's ICC profile, which cannot be read: %v",
+				want.colorSpace, err))
+			return
 		}
 	}
 	for _, n := range numbers {
@@ -494,6 +512,14 @@ type FrameReader interface {
 // the frame. profile is the instance's ICC profile, which is embedded when
 // the request asked for it (ICCProfile) and left out when it is nil.
 //
+// When the request names a color space (ColorSpace), the picture is
+// converted from profile into it and carries that color space's profile, a
+// gray one for a grayscale picture (Dataset.RenderFrame with
+// RenderOptions.ColorSpace). A nil profile is then the one attrs holds,
+// and an instance with none is taken to be sRGB. A profile that cannot be
+// applied, one of lookup tables or a malformed one, is refused with a
+// *RequestError of status 400 that says why.
+//
 // A frame number below 1, and a viewport region outside the frame, are refused
 // with a *RequestError of status 400. A frame held in a transfer syntax this
 // module does not decode (JPEG 2000 Part 2, JPEG XL) is refused with one of
@@ -511,8 +537,19 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 	// stored bits can hold. The data set holds this frame alone, so the
 	// range of its values would be this frame's, and each frame of an image
 	// would be stretched to its own: the same gray a different value in each.
-	options := &dataset.RenderOptions{Window: want.window, StoredRange: true}
+	options := &dataset.RenderOptions{Window: want.window, StoredRange: true, ColorSpace: want.colorSpace}
+	if want.colorSpace != "" {
+		options.ICCProfile = profile
+	}
 	img, err := ds.RenderFrame(0, options)
+	var profileErr *dataset.ICCProfileError
+	if errors.As(err, &profileErr) {
+		refused := refuse(http.StatusBadRequest,
+			"iccprofile=%s asks for the picture converted from the instance's ICC profile, which this server cannot apply: %s",
+			want.colorSpace, profileErr.Reason)
+		refused.cause = err
+		return nil, refused
+	}
 	if errors.Is(err, dataset.ErrUndecodedSyntax) {
 		// The frame is there and whole; this module only cannot decode
 		// its syntax, so no picture of it can be made in any media type
@@ -550,7 +587,23 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 
 	var out bytes.Buffer
 	var encoder io.Writer = &out
-	if want.iccProfile && profile != nil {
+	if want.colorSpace != "" {
+		format := "jpeg"
+		if want.media == mediaPNG {
+			format = "png"
+		}
+		// The color space's gray profile for a picture written with one
+		// sample a pixel, its RGB profile otherwise (iccembed.Fits).
+		embed, _ := want.colorSpace.ICCProfile(true)
+		if iccembed.Fits(embed, img, format) != nil {
+			embed, _ = want.colorSpace.ICCProfile(false)
+		}
+		if want.media == mediaPNG {
+			encoder = iccembed.PNG(&out, embed)
+		} else if encoder, err = iccembed.JPEG(&out, embed); err != nil {
+			return nil, err
+		}
+	} else if want.iccProfile && profile != nil {
 		format := "jpeg"
 		if want.media == mediaPNG {
 			format = "png"

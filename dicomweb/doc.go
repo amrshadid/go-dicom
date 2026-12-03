@@ -146,9 +146,13 @@
 // parameters are applied. iccprofile=yes embeds the instance's own ICC
 // profile (Dataset.ICCProfile) in the PNG or JPEG, the pixels unchanged,
 // and a Warning says so when there is none to embed; no, or no parameter,
-// embeds none. What is not done, a flipped viewport region or a picture
-// converted into a named color space (iccprofile=srgb and the others), is
-// refused with 400, and a study or a series rendered whole with 501. With no window given and none in the image, a frame is drawn
+// embeds none. iccprofile=srgb, adobergb, rommrgb or displayp3 converts the
+// pixels from the instance's profile into that color space and embeds its
+// profile (RenderOptions.ColorSpace); an instance without a profile is
+// taken to be sRGB. What is not done, a flipped viewport region or a
+// conversion through a profile that cannot be applied, one of lookup
+// tables or a malformed one, is refused with 400 saying why, and a study
+// or a series rendered whole with 501. With no window given and none in the image, a frame is drawn
 // over the range its Bits Stored can hold, the identity VOI LUT of PS3.3
 // C.11.2.1.2.2, so every frame of an image is on one scale.
 //
