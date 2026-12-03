@@ -38,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stored. New: `compress.JPEG_XL`, `compress.JPEGXLDecompressor`, and the
   constants `compress.JPEGXLLossless`, `JPEGXLJPEGRecompression` and
   `JPEGXL`.
+- **JPEG XL Lossless is written**, in pure Go: `jpegxl.EncodeLossless` codes
+  gray or RGB samples of 1 to 16 bits as a bare codestream in Modular mode
+  (YCoCg for RGB, the gradient predictor, prefix codes, runs as LZ77
+  copies, group by group past 256 by 256), which libjxl's `djxl` decodes to
+  the samples given. `compress.EncodeJPEGXLLossless` takes a native frame,
+  and `Dataset.CompressJPEGXLLosslessInPlace` a data set of 8 or 16 bits
+  allocated, signed images as their Bits Stored bit patterns. It is in
+  `dataset.PixelEncoders`, so a send to a peer that accepts only `.110`,
+  `go-dicom compress -syntax jxl` (or `jpeg-xl`, `jpegxl`, the UID) and the
+  DICOMweb server, for `image/jxl` frames and `.110` instances, write it.
+  Files come out about the size of JPEG-LS's and of `cjxl -d 0 -e 1`'s.
 - **One instance transcoder:** `Dataset.Transcode(target, TranscodeOptions)`
   changes an instance's transfer syntax: between native syntaxes, decoding,
   and coding losslessly, or lossily when `TranscodeOptions` allows it, with

@@ -286,7 +286,7 @@
 //   - As an SCP, operations of one association are performed one at a time
 //     unless SCPConfig.MaxOperationsPerformed is above one; then C-GET and
 //     storage commitment still run alone. An SCU enforces its own window.
-//   - Pixel data is compressed *to* the fifteen syntaxes dataset.PixelEncoders
+//   - Pixel data is compressed *to* the sixteen syntaxes dataset.PixelEncoders
 //     lists, and decoded from every syntax but lossy (VarDCT) JPEG XL and
 //     the video syntaxes. It is transcoded in both directions as the
 //     negotiated context requires; the lossy targets need their

@@ -183,11 +183,13 @@
 // EncodeJPEGLossless — Process 14, 2 to 16 bits, one to four components in
 // one scan, with Huffman tables built for each frame; JPEG Baseline through
 // EncodeJPEGBaseline — lossy, 8 bits, one or three components at full
-// resolution; and JPEG Extended through EncodeJPEGExtended — lossy, 8 or 12
-// bits, its Huffman tables built for each frame; and Deflated Image Frame
+// resolution; JPEG Extended through EncodeJPEGExtended — lossy, 8 or 12
+// bits, its Huffman tables built for each frame; Deflated Image Frame
 // Compression through DeflateFrame — lossless, any image, a frame's native
 // bytes deflated by themselves, which InflateFrame decodes, held to the
-// frame's size. Decoding is broader than
+// frame's size; and JPEG XL Lossless through EncodeJPEGXLLossless — Modular
+// mode, a bare codestream, gray or RGB at 1 to 16 bits, the coder being
+// jpegxl.EncodeLossless. Decoding is broader than
 // encoding, and a request to compress to any other syntax fails rather than
 // producing bytes described as something they are not.
 //
