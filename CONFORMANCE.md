@@ -217,10 +217,12 @@ A C-CANCEL is dispatched, not treated as an unknown command. An earlier version
 fell through to a default branch that aborted the association, which destroyed
 results the requestor had already received.
 
-A C-FIND handler implementing `CFindStreamer` receives a context that is canceled
-when a C-CANCEL naming its message arrives, so it can stop searching. A handler
-returning a complete result set cannot be interrupted — it has finished before
-the first result is sent — and for those the cancel stops the transfer only.
+A C-FIND, C-GET or C-MOVE handler receives a context that is canceled when a
+C-CANCEL naming its message arrives, so it can stop searching. That holds for a
+handler returning a complete result set as much as for one implementing
+`CFindStreamer`, `CGetStreamer` or `CMoveStreamer`; a C-FIND result set it
+returned stops going out once the cancel arrives, and the final status is
+Cancel (FE00).
 
 As SCU, `FindEach`, `MoveWithSOPClass` and `GetWithSOPClass` send a C-CANCEL
 when the caller's context ends, on the presentation context of the operation
@@ -886,12 +888,12 @@ how decoded samples are shaped and coloured, and the one tolerance.
 - **Compressed transfer syntaxes are not negotiated by default**, though all
   four uncompressed ones are. Pass `AllTransferSyntaxes()` to accept compressed
   pixel data; see [§3.1](#31-transfer-syntaxes-negotiated-by-default).
-- **A handler that returns a complete result set cannot observe a
-  cancellation.** C-FIND, C-GET and C-MOVE each accept an optional streaming
-  interface — `CFindStreamer`, `CGetStreamer`, `CMoveStreamer` — whose context is
-  canceled when the requestor sends C-CANCEL, so matching stops rather than
-  running to completion with its results discarded. A handler that returns a
-  slice is served unchanged, but cannot be interrupted while it builds one.
+- **A handler that returns a complete result set builds all of it before the
+  first result is sent.** Its context is canceled when the requestor sends
+  C-CANCEL, so it can stop building, but a large result set is held in memory
+  meanwhile. C-FIND, C-GET and C-MOVE each accept an optional streaming
+  interface — `CFindStreamer`, `CGetStreamer`, `CMoveStreamer` — that sends
+  each result as it is found.
 
   The sub-operations of a C-GET or C-MOVE are abandoned on cancel either way,
   slice or stream. `IsCanceled` tells a cancel apart from a failure, since a
@@ -1186,6 +1188,10 @@ how decoded samples are shaped and coloured, and the one tolerance.
   A compressed target with no encoder fails, naming the syntax asked for, and a send
   that cannot be satisfied fails rather than putting bytes on the wire
   described as something they are not, which the receiver could not detect.
+  `errors.Is` tells the reasons apart: `dataset.ErrNoEncoder` when there is no
+  coder for the syntax, `network.ErrLossyNotAllowed` when the coder is lossy
+  and `NetworkConfig` does not allow it, and otherwise the coder's own error,
+  through the `*PDUError`'s `Err`.
 
   *Verified:* the encoder's output is decoded by libjpeg through pylibjpeg, which
   shares no code with this library. A round trip through this package's own

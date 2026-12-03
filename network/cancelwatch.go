@@ -12,9 +12,10 @@ import (
 // matches incrementally and can stop early.
 //
 // A handler that returns a slice, as Handler.HandleCFind does, has to compute
-// every match before the first one is sent, so a C-CANCEL cannot reach it and
-// a query over a large archive cannot be abandoned. A streaming handler emits
-// matches as it finds them and observes cancellation through its context.
+// every match before the first one is sent, and hold them all. Its context is
+// canceled by a C-CANCEL as a streaming handler's is, but nothing reaches the
+// requestor until it has finished. A streaming handler emits matches as it
+// finds them.
 //
 // Implementing it is optional: an SCP whose handler does not is served by the
 // slice path exactly as before.
@@ -34,9 +35,9 @@ type CFindStreamer interface {
 // matching instances incrementally.
 //
 // Handler.HandleCGet returns a slice, so every instance of a study is held in
-// memory before the first one is sent, and the matching phase cannot be
-// interrupted. A streaming handler emits instances as it finds them and stops
-// when ctx is done because the requestor sent C-CANCEL.
+// memory before the first one is sent; a C-CANCEL during that matching phase
+// cancels its context. A streaming handler emits instances as they are found
+// and stops when ctx is done because the requestor sent C-CANCEL.
 //
 // It is two methods rather than one because PS3.4 requires each pending
 // response to carry the number of sub-operations still outstanding, and that

@@ -422,6 +422,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A C-CANCEL reaches a handler that returns a slice.** A C-FIND or C-GET
+  handler of that kind ran under a context no cancel touched, so a search over
+  a large archive ran to its end, and a C-FIND then sent every match after
+  the requestor had asked it to stop. Its context is now canceled, the matches
+  stop going out, and the final status is Cancel (FE00), as for the streaming
+  interfaces. C-MOVE's already was.
+- **A refused send can be told apart with `errors.Is`.** The error of a send
+  with no coder for the negotiated syntax matches `dataset.ErrNoEncoder`; one
+  needing a lossy coding the `NetworkConfig` does not allow matches the new
+  `network.ErrLossyNotAllowed`; a coder's own failure is reached through the
+  new `PDUError.Err` (and `Unwrap`). The texts are unchanged.
 - **`compress.NewDecompressorRegistry` registers JPEG Lossless, JPEG-LS and
   JPEG 2000,** whose decoders this package has long had; `Get` refused all
   three. `GetCompressionInfo` now reports them supported and needing nothing

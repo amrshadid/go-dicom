@@ -20,11 +20,35 @@ type PDUError struct {
 	Message string
 	Code    string
 	Detail  string
+	// Err is the error this one reports, when there is one, so that errors.Is
+	// and errors.As find it: dataset.ErrNoEncoder, ErrLossyNotAllowed or a
+	// coder's own error on a send that had to compress pixel data.
+	Err error
 }
 
 func (e *PDUError) Error() string     { return fmt.Sprintf("PDU error [%s]: %s", e.Code, e.Message) }
 func (e *PDUError) ErrorCode() string { return e.Code }
 func (e *PDUError) Details() string   { return e.Detail }
+
+// Unwrap returns Err.
+func (e *PDUError) Unwrap() error { return e.Err }
+
+// ErrLossyNotAllowed is matched, through errors.Is, by the error of a send
+// that would have to code pixel data lossily, as JPEG Baseline, JPEG Extended,
+// JPEG 2000 or HTJ2K, when NetworkConfig does not allow that loss: the coder
+// exists, and JPEGQuality or JPEG2000Rate would let it be used. A send with
+// no coder for its syntax at all matches dataset.ErrNoEncoder instead.
+var ErrLossyNotAllowed = errors.New("network: the send would code pixel data lossily, which NetworkConfig does not allow")
+
+// sendRefusal is the error of a send refused before any pixel data is coded.
+// Its text is the reason in full; Is matches the sentinel that classifies it.
+type sendRefusal struct {
+	reason string
+	kind   error
+}
+
+func (e *sendRefusal) Error() string        { return e.reason }
+func (e *sendRefusal) Is(target error) bool { return target == e.kind }
 
 // NewPDUError creates a new PDU error.
 func NewPDUError(code, message string) *PDUError {

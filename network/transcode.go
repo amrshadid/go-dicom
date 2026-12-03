@@ -77,14 +77,14 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 			// A send that cannot be satisfied fails rather than putting bytes on
 			// the wire described as something they are not, which the receiver
 			// could not detect.
-			return nil, fmt.Errorf("cannot encode pixel data as %s: this library writes "+
+			return nil, &sendRefusal{kind: dataset.ErrNoEncoder, reason: fmt.Sprintf("cannot encode pixel data as %s: this library writes "+
 				"RLE Lossless (%s), JPEG-LS Lossless (%s), JPEG-LS Near-Lossless (%s), "+
 				"JPEG 2000 Lossless (%s), HTJ2K Lossless (%s, %s) and JPEG Lossless (%s, %s), and "+
 				"JPEG Baseline (%s) and JPEG Extended (%s) when NetworkConfig.JPEGQuality is set, and "+
 				"JPEG 2000 (%s) and HTJ2K (%s) when NetworkConfig.JPEG2000Rate is",
 				targetSyntax, RLELosslessUID, JPEGLSLosslessUID, JPEGLSNearLosslessUID,
 				JPEG2000LosslessUID, HTJ2KLosslessUID, HTJ2KLosslessRPCLUID, JPEGLosslessProcess14UID,
-				JPEGLosslessSV1UID, JPEGBaselineUID, JPEGExtendedUID, JPEG2000UID, HTJ2KUID)
+				JPEGLosslessSV1UID, JPEGBaselineUID, JPEGExtendedUID, JPEG2000UID, HTJ2KUID)}
 		}
 		switch encoder.Param {
 		case dataset.EncoderParamJPEGQuality:
@@ -95,16 +95,16 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 			// and a sender who has accepted that much loss for one has
 			// accepted it for the other.
 			if config.JPEGQuality <= 0 {
-				return nil, fmt.Errorf("cannot encode pixel data as %s: %s is lossy and "+
+				return nil, &sendRefusal{kind: ErrLossyNotAllowed, reason: fmt.Sprintf("cannot encode pixel data as %s: %s is lossy and "+
 					"nothing is sent that way unasked; set NetworkConfig.JPEGQuality to allow it",
-					targetSyntax, encoder.Name)
+					targetSyntax, encoder.Name)}
 			}
 		case dataset.EncoderParamJPEG2000Rate:
 			// Lossy, so only at a rate the sender has given.
 			if config.JPEG2000Rate == (compress.JPEG2000Rate{}) {
-				return nil, fmt.Errorf("cannot encode pixel data as %s: %s loses detail and "+
+				return nil, &sendRefusal{kind: ErrLossyNotAllowed, reason: fmt.Sprintf("cannot encode pixel data as %s: %s loses detail and "+
 					"nothing is sent that way unasked; set NetworkConfig.JPEG2000Rate to allow it",
-					targetSyntax, encoder.Name)
+					targetSyntax, encoder.Name)}
 			}
 		}
 		// JPEG-LS Near-Lossless needs nothing set: the error allowed is the

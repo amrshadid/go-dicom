@@ -105,7 +105,7 @@ func encodeDataset(ds *dataset.Dataset, transferSyntax string, config NetworkCon
 	// native pixels, which the receiver cannot detect.
 	ds, err := transcodePixelData(ds, transferSyntax, config)
 	if err != nil {
-		return nil, NewPDUErrorf("ENCODE_DS", "%s", err)
+		return nil, &PDUError{Code: "ENCODE_DS", Message: err.Error(), Err: err}
 	}
 
 	enc := encodingForTransferSyntax(transferSyntax)

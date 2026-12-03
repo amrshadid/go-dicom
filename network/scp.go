@@ -849,53 +849,44 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 		DataSet:          queryDS,
 	}
 
-	// A streaming handler emits matches as it finds them and can be stopped by
-	// a C-CANCEL. The slice-returning path below cannot: it computes every
-	// match before the first is sent, so a cancel has nowhere to arrive.
-	if streamer, ok := handler.(CFindStreamer); ok {
-		status, comment := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
-		rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
-		addErrorComment(rspDS, comment)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-		return
+	// Every handler is served by the streaming path, so a C-CANCEL reaches a
+	// slice-returning one too: its context is canceled while it builds the
+	// matches, and the matches it returned stop going out once the cancel
+	// arrives, with Cancel as the final status (PS3.4 C.4.1.2.3). Before, a
+	// slice handler was called with a context no cancel touched, and every
+	// match it returned was sent after the requestor had asked to stop.
+	streamer, ok := handler.(CFindStreamer)
+	if !ok {
+		streamer = sliceCFind{handler}
 	}
-
-	responses, err := handler.HandleCFind(ctx, req)
-	if err != nil {
-		// Send failure response
-		status, comment := statusOf(err)
-		rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
-		addErrorComment(rspDS, comment)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-		return
-	}
-
-	// Send pending responses
-	for _, resp := range responses {
-		// Send pending command
-		rspDS := BuildCFindRSP(messageID, sopClassUID, pendingStatusOf(resp), resp.DataSet != nil)
-		rspBytes, err := EncodeCommandDataset(rspDS)
-		if err != nil {
-			continue
-		}
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-
-		// Send result dataset if present
-		if resp.DataSet != nil {
-			dataBytes, err := EncodeDataset(resp.DataSet, assoc.TransferSyntaxFor(ctxID))
-			if err != nil {
-				continue
-			}
-			_ = assoc.SendPData(ctx, ctxID, dataBytes, false)
-		}
-	}
-
-	// Send final success response
-	rspDS := BuildCFindRSP(messageID, sopClassUID, StatusSuccess, false)
+	status, comment := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
+	rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
+	addErrorComment(rspDS, comment)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+}
+
+// sliceCFind serves a handler's HandleCFind as a CFindStreamer: it computes
+// the matches under the operation's context, then sends them one by one,
+// stopping when that context is done.
+type sliceCFind struct{ handler Handler }
+
+func (f sliceCFind) StreamCFind(ctx context.Context, req *CFindRequest, out chan<- *CFindResponse) error {
+	responses, err := f.handler.HandleCFind(ctx, req)
+	if err != nil {
+		return err
+	}
+	for _, resp := range responses {
+		if resp == nil {
+			continue
+		}
+		select {
+		case out <- resp:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handler,
@@ -1171,7 +1162,22 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		return
 	}
 
-	resp, err := handler.HandleCGet(ctx, req)
+	// While the handler builds its list nothing else reads the association, so
+	// a watcher can, and a C-CANCEL then cancels the handler's context. The
+	// watcher must let go before the sub-operations start: they read this same
+	// association for each C-STORE-RSP, and a cancel arriving then is found
+	// there (cancelFlag).
+	opCtx, watcher := watchForCancel(ctx, assoc, messageID)
+	resp, err := handler.HandleCGet(opCtx, req)
+	watcher.finish()
+	if watcher.wasCanceled() {
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, StatusQRCancelMatchingTerminated, 0, 0, 0, 0), nil, "")
+		return
+	}
+	if watcher.wasLost() {
+		return
+	}
 	if err != nil {
 		status, comment := statusOf(err)
 		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",

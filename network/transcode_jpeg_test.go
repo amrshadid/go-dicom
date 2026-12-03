@@ -3,6 +3,7 @@ package network_test
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,9 @@ func TestLossyTranscodingIsNotDoneUnasked(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "JPEGQuality") {
 		t.Errorf("the refusal %q does not name the setting that allows it", err)
+	}
+	if !errors.Is(err, network.ErrLossyNotAllowed) || errors.Is(err, dataset.ErrNoEncoder) {
+		t.Errorf("the refusal %q is not ErrLossyNotAllowed alone", err)
 	}
 }
 
