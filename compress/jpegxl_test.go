@@ -121,12 +121,13 @@ func TestJPEGXLSingleBit(t *testing.T) {
 	}
 }
 
-// TestJPEGXLNotDecodedIsTyped: a VarDCT frame is refused as
-// ErrJPEGXLNotDecoded, and an empty one as an ordinary error.
+// TestJPEGXLNotDecodedIsTyped: a frame in the HLG transfer function, which the
+// codec does not decode, is refused as ErrJPEGXLNotDecoded, and an empty
+// one as an ordinary error.
 func TestJPEGXLNotDecodedIsTyped(t *testing.T) {
 	d := compress.NewJPEGXLDecompressor()
-	if _, err := d.DecompressFrame(readJPEGXLFixture(t, "vardct_gray"), 8, 8, 0); !errors.Is(err, compress.ErrJPEGXLNotDecoded) {
-		t.Errorf("VarDCT: %v, want ErrJPEGXLNotDecoded", err)
+	if _, err := d.DecompressFrame(readJPEGXLFixture(t, "hlg_gray"), 8, 8, 0); !errors.Is(err, compress.ErrJPEGXLNotDecoded) {
+		t.Errorf("HLG: %v, want ErrJPEGXLNotDecoded", err)
 	}
 	if _, err := d.Decompress(nil); err == nil || errors.Is(err, compress.ErrJPEGXLNotDecoded) {
 		t.Errorf("empty frame: %v", err)

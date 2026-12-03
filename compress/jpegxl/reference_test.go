@@ -64,7 +64,8 @@ var losslessFixtures = []fixture{
 
 // synthImage returns interleaved samples: a smooth field with inverted
 // blocks and light noise ("photo"), or the same quantized to a few levels
-// with a repeated glyph-like tile ("palette").
+// with a repeated glyph-like tile ("palette"), or the smooth field alone
+// ("smooth").
 func synthImage(f fixture) []int {
 	maxv := float64(int(1)<<f.bits - 1)
 	r := rand.New(rand.NewSource(int64(f.w*7919 + f.h*31 + f.channels*3 + f.bits)))
@@ -74,6 +75,11 @@ func synthImage(f fixture) []int {
 			for c := 0; c < f.channels; c++ {
 				fx, fy := float64(x)/float64(f.w), float64(y)/float64(f.h)
 				v := 0.5 + 0.3*math.Sin(6*fx+float64(c))*math.Cos(4*fy) + 0.1*fx
+				if f.kind == "smooth" {
+					// The field alone, which keeps a large reference small.
+					out = append(out, int(v*maxv+0.5))
+					continue
+				}
 				if (x/16+y/16)%3 == 0 {
 					v = 1 - v
 				}

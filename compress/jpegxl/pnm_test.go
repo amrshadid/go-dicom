@@ -5,7 +5,10 @@ package jpegxl
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"io"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -122,4 +125,60 @@ func compareExact(img *Image, ref *pnm) error {
 		}
 	}
 	return nil
+}
+
+// pfm is a decoded PFM image, which djxl writes as floating point samples
+// without the dithering it applies when it writes 8-bit integers.
+type pfm struct {
+	w, h, ch int
+	samples  []float32 // interleaved, rows top to bottom
+}
+
+// parsePFM reads a gray (Pf) or color (PF) PFM image. The sign of the scale
+// gives the byte order, and rows are stored bottom to top.
+func parsePFM(data []byte) (*pfm, error) {
+	r := bufio.NewReader(bytes.NewReader(data))
+	var fields []string
+	for len(fields) < 4 {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, strings.Fields(line)...)
+	}
+	p := &pfm{ch: 1}
+	switch fields[0] {
+	case "Pf":
+	case "PF":
+		p.ch = 3
+	default:
+		return nil, fmt.Errorf("unsupported PFM magic %q", fields[0])
+	}
+	var err error
+	if p.w, err = strconv.Atoi(fields[1]); err != nil {
+		return nil, err
+	}
+	if p.h, err = strconv.Atoi(fields[2]); err != nil {
+		return nil, err
+	}
+	scale, err := strconv.ParseFloat(fields[3], 64)
+	if err != nil {
+		return nil, err
+	}
+	var order binary.ByteOrder = binary.BigEndian
+	if scale < 0 {
+		order = binary.LittleEndian
+	}
+	row := p.w * p.ch
+	p.samples = make([]float32, row*p.h)
+	var b [4]byte
+	for y := p.h - 1; y >= 0; y-- {
+		for i := 0; i < row; i++ {
+			if _, err := io.ReadFull(r, b[:]); err != nil {
+				return nil, err
+			}
+			p.samples[y*row+i] = math.Float32frombits(order.Uint32(b[:]))
+		}
+	}
+	return p, nil
 }

@@ -221,21 +221,21 @@ func TestFragmentPadding(t *testing.T) {
 	}
 }
 
-// TestVarDCTRefused proves a lossy (VarDCT) frame, made by cjxl -d 1, is
-// refused with an *UnsupportedError naming VarDCT while its header still
-// reads.
-func TestVarDCTRefused(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "vardct_gray.jxl"))
+// TestFloatSamplesRefused proves an image of floating point samples, made
+// by cjxl -d 0 from a 16 x 16 PFM, is refused with an *UnsupportedError
+// naming them while its header still reads: Image holds integers only.
+func TestFloatSamplesRefused(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "float_gray.jxl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := DecodeConfig(data)
-	if err != nil || cfg.Width != 16 || cfg.Height != 16 || cfg.ColorChannels != 1 {
+	if err != nil || cfg.Width != 16 || cfg.Height != 16 || cfg.ColorChannels != 1 || !cfg.FloatSamples {
 		t.Fatalf("DecodeConfig: %+v, %v", cfg, err)
 	}
 	_, err = Decode(data)
 	var unsup *UnsupportedError
-	if !errors.As(err, &unsup) || unsup.Feature != "VarDCT frames" {
-		t.Fatalf("Decode: %v, want an *UnsupportedError for VarDCT", err)
+	if !errors.As(err, &unsup) || unsup.Feature != "floating point samples" {
+		t.Fatalf("Decode: %v, want an *UnsupportedError for floating point samples", err)
 	}
 }

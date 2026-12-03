@@ -130,10 +130,10 @@ func TestTranscodeRefusals(t *testing.T) {
 		t.Error("no target syntax was accepted")
 	}
 
-	vardct := jpegXLImage(t, jpegXLFixture(t, "vardct_gray"), "1.2.840.10008.1.2.4.112", 8, false)
+	hlg := jpegXLImage(t, jpegXLFixture(t, "hlg_gray"), "1.2.840.10008.1.2.4.112", 8, false)
 	for _, target := range []string{compress.ExplicitVRLittleEndian, compress.RLELossless} {
-		if _, err := vardct.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
-			t.Errorf("JPEG XL in VarDCT mode to %s: %v, want ErrUndecodedSyntax", target, err)
+		if _, err := hlg.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+			t.Errorf("JPEG XL in the HLG transfer function to %s: %v, want ErrUndecodedSyntax", target, err)
 		}
 	}
 

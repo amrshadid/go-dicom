@@ -198,3 +198,44 @@ func (d *frameDecoder) applyPatches(fr *frameImage) error {
 	}
 	return nil
 }
+
+// applyPatchesFloat draws the patches onto a frame's floating point planes
+// (color then extra), converting integer reference frames as needed.
+func (d *frameDecoder) applyPatchesFloat(planes []*fplane) error {
+	for _, p := range d.patches {
+		src := d.st.refs[p.ref].toFloat(d.hd)
+		if len(src) != len(planes) {
+			return errBadPatch
+		}
+		for ci := range planes {
+			g := 0
+			if ci >= 3 {
+				g = ci - 2
+			}
+			mode := p.blend[g].mode
+			switch mode {
+			case patchNone:
+				continue
+			case patchReplace, patchAdd:
+			default:
+				return unsupported("patch blend mode %d", mode)
+			}
+			dst, sp := planes[ci], src[ci]
+			if p.x+p.w > dst.w || p.y+p.h > dst.h || p.rx+p.w > sp.w || p.ry+p.h > sp.h {
+				return errBadPatch
+			}
+			for y := 0; y < p.h; y++ {
+				drow := dst.pix[(p.y+y)*dst.w+p.x : (p.y+y)*dst.w+p.x+p.w]
+				srow := sp.pix[(p.ry+y)*sp.w+p.rx : (p.ry+y)*sp.w+p.rx+p.w]
+				if mode == patchReplace {
+					copy(drow, srow)
+				} else {
+					for x := range drow {
+						drow[x] += srow[x]
+					}
+				}
+			}
+		}
+	}
+	return nil
+}

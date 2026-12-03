@@ -200,14 +200,14 @@ func TestHTJ2KIsDecodedForAnUncompressedContext(t *testing.T) {
 }
 
 // TestJPEGXLIsRefusedByNameNotSentAsNative: an instance in JPEG XL whose
-// frame is in VarDCT mode, which is not decoded here, encoded for an
+// frame is in the HLG transfer function, which is not decoded here, encoded for an
 // uncompressed context. Before JPEG XL had a decoder its pixel data was taken
 // for native and passed through, so storescu sent such an image to dcmtk's
 // storescp as Explicit VR Little Endian, both sides reported success, and
 // dcmtk stored fragments as pixels. The send has to fail, as
 // dataset.ErrUndecodedSyntax, naming the codec.
 func TestJPEGXLIsRefusedByNameNotSentAsNative(t *testing.T) {
-	frame, err := os.ReadFile(filepath.Join("..", "compress", "jpegxl", "testdata", "vardct_gray.jxl"))
+	frame, err := os.ReadFile(filepath.Join("..", "compress", "jpegxl", "testdata", "hlg_gray.jxl"))
 	if err != nil {
 		t.Fatal(err)
 	}

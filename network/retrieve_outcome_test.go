@@ -313,8 +313,9 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 		instances = append(instances, storedInstance{class: CTImageStorageUID, uid: uid,
 			syntax: syntaxes[uid], data: storedIn(t, ds, syntaxes[uid])})
 	}
-	// A JPEG XL instance whose frame is in VarDCT mode, which is not decoded.
-	frame, err := os.ReadFile(filepath.Join("..", "compress", "jpegxl", "testdata", "vardct_gray.jxl"))
+	// A JPEG XL instance whose frame is in the HLG transfer function, which
+	// is not decoded.
+	frame, err := os.ReadFile(filepath.Join("..", "compress", "jpegxl", "testdata", "hlg_gray.jxl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +402,7 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 			}
 			r := o.only(t, "1.6.6")
 			if transcode && !errors.Is(r.Err, dataset.ErrUndecodedSyntax) {
-				t.Errorf("JPEG XL in VarDCT mode: %+v, want dataset.ErrUndecodedSyntax", r)
+				t.Errorf("JPEG XL in the HLG transfer function: %+v, want dataset.ErrUndecodedSyntax", r)
 			}
 			if !transcode {
 				for _, uid := range []string{"1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.6"} {

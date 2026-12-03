@@ -56,34 +56,43 @@ func heldInJPEGXL(t *testing.T, uid, name, syntax string) ([]byte, []byte) {
 
 // TestJPEGXLFrames: frames held in JPEG XL are served decoded when the
 // request asks for them uncompressed, and rendered, and served as stored as
-// image/jxl. A frame in VarDCT mode, not decoded yet, is still served as
-// stored, and a request that needs it decoded is refused with 406, as one
-// for a syntax not decoded is, never 500.
+// image/jxl, lossless (Modular) and lossy (VarDCT) frames alike. A frame
+// using a feature the codec does not decode (the HLG transfer function) is
+// still served as stored, and a request that needs it decoded is refused
+// with 406, as one for a syntax not decoded is, never 500.
 func TestJPEGXLFrames(t *testing.T) {
 	const uid = "1.2.3.7"
 	instance := heldInstances + uid
 	octet := `multipart/related; type="application/octet-stream"`
 	stored := `multipart/related; type="image/jxl"`
 
-	backend := &recorder{}
-	file, samples := heldInJPEGXL(t, uid, "gray8_e9", "1.2.840.10008.1.2.4.110")
-	backend.hold(uid, file)
-	response, body := get(t, backend, instance+"/frames/1", "Accept", octet)
-	if response.StatusCode != http.StatusOK || !bytes.Contains([]byte(body), samples) {
-		t.Errorf("lossless frame uncompressed: status %d, decoded samples present %v",
-			response.StatusCode, bytes.Contains([]byte(body), samples))
-	}
-	for _, c := range []struct{ path, accept string }{
-		{instance + "/frames/1", stored},
-		{instance + "/frames/1/rendered", ""},
+	for _, held := range []struct{ name, syntax string }{
+		{"gray8_e9", "1.2.840.10008.1.2.4.110"},
+		{"lossy_gray8_d1", "1.2.840.10008.1.2.4.112"},
 	} {
-		if response, body := get(t, backend, c.path, "Accept", c.accept); response.StatusCode != http.StatusOK {
-			t.Errorf("lossless frame, %s with %q: status %d: %s", c.path, c.accept, response.StatusCode, body)
+		backend := &recorder{}
+		file, samples := heldInJPEGXL(t, uid, held.name, held.syntax)
+		if len(samples) == 0 {
+			t.Fatalf("%s did not decode", held.name)
+		}
+		backend.hold(uid, file)
+		response, body := get(t, backend, instance+"/frames/1", "Accept", octet)
+		if response.StatusCode != http.StatusOK || !bytes.Contains([]byte(body), samples) {
+			t.Errorf("%s uncompressed: status %d, decoded samples present %v",
+				held.name, response.StatusCode, bytes.Contains([]byte(body), samples))
+		}
+		for _, c := range []struct{ path, accept string }{
+			{instance + "/frames/1", stored},
+			{instance + "/frames/1/rendered", ""},
+		} {
+			if response, body := get(t, backend, c.path, "Accept", c.accept); response.StatusCode != http.StatusOK {
+				t.Errorf("%s, %s with %q: status %d: %s", held.name, c.path, c.accept, response.StatusCode, body)
+			}
 		}
 	}
 
-	backend = &recorder{}
-	file, _ = heldInJPEGXL(t, uid, "vardct_gray", "1.2.840.10008.1.2.4.112")
+	backend := &recorder{}
+	file, _ := heldInJPEGXL(t, uid, "hlg_gray", "1.2.840.10008.1.2.4.112")
 	backend.hold(uid, file)
 	for _, c := range []struct {
 		path, accept string
@@ -94,7 +103,7 @@ func TestJPEGXLFrames(t *testing.T) {
 		{instance + "/frames/1", stored, http.StatusOK},
 	} {
 		if response, body := get(t, backend, c.path, "Accept", c.accept); response.StatusCode != c.status {
-			t.Errorf("VarDCT frame, %s with %q: status %d, want %d: %s", c.path, c.accept, response.StatusCode, c.status, body)
+			t.Errorf("HLG frame, %s with %q: status %d, want %d: %s", c.path, c.accept, response.StatusCode, c.status, body)
 		}
 	}
 }

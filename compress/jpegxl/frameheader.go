@@ -292,6 +292,9 @@ func readFrameHeader(br *bitReader, hd *header, imgW, imgH uint32) (*frameHeader
 		if !f.modular && hd.xybEncoded {
 			f.xQMScale = br.readBits(3)
 			f.bQMScale = br.readBits(3)
+		} else {
+			// Only XYB VarDCT frames scale X and B's quantization (§F.2).
+			f.xQMScale, f.bQMScale = 2, 2
 		}
 		if f.frameType != frameReferenceOnly {
 			if err := readPasses(br, &f.passes); err != nil {

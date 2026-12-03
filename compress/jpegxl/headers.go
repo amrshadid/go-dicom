@@ -22,6 +22,21 @@ const (
 	csXYB  = 2
 )
 
+// White points, primaries and transfer functions of ColourEncoding
+// (§D.3.8, Tables D.12 to D.14), those the decoder distinguishes.
+const (
+	wpD65      = 1
+	wpCustom   = 2
+	primSRGB   = 1
+	primCustom = 2
+	tf709      = 1
+	tfLinear   = 8
+	tfSRGB     = 13
+	tfPQ       = 16
+	tfDCI      = 17
+	tfHLG      = 18
+)
+
 // maxPixels bounds width times height of the image and of every frame, and
 // maxSamples the samples of all its channels together. Allocation follows
 // from them (an int32 plane per channel), so a header cannot ask for more
@@ -154,6 +169,16 @@ type header struct {
 	colorSpace    uint32
 	wantICC       bool
 	icc           []byte
+	// The enumerated color encoding (§D.3.8), when no ICC profile is sent:
+	// white point, primaries and transfer function (gamma, when haveGamma,
+	// is the exponent that encodes linear light, times 10^7).
+	whitePoint uint32
+	primaries  uint32
+	haveGamma  bool
+	gamma      uint32
+	transfer   uint32
+	// intensityTarget is the nits that linear 1.0 stands for (§D.3.7).
+	intensityTarget float32
 	// Custom transform data (§D.3.10); zero values mean the defaults.
 	defaultOpsin bool
 	opsinInv     [9]float32
@@ -201,7 +226,8 @@ func readHeader(br *bitReader) (*header, error) {
 	if br.readBits(16) != 0x0AFF {
 		return nil, errors.New("jpegxl: not a JPEG XL codestream")
 	}
-	hd := &header{orientation: 1, depth: bitDepth{bits: 8}, xybEncoded: true, defaultOpsin: true}
+	hd := &header{orientation: 1, depth: bitDepth{bits: 8}, xybEncoded: true, defaultOpsin: true,
+		whitePoint: wpD65, primaries: primSRGB, transfer: tfSRGB, intensityTarget: 255}
 	var err error
 	if hd.width, hd.height, err = readSizeHeader(br); err != nil {
 		return nil, err
@@ -266,7 +292,7 @@ func readMetadata(br *bitReader, hd *header) error {
 		return err
 	}
 	if extraFields {
-		if err := readToneMapping(br); err != nil {
+		if err := readToneMapping(br, hd); err != nil {
 			return err
 		}
 	}
@@ -306,24 +332,27 @@ func readColorEncoding(br *bitReader, hd *header) error {
 		return br.err
 	}
 	if hd.colorSpace != csXYB {
-		wp := br.readEnum()
-		if wp == 2 { // custom white point
+		hd.whitePoint = br.readEnum()
+		if hd.whitePoint == wpCustom {
 			readCustomXY(br)
 		}
 	}
 	if hd.colorSpace != csXYB && hd.colorSpace != csGrey {
-		prim := br.readEnum()
-		if prim == 2 { // custom primaries: red, green, blue
+		hd.primaries = br.readEnum()
+		if hd.primaries == primCustom { // red, green, blue
 			readCustomXY(br)
 			readCustomXY(br)
 			readCustomXY(br)
 		}
 	}
 	if hd.colorSpace != csXYB {
-		if br.readBool() { // have_gamma
-			br.readBits(24)
+		if hd.haveGamma = br.readBool(); hd.haveGamma {
+			hd.gamma = br.readBits(24)
+			if hd.gamma == 0 || hd.gamma > 10000000 {
+				return errBadHeader
+			}
 		} else {
-			br.readEnum() // transfer function
+			hd.transfer = br.readEnum()
 		}
 	}
 	br.readEnum() // rendering intent
@@ -336,13 +365,20 @@ func readCustomXY(br *bitReader) {
 	}
 }
 
-func readToneMapping(br *bitReader) error {
+func readToneMapping(br *bitReader, hd *header) error {
 	if br.readBool() {
 		return br.err
 	}
 	for i := 0; i < 2; i++ { // intensity_target, min_nits
-		if _, err := br.readF16(); err != nil {
+		v, err := br.readF16()
+		if err != nil {
 			return err
+		}
+		if i == 0 {
+			if !(v > 0) {
+				return errBadHeader
+			}
+			hd.intensityTarget = v
 		}
 	}
 	br.readBool() // relative_to_max_display

@@ -12,8 +12,8 @@ import (
 
 // undecodedSyntaxes are the transfer syntaxes whose Pixel Data this module
 // carries and does not decode at all. None is left: JPEG 2000 Part 2 and
-// JPEG XL were here until each had a decoder. A JPEG XL frame not decoded
-// yet, one in VarDCT mode, is tested in jpegxl_test.go.
+// JPEG XL were here until each had a decoder. A JPEG XL frame using a
+// feature the codec does not decode is tested in jpegxl_test.go.
 var undecodedSyntaxes = []string{}
 
 // heldIn is an encapsulated instance of three frames that says it is held in
@@ -44,7 +44,7 @@ func heldIn(t *testing.T, uid, syntax string) []byte {
 // The same frames asked for as stored are sent.
 func TestUndecodedSyntaxIsNotAcceptable(t *testing.T) {
 	if len(undecodedSyntaxes) == 0 {
-		t.Skip("no transfer syntax is carried undecoded; a JPEG XL VarDCT frame is tested in jpegxl_test.go")
+		t.Skip("no transfer syntax is carried undecoded; an undecoded JPEG XL frame is tested in jpegxl_test.go")
 	}
 	const uid = "1.2.3.7"
 	instance := heldInstances + uid

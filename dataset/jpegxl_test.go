@@ -131,12 +131,13 @@ func TestJPEGXLSignedSamples(t *testing.T) {
 	}
 }
 
-// TestJPEGXLVarDCTIsNotDecoded: a frame in VarDCT mode, which .112 and .111
-// may use and which is not decoded yet, is refused as a syntax not decoded
-// is, ErrUndecodedSyntax, by every job that needs its pixels, and the data
-// set is left as it was, so it is still carried and sent as stored.
-func TestJPEGXLVarDCTIsNotDecoded(t *testing.T) {
-	ds := jpegXLImage(t, jpegXLFixture(t, "vardct_gray"), "1.2.840.10008.1.2.4.112", 8, false)
+// TestJPEGXLUnsupportedIsNotDecoded: a frame using a JPEG XL feature the
+// codec does not decode (here the HLG transfer function) is refused as a
+// syntax not decoded is, ErrUndecodedSyntax, by every job that needs its
+// pixels, and the data set is left as it was, so it is still carried and
+// sent as stored.
+func TestJPEGXLUnsupportedIsNotDecoded(t *testing.T) {
+	ds := jpegXLImage(t, jpegXLFixture(t, "hlg_gray"), "1.2.840.10008.1.2.4.112", 8, false)
 	before := append([]byte(nil), storedPixels(t, ds)...)
 	for job, run := range map[string]func() error{
 		"DecompressInPlace": ds.DecompressInPlace,
@@ -152,14 +153,14 @@ func TestJPEGXLVarDCTIsNotDecoded(t *testing.T) {
 			if err == nil {
 				t.Errorf("%s: no error", job)
 			}
-		} else if !errors.Is(err, dataset.ErrUndecodedSyntax) || !strings.Contains(err.Error(), "VarDCT") {
-			t.Errorf("%s: %v, want ErrUndecodedSyntax naming VarDCT", job, err)
+		} else if !errors.Is(err, dataset.ErrUndecodedSyntax) || !strings.Contains(err.Error(), "transfer function") {
+			t.Errorf("%s: %v, want ErrUndecodedSyntax naming the transfer function", job, err)
 		}
 		if !bytes.Equal(storedPixels(t, ds), before) || ds.TransferSyntaxUID() != "1.2.840.10008.1.2.4.112" {
 			t.Errorf("%s changed the data set it refused", job)
 		}
 	}
-	frame := jpegXLFixture(t, "vardct_gray")
+	frame := jpegXLFixture(t, "hlg_gray")
 	if _, err := ds.DecodeFrame(frame); !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Errorf("DecodeFrame: %v, want ErrUndecodedSyntax", err)
 	}
@@ -169,7 +170,7 @@ func TestJPEGXLVarDCTIsNotDecoded(t *testing.T) {
 // Rows and Columns is refused before it is decoded.
 func TestJPEGXLFrameOfAnotherSize(t *testing.T) {
 	ds := jpegXLImage(t, jpegXLFixture(t, "gray8_e9"), "1.2.840.10008.1.2.4.110", 8, false)
-	other := jpegXLFixture(t, "vardct_gray")
+	other := jpegXLFixture(t, "hlg_gray")
 	if _, err := ds.DecodeFrame(other); err == nil || errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Errorf("a 16x16 frame in a data set of another size: %v", err)
 	}
