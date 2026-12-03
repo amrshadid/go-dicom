@@ -89,11 +89,8 @@ func decodedFrameBits(ds *Dataset) (int64, int64, error) {
 	}
 	_, hasBitsAllocated := ds.Get(tag.New(0x0028, 0x0100))
 
-	info, err := ds.GetPixelDataInfo()
+	info, err := ds.pixelDescription()
 	if err != nil {
-		if errors.Is(err, ErrPixelSizeOverflow) {
-			return 0, 0, fmt.Errorf("decoded pixel size: %w", err)
-		}
 		return 0, 0, fmt.Errorf("decoded pixel size: %v: %w", err, ErrNoPixelDescription)
 	}
 
