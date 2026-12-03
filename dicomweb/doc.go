@@ -36,6 +36,29 @@
 // [Client.RetrieveMetadata] returns the instances without their pixel data,
 // which is how a study is examined without downloading it.
 //
+// # Frames, rendered pictures and bulk data
+//
+// [Client.RetrieveFrames] retrieves frames of an instance by number, in the
+// order asked, each a [MediaPart] whose MediaType and TransferSyntax say what
+// its bytes are. [FrameOptions] asks for them uncompressed (the default),
+// as stored (TransferSyntax "*"), or in a compressed type such as image/jpeg
+// or image/jls:
+//
+//	frames, err := client.RetrieveFrames(ctx, study, series, instance, []int{1, 2},
+//		dicomweb.FrameOptions{})
+//
+// [Client.RetrieveRendered] retrieves a study, a series, an instance or
+// frames drawn as pictures, image/jpeg unless [RenderedOptions] names
+// another, with its window, viewport and quality; [Client.RetrieveThumbnail]
+// one small picture that stands for the resource.
+//
+// Metadata names each value it leaves out by a BulkDataURI.
+// [Client.RetrieveBulkData] retrieves one, and
+// [Client.RetrieveMetadataWithBulkData] retrieves metadata and every value
+// it names and puts each in its element, so each data set is the instance
+// whole, its Pixel Data uncompressed. A BulkDataURI is fetched only from the
+// service's own host, since the request carries the client's credentials.
+//
 // # Storing
 //
 // [Client.Store] sends Part 10 files, and [Client.StoreDatasets] data sets.
@@ -54,9 +77,9 @@
 // an error. A status the request did not want is a [*StatusError], which
 // carries the start of the server's explanation.
 //
-// The client asks for DICOM files and DICOM JSON. Retrieving frames, rendered
-// images and bulk data on their own, the XML encoding and worklists (UPS-RS)
-// are not implemented.
+// The parts of a multipart response are read together within that bound,
+// whatever their number. The XML encoding and worklists (UPS-RS) are not
+// implemented.
 //
 // # Serving
 //
