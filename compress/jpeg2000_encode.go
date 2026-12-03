@@ -62,6 +62,45 @@ func EncodeJPEG2000(samples []byte, width, height, components, bitsAllocated, de
 	})
 }
 
+// EncodeHTJ2KLossless encodes one frame as a lossless High-Throughput JPEG
+// 2000 codestream (ITU-T T.814), which is what goes in an encapsulated pixel
+// data fragment under transfer syntax 1.2.840.10008.1.2.4.201, or with rpcl
+// under .202.
+//
+// samples, depth, signed and colorTransform are as EncodeJPEG2000Lossless
+// has them, and so is the codestream but for its code-blocks, which the HT
+// block coder codes. rpcl writes the packets in resolution-major order, each
+// resolution in a tile-part of its own listed in a TLM marker, so that a
+// reader can take a lower resolution from the front of the frame.
+func EncodeHTJ2KLossless(samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform, rpcl bool) ([]byte, error) {
+	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
+	if err != nil {
+		return nil, err
+	}
+	return jpeg2000.EncodeWithOptions(img, jpeg2000.EncodeOptions{
+		NoComponentTransform: !colorTransform, HighThroughput: true, RPCL: rpcl,
+	})
+}
+
+// EncodeHTJ2K encodes one frame as a lossy High-Throughput JPEG 2000
+// codestream, the irreversible 9/7 wavelet and scalar quantization at the
+// rate given, which is what goes in an encapsulated pixel data fragment under
+// transfer syntax 1.2.840.10008.1.2.4.203.
+//
+// The arguments are EncodeJPEG2000's. An HT code-block is not cut short, so
+// the rate is met by the quantization step alone, in one quality layer.
+func EncodeHTJ2K(samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
+	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
+	if err != nil {
+		return nil, err
+	}
+	return jpeg2000.EncodeLossy(img, jpeg2000.LossyOptions{
+		NoComponentTransform: !colorTransform, Ratio: rate.Ratio, PSNR: rate.PSNR, HighThroughput: true,
+	})
+}
+
 // jpeg2000Image takes interleaved native samples apart into the planes of a
 // jpeg2000.Image, checking the arguments both encoders share.
 func jpeg2000Image(samples []byte, width, height, components, bitsAllocated, depth int,

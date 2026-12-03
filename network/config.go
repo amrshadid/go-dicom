@@ -85,8 +85,9 @@ type NetworkConfig struct {
 	JPEGLSNear int
 
 	// JPEG2000Rate allows an image to be sent as lossy JPEG 2000
-	// (1.2.840.10008.1.2.4.91) when that is the only syntax the peer accepts
-	// for it, at this compression ratio or this PSNR, one of them. It is
+	// (1.2.840.10008.1.2.4.91), or lossy HTJ2K (1.2.840.10008.1.2.4.203),
+	// when that is the only syntax the peer accepts for it, at this
+	// compression ratio or this PSNR, one of them. It is
 	// lossy, so nothing is sent that way unless this is set: the zero value
 	// refuses, and the send fails.
 	JPEG2000Rate compress.JPEG2000Rate

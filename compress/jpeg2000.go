@@ -18,7 +18,7 @@ import (
 //
 // The three High-Throughput JPEG 2000 syntaxes (.201, .202, .203) decode
 // through it too: their codestreams are JPEG 2000 ones whose code-blocks are
-// coded by the HT block coder, which compress/jpeg2000 decodes.
+// coded by the HT block coder, which compress/jpeg2000 decodes and encodes.
 //
 // Both transfer syntaxes decode through the same path. The difference between
 // them is which wavelet the encoder chose, and the codestream says so itself —

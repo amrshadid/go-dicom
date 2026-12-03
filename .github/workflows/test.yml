@@ -337,6 +337,15 @@ jobs:
           grep -E "comparing with|agree on|^(---|ok|FAIL)" openjpeg-ht.log
           grep -q "OpenJPEG and this decoder agree on .* HT codestreams" openjpeg-ht.log
 
+      # The HTJ2K encoder: OpenJPEG decodes what it writes, every sample of a
+      # lossless codestream in both forms and a lossy one within the
+      # tolerance. Skipped without OpenJPEG, so required here.
+      - name: Verify the HTJ2K encoder against OpenJPEG
+        run: |
+          go test ./compress/jpeg2000 -run 'TestOpenJPEGDecodesWhatHTEncodeWrites' -v > openjpeg-ht-encode.log
+          grep -E "comparing with|returned the samples|^(---|ok|FAIL)" openjpeg-ht-encode.log
+          grep -q "OpenJPEG returned the samples of .* HT codestreams" openjpeg-ht-encode.log
+
       - name: Build CLI
         run: go build -o go-dicom .
 

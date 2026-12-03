@@ -27,8 +27,6 @@ var mediaDefault = map[string]string{
 	"image/jls":  compress.JPEGLSLossless,
 	"image/jp2":  compress.JPEG2000Lossless,
 	"image/jpx":  "1.2.840.10008.1.2.4.92",
-	// HTJ2K is decoded and not encoded, so a frame not already held in it
-	// is refused as image/jpx is.
 	"image/jphc": compress.HTJ2KLossless,
 	// JPEG XL is carried and neither decoded nor encoded.
 	"image/jxl": "1.2.840.10008.1.2.4.110",
@@ -39,12 +37,11 @@ var mediaDefault = map[string]string{
 // is not encoded into another compressed syntax: the copy would carry a loss
 // its syntax does not say, or add a second one. They are the lossy syntaxes
 // of the library's table of coders, and the ones it reads but does not
-// write: JPEG 2000 Part 2, lossy, High-Throughput JPEG 2000, lossy, and
-// JPEG XL, which may be lossy (.112) or recompress a lossy JPEG (.111).
+// write: JPEG 2000 Part 2, lossy, and JPEG XL, which may be lossy (.112) or
+// recompress a lossy JPEG (.111).
 var lossySyntaxes = func() map[string]bool {
 	lossy := map[string]bool{
 		"1.2.840.10008.1.2.4.93":  true,
-		compress.HTJ2K:            true,
 		"1.2.840.10008.1.2.4.111": true,
 		"1.2.840.10008.1.2.4.112": true,
 	}

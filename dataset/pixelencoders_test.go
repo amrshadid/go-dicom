@@ -2,8 +2,10 @@ package dataset_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -27,6 +29,9 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		compress.JPEGLSNearLossless:      {true, dataset.EncoderParamJPEGLSNear},
 		compress.JPEG2000Lossless:        {false, dataset.EncoderParamNone},
 		compress.JPEG2000Lossy:           {true, dataset.EncoderParamJPEG2000Rate},
+		compress.HTJ2KLossless:           {false, dataset.EncoderParamNone},
+		compress.HTJ2KLosslessRPCL:       {false, dataset.EncoderParamNone},
+		compress.HTJ2K:                   {true, dataset.EncoderParamJPEG2000Rate},
 		compress.JPEGLosslessNonHierarch: {false, dataset.EncoderParamNone},
 		compress.JPEGLossless:            {false, dataset.EncoderParamNone},
 		compress.JPEGBaseline:            {true, dataset.EncoderParamJPEGQuality},
@@ -52,13 +57,29 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		delete(want, e.UID)
 	}
 	for _, syntax := range []string{"1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.1.99",
-		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.93", "1.2.840.10008.1.2.4.201", ""} {
-		if e, ok := dataset.PixelEncoderFor(syntax); ok {
+		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.93", "1.2.840.10008.1.2.4.110", ""} {
+		e, ok := dataset.PixelEncoderFor(syntax)
+		if ok {
 			t.Errorf("PixelEncoderFor(%q) = %s, want none", syntax, e.Name)
 		}
+		// What it returns without one says so through errors.Is, naming the
+		// syntax, and changes nothing.
+		ds, _ := nativeImage(4, 4, 1, 1, 8, 8, false, "MONOCHROME2", 0)
+		err := e.EncodeInPlace(ds, dataset.EncoderParams{})
+		if !errors.Is(err, dataset.ErrNoEncoder) || (syntax != "" && !strings.Contains(err.Error(), syntax)) {
+			t.Errorf("EncodeInPlace for %q: %v, want ErrNoEncoder naming it", syntax, err)
+		}
+		if ds.TransferSyntaxUID() != "1.2.840.10008.1.2.1" {
+			t.Errorf("EncodeInPlace for %q changed the syntax to %s", syntax, ds.TransferSyntaxUID())
+		}
 	}
-	if err := (dataset.PixelEncoder{}).EncodeInPlace(dataset.NewDataset(), dataset.EncoderParams{}); err == nil {
-		t.Error("an encoder with no coder encoded")
+	if err := (dataset.PixelEncoder{}).EncodeInPlace(dataset.NewDataset(), dataset.EncoderParams{}); !errors.Is(err, dataset.ErrNoEncoder) {
+		t.Errorf("an encoder with no coder: %v, want ErrNoEncoder", err)
+	}
+	// A coding that fails is not ErrNoEncoder: the syntax has a coder.
+	j2k, _ := dataset.PixelEncoderFor(compress.JPEG2000Lossy)
+	if err := j2k.EncodeInPlace(dataset.NewDataset(), dataset.EncoderParams{}); err == nil || errors.Is(err, dataset.ErrNoEncoder) {
+		t.Errorf("a failed coding: %v, want an error that is not ErrNoEncoder", err)
 	}
 	near, _ := dataset.PixelEncoderFor(compress.JPEGLSNearLossless)
 	if near.Loses(dataset.EncoderParams{}) || !near.Loses(dataset.EncoderParams{JPEGLSNear: 1}) {
@@ -88,9 +109,12 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 		compress.JPEGLSNearLossless: func(ds *dataset.Dataset) error {
 			return ds.CompressJPEGLSNearLosslessInPlace(params.JPEGLSNear)
 		},
-		compress.JPEG2000Lossy: func(ds *dataset.Dataset) error { return ds.CompressJPEG2000InPlace(params.JPEG2000Rate) },
-		compress.JPEGBaseline:  func(ds *dataset.Dataset) error { return ds.CompressJPEGBaselineInPlace(params.JPEGQuality) },
-		compress.JPEGExtended:  func(ds *dataset.Dataset) error { return ds.CompressJPEGExtendedInPlace(params.JPEGQuality) },
+		compress.JPEG2000Lossy:     func(ds *dataset.Dataset) error { return ds.CompressJPEG2000InPlace(params.JPEG2000Rate) },
+		compress.HTJ2KLossless:     (*dataset.Dataset).CompressHTJ2KLosslessInPlace,
+		compress.HTJ2KLosslessRPCL: (*dataset.Dataset).CompressHTJ2KLosslessRPCLInPlace,
+		compress.HTJ2K:             func(ds *dataset.Dataset) error { return ds.CompressHTJ2KInPlace(params.JPEG2000Rate) },
+		compress.JPEGBaseline:      func(ds *dataset.Dataset) error { return ds.CompressJPEGBaselineInPlace(params.JPEGQuality) },
+		compress.JPEGExtended:      func(ds *dataset.Dataset) error { return ds.CompressJPEGExtendedInPlace(params.JPEGQuality) },
 	}
 	read := func(t *testing.T, name string) *dataset.Dataset {
 		f, err := os.Open(filepath.Join(dir, name))

@@ -100,6 +100,9 @@ var compressNames = map[string]string{
 	"j2k":               "1.2.840.10008.1.2.4.90",
 	"jpeg2000-lossy":    "1.2.840.10008.1.2.4.91",
 	"j2k-lossy":         "1.2.840.10008.1.2.4.91",
+	"htj2k":             "1.2.840.10008.1.2.4.201",
+	"htj2k-rpcl":        "1.2.840.10008.1.2.4.202",
+	"htj2k-lossy":       "1.2.840.10008.1.2.4.203",
 	"jpeg-lossless":     "1.2.840.10008.1.2.4.57",
 	"jpeg-lossless-sv1": "1.2.840.10008.1.2.4.70",
 	"jpeg":              "1.2.840.10008.1.2.4.50",
@@ -136,7 +139,7 @@ func findTarget(given string) (compressTarget, error) {
 // targetNames lists the targets by their main names.
 func targetNames() string {
 	return "rle, jpeg-ls, jpeg-ls-near (with -near), jpeg2000, jpeg2000-lossy (with -ratio or -psnr), " +
-		"jpeg-lossless, jpeg-lossless-sv1, jpeg and jpeg-extended (lossy, with -quality)"
+		"htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, jpeg and jpeg-extended (lossy, with -quality)"
 }
 
 // checkParams says whether the parameters given are the ones target takes:
@@ -201,7 +204,7 @@ func (cc *CompressCommand) Name() string { return "compress" }
 
 // Description returns the command description.
 func (cc *CompressCommand) Description() string {
-	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000 or JPEG"
+	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K or JPEG"
 }
 
 // AddFlags adds command flags to the flag set.
@@ -211,8 +214,8 @@ func (cc *CompressCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.syntax, "syntax", "", "The syntax to write: "+targetNames()+", or its UID")
 	fs.IntVar(&cc.quality, "quality", 0, "For jpeg and jpeg-extended, which are lossy: quality from 1 to 100")
 	fs.IntVar(&cc.near, "near", 0, "For jpeg-ls-near: the error allowed on each sample, 0 to 255 (0 is lossless)")
-	fs.Float64Var(&cc.ratio, "ratio", 0, "For jpeg2000-lossy: the compression ratio to meet, such as 10")
-	fs.Float64Var(&cc.psnr, "psnr", 0, "For jpeg2000-lossy: the PSNR to meet, in decibels, such as 45")
+	fs.Float64Var(&cc.ratio, "ratio", 0, "For jpeg2000-lossy and htj2k-lossy: the compression ratio to meet, such as 10")
+	fs.Float64Var(&cc.psnr, "psnr", 0, "For jpeg2000-lossy and htj2k-lossy: the PSNR to meet, in decibels, such as 45")
 	fs.BoolVar(&cc.inPlace, "in-place", false, "Write over the input instead of to a new file")
 }
 
@@ -300,6 +303,10 @@ SYNTAXES:
   jpeg2000 (j2k)          JPEG 2000 Lossless            1.2.840.10008.1.2.4.90
   jpeg2000-lossy          JPEG 2000, lossy, -ratio      1.2.840.10008.1.2.4.91
     (j2k-lossy)             or -psnr
+  htj2k                   HTJ2K Lossless                1.2.840.10008.1.2.4.201
+  htj2k-rpcl              HTJ2K Lossless, RPCL order    1.2.840.10008.1.2.4.202
+  htj2k-lossy             HTJ2K, lossy, -ratio or       1.2.840.10008.1.2.4.203
+                            -psnr
   jpeg-lossless           JPEG Lossless, Process 14     1.2.840.10008.1.2.4.57
   jpeg-lossless-sv1       JPEG Lossless, predictor 1    1.2.840.10008.1.2.4.70
   jpeg (jpeg-baseline)    JPEG Baseline, lossy,         1.2.840.10008.1.2.4.50
@@ -317,24 +324,26 @@ OPTIONS:
                        lose detail at every quality.
   -near <0-255>        For jpeg-ls-near, and required with it: every sample
                        comes back within this much of its value. 0 is lossless.
-  -ratio <r>           For jpeg2000-lossy: the compression ratio to meet, the
-                       codestream no larger than the samples over r.
-  -psnr <dB>           For jpeg2000-lossy, instead of -ratio: the PSNR the
-                       decoded image is to have at least.
+  -ratio <r>           For jpeg2000-lossy and htj2k-lossy: the compression
+                       ratio to meet, the codestream no larger than the
+                       samples over r.
+  -psnr <dB>           For jpeg2000-lossy and htj2k-lossy, instead of -ratio:
+                       the PSNR the decoded image is to have at least.
   -in-place            Write over the input, through a new file renamed over it.
   -h, -help            Show this help message
 
 WHAT CHANGES:
   The transfer syntax and Pixel Data. A color image says Planar Configuration
-  0; an RGB image in JPEG 2000 Lossless is YBR_RCT, in lossy JPEG 2000 YBR_ICT,
-  and in JPEG Baseline and Extended YBR_FULL; lossless JPEG and JPEG-LS keep
+  0; an RGB image in lossless JPEG 2000 and HTJ2K is YBR_RCT, in lossy JPEG
+  2000 and HTJ2K YBR_ICT, and in JPEG Baseline and Extended YBR_FULL; lossless JPEG and JPEG-LS keep
   RGB. JPEG Baseline takes 8-bit unsigned grayscale and color; JPEG Extended
   takes those and unsigned grayscale of up to 12 bits stored; JPEG-LS with
-  -near above 0 takes unsigned images. Lossy JPEG 2000 takes signed images too.
+  -near above 0 takes unsigned images. Lossy JPEG 2000 and HTJ2K take signed
+  images too.
   Lossless: the SOP Instance UID is kept, and so is any record of a loss
   made before.
   Lossy: Lossy Image Compression becomes 01, its ratio and method
-  (ISO_10918_1, ISO_14495_1 or ISO_15444_1) are added to any recorded, and the
+  (ISO_10918_1, ISO_14495_1, ISO_15444_1 or ISO_15444_15) are added to any recorded, and the
   instance is given a new SOP Instance UID, since a lossy copy is a different
   instance (PS3.3 C.7.6.1.1.5).
 

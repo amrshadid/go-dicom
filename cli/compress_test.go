@@ -67,6 +67,8 @@ func TestCompressWritesEachLosslessSyntax(t *testing.T) {
 		"rle":                    "1.2.840.10008.1.2.5",
 		"jpeg-ls":                "1.2.840.10008.1.2.4.80",
 		"jpeg2000":               "1.2.840.10008.1.2.4.90",
+		"htj2k":                  "1.2.840.10008.1.2.4.201",
+		"htj2k-rpcl":             "1.2.840.10008.1.2.4.202",
 		"1.2.840.10008.1.2.4.80": "1.2.840.10008.1.2.4.80",
 		"jpeg-lossless":          "1.2.840.10008.1.2.4.57",
 		"jpeg-lossless-sv1":      "1.2.840.10008.1.2.4.70",
@@ -167,7 +169,7 @@ func TestCompressRefusesWhatItDoesNotWrite(t *testing.T) {
 		{[]string{"-syntax", "jpeg-ls-near", "-near", "2", "-quality", "90"}, "-quality is not for JPEG-LS"},
 		{[]string{"-syntax", "jpeg-lossless", "-near", "2"}, "lossless"},
 		{[]string{"-syntax", "jpeg", "-psnr", "40", "-quality", "90"}, "-ratio or -psnr is not for JPEG Baseline"},
-		{[]string{"-syntax", "1.2.840.10008.1.2.4.201"}, "does not write"},
+		{[]string{"-syntax", "1.2.840.10008.1.2.4.92"}, "does not write"},
 		{[]string{"-syntax", "1.2.840.10008.1.2"}, "not a compressed syntax"},
 		{[]string{"-syntax", "zip"}, "neither"},
 		{[]string{}, "-syntax"},
@@ -206,8 +208,8 @@ func TestCompressInPlace(t *testing.T) {
 	}
 }
 
-// TestCompressWritesEachLossySyntax: JPEG Extended, JPEG-LS Near-Lossless and
-// lossy JPEG 2000 write their syntax, record the loss with their method, give
+// TestCompressWritesEachLossySyntax: JPEG Extended, JPEG-LS Near-Lossless,
+// lossy JPEG 2000 and lossy HTJ2K write their syntax, record the loss with their method, give
 // the instance a new UID, and decode close to the source: within -near for
 // JPEG-LS, above a PSNR for the others, within the ratio for -ratio. JPEG-LS
 // Near-Lossless at -near 0 is lossless and keeps the UID.
@@ -231,6 +233,8 @@ func TestCompressWritesEachLossySyntax(t *testing.T) {
 		{[]string{"-syntax", "jls-near", "-near", "0"}, "1.2.840.10008.1.2.4.81", "", false, 0, 0, 0},
 		{[]string{"-syntax", "jpeg2000-lossy", "-psnr", "40"}, "1.2.840.10008.1.2.4.91", "ISO_15444_1", true, 255, 40, 0},
 		{[]string{"-syntax", "j2k-lossy", "-ratio", "8"}, "1.2.840.10008.1.2.4.91", "ISO_15444_1", true, 255, 0, len(want) / 8},
+		{[]string{"-syntax", "htj2k-lossy", "-psnr", "40"}, "1.2.840.10008.1.2.4.203", "ISO_15444_15", true, 255, 40, 0},
+		{[]string{"-syntax", "htj2k-lossy", "-ratio", "8"}, "1.2.840.10008.1.2.4.203", "ISO_15444_15", true, 255, 0, len(want) / 8},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.dcm")

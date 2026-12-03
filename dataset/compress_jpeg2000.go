@@ -39,14 +39,42 @@ const jpeg2000LosslessSyntax = "1.2.840.10008.1.2.4.90"
 // image that was lossily compressed before is still one that was. An image
 // already in this syntax is left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEG2000LosslessInPlace() error {
+	return ds.compressJPEG2000Lossless(jpeg2000LosslessSyntax)
+}
+
+// CompressHTJ2KLosslessInPlace replaces the Pixel Data with lossless
+// High-Throughput JPEG 2000 frames (ITU-T T.814) under transfer syntax
+// 1.2.840.10008.1.2.4.201 and makes the data set describe them.
+//
+// It is CompressJPEG2000LosslessInPlace with the HT block coder in place of
+// Part 1's: the same images, the same exact coding, and the same changes to
+// the data set but for the transfer syntax. A decoder reads an HT frame
+// several times faster, and it takes a decoder of Part 15 to read it at all.
+func (ds *Dataset) CompressHTJ2KLosslessInPlace() error {
+	return ds.compressJPEG2000Lossless(compress.HTJ2KLossless)
+}
+
+// CompressHTJ2KLosslessRPCLInPlace is CompressHTJ2KLosslessInPlace under
+// transfer syntax 1.2.840.10008.1.2.4.202, which asks for a codestream a
+// viewer can show at a lower resolution before it has all of it: each frame
+// is written in RPCL order, each resolution in a tile-part of its own, and
+// the tile-parts' lengths in a TLM marker.
+func (ds *Dataset) CompressHTJ2KLosslessRPCLInPlace() error {
+	return ds.compressJPEG2000Lossless(compress.HTJ2KLosslessRPCL)
+}
+
+// compressJPEG2000Lossless is the three lossless JPEG 2000 syntaxes' coding,
+// the block coder and the progression being the syntax's.
+func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
 	if !ok {
 		return fmt.Errorf("compress: the data set has no Pixel Data (7FE0,0010)")
 	}
-	if ds.TransferSyntaxUID() == jpeg2000LosslessSyntax {
+	if ds.TransferSyntaxUID() == syntax {
 		return nil
 	}
+	ht, rpcl := syntax != jpeg2000LosslessSyntax, syntax == compress.HTJ2KLosslessRPCL
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
@@ -87,8 +115,14 @@ func (ds *Dataset) CompressJPEG2000LosslessInPlace() error {
 
 	frames := make([][]byte, info.NumberOfFrames)
 	for f := range frames {
-		frames[f], err = compress.EncodeJPEG2000Lossless(samples[f*frameLen:(f+1)*frameLen],
-			info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
+		frame := samples[f*frameLen : (f+1)*frameLen]
+		if ht {
+			frames[f], err = compress.EncodeHTJ2KLossless(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rpcl)
+		} else {
+			frames[f], err = compress.EncodeJPEG2000Lossless(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
+		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
@@ -99,7 +133,7 @@ func (ds *Dataset) CompressJPEG2000LosslessInPlace() error {
 	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
-	ds.SetTransferSyntaxUID(jpeg2000LosslessSyntax)
+	ds.SetTransferSyntaxUID(syntax)
 	transform := ""
 	if rgb {
 		transform = "YBR_RCT"
