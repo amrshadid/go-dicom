@@ -422,6 +422,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`compress.NewDecompressorRegistry` registers JPEG Lossless, JPEG-LS and
+  JPEG 2000,** whose decoders this package has long had; `Get` refused all
+  three. `GetCompressionInfo` now reports them supported and needing nothing
+  outside the module, and `fileutil.CodecIntegration.GetSupportedCompressions`
+  lists them. A decoder a caller registers still replaces the built-in one.
+- **Stale limitations removed from the package documentation, the CLI help and
+  the guides:** compression is no longer said to be RLE only, nor JPEG 2000 to
+  need a decoder supplied; `Clone` is a deep copy; `FileSet.FindByModality`
+  filters; `PixelDataInfo` carries the rescale values; one `SCU` overlaps
+  operations up to the negotiated window; `dcmodify` and `dcmmkdir` map to
+  `modify` and `dicomdir`.
 - **JPEG Lossless Process 14 (`.57`) was missing from
   `AllTransferSyntaxUIDs`,** which listed SV1 (`.70`) twice through the
   deprecated `JPEGLosslessUID`, so an SCP accepting that list refused a

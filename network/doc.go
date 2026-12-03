@@ -278,10 +278,12 @@
 //   - As an SCP, dispatch is one message at a time per association, so
 //     MaxOperationsPerformed does not bound concurrent dispatch. An SCU enforces
 //     its own window; a server answers in the order received.
-//   - RLE Lossless is the only syntax pixel data is compressed *to*. It is
-//     transcoded in both directions as the negotiated context requires, but a
-//     context needing any other compressed target fails rather than sending
-//     bytes described as something they are not.
+//   - Pixel data is compressed *to* the twelve syntaxes dataset.PixelEncoders
+//     lists, and decoded from every syntax but JPEG 2000 Part 2, JPEG XL and
+//     the video syntaxes. It is transcoded in both directions as the
+//     negotiated context requires; the lossy targets need their
+//     NetworkConfig parameter. A context needing any other compressed target
+//     fails rather than sending bytes described as something they are not.
 //   - C-MOVE and C-GET take the association exclusively, so neither overlaps with
 //     another operation. Both interleave traffic that is not their own response —
 //     a C-GET receives C-STORE sub-operation requests, a C-MOVE has a cancel

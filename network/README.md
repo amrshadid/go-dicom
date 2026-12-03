@@ -7,13 +7,13 @@ The `network` package implements the DICOM Upper Layer Protocol (DICOM PS3.7/PS3
 - **All 11 DIMSE services**: C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET, N-EVENT-REPORT, N-GET, N-SET, N-ACTION, N-CREATE, N-DELETE
 - **SCU (client)**: Connect to PACS, modalities, and other DICOM nodes
 - **SCP (server)**: Accept associations with goroutine-per-connection concurrency
-- **80+ Storage SOP Classes**: CT, MR, US, PET, NM, RT, XR, CR, DX, MG, VL, SR, waveforms, encapsulated documents
-- **15 Transfer Syntaxes**: All standard uncompressed and compressed (JPEG, JPEG-LS, JPEG 2000, RLE)
+- **180+ Storage SOP Classes**: CT, MR, US, PET, NM, RT, XR, CR, DX, MG, VL, SR, waveforms, encapsulated documents
+- **Transfer syntaxes**: the uncompressed and deflated ones, RLE, JPEG, JPEG-LS, JPEG 2000 and HTJ2K, transcoded as a peer requires (twelve compressed syntaxes written); video carried as it is
 - **TLS encryption**: For HIPAA-compliant communication
 - **Extended negotiation**: Async operations, SCP/SCU role selection, user identity (username/password, Kerberos, SAML, JWT)
 - **Handler system**: Composable handlers — embed `BaseHandler` and override only what you need
 - **File-format agnostic**: Works with any DICOM source (.dcm, .ima, DICOMDIR, raw/extensionless)
-- **80 tests** with race detection, including full end-to-end integration tests
+- **Close to 500 tests** with race detection, including full end-to-end integration tests
 
 ## Quick Start
 
@@ -428,7 +428,7 @@ network/
 ├── transport.go            # TCP connection management with context-aware timeouts
 ├── tls.go                  # TLS encryption (DialTLS, ListenTLS)
 ├── presentation.go         # Transfer syntax UIDs, presentation context negotiation
-├── sopclass.go             # 80+ Storage SOP Classes, Q/R, Worklist, MPPS, Print
+├── sopclass.go             # 180+ Storage SOP Classes, Q/R, Worklist, MPPS, Print
 ├── extended.go             # Extended negotiation (async ops, role selection, user identity)
 ├── association.go          # Association state machine (DICOM Part 8)
 ├── dimse.go                # C-DIMSE message types (C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET)
@@ -436,13 +436,13 @@ network/
 ├── handlers.go             # Handler interfaces + BaseHandler, EchoHandler, StorageHandler, etc.
 ├── scu.go                  # Service Class User (client)
 ├── scp.go                  # Service Class Provider (server)
-├── *_test.go               # 80 tests including integration tests
+├── *_test.go               # tests, integration tests included
 └── README.md               # This file
 ```
 
 ## Supported SOP Classes
 
-### Storage (80+)
+### Storage (180+)
 
 CT, Enhanced CT, MR, Enhanced MR, MR Spectroscopy, US, Enhanced US, CR, DX, Digital Mammography, Intra-oral XR, Secondary Capture (all multi-frame variants), Nuclear Medicine, PET, Enhanced PET, RT Image/Dose/Structure/Plan/Beams/Ion, XA, Enhanced XA, XRF, Enhanced XRF, 3D Angiographic, Breast Tomosynthesis, VL Endoscopic/Microscopic/Photographic, Video, Ophthalmic Photography/Tomography, Whole Slide Microscopy, ECG (12-lead, General, Ambulatory), Hemodynamic, Cardiac EP, Arterial Pulse, Respiratory, Audio, EMG, EEG, Body Position, Basic/Enhanced/Comprehensive SR, Procedure Log, CAD SR (Mammography, Chest, Colon), Key Object Selection, Radiation Dose SR, Presentation States (Grayscale, Color, Pseudo-Color, Blending), Segmentation, Surface Segmentation, Parametric Map, Raw Data, Spatial Registration/Fiducials, Encapsulated PDF/CDA/STL/OBJ/MTL
 
@@ -474,9 +474,9 @@ Storage Commitment (Push Model), Instance Availability Notification, Substance A
 | C-DIMSE | 5 services | 5 services |
 | N-DIMSE | 6 services | 6 services |
 | TLS | ssl.SSLContext | crypto/tls |
-| CLI tools | 7 | 5 (echoscu, storescu, storescp, findscu, movescu) |
+| CLI tools | 7 | 12 (echoscu, echoscp, storescu, storescp, findscu, movescu, getscu, commitscu, mppsscu, upsscu, qrscp, wlmscp) |
 | Event system | evt_handlers | Handler interface with BaseHandler embedding |
-| Testing | pytest | go test -race (80 tests, 0 race conditions) |
+| Testing | pytest | go test -race |
 
 ## Testing
 

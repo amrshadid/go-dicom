@@ -424,7 +424,7 @@ USAGE:
   go-dicom decompress [options] -in-place <file>
 
   Decodes the pixel data of a compressed file, in any syntax this tool
-  reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000), and
+  reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000, HTJ2K), and
   writes it as Explicit VR Little Endian.
 
 OPTIONS:

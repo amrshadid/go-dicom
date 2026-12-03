@@ -711,10 +711,11 @@
 //
 // # Limitations
 //
-// - Dataset elements are shallow-copied during Clone (only data element references)
-// - Sequences use separate Sequence type for nested datasets
-// - No built-in transaction support for multi-element operations
-// - Thread-safety is fine-grained (operation-level, not dataset-level)
+//   - Clone is a deep copy, sequences included, so it costs memory in
+//     proportion to the data set
+//   - Sequences use separate Sequence type for nested datasets
+//   - No built-in transaction support for multi-element operations
+//   - Thread-safety is fine-grained (operation-level, not dataset-level)
 //
 // # Related Packages
 //

@@ -8,10 +8,9 @@ import (
 // decoded inline by Decompressor implementations in this package.
 //
 // "External" is historical: it once meant CGO bindings to C libraries, which
-// this module has never contained. What it means now is substitutable. JPEG-LS
-// and lossless JPEG are seeded with this package's own pure-Go decoders and work
-// out of the box; JPEG 2000 starts empty and needs one supplied. Any of the
-// three can be replaced with RegisterExternalDecoder.
+// this module has never contained. What it means now is substitutable. All
+// three are seeded with this package's own pure-Go decoders and work out of the
+// box, and any of them can be replaced with RegisterExternalDecoder.
 type ExternalDecoderRegistry struct {
 	jpegLSDecoder       Decompressor
 	jpeg2000Decoder     Decompressor
@@ -30,12 +29,8 @@ func GetExternalRegistry() *ExternalDecoderRegistry {
 }
 
 // initializeExternalDecoders seeds the registry with the decoders this package
-// implements, so that JPEG-LS and lossless JPEG pixel data decodes without the
-// caller registering anything.
-//
-// A nil entry means no decoder is bundled for that codec, which today is JPEG
-// 2000 alone. GetExternalDecoder reports it with errNoDecoder, and
-// RegisterExternalDecoder is how a caller fills it in.
+// implements, so that JPEG-LS, lossless JPEG and JPEG 2000 pixel data decodes
+// without the caller registering anything.
 func initializeExternalDecoders() {
 	registry := GetExternalRegistry()
 

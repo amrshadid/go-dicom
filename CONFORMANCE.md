@@ -18,8 +18,8 @@ the library falls short of the standard, that appears in
 | Implementation Class UID | `1.2.826.0.1.3680043.10.511` |
 | Implementation Version Name | `GO-DICOM-1.11.0` |
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
-| Documented against | `v1.11.0` |
-| Last verified | 2026-11-19 |
+| Documented against | `v1.11.0`, and what CHANGELOG.md lists under Unreleased |
+| Last verified | 2026-12-03 |
 
 ---
 
@@ -904,12 +904,12 @@ how decoded samples are shaped and coloured, and the one tolerance.
   transcoded in both directions as the negotiated context requires.
 
   Sending over a context that negotiated an uncompressed syntax decodes the pixel
-  data first. Sending over one that negotiated **RLE Lossless** or **JPEG-LS
-  Lossless** encodes it — from native pixels, or by decoding a compressed source
-  and re-encoding — with `Dataset.CompressRLELosslessInPlace` and
-  `Dataset.CompressJPEGLSLosslessInPlace`, which write a file the same way
-  (`go-dicom compress`).
-  Both code the samples pixel by pixel and say so: a color image becomes
+  data first. Sending over one that negotiated any syntax in
+  `dataset.PixelEncoders` encodes it — from native pixels, or by decoding a
+  compressed source and re-encoding — with the `Compress…InPlace` method that
+  writes a file the same way (`go-dicom compress`); the lossy ones only when
+  their `NetworkConfig` parameter is set. **RLE Lossless** and **JPEG-LS
+  Lossless**, the two described here, code the samples pixel by pixel and say so: a color image becomes
   Planar Configuration 0, and a native YBR_FULL_422 image, coded with its
   chroma expanded, becomes YBR_FULL. RLE takes any whole number of bytes a
   sample (up to the fifteen segments of its header); JPEG-LS takes 8 or 16
@@ -1020,7 +1020,8 @@ how decoded samples are shaped and coloured, and the one tolerance.
 
   **JPEG Baseline (Process 1) is written only when the sender sets
   `NetworkConfig.JPEGQuality`**, for the same reason: it is lossy. It codes
-  8-bit unsigned MONOCHROME1, MONOCHROME2, RGB and YBR_FULL images; a deeper
+  8-bit unsigned MONOCHROME1, MONOCHROME2, RGB, YBR_FULL and YBR_FULL_422
+  (expanded, and written as YBR_FULL) images; a deeper
   image and PALETTE COLOR are refused. Color is coded with every component at
   full resolution and described as `YBR_FULL`, since the 4:2:0 that a common
   encoder defaults to has no Photometric Interpretation in this syntax. Each
@@ -1034,7 +1035,8 @@ how decoded samples are shaped and coloured, and the one tolerance.
 
   **JPEG 2000 Lossless (`.90`)** is written by `jpeg2000.Encode`, in pure Go:
   the reversible 5/3 wavelet with no quantization, every bit plane coded, one
-  tile, one quality layer, code-blocks of 64 by 64, at 1 to 16 bits, signed or
+  tile, one quality layer, code-blocks of 64 by 64, at 1 to 16 bits stored in an
+  image of 8 or 16 bits allocated, signed or
   unsigned. An RGB image is coded with the reversible component transform and
   the data set then says `YBR_RCT`, with Planar Configuration 0 (PS3.5 8.2.4);
   three samples that are not red, green and blue are coded component by
@@ -1181,7 +1183,7 @@ how decoded samples are shaped and coloured, and the one tolerance.
   size is within 0.4% and the PSNR the same to a tenth of a dB. CI runs the
   dcmtk check.
 
-  Every other compressed target fails, naming the syntax asked for, and a send
+  A compressed target with no encoder fails, naming the syntax asked for, and a send
   that cannot be satisfied fails rather than putting bytes on the wire
   described as something they are not, which the receiver could not detect.
 
@@ -1190,9 +1192,13 @@ how decoded samples are shaped and coloured, and the one tolerance.
   decoder would only show the two agree — which is the failure mode the RLE
   encoder shipped with in 1.3.0.
 
-  Decoding has one gap of its own: every compressed syntax in the table of
-  §3.2 but JPEG XL and JPEG 2000 Part 2 decodes here, so an instance stored under any of the
-  others can be transcoded onto whichever context a peer accepts.
+  Decoding has gaps of its own. Every compressed image syntax in the table of
+  §3.2 but JPEG XL and JPEG 2000 Part 2 decodes here, so an instance stored
+  under any of the others can be transcoded onto whichever context a peer
+  accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
+  as they are, and refused for decoding with `ErrUndecodedSyntax`; JPIP carries
+  no pixel data. Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
+  not supported.
 
 ### 8.3 Writing
 
@@ -1201,8 +1207,9 @@ from the `sr` package pass dsrdump, which checks the relationship constraints
 of Basic Text, Enhanced and Comprehensive SR, and a content tree read and
 written back keeps every attribute it was read with (#216). Encapsulated pixel data
 is written with undefined length and a closing sequence delimiter, as PS3.5 A.4
-requires, both to a file and on the network. Native pixel data is never sent under
-a compressed syntax: the send fails rather than describe pixels as fragments.
+requires, both to a file and on the network. Native pixel data sent under a
+compressed syntax is coded first (§8.2); Pixel Data that is not fragments and
+has no recorded transfer syntax is refused rather than described as fragments.
 In an Implicit VR file, a sequence whose tag the dictionary does not call a
 sequence, a private one above all, is written with undefined length and a
 Sequence Delimitation Item (PS3.5 7.5.1): nothing else tells a reader it holds
@@ -1310,7 +1317,7 @@ operations from the generic N-DIMSE primitives and C-FIND, each on the SOP
 class PS3.4 CC.2 defines it on: N-CREATE (SCHEDULED) and Request Cancel on
 Push; N-GET, N-SET and Change State (claim with a Transaction UID, complete,
 cancel) on Pull; C-FIND on Query. N-GET asks for every attribute, since
-`SCU.NGet` sends no Attribute Identifier List. Watch is not offered from the
+`upsscu` calls `SCU.NGet`; `SCU.NGetAttributes` asks for a list. Watch is not offered from the
 command line: no command receives the event reports a subscription brings.
 `scripts/interop-test.sh` runs a step's life against pynetdicom.
 

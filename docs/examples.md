@@ -103,9 +103,9 @@ hu := float64(samples[0][0][0])*slope + intercept
 
 `PixelArrayInterpreted` decodes compressed pixel data first. `PixelArrayBySample`
 keeps color samples apart in the last dimension.
-`PixelDataInfo.RescaleSlope` and `RescaleIntercept` are not filled in
-([#378](https://github.com/amrshadid/go-dicom/issues/378)), which is why the
-sample reads the attributes.
+`PixelDataInfo.RescaleSlope` and `RescaleIntercept` hold the same two
+values, read from the data set (for an enhanced image, from its first frame's
+functional groups).
 
 ## Make a picture
 
@@ -196,8 +196,10 @@ for i := 0; i < seq.Length(); i++ {
 
 `go-dicom compress -syntax <name> in.dcm out.dcm` rewrites a file in
 another transfer syntax, and `go-dicom decompress` writes it native;
-`go-dicom compress -h` lists the syntaxes. `storescu` compresses on the way
-when the peer asks for it. In Go (`Example_compress`):
+`go-dicom compress -h` lists the syntaxes. `storescu` offers each file in its
+own syntax and uncompressed, decoding it when the peer takes only the latter;
+with `-jpeg-quality` it also offers JPEG Baseline for 8-bit images. In Go
+(`Example_compress`):
 
 ```go
 err := ds.CompressJPEG2000LosslessInPlace() // or CompressHTJ2KLosslessInPlace(), or CompressJPEGBaselineInPlace(90), lossy, 8-bit only

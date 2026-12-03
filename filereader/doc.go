@@ -498,11 +498,11 @@
 //
 // # Limitations
 //
-// - Pixel data decompression requires external codec packages
-// - Some compressed transfer syntaxes may require specialized handling
-// - Memory usage scales with file size (entire file loaded into memory)
-// - No streaming support for large pixel data arrays
-// - Validation is limited to dictionary checks and basic structure
+//   - JPEG 2000 Part 2, JPEG XL and the video syntaxes are not decoded; every
+//     other compressed syntax is, in pure Go (package compress)
+//   - Values are held in memory unless ReadOptions.SkipBulkData or
+//     MaxValueLength says otherwise; FrameReader reads one frame at a time
+//   - Validation against the IODs is package validate's, not this one's
 //
 // # Related Packages
 //

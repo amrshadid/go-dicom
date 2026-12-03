@@ -494,10 +494,10 @@
 //
 // # Limitations
 //
-// - No support for fractional values in IS (Integer String)
-// - Limited Unicode support (assumes ASCII/UTF-8)
-// - No automatic timezone handling for time values
-// - Person name parsing limited to first 5 components
+//   - No support for fractional values in IS (Integer String)
+//   - Values are held as bytes: text is decoded by Specific Character Set in
+//     package charset, and a DT value's UTC offset is read in package dataelem
+//   - Person name parsing limited to first 5 components
 //
 // # Related Packages
 //
