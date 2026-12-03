@@ -154,10 +154,13 @@ func itemsOf(raw []byte) ([]encaps.Range, error) {
 		if element == 0xE0DD {
 			break
 		}
-		length := int(binary.LittleEndian.Uint32(raw[at+4:]))
-		if length < 0 || at+8+length > len(raw) {
-			return nil, fmt.Errorf("the item at offset %d is %d bytes and runs past the value", at, length)
+		// Compared before it becomes an int, which on a 32-bit platform a
+		// length near 2^31 would overflow past the check.
+		length32 := binary.LittleEndian.Uint32(raw[at+4:])
+		if uint64(length32) > uint64(len(raw)-at-8) {
+			return nil, fmt.Errorf("the item at offset %d is %d bytes and runs past the value", at, length32)
 		}
+		length := int(length32)
 		items = append(items, encaps.Range{Offset: int64(at + 8), Length: int64(length)})
 		at += 8 + length
 	}

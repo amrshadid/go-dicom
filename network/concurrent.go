@@ -94,11 +94,14 @@ func commandAnnouncesDataSet(command []byte) bool {
 	for at := 0; at+8 <= len(command); {
 		group := binary.LittleEndian.Uint16(command[at:])
 		element := binary.LittleEndian.Uint16(command[at+2:])
-		length := int(binary.LittleEndian.Uint32(command[at+4:]))
 		value := at + 8
-		if length < 0 || value+length > len(command) {
+		// Compared before it becomes an int: on a 32-bit platform a length
+		// near 2^31 would overflow value+length past the check.
+		length32 := binary.LittleEndian.Uint32(command[at+4:])
+		if uint64(length32) > uint64(len(command)-value) {
 			return false
 		}
+		length := int(length32)
 		if group == 0x0000 && element == 0x0800 && length == 2 {
 			return binary.LittleEndian.Uint16(command[value:]) != 0x0101
 		}
