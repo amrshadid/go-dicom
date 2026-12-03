@@ -420,7 +420,7 @@ are using that package.
 | JPEG Baseline | read/write | yes, via the standard library |
 | JPEG Extended, Lossless, JPEG-LS, JPEG 2000 | read/write | **yes**, all in pure Go |
 | High-Throughput JPEG 2000 (`.201`, `.202`, `.203`) | read/write | **yes**, in pure Go, decoded and encoded |
-| JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write, carried | **no**: refused by name |
+| JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG XL (`.110`, `.111`, `.112`) | read/write | **yes**, in pure Go, frames in Modular mode; VarDCT frames refused by name |
 
 Values in a big endian file are normalized to little endian while parsing and
@@ -438,6 +438,34 @@ OpenJPEG), and its `.203` file within the tolerance of §8.1; no third-party
 file in `.202` exists, so the tests carry a generated one, an RPCL codestream
 wrapped by pydicom 3, and decode it to pydicom's samples too.
 
+JPEG 2000 Part 2 Multi-component pixel data decodes through the JPEG 2000
+decoder. PS3.5 A.4.4 allows of Part 2 only the multiple component
+transformations of its Annex J, and those are what is read: Rsiz and CAP's
+Part 2 bits, the CBD, MCT, MCC and MCO segments, and SGcod's array and
+wavelet transformation types; dependency and decorrelation transforms,
+reversible and irreversible, with offsets, and the 5/3 and 9/7 wavelet across
+components, in the stages MCO orders, in the main header or a tile's. Every
+other Part 2 extension is refused by name (`JPEG 2000 Part 2 <extension>`),
+as is an arbitrary transformation kernel (ATK). ISO/IEC 15444-2 is not freely
+available; the arithmetic follows Kakadu's documentation of the segments, and
+each transform is tested by building codestream components with its forward
+form and decoding them exactly (`TestPart2*`), since neither OpenJPEG 2.5.4
+(which refuses SGcod's transformation type 2, and whose own MCT encoder
+writes code-blocks no decoder accepts) nor Apple's ImageIO (which refuses
+Rsiz's transformation bit) decodes them. A multi-frame image held as one
+codestream whose components are its frames decodes too, the components
+split into frames of Samples per Pixel each, wherever the whole Pixel Data is
+decoded (`DecodedPixelData`, `DecompressInPlace`, a transcode); a single frame
+of it cannot be decoded alone (`DecodeFrame`, a DICOMweb frame), and is refused
+as a frame whose components are not the data set's. One frame per codestream decodes
+as `.90` does. It is encoded a frame a codestream, with Part 1's tools under
+Part 2's Rsiz and no Annex J segment (RGB becomes YBR_RCT or YBR_ICT as in
+`.90` and `.91`): for one or three components an Annex J transform gains
+nothing over Part 1's RCT and ICT, and the codestream stays readable by
+OpenJPEG and ImageIO, which both decode it. Lossy `.93` is written only with
+a rate given, never from pixels coded lossily before, and records the method
+ISO_15444_1, PS3.3 C.7.6.1.1.5.1 having no term for Part 2.
+
 JPEG XL pixel data (PS3.5 8.2.15) decodes in pure Go, `compress/jpegxl`,
 for frames in Modular mode: the container or a bare codestream, prefix
 and ANS entropy coding, every predictor and transform (RCT, Palette, Squeeze),
@@ -452,16 +480,13 @@ uses and so does the pixel decode of a recompressed JPEG (`.111`), are not
 decoded yet; nor are the XYB color space, upsampling, splines, noise and
 blended frames. Such a frame is refused as a syntax not decoded is, below.
 
-A file in JPEG 2000 Part 2 Multi-component, or in JPEG XL in VarDCT mode, is
-read, stored, de-identified and sent as it is, to a peer that accepts its
-syntax. Its pixel data is not decoded: rendering, reading the samples,
-redacting, and sending it over a context that needs it decoded are refused by
-an error that is `dataset.ErrUndecodedSyntax` to `errors.Is`, naming the
-syntax, or for JPEG XL the coding. The JPEG 2000 decoder is Part 1 and HTJ2K;
-Part 2's multi-component transforms, wavelets and quantization styles are
-refused (§8.2). Both are limits of this release, not of the design: a
-decoder for either can be added later without changing how such files are
-read, stored or sent.
+A file in JPEG XL in VarDCT mode is read, stored, de-identified and sent as
+it is, to a peer that accepts its syntax. Its pixel data is not decoded:
+rendering, reading the samples, redacting, and sending it over a context that
+needs it decoded are refused by an error that is `dataset.ErrUndecodedSyntax`
+to `errors.Is`, naming the syntax and the coding. It is a limit of this
+release, not of the design: a decoder for VarDCT can be added later without
+changing how such files are read, stored or sent.
 
 ### 3.3 Extended negotiation
 
@@ -546,7 +571,7 @@ As an origin server (`dicomweb.NewServer`, `qrscp -web`):
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
 | QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches | XML results. Fuzzy matching: `fuzzymatching=true` is answered by literal matching and a `Warning: 299`. `includefield=all` returns the default attributes |
-| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1) or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG 2000 Part 2 or JPEG XL, whose pixels are not decoded here, asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, or HTJ2K Lossless, Lossless RPCL or lossy; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jphc` HTJ2K Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for JPEG 2000 Part 2 (`image/jpx`), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
+| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1) or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG XL, whose pixels are not decoded here, asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, JPEG 2000 Part 2 Lossless or lossy, or HTJ2K Lossless, Lossless RPCL or lossy; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jpx` JPEG 2000 Part 2 Lossless, `image/jphc` HTJ2K Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for JPEG XL (`image/jxl`), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
 | STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond | Metadata with separate bulk data (415). A part that is not a DICOM file has no UID to be listed under, and shows in the status alone |
 
 `qrscp -web` serves under `/dicom-web`. A port alone listens on this machine
@@ -825,7 +850,6 @@ how decoded samples are shaped and coloured, and the one tolerance.
     Part N` [A.5.2];
   - a region of interest coded by a method other than Maxshift, which Part 2
     defines: `region of interest style N` [A.6.3];
-  - packed packet headers: `packed packet headers (PPM/PPT)` [A.7.4, A.7.5];
   - a subsampled component in a DICOM frame: `component N subsampled DXxDY
     in a DICOM frame` [PS3.5 8.2.4]. `jpeg2000.Decode` decodes components
     with any separation (XRsiz, YRsiz, T.800 A.5.1, B.2), each to a plane of
@@ -840,10 +864,17 @@ how decoded samples are shaped and coloured, and the one tolerance.
     resampled into a picture the file does not describe;
   - components deeper than 16 bits: `17-bit components` and so on [A.5.1];
   - the Part 2 wavelets and quantization styles: `wavelet transform N`,
-    `quantization style N`.
+    `quantization style N`;
+  - any Part 2 extension but the multiple component transformations, by
+    its name in Rsiz: `JPEG 2000 Part 2 arbitrary decomposition styles` and so on
+    [T.801 A.2; PS3.5 A.4.4], and an arbitrary transformation kernel in an
+    MCC segment.
 
-  Any marker from Part 2 is refused too, but as `unexpected marker` with its
-  code rather than by name.
+  Any other Part 2 marker is refused too, but as `unexpected marker` with its
+  code rather than by name. Packed packet headers (PPM, PPT) decode [A.7.4,
+  A.7.5], read from their own stream with EPH there and SOP left in the
+  data, and are checked against OpenJPEG on codestreams it wrote and the
+  tests rewrote into both forms (`TestPackedHeadersMatchOpenJPEG`).
 
   What a codestream may cost is bounded. The image is at most 2^16 samples on
   a side and 2^28 in all, counted over every component. A tile must hold at
@@ -990,10 +1021,11 @@ how decoded samples are shaped and coloured, and the one tolerance.
   slice or stream. `IsCanceled` tells a cancel apart from a failure, since a
   canceled retrieval is reported as status 0xFE00 with the number of
   sub-operations still outstanding.
-- **Thirteen syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
-  Near-Lossless, JPEG 2000 Lossless, HTJ2K Lossless and Lossless RPCL, JPEG
-  Lossless (`.57` and `.70`), Deflated Image Frame Compression, and JPEG Baseline, JPEG Extended, lossy JPEG
-  2000 and lossy HTJ2K when asked.** Pixel data is
+- **Fifteen syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
+  Near-Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K
+  Lossless and Lossless RPCL, JPEG Lossless (`.57` and `.70`), Deflated Image
+  Frame Compression, and JPEG Baseline, JPEG Extended, lossy JPEG 2000, lossy
+  JPEG 2000 Part 2 and lossy HTJ2K when asked.** Pixel data is
   transcoded in both directions as the negotiated context requires.
 
   Sending over a context that negotiated an uncompressed syntax decodes the pixel
@@ -1290,7 +1322,7 @@ how decoded samples are shaped and coloured, and the one tolerance.
   encoder shipped with in 1.3.0.
 
   Decoding has gaps of its own. Every compressed image syntax in the table of
-  §3.2 but JPEG 2000 Part 2 decodes here (JPEG XL in Modular mode only), so an instance stored
+  §3.2 but JPEG 2000 Part 2 and JPEG XL in Modular mode decode here, so an instance stored
   under any of the others can be transcoded onto whichever context a peer
   accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
   as they are, and refused for decoding with `ErrUndecodedSyntax`; JPIP carries

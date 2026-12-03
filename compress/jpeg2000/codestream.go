@@ -2,7 +2,10 @@
 // encodes them: losslessly with Encode, and lossy with EncodeLossy. It also
 // decodes High-Throughput JPEG 2000 (Part 15, ITU-T T.814), whose code-blocks
 // are coded by the HT block coder, and encodes it with the HighThroughput
-// option of either encoder.
+// option of either encoder; and it decodes the multiple component
+// transformations of JPEG 2000 Part 2 (ISO/IEC 15444-2 Annex J), which DICOM's
+// 1.2.840.10008.1.2.4.92 and .93 carry (mct.go), and declares Part 2 with the
+// Part2 option of either encoder.
 //
 // DICOM carries JPEG 2000 in two transfer syntaxes, 1.2.840.10008.1.2.4.90
 // (lossless) and .91 (lossy), and this library bundled no decoder for either:

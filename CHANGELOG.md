@@ -59,6 +59,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the CID 7010 titles as constants, `IsRejection` and `IsRejectionWithdrawal`.
 - **`DecodedPixelSize` and `DecodedFrameSize`** from the header alone,
   `ErrPixelSizeOverflow` and `ErrNoPixelDescription`.
+- **JPEG 2000 Part 2 Multi-component (`.92`, `.93`) decodes and encodes.**
+  The decoder reads Part 2's Rsiz and CAP, the CBD, MCT, MCC and MCO
+  segments, and applies the multiple component transformations of Annex J:
+  dependency and decorrelation transforms, reversible and irreversible, and
+  the 5/3 and 9/7 wavelet across components, in the stages MCO orders, for
+  the image or a tile. Every other Part 2 extension is refused by name, as
+  PS3.5 A.4.4 allows none. A multi-frame image held as one codestream whose
+  components are its frames decodes too (`JPEG2000Decompressor.DecompressVolume`).
+  `Dataset.CompressJPEG2000Part2LosslessInPlace` and
+  `CompressJPEG2000Part2InPlace` (with `compress.EncodeJPEG2000Part2Lossless`,
+  `EncodeJPEG2000Part2` and the `Part2` option of `jpeg2000.EncodeOptions`
+  and `LossyOptions`) write a frame a codestream, with Part 1's tools under
+  Part 2's Rsiz: an Annex J transform gains nothing on one or three
+  components, and OpenJPEG and Apple's decoder read the frame only so. Both
+  are in `dataset.PixelEncoders`, so a send, a transcode, `go-dicom compress
+  -syntax jpeg2000-part2` and a DICOMweb frame asked for as `image/jpx`
+  write them; `.93` only with a rate, and never from pixels already coded
+  lossily. `compress.JPEG2000Part2MCLossless` and `JPEG2000Part2MC` name the
+  syntaxes.
+- **Packed packet headers (PPM, PPT) decode** (T.800 A.7.4, A.7.5), in any
+  JPEG 2000 syntax, instead of being refused; `jpeg2000.TilePart.Headers`
+  holds a tile-part's.
 
 - **`ReadOptions.Visit` reads a header element by element:** it is shown each
   data element as it is read, at any depth, with the sequences and items it

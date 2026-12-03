@@ -521,9 +521,8 @@
 //
 // # Limitations
 //
-//   - JPEG 2000 Part 2, lossy (VarDCT) JPEG XL and the video syntaxes are
-//     not decoded; every other compressed syntax is, in pure Go (package
-//     compress)
+//   - Lossy (VarDCT) JPEG XL and the video syntaxes are not decoded;
+//     every other compressed syntax is, in pure Go (package compress)
 //   - Values are held in memory unless ReadOptions.SkipBulkData or
 //     MaxValueLength says otherwise; FrameReader reads one frame at a time
 //   - Validation against the IODs is package validate's, not this one's

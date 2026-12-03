@@ -525,7 +525,7 @@ Known gaps, stated plainly so you can judge fit before adopting:
 | **Move destination resolution** | A C-MOVE names its destination only by AE title, so the SCP must be told how to reach it via `SCPConfig.MoveDestinations` or `SCPConfig.ResolveMoveDestination`. An unresolvable title is answered with `StatusMoveDestUnknown` rather than guessed at. |
 | **Asynchronous operations** | Enforced as an SCU: a negotiated window bounds how many operations are outstanding, each matched to its response by Message ID. C-MOVE and C-GET take the association exclusively. As an SCP, `SCPConfig.MaxOperationsPerformed` above one performs that many of an association's operations at once (C-FIND, C-MOVE, C-ECHO, N-services; C-STORE read beside them; C-GET and storage commitment alone), lowering the window it agrees to; the default is one at a time. |
 | **Large result sets** | A C-FIND, C-GET or C-MOVE handler that returns a slice builds all of it before the first result goes out; its context is canceled on C-CANCEL. Implement `CFindStreamer`, `CGetStreamer` or `CMoveStreamer` to send results as they are found; sub-operations are abandoned on cancel either way. |
-| **Compressing pixel data** | Thirteen syntaxes are compressed *to*, on a send and in a data set: **RLE Lossless** (`Dataset.CompressRLELosslessInPlace`), **JPEG-LS Lossless** (`Dataset.CompressJPEGLSLosslessInPlace`), **JPEG-LS Near-Lossless** (`.81`, with the error allowed in `NetworkConfig.JPEGLSNear`, losslessly when none is, or `Dataset.CompressJPEGLSNearLosslessInPlace`), **JPEG 2000 Lossless** (`.90`, `Dataset.CompressJPEG2000LosslessInPlace`), **JPEG Lossless** (`.57` and `.70`, `Dataset.CompressJPEGLosslessInPlace` and `CompressJPEGLosslessSV1InPlace`), **JPEG Baseline** for 8-bit images and **JPEG Extended** (`.51`) for unsigned images of 8 or up to 12 bits, both when `NetworkConfig.JPEGQuality` is set (or with `Dataset.CompressJPEGBaselineInPlace` and `CompressJPEGExtendedInPlace`), **lossy JPEG 2000** (`.91`) at the ratio or PSNR in `NetworkConfig.JPEG2000Rate` (or with `Dataset.CompressJPEG2000InPlace`), **HTJ2K Lossless** and **Lossless RPCL** (`.201`, `.202`, `Dataset.CompressHTJ2KLosslessInPlace` and `CompressHTJ2KLosslessRPCLInPlace`), **lossy HTJ2K** (`.203`) at the same rate (or with `Dataset.CompressHTJ2KInPlace`), and **Deflated Image Frame Compression** (`.8.1`, lossless, any image including 1-bit segmentations, `Dataset.CompressDeflatedImageFrameInPlace`). JPEG Baseline codes a color image at full chroma (YBR_FULL), or halved across as YBR_FULL_422 with `NetworkConfig.JPEGChroma422` (`EncoderParams.JPEGChroma422`, `go-dicom compress -chroma 422`). `dataset.PixelEncoders` lists the thirteen, with whether each is lossy and what it takes. Every other compressed target fails rather than sending bytes described as something they are not, with `dataset.ErrNoEncoder`; a lossy target the `NetworkConfig` does not allow fails with `network.ErrLossyNotAllowed`. Nothing lossy is written unasked: JPEG Baseline and Extended need a quality, JPEG-LS Near-Lossless an allowed error, lossy JPEG 2000 and HTJ2K a rate. |
+| **Compressing pixel data** | Fifteen syntaxes are compressed *to*, on a send and in a data set: **RLE Lossless** (`Dataset.CompressRLELosslessInPlace`), **JPEG-LS Lossless** (`Dataset.CompressJPEGLSLosslessInPlace`), **JPEG-LS Near-Lossless** (`.81`, with the error allowed in `NetworkConfig.JPEGLSNear`, losslessly when none is, or `Dataset.CompressJPEGLSNearLosslessInPlace`), **JPEG 2000 Lossless** (`.90`, `Dataset.CompressJPEG2000LosslessInPlace`), **JPEG Lossless** (`.57` and `.70`, `Dataset.CompressJPEGLosslessInPlace` and `CompressJPEGLosslessSV1InPlace`), **JPEG Baseline** for 8-bit images and **JPEG Extended** (`.51`) for unsigned images of 8 or up to 12 bits, both when `NetworkConfig.JPEGQuality` is set (or with `Dataset.CompressJPEGBaselineInPlace` and `CompressJPEGExtendedInPlace`), **lossy JPEG 2000** (`.91`) at the ratio or PSNR in `NetworkConfig.JPEG2000Rate` (or with `Dataset.CompressJPEG2000InPlace`), **JPEG 2000 Part 2 Multi-component** lossless (`.92`, `Dataset.CompressJPEG2000Part2LosslessInPlace`) and lossy (`.93`) at the same rate (`Dataset.CompressJPEG2000Part2InPlace`), **HTJ2K Lossless** and **Lossless RPCL** (`.201`, `.202`, `Dataset.CompressHTJ2KLosslessInPlace` and `CompressHTJ2KLosslessRPCLInPlace`), **lossy HTJ2K** (`.203`) at the same rate (or with `Dataset.CompressHTJ2KInPlace`), and **Deflated Image Frame Compression** (`.8.1`, lossless, any image including 1-bit segmentations, `Dataset.CompressDeflatedImageFrameInPlace`). JPEG Baseline codes a color image at full chroma (YBR_FULL), or halved across as YBR_FULL_422 with `NetworkConfig.JPEGChroma422` (`EncoderParams.JPEGChroma422`, `go-dicom compress -chroma 422`). `dataset.PixelEncoders` lists the fifteen, with whether each is lossy and what it takes. Every other compressed target fails rather than sending bytes described as something they are not, with `dataset.ErrNoEncoder`; a lossy target the `NetworkConfig` does not allow fails with `network.ErrLossyNotAllowed`. Nothing lossy is written unasked: JPEG Baseline and Extended need a quality, JPEG-LS Near-Lossless an allowed error, lossy JPEG 2000, JPEG 2000 Part 2 and HTJ2K a rate. |
 | **Concurrent use of one SCU** | Safe to share: several goroutines may use one `SCU`. As many operations overlap as the negotiated asynchronous operations window allows (one when none was negotiated), and the rest wait for a slot. C-MOVE and C-GET wait for the association to themselves. |
 
 ### Interoperability
@@ -809,7 +809,7 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG-LS Lossless / Near-Lossless (`.80`, `.81`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
 | HTJ2K (`.201`-`.203`) | Read/Write | **Yes** | Yes |
-| JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | No: refused by name | As it is |
+| JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | **Yes** | Yes |
 | JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, Modular (lossless) frames; VarDCT refused by name | Yes, as far as decoded |
 
 Pixel data is returned in the color space the Photometric Interpretation names, so a
@@ -824,18 +824,25 @@ encoded too, in pure Go, in all three syntaxes: lossless (`.201`), lossless in
 RPCL order with a tile-part for each resolution (`.202`), and lossy at a ratio
 or a PSNR (`.203`).
 
+JPEG 2000 Part 2 Multi-component (`.92`, `.93`) decodes through the same
+decoder, with the multiple component transformations of Part 2's Annex J,
+the only Part 2 feature PS3.5 A.4.4 allows: dependency and decorrelation
+transforms, reversible and irreversible, and the 5/3 and 9/7 wavelet across
+components. A multi-frame image held as one codestream whose components are
+its frames decodes too. It is encoded a frame a codestream, with Part 1's
+tools under Part 2's Rsiz, which OpenJPEG and Apple's decoder both read.
+
 JPEG XL decodes in pure Go (`compress/jpegxl`) for frames in Modular mode,
 the mode JPEG XL Lossless (`.110`) is coded in: everything libjxl's `cjxl`
 writes losslessly, checked sample for sample against its `djxl`. Frames in VarDCT mode, which lossy `.112` and the pixel
-decode of a recompressed JPEG (`.111`) use, are not decoded yet, and are
-treated as JPEG 2000 Part 2 is.
+decode of a recompressed JPEG (`.111`) use, are not decoded yet.
 
-JPEG 2000 Part 2 is carried and not decoded, a limit that may be lifted
-later. A file in it, or a JPEG XL file in VarDCT mode, is read, stored,
-de-identified and sent as it is; decoding, rendering or redacting its pixels
-fails with an error that is `dataset.ErrUndecodedSyntax` to `errors.Is`, and
-the DICOMweb server answers 406 where the pixels are needed and sends the
-frames as stored (`image/jpx`, `image/jxl`).
+A JPEG XL file in VarDCT mode is carried and not decoded, a limit that may
+be lifted later. It is read, stored, de-identified and sent as it is;
+decoding, rendering or redacting its pixels fails with an error that is
+`dataset.ErrUndecodedSyntax` to `errors.Is`, and the DICOMweb server answers
+406 where the pixels are needed and sends the frames as stored
+(`image/jxl`).
 
 JPEG 2000 decodes both wavelets at 1 to 16 bits, signed or unsigned, with any
 number of tiles and quality layers.
@@ -880,9 +887,9 @@ an irreversible one is held to a tolerance of one up to 12 bits and two at 16,
 because the 9/7 filter is defined in real arithmetic and ISO 15444-4 grades a
 decoder on how close it comes rather than on equality. All five progression
 orders, progression order changes, user-defined precincts, the code-block
-style options and a region of interest decode. Features it does not implement,
-among them packed packet headers, are refused by name rather than decoded
-wrongly. Subsampled components decode in the codec, each at its own size; a
+style options, packed packet headers (PPM, PPT) and a region of interest
+decode. Features it does not implement are refused by name rather than
+decoded wrongly. Subsampled components decode in the codec, each at its own size; a
 DICOM frame with one is refused, since no Photometric Interpretation PS3.5
 allows for JPEG 2000 describes it.
 [CONFORMANCE.md §8.1](./CONFORMANCE.md#81-pixel-data) lists every one.

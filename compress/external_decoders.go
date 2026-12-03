@@ -365,7 +365,8 @@ the 9/7 filter is defined in real arithmetic and ISO 15444-4 grades a decoder on
 how close it comes rather than on equality.
 
 What is refused, rather than guessed at, is a feature no decoder here
-implements, packed packet headers among them, and a subsampled component in a
+implements, such as a Part 2 extension other than Annex J's multiple
+component transformations, and a subsampled component in a
 DICOM frame, which no Photometric Interpretation PS3.5 8.2.4 allows describes.
 Each is refused by name.
 
