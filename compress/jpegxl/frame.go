@@ -65,6 +65,10 @@ type decodeState struct {
 	canvas   *frameImage
 	lossless bool
 	anyFrame bool
+	// visible counts the frames shown so far, the current one included,
+	// and invisible the frames since the last shown one; they seed the
+	// noise generator.
+	visible, invisible uint32
 }
 
 // compose places a decoded frame: saves references, puts it on the canvas
@@ -141,13 +145,14 @@ type frameDecoder struct {
 	budget  uint64
 	lfQuant [3]float32
 	vd      *vardct
+	noise   *[noiseLUTSize]float32
 }
 
 // needsFloat reports whether a frame needs the floating point stages, so
 // cannot keep its integer samples.
 func needsFloat(hd *header, fh *frameHeader) bool {
 	if !fh.modular || hd.xybEncoded || fh.doYCbCr || fh.upsampling != 1 ||
-		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF {
+		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&flagNoise != 0 {
 		return true
 	}
 	for i, u := range fh.ecUpsampling {
@@ -161,8 +166,8 @@ func needsFloat(hd *header, fh *frameHeader) bool {
 // checkFrame refuses the features this decoder leaves out, before any of
 // the frame is decoded.
 func checkFrame(hd *header, fh *frameHeader) error {
-	if fh.flags&(flagSplines|flagNoise) != 0 {
-		return unsupported("splines or noise (flags %#x)", fh.flags)
+	if fh.flags&flagSplines != 0 {
+		return unsupported("splines")
 	}
 	if fh.modular && fh.doYCbCr && (fh.maxHShift != 0 || fh.maxVShift != 0) {
 		return unsupported("chroma subsampling in a modular frame")
@@ -200,6 +205,14 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 			return readers[0]
 		}
 		return readers[i]
+	}
+	// A frame is shown when it is the last or has a duration, and is a
+	// regular frame; the counts seed the noise generator.
+	if (fh.isLast || fh.duration > 0) && (fh.frameType == frameRegular || fh.frameType == frameSkipProgressive) {
+		st.visible++
+		st.invisible = 0
+	} else {
+		st.invisible++
 	}
 	d := &frameDecoder{st: st, hd: hd, fh: fh, lfQuant: defaultLFQuant}
 	if !fh.modular {
@@ -301,6 +314,10 @@ func (d *frameDecoder) lfGlobal(br *bitReader) error {
 		if d.patches, err = readPatches(br, d.st, fh); err != nil {
 			return err
 		}
+	}
+	if fh.flags&flagNoise != 0 {
+		lut := readNoise(br)
+		d.noise = &lut
 	}
 	// LF dequantization weights (§G.1.2): VarDCT's LF steps, and the
 	// scale of XYB channels in modular frames.
@@ -553,6 +570,19 @@ func (d *frameDecoder) render() (*frameImage, error) {
 		for c := 0; c < n; c++ {
 			planes[c] = upsample(planes[c], s, upsampleWeights(hd, s)).crop(fh.widthUp, fh.heightUp)
 		}
+	}
+	if d.noise != nil {
+		noise := noiseSamples(fh.widthUp, fh.heightUp, fh.groupDim, d.st.visible, d.st.invisible)
+		for c := range noise {
+			noise[c] = convolveNoise(noise[c])
+		}
+		var ytox, ytob float32
+		if d.vd != nil {
+			ytox, ytob = d.vd.baseX, d.vd.baseB
+		} else if hd.xybEncoded {
+			ytob = 1
+		}
+		addNoise(planes, noise, d.noise, ytox, ytob)
 	}
 	fr := &frameImage{w: fh.widthUp, h: fh.heightUp, fplanes: planes, nbColor: 3}
 	if fh.frameType == frameLF {

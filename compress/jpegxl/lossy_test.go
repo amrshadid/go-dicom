@@ -39,9 +39,9 @@ type lossyFixture struct {
 // from 0.5 to 4, efforts that choose different transforms and entropy
 // coding, gray and color, 8 and 16 bits, alpha, progressive passes, several
 // groups, no filters and the strongest edge-preserving filter, 2x
-// resampling, lossy modular coding, and JPEG files recompressed losslessly
-// (kind "jpeg": the source is a JPEG written by image/jpeg, 4:2:0 for
-// color).
+// resampling, lossy modular coding, photon noise, an LF frame, and JPEG
+// files recompressed losslessly (kind "jpeg": the source is a JPEG written
+// by image/jpeg, 4:2:0 for color).
 var lossyFixtures = []lossyFixture{
 	{fixture{"lossy_gray8_d1", 64, 48, 1, 8, "photo", []string{"-d", "1"}}, 1},
 	{fixture{"lossy_gray8_d4_e3", 64, 48, 1, 8, "photo", []string{"-d", "4", "-e", "3"}}, 1},
@@ -59,6 +59,8 @@ var lossyFixtures = []lossyFixture{
 	{fixture{"lossy_rgb8_epf3", 64, 48, 3, 8, "photo", []string{"-d", "3", "--epf=3"}}, 1},
 	{fixture{"lossy_rgb8_resampled", 96, 80, 3, 8, "photo", []string{"-d", "4", "--resampling=2"}}, 1},
 	{fixture{"lossy_rgb8_modular", 48, 40, 3, 8, "photo", []string{"-d", "1", "-m", "1"}}, 1},
+	{fixture{"lossy_rgb8_noise", 64, 48, 3, 8, "photo", []string{"-d", "2", "--photon_noise_iso=12800"}}, 1},
+	{fixture{"lossy_gray8_noise_progressive", 72, 56, 1, 8, "photo", []string{"-d", "1", "--photon_noise_iso=6400", "--progressive_dc=1"}}, 1},
 	{fixture{"jpeg_gray8", 64, 48, 1, 8, "jpeg", []string{"--allow_jpeg_reconstruction", "0"}}, 1},
 	{fixture{"jpeg_rgb8_420", 64, 48, 3, 8, "jpeg", nil}, 1},
 }
