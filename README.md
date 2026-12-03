@@ -334,6 +334,7 @@ go build -o go-dicom .
 
 # Send 8-bit images as JPEG Baseline when the peer accepts it (lossy)
 ./go-dicom storescu -aec PACS -jpeg-quality 90 pacs:11112 us/*.dcm
+./go-dicom storescu -aec PACS -syntax jpeg-ls pacs:11112 ct/*.dcm   # Any syntax the library writes, by compress's names
 
 # Start a storage server (receive files)
 ./go-dicom storescp -port 11112 -output ./received/
@@ -364,6 +365,8 @@ go build -o go-dicom .
 ./go-dicom upsscu -aec TPS -query -state SCHEDULED tps:104
 ./go-dicom upsscu -aec TPS -claim <step uid> tps:104
 ./go-dicom upsscu -aec TPS -complete <step uid> -transaction <uid from -claim> tps:104
+./go-dicom upsscu -aec TPS -get <step uid> -attrs ProcedureStepState tps:104
+./go-dicom upsscu -aec TPS -watch global tps:104             # Subscribe and print each event report
 
 # Log what happens on the association as JSON lines: every PDU with its bytes,
 # the presentation contexts as proposed and answered, every DIMSE message
@@ -505,7 +508,7 @@ go-dicom's `network` package provides feature parity with [pynetdicom](https://g
 | Storage Commitment | Yes | Yes | N-ACTION request, N-EVENT-REPORT result |
 | Query/Retrieve Models | 2 | 4 | Patient Root, Study Root, Patient/Study Only, Modality Worklist |
 | Modality Worklist | Yes | Yes | MWL SOP Class with WorklistHandler, matched by package `matching`; `wlmscp` serves a directory of worklist files |
-| MPPS | Yes | Yes | N-CREATE/N-SET both directions, verified against pynetdicom |
+| MPPS | Yes | Yes | N-CREATE/N-SET both directions, verified against pynetdicom; `MPPSHandler` keeps the F.7.2 state machine over a pluggable store |
 | Print Management | Yes | Yes | Film session, film box, image box, print action |
 | Unified Procedure Step | Yes | Yes | Push and Watch: state machine and Transaction UID enforced by `UPSHandler`, subscriptions and N-EVENT-REPORT fan-out by `UPSSubscriptionStore` |
 | Handler Interface | evt_handlers | Handler interface | Go-idiomatic with BaseHandler embedding |

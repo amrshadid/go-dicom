@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MPPSHandler`** serves Modality Performed Procedure Step N-CREATE and
+  N-SET over a pluggable `MPPSStore` (`MPPSMemoryStore` by default) and keeps
+  the state machine of PS3.4 F.7.2: an N-CREATE must be IN PROGRESS (absent
+  0120H, another value 0106H), a duplicate UID is 0111H, an N-SET to an
+  unknown step 0112H, and one to a COMPLETED or DISCONTINUED step 0110H with
+  Error ID A710. `OnCreate` and `OnSet` may refuse first. A default SCP
+  accepts MPPS for an `MPPSHandler`. `SCU.CreateMPPS` and `SCU.SetMPPS`, and
+  `StatusInvalidAttributeValue` (0106H).
+- **UPS SCU helpers:** `SCU.ChangeUPSState`, `RequestUPSCancel`,
+  `SubscribeUPS`, `SubscribeUPSFiltered`, `UnsubscribeUPS` and
+  `SuspendGlobalUPSSubscription`, each on the SOP class that defines its
+  action; `SCUConfig.OnUPSEvent`, `SCU.ReceiveUPSEvent` and
+  `SCU.ServeUPSEvents` receive event reports on the subscriber's association
+  and answer each. `UPSEventSCPStatusChange` (4) and `UPSEventAssigned` (5).
+- **`upsscu -attrs`** asks N-GET for a list of attributes, and **`upsscu
+  -watch UID|global`** subscribes and prints each event report.
+- **`storescu -syntax`** sends in any transfer syntax the library writes, by
+  the names `compress -syntax` takes or a UID, with `-quality`, `-near`,
+  `-ratio`, `-psnr` and `-chroma`; an image the peer or the coder refuses in
+  it is sent as it is. As with `-jpeg-quality` and transcoding on a send, a
+  lossy copy keeps its SOP Instance UID.
+- **Rendering converts color through ICC profiles** of the matrix and tone
+  curve kind: `RenderOptions.ColorSpace` (`RenderSRGB`, `RenderAdobeRGB`,
+  `RenderROMMRGB`, `RenderDisplayP3`) converts from the image's profile, or
+  `RenderOptions.ICCProfile`, relative colorimetric and clipped. RGB and gray
+  profiles, versions 2 and 4, curv and all five para curves; a profile built
+  from lookup tables, or a malformed one, is an `*ICCProfileError`, and
+  `errors.Is(err, ErrUnsupportedICCProfile)` for the first kind.
+  `RenderColorSpace.ICCProfile` gives the destination profile to embed.
+  DICOMweb rendered resources answer `iccprofile=srgb|adobergb|rommrgb|displayp3`
+  by converting and embedding that profile (`Render.ColorSpace`), and
+  `go-dicom convert --icc <space>` does the same.
+
 - **SOP Class Extended Negotiation, typed for Query/Retrieve:**
   `ExtendedNegotiation.SOPClassExtended` proposes sub-items from an SCU, and
   `Association.AgreedSOPClassExtended` reads what was agreed on either side.
@@ -506,6 +539,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+
+- **The UPS SCP reads Deletion Lock from (0074,1230).** It read (0074,1200),
+  Scheduled Procedure Step Priority, so a Deletion Lock was never recorded and
+  a filtered global subscription on priority lost that key and matched every
+  step.
+- **An element length near 2^31 no longer overflows a bounds check on 32-bit
+  platforms** in the concurrent dispatcher's command scan and in the JPEG text
+  search of `anonymize`, which sliced out of range on 386 and arm.
 
 - **An SCU no longer stalls when a server answers out of order:** a response
   routed to one caller while another was reading the association was not seen

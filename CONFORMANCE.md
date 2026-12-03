@@ -535,7 +535,7 @@ As an origin server (`dicomweb.NewServer`, `qrscp -web`):
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
 | QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches | XML results. Fuzzy matching: `fuzzymatching=true` is answered by literal matching and a `Warning: 299`. `includefield=all` returns the default attributes |
-| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax: the instances already in it, 206 when some are not and 406 when none is. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG 2000 Part 2 or JPEG XL, whose pixels are not decoded here, asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, or HTJ2K Lossless, Lossless RPCL or lossy; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jphc` HTJ2K Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for JPEG 2000 Part 2 (`image/jpx`), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. Refused: a malformed parameter, a flipped viewport region, `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`, which ask for the pixels converted: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
+| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax: the instances already in it, 206 when some are not and 406 when none is. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG 2000 Part 2 or JPEG XL, whose pixels are not decoded here, asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, or HTJ2K Lossless, Lossless RPCL or lossy; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jphc` HTJ2K Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for JPEG 2000 Part 2 (`image/jpx`), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
 | STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond | Metadata with separate bulk data (415). A part that is not a DICOM file has no UID to be listed under, and shows in the status alone |
 
 `qrscp -web` serves under `/dicom-web`. A port alone listens on this machine
@@ -927,9 +927,21 @@ how decoded samples are shaped and coloured, and the one tolerance.
   MONOCHROME1 with INVERSE is inverted once, as dcmtk does. A Presentation LUT
   Sequence takes the VOI output range as its input range (C.11.4.1); pydicom
   scales by the image's lowest and highest values instead, which agrees when
-  the image reaches both ends. It does not apply an ICC Profile (C.11.15):
-  color is not color managed, since converting through a profile that holds
-  lookup tables takes a color management engine. `go-dicom convert` writes
+  the image reaches both ends. `RenderOptions.ColorSpace` applies an ICC
+  Profile (C.11.15) of the matrix and tone curve kind, RGB or gray, version 2
+  or 4 (curv and all five para curve types), converting into sRGB, Adobe RGB
+  (1998), ROMM RGB or Display P3, relative colorimetric with clipping. An RGB
+  profile on a grayscale image converts that image's lightness, and the
+  picture stays grayscale. A profile built from lookup tables (A2B0 and the
+  others), which takes a color management engine, is refused with its reason
+  (`ErrUnsupportedICCProfile`), as are other color spaces, classes and
+  versions; whole-slide images, for which PS3.3 C.11.15.1.1 recommends lut16
+  input profiles, are often among them. An image without a profile is taken
+  to be in the space its Color Space (0028,2002) names, otherwise sRGB.
+  Checked against LittleCMS 2 (Pillow 10.4) on the system's matrix profiles:
+  within one level, except near black in Adobe RGB, where the results match
+  LittleCMS's unoptimized pipeline. `go-dicom convert --icc <space>` converts
+  and embeds that space's profile. Without it, `go-dicom convert` writes
   the image's own profile into the PNG (iCCP) or JPEG (APP2), the samples
   unchanged, so that a viewer that manages color shows them as the image
   means: ICC Profile (0028,2000), or that of the one optical path with one
@@ -1386,20 +1398,43 @@ keep leaves the requestor waiting for reports that cannot arrive.
 The workflow is exercised against pynetdicom in `network/interop_ndimse_test.go`,
 and the event path end to end in `network/upswatch_test.go`.
 
-As an SCU, the library has no UPS call of its own; `upsscu` builds the
-operations from the generic N-DIMSE primitives and C-FIND, each on the SOP
-class PS3.4 CC.2 defines it on: N-CREATE (SCHEDULED) and Request Cancel on
-Push; N-GET, N-SET and Change State (claim with a Transaction UID, complete,
-cancel) on Pull; C-FIND on Query. N-GET asks for every attribute, since
-`upsscu` calls `SCU.NGet`; `SCU.NGetAttributes` asks for a list. Watch is not offered from the
-command line: no command receives the event reports a subscription brings.
+As an SCU, `SCU.ChangeUPSState`, `RequestUPSCancel`, `SubscribeUPS` (one
+step, or the global subscription with an empty UID), `SubscribeUPSFiltered`,
+`UnsubscribeUPS` and `SuspendGlobalUPSSubscription` build the attributes of
+PS3.4 CC.2 and send each on the SOP class that defines its action. Event
+reports an SCP sends on the subscriber's own association are received with
+`SCU.ReceiveUPSEvent` or `ServeUPSEvents`, or `SCUConfig.OnUPSEvent`, each
+answered with an N-EVENT-REPORT-RSP; a wait canceled while the association is
+idle leaves it usable, to unsubscribe and release. The event types are named
+as PS3.4 Table CC.2.4-1 numbers them: 4 is SCP Status Change
+(`UPSEventSCPStatusChange`) and 5 UPS Assigned (`UPSEventAssigned`);
+`UPSEventSOPInstanceUIDAssigned`, which named 4 wrongly, is deprecated.
+`upsscu` does N-CREATE, Request Cancel, N-GET (`-attrs` for an Attribute
+Identifier List), N-SET, Change State and C-FIND, and `-watch UID|global`
+subscribes and prints each event report until interrupted or `-max-events`,
+then unsubscribes; `-port` also receives reports an SCP sends on associations
+it opens to the watcher, which is how this library's UPS SCP delivers them.
+The UPS SCP read Deletion Lock from (0074,1200), Scheduled Procedure Step
+Priority, so a lock was never recorded and a filtered global subscription on
+priority lost that key; it is now read from (0074,1230).
 `scripts/interop-test.sh` runs a step's life against pynetdicom.
 
-**Reachable through the N-DIMSE primitives.** MPPS and Basic Grayscale Print
-Management have no dedicated abstraction, but they are built entirely from
-N-CREATE, N-SET, N-ACTION and N-DELETE, all of which are implemented in both
-directions. A caller adds the SOP class with `SetSupportedAbstractSyntaxes` and
-implements `HandleNCreate`/`HandleNSet`; this is also how pynetdicom serves them.
+**MPPS has a typed handler; print management is built from the N-DIMSE
+primitives.** `MPPSHandler` serves Modality Performed Procedure Step N-CREATE
+and N-SET over an `MPPSStore` (`MPPSMemoryStore` by default) and keeps the
+state machine of PS3.4 F.7.2: an N-CREATE must be IN PROGRESS (absent 0120H,
+another value 0106H), a duplicate UID is 0111H, an N-SET to a step not held is
+0112H, and one to a COMPLETED or DISCONTINUED step is 0110H with Error ID A710,
+"Performed Procedure Step Object may no longer be updated" (Table F.7.2-2).
+`OnCreate` and `OnSet` may refuse before anything is stored; which attributes
+a final step must hold is left to `OnSet`. An SCP on its default abstract
+syntaxes accepts MPPS when its handler is an `MPPSHandler` or embeds one.
+`SCU.CreateMPPS` and `SetMPPS` refuse, before sending, a status the SCP would
+refuse. Basic Grayscale Print Management has no dedicated abstraction, but it
+is built entirely from N-CREATE, N-SET, N-ACTION and N-DELETE, all of which
+are implemented in both directions; a caller adds the SOP class with
+`SetSupportedAbstractSyntaxes` and implements the handlers, as pynetdicom
+serves it.
 Both workflows are exercised against pynetdicom — MPPS in both directions, print
 management as film session, film box, image box and print action. The
 `mppsscu` command reports a step as an SCU: an N-CREATE IN PROGRESS with every
