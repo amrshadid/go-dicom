@@ -29,8 +29,8 @@ The network commands keep dcmtk's names. Two habits change:
 | `dcmodify -m "(0010,0010)=Roe^Richard"` | none; in Go `ds.SetStringByKeyword` and a file writer | `Example_modifyAndSave` |
 | `dcmodify -ea`, or a script of `dcmodify` calls to de-identify | `go-dicom anonymize in.dcm out.dcm` | The PS3.15 Annex E basic profile and its options (`-profile`); directories too |
 | (no dcmtk tool) | `go-dicom anonymize -redact x,y,w,h`, `-redact auto`, `-detect`; `go-dicom share` | Text burned into the pixels |
-| `dcmcjpeg`, `dcmcrle`, `dcmcjpls` | none; in Go `ds.CompressJPEGBaselineInPlace(q)`, `ds.CompressJPEG2000LosslessInPlace()` | `Example_compress`. JPEG-LS and RLE are decoded and not written by a command |
-| `dcmdjpeg`, `dcmdrle`, `dcmdjpls`, `dcmconv +te` | none; in Go `ds.DecompressInPlace()` | `Example_compress` |
+| `dcmcjpeg`, `dcmcrle`, `dcmcjpls`, `dcmcjp2k` | `go-dicom compress -syntax <name> in.dcm out.dcm`; in Go `dataset.PixelEncoderFor(uid)` or a `ds.Compress…InPlace` method | `Example_compress`. RLE, JPEG, JPEG-LS, JPEG 2000 and HTJ2K; `go-dicom compress -h` lists the names. A lossy syntax needs `-quality`, `-near`, `-ratio` or `-psnr` |
+| `dcmdjpeg`, `dcmdrle`, `dcmdjpls`, `dcmconv +te` | `go-dicom decompress in.dcm out.dcm`; in Go `ds.DecompressInPlace()` | `Example_compress` |
 | `dcmmkdir` | none; in Go package `fileset`, `FileSet.WriteDICOMDIR` | |
 | dcmtk's data dictionary (`dicom.dic`) | `go-dicom tag-doc 0010,0010` | Name, keyword, VR, VM and status of a tag |
 | (no dcmtk tool) | `go-dicom codify file.dcm` | Go source that recreates the file |

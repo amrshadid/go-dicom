@@ -252,8 +252,9 @@ Both timings in PS3.4 Annex J are implemented:
   (`StorageCommitmentReporterFromContext`) and returns a result marked
   `Deferred`. The N-ACTION-RSP is sent at once, and the association is held
   for the report until the reporter's `Report` delivers it, the requestor
-  ends the association, or `SCPConfig.StorageCommitmentReportWait` (one
-  minute by default) passes. `Report` returns once the requestor has answered,
+  ends the association, the reporter's `Release` gives it back without a
+  report, or `SCPConfig.StorageCommitmentReportWait` (one minute by default)
+  passes. `Report` returns once the requestor has answered,
   an error matching `ErrStorageCommitmentNotReported` when the result could not
   be sent there, and a `*StatusError` when the requestor refused it. Requests
   the requestor sends meanwhile are served after the wait.
@@ -268,7 +269,10 @@ Both timings in PS3.4 Annex J are implemented:
 `ReportStorageCommitment` proposes SCP/SCU role selection with the SCP role
 only for Storage Commitment (PS3.4 J.3.3, PS3.7 D.3.3.4), and a requestor that
 answers its N-EVENT-REPORT with a failure status has refused the report: the
-error is a `*StatusError` carrying that status. A refused N-ACTION carries the
+error is a `*StatusError` carrying that status. Every failure after the
+result is checked is a `*StorageCommitmentReportError`, giving the stage
+(unreachable, not associated, not sent, refused), the requestor, the
+Transaction UID and the cause. A refused N-ACTION carries the
 status and Error Comment the handler's `*StatusError` chose, and a request
 whose Referenced SOP Sequence holds an item that is not a data set is refused
 as unreadable, 0110H.
@@ -710,9 +714,10 @@ how decoded samples are shaped and coloured, and the one tolerance.
   that exist, pydicom-data's two HTJ2K files and openjpeg-data's four HT
   codestreams, all decode to OpenJPEG 2.5.4's samples, exactly where
   reversible. None of them has a refinement pass, a second layer, tiles, more
-  than 8 bits or the vertically causal style, and nothing available writes HT
-  (OpenJPEG decodes it and does not encode it), so the tests carry an HT
-  encoder of their own written from T.814 Annex F: every codestream of an
+  than 8 bits or the vertically causal style. Nothing outside this library
+  writes HT (OpenJPEG decodes it and does not encode it), and the library's
+  own encoder writes only cleanup passes. So the tests add refinement passes
+  of their own, written from T.814 Annex F: every codestream of an
   `opj_compress` matrix like the one above is transcoded to HT code-blocks,
   cleanup alone or with refinement passes, and OpenJPEG's decoder is the
   reference (`TestHTDecodeMatchesOpenJPEG`, 390 codestreams, run in CI).
@@ -892,9 +897,10 @@ how decoded samples are shaped and coloured, and the one tolerance.
   slice or stream. `IsCanceled` tells a cancel apart from a failure, since a
   canceled retrieval is reported as status 0xFE00 with the number of
   sub-operations still outstanding.
-- **Nine syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
-  Near-Lossless, JPEG 2000 Lossless, JPEG Lossless (`.57` and `.70`), and JPEG
-  Baseline, JPEG Extended and lossy JPEG 2000 when asked.** Pixel data is
+- **Twelve syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
+  Near-Lossless, JPEG 2000 Lossless, HTJ2K Lossless and Lossless RPCL, JPEG
+  Lossless (`.57` and `.70`), and JPEG Baseline, JPEG Extended, lossy JPEG
+  2000 and lossy HTJ2K when asked.** Pixel data is
   transcoded in both directions as the negotiated context requires.
 
   Sending over a context that negotiated an uncompressed syntax decodes the pixel

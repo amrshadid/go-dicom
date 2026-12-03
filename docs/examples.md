@@ -194,12 +194,13 @@ for i := 0; i < seq.Length(); i++ {
 
 ## Compress and decompress
 
-There is no command that rewrites a file in another transfer syntax.
-`storescu` compresses on the way when the peer asks for it. In Go
-(`Example_compress`):
+`go-dicom compress -syntax <name> in.dcm out.dcm` rewrites a file in
+another transfer syntax, and `go-dicom decompress` writes it native;
+`go-dicom compress -h` lists the syntaxes. `storescu` compresses on the way
+when the peer asks for it. In Go (`Example_compress`):
 
 ```go
-err := ds.CompressJPEG2000LosslessInPlace() // or CompressJPEGBaselineInPlace(90), lossy, 8-bit only
+err := ds.CompressJPEG2000LosslessInPlace() // or CompressHTJ2KLosslessInPlace(), or CompressJPEGBaselineInPlace(90), lossy, 8-bit only
 ...
 err = ds.DecompressInPlace()
 ```

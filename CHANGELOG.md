@@ -303,7 +303,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has the N-ACTION-RSP sent at once; `Report` sends the N-EVENT-REPORT on the
   same association and returns when the requestor has answered, or an error
   matching `ErrStorageCommitmentNotReported` when the requestor ended the
-  association or `SCPConfig.StorageCommitmentReportWait` passed.
+  association or `SCPConfig.StorageCommitmentReportWait` passed. `Release`
+  gives the association back without a report, from the handler or after
+  it, so a handler that will not report does not hold the requestor for the
+  rest of the wait.
+- **`StorageCommitmentReportError`.** Once its result has been checked,
+  `ReportStorageCommitment` fails with this error. It holds the stage
+  (requestor unreachable, association failed, report not sent, report
+  refused), the requestor, the Transaction UID and the cause. The stage's
+  phrase names neither the requestor nor the UID, so a caller can record
+  the failure without them. The text is unchanged, and `errors.As` still
+  finds the `*PDUError` or `*StatusError` underneath.
 - **An application's own implementation identity.**
   `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName` are
   sent in every A-ASSOCIATE-RQ and -AC in place of this library's, and carry to
