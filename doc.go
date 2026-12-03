@@ -112,5 +112,5 @@
 //
 // Known gaps are listed in Section 8 of CONFORMANCE.md and the Limitations
 // section of the README rather than left implicit. The most significant:
-// Lossy (VarDCT) JPEG XL and video pixel data is not decoded.
+// video pixel data is not decoded.
 package main

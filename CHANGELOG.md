@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Lossy JPEG XL decodes**, in pure Go: `compress/jpegxl` now decodes
+  frames in VarDCT mode, which lossy `.112` and the pixel decode of a
+  recompressed JPEG (`.111`) use, with the frame pipeline still images need
+  (chroma from luma, LF smoothing, chroma upsampling, Gaborish, the
+  edge-preserving filter, upsampling, photon noise, LF frames, and the XYB
+  and YCbCr color transforms). Checked against libjxl's `djxl` on 20
+  committed files from `cjxl`: within one level at 8 bits and four at 16.
+  Rendering, the samples, `decompress`, redaction, transcoding and DICOMweb
+  frames all decode such frames now; what is still not decoded (splines,
+  blended frames, floating point samples, HLG) is refused as before with
+  `dataset.ErrUndecodedSyntax`.
 - **`compress.EncodeJPEGBaselineGray`** writes a grayscale JPEG Baseline image
   to an `io.Writer`, reading its rows in order from a callback, so a picture
   drawn a band at a time is never held whole. Its bytes are those of
@@ -31,10 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sample for sample against libjxl's `djxl` on files from `cjxl -d 0` at
   every effort. Rendering, the samples, `decompress`, redaction, transcoding,
   sends to a peer that needs another syntax and DICOMweb frames all decode
-  it. Lossy frames (VarDCT, also used by the pixel decode of a recompressed
-  JPEG) are not decoded yet: they are refused as before, by an error that is
-  `dataset.ErrUndecodedSyntax` and wraps the new
-  `compress.ErrJPEGXLNotDecoded`, and are still carried and served as
+  it. A frame using a feature the decoder leaves out is refused by an error
+  that is `dataset.ErrUndecodedSyntax` and wraps the new
+  `compress.ErrJPEGXLNotDecoded`, and is still carried and served as
   stored. New: `compress.JPEG_XL`, `compress.JPEGXLDecompressor`, and the
   constants `compress.JPEGXLLossless`, `JPEGXLJPEGRecompression` and
   `JPEGXL`.
@@ -517,6 +527,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an association as the SCP opens its own, from an `OutboundTarget`.
 
 ### Changed
+- A recompressed JPEG (`.111`) whose data set says `YBR_FULL_422` or
+  `YBR_FULL` says `RGB` once decompressed, since the JPEG XL decoder hands
+  back RGB, and renders without converting from YCbCr a second time.
 - **`convert --format jpeg` writes a grayscale picture in the memory of a
   band:** it was copied whole into an `image.Gray` for `image/jpeg`, which
   writes one component only for that type. A 10000 x 10000 frame of 200 MB

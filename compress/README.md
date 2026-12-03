@@ -1,6 +1,6 @@
 # Compress
 
-Compression, decompression, and encapsulation handling for DICOM pixel data. Supports JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000 (Part 1, Part 2 multi-component and HTJ2K) and JPEG XL (Modular frames, in subpackage `jpegxl`) via built-in and external codecs.
+Compression, decompression, and encapsulation handling for DICOM pixel data. Supports JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000 (Part 1, Part 2 multi-component and HTJ2K) and JPEG XL (lossless and lossy frames, in subpackage `jpegxl`) via built-in and external codecs.
 
 ## Quick Start
 

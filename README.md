@@ -810,7 +810,7 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
 | HTJ2K (`.201`-`.203`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | **Yes** | Yes |
-| JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, Modular (lossless) frames, and `.110` encoded; VarDCT refused by name | Yes, as far as decoded |
+| JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, lossless (Modular) and lossy (VarDCT) frames, recompressed JPEG; `.110` encoded | Yes, as far as decoded |
 
 Pixel data is returned in the color space the Photometric Interpretation names, so a
 `YBR_FULL` instance yields YBR rather than RGB — the same as pydicom — and a JPEG
@@ -832,10 +832,11 @@ components. A multi-frame image held as one codestream whose components are
 its frames decodes too. It is encoded a frame a codestream, with Part 1's
 tools under Part 2's Rsiz, which OpenJPEG and Apple's decoder both read.
 
-JPEG XL decodes in pure Go (`compress/jpegxl`) for frames in Modular mode,
-the mode JPEG XL Lossless (`.110`) is coded in: everything libjxl's `cjxl`
-writes losslessly, checked sample for sample against its `djxl`. Frames in VarDCT mode, which lossy `.112` and the pixel
-decode of a recompressed JPEG (`.111`) use, are not decoded yet.
+JPEG XL decodes in pure Go (`compress/jpegxl`): frames in Modular mode, the
+mode JPEG XL Lossless (`.110`) is coded in, checked sample for sample against
+libjxl's `djxl`, and frames in VarDCT mode, which lossy `.112` and the pixel
+decode of a recompressed JPEG (`.111`) use, within one level of `djxl` at
+8 bits. A recompressed JPEG decodes to RGB, and its data set then says RGB.
 
 JPEG XL Lossless (`.110`) is encoded too, in pure Go (`jpegxl.EncodeLossless`,
 `Dataset.CompressJPEGXLLosslessInPlace`, `go-dicom compress -syntax jxl`): a
@@ -844,8 +845,9 @@ decodes to the samples given. The coding is plain (the gradient predictor,
 YCoCg for RGB, prefix codes, runs as LZ77 copies) and its files are about
 the size of JPEG-LS's and of `cjxl -d 0 -e 1`'s.
 
-A JPEG XL file in VarDCT mode is carried and not decoded, a limit that may
-be lifted later. It is read, stored, de-identified and sent as it is;
+The few JPEG XL features not decoded (splines, blended or cropped frames,
+floating point samples, the HLG transfer function) leave such a file carried
+and not decoded. It is read, stored, de-identified and sent as it is;
 decoding, rendering or redacting its pixels fails with an error that is
 `dataset.ErrUndecodedSyntax` to `errors.Is`, and the DICOMweb server answers
 406 where the pixels are needed and sends the frames as stored

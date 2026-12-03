@@ -20,13 +20,24 @@
 // produces for lossless coding (cjxl -d 0, every effort), and it is checked
 // sample for sample against libjxl's djxl.
 //
+// VarDCT mode (Annex I), which lossy coding and recompressed JPEG files
+// use: every transform from DCT2x2 to DCT256x256 with IDENTITY and AFV,
+// custom and default dequantization tables, chroma from luma, adaptive LF
+// smoothing, coefficient orders and progressive passes. And the frame
+// pipeline still images need: chroma upsampling, Gaborish, the
+// edge-preserving filter, 2x, 4x and 8x upsampling, photon noise, LF
+// frames, and the XYB (to the color encoding's transfer function) and YCbCr
+// color transforms. Lossy output is checked against djxl's floating point
+// output: within one level at 8 bits and four at 16, the difference float32
+// arithmetic in another order explains.
+//
 // # What is not
 //
-// VarDCT frames (lossy coding and the pixel decode of recompressed JPEG),
-// the XYB and YCbCr color transforms, upsampling, splines, noise, LF frames,
-// cropped or blended frames, floating point samples and the alpha-weighted
-// patch modes are refused with an *UnsupportedError rather than decoded
-// wrongly.
+// Splines, cropped or blended frames (animation and layers, which cjxl
+// does not write for a still image), floating point samples, the alpha-
+// weighted patch modes, the HLG transfer function and XYB images with an
+// ICC profile or other primaries than sRGB's are refused with an
+// *UnsupportedError rather than decoded wrongly.
 //
 // # Hostile input
 //

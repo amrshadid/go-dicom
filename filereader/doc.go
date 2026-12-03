@@ -521,7 +521,7 @@
 //
 // # Limitations
 //
-//   - Lossy (VarDCT) JPEG XL and the video syntaxes are not decoded;
+//   - The video syntaxes are not decoded;
 //     every other compressed syntax is, in pure Go (package compress)
 //   - Values are held in memory unless ReadOptions.SkipBulkData or
 //     MaxValueLength says otherwise; FrameReader reads one frame at a time
