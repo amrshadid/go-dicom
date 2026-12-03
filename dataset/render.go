@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/icc"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -35,6 +36,22 @@ type RenderOptions struct {
 	// it holds. The stored range is the same for every frame and every image
 	// of the same kind, and is found without reading a pixel.
 	StoredRange bool
+	// ColorSpace, when set, converts the picture from the image's ICC
+	// profile (PS3.3 C.11.15) into this color space, relative
+	// colorimetric, clipping what falls outside it: the RGB of a color
+	// picture after any YBR or palette conversion, and the gray of a
+	// grayscale one after the Presentation LUT, which stays grayscale in
+	// the color space's tone curve. A matrix and tone curve profile is
+	// applied, RGB or gray, version 2 or 4; a profile of lookup tables, or
+	// one that is malformed, is an *ICCProfileError. An image with no
+	// profile is taken to be in the space its Color Space (0028,2002)
+	// names, and without one, to be sRGB. RenderColorSpace.ICCProfile is
+	// the profile for the picture to carry.
+	ColorSpace RenderColorSpace
+	// ICCProfile is the profile ColorSpace converts from, in place of the
+	// data set's own (Dataset.ICCProfile): for a data set read without its
+	// binary values. Nil is the data set's.
+	ICCProfile []byte
 }
 
 // RenderFrame renders one frame, counted from 0, as an 8-bit image a screen
@@ -67,10 +84,11 @@ type RenderOptions struct {
 // most significant 8.
 //
 // ApplyWindowing, which this does not replace, reads samples as unsigned and
-// applies no rescale. An ICC Profile (PS3.3 C.11.15) is not applied: color is
-// shown as the samples say, without color management. ICCProfile returns
-// it, for a PNG or JPEG to carry, so that a viewer that manages color does
-// the managing. Samples of 64 bits and a Presentation LUT Shape other than
+// applies no rescale. An ICC Profile (PS3.3 C.11.15) is applied only when
+// RenderOptions.ColorSpace asks for the picture in a color space; otherwise
+// color is shown as the samples say, and ICCProfile returns the profile
+// for a PNG or JPEG to carry, so that a viewer that manages color does the
+// managing. Samples of 64 bits and a Presentation LUT Shape other than
 // IDENTITY or INVERSE are refused.
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
 	r, err := ds.newRenderer(opts)
@@ -243,6 +261,10 @@ type renderer struct {
 	presentLUT  *lut
 	invert      bool
 	voiLUTs     map[*Dataset]*lut
+
+	// toColorSpace converts each pixel into RenderOptions.ColorSpace; nil for
+	// none.
+	toColorSpace *icc.Transform
 }
 
 func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
@@ -330,6 +352,11 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 		default:
 			return nil, fmt.Errorf("render: VOI LUT Function %q; it is LINEAR, LINEAR_EXACT or SIGMOID", w.Function)
 		}
+	}
+	gray := info.SamplesPerPixel == 1 && info.PhotometricInterpretation != "PALETTE COLOR"
+	var err error
+	if r.toColorSpace, err = r.colorTransform(gray); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
@@ -462,6 +489,15 @@ type painter struct {
 // painterFor reads what drawing frame f needs: its window, tables and
 // range.
 func (r *renderer) painterFor(f int) (painter, error) {
+	p, err := r.uncorrectedPainter(f)
+	if err != nil {
+		return p, err
+	}
+	return managed(p, r.toColorSpace), nil
+}
+
+// uncorrectedPainter is painterFor without the color conversion.
+func (r *renderer) uncorrectedPainter(f int) (painter, error) {
 	switch p := r.info.PhotometricInterpretation; {
 	case r.info.SamplesPerPixel == 1 && p == "PALETTE COLOR":
 		return r.palette()
