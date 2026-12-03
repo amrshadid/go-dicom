@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **One instance transcoder:** `Dataset.Transcode(target, TranscodeOptions)`
+  changes an instance's transfer syntax: between native syntaxes, decoding,
+  and coding losslessly, or lossily when `TranscodeOptions` allows it, with
+  `ErrNoEncoder`, `ErrUndecodedSyntax` and the new `dataset.ErrLossyNotAllowed`
+  as its refusals. The network's sends call it, so the two cannot drift.
+  `network.TranscodeStream` does the same for a bare data set.
+- **`dicomweb.ChooseInstances`** picks the syntax an instance of a WADO-RS
+  retrieve is sent in (PS3.18 8.7.3.5), and the server now transcodes an
+  instance losslessly into a syntax it is not held in.
+- **`StoreStream` falls back to transcoding** when asked
+  (`StoreStreamRequest.Transcode`, `MaxBytes`, `ErrStoreStreamTooLarge`),
+  `SCU.StoreStreamWithResponse` says the syntax sent, and
+  `network.StoreStreamContexts` proposes contexts for stored instances.
+- **`fileset.Builder`** writes a DICOMDIR from headers alone (about 720 bytes
+  an instance), through the same code as `WriteDICOMDIR`, whose output is
+  unchanged; typed refusals at `Add`. `ReadDICOMDIRWithOptions` with
+  `MaxRecords`, and `Record.HasValidFileID`.
+- **`sr.ReadKeyObjectSelection`** reads a Key Object Selection Document, with
+  the CID 7010 titles as constants, `IsRejection` and `IsRejectionWithdrawal`.
+- **`DecodedPixelSize` and `DecodedFrameSize`** from the header alone,
+  `ErrPixelSizeOverflow` and `ErrNoPixelDescription`.
+
 - **`ReadOptions.Visit` reads a header element by element:** it is shown each
   data element as it is read, at any depth, with the sequences and items it
   is inside (`Visit.Path`), and decides whether the parsed tree keeps it
@@ -433,6 +455,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A send no longer codes pixel data that is already lossy lossily again,**
+  even with `JPEGQuality` or `JPEG2000Rate` set: it fails with
+  `ErrLossyNotAllowed`, as a DICOMweb frame already did, rather than losing
+  more of an image that has lost some. `network.ErrLossyNotAllowed` is now the
+  same value as `dataset.ErrLossyNotAllowed`.
+- **The DICOMweb server transcodes an instance losslessly** into a requested
+  syntax it is not held in, where it left the instance out (206 or 406).
+
 - **`BaseHandler.HandleCStore` refuses with Error C000 instead of answering
   Success.** A Success status tells a modality its instance is stored (PS3.4
   B.2.3), and a modality may then delete its copy; BaseHandler kept nothing.
@@ -548,6 +578,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+
+- **Frames of a video are refused typed:** `FrameReader` and `FrameRanges`
+  refuse MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265 with
+  `filereader.ErrVideoFrames` (matching `dataset.ErrUndecodedSyntax`), where
+  they failed untyped or split the bitstream into false frames, and DICOMweb
+  answers 406 where it answered 500. `ChooseFrames`' 406 matches
+  `ErrUndecodedSyntax` for a syntax not decoded here.
 
 - **The UPS SCP reads Deletion Lock from (0074,1230).** It read (0074,1200),
   Scheduled Procedure Step Priority, so a Deletion Lock was never recorded and
