@@ -151,7 +151,7 @@ func readEntropyCodeDepth(br *bitReader, numContexts int, disallowLZ77 bool) (*e
 	if c.usePrefix {
 		sizes := make([]int, numClusters)
 		for i := range sizes {
-			// A variable-length 16-bit count, the prefix-code analogue of U8.
+			// A variable-length 16-bit count, the prefix-code counterpart of U8.
 			n := 1
 			if br.readBool() {
 				k := uint(br.readBits(4))

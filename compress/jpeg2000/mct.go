@@ -655,8 +655,8 @@ func mctWork(stages []mctStage) int64 {
 	for _, s := range stages {
 		for _, b := range s.blocks {
 			n, m := int64(len(b.inputs)), int64(len(b.outputs))
-			switch {
-			case b.kind == mccWavelet:
+			switch b.kind {
+			case mccWavelet:
 				work += 8 * n * int64(max(1, b.levels))
 			default:
 				work += (n + 1) * (m + 1)

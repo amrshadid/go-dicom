@@ -320,14 +320,7 @@ func blockCoefficients(grid *subbandGrid, block CodeBlock) []int32 {
 	return out
 }
 
-// writeCodestream writes the markers of Annex A around one tile's packets:
-// the main header (SOC, SIZ, COD, QCD), one tile-part (SOT, SOD and the
-// data), and EOC. It writes what ParseCodestream reads back into c.
-func writeCodestream(c *Codestream, tile []byte) []byte {
-	return writeCodestreamForm(c, [][]byte{tile}, codestreamForm{})
-}
-
-// codestreamForm is what a codestream adds to the shape writeCodestream
+// codestreamForm is what a codestream adds to the shape writeCodestreamForm
 // gives it.
 type codestreamForm struct {
 	// ht says every code-block is coded with the HT block coder (T.814):
