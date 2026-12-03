@@ -294,6 +294,14 @@ jobs:
           grep -E "match on|refuses|cannot write" libjxl.log || true
           grep -q "djxl and this decoder match on" libjxl.log
 
+      # The encoder's codestreams must decode in libjxl too, to exactly the
+      # samples given; skipped without djxl, so required here.
+      - name: Verify the JPEG XL encoder against libjxl
+        run: |
+          go test ./compress/jpegxl -run TestEncodeLosslessDjxl -v > libjxl-encode.log
+          grep -E "djxl returns|djxl:" libjxl-encode.log || true
+          grep -q "djxl returns the encoded samples exactly" libjxl-encode.log
+
       # Skipped where there is no opj_decompress, so it is run here, where
       # there is: every generated image, decoded by OpenJPEG, sample for sample.
       - name: Verify the JPEG 2000 encoder against OpenJPEG
