@@ -106,6 +106,22 @@ type cancelWatcher struct {
 	// still running: the association has gone.
 	lost     chan struct{}
 	finished sync.Once
+	// canceledOnce and lostOnce close canceled and lost for a routed
+	// watcher, which the dispatch loop may tell more than once.
+	canceledOnce sync.Once
+	lostOnce     sync.Once
+}
+
+// peerCanceled is a routed watcher told that the requestor sent C-CANCEL.
+func (w *cancelWatcher) peerCanceled() {
+	w.canceledOnce.Do(func() { close(w.canceled) })
+	w.cancel()
+}
+
+// associationLost is a routed watcher told that the association has gone.
+func (w *cancelWatcher) associationLost() {
+	w.lostOnce.Do(func() { close(w.lost) })
+	w.cancel()
 }
 
 // testHookRetrieveEvent, when set by a test, is told "watcher stopped" when
@@ -121,6 +137,23 @@ var testHookRetrieveEvent func(event string)
 // connection interleaves PDU bodies.
 func watchForCancel(ctx context.Context, assoc *Association, messageID uint16) (context.Context, *cancelWatcher) {
 	opCtx, cancel := context.WithCancel(ctx)
+
+	// An operation performed beside the dispatch loop does not read: the
+	// loop is reading, and hands it the C-CANCEL (concurrent.go).
+	if isRoutedOperation(ctx, assoc) {
+		w := &cancelWatcher{
+			assoc:    assoc,
+			opCtx:    opCtx,
+			cancel:   cancel,
+			stop:     func() {},
+			done:     make(chan struct{}),
+			canceled: make(chan struct{}),
+			lost:     make(chan struct{}),
+		}
+		close(w.done)
+		assoc.registerRouted(messageID, w)
+		return opCtx, w
+	}
 
 	// A separate context stops the watcher's own read without canceling the
 	// operation: finishing normally must not look like a cancellation.
@@ -223,6 +256,7 @@ func (w *cancelWatcher) finish() {
 			w.assoc.watcher = nil
 		}
 		w.assoc.mu.Unlock()
+		w.assoc.unregisterRouted(w)
 		if testHookRetrieveEvent != nil {
 			testHookRetrieveEvent("watcher stopped")
 		}
@@ -329,6 +363,16 @@ func pendingStatusOf(resp *CFindResponse) uint16 {
 func (s *SCP) sendCFindPending(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, resp *CFindResponse) error {
 
+	// The identifier is encoded before the command goes: a command that says a
+	// data set follows, with none after it, leaves the requestor reading the
+	// next message as that data set.
+	var dataBytes []byte
+	if resp.DataSet != nil {
+		var err error
+		if dataBytes, err = EncodeDataset(resp.DataSet, assoc.TransferSyntaxFor(ctxID)); err != nil {
+			return err
+		}
+	}
 	rspDS := BuildCFindRSP(messageID, sopClassUID, pendingStatusOf(resp), resp.DataSet != nil)
 	rspBytes, err := EncodeCommandDataset(rspDS)
 	if err != nil {
@@ -337,13 +381,8 @@ func (s *SCP) sendCFindPending(ctx context.Context, assoc *Association, ctxID by
 	if err := assoc.SendPData(ctx, ctxID, rspBytes, true); err != nil {
 		return err
 	}
-
 	if resp.DataSet == nil {
 		return nil
-	}
-	dataBytes, err := EncodeDataset(resp.DataSet, assoc.TransferSyntaxFor(ctxID))
-	if err != nil {
-		return err
 	}
 	return assoc.SendPData(ctx, ctxID, dataBytes, false)
 }

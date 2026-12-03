@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An SCP performs several operations of one association at once:**
+  `SCPConfig.MaxOperationsPerformed` above one lowers the window of operations
+  a requestor may invoke to it (PS3.7 D.3.3.3) and performs that many at once:
+  C-ECHO, C-FIND, C-MOVE and the N-services concurrently, each answered as it
+  finishes; a C-STORE beside them; a C-GET or storage commitment N-ACTION once
+  those in flight have ended. A C-CANCEL reaches the operation it names. Each
+  response goes out whole (PS3.8 9.3.1). The default, 0, keeps one at a time;
+  above one, handlers must be safe for concurrent use.
+
 - **The DICOMweb client retrieves frames, rendered pictures, thumbnails and
   bulk data:** `Client.RetrieveFrames` (with `FrameOptions`: uncompressed, as
   stored, or a compressed type such as `image/jpeg` or `image/jls`),
@@ -441,6 +450,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+
+- **An SCU no longer stalls when a server answers out of order:** a response
+  routed to one caller while another was reading the association was not seen
+  until that read ended, which with a quiet peer was never.
+- **An SCP encodes a C-FIND identifier before sending its command,** so an
+  identifier that cannot be encoded fails the operation instead of leaving a
+  command announcing a data set that never follows.
 
 - **`AllStorageSOPClassUIDs` lists all 194 current storage classes** of
   PS3.4 Table B.5-1; 25 were missing, among them CT Image Storage - For

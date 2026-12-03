@@ -53,6 +53,18 @@ type Association struct {
 	// if any. A final response stops it first: see endCancelWatch.
 	watcher *cancelWatcher
 
+	// The state of concurrent dispatch (concurrent.go), all unset unless the
+	// SCP performs several operations at once. performWindow is
+	// SCPConfig.MaxOperationsPerformed, read when the association is
+	// accepted; agreedInvoked is the window of operations the requestor may
+	// invoke that the A-ASSOCIATE-AC agreed. messages, once set, keeps each
+	// message whole on the wire (wholeMessages); routed maps a running operation's message
+	// ID to its watcher, for the dispatch loop to hand a C-CANCEL to.
+	performWindow uint16
+	agreedInvoked uint16
+	wholeMessages *messageLock
+	routed        map[uint16]*cancelWatcher
+
 	// Negotiated parameters
 	callingAE        string
 	calledAE         string
@@ -514,6 +526,23 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	// the async operations window is confirmed by returning it.
 	if rq.UserInformation.AsyncOperations != nil {
 		userInfo.AsyncOperations = rq.UserInformation.AsyncOperations
+		a.mu.Lock()
+		window := a.performWindow
+		a.mu.Unlock()
+		if window > 1 {
+			// The requestor may invoke as many operations as it offered, but
+			// no more than this SCP performs at once: an operation beyond
+			// that would wait unread, with a C-CANCEL for one in progress
+			// waiting behind it (PS3.7 D.3.3.3 lets the acceptor lower it).
+			agreed := *rq.UserInformation.AsyncOperations
+			if agreed.MaxOperationsInvoked == 0 || agreed.MaxOperationsInvoked > window {
+				agreed.MaxOperationsInvoked = window
+			}
+			userInfo.AsyncOperations = &agreed
+			a.mu.Lock()
+			a.agreedInvoked = agreed.MaxOperationsInvoked
+			a.mu.Unlock()
+		}
 	}
 	for _, rs := range rq.UserInformation.RoleSelections {
 		// Only confirm roles for SOP Classes actually supported; a role for an
@@ -680,8 +709,27 @@ func (a *Association) SendPData(ctx context.Context, contextID byte, data []byte
 		return NewAssociationError("INVALID_STATE", fmt.Sprintf("cannot send data in state %s", a.state))
 	}
 	maxPDU := a.maxPDUSize
+	messages := a.wholeMessages
 	a.mu.RUnlock()
 
+	// With operations performed at once, a message is sent whole: a command
+	// that announces a data set keeps the connection for its sender until
+	// the data set has gone (PS3.8 9.3.1).
+	if messages != nil {
+		token := sendTokenOf(ctx)
+		if err := messages.acquire(ctx, token); err != nil {
+			return err
+		}
+		if !isCommand || !commandAnnouncesDataSet(data) {
+			defer messages.release(token)
+		}
+	}
+	return a.sendFragments(ctx, contextID, data, isCommand, maxPDU)
+}
+
+// sendFragments writes one message's command or data set as P-DATA-TF PDUs
+// of at most maxPDU bytes.
+func (a *Association) sendFragments(ctx context.Context, contextID byte, data []byte, isCommand bool, maxPDU uint32) error {
 	// Fragment data into PDUs if needed
 	// Each P-DATA-TF PDU has 6-byte header + 4-byte PDV length + 2-byte PDV header
 	// So max data per PDU = maxPDU - 6(PDU header) - 4(PDV length) - 2(PDV header) = maxPDU - 12
@@ -735,6 +783,16 @@ func (a *Association) SendPData(ctx context.Context, contextID byte, data []byte
 // ReceivePData reads and reassembles P-DATA-TF PDUs until a complete message is received.
 // Returns the context ID, the assembled data, whether it's a command, and any error.
 func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, error) {
+	// An operation performed beside the dispatch loop reads nothing from the
+	// connection: its data set was read for it (concurrent.go).
+	if msg, ok := a.takePreread(ctx); ok {
+		if msg.used {
+			return 0, nil, false, NewAssociationError("INVALID_STATE",
+				"an operation performed concurrently has no further message to read")
+		}
+		msg.used = true
+		return msg.contextID, msg.data, msg.isCommand, nil
+	}
 	a.mu.Lock()
 	if a.state != StateAssociated {
 		a.mu.Unlock()
@@ -813,6 +871,17 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 // read fragment by fragment, so a large one costs time, not memory, and it is
 // held to the same bound as a data set that is kept.
 func (a *Association) discardDataSet(ctx context.Context, contextID byte) error {
+	if msg, ok := a.takePreread(ctx); ok {
+		if msg.used {
+			return nil
+		}
+		msg.used = true
+		if msg.isCommand || msg.contextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		return nil
+	}
 	a.mu.Lock()
 	bound, boundName := a.dataSetBound()
 	if len(a.pending) > 0 {

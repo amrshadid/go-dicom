@@ -112,6 +112,5 @@
 //
 // Known gaps are listed in Section 8 of CONFORMANCE.md and the Limitations
 // section of the README rather than left implicit. The most significant:
-// JPEG 2000 Part 2 and JPEG XL pixel data is not decoded, and an SCP
-// dispatches one message at a time on each association.
+// JPEG 2000 Part 2, JPEG XL and video pixel data is not decoded.
 package main

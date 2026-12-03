@@ -104,13 +104,31 @@ responses, and a C-MOVE has a cancel watcher reading the association while nothi
 else does. Two readers with different ideas of what belongs to them is how a
 retrieval loses a sub-operation.
 
-**As an SCP, dispatch is one message at a time per association.** The window a
-requestor proposes is answered as proposed, and it is kept: requests the
-requestor has outstanding are read in turn and each is answered, in the order
-received, so a requestor that pipelines N of them gets N responses. What the
-SCP itself invokes on the requestor (C-STORE sub-operations of a C-GET, a
-storage commitment N-EVENT-REPORT) is one at a time, within any window.
-Performing several of a requestor's operations at once is not implemented.
+**As an SCP, operations of one association are performed one at a time by
+default, and up to `SCPConfig.MaxOperationsPerformed` at once when it is above
+one.** One at a time, the window a requestor proposes is answered as proposed,
+and requests it has outstanding are read in turn and answered in the order
+received. With `MaxOperationsPerformed` above one, the window of operations the
+requestor may invoke is lowered to it (PS3.7 D.3.3.3), and each request is read
+whole by the association's one reader and performed beside the others, each
+answered as it finishes, which PS3.7 7.3.2 allows:
+
+| Request | Performed |
+|---|---|
+| C-ECHO, C-FIND, C-MOVE, N-GET, N-SET, N-CREATE, N-DELETE, N-EVENT-REPORT, N-ACTION other than storage commitment | Concurrently, up to the window; a C-CANCEL reaches the operation it names |
+| C-STORE | Beside them, its data set read as it arrives |
+| C-GET, storage commitment N-ACTION | Alone, once the operations in flight have ended, since each reads the association itself |
+
+Each response goes out whole: a command that announces a data set holds the
+connection until that data set has gone, as PS3.8 9.3.1 requires, and an
+identifier is encoded before its command is sent. What the SCP itself invokes
+on the requestor (C-STORE sub-operations of a C-GET, a storage commitment
+N-EVENT-REPORT) is one at a time, within any window. A C-CANCEL for an
+operation in flight is read once the operations ahead of a C-GET or storage
+commitment request have ended. Tested with four concurrent C-FINDs inside the
+handler at once, each answered with its own matches of 40 × 64 KiB, a cancel
+reaching one of three, and a C-STORE and C-ECHO answered while a C-FIND
+searches.
 
 An `SCU` is safe to share between goroutines whatever the window. With the default
 window of one, operations serialize and sharing bounds the number of associations a

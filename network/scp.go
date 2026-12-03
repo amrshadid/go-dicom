@@ -527,6 +527,14 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		return
 	}
 
+	// The most operations this association may run at once, which the
+	// A-ASSOCIATE-AC's window is lowered to.
+	if n := s.config.MaxOperationsPerformed; n > 1 {
+		assoc.mu.Lock()
+		assoc.performWindow = uint16(min(n, 0xFFFF))
+		assoc.mu.Unlock()
+	}
+
 	// Accept association
 	if err := assoc.AcceptAssociation(ctx, rq, supportedAS, supportedTS, s.config.Network.MaxPDUSize); err != nil {
 		s.log().Error("failed to accept association: %v", err)
@@ -559,6 +567,29 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 	// A storage commitment report still unanswered is not answered now.
 	defer assoc.failReplies(notReported("the association ended before the requestor answered the report"))
 
+	// With a window agreed above one, operations run beside this loop
+	// (SCPConfig.MaxOperationsPerformed, concurrent.go). When the loop ends
+	// the association has gone: those still running are told, and waited
+	// for, so none outlives the connection it answers on.
+	var inflight *operationsInFlight
+	opsCtx := ctx
+	assoc.mu.Lock()
+	if agreed := assoc.agreedInvoked; agreed > 1 {
+		inflight = newOperationsInFlight(int(agreed))
+		assoc.wholeMessages = newMessageLock()
+	}
+	assoc.mu.Unlock()
+	if inflight != nil {
+		var cancelOps context.CancelFunc
+		opsCtx, cancelOps = context.WithCancel(ctx)
+		defer func() {
+			cancelOps()
+			assoc.loseRouted()
+			inflight.wait()
+		}()
+	}
+	ctx, loopToken := withSendToken(ctx)
+
 	// servedWhileStopping is set once an operation has finished after a
 	// Shutdown began: the peer's next PDU is then waited for, to answer a
 	// release, but no new operation is started (see shutdown.go).
@@ -570,6 +601,13 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		// Waiting for a request while the server stops: everything the peer
 		// sent has been answered, so the association is aborted at once.
 		if !servedWhileStopping && s.draining() {
+			// Operations still running are let finish, as one running in
+			// this loop would be; then only a release is answered.
+			if running, _ := inflight.busyOrIdle(); running > 0 {
+				inflight.wait()
+				servedWhileStopping = true
+				continue
+			}
 			s.abortStopping(assoc)
 			return
 		}
@@ -581,15 +619,27 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		if !servedWhileStopping {
 			readCtx, endRead = s.idleReadContext(ctx)
 		}
+		_, finishedBefore := inflight.busyOrIdle()
 		ctxID, cmdData, isCmd, err := assoc.ReceivePData(readCtx)
 		endRead()
 		if err != nil {
 			if ctx.Err() == nil && s.draining() && errors.Is(err, context.Canceled) {
+				if running, _ := inflight.busyOrIdle(); running > 0 {
+					inflight.wait()
+					servedWhileStopping = true
+					continue
+				}
 				s.abortStopping(assoc)
 				return
 			}
 			var timeout *TimeoutError
 			if errors.As(err, &timeout) {
+				// The requestor owes nothing while an operation of its own
+				// is being performed, so a wait that overlapped one is not
+				// idleness.
+				if running, finished := inflight.busyOrIdle(); running > 0 || finished != finishedBefore {
+					continue
+				}
 				s.log().Warn("aborting the association with %s: %v", assoc.CallingAE(), err)
 				_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0, abortedBy(AbortCauseTimeout, err))
 				return
@@ -656,44 +706,30 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 			continue
 		}
 
-		// Handle based on command type
-		switch commandField {
-		case CommandCEchoRQ:
-			s.handleCEcho(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCStoreRQ:
-			s.handleCStore(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCFindRQ:
-			s.handleCFind(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCMoveRQ:
-			s.handleCMove(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCGetRQ:
-			s.handleCGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNEventReportRQ:
-			s.handleNEventReport(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNGetRQ:
-			s.handleNGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNSetRQ:
-			s.handleNSet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNActionRQ:
-			s.handleNAction(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNCreateRQ:
-			s.handleNCreate(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNDeleteRQ:
-			s.handleNDelete(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCCancelRQ:
-			// A cancel refers to an operation already in flight. Operations are
-			// handled synchronously here, so by the time this is read the
-			// operation it names has finished; there is nothing left to stop.
-			//
-			// Aborting would be worse than useless: it tears down the
-			// association and discards results the requestor already has. Log
-			// and carry on, which is what PS3.7 9.3.2.3 permits when the
-			// operation is no longer in progress.
-			s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
-		default:
-			s.log().Warn("unsupported command: 0x%04X", commandField)
-			_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0,
-				abortedBy(AbortCauseProtocolViolation, fmt.Errorf("unsupported command 0x%04X", commandField)))
+		if inflight != nil {
+			switch s.concurrencyOf(commandField, cmdDS) {
+			case cancelOfAnOperation:
+				if !assoc.routeCancel(messageID) {
+					s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
+				}
+				assoc.boundRequestDataSet(0)
+				continue
+			case performedBeside:
+				if !s.startBeside(ctx, opsCtx, inflight, assoc, handler, commandField, ctxID, messageID, cmdDS) {
+					return
+				}
+				assoc.boundRequestDataSet(0)
+				continue
+			case performedAlone:
+				inflight.wait()
+			}
+		}
+
+		ok := s.dispatchOperation(ctx, assoc, handler, commandField, ctxID, messageID, cmdDS)
+		if assoc.wholeMessages != nil {
+			assoc.wholeMessages.release(loopToken)
+		}
+		if !ok {
 			return
 		}
 		assoc.boundRequestDataSet(0)
@@ -701,6 +737,53 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 			servedWhileStopping = true
 		}
 	}
+}
+
+// dispatchOperation performs one request. It reports false when the request
+// was one no SCP serves, and the association has been aborted for it.
+func (s *SCP) dispatchOperation(ctx context.Context, assoc *Association, handler Handler,
+	commandField uint16, ctxID byte, messageID uint16, cmdDS *dataset.Dataset) bool {
+	switch commandField {
+	case CommandCEchoRQ:
+		s.handleCEcho(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCStoreRQ:
+		s.handleCStore(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCFindRQ:
+		s.handleCFind(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCMoveRQ:
+		s.handleCMove(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCGetRQ:
+		s.handleCGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNEventReportRQ:
+		s.handleNEventReport(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNGetRQ:
+		s.handleNGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNSetRQ:
+		s.handleNSet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNActionRQ:
+		s.handleNAction(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNCreateRQ:
+		s.handleNCreate(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNDeleteRQ:
+		s.handleNDelete(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCCancelRQ:
+		// A cancel refers to an operation already in flight. Performed one at
+		// a time, by the time this is read the operation it names has
+		// finished; there is nothing left to stop. (Performed concurrently, the
+		// loop hands it to the operation instead.)
+		//
+		// Aborting would be worse than useless: it tears down the
+		// association and discards results the requestor already has. Log
+		// and carry on, which is what PS3.7 9.3.2.3 permits when the
+		// operation is no longer in progress.
+		s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
+	default:
+		s.log().Warn("unsupported command: 0x%04X", commandField)
+		_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0,
+			abortedBy(AbortCauseProtocolViolation, fmt.Errorf("unsupported command 0x%04X", commandField)))
+		return false
+	}
+	return true
 }
 
 func (s *SCP) handleCEcho(ctx context.Context, assoc *Association, handler Handler,

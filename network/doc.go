@@ -276,9 +276,9 @@
 //
 // # Limitations
 //
-//   - As an SCP, dispatch is one message at a time per association, so
-//     MaxOperationsPerformed does not bound concurrent dispatch. An SCU enforces
-//     its own window; a server answers in the order received.
+//   - As an SCP, operations of one association are performed one at a time
+//     unless SCPConfig.MaxOperationsPerformed is above one; then C-GET and
+//     storage commitment still run alone. An SCU enforces its own window.
 //   - Pixel data is compressed *to* the twelve syntaxes dataset.PixelEncoders
 //     lists, and decoded from every syntax but JPEG 2000 Part 2, JPEG XL and
 //     the video syntaxes. It is transcoded in both directions as the

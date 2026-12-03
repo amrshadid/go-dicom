@@ -234,6 +234,23 @@ type SCPConfig struct {
 	// (PS3.8 Table 9-21), so it knows to try again later.
 	MaxAssociations int
 
+	// MaxOperationsPerformed is how many operations of one association the
+	// SCP performs at once, for a requestor that negotiated an asynchronous
+	// operations window (PS3.7 D.3.3.3). 0 and 1 perform them one at a
+	// time, in the order received, as before.
+	//
+	// Above 1, the window the A-ASSOCIATE-AC agrees is lowered to it, and
+	// C-ECHO, C-FIND, C-MOVE and the N-services other than storage
+	// commitment run concurrently, each answering as it finishes, so a
+	// slow query does not hold up the requests behind it; a C-CANCEL reaches
+	// the operation it names. A C-STORE runs beside them, its data set read
+	// as it arrives. A C-GET and a storage commitment N-ACTION, which read
+	// the association themselves, wait for the operations in flight to end
+	// and then run alone. Handlers must then be safe for concurrent use. A
+	// requestor that negotiates no window is served one operation at a time
+	// whatever this says.
+	MaxOperationsPerformed int
+
 	// Admit, when set, decides who may associate. It is called once per
 	// association, after the A-ASSOCIATE-RQ is read and before it is answered
 	// or any presentation context is negotiated, so a caller it refuses
