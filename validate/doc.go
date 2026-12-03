@@ -61,10 +61,12 @@
 // Condition: "Required if Pixel Data Provider URL (0028,7FE0) is not
 // present", "... is present", "... has a Value of YES", "Image Type
 // (0008,0008) Value 1 is ORIGINAL or MIXED", "... is present and has a Value
-// of X", each optionally followed by "May be present otherwise". Of the 1867
-// Type 1C and 2C attributes in the tables of PS3.3 2026d, 645 have one; of
-// the 316 Conditional modules of the IODs, 25 do; of the 171 Conditional
-// Functional Group Macros, 45 do. Such a condition is
+// of X", or several of these joined by "and" ("... is present and has a
+// Value of YES and De-identification Method (0012,0063) is not present"),
+// each optionally followed by "May be present otherwise". Of the 1891 Type
+// 1C and 2C attributes in the tables of PS3.3 2026d, 681 have one; of the
+// 323 Conditional modules of the IODs, 25 do; of the 171 Conditional
+// Functional Group Macros, 48 do. Such a condition is
 // evaluated:
 //
 //   - a Type 1C or 2C attribute, or a Conditional module, whose condition

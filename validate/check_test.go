@@ -353,8 +353,9 @@ func TestAConditionInAnItemIsEvaluatedInTheItem(t *testing.T) {
 // A condition the generator did not read as data stays prose, reported as
 // not checked with its text: a sentence that matches a form only in part
 // (Planar Configuration's "has a Value greater than 1"), one that joins two
-// tests ("is a non-human organism and if ... is not present"), and one whose
-// name and tag disagree are each left with no Condition.
+// tests one of which is prose ("is a non-human organism and if ... is not
+// present"), and one whose name and tag disagree are each left with no
+// Condition.
 func TestAConditionThatIsNotOfARecognizedFormStaysProse(t *testing.T) {
 	r := check(t, corpusFile(t, "CT_small.dcm"))
 	expect(t, r, "(0028,0006)",
@@ -366,7 +367,6 @@ func TestAConditionThatIsNotOfARecognizedFormStaysProse(t *testing.T) {
 	for _, c := range []struct{ table, name string }{
 		{"C.7-11c", "Planar Configuration"},               // "has a Value greater than 1"
 		{"C.7-1", "Patient Species Description"},          // two tests joined
-		{"C.7-1", "De-identification Method"},             // "is present and has a Value of YES and ... is not present"
 		{"C.8-38", "Reported Values Origin"},              // "Value 3 of Image Type": not the form "Image Type Value 3"
 		{"C.21.2-1", "Fiducial Identifier Code Sequence"}, // names Identifier (0070,0310), which the tables call another name
 	} {
@@ -496,4 +496,32 @@ func TestAValueLeftInTheFileIsJudgedByItsLength(t *testing.T) {
 	if got := strings.Join(errorsAndWarnings(check(t, ds)), "\n"); got != "error (0008,0060) Type 1" {
 		t.Errorf("Modality of no bytes left in the file: %q; want it empty", got)
 	}
+}
+
+// "Required if Patient Identity Removed (0012,0062) is present and has a
+// Value of YES and De-identification Method Code Sequence (0012,0064) is not
+// present", the Patient module: clauses joined by "and" are evaluated
+// together. With YES and neither method, each of the pair is required; with
+// a method given, only the other is not; with NO, neither is, whatever else
+// is there. Before, a condition of two clauses was prose and not checked.
+func TestAConditionOfClausesJoinedByAndIsEvaluated(t *testing.T) {
+	method, codes := "(0012,0063)", "(0012,0064)"
+	ds := corpusFile(t, "CT_small.dcm")
+	expect(t, check(t, ds), method, "", "no Patient Identity Removed")
+
+	put(t, ds, tag.New(0x0012, 0x0062), dataelem.CS, []byte("YES "))
+	r := check(t, ds)
+	expect(t, r, method, "error Type 1C absent; the condition holds", "YES and no method")
+	expect(t, r, codes, "error Type 1C absent; the condition holds", "YES and no method")
+
+	put(t, ds, tag.New(0x0012, 0x0063), dataelem.LO, []byte("Basic Profile"))
+	r = check(t, ds)
+	expect(t, r, method, "", "YES with a method")
+	expect(t, r, codes, "", "YES with a method")
+
+	put(t, ds, tag.New(0x0012, 0x0062), dataelem.CS, []byte("NO"))
+	ds.Remove(tag.New(0x0012, 0x0063))
+	r = check(t, ds)
+	expect(t, r, method, "", "NO")
+	expect(t, r, codes, "", "NO")
 }

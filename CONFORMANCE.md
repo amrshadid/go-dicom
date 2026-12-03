@@ -1536,10 +1536,13 @@ value multiplicity from PS3.6, Enumerated Values and Defined Terms where the
 tables list them, and item counts where a sequence's description states them.
 A condition PS3.3 states in one of a few fixed sentence forms naming one
 attribute by its tag ("... is present", "... is not present", "... has a
-Value of X", "... Value 1 is X or Y", "... is present and has a Value of X",
-with or without "May be present otherwise") is evaluated: 645 of the 1867
-Type 1C and 2C attributes, 25 of the 316 Conditional modules and 45 of the
-171 Conditional Functional Group Macros of 2026d. The Shared and Per-Frame
+Value of X", "... Value 1 is X or Y", "... is present and has a Value of X"),
+or in several of them joined by "and" ("Required if Patient Identity Removed
+(0012,0062) is present and has a Value of YES and De-identification Method
+(0012,0063) is not present"), with or without "May be present otherwise", is
+evaluated: 681 of the 1891 Type 1C and 2C attributes, 25 of the 323
+Conditional modules and 48 of the 171 Conditional Functional Group Macros of
+2026d. The Shared and Per-Frame
 Functional Groups of the 29 enhanced IODs with a Functional Group Macros
 table are checked against it: usage, where a macro may be, one per-frame
 item for each frame, and each macro's attributes.

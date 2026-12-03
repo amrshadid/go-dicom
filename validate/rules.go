@@ -140,7 +140,8 @@ func (t ConditionTest) String() string {
 // Condition is a condition PS3.3 states in one of a few fixed sentence forms,
 // read as data by the generator: the attribute it names, the test, the values
 // it is tested for, and whether PS3.3 says the attribute or module "May be
-// present otherwise". The generator reads a condition so only when the whole
+// present otherwise", or several such clauses joined by "and" (And). The
+// generator reads a condition so only when the whole
 // of what the description says about presence is that sentence; one that
 // matches a form in part, or names an attribute whose name and tag disagree,
 // stays prose and has no Condition.
@@ -157,6 +158,12 @@ type Condition struct {
 	// is not, an attribute or module whose condition does not hold shall
 	// not be present (PS3.5 7.4.2 and 7.4.4, PS3.3 A.1.3.2).
 	Otherwise bool
+	// And are further clauses PS3.3 joins to this one with "and", each of
+	// one of the forms above, every one of which must hold too: "Required
+	// if Patient Identity Removed (0012,0062) is present and has a Value of
+	// YES and De-identification Method Code Sequence (0012,0064) is not
+	// present." Their Otherwise is unused.
+	And []Condition
 }
 
 // Table is a module or macro attribute table of PS3.3.

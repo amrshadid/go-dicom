@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`validate` evaluates conditions of clauses joined by "and":** "Required if
+  Patient Identity Removed (0012,0062) is present and has a Value of YES and
+  De-identification Method (0012,0063) is not present" and 21 more attribute
+  conditions, and three of Functional Group Macros, were prose and reported as
+  not checked; each clause is one of the forms already read, and
+  `validate.Condition.And` holds the clauses after the first. Found by comparing
+  with dciodvfy on pydicom's test files.
+- **`validate` covers nine more Storage SOP classes,** 173 in all: the tables
+  regenerated from the 2026d XML NEMA publishes now include the Acquisition
+  Context, Simplified Adult Echo, Patient Radiation Dose, Planned and Performed
+  Imaging Agent Administration, Enhanced X-Ray Radiation Dose and Waveform
+  Annotation SR IODs and the two Planar MPR Volumetric Presentation States.
 
 - **One instance transcoder:** `Dataset.Transcode(target, TranscodeOptions)`
   changes an instance's transfer syntax: between native syntaxes, decoding,

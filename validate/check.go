@@ -799,6 +799,28 @@ func evaluate(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (h
 	if cond == nil {
 		return false, false, ""
 	}
+	// Clauses joined by "and": one that does not hold decides it, even when
+	// another cannot be decided; it holds only when every one is known to.
+	holds, known, why = evaluateClause(ds, cond, siblings)
+	for i := range cond.And {
+		if known && !holds {
+			return false, true, ""
+		}
+		h, k, w := evaluateClause(ds, &cond.And[i], siblings)
+		switch {
+		case k && !h:
+			return false, true, ""
+		case !k && known:
+			holds, known, why = false, false, w
+		case k && known:
+			holds = holds && h
+		}
+	}
+	return holds, known, why
+}
+
+// evaluateClause decides one clause of a condition, as evaluate does.
+func evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
 	t := tag.Tag(cond.Tag)
 	if siblings != nil && !siblings[cond.Tag] {
 		return false, false, " (the condition names " + t.String() + ", which is not in this item)"
