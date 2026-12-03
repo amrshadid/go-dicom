@@ -490,7 +490,7 @@ below.
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
 | QIDO-RS | Search for studies, series and instances, with matching, `includefield`, `limit`, `offset` and `fuzzymatching`; results as DICOM JSON | XML results |
-| WADO-RS | Study, series and instance as `application/dicom` in `multipart/related`, in a named transfer syntax or as stored; metadata as DICOM JSON | Frames, rendered images, thumbnails and bulk data retrieved on their own |
+| WADO-RS | Study, series and instance as `application/dicom` in `multipart/related`, in a named transfer syntax or as stored; metadata as DICOM JSON. Frames (`Client.RetrieveFrames`, `…/frames/{list}`) as `application/octet-stream`, uncompressed by default or as stored with `transfer-syntax=*`, or a compressed type with its transfer syntax, a part a frame and the count checked. Rendered study, series, instance and frames (`RetrieveRendered`) and thumbnails (`RetrieveThumbnail`) as `image/jpeg`, `image/png` or another type, with `quality`, `window`, `viewport`, `iccprofile` and `annotation`. Bulk data by BulkDataURI, absolute or relative (`RetrieveBulkData`), and metadata with every BulkDataURI fetched into its element, in sequences too (`RetrieveMetadataWithBulkData`), the values together held to the response limit. Checked byte for byte against dicomweb-client 0.61.2 on nine pydicom files | A BulkDataURI on another scheme, host or port than the service, refused before any request so the client's credentials go nowhere else; bulk data fetched compressed |
 | STOW-RS | `application/dicom` parts, to the service or into a study; the response's stored and failed instances, with their reasons. `Client.Store` builds the body in memory; `Client.StoreStream` writes it through a pipe as it reads each instance from a reader, a part for each and no Content-Length (chunked), so memory does not grow with the study: 2,000 instances of 1 MB are sent with the heap under 16 MiB. An error from a reader ends the body without its closing boundary, so the server never takes it for a whole request | Metadata with separate bulk data |
 
 As an origin server (`dicomweb.NewServer`, `qrscp -web`):
@@ -514,8 +514,9 @@ of pydicom's corpus with pixel data is stored, and each of its frames is the
 bytes pydicom divides out of the file and the bytes Orthanc sends, except
 32-bit big endian, which Orthanc 1.13 reverses in two-byte words. Float and Double Float images, little and big endian, and a packed 1-bit image, written by pydicom, have each frame equal to pydicom's `pixel_array`; Orthanc 1.13 refuses all three (400). A frame encoded on request is decoded by pylibjpeg (libjpeg, OpenJPEG) or pydicom: seven corpus images in every syntax, lossless ones to the stored pixels, JPEG-LS near-lossless within 2, JPEG and lossy JPEG 2000 at 38 dB or better.
 
-UPS-RS and the capabilities service are not implemented. Bulk data that
-metadata refers to by URI is not fetched: the element is kept, empty.
+UPS-RS and the capabilities service are not implemented. `RetrieveMetadata`
+keeps an element held by URI empty; `RetrieveMetadataWithBulkData` fetches it
+from the service's host, the values together bounded as one response.
 
 Authentication is whatever header the caller supplies: a bearer token, Basic
 credentials, or another. TLS is the HTTP client's, with the system roots

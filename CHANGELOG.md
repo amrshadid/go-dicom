@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The DICOMweb client retrieves frames, rendered pictures, thumbnails and
+  bulk data:** `Client.RetrieveFrames` (with `FrameOptions`: uncompressed, as
+  stored, or a compressed type such as `image/jpeg` or `image/jls`),
+  `RetrieveRendered` (with `RenderedOptions`: media type, quality, window,
+  viewport, ICC profile, annotation), `RetrieveThumbnail` and
+  `RetrieveBulkData`. Each part is a `MediaPart` carrying its media type,
+  transfer syntax and Content-Location. `RetrieveMetadataWithBulkData`
+  returns metadata with every BulkDataURI value fetched and put back in its
+  element, inside sequences too, so each data set is the whole instance.
+  BulkDataURIs are fetched only from the service's own scheme, host and port,
+  and all the values together are held to the response limit. Checked byte
+  for byte against dicomweb-client 0.61.2.
 - **An HTJ2K encoder.** High-Throughput JPEG 2000 (ITU-T T.814) is written in
   pure Go, in all three of its DICOM syntaxes. `.201` and `.202` are
   lossless and return every sample. `.202` is in RPCL order, with each
