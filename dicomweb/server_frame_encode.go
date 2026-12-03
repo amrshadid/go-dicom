@@ -110,7 +110,10 @@ func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 	if target == "" {
 		target = mediaDefault[want.media]
 	}
-	if target == "" || frameMedia[target] != want.media {
+	if target == "" {
+		return "", fmt.Errorf("%s is not the media type of a transfer syntax this server encodes", want.media)
+	}
+	if frameMedia[target] != want.media {
 		return "", fmt.Errorf("%s is not a transfer syntax of %s", target, want.media)
 	}
 	if _, ok := frameEncoder(target); !ok {

@@ -2,6 +2,8 @@ package dicomweb
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -202,6 +205,15 @@ func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	// stream up to the frame, so that no whole inflated data set is held.
 	src := parsed.ValueSource(readerAtOf(file))
 	if source.frames, err = parsed.FrameReader(src); err != nil {
+		if errors.Is(err, filereader.ErrVideoFrames) {
+			// The instance is whole; its frames are one stream, and no form
+			// of a frame the request may ask for can be made of it.
+			refused := refuse(http.StatusNotAcceptable,
+				"the instance is a video in transfer syntax %s; its frames are one stream "+
+					"and are not served one at a time", source.syntax)
+			refused.cause = err
+			return nil, refused
+		}
 		return nil, err
 	}
 	return source, nil
@@ -250,7 +262,11 @@ type FrameForm struct {
 // lossy says the frames have been through a lossy coding, which Lossy Image
 // Compression (0028,2110) records. They are not encoded again, whether or
 // not storedSyntax is lossy itself. The refusal, when no form will do, is a
-// *RequestError of status 406.
+// *RequestError of status 406. When storedSyntax is one whose frames are
+// not decoded here it is also dataset.ErrUndecodedSyntax to errors.Is, and
+// when storedSyntax is a video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265,
+// whose frames are one stream — it is filereader.ErrVideoFrames as well:
+// no frame of a video is served, as stored or otherwise.
 func ChooseFrames(r *http.Request, storedSyntax string, lossy bool) (FrameForm, error) {
 	wants, accept := frameWantsOf(r)
 	form, _, err := pickForm(wants, accept, storedSyntax, lossy)
@@ -283,8 +299,27 @@ func pickForm(wants []frameWant, accept, stored string, lossy bool) (FrameForm, 
 	if len(why) > 0 {
 		reason = strings.Join(why, "; ")
 	}
-	return FrameForm{}, "", refuse(http.StatusNotAcceptable,
+	refused := refuse(http.StatusNotAcceptable,
 		"the frames are held in transfer syntax %s, and %s; the request accepts %q", stored, reason, accept)
+	refused.cause = undecodedCause(stored)
+	return FrameForm{}, "", refused
+}
+
+// undecodedCause is what a refusal of frames held in stored stands for:
+// filereader.ErrVideoFrames and dataset.ErrUndecodedSyntax for a video,
+// dataset.ErrUndecodedSyntax for another syntax no frame of is decoded
+// here, and nil for a syntax whose frames are.
+func undecodedCause(stored string) error {
+	if !compress.IsEncapsulated(stored) {
+		return nil
+	}
+	if _, err := compress.TransferSyntaxToCompressionType(stored); err == nil {
+		return nil
+	}
+	if video.IsSyntax(stored) {
+		return fmt.Errorf("transfer syntax %s: %w (%w)", stored, filereader.ErrVideoFrames, dataset.ErrUndecodedSyntax)
+	}
+	return fmt.Errorf("transfer syntax %s: %w", stored, dataset.ErrUndecodedSyntax)
 }
 
 // choose picks the first form the request accepts that this instance can
