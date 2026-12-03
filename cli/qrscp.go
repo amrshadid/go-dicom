@@ -27,6 +27,8 @@ type QRSCPCommand struct {
 	moveDests string
 	// tlsOutbound puts the associations qrscp opens itself on TLS too.
 	tlsOutbound bool
+	// maxOps is how many operations of one association run at once.
+	maxOps int
 }
 
 func (c *QRSCPCommand) Name() string        { return "qrscp" }
@@ -42,6 +44,9 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.outputDir, "output", "./received", "Storage directory for received instances")
 	fs.StringVar(&c.moveDests, "move-dest", "",
 		"C-MOVE destinations as AETITLE=host:port, comma separated (e.g. DEST=127.0.0.1:11113)")
+	fs.IntVar(&c.maxOps, "max-ops", 1,
+		"Operations of one association performed at once (C-FIND, C-MOVE, C-ECHO concurrently; C-GET alone); "+
+			"the window agreed with a requestor is lowered to it")
 	fs.BoolVar(&c.tlsOutbound, "tls-outbound", false,
 		"Open C-MOVE and storage commitment associations over TLS too, presenting -tls-cert "+
 			"(which must then allow client authentication) and verifying against -tls-ca")
@@ -140,6 +145,12 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		Port:             c.port,
 		MoveDestinations: moveDests,
 		Admit:            c.allow.admission(printRefusal),
+		// The archive's own matching: empty value and multiple value matching
+		// are agreed to when asked; relational queries are refused by it,
+		// so they are not.
+		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
+			network.RetrieveExtendedNegotiation{}),
+		MaxOperationsPerformed: c.maxOps,
 	})
 
 	handler := dcmstore.NewHandler(store)

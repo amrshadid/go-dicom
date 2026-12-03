@@ -188,8 +188,13 @@
 // Optional items negotiated alongside the presentation contexts, supplied via
 // SCUConfig.ExtendedNegotiation: an asynchronous operations window, SCP/SCU
 // role selection, and user identity (username and password, Kerberos, SAML, or
-// JWT). Role selection is what permits a peer to send C-STORE back over an
-// association this AE initiated, which C-GET requires.
+// JWT), and SOP Class Extended Negotiation (QueryExtendedNegotiation and
+// RetrieveExtendedNegotiation for Query/Retrieve), whose agreed outcome is
+// Association.AgreedSOPClassExtended. Role selection is what permits a peer
+// to send C-STORE back over an association this AE initiated, which C-GET
+// requires. An SCP answers SOP Class Extended Negotiation through
+// SCPConfig.AnswerSOPClassExtended, and its handler finds the outcome in
+// the request's ExtendedNegotiation.
 //
 // # Security
 //

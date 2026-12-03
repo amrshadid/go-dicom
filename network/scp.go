@@ -535,6 +535,10 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		assoc.mu.Unlock()
 	}
 
+	assoc.mu.Lock()
+	assoc.answerExtended = s.config.AnswerSOPClassExtended
+	assoc.mu.Unlock()
+
 	// Accept association
 	if err := assoc.AcceptAssociation(ctx, rq, supportedAS, supportedTS, s.config.Network.MaxPDUSize); err != nil {
 		s.log().Error("failed to accept association: %v", err)
@@ -931,6 +935,7 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 		AffectedSOPClass: sopClassUID,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
 
 	// Every handler is served by the streaming path, so a C-CANCEL reaches a
 	// slice-returning one too: its context is canceled while it builds the
@@ -1007,6 +1012,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 		MoveDestination:  moveDest,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
 
 	// Unlike C-GET, a C-MOVE's sub-operations go to a third party, so nothing
 	// reads the requestor's association while they run and a watcher can hold
@@ -1231,6 +1237,7 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		AffectedSOPClass: sopClassUID,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
 
 	// A handler that sends stored bytes plans first, then emits them.
 	if sender, ok := handler.(CGetStoredSender); ok {

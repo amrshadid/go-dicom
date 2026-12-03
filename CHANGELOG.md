@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **SOP Class Extended Negotiation, typed for Query/Retrieve:**
+  `ExtendedNegotiation.SOPClassExtended` proposes sub-items from an SCU, and
+  `Association.AgreedSOPClassExtended` reads what was agreed on either side.
+  `SCPConfig.AnswerSOPClassExtended` answers them as an SCP, and the outcome
+  reaches the handler in `CFindRequest`, `CMoveRequest` and
+  `CGetRequest.ExtendedNegotiation`. `QueryExtendedNegotiation` (the seven
+  C-FIND fields of PS3.4 C.5.1.1) and `RetrieveExtendedNegotiation` (C-MOVE
+  and C-GET) encode and decode them, and `AnswerQueryRetrieveNegotiation`
+  agrees to what a handler supports. `qrscp` agrees to empty value and
+  multiple value matching (`dcmstore.QueryNegotiation`). Checked against
+  pynetdicom in both directions. Before, a sub-item was read and never
+  answered, and an SCU could not propose one.
+- **`qrscp -max-ops`** performs that many operations of one association at
+  once (`SCPConfig.MaxOperationsPerformed`).
+
 - **The Native DICOM Model (PS3.19 Annex A), read and written:**
   `dataset.ToDICOMXML`, `ToDICOMXMLWithOptions`, `WriteDICOMXML`,
   `FromDICOMXML` and `FromDICOMXMLWithOptions`, with `DICOMXMLOptions`,

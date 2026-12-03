@@ -455,7 +455,8 @@ added later without changing how such files are read, stored or sent.
 ### 3.3 Extended negotiation
 
 Supported in both directions: asynchronous operations window, SCP/SCU role
-selection, and user identity negotiation. The window defaults to one.
+selection, user identity negotiation, and SOP Class Extended Negotiation. The
+window defaults to one.
 
 As a C-GET SCP, this library sends its C-STORE sub-operations on any storage
 context the requestor proposed and it accepted, whether or not the requestor
@@ -476,10 +477,28 @@ taken to fit, as PS3.4 Annexes H and CC use them.
 
 `SCPConfig.NarrowAbstractSyntaxes` may narrow the abstract syntaxes accepted
 for one caller after admission; the others are rejected with result 3,
-abstract syntax not supported (PS3.8 9.3.3.2). SOP Class Extended Negotiation
-for C-FIND (relational queries, combined datetime, fuzzy matching, timezone)
-is not answered; `matching.Options.CombinedDateTime` is for a caller that
-negotiates combined datetime matching itself.
+abstract syntax not supported (PS3.8 9.3.3.2).
+
+SOP Class Extended Negotiation (PS3.7 D.3.3.5): an SCU proposes sub-items in
+`ExtendedNegotiation.SOPClassExtended`, and reads the acceptor's answer with
+`Association.AgreedSOPClassExtended`; an answer for a class it did not propose
+is ignored. An SCP answers through `SCPConfig.AnswerSOPClassExtended`, for
+classes it accepts, and leaves every sub-item unanswered without it, which
+agrees to none of the behaviors proposed. For Query/Retrieve,
+`QueryExtendedNegotiation` holds the seven C-FIND fields of PS3.4 Tables C.5-1
+and C.5-2 (relational queries, combined datetime, fuzzy semantic person name
+matching, timezone adjustment, enhanced multi-frame conversion, empty value
+and multiple value matching) and `RetrieveExtendedNegotiation` the two C-MOVE
+and C-GET fields of Tables C.5-3 and C.5-4; a field a sub-item leaves out
+reads as 0. `AnswerQueryRetrieveNegotiation` agrees to each behavior both
+proposed and supported, and the outcome reaches the handler in the request's
+`ExtendedNegotiation`. A panic while answering leaves that class unanswered.
+`qrscp` agrees to empty value and multiple value matching
+(`dcmstore.QueryNegotiation`), the two its archive's matching does; it refuses
+relational queries and does not match names fuzzily, so it agrees to neither.
+Checked against pynetdicom 2.1.0 in both directions.
+`matching.Options.CombinedDateTime` is for a handler that has agreed to
+combined datetime matching.
 
 ---
 

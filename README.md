@@ -628,6 +628,11 @@ scu := network.NewSCU(network.SCUConfig{
             PrimaryField:   []byte("operator"),
             SecondaryField: []byte("password"),
         },
+        // Ask for relational queries and combined datetime matching (PS3.4 C.5.1.1)
+        SOPClassExtended: []network.SOPClassExtendedNegotiation{{
+            SOPClassUID: network.StudyRootQueryRetrieveFind,
+            ServiceData: network.QueryExtendedNegotiation{RelationalQueries: true, CombinedDateTime: true}.Encode(),
+        }},
     },
 })
 
@@ -635,7 +640,16 @@ scu := network.NewSCU(network.SCUConfig{
 if role, ok := scu.Association().RoleSelectionFor(network.CTImageStorageUID); ok {
     fmt.Println("peer accepted SCP role:", role.SCPRole)
 }
+if info, ok := scu.Association().AgreedSOPClassExtended(network.StudyRootQueryRetrieveFind); ok {
+    fmt.Println("relational queries:", network.DecodeQueryExtendedNegotiation(info).RelationalQueries)
+}
 ```
+
+As an SCP, `SCPConfig.AnswerSOPClassExtended` answers each SOP Class Extended
+Negotiation sub-item; `network.AnswerQueryRetrieveNegotiation` answers the
+Query/Retrieve classes with what the handler supports, and the agreed bytes
+reach the handler in `CFindRequest.ExtendedNegotiation` (and the C-MOVE and
+C-GET requests). Without it no sub-item is answered, which agrees to nothing.
 
 ### Association Info in Handlers
 

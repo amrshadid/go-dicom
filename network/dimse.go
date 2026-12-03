@@ -150,6 +150,12 @@ type CFindRequest struct {
 	AffectedSOPClass string
 	Priority         uint16
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeQueryExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CFindResponse represents a C-FIND-RSP message.
@@ -167,6 +173,12 @@ type CMoveRequest struct {
 	Priority         uint16
 	MoveDestination  string
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeRetrieveExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CMoveResponse represents a C-MOVE-RSP message.
@@ -197,6 +209,12 @@ type CGetRequest struct {
 	AffectedSOPClass string
 	Priority         uint16
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeRetrieveExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CGetResponse represents a C-GET-RSP message.

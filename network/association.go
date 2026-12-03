@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -83,6 +84,14 @@ type Association struct {
 
 	// Extended negotiation as agreed with the peer.
 	peerUserInfo UserInformationItem
+
+	// answerExtended, set by an SCP before it accepts, answers a SOP Class
+	// Extended Negotiation sub-item (SCPConfig.AnswerSOPClassExtended).
+	answerExtended func(sopClassUID string, proposed []byte) ([]byte, bool)
+	// agreedExtended is the service-class application information agreed
+	// for each SOP class: answered by this acceptor, or by the acceptor to a
+	// sub-item this requestor proposed.
+	agreedExtended map[string][]byte
 
 	// messages routes complete DIMSE messages to whichever operation is waiting
 	// for them, so more than one can be in flight. Created on first use, because
@@ -423,6 +432,7 @@ func (a *Association) RequestAssociationWithNegotiation(ctx context.Context, cal
 		userInfo.AsyncOperations = truthfulAsyncWindow(ext.AsyncOperations, a.logger.orDefault())
 		userInfo.RoleSelections = ext.RoleSelections
 		userInfo.UserIdentity = ext.UserIdentity
+		userInfo.SOPClassExtended = ext.SOPClassExtended
 	}
 
 	// Build and send A-ASSOCIATE-RQ
@@ -469,6 +479,9 @@ func (a *Association) RequestAssociationWithNegotiation(ctx context.Context, cal
 		// Build accepted contexts map
 		a.acceptedContexts, a.refusedContexts = BuildContextMaps(contexts, resp.PresentationContexts)
 		a.peerUserInfo = resp.UserInformation
+		if ext != nil {
+			a.agreedExtended = agreedByAcceptor(ext.SOPClassExtended, resp.UserInformation.SOPClassExtended)
+		}
 		a.mu.Unlock()
 		return nil
 
@@ -551,6 +564,17 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}
 	}
+	a.mu.RLock()
+	answer := a.answerExtended
+	a.mu.RUnlock()
+	agreed := a.answerSOPClassExtended(answer, rq.UserInformation.SOPClassExtended, supportedAbstractSyntaxes)
+	for uid, info := range agreed {
+		userInfo.SOPClassExtended = append(userInfo.SOPClassExtended,
+			SOPClassExtendedNegotiation{SOPClassUID: uid, ServiceData: info})
+	}
+	slices.SortFunc(userInfo.SOPClassExtended, func(x, y SOPClassExtendedNegotiation) int {
+		return strings.Compare(x.SOPClassUID, y.SOPClassUID)
+	})
 
 	// Send A-ASSOCIATE-AC
 	ac := &AssociateAC{
@@ -573,9 +597,72 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	a.transport.SetReceiveLimit(maxPDUSize)
 	a.acceptedContexts = BuildAcceptedContextMap(rq.PresentationContexts, results)
 	a.peerUserInfo = rq.UserInformation
+	a.agreedExtended = agreed
 	a.mu.Unlock()
 
 	return nil
+}
+
+// answerSOPClassExtended answers each SOP Class Extended Negotiation sub-item
+// proposed for a class this SCP supports, through answer. A class answered
+// twice keeps its first answer; a panic in answer leaves its class
+// unanswered, which agrees to none of what was proposed.
+func (a *Association) answerSOPClassExtended(answer func(string, []byte) ([]byte, bool),
+	proposed []SOPClassExtendedNegotiation, supported map[string]bool) map[string][]byte {
+	if answer == nil || len(proposed) == 0 {
+		return nil
+	}
+	agreed := make(map[string][]byte)
+	for _, item := range proposed {
+		if !supported[item.SOPClassUID] {
+			continue
+		}
+		if _, done := agreed[item.SOPClassUID]; done {
+			continue
+		}
+		info, ok := func() (info []byte, ok bool) {
+			defer func() {
+				if r := recover(); r != nil {
+					a.logger.orDefault().Error("SOP Class Extended Negotiation for %s panicked: %v", item.SOPClassUID, r)
+					info, ok = nil, false
+				}
+			}()
+			return answer(item.SOPClassUID, slices.Clone(item.ServiceData))
+		}()
+		if ok {
+			agreed[item.SOPClassUID] = info
+		}
+	}
+	return agreed
+}
+
+// agreedByAcceptor is the service-class application information an
+// acceptor answered for each class this requestor proposed one for; an
+// answer for a class not proposed agrees to nothing.
+func agreedByAcceptor(proposed, answered []SOPClassExtendedNegotiation) map[string][]byte {
+	agreed := make(map[string][]byte)
+	for _, p := range proposed {
+		for _, item := range answered {
+			if item.SOPClassUID == p.SOPClassUID {
+				agreed[p.SOPClassUID] = slices.Clone(item.ServiceData)
+				break
+			}
+		}
+	}
+	return agreed
+}
+
+// AgreedSOPClassExtended returns the service-class application information
+// agreed for a SOP class by SOP Class Extended Negotiation (PS3.7 D.3.3.5):
+// on an SCU, what the acceptor answered to a sub-item it proposed; on an SCP,
+// what it answered. ok is false when none was agreed, which agrees to none of
+// the behaviors the sub-item names. Decode it with, for Query/Retrieve,
+// DecodeQueryExtendedNegotiation or DecodeRetrieveExtendedNegotiation.
+func (a *Association) AgreedSOPClassExtended(sopClassUID string) (info []byte, ok bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	info, ok = a.agreedExtended[sopClassUID]
+	return slices.Clone(info), ok
 }
 
 // RejectAssociation sends an A-ASSOCIATE-RJ PDU (SCP side).

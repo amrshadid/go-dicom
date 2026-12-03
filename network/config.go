@@ -329,6 +329,18 @@ type SCPConfig struct {
 	// different connections and must be safe for concurrent use.
 	NarrowAbstractSyntaxes func(ctx context.Context, req *AssociationRequest) []string
 
+	// AnswerSOPClassExtended answers a requestor's SOP Class Extended
+	// Negotiation sub-item (PS3.7 D.3.3.5) for a SOP class this SCP accepts:
+	// given the proposed service-class application information, it returns
+	// the information to agree to and true, or false to leave the class
+	// unanswered, which agrees to none of what was proposed. Nil, the
+	// default, answers none, as before. AnswerQueryRetrieveNegotiation
+	// answers the Query/Retrieve classes with the behaviors a handler
+	// supports. What was agreed reaches the handler in the request's
+	// ExtendedNegotiation. It is called concurrently for different
+	// associations and must be safe for concurrent use.
+	AnswerSOPClassExtended func(sopClassUID string, proposed []byte) (agreed []byte, ok bool)
+
 	// Events, when set, is told what happens on each association the SCP
 	// accepts, and on those it opens itself: C-MOVE sub-operations, storage
 	// commitment results and UPS event reports. A Server started with it
