@@ -110,7 +110,7 @@ func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
 	if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
 		t.Fatal(err)
 	}
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.100")
 	_, err := ds.RenderFrame(0, nil)
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Fatalf("RenderFrame: %v", err)

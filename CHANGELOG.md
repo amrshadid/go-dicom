@@ -254,9 +254,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not, so a long value can be cut into pieces that decode alone to the text
   of the whole.
 - **`dataset.ErrUndecodedSyntax`** is what decoding, rendering, redacting
-  or decompressing reports, through `errors.Is`, for pixel data in a syntax
-  this module carries and does not decode: JPEG 2000 Part 2 (.92, .93) and
-  JPEG XL (.110, .111, .112). The text, naming the syntax, is unchanged.
+  or decompressing reports, through `errors.Is`, for pixel data this module
+  carries and does not decode: JPEG XL frames in VarDCT mode, and
+  encapsulated pixel data in a syntax with no decoder (the video syntaxes).
+  The text, naming the syntax, is unchanged.
   `dicomweb.RequestError` gains `Unwrap`, so a refusal still finds its cause.
 - **WADO-RS serves JPEG XL frames as stored**, as `image/jxl` (PS3.18
   8.7.3.3.2); they had no media type and could only be refused.

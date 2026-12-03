@@ -113,12 +113,16 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 		compress.JPEGLSNearLossless: func(ds *dataset.Dataset) error {
 			return ds.CompressJPEGLSNearLosslessInPlace(params.JPEGLSNear)
 		},
-		compress.JPEG2000Lossy:     func(ds *dataset.Dataset) error { return ds.CompressJPEG2000InPlace(params.JPEG2000Rate) },
-		compress.HTJ2KLossless:     (*dataset.Dataset).CompressHTJ2KLosslessInPlace,
-		compress.HTJ2KLosslessRPCL: (*dataset.Dataset).CompressHTJ2KLosslessRPCLInPlace,
-		compress.HTJ2K:             func(ds *dataset.Dataset) error { return ds.CompressHTJ2KInPlace(params.JPEG2000Rate) },
-		compress.JPEGBaseline:      func(ds *dataset.Dataset) error { return ds.CompressJPEGBaselineInPlace(params.JPEGQuality) },
-		compress.JPEGExtended:      func(ds *dataset.Dataset) error { return ds.CompressJPEGExtendedInPlace(params.JPEGQuality) },
+		compress.JPEG2000Lossy:           func(ds *dataset.Dataset) error { return ds.CompressJPEG2000InPlace(params.JPEG2000Rate) },
+		compress.HTJ2KLossless:           (*dataset.Dataset).CompressHTJ2KLosslessInPlace,
+		compress.HTJ2KLosslessRPCL:       (*dataset.Dataset).CompressHTJ2KLosslessRPCLInPlace,
+		compress.HTJ2K:                   func(ds *dataset.Dataset) error { return ds.CompressHTJ2KInPlace(params.JPEG2000Rate) },
+		compress.JPEGBaseline:            func(ds *dataset.Dataset) error { return ds.CompressJPEGBaselineInPlace(params.JPEGQuality) },
+		compress.JPEGExtended:            func(ds *dataset.Dataset) error { return ds.CompressJPEGExtendedInPlace(params.JPEGQuality) },
+		compress.JPEG2000Part2MCLossless: (*dataset.Dataset).CompressJPEG2000Part2LosslessInPlace,
+		compress.JPEG2000Part2MC: func(ds *dataset.Dataset) error {
+			return ds.CompressJPEG2000Part2InPlace(params.JPEG2000Rate)
+		},
 	}
 	read := func(t *testing.T, name string) *dataset.Dataset {
 		f, err := os.Open(filepath.Join(dir, name))
@@ -136,6 +140,9 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 	for _, name := range []string{"SC_rgb_small_odd.dcm", "MR_small.dcm"} {
 		for _, e := range dataset.PixelEncoders() {
 			t.Run(name+"/"+e.Name, func(t *testing.T) {
+				if methods[e.UID] == nil {
+					t.Fatalf("no Compress method listed for %s", e.UID)
+				}
 				viaTable, viaMethod := read(t, name), read(t, name)
 				errTable, errMethod := e.EncodeInPlace(viaTable, params), methods[e.UID](viaMethod)
 				if (errTable == nil) != (errMethod == nil) {

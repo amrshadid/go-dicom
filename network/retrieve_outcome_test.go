@@ -313,19 +313,37 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 		instances = append(instances, storedInstance{class: CTImageStorageUID, uid: uid,
 			syntax: syntaxes[uid], data: storedIn(t, ds, syntaxes[uid])})
 	}
-	// Encapsulated fragments under the JPEG 2000 Part 2 syntax: RLE's,
-	// relabeled.
-	jxl, _ := nativeCT("1.6.6")
-	if err := jxl.CompressRLELosslessInPlace(); err != nil {
+	// A JPEG XL instance whose frame is in VarDCT mode, which is not decoded.
+	frame, err := os.ReadFile(filepath.Join("..", "compress", "jpegxl", "testdata", "vardct_gray.jxl"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	jxl.SetTransferSyntaxUID("1.2.840.10008.1.2.4.92")
-	jxlData, err := EncodeDataset(jxl, "1.2.840.10008.1.2.4.92")
+	if len(frame)%2 == 1 {
+		frame = append(frame, 0) // fragments are of even length (PS3.5 A.4)
+	}
+	jxl := dataset.NewDataset()
+	add := func(g, e uint16, vr dataelem.VR, v any) { _ = jxl.Add(dataelem.NewDataElement(tag.New(g, e), vr, v)) }
+	add(0x0008, 0x0016, dataelem.UI, CTImageStorageUID)
+	add(0x0008, 0x0018, dataelem.UI, "1.6.6")
+	add(0x0028, 0x0002, dataelem.US, []byte{1, 0})
+	add(0x0028, 0x0004, dataelem.CS, "MONOCHROME2")
+	add(0x0028, 0x0010, dataelem.US, []byte{16, 0})
+	add(0x0028, 0x0011, dataelem.US, []byte{16, 0})
+	add(0x0028, 0x0100, dataelem.US, []byte{8, 0})
+	add(0x0028, 0x0101, dataelem.US, []byte{8, 0})
+	add(0x0028, 0x0102, dataelem.US, []byte{7, 0})
+	add(0x0028, 0x0103, dataelem.US, []byte{0, 0})
+	pixels := []byte{0xFE, 0xFF, 0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, // empty Basic Offset Table
+		0xFE, 0xFF, 0x00, 0xE0, byte(len(frame)), byte(len(frame) >> 8), 0x00, 0x00}
+	pixels = append(append(pixels, frame...), 0xFE, 0xFF, 0xDD, 0xE0, 0x00, 0x00, 0x00, 0x00)
+	add(0x7FE0, 0x0010, dataelem.OB, pixels)
+	jxl.SetTransferSyntaxUID(JPEGXLUID)
+	jxlData, err := EncodeDataset(jxl, JPEGXLUID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	instances = append(instances, storedInstance{class: CTImageStorageUID, uid: "1.6.6",
-		syntax: "1.2.840.10008.1.2.4.92", data: jxlData})
+		syntax: JPEGXLUID, data: jxlData})
 
 	for _, transcode := range []bool{true, false} {
 		name := map[bool]string{true: "Transcode", false: "as stored"}[transcode]
@@ -383,7 +401,7 @@ func TestTranscodeDecodesForAPeerThatTakesOnlyUncompressed(t *testing.T) {
 			}
 			r := o.only(t, "1.6.6")
 			if transcode && !errors.Is(r.Err, dataset.ErrUndecodedSyntax) {
-				t.Errorf("JPEG 2000 Part 2: %+v, want dataset.ErrUndecodedSyntax", r)
+				t.Errorf("JPEG XL in VarDCT mode: %+v, want dataset.ErrUndecodedSyntax", r)
 			}
 			if !transcode {
 				for _, uid := range []string{"1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.6"} {
