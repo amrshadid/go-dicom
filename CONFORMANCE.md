@@ -667,6 +667,8 @@ advisory.
 | `valuerep.MaxUIDLength` | 64 characters | A UID longer than PS3.5 §9.1 permits |
 | Element length verification | every element | An element declaring more bytes than the stream holds; from a stream of unknown size, each value is allocated as its bytes arrive |
 | `filereader.ReadOptions.MaxValueLength` | no limit unless set | A value longer than the reader will hold, refused by tag and length before it is allocated |
+| `filereader.ReadOptions.MaxHeaderBytes` | no limit unless set | A parsed tree larger than the bound, counted per element, item and value held, refused before the value that would pass it is allocated |
+| `filereader.ReadOptions.Visit` | not set | A header of any size read element by element: what Visit discards is not kept and gives its cost back, so memory follows what is kept |
 
 The parsers that consume untrusted input — PDU decoding, data set decoding, DIMSE
 command decoding, and file reading — have fuzz targets that run in continuous

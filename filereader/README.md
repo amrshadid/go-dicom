@@ -42,6 +42,8 @@ type ReadOptions struct {
     SkipBulkData      bool
     BulkDataThreshold uint32 // the longest binary value still read
     MaxValueLength    uint32 // the longest value held; zero is no maximum
+    MaxHeaderBytes    int64  // what the whole parsed tree may hold; zero is no bound
+    Visit             func(Visit) (VisitAction, error) // shown each element; decides whether it is kept
     Logger            *slog.Logger // where this read logs; nil is config.Logger
 }
 

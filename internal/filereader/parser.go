@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/charset"
@@ -35,6 +36,9 @@ import (
 // Reader reads a DICOM file element by element. filereader.DCMFileReader is
 // built on it.
 type Reader struct {
+	// path is the sequences and items being read, for ReadOptions.Visit.
+	path []VisitStep
+
 	reader       filebase.Reader
 	fileMetaInfo *FileMetaInfo
 	position     int64
@@ -170,6 +174,27 @@ type ReadOptions struct {
 	// before it existed.
 	MaxHeaderBytes int64
 
+	// Visit, when set, is shown each data element as it is read, at any
+	// depth, and decides whether the parsed tree keeps it. An element it
+	// discards is not kept, and what it cost MaxHeaderBytes is given back,
+	// so a header of any size can be read through it in the memory its
+	// largest kept part takes: a million per-frame functional group items
+	// pass through, one at a time, when Visit discards them.
+	//
+	// It sees an element once it is whole: a sequence after its items, with
+	// the items and elements Visit kept in it, so a sequence is shown after
+	// what it holds. An item none of whose elements was kept is not kept.
+	// Values are as stored: in a big endian file a nested value is shown
+	// before the read puts it in little endian, which it does for what is
+	// kept, at the top level. Text is not decoded; TextEncodings and
+	// DecodeText do that with the Specific Character Set Visit has seen.
+	// File Meta elements are not shown.
+	//
+	// An error from Visit ends the read with it. ErrStopVisit ends the read
+	// without an error, as the end of the data set would, and File.Stopped
+	// says so.
+	Visit func(Visit) (VisitAction, error)
+
 	// Logger is where the read logs, and everything it calls: the
 	// character set decisions and the validation run as GetDataset builds
 	// the data set, later, for the File it returns. Nothing the read
@@ -189,6 +214,75 @@ type ReadOptions struct {
 // logger is where this reader logs: its read's logger, or config.Logger.
 func (dfr *Reader) logger() *slog.Logger {
 	return config.LoggerFromContext(dfr.ctx)
+}
+
+// Visit is a data element ReadOptions.Visit is shown, and where it is.
+type Visit struct {
+	// Path is the sequences and items it is inside, outermost first; empty
+	// at the top level. It is a copy, the Visit's to keep.
+	Path []VisitStep
+	// Element is the element as read. Visit may keep it, but its value is
+	// the read's: change it and what the read keeps changes too.
+	Element *DataElementValue
+}
+
+// VisitStep is one level of a Visit's path: the sequence, and the item of
+// it, counted from 0.
+type VisitStep struct {
+	Sequence tag.Tag
+	Item     int
+}
+
+// VisitAction is what ReadOptions.Visit decides for an element.
+type VisitAction int
+
+const (
+	// VisitKeep keeps the element in the parsed tree.
+	VisitKeep VisitAction = iota
+	// VisitDiscard leaves it out, and gives back what it cost.
+	VisitDiscard
+)
+
+// ErrStopVisit, returned by ReadOptions.Visit, ends the read there without
+// an error: the elements kept before it are the data set, and File.Stopped
+// is set.
+var ErrStopVisit = errors.New("filereader: visit stopped")
+
+// visited shows elem to ReadOptions.Visit, and reports whether to keep it.
+// heldBefore is what MaxHeaderBytes had counted before elem was read; a
+// discarded element's charge, its subtree's included, is given back.
+func (dfr *Reader) visited(elem *DataElementValue, heldBefore int64) (bool, error) {
+	if dfr.options.Visit == nil {
+		return true, nil
+	}
+	action, err := dfr.options.Visit(Visit{Path: slices.Clone(dfr.path), Element: elem})
+	if err != nil {
+		if errors.Is(err, ErrStopVisit) {
+			return false, err
+		}
+		return false, &visitError{err: err}
+	}
+	if action == VisitDiscard {
+		dfr.held = heldBefore
+		return false, nil
+	}
+	return true, nil
+}
+
+// visitError carries an error ReadOptions.Visit returned up through the
+// sequences it was raised in, so that no reading of a truncation takes it.
+type visitError struct{ err error }
+
+func (e *visitError) Error() string { return "filereader: visit: " + e.err.Error() }
+func (e *visitError) Unwrap() error { return e.err }
+
+// readItemsOf reads the items of sequence t, with the path that Visit is
+// shown extended by it.
+func (dfr *Reader) readItemsOf(t tag.Tag, explicitVR bool, depth int,
+	declaredLength uint32) ([]*SequenceItemValue, int64, error) {
+	dfr.path = append(dfr.path, VisitStep{Sequence: t})
+	defer func() { dfr.path = dfr.path[:len(dfr.path)-1] }()
+	return dfr.readSequenceItems(explicitVR, depth, declaredLength)
 }
 
 // ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
@@ -651,6 +745,9 @@ type SequenceItemValue struct {
 	// DelimiterOffset is the first byte of the Item Delimitation Item
 	// (FFFE,E00D) that closes the item, 8 bytes long, or 0 when it has none.
 	DelimiterOffset int64
+
+	// visitDiscarded counts the elements ReadOptions.Visit left out of it.
+	visitDiscarded int
 }
 
 // MaxSequenceDepth bounds how deeply nested sequences may be parsed. Real
@@ -830,7 +927,7 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
 				MaxSequenceDepth, element.Tag.String()))
 		}
-		items, delimiter, err := dfr.readSequenceItems(explicitVR && !elementIsImplicit, depth+1, element.Length)
+		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sequence %s: %w", element.Tag.String(), err)
 		}
@@ -857,7 +954,7 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		if element.VR == "UN" {
 			dfr.insideUnknown++
 		}
-		items, delimiter, err := dfr.readSequenceItems(explicitVR && !elementIsImplicit, depth+1, element.Length)
+		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
 		if element.VR == "UN" {
 			dfr.insideUnknown--
 		}
@@ -1192,6 +1289,7 @@ func (dfr *Reader) streamSizeOnce() (int64, error) {
 // sequence ended without one.
 func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength uint32) ([]*SequenceItemValue, int64, error) {
 	var items []*SequenceItemValue
+	itemIndex := 0
 
 	undefined := declaredLength == UndefinedLength
 	if !undefined {
@@ -1270,7 +1368,17 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				}
 			}
 
+			if n := len(dfr.path); n > 0 {
+				dfr.path[n-1].Item = itemIndex
+			}
+			itemIndex++
+			heldBefore := dfr.held
 			item, err := dfr.readSequenceItem(explicitVR, depth, length)
+			if err == nil && item.visitDiscarded > 0 && len(item.Elements) == 0 {
+				// Visit kept nothing of it: neither is the item kept.
+				dfr.held = heldBefore - ItemCost
+				continue
+			}
 			if err != nil {
 				// A file cut short loses its last item, not the sequence. The
 				// items already read are complete and were parsed from bytes
@@ -1349,6 +1457,7 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 			return item, nil
 		}
 
+		heldBefore := dfr.held
 		elem, err := dfr.readDataElement(explicitVR, depth)
 		if err != nil {
 			// An item that is whole has ended before here, at its length or
@@ -1385,6 +1494,14 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 		}
 
 		dfr.checkTagOrder(&order, elem.Tag, elem.Position.Offset, true)
+		keep, err := dfr.visited(elem, heldBefore)
+		if err != nil {
+			return nil, err
+		}
+		if !keep {
+			item.visitDiscarded++
+			continue
+		}
 		item.Elements = append(item.Elements, elem)
 	}
 }
@@ -1831,10 +1948,21 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	strayAt := int64(-1)
 	strays := 0
 	for {
+		heldBefore := dfr.held
 		element, err := dfr.ReadDataElement(dicomFile.ExplicitVR)
 		if err != nil {
 			if err == io.EOF {
 				break
+			}
+			// Visit ended the read: on purpose, which is no error, or with
+			// its own error, which no test below may take for a truncation.
+			if errors.Is(err, ErrStopVisit) {
+				dicomFile.Stopped = true
+				break
+			}
+			var ve *visitError
+			if errors.As(err, &ve) {
+				return nil, ve
 			}
 			// The caller's maximum ends the read. It is not a truncation, and
 			// the tests on the text below must never take it for one.
@@ -1923,7 +2051,17 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		}
 
 		dfr.checkTagOrder(&topOrder, element.Tag, element.Position.Offset, false)
-		dicomFile.DataElements = append(dicomFile.DataElements, element)
+		keep, err := dfr.visited(element, heldBefore)
+		if errors.Is(err, ErrStopVisit) {
+			dicomFile.Stopped = true
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			dicomFile.DataElements = append(dicomFile.DataElements, element)
+		}
 	}
 	dfr.orderSummary()
 	if strays > 1 {

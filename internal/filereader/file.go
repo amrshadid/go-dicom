@@ -57,6 +57,10 @@ type File struct {
 	// Warnings, in words; this is for a program to act on.
 	Overrun bool
 
+	// Stopped reports that ReadOptions.Visit ended the read with
+	// ErrStopVisit, before the end of the data set.
+	Stopped bool
+
 	// TagOrderViolations are the data elements, up to a thousand, whose tag
 	// is not greater than the one before them in the same data set (PS3.5
 	// 7.1), in the order read; TagOrderViolationCount counts them all. Each

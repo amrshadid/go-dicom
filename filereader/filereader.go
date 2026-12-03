@@ -58,6 +58,27 @@ type TagOrderViolation = fileparse.TagOrderViolation
 // matches with errors.Is.
 var ErrValueTooLong = fileparse.ErrValueTooLong
 
+// Visit is a data element ReadOptions.Visit is shown, with the sequences
+// and items it is inside.
+type Visit = fileparse.Visit
+
+// VisitStep is one level of a Visit's path: a sequence and its item.
+type VisitStep = fileparse.VisitStep
+
+// VisitAction is what ReadOptions.Visit decides for an element:
+// VisitKeep or VisitDiscard.
+type VisitAction = fileparse.VisitAction
+
+// The decisions ReadOptions.Visit returns.
+const (
+	VisitKeep    = fileparse.VisitKeep
+	VisitDiscard = fileparse.VisitDiscard
+)
+
+// ErrStopVisit, returned by ReadOptions.Visit, ends the read without an
+// error; DICOMFile.Stopped is then set.
+var ErrStopVisit = fileparse.ErrStopVisit
+
 // ReadErrorKind says what went wrong with a read, as one of a fixed set, so
 // that a program can decide what to do, and log what happened, without the
 // text of an error that was built from a file it does not trust. ErrorKind
@@ -235,6 +256,7 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 		TagOrderViolationCount: parsed.TagOrderViolationCount,
 		Truncated:              parsed.Truncated,
 		Overrun:                parsed.Overrun,
+		Stopped:                parsed.Stopped,
 	}, nil
 }
 
@@ -398,6 +420,10 @@ type DICOMFile struct {
 	// Warnings, in words; a program that acts on it reads this and not
 	// their text.
 	Overrun bool
+
+	// Stopped reports that ReadOptions.Visit ended the read with
+	// ErrStopVisit, before the end of the data set.
+	Stopped bool
 
 	// ctx carries the logger the file was read with; see context.
 	ctx context.Context

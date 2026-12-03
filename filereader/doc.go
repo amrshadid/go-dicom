@@ -301,6 +301,29 @@
 //		// refused by policy: err names the element and its length
 //	}
 //
+// ReadOptions.MaxHeaderBytes bounds the whole parsed tree, and
+// ReadOptions.Visit reads past any such bound: it is shown each element as
+// it is read, with the sequences and items it is inside, and decides
+// whether the tree keeps it. What it discards gives back what it cost, so a
+// header of a million per-frame functional group items is read in the
+// memory of what is kept:
+//
+//	perFrame := tag.New(0x5200, 0x9230)
+//	dicom, err := filereader.ReadDICOMFileWithOptions(reader, filereader.ReadOptions{
+//		SkipBulkData:   true,
+//		MaxHeaderBytes: 64 << 20,
+//		Visit: func(v filereader.Visit) (filereader.VisitAction, error) {
+//			if len(v.Path) > 0 && v.Path[0].Sequence == perFrame {
+//				index(v.Path[0].Item, v.Element) // what the program needs of each frame
+//				return filereader.VisitDiscard, nil
+//			}
+//			return filereader.VisitKeep, nil
+//		},
+//	})
+//
+// A sequence is shown after its items; ErrStopVisit ends the read early,
+// without an error, and DICOMFile.Stopped says so.
+//
 // Whatever the options, a source that cannot seek, such as a socket, has
 // each value read as its bytes arrive, so what a read holds follows what was
 // sent and not the length a header states. A source whose size is known

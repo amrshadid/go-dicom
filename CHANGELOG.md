@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ReadOptions.Visit` reads a header element by element:** it is shown each
+  data element as it is read, at any depth, with the sequences and items it
+  is inside (`Visit.Path`), and decides whether the parsed tree keeps it
+  (`VisitKeep`, `VisitDiscard`). A discarded element gives back what it cost
+  `MaxHeaderBytes`, so a header of a hundred thousand items is read within a
+  1 MiB bound that refuses it whole. `ErrStopVisit` ends a read early without
+  an error (`DICOMFile.Stopped`). A Visit that keeps everything reads the same
+  tree as none, checked across pydicom's test files.
+
 - **`MPPSHandler`** serves Modality Performed Procedure Step N-CREATE and
   N-SET over a pluggable `MPPSStore` (`MPPSMemoryStore` by default) and keeps
   the state machine of PS3.4 F.7.2: an N-CREATE must be IN PROGRESS (absent
