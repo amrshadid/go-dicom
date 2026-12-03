@@ -148,6 +148,11 @@ type CodingStyle struct {
 	UsePrecincts bool
 	Precincts    []PrecinctSize
 	SOP, EPH     bool
+
+	// part2MCT is the Part 2 half of SGcod's transformation byte (T.801
+	// A.2.3): codMCTArray, codMCTWavelet or both, saying the tile uses the
+	// multiple component transformations of Annex J. MCT is Part 1's.
+	part2MCT byte
 }
 
 // PrecinctSize is one resolution's precinct size as powers of two (A.6.1,
@@ -232,6 +237,12 @@ type Codestream struct {
 	HasHTCapabilities bool
 
 	TileParts []TilePart
+
+	// rsiz is SIZ's capability word. With rsizPart2 set the codestream uses
+	// JPEG 2000 Part 2, and part2 holds what that adds: the CBD segment and
+	// the multiple component transformation segments (mct.go).
+	rsiz  uint16
+	part2 *part2State
 }
 
 // ProgressionChange is one entry of a POC segment (A.6.6, B.12.2): a volume
@@ -431,6 +442,14 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 			// can be transcoded back to, which decoding does not need either.
 		case markerPPM, markerPPT:
 			err = &ErrUnsupported{Feature: "packed packet headers (PPM/PPT)"}
+		case markerCBD:
+			err = parseCBD(c, segment)
+		case markerMCT:
+			err = parseMCT(c.part2Scope(-1), segment)
+		case markerMCC:
+			err = parseMCC(c.part2Scope(-1), segment)
+		case markerMCO:
+			err = parseMCO(c.part2Scope(-1), segment)
 		case markerPOC:
 			var changes []ProgressionChange
 			if changes, err = parsePOC(c, segment); err == nil {
@@ -508,11 +527,25 @@ func parseCAP(c *Codestream, s []byte) error {
 		return fmt.Errorf("jpeg2000: CAP declares %d capability words in %d bytes", words, len(s))
 	}
 	const part15 = 1 << (32 - 15) // Pcap15, the 15th most significant bit (T.814 A.3.1)
-	if other := pcap &^ part15; other != 0 {
+	// Pcap2 says the codestream uses Part 2, whose extensions Rsiz lists
+	// and the decoder holds to what it implements (checkPart2Extensions);
+	// its Ccap2 word restates them and is not needed to decode.
+	const part2 = 1 << (32 - 2)
+	if other := pcap &^ (part15 | part2); other != 0 {
 		return &ErrUnsupported{Feature: fmt.Sprintf("the capabilities of Part %d", bits.LeadingZeros32(other)+1)}
 	}
+	if pcap&part2 != 0 && c.rsiz&rsizPart2 == 0 {
+		// Part 2's extensions are listed in Rsiz, which this codestream says
+		// is Part 1's: what Ccap2 would add is not known here.
+		return &ErrUnsupported{Feature: "the capabilities of Part 2 in a codestream whose Rsiz is Part 1's"}
+	}
 	if pcap&part15 != 0 {
-		c.HTCapabilities = uint16(be16(s[4:]))
+		// The words come in the order of their bits, Part 2's first.
+		at := 4
+		if pcap&part2 != 0 {
+			at += 2
+		}
+		c.HTCapabilities = uint16(be16(s[at:]))
 		c.HasHTCapabilities = true
 	}
 	return nil
@@ -522,7 +555,15 @@ func parseSIZ(c *Codestream, s []byte) error {
 	if len(s) < 36 {
 		return fmt.Errorf("jpeg2000: SIZ is %d bytes, want at least 36", len(s))
 	}
-	// s[0:2] is Rsiz, the capability set; Part 1 readers ignore it.
+	// s[0:2] is Rsiz. Part 1 profiles say nothing a decoder needs, but bit
+	// 15 says the codestream uses Part 2 and lists its extensions below bit
+	// 14 (T.801 A.2), and those it uses change what the samples are.
+	c.rsiz = uint16(be16(s))
+	if c.rsiz&rsizPart2 != 0 {
+		if err := checkPart2Extensions(c.rsiz); err != nil {
+			return err
+		}
+	}
 	c.Width = be32(s[2:])
 	c.Height = be32(s[6:])
 	c.XOffset = be32(s[10:])
@@ -596,7 +637,18 @@ func parseCOD(s []byte) (CodingStyle, error) {
 		EPH:          scod&0x04 != 0,
 		Progression:  int(s[1]),
 		Layers:       int(be16(s[2:])),
-		MCT:          s[4] != 0,
+	}
+	// SGcod's transformation byte: 1 is Part 1's component transform, and
+	// Part 2 adds a bit for array-based and one for wavelet-based multiple
+	// component transformations (T.801 A.2.3), which cannot go with it.
+	switch mct := s[4]; {
+	case mct == 1:
+		style.MCT = true
+	case mct&^(codMCTArray|codMCTWavelet) == 0:
+		style.part2MCT = mct
+	default:
+		return CodingStyle{}, &ErrUnsupported{
+			Feature: fmt.Sprintf("multiple component transformation type %d", mct)}
 	}
 	if err := parseCodingParameters(&style, s[5:]); err != nil {
 		return CodingStyle{}, err
@@ -950,6 +1002,22 @@ func parseTilePart(c *Codestream, data []byte, pos int) (int, error) {
 			}
 		case markerPPT:
 			err = &ErrUnsupported{Feature: "packed packet headers (PPT)"}
+		case markerMCT, markerMCC, markerMCO:
+			// A tile's own transform is stated in its first tile-part
+			// header (T.801 A.3.7 to A.3.9).
+			if partIndex != 0 {
+				err = fmt.Errorf("jpeg2000: marker %04X in tile-part %d of tile %d", marker, partIndex, tile)
+				break
+			}
+			scope := c.part2Scope(tile)
+			switch marker {
+			case markerMCT:
+				err = parseMCT(scope, segment)
+			case markerMCC:
+				err = parseMCC(scope, segment)
+			default:
+				err = parseMCO(scope, segment)
+			}
 		case markerPOC:
 			// A tile's progression may continue in its later tile-parts, each
 			// adding volumes after those before it (A.6.6).
@@ -1008,7 +1076,7 @@ func validate(c *Codestream, seenSIZ, seenCOD, seenQCD bool) error {
 		return fmt.Errorf("jpeg2000: the multiple component transform needs three components, not %d",
 			len(c.Components))
 	}
-	return nil
+	return validatePart2(c)
 }
 
 // usesHT reports whether any coding style of the codestream, in the main

@@ -11,12 +11,10 @@ import (
 )
 
 // undecodedSyntaxes are the transfer syntaxes whose Pixel Data this module
-// carries and does not decode: JPEG 2000 Part 2 Multi-component. JPEG XL
-// was one until it had a decoder; a JPEG XL frame it does not decode yet is
-// in jpegxl_test.go.
-var undecodedSyntaxes = []string{
-	"1.2.840.10008.1.2.4.92", "1.2.840.10008.1.2.4.93",
-}
+// carries and does not decode at all. None is left: JPEG 2000 Part 2 and
+// JPEG XL were here until each had a decoder. A JPEG XL frame not decoded
+// yet, one in VarDCT mode, is tested in jpegxl_test.go.
+var undecodedSyntaxes = []string{}
 
 // heldIn is an encapsulated instance of three frames that says it is held in
 // syntax. Its fragments are JPEG Baseline: what they are does not matter, as
@@ -35,8 +33,8 @@ func heldIn(t *testing.T, uid, syntax string) []byte {
 	return file
 }
 
-// TestUndecodedSyntaxIsNotAcceptable: frames held in JPEG 2000 Part 2 cannot
-// be decoded here, and every request that needs them decoded is
+// TestUndecodedSyntaxIsNotAcceptable: frames held in a syntax not decoded
+// here cannot be decoded, and every request that needs them decoded is
 // refused with 406, never 500:
 //   - ChooseFrames, for frames asked for uncompressed;
 //   - Picture, with a *RequestError that is also dataset.ErrUndecodedSyntax;
@@ -45,6 +43,9 @@ func heldIn(t *testing.T, uid, syntax string) []byte {
 //
 // The same frames asked for as stored are sent.
 func TestUndecodedSyntaxIsNotAcceptable(t *testing.T) {
+	if len(undecodedSyntaxes) == 0 {
+		t.Skip("no transfer syntax is carried undecoded; a JPEG XL VarDCT frame is tested in jpegxl_test.go")
+	}
 	const uid = "1.2.3.7"
 	instance := heldInstances + uid
 	for _, syntax := range undecodedSyntaxes {

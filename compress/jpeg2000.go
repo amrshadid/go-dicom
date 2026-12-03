@@ -9,7 +9,8 @@ import (
 )
 
 // JPEG 2000 (ISO/IEC 15444-1) decoding, for DICOM's 1.2.840.10008.1.2.4.90
-// (lossless) and .91 (lossy).
+// (lossless) and .91 (lossy), and JPEG 2000 Part 2 Multi-component
+// (ISO/IEC 15444-2) decoding, for .92 (lossless) and .93 (lossy).
 //
 // The codec itself is in compress/jpeg2000. What lives here is the part that
 // belongs to DICOM rather than to the standard: packing samples at Bits
@@ -103,6 +104,48 @@ func (d *JPEG2000Decompressor) DecompressFrame(data []byte, bitsAllocated, bitsS
 	if err != nil {
 		return nil, err
 	}
+	return packJPEG2000Checked(img, bitsAllocated, bitsStored, pixelRepresentation)
+}
+
+// DecompressVolume decodes a JPEG 2000 Part 2 codestream that holds several
+// frames, as 1.2.840.10008.1.2.4.92 and .93 allow (PS3.5 A.4.4): "the
+// frames are treated as components" of one codestream, so that a multiple
+// component transformation can run across them. The codestream's image
+// components, samplesPerPixel to a frame and in frame order, are written out
+// a frame at a time, each in the layout DecompressFrame writes. A codestream
+// whose components are not a whole number of frames is refused.
+func (d *JPEG2000Decompressor) DecompressVolume(data []byte, samplesPerPixel, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([][]byte, error) {
+
+	if samplesPerPixel < 1 {
+		return nil, fmt.Errorf("jpeg2000: %d samples per pixel", samplesPerPixel)
+	}
+	img, err := decodeJPEG2000(data)
+	if err != nil {
+		return nil, err
+	}
+	if len(img.Components)%samplesPerPixel != 0 {
+		return nil, fmt.Errorf("jpeg2000: the codestream's %d components are not frames of %d samples",
+			len(img.Components), samplesPerPixel)
+	}
+	frames := make([][]byte, 0, len(img.Components)/samplesPerPixel)
+	for at := 0; at < len(img.Components); at += samplesPerPixel {
+		frame := *img
+		frame.Components = img.Components[at : at+samplesPerPixel]
+		frame.Depths = img.Depths[at : at+samplesPerPixel]
+		frame.Signed = img.Signed[at : at+samplesPerPixel]
+		packed, err := packJPEG2000Checked(&frame, bitsAllocated, bitsStored, pixelRepresentation)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, packed)
+	}
+	return frames, nil
+}
+
+// packJPEG2000Checked is packJPEG2000 into a data set's sample layout, after
+// refusing a layout the decoded image does not fit.
+func packJPEG2000Checked(img *jpeg2000.Image, bitsAllocated, bitsStored, pixelRepresentation int) ([]byte, error) {
 	if bitsAllocated != 8 && bitsAllocated != 16 && bitsAllocated != 32 {
 		return nil, fmt.Errorf("jpeg2000: Bits Allocated is %d, which is not 8, 16 or 32",
 			bitsAllocated)
@@ -137,11 +180,13 @@ func (d *JPEG2000Decompressor) FrameHeader(data []byte) (FrameHeader, error) {
 		return FrameHeader{}, err
 	}
 	header := FrameHeader{
-		Columns:    int(codestream.Width - codestream.XOffset),
-		Rows:       int(codestream.Height - codestream.YOffset),
-		Components: len(codestream.Components),
+		Columns: int(codestream.Width - codestream.XOffset),
+		Rows:    int(codestream.Height - codestream.YOffset),
+		// The image's components, which in a Part 2 codestream are the
+		// output components of its CBD (T.801 A.2), not the coded ones.
+		Components: len(codestream.ImageComponents()),
 	}
-	for _, c := range codestream.Components {
+	for _, c := range codestream.ImageComponents() {
 		header.Precision = max(header.Precision, c.Depth)
 	}
 	return header, nil

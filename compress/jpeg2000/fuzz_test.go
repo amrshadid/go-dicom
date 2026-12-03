@@ -225,7 +225,10 @@ func FuzzParseCodestream(f *testing.F) {
 		// once spends its memory on that and finds nothing else (#526). The
 		// packets below are read whatever the size, since what they cost must
 		// follow the bytes alone.
-		samples := uint64(c.Width-c.XOffset) * uint64(c.Height-c.YOffset) * uint64(len(c.Components))
+		// A Part 2 codestream's image has its output components (CBD), which
+		// can outnumber the coded ones.
+		samples := uint64(c.Width-c.XOffset) * uint64(c.Height-c.YOffset) *
+			uint64(max(len(c.Components), len(c.ImageComponents())))
 		if img, err := decodeUpTo(c, samples, 1<<22); err == nil && img != nil {
 			if img.Width <= 0 || img.Height <= 0 {
 				t.Fatalf("decoded an image of %dx%d", img.Width, img.Height)

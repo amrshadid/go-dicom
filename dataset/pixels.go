@@ -740,6 +740,14 @@ func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
 		return nil, fmt.Errorf("failed to read encapsulated pixel data: %w", err)
 	}
 
+	// A JPEG 2000 Part 2 codestream may hold several frames as its
+	// components (PS3.5 A.4.4); see part2VolumeFrames.
+	if isJPEG2000Part2(ds.TransferSyntaxUID()) {
+		if out, err := part2VolumeFrames(encData, info); err != nil || out != nil {
+			return out, err
+		}
+	}
+
 	// A frame may span fragments (PS3.5 A.4). Decoding each fragment as a
 	// frame failed on the first image that used it (#238).
 	frames, err := encaps.Frames(encData, info.NumberOfFrames)
@@ -947,11 +955,10 @@ func (ds *Dataset) undecodedSyntax() error {
 
 // ErrUndecodedSyntax is what decoding, rendering, redacting or
 // decompressing pixel data reports, through errors.Is, when the data is
-// encapsulated in a transfer syntax this module has no decoder for, JPEG
-// 2000 Part 2 Multi-component (1.2.840.10008.1.2.4.92 and .93) among them,
-// and for a JPEG XL frame (1.2.840.10008.1.2.4.111 and .112) in VarDCT mode,
-// which is not decoded yet. Such a file is read, stored and sent as it is;
-// only its pixels cannot be had. A server answers
+// encapsulated in a transfer syntax this module has no decoder for, and for
+// a JPEG XL frame (1.2.840.10008.1.2.4.111 and .112) in VarDCT mode, which
+// is not decoded yet. Such a file is read, stored and sent as it is; only
+// its pixels cannot be had. A server answers
 // a request that needs them with 406 Not Acceptable, as dicomweb's does.
 var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
 
