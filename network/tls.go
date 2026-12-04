@@ -34,8 +34,10 @@ type TLSConfig struct {
 	// MinVersion is the minimum TLS version (default: TLS 1.2).
 	MinVersion uint16
 
-	// Config allows providing a custom *tls.Config directly.
-	// If set, CertFile/KeyFile/CAFile are ignored.
+	// Config allows providing a custom *tls.Config directly. If set, it is
+	// used as it is and every other field here is ignored: CertFile,
+	// KeyFile, CAFile, InsecureSkipVerify, ServerName and MinVersion. Set
+	// those on the *tls.Config itself.
 	Config *tls.Config
 }
 

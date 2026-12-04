@@ -16,9 +16,10 @@ package network
 // go-dicom unable to receive most real-world imaging, since almost everything a
 // modality produces is compressed.
 //
-// Order is preference order: the uncompressed syntaxes come first, so a peer
-// offering both an uncompressed and a compressed form is met with the one this
-// library can decode.
+// The uncompressed syntaxes come first, so a requestor proposing this list
+// offers first the ones every peer can decode. As an acceptor the order does
+// not matter: for each presentation context the SCP takes the first syntax in
+// the requestor's list that it supports, so the requestor's order decides.
 func AllTransferSyntaxes() []string {
 	out := make([]string, 0, len(DefaultTransferSyntaxes())+len(compressedTransferSyntaxes))
 	out = append(out, DefaultTransferSyntaxes()...)
