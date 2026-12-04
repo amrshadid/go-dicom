@@ -15,10 +15,25 @@ import (
 // WaveformSequenceToGroups converts a waveform sequence data element to WaveformGroup structs.
 //
 // This method extracts waveform data from a DICOM Waveform Sequence (0x54000100).
-// Each item in the sequence becomes one WaveformGroup.
+// Each item in the sequence becomes one WaveformGroup. An item is a data set,
+// as a file read gives it (a *dataset.Dataset), or a map of elements by tag,
+// as WaveformGroupsToSequence makes it.
+//
+// An item holding Number of Waveform Channels (003A,0005) is read by the
+// attributes of the Waveform Module (PS3.3 C.10.9): Waveform Originality,
+// the counts, Sampling Frequency, Multiplex Group Label, Waveform Sample
+// Interpretation (5400,1006), and Waveform Data (5400,1010) of 8 or 16 bits
+// allocated, signed or unsigned. Each channel's label is its Channel Label
+// (003A,0203), or, where the file gives none, the code meaning of its Channel
+// Source Sequence (003A,0208), which is also its source; its units are the
+// code value of its Channel Sensitivity Units Sequence (003A,0211), UCUM such
+// as "uV". What the file does not give is left empty, not made up. Any other
+// item is read as WaveformGroupsToSequence writes it.
 //
 // Parameters:
-//   - byteOrder: The byte order for parsing binary data (binary.LittleEndian or binary.BigEndian)
+//   - byteOrder: The byte order for parsing binary data (binary.LittleEndian or binary.BigEndian).
+//     A data set read from a file holds its values little endian, whatever
+//     the file's transfer syntax.
 //
 // Returns:
 //   - Slice of WaveformGroup structs
@@ -49,13 +64,18 @@ func (de *DataElement) WaveformSequenceToGroups(byteOrder binary.ByteOrder) ([]*
 	var groups []*waveforms.WaveformGroup
 
 	for i, item := range items {
-		// Each item should be a map of DataElements (representing a dataset item)
-		itemMap, ok := item.(map[uint32]*DataElement)
+		lookup, ok := waveformItemLookup(item)
 		if !ok {
 			return nil, fmt.Errorf("sequence item %d is not a valid dataset", i)
 		}
 
-		group, err := parseWaveformGroupFromItem(itemMap, byteOrder)
+		var group *waveforms.WaveformGroup
+		var err error
+		if _, standard := lookup(tagNumberOfWaveformChannels); standard {
+			group, err = parseWaveformModuleItem(lookup, byteOrder)
+		} else {
+			group, err = parseWaveformGroupFromItem(lookup, byteOrder)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse waveform group %d: %w", i, err)
 		}
@@ -66,9 +86,16 @@ func (de *DataElement) WaveformSequenceToGroups(byteOrder binary.ByteOrder) ([]*
 	return groups, nil
 }
 
-// parseWaveformGroupFromItem parses a single waveform group from a sequence item.
-func parseWaveformGroupFromItem(itemMap map[uint32]*DataElement, byteOrder binary.ByteOrder) (*waveforms.WaveformGroup, error) {
+// parseWaveformGroupFromItem parses a single waveform group from a sequence
+// item in the layout WaveformGroupsToSequence writes.
+func parseWaveformGroupFromItem(lookup itemLookup, byteOrder binary.ByteOrder) (*waveforms.WaveformGroup, error) {
 	group := &waveforms.WaveformGroup{}
+	itemMap := make(map[uint32]*DataElement)
+	for _, t := range []uint32{0x54001004, 0x54001006, 0x5400100A, 0x54001010, 0x54003008, 0x5400106A, 0x54003000} {
+		if elem, ok := lookup(t); ok {
+			itemMap[t] = elem
+		}
+	}
 
 	// Extract Waveform Originality (0x54001004)
 	if elem, ok := itemMap[0x54001004]; ok {
@@ -120,18 +147,11 @@ func parseWaveformGroupFromItem(itemMap map[uint32]*DataElement, byteOrder binar
 		}
 	}
 
-	// Parse channel-specific data (labels, sources, units)
+	// This layout carries no channel definitions, so labels, sources and
+	// units are empty: nothing is made up for them.
 	group.ChannelLabel = make([]string, group.NumberOfWaveformChannels)
 	group.ChannelSource = make([]string, group.NumberOfWaveformChannels)
 	group.ChannelUnits = make([]string, group.NumberOfWaveformChannels)
-
-	// Extract channel labels, sources, units from channel definition sequence (0x54003010)
-	// This is simplified - in reality, these are in a nested sequence
-	for i := 0; i < group.NumberOfWaveformChannels; i++ {
-		group.ChannelLabel[i] = fmt.Sprintf("Channel %d", i+1)
-		group.ChannelSource[i] = "Unknown"
-		group.ChannelUnits[i] = "unknown"
-	}
 
 	// Extract Waveform Data (0x54003000)
 	if elem, ok := itemMap[0x54003000]; ok {
