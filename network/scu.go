@@ -334,6 +334,15 @@ func (s *SCU) Echo(ctx context.Context) error {
 }
 
 // Store sends a DICOM dataset to the SCP using C-STORE.
+//
+// It returns nil for status 0x0000 (Success) and for 0x0001 (StatusWarning).
+// Every other status returns a *DIMSEError whose Status is the peer's, the
+// storage warnings 0xB000 (Coercion of Data Elements), 0xB006 (Elements
+// Discarded) and 0xB007 (Data Set Does Not Match SOP Class) included, though
+// with a warning the peer has stored the instance (PS3.4 B.2.3). A caller that
+// treats a warning as stored checks the error's Status with errors.As. Store
+// differs here from StoreStream, which returns every status the peer gave,
+// warnings and failures alike, with a nil error.
 func (s *SCU) Store(ctx context.Context, ds *dataset.Dataset) error {
 	release, err := s.beginOperation(ctx)
 	if err != nil {
@@ -636,6 +645,14 @@ func (s *SCU) receiveFindResults(ctx context.Context, assoc *Association, messag
 }
 
 // Move performs a C-MOVE request.
+//
+// It returns nil when the final status is 0x0000 (Success) or 0x0001
+// (StatusWarning). Every other final status returns a *DIMSEError whose
+// Status is the peer's, 0xB000 included, which the peer sends when some
+// sub-operations failed or warned and others succeeded (PS3.4 C.4.2.1.5):
+// those that succeeded did reach the destination. Move differs here from Get,
+// which returns nil for 0xB000. MoveWithSOPClass returns the final response,
+// with its counts, whatever its status.
 func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestination string) error {
 	release, err := s.beginExclusiveOperation(ctx)
 	if err != nil {
@@ -730,6 +747,13 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 }
 
 // Get performs a C-GET request (retrieve objects on the same association).
+//
+// It returns nil when the final status is 0x0000 (Success), 0x0001
+// (StatusWarning) or 0xB000 (StatusGetWarningPartial: some sub-operations
+// failed or warned and others succeeded, PS3.4 C.4.3.1.4). Every other final
+// status returns a *DIMSEError whose Status is the peer's. Get differs here
+// from Move, which returns an error for 0xB000. GetWithSOPClass returns the final
+// response, with its counts, whatever its status.
 func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 	release, err := s.beginExclusiveOperation(ctx)
 	if err != nil {
