@@ -43,6 +43,9 @@ behavior changes are listed under Changed.
 - **`validate`** evaluates conditions joined by "and", checks overlay groups,
   and covers 173 SOP classes from the 2026d tables; it agrees with dciodvfy
   on the 102 errors both report on pydicom's files.
+- **Documentation site** at <https://go-dicom.shadid.dev/>: guides, a page
+  for every command and package, and pages for readers coming from DCMTK and
+  pydicom.
 - **De-identification.** PS3.15 Tables E.1-1 and E.3.10-1 as data, the
   method record exported, text hidden in a JPEG stream found and removed,
   and redaction over every decodable syntax, holding a frame at a time.
