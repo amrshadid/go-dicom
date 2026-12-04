@@ -4,11 +4,17 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
 
 // ConvertValue converts raw bytes to appropriate Go type based on VR.
+//
+// A binary number (FD, FL, SL, SS, UL, US) is float64, int64 or uint64 when
+// the element holds one value, and a []float64, []int64 or []uint64 of every
+// value when it holds more. (Before 1.12.1 only the first was returned.)
+// Bytes left over after the last whole value are ignored.
 func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{}, error) {
 	if len(rawValue) == 0 {
 		return nil, nil
@@ -37,107 +43,8 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 		}
 		return i, nil
 
-	case "FD":
-		if len(rawValue) >= 8 {
-			var f float64
-			reader := bytes.NewReader(rawValue[:8])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &f); err != nil {
-					return nil, fmt.Errorf("failed to read FD value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &f); err != nil {
-					return nil, fmt.Errorf("failed to read FD value: %w", err)
-				}
-			}
-			return f, nil
-		}
-		return nil, fmt.Errorf("FD value too short: %d bytes", len(rawValue))
-
-	case "FL":
-		if len(rawValue) >= 4 {
-			var f float32
-			reader := bytes.NewReader(rawValue[:4])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &f); err != nil {
-					return nil, fmt.Errorf("failed to read FL value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &f); err != nil {
-					return nil, fmt.Errorf("failed to read FL value: %w", err)
-				}
-			}
-			return float64(f), nil
-		}
-		return nil, fmt.Errorf("FL value too short: %d bytes", len(rawValue))
-
-	case "SL":
-		if len(rawValue) >= 4 {
-			var i int32
-			reader := bytes.NewReader(rawValue[:4])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read SL value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read SL value: %w", err)
-				}
-			}
-			return int64(i), nil
-		}
-		return nil, fmt.Errorf("SL value too short: %d bytes", len(rawValue))
-
-	case "SS":
-		if len(rawValue) >= 2 {
-			var i int16
-			reader := bytes.NewReader(rawValue[:2])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read SS value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read SS value: %w", err)
-				}
-			}
-			return int64(i), nil
-		}
-		return nil, fmt.Errorf("SS value too short: %d bytes", len(rawValue))
-
-	case "UL":
-		if len(rawValue) >= 4 {
-			var i uint32
-			reader := bytes.NewReader(rawValue[:4])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read UL value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read UL value: %w", err)
-				}
-			}
-			return uint64(i), nil
-		}
-		return nil, fmt.Errorf("UL value too short: %d bytes", len(rawValue))
-
-	case "US":
-		if len(rawValue) >= 2 {
-			var i uint16
-			reader := bytes.NewReader(rawValue[:2])
-			if isLittleEndian {
-				if err := binary.Read(reader, binary.LittleEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read US value: %w", err)
-				}
-			} else {
-				if err := binary.Read(reader, binary.BigEndian, &i); err != nil {
-					return nil, fmt.Errorf("failed to read US value: %w", err)
-				}
-			}
-			return uint64(i), nil
-		}
-		return nil, fmt.Errorf("US value too short: %d bytes", len(rawValue))
+	case "FD", "FL", "SL", "SS", "UL", "US":
+		return binaryNumbers(vr, rawValue, isLittleEndian)
 
 	case "OB", "OD", "OF", "OL", "OW", "UN":
 		return rawValue, nil
@@ -153,6 +60,64 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 
 	default:
 		return rawValue, nil
+	}
+}
+
+// binaryNumbers reads the binary numbers of an FD, FL, SL, SS, UL or US value:
+// the one value as a scalar, or all of them as a slice when there are more.
+func binaryNumbers(vr string, rawValue []byte, isLittleEndian bool) (interface{}, error) {
+	size := map[string]int{"FD": 8, "FL": 4, "SL": 4, "SS": 2, "UL": 4, "US": 2}[vr]
+	if len(rawValue) < size {
+		return nil, fmt.Errorf("%s value too short: %d bytes", vr, len(rawValue))
+	}
+	var order binary.ByteOrder = binary.BigEndian
+	if isLittleEndian {
+		order = binary.LittleEndian
+	}
+	n := len(rawValue) / size
+	switch vr {
+	case "FD", "FL":
+		out := make([]float64, n)
+		for i := range out {
+			b := rawValue[i*size:]
+			if vr == "FD" {
+				out[i] = math.Float64frombits(order.Uint64(b))
+			} else {
+				out[i] = float64(math.Float32frombits(order.Uint32(b)))
+			}
+		}
+		if n == 1 {
+			return out[0], nil
+		}
+		return out, nil
+	case "SL", "SS":
+		out := make([]int64, n)
+		for i := range out {
+			b := rawValue[i*size:]
+			if vr == "SL" {
+				out[i] = int64(int32(order.Uint32(b)))
+			} else {
+				out[i] = int64(int16(order.Uint16(b)))
+			}
+		}
+		if n == 1 {
+			return out[0], nil
+		}
+		return out, nil
+	default: // UL, US
+		out := make([]uint64, n)
+		for i := range out {
+			b := rawValue[i*size:]
+			if vr == "UL" {
+				out[i] = uint64(order.Uint32(b))
+			} else {
+				out[i] = uint64(order.Uint16(b))
+			}
+		}
+		if n == 1 {
+			return out[0], nil
+		}
+		return out, nil
 	}
 }
 
