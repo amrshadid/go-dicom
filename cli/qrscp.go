@@ -199,7 +199,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		fmt.Printf("  Allow:     %s\n", allowed)
 	}
 	fmt.Printf("  Indexed:   %d instance(s) already present\n", store.Count())
-	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve\n")
+	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve, Storage Commitment\n")
 	fmt.Printf("  SOP Classes: %d\n", len(abstractSyntaxes))
 	if webURL != "" {
 		fmt.Printf("  DICOMweb:  %s\n", webURL)
