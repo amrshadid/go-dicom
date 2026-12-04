@@ -1,0 +1,153 @@
+# dicomweb
+
+DICOMweb (PS3.18) over HTTP: a client for QIDO-RS search, WADO-RS retrieve and
+STOW-RS store, and a server, an `http.Handler`, that answers the same services
+over an archive.
+
+`import "github.com/amrshadid/go-dicom/dicomweb"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb)
+
+## When to use it
+
+- Search, fetch or upload against a DICOMweb archive (client).
+- Put an HTTP face on an archive you already have, or on a
+  [dcmstore](dcmstore.md) store that also answers DIMSE (server).
+
+The command line's `qido`, `wado` and `stow` use the client, and
+`qrscp -web` the server.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    C["Client (NewClient, Option)"] -- "QIDO-RS: SearchForStudies, SearchForSeries, SearchForInstances" --> S
+    C -- "WADO-RS: RetrieveStudy, RetrieveMetadata, RetrieveFrames, RetrieveRendered" --> S
+    C -- "STOW-RS: Store, StoreDatasets, StoreStream" --> S
+    S["Server (NewServer), an http.Handler"] --> B{{"Backend: Query, Locate, Open, Put"}}
+    B --- D["*dcmstore.Store"]
+    B --- O["your own archive"]
+    D --- N["network SCP via dcmstore.Handler"]
+```
+
+The server speaks HTTP and leaves storage and matching to the `Backend`.
+`*dcmstore.Store` is a `Backend` as it is, so one archive can answer DIMSE and
+HTTP alike.
+
+## Key types and functions
+
+| Name | What it is for |
+|---|---|
+| [`NewClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewClient), [`Client`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client) | A client for a base URL such as `https://host/dicom-web`. |
+| [`WithBearerToken`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBearerToken), [`WithBasicAuth`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBasicAuth), [`WithHTTPClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithHTTPClient) | Credentials and transport. |
+| [`WithMaxResponseBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxResponseBytes) | Bound what a response may hold. |
+| [`Client.SearchForStudies`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchForStudies), [`Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Query) | QIDO-RS; matches, fields, limit and offset. |
+| [`Client.SearchEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchEach) | The same, one result at a time. |
+| [`Client.RetrieveStudy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStudy), [`Client.RetrieveInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveInstance) | WADO-RS instances as data sets. |
+| [`Client.RetrieveEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveEach), [`Client.RetrieveStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStream) | Instances one at a time, without holding all of them. |
+| [`Client.RetrieveMetadata`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveMetadata), [`Client.RetrieveFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveFrames), [`Client.RetrieveRendered`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveRendered) | Metadata, frames, and rendered pictures. |
+| [`Client.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Store), [`Client.StoreDatasets`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreDatasets), [`StoreResult`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StoreResult) | STOW-RS from files or data sets, with what was stored and what failed. |
+| [`NewServer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewServer), [`Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server), [`Backend`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Backend) | The server and the archive it serves. |
+| [`WithMaxStoreBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxStoreBytes), [`WithFrameEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithFrameEncoding) | Server limits and how frames are sent. |
+| [`StatusError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StatusError), [`ResponseTooLargeError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ResponseTooLargeError) | HTTP failures and a response past the bound. |
+
+## Example
+
+```go
+// Serve an archive over DICOMweb, then store, search and retrieve through
+// the client. Both ends run in one program.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+
+	"github.com/amrshadid/go-dicom/dcmstore"
+	"github.com/amrshadid/go-dicom/dicomweb"
+)
+
+func main() {
+	ctx := context.Background()
+
+	store, err := dcmstore.Open(os.Args[1]) // the archive directory
+	if err != nil {
+		log.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:43180")
+	if err != nil {
+		log.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/dicom-web/", http.StripPrefix("/dicom-web", dicomweb.NewServer(store)))
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	client, err := dicomweb.NewClient("http://127.0.0.1:43180/dicom-web")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// STOW-RS: send a Part 10 file as it is.
+	file, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		log.Fatal(err)
+	}
+	stored, err := client.Store(ctx, "", file)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("stored:", len(stored.Stored), "failed:", len(stored.Failed))
+
+	// QIDO-RS: each result is a data set, as a C-FIND result is.
+	studies, err := client.SearchForStudies(ctx, dicomweb.Query{
+		Match: map[string]string{"PatientName": "Compressed*"},
+		Limit: 10,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, s := range studies {
+		study := s.GetStringByKeyword("StudyInstanceUID")
+		fmt.Println("study:", s.GetStringByKeyword("PatientName"), study)
+
+		// WADO-RS: the instances without their bulk data.
+		meta, err := client.RetrieveMetadata(ctx, study, "", "")
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, m := range meta {
+			fmt.Println("  instance:", m.GetStringByKeyword("SOPInstanceUID"), m.GetStringByKeyword("Modality"))
+		}
+	}
+}
+```
+
+It serves a [dcmstore](dcmstore.md) archive on 127.0.0.1:43180, stores
+`CT_small.dcm` (`stored: 1 failed: 0`), finds its study and lists its
+instance's metadata.
+
+## Notes
+
+- The client reads a response up to `DefaultMaxResponseBytes` unless
+  `WithMaxResponseBytes` says otherwise; the server reads a STOW-RS request up
+  to `DefaultMaxStoreBytes` unless `WithMaxStoreBytes` says otherwise.
+- The server matches literally; a request for fuzzy matching is answered with
+  a warning.
+- Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
+- What is served, and with which media types, is in
+  [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
+
+> [!CAUTION]
+> The server does not authenticate. It serves whatever the archive holds to
+> whoever reaches it. Wrap it in a handler that decides who may, and serve it
+> over TLS.
+
+## See also
+
+[dcmstore](dcmstore.md) · [network](network.md) · [matching](matching.md) ·
+[DICOMweb client](../guides/dicomweb-client.md) ·
+[DICOMweb server](../guides/dicomweb-server.md) ·
+[TLS and security](../guides/tls-and-security.md)
