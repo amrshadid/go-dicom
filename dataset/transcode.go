@@ -47,7 +47,9 @@ func (o TranscodeOptions) encoderParams() EncoderParams {
 // ErrLossyNotAllowed is what Transcode reports, through errors.Is, when the
 // syntax asked for would lose detail and the options do not allow that loss,
 // or when the pixel data has been through a lossy coding already, which is
-// never followed by another. The coder exists; the refusal is the caller's
+// never followed by another. The lossy Compress…InPlace methods and
+// PixelEncoder.EncodeInPlace report it for that second case too. The coder
+// exists; the refusal is the caller's
 // to lift, where it can be lifted, by setting the option. A syntax with no
 // coder at all is ErrNoEncoder instead.
 //
@@ -94,6 +96,18 @@ func (ds *Dataset) hasBeenLossy() bool {
 		}
 	}
 	return isLossySyntax(ds.TransferSyntaxUID())
+}
+
+// refuseSecondLoss returns the refusal, ErrLossyNotAllowed to errors.Is,
+// when the pixel data has been through a lossy coding already and is about to
+// be coded lossily as name; prefix starts its text. Transcode and every lossy
+// Compress…InPlace method ask it, so that none of them adds a second loss.
+func (ds *Dataset) refuseSecondLoss(prefix, name string) error {
+	if !ds.hasBeenLossy() {
+		return nil
+	}
+	return lossyRefusal{fmt.Sprintf("%s: the pixel data has been through a lossy "+
+		"coding already, and is not coded again as %s, which would lose more", prefix, name)}
 }
 
 // Transcode returns a copy of the data set in targetSyntax, its pixel data
@@ -175,9 +189,10 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 		out.SetTransferSyntaxUID(targetSyntax)
 		return out, nil
 	}
-	if encoder.Loses(params) && ds.hasBeenLossy() {
-		return nil, lossyRefusal{fmt.Sprintf("transcode: the pixel data has been through a lossy "+
-			"coding already, and is not coded again as %s, which would lose more", encoder.Name)}
+	if encoder.Loses(params) {
+		if err := ds.refuseSecondLoss("transcode", encoder.Name); err != nil {
+			return nil, err
+		}
 	}
 
 	out := ds.Clone()

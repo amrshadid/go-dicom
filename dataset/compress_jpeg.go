@@ -37,6 +37,10 @@ const jpegBaselineSyntax = "1.2.840.10008.1.2.4.50"
 // different instance and needs its own (PS3.3 C.7.6.1.1.5); whether this is
 // such a copy is for the caller to say. An image already in this syntax is
 // left alone, and on an error nothing is changed.
+//
+// Pixel data that has been through a lossy coding already, which Lossy Image
+// Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
+// again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
 	return ds.compressJPEGBaseline(quality, false)
 }
@@ -70,6 +74,9 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample bool) error {
 	}
 	if ds.TransferSyntaxUID() == jpegBaselineSyntax {
 		return nil
+	}
+	if err := ds.refuseSecondLoss("compress", "JPEG Baseline"); err != nil {
+		return err
 	}
 
 	// The decoded image, described as decoded, on a copy when decoding is

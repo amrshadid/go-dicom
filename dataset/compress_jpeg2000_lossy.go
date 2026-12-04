@@ -39,6 +39,10 @@ const jpeg2000Syntax = "1.2.840.10008.1.2.4.91"
 // The SOP Instance UID is not changed: a lossy copy is a different instance,
 // and whether this is one is for the caller to say. An image already in this
 // syntax is left alone, and on an error nothing is changed.
+//
+// Pixel data that has been through a lossy coding already, which Lossy Image
+// Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
+// again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 	return ds.compressJPEG2000Lossy(jpeg2000Syntax, rate)
 }
@@ -82,6 +86,10 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 	}
 	if ds.TransferSyntaxUID() == syntax {
 		return nil
+	}
+	encoder, _ := PixelEncoderFor(syntax)
+	if err := ds.refuseSecondLoss("compress", encoder.Name); err != nil {
+		return err
 	}
 	ht := syntax == compress.HTJ2K
 

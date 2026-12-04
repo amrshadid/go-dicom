@@ -392,7 +392,9 @@ WHAT CHANGES:
   Lossy: Lossy Image Compression becomes 01, its ratio and method
   (ISO_10918_1, ISO_14495_1, ISO_15444_1 or ISO_15444_15) are added to any recorded, and the
   instance is given a new SOP Instance UID, since a lossy copy is a different
-  instance (PS3.3 C.7.6.1.1.5).
+  instance (PS3.3 C.7.6.1.1.5). Pixel data that has been through a lossy
+  coding already (Lossy Image Compression 01, or a lossy syntax) is refused:
+  a second loss is never added. A lossless syntax still takes it.
 
 EXAMPLES:
   go-dicom compress -syntax rle ct.dcm ct-rle.dcm

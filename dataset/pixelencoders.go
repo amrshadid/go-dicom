@@ -92,7 +92,9 @@ func (e noEncoderError) Is(target error) bool { return target == ErrNoEncoder }
 // EncodeInPlace codes ds's pixel data in the encoder's syntax, with the
 // field of params its Param names, exactly as calling the Compress…InPlace
 // method does. For a syntax with no coder it changes nothing and returns an
-// error that is ErrNoEncoder.
+// error that is ErrNoEncoder. A lossy coding of pixel data that has been
+// through a lossy coding already is refused, as those methods and Transcode
+// refuse it, with an error that is ErrLossyNotAllowed.
 func (e PixelEncoder) EncodeInPlace(ds *Dataset, params EncoderParams) error {
 	if e.encode == nil {
 		return noEncoderError{e.UID}
@@ -111,42 +113,48 @@ func (e PixelEncoder) Loses(params EncoderParams) bool {
 }
 
 // pixelEncoders is the table, lossless syntaxes first and in the order the
-// compress command has always listed them.
-var pixelEncoders = []PixelEncoder{
-	{rleLosslessSyntax, "RLE Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressRLELosslessInPlace() }},
-	{jpeglsLosslessSyntax, "JPEG-LS Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLSLosslessInPlace() }},
-	{compress.JPEGLSNearLossless, "JPEG-LS Near-Lossless", true, EncoderParamJPEGLSNear,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGLSNearLosslessInPlace(p.JPEGLSNear) }},
-	{compress.JPEG2000Lossless, "JPEG 2000 Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000LosslessInPlace() }},
-	{jpeg2000Syntax, "JPEG 2000", true, EncoderParamJPEG2000Rate,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000InPlace(p.JPEG2000Rate) }},
-	{compress.JPEG2000Part2MCLossless, "JPEG 2000 Part 2 Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000Part2LosslessInPlace() }},
-	{compress.JPEG2000Part2MC, "JPEG 2000 Part 2", true, EncoderParamJPEG2000Rate,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000Part2InPlace(p.JPEG2000Rate) }},
-	{compress.HTJ2KLossless, "HTJ2K Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessInPlace() }},
-	{compress.HTJ2KLosslessRPCL, "HTJ2K Lossless RPCL", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessRPCLInPlace() }},
-	{compress.HTJ2K, "HTJ2K", true, EncoderParamJPEG2000Rate,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressHTJ2KInPlace(p.JPEG2000Rate) }},
-	{compress.JPEGLosslessNonHierarch, "JPEG Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessInPlace() }},
-	{compress.JPEGLossless, "JPEG Lossless, Selection Value 1", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessSV1InPlace() }},
-	{compress.DeflatedImageFrameCompression, "Deflated Image Frame Compression", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressDeflatedImageFrameInPlace() }},
-	{compress.JPEGXLLossless, "JPEG XL Lossless", false, EncoderParamNone,
-		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGXLLosslessInPlace() }},
-	{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
-		func(ds *Dataset, p EncoderParams) error {
-			return ds.compressJPEGBaseline(p.JPEGQuality, p.JPEGChroma422)
-		}},
-	{compress.JPEGExtended, "JPEG Extended", true, EncoderParamJPEGQuality,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGExtendedInPlace(p.JPEGQuality) }},
+// compress command has always listed them. It is filled by init, not by its
+// declaration, because the lossy coders ask whether the pixel data has been
+// through a lossy coding, which is read from this table.
+var pixelEncoders []PixelEncoder
+
+func init() {
+	pixelEncoders = []PixelEncoder{
+		{rleLosslessSyntax, "RLE Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressRLELosslessInPlace() }},
+		{jpeglsLosslessSyntax, "JPEG-LS Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLSLosslessInPlace() }},
+		{compress.JPEGLSNearLossless, "JPEG-LS Near-Lossless", true, EncoderParamJPEGLSNear,
+			func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGLSNearLosslessInPlace(p.JPEGLSNear) }},
+		{compress.JPEG2000Lossless, "JPEG 2000 Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000LosslessInPlace() }},
+		{jpeg2000Syntax, "JPEG 2000", true, EncoderParamJPEG2000Rate,
+			func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000InPlace(p.JPEG2000Rate) }},
+		{compress.JPEG2000Part2MCLossless, "JPEG 2000 Part 2 Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000Part2LosslessInPlace() }},
+		{compress.JPEG2000Part2MC, "JPEG 2000 Part 2", true, EncoderParamJPEG2000Rate,
+			func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000Part2InPlace(p.JPEG2000Rate) }},
+		{compress.HTJ2KLossless, "HTJ2K Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessInPlace() }},
+		{compress.HTJ2KLosslessRPCL, "HTJ2K Lossless RPCL", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessRPCLInPlace() }},
+		{compress.HTJ2K, "HTJ2K", true, EncoderParamJPEG2000Rate,
+			func(ds *Dataset, p EncoderParams) error { return ds.CompressHTJ2KInPlace(p.JPEG2000Rate) }},
+		{compress.JPEGLosslessNonHierarch, "JPEG Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessInPlace() }},
+		{compress.JPEGLossless, "JPEG Lossless, Selection Value 1", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessSV1InPlace() }},
+		{compress.DeflatedImageFrameCompression, "Deflated Image Frame Compression", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressDeflatedImageFrameInPlace() }},
+		{compress.JPEGXLLossless, "JPEG XL Lossless", false, EncoderParamNone,
+			func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGXLLosslessInPlace() }},
+		{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
+			func(ds *Dataset, p EncoderParams) error {
+				return ds.compressJPEGBaseline(p.JPEGQuality, p.JPEGChroma422)
+			}},
+		{compress.JPEGExtended, "JPEG Extended", true, EncoderParamJPEGQuality,
+			func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGExtendedInPlace(p.JPEGQuality) }},
+	}
 }
 
 // PixelEncoders returns every transfer syntax this library writes pixel data
