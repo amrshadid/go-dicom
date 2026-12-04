@@ -138,9 +138,14 @@ func (s *SCP) sendOneGetSubOperation(ctx context.Context, assoc *Association,
 		return
 	}
 
-	// The instance travels on the presentation context negotiated for its own SOP
-	// Class, which may differ from the C-GET's.
-	subCtxID, ok := FindPresentationContextID(assoc.AcceptedContexts(), instClass)
+	// The instance travels on a presentation context negotiated for its own SOP
+	// Class, which may differ from the C-GET's. A requestor may have several
+	// accepted for the class, one per syntax (getscu proposes each image class
+	// in seven compressed syntaxes too), so the choice is storeContextFor's:
+	// the instance's own syntax, then an uncompressed one, never a map's
+	// random pick, which sent an uncompressed instance on a lossy JPEG 2000
+	// context it could not be coded in.
+	subCtxID, ok := storeContextFor(assoc.AcceptedContexts(), instClass, inst.TransferSyntaxUID())
 	if !ok {
 		s.log().Warn("C-GET sub-operation skipped: no accepted presentation context for %s", instClass)
 		counts.fail(instUID)

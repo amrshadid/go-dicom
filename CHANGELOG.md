@@ -108,6 +108,11 @@ listed under Changed. Nothing in the format of `show --json` changes.
   instead of sending an empty one.
 - **UPS N-GET** returns only the attributes named in its Attribute
   Identifier List.
+- **C-GET sub-operations** go on the context of the instance's own syntax,
+  or an uncompressed one, when the requestor has several accepted for its
+  class. The choice was random, so an uncompressed instance was sometimes
+  put on a lossy JPEG 2000 context it could not be coded in, and the C-GET
+  failed with A702.
 - **Waveforms** read from a file: `GetWaveforms` reads the Waveform
   Module's attributes, and channel labels and units come from the file.
 - **`show file::Sequence`** prints the sequence's items.
