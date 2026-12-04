@@ -131,6 +131,73 @@ func (t searchTarget) returned() []tag.Tag {
 	return tags
 }
 
+// all lists the attributes includefield=all asks for at the target: those
+// returned by default, and the further attributes of the same levels in
+// allStudyAttributes, allSeriesAttributes and allInstanceAttributes.
+func (t searchTarget) all() []tag.Tag {
+	tags := t.returned()
+	if t.study == "" || t.level == levelStudy {
+		tags = append(tags, allStudyAttributes...)
+	}
+	if t.level != levelStudy && (t.series == "" || t.level == levelSeries) {
+		tags = append(tags, allSeriesAttributes...)
+	}
+	if t.level == levelInstance {
+		tags = append(tags, allInstanceAttributes...)
+	}
+	return tags
+}
+
+// The attributes of each level that includefield=all asks for beyond the
+// defaults: the Patient and Study, Series and Composite Object Instance
+// level keys of the Study Root model (PS3.4 C.6.2.1) and the attributes of
+// the General Series and General Image modules a viewer most often lists.
+// Sequences are left out: asked for empty, a sequence is matched by
+// universal matching and an archive may return every item it holds.
+var (
+	allStudyAttributes = []tag.Tag{
+		tag.New(0x0008, 0x0062), // SOPClassesInStudy
+		tag.New(0x0008, 0x1030), // StudyDescription
+		tag.New(0x0008, 0x1060), // NameOfPhysiciansReadingStudy
+		tag.New(0x0008, 0x1080), // AdmittingDiagnosesDescription
+		tag.New(0x0010, 0x0021), // IssuerOfPatientID
+		tag.New(0x0010, 0x0032), // PatientBirthTime
+		tag.New(0x0010, 0x1001), // OtherPatientNames
+		tag.New(0x0010, 0x1010), // PatientAge
+		tag.New(0x0010, 0x1020), // PatientSize
+		tag.New(0x0010, 0x1030), // PatientWeight
+		tag.New(0x0010, 0x2160), // EthnicGroup
+		tag.New(0x0010, 0x2180), // Occupation
+		tag.New(0x0010, 0x21B0), // AdditionalPatientHistory
+		tag.New(0x0010, 0x4000), // PatientComments
+	}
+	allSeriesAttributes = []tag.Tag{
+		tag.New(0x0008, 0x0021), // SeriesDate
+		tag.New(0x0008, 0x0031), // SeriesTime
+		tag.New(0x0008, 0x0070), // Manufacturer
+		tag.New(0x0008, 0x0080), // InstitutionName
+		tag.New(0x0008, 0x1010), // StationName
+		tag.New(0x0008, 0x1040), // InstitutionalDepartmentName
+		tag.New(0x0008, 0x1050), // PerformingPhysicianName
+		tag.New(0x0008, 0x1070), // OperatorsName
+		tag.New(0x0008, 0x1090), // ManufacturerModelName
+		tag.New(0x0018, 0x0015), // BodyPartExamined
+		tag.New(0x0018, 0x1030), // ProtocolName
+		tag.New(0x0020, 0x0060), // Laterality
+	}
+	allInstanceAttributes = []tag.Tag{
+		tag.New(0x0008, 0x0008), // ImageType
+		tag.New(0x0008, 0x0022), // AcquisitionDate
+		tag.New(0x0008, 0x0023), // ContentDate
+		tag.New(0x0008, 0x0032), // AcquisitionTime
+		tag.New(0x0008, 0x0033), // ContentTime
+		tag.New(0x0020, 0x4000), // ImageComments
+		tag.New(0x0028, 0x0002), // SamplesPerPixel
+		tag.New(0x0028, 0x0004), // PhotometricInterpretation
+		tag.New(0x0028, 0x0101), // BitsStored
+	}
+)
+
 // paging is the part of the results a search asks for.
 type paging struct {
 	// offset is how many results to skip, and limit how many to return at
@@ -237,9 +304,17 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 
 	for _, field := range include {
 		field = strings.TrimSpace(field)
-		// "all" asks for every attribute the archive holds for the level.
-		// The defaults are what it is known to hold.
-		if field == "" || strings.EqualFold(field, "all") {
+		if field == "" {
+			continue
+		}
+		// "all" asks for every attribute the archive holds for the levels
+		// the search returns (PS3.18 8.3.4.3). An identifier cannot say
+		// "everything", so it names the attributes of those levels, and the
+		// archive answers with the ones it holds.
+		if strings.EqualFold(field, "all") {
+			for _, t := range t.all() {
+				setAttribute(identifier, []tag.Tag{t}, "")
+			}
 			continue
 		}
 		path, err := attributePath(field)
