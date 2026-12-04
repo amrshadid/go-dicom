@@ -53,7 +53,8 @@
   --color-fd-accent-foreground: #141414;
   --color-fd-ring: #c8201a;
 
-  --font-sans: var(--font-archivo), 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: var(--font-plex-sans), 'Helvetica Neue', Arial, sans-serif;
+  --font-display: var(--font-archivo), 'Helvetica Neue', Arial, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, Menlo, monospace;
 
   /* Square corners everywhere, as on the sheets. */
@@ -107,6 +108,7 @@ body {
 h1,
 h2,
 .prose :where(h1, h2, h3) {
+  font-family: var(--font-display);
   font-stretch: 112%;
   letter-spacing: -0.01em;
 }
@@ -180,6 +182,7 @@ h2,
 /* The wordmark, cut along section line A-A: solid above, hatched below. */
 .wordmark {
   position: relative;
+  font-family: var(--font-display);
   font-weight: 900;
   font-stretch: 125%;
   line-height: 1.15;
@@ -284,8 +287,17 @@ figure.shiki {
   box-shadow: 4px 4px 0 var(--ink);
 }
 .prose :where(code):not(:where(pre *, .not-prose *)) {
-  border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   background: var(--ground);
+  font-size: 0.875em;
+  padding: 0.05em 0.3em;
+}
+
+/* Running text at a readable measure: about 75 characters a line. Tables,
+   code, diagrams and callouts keep the page's full width. */
+.prose > :where(p, ul, ol, blockquote, dl),
+#nd-page > p {
+  max-width: 66ch;
 }
 
 /* Callouts: a square ruled box with a solid bar in the sheets' colors:
@@ -424,7 +436,7 @@ figure.shiki .fd-scroll-container {
   width: 100%;
 }
 .prose :where(table) {
-  font-size: 0.85em;
+  font-size: 0.9375em;
 }
 .prose :where(td, th) {
   padding-inline: 0.6rem;

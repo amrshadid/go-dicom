@@ -1,4 +1,4 @@
-import { Archivo, IBM_Plex_Mono } from 'next/font/google';
+import { Archivo, IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
 import type { Metadata, Viewport } from 'next';
 import { Provider } from '@/components/provider';
 import { siteDescription, siteOrigin, siteUrl } from '@/lib/shared';
@@ -6,11 +6,19 @@ import './global.css';
 import { PrereleaseBanner } from '@/components/prerelease-banner';
 
 // The faces of shadid.dev and its games: Archivo (with its width axis, for
-// the wide headings) and IBM Plex Mono for labels and code.
+// the wide headings) and IBM Plex Mono for labels and code. Running text is
+// IBM Plex Sans: Archivo is a display face and tires the eye in paragraphs.
 const archivo = Archivo({
   subsets: ['latin'],
   axes: ['wdth'],
   variable: '--font-archivo',
+});
+
+const plexSans = IBM_Plex_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  style: ['normal', 'italic'],
+  variable: '--font-plex-sans',
 });
 
 const plexMono = IBM_Plex_Mono({
@@ -75,7 +83,7 @@ export const viewport: Viewport = {
 
 export default function Layout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en" className={`${archivo.variable} ${plexMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${archivo.variable} ${plexSans.variable} ${plexMono.variable}`} suppressHydrationWarning>
       <body className="flex flex-col min-h-screen">
         <Provider>
           <PrereleaseBanner />
