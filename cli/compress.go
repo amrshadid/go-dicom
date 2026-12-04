@@ -235,7 +235,7 @@ func (cc *CompressCommand) Name() string { return "compress" }
 
 // Description returns the command description.
 func (cc *CompressCommand) Description() string {
-	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG or Deflated Image Frame"
+	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame"
 }
 
 // AddFlags adds command flags to the flag set.
@@ -476,8 +476,8 @@ USAGE:
 
   Decodes the pixel data of a compressed file, in any syntax this tool
   reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000, HTJ2K,
-  Deflated Image Frame Compression), and writes it as Explicit VR Little
-  Endian.
+  JPEG XL, Deflated Image Frame Compression), and writes it as Explicit VR
+  Little Endian.
 
 OPTIONS:
   -in-place   Write over the input, through a new file renamed over it.

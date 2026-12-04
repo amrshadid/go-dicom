@@ -16,6 +16,14 @@ func helpText(t *testing.T, binary, command string) string {
 	return string(out)
 }
 
+// TestDecompressHelpNamesJPEGXL: decompress decodes JPEG XL, and its help
+// says so.
+func TestDecompressHelpNamesJPEGXL(t *testing.T) {
+	if help := helpText(t, buildCLI(t), "decompress"); !strings.Contains(help, "JPEG XL") {
+		t.Errorf("decompress -h does not name JPEG XL:\n%s", help)
+	}
+}
+
 // TestHelpRepeatsNoParagraph: no command's -h prints a paragraph of two
 // lines or more twice. validate's printed one three times.
 func TestHelpRepeatsNoParagraph(t *testing.T) {
