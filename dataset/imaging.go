@@ -19,17 +19,25 @@ type WindowingParams struct {
 // the first values of Window Center (0028,1050) and Window Width
 // (0028,1051), rounded to whole numbers.
 //
-// A data set that gives no usable window, both values present and the width
-// at least 1, returns the zero WindowingParams. Width 0 is no window, since a
-// window is at least 1 wide (PS3.3 C.11.2.1.2), so a caller tells "no window"
-// by it and chooses its own, such as the full range of the data. It used to
-// return Center 40, Width 400, a CT soft-tissue window, which was not in the
-// data set and was wrong for anything but CT. The result is never nil.
+// A data set that gives no usable window (both values present and the width
+// at least 1, PS3.3 C.11.2.1.2) gets Center 40, Width 400, a CT soft-tissue
+// window, as it always has: callers divide by the width. That window is not
+// in the data set and suits nothing but CT, so to tell whether the data set
+// has a window of its own, look for Window Width (0028,1051) itself. The
+// result is never nil.
 func (ds *Dataset) GetWindowingParameters() *WindowingParams {
+	if params := ds.ownWindow(); params != nil {
+		return params
+	}
+	return &WindowingParams{Center: 40, Width: 400}
+}
+
+// ownWindow is the data set's own window, or nil when it gives no usable one.
+func (ds *Dataset) ownWindow() *WindowingParams {
 	center, okCenter := ds.firstWindowValue(tag.New(0x0028, 0x1050))
 	width, okWidth := ds.firstWindowValue(tag.New(0x0028, 0x1051))
 	if !okCenter || !okWidth || width < 1 {
-		return &WindowingParams{}
+		return nil
 	}
 	return &WindowingParams{Center: center, Width: width}
 }
@@ -55,12 +63,10 @@ func (ds *Dataset) firstWindowValue(t tag.Tag) (int32, bool) {
 
 // windowingOrDefault is the data set's window, or Center 40, Width 400 when it
 // gives none: the window ApplyWindowingWithParams and the VOI fallbacks have
-// always used then.
+// always used then. It is GetWindowingParameters, under the name its callers
+// here read best by.
 func (ds *Dataset) windowingOrDefault() *WindowingParams {
-	if params := ds.GetWindowingParameters(); params.Width > 0 {
-		return params
-	}
-	return &WindowingParams{Center: 40, Width: 400}
+	return ds.GetWindowingParameters()
 }
 
 // ApplyWindowing applies window/level transformation to 16-bit pixel data.

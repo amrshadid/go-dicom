@@ -36,20 +36,21 @@ func TestGetWindowingParametersDefault(t *testing.T) {
 	ds := dataset.NewDataset()
 
 	params := ds.GetWindowingParameters()
-	if params == nil || *params != (dataset.WindowingParams{}) {
-		t.Errorf("no window: %+v, want the zero WindowingParams", params)
+	def := dataset.WindowingParams{Center: 40, Width: 400}
+	if params == nil || *params != def {
+		t.Errorf("no window: %+v, want the default %+v", params, def)
 	}
 
 	for _, c := range []struct {
 		center, width string
 		want          dataset.WindowingParams
 	}{
-		{"40", "400", dataset.WindowingParams{Center: 40, Width: 400}},
+		{"50", "350", dataset.WindowingParams{Center: 50, Width: 350}},
 		{"-600.4\\40 ", "1500.6\\400", dataset.WindowingParams{Center: -600, Width: 1501}},
-		{"40", "", dataset.WindowingParams{}},
-		{"", "400", dataset.WindowingParams{}},
-		{"40", "0", dataset.WindowingParams{}},
-		{"x", "400", dataset.WindowingParams{}},
+		{"40", "", def},
+		{"", "400", def},
+		{"40", "0", def},
+		{"x", "400", def},
 	} {
 		ds := dataset.NewDataset()
 		if c.center != "" {
