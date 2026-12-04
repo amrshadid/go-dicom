@@ -36,7 +36,7 @@ func TestWaveformModuleItemIsRead(t *testing.T) {
 		0x003A0208: sq(0x003A0208, codeItem("5.6.3-9-1", "Lead I (Einthoven)")),
 		0x003A0211: sq(0x003A0211, codeItem("uV", "microvolt")),
 	}
-	labelled := map[uint32]*dataelem.DataElement{
+	labeledChannel := map[uint32]*dataelem.DataElement{
 		0x003A0203: dataelem.NewDataElement(0x003A0203, dataelem.SH, []byte("RESP ")),
 	}
 	item := map[uint32]*dataelem.DataElement{
@@ -45,7 +45,7 @@ func TestWaveformModuleItemIsRead(t *testing.T) {
 		0x003A0010: dataelem.NewDataElement(0x003A0010, dataelem.UL, le.AppendUint32(nil, 3)),
 		0x003A001A: dataelem.NewDataElement(0x003A001A, dataelem.DS, []byte("500 ")),
 		0x003A0020: dataelem.NewDataElement(0x003A0020, dataelem.SH, []byte("RHYTHM")),
-		0x003A0200: sq(0x003A0200, lead, labelled),
+		0x003A0200: sq(0x003A0200, lead, labeledChannel),
 		0x54001004: dataelem.NewDataElement(0x54001004, dataelem.US, le.AppendUint16(nil, 16)),
 		0x54001006: dataelem.NewDataElement(0x54001006, dataelem.CS, []byte("SS")),
 		0x54001010: dataelem.NewDataElement(0x54001010, dataelem.OW, data),
