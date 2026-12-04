@@ -920,6 +920,10 @@ func sortedKeys(states map[[4]int]*precinctState) [][4]int {
 
 // ReadTilePacketsForTest exposes ReadTilePackets to tests in this package that
 // need to drive it with a modified codestream.
+//
+// Deprecated: for tests only. It is exported because the tests that use it
+// are in the external test package, and is not part of the package's API: it
+// may change or go in a later major version.
 func ReadTilePacketsForTest(c *Codestream, tile int) (*TileData, error) {
 	return c.ReadTilePackets(tile)
 }
