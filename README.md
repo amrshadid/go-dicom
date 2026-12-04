@@ -1,7 +1,7 @@
 # go-dicom
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/amrshadid/go-dicom.svg)](https://pkg.go.dev/github.com/amrshadid/go-dicom)
-[![Docs](https://img.shields.io/badge/docs-amrshadid.github.io%2Fgo--dicom-blue)](https://amrshadid.github.io/go-dicom/)
+[![Docs](https://img.shields.io/badge/docs-go--dicom.shadid.dev-blue)](https://go-dicom.shadid.dev/)
 [![Tests](https://github.com/amrshadid/go-dicom/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/amrshadid/go-dicom/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/amrshadid/go-dicom?sort=semver)](https://github.com/amrshadid/go-dicom/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/amrshadid/go-dicom)](https://go.dev/dl/)
