@@ -246,7 +246,7 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 
 	// Add tail escape if the last encoding requires it and has not already.
 	if RequiresTailEscape(currentEncoding) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) &&
-		!(ir13 && bytes.HasSuffix(result, jisRomanEscape)) {
+		(!ir13 || !bytes.HasSuffix(result, jisRomanEscape)) {
 		result = append(result, GetReturnToASCIIEscape()...)
 	}
 
