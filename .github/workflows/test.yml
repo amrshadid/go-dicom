@@ -9,6 +9,15 @@ name: Tests and Quality Checks
 # all, so a stack of them could only be reviewed by pointing every one at
 # develop and reading four overlapping diffs. One stage per pull request is
 # worth more than the runner minutes.
+#
+# The heavy checks belong to develop. Everything reaches main through a
+# develop -> main pull request (branch-policy.yml), and develop has already
+# passed every job below on the same code; running them again for the release
+# only repeats them and holds the release behind runner capacity. So a pull
+# request into main, and the push its merge makes, run one light job (Release
+# check: build, vet, formatting, the unit tests once on Linux), and the heavy
+# jobs are skipped there. "CI Passed", the check both rulesets require, accepts
+# whichever set this run was meant to have.
 on:
   push:
     branches: [ main, develop ]
@@ -20,6 +29,7 @@ permissions:
 jobs:
   test:
     name: Test - ${{ matrix.os }} - Go ${{ matrix.go-version }}
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -65,6 +75,7 @@ jobs:
   # 64 bits.
   test-32bit:
     name: Test - linux/386 and linux/arm
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -127,6 +138,7 @@ jobs:
 
   network-integration:
     name: Network Integration Tests - ${{ matrix.os }} - Go ${{ matrix.go-version }}
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -152,6 +164,7 @@ jobs:
 
   fuzz:
     name: Fuzz - parsers of untrusted input
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -224,6 +237,7 @@ jobs:
 
   interop:
     name: Interoperability - pynetdicom and dcmtk
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     # A DICOMweb server that is not this library, for the client's commands
     # (#285). Orthanc 1.13.0 with its DICOMweb plugin 1.24, pinned by digest:
@@ -495,6 +509,7 @@ jobs:
 
   lint:
     name: Lint - golangci-lint
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -522,6 +537,7 @@ jobs:
 
   build:
     name: Build CLI
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -554,6 +570,7 @@ jobs:
 
   module-check:
     name: Module Validation
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -625,6 +642,7 @@ jobs:
 
   docs:
     name: Documentation Check
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -689,6 +707,37 @@ jobs:
   # renamed — the rule keeps waiting for a check that no longer runs, or worse,
   # passes because nothing reported. One gate that depends on everything else
   # moves that list into this file, where it is reviewed with the code.
+  release-check:
+    name: Release check
+    runs-on: ubuntu-latest
+    if: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+
+      - name: Build
+        run: go build ./... && go build -o go-dicom . && ./go-dicom -v
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Unit tests
+        run: go test ./...
+
   ci-passed:
     name: CI Passed
     runs-on: ubuntu-latest
@@ -703,18 +752,35 @@ jobs:
       - build
       - module-check
       - docs
+      - release-check
     steps:
       # `needs` alone does not fail this job when a dependency fails, because
       # `if: always()` runs it regardless — that is deliberate, so a skipped or
       # cancelled dependency is reported here rather than leaving the required
       # check pending forever. The results are inspected explicitly instead.
       - name: Verify every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          # The release check runs instead of the heavy jobs on the way to
+          # main, and is skipped everywhere else; see the note at the top.
+          RELEASE: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
         run: |
-          results='${{ toJSON(needs) }}'
-          echo "$results"
-          failed=$(echo "$results" | grep -c '"result": "\(failure\|cancelled\|skipped\)"' || true)
-          if [ "$failed" -ne 0 ]; then
-            echo "::error::$failed required job(s) did not succeed."
+          echo "$RESULTS"
+          bad=0
+          for job in $(echo "$RESULTS" | jq -r 'keys[]'); do
+            result=$(echo "$RESULTS" | jq -r --arg j "$job" '.[$j].result')
+            if [ "$RELEASE" = "true" ]; then
+              if [ "$job" = "release-check" ]; then want=success; else want=skipped; fi
+            else
+              if [ "$job" = "release-check" ]; then want=skipped; else want=success; fi
+            fi
+            if [ "$result" != "$want" ]; then
+              echo "::error::$job: $result (expected $want)"
+              bad=$((bad + 1))
+            fi
+          done
+          if [ "$bad" -ne 0 ]; then
+            echo "::error::$bad required job(s) did not finish as expected."
             exit 1
           fi
           echo "All required jobs succeeded."
