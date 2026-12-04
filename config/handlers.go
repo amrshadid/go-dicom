@@ -33,6 +33,9 @@ import (
 //	func (h *JPEGHandler) NeedsRGBConversion(ds interface{}) bool {
 //	    return false
 //	}
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; see [RegisterPixelDataHandler].
 type PixelDataHandler interface {
 	// Name returns a human-readable name for this handler.
 	// Example: "JPEG Baseline Handler", "RLE Handler", "JPEG-LS Handler"
@@ -95,6 +98,10 @@ var (
 //
 // Parameters:
 //   - handler: the handler to register
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; pixel data is decoded by the codecs package dataset chooses from
+// the transfer syntax.
 func RegisterPixelDataHandler(handler PixelDataHandler) {
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
@@ -112,6 +119,10 @@ func RegisterPixelDataHandler(handler PixelDataHandler) {
 //	        fmt.Printf("Handler %s supports this transfer syntax\n", h.Name())
 //	    }
 //	}
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; pixel data is decoded by the codecs package dataset chooses from
+// the transfer syntax.
 func GetPixelDataHandlers() []PixelDataHandler {
 	handlersMu.RLock()
 	defer handlersMu.RUnlock()
@@ -133,6 +144,10 @@ func GetPixelDataHandlers() []PixelDataHandler {
 //
 // Parameters:
 //   - handlers: the new list of handlers (can be empty to clear all handlers)
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; pixel data is decoded by the codecs package dataset chooses from
+// the transfer syntax.
 func SetPixelDataHandlers(handlers []PixelDataHandler) {
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
@@ -143,6 +158,10 @@ func SetPixelDataHandlers(handlers []PixelDataHandler) {
 
 // ClearPixelDataHandlers removes all registered handlers.
 // This is primarily useful for testing.
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; pixel data is decoded by the codecs package dataset chooses from
+// the transfer syntax.
 func ClearPixelDataHandlers() {
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
@@ -161,6 +180,10 @@ func ClearPixelDataHandlers() {
 //	if handler != nil {
 //	    fmt.Printf("Found handler: %s\n", handler.Name())
 //	}
+//
+// Deprecated: nothing in the library consults the pixel data handler
+// registry; pixel data is decoded by the codecs package dataset chooses from
+// the transfer syntax.
 func FindPixelDataHandler(transferSyntaxUID string) PixelDataHandler {
 	handlersMu.RLock()
 	defer handlersMu.RUnlock()

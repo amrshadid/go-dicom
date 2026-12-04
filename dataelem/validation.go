@@ -225,6 +225,9 @@ func validateVMString(vmSpec string, actualVM int) error {
 
 // ShouldUseNoneAsEmptyTextVR checks the config for whether None should be used
 // as the empty value for text VRs instead of empty string.
+//
+// Deprecated: nothing in the library calls ShouldUseNoneAsEmptyTextVR, and config.UseNoneAsEmptyTextVR
+// changes no behavior.
 func ShouldUseNoneAsEmptyTextVR() bool {
 	settings := config.Get()
 	return settings.GetUseNoneAsEmptyTextVR()
@@ -232,6 +235,9 @@ func ShouldUseNoneAsEmptyTextVR() bool {
 
 // ShouldApplyJ2KCorrections checks the config for whether JPEG 2000
 // compression corrections should be applied during processing.
+//
+// Deprecated: nothing in the library calls ShouldApplyJ2KCorrections, and config.ApplyJ2KCorrections
+// changes no behavior.
 func ShouldApplyJ2KCorrections() bool {
 	settings := config.Get()
 	return settings.GetApplyJ2KCorrections()
