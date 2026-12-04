@@ -3,10 +3,12 @@ package dataset_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // TestInPlaceCodersRefuseASecondLoss: the Compress…InPlace methods and
@@ -68,5 +70,64 @@ func TestInPlaceCodersRefuseASecondLoss(t *testing.T) {
 	// NEAR 0 is lossless, and allowed.
 	if err := decoded.Clone().CompressJPEGLSNearLosslessInPlace(0); err != nil {
 		t.Errorf("JPEG-LS Near-Lossless at NEAR 0 on lossy pixels: %v", err)
+	}
+}
+
+// TestEncodeInPlaceAllowsAFurtherLossWhenAsked: a lossy image decoded,
+// changed and coded again in its own syntax, as blanking burned-in text
+// does (PS3.15 E.1), is coded when EncoderParams.AllowFurtherLoss is set.
+// The result keeps Lossy Image Compression 01 and lists both codings in
+// Lossy Image Compression Ratio and Method, the earlier one first (PS3.3
+// C.7.6.1.1.5). Without the field the same call is refused.
+func TestEncodeInPlaceAllowsAFurtherLossWhenAsked(t *testing.T) {
+	ds, _ := nativeImage(32, 32, 1, 1, 8, 8, false, "MONOCHROME2", 0)
+	rate := compress.JPEG2000Rate{Ratio: 5}
+	params := dataset.EncoderParams{JPEGQuality: 90, JPEGLSNear: 2, JPEG2000Rate: rate}
+	method := map[string]string{
+		"1.2.840.10008.1.2.4.50": "ISO_10918_1",
+		"1.2.840.10008.1.2.4.51": "ISO_10918_1",
+		"1.2.840.10008.1.2.4.81": "ISO_14495_1",
+		compress.JPEG2000Lossy:   "ISO_15444_1",
+		compress.JPEG2000Part2MC: "ISO_15444_1",
+		compress.HTJ2K:           "ISO_15444_15",
+	}
+	for _, e := range dataset.PixelEncoders() {
+		if !e.Loses(params) {
+			continue
+		}
+		want, ok := method[e.UID]
+		if !ok {
+			t.Errorf("%s: no expected method in this test", e.Name)
+			continue
+		}
+		// The first loss, then decoded as a de-identifier decodes it.
+		d := ds.Clone()
+		if err := e.EncodeInPlace(d, params); err != nil {
+			t.Fatalf("%s, first coding: %v", e.Name, err)
+		}
+		if err := d.DecompressInPlace(); err != nil {
+			t.Fatalf("%s, decoding: %v", e.Name, err)
+		}
+		if err := e.EncodeInPlace(d.Clone(), params); !errors.Is(err, dataset.ErrLossyNotAllowed) {
+			t.Errorf("%s without AllowFurtherLoss: %v, want ErrLossyNotAllowed", e.Name, err)
+		}
+		allow := params
+		allow.AllowFurtherLoss = true
+		if err := e.EncodeInPlace(d, allow); err != nil {
+			t.Errorf("%s with AllowFurtherLoss: %v", e.Name, err)
+			continue
+		}
+		if d.TransferSyntaxUID() != e.UID {
+			t.Errorf("%s: syntax %s after the second coding", e.Name, d.TransferSyntaxUID())
+		}
+		if got := textValue(t, d, tag.New(0x0028, 0x2110)); got != "01" {
+			t.Errorf("%s: Lossy Image Compression %q, want 01", e.Name, got)
+		}
+		if got := textValue(t, d, tag.New(0x0028, 0x2114)); got != want+`\`+want {
+			t.Errorf("%s: Lossy Image Compression Method %q, want both codings", e.Name, got)
+		}
+		if ratios := strings.Split(textValue(t, d, tag.New(0x0028, 0x2112)), `\`); len(ratios) != 2 {
+			t.Errorf("%s: Lossy Image Compression Ratio %v, want two values", e.Name, ratios)
+		}
 	}
 }

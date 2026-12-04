@@ -9,13 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.12.1] - 2026-12-04
 
-A patch release: the documentation now says what the code does, and the
-bugs a review of it found are fixed. Nothing exported is removed or
-renamed; settings and helpers that do nothing are marked `Deprecated:` and
-kept. The behavior changes a program could notice are listed under Changed.
-Nothing in the format of `show --json` changes.
+A patch release: the documentation now says what the code does, and the bugs
+a review of it found are fixed. Nothing exported is removed or renamed, and
+one field is added; settings and helpers that do nothing are marked
+`Deprecated:` and kept. The behavior changes a program could notice are
+listed under Changed. Nothing in the format of `show --json` changes.
 
 ### Added
+- **`EncoderParams.AllowFurtherLoss`** lets `PixelEncoder.EncodeInPlace`
+  code lossily again pixels that are lossy already, for a caller that means
+  the second loss: burned-in text blanked (PS3.15 E.1) and the image coded
+  again in its own syntax. Lossy Image Compression stays `01`, and the new
+  coding's ratio and method follow the earlier ones (PS3.3 C.7.6.1.1.5).
 - **`-bind`** on `echoscp`, `storescp`, `qrscp` and `wlmscp` names the
   address the server listens on (IPv4 or IPv6). Without it they listen on
   every interface, as before.
@@ -54,8 +59,9 @@ Nothing in the format of `show --json` changes.
 - **Lossy pixels are not coded lossily again** outside `Transcode`:
   `compress`, the lossy `Compress...InPlace` methods and
   `PixelEncoder.EncodeInPlace` refuse such pixel data with
-  `ErrLossyNotAllowed`, as `Transcode` already did. Lossless coding of them
-  is unchanged.
+  `ErrLossyNotAllowed`, as `Transcode` already did, unless
+  `EncoderParams.AllowFurtherLoss` is set. Lossless coding of them is
+  unchanged.
 - **`convert`** writes gzip (`--compress` wrote zlib, which no NIfTI tool
   opens as `.nii.gz`), writes a name ending in `.gz` gzipped, and without
   `--format` takes the format from the output's extension (`.json`, `.csv`,

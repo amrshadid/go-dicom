@@ -51,6 +51,11 @@ const jpegExtendedSyntax = "1.2.840.10008.1.2.4.51"
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
+	return ds.compressJPEGExtended(quality, false)
+}
+
+// compressJPEGExtended is CompressJPEGExtendedInPlace; allowFurtherLoss is EncoderParams'.
+func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -62,7 +67,7 @@ func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
 	if ds.TransferSyntaxUID() == jpegExtendedSyntax {
 		return nil
 	}
-	if err := ds.refuseSecondLoss("compress", "JPEG Extended"); err != nil {
+	if err := ds.refuseSecondLoss("compress", "JPEG Extended", allowFurtherLoss); err != nil {
 		return err
 	}
 

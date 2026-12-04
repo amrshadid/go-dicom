@@ -46,6 +46,11 @@ const jpeglsNearLosslessSyntax = "1.2.840.10008.1.2.4.81"
 // to errors.Is, as Transcode's is. At near 0 the coding is lossless and
 // allowed.
 func (ds *Dataset) CompressJPEGLSNearLosslessInPlace(near int) error {
+	return ds.compressJPEGLSNear(near, false)
+}
+
+// compressJPEGLSNear is CompressJPEGLSNearLosslessInPlace; allowFurtherLoss is EncoderParams'.
+func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 	if near < 0 || near > 255 {
 		return fmt.Errorf("compress: NEAR %d; it runs from 0 to 255", near)
 	}
@@ -58,7 +63,7 @@ func (ds *Dataset) CompressJPEGLSNearLosslessInPlace(near int) error {
 		return nil
 	}
 	if near > 0 {
-		if err := ds.refuseSecondLoss("compress", "JPEG-LS Near-Lossless"); err != nil {
+		if err := ds.refuseSecondLoss("compress", "JPEG-LS Near-Lossless", allowFurtherLoss); err != nil {
 			return err
 		}
 	}

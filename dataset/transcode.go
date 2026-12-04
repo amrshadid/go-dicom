@@ -39,9 +39,15 @@ type TranscodeOptions struct {
 	JPEG2000Rate compress.JPEG2000Rate
 }
 
-// encoderParams are the options as a coder takes them.
+// encoderParams are the options as a coder takes them. AllowFurtherLoss
+// stays false: Transcode never adds a second loss.
 func (o TranscodeOptions) encoderParams() EncoderParams {
-	return EncoderParams(o)
+	return EncoderParams{
+		JPEGQuality:   o.JPEGQuality,
+		JPEGChroma422: o.JPEGChroma422,
+		JPEGLSNear:    o.JPEGLSNear,
+		JPEG2000Rate:  o.JPEG2000Rate,
+	}
 }
 
 // ErrLossyNotAllowed is what Transcode reports, through errors.Is, when the
@@ -102,8 +108,11 @@ func (ds *Dataset) hasBeenLossy() bool {
 // when the pixel data has been through a lossy coding already and is about to
 // be coded lossily as name; prefix starts its text. Transcode and every lossy
 // Compress…InPlace method ask it, so that none of them adds a second loss.
-func (ds *Dataset) refuseSecondLoss(prefix, name string) error {
-	if !ds.hasBeenLossy() {
+//
+// allowed is EncoderParams.AllowFurtherLoss: the caller means the second
+// loss, and nothing is refused.
+func (ds *Dataset) refuseSecondLoss(prefix, name string, allowed bool) error {
+	if allowed || !ds.hasBeenLossy() {
 		return nil
 	}
 	return lossyRefusal{fmt.Sprintf("%s: the pixel data has been through a lossy "+
@@ -190,7 +199,7 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 		return out, nil
 	}
 	if encoder.Loses(params) {
-		if err := ds.refuseSecondLoss("transcode", encoder.Name); err != nil {
+		if err := ds.refuseSecondLoss("transcode", encoder.Name, false); err != nil {
 			return nil, err
 		}
 	}
