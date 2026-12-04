@@ -48,7 +48,7 @@
 //
 // ## FileWriter
 //
-// Concrete implementation of Writer interface. Manages writing to an io.ReadWriteSeeker
+// Concrete implementation of Writer interface. Manages writing to an io.WriteSeeker
 // with configurable byte order. Uses sync.RWMutex for thread-safe position tracking.
 //
 // ## BufferPool
@@ -77,9 +77,9 @@
 //	    if err != nil {
 //	        log.Fatal(err)
 //	    }
-//	    defer file.Close()
 //
-//	    // Create reader with little-endian byte order
+//	    // Create reader with little-endian byte order. Closing the reader
+//	    // closes the file, which is an io.Closer.
 //	    reader := filebase.NewFileReader(file)
 //	    defer reader.Close()
 //
@@ -101,17 +101,20 @@
 // ## Writing Binary Data
 //
 //	import (
-//	    "bytes"
 //	    "log"
+//	    "os"
 //	    "github.com/amrshadid/go-dicom/filebase"
 //	)
 //
 //	func main() {
-//	    buf := &bytes.Buffer{}
-//	    rws := &readWriteSeeker{Buffer: buf}
+//	    // Any io.WriteSeeker will do; an *os.File is one.
+//	    file, err := os.Create("data.bin")
+//	    if err != nil {
+//	        log.Fatal(err)
+//	    }
 //
-//	    // Create writer
-//	    writer := filebase.NewFileWriter(rws)
+//	    // Create writer; closing it closes the file.
+//	    writer := filebase.NewFileWriter(file)
 //	    defer writer.Close()
 //
 //	    // Write single byte
@@ -166,7 +169,6 @@
 // Use buffer pool to reduce allocation overhead:
 //
 //	pool := filebase.NewBufferPool(1024)
-//	defer pool.Close()
 //
 //	// Get buffer from pool
 //	buf := pool.Get()
@@ -175,19 +177,25 @@
 //	// Use buffer...
 //	copy(buf, data)
 //
-// ## Thread-Safe Reading
+// ## Concurrent Use
 //
-// Multiple goroutines can safely read different parts of file:
-//
-//	reader := filebase.NewFileReader(file)
+// Each method locks the reader, so calls from several goroutines do not
+// corrupt it. A Seek followed by a read is two calls, though, and another
+// goroutine's Seek can come between them; to read different parts of a file
+// at once, give each goroutine its own reader:
 //
 //	go func() {
-//	    reader.Seek(0, 0)
+//	    f, _ := os.Open("data.bin")
+//	    reader := filebase.NewFileReader(f)
+//	    defer reader.Close()
 //	    reader.ReadBytes(make([]byte, 100))
 //	}()
 //
 //	go func() {
-//	    reader.Seek(1000, 0)
+//	    f, _ := os.Open("data.bin")
+//	    reader := filebase.NewFileReader(f)
+//	    defer reader.Close()
+//	    reader.Seek(1000, io.SeekStart)
 //	    reader.ReadBytes(make([]byte, 100))
 //	}()
 //
@@ -195,7 +203,7 @@
 //
 // ## ByteOrder
 //
-//	type ByteOrder uint8
+//	type ByteOrder int
 //
 //	const (
 //	    LittleEndian ByteOrder = iota  // 0
@@ -283,12 +291,12 @@
 //
 // ### NewFileReader
 //
-//	func NewFileReader(r io.ReadSeeker) *FileReader
+//	func NewFileReader(reader io.ReadSeeker) *FileReader
 //
 // Creates new FileReader for reading binary data from io.ReadSeeker.
 //
 // **Parameters:**
-// - `r`: io.ReadSeeker for read operations
+// - `reader`: io.ReadSeeker for read operations
 //
 // **Returns:** FileReader pointer
 //
@@ -300,20 +308,19 @@
 //
 // ### NewFileWriter
 //
-//	func NewFileWriter(w io.ReadWriteSeeker) *FileWriter
+//	func NewFileWriter(writer io.WriteSeeker) *FileWriter
 //
-// Creates new FileWriter for writing binary data to io.ReadWriteSeeker.
+// Creates new FileWriter for writing binary data to an io.WriteSeeker.
 //
 // **Parameters:**
-// - `w`: io.ReadWriteSeeker for write operations
+// - `writer`: io.WriteSeeker for write operations
 //
 // **Returns:** FileWriter pointer
 //
 // **Example:**
 // ```go
-// buf := &bytes.Buffer{}
-// rws := &readWriteSeeker{Buffer: buf}
-// writer := filebase.NewFileWriter(rws)
+// file, _ := os.Create("data.bin")
+// writer := filebase.NewFileWriter(file)
 // ```
 //
 // ### NewBufferPool
@@ -535,7 +542,8 @@
 //	func (r *FileReader) Close() error
 //	func (w *FileWriter) Close() error
 //
-// Closes reader/writer and releases resources.
+// Closes the underlying reader or writer when it is an io.Closer (an
+// *os.File is); otherwise does nothing.
 //
 // **Returns:** Error if close fails
 //
