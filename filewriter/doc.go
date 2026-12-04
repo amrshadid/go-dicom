@@ -73,7 +73,7 @@
 //	    Value:  []byte("Doe^John"),
 //	    Length: 8,
 //	}
-//	writer.WriteDataElement(elem)
+//	writer.WriteDataElement(elem, false) // true writes it explicit VR whatever SetExplicitVR says
 //
 // ## Configuring Transfer Syntax
 //
@@ -82,19 +82,26 @@
 //
 // ## Validation
 //
-//	filewriter.SetValidationMode(filewriter.ValidationStrict)
-//	// Now all writes will validate elements strictly
+//	strict := filewriter.NewDCMFileWriterWithValidation(writer, filewriter.ValidationStrict)
+//	if err := strict.WriteElementWithValidation(elem); err != nil {
+//	    log.Fatal(err) // refused before anything was written
+//	}
+//
+// The mode belongs to the DCMFileWriterWithValidation; WriteDataElement on a
+// plain DCMFileWriter does not validate. SetValidationMode only records a
+// package-wide value that GetValidationMode returns: no writer reads it.
 //
 // # Advanced Features
 //
 // ## Charset Handling
 //
-// Support for multiple character sets:
-//   - Single-byte encodings (ASCII, Latin-1, etc.)
-//   - Multi-byte encodings (UTF-8, UTF-16)
-//   - Japanese (ISO IR 87, 100, 159)
-//   - Chinese (ISO IR 149, 192)
-//   - Korean (ISO IR 149)
+// DICOMFileWriterWithCharset encodes text in a Specific Character Set and
+// declares it. The sets are the charset package's:
+//   - Single-byte sets (ISO_IR 6, ISO_IR 100 Latin-1, ISO_IR 144 Cyrillic, ...)
+//   - Unicode (ISO_IR 192, UTF-8)
+//   - Japanese (ISO 2022 IR 13, IR 87, IR 159)
+//   - Chinese (GB18030, GBK, ISO 2022 IR 58)
+//   - Korean (ISO 2022 IR 149)
 //
 // ## Waveform Data
 //
@@ -220,13 +227,22 @@
 //
 // ## Multi-Character Set Documents
 //
-//	writer.SetCharacterSet("ISO_IR 192")  // UTF-8
-//	// Write elements with UTF-8 text
+//	cs, err := charset.NewCharacterSet([]string{"ISO_IR 192"}) // UTF-8
+//	if err != nil {
+//	    log.Fatal(err)
+//	}
+//	cw := filewriter.NewDICOMFileWriterWithCharset(filewriter.NewDICOMFileWriter(out), cs)
+//	cw.SetCharacterSet(cs) // or change it later; this rewrites (0008,0005)
+//	_ = cw.AddTextElement(tag.New(0x0008, 0x1030), "LO", "Thorax 胸部") // Study Description
+//	_ = cw.AddPersonNameElement(tag.New(0x0010, 0x0010), charset.NewPersonName("Yamada^Tarou", "山田^太郎", ""))
 //
 // ## Waveform Data Export
 //
-//	writer.WriteWaveformSequence(waveformSeq)
-//	// Efficient binary waveform storage
+//	ww := filewriter.NewDICOMFileWriterWithWaveforms(filewriter.NewDICOMFileWriter(out))
+//	if err := ww.AddWaveform(group); err != nil { // group is a *waveforms.WaveformGroup
+//	    log.Fatal(err)
+//	}
+//	err := ww.WriteWaveformSequence() // adds the Waveform Sequence (5400,0100)
 //
 // # DICOM Compliance
 //

@@ -26,12 +26,17 @@ const (
 // validationMode stores the current validation mode
 var validationMode = ValidationWarn
 
-// SetValidationMode sets the global validation mode for file writing.
+// SetValidationMode sets the package-wide validation mode that
+// GetValidationMode returns.
+//
+// No writer reads it: a DCMFileWriterWithValidation has its own mode, given
+// to NewDCMFileWriterWithValidation or SetValidationModeInstance, and a
+// plain DCMFileWriter does not validate.
 //
 // Example:
 //
 //	filewriter.SetValidationMode(filewriter.ValidationStrict)
-//	// Now all writes will validate strictly
+//	mode := filewriter.GetValidationMode() // ValidationStrict
 func SetValidationMode(mode ValidationMode) {
 	validationMode = mode
 }
