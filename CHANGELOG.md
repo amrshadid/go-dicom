@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-04
+
+Every pixel syntax but video now decodes, and the library writes JPEG 2000
+Part 2 and JPEG XL Lossless. Most of this release answers what a server
+built on the library asked for: transcoding, stored retrievals, streamed
+sends and searches, typed refusals and statuses. Nothing is removed or
+renamed; for programs using the library there are additions only, and the
+behavior changes are listed under Changed.
+
+- **JPEG 2000 Part 2 and JPEG XL decode, in pure Go.** Part 2's multiple
+  component transformations (`.92`, `.93`), packed packet headers in any
+  JPEG 2000 stream, and JPEG XL in Modular and VarDCT mode, recompressed
+  JPEG (`.111`) included. `.92`, `.93` and `.110` are also written, and
+  HTJ2K gains an encoder. What JPEG XL still lacks (splines, blended frames,
+  floating point samples, HLG) is refused with `dataset.ErrUndecodedSyntax`.
+- **Transcoding in one place.** `Dataset.Transcode`, `network.TranscodeStream`,
+  `dicomweb.ChooseInstances`, and `StoreStream` falling back to transcoding
+  for a peer that does not take the stored syntax. A send never re-codes
+  pixels that are already lossy.
+- **For servers built on the library.** Retrieval from stored bytes with a
+  plan, outcomes per instance and final responses by PS3.4; statuses a
+  handler chooses; several operations of one association at once; contexts
+  narrowed per caller; outbound associations the caller resolves; a write
+  bound per PDU; a listener the caller made; the MPPS state machine
+  (`MPPSHandler`); storage commitment reported later on its own association.
+- **Clients that report and stream.** SCU operations return their statuses
+  and counts and can be canceled; `SCU.StoreStream` and
+  `dicomweb.Client.StoreStream` send what is not in memory; QIDO-RS searches
+  stream; DICOMweb responses have a typed bound.
+- **Reading.** `ReadOptions.Visit` reads a header element by element; the
+  Native DICOM Model (PS3.19) is read and written; Deflated Image Frame
+  Compression is read; typed reader errors with fixed text; truncation,
+  overruns and repeated elements are reported, not guessed past.
+- **`validate`** evaluates conditions joined by "and", checks overlay groups,
+  and covers 173 SOP classes from the 2026d tables; it agrees with dciodvfy
+  on the 102 errors both report on pydicom's files.
+- **De-identification.** PS3.15 Tables E.1-1 and E.3.10-1 as data, the
+  method record exported, text hidden in a JPEG stream found and removed,
+  and redaction over every decodable syntax, holding a frame at a time.
+
+Nothing in the format of `show --json` changes: `schemaVersion` is still 1.
+
 ### Added
 - **`Dataset.FromDICOMJSONWithContext` and `FromDICOMJSONStringWithContext`**
   read DICOM JSON logging their warnings (a retired attribute, an element
@@ -5172,7 +5214,8 @@ MIT License - See [LICENSE](./LICENSE) for details.
 
 ---
 
-[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/amrshadid/go-dicom/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/amrshadid/go-dicom/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/amrshadid/go-dicom/compare/v1.9.0...v1.9.1
