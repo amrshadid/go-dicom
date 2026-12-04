@@ -1,7 +1,8 @@
 # The `-events` log
 
-The nine network commands (`echoscu`, `echoscp`, `storescu`, `storescp`,
-`findscu`, `movescu`, `getscu`, `commitscu` and `qrscp`) take `-events` and write what happens on each association to a log, one JSON object per
+The twelve network commands (`echoscu`, `echoscp`, `storescu`, `storescp`,
+`findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `wlmscp`
+and `qrscp`) take `-events` and write what happens on each association to a log, one JSON object per
 line. A program can follow the file while the command runs. This page is the
 contract for a line; the schema is [events.schema.json](events.schema.json), a
 JSON Schema (draft 2020-12) for **one line**, not for the file.

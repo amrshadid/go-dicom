@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <pattern id="h" width="3.5" height="3.5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.2" height="3.5" fill="#141414"/></pattern>
+    <clipPath id="above"><rect width="64" height="37"/></clipPath>
+    <clipPath id="below"><rect y="37" width="64" height="27"/></clipPath>
+    <path id="gd" d="M25.07 24.93 A10 10 0 1 0 28 32 H19 M38 22 V42 H42 A10 10 0 0 0 42 22 Z" fill="none" stroke-linejoin="miter"/>
+  </defs>
+  <rect width="64" height="64" fill="#fafaf7"/>
+  <rect x="1.5" y="1.5" width="61" height="61" fill="none" stroke="#141414" stroke-width="3"/>
+  <use href="#gd" clip-path="url(#above)" stroke="#141414" stroke-width="8"/>
+  <g clip-path="url(#below)">
+    <use href="#gd" stroke="#141414" stroke-width="8"/>
+    <use href="#gd" stroke="#fafaf7" stroke-width="5"/>
+    <use href="#gd" stroke="url(#h)" stroke-width="5"/>
+  </g>
+  <line x1="5" y1="37" x2="59" y2="37" stroke="#c8201a" stroke-width="2.5" stroke-dasharray="8 3 2 3"/>
+</svg>

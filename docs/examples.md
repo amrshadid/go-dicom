@@ -28,7 +28,7 @@ File:         ct.dcm
 Size:         39206 bytes
 ...
 Patient Name:    CompressedSamples^CT1
-Patient ID:      1234ABCD
+Patient ID:      1CT1
 Study Date:      20040119
 Modality:        CT
 $ go-dicom show ct.dcm              # every element, as stored
@@ -61,8 +61,14 @@ info, err := ds.GetPixelDataInfo() // Rows, Columns, Bits Allocated and the rest
 
 ## Change attributes and save the file
 
-There is no command for this: `codify` writes the Go program that recreates a
-file, which is a place to start. In Go (`Example_modifyAndSave`):
+On the command line, `modify` sets, inserts and deletes attributes and writes
+a new file:
+
+```bash
+go-dicom modify -set PatientName='Roe^Richard' -delete PatientBirthDate ct.dcm changed.dcm
+```
+
+In Go (`Example_modifyAndSave`):
 
 ```go
 if err := ds.SetStringByKeyword("PatientName", "Roe^Richard"); err != nil {
@@ -103,9 +109,9 @@ hu := float64(samples[0][0][0])*slope + intercept
 
 `PixelArrayInterpreted` decodes compressed pixel data first. `PixelArrayBySample`
 keeps color samples apart in the last dimension.
-`PixelDataInfo.RescaleSlope` and `RescaleIntercept` are not filled in
-([#378](https://github.com/amrshadid/go-dicom/issues/378)), which is why the
-sample reads the attributes.
+`PixelDataInfo.RescaleSlope` and `RescaleIntercept` hold the same two
+values, read from the data set (for an enhanced image, from its first frame's
+functional groups).
 
 ## Make a picture
 
@@ -194,12 +200,15 @@ for i := 0; i < seq.Length(); i++ {
 
 ## Compress and decompress
 
-There is no command that rewrites a file in another transfer syntax.
-`storescu` compresses on the way when the peer asks for it. In Go
+`go-dicom compress -syntax <name> in.dcm out.dcm` rewrites a file in
+another transfer syntax, and `go-dicom decompress` writes it native;
+`go-dicom compress -h` lists the syntaxes. `storescu` offers each file in its
+own syntax and uncompressed, decoding it when the peer takes only the latter;
+with `-jpeg-quality` it also offers JPEG Baseline for 8-bit images. In Go
 (`Example_compress`):
 
 ```go
-err := ds.CompressJPEG2000LosslessInPlace() // or CompressJPEGBaselineInPlace(90), lossy, 8-bit only
+err := ds.CompressJPEG2000LosslessInPlace() // or CompressHTJ2KLosslessInPlace(), or CompressJPEGBaselineInPlace(90), lossy, 8-bit only
 ...
 err = ds.DecompressInPlace()
 ```

@@ -14,9 +14,10 @@ Thank you for your interest in contributing to go-dicom! This document provides 
    ```bash
    git remote add upstream https://github.com/amrshadid/go-dicom.git
    ```
-4. Create a feature branch:
+4. Create a feature branch from `develop`:
    ```bash
-   git checkout -b feature/my-feature
+   git fetch upstream
+   git checkout -b feature/my-feature upstream/develop
    ```
 
 ## Development Environment
@@ -104,11 +105,12 @@ test(tag): add benchmarks for private tag lookup
 
 ## Pull Request Process
 
-1. Ensure your branch is up to date: `git fetch upstream && git rebase upstream/main`
+1. Ensure your branch is up to date: `git fetch upstream && git rebase upstream/develop`
 2. All tests pass: `go test ./...`
 3. Linter passes: `golangci-lint run`
 4. Code is formatted: `gofmt -s -w .`
-5. Open a PR against `main` with a clear description
+5. Open a PR against `develop` with a clear description (`main` takes only
+   release pull requests from `develop`)
 6. Address review feedback
 
 ### PR Guidelines
