@@ -180,7 +180,7 @@ func (ds *Dataset) FromDICOMXMLWithOptions(data []byte, opts DICOMXMLReadOptions
 	if err := ds.fromDICOMXML(doc.Attributes, opts); err != nil {
 		return err
 	}
-	ds.declareUTF8(true)
+	ds.declareUTF8(context.Background(), true)
 	return nil
 }
 
@@ -299,7 +299,7 @@ func (ds *Dataset) fromDICOMXML(attrs []xmlAttribute, opts DICOMXMLReadOptions) 
 			return err
 		}
 	}
-	ds.declareUTF8(false)
+	ds.declareUTF8(context.Background(), false)
 	return nil
 }
 

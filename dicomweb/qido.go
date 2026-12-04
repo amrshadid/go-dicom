@@ -272,7 +272,7 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 			return &MatchTooLargeError{Index: index, Limit: maxMatchBytes}
 		}
 		ds := dataset.NewDataset()
-		if err := ds.FromDICOMJSONString(string(raw)); err != nil {
+		if err := ds.FromDICOMJSONStringWithContext(ctx, string(raw)); err != nil {
 			return fmt.Errorf("dicomweb: result %d: %w", index, err)
 		}
 		raw = nil

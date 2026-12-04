@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`Dataset.FromDICOMJSONWithContext` and `FromDICOMJSONStringWithContext`**
+  read DICOM JSON logging their warnings (a retired attribute, an element
+  dropped for a null among binary numbers) to the logger the context carries
+  (`config.WithLogger`) instead of `config.Logger`, as file reads with a
+  logger already do. A server reading stored JSON in bulk can route those
+  warnings or discard them. `dicomweb.Client.SearchEach` passes its context.
 - **Lossy JPEG XL decodes**, in pure Go: `compress/jpegxl` now decodes
   frames in VarDCT mode, which lossy `.112` and the pixel decode of a
   recompressed JPEG (`.111`) use, with the frame pipeline still images need

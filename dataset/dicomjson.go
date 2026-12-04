@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -186,37 +187,54 @@ func (s datasetScope) Bytes(t tag.Tag) ([]byte, bool) {
 //
 // Numbers decoded with json.Decoder.UseNumber keep their exact value, which an
 // SV or UV above 2^53 needs; FromDICOMJSONString decodes that way.
+//
+// Its warnings (a retired attribute, a dropped element) go to config.Logger;
+// FromDICOMJSONWithContext sends them elsewhere.
 func (ds *Dataset) FromDICOMJSON(m map[string]DICOMJSONElement) error {
-	if err := ds.fromDICOMJSON(m); err != nil {
+	return ds.FromDICOMJSONWithContext(context.Background(), m)
+}
+
+// FromDICOMJSONWithContext is FromDICOMJSON, logging its warnings to the
+// logger ctx carries (config.WithLogger) instead of config.Logger, as a file
+// read with a logger of its own does. A server reading stored JSON in bulk
+// can route those warnings, or drop them with a logger that discards.
+func (ds *Dataset) FromDICOMJSONWithContext(ctx context.Context, m map[string]DICOMJSONElement) error {
+	if err := ds.fromDICOMJSON(ctx, m); err != nil {
 		return err
 	}
-	ds.declareUTF8(true)
+	ds.declareUTF8(ctx, true)
 	return nil
 }
 
 // fromDICOMJSON reads the members of one data set, top level or item, and
 // relabels a declaration the item carries; only the top level adds one.
-func (ds *Dataset) fromDICOMJSON(m map[string]DICOMJSONElement) error {
+func (ds *Dataset) fromDICOMJSON(ctx context.Context, m map[string]DICOMJSONElement) error {
 	for key, elem := range m {
 		t, err := parseDICOMJSONKey(key)
 		if err != nil {
 			return err
 		}
-		if err := ds.setFromDICOMJSON(t, elem); err != nil {
+		if err := ds.setFromDICOMJSON(ctx, t, elem); err != nil {
 			return err
 		}
 	}
-	ds.declareUTF8(false)
+	ds.declareUTF8(ctx, false)
 	return nil
 }
 
 // FromDICOMJSONString parses DICOM JSON Model text into the data set.
 func (ds *Dataset) FromDICOMJSONString(s string) error {
+	return ds.FromDICOMJSONStringWithContext(context.Background(), s)
+}
+
+// FromDICOMJSONStringWithContext is FromDICOMJSONString, logging its warnings
+// to the logger ctx carries (see FromDICOMJSONWithContext).
+func (ds *Dataset) FromDICOMJSONStringWithContext(ctx context.Context, s string) error {
 	m, err := decodeDICOMJSON([]byte(s))
 	if err != nil {
 		return fmt.Errorf("dataset: parsing DICOM JSON: %w", err)
 	}
-	return ds.FromDICOMJSON(m)
+	return ds.FromDICOMJSONWithContext(ctx, m)
 }
 
 // decodeDICOMJSON decodes with UseNumber: through float64, an integer above
@@ -238,18 +256,18 @@ func decodeDICOMJSON(data []byte) (map[string]DICOMJSONElement, error) {
 //
 // An item inherits its parent's declaration, so only the top level adds one,
 // when non-ASCII text appears anywhere in it; an item only has its own relabeled.
-func (ds *Dataset) declareUTF8(topLevel bool) {
+func (ds *Dataset) declareUTF8(ctx context.Context, topLevel bool) {
 	if elem, declared := ds.Get(specificCharacterSet); declared {
 		// An empty declaration over ASCII text is already true: it names the
 		// default repertoire, which ASCII is.
 		raw, _ := elem.Bytes()
 		if strings.TrimSpace(string(raw)) != "" || hasNonASCIIText(ds) {
-			_ = ds.Add(dataelem.NewDataElement(specificCharacterSet, dataelem.CS, []byte(utf8CharacterSet)))
+			_ = ds.AddWithContext(ctx, dataelem.NewDataElement(specificCharacterSet, dataelem.CS, []byte(utf8CharacterSet)))
 		}
 		return
 	}
 	if topLevel && hasNonASCIIText(ds) {
-		_ = ds.Add(dataelem.NewDataElement(specificCharacterSet, dataelem.CS, []byte(utf8CharacterSet)))
+		_ = ds.AddWithContext(ctx, dataelem.NewDataElement(specificCharacterSet, dataelem.CS, []byte(utf8CharacterSet)))
 	}
 }
 
@@ -296,7 +314,7 @@ func parseDICOMJSONKey(key string) (tag.Tag, error) {
 }
 
 // setFromDICOMJSON writes one element back into the data set.
-func (ds *Dataset) setFromDICOMJSON(t tag.Tag, elem DICOMJSONElement) error {
+func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJSONElement) error {
 	vr := dataelem.VR(elem.VR)
 
 	if elem.InlineBinary != "" {
@@ -304,20 +322,20 @@ func (ds *Dataset) setFromDICOMJSON(t tag.Tag, elem DICOMJSONElement) error {
 		if err != nil {
 			return fmt.Errorf("dataset: %s InlineBinary: %w", dicomJSONKey(t), err)
 		}
-		return ds.Add(dataelem.NewDataElement(t, vr, raw))
+		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, raw))
 	}
 	if elem.BulkDataURI != "" {
 		// The value is elsewhere. Recording an empty element keeps the tag and
 		// its VR, which is more than dropping it, and is as much as can be
 		// known without fetching.
-		return ds.Add(dataelem.NewDataElement(t, vr, []byte{}))
+		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, []byte{}))
 	}
 	// A sequence present with no items is a sequence, not an absent value.
 	if vr == dataelem.SQ && elem.Value != nil && len(elem.Value) == 0 {
-		return ds.Add(dataelem.NewDataElement(t, dataelem.SQ, sequence.New()))
+		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, dataelem.SQ, sequence.New()))
 	}
 	if len(elem.Value) == 0 || allNull(elem.Value) {
-		return ds.Add(dataelem.NewDataElement(t, vr, []byte{}))
+		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, []byte{}))
 	}
 
 	if vr == dataelem.SQ {
@@ -332,14 +350,14 @@ func (ds *Dataset) setFromDICOMJSON(t tag.Tag, elem DICOMJSONElement) error {
 			if err != nil {
 				return err
 			}
-			if err := inner.fromDICOMJSON(nested); err != nil {
+			if err := inner.fromDICOMJSON(ctx, nested); err != nil {
 				return err
 			}
 			if err := seq.Append(inner); err != nil {
 				return err
 			}
 		}
-		return ds.Add(dataelem.NewDataElement(t, dataelem.SQ, seq))
+		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, dataelem.SQ, seq))
 	}
 
 	// A null among binary numbers cannot be kept: the value has no empty
@@ -347,7 +365,7 @@ func (ds *Dataset) setFromDICOMJSON(t tag.Tag, elem DICOMJSONElement) error {
 	// element is dropped with a warning and the rest kept, as a truncated
 	// element is (CONFORMANCE §8.4). pydicom's own test1.json has one.
 	if binaryNumberVRs[vr] && !allNull(elem.Value) && anyNull(elem.Value) {
-		config.Logger.Warn("dataset: dropping a DICOM JSON element with a null among binary numbers",
+		config.LoggerFromContext(ctx).Warn("dataset: dropping a DICOM JSON element with a null among binary numbers",
 			"tag", dicomJSONKey(t), "vr", string(vr))
 		return nil
 	}
@@ -356,7 +374,7 @@ func (ds *Dataset) setFromDICOMJSON(t tag.Tag, elem DICOMJSONElement) error {
 	if err != nil {
 		return fmt.Errorf("dataset: %s %s: %w", dicomJSONKey(t), vr, err)
 	}
-	return ds.Add(dataelem.NewDataElement(t, vr, raw))
+	return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, raw))
 }
 
 // binaryNumberVRs hold numbers in binary, with no way to write an empty one.

@@ -625,6 +625,10 @@
 // writing is shared with filereader/attributes.DICOMJSON, which writes the same
 // document from a file's elements without linking this package and the codecs.
 //
+// FromDICOMJSON reads it back; FromDICOMJSONWithContext and
+// FromDICOMJSONStringWithContext log their warnings to the logger the context
+// carries (config.WithLogger) instead of config.Logger.
+//
 // ### ToDICOMXML and FromDICOMXML
 //
 //	func (ds *Dataset) ToDICOMXML() ([]byte, error)
