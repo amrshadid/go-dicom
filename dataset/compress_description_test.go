@@ -10,6 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // everyCoder is every Compress...InPlace method, with what an RGB image
@@ -103,6 +104,10 @@ func TestEveryCoderDescribesCorpusColor(t *testing.T) {
 					t.Fatal(err)
 				}
 				ds := df.GetDataset()
+				// The YBR_FULL_422 image records a loss (0028,2110 "01"),
+				// which the lossy coders refuse to add to; what is checked
+				// here is the description, so the record is dropped.
+				ds.Remove(tag.New(0x0028, 0x2110))
 				if err := coder.compress(ds); err != nil {
 					t.Fatalf("compress: %v", err)
 				}
