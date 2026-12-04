@@ -296,16 +296,33 @@ func decompressRLESegment(data []byte, offset int, info *PixelDataInfo) ([]byte,
 	return output, bytesProcessed, nil
 }
 
-// SupportedCompressions returns a list of supported compression formats
+// SupportedCompressions returns the names of the formats this library
+// writes pixel data in: the handlers of the default registry (native pixel
+// data, and any a program registered) and then every coder of PixelEncoders
+// not named already, in that table's order.
 func SupportedCompressions() []string {
-	registry := GetDefaultRegistry()
-	return registry.ListHandlers()
+	names := GetDefaultRegistry().ListHandlers()
+	listed := make(map[string]bool, len(names))
+	for _, n := range names {
+		listed[n] = true
+	}
+	for _, e := range pixelEncoders {
+		if !listed[e.Name] {
+			names = append(names, e.Name)
+			listed[e.Name] = true
+		}
+	}
+	return names
 }
 
-// IsCompressionSupported checks if a transfer syntax is supported
+// IsCompressionSupported reports whether this library writes pixel data in
+// transferSyntax: a native syntax, one with a coder in PixelEncoders, or one
+// a handler registered in the default registry takes.
 func IsCompressionSupported(transferSyntax string) bool {
-	registry := GetDefaultRegistry()
-	return registry.FindHandler(transferSyntax) != nil
+	if _, ok := PixelEncoderFor(transferSyntax); ok {
+		return true
+	}
+	return GetDefaultRegistry().FindHandler(transferSyntax) != nil
 }
 
 // GetCompressionInfo returns detailed information about supported compressions
@@ -316,10 +333,12 @@ type CompressionInfo struct {
 	Lossy          bool
 }
 
-// GetSupportedCompressions returns information about all supported compressions
-// Uses uid module constants for transfer syntax UIDs
+// GetSupportedCompressions returns information about every transfer syntax
+// this library writes pixel data in: the three native ones, then each coder
+// of PixelEncoders. Lossy is the coder's Lossy; Lossless is set for a
+// lossless coder and for JPEG-LS Near-Lossless, which is lossless at NEAR 0.
 func GetSupportedCompressions() []CompressionInfo {
-	return []CompressionInfo{
+	infos := []CompressionInfo{
 		{
 			Name:           "Explicit VR Little Endian",
 			TransferSyntax: uid.ExplicitVRLittleEndian().String(),
@@ -338,13 +357,16 @@ func GetSupportedCompressions() []CompressionInfo {
 			Lossless:       true,
 			Lossy:          false,
 		},
-		{
-			Name:           "RLE Lossless",
-			TransferSyntax: uid.New("1.2.840.10008.1.2.5").String(),
-			Lossless:       true,
-			Lossy:          false,
-		},
 	}
+	for _, e := range pixelEncoders {
+		infos = append(infos, CompressionInfo{
+			Name:           e.Name,
+			TransferSyntax: e.UID,
+			Lossless:       !e.Lossy || e.Param == EncoderParamJPEGLSNear,
+			Lossy:          e.Lossy,
+		})
+	}
+	return infos
 }
 
 // DecompressionStats tracks decompression performance
