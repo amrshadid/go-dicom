@@ -7,8 +7,8 @@ of items a sequence holds.
 
 The rules are generated from the standard (`scripts/iod-tables.py`, from the
 DocBook XML of PS3.3 and PS3.4), not written by hand. `Edition()` names the
-edition: 153 IODs, 29 Functional Group Macros tables of enhanced IODs, and
-633 module and macro tables, for 164 Storage SOP classes.
+edition: 161 IODs, 29 Functional Group Macros tables of enhanced IODs, and
+636 module and macro tables, for 173 Storage SOP classes.
 
 ## Quick Start
 
@@ -174,7 +174,7 @@ Type 1C or 2C attribute whose condition is prose, and a macro included under
 a condition, are each reported as `NotChecked`, with the condition, never
 passed. So is a condition in a sequence item that names an attribute outside
 the item, and one testing "a Value" of an attribute holding several. Also
-reported as not checked: repeating groups such as (60xx,eeee), the functional
+reported as not checked: the functional
 groups of Enhanced MR Color Image, whose Functional Group Macros table is
 another IOD's, and SR content nested deeper than twelve levels.
 

@@ -155,27 +155,47 @@ func findDelimiters(data []byte, delimiters DelimiterSet, encoding string) []int
 	// and 0x5E is the ^ that separates Person Name components. Splitting there
 	// left the decoder mid-character and it lost the rest of the string.
 	// The fragment may still carry the escape sequence that selected its
-	// encoding. Those bytes are not text and must not be scanned: skipping them
-	// is also what keeps the two-byte stride aligned to character boundaries.
+	// encoding. Those bytes are not text and must not be scanned, and the
+	// sequence is what says how long a character is in the run.
 	i := 0
-	if stripped, _ := StripEscapeSequence(data); len(stripped) < len(data) {
-		i = len(data) - len(stripped)
+	var escape []byte
+	if stripped, seq := StripEscapeSequence(data); seq != nil {
+		i, escape = len(data)-len(stripped), seq
 	}
 
 	// The encoding here is named the way Go names it, which is what the fragment
 	// carries — GetEncodingInfo takes the DICOM name and would find nothing.
-	step := 1
-	if info := GetEncodingInfoByGoName(encoding); info != nil && info.IsMultiByte() {
-		step = 2
-	}
+	info := GetEncodingInfoByGoName(encoding)
+	multi := info != nil && info.IsMultiByte()
 
-	for ; i < len(data); i += step {
-		if delimiters.Contains(data[i]) {
+	// The scan steps a character at a time, as CharacterLength counts it: two
+	// bytes in a run of JIS X 0208, but one for a byte from 0x80 or LF, so a
+	// byte that is not valid there does not throw the rest of the run off by
+	// one and hide a delimiter at an odd offset. A value cut where
+	// CharacterLength says and decoded piece by piece then splits where the
+	// whole value does, valid or not.
+	for i < len(data) {
+		b := data[i]
+		if delimiters.Contains(b) {
 			positions = append(positions, i)
 			// A delimiter returns the stream to the base set, so what follows is
 			// single byte again until the next escape sequence says otherwise.
-			step = 1
+			multi = false
+			i++
+			continue
 		}
+		n := 1
+		if multi {
+			if length := CharacterLength(encoding, escape, data[i:]); length > 1 {
+				n = length
+			}
+		}
+		if b == '\n' {
+			// LF returns a run of JIS X 0208 or 0212 to ASCII (PS3.5
+			// 6.1.2.5.3).
+			escape = nil
+		}
+		i += n
 	}
 	return positions
 }

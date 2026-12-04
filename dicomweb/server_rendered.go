@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -55,8 +56,13 @@ const defaultQuality = 90
 // no viewport. It is never enlarged to fill it.
 const thumbnailSize = 128
 
-// renderTarget is what a rendered or thumbnail resource asks for.
-type renderTarget struct {
+// Render is what a rendered or thumbnail request asks for, read by
+// ParseRender and applied to a frame by Picture. The server and a caller
+// that answers the same requests from its own store share this code, so the
+// two cannot drift apart.
+//
+// Picture adds to its warnings, so one Render is made for each request.
+type Render struct {
 	thumbnail bool
 	media     string
 	// bare allows one picture to be sent as itself, multipart allows
@@ -66,19 +72,67 @@ type renderTarget struct {
 	window          *dataset.Window
 	viewport        *viewport
 	// warnings are for a Warning header: parameters understood and not
-	// applied (PS3.18 8.3.5.1.1).
+	// applied (PS3.18 8.3.5.1.1). A mutex guards them because the pictures
+	// of one request may be made on several goroutines.
+	mu       sync.Mutex
 	warnings []string
-	// iccProfile is iccprofile=yes, and profile the instance's profile
-	// that each picture carries then, nil when there is none to carry.
+	// iccProfile is iccprofile=yes.
 	iccProfile bool
-	profile    []byte
+	// colorSpace is iccprofile=srgb, adobergb, rommrgb or displayp3: the
+	// pixels converted into it and its profile embedded.
+	colorSpace dataset.RenderColorSpace
 }
 
 // warn adds a warning once.
-func (t *renderTarget) warn(text string) {
+func (t *Render) warn(text string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if !slices.Contains(t.warnings, text) {
 		t.warnings = append(t.warnings, text)
 	}
+}
+
+// Media is the media type of each picture: image/jpeg or image/png.
+func (t *Render) Media() string { return t.media }
+
+// Bare reports whether the request accepts one picture sent as itself, with
+// the picture's media type as the body's.
+func (t *Render) Bare() bool { return t.bare }
+
+// Multipart reports whether the request accepts pictures in a
+// multipart/related body, which is the only way to send more than one.
+func (t *Render) Multipart() bool { return t.multipart }
+
+// ICCProfile reports whether the request asked for the instance's own ICC
+// profile in each picture (iccprofile=yes). The profile is passed to
+// Picture.
+func (t *Render) ICCProfile() bool { return t.iccProfile }
+
+// ColorSpace is the color space the request asked for the pictures in
+// (iccprofile=srgb, adobergb, rommrgb or displayp3), empty for none. The
+// instance's ICC profile, which the pixels are converted from, is passed
+// to Picture; nil is the profile the attributes hold, and an instance
+// without one is taken to be sRGB.
+func (t *Render) ColorSpace() dataset.RenderColorSpace { return t.colorSpace }
+
+// Warnings are the texts for a Warning header with warn code 299: what the
+// request asked that was understood and not applied (PS3.18 8.3.5.1.1).
+// Read them after the pictures are made, since Picture can add one.
+func (t *Render) Warnings() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.warnings)
+}
+
+// WarnNoProfile records that iccprofile=yes could not be met because the
+// profile was not read (err is why) or the instance has none (err is nil).
+// The caller reads the profile from its own copy of the instance.
+func (t *Render) WarnNoProfile(err error) {
+	if err != nil {
+		t.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
+		return
+	}
+	t.warn("iccprofile=yes: the instance has no ICC Profile, so no profile is embedded")
 }
 
 // viewport is the viewport query parameter (PS3.18 8.3.5.1.3): the box to
@@ -90,13 +144,23 @@ type viewport struct {
 	hasRegion, regionWidth, regionHeight bool
 }
 
+// ParseRender reads what a rendered or thumbnail request asks for: its
+// media type from Accept (bare or multipart), and the query parameters
+// quality, window, viewport, annotation and iccprofile of PS3.18 8.3.5.1. A
+// parameter that is not well formed, or asks for what the library does not
+// do, is refused with 400, and a media type it does not write with 406. The
+// refusal is a *RequestError, which says the status to answer with.
+func ParseRender(r *http.Request, thumbnail bool) (*Render, error) {
+	return renderTargetOf(r, thumbnail)
+}
+
 // renderTargetOf reads what a rendered or thumbnail request asks for: its
 // media type from Accept, and the query parameters of PS3.18 8.3.5.1. A
 // parameter that is not well formed, or asks for what this server does not
 // do, is 400, as the standard says for each; a media type it does not write
 // is 406.
-func renderTargetOf(r *http.Request, thumbnail bool) (*renderTarget, *requestError) {
-	target := &renderTarget{thumbnail: thumbnail, quality: defaultQuality}
+func renderTargetOf(r *http.Request, thumbnail bool) (*Render, error) {
+	target := &Render{thumbnail: thumbnail, quality: defaultQuality}
 	query := r.URL.Query()
 
 	accept := strings.Join(r.Header.Values("Accept"), ",")
@@ -170,16 +234,15 @@ func renderTargetOf(r *http.Request, thumbnail bool) (*renderTarget, *requestErr
 	if values, ok := query["iccprofile"]; ok {
 		// PS3.18 8.3.5.1.5. yes is the instance's own profile with the
 		// pixels as they are, which PNG (iCCP) and JPEG (APP2) both carry.
-		// A named color space means the pixels converted into it, which
-		// needs a color management engine this server does not have.
+		// A named color space means the pixels converted into it and its
+		// profile embedded; whether the instance's profile can be applied
+		// is known only once it is read.
 		switch values[0] {
 		case "no":
 		case "yes":
 			target.iccProfile = true
 		case "srgb", "adobergb", "rommrgb", "displayp3":
-			return nil, refuse(http.StatusBadRequest,
-				"iccprofile=%q asks for the picture converted into that color space, which this server does not do; "+
-					"iccprofile=yes embeds the instance's own profile, the pixels unchanged", values[0])
+			target.colorSpace = dataset.RenderColorSpace(values[0])
 		default:
 			return nil, refuse(http.StatusBadRequest,
 				"iccprofile=%q; it is no, yes, srgb, adobergb, rommrgb or displayp3", values[0])
@@ -265,12 +328,13 @@ func viewportOf(value string, thumbnail bool) (*viewport, *requestError) {
 // rendered answers a request for rendered images or a thumbnail.
 func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	thumbnail := target.render == "thumbnail"
-	want, refused := renderTargetOf(r, thumbnail)
-	if refused != nil {
-		s.fail(w, refused)
+	want, err := renderTargetOf(r, thumbnail)
+	if err != nil {
+		s.fail(w, err)
 		return
 	}
 	var numbers []int
+	var refused *requestError
 	if target.frames != "" {
 		if numbers, refused = frameList(target.frames); refused != nil {
 			s.fail(w, refused)
@@ -291,15 +355,22 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 	defer func() { _ = file.Close() }()
+	var profile []byte
 	if want.iccProfile {
-		profile, err := iccProfileOf(file)
-		switch {
-		case err != nil:
-			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
-		case profile == nil:
-			want.warn("iccprofile=yes: the instance has no ICC Profile, so no profile is embedded")
+		var err error
+		profile, err = iccProfileOf(file)
+		if err != nil || profile == nil {
+			want.WarnNoProfile(err)
 		}
-		want.profile = profile
+	}
+	if want.colorSpace != "" {
+		var err error
+		if profile, err = iccProfileOf(file); err != nil {
+			s.fail(w, refuse(http.StatusBadRequest,
+				"iccprofile=%s asks for the picture converted from the instance's ICC profile, which cannot be read: %v",
+				want.colorSpace, err))
+			return
+		}
 	}
 	for _, n := range numbers {
 		if n > source.count() {
@@ -327,12 +398,12 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 
 	// The first picture is made before anything is written, so one that
 	// cannot be rendered can still be answered with a status.
-	first, err := s.picture(source, numbers[0], want)
+	first, err := want.Picture(source.attributes, source.frames, numbers[0], profile)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	for _, warning := range want.warnings {
+	for _, warning := range want.Warnings() {
 		w.Header().Add("Warning", `299 `+warningAgent(r)+` "`+warning+`"`)
 	}
 	if len(numbers) == 1 && want.bare {
@@ -350,7 +421,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	for i, n := range numbers {
 		data := first
 		if i > 0 {
-			if data, err = s.picture(source, n, want); err != nil {
+			if data, err = want.Picture(source.attributes, source.frames, n, profile); err != nil {
 				panic(http.ErrAbortHandler)
 			}
 		}
@@ -425,10 +496,39 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 	return nil, nil, refuse(http.StatusNotImplemented, "none of the instances has Pixel Data this server draws, so there is nothing to draw")
 }
 
-// picture renders one frame, counted from 1, and writes it as the request
-// asks: cut to the viewport's region, fitted to its box, and encoded.
-func (s *Server) picture(source *frameSource, n int, want *renderTarget) ([]byte, error) {
-	ds, err := source.alone(n)
+// FrameReader reads the frames of one instance. *filereader.FrameReader is
+// one; a caller that checks or meters its reads passes its own.
+type FrameReader interface {
+	// ReadFrame returns frame i, counted from 0, as the file holds it: a
+	// compressed frame as its fragments joined, and native samples little
+	// endian.
+	ReadFrame(i int) ([]byte, error)
+}
+
+// Picture renders frame n, counted from 1, of the instance whose attributes
+// are attrs, and writes it as the request asks: cut to the viewport's
+// region, fitted to its box, and encoded as JPEG or PNG. attrs is the data
+// set without its Pixel Data, and knows its transfer syntax; frames reads
+// the frame. profile is the instance's ICC profile, which is embedded when
+// the request asked for it (ICCProfile) and left out when it is nil.
+//
+// When the request names a color space (ColorSpace), the picture is
+// converted from profile into it and carries that color space's profile, a
+// gray one for a grayscale picture (Dataset.RenderFrame with
+// RenderOptions.ColorSpace). A nil profile is then the one attrs holds,
+// and an instance with none is taken to be sRGB. A profile that cannot be
+// applied, one of lookup tables or a malformed one, is refused with a
+// *RequestError of status 400 that says why.
+//
+// A frame number below 1, and a viewport region outside the frame, are refused
+// with a *RequestError of status 400. A frame held in a transfer syntax this
+// module does not decode (a JPEG XL frame using a feature compress/jpegxl does not decode) is refused with one of
+// status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
+func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
+	if n < 1 {
+		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
+	}
+	ds, err := aloneOf(attrs, frames, n)
 	if err != nil {
 		return nil, err
 	}
@@ -437,8 +537,28 @@ func (s *Server) picture(source *frameSource, n int, want *renderTarget) ([]byte
 	// stored bits can hold. The data set holds this frame alone, so the
 	// range of its values would be this frame's, and each frame of an image
 	// would be stretched to its own: the same gray a different value in each.
-	options := &dataset.RenderOptions{Window: want.window, StoredRange: true}
+	options := &dataset.RenderOptions{Window: want.window, StoredRange: true, ColorSpace: want.colorSpace}
+	if want.colorSpace != "" {
+		options.ICCProfile = profile
+	}
 	img, err := ds.RenderFrame(0, options)
+	var profileErr *dataset.ICCProfileError
+	if errors.As(err, &profileErr) {
+		refused := refuse(http.StatusBadRequest,
+			"iccprofile=%s asks for the picture converted from the instance's ICC profile, which this server cannot apply: %s",
+			want.colorSpace, profileErr.Reason)
+		refused.cause = err
+		return nil, refused
+	}
+	if errors.Is(err, dataset.ErrUndecodedSyntax) {
+		// The frame is there and whole; this module only cannot decode
+		// its syntax, so no picture of it can be made in any media type
+		// the request may ask for (PS3.18 8.3.5.1).
+		refused := refuse(http.StatusNotAcceptable,
+			"frame %d is held in a transfer syntax this server does not decode, so it cannot be rendered", n)
+		refused.cause = err
+		return nil, refused
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -467,16 +587,32 @@ func (s *Server) picture(source *frameSource, n int, want *renderTarget) ([]byte
 
 	var out bytes.Buffer
 	var encoder io.Writer = &out
-	if want.profile != nil {
+	if want.colorSpace != "" {
 		format := "jpeg"
 		if want.media == mediaPNG {
 			format = "png"
 		}
-		if err := iccembed.Fits(want.profile, img, format); err != nil {
+		// The color space's gray profile for a picture written with one
+		// sample a pixel, its RGB profile otherwise (iccembed.Fits).
+		embed, _ := want.colorSpace.ICCProfile(true)
+		if iccembed.Fits(embed, img, format) != nil {
+			embed, _ = want.colorSpace.ICCProfile(false)
+		}
+		if want.media == mediaPNG {
+			encoder = iccembed.PNG(&out, embed)
+		} else if encoder, err = iccembed.JPEG(&out, embed); err != nil {
+			return nil, err
+		}
+	} else if want.iccProfile && profile != nil {
+		format := "jpeg"
+		if want.media == mediaPNG {
+			format = "png"
+		}
+		if err := iccembed.Fits(profile, img, format); err != nil {
 			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
 		} else if want.media == mediaPNG {
-			encoder = iccembed.PNG(&out, want.profile)
-		} else if encoder, err = iccembed.JPEG(&out, want.profile); err != nil {
+			encoder = iccembed.PNG(&out, profile)
+		} else if encoder, err = iccembed.JPEG(&out, profile); err != nil {
 			want.warn("iccprofile=yes: " + err.Error() + ", so no profile is embedded")
 			encoder = &out
 		}
@@ -523,12 +659,17 @@ var (
 // picture of it without a window is drawn over the stored range instead
 // (RenderOptions.StoredRange).
 func (f *frameSource) alone(n int) (*dataset.Dataset, error) {
-	data, err := f.read(n - 1)
+	return aloneOf(f.attributes, f.frames, n)
+}
+
+// aloneOf is alone for attributes and a reader of frames.
+func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.Dataset, error) {
+	data, err := frames.ReadFrame(n - 1)
 	if err != nil {
 		return nil, err
 	}
-	ds := f.attributes.Clone()
-	syntax := f.syntax
+	ds := attributes.Clone()
+	syntax := attributes.TransferSyntaxUID()
 	value := data
 	vr := dataelem.OB
 	if compress.IsEncapsulated(syntax) {

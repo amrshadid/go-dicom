@@ -39,13 +39,24 @@ const (
 	UPSEventCancelRequested uint16 = 2
 	// UPSEventProgressReport reports progress within a step.
 	UPSEventProgressReport uint16 = 3
-	// UPSEventSOPInstanceUIDAssigned reports instances the step created.
+	// UPSEventSCPStatusChange reports that the SCP is going down or has
+	// restarted, with SCP Status (0074,1242).
+	UPSEventSCPStatusChange uint16 = 4
+	// UPSEventAssigned reports the station or performer a step was assigned
+	// to.
+	UPSEventAssigned uint16 = 5
+
+	// UPSEventSOPInstanceUIDAssigned is event type 4.
+	//
+	// Deprecated: event type 4 is SCP Status Change (UPSEventSCPStatusChange)
+	// in PS3.4 Table CC.2.4-1; the name was wrong. No event reports instances
+	// a step created.
 	UPSEventSOPInstanceUIDAssigned uint16 = 4
 )
 
 var (
 	tagReceivingAE         = tag.New(0x0074, 0x1234)
-	tagDeletionLock        = tag.New(0x0074, 0x1200)
+	tagDeletionLock        = tag.New(0x0074, 0x1230)
 	tagInputReadinessState = tag.New(0x0040, 0x4041)
 )
 

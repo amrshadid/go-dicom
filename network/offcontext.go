@@ -1,0 +1,116 @@
+package network
+
+import (
+	"context"
+	"strings"
+
+	"github.com/amrshadid/go-dicom/dataset"
+)
+
+// A presentation context is negotiated for one abstract syntax, and a
+// command sent on it names its SOP class again (PS3.7 9.1, 10.1). A command
+// naming another class was served as if it were on a context for that class:
+// a C-FIND on a context accepted only for Verification reached the C-FIND
+// handler, and its identifier was read whole first. It is now refused with
+// 0122, SOP Class not supported, before its data set is read, which is then
+// thrown away as it arrives. The association stays up, as pynetdicom and
+// dcmtk keep it: what is refused is the request, not the peer.
+
+// commandSOPClass is the SOP class a command names: the Affected SOP Class
+// UID, or the Requested one of N-GET, N-SET, N-ACTION and N-DELETE.
+func commandSOPClass(cmdDS *dataset.Dataset) string {
+	if uid, err := GetAffectedSOPClassUID(cmdDS); err == nil && uid != "" {
+		return uid
+	}
+	uid, _ := getUIValue(cmdDS, tagRequestedSOPClassUID)
+	return uid
+}
+
+// classFitsContext reports whether a command naming sopClass may be sent on
+// a context negotiated for abstractSyntax. Two families carry classes other
+// than the one negotiated, by the standard's own design: a print management
+// Meta SOP Class context carries its member classes (Film Session, Film Box,
+// Image Box, Printer; PS3.4 Annex H), and the UPS classes are used across one
+// another's contexts (PS3.4 Annex CC). Within those, any member fits.
+func classFitsContext(sopClass, abstractSyntax string) bool {
+	if sopClass == abstractSyntax {
+		return true
+	}
+	for _, family := range []string{"1.2.840.10008.5.1.1.", "1.2.840.10008.5.1.4.34.6."} {
+		if strings.HasPrefix(sopClass, family) && strings.HasPrefix(abstractSyntax, family) {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseOffContext refuses a request whose SOP class does not fit its
+// presentation context: its data set, if any, is read and dropped, and the
+// request is answered 0122. It reports whether the request was refused, and
+// whether the association is still up.
+func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID byte,
+	commandField, messageID uint16, cmdDS *dataset.Dataset) (refused, up bool) {
+
+	if commandField == CommandCCancelRQ {
+		return false, true
+	}
+	sopClass := commandSOPClass(cmdDS)
+	pc, ok := assoc.AcceptedContexts()[ctxID]
+	if sopClass == "" || !ok || classFitsContext(sopClass, pc.AbstractSyntax) {
+		return false, true
+	}
+	s.log().Warn("refusing a request (command 0x%04X) for %s sent on presentation context %d, "+
+		"which was accepted for %s", commandField, sopClass, ctxID, pc.AbstractSyntax)
+
+	if HasDataSet(cmdDS) {
+		if err := assoc.discardDataSet(ctx, ctxID); err != nil {
+			s.log().Error("reading past the data set of the refused request: %v", err)
+			return true, false
+		}
+	}
+	rsp := offContextResponse(commandField, messageID, sopClass, cmdDS)
+	if rsp == nil {
+		return true, true
+	}
+	encoded, err := EncodeCommandDataset(rsp)
+	if err != nil {
+		return true, true
+	}
+	_ = assoc.SendPData(ctx, ctxID, encoded, true)
+	return true, true
+}
+
+// offContextResponse is the 0122 response to a request of commandField, or
+// nil for a command this SCP does not answer.
+func offContextResponse(commandField, messageID uint16, sopClass string, cmdDS *dataset.Dataset) *dataset.Dataset {
+	const status = StatusRefusedSOPClassNotSupported
+	affected, _ := GetAffectedSOPInstanceUID(cmdDS)
+	requested, _ := GetRequestedSOPInstanceUID(cmdDS)
+	switch commandField {
+	case CommandCEchoRQ:
+		return BuildCEchoRSP(messageID, status)
+	case CommandCStoreRQ:
+		return BuildCStoreRSP(messageID, sopClass, affected, status)
+	case CommandCFindRQ:
+		return BuildCFindRSP(messageID, sopClass, status, false)
+	case CommandCMoveRQ:
+		return BuildCMoveRSP(messageID, sopClass, status, 0, 0, 0, 0)
+	case CommandCGetRQ:
+		return BuildCGetRSP(messageID, sopClass, status, 0, 0, 0, 0)
+	case CommandNEventReportRQ:
+		eventTypeID, _ := getUSValue(cmdDS, tagEventTypeID)
+		return BuildNEventReportRSP(messageID, sopClass, affected, eventTypeID, status)
+	case CommandNGetRQ:
+		return BuildNGetRSP(messageID, sopClass, requested, status, false)
+	case CommandNSetRQ:
+		return BuildNSetRSP(messageID, sopClass, requested, status)
+	case CommandNActionRQ:
+		actionTypeID, _ := getUSValue(cmdDS, tagActionTypeID)
+		return BuildNActionRSP(messageID, sopClass, requested, actionTypeID, status)
+	case CommandNCreateRQ:
+		return BuildNCreateRSP(messageID, sopClass, affected, status)
+	case CommandNDeleteRQ:
+		return BuildNDeleteRSP(messageID, sopClass, requested, status)
+	}
+	return nil
+}

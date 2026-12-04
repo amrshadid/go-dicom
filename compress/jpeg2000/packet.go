@@ -110,33 +110,58 @@ func (p *precinctState) bandBlock(i int) int {
 // The tile-parts are concatenated first: the standard allows a packet to be
 // split across tile-parts, and a decoder that read each part separately would
 // stop at the seam.
+//
+// When the codestream packs its packet headers into PPM or PPT segments,
+// the tile-parts' headers are concatenated likewise and read in place of
+// headers in the data.
 func (c *Codestream) ReadTilePackets(tile int) (*TileData, error) {
-	var data []byte
+	var data, headers []byte
 	for _, part := range c.TileParts {
 		if part.Tile == tile {
 			data = append(data, part.Data...)
+			if part.Headers != nil {
+				headers = append(nonNil(headers), part.Headers...)
+			}
 		}
 	}
-	return c.readTilePackets(tile, data)
+	return c.readTilePackets(tile, data, headers)
 }
 
 // tileData concatenates every tile's parts in one pass over them. Decode
 // wants all the tiles, and looking each one's parts up among all of them
 // costs the number of tiles times the number of parts, which a file of a
 // megabyte can make 4 billion.
-func (c *Codestream) tileData() [][]byte {
-	data := make([][]byte, c.NumTiles())
+//
+// headers are each tile's packed packet headers likewise, nil for a tile
+// whose headers are in its data.
+func (c *Codestream) tileData() (data, headers [][]byte) {
+	data = make([][]byte, c.NumTiles())
+	headers = make([][]byte, c.NumTiles())
 	for _, part := range c.TileParts {
 		if part.Tile < len(data) {
 			data[part.Tile] = append(data[part.Tile], part.Data...)
+			if part.Headers != nil {
+				headers[part.Tile] = append(nonNil(headers[part.Tile]), part.Headers...)
+			}
 		}
 	}
-	return data
+	return data, headers
 }
 
-// readTilePackets is ReadTilePackets given the tile's data.
-func (c *Codestream) readTilePackets(tile int, data []byte) (*TileData, error) {
-	if len(data) == 0 {
+// readTilePackets is ReadTilePackets given the tile's data, and its packed
+// packet headers when they are not in the data (nil then).
+func (c *Codestream) readTilePackets(tile int, data, headers []byte) (*TileData, error) {
+	return c.readTilePacketsTraced(tile, data, headers, nil)
+}
+
+// readTilePacketsTraced is readTilePackets calling trace, when it is not
+// nil, with where each packet of headers in the data lies.
+func (c *Codestream) readTilePacketsTraced(tile int, data, headers []byte, trace func(packetSpan)) (*TileData, error) {
+	cur := &packetCursor{head: data, body: data, trace: trace}
+	if headers != nil {
+		cur = &packetCursor{head: headers, body: data, packed: true}
+	}
+	if len(cur.head) == 0 {
 		return nil, errorf("tile %d has no data", tile)
 	}
 
@@ -165,9 +190,9 @@ func (c *Codestream) readTilePackets(tile int, data []byte) (*TileData, error) {
 		for _, res := range tc.Resolutions {
 			units += maxInt(1, res.Precincts())
 		}
-		if units > len(data) {
+		if units > len(cur.head) {
 			return nil, errorf("tile %d declares more precincts than its %d bytes can hold a packet for",
-				tile, len(data))
+				tile, len(cur.head))
 		}
 		out.Components = append(out.Components, tc)
 	}
@@ -175,27 +200,25 @@ func (c *Codestream) readTilePackets(tile int, data []byte) (*TileData, error) {
 	precincts := c.tilePrecincts(tile, out.Components)
 	changes := c.ProgressionChangesForTile(tile)
 	style := c.CodingForTile(tile, 0)
-	work := &packetWork{budget: packetWorkBudget(len(data))}
-	pos := 0
-	err := forEachPacket(style, changes, precincts, len(data), func(step packetStep) (bool, error) {
-		if pos >= len(data) {
+	work := &packetWork{budget: packetWorkBudget(len(data) + len(headers))}
+	err := forEachPacket(style, changes, precincts, len(cur.head), func(step packetStep) (bool, error) {
+		if cur.hpos >= len(cur.head) {
 			// Layers may simply stop: an encoder writes as many as it wrote,
 			// and the rest of the progression is empty. This is also what
-			// bounds the walk: every packet read takes at least a byte.
+			// bounds the walk: every packet header takes at least a byte,
+			// in the data or in the packed headers.
 			return false, nil
 		}
-		next, err := c.readPacket(data, pos, tile, step, states, out, work)
-		if err != nil {
+		if err := c.readPacket(cur, tile, step, states, out, work); err != nil {
 			return false, err
 		}
-		pos = next
 		return true, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	out.BytesRead = pos
+	out.BytesRead = cur.bpos
 	out.TileBytes = len(data)
 
 	// The blocks in geometry order, which is the order tier-1 wants them.
@@ -449,26 +472,33 @@ func walkVolume(progression, layers int, precincts []tilePrecinct, emit func(til
 }
 
 // readPacket reads one packet's header and body, returning the offset after it.
-func (c *Codestream) readPacket(data []byte, pos, tile int, step packetStep,
-	states map[[4]int]*precinctState, out *TileData, work *packetWork) (int, error) {
+func (c *Codestream) readPacket(cur *packetCursor, tile int, step packetStep,
+	states map[[4]int]*precinctState, out *TileData, work *packetWork) error {
 
 	style := c.CodingForTile(tile, step.component)
 	tc := out.Components[step.component]
 	if step.resolution >= len(tc.Resolutions) {
-		return pos, nil // this component has fewer resolutions than another
+		return nil // this component has fewer resolutions than another
 	}
 	res := tc.Resolutions[step.resolution]
+	data := cur.body
+	span := packetSpan{Start: cur.bpos}
 
 	// An SOP marker may precede any packet (A.8.1). It carries a sequence
-	// number this decoder does not need, so it is skipped.
-	if style.SOP && pos+6 <= len(data) && be16(data[pos:]) == 0xFF91 {
-		pos += 6
+	// number this decoder does not need, so it is skipped. With packed
+	// headers it stays in the data, before the packet's body.
+	if style.SOP && cur.bpos+6 <= len(data) && be16(data[cur.bpos:]) == 0xFF91 {
+		cur.bpos += 6
+		if !cur.packed {
+			cur.hpos = cur.bpos
+		}
 	}
+	span.Header = cur.hpos
 
-	r := newBitReader(data[pos:])
+	r := newBitReader(cur.head[cur.hpos:])
 	nonEmpty, err := r.readBit()
 	if err != nil {
-		return 0, err
+		return err
 	}
 
 	type contribution struct {
@@ -534,29 +564,59 @@ func (c *Codestream) readPacket(data []byte, pos, tile int, step packetStep,
 			// A band with no code-blocks in this precinct has nothing in its
 			// packets (B.10).
 			if err := state.readBlocks(r, step.layer, tile, work, readBlock); err != nil {
-				return 0, err
+				return err
 			}
 		}
 	}
 
 	r.align()
-	pos += r.offset()
+	cur.hpos += r.offset()
 
-	// An EPH marker closes the header when the coding style says so (A.8.2).
-	if style.EPH && pos+2 <= len(data) && be16(data[pos:]) == 0xFF92 {
-		pos += 2
+	// An EPH marker closes the header when the coding style says so (A.8.2),
+	// in the packed headers when they are packed.
+	if style.EPH && cur.hpos+2 <= len(cur.head) && be16(cur.head[cur.hpos:]) == 0xFF92 {
+		cur.hpos += 2
+	}
+	pos := cur.bpos
+	if !cur.packed {
+		pos = cur.hpos // the body follows its header
 	}
 
 	for _, contribution := range contributions {
 		if pos+contribution.length > len(data) {
-			return 0, errorf("packet body runs past the tile: %d bytes with %d left",
+			return errorf("packet body runs past the tile: %d bytes with %d left",
 				contribution.length, len(data)-pos)
 		}
 		block := states[contribution.key].blocks[contribution.block]
 		block.data = append(block.data, data[pos:pos+contribution.length]...)
 		pos += contribution.length
 	}
-	return pos, nil
+	if cur.trace != nil {
+		span.HeaderEnd, span.End = cur.hpos, pos
+		cur.trace(span)
+	}
+	cur.bpos = pos
+	if !cur.packed {
+		cur.hpos = pos
+	}
+	return nil
+}
+
+// packetCursor is where a tile's packet reading stands: the next header in
+// head, the next body in body. They are the same bytes, and move together,
+// unless the codestream packs its packet headers (ppm.go).
+type packetCursor struct {
+	head, body []byte
+	hpos, bpos int
+	packed     bool
+	trace      func(packetSpan)
+}
+
+// packetSpan is where a packet lies in a tile's data whose headers are in
+// place: from Start, its SOP marker if it has one, then its header from
+// Header up to HeaderEnd, its EPH marker included, and its body up to End.
+type packetSpan struct {
+	Start, Header, HeaderEnd, End int
 }
 
 // readBlocks reads, for each code-block of the precinct's band in raster

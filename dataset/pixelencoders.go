@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -34,7 +35,7 @@ const (
 	// each sample, 0 to 255. At 0 nothing is lost.
 	EncoderParamJPEGLSNear
 	// EncoderParamJPEG2000Rate is the compression ratio or the PSNR lossy
-	// JPEG 2000 is to meet, one of them.
+	// JPEG 2000 is to meet, one of them; lossy HTJ2K takes it too.
 	EncoderParamJPEG2000Rate
 )
 
@@ -43,9 +44,14 @@ const (
 type EncoderParams struct {
 	// JPEGQuality is for JPEG Baseline and JPEG Extended.
 	JPEGQuality int
+	// JPEGChroma422 has JPEG Baseline code a color image with its chroma
+	// halved horizontally, as YBR_FULL_422 (CompressJPEGBaseline422InPlace),
+	// instead of at full resolution as YBR_FULL. It changes nothing else,
+	// and JPEG Extended does not read it.
+	JPEGChroma422 bool
 	// JPEGLSNear is for JPEG-LS Near-Lossless.
 	JPEGLSNear int
-	// JPEG2000Rate is for lossy JPEG 2000.
+	// JPEG2000Rate is for lossy JPEG 2000 and lossy HTJ2K.
 	JPEG2000Rate compress.JPEG2000Rate
 }
 
@@ -66,12 +72,30 @@ type PixelEncoder struct {
 	encode func(*Dataset, EncoderParams) error
 }
 
+// ErrNoEncoder is what EncodeInPlace reports, through errors.Is, when this
+// library has no coder for the encoder's transfer syntax: the PixelEncoder
+// PixelEncoderFor returns with false, and a zero one. Nothing was changed,
+// and the syntax cannot be written here at all, which a caller can tell from
+// a coding that failed, as ErrUndecodedSyntax tells a syntax not decoded.
+var ErrNoEncoder = errors.New("no coder writes pixel data in this transfer syntax")
+
+// noEncoderError names the syntax in its text and is ErrNoEncoder to
+// errors.Is.
+type noEncoderError struct{ syntax string }
+
+func (e noEncoderError) Error() string {
+	return fmt.Sprintf("compress: this library has no coder for %q", e.syntax)
+}
+
+func (e noEncoderError) Is(target error) bool { return target == ErrNoEncoder }
+
 // EncodeInPlace codes ds's pixel data in the encoder's syntax, with the
 // field of params its Param names, exactly as calling the Compress…InPlace
-// method does.
+// method does. For a syntax with no coder it changes nothing and returns an
+// error that is ErrNoEncoder.
 func (e PixelEncoder) EncodeInPlace(ds *Dataset, params EncoderParams) error {
 	if e.encode == nil {
-		return fmt.Errorf("compress: this library has no coder for %q", e.UID)
+		return noEncoderError{e.UID}
 	}
 	return e.encode(ds, params)
 }
@@ -99,12 +123,28 @@ var pixelEncoders = []PixelEncoder{
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000LosslessInPlace() }},
 	{jpeg2000Syntax, "JPEG 2000", true, EncoderParamJPEG2000Rate,
 		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000InPlace(p.JPEG2000Rate) }},
+	{compress.JPEG2000Part2MCLossless, "JPEG 2000 Part 2 Lossless", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEG2000Part2LosslessInPlace() }},
+	{compress.JPEG2000Part2MC, "JPEG 2000 Part 2", true, EncoderParamJPEG2000Rate,
+		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEG2000Part2InPlace(p.JPEG2000Rate) }},
+	{compress.HTJ2KLossless, "HTJ2K Lossless", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessInPlace() }},
+	{compress.HTJ2KLosslessRPCL, "HTJ2K Lossless RPCL", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressHTJ2KLosslessRPCLInPlace() }},
+	{compress.HTJ2K, "HTJ2K", true, EncoderParamJPEG2000Rate,
+		func(ds *Dataset, p EncoderParams) error { return ds.CompressHTJ2KInPlace(p.JPEG2000Rate) }},
 	{compress.JPEGLosslessNonHierarch, "JPEG Lossless", false, EncoderParamNone,
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessInPlace() }},
 	{compress.JPEGLossless, "JPEG Lossless, Selection Value 1", false, EncoderParamNone,
 		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGLosslessSV1InPlace() }},
+	{compress.DeflatedImageFrameCompression, "Deflated Image Frame Compression", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressDeflatedImageFrameInPlace() }},
+	{compress.JPEGXLLossless, "JPEG XL Lossless", false, EncoderParamNone,
+		func(ds *Dataset, _ EncoderParams) error { return ds.CompressJPEGXLLosslessInPlace() }},
 	{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
-		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGBaselineInPlace(p.JPEGQuality) }},
+		func(ds *Dataset, p EncoderParams) error {
+			return ds.compressJPEGBaseline(p.JPEGQuality, p.JPEGChroma422)
+		}},
 	{compress.JPEGExtended, "JPEG Extended", true, EncoderParamJPEGQuality,
 		func(ds *Dataset, p EncoderParams) error { return ds.CompressJPEGExtendedInPlace(p.JPEGQuality) }},
 }
@@ -117,12 +157,14 @@ func PixelEncoders() []PixelEncoder {
 
 // PixelEncoderFor returns the encoder of a transfer syntax, and false when
 // this library does not write pixel data in it. A native syntax is not
-// among them: it needs no coder, and the codec writes it.
+// among them: it needs no coder, and the codec writes it. With false the
+// encoder has the syntax as its UID and no coder, so that its EncodeInPlace
+// returns ErrNoEncoder naming the syntax.
 func PixelEncoderFor(syntax string) (PixelEncoder, bool) {
 	for _, e := range pixelEncoders {
 		if e.UID == syntax {
 			return e, true
 		}
 	}
-	return PixelEncoder{}, false
+	return PixelEncoder{UID: syntax}, false
 }

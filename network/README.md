@@ -7,13 +7,13 @@ The `network` package implements the DICOM Upper Layer Protocol (DICOM PS3.7/PS3
 - **All 11 DIMSE services**: C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET, N-EVENT-REPORT, N-GET, N-SET, N-ACTION, N-CREATE, N-DELETE
 - **SCU (client)**: Connect to PACS, modalities, and other DICOM nodes
 - **SCP (server)**: Accept associations with goroutine-per-connection concurrency
-- **80+ Storage SOP Classes**: CT, MR, US, PET, NM, RT, XR, CR, DX, MG, VL, SR, waveforms, encapsulated documents
-- **15 Transfer Syntaxes**: All standard uncompressed and compressed (JPEG, JPEG-LS, JPEG 2000, RLE)
+- **180+ Storage SOP Classes**: CT, MR, US, PET, NM, RT, XR, CR, DX, MG, VL, SR, waveforms, encapsulated documents
+- **Transfer syntaxes**: the uncompressed and deflated ones, RLE, JPEG, JPEG-LS, JPEG 2000 and HTJ2K, transcoded as a peer requires (twelve compressed syntaxes written); video carried as it is
 - **TLS encryption**: For HIPAA-compliant communication
 - **Extended negotiation**: Async operations, SCP/SCU role selection, user identity (username/password, Kerberos, SAML, JWT)
 - **Handler system**: Composable handlers — embed `BaseHandler` and override only what you need
 - **File-format agnostic**: Works with any DICOM source (.dcm, .ima, DICOMDIR, raw/extensionless)
-- **80 tests** with race detection, including full end-to-end integration tests
+- **Close to 500 tests** with race detection, including full end-to-end integration tests
 
 ## Quick Start
 
@@ -118,13 +118,32 @@ server, err := network.StartServer(ctx, network.SCPConfig{
 for associations negotiated after they are called; on a `Server` that is after
 `StartServer` has begun accepting.
 
+A program that must bind the socket itself, for instance to choose which of
+IPv4 and IPv6 a wildcard address covers, gives the server its listener:
+`StartServerOn(ctx, config, handler, listener)`, or `scp.Serve(ctx, listener)`
+for an `SCP`. There is then no moment between the bind and the serving, the
+listener is wrapped for TLS when the configuration has TLS (pass the plain
+one), and `Stop`, `Close` and `Shutdown` close it as they close their own.
+`Port` and `BindAddress` are not used.
+
+```go
+l, err := net.Listen("tcp4", "0.0.0.0:11112") // the caller's choice of family
+if err != nil {
+    return err
+}
+server, err := network.StartServerOn(ctx, network.SCPConfig{AETitle: "ARCHIVE"}, handler, l)
+```
+
 A `Server` (from `StartServer`) can also stop without cutting the work in
-progress. `Shutdown` closes the listener, refuses an association asked for on a
-connection already open (rejected-transient, so the caller tries again), aborts
-an association waiting for its next request (everything it sent was
-answered), and lets one in the middle of an operation finish it and release.
-When the context ends first, what is left is aborted, and the error says how
-many associations were cut short:
+progress. `Shutdown` goes on accepting connections while it drains, and
+refuses every association asked for, on a new connection or one already open,
+with rejected-transient, temporary-congestion, so a caller told to try again
+later does; a caller met with a refused TCP connection has no such word.
+It aborts an association waiting for its next request (everything it sent was
+answered), lets one in the middle of an operation finish it and release, and
+closes the listener when none is left. When the context ends first, what is
+left is aborted, the listener is closed, and the error says how many
+associations were cut short:
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -284,6 +303,32 @@ Instance UIDs: the data set is copied, not parsed. An archive that indexes the
 file finds a disagreement there. The SCP puts no timeout on the handler, so one
 that waits on a disk or a database waits on `ctx` as well.
 
+### Sending a Stored File as It Is
+
+`SCU.Store` encodes a data set and may transcode it to what the peer accepted.
+An archive that sends the bytes it stored wants neither. `SCU.StoreStream` sends
+the data set from a reader, as it is, on the presentation context for the SOP
+class in exactly that transfer syntax (the error names both when the peer
+accepted none), and holds two PDUs of it however large it is. It returns the
+peer's status word, a warning or a refusal included, with a nil error: the error
+is for a failed transport or a failed reader. A reader that fails before its end
+gets an A-ABORT, never a last fragment, so the peer is not handed a data set cut
+short.
+
+```go
+f, _ := os.Open(path)
+st, _ := f.Stat()
+req, err := network.StoreStreamRequestFromFile(f, st.Size()) // UIDs and syntax from the file meta
+if err != nil {
+    return err
+}
+// Propose exactly what the file is in; the peer may refuse it.
+err = scu.Associate(ctx, []network.PresentationContextItem{{
+    ID: 1, AbstractSyntax: req.SOPClassUID, TransferSyntaxes: []string{req.TransferSyntaxUID},
+}})
+status, err := scu.StoreStream(ctx, req)
+```
+
 ### Query/Retrieve Server
 
 ```go
@@ -383,7 +428,7 @@ network/
 ├── transport.go            # TCP connection management with context-aware timeouts
 ├── tls.go                  # TLS encryption (DialTLS, ListenTLS)
 ├── presentation.go         # Transfer syntax UIDs, presentation context negotiation
-├── sopclass.go             # 80+ Storage SOP Classes, Q/R, Worklist, MPPS, Print
+├── sopclass.go             # 180+ Storage SOP Classes, Q/R, Worklist, MPPS, Print
 ├── extended.go             # Extended negotiation (async ops, role selection, user identity)
 ├── association.go          # Association state machine (DICOM Part 8)
 ├── dimse.go                # C-DIMSE message types (C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET)
@@ -391,13 +436,13 @@ network/
 ├── handlers.go             # Handler interfaces + BaseHandler, EchoHandler, StorageHandler, etc.
 ├── scu.go                  # Service Class User (client)
 ├── scp.go                  # Service Class Provider (server)
-├── *_test.go               # 80 tests including integration tests
+├── *_test.go               # tests, integration tests included
 └── README.md               # This file
 ```
 
 ## Supported SOP Classes
 
-### Storage (80+)
+### Storage (180+)
 
 CT, Enhanced CT, MR, Enhanced MR, MR Spectroscopy, US, Enhanced US, CR, DX, Digital Mammography, Intra-oral XR, Secondary Capture (all multi-frame variants), Nuclear Medicine, PET, Enhanced PET, RT Image/Dose/Structure/Plan/Beams/Ion, XA, Enhanced XA, XRF, Enhanced XRF, 3D Angiographic, Breast Tomosynthesis, VL Endoscopic/Microscopic/Photographic, Video, Ophthalmic Photography/Tomography, Whole Slide Microscopy, ECG (12-lead, General, Ambulatory), Hemodynamic, Cardiac EP, Arterial Pulse, Respiratory, Audio, EMG, EEG, Body Position, Basic/Enhanced/Comprehensive SR, Procedure Log, CAD SR (Mammography, Chest, Colon), Key Object Selection, Radiation Dose SR, Presentation States (Grayscale, Color, Pseudo-Color, Blending), Segmentation, Surface Segmentation, Parametric Map, Raw Data, Spatial Registration/Fiducials, Encapsulated PDF/CDA/STL/OBJ/MTL
 
@@ -429,9 +474,9 @@ Storage Commitment (Push Model), Instance Availability Notification, Substance A
 | C-DIMSE | 5 services | 5 services |
 | N-DIMSE | 6 services | 6 services |
 | TLS | ssl.SSLContext | crypto/tls |
-| CLI tools | 7 | 5 (echoscu, storescu, storescp, findscu, movescu) |
+| CLI tools | 7 | 12 (echoscu, echoscp, storescu, storescp, findscu, movescu, getscu, commitscu, mppsscu, upsscu, qrscp, wlmscp) |
 | Event system | evt_handlers | Handler interface with BaseHandler embedding |
-| Testing | pytest | go test -race (80 tests, 0 race conditions) |
+| Testing | pytest | go test -race |
 
 ## Testing
 

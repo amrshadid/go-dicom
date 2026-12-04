@@ -12,7 +12,9 @@
 // pixels, waveforms, dataset). The parser lives in an internal package both
 // share; FileMetaInfo, ReadOptions, DataElementValue and the other element
 // types here are its types under aliases, so a value from one package is a
-// value of the other.
+// value of the other. Its DICOMJSON writes the DICOM JSON Model of a file's
+// elements, the document dataset.Dataset.ToDICOMJSON writes for GetDataset of
+// the same file, without that package.
 //
 // # Core Concepts
 //
@@ -244,8 +246,15 @@
 // gives it as a dataelem.ValueInFile, where its bytes are, and filewriter,
 // given the file with SetValueSource, copies them from there as it writes:
 // a data set can be changed and written back without its pixels in memory,
-// byte for byte as if it had been read whole. A deflated file is refused,
-// since its values are not in the file.
+// byte for byte as if it had been read whole. A deflated file is the same
+// problem with the values in the inflated bytes, which are not in the file:
+// GetDatasetWithValuesInFile refuses it by name, and GetDatasetWithValuesIn,
+// given the file, returns the source to give the writer, which inflates the
+// file's DEFLATE stream as the values are asked for (ValueSource). A read with
+// SkipBulkData does not hold the inflated data set either: it measures the
+// stream once, so that the bound against a deflate bomb is the same, and reads
+// it forward, dropping what it skips. A 200 MB value in a deflated file is
+// read, and rewritten, in a few megabytes.
 //
 // ReadOptions.Logger is where the read logs. Everything the read does logs
 // there: the reader itself, the character set decisions, and the validation
@@ -263,6 +272,12 @@
 // lengths and offsets, and never a value's bytes or text, since a file from
 // an untrusted source writes what it likes there. What a program should act
 // on is in DICOMFile.Warnings as well.
+//
+// A data element whose tag is not greater than the one before it, in the data
+// set or in the same item of a sequence, is warned of there: PS3.5 7.1 puts
+// the data elements of a data set in increasing tag order, each tag once. The
+// warning names both tags and the offset, the first ten of a file are given
+// one by one and the rest counted, and the elements are kept exactly as read.
 //
 // ReadOptions.MaxValueLength is the longest value the read holds in memory.
 // A longer one ends the read with a *ValueTooLongError naming its attribute,
@@ -285,6 +300,29 @@
 //	if errors.Is(err, filereader.ErrValueTooLong) {
 //		// refused by policy: err names the element and its length
 //	}
+//
+// ReadOptions.MaxHeaderBytes bounds the whole parsed tree, and
+// ReadOptions.Visit reads past any such bound: it is shown each element as
+// it is read, with the sequences and items it is inside, and decides
+// whether the tree keeps it. What it discards gives back what it cost, so a
+// header of a million per-frame functional group items is read in the
+// memory of what is kept:
+//
+//	perFrame := tag.New(0x5200, 0x9230)
+//	dicom, err := filereader.ReadDICOMFileWithOptions(reader, filereader.ReadOptions{
+//		SkipBulkData:   true,
+//		MaxHeaderBytes: 64 << 20,
+//		Visit: func(v filereader.Visit) (filereader.VisitAction, error) {
+//			if len(v.Path) > 0 && v.Path[0].Sequence == perFrame {
+//				index(v.Path[0].Item, v.Element) // what the program needs of each frame
+//				return filereader.VisitDiscard, nil
+//			}
+//			return filereader.VisitKeep, nil
+//		},
+//	})
+//
+// A sequence is shown after its items; ErrStopVisit ends the read early,
+// without an error, and DICOMFile.Stopped says so.
 //
 // Whatever the options, a source that cannot seek, such as a socket, has
 // each value read as its bytes arrive, so what a read holds follows what was
@@ -483,11 +521,11 @@
 //
 // # Limitations
 //
-// - Pixel data decompression requires external codec packages
-// - Some compressed transfer syntaxes may require specialized handling
-// - Memory usage scales with file size (entire file loaded into memory)
-// - No streaming support for large pixel data arrays
-// - Validation is limited to dictionary checks and basic structure
+//   - The video syntaxes are not decoded;
+//     every other compressed syntax is, in pure Go (package compress)
+//   - Values are held in memory unless ReadOptions.SkipBulkData or
+//     MaxValueLength says otherwise; FrameReader reads one frame at a time
+//   - Validation against the IODs is package validate's, not this one's
 //
 // # Related Packages
 //

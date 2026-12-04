@@ -496,3 +496,16 @@ func TestHTJ2KAndJPEGXLAreNamedTransferSyntaxes(t *testing.T) {
 		}
 	}
 }
+
+// TestDeflatedImageFrameCompressionIsALosslessCompressedSyntax: the syntax
+// is in the dictionary by its name in PS3.6, and is compressed and lossless.
+func TestDeflatedImageFrameCompressionIsALosslessCompressedSyntax(t *testing.T) {
+	const u = "1.2.840.10008.1.2.8.1"
+	info := uid.GetUIDInfo(u)
+	if info == nil || info.Name != "Deflated Image Frame Compression" || !uid.IsTransferSyntax(u) {
+		t.Errorf("%+v", info)
+	}
+	if !uid.IsCompressed(uid.New(u)) || !uid.IsLossless(uid.New(u)) {
+		t.Error("it is compressed and lossless")
+	}
+}

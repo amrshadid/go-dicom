@@ -39,6 +39,52 @@ type File struct {
 	// retired tags, VR mismatches, truncated meta elements). Parsing continues
 	// past these; inspect the slice to surface them.
 	Warnings []string
+
+	// Truncated reports that the file ended inside an element, or inside a
+	// sequence. An element cut short is not in DataElements; a sequence cut
+	// short holds the items that were whole before the cut and none after,
+	// so it is not the sequence the file meant. Each is also among
+	// Warnings, in words; this is for a program to act on.
+	Truncated bool
+
+	// Overrun reports that an element ran past the end of the item holding
+	// it, or an item past the end of its sequence, once read or as
+	// declared (an item claiming more than its sequence has left is read
+	// to the sequence's end, and this is set), or elements that follow a
+	// stray delimitation item at the top level: the lengths do not
+	// describe the bytes. Reading goes on, as pydicom's does, and what came
+	// after may have been read from the wrong place. Each is also among
+	// Warnings, in words; this is for a program to act on.
+	Overrun bool
+
+	// Stopped reports that ReadOptions.Visit ended the read with
+	// ErrStopVisit, before the end of the data set.
+	Stopped bool
+
+	// TagOrderViolations are the data elements, up to a thousand, whose tag
+	// is not greater than the one before them in the same data set (PS3.5
+	// 7.1), in the order read; TagOrderViolationCount counts them all. Each
+	// is also among Warnings, in words; these are for a program to act on.
+	TagOrderViolations     []TagOrderViolation
+	TagOrderViolationCount int
+}
+
+// DeclaredCharacterSet is the Specific Character Set (0008,0005) the file
+// declared, as it was read: its values as written, trimmed of padding, in
+// order, and nil when the file has none. The data set GetDataset builds says
+// ISO_IR 192 once its text is decoded to UTF-8; the file's own declaration,
+// which is still the character set of its UN and private values, is here.
+func (f *File) DeclaredCharacterSet() []string {
+	for _, elem := range f.DataElements {
+		if elem.Tag == SpecificCharacterSetTag {
+			value := strings.Trim(string(elem.Value), " \x00")
+			if value == "" {
+				return nil
+			}
+			return ParseSpecificCharacterSet(value)
+		}
+	}
+	return nil
 }
 
 // ParseSpecificCharacterSet splits a Specific Character Set (0008,0005)

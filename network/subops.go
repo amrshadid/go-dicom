@@ -28,9 +28,49 @@ import (
 // final status, and PS3.4 C.4.2.1.4 defines what each means. Keeping them together
 // is what stops one path incrementing warning where another increments failed.
 type subOperationCounts struct {
-	completed uint16
-	failed    uint16
-	warning   uint16
+	// completed, failed and warning count in int, which does not wrap at
+	// 65,536 as the uint16 of the response does: the status of the final
+	// response is decided from these, and they are saturated at 0xFFFF only
+	// when they are written (sat).
+	completed int
+	failed    int
+	warning   int
+	// failedUIDs are the SOP Instance UIDs of the sub-operations that failed,
+	// for the Failed SOP Instance UID List (0008,0058) of the final response
+	// (PS3.4 C.4.2.1.4.2). A failure of an instance with no UID is counted
+	// and not listed.
+	failedUIDs []string
+	// comment is the Error Comment (0000,0902) of the final response, when a
+	// handler's error chose one.
+	comment string
+}
+
+// fail counts a failed sub-operation and remembers which instance it was.
+func (c *subOperationCounts) fail(sopInstanceUID string) {
+	c.failed++
+	if sopInstanceUID != "" {
+		c.failedUIDs = append(c.failedUIDs, sopInstanceUID)
+	}
+}
+
+// finalSubOperationStatus is the status of a retrieval whose sub-operations
+// have all been attempted, from how they came out (PS3.4 C.4.3.3.1): Success
+// when none failed, Failure when every one was unsuccessful, and Warning
+// (B000, one or more failures) between.
+//
+// Failure is C.4.2.1.5's A702, Refused: Out of resources - Unable to perform
+// sub-operations, the one failure status whose related fields are the counts
+// of completed, failed and warning sub-operations. It is what a retrieval
+// that moved nothing says; B000 told a requestor its retrieval had partly
+// worked when none of it had.
+func finalSubOperationStatus(c subOperationCounts) uint16 {
+	switch {
+	case c.failed == 0:
+		return StatusSuccess
+	case c.completed == 0 && c.warning == 0:
+		return StatusOutOfResourcesSubOperations
+	}
+	return StatusGetWarningPartial
 }
 
 // retrieveRSPBuilder builds a C-GET-RSP or C-MOVE-RSP. Both have the same shape,
@@ -54,7 +94,7 @@ func (s *SCP) sendPendingRetrieveRSP(ctx context.Context, assoc *Association, ct
 	remaining uint16, counts subOperationCounts) bool {
 
 	pendingDS := build(messageID, sopClassUID, StatusPending,
-		remaining, counts.completed, counts.failed, counts.warning)
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning))
 
 	pendingBytes, err := EncodeCommandDataset(pendingDS)
 	if err != nil {
@@ -87,14 +127,14 @@ func (s *SCP) sendOneGetSubOperation(ctx context.Context, assoc *Association,
 	// as failed rather than skipped, so the numbers the requestor sees add up to
 	// what it was told to expect.
 	if inst == nil {
-		counts.failed++
+		counts.fail("")
 		return
 	}
 
 	instClass, instUID, ok := instanceUIDs(inst)
 	if !ok {
 		s.log().Warn("C-GET sub-operation skipped: instance is missing SOP Class or SOP Instance UID")
-		counts.failed++
+		counts.fail("")
 		return
 	}
 
@@ -103,14 +143,14 @@ func (s *SCP) sendOneGetSubOperation(ctx context.Context, assoc *Association,
 	subCtxID, ok := FindPresentationContextID(assoc.AcceptedContexts(), instClass)
 	if !ok {
 		s.log().Warn("C-GET sub-operation skipped: no accepted presentation context for %s", instClass)
-		counts.failed++
+		counts.fail(instUID)
 		return
 	}
 
 	if err := s.sendCStoreSubOperation(ctx, assoc, subCtxID, subMessageID,
 		instClass, instUID, inst, parentMessageID, canceled); err != nil {
 		s.log().Error("C-GET sub-operation for %s failed: %v", instUID, err)
-		counts.failed++
+		counts.fail(instUID)
 		return
 	}
 
@@ -126,33 +166,37 @@ func (s *SCP) sendOneMoveSubOperation(ctx context.Context, dest *SCU,
 	inst *dataset.Dataset, counts *subOperationCounts) {
 
 	if inst == nil {
-		counts.failed++
+		counts.fail("")
 		return
 	}
 
 	if err := dest.Store(ctx, inst); err != nil {
 		s.log().Error("C-MOVE sub-operation failed: %v", err)
-		counts.failed++
+		_, uid, _ := instanceUIDs(inst)
+		counts.fail(uid)
 		return
 	}
 
 	counts.completed++
 }
 
-// resolveMoveDestinationOrReport resolves a move destination's AE title to an
-// address, reporting the failure and naming the configuration that fixes it.
+// resolveMoveDestinationOrReport resolves a move destination's AE title to
+// where and how to reach it, reporting the failure and naming the
+// configuration that fixes it.
 //
 // A C-MOVE names its destination only by AE title, so an unresolvable one cannot
 // be guessed at. Both the slice and streaming paths need this before they start,
-// and both need to say the same thing about it.
-func (s *SCP) resolveMoveDestinationOrReport(moveDest string) (string, bool) {
-	address, ok := s.config.resolveMoveDestination(moveDest)
-	if !ok {
-		s.log().Warn("C-MOVE destination %q is not configured; set SCPConfig.MoveDestinations "+
-			"or SCPConfig.ResolveMoveDestination", moveDest)
-		return "", false
+// and both need to say the same thing about it. With SCPConfig.ResolveOutbound
+// the resolver decides, given the request's association; without it the title
+// is looked up as an address, as it always was.
+func (s *SCP) resolveMoveDestinationOrReport(ctx context.Context, moveDest string) (*OutboundTarget, bool) {
+	target, err := s.config.resolveOutbound(ctx, OutboundMove, moveDest)
+	if err != nil {
+		s.log().Warn("C-MOVE destination %q is not configured; set SCPConfig.MoveDestinations, "+
+			"SCPConfig.ResolveMoveDestination or SCPConfig.ResolveOutbound: %v", moveDest, err)
+		return nil, false
 	}
-	return address, true
+	return target, true
 }
 
 // associateWithMoveDestination opens an association to a move destination for the
@@ -162,22 +206,14 @@ func (s *SCP) resolveMoveDestinationOrReport(moveDest string) (string, bool) {
 // caller counts the instances as failed: a C-MOVE that cannot reach its
 // destination has moved nothing, and saying so is more use than an error naming
 // the first instance.
-func (s *SCP) associateWithMoveDestination(ctx context.Context, destAE, destAddress string,
+func (s *SCP) associateWithMoveDestination(ctx context.Context, target *OutboundTarget,
 	contexts []PresentationContextItem) *SCU {
 
-	dest := NewSCU(SCUConfig{
-		Logger:    s.config.Logger,
-		CallingAE: s.config.AETitle,
-		CalledAE:  destAE,
-		Address:   destAddress,
-		Network:   s.config.Network,
-		TLS:       s.config.OutboundTLS,
-		Events:    s.config.Events,
-	})
+	dest := s.config.outboundSCU(target)
 
 	if err := dest.Associate(ctx, contexts); err != nil {
 		s.log().Error("C-MOVE could not associate with destination %s at %s: %v",
-			destAE, destAddress, err)
+			target.CalledAE, target.where(), err)
 		return nil
 	}
 	return dest
@@ -194,5 +230,19 @@ func remainingAfter(total, sent int) uint16 {
 	if total <= sent {
 		return 0
 	}
-	return uint16(total - sent)
+	return sat(total - sent)
+}
+
+// sat is n as the unsigned short a response carries a count in, held at its
+// largest, 65,535, where it would wrap: a retrieval of 70,000 instances has
+// 4,464 remaining after 65,536, if it is allowed to say so, and 65,536 failures
+// read as none.
+func sat(n int) uint16 {
+	switch {
+	case n < 0:
+		return 0
+	case n > 0xFFFF:
+		return 0xFFFF
+	}
+	return uint16(n)
 }

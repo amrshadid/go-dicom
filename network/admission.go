@@ -247,6 +247,12 @@ func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *Ass
 // ignores that holds only its own goroutine, until it returns. A panic in it
 // is recovered there, so it refuses the association and does not take the
 // server down.
+// testHookBeforeAdmitDecision, when set by a test, runs before the admission
+// answer and the end of the context are waited for, and is given whether the
+// answer is already in. A test uses it to have both ready at once, the order
+// in which a loaded machine can deliver them.
+var testHookBeforeAdmitDecision func(answered func() bool)
+
 func (s *SCP) admit(parent context.Context, transport *Transport, req *AssociationRequest) *AssociationRejection {
 	decide := s.config.Admit
 	if decide == nil {
@@ -276,8 +282,21 @@ func (s *SCP) admit(parent context.Context, transport *Transport, req *Associati
 		answers <- answer{rejection: decide(ctx, req)}
 	}()
 
+	if testHookBeforeAdmitDecision != nil {
+		testHookBeforeAdmitDecision(func() bool { return len(answers) > 0 })
+	}
 	select {
 	case a := <-answers:
+		if parent.Err() != nil {
+			// The server stopped while the function was deciding. Its answer
+			// and the stop can be ready at the same moment, and select picks
+			// either: a function that returns once its context ends, as one
+			// should, then had a caller admitted to a server that is
+			// stopping. Stopping wins, whatever the answer.
+			r := rejectAfterTimeout
+			s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
+			return &r
+		}
 		if a.panicked != nil {
 			s.refusing(transport, LogLevelError, "refusing %q from %s: the admission function panicked: %v",
 				req.CallingAE, req.RemoteAddr, a.panicked)
@@ -324,4 +343,79 @@ func (s *SCP) refusing(transport *Transport, level LogLevel, format string, args
 	log := s.log()
 	log.log(level, format, args...)
 	transport.loggedRefusal(log, level)
+}
+
+// narrowedAbstractSyntaxes applies SCPConfig.NarrowAbstractSyntaxes to the
+// classes the SCP supports, and returns those this caller may negotiate. The
+// refusal is for a function that panicked or did not answer in time, which has
+// decided nothing; the caller is then refused as Admit would have refused it.
+func (s *SCP) narrowedAbstractSyntaxes(parent context.Context, transport *Transport, rq *AssociateRQ,
+	supported map[string]bool) (map[string]bool, *AssociationRejection) {
+
+	decide := s.config.NarrowAbstractSyntaxes
+	if decide == nil {
+		return supported, nil
+	}
+	req := associationRequest(transport, rq)
+	// Admission, when there is one, has already required titles that are well
+	// formed; without it they are what the caller sent.
+	if calling, ok := cleanAETitle(rq.CallingAE); ok {
+		req.CallingAE = calling
+	}
+	if called, ok := cleanAETitle(rq.CalledAE); ok {
+		req.CalledAE = called
+	}
+
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if timeout := s.config.Network.ARTIMTimeout; timeout > 0 {
+		ctx, cancel = context.WithTimeout(parent, timeout)
+	} else {
+		ctx, cancel = context.WithCancel(parent)
+	}
+	defer cancel()
+
+	type answer struct {
+		allowed  []string
+		panicked any
+	}
+	answers := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				answers <- answer{panicked: p}
+			}
+		}()
+		answers <- answer{allowed: decide(ctx, req)}
+	}()
+
+	select {
+	case a := <-answers:
+		if parent.Err() != nil {
+			r := rejectAfterTimeout
+			s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
+			return nil, &r
+		}
+		if a.panicked != nil {
+			s.refusing(transport, LogLevelError, "refusing %q from %s: the function narrowing abstract syntaxes panicked: %v",
+				req.CallingAE, req.RemoteAddr, a.panicked)
+			r := rejectNoReason
+			return nil, &r
+		}
+		if a.allowed == nil {
+			return supported, nil
+		}
+		narrowed := make(map[string]bool, len(a.allowed))
+		for _, syntax := range a.allowed {
+			if supported[syntax] {
+				narrowed[syntax] = true
+			}
+		}
+		return narrowed, nil
+	case <-ctx.Done():
+		r := rejectAfterTimeout
+		s.refusing(transport, LogLevelWarn, "refusing %q from %s: the function narrowing abstract syntaxes did not answer within %v",
+			req.CallingAE, req.RemoteAddr, s.config.Network.ARTIMTimeout)
+		return nil, &r
+	}
 }

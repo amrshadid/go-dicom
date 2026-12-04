@@ -29,6 +29,11 @@ func AllTransferSyntaxes() []string {
 // compressedTransferSyntaxes carry compressed pixel data. In every one of them
 // the data set surrounding the pixel data is explicit VR little endian, so
 // decoding the data set never depends on having the codec.
+//
+// It is every encapsulated syntax of AllTransferSyntaxUIDs. The three SMPTE ST
+// 2110 syntaxes are not here: PS3.5 8.2.13 defines them for DICOM-RTV, real-time
+// video streamed outside an association, not for a data set sent in a
+// C-STORE.
 var compressedTransferSyntaxes = []string{
 	JPEGBaselineUID,
 	JPEGExtendedUID,
@@ -43,6 +48,7 @@ var compressedTransferSyntaxes = []string{
 	JPIPReferencedUID,
 	JPIPReferencedDeflateUID,
 	MPEG2MainProfileUID,
+	MPEG2MainProfileFragmentUID,
 	MPEG2MainProfileHighUID,
 	MPEG2MainProfileHighFragmentUID,
 	MPEG4AVCH264HighProfileUID,
@@ -62,5 +68,9 @@ var compressedTransferSyntaxes = []string{
 	HTJ2KUID,
 	JPIPHTJ2KReferencedUID,
 	JPIPHTJ2KReferencedDeflateUID,
+	JPEGXLLosslessUID,
+	JPEGXLJPEGRecompressionUID,
+	JPEGXLUID,
 	RLELosslessUID,
+	DeflatedImageFrameCompressionUID,
 }

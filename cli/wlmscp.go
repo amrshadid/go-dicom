@@ -154,11 +154,21 @@ var tagScheduledProcedureStepSequence = tag.New(0x0040, 0x0100)
 // worklistOptions are how the server reads a query. Basic Worklist has no
 // Query/Retrieve Level (PS3.4 K.6.1.2); a query that carries one is not
 // refused for it, and it is neither matched nor returned, as wlmscpfs does,
-// since no entry holds one to compare.
+// since no entry holds one to compare. Scheduled Procedure Step Start Date
+// and Time are one period, and Scheduled Station AE Title, Modality and
+// Patient ID take single value matching, as Table K.6-1 says and wlmscpfs
+// matches them.
 var worklistOptions = matching.Options{
 	Skip: func(parent tag.Tag, elem *dataelem.DataElement) bool {
 		t, _ := elem.Tag()
 		return parent == 0 && t == tag.New(0x0008, 0x0052)
+	},
+	CombineDateTime: matching.WorklistDateTime,
+	Literal: func(parent, t tag.Tag) bool {
+		if parent == tagScheduledProcedureStepSequence {
+			return t == tag.New(0x0040, 0x0001) || t == tag.New(0x0008, 0x0060)
+		}
+		return parent == 0 && t == tag.New(0x0010, 0x0020)
 	},
 }
 

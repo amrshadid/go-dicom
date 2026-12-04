@@ -152,6 +152,23 @@ func matchUIDList(query, stored string) bool {
 	return false
 }
 
+// MatchLiteral is single value matching alone (PS3.4 C.2.2.2.1): the query
+// is one value, compared with each component of stored, and "*", "?", "-"
+// and "\" in it are characters like any other. A person name is compared
+// whatever its case, as MatchValue compares it.
+func MatchLiteral(vr dataelem.VR, query, stored string) bool {
+	query = TrimPadding(query)
+	if query == "" {
+		return true
+	}
+	if vr == dataelem.PN {
+		query, stored = strings.ToLower(query), strings.ToLower(stored)
+	}
+	return matchAnyComponent(vr, stored, func(component string) bool {
+		return equalValues(vr, query, component)
+	})
+}
+
 // equalValues compares two single values for equality.
 //
 // Dates and times are normalised first, so that a query of "0930" matches a

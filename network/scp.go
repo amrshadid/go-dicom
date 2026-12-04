@@ -2,8 +2,10 @@ package network
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +25,9 @@ type SCP struct {
 	// Supported abstract syntaxes and transfer syntaxes
 	supportedAbstractSyntaxes map[string]bool
 	supportedTransferSyntaxes map[string]bool
+	// defaultSyntaxes is true while the abstract syntaxes are the defaults,
+	// which grow by the services the handler provides (servedByHandler).
+	defaultSyntaxes bool
 
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
@@ -67,9 +72,17 @@ func NewSCP(config SCPConfig) *SCP {
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
 	}
+	// An identity that cannot be sent is not sent: the SCP answers as this
+	// library rather than refusing every association.
+	if err := checkIdentity(config.Network); err != nil {
+		scp.log().Error("keeping the default implementation identity: %v", err)
+		scp.config.Network.ImplementationClassUID = ""
+		scp.config.Network.ImplementationVersionName = ""
+	}
 	// Taken here, before any listener exists, so the first association is
 	// negotiated with them. Nil keeps the defaults; an empty list is a
 	// choice, and is kept.
+	scp.defaultSyntaxes = config.AbstractSyntaxes == nil
 	if config.AbstractSyntaxes != nil {
 		scp.supportedAbstractSyntaxes = syntaxSet(config.AbstractSyntaxes)
 	}
@@ -93,6 +106,7 @@ func (s *SCP) SetSupportedAbstractSyntaxes(syntaxes []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.supportedAbstractSyntaxes = syntaxSet(syntaxes)
+	s.defaultSyntaxes = false
 }
 
 // SetSupportedTransferSyntaxes sets the transfer syntaxes this SCP supports,
@@ -137,6 +151,64 @@ func (s *SCP) ListenAndServe(ctx context.Context) error {
 	}()
 
 	return s.serve(ctx, ln, s.log(), nil)
+}
+
+// Serve serves associations on a listener the caller made, until ctx is
+// canceled, returning the context's error, or until Close is called or the
+// listener is closed, returning nil.
+//
+// ListenAndServe binds the address itself, from SCPConfig.BindAddress and Port,
+// and a caller that needs to decide how the socket is made has no way to say
+// so: which of IPv4 and IPv6 a wildcard address covers, the socket options, a
+// descriptor handed over by a service manager. Binding it itself and passing
+// it here also leaves no window between the bind and the serving in which
+// another process could take the port, or a caller connect to a socket nobody
+// is accepting on yet.
+//
+// When SCPConfig.TLS is set the listener is wrapped for TLS as ListenTLS does,
+// so l is the plain TCP listener, not one that has been wrapped already.
+// Close, and the end of Serve, close l, as they close a listener of the SCP's
+// own; so does Server.Shutdown once its drain has ended. A TLS configuration
+// that cannot be used is returned before anything is done with l, which
+// stays the caller's to close.
+//
+// BindAddress and Port are not used.
+func (s *SCP) Serve(ctx context.Context, l net.Listener) error {
+	ln, err := wrapListener(l, s.config.TLS)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	s.listener = ln
+	s.running = true
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+		ln.Close()
+		s.wg.Wait()
+	}()
+
+	return s.serve(ctx, ln, s.log(), nil)
+}
+
+// wrapListener makes the accept loop's listener of one the caller made: wrapped
+// for TLS when tlsCfg is set, as ListenTLS does for the one it makes.
+func wrapListener(l net.Listener, tlsCfg *TLSConfig) (*Listener, error) {
+	if l == nil {
+		return nil, NewCommunicationError("LISTEN", "no listener was given", nil)
+	}
+	if tlsCfg != nil {
+		config, err := tlsCfg.buildTLSConfig(true)
+		if err != nil {
+			return nil, err
+		}
+		l = tls.NewListener(l, config)
+	}
+	return &Listener{listener: l}, nil
 }
 
 // The pause before retrying a failed accept doubles from acceptRetryMin to
@@ -211,13 +283,17 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		// Reports the connection opening now, and closing when the
 		// transport is closed.
 		transport.observe(events, s.ownLog)
+		// Counted here, before the goroutine starts, so that a Shutdown cannot
+		// find the server idle with this connection on its way to being served.
+		leave := s.countConnection()
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
+			defer leave()
 			if s.assocSlots != nil {
 				defer func() { <-s.assocSlots }()
 			}
-			s.handleConnection(ctx, transport)
+			s.handleConnection(context.WithValue(ctx, leaveKey{}, leave), transport)
 		}()
 	}
 }
@@ -256,20 +332,23 @@ func (s *SCP) Close() error {
 func (s *SCP) rejectOverLimit(ctx context.Context, transport *Transport) {
 	defer transport.Close()
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 
 	// Only an A-ASSOCIATE-RQ can be answered with an A-ASSOCIATE-RJ; anything
-	// else gets the connection closed.
+	// else is answered as Sta2 answers it, as handleConnection does.
+	assoc := NewAssociation(transport)
+	assoc.logger = s.ownLog
 	pdu, err := transport.ReadPDU(ctx)
 	if err != nil {
+		s.abortBeforeAssociation(ctx, assoc, nil, err)
 		return
 	}
 	if _, ok := pdu.(*AssociateRQ); !ok {
+		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
 		return
 	}
 
-	assoc := NewAssociation(transport)
-	assoc.logger = s.ownLog
 	// Rejected-transient, so the caller tries again later, from the DICOM UL
 	// service-provider (presentation related function) with reason 2,
 	// local-limit-exceeded (PS3.8 Table 9-21). A reason means something only
@@ -296,8 +375,57 @@ func (s *SCP) rejectAndAwaitClose(ctx context.Context, assoc *Association, trans
 		return
 	}
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	_, _ = transport.ReadPDU(ctx)
+}
+
+// abortBeforeAssociation answers what a connection sent when the first PDU was
+// due and an A-ASSOCIATE-RQ was not it. It reports whether the connection has
+// been dealt with: pdu and err are what ReadPDU returned, and an err that is
+// not a PDU the peer sent, the connection ending or going quiet, is left to
+// the caller.
+//
+// The acceptor in Sta2, with the transport connection open and awaiting the
+// A-ASSOCIATE-RQ, answers an A-ASSOCIATE-AC, an A-ASSOCIATE-RJ, a P-DATA-TF,
+// an A-RELEASE-RQ or an A-RELEASE-RP, and a PDU that is unrecognized or
+// invalid (Evt19), with AA-1: an A-ABORT with the service-provider as its
+// source, then ARTIM and the peer's close (PS3.8 Table 9-10, 9.2). The reason
+// says which: unrecognized-PDU (1), unexpected-PDU (2), or
+// invalid-PDU-parameter value (6) for a PDU whose type is known and whose
+// contents or length are not acceptable (Table 9-26). The connection was
+// closed in silence for an unrecognized or invalid PDU, so a peer sending one
+// learned nothing but that the connection was gone.
+//
+// An A-ABORT is not answered: it is AA-2, which closes the connection. The
+// connection ending (AA-5) or ARTIM expiring (AA-2) leaves nothing to answer
+// with either, and a PDU that stops short of its stated length is neither an
+// invalid PDU nor a complete one until one of those happens.
+func (s *SCP) abortBeforeAssociation(ctx context.Context, assoc *Association, pdu PDU, err error) bool {
+	var reason byte
+	var why error
+	switch {
+	case err != nil:
+		var pduErr *PDUError
+		if !errors.As(err, &pduErr) || ctx.Err() != nil {
+			return false
+		}
+		reason, why = abortInvalidPDUParameter, err
+		if pduErr.Code == "UNKNOWN_TYPE" {
+			reason = abortUnrecognizedPDU
+		}
+	default:
+		switch pdu.(type) {
+		case *AssociateRQ:
+			return false
+		case *AbortPDU:
+			return true
+		}
+		reason, why = abortUnexpectedPDU, fmt.Errorf("expected A-ASSOCIATE-RQ, got %T", pdu)
+	}
+	s.log().Warn("aborting the connection from %s before an association: %v", assoc.transport.RemoteAddr(), why)
+	_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, reason, abortedBy(AbortCauseProtocolViolation, why))
+	return true
 }
 
 func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
@@ -306,6 +434,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc := NewAssociation(transport)
 	defer s.track(transport, assoc)()
 	assoc.logger = s.ownLog
+	assoc.setIdentity(s.config.Network.ImplementationClassUID, s.config.Network.ImplementationVersionName)
 	// Every handler of this association is given the server's logger in its
 	// context, so that what it builds with dataset.AddWithContext, or anything
 	// else that asks config.LoggerFromContext, logs where the server does. The
@@ -319,6 +448,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// ARTIM runs from the accepted connection to the A-ASSOCIATE-RQ, and
 	// closes the connection when it expires (PS3.8 9.1.5, AE-5 and AA-2).
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	// The only PDU due is an A-ASSOCIATE-RQ, which has its own bound. A
 	// P-DATA-TF sent in its place is not read past the Maximum Length this
@@ -327,6 +457,10 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	transport.SetReceiveLimit(s.config.Network.MaxPDUSize)
 	pdu, err := transport.ReadPDU(ctx)
 	if err != nil {
+		// A PDU that is there and is not valid is answered, not dropped.
+		if s.abortBeforeAssociation(ctx, assoc, nil, err) {
+			return
+		}
 		// On a TLS server the handshake ran inside that read. A client it
 		// turned away is reported as such, not only logged.
 		if failure := handshakeFailure(transport, err); failure != nil && ctx.Err() == nil {
@@ -351,9 +485,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	rq, ok := pdu.(*AssociateRQ)
 	if !ok {
-		s.log().Warn("expected A-ASSOCIATE-RQ, got %T", pdu)
-		_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, abortUnexpectedPDU,
-			abortedBy(AbortCauseProtocolViolation, fmt.Errorf("expected A-ASSOCIATE-RQ, got %T", pdu)))
+		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
 		return
 	}
 
@@ -366,6 +498,11 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		// was never written.
 		s.refusing(transport, LogLevelInfo, "refusing %q from %s: the server is stopping",
 			rq.CallingAE, transport.RemoteAddr())
+		// A refusal is not the work a drain waits for: it ends when the caller
+		// closes, which may be a moment, or ARTIM.
+		if leave, ok := ctx.Value(leaveKey{}).(func()); ok {
+			leave()
+		}
 		r := RejectBusy()
 		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
 		return
@@ -383,9 +520,33 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	supportedAS := s.supportedAbstractSyntaxes
 	supportedTS := s.supportedTransferSyntaxes
 	handler := s.handler
+	defaults := s.defaultSyntaxes
 	s.mu.RUnlock()
 
 	supportedAS = withoutUnprovidedServices(supportedAS, handler)
+	if defaults {
+		supportedAS = servedByHandler(supportedAS, handler)
+	}
+
+	// Which classes this caller may negotiate, when that is decided per
+	// caller. What is not allowed is rejected context by context below.
+	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, supportedAS)
+	if rejection != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
+		return
+	}
+
+	// The most operations this association may run at once, which the
+	// A-ASSOCIATE-AC's window is lowered to.
+	if n := s.config.MaxOperationsPerformed; n > 1 {
+		assoc.mu.Lock()
+		assoc.performWindow = uint16(min(n, 0xFFFF))
+		assoc.mu.Unlock()
+	}
+
+	assoc.mu.Lock()
+	assoc.answerExtended = s.config.AnswerSOPClassExtended
+	assoc.mu.Unlock()
 
 	// Accept association
 	if err := assoc.AcceptAssociation(ctx, rq, supportedAS, supportedTS, s.config.Network.MaxPDUSize); err != nil {
@@ -397,6 +558,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// Each PDU of the association has DIMSETimeout to arrive, so a peer that
 	// goes quiet, or stops partway through a PDU, gives up its slot.
 	transport.SetReadTimeout(s.config.Network.DIMSETimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	s.handleAssociation(ctx, assoc, handler, transport, rq)
 }
 
@@ -415,6 +577,31 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		PeerImplementationVersion:  rq.UserInformation.ImplementationVersion,
 	}
 	ctx = ContextWithAssociationInfo(ctx, info)
+	// A storage commitment report still unanswered is not answered now.
+	defer assoc.failReplies(notReported("the association ended before the requestor answered the report"))
+
+	// With a window agreed above one, operations run beside this loop
+	// (SCPConfig.MaxOperationsPerformed, concurrent.go). When the loop ends
+	// the association has gone: those still running are told, and waited
+	// for, so none outlives the connection it answers on.
+	var inflight *operationsInFlight
+	opsCtx := ctx
+	assoc.mu.Lock()
+	if agreed := assoc.agreedInvoked; agreed > 1 {
+		inflight = newOperationsInFlight(int(agreed))
+		assoc.wholeMessages = newMessageLock()
+	}
+	assoc.mu.Unlock()
+	if inflight != nil {
+		var cancelOps context.CancelFunc
+		opsCtx, cancelOps = context.WithCancel(ctx)
+		defer func() {
+			cancelOps()
+			assoc.loseRouted()
+			inflight.wait()
+		}()
+	}
+	ctx, loopToken := withSendToken(ctx)
 
 	// servedWhileStopping is set once an operation has finished after a
 	// Shutdown began: the peer's next PDU is then waited for, to answer a
@@ -427,6 +614,13 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		// Waiting for a request while the server stops: everything the peer
 		// sent has been answered, so the association is aborted at once.
 		if !servedWhileStopping && s.draining() {
+			// Operations still running are let finish, as one running in
+			// this loop would be; then only a release is answered.
+			if running, _ := inflight.busyOrIdle(); running > 0 {
+				inflight.wait()
+				servedWhileStopping = true
+				continue
+			}
 			s.abortStopping(assoc)
 			return
 		}
@@ -438,15 +632,27 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		if !servedWhileStopping {
 			readCtx, endRead = s.idleReadContext(ctx)
 		}
+		_, finishedBefore := inflight.busyOrIdle()
 		ctxID, cmdData, isCmd, err := assoc.ReceivePData(readCtx)
 		endRead()
 		if err != nil {
 			if ctx.Err() == nil && s.draining() && errors.Is(err, context.Canceled) {
+				if running, _ := inflight.busyOrIdle(); running > 0 {
+					inflight.wait()
+					servedWhileStopping = true
+					continue
+				}
 				s.abortStopping(assoc)
 				return
 			}
 			var timeout *TimeoutError
 			if errors.As(err, &timeout) {
+				// The requestor owes nothing while an operation of its own
+				// is being performed, so a wait that overlapped one is not
+				// idleness.
+				if running, finished := inflight.busyOrIdle(); running > 0 || finished != finishedBefore {
+					continue
+				}
 				s.log().Warn("aborting the association with %s: %v", assoc.CallingAE(), err)
 				_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0, abortedBy(AbortCauseTimeout, err))
 				return
@@ -476,6 +682,21 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 			return
 		}
 
+		// The answer to a storage commitment result this side reported on
+		// the association goes to the Report waiting for it.
+		if commandField == CommandNEventReportRSP {
+			if reply, ok := assoc.takeReply(messageID); ok {
+				if HasDataSet(cmdDS) {
+					if err := assoc.discardDataSet(ctx, ctxID); err != nil {
+						reply <- notReported(err.Error())
+						return
+					}
+				}
+				reply <- commitmentReportOutcome(cmdDS)
+				continue
+			}
+		}
+
 		// A request read after an operation finished during a Shutdown is
 		// not started: the peer is aborted and knows it was not answered.
 		if servedWhileStopping {
@@ -483,50 +704,99 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 			return
 		}
 
-		// Handle based on command type
-		switch commandField {
-		case CommandCEchoRQ:
-			s.handleCEcho(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCStoreRQ:
-			s.handleCStore(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCFindRQ:
-			s.handleCFind(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCMoveRQ:
-			s.handleCMove(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCGetRQ:
-			s.handleCGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNEventReportRQ:
-			s.handleNEventReport(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNGetRQ:
-			s.handleNGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNSetRQ:
-			s.handleNSet(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNActionRQ:
-			s.handleNAction(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNCreateRQ:
-			s.handleNCreate(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandNDeleteRQ:
-			s.handleNDelete(ctx, assoc, handler, ctxID, messageID, cmdDS)
-		case CommandCCancelRQ:
-			// A cancel refers to an operation already in flight. Operations are
-			// handled synchronously here, so by the time this is read the
-			// operation it names has finished; there is nothing left to stop.
-			//
-			// Aborting would be worse than useless: it tears down the
-			// association and discards results the requestor already has. Log
-			// and carry on, which is what PS3.7 9.3.2.3 permits when the
-			// operation is no longer in progress.
-			s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
-		default:
-			s.log().Warn("unsupported command: 0x%04X", commandField)
-			_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0,
-				abortedBy(AbortCauseProtocolViolation, fmt.Errorf("unsupported command 0x%04X", commandField)))
+		// A request other than a C-STORE carries a query or an attribute
+		// list, held whole while it arrives; it may be held to a tighter
+		// bound than an image, read past or kept.
+		if commandField != CommandCStoreRQ {
+			assoc.boundRequestDataSet(s.config.Network.MaxNonStoreDataSetSize)
+		}
+		refused, up := s.refuseOffContext(ctx, assoc, ctxID, commandField, messageID, cmdDS)
+		if !up {
 			return
 		}
+		if refused {
+			assoc.boundRequestDataSet(0)
+			continue
+		}
+
+		if inflight != nil {
+			switch s.concurrencyOf(commandField, cmdDS) {
+			case cancelOfAnOperation:
+				if !assoc.routeCancel(messageID) {
+					s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
+				}
+				assoc.boundRequestDataSet(0)
+				continue
+			case performedBeside:
+				if !s.startBeside(ctx, opsCtx, inflight, assoc, handler, commandField, ctxID, messageID, cmdDS) {
+					return
+				}
+				assoc.boundRequestDataSet(0)
+				continue
+			case performedAlone:
+				inflight.wait()
+			}
+		}
+
+		ok := s.dispatchOperation(ctx, assoc, handler, commandField, ctxID, messageID, cmdDS)
+		if assoc.wholeMessages != nil {
+			assoc.wholeMessages.release(loopToken)
+		}
+		if !ok {
+			return
+		}
+		assoc.boundRequestDataSet(0)
 		if s.draining() {
 			servedWhileStopping = true
 		}
 	}
+}
+
+// dispatchOperation performs one request. It reports false when the request
+// was one no SCP serves, and the association has been aborted for it.
+func (s *SCP) dispatchOperation(ctx context.Context, assoc *Association, handler Handler,
+	commandField uint16, ctxID byte, messageID uint16, cmdDS *dataset.Dataset) bool {
+	switch commandField {
+	case CommandCEchoRQ:
+		s.handleCEcho(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCStoreRQ:
+		s.handleCStore(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCFindRQ:
+		s.handleCFind(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCMoveRQ:
+		s.handleCMove(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCGetRQ:
+		s.handleCGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNEventReportRQ:
+		s.handleNEventReport(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNGetRQ:
+		s.handleNGet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNSetRQ:
+		s.handleNSet(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNActionRQ:
+		s.handleNAction(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNCreateRQ:
+		s.handleNCreate(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandNDeleteRQ:
+		s.handleNDelete(ctx, assoc, handler, ctxID, messageID, cmdDS)
+	case CommandCCancelRQ:
+		// A cancel refers to an operation already in flight. Performed one at
+		// a time, by the time this is read the operation it names has
+		// finished; there is nothing left to stop. (Performed concurrently, the
+		// loop hands it to the operation instead.)
+		//
+		// Aborting would be worse than useless: it tears down the
+		// association and discards results the requestor already has. Log
+		// and carry on, which is what PS3.7 9.3.2.3 permits when the
+		// operation is no longer in progress.
+		s.log().Warn("C-CANCEL received for message %d; no operation in progress", messageID)
+	default:
+		s.log().Warn("unsupported command: 0x%04X", commandField)
+		_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0,
+			abortedBy(AbortCauseProtocolViolation, fmt.Errorf("unsupported command 0x%04X", commandField)))
+		return false
+	}
+	return true
 }
 
 func (s *SCP) handleCEcho(ctx context.Context, assoc *Association, handler Handler,
@@ -674,51 +944,46 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 		AffectedSOPClass: sopClassUID,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
 
-	// A streaming handler emits matches as it finds them and can be stopped by
-	// a C-CANCEL. The slice-returning path below cannot: it computes every
-	// match before the first is sent, so a cancel has nowhere to arrive.
-	if streamer, ok := handler.(CFindStreamer); ok {
-		status := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
-		rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-		return
+	// Every handler is served by the streaming path, so a C-CANCEL reaches a
+	// slice-returning one too: its context is canceled while it builds the
+	// matches, and the matches it returned stop going out once the cancel
+	// arrives, with Cancel as the final status (PS3.4 C.4.1.2.3). Before, a
+	// slice handler was called with a context no cancel touched, and every
+	// match it returned was sent after the requestor had asked to stop.
+	streamer, ok := handler.(CFindStreamer)
+	if !ok {
+		streamer = sliceCFind{handler}
 	}
-
-	responses, err := handler.HandleCFind(ctx, req)
-	if err != nil {
-		// Send failure response
-		rspDS := BuildCFindRSP(messageID, sopClassUID, StatusUnableToProcess, false)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-		return
-	}
-
-	// Send pending responses
-	for _, resp := range responses {
-		// Send pending command
-		rspDS := BuildCFindRSP(messageID, sopClassUID, StatusPending, resp.DataSet != nil)
-		rspBytes, err := EncodeCommandDataset(rspDS)
-		if err != nil {
-			continue
-		}
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-
-		// Send result dataset if present
-		if resp.DataSet != nil {
-			dataBytes, err := EncodeDataset(resp.DataSet, assoc.TransferSyntaxFor(ctxID))
-			if err != nil {
-				continue
-			}
-			_ = assoc.SendPData(ctx, ctxID, dataBytes, false)
-		}
-	}
-
-	// Send final success response
-	rspDS := BuildCFindRSP(messageID, sopClassUID, StatusSuccess, false)
+	status, comment := s.streamCFindResponses(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID)
+	rspDS := BuildCFindRSP(messageID, sopClassUID, status, false)
+	addErrorComment(rspDS, comment)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+}
+
+// sliceCFind serves a handler's HandleCFind as a CFindStreamer: it computes
+// the matches under the operation's context, then sends them one by one,
+// stopping when that context is done.
+type sliceCFind struct{ handler Handler }
+
+func (f sliceCFind) StreamCFind(ctx context.Context, req *CFindRequest, out chan<- *CFindResponse) error {
+	responses, err := f.handler.HandleCFind(ctx, req)
+	if err != nil {
+		return err
+	}
+	for _, resp := range responses {
+		if resp == nil {
+			continue
+		}
+		select {
+		case out <- resp:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handler,
@@ -756,6 +1021,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 		MoveDestination:  moveDest,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
 
 	// Unlike C-GET, a C-MOVE's sub-operations go to a third party, so nothing
 	// reads the requestor's association while they run and a watcher can hold
@@ -764,14 +1030,19 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	opCtx, watcher := watchForCancel(ctx, assoc, messageID)
 	defer watcher.finish()
 
+	if sender, ok := handler.(CMoveStoredSender); ok {
+		s.storedMoveSubOperations(ctx, assoc, sender, req, ctxID, messageID, sopClassUID, watcher)
+		return
+	}
+
 	if streamer, ok := handler.(CMoveStreamer); ok {
-		address, ok := s.resolveMoveDestinationOrReport(moveDest)
+		target, ok := s.resolveMoveDestinationOrReport(ctx, moveDest)
 		if !ok {
 			s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusMoveDestUnknown, 0, 0, 0)
 			return
 		}
 		s.streamMoveSubOperations(ctx, assoc, streamer, req, ctxID, messageID, sopClassUID,
-			address, watcher)
+			target, watcher)
 		return
 	}
 
@@ -782,7 +1053,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 				StatusQRCancelMatchingTerminated, 0, 0, 0)
 			return
 		}
-		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0)
+		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 
@@ -795,7 +1066,7 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	if watcher.wasCanceled() {
 		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID,
-			StatusQRCancelMatchingTerminated, uint16(len(instances)), 0, 0)
+			StatusQRCancelMatchingTerminated, sat(len(instances)), 0, 0)
 		return
 	}
 
@@ -806,24 +1077,24 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	// Unlike C-GET, the instances go to a third party named only by AE title,
 	// so the title must be resolvable to an address.
-	address, ok := s.resolveMoveDestinationOrReport(moveDest)
+	target, ok := s.resolveMoveDestinationOrReport(ctx, moveDest)
 	if !ok {
 		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID,
-			StatusMoveDestUnknown, 0, uint16(len(instances)), 0)
+			StatusMoveDestUnknown, 0, sat(len(instances)), 0)
 		return
 	}
 
-	completed, failed, warning, remaining := s.sendMoveSubOperations(ctx, assoc, ctxID,
-		messageID, sopClassUID, moveDest, address, instances, watcher)
+	counts, remaining := s.sendMoveSubOperations(ctx, assoc, ctxID,
+		messageID, sopClassUID, target, instances, watcher)
 
-	if failed > 0 && status == StatusSuccess {
-		status = StatusGetWarningPartial
+	if counts.failed > 0 && status == StatusSuccess {
+		status = finalSubOperationStatus(counts)
 	}
 	if watcher.wasCanceled() {
 		status = StatusQRCancelMatchingTerminated
 	}
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		remaining, completed, failed, warning)
+		remaining, counts)
 }
 
 // sendMoveFinal sends the terminating C-MOVE-RSP with nothing outstanding.
@@ -831,7 +1102,7 @@ func (s *SCP) sendMoveFinal(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, status, completed, failed, warning uint16) {
 
 	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		0, completed, failed, warning)
+		0, subOperationCounts{completed: int(completed), failed: int(failed), warning: int(warning)})
 }
 
 // sendMoveFinalRemaining sends the terminating C-MOVE-RSP, reporting how many
@@ -841,15 +1112,21 @@ func (s *SCP) sendMoveFinal(ctx context.Context, assoc *Association, ctxID byte,
 // stopped the transfer and is owed the number still outstanding, which a final
 // response claiming zero remaining would misreport as a completed retrieval.
 func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID string, status, remaining, completed, failed, warning uint16) {
+	messageID uint16, sopClassUID string, status, remaining uint16, counts subOperationCounts) {
 
-	rspDS := BuildCMoveRSP(messageID, sopClassUID, status, remaining, completed, failed, warning)
-	rspBytes, err := EncodeCommandDataset(rspDS)
-	if err != nil {
-		s.log().Error("failed to encode C-MOVE-RSP: %v", err)
-		return
-	}
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-MOVE", BuildCMoveRSP(messageID, sopClassUID, status,
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, counts.comment)
+}
+
+// sendMoveFailure sends the final C-MOVE-RSP for a request whose handler
+// failed with err: the status and Error Comment of a StatusError it returned,
+// and Unable to process otherwise.
+func (s *SCP) sendMoveFailure(ctx context.Context, assoc *Association, ctxID byte,
+	messageID uint16, sopClassUID string, err error) {
+
+	status, comment := statusOf(err)
+	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status, 0,
+		subOperationCounts{comment: comment})
 }
 
 // sendMoveSubOperations opens an association to the move destination and sends
@@ -860,31 +1137,42 @@ func (s *SCP) sendMoveFinalRemaining(ctx context.Context, assoc *Association, ct
 // party over a separate association, while the requestor only watches the
 // counts (PS3.4 Annex C.4.2).
 func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID, destAE, destAddress string,
-	instances []*dataset.Dataset, watcher *cancelWatcher) (completed, failed, warning, remaining uint16) {
+	messageID uint16, sopClassUID string, target *OutboundTarget,
+	instances []*dataset.Dataset, watcher *cancelWatcher) (counts subOperationCounts, remaining uint16) {
+
+	// failAll counts every instance from i on as failed.
+	failAll := func(from int) {
+		for _, inst := range instances[from:] {
+			uid := ""
+			if inst != nil {
+				_, uid, _ = instanceUIDs(inst)
+			}
+			counts.fail(uid)
+		}
+	}
 
 	// Propose a presentation context for each distinct SOP Class being sent,
 	// so every instance has a context to travel on.
 	contexts := storageContextsFor(instances)
 	if len(contexts) == 0 {
-		return 0, uint16(len(instances)), 0, 0
+		failAll(0)
+		return counts, 0
 	}
 
-	dest := s.associateWithMoveDestination(ctx, destAE, destAddress, contexts)
+	dest := s.associateWithMoveDestination(ctx, target, contexts)
 	if dest == nil {
-		return 0, uint16(len(instances)), 0, 0
+		failAll(0)
+		return counts, 0
 	}
 	defer func() { _ = dest.Release(ctx) }()
 
-	var counts subOperationCounts
-
 	for i, inst := range instances {
-		left := uint16(len(instances) - i - 1)
+		left := sat(len(instances) - i - 1)
 
 		// Checked before each instance rather than only at the top: the point of
 		// a cancel is to stop work that has not happened yet.
-		if watcher != nil && watcher.wasCanceled() {
-			return counts.completed, counts.failed, counts.warning, uint16(len(instances) - i)
+		if watcher.stopped() {
+			return counts, sat(len(instances) - i)
 		}
 
 		s.sendOneMoveSubOperation(ctx, dest, inst, &counts)
@@ -892,12 +1180,12 @@ func (s *SCP) sendMoveSubOperations(ctx context.Context, assoc *Association, ctx
 		// Progress goes back to the requestor, not the destination.
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCMoveRSP,
 			messageID, sopClassUID, left, counts) {
-			counts.failed += left
-			return counts.completed, counts.failed, counts.warning, 0
+			failAll(i + 1)
+			return counts, 0
 		}
 	}
 
-	return counts.completed, counts.failed, counts.warning, 0
+	return counts, 0
 }
 
 // storageContextsFor builds presentation contexts covering the distinct SOP
@@ -958,6 +1246,13 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		AffectedSOPClass: sopClassUID,
 		DataSet:          queryDS,
 	}
+	req.ExtendedNegotiation, _ = assoc.AgreedSOPClassExtended(sopClassUID)
+
+	// A handler that sends stored bytes plans first, then emits them.
+	if sender, ok := handler.(CGetStoredSender); ok {
+		s.storedGetSubOperations(ctx, assoc, sender, req, ctxID, messageID, sopClassUID)
+		return
+	}
 
 	// A streaming handler produces instances one at a time and can be stopped
 	// mid-match; the slice path below cannot.
@@ -966,11 +1261,26 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		return
 	}
 
-	resp, err := handler.HandleCGet(ctx, req)
+	// While the handler builds its list nothing else reads the association, so
+	// a watcher can, and a C-CANCEL then cancels the handler's context. The
+	// watcher must let go before the sub-operations start: they read this same
+	// association for each C-STORE-RSP, and a cancel arriving then is found
+	// there (cancelFlag).
+	opCtx, watcher := watchForCancel(ctx, assoc, messageID)
+	resp, err := handler.HandleCGet(opCtx, req)
+	watcher.finish()
+	if watcher.wasCanceled() {
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, StatusQRCancelMatchingTerminated, 0, 0, 0, 0), nil, "")
+		return
+	}
+	if watcher.wasLost() {
+		return
+	}
 	if err != nil {
-		rspDS := BuildCGetRSP(messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0, 0)
-		rspBytes, _ := EncodeCommandDataset(rspDS)
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+		status, comment := statusOf(err)
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, status, 0, 0, 0, 0), nil, comment)
 		return
 	}
 
@@ -984,12 +1294,13 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 	// Transfer each matching instance as a C-STORE sub-operation over this
 	// same association (PS3.4 Annex C.4.3), reporting progress as we go.
 	canceled := &cancelFlag{}
-	completed, failed, warning, remaining := s.sendGetSubOperations(ctx, assoc, ctxID,
+	counts, remaining := s.sendGetSubOperations(ctx, assoc, ctxID,
 		messageID, sopClassUID, instances, canceled)
 
-	// A partial failure is reported as a warning rather than success.
-	if failed > 0 && status == StatusSuccess {
-		status = StatusGetWarningPartial
+	// A partial failure is a warning, and every sub-operation failing is a
+	// failure, rather than success (PS3.4 C.4.3.3.1).
+	if counts.failed > 0 && status == StatusSuccess {
+		status = finalSubOperationStatus(counts)
 	}
 
 	// A cancel outranks both: the requestor is owed the cancel status and the
@@ -998,32 +1309,30 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 		status = StatusQRCancelMatchingTerminated
 	}
 
-	rspDS := BuildCGetRSP(messageID, sopClassUID, status, remaining, completed, failed, warning)
-	rspBytes, _ := EncodeCommandDataset(rspDS)
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status,
+		remaining, sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, "")
 }
 
 // sendGetSubOperations transfers instances to the requestor as C-STORE
 // sub-operations on the association the C-GET arrived on, emitting a pending
 // C-GET-RSP after each one so the requestor can track progress.
 //
-// Returns the completed, failed, and warning counts.
+// Returns the counts, and how many were never attempted because of a cancel.
 func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxID byte,
 	messageID uint16, sopClassUID string, instances []*dataset.Dataset,
-	canceled *cancelFlag) (completed, failed, warning uint16, remainingAtCancel uint16) {
+	canceled *cancelFlag) (counts subOperationCounts, remainingAtCancel uint16) {
 
 	// Sub-operations carry their own message IDs, independent of the C-GET's.
 	var subMessageID uint16
-	var counts subOperationCounts
 
 	for i, inst := range instances {
-		remaining := uint16(len(instances) - i - 1)
+		remaining := sat(len(instances) - i - 1)
 
 		// A cancel seen while collecting the previous response ends the
 		// retrieval here. What has already been sent stays sent; the rest is
 		// reported as remaining, which is what the requestor asked for.
 		if canceled.wasSet() {
-			return counts.completed, counts.failed, counts.warning, uint16(len(instances) - i)
+			return counts, sat(len(instances) - i)
 		}
 
 		subMessageID++
@@ -1033,12 +1342,18 @@ func (s *SCP) sendGetSubOperations(ctx context.Context, assoc *Association, ctxI
 		if !s.sendPendingRetrieveRSP(ctx, assoc, ctxID, BuildCGetRSP,
 			messageID, sopClassUID, remaining, counts) {
 			// The association is gone; further sub-operations cannot succeed.
-			counts.failed += remaining
-			return counts.completed, counts.failed, counts.warning, 0
+			for _, rest := range instances[i+1:] {
+				uid := ""
+				if rest != nil {
+					_, uid, _ = instanceUIDs(rest)
+				}
+				counts.fail(uid)
+			}
+			return counts, 0
 		}
 	}
 
-	return counts.completed, counts.failed, counts.warning, 0
+	return counts, 0
 }
 
 // sendCStoreSubOperation issues one C-STORE-RQ and waits for its response.
@@ -1173,6 +1488,14 @@ func (s *SCP) sendNResponse(ctx context.Context, assoc *Association, ctxID byte,
 	_ = assoc.SendPData(ctx, ctxID, dataBytes, false)
 }
 
+// nFailure logs an N-service handler's error and returns the status and
+// detail to answer it with (nStatusOf).
+func (s *SCP) nFailure(service string, err error) (uint16, StatusDetail) {
+	status, detail := nStatusOf(err)
+	s.log().Error("%s handler failed; answering 0x%04X: %v", service, status, err)
+	return status, detail
+}
+
 func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handler Handler,
 	ctxID byte, messageID uint16, cmdDS *dataset.Dataset) {
 
@@ -1214,10 +1537,10 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 			result, parseErr := ParseStorageCommitmentResult(ds)
 			if parseErr != nil {
 				s.log().Error("storage commitment result could not be read: %v", parseErr)
-				status = StatusUnableToProcess
+				status = StatusProcessingFailure
 			} else if err := receiver.HandleStorageCommitmentResult(ctx, result); err != nil {
 				s.log().Error("storage commitment result handler failed: %v", err)
-				status = StatusUnableToProcess
+				status, _ = nStatusOf(err)
 			}
 
 			rspDS := BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status)
@@ -1229,15 +1552,17 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 
 	resp, err := handler.HandleNEventReport(ctx, req)
 	var reply *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-EVENT-REPORT", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		reply = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-EVENT-REPORT",
-		BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status), reply)
+	rsp := BuildNEventReportRSP(messageID, sopClassUID, sopInstanceUID, eventTypeID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-EVENT-REPORT", rsp, reply)
 }
 
 func (s *SCP) handleNGet(ctx context.Context, assoc *Association, handler Handler,
@@ -1270,15 +1595,17 @@ func (s *SCP) handleNGet(ctx context.Context, assoc *Association, handler Handle
 	resp, err := handler.HandleNGet(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-GET", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-GET",
-		BuildNGetRSP(messageID, sopClassUID, sopInstanceUID, status, false), attrs)
+	rsp := BuildNGetRSP(messageID, sopClassUID, sopInstanceUID, status, false)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-GET", rsp, attrs)
 }
 
 func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handler,
@@ -1311,15 +1638,17 @@ func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handle
 	resp, err := handler.HandleNSet(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-SET", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-SET",
-		BuildNSetRSP(messageID, sopClassUID, sopInstanceUID, status), attrs)
+	rsp := BuildNSetRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-SET", rsp, attrs)
 }
 
 func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Handler,
@@ -1363,15 +1692,17 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 	resp, err := handler.HandleNAction(ctx, req)
 	status := StatusSuccess
 	var reply *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-ACTION", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		reply = resp.DataSet
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-ACTION",
-		BuildNActionRSP(messageID, sopClassUID, sopInstanceUID, actionTypeID, status), reply)
+	rsp := BuildNActionRSP(messageID, sopClassUID, sopInstanceUID, actionTypeID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-ACTION", rsp, reply)
 }
 
 // handleStorageCommitment answers a commitment request and then reports the
@@ -1383,9 +1714,10 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 // therefore decides first, the acknowledgement goes out, and the result follows
 // as an N-EVENT-REPORT on this same association.
 //
-// Reporting on a new association is also permitted and is what an archive that
-// commits slowly would do. That is the caller's to arrange: hold the request,
-// release, and use SCU.SendStorageCommitmentResult later.
+// A handler that decides later returns a Deferred result. If it took the
+// StorageCommitmentReporter from its context, the acknowledgement goes at
+// once and the association is held for the report; if not, the report is
+// the handler's to send on a new association with ReportStorageCommitment.
 func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, handler Handler,
 	ctxID byte, messageID uint16, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) {
 
@@ -1393,7 +1725,7 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	if !ok {
 		s.log().Warn("storage commitment requested but the handler does not provide it")
 		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusStorageCommitmentRefused)
+			StatusStorageCommitmentRefused, StatusDetail{ErrorComment: "storage commitment is not provided"})
 		return
 	}
 
@@ -1401,17 +1733,22 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	if err != nil {
 		s.log().Error("storage commitment request could not be read: %v", err)
 		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusUnableToProcess)
+			StatusProcessingFailure, StatusDetail{ErrorComment: "the storage commitment request could not be read"})
 		return
 	}
 
-	result, err := commitHandler.HandleStorageCommitment(ctx, req)
+	reporter := newCommitmentReporter()
+	reporter.setInHandler(true)
+	result, err := commitHandler.HandleStorageCommitment(
+		context.WithValue(ctx, commitmentReporterKey{}, reporter), req)
+	reporter.setInHandler(false)
 	if err != nil || result == nil {
+		status, detail := StatusProcessingFailure, StatusDetail{ErrorComment: "the storage commitment handler gave no result"}
 		if err != nil {
-			s.log().Error("storage commitment handler failed: %v", err)
+			status, detail = s.nFailure("storage commitment", err)
 		}
-		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
-			StatusUnableToProcess)
+		reporter.end(notReported("the request was refused"))
+		s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status, detail)
 		return
 	}
 
@@ -1419,14 +1756,22 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	// request, so it is echoed rather than trusted from the handler.
 	result.TransactionUID = req.TransactionUID
 
-	s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, StatusSuccess)
+	s.replyNAction(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, StatusSuccess, StatusDetail{})
 
-	// A deferred result is not ready to be reported. The handler will send it
-	// with ReportStorageCommitment once the commitment is genuinely decided,
-	// on an association it opens for the purpose.
+	// A deferred result is not ready to be reported. A handler that took the
+	// reporter reports it on this association, which is held for it; one
+	// that did not sends it with ReportStorageCommitment once the commitment
+	// is decided, on an association it opens for the purpose.
 	if result.Deferred {
+		if reporter.isClaimed() {
+			s.awaitCommitmentReport(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID,
+				req.TransactionUID, reporter)
+			return
+		}
+		reporter.end(notReported("the handler did not take the reporter"))
 		return
 	}
+	reporter.end(notReported("the result was reported when the handler returned"))
 
 	if err := s.sendCommitmentReport(ctx, assoc, ctxID, sopClassUID, sopInstanceUID, result); err != nil {
 		s.log().Error("failed to report storage commitment (%s): %v",
@@ -1434,12 +1779,13 @@ func (s *SCP) handleStorageCommitment(ctx context.Context, assoc *Association, h
 	}
 }
 
-// replyNAction sends an N-ACTION-RSP with the given status.
+// replyNAction sends an N-ACTION-RSP with the given status and status fields.
 func (s *SCP) replyNAction(ctx context.Context, assoc *Association, ctxID byte,
-	messageID uint16, sopClassUID, sopInstanceUID string, status uint16) {
+	messageID uint16, sopClassUID, sopInstanceUID string, status uint16, detail StatusDetail) {
 
 	rspDS := BuildNActionRSP(messageID, sopClassUID, sopInstanceUID,
 		StorageCommitmentActionType, status)
+	addStatusDetail(rspDS, detail)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 }
@@ -1449,26 +1795,7 @@ func (s *SCP) replyNAction(ctx context.Context, assoc *Association, ctxID byte,
 func (s *SCP) sendCommitmentReport(ctx context.Context, assoc *Association, ctxID byte,
 	sopClassUID, sopInstanceUID string, result *StorageCommitmentResult) error {
 
-	ds, err := BuildStorageCommitmentResult(result)
-	if err != nil {
-		return err
-	}
-
-	messageID := s.nextMessageID()
-	cmdDS := BuildNEventReportRQ(messageID, sopClassUID, sopInstanceUID, result.EventTypeID(), true)
-	cmdBytes, err := EncodeCommandDataset(cmdDS)
-	if err != nil {
-		return err
-	}
-	if err := assoc.SendPData(ctx, ctxID, cmdBytes, true); err != nil {
-		return err
-	}
-
-	dsBytes, err := EncodeDataset(ds, assoc.TransferSyntaxFor(ctxID))
-	if err != nil {
-		return err
-	}
-	if err := assoc.SendPData(ctx, ctxID, dsBytes, false); err != nil {
+	if _, err := s.sendCommitmentEvent(ctx, assoc, ctxID, sopClassUID, sopInstanceUID, result); err != nil {
 		return err
 	}
 
@@ -1483,11 +1810,7 @@ func (s *SCP) sendCommitmentReport(ctx context.Context, assoc *Association, ctxI
 	if err != nil {
 		return err
 	}
-	if _, _, status, _ := ParseCommandDataset(respDS); status != StatusSuccess {
-		return NewPDUErrorf("STORAGE_COMMITMENT",
-			"the requestor rejected the commitment report with status 0x%04X", status)
-	}
-	return nil
+	return commitmentReportOutcome(respDS)
 }
 
 func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Handler,
@@ -1520,15 +1843,23 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 	resp, err := handler.HandleNCreate(ctx, req)
 	status := StatusSuccess
 	var attrs *dataset.Dataset
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-CREATE", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 		attrs = resp.DataSet
+		// A request with no Affected SOP Instance UID leaves the SCP to
+		// assign one, and the response carries it (PS3.7 10.1.5.1.4): the
+		// handler's. A request that named one is answered with that one.
+		if sopInstanceUID == "" {
+			sopInstanceUID = resp.AffectedSOPInstance
+		}
 	}
 
-	s.sendNResponse(ctx, assoc, ctxID, "N-CREATE",
-		BuildNCreateRSP(messageID, sopClassUID, sopInstanceUID, status), attrs)
+	rsp := BuildNCreateRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rsp, detail)
+	s.sendNResponse(ctx, assoc, ctxID, "N-CREATE", rsp, attrs)
 }
 
 func (s *SCP) handleNDelete(ctx context.Context, assoc *Association, handler Handler,
@@ -1545,13 +1876,15 @@ func (s *SCP) handleNDelete(ctx context.Context, assoc *Association, handler Han
 
 	resp, err := handler.HandleNDelete(ctx, req)
 	status := StatusSuccess
+	var detail StatusDetail
 	if err != nil {
-		status = StatusUnableToProcess
+		status, detail = s.nFailure("N-DELETE", err)
 	} else if resp != nil {
-		status = resp.Status
+		status, detail = resp.Status, resp.Detail
 	}
 
 	rspDS := BuildNDeleteRSP(messageID, sopClassUID, sopInstanceUID, status)
+	addStatusDetail(rspDS, detail)
 	rspBytes, _ := EncodeCommandDataset(rspDS)
 	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
 }
@@ -1596,23 +1929,40 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 	return filtered
 }
 
+// servedByHandler adds to the default abstract syntaxes the SOP classes a
+// ready-made handler serves beyond them: Modality Performed Procedure Step
+// for an MPPSHandler, or a handler that embeds one. Only the defaults grow;
+// classes named in SCPConfig.AbstractSyntaxes are the caller's choice.
+func servedByHandler(supported map[string]bool, handler Handler) map[string]bool {
+	if _, ok := handler.(interface{ servesMPPS() }); !ok || supported[ModalityPerformedProcedureStepUID] {
+		return supported
+	}
+	grown := make(map[string]bool, len(supported)+1)
+	for syntax, ok := range supported {
+		grown[syntax] = ok
+	}
+	grown[ModalityPerformedProcedureStepUID] = true
+	return grown
+}
+
+// defaultSupportedAbstractSyntaxes is what an SCP accepts when its
+// configuration names nothing: verification, every storage class, query and
+// retrieve, and storage commitment.
+//
+// Storage was CT, MR, US, CR, DX and Secondary Capture alone, so a default
+// archive refused PET, NM, mammography, XA, RT, structured reports, PDFs and
+// every other kind of instance a modality sends, at negotiation, where the
+// reason is easy to miss. Whoever wants fewer names them in
+// SCPConfig.AbstractSyntaxes.
 func defaultSupportedAbstractSyntaxes() map[string]bool {
-	return map[string]bool{
-		VerificationSOPClassUID:         true,
-		CTImageStorageUID:               true,
-		EnhancedCTImageStorageUID:       true,
-		MRImageStorageUID:               true,
-		EnhancedMRImageStorageUID:       true,
-		USImageStorageUID:               true,
-		SecondaryCaptureImageStorageUID: true,
-		CRImageStorageUID:               true,
-		DigitalXRayImageStorageUID:      true,
-		PatientRootQueryRetrieveFind:    true,
-		PatientRootQueryRetrieveMove:    true,
-		PatientRootQueryRetrieveGet:     true,
-		StudyRootQueryRetrieveFind:      true,
-		StudyRootQueryRetrieveMove:      true,
-		StudyRootQueryRetrieveGet:       true,
+	supported := map[string]bool{
+		VerificationSOPClassUID:      true,
+		PatientRootQueryRetrieveFind: true,
+		PatientRootQueryRetrieveMove: true,
+		PatientRootQueryRetrieveGet:  true,
+		StudyRootQueryRetrieveFind:   true,
+		StudyRootQueryRetrieveMove:   true,
+		StudyRootQueryRetrieveGet:    true,
 
 		// Retired in the current standard, but still offered by some archives.
 		PatientStudyOnlyQueryRetrieveFind: true,
@@ -1623,6 +1973,10 @@ func defaultSupportedAbstractSyntaxes() map[string]bool {
 		// StorageCommitmentProvider — see withoutUnprovidedServices.
 		StorageCommitmentPushModelUID: true,
 	}
+	for _, class := range AllStorageSOPClassUIDs() {
+		supported[class] = true
+	}
+	return supported
 }
 
 func defaultSupportedTransferSyntaxes() map[string]bool {

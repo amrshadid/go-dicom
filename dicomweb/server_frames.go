@@ -2,6 +2,8 @@ package dicomweb
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -45,6 +48,12 @@ var frameMedia = map[string]string{
 	compress.JPEG2000Lossy:           "image/jp2",
 	"1.2.840.10008.1.2.4.92":         "image/jpx",
 	"1.2.840.10008.1.2.4.93":         "image/jpx",
+	// JPEG XL: lossless, the lossless recompression of a JPEG Baseline
+	// image, and lossless or lossy. Carried, not decoded, so served as
+	// stored only.
+	"1.2.840.10008.1.2.4.110": "image/jxl",
+	"1.2.840.10008.1.2.4.111": "image/jxl",
+	"1.2.840.10008.1.2.4.112": "image/jxl",
 	// A single HTJ2K codestream (T.814 Annex E.3).
 	compress.HTJ2KLossless:     "image/jphc",
 	compress.HTJ2KLosslessRPCL: "image/jphc",
@@ -151,26 +160,6 @@ func (r readerAt) ReadAt(p []byte, offset int64) (int, error) {
 	return io.ReadFull(r.file, p)
 }
 
-// shiftedReaderAt reads a value held in memory as though it were where it
-// lies in the data set, so ranges counted in the data set can be read from
-// it.
-type shiftedReaderAt struct {
-	value []byte
-	base  int64
-}
-
-func (r shiftedReaderAt) ReadAt(p []byte, offset int64) (int, error) {
-	at := offset - r.base
-	if at < 0 || at > int64(len(r.value)) {
-		return 0, io.EOF
-	}
-	n := copy(p, r.value[at:])
-	if n < len(p) {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
 // frameSource is an instance opened for its frames: what reads them by
 // position, and the attributes that say how.
 type frameSource struct {
@@ -193,10 +182,15 @@ var tagPixelData = tag.New(0x7FE0, 0x0010)
 // errNoFrames is an instance with no Pixel Data, which has no frames.
 var errNoFrames = refuse(http.StatusNotFound, "the instance has no Pixel Data, so no frames")
 
+// attributeThreshold is the longest binary value openFrames keeps. Drawing a
+// frame needs the lookup tables (a palette or a modality table is up to
+// 128 KiB a channel), and the bulk data skipped by default includes them.
+const attributeThreshold = 1 << 20
+
 // openFrames reads an instance's structure and where its frames lie.
 func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	parsed, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file),
-		filereader.ReadOptions{SkipBulkData: true})
+		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: attributeThreshold})
 	if err != nil {
 		return nil, err
 	}
@@ -206,23 +200,20 @@ func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	}
 	source := &frameSource{attributes: parsed.GetDataset(), float: pixels.Tag != tagPixelData}
 	source.syntax = source.attributes.TransferSyntaxUID()
-	src := readerAtOf(file)
-	if parsed.Deflated {
-		// The positions count in the inflated data set, which is not on
-		// disk. It is all inflated to be read at all, so it is read whole
-		// and the frame taken from the value.
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return nil, err
-		}
-		if parsed, err = filereader.ReadDICOMFile(filebase.NewFileReader(file)); err != nil {
-			return nil, err
-		}
-		if pixels = parsed.PixelDataElement(); pixels == nil {
-			return nil, errNoFrames
-		}
-		src = shiftedReaderAt{value: pixels.Value, base: pixels.Position.ValueOffset}
-	}
+	// The frames are read from the file by position, or for a deflated one,
+	// whose positions count inflated bytes, from a source that inflates the
+	// stream up to the frame, so that no whole inflated data set is held.
+	src := parsed.ValueSource(readerAtOf(file))
 	if source.frames, err = parsed.FrameReader(src); err != nil {
+		if errors.Is(err, filereader.ErrVideoFrames) {
+			// The instance is whole; its frames are one stream, and no form
+			// of a frame the request may ask for can be made of it.
+			refused := refuse(http.StatusNotAcceptable,
+				"the instance is a video in transfer syntax %s; its frames are one stream "+
+					"and are not served one at a time", source.syntax)
+			refused.cause = err
+			return nil, refused
+		}
 		return nil, err
 	}
 	return source, nil
@@ -249,29 +240,118 @@ func (f *frameSource) frame(n int, decode bool) ([]byte, error) {
 	return f.attributes.DecodeFrame(data)
 }
 
-// choose picks the first form the request accepts that this instance can
-// be sent in: its media type and transfer syntax, and whether the frames
-// are to be decoded for it. It reports false when there is none.
-func (f *frameSource) choose(wants []frameWant) (media, syntax string, decode, ok bool) {
-	encapsulated := compress.IsEncapsulated(f.syntax)
-	stored, known := frameMedia[f.syntax]
-	if !encapsulated {
-		stored, known = mediaOctetStream, true
+// FrameForm is the form a request for frames is answered in.
+type FrameForm struct {
+	// Media and Syntax are the media type of each frame part and its
+	// transfer-syntax parameter. Uncompressed frames are
+	// application/octet-stream in Explicit VR Little Endian.
+	Media, Syntax string
+	// Decode is set when the frames are held compressed and are sent
+	// uncompressed, so each has to be decoded.
+	Decode bool
+}
+
+// ChooseFrames picks the form a request for frames is answered in (PS3.18
+// 8.7.3), from its Accept header or accept parameter, for frames held in
+// storedSyntax. It takes the first form the request lists that the frames
+// can be sent in: as stored, decoded to Explicit VR Little Endian, or
+// encoded into the compressed syntax the request names. A form whose Media
+// is compressed and whose Syntax is not storedSyntax means the frames are to
+// be encoded into that syntax.
+//
+// lossy says the frames have been through a lossy coding, which Lossy Image
+// Compression (0028,2110) records. They are not encoded again, whether or
+// not storedSyntax is lossy itself. The refusal, when no form will do, is a
+// *RequestError of status 406. When storedSyntax is one whose frames are
+// not decoded here it is also dataset.ErrUndecodedSyntax to errors.Is, and
+// when storedSyntax is a video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265,
+// whose frames are one stream — it is filereader.ErrVideoFrames as well:
+// no frame of a video is served, as stored or otherwise.
+func ChooseFrames(r *http.Request, storedSyntax string, lossy bool) (FrameForm, error) {
+	wants, accept := frameWantsOf(r)
+	form, _, err := pickForm(wants, accept, storedSyntax, lossy)
+	return form, err
+}
+
+// pickForm is ChooseFrames over wants already read. It says as well which
+// syntax to encode into, empty when the frames are sent as they are or
+// decoded.
+func pickForm(wants []frameWant, accept, stored string, lossy bool) (FrameForm, string, error) {
+	// Each form in the order the request lists them: as held or decoded
+	// when that will do, else encoded, so a viewer that prefers a type it
+	// decodes is given that type.
+	var why []string
+	for _, want := range wants {
+		if form, ok := chooseForm([]frameWant{want}, stored); ok {
+			return form, "", nil
+		}
+		if want.media == "" || want.asStored {
+			continue
+		}
+		target, err := encodeTarget(want, stored, lossy)
+		if err != nil {
+			why = append(why, err.Error())
+			continue
+		}
+		return FrameForm{Media: want.media, Syntax: target}, target, nil
 	}
-	_, decodable := compress.TransferSyntaxToCompressionType(f.syntax)
+	reason := "it cannot be sent in any form the request accepts"
+	if len(why) > 0 {
+		reason = strings.Join(why, "; ")
+	}
+	refused := refuse(http.StatusNotAcceptable,
+		"the frames are held in transfer syntax %s, and %s; the request accepts %q", stored, reason, accept)
+	refused.cause = undecodedCause(stored)
+	return FrameForm{}, "", refused
+}
+
+// undecodedCause is what a refusal of frames held in stored stands for:
+// filereader.ErrVideoFrames and dataset.ErrUndecodedSyntax for a video,
+// dataset.ErrUndecodedSyntax for another syntax no frame of is decoded
+// here, and nil for a syntax whose frames are.
+func undecodedCause(stored string) error {
+	if !compress.IsEncapsulated(stored) {
+		return nil
+	}
+	if _, err := compress.TransferSyntaxToCompressionType(stored); err == nil {
+		return nil
+	}
+	if video.IsSyntax(stored) {
+		return fmt.Errorf("transfer syntax %s: %w (%w)", stored, filereader.ErrVideoFrames, dataset.ErrUndecodedSyntax)
+	}
+	return fmt.Errorf("transfer syntax %s: %w", stored, dataset.ErrUndecodedSyntax)
+}
+
+// choose picks the first form the request accepts that this instance can
+// be sent in, without encoding: its media type and transfer syntax, and
+// whether the frames are to be decoded for it. It reports false when there
+// is none.
+func (f *frameSource) choose(wants []frameWant) (media, syntax string, decode, ok bool) {
+	form, ok := chooseForm(wants, f.syntax)
+	return form.Media, form.Syntax, form.Decode, ok
+}
+
+// chooseForm is choose for frames held in the syntax stored.
+func chooseForm(wants []frameWant, stored string) (FrameForm, bool) {
+	encapsulated := compress.IsEncapsulated(stored)
+	media, known := frameMedia[stored]
+	if !encapsulated {
+		media, known = mediaOctetStream, true
+	}
+	_, decodable := compress.TransferSyntaxToCompressionType(stored)
 	for _, want := range wants {
 		switch {
 		case want.asStored && known && !encapsulated:
-			return mediaOctetStream, explicitVRLittleEndian, false, true
+			return FrameForm{Media: mediaOctetStream, Syntax: explicitVRLittleEndian}, true
 		case want.asStored && known:
-			return stored, f.syntax, false, true
-		case want.media != "" && encapsulated && want.media == stored && (want.syntax == "" || want.syntax == f.syntax):
-			return stored, f.syntax, false, true
+			return FrameForm{Media: media, Syntax: stored}, true
+		case want.media != "" && encapsulated && want.media == media && (want.syntax == "" || want.syntax == stored):
+			return FrameForm{Media: media, Syntax: stored}, true
 		case want.media == "" && !want.asStored && (!encapsulated || decodable == nil):
-			return mediaOctetStream, explicitVRLittleEndian, encapsulated, true
+			return FrameForm{Media: mediaOctetStream, Syntax: explicitVRLittleEndian, Decode: encapsulated}, true
 		}
 	}
-	return "", "", false, false
+	return FrameForm{}, false
 }
 
 // frames answers a request for frames of an instance.
@@ -322,36 +402,13 @@ func (s *Server) openInstance(r *http.Request, target retrieveTarget) (io.ReadSe
 // as bulk data.
 func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *frameSource, numbers []int, joined bool) {
 	wants, accept := frameWantsOf(r)
-	// Each form in the order the request lists them: as held or decoded
-	// when that will do, else encoded, so a viewer that prefers a type it
-	// decodes is given that type.
-	var media, syntax, encode string
-	var decode, ok bool
-	var why []string
-	for _, want := range wants {
-		if media, syntax, decode, ok = source.choose([]frameWant{want}); ok {
-			break
-		}
-		if want.media == "" || want.asStored {
-			continue
-		}
-		target, err := source.encodeTo(want)
-		if err != nil {
-			why = append(why, err.Error())
-			continue
-		}
-		media, syntax, encode, ok = want.media, target, target, true
-		break
-	}
-	if !ok {
-		reason := "it cannot be sent in any form the request accepts"
-		if len(why) > 0 {
-			reason = strings.Join(why, "; ")
-		}
-		s.fail(w, refuse(http.StatusNotAcceptable,
-			"the frames are held in transfer syntax %s, and %s; the request accepts %q", source.syntax, reason, accept))
+	form, encode, err := pickForm(wants, accept, source.syntax, source.lossy())
+	if err != nil {
+		s.fail(w, err)
 		return
 	}
+	media, decode := form.Media, form.Decode
+	syntax := form.Syntax
 	joined = joined && media == mediaOctetStream
 
 	// The first frame is made ready before anything is written, so a frame

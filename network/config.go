@@ -2,7 +2,9 @@ package network
 
 import (
 	"context"
+	"io"
 	"log/slog"
+	"net"
 	"time"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -58,6 +60,13 @@ type NetworkConfig struct {
 	// NetworkTimeout is the timeout for establishing TCP connections.
 	NetworkTimeout time.Duration
 
+	// WriteTimeout is how long each PDU has to be written to the peer. A
+	// peer that stops reading fills the connection's buffers and holds the
+	// write for as long as it likes; with this set the write fails instead.
+	// When the context of the call has a deadline too, the earlier of the two
+	// applies. Zero, the default, is no bound.
+	WriteTimeout time.Duration
+
 	// JPEGQuality allows an image to be sent as JPEG Baseline or JPEG
 	// Extended, at this quality from 1 to 100, when that is the only syntax
 	// the peer accepts for it. Both are lossy, so nothing is sent that way
@@ -66,6 +75,14 @@ type NetworkConfig struct {
 	// or of no more than 12 stored in 16. Anything else is refused whatever
 	// this says.
 	JPEGQuality int
+
+	// JPEGChroma422 has a color image sent as JPEG Baseline coded with its
+	// chroma halved horizontally, described as YBR_FULL_422, rather than at
+	// full resolution as YBR_FULL: a smaller image for the same quality, and
+	// a second loss, of color detail finer than two pixels, which is why it
+	// is not the default. It takes effect only with JPEGQuality, and changes
+	// nothing for grayscale or for JPEG Extended.
+	JPEGChroma422 bool
 
 	// JPEGLSNear is the allowed error, NEAR of ITU-T T.87, for an image sent
 	// as JPEG-LS Lossless and Near-Lossless (1.2.840.10008.1.2.4.81) when that
@@ -76,8 +93,9 @@ type NetworkConfig struct {
 	JPEGLSNear int
 
 	// JPEG2000Rate allows an image to be sent as lossy JPEG 2000
-	// (1.2.840.10008.1.2.4.91) when that is the only syntax the peer accepts
-	// for it, at this compression ratio or this PSNR, one of them. It is
+	// (1.2.840.10008.1.2.4.91), or lossy HTJ2K (1.2.840.10008.1.2.4.203),
+	// when that is the only syntax the peer accepts for it, at this
+	// compression ratio or this PSNR, one of them. It is
 	// lossy, so nothing is sent that way unless this is set: the zero value
 	// refuses, and the send fails.
 	JPEG2000Rate compress.JPEG2000Rate
@@ -87,6 +105,29 @@ type NetworkConfig struct {
 	// no limit. A C-STORE given to a CStoreStreamer is not held whole; the
 	// bound still applies to it, counted as its bytes are read.
 	MaxDataSetSize int64
+
+	// MaxNonStoreDataSetSize bounds, on an SCP, the data set of every request
+	// other than a C-STORE: a C-FIND, C-MOVE or C-GET identifier, and the
+	// attribute list of an N-ACTION, N-CREATE, N-SET or N-EVENT-REPORT. These
+	// are held in memory whole before the handler sees them, and are
+	// kilobytes in practice, so an SCP that sets MaxDataSetSize high to
+	// receive large images can still refuse a 256 MiB query from a peer
+	// admitted only to search. A peer sending more is aborted once this many
+	// bytes have arrived. Zero leaves these requests to MaxDataSetSize; a
+	// value above MaxDataSetSize is held to MaxDataSetSize. An SCU does not
+	// read it.
+	MaxNonStoreDataSetSize int64
+
+	// ImplementationClassUID and ImplementationVersionName are the identity
+	// sent in every A-ASSOCIATE-RQ and A-ASSOCIATE-AC (PS3.7 D.3.3.2), in place
+	// of this library's DefaultImplementationClassUID and
+	// DefaultImplementationVersionName. An application with a UID root of its
+	// own names itself with them; an empty one keeps the default. The class
+	// UID is at most 64 characters of digits and dots, and the version name
+	// at most 16 characters of the default repertoire. An SCU given one that
+	// is not refuses to associate; an SCP keeps the default and logs it.
+	ImplementationClassUID    string
+	ImplementationVersionName string
 }
 
 // DefaultNetworkConfig returns a NetworkConfig with sensible defaults.
@@ -121,6 +162,11 @@ type SCUConfig struct {
 	// TLS, when set, makes Associate connect over TLS.
 	TLS *TLSConfig
 
+	// DialFunc, when set, makes the connection in place of dialing Address.
+	// It returns the connection the association runs on, with any TLS already
+	// done, so TLS is not applied to it.
+	DialFunc func(ctx context.Context) (net.Conn, error)
+
 	// Events, when set, is told what happens on each association: every
 	// PDU, the association's own events and every DIMSE message. See
 	// EventType.
@@ -143,7 +189,41 @@ type SCUConfig struct {
 	// discarded — the C-GET still completes, but nothing is retained. Set this
 	// to actually keep what a C-GET retrieves.
 	OnCStore CStoreSubOperationFunc
+
+	// OnCStoreStream receives the instances of a C-GET as the bytes the peer
+	// sent, a fragment at a time, in place of OnCStore's decoded data set. It
+	// is given the instance's SOP class and SOP instance UID, the transfer
+	// syntax of the presentation context it arrived on, and data, an io.Reader
+	// of the data set's encoded bytes: no preamble and no File Meta
+	// Information, as StoreStreamRequest.DataSet has them.
+	//
+	// What is held at any moment is the P-DATA-TF last read, so memory stays
+	// bounded whatever the instance's size, and a callback that reads slowly
+	// slows the peer. Read returns io.EOF once the last fragment has been read,
+	// and any other end is an error for which errors.Is(err,
+	// io.ErrUnexpectedEOF) is true, after which the association is over and
+	// whatever was made of the bytes is incomplete (see CStoreStreamer, which
+	// the SCP side of this is). A callback that returns before reading to the
+	// end has the rest read and discarded. data is valid only until it
+	// returns. The returned status is sent as the C-STORE-RSP.
+	//
+	// When both OnCStoreStream and OnCStore are set, OnCStoreStream is used and
+	// OnCStore is not called.
+	OnCStoreStream CStoreSubOperationStreamFunc
+
+	// OnUPSEvent handles the UPS N-EVENT-REPORTs the peer sends on this
+	// SCU's association, as ReceiveUPSEvent and ServeUPSEvents read them: an
+	// SCP may report the events of a subscription on the association the
+	// subscription came on. The status it returns is sent in the
+	// N-EVENT-REPORT-RSP. When nil, each report is acknowledged with
+	// StatusSuccess and only returned by ReceiveUPSEvent.
+	OnUPSEvent UPSEventFunc
 }
+
+// CStoreSubOperationStreamFunc handles an instance pushed by a peer as a
+// C-STORE sub-operation during a C-GET, as the bytes of its data set.
+type CStoreSubOperationStreamFunc func(ctx context.Context, sopClassUID, sopInstanceUID, transferSyntaxUID string,
+	data io.Reader) uint16
 
 // CStoreSubOperationFunc handles an instance pushed by a peer as a C-STORE
 // sub-operation during a C-GET.
@@ -169,6 +249,23 @@ type SCPConfig struct {
 	// service-provider (presentation related function), local-limit-exceeded
 	// (PS3.8 Table 9-21), so it knows to try again later.
 	MaxAssociations int
+
+	// MaxOperationsPerformed is how many operations of one association the
+	// SCP performs at once, for a requestor that negotiated an asynchronous
+	// operations window (PS3.7 D.3.3.3). 0 and 1 perform them one at a
+	// time, in the order received, as before.
+	//
+	// Above 1, the window the A-ASSOCIATE-AC agrees is lowered to it, and
+	// C-ECHO, C-FIND, C-MOVE and the N-services other than storage
+	// commitment run concurrently, each answering as it finishes, so a
+	// slow query does not hold up the requests behind it; a C-CANCEL reaches
+	// the operation it names. A C-STORE runs beside them, its data set read
+	// as it arrives. A C-GET and a storage commitment N-ACTION, which read
+	// the association themselves, wait for the operations in flight to end
+	// and then run alone. Handlers must then be safe for concurrent use. A
+	// requestor that negotiates no window is served one operation at a time
+	// whatever this says.
+	MaxOperationsPerformed int
 
 	// Admit, when set, decides who may associate. It is called once per
 	// association, after the A-ASSOCIATE-RQ is read and before it is answered
@@ -218,6 +315,40 @@ type SCPConfig struct {
 	// admission function answers only to AETitle.
 	AcceptAnyCalledAE bool
 
+	// NarrowAbstractSyntaxes, when set, chooses the SOP classes a caller may
+	// negotiate, after Admit has admitted it and before its presentation
+	// contexts are negotiated. It returns the abstract syntaxes allowed for
+	// this association: a proposed context whose abstract syntax is not in the
+	// list, or is not one the SCP supports to begin with, is rejected with the
+	// result "abstract syntax not supported" (PS3.8 9.3.3.2, Table 9-18,
+	// result 3), and the association goes on with the rest. A caller whose
+	// every context is rejected has an association with none to use, as one
+	// that proposed only classes the SCP does not support has.
+	//
+	// It narrows and never widens: a class that is not among AbstractSyntaxes
+	// is not accepted because the function lists it. A nil result leaves the
+	// SCP's own set as it is, and an empty, non-nil one accepts nothing. A
+	// store-only caller is given the storage and verification classes, and
+	// never negotiates a Query/Retrieve one.
+	//
+	// It is given what Admit is, and runs under the same bounds: on a
+	// goroutine of its own, with ARTIMTimeout to answer, a panic or a timeout
+	// refusing the caller as they do there. It is called concurrently for
+	// different connections and must be safe for concurrent use.
+	NarrowAbstractSyntaxes func(ctx context.Context, req *AssociationRequest) []string
+
+	// AnswerSOPClassExtended answers a requestor's SOP Class Extended
+	// Negotiation sub-item (PS3.7 D.3.3.5) for a SOP class this SCP accepts:
+	// given the proposed service-class application information, it returns
+	// the information to agree to and true, or false to leave the class
+	// unanswered, which agrees to none of what was proposed. Nil, the
+	// default, answers none, as before. AnswerQueryRetrieveNegotiation
+	// answers the Query/Retrieve classes with the behaviors a handler
+	// supports. What was agreed reaches the handler in the request's
+	// ExtendedNegotiation. It is called concurrently for different
+	// associations and must be safe for concurrent use.
+	AnswerSOPClassExtended func(sopClassUID string, proposed []byte) (agreed []byte, ok bool)
+
 	// Events, when set, is told what happens on each association the SCP
 	// accepts, and on those it opens itself: C-MOVE sub-operations, storage
 	// commitment results and UPS event reports. A Server started with it
@@ -232,8 +363,8 @@ type SCPConfig struct {
 	//
 	// Nil and empty are different. Nil keeps the defaults, which include
 	// query and retrieve (Patient Root, Study Root and Patient/Study Only
-	// FIND, MOVE and GET) as well as verification, the common storage
-	// classes and storage commitment. A non-nil list is used exactly as
+	// FIND, MOVE and GET) as well as verification, every storage class
+	// (AllStorageSOPClassUIDs) and storage commitment. A non-nil list is used exactly as
 	// given, so an empty one accepts nothing. StorageAndVerificationSyntaxes
 	// is the list for a storage-only archive.
 	AbstractSyntaxes []string
@@ -282,6 +413,12 @@ type SCPConfig struct {
 	// destinations up in a database or configuration service.
 	ResolveMoveDestination func(aeTitle string) (address string, ok bool)
 
+	// StorageCommitmentReportWait is how long an association is held open,
+	// after the N-ACTION-RSP of a storage commitment request, for a
+	// StorageCommitmentReporter to report the result on it. Zero is
+	// DefaultStorageCommitmentReportWait.
+	StorageCommitmentReportWait time.Duration
+
 	// CommitmentRequestors maps a requestor's AE title to its "host:port"
 	// address, for reporting a storage commitment result on a new association.
 	//
@@ -295,6 +432,16 @@ type SCPConfig struct {
 	// ResolveCommitmentRequestor resolves a requestor AE title to a "host:port"
 	// address, taking precedence over CommitmentRequestors.
 	ResolveCommitmentRequestor func(aeTitle string) (address string, ok bool)
+
+	// ResolveOutbound, when set, decides how every association the SCP opens
+	// for a request is made, in place of MoveDestinations,
+	// ResolveMoveDestination, CommitmentRequestors, ResolveCommitmentRequestor
+	// and OutboundTLS: the C-MOVE sub-operation associations and the storage
+	// commitment results of ReportStorageCommitment. It is given the request's
+	// association, and returns the AE titles, the address or dial function,
+	// the TLS settings and the timeouts to use, so a result goes out as the
+	// sender the request belonged to. Nil keeps the address lookups, as before.
+	ResolveOutbound OutboundResolver
 }
 
 // resolveCommitmentRequestor maps a requestor AE title to an address,

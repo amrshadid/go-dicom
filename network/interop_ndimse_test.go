@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -570,4 +571,109 @@ assoc.release()
 	if step.TransactionUID != "" {
 		t.Errorf("a completed step still holds Transaction UID %q", step.TransactionUID)
 	}
+}
+
+// assigningMPPS assigns the instance UID of an N-CREATE that names none, and
+// refuses an N-SET to a step already completed with 0110, Error ID A710 and a
+// comment (PS3.4 F.7.2.2), and one missing an attribute with 0120 and the
+// Attribute Identifier List.
+type assigningMPPS struct {
+	network.BaseHandler
+	mu       sync.Mutex
+	statuses map[string]string
+}
+
+func (h *assigningMPPS) HandleNCreate(_ context.Context, req *network.NCreateRequest) (*network.NCreateResponse, error) {
+	uid := req.AffectedSOPInstance
+	if uid == "" {
+		uid = "1.2.826.0.1.3680043.10.511.9.77"
+	}
+	h.mu.Lock()
+	h.statuses[uid] = "IN PROGRESS"
+	h.mu.Unlock()
+	return &network.NCreateResponse{Status: network.StatusSuccess, AffectedSOPInstance: uid}, nil
+}
+
+func (h *assigningMPPS) HandleNSet(_ context.Context, req *network.NSetRequest) (*network.NSetResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch h.statuses[req.RequestedSOPInstance] {
+	case "":
+		return &network.NSetResponse{Status: 0x0112}, nil
+	case "COMPLETED":
+		return &network.NSetResponse{Status: network.StatusProcessingFailure, Detail: network.StatusDetail{
+			ErrorID: 0xA710, ErrorComment: "Performed Procedure Step Object may no longer be updated"}}, nil
+	}
+	hasStatus := false
+	if req.DataSet != nil {
+		_, hasStatus = req.DataSet.Get(tag.New(0x0040, 0x0252))
+	}
+	if !hasStatus {
+		return &network.NSetResponse{Status: network.StatusMissingAttribute, Detail: network.StatusDetail{
+			AttributeIdentifiers: []tag.Tag{tag.New(0x0040, 0x0252)}}}, nil
+	}
+	h.statuses[req.RequestedSOPInstance] = "COMPLETED"
+	return &network.NSetResponse{Status: network.StatusSuccess}, nil
+}
+
+// TestMPPSSCPAssignsAndRefusesAgainstPynetdicom: pynetdicom sends an
+// N-CREATE with no instance UID and reads the one go-dicom assigned from the
+// response; its N-SET reaches that instance; a second N-SET, to the step now
+// completed, is 0110 with Error ID A710 and the comment; one without
+// Performed Procedure Step Status is 0120 with the Attribute Identifier List.
+func TestMPPSSCPAssignsAndRefusesAgainstPynetdicom(t *testing.T) {
+	handler := &assigningMPPS{statuses: map[string]string{}}
+	scp := network.NewSCP(network.SCPConfig{
+		AETitle: "GO_MPPS_SCP", Port: freePort(t), BindAddress: "127.0.0.1",
+	})
+	scp.SetHandler(handler)
+	scp.SetSupportedAbstractSyntaxes([]string{network.ModalityPerformedProcedureStepUID})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := serveSCP(ctx, t, scp)
+
+	runPynetdicomSCU(t, `
+import sys
+from pydicom.dataset import Dataset
+from pynetdicom import AE, evt
+from pynetdicom.sop_class import ModalityPerformedProcedureStep
+
+received = []
+def on_recv(event):
+    received.append(event.message)
+
+ae = AE(ae_title="PY_MPPS")
+ae.add_requested_context(ModalityPerformedProcedureStep)
+assoc = ae.associate(`+quote(strings.Split(addr, ":")[0])+`, `+strings.Split(addr, ":")[1]+`,
+                     ae_title="GO_MPPS_SCP", evt_handlers=[(evt.EVT_DIMSE_RECV, on_recv)])
+if not assoc.is_established:
+    sys.exit("association rejected")
+
+ds = Dataset()
+ds.PerformedProcedureStepStatus = "IN PROGRESS"
+status, _ = assoc.send_n_create(ds, ModalityPerformedProcedureStep, None)
+assert status.Status == 0x0000, "N-CREATE 0x%04X" % status.Status
+assigned = received[-1].command_set.AffectedSOPInstanceUID
+assert assigned == "1.2.826.0.1.3680043.10.511.9.77", "assigned UID %r" % assigned
+
+done = Dataset()
+done.PerformedProcedureStepStatus = "COMPLETED"
+status, _ = assoc.send_n_set(done, ModalityPerformedProcedureStep, assigned)
+assert status.Status == 0x0000, "N-SET 0x%04X" % status.Status
+
+status, _ = assoc.send_n_set(done, ModalityPerformedProcedureStep, assigned)
+assert status.Status == 0x0110, "N-SET to a completed step 0x%04X" % status.Status
+assert status.ErrorID == 0xA710, "Error ID %r" % status.get("ErrorID")
+assert status.ErrorComment == "Performed Procedure Step Object may no longer be updated", status.get("ErrorComment")
+
+status, _ = assoc.send_n_create(ds, ModalityPerformedProcedureStep, "1.2.3.4.5")
+partial = Dataset()
+partial.PerformedProcedureStepDescription = "no status"
+status, _ = assoc.send_n_set(partial, ModalityPerformedProcedureStep, "1.2.3.4.5")
+assert status.Status == 0x0120, "empty N-SET 0x%04X" % status.Status
+# One tag: pydicom gives it as a tag, not a list of one.
+assert status.AttributeIdentifierList == 0x00400252, "list %r" % status.get("AttributeIdentifierList")
+assoc.release()
+print("ok")
+`)
 }

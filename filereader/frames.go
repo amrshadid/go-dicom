@@ -2,12 +2,15 @@ package filereader
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/encaps"
+	"github.com/amrshadid/go-dicom/internal/pixelsize"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -42,11 +45,20 @@ import (
 // every value and fragment is and reads none of them. Under the Deflated
 // transfer syntax the positions, and so the ranges, count from the first
 // byte of the inflated data set (see DICOMFile.Deflated), and src has to be
-// that.
+// that: DICOMFile.ValueSource(file) gives it, by inflating the file's stream
+// as ranges are read.
+//
+// A video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265 — has no frame to give
+// a range of: its fragments are one bitstream cut without regard to where a
+// frame ends. It is refused with an error that is ErrVideoFrames and
+// dataset.ErrUndecodedSyntax to errors.Is, whatever the number of fragments.
 func (df *DICOMFile) FrameRanges(src io.ReaderAt) ([][]encaps.Range, error) {
 	pixelData := df.PixelDataElement()
 	if pixelData == nil {
 		return nil, fmt.Errorf("the file has no Pixel Data")
+	}
+	if syntax := df.GetDataset().TransferSyntaxUID(); video.IsSyntax(syntax) {
+		return nil, videoFramesError{syntax}
 	}
 	info, err := df.GetDataset().GetPixelDataInfo()
 	if err != nil {
@@ -98,11 +110,38 @@ func (df *DICOMFile) FrameFirstBit(i int) (int, error) {
 	return int(int64(i) * frameBits(info) % 8), nil
 }
 
+// ErrVideoFrames is what FrameRanges and FrameReader report, through
+// errors.Is, for a file in a video transfer syntax: MPEG-2, MPEG-4
+// AVC/H.264 or HEVC/H.265 (PS3.5 8.2.5 to 8.2.8). Its Pixel Data is one
+// stream for all frames, fragmented with no regard to frames, so no frame
+// can be read alone; the stream is had whole, as the instance or its bulk
+// data. The same error is dataset.ErrUndecodedSyntax, since no frame of it
+// is decoded here either.
+var ErrVideoFrames = errors.New("the pixel data is a video stream, whose frames are not read one at a time")
+
+// videoFramesError names the syntax and is both ErrVideoFrames and
+// dataset.ErrUndecodedSyntax.
+type videoFramesError struct{ syntax string }
+
+func (e videoFramesError) Error() string {
+	return fmt.Sprintf("the pixel data is a video stream in transfer syntax %s; its frames are "+
+		"one bitstream and are not read one at a time", e.syntax)
+}
+
+func (e videoFramesError) Is(target error) bool {
+	return target == ErrVideoFrames || target == dataset.ErrUndecodedSyntax
+}
+
 // frameBits is how many bits one frame of native pixel data takes.
+// It is 0 when the image describes frames that are not positive or do not
+// fit an int64.
 func frameBits(info *dataset.PixelDataInfo) int64 {
-	bits := int64(info.Rows) * int64(info.Columns) * int64(info.SamplesPerPixel) * int64(info.BitsAllocated)
-	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 && info.BitsAllocated == 8 {
-		bits = bits * 2 / 3
+	bits, ok := pixelsize.FrameBits(info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated)
+	if !ok {
+		return 0
+	}
+	if pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, info.BitsAllocated) {
+		bits = bits / 3 * 2
 	}
 	return bits
 }

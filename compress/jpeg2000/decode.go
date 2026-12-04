@@ -80,12 +80,17 @@ func Decode(c *Codestream) (*Image, error) {
 	// the image and the coefficients are sized by the header, and are not
 	// allocated until every tile has shown the data the header promised.
 	tiles := make([]*TileData, c.NumTiles())
-	for tile, bytes := range c.tileData() {
-		data, err := c.readTilePackets(tile, bytes)
+	tileBytes, tileHeaders := c.tileData()
+	for tile, bytes := range tileBytes {
+		data, err := c.readTilePackets(tile, bytes, tileHeaders[tile])
 		if err != nil {
 			return nil, err
 		}
 		tiles[tile] = data
+	}
+
+	if c.part2 != nil && c.part2.outputs != nil {
+		return c.decodePart2(tiles, width, height)
 	}
 
 	img := &Image{Width: width, Height: height}
@@ -147,23 +152,9 @@ func checkImageSize(c *Codestream) error {
 // decodeTile decodes one tile from its packets and writes its samples into the
 // image.
 func (c *Codestream) decodeTile(tile int, data *TileData, img *Image) error {
-
-	planes := make([][]float32, len(c.Components))
-	for comp := range c.Components {
-		tc := data.Components[comp]
-		style := c.CodingForTile(tile, comp)
-		quant := c.QuantForTile(tile, comp)
-		reversible := style.Wavelet == Wavelet53Reversible
-
-		bands, err := c.subbandsOf(tile, comp, tc, quant, style, data.Blocks)
-		if err != nil {
-			return err
-		}
-		samples, err := inverseDWT(tc, bands, reversible)
-		if err != nil {
-			return err
-		}
-		planes[comp] = samples
+	planes, err := c.tilePlanes(tile, data)
+	if err != nil {
+		return err
 	}
 
 	style := c.CodingForTile(tile, 0)
@@ -203,6 +194,30 @@ func (c *Codestream) decodeTile(tile int, data *TileData, img *Image) error {
 		}
 	}
 	return nil
+}
+
+// tilePlanes decodes each component of a tile to its samples before any
+// component transform or level shift: tier-1, dequantization and the inverse
+// wavelet transform.
+func (c *Codestream) tilePlanes(tile int, data *TileData) ([][]float32, error) {
+	planes := make([][]float32, len(c.Components))
+	for comp := range c.Components {
+		tc := data.Components[comp]
+		style := c.CodingForTile(tile, comp)
+		quant := c.QuantForTile(tile, comp)
+		reversible := style.Wavelet == Wavelet53Reversible
+
+		bands, err := c.subbandsOf(tile, comp, tc, quant, style, data.Blocks)
+		if err != nil {
+			return nil, err
+		}
+		samples, err := inverseDWT(tc, bands, reversible)
+		if err != nil {
+			return nil, err
+		}
+		planes[comp] = samples
+	}
+	return planes, nil
 }
 
 // subbandsOf decodes every code-block of one tile-component and lays the
@@ -461,3 +476,95 @@ func roundSample(v float32) float64 {
 }
 
 func floorDiv4Int(x int32) int32 { return x >> 2 }
+
+// decodePart2 is Decode for a codestream with a Part 2 multiple component
+// transformation (mct.go): the image is the transform's outputs, which the
+// CBD segment declares, and not the codestream components.
+func (c *Codestream) decodePart2(tiles []*TileData, width, height int) (*Image, error) {
+	// The stages of every tile, and what applying them costs, before the
+	// image is made: the arithmetic is the sender's to ask for, and held to
+	// a limit like everything else it may cost.
+	stages := make([][]mctStage, len(tiles))
+	var work int64
+	for tile, data := range tiles {
+		s, err := c.tileStages(tile)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil && c.CodingForTile(tile, 0).MCT {
+			return nil, errorf("tile %d has both Part 1's component transform and a Part 2 one", tile)
+		}
+		stages[tile] = s
+		tc := data.Components[0]
+		work += mctWork(s) * int64(tc.Width()) * int64(tc.Height())
+		if work > maxMCTWork {
+			return nil, errorf("the multiple component transformation costs more than %d operations, more than this decoder spends", int64(maxMCTWork))
+		}
+	}
+
+	img := &Image{Width: width, Height: height}
+	for _, comp := range c.part2.outputs {
+		img.Components = append(img.Components, make([]int32, width*height))
+		img.Depths = append(img.Depths, comp.Depth)
+		img.Signed = append(img.Signed, comp.Signed)
+	}
+	for tile, data := range tiles {
+		planes, err := c.tilePlanes(tile, data)
+		if err != nil {
+			return nil, err
+		}
+		tc := data.Components[0]
+		samples := tc.Width() * tc.Height()
+		var outputs [][]float32
+		if stages[tile] == nil {
+			outputs = c.unstagedOutputs(planes, samples)
+		} else if outputs, err = applyStages(stages[tile], planes, samples); err != nil {
+			return nil, err
+		}
+		tiles[tile] = nil
+
+		// The offsets of the last stage already put each output in its range;
+		// what is left is rounding and the clamp (G.1.2 for Part 1).
+		ox, oy, _, _ := c.componentBounds(0)
+		for comp, plane := range outputs {
+			lo, hi := sampleRange(c.part2.outputs[comp])
+			for y := tc.Y0; y < tc.Y1; y++ {
+				row := y - oy
+				if row < 0 || row >= height {
+					continue
+				}
+				for x := tc.X0; x < tc.X1; x++ {
+					col := x - ox
+					if col < 0 || col >= width {
+						continue
+					}
+					v := roundSample(plane[(y-tc.Y0)*tc.Width()+(x-tc.X0)])
+					v = math.Max(math.MinInt32, math.Min(math.MaxInt32, v))
+					img.Components[comp][row*width+col] = clampInt32(int32(v), lo, hi)
+				}
+			}
+		}
+	}
+	return img, nil
+}
+
+// unstagedOutputs maps a tile without stages to the outputs as Part 1 would:
+// each codestream component level shifted, any output beyond them zero
+// (T.801 J.2).
+func (c *Codestream) unstagedOutputs(planes [][]float32, samples int) [][]float32 {
+	outputs := make([][]float32, len(c.part2.outputs))
+	for i := range outputs {
+		outputs[i] = make([]float32, samples)
+		if i >= len(planes) {
+			continue
+		}
+		shift := float32(0)
+		if !c.Components[i].Signed {
+			shift = float32(int32(1) << uint(c.Components[i].Depth-1))
+		}
+		for k, v := range planes[i] {
+			outputs[i][k] = v + shift
+		}
+	}
+	return outputs
+}

@@ -1,6 +1,7 @@
 package dcmstore
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -300,21 +301,47 @@ func TestAStoreKilledMidwayLosesNothingAcknowledged(t *testing.T) {
 	dir := t.TempDir()
 	child := exec.Command(os.Args[0], "-test.run=^TestAStoreKilledMidwayLosesNothingAcknowledged$")
 	child.Env = append(os.Environ(), "GODICOM_DCMSTORE_CHILD="+dir)
-	var out bytes.Buffer
-	child.Stdout = &out
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	// The child is killed once it has acknowledged enough stores, counted
+	// from what it printed, and not after a fixed time, which a slow runner
+	// did not reach ten stores in. The bound is only against a child that
+	// never gets going.
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	var acknowledged []string
+	limit := time.After(2 * time.Minute)
+	for len(acknowledged) < 10 {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatalf("the child stopped after %d stores: %q", len(acknowledged), acknowledged)
+			}
+			acknowledged = append(acknowledged, line)
+		case <-limit:
+			t.Fatalf("the child stored %d instances in two minutes", len(acknowledged))
+		}
+	}
 	if err := child.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = child.Wait()
-
-	acknowledged := strings.Fields(out.String())
-	if len(acknowledged) < 10 {
-		t.Fatalf("the child stored %d instances before it was killed: %q", len(acknowledged), out.String())
+	// What it printed before the kill was acknowledged too.
+	for line := range lines {
+		acknowledged = append(acknowledged, line)
 	}
+	_ = child.Wait()
+	acknowledged = strings.Fields(strings.Join(acknowledged, "\n"))
 	store := reopen(t, dir)
 	for _, uid := range acknowledged {
 		if _, ok := store.Instance(uid); !ok {
@@ -322,7 +349,7 @@ func TestAStoreKilledMidwayLosesNothingAcknowledged(t *testing.T) {
 		}
 	}
 	files := 0
-	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".dcm") {
 			return err
 		}

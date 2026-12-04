@@ -3,6 +3,7 @@ package dataset
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -26,6 +27,38 @@ import (
 // (its own group, or else the shared one) and later frames can differ; the
 // rescale of a frame is part of what RenderFrame applies.
 func (ds *Dataset) GetPixelDataInfo() (*PixelDataInfo, error) {
+	info, err := ds.pixelDescription()
+	if err != nil {
+		return nil, err
+	}
+
+	// Every size worked out from these is an int. A header can describe more
+	// than an int holds, and on a 32-bit platform a 65535 by 65535 image
+	// already does: the product wraps, and what wraps passes for a small
+	// image until something indexes past it (#258).
+	bits := uint64(1)
+	for _, n := range []int{info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames} {
+		if n <= 0 {
+			continue
+		}
+		if bits > uint64(math.MaxInt)/uint64(n) {
+			return nil, pixelSizeOverflowError{fmt.Sprintf("pixel data of %dx%d, %d sample(s) of %d bits and %d frame(s) is larger than this platform can address",
+				info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames)}
+		}
+		bits *= uint64(n)
+	}
+
+	// Calculate bytes per frame
+	info.BytesPerFrame = (info.Rows * info.Columns * info.SamplesPerPixel * info.BitsAllocated) / 8
+
+	return info, nil
+}
+
+// pixelDescription reads the pixel description of the header, without
+// GetPixelDataInfo's check that its sizes fit an int: DecodedPixelSize counts
+// in int64, and on a 32-bit platform still answers for an image larger than
+// the platform can address. BytesPerFrame is left 0.
+func (ds *Dataset) pixelDescription() (*PixelDataInfo, error) {
 	info := &PixelDataInfo{
 		BitsAllocated:       8,
 		BitsStored:          8,
@@ -121,25 +154,6 @@ func (ds *Dataset) GetPixelDataInfo() (*PixelDataInfo, error) {
 	if info.Rows == 0 || info.Columns == 0 {
 		return nil, fmt.Errorf("invalid pixel dimensions: rows=%d, columns=%d", info.Rows, info.Columns)
 	}
-
-	// Every size worked out from these is an int. A header can describe more
-	// than an int holds, and on a 32-bit platform a 65535 by 65535 image
-	// already does: the product wraps, and what wraps passes for a small
-	// image until something indexes past it (#258).
-	bits := uint64(1)
-	for _, n := range []int{info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames} {
-		if n <= 0 {
-			continue
-		}
-		if bits > uint64(math.MaxInt)/uint64(n) {
-			return nil, fmt.Errorf("pixel data of %dx%d, %d sample(s) of %d bits and %d frame(s) is larger than this platform can address",
-				info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated, info.NumberOfFrames)
-		}
-		bits *= uint64(n)
-	}
-
-	// Calculate bytes per frame
-	info.BytesPerFrame = (info.Rows * info.Columns * info.SamplesPerPixel * info.BitsAllocated) / 8
 
 	return info, nil
 }
@@ -726,6 +740,14 @@ func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
 		return nil, fmt.Errorf("failed to read encapsulated pixel data: %w", err)
 	}
 
+	// A JPEG 2000 Part 2 codestream may hold several frames as its
+	// components (PS3.5 A.4.4); see part2VolumeFrames.
+	if isJPEG2000Part2(ds.TransferSyntaxUID()) {
+		if out, err := part2VolumeFrames(encData, info); err != nil || out != nil {
+			return out, err
+		}
+	}
+
 	// A frame may span fragments (PS3.5 A.4). Decoding each fragment as a
 	// frame failed on the first image that used it (#238).
 	frames, err := encaps.Frames(encData, info.NumberOfFrames)
@@ -733,19 +755,54 @@ func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
 		return nil, err
 	}
 
+	// Single-bit frames of Deflated Image Frame Compression are each packed
+	// by themselves, and are joined bit by bit below rather than byte by byte.
+	bitFrames := info.BitsAllocated == 1 && compression == compress.DEFLATED_IMAGE_FRAME
 	var out []byte
+	var decoded [][]byte
 	for i, fragment := range frames {
 		frame, err := decompressPixelFrame(compression, fragment, info)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode %s frame %d: %w", compression, i, err)
 		}
-		out = append(out, frame...)
+		if bitFrames {
+			decoded = append(decoded, frame)
+		} else {
+			out = append(out, frame...)
+		}
+	}
+	if bitFrames {
+		out = joinBitFrames(decoded, info.Rows*info.Columns*info.SamplesPerPixel)
 	}
 
 	if len(out) == 0 {
 		return nil, fmt.Errorf("encapsulated pixel data held no frames")
 	}
 	return out, nil
+}
+
+// joinBitFrames packs single-bit frames, each packed from bit 0 of its own
+// first byte, into one run of bits, as native Pixel Data holds them (PS3.5
+// 8.2): the second frame of a 3 by 5 image starts at bit 7 of the second
+// byte, not at the third byte. Everything that reads single-bit samples from
+// the whole value counts bits that way.
+func joinBitFrames(frames [][]byte, bitsPerFrame int) []byte {
+	if bitsPerFrame%8 == 0 {
+		var out []byte
+		for _, f := range frames {
+			out = append(out, f[:bitsPerFrame/8]...)
+		}
+		return out
+	}
+	out := make([]byte, (bitsPerFrame*len(frames)+7)/8)
+	bit := 0
+	for _, f := range frames {
+		for i := 0; i < bitsPerFrame; i++ {
+			out[bit/8] |= (f[i/8] >> (i % 8) & 1) << (bit % 8)
+			bit++
+		}
+	}
+	return out
 }
 
 // normalizeNativePixelBytes puts native pixel data into the layout every
@@ -853,7 +910,7 @@ func (ds *Dataset) pixelCompression(pixelBytes []byte, info *PixelDataInfo) (com
 	if uid := ds.TransferSyntaxUID(); uid != "" {
 		compression, err := compress.TransferSyntaxToCompressionType(uid)
 		if err != nil {
-			// A syntax with no decoder here, such as JPEG XL, whose
+			// A syntax with no decoder here, such as JPEG 2000 Part 2, whose
 			// Pixel Data is fragments: encapsulated, of no known compression.
 			// Taken for native, its fragments were read as samples, and the
 			// refusal was a count of bytes ("holds 4330 bytes and the image
@@ -892,9 +949,37 @@ func looksEncapsulated(pixelBytes []byte) bool {
 // undecodedSyntax is the refusal for encapsulated Pixel Data in a transfer
 // syntax this package has no decoder for, naming the syntax.
 func (ds *Dataset) undecodedSyntax() error {
-	return fmt.Errorf("the pixel data is in %s, which is read and carried and not decoded",
-		transferSyntaxName(ds.TransferSyntaxUID()))
+	return undecodedSyntaxError{fmt.Sprintf("the pixel data is in %s, which is read and carried and not decoded",
+		transferSyntaxName(ds.TransferSyntaxUID()))}
 }
+
+// ErrUndecodedSyntax is what decoding, rendering, redacting or
+// decompressing pixel data reports, through errors.Is, when the data is
+// encapsulated in a transfer syntax this module has no decoder for, and for
+// a JPEG XL frame that uses a feature compress/jpegxl does not decode
+// (floating point samples, the HLG transfer function, splines and the few
+// others compress/jpegxl's documentation lists). Such a file is read, stored and sent as it is; only
+// its pixels cannot be had. A server answers
+// a request that needs them with 406 Not Acceptable, as dicomweb's does.
+var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
+
+// undecodedSyntaxError names the syntax in its text and is
+// ErrUndecodedSyntax to errors.Is.
+type undecodedSyntaxError struct{ text string }
+
+func (e undecodedSyntaxError) Error() string        { return e.text }
+func (e undecodedSyntaxError) Is(target error) bool { return target == ErrUndecodedSyntax }
+
+// undecodedCodingError is the refusal of a frame in a syntax this module
+// decodes in part: a JPEG XL frame using a feature compress/jpegxl does not
+// decode. It is ErrUndecodedSyntax to errors.Is, so the frame
+// is carried and served as stored and a request for its pixels is refused as
+// one in an undecoded syntax is, and it unwraps to the decoder's reason.
+type undecodedCodingError struct{ err error }
+
+func (e undecodedCodingError) Error() string        { return e.err.Error() }
+func (e undecodedCodingError) Is(target error) bool { return target == ErrUndecodedSyntax }
+func (e undecodedCodingError) Unwrap() error        { return e.err }
 
 // transferSyntaxName is a transfer syntax's name and UID, or the UID alone
 // when the dictionary does not know it.
@@ -964,14 +1049,45 @@ func checkFrameSize(frame []byte, info *PixelDataInfo) error {
 // so the size the data set declares, not the codestream's, is what a frame
 // may cost. Every frame is then held to the frame length the data set gives.
 func decompressPixelFrame(compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
+	if compression == compress.DEFLATED_IMAGE_FRAME {
+		return inflatePixelFrame(fragment, info)
+	}
 	frame, err := decodePixelFrame(compression, fragment, info)
 	if err != nil {
+		if errors.Is(err, compress.ErrJPEGXLNotDecoded) {
+			return nil, undecodedCodingError{err}
+		}
 		return nil, err
 	}
 	if err := checkFrameSize(frame, info); err != nil {
 		return nil, err
 	}
 	return frame, nil
+}
+
+// inflatePixelFrame decodes one frame of Deflated Image Frame Compression.
+//
+// The frame inflates to native bytes, laid out as Pixel Data in Explicit VR
+// Little Endian lays out one frame, and not to what a codec hands back: it
+// keeps Planar Configuration 1 and 4:2:2 chroma, which every other decoder
+// here has already undone. So it is held to the native frame's length, and
+// then given the corrections native data gets. A single-bit frame is packed
+// by itself from bit 0, and is a whole number of bytes, rounded up.
+func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
+	one := *info
+	one.NumberOfFrames = 1
+	pixels := info.Rows * info.Columns
+	size := (pixels*info.SamplesPerPixel*info.BitsAllocated + 7) / 8
+	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 &&
+		info.BitsAllocated == 8 && pixels%2 == 0 {
+		// Two luminance samples and one chroma pair for every two pixels.
+		size = pixels * 2
+	}
+	frame, err := compress.InflateFrame(fragment, size)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeNativePixelBytes(frame, &one), nil
 }
 
 // decodePixelFrame chooses the decoder for one frame and runs it.

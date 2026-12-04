@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,11 @@ type SCU struct {
 	association *Association
 	messageID   atomic.Uint32
 	mu          sync.Mutex
+
+	// operations maps the message ID of each C-FIND, C-MOVE and C-GET in
+	// progress to the presentation context it was sent on, which is the one
+	// its C-CANCEL goes on.
+	operations sync.Map
 
 	// sendMu serializes the sending of one complete message — its command and the
 	// data set that follows.
@@ -163,10 +169,21 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	if s.association != nil && s.association.State() == StateAssociated {
 		return NewAssociationError("ALREADY_ASSOCIATED", "already associated")
 	}
+	if err := checkIdentity(s.config.Network); err != nil {
+		return NewAssociationError("INVALID_CONFIG", err.Error())
+	}
 
 	var transport *Transport
 	var err error
-	if s.config.TLS != nil {
+	if s.config.DialFunc != nil {
+		var conn net.Conn
+		if conn, err = s.config.DialFunc(ctx); err == nil && conn == nil {
+			err = NewCommunicationError("CONNECT", "the dial function returned no connection", nil)
+		}
+		if err == nil {
+			transport = NewTransport(conn, DefaultMaxPDUSize)
+		}
+	} else if s.config.TLS != nil {
 		transport, err = DialTLS(ctx, s.config.Address, s.config.Network.NetworkTimeout, s.config.TLS)
 	} else {
 		transport, err = Dial(ctx, s.config.Address, s.config.Network.NetworkTimeout)
@@ -179,10 +196,12 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	// long as it ran, forever with context.Background (#206): the response to
 	// the request has ARTIM, and each PDU after it DIMSETimeout.
 	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	transport.observe(s.config.Events, s.ownLog)
 	s.association = NewAssociation(transport)
 	s.association.logger = s.ownLog
+	s.association.setIdentity(s.config.Network.ImplementationClassUID, s.config.Network.ImplementationVersionName)
 
 	if contexts == nil {
 		contexts = s.defaultContexts()
@@ -207,6 +226,7 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	s.slots = newOperationSlots(window)
 	s.association.setMaxDataSetSize(s.config.Network.MaxDataSetSize)
 	transport.SetReadTimeout(s.config.Network.DIMSETimeout)
+	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 
 	return nil
 }
@@ -516,20 +536,24 @@ func (s *SCU) findOnContext(ctx context.Context, assoc *Association, queryDS *da
 
 	// Build and send C-FIND-RQ
 	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
 	cmdDS := BuildCFindRQ(messageID, sopClassUID, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to encode C-FIND-RQ: %w", err)
 	}
 
 	dataBytes, err := EncodeDataset(queryDS, assoc.TransferSyntaxFor(pcID))
 	if err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to encode query dataset: %w", err)
 	}
 
 	if err := s.sendMessage(ctx, assoc, pcID, cmdBytes, dataBytes, true); err != nil {
+		s.operations.Delete(messageID)
 		release()
 		return nil, fmt.Errorf("failed to send C-FIND-RQ: %w", err)
 	}
@@ -542,6 +566,7 @@ func (s *SCU) findOnContext(ctx context.Context, assoc *Association, queryDS *da
 	results := make(chan *CFindResult, 16)
 	go func() {
 		defer release()
+		defer s.operations.Delete(messageID)
 		s.receiveFindResults(ctx, assoc, messageID, results)
 	}()
 	return results, nil
@@ -646,7 +671,10 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 		}
 	}
 
-	cmdDS := BuildCMoveRQ(s.nextMessageID(), sopClassUID, moveDestination, PriorityMedium)
+	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
+	defer s.operations.Delete(messageID)
+	cmdDS := BuildCMoveRQ(messageID, sopClassUID, moveDestination, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
 		return fmt.Errorf("failed to encode C-MOVE-RQ: %w", err)
@@ -686,6 +714,12 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 		}
 
 		if !IsPending(status) {
+			// A final response may be followed by the Failed SOP Instance UID
+			// List as its Identifier (PS3.4 C.4.2.1.4.2); it is read off the
+			// association, which would otherwise hold it for the next operation.
+			if err := discardFinalIdentifier(ctx, assoc, respDS); err != nil {
+				return err
+			}
 			if status != StatusSuccess && status != StatusWarning {
 				return NewDIMSEError("MOVE_FAILED",
 					fmt.Sprintf("C-MOVE failed with status 0x%04X", status), status)
@@ -731,7 +765,10 @@ func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 		}
 	}
 
-	cmdDS := BuildCGetRQ(s.nextMessageID(), sopClassUID, PriorityMedium)
+	messageID := s.nextMessageID()
+	s.operations.Store(messageID, pcID)
+	defer s.operations.Delete(messageID)
+	cmdDS := BuildCGetRQ(messageID, sopClassUID, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
 		return fmt.Errorf("failed to encode C-GET-RQ: %w", err)
@@ -782,11 +819,31 @@ func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 		}
 
 		if !IsPending(status) {
+			if err := discardFinalIdentifier(ctx, assoc, cmdDS); err != nil {
+				return err
+			}
 			if status != StatusSuccess && status != StatusWarning &&
 				status != StatusGetWarningPartial {
 				return NewDIMSEError("GET_FAILED",
 					fmt.Sprintf("C-GET failed with status 0x%04X", status), status)
 			}
+			return nil
+		}
+	}
+}
+
+// discardFinalIdentifier reads the Identifier that follows a final C-MOVE-RSP
+// or C-GET-RSP when its command says there is one.
+func discardFinalIdentifier(ctx context.Context, assoc *Association, rsp *dataset.Dataset) error {
+	if !HasDataSet(rsp) {
+		return nil
+	}
+	for {
+		_, _, isCmd, err := assoc.ReceivePData(ctx)
+		if err != nil {
+			return err
+		}
+		if !isCmd {
 			return nil
 		}
 	}
@@ -800,6 +857,23 @@ func (s *SCU) handleGetSubOperation(ctx context.Context, assoc *Association,
 
 	sopClassUID, _ := GetAffectedSOPClassUID(cmdDS)
 	sopInstanceUID, _ := GetAffectedSOPInstanceUID(cmdDS)
+
+	// A callback that takes the bytes is given the data set as it arrives, a
+	// fragment at a time, and wins over OnCStore.
+	if s.config.OnCStoreStream != nil && HasDataSet(cmdDS) {
+		stream := newDataSetStream(ctx, assoc, ctxID)
+		status := s.config.OnCStoreStream(assoc.logContext(ctx), sopClassUID, sopInstanceUID,
+			assoc.TransferSyntaxFor(ctxID), stream)
+		if !stream.finish() {
+			// The data set did not arrive whole: a message is half read and no
+			// response can follow it.
+			if assoc.State() == StateAssociated {
+				_ = assoc.abortWhy(ctx, AbortSourceServiceProvider, 0, streamAbort(stream.err))
+			}
+			return stream.err
+		}
+		return s.respondToSubOperation(ctx, assoc, ctxID, messageID, sopClassUID, sopInstanceUID, status)
+	}
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
@@ -844,6 +918,13 @@ func (s *SCU) respondToSubOperation(ctx context.Context, assoc *Association, ctx
 }
 
 // Cancel sends a C-CANCEL-RQ to cancel an in-progress C-FIND, C-MOVE, or C-GET.
+//
+// The C-CANCEL-RQ names the operation only by its Message ID Being Responded
+// To and carries no SOP Class UID (PS3.7 9.3.2.3), so the presentation context
+// it is sent on is what tells the peer which service it is for. It is sent on
+// the context the operation was sent on. For a message ID that is not an
+// operation of this SCU in progress, it goes on the lowest accepted
+// presentation context, the same one each time.
 func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 	s.mu.Lock()
 	assoc := s.association
@@ -853,20 +934,18 @@ func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 		return NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
 
-	cmdDS := BuildCCancelRQ(messageID)
-	cmdBytes, err := EncodeCommandDataset(cmdDS)
-	if err != nil {
-		return fmt.Errorf("failed to encode C-CANCEL-RQ: %w", err)
+	pcID, known := s.operations.Load(messageID)
+	if !known {
+		var lowest byte
+		for id := range assoc.AcceptedContexts() {
+			if lowest == 0 || id < lowest {
+				lowest = id
+			}
+		}
+		pcID = lowest
 	}
 
-	// Send on any accepted presentation context
-	var pcID byte
-	for id := range assoc.AcceptedContexts() {
-		pcID = id
-		break
-	}
-
-	return assoc.SendPData(ctx, pcID, cmdBytes, true)
+	return s.sendCancel(ctx, assoc, messageID, pcID.(byte))
 }
 
 // NEventReport sends an N-EVENT-REPORT-RQ.
@@ -901,7 +980,8 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-EVENT-REPORT-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-EVENT-REPORT-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -913,6 +993,7 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 		AffectedSOPInstance:  sopInstanceUID,
 		EventTypeID:          eventTypeID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -961,7 +1042,8 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 		return nil, err
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-GET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-GET-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -971,6 +1053,7 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
 		DataSet:              respSet,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1003,7 +1086,8 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 		return nil, err
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-SET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-SET-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -1014,6 +1098,7 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 		AffectedSOPClass:     sopClassUID,
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1049,7 +1134,8 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-ACTION-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-ACTION-RSP")
+	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
 	}
@@ -1061,6 +1147,7 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 		AffectedSOPInstance:  sopInstanceUID,
 		ActionTypeID:         actionTypeID,
 		Status:               status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1096,17 +1183,23 @@ func (s *SCU) NCreate(ctx context.Context, sopClassUID, sopInstanceUID string, d
 		}
 	}
 
-	status, respSet, err := receiveNResponse(ctx, assoc, messageID, "N-CREATE-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, "N-CREATE-RSP")
 	if err != nil {
 		return nil, err
+	}
+	// Sent with no instance UID, the request leaves the SCP to assign one,
+	// which the response carries (PS3.7 10.1.5.1.4).
+	if sopInstanceUID == "" {
+		sopInstanceUID = reply.instance
 	}
 
 	return &NCreateResponse{
 		MessageIDRespondedTo: messageID,
-		DataSet:              respSet,
+		DataSet:              reply.data,
 		AffectedSOPClass:     sopClassUID,
 		AffectedSOPInstance:  sopInstanceUID,
-		Status:               status,
+		Status:               reply.status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1145,6 +1238,7 @@ func (s *SCU) NDelete(ctx context.Context, sopClassUID, sopInstanceUID string) (
 		AffectedSOPClass:    sopClassUID,
 		AffectedSOPInstance: sopInstanceUID,
 		Status:              status,
+		Detail:              statusDetailOf(respDS),
 	}, nil
 }
 
@@ -1234,37 +1328,40 @@ func extractStringValue(elem *dataelem.DataElement) string {
 	return strings.TrimRight(string(raw), "\x00 ")
 }
 
-// receiveNResponse reads the response to an N-service request: its command,
-// and the data set that follows when the command says one does. Each of the
-// N-service responses may carry one (PS3.7 10.1): the attribute list of an
-// N-CREATE, N-SET or N-GET, the reply of an N-ACTION or N-EVENT-REPORT.
-//
-// Only N-GET read it. The others read the command and stopped, so the data
-// set stayed on the association and the next operation took it for its own
-// response: an MPPS N-SET after an N-CREATE that returned its attributes
-// panicked decoding it as a command, and where it decoded, read status 0 and
-// reported a failure as success (#379). The whole message is read by its
-// message ID, as the C-services read theirs, and a response that does not
-// decode is an error rather than a status of zero.
-func receiveNResponse(ctx context.Context, assoc *Association, messageID uint16, name string) (uint16, *dataset.Dataset, error) {
+// nResponseRead is an N-service response as received: its status, what the command
+// said of it, the Affected SOP Instance UID it carried, and its data set.
+type nResponseRead struct {
+	status   uint16
+	detail   StatusDetail
+	instance string
+	data     *dataset.Dataset
+}
+
+// receiveNReply reads the response to an N-service request.
+func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, name string) (nResponseRead, error) {
+	var reply nResponseRead
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to receive %s: %w", name, err)
+		return reply, fmt.Errorf("failed to receive %s: %w", name, err)
 	}
 	respDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to decode %s: %w", name, err)
+		return reply, fmt.Errorf("failed to decode %s: %w", name, err)
 	}
 	_, _, status, err := ParseCommandDataset(respDS)
 	if err != nil {
-		return 0, nil, fmt.Errorf("failed to parse %s: %w", name, err)
+		return reply, fmt.Errorf("failed to parse %s: %w", name, err)
 	}
+	reply.status = status
+	reply.detail = statusDetailOf(respDS)
+	reply.instance, _ = GetAffectedSOPInstanceUID(respDS)
 	if !msg.hasDataSet {
-		return status, nil, nil
+		return reply, nil
 	}
 	ds, err := decodeDataset(assoc.logContext(ctx), msg.dataSet, assoc.TransferSyntaxFor(msg.contextID))
 	if err != nil {
-		return status, nil, fmt.Errorf("failed to decode the data set of %s: %w", name, err)
+		return reply, fmt.Errorf("failed to decode the data set of %s: %w", name, err)
 	}
-	return status, ds, nil
+	reply.data = ds
+	return reply, nil
 }

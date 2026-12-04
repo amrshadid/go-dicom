@@ -29,6 +29,11 @@ const (
 	StatusResourceLimitation          uint16 = 0x0213
 	StatusUnrecognizedOperation       uint16 = 0x0211
 	StatusDuplicateInvocation         uint16 = 0x0210
+
+	// StatusInvalidAttributeValue is 0106H, Invalid attribute value (PS3.7
+	// C.4.2): an attribute the request carried has a value the SCP cannot
+	// accept, named by Offending Element (0000,0901).
+	StatusInvalidAttributeValue uint16 = 0x0106
 )
 
 // --- Storage Service Status Codes ---

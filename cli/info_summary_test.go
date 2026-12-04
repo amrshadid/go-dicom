@@ -25,6 +25,11 @@ func TestInfoSummaryIsTheTopLevelOfTheDataSet(t *testing.T) {
 		{"examples_overlay.dcm", "Rows:            300\nColumns:         484\n"},
 		{"CT_small.dcm", "Patient ID:      1CT1\n"},
 	} {
+		if _, err := os.Stat(filepath.Join(dir, c.file)); err != nil {
+			// A release of pydicom that does not carry the file is not a failure.
+			t.Logf("skipping pydicom's test file %s, which is absent: %v", c.file, err)
+			continue
+		}
 		out, err := captured(t, func() error { return NewInfoCommand().Execute([]string{filepath.Join(dir, c.file)}) })
 		if err != nil {
 			t.Errorf("%s: %v", c.file, err)

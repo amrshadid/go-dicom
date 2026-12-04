@@ -7,7 +7,7 @@ package validate
 const standardEdition = "2026d"
 
 // sopClassIODs names the IOD of each Storage SOP class, by the section of PS3.3
-// that defines it (PS3.4 Table B.5-1). 164 SOP classes; those whose IOD
+// that defines it (PS3.4 Table B.5-1). 173 SOP classes; those whose IOD
 // has no table here are left out.
 var sopClassIODs = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.1":        "A.2",       // Computed Radiography Image Storage
@@ -60,6 +60,8 @@ var sopClassIODs = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.11.3":     "A.33.3",    // Pseudo-Color Softcopy Presentation State Storage
 	"1.2.840.10008.5.1.4.1.1.11.4":     "A.33.4",    // Blending Softcopy Presentation State Storage
 	"1.2.840.10008.5.1.4.1.1.11.5":     "A.33.6",    // XA/XRF Grayscale Softcopy Presentation State Storage
+	"1.2.840.10008.5.1.4.1.1.11.6":     "A.80.1",    // Grayscale Planar MPR Volumetric Presentation State Storage
+	"1.2.840.10008.5.1.4.1.1.11.7":     "A.80.1",    // Compositing Planar MPR Volumetric Presentation State Storage
 	"1.2.840.10008.5.1.4.1.1.11.8":     "A.33.7",    // Advanced Blending Presentation State Storage
 	"1.2.840.10008.5.1.4.1.1.11.9":     "A.80.2",    // Volume Rendering Volumetric Presentation State Storage
 	"1.2.840.10008.5.1.4.1.1.11.10":    "A.80.2",    // Segmented Volume Rendering Volumetric Presentation State Storage
@@ -134,6 +136,13 @@ var sopClassIODs = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.88.68":    "A.35.14",   // Radiopharmaceutical Radiation Dose SR Storage
 	"1.2.840.10008.5.1.4.1.1.88.69":    "A.35.10",   // Colon CAD SR Storage
 	"1.2.840.10008.5.1.4.1.1.88.70":    "A.35.12",   // Implantation Plan SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.71":    "A.35.16",   // Acquisition Context SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.72":    "A.35.17",   // Simplified Adult Echo SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.73":    "A.35.18",   // Patient Radiation Dose SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.74":    "A.35.19",   // Planned Imaging Agent Administration SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.75":    "A.35.20",   // Performed Imaging Agent Administration SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.76":    "A.35.22",   // Enhanced X-Ray Radiation Dose SR Storage
+	"1.2.840.10008.5.1.4.1.1.88.77":    "A.35.23",   // Waveform Annotation SR Storage
 	"1.2.840.10008.5.1.4.1.1.90.1":     "A.81",      // Content Assessment Results Storage
 	"1.2.840.10008.5.1.4.1.1.91.1":     "A.87",      // Microscopy Bulk Simple Annotations Storage
 	"1.2.840.10008.5.1.4.1.1.104.1":    "A.45.1",    // Encapsulated PDF Storage
@@ -176,7 +185,7 @@ var sopClassIODs = map[string]string{
 	"1.2.840.10008.5.1.4.34.10":        "A.79",      // RT Brachy Application Setup Delivery Instruction Storage
 }
 
-// iods are the IOD module tables of PS3.3 Annex A: 153 IODs.
+// iods are the IOD module tables of PS3.3 Annex A: 161 IODs.
 var iods = map[string]*IOD{
 	"A.14": {Name: "X-Ray Angiographic Image", Section: "A.14", Table: "A.14-1", Modules: []ModuleUsage{
 		{"Patient", "C.7-1", Mandatory, "", nil},
@@ -1399,6 +1408,66 @@ var iods = map[string]*IOD{
 		{"SR Document Content", "C.17-4", Mandatory, "", nil},
 		{"SOP Common", "C.12-1", Mandatory, "", nil},
 	}},
+	"A.35.16": {Name: "Acquisition Context SR", Section: "A.35.16", Table: "A.35.16-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Conditional, "Required if time synchronization was applied", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.17": {Name: "Simplified Adult Echo SR", Section: "A.35.17", Table: "A.35.17-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Conditional, "Required if time synchronization was applied", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"Timezone", "C.12.5-1", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.18": {Name: "Patient Radiation Dose SR", Section: "A.35.18", Table: "A.35.18-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Conditional, "shall be present if system time is synchronized to an external reference. May be present otherwise.", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.19": {Name: "Planned Imaging Agent Administration SR", Section: "A.35.19", Table: "A.35.19-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
 	"A.35.2": {Name: "Enhanced SR", Section: "A.35.2", Table: "A.35.2-1", Modules: []ModuleUsage{
 		{"Patient", "C.7-1", Mandatory, "", nil},
 		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
@@ -1409,6 +1478,51 @@ var iods = map[string]*IOD{
 		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
 		{"Synchronization", "C.7-7", UserOption, "", nil},
 		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.20": {Name: "Performed Imaging Agent Administration SR", Section: "A.35.20", Table: "A.35.20-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Mandatory, "", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.22": {Name: "Enhanced X-Ray Radiation Dose SR", Section: "A.35.22", Table: "A.35.22-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Conditional, "shall be present if system time is synchronized to an external reference. May be present otherwise.", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"SR Document General", "C.17-2", Mandatory, "", nil},
+		{"SR Document Content", "C.17-4", Mandatory, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+	}},
+	"A.35.23": {Name: "Waveform Annotation SR", Section: "A.35.23", Table: "A.35.23-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"SR Document Series", "C.17-1", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Synchronization", "C.7-7", Conditional, "shall be present if system time is synchronized to an external reference. May be present otherwise.", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
 		{"SR Document General", "C.17-2", Mandatory, "", nil},
 		{"SR Document Content", "C.17-4", Mandatory, "", nil},
 		{"SOP Common", "C.12-1", Mandatory, "", nil},
@@ -1566,7 +1680,7 @@ var iods = map[string]*IOD{
 		{"MR Averages", "C.8-97", Conditional, "Required if Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL", "MIXED"}, Otherwise: true}, SharedOrPerFrame},
 		{"MR Spatial Saturation", "C.8-98", Conditional, "Required if Spatial Pre-saturation (0018,9027) equals SLAB for any Frame in the SOP Instance and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", nil, SharedOrPerFrame},
 		{"MR Metabolite Map", "C.8-99", Conditional, "Required if Image Type (0008,0008) Value 3 equals METABOLITE_MAP. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 3, Values: []string{"METABOLITE_MAP"}, Otherwise: true}, SharedOrPerFrame},
-		{"MR Velocity Encoding", "C.8-100", Conditional, "Required if Phase Contrast (0018,9014) equals YES and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", nil, SharedOrPerFrame},
+		{"MR Velocity Encoding", "C.8-100", Conditional, "Required if Phase Contrast (0018,9014) equals YES and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00189014, Values: []string{"YES"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL", "MIXED"}}}}, SharedOrPerFrame},
 		{"MR Arterial Spin Labeling", "C.8-100b", Conditional, "Required if Image Type (0008,0008) Value 3 is ASL. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 3, Values: []string{"ASL"}, Otherwise: true}, SharedOrPerFrame},
 		{"Functional MR", "C.8-100c", UserOption, "", nil, SharedOrPerFrame},
 		{"Temporal Position", "C.7.6.16.2.23-1", UserOption, "", nil, SharedOrPerFrame},
@@ -1620,7 +1734,7 @@ var iods = map[string]*IOD{
 		{"MR Diffusion", "C.8-96", Conditional, "Required if Acquisition Contrast (0008,9209) in any MR Image Frame Type Functional Group in the SOP Instance equals DIFFUSION and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", nil, SharedOrPerFrame},
 		{"MR Averages", "C.8-97", Conditional, "Required if Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL", "MIXED"}, Otherwise: true}, SharedOrPerFrame},
 		{"MR Spatial Saturation", "C.8-98", Conditional, "Required if Spatial Pre-saturation (0018,9027) equals SLAB for any Frame in the SOP Instance and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", nil, SharedOrPerFrame},
-		{"MR Velocity Encoding", "C.8-100", Conditional, "Required if Phase Contrast (0018,9014) equals YES and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", nil, SharedOrPerFrame},
+		{"MR Velocity Encoding", "C.8-100", Conditional, "Required if Phase Contrast (0018,9014) equals YES and Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00189014, Values: []string{"YES"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL", "MIXED"}}}}, SharedOrPerFrame},
 		{"Temporal Position", "C.7.6.16.2.23-1", UserOption, "", nil, SharedOrPerFrame},
 	}},
 	"A.36.4": {Name: "Enhanced MR Color Image", Section: "A.36.4", Table: "A.36-5", Modules: []ModuleUsage{
@@ -2381,7 +2495,7 @@ var iods = map[string]*IOD{
 		{"PET Position", "C.8.22-14", Conditional, "Required if Image Type (0008,0008) Value 1 equals ORIGINAL. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}, SharedOrPerFrame},
 		{"PET Frame Correction Factors", "C.8.22-15", Conditional, "Required if Image Type (0008,0008) Value 1 equals ORIGINAL. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}, SharedOrPerFrame},
 		{"PET Reconstruction", "C.8.22-17", Conditional, "Required if Image Type (0008,0008) Value 1 equals ORIGINAL. May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}, SharedOrPerFrame},
-		{"PET Table Dynamics", "C.8.22-18", Conditional, "Required if Image Type (0008,0008) Value 1 equals ORIGINAL and Table Motion (0018,1134) is equal to DYNAMIC.", nil, SharedOrPerFrame},
+		{"PET Table Dynamics", "C.8.22-18", Conditional, "Required if Image Type (0008,0008) Value 1 equals ORIGINAL and Table Motion (0018,1134) is equal to DYNAMIC.", &Condition{Test: HasValue, Tag: 0x00080008, Value: 1, Values: []string{"ORIGINAL"}, And: []Condition{{Test: HasValue, Tag: 0x00181134, Values: []string{"DYNAMIC"}}}}, SharedOrPerFrame},
 	}},
 	"A.57": {Name: "Surface Segmentation", Section: "A.57", Table: "A.57-1", Modules: []ModuleUsage{
 		{"Patient", "C.7-1", Mandatory, "", nil},
@@ -3284,6 +3398,32 @@ var iods = map[string]*IOD{
 		{"Plane Position (Patient)", "C.7.6.16-4", Conditional, "Required if Pixel Measures or Plane Orientation (Patient) Macros Present", nil, SharedOrPerFrame},
 		{"Plane Orientation (Patient)", "C.7.6.16-5", Conditional, "Required if Pixel Measures or Plane Position (Patient) Macros Present", nil, SharedOrPerFrame},
 	}},
+	"A.80.1": {Name: "Planar MPR Volumetric Presentation State", Section: "A.80.1", Table: "A.80.1-1", Modules: []ModuleUsage{
+		{"Patient", "C.7-1", Mandatory, "", nil},
+		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
+		{"General Study", "C.7-3", Mandatory, "", nil},
+		{"Patient Study", "C.7-4a", UserOption, "", nil},
+		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
+		{"General Series", "C.7-5a", Mandatory, "", nil},
+		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
+		{"Presentation Series", "C.11.9-1", Mandatory, "", nil},
+		{"Frame of Reference", "C.7-6", Mandatory, "", nil},
+		{"General Equipment", "C.7-8", Mandatory, "", nil},
+		{"Enhanced General Equipment", "C.7-8b", Mandatory, "", nil},
+		{"Volumetric Presentation State Identification", "C.11.22-1", Mandatory, "", nil},
+		{"Volumetric Presentation State Relationship", "C.11.23-1", Mandatory, "", nil},
+		{"Volume Cropping", "C.11.24-1", Conditional, "Required if Global Crop (0070,120B) or any Value of Crop (0070,1204) is YES", nil},
+		{"Presentation View Description", "C.11.25-1", Mandatory, "", nil},
+		{"Multi-Planar Reconstruction Geometry", "C.11.26-1", Mandatory, "", nil},
+		{"MPR Volumetric Presentation State Display", "C.11.27-1", Mandatory, "", nil},
+		{"Volumetric Graphic Annotation", "C.11.28-1", UserOption, "", nil},
+		{"Graphic Annotation", "C.10-5", UserOption, "", nil},
+		{"Graphic Layer", "C.10-7", Conditional, "Required if Graphic Layer (0070,0002) is present in the Volumetric Graphic Annotation Module or the Graphic Annotation Module", nil},
+		{"Graphic Group", "C.10-12", UserOption, "", nil},
+		{"Presentation Animation", "C.11.29-1", UserOption, "", nil},
+		{"SOP Common", "C.12-1", Mandatory, "", nil},
+		{"Common Instance Reference", "C.12-8", Mandatory, "", nil},
+	}},
 	"A.80.2": {Name: "Volume Rendering Volumetric Presentation State", Section: "A.80.2", Table: "A.80.2.3-1", Modules: []ModuleUsage{
 		{"Patient", "C.7-1", Mandatory, "", nil},
 		{"Clinical Trial Subject", "C.7-2b", UserOption, "", nil},
@@ -4059,7 +4199,7 @@ var iods = map[string]*IOD{
 	}},
 }
 
-// tables are the module and macro attribute tables of PS3.3, by label: 633 tables.
+// tables are the module and macro attribute tables of PS3.3, by label: 636 tables.
 var tables = map[string]*Table{
 	" C.34.12-1": {Name: "Performed CT Reconstruction Module Attributes", Section: "C.34.12", Rows: []Row{
 		{Tag: 0x00189934, Name: "Reconstruction Protocol Element Sequence", Type: Type1, Items: &ItemCount{Min: 1, Max: 0}},
@@ -4912,8 +5052,8 @@ var tables = map[string]*Table{
 		{Depth: 2, Tag: 0x003A0220, Name: "Filter Low Frequency", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is AC and Filter Low Frequency Characteristics Sequence (003A,0318) is not present."},
 		{Depth: 2, Tag: 0x003A0318, Name: "Filter Low Frequency Characteristics Sequence", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is AC and Filter Low Frequency (003A,0220) is not present.", Items: &ItemCount{Min: 1, Max: 0}},
 		{Depth: 3, Include: "C.10.12-1"},
-		{Depth: 2, Tag: 0x003A0221, Name: "Filter High Frequency", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is present and Filter High Frequency Characteristics Sequence (003A,0319) is not present."},
-		{Depth: 2, Tag: 0x003A0319, Name: "Filter High Frequency Characteristics Sequence", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is present and Filter High Frequency (003A,0221) is not present.", Items: &ItemCount{Min: 1, Max: 0}},
+		{Depth: 2, Tag: 0x003A0221, Name: "Filter High Frequency", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is present and Filter High Frequency Characteristics Sequence (003A,0319) is not present.", When: &Condition{Test: IsPresent, Tag: 0x003A0317, Otherwise: true, And: []Condition{{Test: IsAbsent, Tag: 0x003A0319}}}},
+		{Depth: 2, Tag: 0x003A0319, Name: "Filter High Frequency Characteristics Sequence", Type: Type1C, Condition: "Required if Waveform Amplifier Type (003A,0317) is present and Filter High Frequency (003A,0221) is not present.", Items: &ItemCount{Min: 1, Max: 0}, When: &Condition{Test: IsPresent, Tag: 0x003A0317, Otherwise: true, And: []Condition{{Test: IsAbsent, Tag: 0x003A0221}}}},
 		{Depth: 3, Include: "C.10.12-1"},
 		{Depth: 2, Tag: 0x003A0222, Name: "Notch Filter Frequency", Type: Type3},
 		{Depth: 2, Tag: 0x003A0223, Name: "Notch Filter Bandwidth", Type: Type3},
@@ -5157,7 +5297,7 @@ var tables = map[string]*Table{
 		{Depth: 1, Include: "C.11-2b"},
 		{Depth: 1, Tag: 0x00701204, Name: "Crop", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"YES", "NO"}}}},
 		{Depth: 1, Tag: 0x00701205, Name: "Cropping Specification Index", Type: Type1C, Condition: "Required if Crop (0070,1204) has a Value of YES.", When: &Condition{Test: HasValue, Tag: 0x00701204, Values: []string{"YES"}}},
-		{Depth: 1, Tag: 0x0070120D, Name: "Rendering Method", Type: Type1C, Condition: "Required if MPR Thickness Type (0070,1502) is present with a Value of SLAB.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"AVERAGE_IP", "MAXIMUM_IP", "MINIMUM_IP"}}}},
+		{Depth: 1, Tag: 0x0070120D, Name: "Rendering Method", Type: Type1C, Condition: "Required if MPR Thickness Type (0070,1502) is present with a Value of SLAB.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"AVERAGE_IP", "MAXIMUM_IP", "MINIMUM_IP"}}}, When: &Condition{Test: IsPresentWithValue, Tag: 0x00701502, Values: []string{"SLAB"}}},
 		{Tag: 0x0070120B, Name: "Global Crop", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"YES", "NO"}}}},
 		{Tag: 0x0070120C, Name: "Global Cropping Specification Index", Type: Type1C, Condition: "Required if Global Crop (0070,120B) has a Value of YES.", When: &Condition{Test: HasValue, Tag: 0x0070120B, Values: []string{"YES"}}},
 	}},
@@ -5179,6 +5319,46 @@ var tables = map[string]*Table{
 		{Depth: 1, Tag: 0x00540222, Name: "View Modifier Code Sequence", Type: Type2, Items: &ItemCount{Min: 0, Max: 0}},
 		{Depth: 2, Include: "8.8-1"},
 		{Tag: 0x00200062, Name: "Image Laterality", Type: Type2, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"R", "L", "U", "B"}}}},
+	}},
+	"C.11.26-1": {Name: "Multi-Planar Reconstruction Geometry Module Attributes", Section: "C.11.26", Rows: []Row{
+		{Tag: 0x00701501, Name: "Multi-Planar Reconstruction Style", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"PLANAR"}}}},
+		{Tag: 0x00701502, Name: "MPR Thickness Type", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"THIN", "SLAB"}}}},
+		{Tag: 0x00701503, Name: "MPR Slab Thickness", Type: Type1C, Condition: "Required if MPR Thickness Type (0070,1502) has a Value of SLAB.", When: &Condition{Test: HasValue, Tag: 0x00701502, Values: []string{"SLAB"}}},
+		{Tag: 0x00701507, Name: "MPR View Width Direction", Type: Type1C, Condition: "Required if Multi Planar Reconstruction Style (0070,1501) is PLANAR."},
+		{Tag: 0x00701508, Name: "MPR View Width", Type: Type1C, Condition: "Required if Multi Planar Reconstruction Style (0070,1501) is PLANAR."},
+		{Tag: 0x00701511, Name: "MPR View Height Direction", Type: Type1C, Condition: "Required if Multi Planar Reconstruction Style (0070,1501) is PLANAR."},
+		{Tag: 0x00701512, Name: "MPR View Height", Type: Type1C, Condition: "Required if Multi Planar Reconstruction Style (0070,1501) is PLANAR."},
+		{Tag: 0x00701505, Name: "MPR Top Left Hand Corner", Type: Type1C, Condition: "Required if Multi-Planar Reconstruction Style (0070,1501) has a Value of PLANAR.", When: &Condition{Test: HasValue, Tag: 0x00701501, Values: []string{"PLANAR"}}},
+	}},
+	"C.11.27-1": {Name: "MPR Volumetric Presentation State Display Module Attributes", Section: "C.11.27", Rows: []Row{
+		{Tag: 0x00089205, Name: "Pixel Presentation", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"MONOCHROME", "TRUE_COLOR"}}}},
+		{Tag: 0x00701801, Name: "Presentation State Classification Component Sequence", Type: Type2C, Condition: "Required if Pixel Presentation (0008,9205) has a Value of TRUE_COLOR.", Items: &ItemCount{Min: 1, Max: 0}, When: &Condition{Test: HasValue, Tag: 0x00089205, Values: []string{"TRUE_COLOR"}}},
+		{Depth: 1, Tag: 0x00701802, Name: "Component Type", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"ONE_TO_RGBA", "TWO_TO_RGBA"}}}},
+		{Depth: 1, Tag: 0x00701803, Name: "Component Input Sequence", Type: Type1},
+		{Depth: 2, Tag: 0x00701804, Name: "Volumetric Presentation Input Index", Type: Type1},
+		{Depth: 2, Tag: 0x00281403, Name: "Bits Mapped to Color Lookup Table", Type: Type3},
+		{Depth: 1, Tag: 0x0028140F, Name: "RGB LUT Transfer Function", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"EQUAL_RGB", "TABLE"}}}},
+		{Depth: 1, Tag: 0x00281410, Name: "Alpha LUT Transfer Function", Type: Type1C, Condition: "Required if the number of Items in Presentation State Classification Component Sequence (0070,1801) is greater than 1.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"NONE", "IDENTITY", "TABLE"}}}},
+		{Depth: 1, Tag: 0x00281101, Name: "Red Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}}},
+		{Depth: 1, Tag: 0x00281102, Name: "Green Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}}},
+		{Depth: 1, Tag: 0x00281103, Name: "Blue Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}}},
+		{Depth: 1, Tag: 0x00281104, Name: "Alpha Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}}},
+		{Depth: 1, Tag: 0x00281199, Name: "Palette Color Lookup Table UID", Type: Type3},
+		{Depth: 1, Tag: 0x00281201, Name: "Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Segmented Red Palette Color Lookup Table Data (0028,1221) is not present.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281221}}}},
+		{Depth: 1, Tag: 0x00281202, Name: "Green Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Red Palette Color Lookup Table Data (0028,1201) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281201}},
+		{Depth: 1, Tag: 0x00281203, Name: "Blue Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Red Palette Color Lookup Table Data (0028,1201) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281201}},
+		{Depth: 1, Tag: 0x00281204, Name: "Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Segmented Alpha Palette Color Lookup Table Data (0028,1224) is not present.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281224}}}},
+		{Depth: 1, Tag: 0x00281221, Name: "Segmented Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Red Palette Color Lookup Table Data (0028,1201) is not present.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281201}}}},
+		{Depth: 1, Tag: 0x00281222, Name: "Segmented Green Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Segmented Red Palette Color Lookup Table Data (0028,1221) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281221}},
+		{Depth: 1, Tag: 0x00281223, Name: "Segmented Blue Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Segmented Red Palette Color Lookup Table Data (0028,1221) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281221}},
+		{Depth: 1, Tag: 0x00281224, Name: "Segmented Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Alpha Palette Color Lookup Table Data (0028,1204) is not present.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281204}}}},
+		{Tag: 0x00701805, Name: "Presentation State Compositor Component Sequence", Type: Type2C, Condition: "Required if Pixel Presentation (0008,9205) has a Value of TRUE_COLOR.", When: &Condition{Test: HasValue, Tag: 0x00089205, Values: []string{"TRUE_COLOR"}}},
+		{Depth: 1, Tag: 0x00701806, Name: "Weighting Transfer Function Sequence", Type: Type1},
+		{Depth: 2, Tag: 0x00283002, Name: "LUT Descriptor", Type: Type1},
+		{Depth: 2, Tag: 0x00283006, Name: "LUT Data", Type: Type1},
+		{Tag: 0x20500020, Name: "Presentation LUT Shape", Type: Type1C, Condition: "Required if Pixel Presentation (0008,9205) has a Value of MONOCHROME.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"IDENTITY", "INVERSE"}}}, When: &Condition{Test: HasValue, Tag: 0x00089205, Values: []string{"MONOCHROME"}}},
+		{Tag: 0x00282000, Name: "ICC Profile", Type: Type1C, Condition: "Required if Pixel Presentation (0008,9205) has a Value of TRUE_COLOR."},
+		{Tag: 0x00282002, Name: "Color Space", Type: Type1C, Condition: "Required if Pixel Presentation (0008,9205) has a Value of TRUE_COLOR and a standard color space described by one of the Enumerated Values in is used.", Values: []ValueList{{Value: 0, Enumerated: false, Terms: []string{"SRGB", "ADOBERGB", "ROMMRGB", "DISPLAYP3"}}}, ValuesFrom: "C.11.15.1.2"},
 	}},
 	"C.11.28-1": {Name: "Volumetric Graphic Annotation Module Attributes", Section: "C.11.28", Rows: []Row{
 		{Tag: 0x00701901, Name: "Volumetric Annotation Sequence", Type: Type1C, Condition: "Required if Volumetric Presentation Input Annotation Sequence (0070,1905) is not present.", Items: &ItemCount{Min: 1, Max: 0}, When: &Condition{Test: IsAbsent, Tag: 0x00701905, Otherwise: true}},
@@ -5250,14 +5430,14 @@ var tables = map[string]*Table{
 		{Depth: 2, Tag: 0x00281103, Name: "Blue Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}}},
 		{Depth: 2, Tag: 0x00281104, Name: "Alpha Palette Color Lookup Table Descriptor", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}}},
 		{Depth: 2, Tag: 0x00281199, Name: "Palette Color Lookup Table UID", Type: Type3},
-		{Depth: 2, Tag: 0x00281201, Name: "Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Segmented Red Palette Color Lookup Table Data (0028,1221) is not present."},
+		{Depth: 2, Tag: 0x00281201, Name: "Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Segmented Red Palette Color Lookup Table Data (0028,1221) is not present.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281221}}}},
 		{Depth: 2, Tag: 0x00281202, Name: "Green Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Red Palette Color Lookup Table Data (0028,1201) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281201}},
 		{Depth: 2, Tag: 0x00281203, Name: "Blue Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Red Palette Color Lookup Table Data (0028,1201) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281201}},
-		{Depth: 2, Tag: 0x00281204, Name: "Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Segmented Alpha Palette Color Lookup Table Data (0028,1224) is not present."},
-		{Depth: 2, Tag: 0x00281221, Name: "Segmented Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Red Palette Color Lookup Table Data (0028,1201) is not present."},
+		{Depth: 2, Tag: 0x00281204, Name: "Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Segmented Alpha Palette Color Lookup Table Data (0028,1224) is not present.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281224}}}},
+		{Depth: 2, Tag: 0x00281221, Name: "Segmented Red Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if RGB LUT Transfer Function (0028,140F) has a Value of TABLE and Red Palette Color Lookup Table Data (0028,1201) is not present.", When: &Condition{Test: HasValue, Tag: 0x0028140F, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281201}}}},
 		{Depth: 2, Tag: 0x00281222, Name: "Segmented Green Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Segmented Red Palette Color Lookup Table Data (0028,1221) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281221}},
 		{Depth: 2, Tag: 0x00281223, Name: "Segmented Blue Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Segmented Red Palette Color Lookup Table Data (0028,1221) is present.", When: &Condition{Test: IsPresent, Tag: 0x00281221}},
-		{Depth: 2, Tag: 0x00281224, Name: "Segmented Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Alpha Palette Color Lookup Table Data (0028,1204) is not present."},
+		{Depth: 2, Tag: 0x00281224, Name: "Segmented Alpha Palette Color Lookup Table Data", Type: Type1C, Condition: "Required if Alpha LUT Transfer Function (0028,1410) has a Value of TABLE and Alpha Palette Color Lookup Table Data (0028,1204) is not present.", When: &Condition{Test: HasValue, Tag: 0x00281410, Values: []string{"TABLE"}, And: []Condition{{Test: IsAbsent, Tag: 0x00281204}}}},
 		{Tag: 0x00701805, Name: "Presentation State Compositor Component Sequence", Type: Type2},
 		{Depth: 1, Tag: 0x00701806, Name: "Weighting Transfer Function Sequence", Type: Type1},
 		{Depth: 2, Tag: 0x00283002, Name: "LUT Descriptor", Type: Type1},
@@ -5503,6 +5683,9 @@ var tables = map[string]*Table{
 		{Depth: 1, Tag: 0x04000551, Name: "Nonconforming Modified Attributes Sequence", Type: Type3},
 		{Depth: 2, Include: "10-20"},
 		{Depth: 2, Tag: 0x04000552, Name: "Nonconforming Data Element Value", Type: Type1},
+	}},
+	"C.12.5-1": {Name: "Timezone Module Attributes", Section: "C.12.5", Rows: []Row{
+		{Tag: 0x00080201, Name: "Timezone Offset From UTC", Type: Type1},
 	}},
 	"C.17-1": {Name: "SR Document Series Module Attributes", Section: "C.17.1", Rows: []Row{
 		{Tag: 0x00080060, Name: "Modality", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"SR"}}}},
@@ -6928,8 +7111,8 @@ var tables = map[string]*Table{
 		{Tag: 0x300A0707, Name: "RT Radiation Set Usage", Type: Type1},
 		{Tag: 0x300A0703, Name: "Referenced RT Radiation Record Sequence", Type: Type1, Items: &ItemCount{Min: 1, Max: 0}},
 		{Depth: 1, Include: "10-11"},
-		{Tag: 0x300A0704, Name: "RT Radiation Set Delivery Number", Type: Type1C, Condition: "Required if Referenced RT Radiation Set Sequence (300A,0702) is present and RT Radiation Set Usage (300A,0707) is TREATMENT."},
-		{Tag: 0x300A0705, Name: "Clinical Fraction Number", Type: Type1C, Condition: "Required if Referenced RT Radiation Set Sequence (300A,0702) is present and RT Radiation Set Usage (300A,0707) is TREATMENT."},
+		{Tag: 0x300A0704, Name: "RT Radiation Set Delivery Number", Type: Type1C, Condition: "Required if Referenced RT Radiation Set Sequence (300A,0702) is present and RT Radiation Set Usage (300A,0707) is TREATMENT.", When: &Condition{Test: IsPresent, Tag: 0x300A0702, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x300A0707, Values: []string{"TREATMENT"}}}}},
+		{Tag: 0x300A0705, Name: "Clinical Fraction Number", Type: Type1C, Condition: "Required if Referenced RT Radiation Set Sequence (300A,0702) is present and RT Radiation Set Usage (300A,0707) is TREATMENT.", When: &Condition{Test: IsPresent, Tag: 0x300A0702, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x300A0707, Values: []string{"TREATMENT"}}}}},
 		{Tag: 0x300A0706, Name: "RT Treatment Fraction Completion Status", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"COMPLETE", "PARTIAL"}}}},
 	}},
 	"C.36.21-1": {Name: "RT Dose Contribution Record Module Attributes", Section: "C.36.21", Rows: []Row{
@@ -7429,8 +7612,8 @@ var tables = map[string]*Table{
 		{Tag: 0x00102298, Name: "Responsible Person Role", Type: Type1C, Condition: "Required if Responsible Person is present and has a Value.", Values: []ValueList{{Value: 0, Enumerated: false, Terms: []string{"OWNER", "PARENT", "CHILD", "SPOUSE", "SIBLING", "RELATIVE", "GUARDIAN", "CUSTODIAN", "AGENT", "INVESTIGATOR", "VETERINARIAN"}}}, ValuesFrom: "C.7.1.1.1.2"},
 		{Tag: 0x00102299, Name: "Responsible Organization", Type: Type2C, Condition: "Required if Patient is a non-human organism."},
 		{Tag: 0x00120062, Name: "Patient Identity Removed", Type: Type3, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"YES", "NO"}}}},
-		{Tag: 0x00120063, Name: "De-identification Method", Type: Type1C, Condition: "Required if Patient Identity Removed (0012,0062) is present and has a Value of YES and De-identification Method Code Sequence (0012,0064) is not present."},
-		{Tag: 0x00120064, Name: "De-identification Method Code Sequence", Type: Type1C, Condition: "Required if Patient Identity Removed (0012,0062) is present and has a Value of YES and De-identification Method (0012,0063) is not present.", Items: &ItemCount{Min: 1, Max: 0}},
+		{Tag: 0x00120063, Name: "De-identification Method", Type: Type1C, Condition: "Required if Patient Identity Removed (0012,0062) is present and has a Value of YES and De-identification Method Code Sequence (0012,0064) is not present.", When: &Condition{Test: IsPresentWithValue, Tag: 0x00120062, Values: []string{"YES"}, Otherwise: true, And: []Condition{{Test: IsAbsent, Tag: 0x00120064}}}},
+		{Tag: 0x00120064, Name: "De-identification Method Code Sequence", Type: Type1C, Condition: "Required if Patient Identity Removed (0012,0062) is present and has a Value of YES and De-identification Method (0012,0063) is not present.", Items: &ItemCount{Min: 1, Max: 0}, When: &Condition{Test: IsPresentWithValue, Tag: 0x00120062, Values: []string{"YES"}, Otherwise: true, And: []Condition{{Test: IsAbsent, Tag: 0x00120063}}}},
 		{Depth: 1, Include: "8.8-1"},
 		{Depth: 0, Include: "C.7.1.4-1"},
 	}},
@@ -8389,7 +8572,7 @@ var tables = map[string]*Table{
 		{Depth: 1, Tag: 0x00189127, Name: "Spectroscopy Acquisition Data Columns", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
 		{Depth: 1, Tag: 0x00189095, Name: "Spectroscopy Acquisition Phase Rows", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
 		{Depth: 1, Tag: 0x00189234, Name: "Spectroscopy Acquisition Phase Columns", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
-		{Depth: 1, Tag: 0x00189159, Name: "Spectroscopy Acquisition Out-of-plane Phase Steps", Type: Type1C, Condition: "Required if MR Spectroscopy Acquisition Type (0018,9200) equals PLANE and Frame Type (0008,9007) Value 1 is ORIGINAL."},
+		{Depth: 1, Tag: 0x00189159, Name: "Spectroscopy Acquisition Out-of-plane Phase Steps", Type: Type1C, Condition: "Required if MR Spectroscopy Acquisition Type (0018,9200) equals PLANE and Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00189200, Values: []string{"PLANE"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}}}}},
 		{Depth: 1, Tag: 0x00180093, Name: "Percent Sampling", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL."},
 		{Depth: 1, Tag: 0x00180094, Name: "Percent Phase Field of View", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL."},
 	}},
@@ -10556,7 +10739,7 @@ var tables = map[string]*Table{
 		{Depth: 1, Include: "8.8-1"},
 		{Depth: 1, Tag: 0x00540222, Name: "View Modifier Code Sequence", Type: Type3},
 		{Depth: 2, Include: "8.8-1"},
-		{Tag: 0x00082218, Name: "Anatomic Region Sequence", Type: Type1C, Condition: "Required if Number of Frames (0028,0008) is present and Specimen Description Sequence (0040,0560) is absent.", Items: &ItemCount{Min: 1, Max: 1}},
+		{Tag: 0x00082218, Name: "Anatomic Region Sequence", Type: Type1C, Condition: "Required if Number of Frames (0028,0008) is present and Specimen Description Sequence (0040,0560) is absent.", Items: &ItemCount{Min: 1, Max: 1}, When: &Condition{Test: IsPresent, Tag: 0x00280008, Otherwise: true, And: []Condition{{Test: IsAbsent, Tag: 0x00400560}}}},
 		{Depth: 1, Include: "8.8-1"},
 		{Depth: 1, Tag: 0x00082220, Name: "Anatomic Region Modifier Sequence", Type: Type3},
 		{Depth: 2, Include: "8.8-1"},
@@ -10685,7 +10868,7 @@ var tables = map[string]*Table{
 		{Depth: 1, Tag: 0x00181312, Name: "In-plane Phase Encoding Direction", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"COLUMN", "ROW", "OTHER"}}}},
 		{Depth: 1, Tag: 0x00189058, Name: "MR Acquisition Frequency Encoding Steps", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
 		{Depth: 1, Tag: 0x00189231, Name: "MR Acquisition Phase Encoding Steps in-plane", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
-		{Depth: 1, Tag: 0x00189232, Name: "MR Acquisition Phase Encoding Steps out-of-plane", Type: Type1C, Condition: "Required if MR Acquisition Type (0018,0023) equals 3D and Frame Type (0008,9007) Value 1 is ORIGINAL."},
+		{Depth: 1, Tag: 0x00189232, Name: "MR Acquisition Phase Encoding Steps out-of-plane", Type: Type1C, Condition: "Required if MR Acquisition Type (0018,0023) equals 3D and Frame Type (0008,9007) Value 1 is ORIGINAL.", When: &Condition{Test: HasValue, Tag: 0x00180023, Values: []string{"3D"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}}}}},
 		{Depth: 1, Tag: 0x00180093, Name: "Percent Sampling", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL."},
 		{Depth: 1, Tag: 0x00180094, Name: "Percent Phase Field of View", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL."},
 	}},
@@ -11355,11 +11538,11 @@ var tables = map[string]*Table{
 		{Tag: 0x00189424, Name: "Acquisition Protocol Description", Type: Type3},
 		{Tag: 0x00180022, Name: "Scan Options", Type: Type3, Values: []ValueList{{Value: 0, Enumerated: false, Terms: []string{"TOMO", "CHASE", "STEP", "ROTA"}}}},
 		{Tag: 0x00189004, Name: "Content Qualification", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"PRODUCT", "RESEARCH", "SERVICE"}}}},
-		{Tag: 0x00540410, Name: "Patient Orientation Code Sequence", Type: Type1C, Condition: "Required if Positioner Type (0018,1508) equals CARM and C-arm Positioner Tabletop Relationship (0018,9474) equals YES.", Items: &ItemCount{Min: 1, Max: 1}},
+		{Tag: 0x00540410, Name: "Patient Orientation Code Sequence", Type: Type1C, Condition: "Required if Positioner Type (0018,1508) equals CARM and C-arm Positioner Tabletop Relationship (0018,9474) equals YES.", Items: &ItemCount{Min: 1, Max: 1}, When: &Condition{Test: HasValue, Tag: 0x00181508, Values: []string{"CARM"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00189474, Values: []string{"YES"}}}}},
 		{Depth: 1, Include: "8.8-1"},
 		{Depth: 1, Tag: 0x00540412, Name: "Patient Orientation Modifier Code Sequence", Type: Type1C, Condition: "Required if needed to fully specify the orientation of the patient with respect to gravity.", Items: &ItemCount{Min: 1, Max: 1}},
 		{Depth: 2, Include: "8.8-1"},
-		{Tag: 0x00540414, Name: "Patient Gantry Relationship Code Sequence", Type: Type2C, Condition: "Required if Positioner Type (0018,1508) equals CARM and C-arm Positioner Tabletop Relationship (0018,9474) equals YES.", Items: &ItemCount{Min: 0, Max: 1}},
+		{Tag: 0x00540414, Name: "Patient Gantry Relationship Code Sequence", Type: Type2C, Condition: "Required if Positioner Type (0018,1508) equals CARM and C-arm Positioner Tabletop Relationship (0018,9474) equals YES.", Items: &ItemCount{Min: 0, Max: 1}, When: &Condition{Test: HasValue, Tag: 0x00181508, Values: []string{"CARM"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00189474, Values: []string{"YES"}}}}},
 		{Depth: 1, Include: "8.8-1"},
 		{Tag: 0x00109431, Name: "Examined Body Thickness", Type: Type3},
 		{Tag: 0x00280301, Name: "Burned In Annotation", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"NO"}}}},
@@ -11900,8 +12083,8 @@ var tables = map[string]*Table{
 		{Depth: 1, Tag: 0x00189756, Name: "Reconstruction Type", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL.", Values: []ValueList{{Value: 0, Enumerated: false, Terms: []string{"2D", "3D", "3D_REBINNED"}}}, When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true}},
 		{Depth: 1, Tag: 0x00189315, Name: "Reconstruction Algorithm", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 of this Frame is ORIGINAL.", Values: []ValueList{{Value: 0, Enumerated: false, Terms: []string{"FILTER_BACK_PROJ", "REPROJECTION", "RAMLA", "MLEM"}}}},
 		{Depth: 1, Tag: 0x00189769, Name: "Iterative Reconstruction Method", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"YES", "NO"}}}},
-		{Depth: 1, Tag: 0x00189739, Name: "Number of Iterations", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL and Iterative Reconstruction Method (0018,9769) equals YES."},
-		{Depth: 1, Tag: 0x00189740, Name: "Number of Subsets", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL and Iterative Reconstruction Method (0018,9769) equals YES."},
+		{Depth: 1, Tag: 0x00189739, Name: "Number of Iterations", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL and Iterative Reconstruction Method (0018,9769) equals YES.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00189769, Values: []string{"YES"}}}}},
+		{Depth: 1, Tag: 0x00189740, Name: "Number of Subsets", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL and Iterative Reconstruction Method (0018,9769) equals YES.", When: &Condition{Test: HasValue, Tag: 0x00089007, Value: 1, Values: []string{"ORIGINAL"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00189769, Values: []string{"YES"}}}}},
 		{Depth: 1, Tag: 0x00181100, Name: "Reconstruction Diameter", Type: Type1C, Condition: "Required if Frame Type (0008,9007) Value 1 equals ORIGINAL and Reconstruction Field of View (0018,9317) is not present."},
 		{Depth: 1, Tag: 0x00189317, Name: "Reconstruction Field of View", Type: Type1C, Condition: "Required if Image Type (0008,9007) Value 1 equals ORIGINAL and Reconstruction Diameter (0018,1100) is not present."},
 	}},
@@ -12045,7 +12228,7 @@ var tables = map[string]*Table{
 		{Tag: 0x00209311, Name: "Dimension Organization Type", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"3D", "3D_TEMPORAL"}}}},
 		{Tag: 0x0008002A, Name: "Acquisition DateTime", Type: Type1},
 		{Tag: 0x00189073, Name: "Acquisition Duration", Type: Type1},
-		{Tag: 0x0018980C, Name: "Position Measuring Device Used", Type: Type1C, Condition: "Required if Volumetric Properties (0008,9206) is VOLUME and Volume Based Calculation Technique (0008,9207) is NONE.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"RIGID", "TRACKED", "FREEHAND"}}}},
+		{Tag: 0x0018980C, Name: "Position Measuring Device Used", Type: Type1C, Condition: "Required if Volumetric Properties (0008,9206) is VOLUME and Volume Based Calculation Technique (0008,9207) is NONE.", Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"RIGID", "TRACKED", "FREEHAND"}}}, When: &Condition{Test: HasValue, Tag: 0x00089206, Values: []string{"VOLUME"}, Otherwise: true, And: []Condition{{Test: HasValue, Tag: 0x00089207, Values: []string{"NONE"}}}}},
 		{Tag: 0x00282110, Name: "Lossy Image Compression", Type: Type1, Values: []ValueList{{Value: 0, Enumerated: true, Terms: []string{"00", "01"}}}},
 		{Tag: 0x00282112, Name: "Lossy Image Compression Ratio", Type: Type1C, Condition: "Required if Lossy Image Compression (0028,2110) is \"01\".", When: &Condition{Test: HasValue, Tag: 0x00282110, Values: []string{"01"}}},
 		{Tag: 0x00282114, Name: "Lossy Image Compression Method", Type: Type1C, Condition: "Required if Lossy Image Compression (0028,2110) is \"01\".", When: &Condition{Test: HasValue, Tag: 0x00282110, Values: []string{"01"}}},

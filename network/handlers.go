@@ -40,14 +40,16 @@ func (h *BaseHandler) HandleCEcho(_ context.Context, req *CEchoRequest) (*CEchoR
 	}, nil
 }
 
-// HandleCStore returns success by default.
-func (h *BaseHandler) HandleCStore(_ context.Context, req *CStoreRequest) (*CStoreResponse, error) {
-	return &CStoreResponse{
-		MessageIDRespondedTo: req.MessageID,
-		AffectedSOPClass:     req.AffectedSOPClass,
-		AffectedSOPInstance:  req.AffectedSOPInstance,
-		Status:               StatusSuccess,
-	}, nil
+// HandleCStore refuses by default, with Error C000 (Cannot understand), as
+// every other operation BaseHandler does not implement is refused.
+//
+// A Success status tells a modality its instance is stored (PS3.4 B.2.3),
+// and a modality may then delete its own copy; a handler that keeps nothing
+// must not say so. It used to answer Success. To accept and discard
+// instances on purpose, as a test sink does, implement HandleCStore, or use
+// a StorageHandler whose OnStore returns StatusSuccess.
+func (h *BaseHandler) HandleCStore(_ context.Context, _ *CStoreRequest) (*CStoreResponse, error) {
+	return nil, NewDIMSEError("NOT_IMPLEMENTED", "C-STORE not implemented", StatusUnableToProcess)
 }
 
 // HandleCFind returns an empty result set by default.

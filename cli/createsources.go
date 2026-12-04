@@ -98,6 +98,49 @@ func createObjectFromJSON(object json.RawMessage, syntax, bulkDir string) (*crea
 	if err := ds.FromDICOMJSONString(string(object)); err != nil {
 		return nil, err
 	}
+	return withSyntax(ds, syntax, "from DICOM JSON")
+}
+
+// createFromXML reads a Native DICOM Model document (PS3.19 Annex A), as
+// 'convert --format dicom-xml' or dcmtk's dcm2xml --native-format writes it.
+// A value held by BulkData uri is read from the local file it names, within
+// bulkDir (default: the directory of the document), as for DICOM JSON.
+func createFromXML(path, syntax, bulkDir string) (*created, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if bulkDir == "" {
+		bulkDir = filepath.Dir(path)
+	}
+	ds := dataset.NewDataset()
+	err = ds.FromDICOMXMLWithOptions(data, dataset.DICOMXMLReadOptions{
+		BulkData: func(ref dataset.DICOMXMLBulkData) ([]byte, error) {
+			if !bulkBinaryVRs[string(ref.VR)] {
+				return nil, fmt.Errorf("a BulkData of VR %q; only a binary value (OB, OW, OF, OD, OL, OV, UN) is read from a file", ref.VR)
+			}
+			if ref.URI == "" {
+				// A uuid names the value to whoever wrote the document, and
+				// nothing here can look it up.
+				return nil, fmt.Errorf("BulkData uuid %q: the value is not in the document, and a uuid names no file; "+
+					"write it again with the values inline", ref.UUID)
+			}
+			raw, err := readBulkFile(ref.URI, bulkDir)
+			if err != nil {
+				return nil, fmt.Errorf("BulkData uri %q: %w", ref.URI, err)
+			}
+			return compress.PadToEven(raw), nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return withSyntax(ds, syntax, "from the Native DICOM Model")
+}
+
+// withSyntax settles the transfer syntax a data set read from DICOM JSON or
+// the Native DICOM Model is written in, neither of which carries one.
+func withSyntax(ds *dataset.Dataset, syntax, what string) (*created, error) {
 	if syntax == "" {
 		syntax = explicitLittleEndian
 	} else if err := valuerep.ValidateUID(syntax); err != nil {
@@ -116,7 +159,7 @@ func createObjectFromJSON(object json.RawMessage, syntax, bulkDir string) (*crea
 		}
 	}
 	ds.SetTransferSyntaxUID(syntax)
-	return &created{ds: ds, syntax: syntax, what: "from DICOM JSON"}, nil
+	return &created{ds: ds, syntax: syntax, what: what}, nil
 }
 
 // bulkBinaryVRs are the VRs a value may be read from a file for: the ones

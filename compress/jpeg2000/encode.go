@@ -40,6 +40,31 @@ type EncodeOptions struct {
 	// which is what makes it worth doing; components that are something
 	// else, luminance and chrominance already, are better left as they are.
 	NoComponentTransform bool
+
+	// HighThroughput codes every code-block with the HT block coder of
+	// ITU-T T.814 (ISO/IEC 15444-15) in place of Part 1's: one cleanup pass
+	// holding the whole block, several times faster to decode, and a
+	// codestream that only a decoder of Part 15 reads. It is what DICOM
+	// transfer syntaxes 1.2.840.10008.1.2.4.201 and .202 hold.
+	HighThroughput bool
+
+	// RPCL writes the packets in resolution-position-component-layer order,
+	// each resolution in a tile-part of its own and the tile-parts' lengths
+	// in a TLM marker: a reader takes a lower resolution of the image by
+	// reading the first tile-parts, and finds where each starts without
+	// reading those before. With HighThroughput it is what DICOM transfer
+	// syntax 1.2.840.10008.1.2.4.202 asks for.
+	RPCL bool
+
+	// Part2 declares the codestream JPEG 2000 Part 2 (ISO/IEC 15444-2) in
+	// Rsiz, as DICOM transfer syntax 1.2.840.10008.1.2.4.92 asks, and codes
+	// it with Part 1's tools, which Part 2 includes. No multiple component
+	// transformation of Part 2's Annex J is written: for one component there
+	// is nothing to decorrelate, and for three the best it can write is Part
+	// 1's RCT again, at the cost of the frame to every reader without Annex
+	// J. The codestream is otherwise the one written without Part2. It
+	// cannot be combined with HighThroughput.
+	Part2 bool
 }
 
 // Encode writes an image as a lossless JPEG 2000 codestream.
@@ -60,6 +85,9 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 	}
 	depth, signed := img.Depths[0], img.Signed[0]
 	components := len(img.Components)
+	if options.Part2 && options.HighThroughput {
+		return nil, errorf("a Part 2 codestream with HT code-blocks is not written")
+	}
 
 	levels := 0
 	for levels < encodeLevels && minInt(img.Width, img.Height)>>uint(levels+1) >= 1 {
@@ -82,8 +110,17 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 			Wavelet:        Wavelet53Reversible,
 		},
 	}
+	if options.RPCL {
+		// With one layer and one precinct for each resolution, the packets
+		// come in the same order as LRCP's: resolution, then component.
+		c.Coding.Progression = ProgressionRPCL
+	}
 	for range img.Components {
 		c.Components = append(c.Components, Component{Signed: signed, Depth: depth, DX: 1, DY: 1})
+	}
+	codeBlock := EncodeBlock
+	if options.HighThroughput {
+		codeBlock = func(q []int32, w, h, _ int) (EncodedBlock, error) { return encodeHTBlock(q, w, h) }
 	}
 
 	planes := levelShifted(img)
@@ -116,7 +153,7 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 				grid := bands[r][band.Type]
 				nominal := nominalMagnitudeBits(depth, band.Type)
 				for _, block := range band.Blocks {
-					encoded, err := EncodeBlock(blockCoefficients(grid, block), block.Width(), block.Height(), band.Type)
+					encoded, err := codeBlock(blockCoefficients(grid, block), block.Width(), block.Height(), band.Type)
 					if err != nil {
 						return nil, err
 					}
@@ -144,24 +181,43 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 	}
 	c.Quant.Style, c.Quant.GuardBits = QuantNone, guard
 
-	var tile []byte
+	parts := make([][]byte, 1, levels+1)
+	maxBits := 0
 	for r := 0; r <= levels; r++ {
+		if options.RPCL && r > 0 {
+			parts = append(parts, nil)
+		}
 		for comp := range coded {
 			res := coded[comp].tc.Resolutions[r]
 			bands := make([][]packetBlock, len(res.Bands))
 			for b, band := range res.Bands {
 				magnitudeBits := depth + bandGain(band.Type) + guard - 1
+				maxBits = max(maxBits, magnitudeBits)
 				for _, encoded := range coded[comp].blocks[r][b] {
 					bands[b] = append(bands[b], packetBlock{
 						EncodedBlock:  encoded,
-						zeroBitPlanes: magnitudeBits - encoded.BitPlanes,
+						zeroBitPlanes: zeroBitPlanes(encoded, magnitudeBits, options.HighThroughput),
 					})
 				}
 			}
-			tile = append(tile, writePacket(res, bands)...)
+			parts[len(parts)-1] = append(parts[len(parts)-1], writePacket(res, bands)...)
 		}
 	}
-	return writeCodestream(c, tile), nil
+	return writeCodestreamForm(c, parts, codestreamForm{ht: options.HighThroughput, maxBits: maxBits,
+		part2: options.Part2}), nil
+}
+
+// zeroBitPlanes is what a packet header declares of a block in a band of
+// magnitudeBits bit planes. For a Part 1 block it is the planes above those
+// its largest magnitude needs. For an HT block it is S_blk, and the cleanup
+// pass gives S_blk + 1 magnitude bits ending at plane magnitudeBits - 1 -
+// S_blk (T.814 7.6): magnitudeBits less one puts it at plane 0, where
+// encodeHTBlock codes it.
+func zeroBitPlanes(encoded EncodedBlock, magnitudeBits int, ht bool) int {
+	if ht && encoded.Passes > 0 {
+		return magnitudeBits - 1
+	}
+	return magnitudeBits - encoded.BitPlanes
 }
 
 // checkEncodable refuses what Encode cannot write as it is.
@@ -264,10 +320,49 @@ func blockCoefficients(grid *subbandGrid, block CodeBlock) []int32 {
 	return out
 }
 
-// writeCodestream writes the markers of Annex A around one tile's packets:
-// the main header (SOC, SIZ, COD, QCD), one tile-part (SOT, SOD and the
-// data), and EOC. It writes what ParseCodestream reads back into c.
-func writeCodestream(c *Codestream, tile []byte) []byte {
+// codestreamForm is what a codestream adds to the shape writeCodestreamForm
+// gives it.
+type codestreamForm struct {
+	// ht says every code-block is coded with the HT block coder (T.814):
+	// SIZ has bit 14 of Rsiz, a CAP marker declares Part 15, and COD the HT
+	// code-block style. maxBits is the most magnitude bit planes any band
+	// holds, the bound CAP declares.
+	ht      bool
+	maxBits int
+
+	// part2 declares Part 2 in Rsiz (writePart2Rsiz).
+	part2 bool
+}
+
+// writePart2Rsiz is the Rsiz of a codestream written for DICOM's Part 2
+// transfer syntaxes, 1.2.840.10008.1.2.4.92 and .93 (PS3.5 A.4.4): bit 15,
+// Part 2, with no extension listed below it (T.801 A.2).
+//
+// The codestream is a frame, its components the frame's samples, as for .90
+// and .91: each frame stays a fragment of its own, which everything that
+// reads a frame by itself relies on. DICOM also lets one Part 2 codestream
+// hold a volume's frames as its components with a transform running across
+// them; the decoder reads that, and the encoder does not write it.
+//
+// A frame has one component or three, and for neither does an array-based
+// transform of Annex J help: one has nothing to decorrelate, and for three
+// the best Annex J can write is Part 1's own RCT or ICT again, which Part 2
+// includes and the encoder uses. Writing them as Annex J arrays instead
+// would gain nothing and cost every reader without Annex J the frame:
+// OpenJPEG 2.5.4 refuses SGcod's transformation type 2, and Apple's ImageIO
+// (Kakadu) refuses a codestream whose Rsiz lists the transformations, while
+// both decode this one. The data set then describes three components as
+// .90 and .91 do: YBR_RCT or YBR_ICT (PS3.5 8.2.4).
+const writePart2Rsiz = rsizPart2
+
+// htBlockStyle is the code-block style of an HT block (T.814 Table A.5).
+const htBlockStyle = 0x40
+
+// writeCodestreamForm writes the markers of Annex A around one tile's
+// packets, in as many tile-parts as parts holds, each part's packets after
+// its own SOT. More than one tile-part are listed in a TLM marker (A.7.1),
+// so that a reader can reach any of them without reading those before.
+func writeCodestreamForm(c *Codestream, parts [][]byte, form codestreamForm) []byte {
 	be := binary.BigEndian
 	var out []byte
 	marker := func(m uint16) { out = be.AppendUint16(out, m) }
@@ -281,8 +376,16 @@ func writeCodestream(c *Codestream, tile []byte) []byte {
 	marker(markerSOC)
 
 	// SIZ (A.5.1): the image and the one tile that covers it, both at the
-	// origin of the reference grid, and each component's depth.
-	siz := be.AppendUint16(nil, 0) // Rsiz: no capability beyond Part 1
+	// origin of the reference grid, and each component's depth. Rsiz says
+	// no capability beyond Part 1, or bit 14 for Part 15 (T.814 A.2).
+	rsiz := uint16(0)
+	if form.ht {
+		rsiz = 0x4000
+	}
+	if form.part2 {
+		rsiz = writePart2Rsiz
+	}
+	siz := be.AppendUint16(nil, rsiz)
 	for _, v := range []uint32{c.Width, c.Height, 0, 0, c.TileWidth, c.TileHeight, 0, 0} {
 		siz = be.AppendUint32(siz, v)
 	}
@@ -296,17 +399,35 @@ func writeCodestream(c *Codestream, tile []byte) []byte {
 	}
 	segment(markerSIZ, siz)
 
+	// CAP (A.5.2, T.814 A.3): Part 15 in Pcap, and its Ccap15 (T.814 Table
+	// A.4): every block HT, one HT set each, no region of interest, all
+	// tile-components alike, irreversible if the filter is, and the
+	// magnitude bound B as its parameter P, B less 8.
+	if form.ht {
+		ccap := uint16(min(19, max(0, form.maxBits-8)))
+		if c.Coding.Wavelet == Wavelet97Irreversible {
+			ccap |= 0x0020
+		}
+		capBody := be.AppendUint32(nil, 1<<(32-15))
+		capBody = be.AppendUint16(capBody, ccap)
+		segment(markerCAP, capBody)
+	}
+
 	// COD (A.6.1): no precincts, SOP or EPH; the progression, one layer,
 	// the component transform; then the levels, the code-block size as its
-	// exponent less two, style 0, and the filter.
+	// exponent less two, the code-block style, and the filter.
 	mct := byte(0)
 	if c.Coding.MCT {
 		mct = 1
 	}
+	blockStyle := byte(0)
+	if form.ht {
+		blockStyle = htBlockStyle
+	}
 	cod := []byte{0, byte(c.Coding.Progression)}
 	cod = be.AppendUint16(cod, uint16(c.Coding.Layers))
 	cod = append(cod, mct, byte(c.Coding.Levels),
-		encodeBlockExponent-2, encodeBlockExponent-2, 0, byte(c.Coding.Wavelet))
+		encodeBlockExponent-2, encodeBlockExponent-2, blockStyle, byte(c.Coding.Wavelet))
 	segment(markerCOD, cod)
 
 	// QCD (A.6.4): the style and the guard bits, then for each subband an
@@ -323,15 +444,30 @@ func writeCodestream(c *Codestream, tile []byte) []byte {
 	}
 	segment(markerQCD, qcd)
 
-	// SOT (A.4.2): tile 0, the length of this tile-part from the SOT marker
-	// to the end of its data, part 0 of 1.
+	// A tile-part runs from its SOT marker to the end of its data.
 	const sotLength, sodLength = 12, 2
-	sot := be.AppendUint16(nil, 0)
-	sot = be.AppendUint32(sot, uint32(sotLength+sodLength+len(tile)))
-	sot = append(sot, 0, 1)
-	segment(markerSOT, sot)
-	marker(markerSOD)
-	out = append(out, tile...)
+	partLength := func(data []byte) uint32 { return uint32(sotLength + sodLength + len(data)) }
+
+	// TLM (A.7.1): index 0, no tile numbers since there is one tile, and
+	// each tile-part's length in 32 bits.
+	if len(parts) > 1 {
+		tlm := []byte{0, 0x40}
+		for _, data := range parts {
+			tlm = be.AppendUint32(tlm, partLength(data))
+		}
+		segment(markerTLM, tlm)
+	}
+
+	// SOT (A.4.2): tile 0, the tile-part's length, its index and how many
+	// there are.
+	for i, data := range parts {
+		sot := be.AppendUint16(nil, 0)
+		sot = be.AppendUint32(sot, partLength(data))
+		sot = append(sot, byte(i), byte(len(parts)))
+		segment(markerSOT, sot)
+		marker(markerSOD)
+		out = append(out, data...)
+	}
 
 	marker(markerEOC)
 	return out

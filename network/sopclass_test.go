@@ -55,8 +55,14 @@ func TestAllTransferSyntaxUIDs(t *testing.T) {
 	}
 
 	// Verify key transfer syntaxes
+	// Each syntax once: the deprecated JPEGLosslessUID names .70, and the
+	// list once held it beside JPEGLosslessSV1UID, so .70 came twice and
+	// Process 14 (.57) never, and a peer proposing .57 alone was refused.
 	found := make(map[string]bool)
 	for _, uid := range uids {
+		if found[uid] {
+			t.Errorf("%s is listed twice", uid)
+		}
 		found[uid] = true
 	}
 
@@ -64,6 +70,8 @@ func TestAllTransferSyntaxUIDs(t *testing.T) {
 		ImplicitVRLittleEndianUID,
 		ExplicitVRLittleEndianUID,
 		JPEGBaselineUID,
+		JPEGLosslessProcess14UID,
+		JPEGLosslessSV1UID,
 		JPEG2000LosslessUID,
 		RLELosslessUID,
 	}

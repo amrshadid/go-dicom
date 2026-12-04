@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -24,10 +25,10 @@ import (
 //
 // An instance is sent as the archive holds it, byte for byte, whenever the
 // request allows: that is the cheapest answer and the only one that is
-// certain to be the instance that was stored. It is decoded only for a
-// request that asks for Explicit VR Little Endian of an instance held in
-// another syntax, which is what a request that names no transfer syntax
-// asks for (PS3.18 8.7.3.5.2).
+// certain to be the instance that was stored. It is transcoded, losslessly,
+// only for a request that names another syntax (ChooseInstances), Explicit
+// VR Little Endian among them, which is what a request that names no
+// transfer syntax asks for (PS3.18 8.7.3.5.2).
 
 // mediaDICOM is a Part 10 file (PS3.18 8.7.3.1).
 const mediaDICOM = "application/dicom"
@@ -208,51 +209,44 @@ type part struct {
 	close  func()
 }
 
-// open prepares an instance for a request. It reports false, with no
-// error, for an instance the request does not accept: one held in a syntax
-// other than the one asked for, which is not Explicit VR Little Endian.
-func (s *Server) open(r *http.Request, uid string, want wanted) (*part, bool, error) {
+// open prepares an instance for a request, in the form ChooseInstances
+// picks: the stored file, or the file transcoded losslessly. It reports
+// no part and the reason, a refusal of status 406, for an instance the
+// request does not accept: one that cannot be given in the syntax asked for.
+func (s *Server) open(r *http.Request, uid string, want wanted) (*part, *requestError, error) {
 	file, err := s.backend.Open(r.Context(), uid)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	syntax, err := storedSyntax(file)
 	if err != nil {
 		_ = file.Close()
-		return nil, false, fmt.Errorf("%s: %w", uid, err)
+		return nil, nil, fmt.Errorf("%s: %w", uid, err)
 	}
-	switch want.transferSyntax {
-	case anyTransferSyntax, syntax:
-		return &part{syntax: syntax, body: file, close: func() { _ = file.Close() }}, true, nil
-	case explicitVRLittleEndian:
-		defer func() { _ = file.Close() }()
-		data, err := toExplicitVRLittleEndian(file)
-		if err != nil {
-			return nil, false, fmt.Errorf("%s: %w", uid, err)
+	// Whether the pixels are lossy is known once the file is read, which is
+	// only done to transcode it; transcodeInstance asks again then.
+	form, err := chooseInstance(want, syntax, false)
+	if err != nil {
+		_ = file.Close()
+		var refused *requestError
+		if errors.As(err, &refused) {
+			return nil, refused, nil
 		}
-		return &part{syntax: explicitVRLittleEndian, body: bytes.NewReader(data), close: func() {}}, true, nil
+		return nil, nil, err
 	}
-	_ = file.Close()
-	return nil, false, nil
-}
-
-// toExplicitVRLittleEndian reads a Part 10 file and writes it again with
-// its pixel data decoded, which is how the default transfer syntax is
-// served for an instance held compressed.
-func toExplicitVRLittleEndian(file io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(file)
+	if !form.Transcode {
+		return &part{syntax: syntax, body: file, close: func() { _ = file.Close() }}, nil, nil
+	}
+	defer func() { _ = file.Close() }()
+	data, err := transcodeInstance(file, form.Syntax)
+	var notThis errNotThisInstance
+	if errors.As(err, &notThis) {
+		return nil, notThis.requestError, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("%s: %w", uid, err)
 	}
-	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
-	if err != nil {
-		return nil, err
-	}
-	ds := parsed.GetDataset()
-	if err := ds.DecompressInPlace(); err != nil {
-		return nil, err
-	}
-	return encodeFile(ds)
+	return &part{syntax: form.Syntax, body: bytes.NewReader(data), close: func() {}}, nil, nil
 }
 
 // retrieve answers a request for instances.
@@ -281,22 +275,28 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 	// is written, so a request that accepts none can still be refused.
 	skipped := 0
 	var first *part
+	var why *requestError
 	for first == nil && len(uids) > 0 {
-		prepared, ok, err := s.open(r, uids[0], want)
+		prepared, refused, err := s.open(r, uids[0], want)
 		uids = uids[1:]
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if !ok {
+		if refused != nil {
 			skipped++
+			why = refused
 			continue
 		}
 		first = prepared
 	}
 	if first == nil {
+		if skipped == 1 {
+			s.fail(w, why)
+			return
+		}
 		s.fail(w, refuse(http.StatusNotAcceptable,
-			"none of the instances is held in transfer syntax %s", want.transferSyntax))
+			"none of the instances can be sent in transfer syntax %s; the last refused: %s", want.transferSyntax, why.message))
 		return
 	}
 
@@ -336,11 +336,11 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	send(first)
 	for _, uid := range uids {
-		prepared, ok, err := s.open(r, uid, want)
+		prepared, refused, err := s.open(r, uid, want)
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
-		if ok {
+		if refused == nil {
 			send(prepared)
 		}
 	}

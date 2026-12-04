@@ -203,6 +203,10 @@ func (ci *CodecIntegration) GetSupportedCompressions() []compress.CompressionTyp
 		compress.DEFLATE,
 		compress.RLE,
 		compress.JPEG,
+		compress.JPEG_LOSSLESS,
+		compress.JPEG_LS,
+		compress.JPEG_2000,
+		compress.JPEG_XL,
 	}
 }
 

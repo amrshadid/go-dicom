@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,7 +17,17 @@ type Transport struct {
 	conn       net.Conn
 	mu         sync.Mutex
 	maxPDUSize uint32
-	closed     bool
+
+	// closed is atomic so that Close can end a connection a blocked write is
+	// holding, without waiting for the write to finish.
+	closed atomic.Bool
+
+	// writing serializes writes, as a channel of one so that a caller waiting
+	// to write can give up when its context ends. mu is not held across a
+	// write, so what needs mu is never behind one.
+	writing      chan struct{}
+	writeOnce    sync.Once
+	writeTimeout atomic.Int64
 
 	// receiveLimit is the Maximum Length this side advertised, which bounds
 	// each P-DATA-TF it reads (#208). Zero is no bound.
@@ -72,11 +83,14 @@ const abortLinger = time.Second
 func (t *Transport) closeAfterPeer(ctx context.Context) error {
 	t.mu.Lock()
 	wait := min(t.closeWait, abortLinger)
-	if t.closed || wait <= 0 || ctx.Err() != nil {
+	if t.closed.Load() || wait <= 0 || ctx.Err() != nil {
 		t.mu.Unlock()
 		return t.Close()
 	}
-	t.closed = true
+	if !t.closed.CompareAndSwap(false, true) {
+		t.mu.Unlock()
+		return nil
+	}
 	conn, obs := t.conn, t.obs
 	t.mu.Unlock()
 	if obs != nil {
@@ -149,7 +163,14 @@ func (t *Transport) WritePDU(ctx context.Context, pdu PDU) error {
 }
 
 // writeAbort sends an A-ABORT and reports it with why this side sent it.
+//
+// The abort is the last thing said on the connection, and is often sent
+// because the context ended (the server stopping), so that context's end
+// does not stop it. It has abortLinger of its own instead: a peer that does
+// not read is not waited on, and the caller closes the connection after.
 func (t *Transport) writeAbort(ctx context.Context, pdu *AbortPDU, local *LocalAbort) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortLinger)
+	defer cancel()
 	data, err := t.writePDU(ctx, pdu)
 	if err != nil {
 		return err
@@ -160,12 +181,71 @@ func (t *Transport) writeAbort(ctx context.Context, pdu *AbortPDU, local *LocalA
 	return nil
 }
 
-// writePDU encodes and sends a PDU, and returns the bytes it sent.
-func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// testHookWriteCancel and testHookAfterStop let a test run the callback that
+// ends a write late, which is when a callback already running is not waited
+// for. testHookWriteCancel runs first in the callback; testHookAfterStop runs
+// when the write is over, with whether the callback was stopped before it
+// began.
+var (
+	testHookWriteCancel func()
+	testHookAfterStop   func(stopped bool)
+)
 
-	if t.closed {
+// SetWriteTimeout bounds how long each PDU may take to write, whatever the
+// caller's context; when the context has a deadline too, the earlier one
+// applies. Zero or less removes the bound.
+func (t *Transport) SetWriteTimeout(d time.Duration) {
+	t.writeTimeout.Store(int64(d))
+}
+
+// writeLock waits for the write turn, or for ctx to end.
+func (t *Transport) writeLock(ctx context.Context) error {
+	t.writeOnce.Do(func() { t.writing = make(chan struct{}, 1) })
+	// The turn first, without waiting: when it is free it is taken, whatever
+	// the context says, so that a select does not choose between a free turn
+	// and a context that is done.
+	select {
+	case t.writing <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case t.writing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return NewCommunicationError("WRITE", "gave up waiting to write", ctx.Err())
+	}
+}
+
+func (t *Transport) writeUnlock() { <-t.writing }
+
+// writePDU encodes and sends a PDU, and returns the bytes it sent.
+//
+// A write blocked on a peer that does not read is ended by its context, by
+// the write timeout, or by Close, none of which wait for the write: the
+// context's end moves the connection's write deadline into the past, from
+// outside the write turn.
+func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
+	if ctx.Err() != nil {
+		// A context that is over before the write begins is a caller closing
+		// down, as `defer scu.Release(ctx)` does, and what it sends still has
+		// to go: the write is not cut by that context, and is bounded instead,
+		// by the write timeout or, when there is none, by abortLinger, as the
+		// A-ABORT's is, so that it cannot block for good.
+		bound := time.Duration(t.writeTimeout.Load())
+		if bound <= 0 {
+			bound = abortLinger
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), bound)
+		defer cancel()
+	}
+	if err := t.writeLock(ctx); err != nil {
+		return nil, err
+	}
+	defer t.writeUnlock()
+
+	if t.closed.Load() {
 		return nil, NewCommunicationError("CLOSED", "transport is closed", nil)
 	}
 
@@ -174,15 +254,48 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 		return nil, NewPDUErrorf("ENCODE", "failed to encode PDU: %v", err)
 	}
 
-	// Set write deadline from context
-	if deadline, ok := ctx.Deadline(); ok {
-		if err := t.conn.SetWriteDeadline(deadline); err != nil {
-			return nil, NewCommunicationError("DEADLINE", "failed to set write deadline", err)
+	// Set on every write, as ReadPDU does: a deadline left by an earlier
+	// write would otherwise still apply to one whose context has none.
+	var deadline time.Time
+	if ctxDeadline, ok := ctx.Deadline(); ok {
+		deadline = ctxDeadline
+	}
+	if d := time.Duration(t.writeTimeout.Load()); d > 0 {
+		if limit := time.Now().Add(d); deadline.IsZero() || limit.Before(deadline) {
+			deadline = limit
 		}
 	}
+	if err := t.conn.SetWriteDeadline(deadline); err != nil {
+		return nil, NewCommunicationError("DEADLINE", "failed to set write deadline", err)
+	}
+	// A deadline alone does not end a write when the context is canceled
+	// before it.
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(fired)
+		if testHookWriteCancel != nil {
+			testHookWriteCancel()
+		}
+		_ = t.conn.SetWriteDeadline(time.Unix(1, 0))
+	})
+	// Before the turn is given up, which is a deferred call that runs after
+	// this one: stop does not wait for a callback already running, and one
+	// that ran late would move the deadline of the next write into the past.
+	defer func() {
+		stopped := stop()
+		if testHookAfterStop != nil {
+			testHookAfterStop(stopped)
+		}
+		if !stopped {
+			<-fired
+		}
+	}()
 
 	_, err = t.conn.Write(data)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, NewCommunicationError("WRITE", "write ended by its context", ctxErr)
+		}
 		// errors.As rather than a type assertion, for the same reason as in
 		// ReadPDU: a wrapped network error does not satisfy the assertion, so a
 		// write that timed out was reported as a generic write failure.
@@ -200,10 +313,9 @@ func (t *Transport) writePDU(ctx context.Context, pdu PDU) ([]byte, error) {
 func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// Under the lock: Shutdown closes a transport from another goroutine.
 	t.mu.Lock()
-	closed := t.closed
 	timeout := t.readTimeout
 	t.mu.Unlock()
-	if closed {
+	if t.closed.Load() {
 		return nil, NewCommunicationError("CLOSED", "transport is closed", nil)
 	}
 
@@ -233,11 +345,21 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// leaving the stream positioned inside a message with no way to
 	// resynchronize — so a cancellation that never fires costs nothing, while a
 	// poll that fires at the wrong moment corrupts the association.
+	var idle *idleInterrupt
 	if ctx.Done() != nil {
-		stop := context.AfterFunc(ctx, func() {
-			_ = t.conn.SetReadDeadline(time.Now())
-		})
-		defer stop()
+		if ctx.Value(idleInterruptKey{}) != nil {
+			// Only while the connection is idle: once the first byte of a PDU
+			// is in, the PDU is read whole, so the stream is never left inside
+			// one (see idleInterrupt).
+			idle = &idleInterrupt{conn: t.conn, deadline: deadline, wholeWithin: timeout, armed: true}
+			stop := context.AfterFunc(ctx, idle.fire)
+			defer stop()
+		} else {
+			stop := context.AfterFunc(ctx, func() {
+				_ = t.conn.SetReadDeadline(time.Now())
+			})
+			defer stop()
+		}
 	}
 
 	t.mu.Lock()
@@ -248,10 +370,13 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// of them, and for a P-DATA-TF only when a handler is registered that is
 	// given them (observer.wantsBytes).
 	var source io.Reader = t.conn
+	if idle != nil {
+		source = &disarmOnData{r: t.conn, idle: idle}
+	}
 	var raw *pduCopy
 	if obs != nil {
 		raw = &pduCopy{keep: obs.wantsBytes}
-		source = io.TeeReader(t.conn, raw)
+		source = io.TeeReader(source, raw)
 	}
 	pdu, err := decodePDU(source, limit)
 	if err != nil {
@@ -280,6 +405,70 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 		obs.pdu(false, pdu, raw.bytes())
 	}
 	return pdu, nil
+}
+
+// idleInterruptKey marks a context whose cancellation interrupts a read only
+// while the connection is idle, between PDUs: the C-CANCEL watcher's, which is
+// stopped when its operation ends, by when the peer's next request may be
+// arriving. Interrupting a read halfway through a PDU leaves the stream inside
+// it, and the next reader takes the bytes of its body for a header.
+type idleInterruptKey struct{}
+
+func withIdleInterrupt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, idleInterruptKey{}, true)
+}
+
+// idleInterrupt moves the read deadline into the past when the context ends,
+// unless a PDU has begun, in which case the deadline is the one the read had.
+type idleInterrupt struct {
+	mu       sync.Mutex
+	conn     net.Conn
+	deadline time.Time
+	// wholeWithin bounds the rest of a PDU once it has begun, when the read
+	// had no deadline of its own (the watcher waits without one): a peer that
+	// sends a byte and stops would otherwise hold the read, and the
+	// operation's end that waits for it, past the association's read timeout.
+	wholeWithin time.Duration
+	armed       bool
+}
+
+// fire is the interruption.
+func (i *idleInterrupt) fire() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.armed {
+		_ = i.conn.SetReadDeadline(time.Now())
+	}
+}
+
+// disarm ends the interruption's power, and puts back the deadline the read
+// had if it had already used it.
+func (i *idleInterrupt) disarm() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.armed {
+		i.armed = false
+		deadline := i.deadline
+		if deadline.IsZero() && i.wholeWithin > 0 {
+			deadline = time.Now().Add(i.wholeWithin)
+		}
+		_ = i.conn.SetReadDeadline(deadline)
+	}
+}
+
+// disarmOnData is the connection as a PDU is read from it, disarming the
+// interruption on the first byte.
+type disarmOnData struct {
+	r    io.Reader
+	idle *idleInterrupt
+}
+
+func (d *disarmOnData) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	if n > 0 {
+		d.idle.disarm()
+	}
+	return n, err
 }
 
 // pduCopy keeps the bytes of one PDU as they are read, or none of them.
@@ -336,21 +525,18 @@ func (t *Transport) MaxPDUSize() uint32 {
 	return t.maxPDUSize
 }
 
-// Close closes the underlying TCP connection.
+// Close closes the underlying TCP connection. It does not wait for a write
+// in progress: closing the connection is what ends it.
 func (t *Transport) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.closed {
+	if !t.closed.CompareAndSwap(false, true) {
 		return nil
 	}
-	t.closed = true
 	err := t.conn.Close()
-	if o := t.obs; o != nil {
-		// Not under the lock a handler might want.
-		t.mu.Unlock()
+	t.mu.Lock()
+	o := t.obs
+	t.mu.Unlock()
+	if o != nil {
 		o.emit(o.event(EVTConnClose))
-		t.mu.Lock()
 	}
 	return err
 }
@@ -367,9 +553,7 @@ func (t *Transport) RemoteAddr() net.Addr {
 
 // IsClosed returns whether the transport has been closed.
 func (t *Transport) IsClosed() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.closed
+	return t.closed.Load()
 }
 
 // Listener wraps a TCP listener for accepting DICOM associations.

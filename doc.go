@@ -107,11 +107,10 @@
 // go-dicom implements PS3.5 (data structures and encoding), PS3.6 (the data
 // dictionary), PS3.7 (message exchange), PS3.8 (network communication),
 // PS3.10 (media storage and the file format), PS3.15 (security profiles), and
-// the DICOM JSON Model from PS3.18.
+// from PS3.18 the DICOM JSON Model and DICOMweb (QIDO-RS, WADO-RS and
+// STOW-RS), and from PS3.19 the Native DICOM Model.
 //
 // Known gaps are listed in Section 8 of CONFORMANCE.md and the Limitations
-// section of the README rather than left implicit. The two most significant:
-// JPEG 2000 pixel data needs a decoder you supply, and RLE Lossless is the only
-// transfer syntax this library compresses to, so a C-STORE over any other
-// compressed context fails rather than sending mislabelled bytes.
+// section of the README rather than left implicit. The most significant:
+// video pixel data is not decoded.
 package main

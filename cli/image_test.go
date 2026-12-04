@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -247,9 +248,10 @@ func TestConvertToJPEG(t *testing.T) {
 // the file a frame or a band at a time, and the PNG and JPEG it writes are
 // byte for byte what the frames rendered from the whole file encode to:
 // grayscale signed and big endian, a palette, YBR color, and every frame
-// of a compressed and of a native multi-frame image. A grayscale JPEG has
-// one component, as it always had: image/jpeg writes three for a picture
-// that is not an *image.Gray.
+// of a compressed and of a native multi-frame image. A grayscale JPEG is
+// what encodeGrayJPEG writes of the whole frame, one component, the same
+// whether the frame was drawn whole or a band at a time; a color one is
+// image/jpeg's.
 func TestConvertWritesWhatTheWholeFileRenders(t *testing.T) {
 	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
 	if corpus == "" {
@@ -259,6 +261,12 @@ func TestConvertWritesWhatTheWholeFileRenders(t *testing.T) {
 	for _, name := range []string{"CT_small.dcm", "MR_small_bigendian.dcm", "examples_palette.dcm",
 		"examples_ybr_color.dcm", "SC_rgb_rle_2frame.dcm", "rtdose.dcm"} {
 		in := filepath.Join(corpus, name)
+		if _, err := os.Stat(in); err != nil {
+			// A release of pydicom that does not carry the file is not a
+			// failure: the others are still converted.
+			t.Logf("skipping pydicom's test file %s, which is absent: %v", name, err)
+			continue
+		}
 		ds, err := readImageDataset(in)
 		if err != nil {
 			t.Fatal(err)
@@ -274,9 +282,12 @@ func TestConvertWritesWhatTheWholeFileRenders(t *testing.T) {
 			}
 			for f, img := range frames {
 				var want bytes.Buffer
-				if format == "png" {
+				switch {
+				case format == "png":
 					err = png.Encode(&want, img)
-				} else {
+				case img.ColorModel() == color.GrayModel:
+					err = encodeGrayJPEG(&want, img, 90)
+				default:
 					err = jpeg.Encode(&want, img, &jpeg.Options{Quality: 90})
 				}
 				if err != nil {

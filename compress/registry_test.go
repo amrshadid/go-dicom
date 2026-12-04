@@ -125,9 +125,9 @@ func TestGetCompressionInfo(t *testing.T) {
 		{compress.DEFLATE, true, true},
 		{compress.RLE, true, true},
 		{compress.JPEG, false, true},
-		{compress.JPEG_LOSSLESS, true, false},
-		{compress.JPEG_LS, true, false},
-		{compress.JPEG_2000, true, false},
+		{compress.JPEG_LOSSLESS, true, true},
+		{compress.JPEG_LS, true, true},
+		{compress.JPEG_2000, true, true},
 	}
 
 	for _, test := range tests {
@@ -166,5 +166,39 @@ func TestCompressionInfoValues(t *testing.T) {
 	}
 	if info.Type != compress.DEFLATE {
 		t.Errorf("CompressionInfo Type mismatch: got %v, want %v", info.Type, compress.DEFLATE)
+	}
+}
+
+// TestDecompressorRegistryHasEveryBuiltInCodec: a new registry decodes JPEG
+// Lossless, JPEG-LS and JPEG 2000, which this package decodes itself, back to
+// the samples they were encoded from. Get used to refuse all three.
+func TestDecompressorRegistryHasEveryBuiltInCodec(t *testing.T) {
+	samples := make([]byte, 16*8)
+	for i := range samples {
+		samples[i] = byte(i * 7)
+	}
+	encoders := map[compress.CompressionType]func() ([]byte, error){
+		compress.JPEG_LOSSLESS: func() ([]byte, error) { return compress.EncodeJPEGLossless(samples, 16, 8, 1, 8, 8, false, 1) },
+		compress.JPEG_LS:       func() ([]byte, error) { return compress.EncodeJPEGLS(samples, 16, 8, 1, 8) },
+		compress.JPEG_2000: func() ([]byte, error) {
+			return compress.EncodeJPEG2000Lossless(samples, 16, 8, 1, 8, 8, false, false)
+		},
+	}
+	registry := compress.NewDecompressorRegistry()
+	for kind, encode := range encoders {
+		if !compress.GetCompressionInfo(kind).IsSupported {
+			t.Errorf("%s: GetCompressionInfo says unsupported", kind)
+		}
+		data, err := encode()
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		got, err := registry.Decompress(kind, data)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if !bytes.Equal(got, samples) {
+			t.Errorf("%s: the samples did not come back", kind)
+		}
 	}
 }

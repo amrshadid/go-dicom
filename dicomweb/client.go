@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -146,9 +147,12 @@ func (c *Client) resource(segments ...string) *url.URL {
 	path, escaped := c.base.Path, c.base.EscapedPath()
 	for _, segment := range segments {
 		// A UID holds nothing that needs escaping; anything else a caller
-		// passes must not be able to add a segment of its own.
+		// passes must not be able to add a segment of its own. A comma is
+		// left as it is: it cannot end a segment, and a frame list is
+		// numbers separated by commas (PS3.18 10.4.1.1.4), which a server
+		// may not decode from %2C.
 		path += "/" + segment
-		escaped += "/" + url.PathEscape(segment)
+		escaped += "/" + strings.ReplaceAll(url.PathEscape(segment), "%2C", ",")
 	}
 	u.Path, u.RawPath = path, escaped
 	return &u
@@ -213,6 +217,24 @@ func (c *Client) limited(body io.Reader) io.Reader {
 	return &boundedReader{r: body, left: c.maxResponse, max: c.maxResponse}
 }
 
+// ErrResponseTooLarge is what errors.Is finds in the error of a response
+// that runs past the client's bound (WithMaxResponseBytes), to tell it from
+// a server that cannot be reached or answers with an error.
+var ErrResponseTooLarge = errors.New("dicomweb: the response is larger than the bound allows")
+
+// ResponseTooLargeError is a response that ran past the client's bound.
+type ResponseTooLargeError struct {
+	// Limit is the bound in bytes.
+	Limit int64
+}
+
+func (e *ResponseTooLargeError) Error() string {
+	return fmt.Sprintf("dicomweb: the response is larger than the %d bytes allowed", e.Limit)
+}
+
+// Is makes the error match ErrResponseTooLarge.
+func (e *ResponseTooLargeError) Is(target error) bool { return target == ErrResponseTooLarge }
+
 type boundedReader struct {
 	r         io.Reader
 	left, max int64
@@ -223,8 +245,12 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 		// One byte more decides between a body of exactly the bound and one
 		// that runs past it.
 		var one [1]byte
-		if n, _ := b.r.Read(one[:]); n > 0 {
-			return 0, fmt.Errorf("dicomweb: the response is larger than the %d bytes allowed", b.max)
+		n, err := io.ReadFull(b.r, one[:])
+		if n > 0 {
+			return 0, &ResponseTooLargeError{Limit: b.max}
+		}
+		if err != nil && err != io.EOF {
+			return 0, err
 		}
 		return 0, io.EOF
 	}
@@ -239,6 +265,16 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 // jsonDatasets reads a DICOM JSON response: an array of data sets, or a
 // single one.
 func (c *Client) jsonDatasets(response *http.Response) ([]*dataset.Dataset, error) {
+	objects, err := c.jsonObjects(response)
+	if err != nil {
+		return nil, err
+	}
+	return jsonToDatasets(objects)
+}
+
+// jsonObjects reads a DICOM JSON response into its objects, not yet parsed,
+// and closes it.
+func (c *Client) jsonObjects(response *http.Response) ([]json.RawMessage, error) {
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNoContent {
 		return nil, nil
@@ -258,6 +294,11 @@ func (c *Client) jsonDatasets(response *http.Response) ([]*dataset.Dataset, erro
 	} else if err := json.Unmarshal(data, &objects); err != nil {
 		return nil, fmt.Errorf("dicomweb: the response is not DICOM JSON: %w", err)
 	}
+	return objects, nil
+}
+
+// jsonToDatasets parses DICOM JSON objects into data sets.
+func jsonToDatasets(objects []json.RawMessage) ([]*dataset.Dataset, error) {
 	out := make([]*dataset.Dataset, 0, len(objects))
 	for i, object := range objects {
 		ds := dataset.NewDataset()

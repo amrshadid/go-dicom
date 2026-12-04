@@ -52,8 +52,8 @@ type PixelDataHandler interface {
 	// IsAvailable returns true if this handler's dependencies are installed
 	// and the handler is ready to process pixel data.
 	//
-	// For handlers that require external libraries (e.g., JPEG-LS, JPEG 2000),
-	// this method should check if those libraries are available.
+	// For a handler that depends on something outside this module, such as a
+	// codec library or a service, this method should check that it is there.
 	IsAvailable() bool
 
 	// GetPixelData extracts and decompresses pixel data from a dataset.

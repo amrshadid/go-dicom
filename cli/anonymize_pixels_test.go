@@ -18,9 +18,15 @@ import (
 // anything else (#233).
 
 // writeDrawnOnInstance writes a 4 by 4, 8-bit image of the given modality,
-// every sample 200.
+// every sample 200. Its SOP class is the ultrasound class for US and CT
+// Image Storage for any other modality: the SOP class is part of what says an
+// image is drawn on, so a CT must not carry an ultrasound's.
 func writeDrawnOnInstance(t *testing.T, path, modality string) {
 	t.Helper()
+	sopClass := "1.2.840.10008.5.1.4.1.1.2"
+	if modality == "US" {
+		sopClass = "1.2.840.10008.5.1.4.1.1.6.1"
+	}
 	ds := dataset.NewDataset()
 	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
 	add := func(tg tag.Tag, vr dataelem.VR, value interface{}) {
@@ -33,7 +39,7 @@ func writeDrawnOnInstance(t *testing.T, path, modality string) {
 		binary.LittleEndian.PutUint16(b, v)
 		return b
 	}
-	add(tagSOPClassUID, dataelem.UI, "1.2.840.10008.5.1.4.1.1.6.1")
+	add(tagSOPClassUID, dataelem.UI, sopClass)
 	add(tagSOPInstanceUID, dataelem.UI, "1.2.826.0.1.3680043.10.511.9.7")
 	add(tag.New(0x0008, 0x0060), dataelem.CS, modality)
 	add(tagPatientName, dataelem.PN, "Doe^John")
@@ -51,7 +57,7 @@ func writeDrawnOnInstance(t *testing.T, path, modality string) {
 		px[i] = 200
 	}
 	add(tag.New(0x7FE0, 0x0010), dataelem.OB, px)
-	if err := writeDICOMFile(path, "1.2.840.10008.5.1.4.1.1.6.1", "1.2.826.0.1.3680043.10.511.9.7", ds); err != nil {
+	if err := writeDICOMFile(path, sopClass, "1.2.826.0.1.3680043.10.511.9.7", ds); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -365,6 +365,9 @@
 //   - DEFLATE: RFC 1951 deflate compression
 //   - RLE: Run-Length Encoding (lossless)
 //   - JPEG: JPEG lossy compression
+//   - JPEG_LOSSLESS: JPEG Lossless (Process 14)
+//   - JPEG_LS: JPEG-LS, lossless and near-lossless
+//   - JPEG_2000: JPEG 2000, HTJ2K included
 //
 // # Error Handling
 //

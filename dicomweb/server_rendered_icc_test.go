@@ -106,9 +106,8 @@ func TestRenderedCarriesTheICCProfileWhenAsked(t *testing.T) {
 }
 
 // TestRenderedICCProfileRefusals: an instance with no profile asked for
-// one is drawn without, and a Warning says so; a named color space asks
-// for the pixels converted, which is not done, and is refused with 400
-// saying so; any other value is 400.
+// one is drawn without, and a Warning says so; any value that is not one
+// of the six is 400.
 func TestRenderedICCProfileRefusals(t *testing.T) {
 	backend, _ := rendering(t)
 	frame := heldInstances + "1.2.3.7/frames/1/rendered"
@@ -121,12 +120,6 @@ func TestRenderedICCProfileRefusals(t *testing.T) {
 	}
 	if warning := strings.Join(response.Header.Values("Warning"), " "); !strings.Contains(warning, "has no ICC Profile") {
 		t.Errorf("Warning %q; want it to say the instance has no ICC Profile", warning)
-	}
-	for _, value := range []string{"srgb", "adobergb", "rommrgb", "displayp3"} {
-		response, body := get(t, backend, frame+"?iccprofile="+value)
-		if response.StatusCode != http.StatusBadRequest || !strings.Contains(body, "converted") {
-			t.Errorf("iccprofile=%s: status %d: %s", value, response.StatusCode, body)
-		}
 	}
 	if response, _ := get(t, backend, frame+"?iccprofile=maybe"); response.StatusCode != http.StatusBadRequest {
 		t.Errorf("iccprofile=maybe: status %d", response.StatusCode)

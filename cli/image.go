@@ -32,6 +32,9 @@ type imageOptions struct {
 	// outline is regions to draw a line around in each picture, for a
 	// preview of what a detector found.
 	outline []dataset.PixelRegion
+	// colorSpace, when set, is the color space the pictures are converted
+	// into through the image's ICC profile, and whose profile they carry.
+	colorSpace dataset.RenderColorSpace
 }
 
 // convertToImages renders the frames asked for and writes them, returning the
@@ -44,8 +47,9 @@ type imageOptions struct {
 // frame written as PNG costs a band. A file that cannot be read that way
 // is read whole, as before.
 //
-// The files hold pixels and, when the image has one, its ICC profile, which
-// describes a device and not a patient: neither encoder is given any other
+// The files hold pixels and, when the image has one, its ICC profile, or
+// with --icc the profile of the color space they were converted into,
+// which describes a device and not a patient: neither encoder is given any other
 // attribute, so no name, date or identifier can ride along.
 func convertToImages(input, output string, opts imageOptions) ([]string, error) {
 	if err := opts.check(); err != nil {
@@ -71,8 +75,7 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 
 // openFramesInFile reads a file's attributes, every value but Pixel Data,
 // and a reader of its frames by position. It returns a nil reader for a
-// file whose frames are not read that way, which is then read whole: a
-// deflated file, whose positions count in the inflated data set; one that
+// file whose frames are not read that way, which is then read whole: one that
 // names no transfer syntax, or one with no decoder here, whose refusal is
 // the whole read's; Float or Double Float Pixel Data, which is not
 // rendered; and one whose structure does not read, so that the error is
@@ -80,7 +83,7 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 func openFramesInFile(f *os.File) (*dataset.Dataset, *filereader.FrameReader) {
 	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: math.MaxUint32})
-	if err != nil || df.Deflated {
+	if err != nil {
 		return nil, nil
 	}
 	if pixels := df.PixelDataElement(); pixels == nil || pixels.Tag != tag.New(0x7FE0, 0x0010) {
@@ -92,7 +95,10 @@ func openFramesInFile(f *os.File) (*dataset.Dataset, *filereader.FrameReader) {
 		(compress.IsEncapsulated(syntax) && err != nil) {
 		return nil, nil
 	}
-	frames, err := df.FrameReader(f)
+	// The frames are read by position from the file, or for a deflated file,
+	// whose positions count inflated bytes, from a source that inflates the
+	// stream up to each.
+	frames, err := df.FrameReader(df.ValueSource(f))
 	if err != nil {
 		return nil, nil
 	}
@@ -106,6 +112,11 @@ func (opts imageOptions) check() error {
 	}
 	if opts.format == "jpeg" && (opts.quality < 1 || opts.quality > 100) {
 		return fmt.Errorf("--quality is %d; it runs from 1 to 100", opts.quality)
+	}
+	if opts.colorSpace != "" {
+		if _, err := opts.colorSpace.ICCProfile(false); err != nil {
+			return fmt.Errorf("--icc is %q; it is srgb, adobergb, rommrgb or displayp3", string(opts.colorSpace))
+		}
 	}
 	return nil
 }
@@ -166,10 +177,18 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 
 	var pending imageFiles
 	defer pending.discard()
-	// The image's ICC profile goes into every picture, unchanged: it says
-	// what color space the samples are in, so a viewer that manages color
-	// shows them as the image means. Nothing is converted (#546).
-	if pending.profile, err = ds.ICCProfile(); err != nil {
+	if opts.colorSpace != "" {
+		// Converted into the color space asked for, the pictures carry its
+		// profile; a profile that cannot be applied is the render's error.
+		if options == nil {
+			options = &dataset.RenderOptions{}
+		}
+		options.ColorSpace = opts.colorSpace
+		pending.space = opts.colorSpace
+	} else if pending.profile, err = ds.ICCProfile(); err != nil {
+		// The image's ICC profile goes into every picture, unchanged: it
+		// says what color space the samples are in, so a viewer that
+		// manages color shows them as the image means (#546).
 		pending.warn(err)
 	}
 
@@ -222,7 +241,10 @@ type imageFiles struct {
 	names, temporary []string
 	// profile is the ICC profile each picture carries, nil for none.
 	profile []byte
-	warned  bool
+	// space is the color space the pictures were converted into, whose
+	// profile, gray or RGB as the picture is written, each carries.
+	space  dataset.RenderColorSpace
+	warned bool
 }
 
 // warn says once that the pictures are written without the image's ICC
@@ -237,17 +259,24 @@ func (p *imageFiles) warn(err error) {
 // carrying returns the writer to encode img into: out itself, or one that
 // writes the profile into the PNG or JPEG as it goes.
 func (p *imageFiles) carrying(out io.Writer, img image.Image, format string) io.Writer {
-	if p.profile == nil {
+	profile := p.profile
+	if p.space != "" {
+		profile, _ = p.space.ICCProfile(true)
+		if iccembed.Fits(profile, img, format) != nil {
+			profile, _ = p.space.ICCProfile(false)
+		}
+	}
+	if profile == nil {
 		return out
 	}
-	if err := iccembed.Fits(p.profile, img, format); err != nil {
+	if err := iccembed.Fits(profile, img, format); err != nil {
 		p.warn(err)
 		return out
 	}
 	if format != "jpeg" {
-		return iccembed.PNG(out, p.profile)
+		return iccembed.PNG(out, profile)
 	}
-	w, err := iccembed.JPEG(out, p.profile)
+	w, err := iccembed.JPEG(out, profile)
 	if err != nil {
 		p.warn(err)
 		return out
@@ -261,9 +290,6 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 	if len(opts.outline) > 0 {
 		img = outlined(img, opts.outline)
 	}
-	if opts.format == "jpeg" {
-		img = asGray(img)
-	}
 	f, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".*.partial")
 	if err != nil {
 		return err
@@ -273,10 +299,21 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 	// A megabyte at a time: the encoders write in small pieces, and a write
 	// to the file for each made a hundred frames take twice as long.
 	out := bufio.NewWriterSize(f, 1<<20)
-	encoder := p.carrying(out, img, opts.format)
-	if opts.format == "jpeg" {
+	// A grayscale picture is written as JPEG with one component, by
+	// encodeGrayJPEG, whatever its type; iccembed.Fits judges a picture by
+	// what image/jpeg would write, one component only for an *image.Gray,
+	// so it is shown one.
+	described := img
+	if opts.format == "jpeg" && img.ColorModel() == color.GrayModel {
+		described = image.NewGray(image.Rectangle{})
+	}
+	encoder := p.carrying(out, described, opts.format)
+	switch {
+	case opts.format == "jpeg" && img.ColorModel() == color.GrayModel:
+		err = encodeGrayJPEG(encoder, img, opts.quality)
+	case opts.format == "jpeg":
 		err = jpeg.Encode(encoder, img, &jpeg.Options{Quality: opts.quality})
-	} else {
+	default:
 		err = png.Encode(encoder, img)
 	}
 	if err != nil {
@@ -320,23 +357,25 @@ func (p *imageFiles) discard() {
 	}
 }
 
-// asGray returns a grayscale picture that is not an *image.Gray, a frame
-// RenderFramesFrom draws a band at a time, as an *image.Gray, and any other
-// picture as it is. image/jpeg writes one component only for an
-// *image.Gray, and three for any other grayscale picture: a larger file
-// than the one this command has always written.
-func asGray(img image.Image) image.Image {
-	if _, ok := img.(*image.Gray); ok || img.ColorModel() != color.GrayModel {
-		return img
-	}
+// encodeGrayJPEG writes a grayscale picture as a JPEG Baseline image of one
+// component, a row at a time, so a frame RenderFramesFrom draws a band at a
+// time is written in the memory of a band (#533). image/jpeg writes one
+// component only for an *image.Gray, so such a frame had to be copied whole
+// into one first: 200 MB held for a 200 MB frame.
+func encodeGrayJPEG(w io.Writer, img image.Image, quality int) error {
 	bounds := img.Bounds()
-	gray := image.NewGray(bounds)
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			gray.Pix[gray.PixOffset(x, y)] = img.At(x, y).(color.Gray).Y
+	gray, whole := img.(*image.Gray)
+	return compress.EncodeJPEGBaselineGray(w, bounds.Dx(), bounds.Dy(), quality, func(y int, dst []byte) error {
+		y += bounds.Min.Y
+		if whole {
+			copy(dst, gray.Pix[gray.PixOffset(bounds.Min.X, y):])
+			return nil
 		}
-	}
-	return gray
+		for x := range dst {
+			dst[x] = img.At(bounds.Min.X+x, y).(color.Gray).Y
+		}
+		return nil
+	})
 }
 
 // parseWindow reads --window center,width.

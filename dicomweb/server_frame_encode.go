@@ -27,21 +27,22 @@ var mediaDefault = map[string]string{
 	"image/jls":  compress.JPEGLSLossless,
 	"image/jp2":  compress.JPEG2000Lossless,
 	"image/jpx":  "1.2.840.10008.1.2.4.92",
-	// HTJ2K is decoded and not encoded, so a frame not already held in it
-	// is refused as image/jpx is.
 	"image/jphc": compress.HTJ2KLossless,
-	mediaRLE:     compress.RLELossless,
+	// JPEG XL Lossless is written by the Modular encoder in compress/jpegxl.
+	"image/jxl": "1.2.840.10008.1.2.4.110",
+	mediaRLE:    compress.RLELossless,
 }
 
 // lossySyntaxes are the syntaxes that may lose detail. A frame stored in one
 // is not encoded into another compressed syntax: the copy would carry a loss
 // its syntax does not say, or add a second one. They are the lossy syntaxes
 // of the library's table of coders, and the ones it reads but does not
-// write: JPEG 2000 Part 2, lossy, and High-Throughput JPEG 2000, lossy.
+// write: JPEG XL, which may be lossy (.112) or recompress a lossy JPEG
+// (.111).
 var lossySyntaxes = func() map[string]bool {
 	lossy := map[string]bool{
-		"1.2.840.10008.1.2.4.93": true,
-		compress.HTJ2K:           true,
+		"1.2.840.10008.1.2.4.111": true,
+		"1.2.840.10008.1.2.4.112": true,
 	}
 	for _, e := range dataset.PixelEncoders() {
 		if e.Lossy {
@@ -95,25 +96,34 @@ func (e FrameEncoding) encoderParams() dataset.EncoderParams {
 // when the pixels have been through a lossy coding at some time.
 var tagLossyImageCompression = tag.New(0x0028, 0x2110)
 
-// encodeTo returns the syntax a want asks the frames to be encoded into, or
-// the reason they cannot be.
-func (f *frameSource) encodeTo(want frameWant) (string, error) {
+// lossy reports whether the frames have been through a lossy coding.
+func (f *frameSource) lossy() bool {
+	return strings.TrimSpace(text(f.attributes, tagLossyImageCompression)) == "01"
+}
+
+// encodeTarget returns the syntax a want asks the frames to be encoded into,
+// or the reason they cannot be, for frames held in the syntax stored, lossy
+// when they have been through a lossy coding at some time.
+func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 	target := want.syntax
 	if target == "" {
 		target = mediaDefault[want.media]
 	}
-	if target == "" || frameMedia[target] != want.media {
+	if target == "" {
+		return "", fmt.Errorf("%s is not the media type of a transfer syntax this server encodes", want.media)
+	}
+	if frameMedia[target] != want.media {
 		return "", fmt.Errorf("%s is not a transfer syntax of %s", target, want.media)
 	}
 	if _, ok := frameEncoder(target); !ok {
 		return "", fmt.Errorf("this server does not encode %s", target)
 	}
-	if lossySyntaxes[f.syntax] || strings.TrimSpace(text(f.attributes, tagLossyImageCompression)) == "01" {
+	if lossySyntaxes[stored] || lossy {
 		return "", fmt.Errorf("the frames are held lossy, and are not encoded again into %s", target)
 	}
-	if compress.IsEncapsulated(f.syntax) {
-		if _, err := compress.TransferSyntaxToCompressionType(f.syntax); err != nil {
-			return "", fmt.Errorf("the frames are held in %s, which this server does not decode", f.syntax)
+	if compress.IsEncapsulated(stored) {
+		if _, err := compress.TransferSyntaxToCompressionType(stored); err != nil {
+			return "", fmt.Errorf("the frames are held in %s, which this server does not decode", stored)
 		}
 	}
 	return target, nil
@@ -132,7 +142,7 @@ func (f *frameSource) encode(n int, syntax string, encoding FrameEncoding) ([]by
 			return nil, err
 		}
 	}
-	// encodeTo has found the coder; one that is not there refuses through
+	// encodeTarget has found the coder; one that is not there refuses through
 	// EncodeInPlace rather than being called.
 	encoder, _ := frameEncoder(syntax)
 	if err := encoder.EncodeInPlace(ds, encoding.encoderParams()); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -49,6 +50,22 @@ type Association struct {
 	state     AssociationState
 	transport *Transport
 
+	// watcher is the C-CANCEL watcher reading for the operation in progress,
+	// if any. A final response stops it first: see endCancelWatch.
+	watcher *cancelWatcher
+
+	// The state of concurrent dispatch (concurrent.go), all unset unless the
+	// SCP performs several operations at once. performWindow is
+	// SCPConfig.MaxOperationsPerformed, read when the association is
+	// accepted; agreedInvoked is the window of operations the requestor may
+	// invoke that the A-ASSOCIATE-AC agreed. messages, once set, keeps each
+	// message whole on the wire (wholeMessages); routed maps a running operation's message
+	// ID to its watcher, for the dispatch loop to hand a C-CANCEL to.
+	performWindow uint16
+	agreedInvoked uint16
+	wholeMessages *messageLock
+	routed        map[uint16]*cancelWatcher
+
 	// Negotiated parameters
 	callingAE        string
 	calledAE         string
@@ -67,6 +84,14 @@ type Association struct {
 
 	// Extended negotiation as agreed with the peer.
 	peerUserInfo UserInformationItem
+
+	// answerExtended, set by an SCP before it accepts, answers a SOP Class
+	// Extended Negotiation sub-item (SCPConfig.AnswerSOPClassExtended).
+	answerExtended func(sopClassUID string, proposed []byte) ([]byte, bool)
+	// agreedExtended is the service-class application information agreed
+	// for each SOP class: answered by this acceptor, or by the acceptor to a
+	// sub-item this requestor proposed.
+	agreedExtended map[string][]byte
 
 	// messages routes complete DIMSE messages to whichever operation is waiting
 	// for them, so more than one can be in flight. Created on first use, because
@@ -98,6 +123,22 @@ type Association struct {
 	// Zero is no bound.
 	maxDataSetSize int64
 
+	// requestDataSetBound, when above zero, bounds the data set of the
+	// request being served in place of a higher maxDataSetSize: an SCP sets
+	// it for a request that is not a C-STORE (NetworkConfig.
+	// MaxNonStoreDataSetSize) and clears it once the request is served.
+	requestDataSetBound int64
+
+	// replies routes the answer to a request this side sent on an SCP's
+	// association, read by the association's loop: the N-EVENT-REPORT-RSP to
+	// a storage commitment result, keyed by the report's message ID.
+	replies map[uint16]chan error
+
+	// implementationClassUID and implementationVersion are the identity sent
+	// in this side's A-ASSOCIATE-RQ or -AC. Empty is the library's own.
+	implementationClassUID string
+	implementationVersion  string
+
 	// requestor is true on the side that sent the A-ASSOCIATE-RQ, which
 	// decides who answers first when both sides release at once (PS3.8 9.2.7).
 	requestor bool
@@ -120,6 +161,46 @@ func (a *Association) setMaxDataSetSize(n int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.maxDataSetSize = n
+}
+
+// boundRequestDataSet bounds the data set of the request being served at n,
+// when that is tighter than maxDataSetSize. Zero clears it.
+func (a *Association) boundRequestDataSet(n int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.requestDataSetBound = n
+}
+
+// dataSetBound is the bound on the next data set read, and the setting that
+// names it, for the abort's reason. Zero is no bound. Called with a.mu held.
+func (a *Association) dataSetBound() (int64, string) {
+	bound, name := a.maxDataSetSize, "MaxDataSetSize"
+	if r := a.requestDataSetBound; r > 0 && (bound <= 0 || r < bound) {
+		bound, name = r, "MaxNonStoreDataSetSize"
+	}
+	return bound, name
+}
+
+// setIdentity names the implementation this side announces. Empty values
+// keep the library's own.
+func (a *Association) setIdentity(classUID, version string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.implementationClassUID, a.implementationVersion = classUID, version
+}
+
+// identity is the implementation class UID and version name to announce.
+func (a *Association) identity() (string, string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	classUID, version := a.implementationClassUID, a.implementationVersion
+	if classUID == "" {
+		classUID = DefaultImplementationClassUID
+	}
+	if version == "" {
+		version = DefaultImplementationVersionName
+	}
+	return classUID, version
 }
 
 // abortReceive aborts an association whose peer broke a bound or the framing
@@ -341,15 +422,17 @@ func (a *Association) RequestAssociationWithNegotiation(ctx context.Context, cal
 		}
 	}()
 
+	classUID, version := a.identity()
 	userInfo := UserInformationItem{
 		MaxPDULength:           maxPDUSize,
-		ImplementationClassUID: DefaultImplementationClassUID,
-		ImplementationVersion:  DefaultImplementationVersionName,
+		ImplementationClassUID: classUID,
+		ImplementationVersion:  version,
 	}
 	if ext != nil {
 		userInfo.AsyncOperations = truthfulAsyncWindow(ext.AsyncOperations, a.logger.orDefault())
 		userInfo.RoleSelections = ext.RoleSelections
 		userInfo.UserIdentity = ext.UserIdentity
+		userInfo.SOPClassExtended = ext.SOPClassExtended
 	}
 
 	// Build and send A-ASSOCIATE-RQ
@@ -396,6 +479,9 @@ func (a *Association) RequestAssociationWithNegotiation(ctx context.Context, cal
 		// Build accepted contexts map
 		a.acceptedContexts, a.refusedContexts = BuildContextMaps(contexts, resp.PresentationContexts)
 		a.peerUserInfo = resp.UserInformation
+		if ext != nil {
+			a.agreedExtended = agreedByAcceptor(ext.SOPClassExtended, resp.UserInformation.SOPClassExtended)
+		}
 		a.mu.Unlock()
 		return nil
 
@@ -441,10 +527,11 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		negotiatedPDU = peerMaxPDU
 	}
 
+	classUID, version := a.identity()
 	userInfo := UserInformationItem{
 		MaxPDULength:           maxPDUSize,
-		ImplementationClassUID: DefaultImplementationClassUID,
-		ImplementationVersion:  DefaultImplementationVersionName,
+		ImplementationClassUID: classUID,
+		ImplementationVersion:  version,
 	}
 
 	// Acknowledge extended negotiation the peer proposed. Role selection must be
@@ -452,6 +539,23 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	// the async operations window is confirmed by returning it.
 	if rq.UserInformation.AsyncOperations != nil {
 		userInfo.AsyncOperations = rq.UserInformation.AsyncOperations
+		a.mu.Lock()
+		window := a.performWindow
+		a.mu.Unlock()
+		if window > 1 {
+			// The requestor may invoke as many operations as it offered, but
+			// no more than this SCP performs at once: an operation beyond
+			// that would wait unread, with a C-CANCEL for one in progress
+			// waiting behind it (PS3.7 D.3.3.3 lets the acceptor lower it).
+			agreed := *rq.UserInformation.AsyncOperations
+			if agreed.MaxOperationsInvoked == 0 || agreed.MaxOperationsInvoked > window {
+				agreed.MaxOperationsInvoked = window
+			}
+			userInfo.AsyncOperations = &agreed
+			a.mu.Lock()
+			a.agreedInvoked = agreed.MaxOperationsInvoked
+			a.mu.Unlock()
+		}
 	}
 	for _, rs := range rq.UserInformation.RoleSelections {
 		// Only confirm roles for SOP Classes actually supported; a role for an
@@ -460,6 +564,17 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}
 	}
+	a.mu.RLock()
+	answer := a.answerExtended
+	a.mu.RUnlock()
+	agreed := a.answerSOPClassExtended(answer, rq.UserInformation.SOPClassExtended, supportedAbstractSyntaxes)
+	for uid, info := range agreed {
+		userInfo.SOPClassExtended = append(userInfo.SOPClassExtended,
+			SOPClassExtendedNegotiation{SOPClassUID: uid, ServiceData: info})
+	}
+	slices.SortFunc(userInfo.SOPClassExtended, func(x, y SOPClassExtendedNegotiation) int {
+		return strings.Compare(x.SOPClassUID, y.SOPClassUID)
+	})
 
 	// Send A-ASSOCIATE-AC
 	ac := &AssociateAC{
@@ -482,9 +597,72 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	a.transport.SetReceiveLimit(maxPDUSize)
 	a.acceptedContexts = BuildAcceptedContextMap(rq.PresentationContexts, results)
 	a.peerUserInfo = rq.UserInformation
+	a.agreedExtended = agreed
 	a.mu.Unlock()
 
 	return nil
+}
+
+// answerSOPClassExtended answers each SOP Class Extended Negotiation sub-item
+// proposed for a class this SCP supports, through answer. A class answered
+// twice keeps its first answer; a panic in answer leaves its class
+// unanswered, which agrees to none of what was proposed.
+func (a *Association) answerSOPClassExtended(answer func(string, []byte) ([]byte, bool),
+	proposed []SOPClassExtendedNegotiation, supported map[string]bool) map[string][]byte {
+	if answer == nil || len(proposed) == 0 {
+		return nil
+	}
+	agreed := make(map[string][]byte)
+	for _, item := range proposed {
+		if !supported[item.SOPClassUID] {
+			continue
+		}
+		if _, done := agreed[item.SOPClassUID]; done {
+			continue
+		}
+		info, ok := func() (info []byte, ok bool) {
+			defer func() {
+				if r := recover(); r != nil {
+					a.logger.orDefault().Error("SOP Class Extended Negotiation for %s panicked: %v", item.SOPClassUID, r)
+					info, ok = nil, false
+				}
+			}()
+			return answer(item.SOPClassUID, slices.Clone(item.ServiceData))
+		}()
+		if ok {
+			agreed[item.SOPClassUID] = info
+		}
+	}
+	return agreed
+}
+
+// agreedByAcceptor is the service-class application information an
+// acceptor answered for each class this requestor proposed one for; an
+// answer for a class not proposed agrees to nothing.
+func agreedByAcceptor(proposed, answered []SOPClassExtendedNegotiation) map[string][]byte {
+	agreed := make(map[string][]byte)
+	for _, p := range proposed {
+		for _, item := range answered {
+			if item.SOPClassUID == p.SOPClassUID {
+				agreed[p.SOPClassUID] = slices.Clone(item.ServiceData)
+				break
+			}
+		}
+	}
+	return agreed
+}
+
+// AgreedSOPClassExtended returns the service-class application information
+// agreed for a SOP class by SOP Class Extended Negotiation (PS3.7 D.3.3.5):
+// on an SCU, what the acceptor answered to a sub-item it proposed; on an SCP,
+// what it answered. ok is false when none was agreed, which agrees to none of
+// the behaviors the sub-item names. Decode it with, for Query/Retrieve,
+// DecodeQueryExtendedNegotiation or DecodeRetrieveExtendedNegotiation.
+func (a *Association) AgreedSOPClassExtended(sopClassUID string) (info []byte, ok bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	info, ok = a.agreedExtended[sopClassUID]
+	return slices.Clone(info), ok
 }
 
 // RejectAssociation sends an A-ASSOCIATE-RJ PDU (SCP side).
@@ -618,8 +796,27 @@ func (a *Association) SendPData(ctx context.Context, contextID byte, data []byte
 		return NewAssociationError("INVALID_STATE", fmt.Sprintf("cannot send data in state %s", a.state))
 	}
 	maxPDU := a.maxPDUSize
+	messages := a.wholeMessages
 	a.mu.RUnlock()
 
+	// With operations performed at once, a message is sent whole: a command
+	// that announces a data set keeps the connection for its sender until
+	// the data set has gone (PS3.8 9.3.1).
+	if messages != nil {
+		token := sendTokenOf(ctx)
+		if err := messages.acquire(ctx, token); err != nil {
+			return err
+		}
+		if !isCommand || !commandAnnouncesDataSet(data) {
+			defer messages.release(token)
+		}
+	}
+	return a.sendFragments(ctx, contextID, data, isCommand, maxPDU)
+}
+
+// sendFragments writes one message's command or data set as P-DATA-TF PDUs
+// of at most maxPDU bytes.
+func (a *Association) sendFragments(ctx context.Context, contextID byte, data []byte, isCommand bool, maxPDU uint32) error {
 	// Fragment data into PDUs if needed
 	// Each P-DATA-TF PDU has 6-byte header + 4-byte PDV length + 2-byte PDV header
 	// So max data per PDU = maxPDU - 6(PDU header) - 4(PDV length) - 2(PDV header) = maxPDU - 12
@@ -673,12 +870,22 @@ func (a *Association) SendPData(ctx context.Context, contextID byte, data []byte
 // ReceivePData reads and reassembles P-DATA-TF PDUs until a complete message is received.
 // Returns the context ID, the assembled data, whether it's a command, and any error.
 func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, error) {
+	// An operation performed beside the dispatch loop reads nothing from the
+	// connection: its data set was read for it (concurrent.go).
+	if msg, ok := a.takePreread(ctx); ok {
+		if msg.used {
+			return 0, nil, false, NewAssociationError("INVALID_STATE",
+				"an operation performed concurrently has no further message to read")
+		}
+		msg.used = true
+		return msg.contextID, msg.data, msg.isCommand, nil
+	}
 	a.mu.Lock()
 	if a.state != StateAssociated {
 		a.mu.Unlock()
 		return 0, nil, false, NewAssociationError("INVALID_STATE", fmt.Sprintf("cannot receive data in state %s", a.state))
 	}
-	maxDataSet := a.maxDataSetSize
+	maxDataSet, boundName := a.dataSetBound()
 	// Anything read ahead is delivered before touching the connection, so a
 	// message queued by a cancel watcher reaches its real recipient in order.
 	if len(a.pending) > 0 {
@@ -693,10 +900,22 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 	var contextID byte
 	var isCommand bool
 
+	readCtx := ctx
 	for {
-		pdv, err := a.readFragment(ctx)
+		pdv, err := a.readFragment(readCtx)
 		if err != nil {
 			return 0, nil, false, err
+		}
+		if assembled == nil && readCtx.Value(idleInterruptKey{}) != nil {
+			// The cancel watcher's read may be stopped only between messages.
+			// Once a message has begun, the rest of it is read whole, within
+			// the read timeout; stopping between two of its PDUs would drop
+			// the fragments gathered, and the next reader would take the next
+			// fragment for the start of a message.
+			readCtx = wholeMessage(ctx)
+		}
+		if testHookFragmentGathered != nil {
+			testHookFragmentGathered()
 		}
 
 		// The fragments of one message share its context and its kind
@@ -724,11 +943,64 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 		}
 		if !isCommand && maxDataSet > 0 && int64(len(assembled)) > maxDataSet {
 			return 0, nil, false, a.abortReceive(ctx, abortInvalidPDUParameter,
-				fmt.Sprintf("data set over the %d bytes MaxDataSetSize allows", maxDataSet))
+				fmt.Sprintf("data set over the %d bytes %s allows", maxDataSet, boundName))
 		}
 
 		if pdv.IsLast {
 			return contextID, assembled, isCommand, nil
+		}
+	}
+}
+
+// discardDataSet reads the data set that follows a command on contextID and
+// keeps none of it, for a request refused before its data set is read: the
+// peer sends it all the same, and the next request begins after it. It is
+// read fragment by fragment, so a large one costs time, not memory, and it is
+// held to the same bound as a data set that is kept.
+func (a *Association) discardDataSet(ctx context.Context, contextID byte) error {
+	if msg, ok := a.takePreread(ctx); ok {
+		if msg.used {
+			return nil
+		}
+		msg.used = true
+		if msg.isCommand || msg.contextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		return nil
+	}
+	a.mu.Lock()
+	bound, boundName := a.dataSetBound()
+	if len(a.pending) > 0 {
+		// Read ahead whole by a watcher: already in memory, and now dropped.
+		msg := a.pending[0]
+		a.pending = a.pending[1:]
+		a.mu.Unlock()
+		if msg.isCommand || msg.contextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		return nil
+	}
+	a.mu.Unlock()
+
+	var read int64
+	for {
+		pdv, err := a.readFragment(ctx)
+		if err != nil {
+			return err
+		}
+		if pdv.IsCommand || pdv.PresentationContextID != contextID {
+			return a.abortReceive(ctx, abortUnexpectedPDUParameter,
+				"a command that announced a data set was followed by another message")
+		}
+		read += int64(len(pdv.Data))
+		if bound > 0 && read > bound {
+			return a.abortReceive(ctx, abortInvalidPDUParameter,
+				fmt.Sprintf("data set over the %d bytes %s allows", bound, boundName))
+		}
+		if pdv.IsLast {
+			return nil
 		}
 	}
 }
@@ -830,4 +1102,17 @@ func (a *Association) PushBack(contextID byte, data []byte, isCommand bool) {
 		data:      data,
 		isCommand: isCommand,
 	})
+}
+
+// testHookFragmentGathered, when set by a test, runs after each fragment of
+// a message is read.
+var testHookFragmentGathered func()
+
+// wholeMessage is ctx for reading the rest of a message the cancel watcher
+// has begun: not ended by the watcher's stop, and bounded by the read timeout
+// that the watcher's own wait leaves out.
+func wholeMessage(ctx context.Context) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithValue(ctx, idleInterruptKey{}, nil)
+	return context.WithValue(ctx, noReadTimeoutKey{}, nil)
 }

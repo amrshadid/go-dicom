@@ -1,7 +1,7 @@
 name: Documentation Site
 
 
-# The documentation site at https://amrshadid.github.io/go-dicom/, built with
+# The documentation site at https://go-dicom.shadid.dev/, built with
 # Fumadocs from website/, the pages in docs/ and CONFORMANCE.md. The command
 # and package reference is generated from the code at build time (the CLI's
 # -h output, the packages' documentation), so the build needs Go as well.
@@ -63,8 +63,6 @@ jobs:
 
       - name: Build
         working-directory: website
-        env:
-          NEXT_PUBLIC_BASE_PATH: /go-dicom
         run: npm run build
 
       - name: Upload the site

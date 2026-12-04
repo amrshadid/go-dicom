@@ -198,6 +198,12 @@ type ExtendedNegotiation struct {
 	AsyncOperations *AsynchronousOperationsWindow
 	RoleSelections  []SCPSCURoleSelection
 	UserIdentity    *UserIdentityNegotiation
+
+	// SOPClassExtended proposes service-class behaviors for SOP classes,
+	// such as relational queries for a C-FIND class
+	// (QueryExtendedNegotiation.Encode). What the acceptor agreed to is
+	// Association.AgreedSOPClassExtended.
+	SOPClassExtended []SOPClassExtendedNegotiation
 }
 
 // SOPClassExtendedNegotiation carries service-specific negotiation data.

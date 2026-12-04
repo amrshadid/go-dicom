@@ -1,7 +1,13 @@
 package matching
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/amrshadid/go-dicom/charset"
+	"github.com/amrshadid/go-dicom/config"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -17,13 +23,16 @@ import (
 // A key the candidate does not have is returned with no value, which is how
 // an SCP says it holds none for it. A sequence key with an item is
 // answered with the candidate's items that match that item, each holding the
-// keys the item asks for; a sequence key with no item, with the candidate's
-// sequence whole. A sequence the candidate does not have is returned with no
-// items.
+// keys the item asks for; a sequence key with no item, or with one empty
+// item, with the candidate's sequence whole: an empty item asks for every
+// attribute of the item (PS3.4 C.2.2.2.6, K.2.2.1.2), as the worklist query
+// dcmtk ships as its example does. A sequence the candidate does not have is
+// returned with no items.
 //
 // Text is returned as UTF-8, and Specific Character Set is ISO_IR 192 when
 // any of it is outside ASCII, absent when none is: a query's Specific
-// Character Set says how the query is written and is not returned.
+// Character Set says how the query is written and is not returned. With
+// Options.AnswerCharacterSet the text is written in that set instead.
 func Response(query, candidate *dataset.Dataset, opts Options) (*dataset.Dataset, error) {
 	if query == nil {
 		return nil, errors.New("matching: the query is nil")
@@ -35,8 +44,84 @@ func Response(query, candidate *dataset.Dataset, opts Options) (*dataset.Dataset
 	if err != nil {
 		return nil, err
 	}
+	if opts.AnswerCharacterSet != nil {
+		if attrmatch.HoldsNonASCII(answer) {
+			if err := encodeAnswer(answer, opts.AnswerCharacterSet); err != nil {
+				return nil, err
+			}
+			_ = answer.Add(dataelem.NewDataElement(attrmatch.TagSpecificCharacterSet, dataelem.CS,
+				strings.Join(opts.AnswerCharacterSet, `\`)))
+		}
+		return answer, nil
+	}
 	attrmatch.DeclareCharacterSet(answer)
 	return answer, nil
+}
+
+// CharacterSetError is an answer Response could not write in
+// Options.AnswerCharacterSet: a value of Tag has a character the set does not
+// hold. It names the attribute and not the value.
+type CharacterSetError struct {
+	Tag          tag.Tag
+	CharacterSet []string
+}
+
+func (e *CharacterSetError) Error() string {
+	return fmt.Sprintf("matching: a value of %s cannot be written in %s", e.Tag, strings.Join(e.CharacterSet, `\`))
+}
+
+// encodeAnswer writes every text value of an answer, UTF-8 as Response
+// builds it, in the character set given, in place.
+func encodeAnswer(ds *dataset.Dataset, characterSet []string) error {
+	encodings, err := charset.ConvertEncodings(characterSet)
+	if err != nil {
+		return fmt.Errorf("matching: AnswerCharacterSet %q: %w", characterSet, err)
+	}
+	ctx := config.WithWritingValidationMode(context.Background(), config.RAISE)
+	return encodeText(ctx, ds, encodings, characterSet)
+}
+
+func encodeText(ctx context.Context, ds *dataset.Dataset, encodings, characterSet []string) error {
+	for _, elem := range ds.GetAll() {
+		t, ok := elem.Tag()
+		if !ok {
+			continue
+		}
+		if seq, ok := elem.GetValue().(*sequence.Sequence); ok {
+			for i := 0; i < seq.Length(); i++ {
+				if item, err := seq.Get(i); err == nil {
+					if itemDS, ok := item.(*dataset.Dataset); ok {
+						if err := encodeText(ctx, itemDS, encodings, characterSet); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			continue
+		}
+		vr := keyVR(elem, t)
+		text, isText := elem.GetValue().(string)
+		if !isText || !dataelem.IsCharacterSetVR(vr) || isASCII(text) {
+			continue
+		}
+		encoded, err := charset.EncodeStringWithContext(ctx, text, encodings)
+		if err != nil {
+			return &CharacterSetError{Tag: t, CharacterSet: append([]string(nil), characterSet...)}
+		}
+		if err := ds.Add(dataelem.NewDataElement(t, vr, encoded)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // respond answers one level: the query or a sequence key's item, against the
@@ -87,6 +172,10 @@ func respondSequence(queryElem *dataelem.DataElement, t tag.Tag, candidate *data
 	}
 
 	item, hasItem := queryItem(queryElem)
+	if hasItem && !holdsKeys(item) {
+		// An empty item asks for the whole item, as no item does.
+		hasItem = false
+	}
 	var itemID *Identifier
 	if hasItem {
 		itemID = compile(item, t, queryEncodings, opts)
@@ -120,6 +209,16 @@ func respondSequence(queryElem *dataelem.DataElement, t tag.Tag, candidate *data
 		}
 	}
 	return dataelem.NewDataElement(t, dataelem.SQ, answered), nil
+}
+
+// holdsKeys reports whether a query item has any element that can be a key.
+func holdsKeys(item *dataset.Dataset) bool {
+	for _, elem := range item.GetAll() {
+		if t, ok := elem.Tag(); ok && isKey(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // copyElement returns a candidate's element for an answer: text decoded to

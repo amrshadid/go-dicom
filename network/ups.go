@@ -133,7 +133,7 @@ type UPSHandler struct {
 // HandleNCreate creates a procedure step.
 func (h *UPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*NCreateResponse, error) {
 	if h.Store == nil {
-		return &NCreateResponse{Status: StatusUnableToProcess}, nil
+		return &NCreateResponse{Status: StatusProcessingFailure}, nil
 	}
 	if req.DataSet == nil {
 		return &NCreateResponse{Status: StatusMissingAttribute}, nil
@@ -185,7 +185,7 @@ func (h *UPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*N
 // rules attached.
 func (h *UPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetResponse, error) {
 	if h.Store == nil {
-		return &NSetResponse{Status: StatusUnableToProcess}, nil
+		return &NSetResponse{Status: StatusProcessingFailure}, nil
 	}
 
 	step, found, err := h.Store.FindUPS(ctx, req.RequestedSOPInstance)
@@ -234,7 +234,7 @@ func (h *UPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetRes
 // HandleNGet returns a procedure step's attributes.
 func (h *UPSHandler) HandleNGet(ctx context.Context, req *NGetRequest) (*NGetResponse, error) {
 	if h.Store == nil {
-		return &NGetResponse{Status: StatusUnableToProcess}, nil
+		return &NGetResponse{Status: StatusProcessingFailure}, nil
 	}
 
 	step, found, err := h.Store.FindUPS(ctx, req.RequestedSOPInstance)
@@ -250,7 +250,7 @@ func (h *UPSHandler) HandleNGet(ctx context.Context, req *NGetRequest) (*NGetRes
 // HandleNAction changes a step's state or requests its cancellation.
 func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*NActionResponse, error) {
 	if h.Store == nil {
-		return &NActionResponse{Status: StatusUnableToProcess}, nil
+		return &NActionResponse{Status: StatusProcessingFailure}, nil
 	}
 
 	switch req.ActionTypeID {

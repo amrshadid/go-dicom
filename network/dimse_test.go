@@ -1,6 +1,7 @@
 package network
 
 import (
+	"encoding/binary"
 	"testing"
 )
 
@@ -193,5 +194,43 @@ func TestBuildCFindRSP(t *testing.T) {
 	ds2 := BuildCFindRSP(25, StudyRootQueryRetrieveFind, StatusSuccess, false)
 	if HasDataSet(ds2) {
 		t.Error("Final C-FIND-RSP should not have dataset")
+	}
+}
+
+// TestCommandElementsAreEncodedInTagOrder covers an element added after the
+// builder: an Error Comment (0000,0902) added to a C-MOVE failure response
+// after its sub-operation counts (0000,1021-1023). PS3.5 7.1 and PS3.7 6.3.1
+// want ascending order, and dcmtk's movescu warns when it is not.
+func TestCommandElementsAreEncodedInTagOrder(t *testing.T) {
+	rsp := BuildCMoveRSP(1, StudyRootQueryRetrieveMove, 0xA801, 0, 0, 0, 0)
+	addErrorComment(rsp, "move destination unknown")
+
+	encoded, err := EncodeCommandDataset(rsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tags []uint32
+	for pos := 0; pos+8 <= len(encoded); {
+		group := binary.LittleEndian.Uint16(encoded[pos:])
+		element := binary.LittleEndian.Uint16(encoded[pos+2:])
+		length := int(binary.LittleEndian.Uint32(encoded[pos+4:]))
+		tags = append(tags, uint32(group)<<16|uint32(element))
+		pos += 8 + length
+	}
+	if len(tags) == 0 || tags[0] != 0 {
+		t.Fatalf("the first element is not Command Group Length: %08X", tags)
+	}
+	for i := 1; i < len(tags); i++ {
+		if tags[i] <= tags[i-1] {
+			t.Fatalf("(%04X,%04X) follows (%04X,%04X): %08X",
+				tags[i]>>16, tags[i]&0xFFFF, tags[i-1]>>16, tags[i-1]&0xFFFF, tags)
+		}
+	}
+	found := false
+	for _, tg := range tags {
+		found = found || tg == 0x00000902
+	}
+	if !found {
+		t.Fatalf("no Error Comment in %08X", tags)
 	}
 }

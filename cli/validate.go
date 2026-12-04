@@ -113,19 +113,21 @@ func validateFile(path string) (*validate.Report, error) {
 // data set has none, which is then reported as missing like any other Type 1
 // attribute.
 //
-// A deflated file is read whole: its values are in the inflated bytes, not in
-// the file as written (PS3.5 A.5).
+// A deflated file is read the same way: its values are in the inflated bytes
+// (PS3.5 A.5), which the read counts without holding.
 func checkFile(path string, skipBulk bool) (*validate.Report, error) {
 	df, err := readForValidation(path, skipBulk)
 	if err != nil {
 		return nil, err
 	}
-	if df.Deflated && skipBulk {
-		return checkFile(path, false)
-	}
 	ds := df.GetDataset()
 	if skipBulk {
-		if ds, err = df.GetDatasetWithValuesInFile(); err != nil {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		if ds, _, err = df.GetDatasetWithValuesIn(f); err != nil {
 			return nil, err
 		}
 	}
@@ -183,6 +185,10 @@ USAGE:
   the IOD requires is there for every frame, none is in both or where the
   table forbids it, and each is checked like a module.
 
+  Each overlay group (6000 to 601E, even) is checked against the Overlay
+  Plane module on its own, and what it lacks is reported by its tag in that
+  group: an overlay with no Overlay Rows is an error for (6002,0010).
+
   The rules are generated from the standard (the edition is printed), not
   written by hand. Pixel Data and other bulk values are left in the file:
   their presence and length are checked, not their bytes.
@@ -210,9 +216,8 @@ USAGE:
 
 NOT CHECKED:
   A condition PS3.3 states in prose is reported as "not checked", never
-  passed. Also not checked: attributes of repeating groups such as
-  (60xx,eeee), context groups (PS3.16), rules that tie one attribute to
-  another, and attributes the IOD does not name.
+  passed. Also not checked: context groups (PS3.16), rules that tie one
+  attribute to another, and attributes the IOD does not name.
 
 OPTIONS:
   --json       Print the findings as JSON

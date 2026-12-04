@@ -8,14 +8,14 @@ import (
 // decoded inline by Decompressor implementations in this package.
 //
 // "External" is historical: it once meant CGO bindings to C libraries, which
-// this module has never contained. What it means now is substitutable. JPEG-LS
-// and lossless JPEG are seeded with this package's own pure-Go decoders and work
-// out of the box; JPEG 2000 starts empty and needs one supplied. Any of the
-// three can be replaced with RegisterExternalDecoder.
+// this module has never contained. What it means now is substitutable. All
+// three are seeded with this package's own pure-Go decoders and work out of the
+// box, and any of them can be replaced with RegisterExternalDecoder.
 type ExternalDecoderRegistry struct {
 	jpegLSDecoder       Decompressor
 	jpeg2000Decoder     Decompressor
 	jpegLosslessDecoder Decompressor
+	jpegXLDecoder       Decompressor
 }
 
 var externalRegistry *ExternalDecoderRegistry
@@ -30,18 +30,15 @@ func GetExternalRegistry() *ExternalDecoderRegistry {
 }
 
 // initializeExternalDecoders seeds the registry with the decoders this package
-// implements, so that JPEG-LS and lossless JPEG pixel data decodes without the
-// caller registering anything.
-//
-// A nil entry means no decoder is bundled for that codec, which today is JPEG
-// 2000 alone. GetExternalDecoder reports it with errNoDecoder, and
-// RegisterExternalDecoder is how a caller fills it in.
+// implements, so that JPEG-LS, lossless JPEG and JPEG 2000 pixel data decodes
+// without the caller registering anything.
 func initializeExternalDecoders() {
 	registry := GetExternalRegistry()
 
 	registry.jpegLSDecoder = defaultJPEGLSDecoder()
 	registry.jpeg2000Decoder = defaultJPEG2000Decoder()
 	registry.jpegLosslessDecoder = defaultJPEGLosslessDecoder()
+	registry.jpegXLDecoder = NewJPEGXLDecompressor()
 }
 
 // RegisterExternalDecoder registers an external decoder
@@ -63,6 +60,9 @@ func (reg *ExternalDecoderRegistry) RegisterExternalDecoder(compressionType Comp
 		return nil
 	case JPEG_LOSSLESS:
 		reg.jpegLosslessDecoder = decoder
+		return nil
+	case JPEG_XL:
+		reg.jpegXLDecoder = decoder
 		return nil
 	default:
 		return fmt.Errorf("unsupported external compression type: %s", compressionType)
@@ -89,6 +89,12 @@ func (reg *ExternalDecoderRegistry) GetExternalDecoder(compressionType Compressi
 			return nil, errNoDecoder(JPEG_LOSSLESS)
 		}
 		return reg.jpegLosslessDecoder, nil
+
+	case JPEG_XL:
+		if reg.jpegXLDecoder == nil {
+			return nil, errNoDecoder(JPEG_XL)
+		}
+		return reg.jpegXLDecoder, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported external compression type: %s", compressionType)
@@ -359,7 +365,8 @@ the 9/7 filter is defined in real arithmetic and ISO 15444-4 grades a decoder on
 how close it comes rather than on equality.
 
 What is refused, rather than guessed at, is a feature no decoder here
-implements, packed packet headers among them, and a subsampled component in a
+implements, such as a Part 2 extension other than Annex J's multiple
+component transformations, and a subsampled component in a
 DICOM frame, which no Photometric Interpretation PS3.5 8.2.4 allows describes.
 Each is refused by name.
 

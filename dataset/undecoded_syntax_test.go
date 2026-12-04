@@ -9,19 +9,21 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
-// A file in JPEG XL is read and carried, and its pixel data is not decoded. It
+// A file in a transfer syntax with encapsulated pixel data and no decoder
+// here is read and carried, and its pixel data is not decoded. Such a file
 // used to be taken for native: the fragments were read as samples, and every
-// refusal was a count of bytes ("the pixel data holds 4330 bytes and the image
-// needs 8192") that named neither the syntax nor the reason. High-Throughput
-// JPEG 2000 was refused the same way until it had a decoder; see
-// htj2k_test.go.
+// refusal was a count of bytes ("the pixel data holds 4330 bytes and the
+// image needs 8192") that named neither the syntax nor the reason.
+// High-Throughput JPEG 2000, JPEG XL and JPEG 2000 Part 2 were refused the
+// same way until they had decoders; see htj2k_test.go, jpegxl_test.go
+// (whose frames in the HLG transfer function are still refused) and
+// compress_jpeg2000_part2_test.go. The video syntaxes are what is left.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
 var undecodedSyntaxes = map[string]string{
-	"1.2.840.10008.1.2.4.110": "JPEG XL Lossless",
-	"1.2.840.10008.1.2.4.111": "JPEG XL JPEG Recompression",
-	"1.2.840.10008.1.2.4.112": "JPEG XL",
+	"1.2.840.10008.1.2.4.100": "MPEG2 Main Profile / Main Level",
+	"1.2.840.10008.1.2.4.102": "MPEG-4 AVC/H.264 High Profile / Level 4.1",
 }
 
 // encapsulatedImage is a one-row 8-bit image of four pixels whose Pixel Data
@@ -40,7 +42,7 @@ func encapsulatedImage(syntax string) *dataset.Dataset {
 }
 
 // TestUndecodedSyntaxIsRefusedByName: rendering, reading the samples,
-// decompressing and redacting each refuse a JPEG XL image with the
+// decompressing and redacting each refuse an image in such a syntax with the
 // syntax's name and UID, and the data set is left as it was.
 func TestUndecodedSyntaxIsRefusedByName(t *testing.T) {
 	for syntax, name := range undecodedSyntaxes {
@@ -76,7 +78,7 @@ func TestUndecodedSyntaxIsRefusedByName(t *testing.T) {
 // pixel data that is fragments is refused.
 func TestUnknownSyntaxWithNativePixelsStillDecodes(t *testing.T) {
 	ds := picture{allocated: 8, stored: 8, photometric: "MONOCHROME2", px: []byte{0, 85, 170, 255}}.dataset()
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.110")
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.100")
 	if got := grays(t, ds, nil); !sameLevels(got, []uint8{0, 85, 170, 255}) {
 		t.Errorf("levels %v", got)
 	}

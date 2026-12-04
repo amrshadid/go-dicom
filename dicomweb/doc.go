@@ -36,11 +36,39 @@
 // [Client.RetrieveMetadata] returns the instances without their pixel data,
 // which is how a study is examined without downloading it.
 //
+// # Frames, rendered pictures and bulk data
+//
+// [Client.RetrieveFrames] retrieves frames of an instance by number, in the
+// order asked, each a [MediaPart] whose MediaType and TransferSyntax say what
+// its bytes are. [FrameOptions] asks for them uncompressed (the default),
+// as stored (TransferSyntax "*"), or in a compressed type such as image/jpeg
+// or image/jls:
+//
+//	frames, err := client.RetrieveFrames(ctx, study, series, instance, []int{1, 2},
+//		dicomweb.FrameOptions{})
+//
+// [Client.RetrieveRendered] retrieves a study, a series, an instance or
+// frames drawn as pictures, image/jpeg unless [RenderedOptions] names
+// another, with its window, viewport and quality; [Client.RetrieveThumbnail]
+// one small picture that stands for the resource.
+//
+// Metadata names each value it leaves out by a BulkDataURI.
+// [Client.RetrieveBulkData] retrieves one, and
+// [Client.RetrieveMetadataWithBulkData] retrieves metadata and every value
+// it names and puts each in its element, so each data set is the instance
+// whole, its Pixel Data uncompressed. A BulkDataURI is fetched only from the
+// service's own host, since the request carries the client's credentials.
+//
 // # Storing
 //
 // [Client.Store] sends Part 10 files, and [Client.StoreDatasets] data sets.
 // A server answers for each instance, and may keep some and refuse others:
 // the [StoreResult] says which, and why.
+//
+// [Client.StoreStream] sends instances that are not in memory: it is given a
+// function that returns each instance's Part 10 bytes as a reader, and writes
+// the request body through a pipe as they are read, so memory does not grow
+// with the study. The body goes out chunked, one part for each reader.
 //
 // # Limits
 //
@@ -49,9 +77,9 @@
 // an error. A status the request did not want is a [*StatusError], which
 // carries the start of the server's explanation.
 //
-// The client asks for DICOM files and DICOM JSON. Retrieving frames, rendered
-// images and bulk data on their own, the XML encoding and worklists (UPS-RS)
-// are not implemented.
+// The parts of a multipart response are read together within that bound,
+// whatever their number. The XML encoding and worklists (UPS-RS) are not
+// implemented.
 //
 // # Serving
 //
@@ -78,10 +106,14 @@
 // type="application/dicom". With transfer-syntax=*, or a request that
 // accepts anything, each instance is the file the archive holds, byte for
 // byte. A request that names no transfer syntax asks for Explicit VR Little
-// Endian, and an instance held compressed is decoded for it. Any other
-// syntax is served only to the instances already in it. /metadata returns
-// the instances as DICOM JSON with Pixel Data and other bulk values named
-// and not carried.
+// Endian, and an instance held compressed is decoded for it. Another native
+// syntax, or a lossless compressed one the library codes, is made with
+// dataset.Dataset.Transcode; a lossy syntax is served only to the instances
+// already in it, since a lossy copy would need a new SOP Instance UID, and
+// an instance held lossy is not coded again into a compressed syntax.
+// [ChooseInstances] makes the same choice for a server of one's own.
+// /metadata returns the instances as DICOM JSON with Pixel Data and other
+// bulk values named and not carried.
 //
 // Frames of an instance, …/instances/{instance}/frames/1,2, come one part a
 // frame in the order asked. A request that says nothing gets them
@@ -118,9 +150,13 @@
 // parameters are applied. iccprofile=yes embeds the instance's own ICC
 // profile (Dataset.ICCProfile) in the PNG or JPEG, the pixels unchanged,
 // and a Warning says so when there is none to embed; no, or no parameter,
-// embeds none. What is not done, a flipped viewport region or a picture
-// converted into a named color space (iccprofile=srgb and the others), is
-// refused with 400, and a study or a series rendered whole with 501. With no window given and none in the image, a frame is drawn
+// embeds none. iccprofile=srgb, adobergb, rommrgb or displayp3 converts the
+// pixels from the instance's profile into that color space and embeds its
+// profile (RenderOptions.ColorSpace); an instance without a profile is
+// taken to be sRGB. What is not done, a flipped viewport region or a
+// conversion through a profile that cannot be applied, one of lookup
+// tables or a malformed one, is refused with 400 saying why, and a study
+// or a series rendered whole with 501. With no window given and none in the image, a frame is drawn
 // over the range its Bits Stored can hold, the identity VOI LUT of PS3.3
 // C.11.2.1.2.2, so every frame of an image is on one scale.
 //
