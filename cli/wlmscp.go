@@ -37,6 +37,7 @@ type WLMSCPCommand struct {
 	allow   allowFlag
 	aeTitle string
 	port    int
+	bind    string
 	dir     string
 }
 
@@ -51,6 +52,7 @@ func (c *WLMSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.allow.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "WLMSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
+	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.dir, "dir", "",
 		"Directory of worklist files, one entry per file whatever its name, with File Meta "+
 			"Information or without (dcmtk's wlistdb/OFFIS is one), read again at every query so a "+
@@ -97,11 +99,12 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	}
 
 	scp := network.NewSCP(network.SCPConfig{
-		TLS:     tlsCfg,
-		Events:  events,
-		AETitle: c.aeTitle,
-		Port:    c.port,
-		Admit:   c.allow.admission(printRefusal),
+		TLS:         tlsCfg,
+		Events:      events,
+		AETitle:     c.aeTitle,
+		Port:        c.port,
+		BindAddress: bindHost(c.bind),
+		Admit:       c.allow.admission(printRefusal),
 	})
 	scp.SetHandler(&network.WorklistHandler{
 		OnWorklist: func(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
@@ -130,6 +133,7 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	fmt.Printf("Starting DICOM Modality Worklist SCP\n")
 	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
 	fmt.Printf("  Port:      %d\n", c.port)
+	printBind("Address:   ", c.bind)
 	fmt.Printf("  Worklist:  %s (%d entries)\n", c.dir, len(entries))
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:     %s\n", allowed)
