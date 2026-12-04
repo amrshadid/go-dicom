@@ -1,9 +1,9 @@
 package compress_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -114,23 +114,28 @@ func TestJPEGExtended12BitDecodes(t *testing.T) {
 	}
 }
 
-// TestJPEGExtendedRejectsAPartialSpectrumScan covers a stream that says it is
-// sequential and is not.
+// TestJPEGExtendedIgnoresTheScanSpectrumOfASequentialFrame covers a sequential
+// frame whose scan header says it codes coefficients 0..0.
 //
-// pydicom's JPEG-lossy.dcm carries a frame whose scan header declares Se of 0
-// where a sequential frame must declare 63 — it codes the DC coefficient alone,
-// which is the progressive structure. Decoding it as sequential would return a
-// full-size image built from one coefficient per block: a recognizable, blocky,
-// entirely wrong picture. libjpeg refuses it for the same reason, which is why
-// pydicom cannot read that file either.
-func TestJPEGExtendedRejectsAPartialSpectrumScan(t *testing.T) {
+// The fixture is the frame of pydicom's JPEG-lossy.dcm. It is the frame of
+// JPGExtended.dcm with one byte changed: the scan's Se reads 0 instead of 63,
+// while the entropy data still codes all 64 coefficients. T.81 B.2.3 fixes a
+// sequential scan's Ss, Se, Ah and Al at 0, 63, 0 and 0, and libjpeg (dcmtk's
+// dcmdjpeg) warns and decodes it so. The decode must therefore be exactly that
+// of the unchanged frame.
+func TestJPEGExtendedIgnoresTheScanSpectrumOfASequentialFrame(t *testing.T) {
 	stream := readExtendedFixture(t, "mono_extended_12bit_badscan.jpg")
+	intact := readExtendedFixture(t, "mono_extended_12bit.jpg")
 
 	got, err := compress.NewJPEGDecompressor().Decompress(stream)
-	if err == nil {
-		t.Fatalf("a scan covering coefficients 0..0 decoded to %d bytes", len(got))
+	if err != nil {
+		t.Fatalf("a sequential frame whose scan says Se=0 failed to decode: %v", err)
 	}
-	if !strings.Contains(err.Error(), "0..0") {
-		t.Errorf("the error does not say which coefficients the scan covers: %v", err)
+	want, err := compress.NewJPEGDecompressor().Decompress(intact)
+	if err != nil {
+		t.Fatalf("the intact frame failed to decode: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("the frame decoded to %d bytes that differ from the intact frame's %d", len(got), len(want))
 	}
 }

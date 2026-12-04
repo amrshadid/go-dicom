@@ -675,6 +675,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectBurnedInText` renders a frame at a time too.
 
 ### Fixed
+- **A sequential JPEG scan whose header names a partial spectrum decodes.**
+  pydicom's `JPEG-lossy.dcm` (JPEG Extended, 12-bit) says Se=0 in its scan
+  header while its data codes all 64 coefficients; the 12-bit decoder refused
+  it. T.81 fixes a sequential scan's Ss, Se, Ah and Al at 0, 63, 0 and 0, and
+  libjpeg (dcmtk's `dcmdjpeg`) warns and decodes it so; the decoder now reads
+  them so too. The file decodes within one level of dcmtk. Progressive frames
+  are refused as before.
 
 - **Frames of a video are refused typed:** `FrameReader` and `FrameRanges`
   refuse MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265 with
