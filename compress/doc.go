@@ -68,16 +68,23 @@
 //
 // Access encapsulated data efficiently:
 //
-//	// Sequential fragment access using channels
-//	for fragment := range compress.GenerateFragments(reader, "<") {
-//		fmt.Printf("Fragment length: %d\n", len(fragment.Data))
+//	// Sequential fragment access using channels: the fragments, then at
+//	// most one error once they are done
+//	fragments, errs := compress.GenerateFragments(reader, "<")
+//	for fragment := range fragments {
+//		fmt.Printf("Fragment length: %d\n", len(fragment))
+//	}
+//	if err := <-errs; err != nil {
+//		log.Fatal(err)
 //	}
 //
 //	// Access complete frames (multiple fragments combined)
-//	for frame := range compress.GenerateFrames(reader, 1, "<") {
-//		// Process frame
-//		compressedPixels := frame.Data
-//		fmt.Printf("Frame %d: %d bytes\n", frame.Index, len(compressedPixels))
+//	frames, errs := compress.GenerateFrames(reader, numberOfFrames, "<")
+//	for frame := range frames {
+//		fmt.Printf("Frame: %d bytes\n", len(frame))
+//	}
+//	if err := <-errs; err != nil {
+//		log.Fatal(err)
 //	}
 //
 //	// Random access to specific frame
@@ -129,17 +136,17 @@
 // Generate encapsulated pixel data:
 //
 //	// Create encapsulated buffer from compressed frames
-//	frames := [][]byte{frame1, frame2, frame3}
+//	frames := []io.ReadSeeker{bytes.NewReader(frame1), bytes.NewReader(frame2)}
 //	buffer, err := compress.EncapsulateBuffer(frames, true) // include BOT
 //	if err != nil {
 //		log.Fatal(err)
 //	}
 //
 //	// Get encapsulated bytes
-//	encapsulatedData := buffer.Read(make([]byte, buffer.Length()))
+//	encapsulatedData, err := io.ReadAll(buffer)
 //
 //	// Generate encapsulated data with custom fragmentation
-//	encapsulated := compress.EncapsulateFrames(frames, 2, true) // 2 fragments per frame
+//	encapsulated, err := compress.EncapsulateFrames([][]byte{frame1, frame2}, 2, true) // 2 fragments per frame
 //
 // # Supported Compression Types
 //
@@ -327,9 +334,10 @@
 //
 // ## External Decoder Registry
 //
-// Holds the substitutable decoder for each of JPEG-LS, lossless JPEG and JPEG
-// 2000. "External" is historical and does not mean CGO: the first two are seeded
-// with this package's pure-Go decoders, and only JPEG 2000 starts empty.
+// Holds the substitutable decoder for each of JPEG-LS, lossless JPEG, JPEG
+// 2000 and JPEG XL. "External" is historical and does not mean CGO: all four
+// are seeded with this package's own decoders, and none starts empty; a
+// decoder registered for one of them replaces the seeded one.
 //
 //	// Get singleton external registry
 //	extRegistry := compress.GetExternalRegistry()
@@ -347,8 +355,8 @@
 // Efficient lazy-loading buffer for encapsulated data:
 //
 //	// Create from multiple frames
-//	frames := [][]byte{frame1, frame2, frame3}
-//	buffer := compress.EncapsulateBuffer(frames, true) // include BOT
+//	frames := []io.ReadSeeker{bytes.NewReader(frame1), bytes.NewReader(frame2)}
+//	buffer, err := compress.EncapsulateBuffer(frames, true) // include BOT
 //
 //	// Read sequentially
 //	data := make([]byte, 1024)
@@ -361,10 +369,9 @@
 //	offsets := buffer.Offsets()
 //	lengths := buffer.Lengths()
 //
-//	// Extended tables for large data
-//	buffer := compress.EncapsulateExtendedBuffer(frames)
-//	extOffsets := buffer.ExtendedOffsets()
-//	extLengths := buffer.ExtendedLengths()
+//	// Extended tables for large data: the buffer, with no Basic Offset
+//	// Table, and the Extended Offset Table and its lengths
+//	buffer, extOffsets, extLengths, err := compress.EncapsulateExtendedBuffer(frames)
 //
 // # Utility Functions
 //
@@ -420,27 +427,25 @@
 //
 // ## Pattern 1: Decompress from DICOM File
 //
-// Read encapsulated pixel data from a DICOM file and decompress:
+// Read a DICOM file and decode its pixel data, whatever syntax it is in. The
+// data set picks the decoder from its transfer syntax:
 //
-//	file, _ := os.Open("medical.dcm")
-//	reader := filereader.NewDCMFileReader(file)
-//
-//	// Read file meta to detect compression
-//	metaInfo, _ := reader.ReadFileMetaInfo()
-//
-//	// Determine decompressor from transfer syntax
-//	decompressor := getDecompressorForTransferSyntax(metaInfo.TransferSyntaxUID)
-//
-//	// Read encapsulated pixel data
-//	dataset := dataset.NewDataset()
-//	// ... read elements ...
-//	pixelDataElem := dataset.GetElement(0x7FE00010)
-//
-//	// Parse and decompress frames
-//	for frame := range compress.GenerateFrames(pixelDataElem.Value, numFrames, "<") {
-//		pixels, _ := decompressor.Decompress(frame.Data, width, height, bits)
-//		// Process pixels
+//	file, err := os.Open("medical.dcm")
+//	if err != nil {
+//		log.Fatal(err)
 //	}
+//	defer file.Close()
+//	df, err := filereader.ReadDICOMFile(filebase.NewFileReader(file))
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	ds := df.GetDataset()
+//
+//	// The samples of every frame, pixel by pixel, little endian
+//	pixels, err := ds.DecodedPixelData()
+//
+//	// Or the data set itself rewritten as native pixel data
+//	err = ds.DecompressInPlace()
 //
 // ## Pattern 2: Generate Encapsulated Data
 //
@@ -467,8 +472,8 @@
 // Access specific frames without parsing the entire dataset:
 //
 //	// Get frame 5 without reading frames 0-4
-//	frame, _ := compress.GetFrame(encapsulatedData, 5, 100, "<")
-//	pixels, _ := decompressor.Decompress(frame.Data, width, height, bits)
+//	frame, _ := compress.GetFrame(bytes.NewReader(encapsulatedData), 5, 100, "<")
+//	pixels, _ := decompressor.Decompress(frame, width, height, bits)
 //
 // # Performance Characteristics
 //
@@ -501,12 +506,10 @@
 //
 // # Testing
 //
-// The package includes comprehensive tests:
-//   - 94 test cases covering all major functions
-//   - 100% test pass rate
-//   - Testing encapsulation parsing, decompression, compression, and utilities
-//   - Thread safety verified with concurrent access tests
-//   - Edge cases and error conditions tested
+// The package's tests cover encapsulation parsing, every decoder and coder
+// (against pydicom's, dcmtk's and OpenJPEG's test files where those are
+// installed), the utilities, concurrent access, and edge cases and error
+// conditions.
 //
 // # Related Packages
 //
