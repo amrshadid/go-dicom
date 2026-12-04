@@ -28,11 +28,15 @@
 //   - [CleanDescriptorsProfile] — also cleans free-text description fields,
 //     which carry identity in practice even though their definition does not
 //     require it.
-//   - [CleanGraphicsProfile] — also removes graphic annotation that may contain
-//     burned-in identity.
+//   - [CleanGraphicsProfile] — records the Clean Graphics Option (113103) in
+//     the de-identification method; it changes no attribute itself. Remove
+//     graphic annotation that may carry identity (Graphic Annotation Sequence,
+//     overlays) with [Anonymizer.SetCustomAction], and burned-in text with
+//     [Anonymizer.CleanPixelData].
 //   - [CleanStructuredContentProfile] — also cleans structured report content.
-//   - [RetainLongFullDatesProfile] — keeps full dates rather than reducing them
-//     to a year. Required where the interval between studies matters.
+//   - [RetainLongFullDatesProfile] — keeps Study Date and Study Time as they
+//     are, where the interval between studies matters; every other date and
+//     time follows the Basic Profile. Keep more with [Anonymizer.SetCustomAction].
 //   - [RetainPatientCharsProfile] — keeps age, sex, size, and weight, often
 //     needed for dosimetry or normalization.
 //   - [RetainDeviceIdentProfile] — keeps device identity, for studies analyzing
@@ -135,15 +139,16 @@
 //
 // # Templates
 //
-// A [Template] supplies the replacement values used by [ActionReplace] and
-// [ActionDummy] — patient name, ID, dates, institution. Set one to make output
-// deterministic across runs, or to make anonymized data recognizable in a test
-// corpus.
+// A [Template] is a named set of per-tag actions, kept to reuse a
+// configuration. It holds actions, not values: [ActionReplace] writes
+// "ANONYMOUS" for Patient's Name, a random ID for Patient ID and "ANONYMIZED"
+// elsewhere, and [ActionDummy] a fixed value for the VR (19000101 for a date).
+// [Anonymizer.SetTemplate] adds a template's actions under those already set
+// with [Anonymizer.SetCustomAction]; [Anonymizer.ApplyTemplate] replaces them.
 //
-//	a.SetTemplate(&anonymize.Template{
-//		PatientName: "ANON^SUBJECT-014",
-//		PatientID:   "STUDY-014",
-//	})
+//	tmpl := anonymize.NewTemplate("research", "keep the study date")
+//	tmpl.SetAction(tag.New(0x0008, 0x0020), anonymize.ActionKeep) // Study Date
+//	a.SetTemplate(tmpl)
 //
 // # What this package cannot reach
 //
