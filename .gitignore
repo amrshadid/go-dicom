@@ -251,6 +251,8 @@ docker-compose.override.yml
 node_modules/
 package-lock.json
 yarn.lock
+# The documentation site pins its dependencies; CI installs them with npm ci.
+!website/package-lock.json
 
 # Python virtual environments
 venv/
