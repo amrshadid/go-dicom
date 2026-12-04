@@ -1,0 +1,76 @@
+name: Documentation Site
+
+
+# The documentation site at https://amrshadid.github.io/go-dicom/, built with
+# Fumadocs from website/ and the guides in docs/.
+#
+# A push to main publishes it, so the site describes the released library.
+# A pull request that touches the site or the guides builds it without
+# publishing, so a broken page is found before it reaches main. Started by
+# hand, it builds and publishes the branch it is started on; GitHub Pages'
+# environment decides which branches may publish.
+#
+# It is kept apart from Tests and Quality Checks: the site is Node, not Go,
+# and nothing in the library's checks depends on it.
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'website/**', 'docs/**', '.github/workflows/docs-site.yml' ]
+  pull_request:
+    paths: [ 'website/**', 'docs/**', '.github/workflows/docs-site.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time; a newer one replaces a waiting one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        working-directory: website
+        env:
+          NEXT_PUBLIC_BASE_PATH: /go-dicom
+        run: npm run build
+
+      - name: Upload the site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/out
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
