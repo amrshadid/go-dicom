@@ -40,7 +40,7 @@ func (de *DataElement) ValidateWithConfig(isReading bool) error {
 			return err
 		case config.WARN:
 			// Log warning
-			config.Logger.Warn("DataElement validation warning", "error", err.Error(), "tag", de.getTagString())
+			config.GetLogger().Warn("DataElement validation warning", "error", err.Error(), "tag", de.getTagString())
 			return nil
 		case config.IGNORE:
 			return nil
