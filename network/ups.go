@@ -231,7 +231,8 @@ func (h *UPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetRes
 	return &NSetResponse{Status: StatusSuccess}, nil
 }
 
-// HandleNGet returns a procedure step's attributes.
+// HandleNGet returns a procedure step's attributes: those the request's
+// Attribute Identifier List names, or every one when it names none.
 func (h *UPSHandler) HandleNGet(ctx context.Context, req *NGetRequest) (*NGetResponse, error) {
 	if h.Store == nil {
 		return &NGetResponse{Status: StatusProcessingFailure}, nil
@@ -244,7 +245,27 @@ func (h *UPSHandler) HandleNGet(ctx context.Context, req *NGetRequest) (*NGetRes
 	if !found {
 		return &NGetResponse{Status: StatusUPSNoSuchProcedureStep}, nil
 	}
-	return &NGetResponse{Status: StatusSuccess, DataSet: step.Attributes}, nil
+	return &NGetResponse{Status: StatusSuccess, DataSet: selectAttributes(step.Attributes, req.AttributeList)}, nil
+}
+
+// selectAttributes returns the attributes of ds that list names, or ds itself
+// when list is empty, which asks for every attribute (PS3.7 10.1.2.1.4). An
+// attribute named but absent is left out. Specific Character Set goes with
+// the selection whenever ds has it, so the text values keep their meaning.
+func selectAttributes(ds *dataset.Dataset, list []tag.Tag) *dataset.Dataset {
+	if len(list) == 0 || ds == nil {
+		return ds
+	}
+	selected := dataset.NewDataset()
+	for _, t := range append([]tag.Tag{dataset.SpecificCharacterSetTag}, list...) {
+		if _, done := selected.Get(t); done {
+			continue
+		}
+		if elem, ok := ds.Get(t); ok {
+			_ = selected.Add(elem)
+		}
+	}
+	return selected
 }
 
 // HandleNAction changes a step's state or requests its cancellation.
