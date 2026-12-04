@@ -30,6 +30,7 @@ func DecodeBytesWithContext(ctx context.Context, value []byte, encodings []strin
 	if len(encodings) == 0 {
 		encodings = []string{DefaultEncoding}
 	}
+	encodings = goEncodingNames(encodings)
 
 	validationMode := config.ReadingValidationModeFromContext(ctx)
 

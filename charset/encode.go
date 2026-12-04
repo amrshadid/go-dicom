@@ -31,6 +31,7 @@ func EncodeStringWithContext(ctx context.Context, value string, encodings []stri
 	if len(encodings) == 0 {
 		encodings = []string{DefaultEncoding}
 	}
+	encodings = goEncodingNames(encodings)
 
 	validationMode := config.WritingValidationModeFromContext(ctx)
 
@@ -235,6 +236,11 @@ func longestEncodableWith(runes []rune, encodings []string, encoders []*encoding
 }
 
 // handleEncodingError handles encoding errors based on validation mode.
+//
+// RAISE returns the error. WARN logs that the value is written as UTF-8 and
+// returns those bytes with a nil error; IGNORE does the same without the log.
+// The bytes are then not in the declared character set, so a caller that
+// cannot accept that sets RAISE (config.WithWritingValidationMode).
 func handleEncodingError(ctx context.Context, value string, encodings []string, err error, validationMode config.ValidationMode) ([]byte, error) {
 	switch validationMode {
 	case config.RAISE:
@@ -243,7 +249,7 @@ func handleEncodingError(ctx context.Context, value string, encodings []string, 
 		}
 		return nil, errors.NewDicomUnicodeDecodeError(encodings[0], []byte(value), "Failed to encode value")
 	case config.WARN:
-		msg := fmt.Sprintf("Failed to encode value with encodings: %v", encodings)
+		msg := fmt.Sprintf("Failed to encode value with encodings: %v - writing it as UTF-8", encodings)
 		logWarning(ctx, msg)
 		return encodeWithReplacement(value, encodings[0]), nil
 	default:

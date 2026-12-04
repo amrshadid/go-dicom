@@ -216,3 +216,32 @@ func isValidGoEncoding(name string) bool {
 func logWarning(ctx context.Context, msg string) {
 	config.LoggerFromContext(ctx).Warn(msg, "module", "charset")
 }
+
+// goEncodingNames returns encodings with every Specific Character Set defined
+// term ("ISO_IR 100", "ISO 2022 IR 87", "" for the default repertoire)
+// replaced by the name ConvertEncodings gives it. Names that are already Go
+// names, and anything not known, are left as they are. The slice is copied
+// only when something changes.
+//
+// EncodeString and DecodeBytes are documented as taking ConvertEncodings'
+// output, but a caller handing them the attribute's own values is an easy
+// mistake, and it used to fail quietly: the value was written as UTF-8 with
+// only a log line.
+func goEncodingNames(encodings []string) []string {
+	var out []string
+	for i, name := range encodings {
+		goName := DicomToGoEncoding(strings.TrimSpace(name))
+		if goName == "" || goName == name {
+			continue
+		}
+		if out == nil {
+			out = make([]string, len(encodings))
+			copy(out, encodings)
+		}
+		out[i] = goName
+	}
+	if out == nil {
+		return encodings
+	}
+	return out
+}
