@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -68,8 +69,20 @@ func (c *GetSCUCommand) Execute(args []string) error {
 		return fmt.Errorf("cannot create the output directory: %w", err)
 	}
 
+	// The instances come back on storage contexts this side proposed, as their
+	// SCP, so the classes it can receive are those it proposes. The SCU's
+	// default contexts held nine image classes and no role selection, and a
+	// study with an SR or a Key Object Selection failed 0xA702. These are the
+	// C-GET contexts, document and image classes each in the syntaxes an
+	// archive most often holds, with the SCP role proposed for each class
+	// (PS3.7 D.3.3.4); Study Root is proposed after Patient Root, which Get
+	// prefers, as the defaults did.
+	contexts, roles := getscuContexts()
 	received := 0
 	scu := network.NewSCU(network.SCUConfig{
+		ExtendedNegotiation: &network.ExtendedNegotiation{
+			RoleSelections: roles,
+		},
 		TLS:       tlsCfg,
 		Events:    events,
 		CallingAE: c.callingAE,
@@ -103,7 +116,7 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
 
-	if err := scu.Associate(ctx, nil); err != nil {
+	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
 	}
 	defer func() { _ = scu.Release(ctx) }()
@@ -126,9 +139,31 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	// The comment that used to sit here said C-GET uses the same association,
 	// which is exactly right and exactly what the call did not do.
 	if err := scu.Get(ctx, queryDS); err != nil {
+		var dimse *network.DIMSEError
+		if errors.As(err, &dimse) && dimse.Status == network.StatusOutOfResourcesSubOperations {
+			return fmt.Errorf("C-GET failed: %w (the archive could not send some instances, "+
+				"most likely of a storage class getscu does not propose; %d received)", err, received)
+		}
 		return fmt.Errorf("C-GET failed: %w", err)
 	}
 
 	fmt.Printf("C-GET completed: %d instance(s) retrieved to %s\n", received, c.outputDir)
 	return nil
+}
+
+// getscuContexts proposes Patient Root C-GET and the storage contexts of
+// network.DefaultGetContexts, then Study Root and Patient/Study Only C-GET,
+// which SCU.Get falls back to in that order. roles proposes the SCP role for
+// the storage classes alone: this side is the SCU of the retrieve classes.
+func getscuContexts() (contexts []network.PresentationContextItem, roles []network.SCPSCURoleSelection) {
+	contexts = network.DefaultGetContexts(network.PatientRootQueryRetrieveGet)
+	roles = network.DefaultGetRoleSelections(contexts)
+	for _, class := range []string{network.StudyRootQueryRetrieveGet, network.PatientStudyOnlyQueryRetrieveGet} {
+		contexts = append(contexts, network.PresentationContextItem{
+			ID:               byte(2*len(contexts) + 1),
+			AbstractSyntax:   class,
+			TransferSyntaxes: []string{network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID},
+		})
+	}
+	return contexts, roles
 }
