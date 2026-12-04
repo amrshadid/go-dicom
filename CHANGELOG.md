@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-04
+
 A patch release: the documentation now says what the code does, and the
 bugs a review of it found are fixed. Nothing exported is removed or
 renamed; settings and helpers that do nothing are marked `Deprecated:` and
@@ -5331,7 +5333,8 @@ MIT License - See [LICENSE](./LICENSE) for details.
 
 ---
 
-[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/amrshadid/go-dicom/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/amrshadid/go-dicom/compare/v1.9.1...v1.10.0

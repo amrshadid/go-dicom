@@ -86,7 +86,7 @@ or the version, download the script and run it yourself:
 ```bash
 curl -fsSL -O https://raw.githubusercontent.com/amrshadid/go-dicom/main/install.sh
 less install.sh                          # about a hundred lines
-sh install.sh v1.12.0                    # a given release
+sh install.sh v1.12.1                    # a given release
 PREFIX=/usr/local/bin sh install.sh      # a given directory
 ```
 

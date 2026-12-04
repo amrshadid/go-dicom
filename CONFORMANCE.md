@@ -16,9 +16,9 @@ the library falls short of the standard, that appears in
 | | |
 |---|---|
 | Implementation Class UID | `1.2.826.0.1.3680043.10.511` |
-| Implementation Version Name | `GO-DICOM-1.12.0` |
+| Implementation Version Name | `GO-DICOM-1.12.1` |
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
-| Documented against | `v1.12.0` |
+| Documented against | `v1.12.1` |
 | Last verified | 2026-12-04 |
 
 ---
