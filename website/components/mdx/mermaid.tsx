@@ -2,7 +2,7 @@
 // Renders a ```mermaid code block of the docs as a diagram, in the site's
 // light or dark theme. From the renderer Fumadocs documents
 // (https://fumadocs.dev/docs/next/markdown/mermaid).
-import { use, useId, useSyncExternalStore } from 'react';
+import { use, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 
 export function Mermaid({ chart }: { chart: string }) {
   // false on the server and during hydration: the diagram is drawn in the browser.
@@ -217,7 +217,8 @@ async function sameSizeClasses(mermaid: Mermaid, id: string, chart: string, out:
 
 // renderReadable draws a chart so its text stays legible: a left-to-right
 // flowchart too wide for the column is drawn top to bottom instead, and no
-// diagram is scaled below 80% of its size (a narrow screen scrolls it).
+// diagram is scaled below 80% of its size, 55% on a phone (past that it
+// scrolls, and says so).
 async function renderReadable(mermaid: Mermaid, id: string, chart: string): Promise<Rendered | null> {
   let out: Rendered;
   try {
@@ -240,7 +241,9 @@ async function renderReadable(mermaid: Mermaid, id: string, chart: string): Prom
   if (width > 0) {
     out = {
       ...out,
-      svg: out.svg.replace(/style="max-width: ([\d.]+)px;"/, (_, w) => `style="max-width: ${w}px; min-width: ${Math.round(width * 0.8)}px;"`),
+      // --natural-width: how small the CSS lets it be drawn (80% of this, 55%
+      // on a phone), past which it scrolls instead.
+      svg: out.svg.replace(/style="max-width: ([\d.]+)px;"/, (_, w) => `style="max-width: ${w}px; --natural-width: ${Math.round(width)};"`),
     };
   }
   return out;
@@ -288,15 +291,32 @@ function MermaidContent({ chart }: { chart: string }) {
       </pre>
     );
   }
-  const { bindFunctions } = rendered;
-  const svg = forTheme(rendered.svg, theme);
+  return <Drawn svg={forTheme(rendered.svg, theme)} bindFunctions={rendered.bindFunctions} />;
+}
+
+// Drawn shows a drawn diagram, and under it a line saying it scrolls when it
+// is wider than the column: on a phone nothing else shows it goes on.
+function Drawn({ svg, bindFunctions }: { svg: string; bindFunctions?: (element: Element) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    bindFunctions?.(box);
+    const measure = () => setScrolls(box.scrollWidth > box.clientWidth + 2);
+    measure();
+    // Much wider than the column: open on its middle, where the main line of
+    // the chart runs, not on an empty left edge.
+    const extra = box.scrollWidth - box.clientWidth;
+    if (extra > box.clientWidth * 0.15) box.scrollLeft = extra / 2;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [svg, bindFunctions]);
   return (
-    <div
-      className="mermaid-diagram my-6 flex justify-center-safe overflow-x-auto"
-      ref={(container) => {
-        if (container) bindFunctions?.(container);
-      }}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+    <div className="my-6">
+      <div ref={ref} className="mermaid-diagram flex justify-center-safe overflow-x-auto" dangerouslySetInnerHTML={{ __html: svg }} />
+      {scrolls && <p className="mermaid-scroll-hint">Scroll for the whole diagram →</p>}
+    </div>
   );
 }

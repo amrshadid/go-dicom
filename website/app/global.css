@@ -184,7 +184,7 @@ h2,
   font-stretch: 125%;
   line-height: 1.15;
   letter-spacing: -0.02em;
-  font-size: clamp(3.5rem, 15vw, 11rem);
+  font-size: clamp(3rem, 14vw, 11rem);
   white-space: nowrap;
   /* Where section line A-A cuts: through the middle of the lowercase letters. */
   --cut: 58%;
@@ -352,6 +352,30 @@ figure.shiki .fd-scroll-container {
 .mermaid-diagram .node foreignObject > div {
   width: 100% !important;
   max-width: none !important;
+}
+
+/* A diagram is drawn no smaller than 80% of its size, 55% on a phone; past
+   that it scrolls, with a line under it saying so. */
+.mermaid-diagram svg {
+  min-width: calc(var(--natural-width, 0) * 0.8px);
+}
+@media (max-width: 47.99rem) {
+  .mermaid-diagram svg {
+    min-width: calc(var(--natural-width, 0) * 0.55px);
+  }
+}
+.mermaid-scroll-hint {
+  margin-top: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  text-align: right;
+}
+.mermaid-diagram {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hatch) transparent;
 }
 
 /* Mermaid leaves an empty tooltip box in the page; the diagrams use none. */

@@ -199,8 +199,8 @@ export default function HomePage() {
             Everything meets in the data set. Files are read into it and written from it, pixel data is decoded and
             encoded through it, and the DIMSE and DICOMweb services send and receive it.
           </p>
-          <div className="hatch border-2 rule p-3 sm:p-6">
-            <div className="border-2 rule bg-[var(--sheet)] px-3 pb-4">
+          <div className="hatch border-2 rule p-1.5 sm:p-6">
+            <div className="border-2 rule bg-[var(--sheet)] px-1.5 pb-4 sm:px-3">
               <Mermaid chart={architecture} />
             </div>
           </div>
