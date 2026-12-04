@@ -108,6 +108,11 @@ const (
 	// RLE
 	RLELosslessUID = "1.2.840.10008.1.2.5"
 
+	// DeflatedImageFrameCompressionUID deflates each frame by itself into a
+	// fragment (PS3.5 A.4.13). It is not DeflatedExplicitVRLittleEndianUID,
+	// which deflates the whole data set and leaves Pixel Data native.
+	DeflatedImageFrameCompressionUID = "1.2.840.10008.1.2.8.1"
+
 	// SMPTE ST 2110
 	SMPTEST2110UncompressedProgressiveUID = "1.2.840.10008.1.2.7.1"
 	SMPTEST2110UncompressedInterlacedUID  = "1.2.840.10008.1.2.7.2"

@@ -38,6 +38,28 @@ const jpegBaselineSyntax = "1.2.840.10008.1.2.4.50"
 // such a copy is for the caller to say. An image already in this syntax is
 // left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
+	return ds.compressJPEGBaseline(quality, false)
+}
+
+// CompressJPEGBaseline422InPlace is CompressJPEGBaselineInPlace with the
+// chroma of a color image subsampled 2:1 horizontally, the image then
+// described as YBR_FULL_422 (PS3.5 8.2.1) rather than YBR_FULL. The
+// stream is smaller for the same quality, and color detail finer than two
+// pixels is lost besides what the quality loses; the luminance is coded
+// exactly as at full resolution. A grayscale image has no chroma, and is
+// coded as CompressJPEGBaselineInPlace codes it. Everything else is as
+// there.
+//
+// It is a method of its own and not an argument of the other because the
+// other's signature cannot change; the coders' table reaches it through
+// EncoderParams.JPEGChroma422.
+func (ds *Dataset) CompressJPEGBaseline422InPlace(quality int) error {
+	return ds.compressJPEGBaseline(quality, true)
+}
+
+// compressJPEGBaseline is both JPEG Baseline methods; subsample halves the
+// chroma of a color image.
+func (ds *Dataset) compressJPEGBaseline(quality int, subsample bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -94,7 +116,11 @@ func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
 		if rgb {
 			frame = rgbToYBR(frame)
 		}
-		frames[f], err = compress.EncodeJPEGBaseline(frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
+		if subsample && info.SamplesPerPixel == 3 {
+			frames[f], err = compress.EncodeJPEGBaseline422(frame, info.Columns, info.Rows, quality)
+		} else {
+			frames[f], err = compress.EncodeJPEGBaseline(frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
+		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
@@ -108,10 +134,14 @@ func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
 	}
 	ds.SetTransferSyntaxUID(jpegBaselineSyntax)
 	// Color is coded as YBR_FULL, converted from RGB where it was RGB, each
-	// component at full resolution.
+	// component at full resolution, or as YBR_FULL_422 with the chroma
+	// halved.
 	transform := ""
 	if info.SamplesPerPixel == 3 {
 		transform = "YBR_FULL"
+		if subsample {
+			transform = "YBR_FULL_422"
+		}
 	}
 	ds.describeCoded(source, info, transform)
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))

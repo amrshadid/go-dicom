@@ -362,7 +362,8 @@ func StorageAndVerificationSyntaxes() []string {
 	return append([]string{VerificationSOPClassUID}, AllStorageSOPClassUIDs()...)
 }
 
-// AllStorageSOPClassUIDs returns all supported Storage SOP Class UIDs.
+// AllStorageSOPClassUIDs returns every current Storage SOP Class UID of
+// PS3.4 Table B.5-1, the common ones first.
 // This is the equivalent of pynetdicom's StoragePresentationContexts.
 func AllStorageSOPClassUIDs() []string {
 	return []string{
@@ -575,6 +576,36 @@ func AllStorageSOPClassUIDs() []string {
 		VLSlideCoordinatesMicroscopicUID,
 		RTBeamsDeliveryInstructionUID,
 		RTPatientPositionAcquisitionInstrUID,
+
+		// The rest of PS3.4 Table B.5-1 as of 2026d, which this list lacked:
+		// TestEveryCurrentStorageClassIsListed now fails when the registry
+		// holds a storage class this list does not. Appended, so the first
+		// 128, which AllStoragePresentationContexts proposes, are unchanged.
+		"1.2.840.10008.5.1.4.1.1.2.3",     // CT Image Storage - For Processing
+		"1.2.840.10008.5.1.4.1.1.2.4",     // Enhanced CT Image Storage - For Processing
+		"1.2.840.10008.5.1.4.1.1.2.5",     // Legacy Converted Enhanced CT Image Storage - For Processing
+		"1.2.840.10008.5.1.4.1.1.66.8",    // Height Map Segmentation Storage
+		"1.2.840.10008.5.1.4.1.1.601.5",   // Ultrasound Waveform Storage
+		"1.2.840.10008.5.1.4.1.1.601.3",   // Thermography Image Storage
+		"1.2.840.10008.5.1.4.1.1.601.4",   // Thermography Multi-frame Image Storage
+		"1.2.840.10008.5.1.4.1.1.200.1",   // CT Defined Procedure Protocol Storage
+		"1.2.840.10008.5.1.4.1.1.200.3",   // Protocol Approval Storage
+		"1.2.840.10008.5.1.4.1.1.200.7",   // XA Defined Procedure Protocol Storage
+		"1.2.840.10008.5.1.4.1.1.201.1",   // Inventory Storage
+		"1.2.840.10008.5.1.4.38.1",        // Hanging Protocol Storage
+		"1.2.840.10008.5.1.4.39.1",        // Color Palette Storage
+		"1.2.840.10008.5.1.4.43.1",        // Generic Implant Template Storage
+		"1.2.840.10008.5.1.4.44.1",        // Implant Assembly Template Storage
+		"1.2.840.10008.5.1.4.45.1",        // Implant Template Group Storage
+		"1.2.840.10008.5.1.4.1.1.501.1",   // DICOS CT Image Storage
+		"1.2.840.10008.5.1.4.1.1.501.2.1", // DICOS Digital X-Ray Image Storage - For Presentation
+		"1.2.840.10008.5.1.4.1.1.501.2.2", // DICOS Digital X-Ray Image Storage - For Processing
+		"1.2.840.10008.5.1.4.1.1.501.3",   // DICOS Threat Detection Report Storage
+		"1.2.840.10008.5.1.4.1.1.501.4",   // DICOS 2D AIT Storage
+		"1.2.840.10008.5.1.4.1.1.501.5",   // DICOS 3D AIT Storage
+		"1.2.840.10008.5.1.4.1.1.501.6",   // DICOS Quadrupole Resonance (QR) Storage
+		"1.2.840.10008.5.1.4.1.1.601.1",   // Eddy Current Image Storage
+		"1.2.840.10008.5.1.4.1.1.601.2",   // Eddy Current Multi-frame Image Storage
 	}
 }
 
@@ -598,7 +629,8 @@ func AllWorklistSOPClassUIDs() []string {
 }
 
 // AllTransferSyntaxUIDs returns all supported Transfer Syntax UIDs (45 total).
-// Matches pynetdicom's ALL_TRANSFER_SYNTAXES.
+// Matches pynetdicom's ALL_TRANSFER_SYNTAXES, with Deflated Image Frame
+// Compression added after it, which this library also writes.
 func AllTransferSyntaxUIDs() []string {
 	return []string{
 		// Uncompressed
@@ -610,8 +642,8 @@ func AllTransferSyntaxUIDs() []string {
 		// JPEG
 		JPEGBaselineUID,
 		JPEGExtendedUID,
+		JPEGLosslessProcess14UID,
 		JPEGLosslessSV1UID,
-		JPEGLosslessUID,
 
 		// JPEG-LS
 		JPEGLSLosslessUID,
@@ -668,6 +700,9 @@ func AllTransferSyntaxUIDs() []string {
 		SMPTEST2110UncompressedProgressiveUID,
 		SMPTEST2110UncompressedInterlacedUID,
 		SMPTEST2110PCMDigitalAudioUID,
+
+		// Deflated Image Frame Compression
+		DeflatedImageFrameCompressionUID,
 	}
 }
 

@@ -3,7 +3,7 @@
 // # Overview
 //
 // The compress package implements the DICOM PS3.5 standard for handling compressed and encapsulated
-// pixel data. It supports multiple compression formats (JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000, etc.)
+// pixel data. It supports multiple compression formats (JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000, JPEG XL, etc.)
 // and provides efficient parsing, encoding, and decoding of encapsulated datasets.
 //
 // # Core Concepts
@@ -155,7 +155,11 @@
 //   - JPEG_LS: JPEG-LS, .80 and .81, lossless and near-lossless, with or
 //     without restart intervals
 //   - JPEG_2000: JPEG 2000, .90 and .91, both wavelets, tiled and layered,
-//     and High-Throughput JPEG 2000, .201, .202 and .203, decoded only
+//     and High-Throughput JPEG 2000, .201, .202 and .203
+//   - JPEG_XL: JPEG XL, .110, .111 and .112, lossless (Modular) and lossy
+//     (VarDCT) frames and recompressed JPEG files, through package
+//     compress/jpegxl; the few features it does not decode are refused
+//     with ErrJPEGXLNotDecoded
 //
 // ## Substituting your own decoder
 //
@@ -174,12 +178,19 @@
 // EncodeJPEGLS — lossless — and EncodeJPEGLSNearLossless — every sample within
 // the allowed error NEAR the caller gives — 2 to 16 bits, one scan per
 // component; JPEG 2000 through EncodeJPEG2000Lossless and, lossy at a ratio or
-// a PSNR, EncodeJPEG2000; lossless JPEG (.57 and .70) through
+// a PSNR, EncodeJPEG2000; High-Throughput JPEG 2000 through
+// EncodeHTJ2KLossless — .201, or .202 in RPCL order — and, lossy at a ratio
+// or a PSNR, EncodeHTJ2K; lossless JPEG (.57 and .70) through
 // EncodeJPEGLossless — Process 14, 2 to 16 bits, one to four components in
 // one scan, with Huffman tables built for each frame; JPEG Baseline through
 // EncodeJPEGBaseline — lossy, 8 bits, one or three components at full
-// resolution; and JPEG Extended through EncodeJPEGExtended — lossy, 8 or 12
-// bits, its Huffman tables built for each frame. Decoding is broader than
+// resolution; JPEG Extended through EncodeJPEGExtended — lossy, 8 or 12
+// bits, its Huffman tables built for each frame; Deflated Image Frame
+// Compression through DeflateFrame — lossless, any image, a frame's native
+// bytes deflated by themselves, which InflateFrame decodes, held to the
+// frame's size; and JPEG XL Lossless through EncodeJPEGXLLossless — Modular
+// mode, a bare codestream, gray or RGB at 1 to 16 bits, the coder being
+// jpegxl.EncodeLossless. Decoding is broader than
 // encoding, and a request to compress to any other syntax fails rather than
 // producing bytes described as something they are not.
 //
@@ -392,6 +403,7 @@
 //   - 1.2.840.10008.1.2.4.81: JPEG-LS Lossy (Near-Lossless)
 //   - 1.2.840.10008.1.2.4.90: JPEG 2000 Lossless
 //   - 1.2.840.10008.1.2.4.91: JPEG 2000 Lossy
+//   - 1.2.840.10008.1.2.8.1: Deflated Image Frame Compression
 //
 // # Thread Safety
 //

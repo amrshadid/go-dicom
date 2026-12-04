@@ -509,7 +509,6 @@
 //
 // # Limitations
 //
-// - Search operations (FindBy*) require datasets to be loaded (not just metadata)
-// - Modality filtering currently returns all records with loaded datasets
-// - DICOMDIR generation is simplified and may not include all DICOM elements
+//   - Search operations (FindBy*) match against loaded datasets, so a record
+//     whose dataset is not loaded is not found
 package fileset

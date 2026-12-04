@@ -1,6 +1,6 @@
 # Compress
 
-Compression, decompression, and encapsulation handling for DICOM pixel data. Supports JPEG, RLE, DEFLATE, JPEG-LS, and JPEG 2000 via built-in and external codecs.
+Compression, decompression, and encapsulation handling for DICOM pixel data. Supports JPEG, RLE, DEFLATE, JPEG-LS, JPEG 2000 (Part 1, Part 2 multi-component and HTJ2K) and JPEG XL (lossless and lossy frames, in subpackage `jpegxl`) via built-in and external codecs.
 
 ## Quick Start
 
@@ -68,3 +68,4 @@ func GetCompressionInfo(ct CompressionType) CompressionInfo
 
 - [DICOM PS3.5 Annex A.4](https://dicom.nema.org/medical/dicom/current/output/html/part05.html) - Transfer Syntaxes for Encapsulation
 - DICOM PS3.5 Annex G-J - RLE, JPEG, JPEG-LS, JPEG 2000 Transfer Syntaxes
+- DICOM PS3.5 8.2.15 and A.4.12 - JPEG XL Transfer Syntaxes (ISO/IEC 18181-1 and -2)

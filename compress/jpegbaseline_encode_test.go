@@ -206,3 +206,49 @@ func TestEncodeJPEGBaselineRefusesWhatItCannotCode(t *testing.T) {
 		}
 	}
 }
+
+// TestJPEGBaselineGrayStreamsTheSameBytes: a picture written row by row by
+// EncodeJPEGBaselineGray is byte for byte what EncodeJPEGBaseline writes for
+// the same samples and one component, but for the zero that pads a fragment
+// to an even length, at sizes that leave partial blocks on either edge and
+// at several qualities. Each row is asked for once, in order.
+func TestJPEGBaselineGrayStreamsTheSameBytes(t *testing.T) {
+	for _, size := range [][2]int{{1, 1}, {8, 8}, {13, 7}, {64, 33}, {255, 129}} {
+		w, h := size[0], size[1]
+		samples := make([]byte, w*h)
+		seed := uint32(7)
+		for i := range samples {
+			seed = seed*1664525 + 1013904223
+			samples[i] = byte(i%w*3 + i/w + int(seed>>29))
+		}
+		for _, q := range []int{1, 50, 90, 100} {
+			want, err := compress.EncodeJPEGBaseline(samples, w, h, 1, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got bytes.Buffer
+			next := 0
+			err = compress.EncodeJPEGBaselineGray(&got, w, h, q, func(y int, dst []byte) error {
+				if y != next {
+					t.Fatalf("%dx%d: row %d asked for, want %d", w, h, y, next)
+				}
+				next++
+				copy(dst, samples[y*w:(y+1)*w])
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next != h {
+				t.Errorf("%dx%d: %d rows read, want %d", w, h, next, h)
+			}
+			if n := len(want); n >= 3 && want[n-3] == 0xFF && want[n-2] == 0xD9 && want[n-1] == 0 {
+				want = want[:n-1] // the fragment's padding
+			}
+			if !bytes.Equal(got.Bytes(), want) {
+				t.Errorf("%dx%d quality %d: streamed %d bytes differ from the whole-frame encoder's %d",
+					w, h, q, got.Len(), len(want))
+			}
+		}
+	}
+}

@@ -27,7 +27,10 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 	total, err := streamer.CountCGetMatches(ctx, req)
 	if err != nil {
 		s.log().Error("streaming C-GET could not count matches: %v", err)
-		return StatusUnableToProcess
+		status, comment := statusOf(err)
+		s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET",
+			BuildCGetRSP(messageID, sopClassUID, status, 0, 0, 0, 0), nil, comment)
+		return status
 	}
 
 	handlerCtx, stopHandler := context.WithCancel(ctx)
@@ -76,21 +79,16 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("streaming C-GET handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
-		status = StatusGetWarningPartial
+		status = finalSubOperationStatus(counts)
 	default:
 		status = StatusSuccess
 		remaining = 0
 	}
 
-	rspDS := BuildCGetRSP(messageID, sopClassUID, status, remaining,
-		counts.completed, counts.failed, counts.warning)
-	rspBytes, err := EncodeCommandDataset(rspDS)
-	if err != nil {
-		return status
-	}
-	_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
+	s.sendFinalRetrieveRSP(ctx, assoc, ctxID, "C-GET", BuildCGetRSP(messageID, sopClassUID, status, remaining,
+		sat(counts.completed), sat(counts.failed), sat(counts.warning)), counts.failedUIDs, counts.comment)
 	return status
 }
 
@@ -100,17 +98,17 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 // so nothing reads the requestor's association and a cancelWatcher can hold it,
 // exactly as in the slice path.
 func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, streamer CMoveStreamer,
-	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID, destAddress string,
+	req *CMoveRequest, ctxID byte, messageID uint16, sopClassUID string, target *OutboundTarget,
 	watcher *cancelWatcher) {
 
-	total, err := streamer.CountCMoveMatches(ctx, req)
+	total, err := streamer.CountCMoveMatches(watcher.handlerContext(ctx), req)
 	if err != nil {
 		s.log().Error("streaming C-MOVE could not count matches: %v", err)
-		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusUnableToProcess, 0, 0, 0)
+		s.sendMoveFailure(ctx, assoc, ctxID, messageID, sopClassUID, err)
 		return
 	}
 
-	handlerCtx, stopHandler := context.WithCancel(ctx)
+	handlerCtx, stopHandler := context.WithCancel(watcher.handlerContext(ctx))
 	defer stopHandler()
 
 	out := make(chan *dataset.Dataset)
@@ -133,22 +131,23 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 	sent := 0
 
 	for inst := range out {
-		if watcher != nil && watcher.wasCanceled() {
+		if watcher.stopped() {
 			stopHandler()
 			continue
 		}
 		sent++
 
 		if inst == nil {
-			counts.failed++
+			counts.fail("")
 			continue
 		}
 
 		if dest == nil {
-			dest = s.associateWithMoveDestination(ctx, req.MoveDestination, destAddress,
+			dest = s.associateWithMoveDestination(ctx, target,
 				storageContextsFor([]*dataset.Dataset{inst}))
 			if dest == nil {
-				counts.failed++
+				_, uid, _ := instanceUIDs(inst)
+				counts.fail(uid)
 				continue
 			}
 		}
@@ -175,13 +174,12 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
 		s.log().Error("streaming C-MOVE handler failed: %v", handlerErr)
-		status = StatusUnableToProcess
+		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
-		status = StatusGetWarningPartial
+		status = finalSubOperationStatus(counts)
 	default:
 		remaining = 0
 	}
 
-	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status,
-		remaining, counts.completed, counts.failed, counts.warning)
+	s.sendMoveFinalRemaining(ctx, assoc, ctxID, messageID, sopClassUID, status, remaining, counts)
 }

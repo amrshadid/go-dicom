@@ -26,8 +26,9 @@ var (
 // part of it. A value that is not an ICC profile, too short or without the
 // "acsp" signature of ICC.1 7.2, is an error.
 //
-// Nothing here converts color. RenderFrame shows the samples as they are,
-// and a PNG or JPEG that carries this profile lets a viewer that manages
+// Nothing here converts color. RenderFrame shows the samples as they are
+// unless RenderOptions.ColorSpace asks for them converted through this
+// profile, and a PNG or JPEG that carries it lets a viewer that manages
 // color show them as the image means.
 func (ds *Dataset) ICCProfile() ([]byte, error) {
 	raw, ok := iccValue(ds)

@@ -2,6 +2,8 @@ package network
 
 import (
 	"encoding/binary"
+	"errors"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -29,7 +31,110 @@ var (
 	tagEventTypeID             = tag.New(0x0000, 0x1002)
 	tagAttributeIdentifierList = tag.New(0x0000, 0x1005)
 	tagActionTypeID            = tag.New(0x0000, 0x1008)
+	tagOffendingElement        = tag.New(0x0000, 0x0901)
+	tagErrorID                 = tag.New(0x0000, 0x0903)
 )
+
+// StatusDetail is what an N-service response may say about its status
+// beyond the code, by the status fields of PS3.7 C.4.2 and Annex C: an MPPS
+// N-SET to a step already completed is 0110 with Error ID A710 and a
+// comment, and an N-CREATE missing a Type 1 attribute is 0120 with the
+// attributes in the Attribute Identifier List (PS3.4 F.7.2). The zero value
+// says nothing more.
+type StatusDetail struct {
+	// ErrorComment is Error Comment (0000,0902): at most 64 characters of
+	// the default repertoire; a longer one is cut and others are sent as "?".
+	ErrorComment string
+	// ErrorID is Error ID (0000,0903); 0 sends none.
+	ErrorID uint16
+	// OffendingElements is Offending Element (0000,0901): the attributes at
+	// fault for statuses such as 0105 No such attribute and 0106 Invalid
+	// attribute value.
+	OffendingElements []tag.Tag
+	// AttributeIdentifiers is Attribute Identifier List (0000,1005), for
+	// statuses such as 0107 Attribute list error and 0120 Missing attribute.
+	AttributeIdentifiers []tag.Tag
+}
+
+// addStatusDetail writes the fields of d that are set into a response
+// command.
+func addStatusDetail(rsp *dataset.Dataset, d StatusDetail) {
+	addErrorComment(rsp, d.ErrorComment)
+	if d.ErrorID != 0 {
+		rsp.Remove(tagErrorID)
+		addUSElement(rsp, tagErrorID, d.ErrorID)
+	}
+	if len(d.OffendingElements) > 0 {
+		rsp.Remove(tagOffendingElement)
+		_ = rsp.Add(dataelem.NewDataElement(tagOffendingElement, dataelem.AT, tagBytes(d.OffendingElements)))
+	}
+	if len(d.AttributeIdentifiers) > 0 {
+		rsp.Remove(tagAttributeIdentifierList)
+		_ = addAttributeIdentifierList(rsp, d.AttributeIdentifiers)
+	}
+}
+
+// statusDetailOf reads the status fields of a response command. A field
+// that is absent or does not decode is left empty.
+func statusDetailOf(cmd *dataset.Dataset) StatusDetail {
+	var d StatusDetail
+	if cmd == nil {
+		return d
+	}
+	if elem, ok := cmd.Get(tagErrorComment); ok {
+		d.ErrorComment = strings.TrimRight(extractStringValue(elem), " \x00")
+	}
+	if id, err := getUSValue(cmd, tagErrorID); err == nil {
+		d.ErrorID = id
+	}
+	d.OffendingElements = tagsOf(cmd, tagOffendingElement)
+	d.AttributeIdentifiers = tagsOf(cmd, tagAttributeIdentifierList)
+	return d
+}
+
+func tagsOf(cmd *dataset.Dataset, t tag.Tag) []tag.Tag {
+	elem, ok := cmd.Get(t)
+	if !ok {
+		return nil
+	}
+	data, ok := elem.Bytes()
+	if !ok || len(data)%4 != 0 {
+		return nil
+	}
+	var tags []tag.Tag
+	for i := 0; i < len(data); i += 4 {
+		tags = append(tags, tag.New(binary.LittleEndian.Uint16(data[i:]), binary.LittleEndian.Uint16(data[i+2:])))
+	}
+	return tags
+}
+
+func tagBytes(tags []tag.Tag) []byte {
+	data := make([]byte, 0, 4*len(tags))
+	for _, t := range tags {
+		data = binary.LittleEndian.AppendUint16(data, t.Group())
+		data = binary.LittleEndian.AppendUint16(data, t.Element())
+	}
+	return data
+}
+
+// nStatusOf is the status and detail of an N-service response whose handler
+// returned err: the status a *StatusError, or an error with DIMSEStatus(),
+// chooses, when it is neither Success nor Pending, with its comment; and
+// 0110 Processing failure otherwise. C000 is a status of the C-services,
+// not of these (PS3.7 C.4.2).
+func nStatusOf(err error) (uint16, StatusDetail) {
+	var chosen *StatusError
+	if errors.As(err, &chosen) && chosen != nil && chosen.Status != StatusSuccess && !IsPending(chosen.Status) {
+		return chosen.Status, StatusDetail{ErrorComment: chosen.Comment}
+	}
+	var coded interface{ DIMSEStatus() uint16 }
+	if errors.As(err, &coded) {
+		if status := coded.DIMSEStatus(); status != StatusSuccess && !IsPending(status) {
+			return status, StatusDetail{ErrorComment: err.Error()}
+		}
+	}
+	return StatusProcessingFailure, StatusDetail{}
+}
 
 // attributeIdentifierList reads an N-GET-RQ's Attribute Identifier List
 // (0000,1005), the attributes the requester asked for (PS3.7 10.1.2.1.4). An
@@ -96,6 +201,9 @@ type NEventReportResponse struct {
 	EventTypeID          uint16
 	Status               uint16
 	DataSet              *dataset.Dataset
+	// Detail is sent with Status: Error Comment, Error ID, Offending
+	// Element and Attribute Identifier List.
+	Detail StatusDetail
 }
 
 // NGetRequest represents an N-GET-RQ message. AttributeList is the Attribute
@@ -117,6 +225,9 @@ type NGetResponse struct {
 	AffectedSOPInstance  string
 	Status               uint16
 	DataSet              *dataset.Dataset
+	// Detail is sent with Status: Error Comment, Error ID, Offending
+	// Element and Attribute Identifier List.
+	Detail StatusDetail
 }
 
 // NSetRequest represents an N-SET-RQ message.
@@ -136,6 +247,9 @@ type NSetResponse struct {
 	AffectedSOPInstance  string
 	Status               uint16
 	DataSet              *dataset.Dataset
+	// Detail is sent with Status: Error Comment, Error ID, Offending
+	// Element and Attribute Identifier List.
+	Detail StatusDetail
 }
 
 // NActionRequest represents an N-ACTION-RQ message.
@@ -157,6 +271,9 @@ type NActionResponse struct {
 	ActionTypeID         uint16
 	Status               uint16
 	DataSet              *dataset.Dataset
+	// Detail is sent with Status: Error Comment, Error ID, Offending
+	// Element and Attribute Identifier List.
+	Detail StatusDetail
 }
 
 // NCreateRequest represents an N-CREATE-RQ message.
@@ -176,6 +293,9 @@ type NCreateResponse struct {
 	AffectedSOPInstance  string
 	Status               uint16
 	DataSet              *dataset.Dataset
+	// Detail is sent with Status: Error Comment, Error ID, Offending
+	// Element and Attribute Identifier List.
+	Detail StatusDetail
 }
 
 // NDeleteRequest represents an N-DELETE-RQ message.
@@ -191,6 +311,8 @@ type NDeleteResponse struct {
 	AffectedSOPClass     string
 	AffectedSOPInstance  string
 	Status               uint16
+	// Detail is sent with Status.
+	Detail StatusDetail
 }
 
 // BuildNEventReportRQ builds an N-EVENT-REPORT-RQ command dataset.

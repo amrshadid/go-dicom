@@ -50,7 +50,8 @@
 //	}
 //
 // Passing nil for the presentation contexts proposes a default set covering
-// verification, common storage SOP classes, and query/retrieve. Pass an
+// verification, the common storage SOP classes, and query/retrieve; an
+// association carries at most 128 contexts. Pass an
 // explicit slice to narrow or extend that.
 //
 // Query results stream on a channel, since a C-FIND can match arbitrarily many
@@ -123,9 +124,18 @@
 //
 // A [Server] from [StartServer] stops in one of two ways. [Server.Stop] cancels
 // the context every handler was given, cutting what is in flight.
-// [Server.Shutdown] stops taking new associations and lets the operations in
+// A program that has to bind the socket itself, to choose which of IPv4 and
+// IPv6 a wildcard covers, or to hand the server a descriptor it was given,
+// passes the listener to [SCP.Serve] or [StartServerOn]; the server wraps it
+// for TLS when it has a TLS configuration, and closes it when it stops.
+//
+// [Server.Shutdown] refuses new associations and lets the operations in
 // progress finish, until the context it is given ends; it returns a
-// [*ShutdownError] counting the associations it then had to abort.
+// [*ShutdownError] counting the associations it then had to abort. The
+// listener stays open while it drains, so a caller is answered with an
+// A-ASSOCIATE-RJ, rejected-transient, temporary congestion, which tells it to
+// try again later, rather than refused at the TCP level; it is closed when
+// the drain ends.
 //
 // The handler runs on the association's goroutine, so a slow handler holds that
 // association open; hand long work to a queue. Handlers may be called
@@ -135,13 +145,21 @@
 // [StorageHandler] for C-STORE, [QueryRetrieveHandler] for C-FIND, C-MOVE, and
 // C-GET, [WorklistHandler] for Modality Worklist, and [CompositeHandler] to
 // combine separate handlers per service. For full control, implement [Handler]
-// directly, embedding [BaseHandler] to inherit defaults for the rest.
+// directly, embedding [BaseHandler] to inherit defaults for the rest. Its
+// defaults answer C-ECHO and refuse everything else, C-STORE included: a
+// handler says Success for an instance only when it has kept it.
 //
 // A C-STORE handler that also implements [CStoreStreamer] is given the data
 // set as the bytes the peer sent, read from the association as it reads,
 // instead of a decoded copy assembled in memory. Memory stays bounded whatever
 // the instance's size, and [WriteCStoreFile] writes the bytes as a Part 10 file
 // untouched, so what is stored is what was sent.
+//
+// [SCU.StoreStream] is the same for sending: the data set goes out as a reader
+// holds it, on the presentation context for the SOP class in exactly that
+// transfer syntax, in two PDUs of memory, and the peer's status comes back
+// whatever it is. [StoreStreamRequestFromFile] builds the request for a Part 10
+// file.
 //
 // [AssociationInfoFromContext] gives a handler the calling AE title, peer
 // address, negotiated contexts, and peer implementation details without
@@ -170,8 +188,13 @@
 // Optional items negotiated alongside the presentation contexts, supplied via
 // SCUConfig.ExtendedNegotiation: an asynchronous operations window, SCP/SCU
 // role selection, and user identity (username and password, Kerberos, SAML, or
-// JWT). Role selection is what permits a peer to send C-STORE back over an
-// association this AE initiated, which C-GET requires.
+// JWT), and SOP Class Extended Negotiation (QueryExtendedNegotiation and
+// RetrieveExtendedNegotiation for Query/Retrieve), whose agreed outcome is
+// Association.AgreedSOPClassExtended. Role selection is what permits a peer
+// to send C-STORE back over an association this AE initiated, which C-GET
+// requires. An SCP answers SOP Class Extended Negotiation through
+// SCPConfig.AnswerSOPClassExtended, and its handler finds the outcome in
+// the request's ExtendedNegotiation.
 //
 // # Security
 //
@@ -260,13 +283,14 @@
 //
 // # Limitations
 //
-//   - As an SCP, dispatch is one message at a time per association, so
-//     MaxOperationsPerformed does not bound concurrent dispatch. An SCU enforces
-//     its own window; a server answers in the order received.
-//   - RLE Lossless is the only syntax pixel data is compressed *to*. It is
-//     transcoded in both directions as the negotiated context requires, but a
-//     context needing any other compressed target fails rather than sending
-//     bytes described as something they are not.
+//   - As an SCP, operations of one association are performed one at a time
+//     unless SCPConfig.MaxOperationsPerformed is above one; then C-GET and
+//     storage commitment still run alone. An SCU enforces its own window.
+//   - Pixel data is compressed *to* the sixteen syntaxes dataset.PixelEncoders
+//     lists, and decoded from every syntax but the video syntaxes. It is
+//     transcoded in both directions as the negotiated context requires; the
+//     lossy targets need their NetworkConfig parameter. A context needing any other compressed target
+//     fails rather than sending bytes described as something they are not.
 //   - C-MOVE and C-GET take the association exclusively, so neither overlaps with
 //     another operation. Both interleave traffic that is not their own response —
 //     a C-GET receives C-STORE sub-operation requests, a C-MOVE has a cancel

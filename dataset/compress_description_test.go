@@ -26,6 +26,7 @@ var everyCoder = []struct {
 	{"JPEG 2000", (*dataset.Dataset).CompressJPEG2000LosslessInPlace, "YBR_RCT", true},
 	{"JPEG Lossless", (*dataset.Dataset).CompressJPEGLosslessInPlace, "RGB", true},
 	{"JPEG Lossless SV1", (*dataset.Dataset).CompressJPEGLosslessSV1InPlace, "RGB", true},
+	{"JPEG XL Lossless", (*dataset.Dataset).CompressJPEGXLLosslessInPlace, "RGB", true},
 	{"JPEG Baseline", func(ds *dataset.Dataset) error { return ds.CompressJPEGBaselineInPlace(90) }, "YBR_FULL", false},
 }
 

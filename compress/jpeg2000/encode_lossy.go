@@ -57,6 +57,21 @@ type LossyOptions struct {
 	// all returns the image exactly when nothing is cut. It takes a Ratio.
 	// Three components are then YBR_RCT in a DICOM data set.
 	Reversible bool
+
+	// HighThroughput codes every code-block with the HT block coder of
+	// ITU-T T.814 (ISO/IEC 15444-15), as DICOM transfer syntax
+	// 1.2.840.10008.1.2.4.203 holds it. An HT block is one cleanup pass that
+	// is not cut short, so the rate is met by the quantization step alone:
+	// irreversibly, in one layer, a ratio by the largest step whose
+	// codestream fits and a PSNR as it is met without HT.
+	HighThroughput bool
+
+	// Part2 declares the codestream JPEG 2000 Part 2 (ISO/IEC 15444-2) in
+	// Rsiz, as DICOM transfer syntax 1.2.840.10008.1.2.4.93 asks, and codes
+	// it with Part 1's tools, which Part 2 includes, as EncodeOptions.Part2
+	// does: three components take Part 1's ICT, or RCT when Reversible. It
+	// cannot be combined with HighThroughput.
+	Part2 bool
 }
 
 // lossySearchSteps bounds the search for a base step: each halves the
@@ -92,6 +107,9 @@ func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
 	}
 	if options.PSNR > 0 && (options.Reversible || options.Layers > 1) {
 		return nil, errorf("a PSNR is met in one irreversible layer; a reversible or layered encode takes a ratio")
+	}
+	if options.HighThroughput && (options.Reversible || options.Layers > 1) {
+		return nil, errorf("a lossy HT encode is irreversible and in one layer")
 	}
 	l, err := newLossyEncoder(img, options)
 	if err != nil {
@@ -139,6 +157,9 @@ func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
 	// The ratio is of the samples as stored, a whole number of bytes each.
 	bytesPerSample := (img.Depths[0] + 7) / 8
 	target := float64(img.Width*img.Height*len(img.Components)*bytesPerSample) / options.Ratio
+	if options.HighThroughput {
+		return l.encodeByStep(target, options.Ratio)
+	}
 	layers := max(1, options.Layers)
 	stream, mse, err := l.encodeByTruncation(target, options.Ratio, layers)
 	if err != nil {
@@ -244,6 +265,10 @@ type lossyEncoder struct {
 	// reversible codes with the 5/3 filter and the reversible component
 	// transform, unquantized, and meets the rate by truncation alone.
 	reversible bool
+	// ht codes the blocks with the HT block coder, whole.
+	ht bool
+	// part2 declares Part 2 in Rsiz (writePart2Rsiz).
+	part2 bool
 }
 
 type lossyComponent struct {
@@ -279,8 +304,11 @@ func newLossyEncoder(img *Image, options LossyOptions) (*lossyEncoder, error) {
 	}
 
 	planes := levelShifted(img)
+	if options.Part2 && options.HighThroughput {
+		return nil, errorf("a Part 2 codestream with HT code-blocks is not written")
+	}
 	l := &lossyEncoder{c: c, depth: depth, levels: levels, pixels: img.Width * img.Height,
-		reversible: options.Reversible}
+		reversible: options.Reversible, ht: options.HighThroughput, part2: options.Part2}
 	for range planes {
 		l.componentWeights = append(l.componentWeights, 1)
 	}
@@ -415,7 +443,13 @@ func (l *lossyEncoder) encode(base float64) ([]byte, error) {
 							q = append(q, quantize(grid.at(x, y), step))
 						}
 					}
-					encoded, err := EncodeBlock(q, block.Width(), block.Height(), band.Type)
+					var encoded EncodedBlock
+					var err error
+					if l.ht {
+						encoded, err = encodeHTBlock(q, block.Width(), block.Height())
+					} else {
+						encoded, err = EncodeBlock(q, block.Width(), block.Height(), band.Type)
+					}
 					if err != nil {
 						return nil, err
 					}
@@ -437,23 +471,25 @@ func (l *lossyEncoder) encode(base float64) ([]byte, error) {
 	c.Quant = Quantization{Style: QuantExpounded, GuardBits: guard, Exponents: exponents, Mantissas: mantissas}
 
 	var tile []byte
+	maxBits := 0
 	for r := 0; r <= l.levels; r++ {
 		for ci := range coded {
 			res := l.comps[ci].tc.Resolutions[r]
 			bands := make([][]packetBlock, len(res.Bands))
 			for b := range res.Bands {
 				magnitudeBits := guard + exponents[SubbandIndex(r, res.Bands[b].Type)] - 1
+				maxBits = max(maxBits, magnitudeBits)
 				for _, encoded := range coded[ci].blocks[r][b] {
 					bands[b] = append(bands[b], packetBlock{
 						EncodedBlock:  encoded,
-						zeroBitPlanes: magnitudeBits - encoded.BitPlanes,
+						zeroBitPlanes: zeroBitPlanes(encoded, magnitudeBits, l.ht),
 					})
 				}
 			}
 			tile = append(tile, writePacket(res, bands)...)
 		}
 	}
-	return writeCodestream(&c, tile), nil
+	return writeCodestreamForm(&c, [][]byte{tile}, codestreamForm{ht: l.ht, maxBits: maxBits, part2: l.part2}), nil
 }
 
 // truncatedCode is the image coded once at a fine step, for cutting: every
@@ -588,7 +624,7 @@ func (l *lossyEncoder) writeCuts(code *truncatedCode, layers int) []byte {
 			}
 		}
 	}
-	return writeCodestream(&c, tile)
+	return writeCodestreamForm(&c, [][]byte{tile}, codestreamForm{part2: l.part2})
 }
 
 // fillTruncated spends what the slope left of the target. One slope for every

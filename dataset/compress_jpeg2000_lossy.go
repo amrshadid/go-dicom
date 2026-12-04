@@ -40,6 +40,38 @@ const jpeg2000Syntax = "1.2.840.10008.1.2.4.91"
 // and whether this is one is for the caller to say. An image already in this
 // syntax is left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
+	return ds.compressJPEG2000Lossy(jpeg2000Syntax, rate)
+}
+
+// CompressHTJ2KInPlace replaces the Pixel Data with lossy High-Throughput
+// JPEG 2000 frames (ITU-T T.814) under transfer syntax
+// 1.2.840.10008.1.2.4.203 and makes the data set describe them.
+//
+// It is CompressJPEG2000InPlace with the HT block coder in place of Part
+// 1's: the same images, rates and changes to the data set, the method
+// recorded being ISO_15444_15. An HT code-block is coded whole, so the rate
+// is met by the quantization step alone, in one quality layer.
+func (ds *Dataset) CompressHTJ2KInPlace(rate compress.JPEG2000Rate) error {
+	return ds.compressJPEG2000Lossy(compress.HTJ2K, rate)
+}
+
+// CompressJPEG2000Part2InPlace replaces the Pixel Data with lossy JPEG 2000
+// Part 2 frames under transfer syntax 1.2.840.10008.1.2.4.93 and makes the
+// data set describe them.
+//
+// It is CompressJPEG2000InPlace but for the transfer syntax and the
+// codestreams' Rsiz, which declares Part 2: the same images, rates and
+// changes to the data set, an RGB image becoming YBR_ICT. The coding is
+// Part 1's 9/7 wavelet and ICT, which Part 2 includes, so the method
+// recorded is ISO_15444_1: PS3.3 C.7.6.1.1.5.1 has no term for Part 2,
+// and the loss is Part 1's. As CompressJPEG2000Part2LosslessInPlace has
+// it, each frame is a codestream of its own.
+func (ds *Dataset) CompressJPEG2000Part2InPlace(rate compress.JPEG2000Rate) error {
+	return ds.compressJPEG2000Lossy(compress.JPEG2000Part2MC, rate)
+}
+
+// compressJPEG2000Lossy is the three lossy JPEG 2000 syntaxes' coding.
+func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Rate) error {
 	if (rate.Ratio > 0) == (rate.PSNR > 0) || rate.Ratio < 0 || rate.PSNR < 0 {
 		return fmt.Errorf("compress: lossy JPEG 2000 takes a ratio or a PSNR, one of them and above zero")
 	}
@@ -48,9 +80,10 @@ func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 	if !ok {
 		return fmt.Errorf("compress: the data set has no Pixel Data (7FE0,0010)")
 	}
-	if ds.TransferSyntaxUID() == jpeg2000Syntax {
+	if ds.TransferSyntaxUID() == syntax {
 		return nil
 	}
+	ht := syntax == compress.HTJ2K
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
@@ -100,8 +133,18 @@ func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 	frames := make([][]byte, info.NumberOfFrames)
 	compressed := 0
 	for f := range frames {
-		frames[f], err = compress.EncodeJPEG2000(samples[f*frameLen:(f+1)*frameLen],
-			info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
+		frame := samples[f*frameLen : (f+1)*frameLen]
+		switch {
+		case ht:
+			frames[f], err = compress.EncodeHTJ2K(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
+		case syntax == compress.JPEG2000Part2MC:
+			frames[f], err = compress.EncodeJPEG2000Part2(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
+		default:
+			frames[f], err = compress.EncodeJPEG2000(frame,
+				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
+		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
@@ -121,7 +164,7 @@ func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
-	ds.SetTransferSyntaxUID(jpeg2000Syntax)
+	ds.SetTransferSyntaxUID(syntax)
 	switch {
 	case rgb:
 		replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_ICT "))
@@ -139,6 +182,10 @@ func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / float64(max(compressed, 1))
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_15444_1")
+	method := "ISO_15444_1"
+	if ht {
+		method = "ISO_15444_15"
+	}
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, method)
 	return nil
 }

@@ -20,8 +20,8 @@ type Severity int
 
 const (
 	// NotChecked is a rule the checker could not apply: a condition PS3.3
-	// states in prose, an attribute of a repeating group, the functional
-	// groups of an IOD whose Functional Group Macros table is not its own. It
+	// states in prose, the functional groups of an IOD whose Functional
+	// Group Macros table is not its own. It
 	// is reported so that nothing is passed silently; it says nothing about
 	// the instance.
 	NotChecked Severity = iota
@@ -616,7 +616,7 @@ func (c *checker) attributes(ds *dataset.Dataset, nodes []*node, path, module st
 		}
 	}
 
-	repeating := false
+	var repeating []*node
 	for _, n := range nodes {
 		r := n.row
 		if absent := firstAbsent(n.groups, groupPresent); absent != nil {
@@ -633,82 +633,161 @@ func (c *checker) attributes(ds *dataset.Dataset, nodes []*node, path, module st
 			}
 			continue
 		}
-		ref := "PS3.3 " + n.table.Section + " (" + n.table.Name + ")"
 		if r.Mask != 0 {
-			repeating = true
+			repeating = append(repeating, n)
 			continue
 		}
-		t := tag.Tag(r.Tag)
-		where := path + t.String()
-		f := Finding{Tag: t.String(), Path: where, Name: r.Name, Module: module, Reference: ref,
-			Rule: "Type " + r.Type.String()}
+		c.attribute(ds, n, tag.Tag(r.Tag), path, module, siblings, moduleTable)
+	}
+	if len(repeating) > 0 {
+		c.repeatingGroups(ds, repeating, path, module, siblings, moduleTable)
+	}
+}
 
-		elem, ok := ds.Get(t)
-		if !ok {
-			switch r.Type {
-			case Type1, Type2:
-				f.Severity, f.Message = Error, "absent; a Type "+r.Type.String()+" attribute is required"
-				c.add(f)
-			case Type1C, Type2C:
-				holds, known, why := evaluate(ds, r.When, siblings)
-				switch {
-				case known && holds:
-					f.Severity = Error
-					f.Message = "absent; the condition holds, so a Type " + r.Type.String() +
-						" attribute is required: " + r.Condition
-					c.add(f)
-				case known:
-					// Not required, and not there: nothing to say.
-				default:
-					f.Severity = NotChecked
-					f.Message = "absent; whether it is required was not checked" + why
-					if r.Condition != "" {
-						f.Message += ": " + r.Condition
-					}
-					c.add(f)
-				}
+// repeatingGroups checks the attributes of a module that are in repeating
+// groups, such as (60xx,0010) Overlay Rows, once for each group of the data
+// set: every overlay group is an overlay of its own (PS3.3 C.9.2), and one
+// that lacks Overlay Rows is reported for (6002,0010), not for the pattern.
+//
+// The Overlay Plane module is what makes a group an overlay, so it applies to
+// every overlay group present. The other modules with attributes in these
+// groups refine some overlays and not others: Multi-frame Overlay applies to
+// the overlays of several frames, and a single-frame overlay beside one does
+// not lack Number of Frames in Overlay. Such a module applies in full to the
+// groups holding one of its attributes; in the others only its conditional
+// attributes are looked at, so that a condition in prose is still reported as
+// not checked rather than passed in silence.
+func (c *checker) repeatingGroups(ds *dataset.Dataset, nodes []*node, path, module string,
+	siblings map[uint32]bool, moduleTable *Table) {
+	definesGroup := false
+	for _, n := range nodes {
+		if n.row.Tag&n.row.Mask == overlayData {
+			definesGroup = true
+		}
+	}
+	for _, g := range repeatingGroupsOf(ds, nodes[0].row) {
+		uses := definesGroup
+		for _, n := range nodes {
+			if _, ok := ds.Get(inGroup(n.row, g)); ok {
+				uses = true
 			}
+		}
+		for _, n := range nodes {
+			if !uses && n.row.Type != Type1C && n.row.Type != Type2C {
+				continue
+			}
+			c.attribute(ds, n, inGroup(n.row, g), path, module, siblings, moduleTable)
+		}
+	}
+}
+
+// overlayData is (60xx,3000) Overlay Data, the attribute an overlay is.
+const overlayData = 0x60003000
+
+// repeatingGroupsOf lists the groups of the data set a repeating row's
+// pattern stands for, in order. PS3.5 7.6 has a repeating group take the even
+// groups from xx = 00 to 1E: an odd group is private (PS3.5 7.8), whatever
+// its tags look like, and the even ones above 1E are not defined. A group of
+// nothing but its group length holds no attribute.
+func repeatingGroupsOf(ds *dataset.Dataset, r Row) []uint16 {
+	var groups []uint16
+	seen := map[uint16]bool{}
+	for _, t := range ds.Tags() {
+		if !inRepeatingGroup(r, t) || t.Element() == 0x0000 || seen[t.Group()] {
 			continue
 		}
+		seen[t.Group()] = true
+		groups = append(groups, t.Group())
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i] < groups[j] })
+	return groups
+}
 
-		// Present where its condition does not hold, and PS3.3 does not say
-		// it may be present otherwise: PS3.5 7.4.2 and 7.4.4 say it shall
-		// not be included.
-		if (r.Type == Type1C || r.Type == Type2C) && r.When != nil && !r.When.Otherwise {
-			if holds, known, _ := evaluate(ds, r.When, siblings); known && !holds {
-				g := f
-				g.Severity = Error
-				g.Message = "present; the condition does not hold, and PS3.3 does not say it may be present " +
-					"otherwise (PS3.5 7.4): " + r.Condition
-				c.add(g)
-			}
-		}
+// inRepeatingGroup reports whether a tag is in one of the groups a repeating
+// row's pattern stands for (see repeatingGroupsOf).
+func inRepeatingGroup(r Row, t tag.Tag) bool {
+	groupMask := r.Mask >> 16
+	free := uint32(t.Group()) &^ groupMask
+	return uint32(t.Group())&groupMask == (r.Tag>>16)&groupMask && free%2 == 0 && free <= 0x1E
+}
 
-		seq, isSeq := elem.GetValue().(*sequence.Sequence)
-		empty := isEmpty(elem, isSeq, seq)
-		if empty && (r.Type == Type1 || r.Type == Type1C) {
-			f.Severity = Error
-			f.Message = "present and empty; a Type " + r.Type.String() + " attribute has a value"
-			if isSeq {
-				f.Message = "present with no items; a Type " + r.Type.String() + " sequence has at least one"
-			}
+// inGroup is a repeating row's tag in group g: (60xx,0010) in 6002 is
+// (6002,0010).
+func inGroup(r Row, g uint16) tag.Tag {
+	return tag.Tag(r.Tag&r.Mask | uint32(g)<<16&^r.Mask)
+}
+
+// attribute checks one attribute of a module's table at its tag t, which for
+// an attribute of a repeating group is its tag in one group.
+func (c *checker) attribute(ds *dataset.Dataset, n *node, t tag.Tag, path, module string,
+	siblings map[uint32]bool, moduleTable *Table) {
+	r := n.row
+	ref := "PS3.3 " + n.table.Section + " (" + n.table.Name + ")"
+	where := path + t.String()
+	f := Finding{Tag: t.String(), Path: where, Name: r.Name, Module: module, Reference: ref,
+		Rule: "Type " + r.Type.String()}
+
+	elem, ok := ds.Get(t)
+	if !ok {
+		switch r.Type {
+		case Type1, Type2:
+			f.Severity, f.Message = Error, "absent; a Type "+r.Type.String()+" attribute is required"
 			c.add(f)
+		case Type1C, Type2C:
+			holds, known, why := evaluate(ds, r.When, siblings)
+			switch {
+			case known && holds:
+				f.Severity = Error
+				f.Message = "absent; the condition holds, so a Type " + r.Type.String() +
+					" attribute is required: " + r.Condition
+				c.add(f)
+			case known:
+				// Not required, and not there: nothing to say.
+			default:
+				f.Severity = NotChecked
+				f.Message = "absent; whether it is required was not checked" + why
+				if r.Condition != "" {
+					f.Message += ": " + r.Condition
+				}
+				c.add(f)
+			}
 		}
+		return
+	}
+
+	// Present where its condition does not hold, and PS3.3 does not say
+	// it may be present otherwise: PS3.5 7.4.2 and 7.4.4 say it shall
+	// not be included.
+	if (r.Type == Type1C || r.Type == Type2C) && r.When != nil && !r.When.Otherwise {
+		if holds, known, _ := evaluate(ds, r.When, siblings); known && !holds {
+			g := f
+			g.Severity = Error
+			g.Message = "present; the condition does not hold, and PS3.3 does not say it may be present " +
+				"otherwise (PS3.5 7.4): " + r.Condition
+			c.add(g)
+		}
+	}
+
+	seq, isSeq := elem.GetValue().(*sequence.Sequence)
+	empty := isEmpty(elem, isSeq, seq)
+	if empty && (r.Type == Type1 || r.Type == Type1C) {
+		f.Severity = Error
+		f.Message = "present and empty; a Type " + r.Type.String() + " attribute has a value"
 		if isSeq {
-			c.items(seq, n, where, module, ref, moduleTable)
-			continue
+			f.Message = "present with no items; a Type " + r.Type.String() + " sequence has at least one"
 		}
-		if empty {
-			continue
-		}
-		values := valuesOf(ds, t, elem)
-		c.multiplicity(t, values, f)
-		c.enumerated(r, values, f)
+		c.add(f)
 	}
-	if repeating && path == "" {
-		c.add(Finding{Severity: NotChecked, Module: module, Reference: "PS3.3 " + moduleTable.Section,
-			Rule: "Repeating group", Message: "the module's attributes in repeating groups, such as (60xx,eeee), were not checked"})
+	if isSeq {
+		c.items(seq, n, where, module, ref, moduleTable)
+		return
 	}
+	if empty {
+		return
+	}
+	values := valuesOf(ds, t, elem)
+	c.multiplicity(t, values, f)
+	c.enumerated(r, values, f)
 }
 
 // evaluate decides a condition on a data set. known is false when it cannot
@@ -720,6 +799,28 @@ func evaluate(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (h
 	if cond == nil {
 		return false, false, ""
 	}
+	// Clauses joined by "and": one that does not hold decides it, even when
+	// another cannot be decided; it holds only when every one is known to.
+	holds, known, why = evaluateClause(ds, cond, siblings)
+	for i := range cond.And {
+		if known && !holds {
+			return false, true, ""
+		}
+		h, k, w := evaluateClause(ds, &cond.And[i], siblings)
+		switch {
+		case k && !h:
+			return false, true, ""
+		case !k && known:
+			holds, known, why = false, false, w
+		case k && known:
+			holds = holds && h
+		}
+	}
+	return holds, known, why
+}
+
+// evaluateClause decides one clause of a condition, as evaluate does.
+func evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
 	t := tag.Tag(cond.Tag)
 	if siblings != nil && !siblings[cond.Tag] {
 		return false, false, " (the condition names " + t.String() + ", which is not in this item)"
@@ -805,6 +906,12 @@ func itemRange(ic ItemCount) string {
 // multiplicity checks the number of values against the dictionary's VM.
 func (c *checker) multiplicity(t tag.Tag, values []string, f Finding) {
 	info, ok := tag.StandardDicomDictionary[uint32(t)]
+	if !ok {
+		// An attribute of a repeating group is in the dictionary by its
+		// pattern, (60xx,0050), not by its tag in a group.
+		info = t.GetInfo()
+		ok = info != nil
+	}
 	if !ok || values == nil {
 		return
 	}
@@ -916,7 +1023,7 @@ func find(ds *dataset.Dataset, r Row) (*dataelem.DataElement, bool) {
 		return ds.Get(tag.Tag(r.Tag))
 	}
 	for _, t := range ds.Tags() {
-		if uint32(t)&r.Mask == r.Tag&r.Mask {
+		if uint32(t)&r.Mask == r.Tag&r.Mask && inRepeatingGroup(r, t) {
 			return ds.Get(t)
 		}
 	}
@@ -931,6 +1038,9 @@ func isEmpty(elem *dataelem.DataElement, isSeq bool, seq *sequence.Sequence) boo
 	// Left in the file by a reader that skips bulk data: its length is all
 	// the Type needs.
 	if v, inFile := elem.GetValue().(dataelem.ValueInFile); inFile {
+		return v.Length == 0
+	}
+	if v, streamed := elem.GetValue().(*dataelem.StreamedValue); streamed {
 		return v.Length == 0
 	}
 	// Through Bytes, so a value held as a []string or a number is judged as the

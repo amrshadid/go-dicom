@@ -10,17 +10,20 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/compress/jpeg2000"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // TestFramesOfHTJ2K serves the frames of instances held in High-Throughput
 // JPEG 2000: uncompressed by default, decoded to the samples pydicom 3 decodes
 // the file to (the digests of dataset/htj2k_test.go); as stored, the
 // codestream labeled image/jphc with its syntax (T.814 Annex E.3); encoded
-// into JPEG 2000 Lossless when that is asked of a lossless instance; and
-// refused for image/jphc from an instance not held in it, since HTJ2K is not
-// encoded, and for any other compressed type from the lossy one.
+// into JPEG 2000 Lossless when that is asked of a lossless instance, and
+// refused for any other compressed type from the lossy one. A native instance
+// asked for as image/jphc is encoded into HTJ2K Lossless, the type's
+// default, and its frame decodes to the samples.
 func TestFramesOfHTJ2K(t *testing.T) {
 	for _, held := range []struct {
 		file, syntax, digest string
@@ -82,15 +85,38 @@ func TestFramesOfHTJ2K(t *testing.T) {
 		}
 	}
 
-	// An instance held otherwise cannot be had as HTJ2K: it is not encoded.
-	file, err := encodeFile(multiFrame(t, "1.2.3.7", 1, 8, 8))
+	native := multiFrame(t, "1.2.3.7", 1, 8, 8)
+	file, err := encodeFile(native)
 	if err != nil {
 		t.Fatal(err)
 	}
 	backend := &recorder{}
 	backend.hold("1.2.3.7", file)
-	if response, _ := get(t, backend, heldInstances+"1.2.3.7/frames/1", "Accept",
-		`multipart/related; type="image/jphc"`); response.StatusCode != http.StatusNotAcceptable {
-		t.Errorf("a native frame asked for as image/jphc: status %d, want 406", response.StatusCode)
+	response, body := get(t, backend, heldInstances+"1.2.3.7/frames/1", "Accept",
+		`multipart/related; type="image/jphc"`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("a native frame asked for as image/jphc: status %d: %s", response.StatusCode, body)
+	}
+	bodies, types, _ := frameParts(t, response, body)
+	if len(bodies) != 1 || types[0] != "image/jphc; transfer-syntax="+compress.HTJ2KLossless {
+		t.Fatalf("a native frame as image/jphc: %d parts, %q", len(bodies), types)
+	}
+	c, err := jpeg2000.ParseCodestream(bodies[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jpeg2000.Decode(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Coding.BlockStyle&jpeg2000.BlockStyleHT == 0 {
+		t.Error("the frame encoded as image/jphc is not HT")
+	}
+	pixels, _ := native.Get(tag.New(0x7FE0, 0x0010))
+	want := pixels.GetValue().([]byte)
+	for i, v := range decoded.Components[0] {
+		if v != int32(want[i]) {
+			t.Fatalf("sample %d came back %d, was %d", i, v, want[i])
+		}
 	}
 }

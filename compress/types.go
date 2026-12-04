@@ -19,6 +19,10 @@ const (
 	UNCOMPRESSED CompressionType = "UNCOMPRESSED"
 	// DEFLATE represents DEFLATE (zlib) compression
 	DEFLATE CompressionType = "DEFLATE"
+	// DEFLATED_IMAGE_FRAME is Deflated Image Frame Compression: each frame
+	// deflated by itself (RFC 1951, no zlib wrapper), where DEFLATE is the
+	// whole data set of Deflated Explicit VR Little Endian.
+	DEFLATED_IMAGE_FRAME CompressionType = "DEFLATED_IMAGE_FRAME"
 	// RLE represents Run-Length Encoding compression
 	RLE CompressionType = "RLE"
 	// JPEG represents JPEG baseline compression (lossy)
@@ -29,6 +33,9 @@ const (
 	JPEG_LS CompressionType = "JPEG_LS"
 	// JPEG_2000 represents JPEG 2000 compression
 	JPEG_2000 CompressionType = "JPEG_2000"
+	// JPEG_XL is JPEG XL (ISO/IEC 18181), the codec of transfer syntaxes
+	// 1.2.840.10008.1.2.4.110, .111 and .112 (PS3.5 8.2.15).
+	JPEG_XL CompressionType = "JPEG_XL"
 )
 
 // Interfaces
@@ -270,6 +277,14 @@ var compressionInfoMap = map[CompressionType]CompressionInfo{
 		RequiresExternal: false,
 		Description:      "DEFLATE compression (zlib)",
 	},
+	DEFLATED_IMAGE_FRAME: {
+		Type:             DEFLATED_IMAGE_FRAME,
+		Name:             "Deflated Image Frame",
+		IsLossless:       true,
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "Each frame deflated by itself (RFC 1951)",
+	},
 	RLE: {
 		Type:             RLE,
 		Name:             "RLE",
@@ -290,25 +305,35 @@ var compressionInfoMap = map[CompressionType]CompressionInfo{
 		Type:             JPEG_LOSSLESS,
 		Name:             "JPEG Lossless",
 		IsLossless:       true,
-		IsSupported:      false,
-		RequiresExternal: true,
-		Description:      "JPEG Lossless compression (requires external library)",
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "JPEG Lossless compression",
 	},
 	JPEG_LS: {
 		Type:             JPEG_LS,
 		Name:             "JPEG-LS",
 		IsLossless:       true,
-		IsSupported:      false,
-		RequiresExternal: true,
-		Description:      "JPEG-LS lossless compression (requires external library)",
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "JPEG-LS lossless and near-lossless compression",
 	},
 	JPEG_2000: {
 		Type:             JPEG_2000,
 		Name:             "JPEG 2000",
 		IsLossless:       true,
-		IsSupported:      false,
-		RequiresExternal: true,
-		Description:      "JPEG 2000 compression (requires external library)",
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "JPEG 2000 compression, HTJ2K included",
+	},
+	// JPEG XL may be lossless (.110) or not (.112); IsLossless says what
+	// the codec can be, as it does for JPEG 2000.
+	JPEG_XL: {
+		Type:             JPEG_XL,
+		Name:             "JPEG XL",
+		IsLossless:       true,
+		IsSupported:      true,
+		RequiresExternal: false,
+		Description:      "JPEG XL compression; lossless (Modular) and lossy (VarDCT) frames are decoded",
 	},
 }
 

@@ -141,3 +141,62 @@ func TestCompressedInstanceCanBeStored(t *testing.T) {
 	}
 	_ = storedSyntax
 }
+
+// TestDeflatedImageFrameCompressionIsNegotiated: the syntax is offered where
+// every other compressed one is, and a send can be transcoded to it, since
+// this library writes it.
+func TestDeflatedImageFrameCompressionIsNegotiated(t *testing.T) {
+	if DeflatedImageFrameCompressionUID != "1.2.840.10008.1.2.8.1" {
+		t.Fatalf("the constant is %s", DeflatedImageFrameCompressionUID)
+	}
+	for name, list := range map[string][]string{
+		"AllTransferSyntaxes": AllTransferSyntaxes(), "AllTransferSyntaxUIDs": AllTransferSyntaxUIDs(),
+	} {
+		found := false
+		for _, ts := range list {
+			found = found || ts == DeflatedImageFrameCompressionUID
+		}
+		if !found {
+			t.Errorf("%s does not list it", name)
+		}
+	}
+	for _, ts := range DefaultTransferSyntaxes() {
+		if ts == DeflatedImageFrameCompressionUID {
+			t.Error("it is in the default set; compressed syntaxes are opt-in")
+		}
+	}
+	if _, ok := dataset.PixelEncoderFor(DeflatedImageFrameCompressionUID); !ok {
+		t.Error("there is no coder to transcode a send to it")
+	}
+}
+
+// TestAllTransferSyntaxesNegotiatesEveryEncapsulatedSyntax: the list a store
+// opts into holds every syntax of AllTransferSyntaxUIDs but the SMPTE ST 2110
+// ones, which are for DICOM-RTV (PS3.5 8.2.13). It fell behind twice: MPEG-2
+// Main Profile Fragmentable and the three JPEG XL syntaxes were left out, so a
+// store built on it refused instances in them.
+func TestAllTransferSyntaxesNegotiatesEveryEncapsulatedSyntax(t *testing.T) {
+	negotiated := make(map[string]bool)
+	for _, ts := range AllTransferSyntaxes() {
+		if negotiated[ts] {
+			t.Errorf("%s is listed twice", ts)
+		}
+		negotiated[ts] = true
+	}
+	rtv := map[string]bool{
+		SMPTEST2110UncompressedProgressiveUID: true,
+		SMPTEST2110UncompressedInterlacedUID:  true,
+		SMPTEST2110PCMDigitalAudioUID:         true,
+	}
+	for _, ts := range AllTransferSyntaxUIDs() {
+		if rtv[ts] {
+			if negotiated[ts] {
+				t.Errorf("%s is for DICOM-RTV and is not sent in a C-STORE", ts)
+			}
+			continue
+		}
+		if !negotiated[ts] {
+			t.Errorf("%s is not negotiated, so a store built on AllTransferSyntaxes refuses it", ts)
+		}
+	}
+}

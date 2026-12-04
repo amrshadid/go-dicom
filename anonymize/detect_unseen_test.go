@@ -138,6 +138,10 @@ func corpusPicture(t *testing.T, name string) *image.NRGBA {
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		// A release of pydicom that does not carry the file is not a failure.
+		t.Skipf("pydicom's test file %s is absent: %v", name, err)
+	}
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		t.Fatal(err)

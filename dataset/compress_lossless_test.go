@@ -21,6 +21,7 @@ var losslessCoders = []struct {
 }{
 	{"RLE", "1.2.840.10008.1.2.5", (*dataset.Dataset).CompressRLELosslessInPlace},
 	{"JPEG-LS", "1.2.840.10008.1.2.4.80", (*dataset.Dataset).CompressJPEGLSLosslessInPlace},
+	{"JPEG XL", "1.2.840.10008.1.2.4.110", (*dataset.Dataset).CompressJPEGXLLosslessInPlace},
 }
 
 // TestCompressLosslessIsLossless: for both syntaxes, 8 and 16 bits, stored

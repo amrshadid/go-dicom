@@ -3,6 +3,7 @@ package network_test
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,12 @@ func nativeGray(t *testing.T) (*dataset.Dataset, []byte) {
 // returns what the SCP received and the error from the send.
 func jpegOnlyStore(t *testing.T, ds *dataset.Dataset, quality int) (*dataset.Dataset, error) {
 	t.Helper()
+	return jpegOnlyStoreWith(t, ds, network.NetworkConfig{JPEGQuality: quality})
+}
+
+// jpegOnlyStoreWith is jpegOnlyStore with the sender's network settings.
+func jpegOnlyStoreWith(t *testing.T, ds *dataset.Dataset, config network.NetworkConfig) (*dataset.Dataset, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -75,7 +82,7 @@ func jpegOnlyStore(t *testing.T, ds *dataset.Dataset, quality int) (*dataset.Dat
 
 	scu := network.NewSCU(network.SCUConfig{
 		CallingAE: "JPEG_SCU", CalledAE: "JPEG_ONLY", Address: server.Addr(),
-		Network: network.NetworkConfig{JPEGQuality: quality},
+		Network: config,
 	})
 	if err := scu.Associate(ctx, []network.PresentationContextItem{{
 		ID: 1, AbstractSyntax: "1.2.840.10008.5.1.4.1.1.7",
@@ -98,6 +105,9 @@ func TestLossyTranscodingIsNotDoneUnasked(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "JPEGQuality") {
 		t.Errorf("the refusal %q does not name the setting that allows it", err)
+	}
+	if !errors.Is(err, network.ErrLossyNotAllowed) || errors.Is(err, dataset.ErrNoEncoder) {
+		t.Errorf("the refusal %q is not ErrLossyNotAllowed alone", err)
 	}
 }
 
@@ -147,4 +157,37 @@ func lossyFlag(ds *dataset.Dataset) string {
 	}
 	raw, _ := elem.GetValue().([]byte)
 	return strings.TrimRight(string(raw), " \x00")
+}
+
+// TestColorIsSentAsJPEGBaseline422WhenAsked: with JPEGChroma422 set, a color
+// image goes out with its chroma halved, described as YBR_FULL_422, and
+// without it as YBR_FULL, as before.
+func TestColorIsSentAsJPEGBaseline422WhenAsked(t *testing.T) {
+	for _, c := range []struct {
+		chroma422 bool
+		want      string
+	}{{false, "YBR_FULL"}, {true, "YBR_FULL_422"}} {
+		ds, _ := nativeGray(t)
+		ds.Remove(tag.New(0x0028, 0x0004))
+		ds.Remove(tag.New(0x0028, 0x0002))
+		px := make([]byte, 16*16*3)
+		for i := range px {
+			px[i] = byte(40 + i%200)
+		}
+		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB ")))
+		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0002), dataelem.US, []byte{3, 0}))
+		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0006), dataelem.US, []byte{0, 0}))
+		if err := ds.SetValue(tag.New(0x7FE0, 0x0010), px); err != nil {
+			t.Fatal(err)
+		}
+		received, err := jpegOnlyStoreWith(t, ds, network.NetworkConfig{JPEGQuality: 90, JPEGChroma422: c.chroma422})
+		if err != nil {
+			t.Fatalf("Store: %v", err)
+		}
+		elem, _ := received.Get(tag.New(0x0028, 0x0004))
+		raw, _ := elem.GetValue().([]byte)
+		if got := strings.TrimRight(string(raw), " "); got != c.want {
+			t.Errorf("JPEGChroma422 %v: received as %q, want %q", c.chroma422, got, c.want)
+		}
+	}
 }

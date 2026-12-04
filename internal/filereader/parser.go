@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/charset"
@@ -35,6 +36,9 @@ import (
 // Reader reads a DICOM file element by element. filereader.DCMFileReader is
 // built on it.
 type Reader struct {
+	// path is the sequences and items being read, for ReadOptions.Visit.
+	path []VisitStep
+
 	reader       filebase.Reader
 	fileMetaInfo *FileMetaInfo
 	position     int64
@@ -46,6 +50,26 @@ type Reader struct {
 	// thousands of them.
 	implicitElements int
 	firstImplicit    string
+
+	// orderViolations counts the elements, in a data set or in the items of
+	// a sequence, whose tag is not greater than the one before it. The first
+	// maxOrderWarnings are warned about each; a file out of order throughout
+	// has thousands.
+	orderViolations int
+
+	// held is what ReadOptions.MaxHeaderBytes has counted so far.
+	held int64
+
+	// truncated is set when a sequence was cut short, for File.Truncated.
+	truncated bool
+
+	// overrun is set when an element ran past its item, or an item past its
+	// sequence, for File.Overrun.
+	overrun bool
+
+	// orderKept holds the first maxOrderKept of those violations, for
+	// File.TagOrderViolations.
+	orderKept []TagOrderViolation
 
 	// insideUnknown is how many elements of VR UN and undefined length the
 	// reader is inside. What such an element holds is implicit VR by rule
@@ -133,6 +157,44 @@ type ReadOptions struct {
 	// to the maximum.
 	MaxValueLength uint32
 
+	// MaxHeaderBytes bounds what the whole parsed tree holds, which
+	// MaxValueLength does not: it bounds each value, and a sequence of a
+	// million items, each within it, still fills memory. The read counts
+	// ElementCost bytes for each data element and ItemCost for each sequence
+	// item, at any depth, and the bytes of each value it holds in memory;
+	// when the count would pass this, the read ends with a
+	// *HeaderTooLargeError, before the value that would pass it is
+	// allocated. A value SkipBulkData leaves in the file costs its element
+	// and nothing more.
+	//
+	// The count is a bound on the tree, within a small factor of what it
+	// takes, and not an exact measure. Read with SkipBulkData, it is how
+	// large a header may be, and with both options memory stays within
+	// about MaxHeaderBytes however the file is built. Zero is no bound, as
+	// before it existed.
+	MaxHeaderBytes int64
+
+	// Visit, when set, is shown each data element as it is read, at any
+	// depth, and decides whether the parsed tree keeps it. An element it
+	// discards is not kept, and what it cost MaxHeaderBytes is given back,
+	// so a header of any size can be read through it in the memory its
+	// largest kept part takes: a million per-frame functional group items
+	// pass through, one at a time, when Visit discards them.
+	//
+	// It sees an element once it is whole: a sequence after its items, with
+	// the items and elements Visit kept in it, so a sequence is shown after
+	// what it holds. An item none of whose elements was kept is not kept.
+	// Values are as stored: in a big endian file a nested value is shown
+	// before the read puts it in little endian, which it does for what is
+	// kept, at the top level. Text is not decoded; TextEncodings and
+	// DecodeText do that with the Specific Character Set Visit has seen.
+	// File Meta elements are not shown.
+	//
+	// An error from Visit ends the read with it. ErrStopVisit ends the read
+	// without an error, as the end of the data set would, and File.Stopped
+	// says so.
+	Visit func(Visit) (VisitAction, error)
+
 	// Logger is where the read logs, and everything it calls: the
 	// character set decisions and the validation run as GetDataset builds
 	// the data set, later, for the File it returns. Nothing the read
@@ -152,6 +214,121 @@ type ReadOptions struct {
 // logger is where this reader logs: its read's logger, or config.Logger.
 func (dfr *Reader) logger() *slog.Logger {
 	return config.LoggerFromContext(dfr.ctx)
+}
+
+// Visit is a data element ReadOptions.Visit is shown, and where it is.
+type Visit struct {
+	// Path is the sequences and items it is inside, outermost first; empty
+	// at the top level. It is a copy, the Visit's to keep.
+	Path []VisitStep
+	// Element is the element as read. Visit may keep it, but its value is
+	// the read's: change it and what the read keeps changes too.
+	Element *DataElementValue
+}
+
+// VisitStep is one level of a Visit's path: the sequence, and the item of
+// it, counted from 0.
+type VisitStep struct {
+	Sequence tag.Tag
+	Item     int
+}
+
+// VisitAction is what ReadOptions.Visit decides for an element.
+type VisitAction int
+
+const (
+	// VisitKeep keeps the element in the parsed tree.
+	VisitKeep VisitAction = iota
+	// VisitDiscard leaves it out, and gives back what it cost.
+	VisitDiscard
+)
+
+// ErrStopVisit, returned by ReadOptions.Visit, ends the read there without
+// an error: the elements kept before it are the data set, and File.Stopped
+// is set.
+var ErrStopVisit = errors.New("filereader: visit stopped")
+
+// visited shows elem to ReadOptions.Visit, and reports whether to keep it.
+// heldBefore is what MaxHeaderBytes had counted before elem was read; a
+// discarded element's charge, its subtree's included, is given back.
+func (dfr *Reader) visited(elem *DataElementValue, heldBefore int64) (bool, error) {
+	if dfr.options.Visit == nil {
+		return true, nil
+	}
+	action, err := dfr.options.Visit(Visit{Path: slices.Clone(dfr.path), Element: elem})
+	if err != nil {
+		if errors.Is(err, ErrStopVisit) {
+			return false, err
+		}
+		return false, &visitError{err: err}
+	}
+	if action == VisitDiscard {
+		dfr.held = heldBefore
+		return false, nil
+	}
+	return true, nil
+}
+
+// visitError carries an error ReadOptions.Visit returned up through the
+// sequences it was raised in, so that no reading of a truncation takes it.
+type visitError struct{ err error }
+
+func (e *visitError) Error() string { return "filereader: visit: " + e.err.Error() }
+func (e *visitError) Unwrap() error { return e.err }
+
+// readItemsOf reads the items of sequence t, with the path that Visit is
+// shown extended by it.
+func (dfr *Reader) readItemsOf(t tag.Tag, explicitVR bool, depth int,
+	declaredLength uint32) ([]*SequenceItemValue, int64, error) {
+	dfr.path = append(dfr.path, VisitStep{Sequence: t})
+	defer func() { dfr.path = dfr.path[:len(dfr.path)-1] }()
+	return dfr.readSequenceItems(explicitVR, depth, declaredLength)
+}
+
+// ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
+// data element and for a sequence item, besides the bytes of its value.
+const (
+	ElementCost = 64
+	ItemCost    = 32
+)
+
+// ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
+// matches with errors.Is.
+var ErrHeaderTooLarge = errors.New("header is larger than the read allows")
+
+// HeaderTooLargeError is a read that ended because what it had parsed would
+// have passed ReadOptions.MaxHeaderBytes. Nothing of the file's values is in
+// it.
+type HeaderTooLargeError struct {
+	// Tag is the element the read had reached.
+	Tag tag.Tag
+	// Offset is where that element's tag begins.
+	Offset int64
+	// Max is the maximum the read was given.
+	Max int64
+}
+
+// Error says where the read stopped.
+func (e *HeaderTooLargeError) Error() string {
+	return fmt.Sprintf("the header is larger than the %d bytes this read holds; it ended at %s, offset %d",
+		e.Max, e.Tag.String(), e.Offset)
+}
+
+// Is makes the error match ErrHeaderTooLarge.
+func (e *HeaderTooLargeError) Is(target error) bool { return target == ErrHeaderTooLarge }
+
+// charge adds n to what the read holds and refuses it when that is more than
+// ReadOptions.MaxHeaderBytes.
+func (dfr *Reader) charge(t tag.Tag, n, offset int64) error {
+	limit := dfr.options.MaxHeaderBytes
+	if limit <= 0 {
+		return nil
+	}
+	dfr.held += n
+	if dfr.held > limit {
+		return &HeaderTooLargeError{Tag: t, Offset: offset, Max: limit}
+	}
+	return nil
 }
 
 // ErrValueTooLong is what a read refused by ReadOptions.MaxValueLength
@@ -205,7 +382,7 @@ func (dfr *Reader) ReadDICMPrefix() error {
 	}
 
 	if string(prefix) != "DICM" {
-		return fmt.Errorf("invalid DICM prefix: got %q, expected 'DICM'", string(prefix))
+		return kindErr(ReadErrorBadPreamble, fmt.Errorf("invalid DICM prefix: got %q, expected 'DICM'", string(prefix)))
 	}
 
 	dfr.position += 4
@@ -432,19 +609,44 @@ func (dfr *Reader) ReadFileMetaInfo() (*FileMetaInfo, error) {
 }
 
 // ReadTag reads a DICOM tag (4 bytes: group + element).
+//
+// It returns io.EOF when the stream ends before the tag's first byte, which
+// is where a data set ends, and an error of kind ReadErrorTruncated when it
+// ends inside the tag.
 func (dfr *Reader) ReadTag() (tag.Tag, error) {
-	group, err := dfr.reader.ReadUint16()
-	if err != nil {
+	var b [4]byte
+	n, err := io.ReadFull(dfr.reader, b[:])
+	switch {
+	case err == io.EOF:
+		return tag.Tag(0), io.EOF
+	case err == io.ErrUnexpectedEOF:
+		return tag.Tag(0), fmt.Errorf("%w: %d of the 4 bytes of a tag", errEndsInsideElement, n)
+	case err != nil:
 		return tag.Tag(0), err
 	}
-
-	element, err := dfr.reader.ReadUint16()
-	if err != nil {
-		return tag.Tag(0), err
-	}
-
 	dfr.position += 4
-	return tag.New(uint16(group), uint16(element)), nil
+	if dfr.reader.GetByteOrder() == filebase.BigEndian {
+		return tag.New(binary.BigEndian.Uint16(b[:2]), binary.BigEndian.Uint16(b[2:])), nil
+	}
+	return tag.New(binary.LittleEndian.Uint16(b[:2]), binary.LittleEndian.Uint16(b[2:])), nil
+}
+
+// errEndsInsideElement marks a stream that ends after an element's first
+// byte and before its last: inside its tag, VR, length or value. It is a
+// truncation, as errTruncatedValue is, found by reading instead of by
+// measuring the stream.
+var errEndsInsideElement = errors.New("the stream ends inside an element")
+
+// isCut reports whether err is the stream ending inside an element.
+func isCut(err error) bool {
+	return errors.Is(err, errTruncatedValue) || errors.Is(err, errEndsInsideElement)
+}
+
+// endOfStream reports whether err is a read that found the end of the
+// stream, in any of the forms the readers below give it.
+func endOfStream(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), "reached end of file")
 }
 
 // UndefinedLength is the DICOM sentinel value (0xFFFFFFFF) used in the Value
@@ -543,6 +745,9 @@ type SequenceItemValue struct {
 	// DelimiterOffset is the first byte of the Item Delimitation Item
 	// (FFFE,E00D) that closes the item, 8 bytes long, or 0 when it has none.
 	DelimiterOffset int64
+
+	// visitDiscarded counts the elements ReadOptions.Visit left out of it.
+	visitDiscarded int
 }
 
 // MaxSequenceDepth bounds how deeply nested sequences may be parsed. Real
@@ -551,13 +756,28 @@ type SequenceItemValue struct {
 const MaxSequenceDepth = 64
 
 // ReadDataElement reads a data element, including any nested sequence content.
+//
+// It returns io.EOF when the stream ends before the element's first byte,
+// which is where a data set ends. A stream that ends anywhere inside the
+// element is an error of kind ReadErrorTruncated.
 func (dfr *Reader) ReadDataElement(explicitVR bool) (*DataElementValue, error) {
-	return dfr.readDataElement(explicitVR, 0)
+	element, err := dfr.readDataElement(explicitVR, 0)
+	if err != nil && err != io.EOF {
+		err = kindErr(ReadErrorMalformedElement, err)
+	}
+	return element, err
 }
 
 // readDataElement reads one data element at the given sequence nesting depth.
 func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataElementValue, err error) {
 	start := dfr.position
+	// Past the tag's first byte, the end of the stream is a cut, wherever
+	// in the element it falls. Only io.EOF from ReadTag is the end.
+	defer func() {
+		if err != nil && err != io.EOF && !isCut(err) && endOfStream(err) {
+			err = fmt.Errorf("%w: %w", errEndsInsideElement, err)
+		}
+	}()
 	tagValue, err := dfr.ReadTag()
 	if err != nil {
 		return nil, err
@@ -588,6 +808,10 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		element.Position.LengthOffset, element.Position.LengthSize = start+4, 4
 		element.Position.ValueOffset = dfr.position
 		return element, nil
+	}
+
+	if err := dfr.charge(tagValue, ElementCost, start); err != nil {
+		return nil, err
 	}
 
 	// Set when this element turns out to be implicitly encoded despite the data
@@ -700,10 +924,10 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 	// Sequences are parsed into items rather than read as an opaque value.
 	if IsSequenceVR(element.VR) {
 		if depth >= MaxSequenceDepth {
-			return nil, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
-				MaxSequenceDepth, element.Tag.String())
+			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
+				MaxSequenceDepth, element.Tag.String()))
 		}
-		items, delimiter, err := dfr.readSequenceItems(explicitVR && !elementIsImplicit, depth+1, element.Length)
+		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sequence %s: %w", element.Tag.String(), err)
 		}
@@ -724,13 +948,13 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 	// for that reason while pydicom read them.
 	if element.UndefinedLength && !element.Tag.IsPixelData() {
 		if depth >= MaxSequenceDepth {
-			return nil, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
-				MaxSequenceDepth, element.Tag.String())
+			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
+				MaxSequenceDepth, element.Tag.String()))
 		}
 		if element.VR == "UN" {
 			dfr.insideUnknown++
 		}
-		items, delimiter, err := dfr.readSequenceItems(explicitVR && !elementIsImplicit, depth+1, element.Length)
+		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
 		if element.VR == "UN" {
 			dfr.insideUnknown--
 		}
@@ -782,6 +1006,9 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			}
 			element.ValueSkipped = true
 			return element, nil
+		}
+		if err := dfr.charge(element.Tag, int64(element.Length), start); err != nil {
+			return nil, err
 		}
 		value, err := dfr.readValue(element.Length)
 		if err != nil {
@@ -941,6 +1168,83 @@ func (dfr *Reader) readValue(n uint32) ([]byte, error) {
 	return value, nil
 }
 
+// maxOrderWarnings is how many elements out of tag order a read warns about
+// one by one.
+const maxOrderWarnings = 10
+
+// maxOrderKept is how many violations File.TagOrderViolations holds; the
+// count beyond them is in File.TagOrderViolationCount. A file out of order
+// throughout would otherwise cost memory in proportion to its elements.
+const maxOrderKept = 1000
+
+// TagOrderViolation is a data element whose tag is not greater than the tag
+// of the element before it in the same data set, which PS3.5 7.1 does not
+// allow. The element is kept as read; this records where the order broke.
+type TagOrderViolation struct {
+	// Tag is the element's tag and Previous the tag of the element before it.
+	Tag, Previous tag.Tag
+	// Offset is where the element begins, in the file, or in the inflated
+	// data set of a deflated file.
+	Offset int64
+	// InItem reports that the two are in a sequence item, not the top-level
+	// data set.
+	InItem bool
+	// Repeated reports that Tag equals Previous: the same tag twice. Otherwise
+	// Tag is the smaller.
+	Repeated bool
+}
+
+// tagOrder follows the tags of one data set, a top-level one or an item of a
+// sequence, as they are read.
+type tagOrder struct {
+	last uint32
+	any  bool
+}
+
+// checkTagOrder warns when an element's tag is not greater than the tag of
+// the element before it in the same data set. PS3.5 7.1 puts the data
+// elements of a data set in increasing tag order, each tag once. The element
+// is kept as read: the warning is the only effect, as a file written this way
+// is common enough and its elements are all there.
+func (dfr *Reader) checkTagOrder(o *tagOrder, t tag.Tag, offset int64, inItem bool) {
+	defer func() { o.last, o.any = uint32(t), true }()
+	if !o.any || uint32(t) > o.last {
+		return
+	}
+	dfr.orderViolations++
+	before := tag.Tag(o.last)
+	if len(dfr.orderKept) < maxOrderKept {
+		dfr.orderKept = append(dfr.orderKept, TagOrderViolation{
+			Tag: t, Previous: before, Offset: offset, InItem: inItem, Repeated: t == before,
+		})
+	}
+	if dfr.orderViolations > maxOrderWarnings {
+		return
+	}
+	where := "of the data set"
+	if inItem {
+		where = "of a sequence item"
+	}
+	if t == before {
+		dfr.warn("data element %s at offset %d repeats %s, the tag of the element before it; "+
+			"PS3.5 7.1 puts the data elements %s in increasing tag order, each once; both are kept",
+			t, offset, before, where)
+		return
+	}
+	dfr.warn("data element %s at offset %d follows %s, a greater tag; "+
+		"PS3.5 7.1 puts the data elements %s in increasing tag order; kept as read",
+		t, offset, before, where)
+}
+
+// orderSummary says how many elements beyond the ones warned about were out
+// of tag order, once the read is done.
+func (dfr *Reader) orderSummary() {
+	if dfr.orderViolations > maxOrderWarnings {
+		dfr.warn("%d more data elements are out of increasing tag order (PS3.5 7.1); "+
+			"%d in all", dfr.orderViolations-maxOrderWarnings, dfr.orderViolations)
+	}
+}
+
 // warn records a non-fatal problem found while reading the data set.
 func (dfr *Reader) warn(format string, args ...any) {
 	dfr.metaWarnings = append(dfr.metaWarnings, fmt.Sprintf(format, args...))
@@ -985,6 +1289,7 @@ func (dfr *Reader) streamSizeOnce() (int64, error) {
 // sequence ended without one.
 func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength uint32) ([]*SequenceItemValue, int64, error) {
 	var items []*SequenceItemValue
+	itemIndex := 0
 
 	undefined := declaredLength == UndefinedLength
 	if !undefined {
@@ -1001,7 +1306,13 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 
 		marker, err := dfr.readItemHeader()
 		if err != nil {
-			if err == io.EOF {
+			// A sequence that is whole has ended before here, at its length
+			// or its delimiter, so the end of the stream is a cut. The items
+			// read are whole, and kept, as below.
+			if err == io.EOF || isCut(err) && len(items) > 0 {
+				dfr.truncated = true
+				dfr.warn("sequence ends with the stream, without its end; keeping the %d complete items before it",
+					len(items))
 				return items, 0, nil
 			}
 			return nil, 0, err
@@ -1015,6 +1326,9 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			// Where the item tag started, which is 8 bytes back: 4 for the tag
 			// and 4 for the length that readItemHeader has already consumed.
 			itemStart := dfr.position - 8
+			if err := dfr.charge(marker.tag, ItemCost, itemStart); err != nil {
+				return nil, 0, err
+			}
 
 			// An item whose declared body runs past the end of its sequence is
 			// still an item: its elements are all there, and only the length
@@ -1032,18 +1346,39 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			if !undefined && length != UndefinedLength {
 				remaining := int64(declaredLength) - (dfr.position - start)
 				if remaining <= 0 {
+					// A body declared with no room left goes on past the
+					// sequence, read at the level above: an overrun, as below.
+					if length > 0 {
+						dfr.overrun = true
+					}
 					dfr.warn("sequence item header at the end of the sequence, "+
 						"declaring %d bytes with none left; ending the sequence", length)
 					return items, 0, nil
 				}
 				if int64(length) > remaining {
+					// The read still keeps the item's complete elements, but the
+					// lengths do not describe the bytes: what the item claimed
+					// past the sequence is read at the level above, under that
+					// level's character set. A program that refuses on Overrun
+					// must see it.
+					dfr.overrun = true
 					dfr.warn("sequence item declares %d bytes with %d left in the sequence; "+
 						"keeping the complete elements it holds", length, remaining)
 					length = uint32(remaining)
 				}
 			}
 
+			if n := len(dfr.path); n > 0 {
+				dfr.path[n-1].Item = itemIndex
+			}
+			itemIndex++
+			heldBefore := dfr.held
 			item, err := dfr.readSequenceItem(explicitVR, depth, length)
+			if err == nil && item.visitDiscarded > 0 && len(item.Elements) == 0 {
+				// Visit kept nothing of it: neither is the item kept.
+				dfr.held = heldBefore - ItemCost
+				continue
+			}
 			if err != nil {
 				// A file cut short loses its last item, not the sequence. The
 				// items already read are complete and were parsed from bytes
@@ -1056,20 +1391,27 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				// Only for truncation. Any other error means the bytes did not
 				// mean what they claimed, and continuing past that would build
 				// a data set out of a misreading.
-				if errors.Is(err, errTruncatedValue) && len(items) > 0 {
+				if isCut(err) && len(items) > 0 {
+					dfr.truncated = true
 					dfr.warn("sequence is truncated; keeping the %d complete items before it: %v",
 						len(items), err)
 					return items, 0, nil
 				}
 				return nil, 0, err
 			}
+			// The same for an item that runs past the end of its sequence.
+			if !undefined && dfr.position-start > int64(declaredLength) {
+				dfr.overrun = true
+				dfr.warn("item at %d runs %d bytes past the end of its sequence of %d bytes",
+					itemStart, dfr.position-start-int64(declaredLength), declaredLength)
+			}
 			item.Offset = itemStart
 			item.DeclaredLength = marker.length
 			item.End = dfr.position
 			items = append(items, item)
 		default:
-			return nil, 0, fmt.Errorf("unexpected tag %s inside sequence (expected item or delimiter)",
-				marker.tag.String())
+			return nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("unexpected tag %s inside sequence (expected item or delimiter)",
+				marker.tag.String()))
 		}
 	}
 }
@@ -1088,6 +1430,9 @@ func (dfr *Reader) readItemHeader() (*itemHeader, error) {
 	}
 	length, err := dfr.reader.ReadUint32()
 	if err != nil {
+		if endOfStream(err) {
+			return nil, fmt.Errorf("%w: failed to read item length: %w", errEndsInsideElement, err)
+		}
 		return nil, fmt.Errorf("failed to read item length: %w", err)
 	}
 	dfr.position += 4
@@ -1106,14 +1451,22 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 	}
 	start := dfr.position
 
+	var order tagOrder
 	for {
 		if !undefined && dfr.position-start >= int64(declaredLength) {
 			return item, nil
 		}
 
+		heldBefore := dfr.held
 		elem, err := dfr.readDataElement(explicitVR, depth)
 		if err != nil {
+			// An item that is whole has ended before here, at its length or
+			// its delimiter, so the end of the stream is a cut. Its elements
+			// are whole, and kept.
 			if err == io.EOF {
+				dfr.truncated = true
+				dfr.warn("sequence item ends with the stream, without its end; keeping its %d complete elements",
+					len(item.Elements))
 				return item, nil
 			}
 			return nil, err
@@ -1130,6 +1483,25 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 			return item, nil
 		}
 
+		// An element that runs past the end of its item means the lengths do
+		// not describe the bytes, and what is read next may be read from the
+		// wrong place. Reading goes on, as pydicom's does; File.Overrun says
+		// so for a program that refuses such a file.
+		if !undefined && dfr.position-start > int64(declaredLength) {
+			dfr.overrun = true
+			dfr.warn("element %s at %d runs %d bytes past the end of its item of %d bytes",
+				elem.Tag.String(), elem.Position.Offset, dfr.position-start-int64(declaredLength), declaredLength)
+		}
+
+		dfr.checkTagOrder(&order, elem.Tag, elem.Position.Offset, true)
+		keep, err := dfr.visited(elem, heldBefore)
+		if err != nil {
+			return nil, err
+		}
+		if !keep {
+			item.visitDiscarded++
+			continue
+		}
 		item.Elements = append(item.Elements, elem)
 	}
 }
@@ -1157,7 +1529,12 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 	for {
 		marker, err := dfr.readItemHeader()
 		if err != nil {
+			// Encapsulated pixel data ends at its delimiter, so the end of the
+			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
+				dfr.truncated = true
+				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
+					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
 			}
 			return nil, nil, 0, err
@@ -1168,11 +1545,11 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			return raw.Bytes(), fragments, dfr.position - 8, nil
 		}
 		if marker.tag != tag.ItemTag {
-			return nil, nil, 0, fmt.Errorf("unexpected tag %s in encapsulated data (expected item or delimiter)",
-				marker.tag.String())
+			return nil, nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("unexpected tag %s in encapsulated data (expected item or delimiter)",
+				marker.tag.String()))
 		}
 		if marker.length == UndefinedLength {
-			return nil, nil, 0, fmt.Errorf("encapsulated data item has undefined length")
+			return nil, nil, 0, kindErr(ReadErrorMalformedElement, fmt.Errorf("encapsulated data item has undefined length"))
 		}
 
 		// The value held is the whole encapsulation, each item's header
@@ -1185,6 +1562,11 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 		}
 		if marker.length > 0 {
 			if err := dfr.checkValueLength(marker.length); err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if !dfr.options.SkipBulkData {
+			if err := dfr.charge(t, 8+int64(marker.length), start); err != nil {
 				return nil, nil, 0, err
 			}
 		}
@@ -1448,7 +1830,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	// set. Detect which this is rather than assuming.
 	hasPreamble, err := dfr.detectPreamble()
 	if err != nil {
-		return nil, err
+		return nil, kindErr(ReadErrorBadPreamble, err)
 	}
 	dicomFile.HasPreamble = hasPreamble
 
@@ -1456,7 +1838,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	if hasPreamble {
 		metaInfo, err = dfr.ReadFileMetaInfo()
 		if err != nil {
-			return nil, fmt.Errorf("failed to read file meta information: %w", err)
+			return nil, kindErr(ReadErrorBadFileMeta, fmt.Errorf("failed to read file meta information: %w", err))
 		}
 		dicomFile.FileMetaInfo = metaInfo
 		dicomFile.MetaElements = dfr.metaElements
@@ -1526,11 +1908,27 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			compressedSize = size - dfr.position
 		}
 
-		inflated, err := inflateRemainder(reader, compressedSize)
-		if err != nil {
-			return nil, fmt.Errorf("failed to inflate deflated data set: %w", err)
+		if dfr.options.SkipBulkData {
+			// A read that leaves the bulk values where they are is a read that
+			// does not want them in memory, and inflating the whole data set
+			// into a slice to find where they end put them there: a deflated
+			// file with a 200 MB value took 200 MB to read. The inflated bytes
+			// are a stream instead, measured once (the bound against a bomb
+			// holds exactly as it does below) and read forward, a skipped
+			// value being inflated and dropped. The data set is then read
+			// with the memory of its attributes.
+			stream, err := inflate.Open(reader, compressedSize, MaxInflatedDatasetSize)
+			if err != nil {
+				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
+			}
+			reader = filebase.NewFileReader(stream)
+		} else {
+			inflated, err := inflateRemainder(reader, compressedSize)
+			if err != nil {
+				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
+			}
+			reader = filebase.NewFileReader(bytes.NewReader(inflated))
 		}
-		reader = filebase.NewFileReader(bytes.NewReader(inflated))
 		dfr.reader = reader
 		// Offsets now refer to the inflated data set, which begins at zero.
 		dicomFile.Deflated = true
@@ -1544,21 +1942,40 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		reader.SetByteOrder(filebase.BigEndian)
 	}
 
+	var topOrder tagOrder
+	// strayAt is where a delimitation item stood at the top level, -1 when
+	// none has; an element read after it sets Overrun.
+	strayAt := int64(-1)
+	strays := 0
 	for {
+		heldBefore := dfr.held
 		element, err := dfr.ReadDataElement(dicomFile.ExplicitVR)
 		if err != nil {
 			if err == io.EOF {
 				break
+			}
+			// Visit ended the read: on purpose, which is no error, or with
+			// its own error, which no test below may take for a truncation.
+			if errors.Is(err, ErrStopVisit) {
+				dicomFile.Stopped = true
+				break
+			}
+			var ve *visitError
+			if errors.As(err, &ve) {
+				return nil, ve
 			}
 			// The caller's maximum ends the read. It is not a truncation, and
 			// the tests on the text below must never take it for one.
 			if errors.Is(err, ErrValueTooLong) {
 				return nil, err
 			}
-			errMsg := err.Error()
-			if strings.Contains(errMsg, "reached end of file") {
-				break
+			// So does the maximum depth of nesting. Stopping there and
+			// keeping what came before, as this did, dropped every element
+			// from the deep sequence on with no sign but a warning.
+			if errors.Is(err, ErrNestingTooDeep) {
+				return nil, err
 			}
+			errMsg := err.Error()
 			// An element declaring more bytes than the file holds means the file
 			// is truncated. Everything read so far is kept and the incomplete
 			// element is dropped, with a warning naming it.
@@ -1571,7 +1988,12 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			// tell is short, dropping it is safer than shortening it. Callers
 			// wanting the partial bytes have the file and the offset from the
 			// warning.
-			if strings.Contains(errMsg, "claimed") && strings.Contains(errMsg, "bytes") ||
+			//
+			// So is a stream that ends anywhere else inside an element: in its
+			// tag, VR or length. Only the end before an element's first byte
+			// is the end of the data set.
+			if isCut(err) || endOfStream(err) ||
+				strings.Contains(errMsg, "claimed") && strings.Contains(errMsg, "bytes") ||
 				strings.Contains(errMsg, "exceeds") {
 				dfr.logger().Warn("filereader: file is truncated; dropping the incomplete element",
 					"position", dfr.position, "err", err)
@@ -1579,9 +2001,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
+				dicomFile.Truncated = true
 				break
 			}
-			return nil, fmt.Errorf("failed to read data element: %w", err)
+			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
 		}
 
 		// Big endian values are converted once here so that everything
@@ -1600,14 +2023,49 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 				fmt.Sprintf("tag %s: %v", element.Tag.String(), err))
 		}
 
-		// A delimitation item at the top level is stray — sequence content is
-		// consumed by the sequence parser, so one appearing here marks the end
-		// of readable data rather than an element to keep.
+		// A delimitation item at the top level is stray: the sequence parser
+		// consumes every one that closes a sequence or an item, so one here
+		// closes nothing. It used to end the data set, dropping every element
+		// after it with no flag and no warning; pydicom does that for an item
+		// delimiter and reads on past a sequence delimiter. It is stepped
+		// over and the elements after it are read. Most often a sequence or
+		// item before it declared a length shorter than what it held, so what
+		// follows was meant to be inside it and is read at the top level
+		// instead: once an element follows, the lengths did not describe the
+		// bytes, and Overrun says so. One that ends the file misreads nothing
+		// and is a warning only.
 		if element.Tag == tag.SequenceDelimiterTag || element.Tag == tag.ItemDelimiterTag {
-			break
+			// Said once: a file of nothing else must not grow a warning for
+			// every 8 bytes.
+			if strays++; strayAt < 0 {
+				strayAt = element.Position.Offset
+				dfr.warn("stray delimitation item %s at %d at the top level, outside any sequence or item; "+
+					"stepped over", element.Tag.String(), element.Position.Offset)
+			}
+			continue
+		}
+		if strayAt >= 0 && !dfr.overrun {
+			dfr.overrun = true
+			dfr.warn("elements follow the stray delimitation item at %d and are read at the top level, "+
+				"where the lengths before them did not place them", strayAt)
 		}
 
-		dicomFile.DataElements = append(dicomFile.DataElements, element)
+		dfr.checkTagOrder(&topOrder, element.Tag, element.Position.Offset, false)
+		keep, err := dfr.visited(element, heldBefore)
+		if errors.Is(err, ErrStopVisit) {
+			dicomFile.Stopped = true
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			dicomFile.DataElements = append(dicomFile.DataElements, element)
+		}
+	}
+	dfr.orderSummary()
+	if strays > 1 {
+		dfr.warn("%d stray delimitation items at the top level in all, the first at %d", strays, strayAt)
 	}
 
 	// A file that declares explicit VR and holds elements without one is
@@ -1626,6 +2084,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	if len(dfr.metaWarnings) > metaWarningCount {
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings[metaWarningCount:]...)
 	}
+	dicomFile.TagOrderViolations = dfr.orderKept
+	dicomFile.TagOrderViolationCount = dfr.orderViolations
+	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
 }
@@ -1665,8 +2127,8 @@ func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, err
 		return nil, err
 	}
 	if int64(len(out)) > limit {
-		return nil, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
-			compressedSize, limit)
+		return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
+			compressedSize, limit))
 	}
 	return out, nil
 }

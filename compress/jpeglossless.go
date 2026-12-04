@@ -172,12 +172,23 @@ func (img *losslessImage) pack() []byte {
 // is identified by its length and its offset within that length. That makes
 // decoding a walk down the lengths comparing against maxcode, rather than a
 // lookup in a table of every possible code.
+//
+// look shortcuts the walk for the codes most symbols use: indexed by the next
+// lookBits bits, it holds the length of the code they start with and its
+// value (length<<8 | value), or 0 when that code is longer than lookBits or
+// is not in the table, which the walk then decides.
 type huffTable struct {
 	mincode [17]int32 // smallest code of each length, -1 when none
 	maxcode [17]int32 // largest code of each length, -1 when none
 	valptr  [17]int   // index into values of the first code of each length
 	values  []byte
+	look    [1 << lookBits]uint16
 }
+
+// lookBits is how many bits the lookahead table of a huffTable is indexed by.
+// In the lossless frames of a CT or MR series nearly every difference
+// category has a code this short.
+const lookBits = 8
 
 func buildHuffTable(counts []byte, values []byte) (*huffTable, error) {
 	t := &huffTable{values: values}
@@ -206,6 +217,20 @@ func buildHuffTable(counts []byte, values []byte) (*huffTable, error) {
 		if k > len(values) {
 			return nil, fmt.Errorf("jpeglossless: Huffman table declares %d codes but carries %d values",
 				k, len(values))
+		}
+	}
+	// Each code of lookBits or fewer fills the entries of every lookBits-bit
+	// prefix it starts.
+	for length := 1; length <= lookBits; length++ {
+		if t.maxcode[length] < 0 {
+			continue
+		}
+		for c := t.mincode[length]; c <= t.maxcode[length]; c++ {
+			v := t.values[t.valptr[length]+int(c-t.mincode[length])]
+			shift := uint(lookBits - length)
+			for i := int32(0); i < 1<<shift; i++ {
+				t.look[c<<shift|i] = uint16(length)<<8 | uint16(v)
+			}
 		}
 	}
 	return t, nil
@@ -329,6 +354,19 @@ func (b *bitReader) reset() {
 
 // decodeHuff reads one Huffman-coded symbol.
 func (b *bitReader) decodeHuff(t *huffTable) (byte, error) {
+	// The lookahead table decides a short code from lookBits bits at once,
+	// from bits already buffered. It never refills: the bytes read, and so
+	// where the scan is taken to end and what ranOutOfData reports, stay
+	// what bit-by-bit decoding gives. With fewer bits buffered, or a longer
+	// code, the walk below decides as before.
+	if b.n >= lookBits {
+		if e := t.look[b.bits>>(32-lookBits)]; e != 0 {
+			length := uint(e >> 8)
+			b.bits <<= length
+			b.n -= length
+			return byte(e), nil
+		}
+	}
 	code := b.readBit()
 	for length := 1; length <= 16; length++ {
 		if t.maxcode[length] >= 0 && code <= t.maxcode[length] {

@@ -617,6 +617,31 @@
 //
 // Loads dataset from JSON representation.
 //
+// ### ToDICOMJSON
+//
+//	func (ds *Dataset) ToDICOMJSON() (map[string]DICOMJSONElement, error)
+//
+// Writes the DICOM JSON Model of PS3.18 Annex F, which ToJSON does not. The
+// writing is shared with filereader/attributes.DICOMJSON, which writes the same
+// document from a file's elements without linking this package and the codecs.
+//
+// FromDICOMJSON reads it back; FromDICOMJSONWithContext and
+// FromDICOMJSONStringWithContext log their warnings to the logger the context
+// carries (config.WithLogger) instead of config.Logger.
+//
+// ### ToDICOMXML and FromDICOMXML
+//
+//	func (ds *Dataset) ToDICOMXML() ([]byte, error)
+//	func (ds *Dataset) FromDICOMXML(data []byte) error
+//
+// Write and read the Native DICOM Model of PS3.19 Annex A, the XML form of a
+// data set that dcmtk's dcm2xml --native-format writes. The writer settles
+// every VR as the DICOM JSON writer does, converts text to UTF-8 from the
+// declared character set, writes a private attribute as gggg00ee beside its
+// creator, and can hold large binary values out of line as BulkData
+// (DICOMXMLOptions). The reader puts a private attribute back in a block of
+// its creator, and can fetch BulkData through DICOMXMLReadOptions.
+//
 // ## Validation
 //
 // ### Validate
@@ -703,10 +728,11 @@
 //
 // # Limitations
 //
-// - Dataset elements are shallow-copied during Clone (only data element references)
-// - Sequences use separate Sequence type for nested datasets
-// - No built-in transaction support for multi-element operations
-// - Thread-safety is fine-grained (operation-level, not dataset-level)
+//   - Clone is a deep copy, sequences included, so it costs memory in
+//     proportion to the data set
+//   - Sequences use separate Sequence type for nested datasets
+//   - No built-in transaction support for multi-element operations
+//   - Thread-safety is fine-grained (operation-level, not dataset-level)
 //
 // # Related Packages
 //

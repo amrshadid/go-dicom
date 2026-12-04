@@ -88,10 +88,10 @@ func (cc *CreateCommand) Description() string {
 func (cc *CreateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&cc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&cc.help, "help", false, "Show help for this command")
-	fs.StringVar(&cc.from, "from", "", "What the source is: json, picture or pdf (default: from its extension)")
-	fs.StringVar(&cc.syntax, "syntax", "", "For json: the transfer syntax its pixel data is in (default: Explicit VR Little Endian)")
+	fs.StringVar(&cc.from, "from", "", "What the source is: json, xml, picture or pdf (default: from its extension)")
+	fs.StringVar(&cc.syntax, "syntax", "", "For json and xml: the transfer syntax its pixel data is in (default: Explicit VR Little Endian)")
 	fs.StringVar(&cc.template, "template", "", "A DICOM file whose patient and study the new instance joins")
-	fs.StringVar(&cc.bulkDir, "bulk-dir", "", "For json: the directory a BulkDataURI may name a file in (default: the JSON file's)")
+	fs.StringVar(&cc.bulkDir, "bulk-dir", "", "For json and xml: the directory a BulkDataURI may name a file in (default: the source's)")
 	fs.StringVar(&cc.burnedIn, "burned-in", "yes", "For pdf: whether the document names the patient, yes or no")
 	fs.StringVar(&cc.title, "title", "", "For pdf: Document Title (default: the file's name)")
 	cc.values = make(map[string]*string, len(createFields))
@@ -124,11 +124,11 @@ func (cc *CreateCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("create: %w", err)
 	}
-	if cc.syntax != "" && kind != "json" {
-		return fmt.Errorf("create: -syntax is for json; a %s is written in the syntax it needs", kind)
+	if cc.syntax != "" && !isDataSetModel(kind) {
+		return fmt.Errorf("create: -syntax is for json and xml; a %s is written in the syntax it needs", kind)
 	}
-	if cc.bulkDir != "" && kind != "json" {
-		return fmt.Errorf("create: -bulk-dir is for json")
+	if cc.bulkDir != "" && !isDataSetModel(kind) {
+		return fmt.Errorf("create: -bulk-dir is for json and xml")
 	}
 	if kind != "pdf" && (cc.title != "" || cc.burnedIn != "yes") {
 		return fmt.Errorf("create: -title and -burned-in are for pdf")
@@ -145,6 +145,10 @@ func (cc *CreateCommand) Execute(args []string) error {
 	switch kind {
 	case "json":
 		all, err = createFromJSON(source, cc.syntax, cc.bulkDir)
+	case "xml":
+		var made *created
+		made, err = createFromXML(source, cc.syntax, cc.bulkDir)
+		all = []*created{made}
 	case "picture":
 		var made *created
 		made, err = createFromPicture(source)
@@ -225,7 +229,7 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
 	}
-	if kind != "json" {
+	if !isDataSetModel(kind) {
 		fillNewInstance(ds, made.modality)
 	}
 	if !ds.Contains(sopInstanceUIDTag) {
@@ -258,22 +262,29 @@ type created struct {
 // sourceKind is -from, or the source's extension.
 func sourceKind(from, source string) (string, error) {
 	switch strings.ToLower(from) {
-	case "json", "picture", "pdf":
+	case "json", "xml", "picture", "pdf":
 		return strings.ToLower(from), nil
 	case "":
 	default:
-		return "", fmt.Errorf("-from %q: the sources are json, picture and pdf", from)
+		return "", fmt.Errorf("-from %q: the sources are json, xml, picture and pdf", from)
 	}
 	switch strings.ToLower(filepath.Ext(source)) {
 	case ".json":
 		return "json", nil
+	case ".xml":
+		return "xml", nil
 	case ".png", ".jpg", ".jpeg":
 		return "picture", nil
 	case ".pdf":
 		return "pdf", nil
 	}
-	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, picture or pdf", source)
+	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, xml, picture or pdf", source)
 }
+
+// isDataSetModel reports whether a source is a whole data set, DICOM JSON or
+// the Native DICOM Model, whose attributes are taken as they are, rather than
+// a picture or a document a new instance is made around.
+func isDataSetModel(kind string) bool { return kind == "json" || kind == "xml" }
 
 // patientAndStudy gathers the template's patient and study, and the flags
 // over them, as a data set of the elements to put in the new instance.
@@ -430,8 +441,8 @@ USAGE:
   go-dicom create [options] <source> <output>
   go-dicom create [options] <array.json> <directory>
 
-  What the source is comes from its extension (.json, .png, .jpg, .jpeg,
-  .pdf), or from -from.
+  What the source is comes from its extension (.json, .xml, .png, .jpg,
+  .jpeg, .pdf), or from -from.
 
 SOURCES:
   json      A DICOM JSON object (PS3.18 Annex F), or an array of them, as a
@@ -453,6 +464,11 @@ SOURCES:
             so its pixel data is taken as native unless -syntax names another
             (one for every object). A missing SOP Instance UID is made;
             everything else is the JSON's.
+  xml       A Native DICOM Model document (PS3.19 Annex A), as
+            'convert --format dicom-xml' or dcmtk's dcm2xml --native-format
+            writes it: one data set, read as a DICOM JSON object is. A
+            BulkData uri is read as a BulkDataURI is, from -bulk-dir; a
+            BulkData uuid, which names no file, is refused.
   picture   A Secondary Capture image (PS3.3 A.8.1). A PNG is decoded: gray
             at 8 or 16 bits is MONOCHROME2, color and palette images RGB, and
             an image that is not fully opaque is refused, since DICOM has no
@@ -464,13 +480,15 @@ SOURCES:
             are, its length in Encapsulated Document Length.
 
 OPTIONS:
-  -from json|picture|pdf   What the source is, when the extension does not say.
+  -from json|xml|picture|pdf
+                           What the source is, when the extension does not say.
   -template <file.dcm>     Join the patient and study of this file: its
                            Patient module (group 0010) and its General Study
                            attributes are copied.
-  -syntax <uid>            For json: the transfer syntax of its pixel data.
-  -bulk-dir <dir>          For json: the directory a BulkDataURI may name a
-                           file in (default: the JSON file's directory).
+  -syntax <uid>            For json and xml: the transfer syntax of its pixel
+                           data.
+  -bulk-dir <dir>          For json and xml: the directory a BulkDataURI may
+                           name a file in (default: the source's directory).
   -title <text>            For pdf: Document Title (default: the file's name).
   -burned-in yes|no        For pdf: whether the document identifies the patient
                            (Burned In Annotation, Type 1; default yes).

@@ -1,6 +1,6 @@
 # go-dicom documentation site
 
-The site at <https://amrshadid.github.io/go-dicom/>, built with
+The site at <https://go-dicom.shadid.dev/>, built with
 [Fumadocs](https://fumadocs.dev) on Next.js as a static export.
 
 The pages are the guides in [`../docs`](../docs): `scripts/sync-docs.mjs`

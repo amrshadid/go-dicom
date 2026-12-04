@@ -12,8 +12,14 @@ type UID struct {
 
 // UIDInfo contains detailed information about a UID.
 type UIDInfo struct {
-	UID         string
-	Name        string
+	UID  string
+	Name string
+	// Keyword is the standard's keyword for the UID, such as
+	// "CTImageStorage".
+	Keyword string
+	// Type is the standard's UID Type without its spaces: "SOPClass",
+	// "TransferSyntax", "MetaSOPClass", "ServiceClass", "Well-knownSOPInstance",
+	// "CodingScheme" and so on.
 	Type        string
 	IsRetired   bool
 	Description string
@@ -67,217 +73,52 @@ func (u UID) Info() *UIDInfo {
 	return GetUIDInfo(u.value)
 }
 
-// uids is the global UID database.
-var uids = map[string]*UIDInfo{
-	// Implicit VR Little Endian
-	"1.2.840.10008.1.2": {
-		UID:         "1.2.840.10008.1.2",
-		Name:        "Implicit VR Little Endian",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "Default transfer syntax for DICOM files",
-	},
-	// Explicit VR Little Endian
-	"1.2.840.10008.1.2.1": {
-		UID:         "1.2.840.10008.1.2.1",
-		Name:        "Explicit VR Little Endian",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "Standard explicit VR transfer syntax",
-	},
-	// Explicit VR Big Endian (retired)
-	"1.2.840.10008.1.2.2": {
-		UID:         "1.2.840.10008.1.2.2",
-		Name:        "Explicit VR Big Endian",
-		Type:        "TransferSyntax",
-		IsRetired:   true,
-		Description: "Big-endian explicit VR transfer syntax, retired",
-	},
-	// JPEG Baseline (Process 1)
-	"1.2.840.10008.1.2.4.50": {
-		UID:         "1.2.840.10008.1.2.4.50",
-		Name:        "JPEG Baseline (Process 1)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG lossy compression",
-	},
-	// JPEG Extended (Process 2 & 4)
-	"1.2.840.10008.1.2.4.51": {
-		UID:         "1.2.840.10008.1.2.4.51",
-		Name:        "JPEG Extended (Process 2 & 4)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG extended lossy compression",
-	},
-	// JPEG Lossless, Non-Hierarchical (Process 14)
-	"1.2.840.10008.1.2.4.57": {
-		UID:         "1.2.840.10008.1.2.4.57",
-		Name:        "JPEG Lossless, Non-Hierarchical (Process 14)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG lossless compression, any prediction selection value",
-	},
-	// JPEG Lossless, Non-Hierarchical, First-Order Prediction
-	// (Process 14 [Selection Value 1]) — the one archives use in practice.
-	"1.2.840.10008.1.2.4.70": {
-		UID:         "1.2.840.10008.1.2.4.70",
-		Name:        "JPEG Lossless, Non-Hierarchical, First-Order Prediction (Process 14 [Selection Value 1])",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG lossless compression fixed to selection value 1",
-	},
-	// JPEG-LS Lossless
-	"1.2.840.10008.1.2.4.80": {
-		UID:         "1.2.840.10008.1.2.4.80",
-		Name:        "JPEG-LS Lossless",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG-LS lossless compression",
-	},
-	// JPEG-LS Lossy (Near-Lossless)
-	"1.2.840.10008.1.2.4.81": {
-		UID:         "1.2.840.10008.1.2.4.81",
-		Name:        "JPEG-LS Lossy (Near-Lossless)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG-LS near-lossless compression",
-	},
-	// JPEG 2000 Image Compression (Lossless Only)
-	"1.2.840.10008.1.2.4.90": {
-		UID:         "1.2.840.10008.1.2.4.90",
-		Name:        "JPEG 2000 Image Compression (Lossless Only)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG 2000 lossless compression",
-	},
-	// JPEG 2000 Image Compression: lossless or lossy
-	"1.2.840.10008.1.2.4.91": {
-		UID:         "1.2.840.10008.1.2.4.91",
-		Name:        "JPEG 2000 Image Compression",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG 2000 compression, lossless or lossy",
-	},
-	// JPEG 2000 Part 2 Multicomponent, Lossless only
-	"1.2.840.10008.1.2.4.92": {
-		UID:         "1.2.840.10008.1.2.4.92",
-		Name:        "JPEG 2000 Part 2 Multicomponent, Lossless only",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG 2000 Part 2 multicomponent lossless",
-	},
-	// JPEG 2000 Part 2 Multicomponent, Lossy only
-	"1.2.840.10008.1.2.4.93": {
-		UID:         "1.2.840.10008.1.2.4.93",
-		Name:        "JPEG 2000 Part 2 Multicomponent, Lossy only",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG 2000 Part 2 multicomponent lossy",
-	},
-	// JPEG XL (ISO/IEC 18181-1). Named so that a file in them
-	// is refused by name: they are read and carried, and not decoded.
-	"1.2.840.10008.1.2.4.110": {
-		UID:         "1.2.840.10008.1.2.4.110",
-		Name:        "JPEG XL Lossless",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG XL lossless compression",
-	},
-	"1.2.840.10008.1.2.4.111": {
-		UID:         "1.2.840.10008.1.2.4.111",
-		Name:        "JPEG XL JPEG Recompression",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG XL lossless recompression of a JPEG baseline image",
-	},
-	"1.2.840.10008.1.2.4.112": {
-		UID:         "1.2.840.10008.1.2.4.112",
-		Name:        "JPEG XL",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "JPEG XL compression, lossless or lossy",
-	},
-	// High-Throughput JPEG 2000 (ISO/IEC 15444-15). Read and
-	// carried, and not decoded: the JPEG 2000 decoder here has no HT block
-	// decoder.
-	"1.2.840.10008.1.2.4.201": {
-		UID:         "1.2.840.10008.1.2.4.201",
-		Name:        "High-Throughput JPEG 2000 Image Compression (Lossless Only)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "HTJ2K lossless compression",
-	},
-	"1.2.840.10008.1.2.4.202": {
-		UID:         "1.2.840.10008.1.2.4.202",
-		Name:        "High-Throughput JPEG 2000 with RPCL Options Image Compression (Lossless Only)",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "HTJ2K lossless compression, RPCL progression order",
-	},
-	"1.2.840.10008.1.2.4.203": {
-		UID:         "1.2.840.10008.1.2.4.203",
-		Name:        "High-Throughput JPEG 2000 Image Compression",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "HTJ2K compression, lossless or lossy",
-	},
-	// RLE Lossless
-	"1.2.840.10008.1.2.5": {
-		UID:         "1.2.840.10008.1.2.5",
-		Name:        "RLE Lossless",
-		Type:        "TransferSyntax",
-		IsRetired:   false,
-		Description: "Run-Length Encoding lossless compression",
-	},
-	// Verification SOP Class
-	"1.2.840.10008.1.1": {
-		UID:         "1.2.840.10008.1.1",
-		Name:        "Verification SOP Class",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Used for verification of DICOM communication",
-	},
-	// Computed Radiography Image Storage
-	"1.2.840.10008.5.1.4.1.1.1": {
-		UID:         "1.2.840.10008.5.1.4.1.1.1",
-		Name:        "Computed Radiography Image Storage",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Computed Radiography image storage",
-	},
-	// CT Image Storage
-	"1.2.840.10008.5.1.4.1.1.2": {
-		UID:         "1.2.840.10008.5.1.4.1.1.2",
-		Name:        "CT Image Storage",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Computed Tomography image storage",
-	},
-	// Enhanced CT Image Storage
-	"1.2.840.10008.5.1.4.1.1.2.1": {
-		UID:         "1.2.840.10008.5.1.4.1.1.2.1",
-		Name:        "Enhanced CT Image Storage",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Enhanced (multi-frame) Computed Tomography image storage",
-	},
-	// MR Image Storage
-	"1.2.840.10008.5.1.4.1.1.4": {
-		UID:         "1.2.840.10008.5.1.4.1.1.4",
-		Name:        "MR Image Storage",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Magnetic Resonance image storage",
-	},
-	// Ultrasound Image Storage
-	"1.2.840.10008.5.1.4.1.1.6.1": {
-		UID:         "1.2.840.10008.5.1.4.1.1.6.1",
-		Name:        "Ultrasound Image Storage",
-		Type:        "SOPClass",
-		IsRetired:   false,
-		Description: "Ultrasound image storage",
-	},
+// descriptions are the notes the library has always given some UIDs, which
+// the standard's table has no column for. The registry's other fields are the
+// standard's, in gen_registry.go.
+var descriptions = map[string]string{
+	"1.2.840.10008.1.2":           "Default transfer syntax for DICOM files",
+	"1.2.840.10008.1.2.1":         "Standard explicit VR transfer syntax",
+	"1.2.840.10008.1.2.2":         "Big-endian explicit VR transfer syntax, retired",
+	"1.2.840.10008.1.2.4.50":      "JPEG lossy compression",
+	"1.2.840.10008.1.2.4.51":      "JPEG extended lossy compression",
+	"1.2.840.10008.1.2.4.57":      "JPEG lossless compression, any prediction selection value",
+	"1.2.840.10008.1.2.4.70":      "JPEG lossless compression fixed to selection value 1",
+	"1.2.840.10008.1.2.4.80":      "JPEG-LS lossless compression",
+	"1.2.840.10008.1.2.4.81":      "JPEG-LS near-lossless compression",
+	"1.2.840.10008.1.2.4.90":      "JPEG 2000 lossless compression",
+	"1.2.840.10008.1.2.4.91":      "JPEG 2000 compression, lossless or lossy",
+	"1.2.840.10008.1.2.4.92":      "JPEG 2000 Part 2 multicomponent lossless",
+	"1.2.840.10008.1.2.4.93":      "JPEG 2000 Part 2 multicomponent lossy",
+	"1.2.840.10008.1.2.4.110":     "JPEG XL lossless compression",
+	"1.2.840.10008.1.2.4.111":     "JPEG XL lossless recompression of a JPEG baseline image",
+	"1.2.840.10008.1.2.4.112":     "JPEG XL compression, lossless or lossy",
+	"1.2.840.10008.1.2.4.201":     "HTJ2K lossless compression",
+	"1.2.840.10008.1.2.4.202":     "HTJ2K lossless compression, RPCL progression order",
+	"1.2.840.10008.1.2.4.203":     "HTJ2K compression, lossless or lossy",
+	"1.2.840.10008.1.2.5":         "Run-Length Encoding lossless compression",
+	"1.2.840.10008.1.2.8.1":       "Each frame deflated by itself, lossless",
+	"1.2.840.10008.1.1":           "Used for verification of DICOM communication",
+	"1.2.840.10008.5.1.4.1.1.1":   "Computed Radiography image storage",
+	"1.2.840.10008.5.1.4.1.1.2":   "Computed Tomography image storage",
+	"1.2.840.10008.5.1.4.1.1.2.1": "Enhanced (multi-frame) Computed Tomography image storage",
+	"1.2.840.10008.5.1.4.1.1.4":   "Magnetic Resonance image storage",
+	"1.2.840.10008.5.1.4.1.1.6.1": "Ultrasound image storage",
 }
+
+// uids is the global UID database: every UID of PS3.6 Annex A, Tables A-1 and
+// A-2 (see gen_registry.go), with the descriptions above.
+var uids = func() map[string]*UIDInfo {
+	registry := make(map[string]*UIDInfo, len(generatedUIDs))
+	for uid, info := range generatedUIDs {
+		entry := *info
+		if description, ok := descriptions[uid]; ok {
+			entry.Description = description
+		}
+		registry[uid] = &entry
+	}
+	return registry
+}()
 
 // GetUIDInfo retrieves information about a UID from the database.
 func GetUIDInfo(uid string) *UIDInfo {
@@ -384,6 +225,7 @@ func CompressedTransferSyntaxes() []UID {
 		New("1.2.840.10008.1.2.4.90"), // JPEG 2000 Lossless
 		New("1.2.840.10008.1.2.4.91"), // JPEG 2000 Lossy
 		New("1.2.840.10008.1.2.5"),    // RLE Lossless
+		New("1.2.840.10008.1.2.8.1"),  // Deflated Image Frame Compression
 	}
 }
 
@@ -410,6 +252,7 @@ func IsLossless(uid UID) bool {
 		"1.2.840.10008.1.2.4.90", // JPEG 2000 Lossless
 		"1.2.840.10008.1.2.4.92", // JPEG 2000 Part 2 Multicomponent Lossless
 		"1.2.840.10008.1.2.5",    // RLE Lossless
+		"1.2.840.10008.1.2.8.1",  // Deflated Image Frame Compression
 	}
 	for _, l := range lossless {
 		if uid.String() == l {

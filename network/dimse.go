@@ -2,10 +2,12 @@ package network
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -29,17 +31,21 @@ const (
 
 // DICOM status values.
 const (
-	StatusSuccess              uint16 = 0x0000
-	StatusCancel               uint16 = 0xFE00
-	StatusPending              uint16 = 0xFF00
-	StatusPendingWarning       uint16 = 0xFF01
-	StatusWarning              uint16 = 0x0001 // Coercion of Data Elements warning
-	StatusOutOfResources       uint16 = 0xA700
-	StatusUnableToProcess      uint16 = 0xC000
-	StatusDataSetNotMatch      uint16 = 0xA900
-	StatusMoveDestUnknown      uint16 = 0xA801
-	StatusClassNotSupported    uint16 = 0x0122
-	StatusDuplicateSOPInstance uint16 = 0x0111
+	StatusSuccess        uint16 = 0x0000
+	StatusCancel         uint16 = 0xFE00
+	StatusPending        uint16 = 0xFF00
+	StatusPendingWarning uint16 = 0xFF01
+	StatusWarning        uint16 = 0x0001 // Coercion of Data Elements warning
+	StatusOutOfResources uint16 = 0xA700
+	// StatusOutOfResourcesSubOperations is A702, Refused: Out of resources -
+	// Unable to perform sub-operations (PS3.4 C.4.2.1.5): the failure status of
+	// a retrieval whose every sub-operation failed.
+	StatusOutOfResourcesSubOperations uint16 = 0xA702
+	StatusUnableToProcess             uint16 = 0xC000
+	StatusDataSetNotMatch             uint16 = 0xA900
+	StatusMoveDestUnknown             uint16 = 0xA801
+	StatusClassNotSupported           uint16 = 0x0122
+	StatusDuplicateSOPInstance        uint16 = 0x0111
 
 	// StatusGetWarningPartial reports that a C-GET or C-MOVE completed but one
 	// or more sub-operations failed (PS3.4 Annex C.4.3.1.4).
@@ -87,6 +93,7 @@ var (
 	// (PS3.7 Table 10.1-4 and neighbors). Sending the wrong one produced a
 	// command with no target at all as far as any other implementation was
 	tagRequestedSOPInstanceUID        = tag.New(0x0000, 0x1001)
+	tagFailedSOPInstanceUIDList       = tag.New(0x0008, 0x0058)
 	tagNumberOfRemainingSuboperations = tag.New(0x0000, 0x1020)
 	tagNumberOfCompletedSuboperations = tag.New(0x0000, 0x1021)
 	tagNumberOfFailedSuboperations    = tag.New(0x0000, 0x1022)
@@ -145,6 +152,12 @@ type CFindRequest struct {
 	AffectedSOPClass string
 	Priority         uint16
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeQueryExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CFindResponse represents a C-FIND-RSP message.
@@ -162,6 +175,12 @@ type CMoveRequest struct {
 	Priority         uint16
 	MoveDestination  string
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeRetrieveExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CMoveResponse represents a C-MOVE-RSP message.
@@ -192,6 +211,12 @@ type CGetRequest struct {
 	AffectedSOPClass string
 	Priority         uint16
 	DataSet          *dataset.Dataset
+
+	// ExtendedNegotiation is the service-class application information
+	// agreed for AffectedSOPClass on this association by SOP Class Extended
+	// Negotiation, or nil when none was: for a Query/Retrieve class,
+	// DecodeRetrieveExtendedNegotiation reads it. Set by the SCP.
+	ExtendedNegotiation []byte
 }
 
 // CGetResponse represents a C-GET-RSP message.
@@ -221,10 +246,16 @@ func EncodeCommandDataset(ds *dataset.Dataset) ([]byte, error) {
 	// Command datasets are always Implicit VR Little Endian
 	var buf bytes.Buffer
 
-	// First encode all elements except CommandGroupLength
-	var elemBuf bytes.Buffer
-	elements := ds.GetAll()
-	for _, elem := range elements {
+	// First encode all elements except CommandGroupLength, in ascending tag
+	// order (PS3.5 7.1, PS3.7 6.3.1). The data set keeps the order elements
+	// were added in, and a builder may add one after building, such as an
+	// Error Comment (0000,0902) after the sub-operation counts.
+	type taggedElement struct {
+		tag  tag.Tag
+		elem *dataelem.DataElement
+	}
+	var elements []taggedElement
+	for _, elem := range ds.GetAll() {
 		elemTag, ok := elem.Tag()
 		if !ok {
 			continue
@@ -232,7 +263,14 @@ func EncodeCommandDataset(ds *dataset.Dataset) ([]byte, error) {
 		if elemTag.Equals(tagCommandGroupLength) {
 			continue // Skip, we'll compute this
 		}
-		if err := encodeCommandElement(&elemBuf, elemTag, elem); err != nil {
+		elements = append(elements, taggedElement{elemTag, elem})
+	}
+	slices.SortStableFunc(elements, func(a, b taggedElement) int {
+		return cmp.Compare(a.tag.Uint32(), b.tag.Uint32())
+	})
+	var elemBuf bytes.Buffer
+	for _, e := range elements {
+		if err := encodeCommandElement(&elemBuf, e.tag, e.elem); err != nil {
 			return nil, err
 		}
 	}

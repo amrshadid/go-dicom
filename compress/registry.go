@@ -40,6 +40,12 @@ const (
 	JPEGLSNearLossless      = "1.2.840.10008.1.2.4.81"
 	JPEG2000Lossless        = "1.2.840.10008.1.2.4.90"
 	JPEG2000Lossy           = "1.2.840.10008.1.2.4.91"
+	// The two JPEG 2000 Part 2 Multi-component syntaxes (ISO/IEC 15444-2,
+	// PS3.5 A.4.4): lossless, and lossless or lossy. Their codestreams may
+	// carry Part 2's multiple component transformations (Annex J), which
+	// the same decoder as .90 and .91 reads.
+	JPEG2000Part2MCLossless = "1.2.840.10008.1.2.4.92"
+	JPEG2000Part2MC         = "1.2.840.10008.1.2.4.93"
 	// The three High-Throughput JPEG 2000 syntaxes (ISO/IEC 15444-15): lossless,
 	// lossless in RPCL order, and lossless or lossy. They
 	// carry JPEG 2000 codestreams whose code-blocks may be HT ones, so they
@@ -47,6 +53,17 @@ const (
 	HTJ2KLossless     = "1.2.840.10008.1.2.4.201"
 	HTJ2KLosslessRPCL = "1.2.840.10008.1.2.4.202"
 	HTJ2K             = "1.2.840.10008.1.2.4.203"
+	// The three JPEG XL syntaxes (PS3.5 8.2.15): lossless, the reversible
+	// recompression of a JPEG, and any JPEG XL coding. All three decode
+	// through one decoder; what a frame needs is in its codestream.
+	JPEGXLLossless          = "1.2.840.10008.1.2.4.110"
+	JPEGXLJPEGRecompression = "1.2.840.10008.1.2.4.111"
+	JPEGXL                  = "1.2.840.10008.1.2.4.112"
+	// DeflatedImageFrameCompression holds each frame's native bytes deflated
+	// (RFC 1951) in a fragment of its own (PS3.5 8.2.16 and A.4.13). Unlike
+	// Deflated Explicit VR Little Endian it compresses Pixel Data alone, and
+	// the Pixel Data is encapsulated.
+	DeflatedImageFrameCompression = "1.2.840.10008.1.2.8.1"
 )
 
 // ========================================================================
@@ -66,10 +83,15 @@ func TransferSyntaxToCompressionType(uid string) (CompressionType, error) {
 		return JPEG_LOSSLESS, nil
 	case JPEGLSLossless, JPEGLSNearLossless:
 		return JPEG_LS, nil
-	case JPEG2000Lossless, JPEG2000Lossy, HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
+	case JPEG2000Lossless, JPEG2000Lossy, JPEG2000Part2MCLossless, JPEG2000Part2MC,
+		HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
 		return JPEG_2000, nil
+	case JPEGXLLossless, JPEGXLJPEGRecompression, JPEGXL:
+		return JPEG_XL, nil
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE, nil
+	case DeflatedImageFrameCompression:
+		return DEFLATED_IMAGE_FRAME, nil
 	default:
 		return "", fmt.Errorf("unknown transfer syntax: %s", uid)
 	}
@@ -125,10 +147,15 @@ func GetCompressionType(uid string) CompressionType {
 		return JPEG_LOSSLESS
 	case JPEGLSLossless, JPEGLSNearLossless:
 		return JPEG_LS
-	case JPEG2000Lossless, JPEG2000Lossy, HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
+	case JPEG2000Lossless, JPEG2000Lossy, JPEG2000Part2MCLossless, JPEG2000Part2MC,
+		HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K:
 		return JPEG_2000
+	case JPEGXLLossless, JPEGXLJPEGRecompression, JPEGXL:
+		return JPEG_XL
 	case DeflatedExplicitVRLittleEnd:
 		return DEFLATE
+	case DeflatedImageFrameCompression:
+		return DEFLATED_IMAGE_FRAME
 	default:
 		return UNCOMPRESSED
 	}

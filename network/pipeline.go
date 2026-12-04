@@ -84,14 +84,40 @@ type messageRouter struct {
 	// every waiter has to learn rather than the one that happened to be reading.
 	failure error
 
-	// readMu serializes reading from the wire. Held only for the duration of one
-	// message, so a caller waiting for a queued message does not block behind a
-	// caller reading for someone else.
-	readMu sync.Mutex
+	// reading holds a value while one caller reads from the wire, one message
+	// at a time. It is a channel rather than a mutex so that a caller waiting
+	// to read can also wait for arrived: a message routed to it while another
+	// caller holds the read side, and goes on to block reading the next one,
+	// has to reach it at once. Waiting on a mutex, it saw the message only
+	// when the next one arrived, which never happens when the peer has
+	// nothing more to send until this caller acts on what it already has.
+	reading chan struct{}
+
+	// arrived is closed, and replaced, each time a message is routed or the
+	// association fails, waking every caller waiting for one.
+	arrived chan struct{}
 }
 
 func newMessageRouter() *messageRouter {
-	return &messageRouter{byMessageID: make(map[uint16][]*dimseMessage)}
+	return &messageRouter{
+		byMessageID: make(map[uint16][]*dimseMessage),
+		reading:     make(chan struct{}, 1),
+		arrived:     make(chan struct{}),
+	}
+}
+
+// arrivals is the channel closed when the next message is routed. Taken
+// before looking in the queues, so a message routed in between is not missed.
+func (r *messageRouter) arrivals() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.arrived
+}
+
+// announce wakes every waiter. Called with r.mu held.
+func (r *messageRouter) announce() {
+	close(r.arrived)
+	r.arrived = make(chan struct{})
 }
 
 // take removes and returns a queued response for messageID.
@@ -130,6 +156,7 @@ func (r *messageRouter) route(msg *dimseMessage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	defer r.announce()
 	if msg.isResponse() {
 		r.byMessageID[msg.messageID] = append(r.byMessageID[msg.messageID], msg)
 		return
@@ -143,6 +170,7 @@ func (r *messageRouter) fail(err error) {
 	defer r.mu.Unlock()
 	if r.failure == nil {
 		r.failure = err
+		r.announce()
 	}
 }
 
@@ -172,6 +200,7 @@ func (a *Association) receiveMatching(ctx context.Context,
 	router := a.router()
 
 	for {
+		arrived := router.arrivals()
 		if msg, err := take(router); msg != nil || err != nil {
 			return msg, err
 		}
@@ -181,13 +210,20 @@ func (a *Association) receiveMatching(ctx context.Context,
 		}
 
 		// Only one caller reads at a time, or two would interleave PDVs of
-		// different messages into one another.
-		router.readMu.Lock()
+		// different messages into one another. While another reads, a
+		// message it routes here wakes this caller.
+		select {
+		case router.reading <- struct{}{}:
+		case <-arrived:
+			continue
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 
-		// Re-check after acquiring the read lock: while waiting for it, the
+		// Re-check after taking the read side: while waiting for it, the
 		// caller that held it may have read and queued exactly what is wanted.
 		if msg, err := take(router); msg != nil || err != nil {
-			router.readMu.Unlock()
+			<-router.reading
 			return msg, err
 		}
 
@@ -196,11 +232,11 @@ func (a *Association) receiveMatching(ctx context.Context,
 			// Sticky, so every other waiter learns rather than blocking forever on
 			// an association that is gone.
 			router.fail(err)
-			router.readMu.Unlock()
+			<-router.reading
 			return nil, err
 		}
 		router.route(msg)
-		router.readMu.Unlock()
+		<-router.reading
 	}
 }
 

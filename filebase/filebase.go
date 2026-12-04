@@ -94,18 +94,16 @@ func (fr *FileReader) ReadByte() (byte, error) {
 
 // ReadBytes reads exactly len(b) bytes into b.
 // Returns a descriptive error if EOF is reached before reading all requested bytes.
+//
+// It reads until b is full, as io.ReadFull does: a source may return fewer
+// bytes than asked from one Read, an inflating reader among them, and that
+// is not the end of it.
 func (fr *FileReader) ReadBytes(b []byte) error {
-	n, err := fr.Read(b)
-	if err != nil && err != io.EOF {
-		return err
+	n, err := io.ReadFull(fr, b)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return fmt.Errorf("expected %d bytes, got %d: reached end of file", len(b), n)
 	}
-	if n < len(b) {
-		if err == io.EOF {
-			return fmt.Errorf("expected %d bytes, got %d: reached end of file", len(b), n)
-		}
-		return fmt.Errorf("expected %d bytes, got %d", len(b), n)
-	}
-	return nil
+	return err
 }
 
 // ReadUint16 reads a 16-bit unsigned integer.

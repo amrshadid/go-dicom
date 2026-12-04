@@ -16,6 +16,16 @@ import (
 // rather than this being another thing to silence separately.
 var storeLogger = network.DefaultLogger
 
+// QueryNegotiation returns what a Store's matching does of the C-FIND behaviors
+// SOP Class Extended Negotiation names (PS3.4 C.5.1.1), for an SCP to agree
+// to with network.AnswerQueryRetrieveNegotiation: empty value matching and
+// multiple value matching. Relational queries are refused, combined datetime
+// matching is not applied, and names are not matched fuzzily, so none of
+// those is agreed to.
+func QueryNegotiation() network.QueryExtendedNegotiation {
+	return network.QueryExtendedNegotiation{EmptyValueMatching: true, MultipleValueMatching: true}
+}
+
 // Handler serves Verification, Storage and Query/Retrieve over a Store.
 //
 // It is the reference implementation of QueryRetrieveHandler's callbacks:

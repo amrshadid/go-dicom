@@ -248,7 +248,7 @@ func TestRenderedRefusals(t *testing.T) {
 		{frame + "?viewport=10,10,0,0,-8,8", "", http.StatusBadRequest},
 		{frame + "?viewport=10,10,12,12,8,8", "", http.StatusBadRequest},
 		{heldInstances + "1.2.3.7/thumbnail?viewport=10,10,0,0,8,8", "", http.StatusBadRequest},
-		{frame + "?iccprofile=srgb", "", http.StatusBadRequest},
+		{frame + "?iccprofile=cmyk", "", http.StatusBadRequest},
 		{frame + "?annotation=everything", "", http.StatusBadRequest},
 		{frame + "?quality=50&iccprofile=no", "", http.StatusOK},
 		{frame, "image/gif", http.StatusNotAcceptable},

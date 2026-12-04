@@ -143,6 +143,10 @@ func BatchEncodeStrings(values []string, encodings []string) ([][]byte, error) {
 }
 
 // StreamDecoder provides streaming decode support for very large text values.
+//
+// Each chunk is decoded alone, in the base character set, so a chunk must
+// end where a character ends and, inside an ISO 2022 run, begin with the
+// escape sequence in force. CharacterLength says where a character ends.
 type StreamDecoder struct {
 	encodings  []string
 	delimiters DelimiterSet

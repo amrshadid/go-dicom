@@ -2,8 +2,8 @@ import { createMDX } from 'fumadocs-mdx/next';
 
 const withMDX = createMDX();
 
-// GitHub Pages serves this repository's site under /go-dicom. The workflow
-// sets NEXT_PUBLIC_BASE_PATH; a local `npm run dev` serves it at the root.
+// The site is published at the root of go-dicom.shadid.dev. Set
+// NEXT_PUBLIC_BASE_PATH only to serve a build under a path (a local preview).
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
 /** @type {import('next').NextConfig} */

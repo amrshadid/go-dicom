@@ -96,6 +96,10 @@ func DeclareCharacterSet(answer *dataset.Dataset) {
 	_ = answer.Add(dataelem.NewDataElement(TagSpecificCharacterSet, dataelem.CS, utf8CharacterSet))
 }
 
+// HoldsNonASCII reports whether any value in ds, or in an item of one of its
+// sequences, has a byte outside ASCII.
+func HoldsNonASCII(ds *dataset.Dataset) bool { return holdsNonASCII(ds) }
+
 // holdsNonASCII reports whether any value in ds, or in an item of one of its
 // sequences, has a byte outside ASCII.
 func holdsNonASCII(ds *dataset.Dataset) bool {

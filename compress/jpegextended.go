@@ -319,15 +319,12 @@ func (d *sequentialDecoder) decodeScan(header, entropy []byte) error {
 		scan = append(scan, comp)
 	}
 
-	// Sequential frames code the whole spectrum in one scan. A stream saying
-	// otherwise is progressive or damaged, and decoding it as sequential would
-	// return an image built from coefficients that were never there.
-	o := 1 + count*2
-	ss, se, a := int(header[o]), int(header[o+1]), header[o+2]
-	if ss != 0 || se != 63 || a != 0 {
-		return fmt.Errorf("jpegextended: the scan covers coefficients %d..%d at bit position %d/%d; "+
-			"a sequential frame codes 0..63 in one scan", ss, se, a>>4, a&0x0F)
-	}
+	// The scan's spectral selection and successive approximation (Ss, Se, Ah,
+	// Al) are not read. T.81 B.2.3 fixes them at 0, 63, 0 and 0 for a
+	// sequential frame, and some encoders write other values while coding
+	// the whole spectrum anyway: pydicom's JPEG-lossy.dcm says Se=0. libjpeg
+	// warns and decodes such a scan as 0..63, and so does this decoder. A
+	// progressive frame (SOF2) never reaches here; it is refused by marker.
 
 	r := &bitReader{data: entropy}
 
