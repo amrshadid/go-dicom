@@ -47,7 +47,8 @@ Three differences shape everything else:
 | `apply_modality_lut(arr, ds)` | slope and intercept applied by hand, or `RenderFrame` for a picture | `Example_pixels` |
 | `apply_voi_lut(...)`, then Pillow's `Image.fromarray(...).save("x.png")` | `img, err := ds.RenderFrame(0, nil)`; `png.Encode(w, img)` | `Example_render` |
 | `ds.decompress()` | `ds.DecompressInPlace()` | `Example_compress` |
-| `ds.compress(JPEG2000Lossless)` | `ds.CompressJPEG2000LosslessInPlace()` | `Example_compress` |
+| `ds.compress(JPEG2000Lossless)` | `ds.CompressJPEG2000LosslessInPlace()`; any syntax written here through `dataset.PixelEncoderFor(uid)` | `Example_compress` |
+| `ds.compress(HTJ2KLossless)` | `ds.CompressHTJ2KLosslessInPlace()` | |
 | `ds.compress(JPEGBaseline8Bit)` | `ds.CompressJPEGBaselineInPlace(quality)` | |
 
 `RenderFrame` applies the sign of the samples, the rescale and the window (the
