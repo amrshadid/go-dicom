@@ -188,7 +188,7 @@ func (l *Logger) log(level LogLevel, format string, args ...interface{}) {
 	if target == nil {
 		// Read config.Logger at call time, not at construction: a caller that
 		// replaces it later expects the change to take effect.
-		target = config.Logger
+		target = config.GetLogger()
 		if target == nil {
 			return
 		}
@@ -212,14 +212,14 @@ func (l *Logger) writesLike(other *Logger, level LogLevel) bool {
 		return false
 	}
 	if target == nil {
-		target = config.Logger
+		target = config.GetLogger()
 	}
 	if other != l {
 		other.mu.RLock()
 		otherTarget := other.own
 		other.mu.RUnlock()
 		if otherTarget == nil {
-			otherTarget = config.Logger
+			otherTarget = config.GetLogger()
 		}
 		if target != otherTarget {
 			return false

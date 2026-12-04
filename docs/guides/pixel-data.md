@@ -250,6 +250,11 @@ The rules:
   Image Compression `01` or a lossy source syntax says, is not coded lossily
   again. Decoding it, or coding it again losslessly, is allowed and keeps
   `01`. Asking for the syntax it is already in changes nothing.
+  `Transcode` and the `Compress…InPlace` methods always hold to this. A
+  caller that means a second loss, such as one that blanks burned-in text
+  and codes the image again in its own syntax, sets
+  `EncoderParams.AllowFurtherLoss` and calls `PixelEncoder.EncodeInPlace`;
+  the result lists both codings in Lossy Image Compression Ratio and Method.
 - **No UID changes.** A lossy copy that is to be stored as an instance of its
   own needs a new SOP Instance UID from the caller (PS3.3 C.7.6.1.1.5).
 

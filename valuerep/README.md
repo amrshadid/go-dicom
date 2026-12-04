@@ -16,7 +16,7 @@ valid, msg = valuerep.ValidateVRLength("AE", "MyApplication")
 valid, msg = valuerep.ValidateRegex("CS", "CODE")
 
 // Specialized parsers
-pn := valuerep.ParsePersonName("Smith^John^Michael^Dr.^Jr.")
+pn := valuerep.ParsePersonName("Smith^John^Michael^Dr.^Jr.") // all of it the Alphabetic group; "=" separates Ideographic and Phonetic
 d, _ := valuerep.ParseDate("20230615")
 t, _ := valuerep.ParseTime("153045.123456")
 ds, _ := valuerep.ParseDecimalString("123.45")

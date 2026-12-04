@@ -108,6 +108,22 @@ type CharacterSet struct {
 }
 
 // NewCharacterSet creates a new CharacterSet from DICOM Specific Character Set values.
+//
+// It is lenient where ValidateEncoding is strict, because a reader has to go
+// on with a file that declares something odd. How lenient follows the
+// reading validation mode (config.WithReadingValidationMode):
+//
+//   - A known misspelling ("ISO IR 100") is read as the term meant, with a
+//     warning, in every mode.
+//   - A term this build does not know is an error under RAISE, as
+//     ValidateEncoding reports it. Under WARN (the default) it is replaced by
+//     the default repertoire, read as ISO-8859-1, with a warning; under
+//     IGNORE the same, silently. The set's Encodings and EncodingInfos then
+//     describe the default, while OriginalValues keeps what was given.
+//
+// A caller building a set to write with, where a wrong term should be
+// refused rather than replaced, checks the values with ValidateEncodings
+// first.
 func NewCharacterSet(values []string) (*CharacterSet, error) {
 	return NewCharacterSetWithContext(context.Background(), values)
 }
@@ -123,14 +139,22 @@ func NewCharacterSetWithContext(ctx context.Context, values []string) (*Characte
 		}, nil
 	}
 
-	encodings, err := ConvertEncodingsWithContext(ctx, values)
+	encodings, terms, err := convertEncodingsWithTerms(ctx, values)
 	if err != nil {
 		return nil, err
 	}
 
+	// Each info is the one for the term given, looked up by the term: by Go
+	// encoding, ISO_IR 100 was described as ISO 2022 IR 100 and ISO 2022
+	// IR 87 as IR 159, since several terms share one encoding.
 	infos := make([]*EncodingInfo, len(encodings))
 	for i, enc := range encodings {
-		infos[i] = GetEncodingInfoByGoName(enc)
+		if i < len(terms) {
+			infos[i] = GetEncodingInfo(terms[i])
+		}
+		if infos[i] == nil {
+			infos[i] = GetEncodingInfoByGoName(enc)
+		}
 	}
 
 	return &CharacterSet{

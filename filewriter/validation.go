@@ -26,12 +26,17 @@ const (
 // validationMode stores the current validation mode
 var validationMode = ValidationWarn
 
-// SetValidationMode sets the global validation mode for file writing.
+// SetValidationMode sets the package-wide validation mode that
+// GetValidationMode returns.
+//
+// No writer reads it: a DCMFileWriterWithValidation has its own mode, given
+// to NewDCMFileWriterWithValidation or SetValidationModeInstance, and a
+// plain DCMFileWriter does not validate.
 //
 // Example:
 //
 //	filewriter.SetValidationMode(filewriter.ValidationStrict)
-//	// Now all writes will validate strictly
+//	mode := filewriter.GetValidationMode() // ValidationStrict
 func SetValidationMode(mode ValidationMode) {
 	validationMode = mode
 }
@@ -239,7 +244,7 @@ func (dfw *DCMFileWriterWithValidation) WriteFileMetaInfoWithValidation(metaInfo
 				return err
 			}
 			// ValidationWarn: log warning but continue
-			config.Logger.Warn("filewriter: file meta info validation", "err", err)
+			config.GetLogger().Warn("filewriter: file meta info validation", "err", err)
 		}
 	}
 
@@ -263,7 +268,7 @@ func (dfw *DCMFileWriterWithValidation) WriteElementWithValidation(elem *DataEle
 				return fmt.Errorf("element validation failed: %w", err)
 			}
 			// ValidationWarn: log warning but continue
-			config.Logger.Warn("filewriter: element validation",
+			config.GetLogger().Warn("filewriter: element validation",
 				"tag", elem.Tag.String(), "err", err)
 		}
 	}
@@ -342,7 +347,7 @@ func (tvw *TrackingValidationWriter) WriteElementTracked(elem *DataElement) erro
 				return err
 			}
 			tvw.stats.Warnings++
-			config.Logger.Warn("filewriter: element validation", "err", err)
+			config.GetLogger().Warn("filewriter: element validation", "err", err)
 		}
 	}
 

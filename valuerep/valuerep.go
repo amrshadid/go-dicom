@@ -221,9 +221,14 @@ func (pn *PersonName) GetComponent(which string) string {
 	}
 }
 
-// ParsePersonName parses a PN value into alphabetic, ideographic, and phonetic components.
+// ParsePersonName parses a PN value into its alphabetic, ideographic and
+// phonetic component groups, which PS3.5 6.2.1.1 separates with "=". Each
+// group keeps its own components, separated by "^": "Smith^John" is all
+// alphabetic, and "Yamada^Tarou=山田^太郎" has an alphabetic and an
+// ideographic group. (It used to split on "^", which put the given name in
+// Ideographic.)
 func ParsePersonName(value string) *PersonName {
-	parts := strings.Split(value, "^")
+	parts := strings.SplitN(value, "=", 3)
 	pn := &PersonName{}
 
 	if len(parts) > 0 {

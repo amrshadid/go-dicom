@@ -247,6 +247,10 @@ func DecodeBlock(block CodeBlockData, magnitudeBits int) ([]int32, error) {
 // land on its last byte, which is the check that says tier-1 made the encoder's
 // decisions in the encoder's contexts. That test reads the corpus, so it has to
 // live in the external test package, which cannot see decodeBlock.
+//
+// Deprecated: for tests only. It is exported because the tests that use it
+// are in the external test package, and is not part of the package's API: it
+// may change or go in a later major version.
 func DecodeBlockBytesReadForTest(block CodeBlockData, magnitudeBits int) (int, error) {
 	d, err := decodeBlock(&block, magnitudeBits)
 	if err != nil {

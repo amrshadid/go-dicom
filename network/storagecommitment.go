@@ -353,9 +353,10 @@ func trimUIDPadding(s string) string {
 // the SCU has already stored.
 //
 // The N-ACTION-RSP this returns means only that the request was received. The
-// commitment itself arrives later as an N-EVENT-REPORT, which the SCU receives
-// through SCUConfig.OnStorageCommitmentResult — on this association if the peer
-// reports before release, or on a new association the peer opens back.
+// commitment itself arrives later as an N-EVENT-REPORT: on this association,
+// if the peer reports before release, through ReceiveStorageCommitmentResult;
+// or on a new association the peer opens back, to an SCP whose handler is a
+// StorageCommitmentResultReceiver, such as StorageCommitmentResultHandler.
 func (s *SCU) RequestStorageCommitment(ctx context.Context, req *StorageCommitmentRequest) (*NActionResponse, error) {
 	ds, err := BuildStorageCommitmentRequest(req)
 	if err != nil {

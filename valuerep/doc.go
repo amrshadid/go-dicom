@@ -88,9 +88,10 @@
 //
 // ## Parse Special DICOM Types
 //
-//	// Parse a person name with components
-//	pn := valuerep.ParsePersonName("Smith^John^M^Dr.^Jr.")
-//	fmt.Println(pn.Alphabetic) // "Smith"
+//	// Parse a person name into its component groups
+//	pn := valuerep.ParsePersonName("Yamada^Tarou=山田^太郎")
+//	fmt.Println(pn.Alphabetic)  // "Yamada^Tarou"
+//	fmt.Println(pn.Ideographic) // "山田^太郎"
 //
 //	// Parse a date
 //	d, err := valuerep.ParseDate("20230615")

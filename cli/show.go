@@ -113,10 +113,19 @@ func (sc *ShowCommand) Execute(args []string) error {
 		// name, "Patient's Name", is still taken for what it matched before,
 		// and it is all a private element has.
 		want, parseErr := parseTagOrKeyword(sc.element)
-		for _, elem := range elements {
+		for i, elem := range elements {
 			byTag := parseErr == nil && strings.EqualFold(elem.Tag, fmt.Sprintf("%04X,%04X", want.Group(), want.Element()))
 			if byTag || strings.EqualFold(elem.Name, sc.element) {
 				displayElement(out, elem, limit)
+				// A sequence's value is its items: the elements listed
+				// after it, deeper than it, are printed with it, as the
+				// full listing prints them.
+				for _, inner := range elements[i+1:] {
+					if inner.Depth <= elem.Depth {
+						break
+					}
+					displayElement(out, inner, limit)
+				}
 				return nil
 			}
 		}
@@ -168,8 +177,9 @@ USAGE:
 
 DESCRIPTION:
   Display all tags and values from a DICOM file. With file::Element, print
-  that one element, whole. Element is a keyword (PatientName), a tag
-  (0010,0010 or (0010,0010)) or the dictionary name ("Patient's Name").
+  that one element, whole; a sequence is printed with the elements of its
+  items beneath it. Element is a keyword (PatientName), a tag (0010,0010 or
+  (0010,0010)) or the dictionary name ("Patient's Name").
 
 OPTIONS:
   -h, --help           Show help for this command

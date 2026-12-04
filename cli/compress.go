@@ -235,7 +235,7 @@ func (cc *CompressCommand) Name() string { return "compress" }
 
 // Description returns the command description.
 func (cc *CompressCommand) Description() string {
-	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG or Deflated Image Frame"
+	return "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame"
 }
 
 // AddFlags adds command flags to the flag set.
@@ -392,7 +392,9 @@ WHAT CHANGES:
   Lossy: Lossy Image Compression becomes 01, its ratio and method
   (ISO_10918_1, ISO_14495_1, ISO_15444_1 or ISO_15444_15) are added to any recorded, and the
   instance is given a new SOP Instance UID, since a lossy copy is a different
-  instance (PS3.3 C.7.6.1.1.5).
+  instance (PS3.3 C.7.6.1.1.5). Pixel data that has been through a lossy
+  coding already (Lossy Image Compression 01, or a lossy syntax) is refused:
+  a second loss is never added. A lossless syntax still takes it.
 
 EXAMPLES:
   go-dicom compress -syntax rle ct.dcm ct-rle.dcm
@@ -474,8 +476,8 @@ USAGE:
 
   Decodes the pixel data of a compressed file, in any syntax this tool
   reads (RLE, JPEG Baseline, Extended and Lossless, JPEG-LS, JPEG 2000, HTJ2K,
-  Deflated Image Frame Compression), and writes it as Explicit VR Little
-  Endian.
+  JPEG XL, Deflated Image Frame Compression), and writes it as Explicit VR
+  Little Endian.
 
 OPTIONS:
   -in-place   Write over the input, through a new file renamed over it.

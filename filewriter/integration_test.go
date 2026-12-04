@@ -1,3 +1,4 @@
+//nolint:staticcheck // SA1019: these tests exercise the deprecated raw element callbacks.
 package filewriter_test
 
 import (

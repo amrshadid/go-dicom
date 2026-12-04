@@ -43,7 +43,7 @@ go-dicom echoscu pacs:11112
 
 ```
 Requesting Association with pacs:11112 (AE: ANY-SCP)
-Error: association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=7
+Error: association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=7 (rejected-permanent, service-user: called-AE-title-not-recognized)
 ```
 
 Without `-aec` the called title is `ANY-SCP`. A go-dicom server, and most

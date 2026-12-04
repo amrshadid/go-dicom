@@ -14,14 +14,23 @@ import (
 //
 // Example — run 3 servers simultaneously:
 //
-//	echoServer := network.StartServer(ctx, network.SCPConfig{AETitle: "ECHO", Port: 11112}, &network.EchoHandler{})
-//	storeServer := network.StartServer(ctx, network.SCPConfig{AETitle: "STORE", Port: 11113}, storeHandler)
-//	wlServer := network.StartServer(ctx, network.SCPConfig{AETitle: "WORKLIST", Port: 11114}, worklistHandler)
+//	echoServer, err := network.StartServer(ctx, network.SCPConfig{AETitle: "ECHO", Port: 11112}, &network.EchoHandler{})
+//	if err != nil {
+//		return err
+//	}
+//	storeServer, err := network.StartServer(ctx, network.SCPConfig{AETitle: "STORE", Port: 11113}, storeHandler)
+//	if err != nil {
+//		return err
+//	}
+//	wlServer, err := network.StartServer(ctx, network.SCPConfig{AETitle: "WORKLIST", Port: 11114}, worklistHandler)
+//	if err != nil {
+//		return err
+//	}
 //
 //	// All three are running concurrently
-//	fmt.Println(echoServer.Addr())    // "0.0.0.0:11112"
-//	fmt.Println(storeServer.Addr())   // "0.0.0.0:11113"
-//	fmt.Println(wlServer.Addr())      // "0.0.0.0:11114"
+//	fmt.Println(echoServer.Addr())    // "[::]:11112"
+//	fmt.Println(storeServer.Addr())   // "[::]:11113"
+//	fmt.Println(wlServer.Addr())      // "[::]:11114"
 //
 //	// Stop one
 //	echoServer.Stop()

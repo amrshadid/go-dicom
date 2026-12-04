@@ -23,6 +23,7 @@ type QRSCPCommand struct {
 	web       webServeFlags
 	aeTitle   string
 	port      int
+	bind      string
 	outputDir string
 	moveDests string
 	// tlsOutbound puts the associations qrscp opens itself on TLS too.
@@ -41,6 +42,7 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.web.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "QRSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
+	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", "./received", "Storage directory for received instances")
 	fs.StringVar(&c.moveDests, "move-dest", "",
 		"C-MOVE destinations as AETITLE=host:port, comma separated (e.g. DEST=127.0.0.1:11113)")
@@ -143,6 +145,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		OutboundTLS:      outboundTLS,
 		AETitle:          c.aeTitle,
 		Port:             c.port,
+		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
 		Admit:            c.allow.admission(printRefusal),
 		// The archive's own matching: empty value and multiple value matching
@@ -190,12 +193,13 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	fmt.Printf("Starting DICOM Query/Retrieve SCP\n")
 	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
 	fmt.Printf("  Port:      %d\n", c.port)
+	printBind("Address:   ", c.bind)
 	fmt.Printf("  Storage:   %s\n", c.outputDir)
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:     %s\n", allowed)
 	}
 	fmt.Printf("  Indexed:   %d instance(s) already present\n", store.Count())
-	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve\n")
+	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve, Storage Commitment\n")
 	fmt.Printf("  SOP Classes: %d\n", len(abstractSyntaxes))
 	if webURL != "" {
 		fmt.Printf("  DICOMweb:  %s\n", webURL)

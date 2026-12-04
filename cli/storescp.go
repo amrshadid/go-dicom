@@ -22,6 +22,7 @@ type StoreSCPCommand struct {
 	allow     allowFlag
 	aeTitle   string
 	port      int
+	bind      string
 	outputDir string
 }
 
@@ -34,6 +35,7 @@ func (c *StoreSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.allow.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "STORESCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
+	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", ".", "Output directory for received files")
 }
 
@@ -59,11 +61,12 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	}
 
 	scp := network.NewSCP(network.SCPConfig{
-		TLS:     tlsCfg,
-		Events:  events,
-		AETitle: c.aeTitle,
-		Port:    c.port,
-		Admit:   c.allow.admission(printRefusal),
+		TLS:         tlsCfg,
+		Events:      events,
+		AETitle:     c.aeTitle,
+		Port:        c.port,
+		BindAddress: bindHost(c.bind),
+		Admit:       c.allow.admission(printRefusal),
 	})
 
 	// Accept compressed pixel data as well as the four uncompressed syntaxes the
@@ -118,6 +121,7 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	fmt.Printf("Starting DICOM Store SCP\n")
 	fmt.Printf("  AE Title: %s\n", c.aeTitle)
 	fmt.Printf("  Port:     %d\n", c.port)
+	printBind("Address:  ", c.bind)
 	fmt.Printf("  Output:   %s\n", c.outputDir)
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:    %s\n", allowed)

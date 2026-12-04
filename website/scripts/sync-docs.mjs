@@ -106,6 +106,29 @@ function keepTermsWhole(text) {
     .join('\n');
 }
 
+// summarize makes a lead paragraph into plain text of at most about 160
+// characters, the length search engines show: whole sentences where they fit,
+// otherwise cut at a word.
+function summarize(lead) {
+  const text = lead
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*(.+?)\*\*|__(.+?)__/g, '$1$2')
+    .replace(/(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?![\w*])/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+  if (text.length <= 160) return text;
+  let out = '';
+  // A sentence ends at . ! or ? followed by a space and a capital, or the end,
+  // so the dot in a name such as network.SCU does not end one.
+  for (const sentence of text.match(/.+?[.!?](?=\s+[A-Z(]|$)\s*/g) ?? []) {
+    if ((out + sentence).trim().length > 160) break;
+    out += sentence;
+  }
+  if (out.trim()) return out.trim();
+  return `${text.slice(0, 157).replace(/\s+\S*$/, '')}…`;
+}
+
 // toPage turns a markdown file into a Fumadocs page: front matter from its
 // heading and lead paragraph, links rewritten.
 function toPage(text, repoPath, titleOverride) {
@@ -127,6 +150,9 @@ function toPage(text, repoPath, titleOverride) {
   const title = titleOverride ?? heading[1].replaceAll('`', '');
   const front = [`title: ${JSON.stringify(title)}`];
   if (description) front.push(`description: ${JSON.stringify(description)}`);
+  // A lead that stays in the body (it has links, or is long) still gives the
+  // page a summary for search engines and link previews.
+  else if (lead && !/^([-*|>#<]|```|\d+\.)/.test(lead[1])) front.push(`summary: ${JSON.stringify(summarize(lead[1]))}`);
   return `---\n${front.join('\n')}\n---\n\n${keepTermsWhole(rewriteLinks(body, repoPath))}`;
 }
 

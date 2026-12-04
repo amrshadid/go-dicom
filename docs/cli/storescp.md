@@ -89,7 +89,7 @@ lines, including a record of each file stored; see [Events](../events.md).
   with a failure status and not written. An instance received twice is
   written over.
 - The server listens on every interface of the machine, on `-port` (default
-  11112), and runs until interrupted (Ctrl+C or SIGTERM).
+  11112), or on one address with `-bind`, and runs until interrupted (Ctrl+C or SIGTERM).
 - See [CONFORMANCE.md, SOP classes supported as SCP](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#22-sop-classes-supported-as-scp)
   and [Security and enforced limits](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 

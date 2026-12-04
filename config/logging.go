@@ -5,15 +5,25 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 )
 
 var (
 	// Logger is the global logger for DICOM operations.
 	// By default, it logs warnings and errors to stderr.
+	//
+	// Change it with SetLogger or SetDebug and read it with GetLogger or
+	// LoggerFromContext, which hold a lock; reading or assigning the
+	// variable directly while another goroutine calls SetLogger is a data
+	// race.
 	Logger *slog.Logger
 
 	// Debugging indicates whether debug logging is currently enabled.
+	// Read it with IsDebugging, for the same reason as Logger.
 	Debugging bool = false
+
+	// loggerMu guards Logger and Debugging for the functions below.
+	loggerMu sync.RWMutex
 )
 
 func init() {
@@ -51,8 +61,6 @@ func init() {
 //	// Disable debug logging
 //	config.SetDebug(false, nil)
 func SetDebug(enabled bool, output io.Writer) {
-	Debugging = enabled
-
 	if output == nil {
 		output = os.Stderr
 	}
@@ -64,9 +72,14 @@ func SetDebug(enabled bool, output io.Writer) {
 		level = slog.LevelWarn
 	}
 
-	Logger = slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{
+	logger := slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{
 		Level: level,
 	}))
+
+	loggerMu.Lock()
+	defer loggerMu.Unlock()
+	Debugging = enabled
+	Logger = logger
 }
 
 // SetLogger allows setting a custom logger for DICOM operations.
@@ -88,6 +101,8 @@ func SetDebug(enabled bool, output io.Writer) {
 //	config.SetLogger(customLogger)
 func SetLogger(logger *slog.Logger) {
 	if logger != nil {
+		loggerMu.Lock()
+		defer loggerMu.Unlock()
 		Logger = logger
 	}
 }
@@ -117,16 +132,20 @@ func LoggerFromContext(ctx context.Context) *slog.Logger {
 			return logger
 		}
 	}
-	return Logger
+	return GetLogger()
 }
 
 // GetLogger returns the current global logger.
 // This can be useful for checking the current logger configuration.
 func GetLogger() *slog.Logger {
+	loggerMu.RLock()
+	defer loggerMu.RUnlock()
 	return Logger
 }
 
 // IsDebugging returns true if debug logging is currently enabled.
 func IsDebugging() bool {
+	loggerMu.RLock()
+	defer loggerMu.RUnlock()
 	return Debugging
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -14,33 +15,58 @@ type WindowingParams struct {
 	Width  int32 // Window width
 }
 
-// GetWindowingParameters extracts windowing parameters from the dataset.
-// Returns default parameters if not found: Center=40, Width=400 (typical for CT)
+// GetWindowingParameters extracts windowing parameters from the dataset:
+// the first values of Window Center (0028,1050) and Window Width
+// (0028,1051), rounded to whole numbers.
+//
+// A data set that gives no usable window (both values present and the width
+// at least 1, PS3.3 C.11.2.1.2) gets Center 40, Width 400, a CT soft-tissue
+// window, as it always has: callers divide by the width. That window is not
+// in the data set and suits nothing but CT, so to tell whether the data set
+// has a window of its own, look for Window Width (0028,1051) itself. The
+// result is never nil.
 func (ds *Dataset) GetWindowingParameters() *WindowingParams {
-	params := &WindowingParams{
-		Center: 40,  // Default CT window center (soft tissue)
-		Width:  400, // Default CT window width
+	if params := ds.ownWindow(); params != nil {
+		return params
 	}
+	return &WindowingParams{Center: 40, Width: 400}
+}
 
-	// Try to get WindowCenter (0028,1050)
-	if centerElem, ok := ds.Get(tag.New(0x0028, 0x1050)); ok {
-		if val, err := extractStringValue(centerElem); err == nil {
-			if center, err := strconv.ParseInt(val, 10, 32); err == nil {
-				params.Center = int32(center)
-			}
-		}
+// ownWindow is the data set's own window, or nil when it gives no usable one.
+func (ds *Dataset) ownWindow() *WindowingParams {
+	center, okCenter := ds.firstWindowValue(tag.New(0x0028, 0x1050))
+	width, okWidth := ds.firstWindowValue(tag.New(0x0028, 0x1051))
+	if !okCenter || !okWidth || width < 1 {
+		return nil
 	}
+	return &WindowingParams{Center: center, Width: width}
+}
 
-	// Try to get WindowWidth (0028,1051)
-	if widthElem, ok := ds.Get(tag.New(0x0028, 0x1051)); ok {
-		if val, err := extractStringValue(widthElem); err == nil {
-			if width, err := strconv.ParseInt(val, 10, 32); err == nil {
-				params.Width = int32(width)
-			}
-		}
+// firstWindowValue reads the first value of a DS window element, rounded to
+// an int32.
+func (ds *Dataset) firstWindowValue(t tag.Tag) (int32, bool) {
+	elem, ok := ds.Get(t)
+	if !ok {
+		return 0, false
 	}
+	val, err := extractStringValue(elem)
+	if err != nil {
+		return 0, false
+	}
+	first, _, _ := strings.Cut(val, "\\")
+	f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimRight(first, "\x00")), 64)
+	if err != nil || math.IsNaN(f) || f < math.MinInt32 || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(math.Round(f)), true
+}
 
-	return params
+// windowingOrDefault is the data set's window, or Center 40, Width 400 when it
+// gives none: the window ApplyWindowingWithParams and the VOI fallbacks have
+// always used then. It is GetWindowingParameters, under the name its callers
+// here read best by.
+func (ds *Dataset) windowingOrDefault() *WindowingParams {
+	return ds.GetWindowingParameters()
 }
 
 // ApplyWindowing applies window/level transformation to 16-bit pixel data.
@@ -113,9 +139,9 @@ func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error) {
 }
 
 // ApplyWindowingWithParams applies windowing using stored dataset parameters.
-// Falls back to default parameters if not found in dataset.
+// Falls back to Center 40, Width 400 if the dataset gives no window.
 func (ds *Dataset) ApplyWindowingWithParams() ([][][]uint8, error) {
-	params := ds.GetWindowingParameters()
+	params := ds.windowingOrDefault()
 	return ds.ApplyWindowing(params.Center, params.Width)
 }
 

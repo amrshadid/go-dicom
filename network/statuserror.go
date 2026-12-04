@@ -9,6 +9,35 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
+// isRefusal reports whether a handler's error is a refusal it chose rather
+// than a fault: a StatusError, an error naming its own DIMSE status (as
+// matching.HierarchyError does for an identifier that does not match its
+// model), or BaseHandler's answer for a service the handler does not
+// implement. A refusal is the handler doing its job and is logged as a
+// warning; any other error is logged as an error.
+func isRefusal(err error) bool {
+	var chosen *StatusError
+	if errors.As(err, &chosen) && chosen != nil {
+		return true
+	}
+	var coded interface{ DIMSEStatus() uint16 }
+	if errors.As(err, &coded) {
+		return true
+	}
+	var dimse *DIMSEError
+	return errors.As(err, &dimse) && dimse.Code == "NOT_IMPLEMENTED"
+}
+
+// logHandlerError logs a handler's error: a refusal (isRefusal) as a
+// warning, anything else as an error.
+func (s *SCP) logHandlerError(err error, format string, args ...interface{}) {
+	if isRefusal(err) {
+		s.log().Warn(format, args...)
+		return
+	}
+	s.log().Error(format, args...)
+}
+
 // StatusError is an error a Query/Retrieve handler returns to choose the
 // status of the final response, in place of Unable to process (C000), which a
 // plain error gets. It is used with errors.As, so a handler may wrap it.

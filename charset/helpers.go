@@ -41,7 +41,10 @@ func EncodeWithCharset(value string, cs *CharacterSet) ([]byte, error) {
 	return EncodeString(value, cs.Encodings)
 }
 
-// ValidateEncoding checks if a DICOM encoding name is valid and supported.
+// ValidateEncoding checks if a DICOM encoding name is valid and supported:
+// a defined term this build knows, or a Go encoding name it supports. It
+// accepts no misspelling and replaces nothing, whatever the validation mode;
+// NewCharacterSet is the lenient counterpart a reader uses.
 func ValidateEncoding(encoding string) error {
 	if encoding == "" {
 		return nil // Empty is valid (default)

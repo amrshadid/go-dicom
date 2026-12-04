@@ -107,26 +107,31 @@ frame, with pixel spacing and position taken from the file.
 ### A smaller listing
 
 ```bash
-go-dicom convert ct.dcm ct.json.z --compress
+go-dicom convert ct.dcm ct.json.gz --compress
+go-dicom convert rtdose.dcm dose.nii.gz
 ```
 
 ```
 …
-Compression ratio: 16.0% (23986 -> 3826 bytes)
-Writing output: ct.json.z
-Output size: 3826 bytes
+Applying gzip compression...
+Compression ratio: 16.0% (23986 -> 3838 bytes)
+Writing output: ct.json.gz
+Output size: 3838 bytes
 Conversion completed successfully (compressed)!
 ```
 
-`--compress` applies to `json`, `csv` and `nifti`. The output is a zlib
-stream (RFC 1950), not gzip.
+`--compress` applies to `json`, `csv` and `nifti`. The output is gzip
+(RFC 1952), so a `.nii.gz` opens in NIfTI tools. A name ending in `.gz` is
+written gzipped without `--compress`.
 
 ## Notes
 
 > [!IMPORTANT]
-> The format comes from `--format` only, never from the output's extension.
-> The default is `json`: `go-dicom convert ct.dcm ct.png` writes JSON into
-> `ct.png`.
+> Without `--format`, the output's extension chooses the format: `.json`,
+> `.csv`, `.nii` (or `.nii.gz`), `.png`, `.jpg` or `.jpeg`, and `.xml` for
+> `dicom-xml`. Any other name is written as `json`. DICOM JSON has no
+> extension of its own, so it always needs `--format dicom-json`; an explicit
+> `--format` is always taken as given.
 
 - `--icc srgb` (or `adobergb`, `rommrgb`, `displayp3`) converts the picture
   through the image's ICC profile and embeds the target profile. Without it,

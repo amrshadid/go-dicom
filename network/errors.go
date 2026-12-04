@@ -91,9 +91,11 @@ func NewAssociationError(code, message string) *AssociationError {
 
 // NewAssociationRejection creates an error from A-ASSOCIATE-RJ PDU fields.
 func NewAssociationRejection(result, source, reason byte) *AssociationError {
+	// The numbers first, as the message always gave them, then their names.
+	named := AssociationRejection{Result: result, Source: source, Reason: reason}
 	return &AssociationError{
 		Code:    "ASSOCIATION_REJECTED",
-		Message: fmt.Sprintf("association rejected: result=%d, source=%d, reason=%d", result, source, reason),
+		Message: fmt.Sprintf("association rejected: result=%d, source=%d, reason=%d (%s)", result, source, reason, named),
 		Result:  result,
 		Source:  source,
 		Reason:  reason,

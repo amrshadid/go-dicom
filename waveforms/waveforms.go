@@ -18,7 +18,7 @@ type WaveformGroup struct {
 	ChannelUnits             []string  // Units of measurement
 	WaveformData             [][]int16 // Multi-channel data
 	TimeStamp                time.Time // Acquisition time
-	SampleInterpretation     string    // POINT or LINE
+	SampleInterpretation     string    // Waveform Sample Interpretation (5400,1006): SS, US, SB, UB, MB or AB
 	DateOfCalibration        string    // YYYYMMDD format
 	TimeOfCalibration        string    // HHMMSS format
 }

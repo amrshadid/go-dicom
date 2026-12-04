@@ -83,15 +83,12 @@ each channel (1000 and 500).
 
 ## Notes
 
-- Samples are `int16`; only 16-bit signed waveform data is modelled.
+- Samples are held as `int16`.
 - The QRS detector is a simple threshold, not a clinical algorithm.
-
-> [!WARNING]
-> Reading is limited. Channel labels are not read back: a group read from a
-> data set has labels `Channel 1`, `Channel 2` and so on. On pydicom's
-> `waveform_ecg.dcm`, `dataset.GetWaveforms` returns an error and
-> `filereader.DICOMFile.GetWaveforms` returns no groups, although
-> `HasWaveforms` is true. Check the result before relying on it.
+- Reading a file follows the Waveform Module: a channel's label is its
+  Channel Label, or the code meaning of its Channel Source, and its units
+  come from Channel Sensitivity Units. What the file does not give is left
+  empty. Waveform Data of 8 or 16 bits, signed or unsigned, is read.
 
 ## See also
 

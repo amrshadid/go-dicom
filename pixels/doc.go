@@ -88,6 +88,10 @@
 //
 // # Thread Safety
 //
-// PixelData is immutable. Accessor, Calculator, and Validator are thread-safe
-// as long as the underlying PixelData doesn't change.
+// PixelData is a plain struct with exported fields, and nothing in this
+// package changes it; it is not locked, so a program that changes its fields
+// or its Data while another goroutine reads it must synchronize them itself.
+// Accessor, Calculator, and Validator hold no state of their own beyond the
+// PixelData they were made with, and are safe to use from several goroutines
+// as long as that PixelData does not change.
 package pixels

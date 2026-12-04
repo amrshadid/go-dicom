@@ -38,9 +38,9 @@ func main() {
 |---------|-------------|
 | `BasicProfile` | Standard PS3.15 Annex E basic profile |
 | `CleanDescriptorsProfile` | Clean description fields instead of removing |
-| `CleanGraphicsProfile` | Remove burned-in annotations |
+| `CleanGraphicsProfile` | Record the Clean Graphics Option (113103); changes no attribute itself |
 | `CleanStructuredContentProfile` | Clean structured content |
-| `RetainLongFullDatesProfile` | Keep full dates for longitudinal studies |
+| `RetainLongFullDatesProfile` | Keep Study Date and Study Time; other dates follow the Basic Profile |
 | `RetainPatientCharsProfile` | Keep age, sex, size, weight |
 | `RetainDeviceIdentProfile` | Keep device information |
 | `RetainUIDsProfile` | Keep original UIDs |

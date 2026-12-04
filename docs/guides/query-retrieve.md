@@ -167,7 +167,7 @@ Starting DICOM Query/Retrieve SCP
   Port:      41003
   Storage:   archive
   Indexed:   0 instance(s) already present
-  Services:  Verification, Storage, Query/Retrieve
+  Services:  Verification, Storage, Query/Retrieve, Storage Commitment
   SOP Classes: 203
   DICOMweb:  http://127.0.0.1:41080/dicom-web
 Listening for associations... (Ctrl+C to stop)
@@ -179,7 +179,7 @@ $ go-dicom findscu -aec QRSCP -level PATIENT -patient-name "compressedsamples*" 
 Found 2 result(s)
 $ go-dicom movescu -aec QRSCP -dest STORESCP -study 1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 127.0.0.1:41003
 Moving from 127.0.0.1:41003 to STORESCP (level: STUDY)
-C-MOVE completed successfully
+C-MOVE completed: 1 instance(s) moved to STORESCP
 ```
 
 dcmtk's tools work against it as against any archive:

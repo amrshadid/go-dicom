@@ -334,3 +334,39 @@ func ybrOf(rgb []byte) []byte {
 	}
 	return out
 }
+
+// TestCompressRefusesASecondLoss: pixel data that has been through a lossy
+// coding is not coded lossily again, whether held in the lossy syntax or
+// decoded since, and nothing is written; a lossless coding of it is allowed.
+func TestCompressRefusesASecondLoss(t *testing.T) {
+	in := compressFixture(t)
+	dir := t.TempDir()
+	lossy := filepath.Join(dir, "j2k.dcm")
+	if err := runCompress("-syntax", "j2k-lossy", "-ratio", "8", in, lossy); err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	decoded := filepath.Join(dir, "decoded.dcm")
+	if err := runDecompress(lossy, decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{lossy, decoded} {
+		for _, args := range [][]string{
+			{"-syntax", "htj2k-lossy", "-ratio", "8"},
+			{"-syntax", "jpeg", "-quality", "90"},
+			{"-syntax", "jpeg-ls-near", "-near", "2"},
+		} {
+			out := filepath.Join(dir, "again.dcm")
+			err := runCompress(append(args, source, out)...)
+			if err == nil || !strings.Contains(err.Error(), "lossy coding already") {
+				t.Errorf("%v on %s: %v, want a refusal", args, filepath.Base(source), err)
+			}
+			if _, err := os.Stat(out); err == nil {
+				t.Errorf("%v on %s: a refused compression wrote a file", args, filepath.Base(source))
+				_ = os.Remove(out)
+			}
+		}
+		if err := runCompress("-syntax", "rle", source, filepath.Join(dir, "rle.dcm")); err != nil {
+			t.Errorf("rle on %s: %v", filepath.Base(source), err)
+		}
+	}
+}

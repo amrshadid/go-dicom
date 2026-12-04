@@ -132,7 +132,8 @@
 //
 // ### IsValid
 //
-// Validates the UID format (dotted decimal).
+// Validates the UID format of PS3.5 9.1: dotted decimal, at least two
+// components, no leading zeros, at most 64 characters.
 //
 //	if u.IsValid() {
 //		fmt.Println("Valid DICOM UID format")

@@ -40,7 +40,7 @@ func (de *DataElement) ValidateWithConfig(isReading bool) error {
 			return err
 		case config.WARN:
 			// Log warning
-			config.Logger.Warn("DataElement validation warning", "error", err.Error(), "tag", de.getTagString())
+			config.GetLogger().Warn("DataElement validation warning", "error", err.Error(), "tag", de.getTagString())
 			return nil
 		case config.IGNORE:
 			return nil
@@ -225,6 +225,9 @@ func validateVMString(vmSpec string, actualVM int) error {
 
 // ShouldUseNoneAsEmptyTextVR checks the config for whether None should be used
 // as the empty value for text VRs instead of empty string.
+//
+// Deprecated: nothing in the library calls ShouldUseNoneAsEmptyTextVR, and config.UseNoneAsEmptyTextVR
+// changes no behavior.
 func ShouldUseNoneAsEmptyTextVR() bool {
 	settings := config.Get()
 	return settings.GetUseNoneAsEmptyTextVR()
@@ -232,6 +235,9 @@ func ShouldUseNoneAsEmptyTextVR() bool {
 
 // ShouldApplyJ2KCorrections checks the config for whether JPEG 2000
 // compression corrections should be applied during processing.
+//
+// Deprecated: nothing in the library calls ShouldApplyJ2KCorrections, and config.ApplyJ2KCorrections
+// changes no behavior.
 func ShouldApplyJ2KCorrections() bool {
 	settings := config.Get()
 	return settings.GetApplyJ2KCorrections()
@@ -323,14 +329,16 @@ func (de *DataElement) GetVRMetadata() (valuerep.VRMetadata, error) {
 
 // ParsePersonName parses a Person Name (PN) value into components.
 //
-// Returns nil if the VR is not PN or the value is not a string.
+// The value may be a string or bytes; trailing padding (spaces, NUL) is
+// removed from bytes. Returns nil if the VR is not PN or the value is
+// neither. See valuerep.ParsePersonName for the groups.
 //
 // Example:
 //
-//	elem := NewDataElement(0x00100010, PN, "Smith^John^M^Dr.^Jr.")
+//	elem := NewDataElement(0x00100010, PN, "Yamada^Tarou=山田^太郎")
 //	pn := elem.ParsePersonName()
 //	if pn != nil {
-//	    fmt.Printf("Last Name: %s, First Name: %s\n", pn.Alphabetic, pn.Ideographic)
+//	    fmt.Printf("Alphabetic: %s, Ideographic: %s\n", pn.Alphabetic, pn.Ideographic)
 //	}
 func (de *DataElement) ParsePersonName() *valuerep.PersonName {
 	de.mu.RLock()
@@ -340,8 +348,13 @@ func (de *DataElement) ParsePersonName() *valuerep.PersonName {
 		return nil
 	}
 
-	strValue, ok := de.Value.(string)
-	if !ok {
+	var strValue string
+	switch v := de.Value.(type) {
+	case string:
+		strValue = v
+	case []byte:
+		strValue = strings.TrimRight(string(v), " \x00")
+	default:
 		return nil
 	}
 

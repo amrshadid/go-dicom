@@ -52,7 +52,10 @@ func (h *BaseHandler) HandleCStore(_ context.Context, _ *CStoreRequest) (*CStore
 	return nil, NewDIMSEError("NOT_IMPLEMENTED", "C-STORE not implemented", StatusUnableToProcess)
 }
 
-// HandleCFind returns an empty result set by default.
+// HandleCFind returns an error by default, a *DIMSEError, not an empty
+// result: the SCP answers the C-FIND with a failure status (0x0110,
+// Processing Failure), so the requestor is told the query was not performed
+// rather than that nothing matched.
 func (h *BaseHandler) HandleCFind(_ context.Context, _ *CFindRequest) ([]*CFindResponse, error) {
 	return nil, NewDIMSEError("NOT_IMPLEMENTED", "C-FIND not implemented", StatusUnableToProcess)
 }
