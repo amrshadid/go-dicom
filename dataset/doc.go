@@ -68,7 +68,7 @@
 //	}
 //
 //	// Get by keyword
-//	elem, exists := ds.GetByKeyword("PatientName")
+//	elem, exists = ds.GetByKeyword("PatientName")
 //	if exists {
 //	    value := elem.GetValue()
 //	}
@@ -79,7 +79,7 @@
 //	removed := ds.Remove(tag.New(0x0010, 0x0010))
 //
 //	// Remove by keyword
-//	removed := ds.RemoveByKeyword("PatientName")
+//	removed = ds.RemoveByKeyword("PatientName")
 //
 // ## Updating Elements
 //
@@ -130,8 +130,8 @@
 // Retrieve elements matching custom criteria:
 //
 //	oddTagElems := ds.FilteredElements(func(elem *dataelem.DataElement) bool {
-//	    t := elem.GetTag()
-//	    return (t.Element() & 1) == 1  // Odd element numbers
+//	    t, ok := elem.GetTag().(tag.Tag) // GetTag returns interface{}
+//	    return ok && t.Element()&1 == 1  // Odd element numbers
 //	})
 //
 // ### Batch Operations
@@ -236,17 +236,14 @@
 //
 //	fmt.Println(ds.String())  // Lists all elements
 //
-// ### Detailed String
+// ### Formatted String
 //
-// Get comprehensive representation with formatting options:
+// Get a representation with formatting options:
 //
-//	str := ds.DetailedString(
-//	    &StringFormatOptions{
-//	        MaxValueLength: 100,
-//	        ShowVR:         true,
-//	        ShowVM:         true,
-//	    },
-//	)
+//	opts := dataset.DefaultStringFormatOptions()
+//	opts.MaxValueLength = 100
+//	opts.ShowPrivateTags = false
+//	str := ds.FormatString(opts)
 //
 // ### Tree View
 //
@@ -337,7 +334,9 @@
 //
 //	func (ds *Dataset) SetValue(t tag.Tag, value []byte) error
 //
-// Sets or creates element with bytes value.
+// Sets the value of an element, or creates it. An existing element keeps its
+// VR; a new one takes the dictionary's VR for the tag (OB for a tag the
+// dictionary does not know).
 //
 // ### UpdateElement
 //
@@ -345,41 +344,26 @@
 //
 // Updates existing element value (error if doesn't exist).
 //
-// ### GetStringValue
+// ### GetTextValue
 //
-//	func (ds *Dataset) GetStringValue(t tag.Tag) (string, error)
+//	func (ds *Dataset) GetTextValue(t tag.Tag) (string, error)
 //
-// Returns decoded string value for tag.
+// Returns a text value decoded with the data set's Specific Character Set
+// (error if the tag is absent).
 //
-// ### SetStringValue
+// ### SetTextValue
 //
-//	func (ds *Dataset) SetStringValue(t tag.Tag, value string, vr dataelem.VR) error
+//	func (ds *Dataset) SetTextValue(t tag.Tag, vr dataelem.VR, text string) error
 //
-// Sets string value with specified VR.
+// Encodes text in the data set's Specific Character Set and sets it, creating
+// the element with vr if it is absent.
 //
-// ### GetIntValue
+// ### GetPersonName and SetPersonName
 //
-//	func (ds *Dataset) GetIntValue(t tag.Tag) (int64, error)
+//	func (ds *Dataset) GetPersonName(t tag.Tag) (*charset.PersonName, error)
+//	func (ds *Dataset) SetPersonName(t tag.Tag, pn *charset.PersonName) error
 //
-// Returns integer value from IS (Integer String) element.
-//
-// ### SetIntValue
-//
-//	func (ds *Dataset) SetIntValue(t tag.Tag, value int64) error
-//
-// Sets integer value as IS element.
-//
-// ### GetFloatValue
-//
-//	func (ds *Dataset) GetFloatValue(t tag.Tag) (float64, error)
-//
-// Returns float value from DS (Decimal String) or FD element.
-//
-// ### SetFloatValue
-//
-//	func (ds *Dataset) SetFloatValue(t tag.Tag, value float64) error
-//
-// Sets float value as DS element.
+// The same for a PN value, by component group.
 //
 // ## Keyword Operations
 //
@@ -403,15 +387,17 @@
 //
 // ### GetStringByKeyword
 //
-//	func (ds *Dataset) GetStringByKeyword(keyword string) (string, error)
+//	func (ds *Dataset) GetStringByKeyword(keyword string) string
 //
-// Returns decoded string for keyword.
+// Returns the value for keyword as a string with trailing NUL and spaces
+// trimmed, or "" if the keyword is unknown or absent. The bytes are not
+// decoded with the Specific Character Set; GetTextValue does that.
 //
 // ### SetStringByKeyword
 //
 //	func (ds *Dataset) SetStringByKeyword(keyword string, value string) error
 //
-// Sets string value for keyword.
+// Sets string value for keyword (see SetValue for the VR of a new element).
 //
 // ## Collection Operations
 //
@@ -475,21 +461,22 @@
 //
 // ### GetSequence
 //
-//	func (ds *Dataset) GetSequence(t tag.Tag) (*sequence.Sequence, bool)
+//	func (ds *Dataset) GetSequence(t tag.Tag) (*sequence.Sequence, error)
 //
-// Returns sequence element (SQ VR).
+// Returns the sequence at t (error if absent or not a sequence). For a
+// keyword, look the tag up first: ds.GetSequence(ds.KeywordToTag("...")).
 //
-// ### GetSequenceByKeyword
+// ### GetSequenceDataset
 //
-//	func (ds *Dataset) GetSequenceByKeyword(keyword string) (*sequence.Sequence, bool)
+//	func (ds *Dataset) GetSequenceDataset(t tag.Tag, index int) (*Dataset, error)
 //
-// Returns sequence by keyword.
+// Returns item index of the sequence at t as a data set.
 //
 // ### AddSequence
 //
-//	func (ds *Dataset) AddSequence(t tag.Tag) (*sequence.Sequence, error)
+//	func (ds *Dataset) AddSequence(t tag.Tag, seq *sequence.Sequence) error
 //
-// Creates and adds new sequence element.
+// Adds seq as the sequence element at t.
 //
 // ## Dataset Operations
 //
@@ -547,11 +534,11 @@
 //
 // Applies Value of Interest LUT if present.
 //
-// ### ApplyModalityLUT
+// ### GetModalityLUT
 //
-//	func (ds *Dataset) ApplyModalityLUT() (interface{}, error)
+//	func (ds *Dataset) GetModalityLUT() (*VOILUTParameters, error)
 //
-// Applies modality LUT transformation if present.
+// Returns the Modality LUT Sequence's parameters, if present.
 //
 // ### ApplyPresentationLUT
 //
@@ -579,11 +566,12 @@
 //
 // Returns compact string representation.
 //
-// ### DetailedString
+// ### FormatString
 //
-//	func (ds *Dataset) DetailedString(opts *StringFormatOptions) string
+//	func (ds *Dataset) FormatString(opts StringFormatOptions) string
 //
-// Returns detailed string with formatting options.
+// Returns a string formatted as opts says (DefaultStringFormatOptions gives
+// a starting point).
 //
 // ### TreeString
 //
@@ -607,15 +595,19 @@
 //
 // ### ToJSON
 //
-//	func (ds *Dataset) ToJSON() ([]byte, error)
+//	func (ds *Dataset) ToJSON() *JSONDataset
+//	func (ds *Dataset) ToJSONString() (string, error)
 //
-// Converts dataset to JSON representation (DICOM Part 18).
+// Converts the dataset to go-dicom's own JSON representation, which is not
+// the DICOM JSON Model (see ToDICOMJSON). ToJSONString and ToJSONPretty give
+// it as text.
 //
 // ### FromJSON
 //
-//	func (ds *Dataset) FromJSON(data []byte) error
+//	func (ds *Dataset) FromJSON(jsonDS *JSONDataset) error
+//	func (ds *Dataset) FromJSONString(jsonStr string) error
 //
-// Loads dataset from JSON representation.
+// Loads the dataset from that representation.
 //
 // ### ToDICOMJSON
 //
@@ -644,11 +636,12 @@
 //
 // ## Validation
 //
-// ### Validate
+// ### ValidateAllElements
 //
-//	func (ds *Dataset) Validate() error
+//	func (ds *Dataset) ValidateAllElements() error
 //
-// Validates all elements against DICOM dictionary.
+// Validates all elements against DICOM dictionary. IsValid reports the same
+// as a bool.
 //
 // ### ValidateElement
 //
@@ -766,10 +759,10 @@
 //
 // ## Use Type-Specific Methods
 //
-// Use GetStringValue, GetIntValue, etc. instead of manual conversion:
+// Use GetTextValue, GetPersonName, etc. instead of manual conversion:
 //
-//	// Better
-//	value, err := ds.GetStringValue(t)
+//	// Better: decoded with the Specific Character Set
+//	value, err := ds.GetTextValue(t)
 //	// Rather than
 //	elem, _ := ds.Get(t)
 //	value := string(elem.GetValue().([]byte))
@@ -800,7 +793,7 @@
 //
 //	ds := dataset.NewDataset()
 //	// ... add elements ...
-//	if err := ds.Validate(); err != nil {
+//	if err := ds.ValidateAllElements(); err != nil {
 //	    log.Printf("Validation error: %v\n", err)
 //	}
 //
