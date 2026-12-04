@@ -351,8 +351,6 @@ request and exits; the result then needs a server of your own to arrive on.
   `Status` on every response.
 - **There is no MPPS or UPS server command.** Both are Go handlers; the
   commands are clients.
-- **`UPSHandler` answers N-GET with every attribute of the step**, whatever
-  the request's attribute list names.
 - **`UPSHandler` sends event reports on new associations only**, through its
   `Notifier`. A subscriber whose AE title the SCP cannot resolve gets none:
   against it, `upsscu -watch` needs `-port`, and the SCP an address for the

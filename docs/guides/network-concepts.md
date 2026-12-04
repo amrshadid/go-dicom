@@ -62,7 +62,7 @@ go-dicom server `-aec` is needed:
 ```console
 $ go-dicom echoscu 127.0.0.1:41001
 Requesting Association with 127.0.0.1:41001 (AE: ANY-SCP)
-Error: association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=7
+Error: association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=7 (rejected-permanent, service-user: called-AE-title-not-recognized)
 $ go-dicom echoscu -aec ECHOSCP 127.0.0.1:41001
 Requesting Association with 127.0.0.1:41001 (AE: ECHOSCP)
 Association accepted

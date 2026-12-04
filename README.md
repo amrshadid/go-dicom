@@ -324,24 +324,27 @@ go build -o go-dicom .
 ./go-dicom tag-doc 0010,0010          # What a tag means, from the dictionary
 
 # === Network Operations (like pynetdicom CLI) ===
-# Verification (ping a PACS)
-./go-dicom echoscu pacs.hospital.com:11112
+# Verification (ping a PACS). -aec names the PACS's AE title: servers,
+# go-dicom's included, refuse the default ANY-SCP
+./go-dicom echoscu -aec PACS pacs.hospital.com:11112
 
 # Answer verification requests
 ./go-dicom echoscp -port 11112
 
-# Send DICOM files (.dcm, .ima, any DICOM format)
+# Send DICOM files (.dcm, .ima, any DICOM format), or every DICOM file in a directory
 ./go-dicom storescu -aec PACS pacs:11112 study/*.dcm
+./go-dicom storescu -aec PACS pacs:11112 study/
 
 # Send 8-bit images as JPEG Baseline when the peer accepts it (lossy)
 ./go-dicom storescu -aec PACS -jpeg-quality 90 pacs:11112 us/*.dcm
 ./go-dicom storescu -aec PACS -syntax jpeg-ls pacs:11112 ct/*.dcm   # Any syntax the library writes, by compress's names
 
-# Start a storage server (receive files)
+# Start a storage server (receive files); -bind listens on one address only
 ./go-dicom storescp -port 11112 -output ./received/
+./go-dicom storescp -port 11112 -bind 127.0.0.1 -output ./received/
 
 # Query for patients/studies
-./go-dicom findscu -patient-name "Smith*" -level STUDY pacs:11112
+./go-dicom findscu -aec PACS -patient-name "Smith*" -level STUDY pacs:11112
 
 # Ask the worklist what is scheduled for this MR today, steps included
 ./go-dicom findscu -worklist -modality MR -date today -aec RIS ris:104
@@ -350,10 +353,10 @@ go build -o go-dicom .
 ./go-dicom wlmscp -dir ./worklist -aet RIS -port 104
 
 # Retrieve studies to a destination
-./go-dicom movescu -dest MY_SCP -study 1.2.3.4 pacs:11112
+./go-dicom movescu -aec PACS -dest MY_SCP -study 1.2.3.4 pacs:11112
 
 # Retrieve on the same association, with no second server to run
-./go-dicom getscu -study 1.2.3.4 -output ./retrieved/ pacs:11112
+./go-dicom getscu -aec PACS -study 1.2.3.4 -output ./retrieved/ pacs:11112
 
 # Ask an archive to take responsibility for instances you have sent
 ./go-dicom commitscu -aec PACS -instance 1.2.840.10008.5.1.4.1.1.2:1.2.3.4 -wait pacs:11112
@@ -404,7 +407,7 @@ DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -web 0.0.0.0:8080
 # certificate from that CA and a client verifies the server against it
 ./go-dicom storescp -port 2762 -output ./received/ \
     -tls -tls-cert node.crt -tls-key node.key -tls-ca ca.crt
-./go-dicom storescu -tls -tls-cert node.crt -tls-key node.key -tls-ca ca.crt \
+./go-dicom storescu -aec PACS -tls -tls-cert node.crt -tls-key node.key -tls-ca ca.crt \
     pacs:2762 image.dcm
 
 # Get help — `help <command>` works for every command above

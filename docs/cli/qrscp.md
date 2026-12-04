@@ -46,7 +46,7 @@ Starting DICOM Query/Retrieve SCP
   Storage:   archive
   Allow:     addresses 127.0.0.1/32, ::1/128
   Indexed:   0 instance(s) already present
-  Services:  Verification, Storage, Query/Retrieve
+  Services:  Verification, Storage, Query/Retrieve, Storage Commitment
   SOP Classes: 203
   DICOMweb:  http://127.0.0.1:8080/dicom-web
 Listening for associations... (Ctrl+C to stop)
@@ -113,7 +113,8 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   operations at once (default 1); C-GET always runs alone.
 - With `-tls`, `-tls-outbound` makes the C-MOVE and commitment associations
   qrscp opens use TLS too.
-- The DIMSE port listens on every interface of the machine. The server runs
+- The DIMSE port listens on every interface of the machine, or on one
+  address with `-bind`. The server runs
   until interrupted (Ctrl+C or SIGTERM).
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 

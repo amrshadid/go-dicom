@@ -79,7 +79,7 @@ standard output for `-`; see [Events](../events.md).
 ## Notes
 
 - The server listens on every interface of the machine, on `-port` (default
-  11112). It has no caller list; [storescp](storescp.md), [qrscp](qrscp.md)
+  11112); `-bind 127.0.0.1` (or any one address) listens on that address only. It has no caller list; [storescp](storescp.md), [qrscp](qrscp.md)
   and [wlmscp](wlmscp.md) take `-allow`.
 - It runs until interrupted (Ctrl+C or SIGTERM).
 

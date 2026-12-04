@@ -291,7 +291,9 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 - **No XML, no UPS-RS, no capabilities service.** STOW with metadata and
   separate bulk data gets 415.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
-  `includefield=all` returns the default attributes.
+  `includefield=all` asks the archive for every attribute of the levels a
+  search returns; what comes back is what the archive indexes (with
+  dcmstore, about 26 attributes).
 - **A study or series rendered whole gets 501**, as does an instance with no
   Pixel Data, and Float or Double Float images.
 - **STOW failure reasons are A900H and 0110H only.** A900H means the instance

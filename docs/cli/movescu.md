@@ -44,7 +44,7 @@ go-dicom movescu -aec QRSCP -dest DEST -study 1.3.6.1.4.1.5962.1.2.1.20040119072
 
 ```
 Moving from pacs:11112 to DEST (level: STUDY)
-C-MOVE completed successfully
+C-MOVE completed: 1 instance(s) moved to DEST
 ```
 
 On the destination:
@@ -64,10 +64,20 @@ go-dicom movescu -aec QRSCP -dest DEST -level SERIES -study 1.3.6.1.4.1.5962.1.2
 
 ```
 Moving from pacs:11112 to DEST (level: SERIES)
-C-MOVE completed successfully
+C-MOVE completed: 1 instance(s) moved to DEST
 ```
 
 At `SERIES` level give both `-study` and `-series`.
+
+### A query that matches nothing
+
+```
+Moving from pacs:11112 to DEST (level: STUDY)
+C-MOVE completed: 0 instance(s) moved; nothing matched the query (the archive reported no sub-operation)
+```
+
+A C-MOVE that matches nothing ends with Success and no sub-operations, so
+movescu says so rather than reporting a plain success.
 
 ### A destination the SCP does not know
 
@@ -84,7 +94,7 @@ A801 is "Move Destination unknown" (PS3.4 C.4.2.1.5).
 
 ## Notes
 
-- `-dest` is required (`Error: --dest (move destination AE title) is required`).
+- `-dest` is required (`Error: -dest (move destination AE title) is required`).
 - Exit status is 0 when the SCP reports Success, 1 on a failure status or a
   failed association. A study UID that matches nothing also ends in
   Success, with nothing sent: check the destination.

@@ -240,7 +240,7 @@ $ go-dicom findscu -aec QRSCP -level STUDY -patient-name "CompressedSamples*" 12
 $ go-dicom findscu -aec QRSCP -level SERIES -key 0020,000D=1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 -key 0008,0060 127.0.0.1:11115
 $ go-dicom movescu -aec QRSCP -dest STORESCP -study 1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 127.0.0.1:11115
 Moving from 127.0.0.1:11115 to STORESCP (level: STUDY)
-C-MOVE completed successfully
+C-MOVE completed: 1 instance(s) moved to STORESCP
 $ go-dicom getscu -aec QRSCP -study 1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 -output retrieved 127.0.0.1:11115
 C-GET completed: 1 instance(s) retrieved to retrieved
 ```

@@ -387,7 +387,7 @@ if err := result.Err(); err != nil {
 ```console
 $ go-dicom movescu -aec QRSCP -dest STORESCP -study 1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 127.0.0.1:41003
 Moving from 127.0.0.1:41003 to STORESCP (level: STUDY)
-C-MOVE completed successfully
+C-MOVE completed: 1 instance(s) moved to STORESCP
 $ go-dicom movescu -aec QRSCP -dest NOWHERE -study 1.3.6.1.4.1.5962.1.2.1.20040119072730.12322 127.0.0.1:41003
 Moving from 127.0.0.1:41003 to NOWHERE (level: STUDY)
 Error: C-MOVE failed: DIMSE error [MOVE_FAILED]: C-MOVE failed with status 0xA801 (status=0xA801)
