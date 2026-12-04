@@ -101,6 +101,20 @@ Wrote j2k-rle.dcm: RLE Lossless (1.2.840.10008.1.2.5)
 The JPEG 2000 data is decoded and written as RLE. A loss made before is kept
 on record.
 
+### Pixels that are lossy already
+
+Pixel data that has been through a lossy coding (Lossy Image Compression
+`01`, or a lossy transfer syntax) is coded again only losslessly. A lossy
+syntax is refused, since it would lose more:
+
+```bash
+go-dicom compress -syntax htj2k-lossy -ratio 10 ct-j2k.dcm ct-again.dcm
+```
+
+```
+Error: compress: ct-j2k.dcm: the pixel data has been through a lossy coding already, and is not coded again as HTJ2K, which would lose more
+```
+
 ## Notes
 
 - What a syntax takes: JPEG Baseline takes 8-bit unsigned grayscale and
