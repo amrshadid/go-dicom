@@ -2,6 +2,90 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
+/*
+ * The manual-sheet look shared with shadid.dev and its games: ink on paper,
+ * one red, square corners, 2px rules, hatching for what lies beneath.
+ * The tokens are the games' own (--ground, --sheet, --ink, --red, ...).
+ */
+:root {
+  --ground: #eeeee9;
+  --sheet: #fafaf7;
+  --soft: #e5e5df;
+  --ink: #141414;
+  --ink-2: #55554f;
+  --hatch: #8a8a83;
+  --red: #c8201a;
+  --on-red: #fafaf7;
+  --red-wash: #f3e9e6;
+  --blue: #1f4fa3;
+  --green: #1d6b3a;
+}
+
+.dark {
+  --ground: #141514;
+  --sheet: #1c1e1d;
+  --soft: #262928;
+  --ink: #eaeae4;
+  --ink-2: #a3a39b;
+  --hatch: #6d6d66;
+  --red: #ff6a5c;
+  --on-red: #141414;
+  --red-wash: #3a2421;
+  --blue: #8fb0ff;
+  --green: #6fcf97;
+}
+
+@theme {
+  --color-fd-background: #fafaf7;
+  --color-fd-foreground: #141414;
+  --color-fd-muted: #e5e5df;
+  --color-fd-muted-foreground: #55554f;
+  --color-fd-popover: #fafaf7;
+  --color-fd-popover-foreground: #141414;
+  --color-fd-card: #eeeee9;
+  --color-fd-card-foreground: #141414;
+  --color-fd-border: #c9c9c1;
+  --color-fd-primary: #c8201a;
+  --color-fd-primary-foreground: #fafaf7;
+  --color-fd-secondary: #e5e5df;
+  --color-fd-secondary-foreground: #141414;
+  --color-fd-accent: #e5e5df;
+  --color-fd-accent-foreground: #141414;
+  --color-fd-ring: #c8201a;
+
+  --font-sans: var(--font-archivo), 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, Menlo, monospace;
+
+  /* Square corners everywhere, as on the sheets. */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+}
+
+.dark {
+  --color-fd-background: #1c1e1d;
+  --color-fd-foreground: #eaeae4;
+  --color-fd-muted: #262928;
+  --color-fd-muted-foreground: #a3a39b;
+  --color-fd-popover: #1c1e1d;
+  --color-fd-popover-foreground: #eaeae4;
+  --color-fd-card: #141514;
+  --color-fd-card-foreground: #eaeae4;
+  --color-fd-border: #3f423f;
+  --color-fd-primary: #ff6a5c;
+  --color-fd-primary-foreground: #141414;
+  --color-fd-secondary: #262928;
+  --color-fd-secondary-foreground: #eaeae4;
+  --color-fd-accent: #262928;
+  --color-fd-accent-foreground: #eaeae4;
+  --color-fd-ring: #ff6a5c;
+}
+
 html {
   scrollbar-gutter: stable;
 }
@@ -9,4 +93,489 @@ html {
 html > body[data-scroll-locked] {
   margin-right: 0px !important;
   --removed-body-scroll-bar-size: 0px !important;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+.rounded-full {
+  border-radius: 0;
+}
+
+/* Headings in the wide cut of Archivo, as the sheets set them. */
+h1,
+h2,
+.prose :where(h1, h2, h3) {
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}
+
+/* The top bar sits on a 2px ink rule. */
+#nd-nav,
+#nd-subnav {
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+/* Links in the text: ink, underlined in red. */
+.prose :where(a):not(:where(.not-prose *)) {
+  color: var(--ink);
+  text-decoration-color: var(--red);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+/* Inline code and tables in the sheets' mono and rules. */
+.prose :where(table) {
+  font-size: 0.925em;
+}
+.prose :where(th) {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.prose :where(thead) {
+  border-bottom: 2px solid var(--ink);
+}
+
+/* Diagrams take the page's width and scroll sideways on a phone. */
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* --- The landing page -------------------------------------------------- */
+
+.sheet-ground {
+  background-color: var(--ground);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.sheet {
+  background: var(--sheet);
+  border: 2px solid var(--ink);
+}
+
+.rule {
+  border-color: var(--ink);
+}
+
+.sheet-label {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.hatch {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in srgb, var(--hatch) 55%, transparent) 5px 6px);
+}
+
+/* The wordmark, cut along section line A-A: solid above, hatched below. */
+.wordmark {
+  position: relative;
+  font-weight: 900;
+  font-stretch: 125%;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-size: clamp(3.5rem, 15vw, 11rem);
+  white-space: nowrap;
+  /* Where section line A-A cuts: through the middle of the lowercase letters. */
+  --cut: 58%;
+}
+.wordmark .solid {
+  color: var(--ink);
+  clip-path: inset(0 0 calc(100% - var(--cut)) 0);
+}
+.wordmark .cut {
+  position: absolute;
+  inset: 0;
+  color: transparent;
+  -webkit-text-stroke: 2px var(--ink);
+  background-image: repeating-linear-gradient(-45deg, transparent 0 6px, var(--ink) 6px 7.5px);
+  -webkit-background-clip: text;
+  background-clip: text;
+  clip-path: inset(var(--cut) 0 0 0);
+}
+.wordmark .section-line {
+  position: absolute;
+  left: -1%;
+  right: -1%;
+  top: calc(var(--cut) - 1.5px);
+  height: 3px;
+  background-image: repeating-linear-gradient(90deg, var(--red) 0 28px, transparent 28px 36px, var(--red) 36px 42px, transparent 42px 50px);
+}
+
+/* Buttons as the sheets draw them: square, 2px ink, a hard offset shadow. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.7rem 1.25rem;
+  font-weight: 700;
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+  color: var(--ink);
+  transition: transform 0.15s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.15s cubic-bezier(0.2, 0, 0, 1);
+}
+.btn:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.btn-red {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+/* A contents line with a dotted leader, as in the games' menus. */
+.leader {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.leader::after {
+  content: '';
+  order: 1;
+  flex: 1;
+  border-bottom: 2px dotted var(--ink-2);
+  transform: translateY(-0.3em);
+}
+.leader > :last-child {
+  order: 2;
+}
+
+.card-link {
+  transition: background-color 0.15s;
+}
+.card-link:hover {
+  background-color: var(--red-wash);
+}
+
+/* --- The docs pages ---------------------------------------------------- */
+
+/* "On this page": a still 2px rule beside each heading, red and bold on the
+   section being read. No sliding thumb, no animated track. */
+:is(#nd-toc, #nd-tocnav) .relative.flex.flex-col > div:has(> svg) {
+  display: none;
+}
+:is(#nd-toc, #nd-tocnav) a[data-active] {
+  transition: none;
+  border-inline-start: 2px solid var(--soft);
+  padding-inline-start: 0.75rem;
+}
+:is(#nd-toc, #nd-tocnav) a[data-active='true'] {
+  border-inline-start-color: var(--red);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Code blocks: a ruled box on the ground, as the sheets' consoles. */
+.prose figure.shiki,
+figure.shiki {
+  border: 2px solid var(--ink);
+  background: var(--ground);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.prose :where(code):not(:where(pre *, .not-prose *)) {
+  border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+  background: var(--ground);
+}
+
+/* Callouts: a square ruled box with a solid bar in the sheets' colors:
+   note blue, tip green, warning and caution red. */
+:root {
+  --color-fd-info: var(--blue);
+  --color-fd-idea: var(--green);
+  --color-fd-success: var(--green);
+  --color-fd-warning: var(--red);
+  --color-fd-error: var(--red);
+}
+#nd-page div[style*='--callout-color'] {
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+  padding-block: 0.9rem;
+}
+#nd-page div[style*='--callout-color'] > div[role='none'] {
+  width: 4px;
+  background: var(--callout-color);
+}
+#nd-page div[style*='--callout-color'] > div > p:first-child {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--callout-color);
+}
+
+/* Previous and next pages, as ruled cards. */
+#nd-page a.border.p-4 {
+  border: 2px solid var(--ink);
+}
+#nd-page a.border.p-4:hover {
+  background: var(--red-wash);
+}
+
+/* Tables in a ruled frame. */
+.prose :where(table) {
+  border: 2px solid var(--ink);
+}
+
+/* The page title in the wide cut, a red rule under the description. */
+#nd-page > h1 {
+  font-stretch: 118%;
+  font-weight: 800;
+}
+
+/* Sidebar: the current page marked like the TOC, red rule, no fill. */
+#nd-sidebar a[data-active='true'] {
+  background: var(--red-wash);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--red);
+}
+
+/* Code blocks show whole: no 600px cap with a scrollbar inside the page. */
+figure.shiki .fd-scroll-container {
+  max-height: none;
+}
+
+/* A label fills its box, so a box widened to match the others keeps its text
+   centred. Scoped to the diagram on the page: Mermaid measures labels in a
+   scratch element outside it, where this must not apply. */
+.mermaid-diagram .node foreignObject > div {
+  width: 100% !important;
+  max-width: none !important;
+}
+
+/* Mermaid leaves an empty tooltip box in the page; the diagrams use none. */
+.mermaidTooltip {
+  display: none;
+}
+
+/* Bold that reads as bold: the preset sets 500, too close to the 400 text. */
+.prose :where(strong, b):not(:where(.not-prose *)),
+#nd-page strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* --- A wider page ------------------------------------------------------ */
+
+/* More room for the text and its tables: a narrower sidebar and table of
+   contents, and a content column up to 1180px instead of 900px. */
+/* Only where Fumadocs shows each (sidebar from md, TOC from xl): below that it
+   sets them to 0, which an override here must not undo. */
+@media (min-width: 48rem) {
+  #nd-docs-layout {
+    --fd-sidebar-width: 248px !important;
+  }
+}
+@media (min-width: 80rem) {
+  #nd-docs-layout {
+    --fd-toc-width: 224px !important;
+  }
+}
+#nd-page {
+  max-width: 1180px;
+}
+
+/* Tables: as wide as the column, a code value stays whole, a cell breaks
+   only between words, and a table wider than the column scrolls sideways in
+   its wrapper instead of crushing it. */
+.prose :where(td, th) code {
+  white-space: nowrap;
+}
+.prose :where(td, th) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.prose :where(table) {
+  width: 100%;
+}
+.prose :where(table) {
+  font-size: 0.85em;
+}
+.prose :where(td, th) {
+  padding-inline: 0.6rem;
+}
+.prose :where(td) code {
+  font-size: 0.92em;
+  margin-inline: 0.15em;
+}
+/* Room between chips when a cell wraps them over several lines. */
+.prose :where(td) {
+  line-height: 1.95;
+}
+
+/* --- Navbar controls: search, theme switch, GitHub ------------------------ */
+
+/* The search field: a ruled box with a mono label and keycaps, like the
+   sheets' command line ">_ ⌘K". */
+button[data-search-full] {
+  border: 2px solid var(--ink) !important;
+  background: var(--sheet) !important;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.02em;
+  border-radius: 0 !important;
+  padding: 0.4rem 0.5rem 0.4rem 0.65rem !important;
+  transition: transform 0.15s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.15s cubic-bezier(0.2, 0, 0, 1);
+}
+button[data-search-full]:hover {
+  color: var(--ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+button[data-search-full] kbd {
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+/* Theme switch: a ruled segmented control; the chosen side in ink. */
+button[data-theme-toggle] {
+  border: 2px solid var(--ink) !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  gap: 0;
+  background: var(--sheet);
+}
+button[data-theme-toggle] > * {
+  border-radius: 0 !important;
+  padding: 0.35rem;
+  color: var(--ink-2);
+}
+button[data-theme-toggle] > * + * {
+  border-inline-start: 2px solid var(--ink);
+}
+button[data-theme-toggle] > [data-active='true'],
+button[data-theme-toggle] > .bg-fd-accent {
+  background: var(--ink) !important;
+  color: var(--sheet) !important;
+}
+#nd-sidebar button[data-theme-toggle] {
+  border-width: 2px !important;
+}
+
+/* GitHub and the other icon buttons: square ruled keys. */
+a[aria-label='GitHub'],
+button[aria-label='Open Search'],
+button[aria-label='Toggle Menu'],
+button[aria-label='Collapse Sidebar'] {
+  border: 2px solid var(--ink);
+  border-radius: 0 !important;
+  color: var(--ink);
+  transition: transform 0.15s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.15s cubic-bezier(0.2, 0, 0, 1);
+}
+a[aria-label='GitHub']:hover,
+button[aria-label='Open Search']:hover,
+button[aria-label='Toggle Menu']:hover,
+button[aria-label='Collapse Sidebar']:hover {
+  background: var(--sheet);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+/* Nav links: mono, uppercase, a red rule under the current one. */
+#nd-nav a[data-active] {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+#nd-nav a[data-active]:hover,
+#nd-nav a[data-active='true'] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--red);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+/* The search dialog, as a sheet: ruled, square, a hard shadow. */
+[role='dialog']:has(input) {
+  border: 2px solid var(--ink) !important;
+  border-radius: 0 !important;
+  background: var(--sheet) !important;
+  box-shadow: 8px 8px 0 var(--ink) !important;
+}
+[role='dialog']:has(input) input {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+}
+[role='dialog']:has(input) [aria-selected='true'],
+[role='dialog']:has(input) [data-selected='true'] {
+  background: var(--red-wash) !important;
+  color: var(--ink) !important;
+  box-shadow: inset 3px 0 0 var(--red);
+  border-radius: 0 !important;
+}
+[role='dialog']:has(input) kbd {
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  font-family: var(--font-mono);
+}
+
+/* One height for the bar's controls: search, theme switch and the keys. */
+button[data-search-full] {
+  height: 36px;
+  box-sizing: border-box;
+}
+button[data-theme-toggle] {
+  height: 36px;
+  box-sizing: border-box;
+  align-items: stretch;
+}
+button[data-theme-toggle] > * {
+  width: 34px;
+  height: 100%;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+button[data-theme-toggle] > * svg {
+  width: 16px;
+  height: 16px;
+}
+a[aria-label='GitHub'],
+button[aria-label='Open Search'],
+button[aria-label='Toggle Menu'],
+button[aria-label='Collapse Sidebar'] {
+  width: 36px;
+  height: 36px;
+  padding: 0 !important;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+a[aria-label='GitHub'] svg,
+button[aria-label='Open Search'] svg,
+button[aria-label='Toggle Menu'] svg,
+button[aria-label='Collapse Sidebar'] svg {
+  width: 18px;
+  height: 18px;
+}
+/* The switch's segments are the icons themselves: a 34px square, 16px drawn. */
+button[data-theme-toggle] > svg {
+  width: 34px !important;
+  height: 32px !important;
+  padding: 8px 9px !important;
+  box-sizing: border-box;
+}
+#nd-sidebar button[data-theme-toggle] {
+  border: 2px solid var(--ink) !important;
 }

@@ -2,11 +2,15 @@ name: Documentation Site
 
 
 # The documentation site at https://amrshadid.github.io/go-dicom/, built with
-# Fumadocs from website/ and the guides in docs/.
+# Fumadocs from website/, the pages in docs/ and CONFORMANCE.md. The command
+# and package reference is generated from the code at build time (the CLI's
+# -h output, the packages' documentation), so the build needs Go as well.
 #
-# A push to main publishes it, so the site describes the released library.
-# A pull request that touches the site or the guides builds it without
-# publishing, so a broken page is found before it reaches main. Started by
+# Every push to main publishes it, so the site describes the released
+# library; since the reference comes from the code, any change can alter it.
+# A pull request that touches the site, the pages, the commands or the
+# package documentation builds it without publishing, so a broken page is
+# found before it reaches main. Started by
 # hand, it builds and publishes the branch it is started on; GitHub Pages'
 # environment decides which branches may publish.
 #
@@ -15,9 +19,14 @@ name: Documentation Site
 on:
   push:
     branches: [ main ]
-    paths: [ 'website/**', 'docs/**', '.github/workflows/docs-site.yml' ]
   pull_request:
-    paths: [ 'website/**', 'docs/**', '.github/workflows/docs-site.yml' ]
+    paths:
+      - 'website/**'
+      - 'docs/**'
+      - 'CONFORMANCE.md'
+      - 'cli/**'
+      - '**/doc.go'
+      - '.github/workflows/docs-site.yml'
   workflow_dispatch:
 
 permissions:
@@ -35,6 +44,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       - name: Set up Node
         uses: actions/setup-node@v7

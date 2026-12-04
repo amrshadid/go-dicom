@@ -28,7 +28,7 @@ File:         ct.dcm
 Size:         39206 bytes
 ...
 Patient Name:    CompressedSamples^CT1
-Patient ID:      1234ABCD
+Patient ID:      1CT1
 Study Date:      20040119
 Modality:        CT
 $ go-dicom show ct.dcm              # every element, as stored
@@ -61,8 +61,14 @@ info, err := ds.GetPixelDataInfo() // Rows, Columns, Bits Allocated and the rest
 
 ## Change attributes and save the file
 
-There is no command for this: `codify` writes the Go program that recreates a
-file, which is a place to start. In Go (`Example_modifyAndSave`):
+On the command line, `modify` sets, inserts and deletes attributes and writes
+a new file:
+
+```bash
+go-dicom modify -set PatientName='Roe^Richard' -delete PatientBirthDate ct.dcm changed.dcm
+```
+
+In Go (`Example_modifyAndSave`):
 
 ```go
 if err := ds.SetStringByKeyword("PatientName", "Roe^Richard"); err != nil {

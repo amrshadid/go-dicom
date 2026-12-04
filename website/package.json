@@ -2,7 +2,7 @@
   "name": "go-dicom-website",
   "private": true,
   "scripts": {
-    "sync": "node scripts/sync-docs.mjs",
+    "sync": "node scripts/sync-docs.mjs && node scripts/gen-reference.mjs",
     "dev": "npm run sync && next dev",
     "build": "npm run sync && next build",
     "start": "serve out",
@@ -14,6 +14,7 @@
     "fumadocs-mdx": "15.6.5",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.10",
     "lucide-react": "^1.71.0",
+    "mermaid": "^12.4.1",
     "next": "16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

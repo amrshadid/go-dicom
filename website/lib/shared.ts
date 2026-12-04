@@ -9,3 +9,10 @@ export const gitConfig = {
 
 // The path GitHub Pages serves the site under (see next.config.mjs).
 export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+
+// Where the site is published, for canonical URLs, the sitemap and link
+// previews.
+export const siteOrigin = 'https://amrshadid.github.io';
+export const siteUrl = `${siteOrigin}${basePath || '/go-dicom'}`;
+export const siteDescription =
+  'go-dicom: DICOM in pure Go. Read, write, render, de-identify, validate and network DICOM data: every transfer syntax, JPEG 2000, HTJ2K and JPEG XL codecs, DIMSE SCU and SCP, a DICOMweb client and server, and a command line. One static binary, no CGO.';
