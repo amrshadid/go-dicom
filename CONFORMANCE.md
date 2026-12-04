@@ -161,41 +161,14 @@ availability is a convenience rather than a substitute for saying what you meant
 
 Negotiated by default:
 
-| SOP Class | UID |
-|---|---|
-| Verification | `1.2.840.10008.1.1` |
-| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others |
+| SOP Class | UID | Notes |
+|---|---|---|
+| Verification | `1.2.840.10008.1.1` | C-ECHO |
+| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others | C-STORE |
 | Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` | |
 | Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
-| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; offered because archives still expose it |
-| Modality Worklist — FIND | `1.2.840.10008.5.1.4.31` | Not proposed by default; pass `BasicWorklistPresentationContexts()`. On the command line, `findscu -worklist` sends the keys of PS3.4 Table K.6-1 with the Scheduled Procedure Step Sequence, and no Query/Retrieve Level; `wlmscp` answers them |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION out, N-EVENT-REPORT in |
-
-`SCU.Find` chooses an information model from what the peer accepted, in the order
-Patient Root, Study Root, Patient/Study Only, Modality Worklist. Use
-`FindWithSOPClass` to name one — the right call whenever more than one was
-negotiated, since these models answer different questions and picking by
-availability is a convenience rather than a substitute for saying what you meant.
-
-### 2.2 SOP classes supported as SCP
-
-Negotiated by default:
-
-| SOP Class | UID |
-|---|---|
-| Verification | `1.2.840.10008.1.1` |
-| CT Image Storage | `1.2.840.10008.5.1.4.1.1.2` |
-| Enhanced CT Image Storage | `1.2.840.10008.5.1.4.1.1.2.1` |
-| MR Image Storage | `1.2.840.10008.5.1.4.1.1.4` |
-| Enhanced MR Image Storage | `1.2.840.10008.5.1.4.1.1.4.1` |
-| Ultrasound Image Storage | `1.2.840.10008.5.1.4.1.1.6.1` |
-| Secondary Capture Image Storage | `1.2.840.10008.5.1.4.1.1.7` |
-| Computed Radiography Image Storage | `1.2.840.10008.5.1.4.1.1.1` |
-| Digital X-Ray Image Storage | `1.2.840.10008.5.1.4.1.1.1.1` |
-| Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` |
-| Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` |
-| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` |
+| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; accepted because requestors still use it |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | Withdrawn during negotiation unless the handler implements `StorageCommitmentProvider` |
 
 Modality Worklist (`1.2.840.10008.5.1.4.31`) is served by `WorklistHandler` but
 is **not** in the default set, since an SCP that accepts worklist queries without
