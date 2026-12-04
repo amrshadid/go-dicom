@@ -49,7 +49,8 @@ func (c *StoreSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "STORESCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.IntVar(&c.timeout, "timeout", 60, "Connection timeout in seconds")
 	fs.IntVar(&c.jpegQuality, "jpeg-quality", 0,
 		"Send uncompressed 8-bit images as JPEG Baseline at this quality, 1 to 100, when the peer accepts it. Lossy; the SOP Instance UID is kept")

@@ -57,7 +57,8 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "FINDSCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.IntVar(&c.timeout, "timeout", 30, "Connection timeout in seconds")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level (PATIENT, STUDY, SERIES, IMAGE)")
 	fs.StringVar(&c.patientID, "patient-id", "", "Patient ID to search")

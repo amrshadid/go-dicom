@@ -32,7 +32,8 @@ func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "MOVESCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.StringVar(&c.moveDest, "dest", "", "Move destination AE title (required)")
 	fs.IntVar(&c.timeout, "timeout", 120, "Connection timeout in seconds")
 	fs.StringVar(&c.studyUID, "study", "", "Study Instance UID")
