@@ -8,6 +8,12 @@ import (
 )
 
 // RawDataElement represents raw DICOM element data before conversion.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 type RawDataElement struct {
 	Tag   string  // DICOM tag as "XXXX,XXXX"
 	VR    *string // Value Representation
@@ -15,9 +21,21 @@ type RawDataElement struct {
 }
 
 // RawDataHook is a callback for raw data element processing.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 type RawDataHook func(raw *RawDataElement, data map[string]interface{}, kwargs map[string]interface{}) error
 
 // Hooks manages callback functions for DICOM parsing and writing.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 type Hooks struct {
 	rawElementVR     RawDataHook
 	rawElementValue  RawDataHook
@@ -26,6 +44,12 @@ type Hooks struct {
 }
 
 // NewHooks creates a new hooks manager with default implementations.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func NewHooks() *Hooks {
 	h := &Hooks{
 		rawElementKwargs: make(map[string]interface{}),
@@ -133,6 +157,12 @@ func (h *Hooks) Reset() {
 }
 
 // DefaultRawElementVR is the default VR lookup implementation.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func DefaultRawElementVR(raw *RawDataElement, data map[string]interface{}, kwargs map[string]interface{}) error {
 	if raw.VR != nil {
 		data["VR"] = *raw.VR
@@ -143,6 +173,12 @@ func DefaultRawElementVR(raw *RawDataElement, data map[string]interface{}, kwarg
 }
 
 // DefaultRawElementValue is the default value conversion implementation.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func DefaultRawElementValue(raw *RawDataElement, data map[string]interface{}, kwargs map[string]interface{}) error {
 	if _, ok := data["VR"]; !ok {
 		data["VR"] = "UN"
@@ -152,6 +188,12 @@ func DefaultRawElementValue(raw *RawDataElement, data map[string]interface{}, kw
 }
 
 // FixSeparatorHook fixes invalid multivalue separators in raw element data.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func FixSeparatorHook(invalidSeparator, validSeparator byte) RawDataHook {
 	return func(raw *RawDataElement, data map[string]interface{}, kwargs map[string]interface{}) error {
 		// Get target VRs from kwargs
@@ -189,6 +231,12 @@ func FixSeparatorHook(invalidSeparator, validSeparator byte) RawDataHook {
 }
 
 // RetryAlternateVRHook retries conversion with alternate VRs if primary fails.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func RetryAlternateVRHook(primaryVRs []string, alternateVRs []string) RawDataHook {
 	return func(raw *RawDataElement, data map[string]interface{}, kwargs map[string]interface{}) error {
 		// Try primary conversion first
@@ -229,34 +277,76 @@ func RetryAlternateVRHook(primaryVRs []string, alternateVRs []string) RawDataHoo
 }
 
 // GlobalHooks is the global hooks instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 var GlobalHooks = NewHooks()
 
 // RegisterCallback registers a callback in the global hooks instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func RegisterCallback(hookName string, fn RawDataHook) error {
 	return GlobalHooks.RegisterCallback(hookName, fn)
 }
 
 // RegisterKwargs registers kwargs in the global hooks instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func RegisterKwargs(hookName string, kwargs map[string]interface{}) error {
 	return GlobalHooks.RegisterKwargs(hookName, kwargs)
 }
 
 // UpdateKwargs updates kwargs in the global hooks instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func UpdateKwargs(key string, value interface{}) error {
 	return GlobalHooks.UpdateKwargs(key, value)
 }
 
 // ExecuteRawElementVR executes the VR hook on global instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func ExecuteRawElementVR(raw *RawDataElement) (map[string]interface{}, error) {
 	return GlobalHooks.ExecuteRawElementVR(raw)
 }
 
 // ExecuteRawElementValue executes the value hook on global instance.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func ExecuteRawElementValue(raw *RawDataElement) (map[string]interface{}, error) {
 	return GlobalHooks.ExecuteRawElementValue(raw)
 }
 
 // Reset resets global hooks to defaults.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func Reset() {
 	GlobalHooks.Reset()
 }
@@ -352,13 +442,29 @@ func (hc *HookChain) ExecuteHooks(elem *dataelem.DataElement, level HookLevel) (
 			return nil, fmt.Errorf("hook %d at level %s failed: %w", i, level.String(), err)
 		}
 		if result == nil {
-			return nil, fmt.Errorf("hook %d at level %s returned nil element", i, level.String())
+			return nil, nilElementError{index: i, level: level}
 		}
 		current = result
 	}
 
 	return current, nil
 }
+
+// nilElementError is what ExecuteHooks returns when a hook returns no
+// element and no error, as a filter does for an element it drops. Its
+// ElementDropped method lets a writer tell that from a failure without a
+// name exported for it.
+type nilElementError struct {
+	index int
+	level HookLevel
+}
+
+func (e nilElementError) Error() string {
+	return fmt.Sprintf("hook %d at level %s returned nil element", e.index, e.level.String())
+}
+
+// ElementDropped reports that a hook returned no element, and no error.
+func (e nilElementError) ElementDropped() bool { return true }
 
 // ClearHooks removes all hooks at the specified level.
 func (hc *HookChain) ClearHooks(level HookLevel) {
@@ -457,13 +563,18 @@ func TransformingHookFunc(transformer func(*dataelem.DataElement) (*dataelem.Dat
 }
 
 // FilteringHookFunc creates a hook that filters elements based on a predicate.
-// Returns the element unchanged if the predicate returns true, nil if false.
+// Returns the element unchanged if the predicate returns true, nil (and no
+// error) if false.
+//
+// What a nil element means is for whoever runs the hook. DCMFileWriter does
+// not write an element a PreSerialization hook returns nil for. ExecuteHooks
+// stops at it and returns an error, as for any hook that returns nil.
 func FilteringHookFunc(predicate func(*dataelem.DataElement) bool) AdvancedHookFunc {
 	return func(elem *dataelem.DataElement, level HookLevel) (*dataelem.DataElement, error) {
 		if predicate(elem) {
 			return elem, nil
 		}
-		return nil, fmt.Errorf("element filtered out by predicate")
+		return nil, nil
 	}
 }
 
@@ -650,6 +761,12 @@ var globalRegistry *HookRegistry
 // ConvertRawDataElement converts a RawDataElement to a DataElement using hooks.
 // This is the main integration point for raw element conversion, similar to
 // pydicom's convert_raw_data_element function.
+//
+// Deprecated: nothing in this library calls the raw element callbacks: no
+// reader or writer converts an element through them, so registering one
+// changes nothing that is read or written. They are kept so that programs
+// using them still build. Process elements with a HookChain instead, such as
+// the one DCMFileWriter.RegisterHook fills.
 func ConvertRawDataElement(raw *RawDataElement, encoding string) (*dataelem.DataElement, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("raw data element cannot be nil")

@@ -1,0 +1,116 @@
+package filewriter_test
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/hooks"
+	"github.com/amrshadid/go-dicom/tag"
+)
+
+// hookedWriter is a DCMFileWriter onto a buffer.
+func hookedWriter() (*filewriter.DCMFileWriter, *bytes.Buffer) {
+	buf := &bytes.Buffer{}
+	return filewriter.NewDCMFileWriter(filebase.NewFileWriter(&readWriteSeeker{Buffer: buf})), buf
+}
+
+func hookElements() []*filewriter.DataElement {
+	return []*filewriter.DataElement{
+		{Tag: tag.New(0x0010, 0x0010), VR: "PN", Value: []byte("Doe^Jane"), Length: 8},
+		{Tag: tag.New(0x0010, 0x1010), VR: "AS", Value: []byte("042Y"), Length: 4},
+		{Tag: tag.New(0x0040, 0xA730), VR: "SQ", Items: []*filewriter.SequenceItem{{Elements: []*filewriter.DataElement{
+			{Tag: tag.New(0x0010, 0x1010), VR: "AS", Value: []byte("041Y"), Length: 4},
+			{Tag: tag.New(0x0040, 0xA160), VR: "UT", Value: []byte("text"), Length: 4},
+		}}}},
+	}
+}
+
+func elementTag(elem *dataelem.DataElement) tag.Tag {
+	t, _ := elem.Tag()
+	return t
+}
+
+// TestWriterRunsItsHooks: hooks registered on a DCMFileWriter run as the
+// element is written: PreSerialization ones before, their result written,
+// an element a filter drops not written, at the top level and in sequence
+// items; PostSerialization ones after; an error stops the write.
+func TestWriterRunsItsHooks(t *testing.T) {
+	w, buf := hookedWriter()
+	upper := hooks.TransformingHookFunc(func(e *dataelem.DataElement) (*dataelem.DataElement, error) {
+		if elementTag(e) == tag.New(0x0010, 0x0010) {
+			return dataelem.NewDataElement(uint32(0x00100010), dataelem.PN, []byte("DOE^JANE")), nil
+		}
+		return e, nil
+	})
+	noAge := hooks.FilteringHookFunc(func(e *dataelem.DataElement) bool {
+		return elementTag(e) != tag.New(0x0010, 0x1010)
+	})
+	var after []tag.Tag
+	seen := hooks.ValidatingHookFunc(func(e *dataelem.DataElement) error {
+		after = append(after, elementTag(e))
+		return nil
+	})
+	for level, fn := range map[hooks.HookLevel][]hooks.AdvancedHookFunc{
+		hooks.PreSerialization:  {upper, noAge},
+		hooks.PostSerialization: {seen},
+	} {
+		for _, f := range fn {
+			if err := w.RegisterHook(level, f); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := w.WriteDataElements(hookElements()); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	out := buf.Bytes()
+	if !bytes.Contains(out, []byte("DOE^JANE")) || bytes.Contains(out, []byte("Doe^Jane")) {
+		t.Error("the PreSerialization transform was not written")
+	}
+	if bytes.Contains(out, []byte("042Y")) || bytes.Contains(out, []byte("041Y")) {
+		t.Error("an element the filter dropped was written")
+	}
+	if !bytes.Contains(out, []byte("text")) {
+		t.Error("an element in a sequence item the filter kept was not written")
+	}
+	want := []tag.Tag{tag.New(0x0010, 0x0010), tag.New(0x0040, 0xA160), tag.New(0x0040, 0xA730)}
+	if len(after) != len(want) {
+		t.Fatalf("PostSerialization saw %v, want %v", after, want)
+	}
+	for i := range want {
+		if after[i] != want[i] {
+			t.Errorf("PostSerialization saw %v, want %v", after, want)
+			break
+		}
+	}
+
+	refusing, _ := hookedWriter()
+	boom := errors.New("refused")
+	_ = refusing.RegisterHook(hooks.PreSerialization, hooks.ValidatingHookFunc(func(*dataelem.DataElement) error { return boom }))
+	if err := refusing.WriteDataElements(hookElements()); !errors.Is(err, boom) {
+		t.Errorf("a refusing hook: %v, want its error", err)
+	}
+}
+
+// TestWriterWithoutHooksIsUnchanged: with no hooks registered, or hooks at
+// levels the writer does not run, the bytes are what they were.
+func TestWriterWithoutHooksIsUnchanged(t *testing.T) {
+	plain, plainBuf := hookedWriter()
+	if err := plain.WriteDataElements(hookElements()); err != nil {
+		t.Fatal(err)
+	}
+	other, otherBuf := hookedWriter()
+	_ = other.RegisterHook(hooks.PreValidation, hooks.ValidatingHookFunc(func(*dataelem.DataElement) error {
+		return errors.New("not run by the writer")
+	}))
+	if err := other.WriteDataElements(hookElements()); err != nil {
+		t.Fatalf("a hook at a level the writer does not run: %v", err)
+	}
+	if !bytes.Equal(plainBuf.Bytes(), otherBuf.Bytes()) {
+		t.Error("the bytes differ")
+	}
+}
