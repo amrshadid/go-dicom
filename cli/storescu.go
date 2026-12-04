@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,7 +49,8 @@ func (c *StoreSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "STORESCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.IntVar(&c.timeout, "timeout", 60, "Connection timeout in seconds")
 	fs.IntVar(&c.jpegQuality, "jpeg-quality", 0,
 		"Send uncompressed 8-bit images as JPEG Baseline at this quality, 1 to 100, when the peer accepts it. Lossy; the SOP Instance UID is kept")
@@ -87,7 +90,7 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 	}
 
 	if fs.NArg() < 2 {
-		return fmt.Errorf("usage: storescu [options] host:port file1.dcm [file2.dcm ...]")
+		return fmt.Errorf("usage: storescu [options] host:port file-or-directory [...] (a directory is walked)")
 	}
 
 	address := fs.Arg(0)
@@ -100,6 +103,20 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 	// the rest still go.
 	var readable []storeFile
 	for _, path := range files {
+		// A directory is walked, as stow walks one: its DICOM files are
+		// sent and anything else in it is passed over.
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			found, err := storeFilesUnder(path)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error reading %s: %v\n", path, err)
+				failed++
+			}
+			if len(found) == 0 && err == nil {
+				fmt.Fprintf(os.Stderr, "No DICOM files in %s\n", path)
+			}
+			readable = append(readable, found...)
+			continue
+		}
 		sf, err := scanForStore(path)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error reading %s: %v\n", path, err)
@@ -232,6 +249,27 @@ func isNativeSyntax(uid string) bool {
 // storeFile is what the proposal needs to know about a file before sending it.
 type storeFile struct {
 	path, sopClass, syntax string
+}
+
+// storeFilesUnder walks a directory and returns its DICOM files, in the
+// subdirectories too, in lexical order. A file that is not DICOM, and a
+// DICOMDIR, which indexes the media it is on and is no instance, are passed
+// over, as dicomFilesUnder passes them over for stow.
+func storeFilesUnder(dir string) ([]storeFile, error) {
+	var files []storeFile
+	err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		if sf, err := scanForStore(p); err == nil && sf.sopClass != mediaStorageDirectory {
+			files = append(files, sf)
+		}
+		return nil
+	})
+	return files, err
 }
 
 // scanForStore reads a file's SOP class and transfer syntax. The meta header is

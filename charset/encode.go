@@ -31,15 +31,17 @@ func EncodeStringWithContext(ctx context.Context, value string, encodings []stri
 	if len(encodings) == 0 {
 		encodings = []string{DefaultEncoding}
 	}
+	encodings = goEncodingNames(encodings)
 
 	validationMode := config.WritingValidationModeFromContext(ctx)
 
 	// Try encoding with first encoding
-	result, err := encodeSimple(ctx, value, encodings[0], validationMode)
+	result, err := encodeFirst(ctx, value, encodings, validationMode)
 	if err == nil {
-		// Success with single encoding
-		// Add tail escape if needed
-		if RequiresTailEscape(encodings[0]) {
+		// Success with single encoding. Add the tail escape if needed and
+		// the encoder has not returned to ASCII itself: ISO-2022-JP's does,
+		// and appending another only repeated it.
+		if RequiresTailEscape(encodings[0]) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) {
 			result = append(result, GetReturnToASCIIEscape()...)
 		}
 		return result, nil
@@ -72,6 +74,57 @@ func encodeSimple(ctx context.Context, value string, encoding string, validation
 	return result, nil
 }
 
+// encodeFirst encodes value in the first of encodings alone. Under ISO 2022
+// IR 13 with IR 87 (see ir13WithIR87) the first set is JIS X 0201 only, so a
+// value with Kanji or kana in it fails here and is written with IR 87 for
+// those characters.
+func encodeFirst(ctx context.Context, value string, encodings []string, validationMode config.ValidationMode) ([]byte, error) {
+	if ir13WithIR87(encodings) {
+		for i, r := range value {
+			if !isJISX0201(r) {
+				return nil, fmt.Errorf("cannot encode character at position %d in JIS X 0201", i)
+			}
+		}
+	}
+	return encodeSimple(ctx, value, encodings[0], validationMode)
+}
+
+// ir13WithIR87 reports whether encodings are "ISO 2022 IR 13\ISO 2022 IR 87"
+// (with or without more sets after them) as ConvertEncodings gives them:
+// Shift_JIS first and ISO-2022-JP among the rest.
+//
+// The Shift_JIS encoder writes every JIS X 0208 character, but under ISO 2022
+// IR 13 the first set is JIS X 0201 alone: Romaji in G0 and Katakana in G1.
+// Kanji and kana belong to IR 87, as JIS X 0208 in an ESC $ B run. Writing
+// them as Shift_JIS gave bytes only go-dicom read back.
+func ir13WithIR87(encodings []string) bool {
+	if len(encodings) < 2 || encodings[0] != "Shift_JIS" {
+		return false
+	}
+	for _, name := range encodings[1:] {
+		if name == "ISO-2022-JP" {
+			return true
+		}
+	}
+	return false
+}
+
+// isJISX0201 reports whether r is in JIS X 0201: the Roman set, which is
+// ASCII but for the yen sign and overline, and the half-width Katakana.
+func isJISX0201(r rune) bool {
+	return r < 0x80 || r == 0xA5 || r == 0x203E || isHalfWidthKatakana(r)
+}
+
+// isHalfWidthKatakana reports whether r is a half-width Katakana character,
+// which JIS X 0201 holds and DICOM's IR 87 does not.
+func isHalfWidthKatakana(r rune) bool {
+	return r >= 0xFF61 && r <= 0xFF9F
+}
+
+// jisRomanEscape designates JIS X 0201 Roman into G0, the initial state of G0
+// under ISO 2022 IR 13.
+var jisRomanEscape = []byte{ESC, '(', 'J'}
+
 // codeExtensionDelimiters are where PS3.5 6.1.2.5.3 returns the code element
 // designations to their initial state: the PN component separators and the
 // value and line separators of text. EncodeString is not told the VR, so it
@@ -92,7 +145,7 @@ func encodeDelimited(ctx context.Context, value string, encodings []string, vali
 			piece = value[:end]
 		}
 		if piece != "" {
-			encoded, err := encodeSimple(ctx, piece, encodings[0], validationMode)
+			encoded, err := encodeFirst(ctx, piece, encodings, validationMode)
 			if err != nil {
 				if encoded, err = encodeStringParts(ctx, piece, encodings, validationMode); err != nil {
 					return nil, err
@@ -126,6 +179,28 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 		encoders[i] = getEncoder(name)
 	}
 	known := make([]map[rune]bool, len(encoders))
+	ir13 := ir13WithIR87(encodings)
+	if ir13 {
+		// Mark what each set may not write before the search, which reads
+		// the marks as already tried: Kanji and kana are not IR 13's, and
+		// half-width Katakana is not IR 87's (Go's encoder would write it
+		// with ESC ( I, which DICOM does not define).
+		for i := range known {
+			known[i] = make(map[rune]bool)
+		}
+		for _, r := range runes {
+			if !isJISX0201(r) {
+				known[0][r] = false
+			}
+			if isHalfWidthKatakana(r) {
+				for i, name := range encodings {
+					if name == "ISO-2022-JP" {
+						known[i][r] = false
+					}
+				}
+			}
+		}
+	}
 
 	for at < len(runes) {
 		// Find the longest substring that can be encoded with any encoding
@@ -145,8 +220,16 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 		// writes its own: ISO-2022-JP's already begins with ESC $ B, and the
 		// table maps both IR 87 and IR 159 to it, so what was prepended could
 		// be IR 159's ESC $ ( D in front of IR 87 text (#197).
+		if ir13 && usedEncoding == "ISO-2022-JP" {
+			// The run returns G0 to ASCII at its end, where IR 13's
+			// initial state is JIS X 0201 Roman (PS3.5 6.1.2.5.3).
+			encoded = bytes.ReplaceAll(encoded, GetReturnToASCIIEscape(), jisRomanEscape)
+		}
 		if usedEncoding != currentEncoding {
-			if !IsPythonHandledEncoding(usedEncoding) {
+			// Back to IR 13 after an IR 87 run needs no escape: the run
+			// ended with ESC ( J and left G1's Katakana designated.
+			back := ir13 && usedEncoding == encodings[0]
+			if !IsPythonHandledEncoding(usedEncoding) && !back {
 				result = append(result, GetEscapeSequenceForEncoding(usedEncoding, encoded)...)
 			}
 			currentEncoding = usedEncoding
@@ -162,7 +245,8 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 	}
 
 	// Add tail escape if the last encoding requires it and has not already.
-	if RequiresTailEscape(currentEncoding) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) {
+	if RequiresTailEscape(currentEncoding) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) &&
+		(!ir13 || !bytes.HasSuffix(result, jisRomanEscape)) {
 		result = append(result, GetReturnToASCIIEscape()...)
 	}
 
@@ -235,6 +319,11 @@ func longestEncodableWith(runes []rune, encodings []string, encoders []*encoding
 }
 
 // handleEncodingError handles encoding errors based on validation mode.
+//
+// RAISE returns the error. WARN logs that the value is written as UTF-8 and
+// returns those bytes with a nil error; IGNORE does the same without the log.
+// The bytes are then not in the declared character set, so a caller that
+// cannot accept that sets RAISE (config.WithWritingValidationMode).
 func handleEncodingError(ctx context.Context, value string, encodings []string, err error, validationMode config.ValidationMode) ([]byte, error) {
 	switch validationMode {
 	case config.RAISE:
@@ -243,7 +332,7 @@ func handleEncodingError(ctx context.Context, value string, encodings []string, 
 		}
 		return nil, errors.NewDicomUnicodeDecodeError(encodings[0], []byte(value), "Failed to encode value")
 	case config.WARN:
-		msg := fmt.Sprintf("Failed to encode value with encodings: %v", encodings)
+		msg := fmt.Sprintf("Failed to encode value with encodings: %v - writing it as UTF-8", encodings)
 		logWarning(ctx, msg)
 		return encodeWithReplacement(value, encodings[0]), nil
 	default:

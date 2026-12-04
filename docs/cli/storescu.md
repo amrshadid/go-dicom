@@ -12,8 +12,9 @@ server: a study after [anonymize](anonymize.md), files made with
 presentation context for each SOP class among the files and sends every
 file in turn.
 
-It sends the files you name: it does not walk directories (use
-`study/*.dcm`, or `find … -exec`), and it does not query or retrieve. To
+It sends the files you name, and every DICOM file under a directory you
+name (subdirectories included; files that are not DICOM, and DICOMDIR, are
+skipped). It does not query or retrieve. To
 send over HTTP instead, use [stow](stow.md).
 
 The closest tools are dcmtk's `storescu` and `dcmsend`, and pynetdicom's
@@ -49,7 +50,7 @@ go-dicom storescu -aec STORESCP pacs:11112 ct.dcm
 
 ```
 Requesting Association with pacs:11112 (AE: STORESCP)
-Association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=3
+Association failed: association error [ASSOCIATION_REJECTED]: association rejected: result=1, source=1, reason=3 (rejected-permanent, service-user: calling-AE-title-not-recognized)
 
 Results: 0 sent, 1 failed
 Error: 1 file(s) failed to send

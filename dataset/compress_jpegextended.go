@@ -46,7 +46,16 @@ const jpegExtendedSyntax = "1.2.840.10008.1.2.4.51"
 // The SOP Instance UID is not changed. A lossy copy is a different instance
 // and needs its own; whether this is one is for the caller to say. An image
 // already in this syntax is left alone, and on an error nothing is changed.
+//
+// Pixel data that has been through a lossy coding already, which Lossy Image
+// Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
+// again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
+	return ds.compressJPEGExtended(quality, false)
+}
+
+// compressJPEGExtended is CompressJPEGExtendedInPlace; allowFurtherLoss is EncoderParams'.
+func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -57,6 +66,9 @@ func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
 	}
 	if ds.TransferSyntaxUID() == jpegExtendedSyntax {
 		return nil
+	}
+	if err := ds.refuseSecondLoss("compress", "JPEG Extended", allowFurtherLoss); err != nil {
+		return err
 	}
 
 	// The decoded image, described as decoded, on a copy when decoding is

@@ -184,8 +184,12 @@ func TestParsePersonName(t *testing.T) {
 		expectIdeo  string
 		expectPhon  string
 	}{
-		{"Smith^John", "Smith", "John", ""},
-		{"Yamada^Taro^Hanako^Dr.^Jr.", "Yamada", "Taro", "Hanako"},
+		// The groups are separated by "=" (PS3.5 6.2.1.1); "^" separates the
+		// components within a group and stays in it.
+		{"Smith^John", "Smith^John", "", ""},
+		{"Smith^John^M^Dr.^Jr.", "Smith^John^M^Dr.^Jr.", "", ""},
+		{"Yamada^Tarou=山田^太郎=やまだ^たろう", "Yamada^Tarou", "山田^太郎", "やまだ^たろう"},
+		{"=山田^太郎", "", "山田^太郎", ""},
 		{"OnlyFamily", "OnlyFamily", "", ""},
 		{"", "", "", ""},
 	}

@@ -57,7 +57,8 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "FINDSCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.IntVar(&c.timeout, "timeout", 30, "Connection timeout in seconds")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level (PATIENT, STUDY, SERIES, IMAGE)")
 	fs.StringVar(&c.patientID, "patient-id", "", "Patient ID to search")
@@ -196,6 +197,18 @@ func (c *FindSCUCommand) Execute(args []string) error {
 		_ = queryDS.Add(dataelem.NewDataElement(t, dataelem.VR(t.GetVR()), []byte(value)))
 	}
 
+	// The unique key of the level queried, and of the levels between it and
+	// the study, are asked for unless -key named them (PS3.4 C.4.1.2.1): an
+	// SCP that returns only what is asked gave no SOP Instance UID at IMAGE
+	// level, and dcmtk's dcmqrscp refused such a query outright.
+	if !c.worklist && (c.sopClass == "" || isPatientHierarchyModel(c.sopClass)) {
+		for _, k := range levelUniqueKeys(c.level) {
+			if _, present := queryDS.Get(k.tag); !present {
+				_ = queryDS.Add(dataelem.NewDataElement(k.tag, k.vr, nil))
+			}
+		}
+	}
+
 	if queryDS.Length() == 0 {
 		return fmt.Errorf("the query is empty; pass -key GGGG,EEEE to name an attribute to " +
 			"return, or drop -sop-class to query a patient hierarchy model")
@@ -251,6 +264,22 @@ func isPatientHierarchyModel(sopClassUID string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// levelUniqueKeys returns the unique keys below the study that a query at
+// level asks for: Series Instance UID at SERIES level, and that and SOP
+// Instance UID at IMAGE level. PATIENT and STUDY level need none beyond the
+// keys always sent.
+func levelUniqueKeys(level string) []worklistKey {
+	seriesKey := worklistKey{tag: tag.New(0x0020, 0x000E), vr: dataelem.UI}
+	switch strings.ToUpper(strings.TrimSpace(level)) {
+	case "SERIES":
+		return []worklistKey{seriesKey}
+	case "IMAGE":
+		return []worklistKey{seriesKey, {tag: tag.New(0x0008, 0x0018), vr: dataelem.UI}}
+	default:
+		return nil
 	}
 }
 

@@ -7,6 +7,133 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-04
+
+A patch release: the documentation now says what the code does, and the bugs
+a review of it found are fixed. Nothing exported is removed or renamed, and
+one field is added; settings and helpers that do nothing are marked
+`Deprecated:` and kept. The behavior changes a program could notice are
+listed under Changed. Nothing in the format of `show --json` changes.
+
+### Added
+- **`EncoderParams.AllowFurtherLoss`** lets `PixelEncoder.EncodeInPlace`
+  code lossily again pixels that are lossy already, for a caller that means
+  the second loss: burned-in text blanked (PS3.15 E.1) and the image coded
+  again in its own syntax. Lossy Image Compression stays `01`, and the new
+  coding's ratio and method follow the earlier ones (PS3.3 C.7.6.1.1.5).
+- **`-bind`** on `echoscp`, `storescp`, `qrscp` and `wlmscp` names the
+  address the server listens on (IPv4 or IPv6). Without it they listen on
+  every interface, as before.
+- **`storescu` sends the DICOM files of a directory**, subdirectories
+  included, passing over anything else (a DICOMDIR among them).
+- **Search engines and AI tools on the documentation site:** every page has
+  a description, doc pages carry structured data (TechArticle and
+  breadcrumbs) and a `text/markdown` alternate link to their Markdown copy,
+  and `llms.txt` and `llms-full.txt` link with absolute addresses.
+
+### Changed
+- **`SetValue`, `SetValueByKeyword` and `SetStringByKeyword`** create an
+  absent element with the dictionary VR instead of OB. A tag the dictionary
+  does not know is still OB; an existing element keeps its VR.
+- **Character sets.** `EncodeString` and `DecodeBytes` accept the Specific
+  Character Set defined terms ("ISO_IR 100"), not only Go encoding names.
+  Bytes a character set cannot decode, which became U+FFFD without a word,
+  now log a warning under WARN (the value is read as before) and are an
+  error under RAISE, as CONFORMANCE §6 said.
+- **Kanji under `ISO 2022 IR 13\ISO 2022 IR 87`** is written as JIS X 0208
+  in an `ESC $ B` run, returning to JIS X 0201 Roman after it (PS3.5 H.3.1),
+  instead of as Shift_JIS, which only go-dicom read back. pydicom reads the
+  new bytes.
+- **`uid.IsValid`** refuses a component with a leading zero and a UID over
+  64 characters (PS3.5 9.1). `fileutil.ValidateUIDForPath` still accepts a
+  leading zero, so such instances are still stored.
+- **`valuerep.ParsePersonName`** splits the component groups on "=" (it
+  split on "^", so "Smith^John" had an Ideographic "John").
+  `DataElement.ParsePersonName` parses a value held as bytes instead of
+  returning nil.
+- **`ConvertValue`** returns every value of a multi-valued FD, FL, SL, SS,
+  UL or US element as a `[]float64`, `[]int64` or `[]uint64`; a single value
+  is still the scalar it was.
+- **`GetDatasetInfo`** trims the space or NUL padding from its string
+  fields ("CT", not "CT ").
+- **Lossy pixels are not coded lossily again** outside `Transcode`:
+  `compress`, the lossy `Compress...InPlace` methods and
+  `PixelEncoder.EncodeInPlace` refuse such pixel data with
+  `ErrLossyNotAllowed`, as `Transcode` already did, unless
+  `EncoderParams.AllowFurtherLoss` is set. Lossless coding of them is
+  unchanged.
+- **`convert`** writes gzip (`--compress` wrote zlib, which no NIfTI tool
+  opens as `.nii.gz`), writes a name ending in `.gz` gzipped, and without
+  `--format` takes the format from the output's extension (`.json`, `.csv`,
+  `.nii`, `.png`, `.jpg`, `.xml`); any other name is JSON, as before.
+- **Hooks.** `FilteringHookFunc` returns nil with no error when its
+  predicate is false, as documented. Hooks registered with
+  `DCMFileWriter.RegisterHook` now run (they were stored and never called);
+  a writer with no hooks writes the same bytes.
+- **`GetWindowingParameters`** reads Window Center and Width as DS: the
+  first of several values, a fraction rounded. A decimal or multi-valued
+  window used to be ignored in favor of the default; a data set with no
+  window still gets Center 40, Width 400.
+- **`IsCompressionSupported` and `SupportedCompressions`** list every syntax
+  the library writes, not only native and RLE.
+- **`movescu`** prints how many instances were moved, or that nothing
+  matched, instead of "C-MOVE completed successfully" for both.
+- **`findscu`** asks for Series Instance UID at SERIES level and for it and
+  SOP Instance UID at IMAGE level, so dcmtk's dcmqrscp answers IMAGE queries.
+- **`getscu`** proposes the C-GET storage classes (`DefaultGetContexts`)
+  with the SCP role, so a study holding an SR or Key Object Selection is
+  retrieved.
+- **Association rejections** keep their numbers and add names:
+  "result=1, source=1, reason=7 (rejected-permanent, service-user:
+  called-AE-title-not-recognized)".
+- **Log levels.** A handler's chosen refusal, an unimplemented service and
+  a refused TLS handshake log at WARN, not ERROR; a server stopped with an
+  association open no longer logs an ERROR.
+- **DICOMweb.** A search with `includefield=all` asks the archive for the
+  Study Root keys and common series and image attributes; WADO-RS metadata
+  leaves out Data Set Trailing Padding.
+
+### Deprecated
+- In `config`, the 15 settings nothing reads, their methods, the pixel data
+  handler registry, and `dataelem.ShouldUseNoneAsEmptyTextVR` and
+  `ShouldApplyJ2KCorrections`. Their defaults are unchanged.
+- `GlobalHooks` and the raw element callbacks, which nothing calls;
+  `JPEG2000DecoderSkeleton`; the jpeg2000 helpers exported only for tests.
+
+### Fixed
+- **Data races** on the global logger: `SetLogger` and `SetDebug` write
+  under a lock, and the library reads the logger through `GetLogger`.
+- **N-service requests** (`NEventReport`, `NSet`, `NAction`, `NCreate`,
+  `NDelete`) return an error for a data set or command they cannot encode,
+  instead of sending an empty one.
+- **UPS N-GET** returns only the attributes named in its Attribute
+  Identifier List.
+- **C-GET sub-operations** go on the context of the instance's own syntax,
+  or an uncompressed one, when the requestor has several accepted for its
+  class. The choice was random, so an uncompressed instance was sometimes
+  put on a lossy JPEG 2000 context it could not be coded in, and the C-GET
+  failed with A702.
+- **Waveforms** read from a file: `GetWaveforms` reads the Waveform
+  Module's attributes, and channel labels and units come from the file.
+- **`show file::Sequence`** prints the sequence's items.
+- **`qrscp`'s banner** lists Storage Commitment; **`stow`** says an
+  instance refused under `-study` may be of another study; **`sr`** names
+  every storage class.
+- **`NewCharacterSet`** describes the set it applied (an unknown term was
+  described as ISO 2022 IR 100).
+
+### Documentation
+- The package docs of `dataset`, `dataelem`, `filebase`, `filewriter`,
+  `compress`, `config`, `anonymize`, `network` and `waveforms` match the
+  API; examples that did not compile are fixed.
+- `Store`, `StoreStream`, `Move` and `Get` say exactly what each returns for
+  a warning status (unchanged).
+- The SCU commands' help says `-aec` must name the peer, and every example
+  gives it. `validate`, `tag-doc`, `decompress`, `compress` and `sr` help
+  corrected.
+- CONFORMANCE.md has one §2.2, listing every class the SCP accepts, and
+  describes the text and UPS fixes above.
+
 ## [1.12.0] - 2026-12-04
 
 Every pixel syntax but video now decodes, and the library writes JPEG 2000
@@ -5217,7 +5344,8 @@ MIT License - See [LICENSE](./LICENSE) for details.
 
 ---
 
-[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/amrshadid/go-dicom/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/amrshadid/go-dicom/compare/v1.9.1...v1.10.0

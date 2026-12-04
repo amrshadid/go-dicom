@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -47,8 +51,8 @@ func (cc *ConvertCommand) Description() string {
 func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&cc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&cc.help, "help", false, "Show help for this command")
-	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg")
-	fs.BoolVar(&cc.compressed, "compress", false, "Apply compression to output")
+	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg (default: from the output's extension, else json)")
+	fs.BoolVar(&cc.compressed, "compress", false, "Write the output gzipped (json, csv, nifti); a name ending in .gz is written so too")
 	fs.StringVar(&cc.window, "window", "", "For png and jpeg: window as center,width (default: the file's)")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
@@ -78,6 +82,23 @@ func (cc *ConvertCommand) Execute(args []string) error {
 
 	cc.inputFile = remainingArgs[0]
 	cc.outputFile = remainingArgs[1]
+
+	// With no --format the output's name says what it is: ct.png is a PNG
+	// and ct.nii.gz a gzipped NIfTI file. A name ending in .gz is gzip
+	// whatever the format; --format given is taken as given.
+	formatGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "format" {
+			formatGiven = true
+		}
+	})
+	inferred, gzipped := formatOfName(cc.outputFile)
+	if !formatGiven && inferred != "" {
+		cc.format = inferred
+	}
+	if gzipped {
+		cc.compressed = true
+	}
 
 	if _, err := os.Stat(cc.inputFile); os.IsNotExist(err) {
 		return fmt.Errorf("convert: input file not found: %s", cc.inputFile)
@@ -154,10 +175,9 @@ func (cc *ConvertCommand) Execute(args []string) error {
 	}
 
 	if cc.compressed {
-		fmt.Println("Applying DEFLATE compression...")
-		compressor := &compress.DeflateCompressor{}
+		fmt.Println("Applying gzip compression...")
 		originalSize := len(data)
-		compressed, err := compressor.Compress(data)
+		compressed, err := gzipBytes(data)
 		if err != nil {
 			return fmt.Errorf("convert: compression failed: %v", err)
 		}
@@ -179,6 +199,46 @@ func (cc *ConvertCommand) Execute(args []string) error {
 	}
 
 	return nil
+}
+
+// formatOfName returns the format an output name's extension stands for, ""
+// when it stands for none, and whether the name ends in .gz, which is looked
+// past: ct.nii.gz is NIfTI, gzipped.
+func formatOfName(name string) (format string, gzipped bool) {
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".gz") {
+		gzipped = true
+		lower = strings.TrimSuffix(lower, ".gz")
+	}
+	switch filepath.Ext(lower) {
+	case ".json":
+		format = "json"
+	case ".csv":
+		format = "csv"
+	case ".nii":
+		format = "nifti"
+	case ".png":
+		format = "png"
+	case ".jpg", ".jpeg":
+		format = "jpeg"
+	case ".xml":
+		format = "dicom-xml"
+	}
+	return format, gzipped
+}
+
+// gzipBytes returns data as one gzip member (RFC 1952), which is what a
+// .nii.gz holds and what gzip and NIfTI tools read.
+func gzipBytes(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(data); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // convertToDICOMJSON writes the data set as the DICOM JSON Model (PS3.18
@@ -252,8 +312,12 @@ DESCRIPTION:
 OPTIONS:
   -h, --help          Show help for this command
   --format <format>   Output format: json, dicom-json, dicom-xml, csv, nifti,
-                      png, jpeg (default: json)
-  --compress          Apply compression to output (json, csv, nifti)
+                      png, jpeg. Default: the output's extension says it
+                      (.json, .csv, .nii, .png, .jpg or .jpeg, .xml for
+                      dicom-xml), and json for any other name.
+  --compress          Write the output gzipped (json, csv, nifti). A name
+                      ending in .gz, such as image.nii.gz, is written gzipped
+                      without it.
 
 DICOM JSON (--format dicom-json):
   The DICOM JSON Model of PS3.18 Annex F, as DICOMweb serves it: every
@@ -297,10 +361,11 @@ EXAMPLES:
   go-dicom convert patient.dcm dicom.xml --format dicom-xml
   go-dicom convert patient.dcm data.csv --format csv
   go-dicom convert patient.dcm image.nii --format nifti
+  go-dicom convert patient.dcm image.nii.gz
   go-dicom convert ct.dcm ct.png --format png --window 40,400
   go-dicom convert cine.dcm frame.jpg --format jpeg --frame all
   go-dicom convert slide.dcm slide.png --format png --icc srgb
-  go-dicom convert patient.dcm output.json --compress
+  go-dicom convert patient.dcm output.json.gz --compress
   go-dicom convert -h
 `)
 }

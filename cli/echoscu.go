@@ -25,7 +25,8 @@ func (c *EchoSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "ECHOSCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.IntVar(&c.timeout, "timeout", 30, "Connection timeout in seconds")
 }
 

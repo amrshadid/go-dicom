@@ -87,7 +87,8 @@ func (dfwc *DICOMFileWriterWithCharset) GetCharacterSet() *charset.CharacterSet 
 //
 // Example:
 //
-//	err := writer.AddTextElement(tag.PatientName, "PN", "山田^太郎")
+//	studyDescription := tag.New(0x0008, 0x1030)
+//	err := writer.AddTextElement(studyDescription, "LO", "胸部 CT")
 //	if err != nil {
 //	    log.Fatal(err)
 //	}
@@ -144,7 +145,7 @@ func (dfwc *DICOMFileWriterWithCharset) AddTextElementWithContext(ctx context.Co
 // Example:
 //
 //	pn := charset.FromComponents("Yamada", "Taro", "", "Dr.", "")
-//	err := writer.AddPersonNameElement(tag.PatientName, pn)
+//	err := writer.AddPersonNameElement(tag.New(0x0010, 0x0010), pn) // Patient Name
 //	if err != nil {
 //	    log.Fatal(err)
 //	}
@@ -190,10 +191,10 @@ func (dfwc *DICOMFileWriterWithCharset) AddPersonNameElementWithContext(ctx cont
 // Example:
 //
 //	elements := map[tag.Tag]struct{ VR, Text string }{
-//	    tag.PatientName: {"PN", "Yamada^Taro"},
-//	    tag.StudyDescription: {"LO", "CT Chest"},
+//	    tag.New(0x0008, 0x1030): {"LO", "CT Chest"},   // Study Description
+//	    tag.New(0x0008, 0x103E): {"LO", "Axial 5 mm"}, // Series Description
 //	}
-//	err := writer.AddTextElements(elements)
+//	err := writer.AddTextElements(elements) // PN values go through AddPersonNameElement
 func (dfwc *DICOMFileWriterWithCharset) AddTextElements(elements map[tag.Tag]struct{ VR, Text string }) error {
 	return dfwc.AddTextElementsWithContext(context.Background(), elements)
 }

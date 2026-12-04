@@ -504,7 +504,7 @@ func (c *StowCommand) Execute(args []string) error {
 			return err
 		}
 		for _, instance := range result.Failed {
-			fmt.Fprintf(out, "  refused %s: %s\n", instance.SOPInstanceUID, stowReason(instance.FailureReason))
+			fmt.Fprintf(out, "  refused %s: %s\n", instance.SOPInstanceUID, stowRefusal(instance.FailureReason, c.study))
 		}
 		for _, instance := range result.Stored {
 			if instance.WarningReason != 0 {
@@ -557,6 +557,18 @@ func (c *StowCommand) Execute(args []string) error {
 		return fmt.Errorf("stow: the server refused %d instance(s)", failed)
 	}
 	return nil
+}
+
+// stowRefusal names why an instance was refused. Under -study, A900 is what
+// a server answers for an instance of another study (go-dicom's does), as
+// well as for one that does not match its SOP class, so the line says both
+// rather than only the code's general meaning.
+func stowRefusal(code uint16, study string) string {
+	if code == 0xA900 && study != "" {
+		return fmt.Sprintf("the instance is not in study %s, which -study names, "+
+			"or does not match its SOP class (A900H)", study)
+	}
+	return stowReason(code)
 }
 
 // stowReason names a STOW-RS failure or warning reason (PS3.18 Table

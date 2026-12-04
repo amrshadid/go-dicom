@@ -5,14 +5,19 @@
 // The dataelem package implements the fundamental DICOM data element concept -
 // the basic building block of DICOM files. A DataElement consists of:
 //   - Tag: A 32-bit identifier (group, element numbers)
-//   - VR: Value Representation (data type code, 28 types supported)
+//   - VR: Value Representation (data type code, 34 types supported)
 //   - VM: Value Multiplicity (number of values)
 //   - Value: The actual data
 //   - Keyword: Human-readable name from DICOM standard
 //
-// This package supports all 28 DICOM Value Representations (VRs):
-// AE, AS, AT, CS, DA, DS, DT, FD, FL, IS, LO, LT, OB, OD, OF, OL, OW, PN,
-// SH, SL, SQ, SS, ST, TM, UI, UL, UN, UT
+// This package supports all 34 DICOM Value Representations (VRs):
+// AE, AS, AT, CS, DA, DS, DT, FD, FL, IS, LO, LT, OB, OD, OF, OL, OV, OW, PN,
+// SH, SL, SQ, SS, ST, SV, TM, UC, UI, UL, UN, UR, US, UT, UV
+//
+// The tag given to NewDataElement is stored as given; pass a tag.Tag
+// (tag.New(group, element)), as the examples do. A plain integer constant is
+// kept as an int, which Tag, the dictionary lookups and the JSON form do not
+// read as a tag.
 //
 // # Core Types
 //
@@ -20,17 +25,17 @@
 //
 // The primary type representing a DICOM data element:
 //
-//	elem := dataelem.NewDataElement(0x00100010, dataelem.PN, "Smith^John")
-//	name, _ := elem.GetValue()
-//	fmt.Println(name) // Output: Smith^John
+//	elem := dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "Smith^John")
+//	name := elem.GetValue() // interface{}: the value as it is held
+//	fmt.Println(name)       // Output: Smith^John
 //
 // A value may also be a Go number or a slice of them, which the encoders render
 // by VR through ValueBytes. A value that does not fit its VR fails to encode
 // rather than being written wrong:
 //
-//	rows := dataelem.NewDataElement(0x00280010, dataelem.US, uint16(512))
-//	spacing := dataelem.NewDataElement(0x00280030, dataelem.DS, []float64{0.5, 0.5})
-//	pixels := dataelem.NewDataElement(0x7FE00010, dataelem.OW, []int16{-1, 0, 1})
+//	rows := dataelem.NewDataElement(tag.New(0x0028, 0x0010), dataelem.US, uint16(512))
+//	spacing := dataelem.NewDataElement(tag.New(0x0028, 0x0030), dataelem.DS, []float64{0.5, 0.5})
+//	pixels := dataelem.NewDataElement(tag.New(0x7FE0, 0x0010), dataelem.OW, []int16{-1, 0, 1})
 //
 // Read a value as bytes with Bytes, whatever it is held as: a file read
 // holds []byte, a data set built in code may hold any of the above, and
@@ -47,7 +52,7 @@
 // A container for nested DataElements within a sequence (VR = SQ):
 //
 //	item := dataelem.NewSequenceItem()
-//	item.AddDataElement(dataelem.NewDataElement(0x00100010, dataelem.PN, "John"))
+//	item.AddDataElement(dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "John"))
 //	items := item.GetDataElements()
 //
 // Sequences enable hierarchical DICOM data structures commonly used for
@@ -58,8 +63,15 @@
 // Immutable representation of a data element's raw bytes. Used when reading
 // from files before value conversion:
 //
-//	raw := dataelem.NewRawDataElement(0x00100010, "PN", 4, []byte("John"))
+//	raw := dataelem.NewRawDataElement(
+//	    tag.New(0x0010, 0x0010), dataelem.PN, 4, []byte("John"),
+//	    0,     // value offset in the file
+//	    false, // implicit VR
+//	    true,  // little endian
+//	    false, // undefined length
+//	)
 //	// RawDataElement is immutable - no SetValue() method
+//	elem, err := dataelem.ConvertRawDataElement(raw)
 //
 // # Value Representations (VRs)
 //
@@ -72,11 +84,13 @@
 //   - CS (Code String): ASCII uppercase, max 16 chars, fixed vocabulary
 //   - LO (Long String): ASCII string, max 64 chars, no control characters
 //   - LT (Long Text): ASCII string, max 10240 chars, may include newlines
-//   - PN (Person Name): Alphabetic^Ideographic^Phonetic with subcomponents
+//   - PN (Person Name): Alphabetic=Ideographic=Phonetic component groups,
+//     each with components separated by ^ (Family^Given^Middle^Prefix^Suffix)
 //   - SH (Short String): ASCII string, max 16 chars
 //   - ST (Short Text): ASCII string, max 1024 chars
 //   - UI (Unique Identifier): DICOM UID format (numeric components dot-separated)
-//   - UT (Unlimited Text): UTF-8 string, max 2^32-2 chars
+//   - UT (Unlimited Text): text, max 2^32-2 chars
+//   - UC (Unlimited Characters), UR (Universal Resource Identifier)
 //
 // ## Numeric VRs
 //
@@ -88,14 +102,17 @@
 //   - OF (Other Float): Byte sequence containing 32-bit floats
 //   - SL (Signed Long): 32-bit signed integer
 //   - SS (Signed Short): 16-bit signed integer
+//   - SV (Signed 64-bit Very Long): 64-bit signed integer
 //   - UL (Unsigned Long): 32-bit unsigned integer
 //   - US (Unsigned Short): 16-bit unsigned integer
+//   - UV (Unsigned 64-bit Very Long): 64-bit unsigned integer
 //
 // ## Binary VRs
 //
 //   - AT (Attribute Tag): 4 bytes representing another tag
 //   - OB (Other Byte): Binary data (common for pixel data, overlays)
 //   - OL (Other Long): Binary data with 32-bit elements
+//   - OV (Other 64-bit Very Long): Binary data with 64-bit elements
 //   - OW (Other Word): Binary data with 16-bit elements
 //   - UN (Unknown): Binary data with unknown structure
 //
@@ -108,27 +125,28 @@
 // Query VR metadata:
 //
 //	info := dataelem.GetVRInfo(dataelem.PN)
-//	fmt.Printf("PN: bytes=%d, bytes2=%s\n", info.Bytes, info.Bytes2)
-//	// Output: PN: bytes=0, bytes2=00
+//	fmt.Printf("%s: length=%d, pad=%q\n", info.Name, info.ByteLength, info.PadValue)
+//	// Output: Person Name: length=-1, pad=' '
 //
 // Available fields in VRInfo:
-//   - Code: The 2-character VR code
-//   - Bytes: Minimum bytes per value
-//   - Bytes2: Optional 2-byte format (for text VRs with padding)
-//   - Padding: Padding character (null or space)
-//   - Type: VRType enum (TEXT, NUMERIC, BINARY, SEQUENCE)
+//   - VR: The 2-character VR code
+//   - Name: The VR's name
+//   - ByteLength: Bytes per value, -1 for a variable length
+//   - PadValue: Padding character (NUL or space)
+//   - IsText, IsNumeric: The kind of value
+//   - SupportsVM: Whether it can hold more than one value
+//   - IsStandard: Whether it is a standard VR
 //
 // # Value Conversion
 //
-// The convert.go file provides type-safe conversion between Go types and
-// DICOM binary formats:
+// ValueBytes renders a Go value as the bytes of a VR (little endian), and
+// ConvertRawDataElement turns the bytes read from a file into a value:
 //
-//	// Convert uint16 to DICOM US (Unsigned Short)
-//	bytes := dataelem.ConvertToBytes(uint16(42), binary.LittleEndian, dataelem.US)
+//	// uint16 as DICOM US (Unsigned Short)
+//	b, err := dataelem.ValueBytes(dataelem.US, uint16(42)) // []byte{42, 0}
 //
-//	// Convert DICOM IS (Integer String) to int64
-//	value, _ := dataelem.ConvertFromBytes([]byte("12345"), dataelem.IS)
-//	intVal := value.(int64) // Type assertion
+//	// int64 as DICOM IS (Integer String)
+//	b, err = dataelem.ValueBytes(dataelem.IS, int64(12345)) // []byte("12345")
 //
 // Supported conversions handle:
 //   - Byte order (Little Endian, Big Endian)
@@ -141,7 +159,8 @@
 // Comprehensive validation with configurable behavior:
 //
 //	// Config-aware validation respecting global settings
-//	if err := elem.ValidateWithConfig(isReading bool); err != nil {
+//	isReading := false // use the writing validation mode
+//	if err := elem.ValidateWithConfig(isReading); err != nil {
 //	    log.Printf("Validation error: %v", err)
 //	}
 //
@@ -183,9 +202,11 @@
 //
 // DICOM JSON Model (DICOM Part 18) support for web APIs:
 //
-//	elem := dataelem.NewDataElement(0x00100010, dataelem.PN, "Smith^John")
-//	jsonData, _ := elem.ToJSON()
-//	// Output: {"00100010":{"vr":"PN","Value":["Smith^John"]}}
+//	elem := dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.LO, "CT Chest")
+//	jsonText, err := elem.ToJSON() // string, keyed by the tag as "GGGGEEEE"
+//	back, err := dataelem.FromJSON(jsonText)
+//
+// For a whole data set, dataset.Dataset.ToDICOMJSON is the complete writer.
 //
 // JSON includes:
 //   - VR field (DICOM standard requirement)
@@ -197,14 +218,15 @@
 //
 // Multi-byte character set support for text VRs:
 //
-//	// Handle SpecificCharacterSet (ISO_IR 87 = Japanese)
-//	decoded := dataelem.DecodeText([]byte("..."), []string{"ISO_IR 87"})
+//	cs, err := charset.NewCharacterSet([]string{"", "ISO 2022 IR 87"}) // Japanese
+//	text, err := elem.GetTextValue(cs)        // decoded to UTF-8
+//	pn, err := elem.GetPersonNameValue(cs)    // a PN, by component group
+//	err = elem.SetTextValue("胸部 CT", cs)      // encoded in the set
 //
-// Supported character sets include:
-//   - ASCII (default)
-//   - Latin alphabets (ISO_IR 100, 101, 109, 110, 144)
-//   - Asian (ISO_IR 87 Japanese, 149 Korean)
-//   - Escape sequence support for multi-byte encodings
+// The character sets are the charset package's: the single-byte ISO_IR sets
+// (100, 101, 109, 110, 144, ...), ISO_IR 192 (UTF-8), GB18030 and GBK, and
+// the ISO 2022 sets with escape sequences (IR 87 and IR 159 Japanese, IR 149
+// Korean, IR 58 Chinese).
 //
 // # Waveform Data
 //
@@ -219,7 +241,7 @@
 //	}
 //
 // Waveform groups contain:
-//   - Multi-channel signal data ([][]int16, [][]int32, etc.)
+//   - Multi-channel signal data (WaveformData, [][]int16)
 //   - Sampling frequency
 //   - Multiplex group label
 //   - Sample interpretation
@@ -228,23 +250,25 @@
 //
 // Process multiple DataElements efficiently:
 //
-//	batch := dataelem.NewBatchOperation()
-//	batch.Add(elem1, elem2, elem3)
+//	batch := dataelem.NewBatchOperation(3) // capacity
+//	for _, e := range []*dataelem.DataElement{elem1, elem2, elem3} {
+//	    _ = batch.Add(e)
+//	}
 //
-//	// Filter elements
+//	// Filter elements (a new BatchOperation)
 //	filtered := batch.Filter(func(e *dataelem.DataElement) bool {
 //	    return e.GetVR() == dataelem.PN
 //	})
 //
 //	// Map transformation
-//	results := batch.Map(func(e *dataelem.DataElement) string {
+//	results := batch.Map(func(e *dataelem.DataElement) interface{} {
 //	    return e.GetTagName()
 //	})
 //
-//	// Sequential processing with error handling
-//	batch.ProcessSequential(func(e *dataelem.DataElement) error {
+//	// Sequential processing; the errors are returned by index
+//	errs := batch.ProcessSequential(func(e *dataelem.DataElement) error {
 //	    return e.ValidateWithConfig(false)
-//	})
+//	}, true) // continue after an error
 //
 // Batch supports:
 //   - Adding/removing elements
@@ -258,9 +282,9 @@
 //
 // Handle large binary data efficiently without loading into memory:
 //
-//	stream := dataelem.NewStreamingValue(reader, size)
-//	buffered := dataelem.NewBufferedDataElement(0x7FE00010, dataelem.OB)
-//	buffered.SetStreamingValue(stream)
+//	stream := dataelem.NewStreamingValue(reader, size) // a value read on demand
+//	buffered := dataelem.NewBufferedDataElement(tag.New(0x7FE0, 0x0010), dataelem.OB)
+//	err := buffered.SetStreamingValue(reader, size)
 //
 // Streaming supports:
 //   - Reading data incrementally
@@ -275,14 +299,15 @@
 //
 // Access DICOM standard information:
 //
-//	info := elem.GetDictionaryInfo()
+//	info := elem.GetDictionaryInfo() // *tag.TagInfo, nil if unknown
 //	if info != nil {
-//	    fmt.Printf("Tag: %s, Name: %s, VR: %s, VM: %s\n",
+//	    fmt.Printf("Tag: %08X, Name: %s, VR: %s, VM: %s\n",
 //	        info.Tag, info.Name, info.VR, info.VM)
 //	}
 //
 // Dictionary information includes:
-//   - Tag (hex format "0010,0010")
+//   - Tag (uint32, 0x00100010)
+//   - Keyword (PatientName)
 //   - Name (human-readable)
 //   - VR (expected Value Representation)
 //   - VM (expected Value Multiplicity)
@@ -292,10 +317,10 @@
 //
 // DataElement uses RWMutex for thread-safe concurrent access:
 //
-//	// Safe for concurrent reads
-//	elem.GetValue()     // No lock held, only reads
-//	elem.GetTag()       // No lock held, only reads
-//	elem.GetVR()        // No lock held, only reads
+//	// Safe for concurrent reads (each takes the read lock)
+//	elem.GetValue()
+//	elem.GetTag()
+//	elem.GetVR()
 //
 //	// Safe for writes (should not use concurrently with reads)
 //	elem.SetValue(newValue)
@@ -308,7 +333,7 @@
 //
 // ## Create and populate a data element
 //
-//	elem := dataelem.NewDataElement(0x00100010, dataelem.PN, "")
+//	elem := dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "")
 //	elem.SetValue("Smith^John^Michael^Dr.^Jr.")
 //	if err := elem.ValidateVR(); err != nil {
 //	    log.Fatal(err)
@@ -316,38 +341,38 @@
 //
 // ## Handle multi-value elements
 //
-//	elem := dataelem.NewDataElement(0x0018102B, dataelem.DS, "")
-//	elem.SetValue([]string{"100.0", "200.5", "300.25"})
-//	elem.UpdateVM() // Updates VM based on value
+//	elem := dataelem.NewDataElement(tag.New(0x0018, 0x1063), dataelem.DS, nil)
+//	elem.SetValue([]float64{100.0, 200.5, 300.25}) // written as 100\200.5\300.25
+//	elem.SetVM(3)                                  // VM is not worked out from the value
 //
 // ## Create a sequence with items
 //
-//	seq := dataelem.NewDataElement(0x300A0040, dataelem.SQ, []*dataelem.SequenceItem{})
+//	seq := dataelem.NewDataElement(tag.New(0x300A, 0x0040), dataelem.SQ, []*dataelem.SequenceItem{})
 //	item := dataelem.NewSequenceItem()
-//	item.AddDataElement(dataelem.NewDataElement(0x00100010, dataelem.PN, "Patient1"))
+//	item.AddDataElement(dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "Patient1"))
 //	// Add item to sequence...
 //
 // ## Parse structured text (Person Name)
 //
-//	elem := dataelem.NewDataElement(0x00100010, dataelem.PN, "Smith^John")
-//	pn := elem.ParsePersonName()
+//	elem := dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "Yamada^Tarou=山田^太郎")
+//	pn := elem.ParsePersonName() // *valuerep.PersonName, nil if not PN
 //	if pn != nil {
-//	    fmt.Printf("Last: %s, First: %s\n", pn.Alphabetic.LastName, pn.Alphabetic.FirstName)
+//	    fmt.Printf("Alphabetic: %s, Ideographic: %s\n", pn.Alphabetic, pn.Ideographic)
 //	}
 //
 // ## Work with numeric values
 //
-//	elemDS := dataelem.NewDataElement(0x00181041, dataelem.DS, "123.45")
+//	elemDS := dataelem.NewDataElement(tag.New(0x0018, 0x1041), dataelem.DS, "123.45")
 //	ds, _ := elemDS.ParseDecimalString()
 //	fmt.Printf("Float value: %.2f\n", ds.Value)
 //
-//	elemIS := dataelem.NewDataElement(0x00200013, dataelem.IS, "42")
+//	elemIS := dataelem.NewDataElement(tag.New(0x0020, 0x0013), dataelem.IS, "42")
 //	is, _ := elemIS.ParseIntegerString()
 //	fmt.Printf("Int value: %d\n", is.Value)
 //
 // ## Clone with modifications
 //
-//	original := dataelem.NewDataElement(0x00100010, dataelem.PN, "Smith")
+//	original := dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, "Smith")
 //	modified := original.Clone()
 //	modified.SetValue("Smith^John")
 //	// original.Value == "Smith" (unchanged)

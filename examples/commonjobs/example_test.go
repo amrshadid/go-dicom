@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 
 	"github.com/amrshadid/go-dicom/anonymize"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -158,11 +157,15 @@ func Example_pixels() {
 	}
 	samples := arr.([][][]int16)
 
-	// Rescale Slope and Intercept are decimal strings (DS). The fields of
-	// the same name on PixelDataInfo are not filled in (#378), so they are
-	// read here.
-	slope, _ := strconv.ParseFloat(ds.GetStringByKeyword("RescaleSlope"), 64)
-	intercept, _ := strconv.ParseFloat(ds.GetStringByKeyword("RescaleIntercept"), 64)
+	// Rescale Slope and Intercept are decimal strings (DS) in the file;
+	// PixelDataInfo holds them as numbers, slope 1 and intercept 0 when
+	// the file has none.
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	slope, intercept := info.RescaleSlope, info.RescaleIntercept
 
 	first, last := samples[0][0][0], samples[0][7][7]
 	fmt.Println("Frames, rows, columns:", len(samples), len(samples[0]), len(samples[0][0]))

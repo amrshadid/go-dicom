@@ -340,6 +340,9 @@ func (dfr *DCMFileReader) ProcessElementThroughHooks(elem *DataElementValue) (*d
 
 // ConvertRawDataElement converts a raw data element using hooks.
 // This integrates with the hooks system for custom VR lookup and value conversion.
+//
+// Deprecated: nothing runs the raw element callbacks of package hooks, so
+// the result has no use in this library.
 func ConvertRawDataElement(elem *DataElementValue, encoding string) (*hooks.RawDataElement, error) {
 	if elem == nil {
 		return nil, fmt.Errorf("element cannot be nil")

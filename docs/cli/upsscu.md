@@ -55,16 +55,13 @@ go-dicom upsscu -aec UPSSCP -get 1.2.826.0.1.3680043.10.511.6.1 -attrs Procedure
 Requesting Association with pacs:11112 (AE: UPSSCP)
 N-GET Success (status 0x0000)
   Patient's Name                           Doe^Jane
-  Patient ID                               PID1002
-…
   Procedure Step State                     SCHEDULED
   Scheduled Procedure Step Priority        HIGH
-  Procedure Step Label                     CT chest reconstruction
 ```
 
 `-attrs` sends an Attribute Identifier List (tags or keywords, comma
-separated); without it every attribute is asked for. What comes back is the
-SCP's choice: the one here returned every attribute.
+separated); without it every attribute is asked for. go-dicom's UPS handler
+returns the attributes the list names; another SCP may return more.
 
 ### Claim it, report progress, complete it
 

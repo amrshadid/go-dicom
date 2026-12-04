@@ -52,7 +52,8 @@ func (c *CommitSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "COMMITSCU", "Calling AE title")
-	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title")
+	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
+		"Many servers, go-dicom's among them, refuse any other, ANY-SCP included")
 	fs.StringVar(&c.transactionUID, "transaction", "", "Transaction UID (generated if empty)")
 	fs.Var(&c.instances, "instance", "Instance to commit as sopClassUID:sopInstanceUID (repeatable)")
 	fs.BoolVar(&c.wait, "wait", false, "Wait for the N-EVENT-REPORT result on this association")

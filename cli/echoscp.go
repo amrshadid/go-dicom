@@ -17,6 +17,7 @@ type EchoSCPCommand struct {
 	events  eventsFlag
 	aeTitle string
 	port    int
+	bind    string
 }
 
 func (c *EchoSCPCommand) Name() string        { return "echoscp" }
@@ -27,6 +28,7 @@ func (c *EchoSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.events.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "ECHOSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
+	addBindFlag(fs, &c.bind)
 }
 
 func (c *EchoSCPCommand) Execute(args []string) error {
@@ -46,10 +48,11 @@ func (c *EchoSCPCommand) Execute(args []string) error {
 	defer closeEvents()
 
 	scp := network.NewSCP(network.SCPConfig{
-		TLS:     tlsCfg,
-		Events:  events,
-		AETitle: c.aeTitle,
-		Port:    c.port,
+		TLS:         tlsCfg,
+		Events:      events,
+		AETitle:     c.aeTitle,
+		Port:        c.port,
+		BindAddress: bindHost(c.bind),
 	})
 	scp.SetHandler(&network.EchoHandler{})
 	scp.SetSupportedAbstractSyntaxes([]string{network.VerificationSOPClassUID})
@@ -69,6 +72,7 @@ func (c *EchoSCPCommand) Execute(args []string) error {
 	fmt.Printf("Starting DICOM Echo SCP\n")
 	fmt.Printf("  AE Title: %s\n", c.aeTitle)
 	fmt.Printf("  Port:     %d\n", c.port)
+	printBind("Address:  ", c.bind)
 	fmt.Println("Listening for verification requests... (Ctrl+C to stop)")
 
 	if err := scp.ListenAndServe(ctx); err != nil && ctx.Err() == nil {

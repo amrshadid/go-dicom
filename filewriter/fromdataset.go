@@ -46,7 +46,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 	for _, elem := range ds.ElementsInTagOrder() {
 		t, ok := elem.Tag()
 		if !ok {
-			config.Logger.Warn("filewriter: dropping an element with an unreadable tag",
+			config.GetLogger().Warn("filewriter: dropping an element with an unreadable tag",
 				"type", elem.GetTag())
 			continue
 		}
@@ -85,7 +85,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			// empty. Silently writing nothing is what a discarded type assertion
 			// used to do here, and it produced files where every element was
 			// present, correctly typed, and empty.
-			config.Logger.Warn("filewriter: dropping an element whose value cannot be written",
+			config.GetLogger().Warn("filewriter: dropping an element whose value cannot be written",
 				"tag", t.String(), "vr", vr, "type", fmt.Sprintf("%T", elem.GetValue()), "err", err)
 			continue
 		}

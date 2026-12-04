@@ -44,7 +44,7 @@ func (tc *TagDocCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&tc.keyword, "keyword", "", "Tag keyword to document (e.g., PatientName)")
 	fs.StringVar(&tc.format, "format", "text", "Output format: text, markdown, or json")
 	fs.BoolVar(&tc.retired, "retired", false, "Include retired tags in search")
-	fs.BoolVar(&tc.privateOK, "private", false, "Include private tags in search")
+	fs.BoolVar(&tc.privateOK, "private", false, "Accepted, and changes nothing: the dictionary holds no private tags")
 	fs.StringVar(&tc.output, "output", "", "Write the listing to a file instead of stdout")
 	fs.IntVar(&tc.limit, "limit", 50, "How many tags to list; 0 for all")
 }
@@ -332,10 +332,29 @@ func vrDescription(vr string) string {
 		"UN": "Unknown",
 		"UR": "Universal Resource Identifier",
 		"UT": "Unlimited Text",
+		"US": "Unsigned Short",
+		"OV": "Other 64-bit Very Long",
+		"SV": "Signed 64-bit Very Long",
+		"UV": "Unsigned 64-bit Very Long",
+		// The item and delimitation tags have no VR (PS3.6 Table 7-1).
+		"NONE": "no VR: an item or delimitation tag",
 	}
 
 	if desc, ok := descriptions[vr]; ok {
 		return desc
+	}
+	// The dictionary gives an element whose VR depends on the data as its
+	// choices, such as "OB or OW" for Pixel Data.
+	if choices := strings.Split(vr, " or "); len(choices) > 1 {
+		described := make([]string, len(choices))
+		for i, c := range choices {
+			d, ok := descriptions[c]
+			if !ok {
+				return "Unknown"
+			}
+			described[i] = d
+		}
+		return strings.Join(described, " or ")
 	}
 	return "Unknown"
 }
@@ -358,29 +377,36 @@ func tagStatus(info *tag.TagInfo) string {
 
 // showHelp displays help information for the tag-doc command.
 func (tc *TagDocCommand) showHelp() {
-	printHelp(`COMMAND: tag-doc - Generate tag documentation
+	n := len(tag.StandardDicomDictionary)
+	printHelp(fmt.Sprintf(`COMMAND: tag-doc - Generate tag documentation
 
 USAGE:
-  go-dicom tag-doc [options]
+  go-dicom tag-doc [options] [tag]
 
 DESCRIPTION:
-  Generate documentation for DICOM tags using the built-in 5,182-tag dictionary.
-  Look up tag information by keyword or list all tags.
+  Generate documentation for DICOM tags using the built-in %d,%03d-tag dictionary.
+  Look up one tag, by its tag (0010,0010, (0010,0010) or 00100010) or by
+  keyword, or list the dictionary.
 
 OPTIONS:
   -h, --help             Show help for this command
   --keyword <name>       Tag keyword to look up (e.g., PatientName)
   --format <format>      Output format: text, markdown, json (default: text)
-  --retired              Include retired tags
-  --private              Include private tags
+  --retired              Include retired tags in the listing
+  --limit <n>            How many tags to list (default: 50); 0 for all
+  --output <file>        Write the listing to a file instead of the terminal
+  --private              Accepted, and changes nothing: the dictionary holds
+                         no private tags
 
 EXAMPLES:
+  go-dicom tag-doc 0010,0010
   go-dicom tag-doc --keyword PatientName
   go-dicom tag-doc --keyword PatientName --format markdown
   go-dicom tag-doc --keyword PatientName --format json
   go-dicom tag-doc
+  go-dicom tag-doc --retired --limit 0 --format markdown --output tags.md
   go-dicom tag-doc -h
-`)
+`, n/1000, n%1000))
 }
 
 // parseTagArgument reads a tag written the ways people write them.

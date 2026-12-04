@@ -16,9 +16,9 @@ the library falls short of the standard, that appears in
 | | |
 |---|---|
 | Implementation Class UID | `1.2.826.0.1.3680043.10.511` |
-| Implementation Version Name | `GO-DICOM-1.12.0` |
+| Implementation Version Name | `GO-DICOM-1.12.1` |
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
-| Documented against | `v1.12.0` |
+| Documented against | `v1.12.1` |
 | Last verified | 2026-12-04 |
 
 ---
@@ -161,41 +161,14 @@ availability is a convenience rather than a substitute for saying what you meant
 
 Negotiated by default:
 
-| SOP Class | UID |
-|---|---|
-| Verification | `1.2.840.10008.1.1` |
-| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others |
+| SOP Class | UID | Notes |
+|---|---|---|
+| Verification | `1.2.840.10008.1.1` | C-ECHO |
+| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others | C-STORE |
 | Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` | |
 | Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
-| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; offered because archives still expose it |
-| Modality Worklist — FIND | `1.2.840.10008.5.1.4.31` | Not proposed by default; pass `BasicWorklistPresentationContexts()`. On the command line, `findscu -worklist` sends the keys of PS3.4 Table K.6-1 with the Scheduled Procedure Step Sequence, and no Query/Retrieve Level; `wlmscp` answers them |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION out, N-EVENT-REPORT in |
-
-`SCU.Find` chooses an information model from what the peer accepted, in the order
-Patient Root, Study Root, Patient/Study Only, Modality Worklist. Use
-`FindWithSOPClass` to name one — the right call whenever more than one was
-negotiated, since these models answer different questions and picking by
-availability is a convenience rather than a substitute for saying what you meant.
-
-### 2.2 SOP classes supported as SCP
-
-Negotiated by default:
-
-| SOP Class | UID |
-|---|---|
-| Verification | `1.2.840.10008.1.1` |
-| CT Image Storage | `1.2.840.10008.5.1.4.1.1.2` |
-| Enhanced CT Image Storage | `1.2.840.10008.5.1.4.1.1.2.1` |
-| MR Image Storage | `1.2.840.10008.5.1.4.1.1.4` |
-| Enhanced MR Image Storage | `1.2.840.10008.5.1.4.1.1.4.1` |
-| Ultrasound Image Storage | `1.2.840.10008.5.1.4.1.1.6.1` |
-| Secondary Capture Image Storage | `1.2.840.10008.5.1.4.1.1.7` |
-| Computed Radiography Image Storage | `1.2.840.10008.5.1.4.1.1.1` |
-| Digital X-Ray Image Storage | `1.2.840.10008.5.1.4.1.1.1.1` |
-| Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` |
-| Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` |
-| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` |
+| Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; accepted because requestors still use it |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | Withdrawn during negotiation unless the handler implements `StorageCommitmentProvider` |
 
 Modality Worklist (`1.2.840.10008.5.1.4.31`) is served by `WorklistHandler` but
 is **not** in the default set, since an SCP that accepts worklist queries without
@@ -611,7 +584,7 @@ As an origin server (`dicomweb.NewServer`, `qrscp -web`):
 
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
-| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches | XML results. Fuzzy matching: `fuzzymatching=true` is answered by literal matching and a `Warning: 299`. `includefield=all` returns the default attributes |
+| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches | XML results. Fuzzy matching: `fuzzymatching=true` is answered by literal matching and a `Warning: 299`. `includefield=all` asks the archive for every attribute of the levels returned, so the answer is bounded by what the archive indexes |
 | WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1), JPEG XL Lossless or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG XL using a feature whose pixels are not decoded here (splines, blended frames, floating point samples, HLG), asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, JPEG 2000 Part 2 Lossless or lossy, HTJ2K Lossless, Lossless RPCL or lossy, or JPEG XL Lossless; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jpx` JPEG 2000 Part 2 Lossless, `image/jphc` HTJ2K Lossless, `image/jxl` JPEG XL Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for lossy JPEG XL (`.111`, `.112`, which are not encoded), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
 | STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond | Metadata with separate bulk data (415). A part that is not a DICOM file has no UID to be listed under, and shows in the status alone |
 
@@ -703,6 +676,20 @@ The declaration is written only when every text value in scope really is UTF-8.
 If a value did not decode, the file's own Specific Character Set is kept and a
 warning says why: a data set that is wrong is better than one that says it is
 right.
+
+Bytes the declared set cannot decode follow the reading validation mode
+(package `config`): under WARN, the default, the value is decoded with U+FFFD
+in their place and a warning is logged; under RAISE, decoding the value is an
+error, and a file read that way keeps that value as stored, with its own
+Specific Character Set and a warning on `DICOMFile.Warnings`. Text the declared
+set cannot encode follows the writing validation mode in the same way: under
+WARN it is written as UTF-8 with a warning, under RAISE it is an error. Both
+accept the defined terms of PS3.3 C.12.1.1.2 (`ISO_IR 100`, `ISO 2022 IR 87`)
+as well as the names `ConvertEncodings` returns.
+
+Under `ISO 2022 IR 13\ISO 2022 IR 87`, Kanji and full-width kana are written as
+JIS X 0208 inside an `ESC $ B` run that returns with `ESC ( J`, as in PS3.5
+H.3.1; `ISO_IR 13` alone is written as Shift_JIS, which is what it means.
 
 Over 30 encodings are supported: the single-byte ISO_IR sets, and ISO 2022
 escape sequences for Japanese, Chinese and Korean. Measured against pydicom's
@@ -1458,7 +1445,9 @@ models the service: `StorageHandler`, `FindHandler`, `WorklistHandler`,
 Unified Procedure Step covers the **Push** and **Watch** SOP classes.
 
 Push is N-CREATE, N-SET, N-GET, and N-ACTION for changing state and requesting
-cancellation. `UPSHandler` enforces the transition table in PS3.4 CC.1.1 and the
+cancellation. An N-GET returns the attributes its Attribute Identifier List
+names (with Specific Character Set), or every attribute when the list is empty
+(PS3.7 10.1.2.1.4). `UPSHandler` enforces the transition table in PS3.4 CC.1.1 and the
 Transaction UID that stops two performers claiming one step, over a `UPSStore`
 the caller supplies.
 

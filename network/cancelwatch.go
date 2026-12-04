@@ -338,7 +338,7 @@ func (s *SCP) streamCFindResponses(ctx context.Context, assoc *Association, stre
 		return StatusUnableToProcess, ""
 	}
 	if handlerErr != nil && !watcher.wasCanceled() {
-		s.log().Error("streaming C-FIND handler failed: %v", handlerErr)
+		s.logHandlerError(handlerErr, "streaming C-FIND handler failed: %v", handlerErr)
 		return statusOf(handlerErr)
 	}
 

@@ -107,7 +107,9 @@ var ErrStoreStreamTooLarge = errors.New("network: the data set to transcode is l
 // The returned status is the peer's, for success (0x0000), warning (0xB000,
 // 0xB006, 0xB007) and failure alike: a peer that refused the instance has
 // answered, and has not failed as a transport, so the caller decides what each
-// status means. The error is non-nil only when no status was obtained: there
+// status means. Store, by contrast, returns a *DIMSEError for every status but
+// 0x0000 and 0x0001, the warnings included. The error is non-nil only when no
+// status was obtained: there
 // was no usable presentation context, the association is not up, the
 // connection or the protocol failed, ctx ended, or the reader failed.
 //

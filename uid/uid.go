@@ -40,9 +40,15 @@ func (u UID) IsEmpty() bool {
 	return u.value == ""
 }
 
-// IsValid validates the UID format as dotted decimal.
+// maxLength is the most characters a UID may have (PS3.5 9.1).
+const maxLength = 64
+
+// IsValid reports whether the UID is well formed as PS3.5 9.1 defines it:
+// dotted decimal with at least two components, no component empty or
+// beginning with a zero unless it is the single digit "0", and at most 64
+// characters.
 func (u UID) IsValid() bool {
-	if u.value == "" {
+	if u.value == "" || len(u.value) > maxLength {
 		return false
 	}
 	parts := strings.Split(u.value, ".")
@@ -50,7 +56,7 @@ func (u UID) IsValid() bool {
 		return false
 	}
 	for _, part := range parts {
-		if part == "" {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
 			return false
 		}
 		// Check if all characters are digits

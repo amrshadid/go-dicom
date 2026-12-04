@@ -78,7 +78,7 @@ func (s *SCP) streamGetSubOperations(ctx context.Context, assoc *Association, st
 	case canceled.wasSet():
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
-		s.log().Error("streaming C-GET handler failed: %v", handlerErr)
+		s.logHandlerError(handlerErr, "streaming C-GET handler failed: %v", handlerErr)
 		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
 		status = finalSubOperationStatus(counts)
@@ -173,7 +173,7 @@ func (s *SCP) streamMoveSubOperations(ctx context.Context, assoc *Association, s
 	case watcher != nil && watcher.wasCanceled():
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
-		s.log().Error("streaming C-MOVE handler failed: %v", handlerErr)
+		s.logHandlerError(handlerErr, "streaming C-MOVE handler failed: %v", handlerErr)
 		status, counts.comment = statusOf(handlerErr)
 	case counts.failed > 0:
 		status = finalSubOperationStatus(counts)

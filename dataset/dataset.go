@@ -511,26 +511,46 @@ func (ds *Dataset) GetValue(t tag.Tag) []byte {
 }
 
 // SetValue sets the raw value bytes for a tag.
-// Creates a new element if it doesn't exist.
+//
+// An element that is already there keeps its VR; only its value changes. A
+// new element takes the VR the dictionary gives the tag, settled as ResolveVR
+// settles it ("US or SS" by Pixel Representation, Pixel Data by Bits
+// Allocated). A tag the dictionary does not know is created as OB.
 func (ds *Dataset) SetValue(t tag.Tag, value []byte) error {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-
 	tagVal := uint32(t)
-	elem, exists := ds.elements[tagVal]
-
-	if exists {
-		elem.SetValue(copyBytes(value))
-	} else {
-		// Create new element with OB VR (generic)
-		elem := dataelem.NewDataElement(t, dataelem.OB, copyBytes(value))
-		if _, exists := ds.elements[tagVal]; !exists {
-			ds.order = append(ds.order, tagVal)
-		}
-		ds.elements[tagVal] = elem
+	if ds.setExisting(tagVal, value) {
+		return nil
 	}
 
+	// The VR is settled before the write lock is taken: ResolveVR reads the
+	// data set (Pixel Representation, Bits Allocated) through its own locks.
+	vr := dataelem.OB
+	if t.GetVR() != "" {
+		vr = ds.ResolveVR(t, dataelem.NewDataElement(t, "", nil))
+	}
+
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if elem, exists := ds.elements[tagVal]; exists {
+		// Added by someone else since the check above: keep its VR.
+		elem.SetValue(copyBytes(value))
+		return nil
+	}
+	ds.order = append(ds.order, tagVal)
+	ds.elements[tagVal] = dataelem.NewDataElement(t, vr, copyBytes(value))
 	return nil
+}
+
+// setExisting sets the value of the element at tagVal when there is one, and
+// reports whether there was.
+func (ds *Dataset) setExisting(tagVal uint32, value []byte) bool {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	elem, exists := ds.elements[tagVal]
+	if exists {
+		elem.SetValue(copyBytes(value))
+	}
+	return exists
 }
 
 // UpdateElement updates only the value of an existing element.

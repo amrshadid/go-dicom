@@ -334,6 +334,15 @@ func (s *SCU) Echo(ctx context.Context) error {
 }
 
 // Store sends a DICOM dataset to the SCP using C-STORE.
+//
+// It returns nil for status 0x0000 (Success) and for 0x0001 (StatusWarning).
+// Every other status returns a *DIMSEError whose Status is the peer's, the
+// storage warnings 0xB000 (Coercion of Data Elements), 0xB006 (Elements
+// Discarded) and 0xB007 (Data Set Does Not Match SOP Class) included, though
+// with a warning the peer has stored the instance (PS3.4 B.2.3). A caller that
+// treats a warning as stored checks the error's Status with errors.As. Store
+// differs here from StoreStream, which returns every status the peer gave,
+// warnings and failures alike, with a nil error.
 func (s *SCU) Store(ctx context.Context, ds *dataset.Dataset) error {
 	release, err := s.beginOperation(ctx)
 	if err != nil {
@@ -636,6 +645,14 @@ func (s *SCU) receiveFindResults(ctx context.Context, assoc *Association, messag
 }
 
 // Move performs a C-MOVE request.
+//
+// It returns nil when the final status is 0x0000 (Success) or 0x0001
+// (StatusWarning). Every other final status returns a *DIMSEError whose
+// Status is the peer's, 0xB000 included, which the peer sends when some
+// sub-operations failed or warned and others succeeded (PS3.4 C.4.2.1.5):
+// those that succeeded did reach the destination. Move differs here from Get,
+// which returns nil for 0xB000. MoveWithSOPClass returns the final response,
+// with its counts, whatever its status.
 func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestination string) error {
 	release, err := s.beginExclusiveOperation(ctx)
 	if err != nil {
@@ -730,6 +747,13 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 }
 
 // Get performs a C-GET request (retrieve objects on the same association).
+//
+// It returns nil when the final status is 0x0000 (Success), 0x0001
+// (StatusWarning) or 0xB000 (StatusGetWarningPartial: some sub-operations
+// failed or warned and others succeeded, PS3.4 C.4.3.1.4). Every other final
+// status returns a *DIMSEError whose Status is the peer's. Get differs here
+// from Move, which returns an error for 0xB000. GetWithSOPClass returns the final
+// response, with its counts, whatever its status.
 func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 	release, err := s.beginExclusiveOperation(ctx)
 	if err != nil {
@@ -948,6 +972,24 @@ func (s *SCU) Cancel(ctx context.Context, messageID uint16) error {
 	return s.sendCancel(ctx, assoc, messageID, pcID.(byte))
 }
 
+// encodeNRequest encodes an N-service request's command and, when ds is not
+// nil, its data set in the syntax negotiated for pcID. Both are encoded before
+// anything is sent, so a data set that cannot be encoded is returned as an
+// error and the peer is sent no command it would wait on the data set for.
+func encodeNRequest(assoc *Association, pcID byte, cmdDS, ds *dataset.Dataset, name string) (cmdBytes, dataBytes []byte, err error) {
+	cmdBytes, err = EncodeCommandDataset(cmdDS)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to encode %s: %w", name, err)
+	}
+	if ds != nil {
+		dataBytes, err = EncodeDataset(ds, assoc.TransferSyntaxFor(pcID))
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to encode the %s data set: %w", name, err)
+		}
+	}
+	return cmdBytes, dataBytes, nil
+}
+
 // NEventReport sends an N-EVENT-REPORT-RQ.
 func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID string, eventTypeID uint16, ds *dataset.Dataset) (*NEventReportResponse, error) {
 	release, err := s.beginOperation(ctx)
@@ -969,12 +1011,14 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 	hasDS := ds != nil
 	messageID := s.nextMessageID()
 	cmdDS := BuildNEventReportRQ(messageID, sopClassUID, sopInstanceUID, eventTypeID, hasDS)
-	cmdBytes, _ := EncodeCommandDataset(cmdDS)
+	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-EVENT-REPORT-RQ")
+	if err != nil {
+		return nil, err
+	}
 	if err := assoc.SendPData(ctx, pcID, cmdBytes, true); err != nil {
 		return nil, err
 	}
 	if hasDS {
-		dataBytes, _ := EncodeDataset(ds, assoc.TransferSyntaxFor(pcID))
 		if err := assoc.SendPData(ctx, pcID, dataBytes, false); err != nil {
 			return nil, err
 		}
@@ -1077,11 +1121,13 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 
 	messageID := s.nextMessageID()
 	cmdDS := BuildNSetRQ(messageID, sopClassUID, sopInstanceUID)
-	cmdBytes, _ := EncodeCommandDataset(cmdDS)
+	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-SET-RQ")
+	if err != nil {
+		return nil, err
+	}
 	if err := assoc.SendPData(ctx, pcID, cmdBytes, true); err != nil {
 		return nil, err
 	}
-	dataBytes, _ := EncodeDataset(ds, assoc.TransferSyntaxFor(pcID))
 	if err := assoc.SendPData(ctx, pcID, dataBytes, false); err != nil {
 		return nil, err
 	}
@@ -1123,12 +1169,14 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 	hasDS := ds != nil
 	messageID := s.nextMessageID()
 	cmdDS := BuildNActionRQ(messageID, sopClassUID, sopInstanceUID, actionTypeID, hasDS)
-	cmdBytes, _ := EncodeCommandDataset(cmdDS)
+	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-ACTION-RQ")
+	if err != nil {
+		return nil, err
+	}
 	if err := assoc.SendPData(ctx, pcID, cmdBytes, true); err != nil {
 		return nil, err
 	}
 	if hasDS {
-		dataBytes, _ := EncodeDataset(ds, assoc.TransferSyntaxFor(pcID))
 		if err := assoc.SendPData(ctx, pcID, dataBytes, false); err != nil {
 			return nil, err
 		}
@@ -1172,12 +1220,14 @@ func (s *SCU) NCreate(ctx context.Context, sopClassUID, sopInstanceUID string, d
 	hasDS := ds != nil
 	messageID := s.nextMessageID()
 	cmdDS := BuildNCreateRQ(messageID, sopClassUID, sopInstanceUID, hasDS)
-	cmdBytes, _ := EncodeCommandDataset(cmdDS)
+	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-CREATE-RQ")
+	if err != nil {
+		return nil, err
+	}
 	if err := assoc.SendPData(ctx, pcID, cmdBytes, true); err != nil {
 		return nil, err
 	}
 	if hasDS {
-		dataBytes, _ := EncodeDataset(ds, assoc.TransferSyntaxFor(pcID))
 		if err := assoc.SendPData(ctx, pcID, dataBytes, false); err != nil {
 			return nil, err
 		}
@@ -1222,7 +1272,10 @@ func (s *SCU) NDelete(ctx context.Context, sopClassUID, sopInstanceUID string) (
 	}
 
 	cmdDS := BuildNDeleteRQ(s.nextMessageID(), sopClassUID, sopInstanceUID)
-	cmdBytes, _ := EncodeCommandDataset(cmdDS)
+	cmdBytes, err := EncodeCommandDataset(cmdDS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode N-DELETE-RQ: %w", err)
+	}
 	if err := assoc.SendPData(ctx, pcID, cmdBytes, true); err != nil {
 		return nil, err
 	}

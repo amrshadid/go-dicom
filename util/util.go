@@ -121,27 +121,29 @@ type DatasetInfo struct {
 }
 
 // GetDatasetInfo extracts common clinical information from a dataset.
+// The string fields come without their padding (trailing spaces, or the NUL
+// that pads a UID).
 func GetDatasetInfo(ds *dataset.Dataset) (*DatasetInfo, error) {
 	info := &DatasetInfo{}
 
 	// Patient Name (0010,0010)
 	if elem, ok := ds.Get(tag.New(0x0010, 0x0010)); ok {
-		info.PatientName = extractString(elem.GetValue())
+		info.PatientName = infoString(elem.GetValue())
 	}
 
 	// Patient ID (0010,0020)
 	if elem, ok := ds.Get(tag.New(0x0010, 0x0020)); ok {
-		info.PatientID = extractString(elem.GetValue())
+		info.PatientID = infoString(elem.GetValue())
 	}
 
 	// Study Date (0008,0020)
 	if elem, ok := ds.Get(tag.New(0x0008, 0x0020)); ok {
-		info.StudyDate = extractString(elem.GetValue())
+		info.StudyDate = infoString(elem.GetValue())
 	}
 
 	// Modality (0008,0060)
 	if elem, ok := ds.Get(tag.New(0x0008, 0x0060)); ok {
-		info.Modality = extractString(elem.GetValue())
+		info.Modality = infoString(elem.GetValue())
 	}
 
 	// Series Number (0020,0011)
@@ -156,12 +158,12 @@ func GetDatasetInfo(ds *dataset.Dataset) (*DatasetInfo, error) {
 
 	// SOP Class UID (0008,0016)
 	if elem, ok := ds.Get(tag.New(0x0008, 0x0016)); ok {
-		info.SOPClassUID = extractString(elem.GetValue())
+		info.SOPClassUID = infoString(elem.GetValue())
 	}
 
 	// SOP Instance UID (0008,0018)
 	if elem, ok := ds.Get(tag.New(0x0008, 0x0018)); ok {
-		info.SOPInstanceUID = extractString(elem.GetValue())
+		info.SOPInstanceUID = infoString(elem.GetValue())
 	}
 
 	// Get pixel data info if available
@@ -340,6 +342,13 @@ func fixElementSeparator(elem *dataelem.DataElement, t tag.Tag, invalidSeparator
 }
 
 // ==================== HELPER FUNCTIONS ====================
+
+// infoString is a value as GetDatasetInfo gives it: the text without the
+// padding DICOM adds to reach an even length (a trailing space, or NUL for a
+// UID) and without the leading spaces the attributes it reads ignore.
+func infoString(elem interface{}) string {
+	return strings.TrimLeft(strings.TrimRight(extractString(elem), " \x00"), " ")
+}
 
 func extractString(elem interface{}) string {
 	if elem == nil {

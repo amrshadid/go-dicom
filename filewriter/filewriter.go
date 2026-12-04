@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 
@@ -353,10 +354,74 @@ func (dfw *DCMFileWriter) WriteTag(t tag.Tag) error {
 // using the VR's designated padding character. Padding is applied here rather
 // than left to callers because an odd-length value misaligns every element
 // after it, silently corrupting the file.
-func (dfw *DCMFileWriter) WriteDataElement(elem *DataElement, forceExplicitVR bool) (err error) {
+//
+// Hooks registered with RegisterHook run here, for every element of the data
+// set, those in sequence items too (the file meta group 0002 is not passed to
+// them): PreSerialization hooks before the element is written, and
+// PostSerialization hooks after; see RegisterHook.
+func (dfw *DCMFileWriter) WriteDataElement(elem *DataElement, forceExplicitVR bool) error {
 	if elem == nil {
 		return fmt.Errorf("data element is nil")
 	}
+	if dfw.hookChain == nil || dfw.hookChain.HookCount() == 0 || elem.Tag.Group() == 0x0002 {
+		return dfw.writeDataElement(elem, forceExplicitVR)
+	}
+	written, dropped, err := dfw.runHooks(elem, hooks.PreSerialization)
+	if err != nil || dropped {
+		return err
+	}
+	if err := dfw.writeDataElement(written, forceExplicitVR); err != nil {
+		return err
+	}
+	_, _, err = dfw.runHooks(written, hooks.PostSerialization)
+	return err
+}
+
+// runHooks passes elem through the hooks at level, as a dataelem.DataElement
+// holding its tag, VR and value bytes, and returns the element to write and
+// whether a hook dropped it by returning nil. Only an element written from
+// its Value can be changed: a sequence, a value in the source file or a
+// streamed value is shown to the hooks with no value, and is written as it
+// is unless a hook drops it or fails.
+func (dfw *DCMFileWriter) runHooks(elem *DataElement, level hooks.HookLevel) (*DataElement, bool, error) {
+	if dfw.hookChain.HookCountAtLevel(level) == 0 {
+		return elem, false, nil
+	}
+	plain := elem.VR != "SQ" && elem.Items == nil && elem.InFile == nil && elem.Stream == nil
+	var value interface{}
+	if plain {
+		value = append([]byte(nil), elem.Value...)
+	}
+	result, err := dfw.hookChain.ExecuteHooks(dataelem.NewDataElement(elem.Tag, dataelem.VR(elem.VR), value), level)
+	if err != nil {
+		var dropped interface{ ElementDropped() bool }
+		if errors.As(err, &dropped) && dropped.ElementDropped() {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("element %s: %w", elem.Tag, err)
+	}
+	if !plain || level != hooks.PreSerialization {
+		return elem, false, nil
+	}
+	var b []byte
+	switch v := result.GetValue().(type) {
+	case []byte:
+		b = v
+	case string:
+		b = []byte(v)
+	case nil:
+	default:
+		return nil, false, fmt.Errorf("element %s: a hook returned a value of type %T; the writer takes bytes", elem.Tag, v)
+	}
+	vr := string(result.GetVR())
+	if len(vr) != 2 {
+		vr = elem.VR
+	}
+	return &DataElement{Tag: elem.Tag, VR: vr, Value: b, Length: uint32(len(b))}, false, nil
+}
+
+// writeDataElement is WriteDataElement after the hooks.
+func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bool) (err error) {
 
 	// A sequence is serialized from its items rather than from a byte value.
 	if elem.VR == "SQ" || elem.Items != nil {
@@ -836,6 +901,7 @@ func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitV
 	}
 
 	nested := NewDCMFileWriter(inner)
+	nested.hookChain = dfw.hookChain
 	nested.explicitVR = dfw.explicitVR
 	nested.littleEndian = dfw.littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
@@ -870,6 +936,14 @@ func (dfw *DCMFileWriter) GetPosition() int64 {
 // RegisterHook registers a hook function at the specified processing level.
 // Hooks allow custom processing of data elements before writing.
 // Multiple hooks can be registered at the same level; they execute in order.
+//
+// The writer runs two levels, for each element WriteDataElement writes:
+// PreSerialization before writing it, the element a hook returns being the
+// one written (its VR and value bytes; the tag is kept), and none written when
+// a hook returns nil, as FilteringHookFunc does for an element it drops; and
+// PostSerialization after writing it, for hooks that look, not change. An
+// error from a hook stops the write with it. Hooks at the other levels are
+// held, and not run by the writer.
 func (dfw *DCMFileWriter) RegisterHook(level hooks.HookLevel, fn hooks.AdvancedHookFunc) error {
 	if dfw.hookChain == nil {
 		dfw.hookChain = hooks.NewHookChain()
@@ -907,6 +981,10 @@ func (dfw *DCMFileWriter) Close() error {
 // Helper functions
 
 // ConvertDataElementToRaw converts a DataElement to a RawDataElement for hook processing.
+//
+// Deprecated: nothing runs the raw element callbacks of package hooks, so
+// the result has no use in this library; use RegisterHook to process
+// elements as they are written.
 func ConvertDataElementToRaw(elem *DataElement) (*hooks.RawDataElement, error) {
 	if elem == nil {
 		return nil, fmt.Errorf("data element cannot be nil")
@@ -1051,6 +1129,7 @@ func (dfw *DICOMFileWriter) writeDeflatedDataSet() error {
 	}
 
 	nested := NewDCMFileWriter(filebase.NewFileWriter(&streamSink{w: zw}))
+	nested.hookChain = dfw.writer.hookChain
 	nested.explicitVR = dfw.writer.explicitVR
 	nested.littleEndian = dfw.writer.littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.writer.source, dfw.writer.sourceLittleEndian

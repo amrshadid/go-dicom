@@ -30,7 +30,8 @@ func (ds *Dataset) GetValueByKeyword(keyword string) []byte {
 }
 
 // SetValueByKeyword sets the value for a DICOM keyword.
-// Creates a new element if it doesn't exist.
+// Creates a new element if it doesn't exist, with the dictionary's VR for the
+// keyword (see SetValue); an existing element keeps its VR.
 // Returns an error if the keyword is not found in the dictionary.
 //
 // Example:
@@ -172,7 +173,8 @@ func (ds *Dataset) GetStringByKeyword(keyword string) string {
 }
 
 // SetStringByKeyword sets a string value by keyword.
-// Converts the string to bytes and calls SetValueByKeyword.
+// Converts the string to bytes and calls SetValueByKeyword, so a new element
+// takes the dictionary's VR for the keyword.
 //
 // Example:
 //

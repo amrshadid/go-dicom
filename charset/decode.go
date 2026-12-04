@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/errors"
@@ -30,6 +31,7 @@ func DecodeBytesWithContext(ctx context.Context, value []byte, encodings []strin
 	if len(encodings) == 0 {
 		encodings = []string{DefaultEncoding}
 	}
+	encodings = goEncodingNames(encodings)
 
 	validationMode := config.ReadingValidationModeFromContext(ctx)
 
@@ -53,8 +55,32 @@ func decodeSimple(ctx context.Context, value []byte, encoding string, validation
 	if err != nil {
 		return handleDecodingError(ctx, encoding, value, err.Error(), validationMode)
 	}
+	if substituted(result, value, encoding) {
+		return handleDecodingError(ctx, encoding, value, "bytes the encoding does not define were read as U+FFFD", validationMode)
+	}
 
 	return string(result), nil
+}
+
+// substituted reports whether the decoder put U+FFFD in place of bytes it
+// could not decode. The decoders here do that rather than return an error, so
+// without this check an undecodable value was read without a word under every
+// validation mode.
+//
+// A U+FFFD can also be in the text itself (EF BF BD in UTF-8, a four-byte
+// sequence in GB18030), so one is taken as substituted only when the decoded
+// text does not encode back to the bytes it came from. The check runs only
+// when the result holds a U+FFFD.
+func substituted(decoded, value []byte, encoding string) bool {
+	if !bytes.ContainsRune(decoded, utf8.RuneError) {
+		return false
+	}
+	encoder := getEncoder(encoding)
+	if encoder == nil {
+		return true
+	}
+	back, err := encoder.Bytes(decoded)
+	return err != nil || !bytes.Equal(back, value)
 }
 
 // decodeWithEscapeSequences decodes data containing ISO 2022 escape sequences.

@@ -58,6 +58,30 @@ func TestUIDIsValid(t *testing.T) {
 	}
 }
 
+// TestUIDIsValidFollowsPS35 checks the two rules of PS3.5 9.1 the format check
+// used to skip: a component other than "0" does not begin with a zero, and a
+// UID is at most 64 characters.
+func TestUIDIsValidFollowsPS35(t *testing.T) {
+	sixtyFour := "1.2." + strings.Repeat("3", 60)
+	for _, tc := range []struct {
+		uid  string
+		want bool
+	}{
+		{"1.2.0.3", true},
+		{"0.0", true},
+		{"1.2.03", false},
+		{"1.02.3", false},
+		{"01.2.3", false},
+		{"1.2.00", false},
+		{sixtyFour, true},
+		{sixtyFour + "3", false},
+	} {
+		if got := uid.New(tc.uid).IsValid(); got != tc.want {
+			t.Errorf("IsValid(%q) (%d characters) = %v, want %v", tc.uid, len(tc.uid), got, tc.want)
+		}
+	}
+}
+
 // TestUIDEquals tests UID equality.
 func TestUIDEquals(t *testing.T) {
 	u1 := uid.New("1.2.840.10008.1.1")

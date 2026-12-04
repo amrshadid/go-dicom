@@ -16,12 +16,21 @@ func ConvertEncodings(values []string) ([]string, error) {
 
 // ConvertEncodingsWithContext converts DICOM Specific Character Set values to Go encoding names with context support.
 func ConvertEncodingsWithContext(ctx context.Context, values []string) ([]string, error) {
+	encodings, _, err := convertEncodingsWithTerms(ctx, values)
+	return encodings, err
+}
+
+// convertEncodingsWithTerms is ConvertEncodingsWithContext, also giving for
+// each encoding the defined term it stands for: the value itself, its
+// corrected spelling, or "" (the default repertoire) for a term this build
+// does not know and replaced with the default.
+func convertEncodingsWithTerms(ctx context.Context, values []string) ([]string, []string, error) {
 	if len(values) == 0 {
-		return []string{DefaultEncoding}, nil
+		return []string{DefaultEncoding}, []string{""}, nil
 	}
 
 	if len(values) == 1 && strings.TrimSpace(values[0]) == "" {
-		return []string{DefaultEncoding}, nil
+		return []string{DefaultEncoding}, []string{""}, nil
 	}
 
 	validationMode := config.ReadingValidationModeFromContext(ctx)
@@ -46,7 +55,7 @@ func ConvertEncodingsWithContext(ctx context.Context, values []string) ([]string
 
 		encoding, err := convertSingleEncoding(ctx, val, validationMode)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		encodings = append(encodings, encoding)
@@ -54,15 +63,50 @@ func ConvertEncodingsWithContext(ctx context.Context, values []string) ([]string
 	}
 
 	if len(encodings) == 0 {
-		return []string{DefaultEncoding}, nil
+		return []string{DefaultEncoding}, []string{""}, nil
 	}
 
-	encodings, err := validateStandAloneEncodings(ctx, used, encodings, validationMode)
+	kept, err := validateStandAloneEncodings(ctx, used, encodings, validationMode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return encodings, nil
+	terms := make([]string, len(used))
+	for i, val := range used {
+		terms[i] = definedTerm(val)
+	}
+	if len(kept) < len(encodings) {
+		// The same terms validateStandAloneEncodings dropped.
+		if IsStandAloneEncoding(used[0]) {
+			terms = terms[:1]
+		} else {
+			for i := 1; i < len(used); i++ {
+				if IsStandAloneEncoding(used[i]) {
+					terms = append(terms[:i:i], terms[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+
+	return kept, terms, nil
+}
+
+// definedTerm is the defined term a Specific Character Set value is read as:
+// the value when it is one, its corrected spelling when it is a known
+// misspelling, the term for a Go encoding name, and otherwise "" (the default
+// repertoire), which is what an unknown value is replaced with.
+func definedTerm(value string) string {
+	if GetEncodingInfo(value) != nil {
+		return value
+	}
+	if corrected, encoding := attemptMisspellingCorrection(value); encoding != "" {
+		return corrected
+	}
+	if GetEncodingInfoByGoName(value) != nil {
+		return GoToDicomEncoding(value)
+	}
+	return ""
 }
 
 // convertSingleEncoding converts a single DICOM encoding value to a Go encoding name.
@@ -215,4 +259,33 @@ func isValidGoEncoding(name string) bool {
 // a file read from an untrusted source puts whatever it likes there.
 func logWarning(ctx context.Context, msg string) {
 	config.LoggerFromContext(ctx).Warn(msg, "module", "charset")
+}
+
+// goEncodingNames returns encodings with every Specific Character Set defined
+// term ("ISO_IR 100", "ISO 2022 IR 87", "" for the default repertoire)
+// replaced by the name ConvertEncodings gives it. Names that are already Go
+// names, and anything not known, are left as they are. The slice is copied
+// only when something changes.
+//
+// EncodeString and DecodeBytes are documented as taking ConvertEncodings'
+// output, but a caller handing them the attribute's own values is an easy
+// mistake, and it used to fail quietly: the value was written as UTF-8 with
+// only a log line.
+func goEncodingNames(encodings []string) []string {
+	var out []string
+	for i, name := range encodings {
+		goName := DicomToGoEncoding(strings.TrimSpace(name))
+		if goName == "" || goName == name {
+			continue
+		}
+		if out == nil {
+			out = make([]string, len(encodings))
+			copy(out, encodings)
+		}
+		out[i] = goName
+	}
+	if out == nil {
+		return encodings
+	}
+	return out
 }

@@ -255,7 +255,7 @@ func (s *SCP) handleCStoreStream(ctx context.Context, assoc *Association, stream
 	if err == nil && resp != nil {
 		status = resp.Status
 	} else if err != nil {
-		s.log().Error("C-STORE handler failed for %s: %v", req.AffectedSOPInstance, err)
+		s.logHandlerError(err, "C-STORE handler failed for %s: %v", req.AffectedSOPInstance, err)
 	}
 	s.sendCStoreRSP(ctx, assoc, ctxID, req, status)
 }

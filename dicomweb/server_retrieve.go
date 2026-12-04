@@ -411,6 +411,9 @@ func (s *Server) instanceMetadata(r *http.Request, uid string) (map[string]datas
 	if err != nil {
 		return nil, err
 	}
+	// Data Set Trailing Padding fills the file and is no attribute of the
+	// instance (PS3.10 7.2).
+	delete(described, "FFFCFFFC")
 	// The instance's own resource, by the UIDs it holds, which are the ones
 	// the archive found it by.
 	base := retrieveURL(serviceRoot(r), ds, levelInstance)

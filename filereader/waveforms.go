@@ -4,8 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
@@ -13,27 +11,19 @@ import (
 // WaveformSequenceTag is the DICOM tag (5400,0100) that contains waveform data.
 const WaveformSequenceTag = tag.Tag(0x54000100)
 
-// GetWaveforms extracts waveform groups from the DICOM file.
+// GetWaveforms extracts waveform groups from the DICOM file: each item of
+// its Waveform Sequence, read as dataelem's WaveformSequenceToGroups reads
+// it. The file's data set holds values little endian whatever its transfer
+// syntax, so they are read so.
 func (df *DICOMFile) GetWaveforms() ([]*waveforms.WaveformGroup, error) {
-	var byteOrder binary.ByteOrder
-	if df.IsLittleEndian {
-		byteOrder = binary.LittleEndian
-	} else {
-		byteOrder = binary.BigEndian
+	if !df.HasWaveforms() {
+		return []*waveforms.WaveformGroup{}, nil
 	}
-
-	for _, elem := range df.DataElements {
-		if elem.Tag == WaveformSequenceTag {
-			de, err := df.convertToDataElement(elem)
-			if err != nil {
-				return nil, fmt.Errorf("failed to convert waveform sequence: %w", err)
-			}
-
-			return de.WaveformSequenceToGroups(byteOrder)
-		}
+	ds := df.GetDataset()
+	if ds == nil {
+		return nil, fmt.Errorf("the file has no data set to read waveforms from")
 	}
-
-	return []*waveforms.WaveformGroup{}, nil
+	return ds.GetWaveforms(binary.LittleEndian)
 }
 
 // HasWaveforms checks if the DICOM file contains waveform data.
@@ -87,37 +77,4 @@ func (df *DICOMFile) GetWaveformSummary() string {
 	}
 
 	return summary
-}
-
-// convertToDataElement converts a DataElementValue to dataelem.DataElement.
-// This is used internally when accessing waveform sequence data.
-func (df *DICOMFile) convertToDataElement(dev *DataElementValue) (*dataelem.DataElement, error) {
-	if dev == nil {
-		return nil, fmt.Errorf("data element value is nil")
-	}
-
-	if dev.VR == "SQ" {
-		seq, err := df.parseSequenceValue(dev)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse sequence: %w", err)
-		}
-
-		de := dataelem.NewDataElement(uint32(dev.Tag), dataelem.SQ, seq)
-		return de, nil
-	}
-
-	vrType := dataelem.VR(dev.VR)
-	de := dataelem.NewDataElement(uint32(dev.Tag), vrType, dev.Value)
-	return de, nil
-}
-
-// parseSequenceValue parses a sequence from a DataElementValue.
-// Currently, this returns an empty sequence as a placeholder for future implementation.
-func (df *DICOMFile) parseSequenceValue(dev *DataElementValue) (*sequence.Sequence, error) {
-	if dev.VR != "SQ" {
-		return nil, fmt.Errorf("element is not a sequence")
-	}
-
-	seq := sequence.New()
-	return seq, nil
 }

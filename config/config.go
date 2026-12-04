@@ -12,34 +12,53 @@ import (
 type Settings struct {
 	mu sync.RWMutex
 
-	// Data type preferences
-	UseDSDecimal       bool // Use Decimal for DS (decimal string) values instead of float64
-	UseDSNumpy         bool // Use numpy arrays for multi-valued DS
-	UseISNumpy         bool // Use numpy arrays for multi-valued IS (integer string)
-	AllowDSFloat       bool // Allow float initialization of DSdecimal
-	DatetimeConversion bool // Auto-convert DA/DT/TM to Go time.Time
+	// Deprecated: nothing in the library reads UseDSDecimal; setting it
+	// changes no behavior. DS values are returned as written.
+	UseDSDecimal bool
+	// Deprecated: nothing in the library reads UseDSNumpy.
+	UseDSNumpy bool
+	// Deprecated: nothing in the library reads UseISNumpy.
+	UseISNumpy bool
+	// Deprecated: nothing in the library reads AllowDSFloat.
+	AllowDSFloat bool
+	// Deprecated: nothing in the library reads DatetimeConversion; DA, DT
+	// and TM values are returned as written. Parse them with valuerep.
+	DatetimeConversion bool
 
-	// Validation settings
-	ReadingValidationMode ValidationMode // Validation level when reading files
-	WritingValidationMode ValidationMode // Validation level when writing files
+	// ReadingValidationMode decides what is done with text a character set
+	// cannot decode while reading: IGNORE, WARN (log) or RAISE (error).
+	ReadingValidationMode ValidationMode
+	// WritingValidationMode decides what is done with text a character set
+	// cannot encode while writing: IGNORE, WARN (log) or RAISE (error).
+	WritingValidationMode ValidationMode
 
-	// Behavior flags
-	ShowFileMeta           bool // Include file meta in string output
-	ReplaceUNWithKnownVR   bool // Replace UN VR with correct VR if known
-	ConvertWrongLengthToUN bool // Convert invalid lengths to UN VR
-	InferSQForUNVR         bool // Infer Sequence VR for UN VR
+	// Deprecated: nothing in the library reads ShowFileMeta.
+	ShowFileMeta bool
+	// Deprecated: nothing in the library reads ReplaceUNWithKnownVR.
+	ReplaceUNWithKnownVR bool
+	// Deprecated: nothing in the library reads ConvertWrongLengthToUN.
+	ConvertWrongLengthToUN bool
+	// Deprecated: nothing in the library reads InferSQForUNVR; the reader
+	// decides how to read a UN element by its own rules.
+	InferSQForUNVR bool
 
-	// Dataset behavior modes
-	InvalidKeywordBehavior BehaviorMode // How to handle invalid element keywords (default: WARN)
-	InvalidKeyBehavior     BehaviorMode // How to handle invalid keys in 'contains' checks (default: WARN)
+	// Deprecated: nothing in the library reads InvalidKeywordBehavior; an
+	// unknown keyword is an error from the call that was given it.
+	InvalidKeywordBehavior BehaviorMode
+	// Deprecated: nothing in the library reads InvalidKeyBehavior.
+	InvalidKeyBehavior BehaviorMode
 
-	// Advanced VR handling flags
-	AssumeImplicitVRSwitch bool // Assume file switched to implicit VR on invalid explicit VR (default: true)
-	UseNoneAsEmptyTextVR   bool // Use nil vs empty string for empty text VR values (default: false)
-	ApplyJ2KCorrections    bool // Apply JPEG 2000 corrections from embedded metadata (default: true)
+	// Deprecated: nothing in the library reads AssumeImplicitVRSwitch.
+	AssumeImplicitVRSwitch bool
+	// Deprecated: only dataelem.ShouldUseNoneAsEmptyTextVR reads
+	// UseNoneAsEmptyTextVR, and nothing calls it.
+	UseNoneAsEmptyTextVR bool
+	// Deprecated: only dataelem.ShouldApplyJ2KCorrections reads
+	// ApplyJ2KCorrections, and nothing calls it.
+	ApplyJ2KCorrections bool
 
-	// I/O settings
-	BufferedReadSize int // Size for buffered reads (default 8192)
+	// Deprecated: nothing in the library reads BufferedReadSize.
+	BufferedReadSize int
 }
 
 var (
@@ -123,6 +142,8 @@ func (s *Settings) GetWritingValidationMode() ValidationMode {
 }
 
 // SetUseDSDecimal sets whether to use Decimal for DS values.
+//
+// Deprecated: nothing in the library reads UseDSDecimal; see [Settings].
 func (s *Settings) SetUseDSDecimal(use bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -130,6 +151,8 @@ func (s *Settings) SetUseDSDecimal(use bool) {
 }
 
 // GetUseDSDecimal gets whether to use Decimal for DS values.
+//
+// Deprecated: nothing in the library reads UseDSDecimal; see [Settings].
 func (s *Settings) GetUseDSDecimal() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -137,6 +160,8 @@ func (s *Settings) GetUseDSDecimal() bool {
 }
 
 // SetDatetimeConversion sets whether to auto-convert DA/DT/TM to time.Time.
+//
+// Deprecated: nothing in the library reads DatetimeConversion; see [Settings].
 func (s *Settings) SetDatetimeConversion(convert bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,6 +169,8 @@ func (s *Settings) SetDatetimeConversion(convert bool) {
 }
 
 // GetDatetimeConversion gets whether to auto-convert DA/DT/TM to time.Time.
+//
+// Deprecated: nothing in the library reads DatetimeConversion; see [Settings].
 func (s *Settings) GetDatetimeConversion() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -151,6 +178,8 @@ func (s *Settings) GetDatetimeConversion() bool {
 }
 
 // SetShowFileMeta sets whether to include file meta in string output.
+//
+// Deprecated: nothing in the library reads ShowFileMeta; see [Settings].
 func (s *Settings) SetShowFileMeta(show bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,6 +187,8 @@ func (s *Settings) SetShowFileMeta(show bool) {
 }
 
 // GetShowFileMeta gets whether to include file meta in string output.
+//
+// Deprecated: nothing in the library reads ShowFileMeta; see [Settings].
 func (s *Settings) GetShowFileMeta() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -165,6 +196,8 @@ func (s *Settings) GetShowFileMeta() bool {
 }
 
 // SetBufferedReadSize sets the buffer size for buffered reads.
+//
+// Deprecated: nothing in the library reads BufferedReadSize; see [Settings].
 func (s *Settings) SetBufferedReadSize(size int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,6 +207,8 @@ func (s *Settings) SetBufferedReadSize(size int) {
 }
 
 // GetBufferedReadSize gets the buffer size for buffered reads.
+//
+// Deprecated: nothing in the library reads BufferedReadSize; see [Settings].
 func (s *Settings) GetBufferedReadSize() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -181,6 +216,8 @@ func (s *Settings) GetBufferedReadSize() int {
 }
 
 // SetReplaceUNWithKnownVR sets whether to replace UN with known VR.
+//
+// Deprecated: nothing in the library reads ReplaceUNWithKnownVR; see [Settings].
 func (s *Settings) SetReplaceUNWithKnownVR(replace bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -188,6 +225,8 @@ func (s *Settings) SetReplaceUNWithKnownVR(replace bool) {
 }
 
 // GetReplaceUNWithKnownVR gets whether to replace UN with known VR.
+//
+// Deprecated: nothing in the library reads ReplaceUNWithKnownVR; see [Settings].
 func (s *Settings) GetReplaceUNWithKnownVR() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -195,6 +234,8 @@ func (s *Settings) GetReplaceUNWithKnownVR() bool {
 }
 
 // SetInferSQForUNVR sets whether to infer SQ for UN VR.
+//
+// Deprecated: nothing in the library reads InferSQForUNVR; see [Settings].
 func (s *Settings) SetInferSQForUNVR(infer bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,6 +243,8 @@ func (s *Settings) SetInferSQForUNVR(infer bool) {
 }
 
 // GetInferSQForUNVR gets whether to infer SQ for UN VR.
+//
+// Deprecated: nothing in the library reads InferSQForUNVR; see [Settings].
 func (s *Settings) GetInferSQForUNVR() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -209,6 +252,8 @@ func (s *Settings) GetInferSQForUNVR() bool {
 }
 
 // SetInvalidKeywordBehavior sets the behavior for invalid element keywords.
+//
+// Deprecated: nothing in the library reads InvalidKeywordBehavior; see [Settings].
 func (s *Settings) SetInvalidKeywordBehavior(mode BehaviorMode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,6 +261,8 @@ func (s *Settings) SetInvalidKeywordBehavior(mode BehaviorMode) {
 }
 
 // GetInvalidKeywordBehavior gets the behavior for invalid element keywords.
+//
+// Deprecated: nothing in the library reads InvalidKeywordBehavior; see [Settings].
 func (s *Settings) GetInvalidKeywordBehavior() BehaviorMode {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -223,6 +270,8 @@ func (s *Settings) GetInvalidKeywordBehavior() BehaviorMode {
 }
 
 // SetInvalidKeyBehavior sets the behavior for invalid keys in contains checks.
+//
+// Deprecated: nothing in the library reads InvalidKeyBehavior; see [Settings].
 func (s *Settings) SetInvalidKeyBehavior(mode BehaviorMode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -230,6 +279,8 @@ func (s *Settings) SetInvalidKeyBehavior(mode BehaviorMode) {
 }
 
 // GetInvalidKeyBehavior gets the behavior for invalid keys in contains checks.
+//
+// Deprecated: nothing in the library reads InvalidKeyBehavior; see [Settings].
 func (s *Settings) GetInvalidKeyBehavior() BehaviorMode {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -237,6 +288,8 @@ func (s *Settings) GetInvalidKeyBehavior() BehaviorMode {
 }
 
 // SetAssumeImplicitVRSwitch sets whether to assume implicit VR on invalid explicit VR.
+//
+// Deprecated: nothing in the library reads AssumeImplicitVRSwitch; see [Settings].
 func (s *Settings) SetAssumeImplicitVRSwitch(assume bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -244,6 +297,8 @@ func (s *Settings) SetAssumeImplicitVRSwitch(assume bool) {
 }
 
 // GetAssumeImplicitVRSwitch gets whether to assume implicit VR on invalid explicit VR.
+//
+// Deprecated: nothing in the library reads AssumeImplicitVRSwitch; see [Settings].
 func (s *Settings) GetAssumeImplicitVRSwitch() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -251,6 +306,8 @@ func (s *Settings) GetAssumeImplicitVRSwitch() bool {
 }
 
 // SetUseNoneAsEmptyTextVR sets whether to use nil vs empty string for empty text VR.
+//
+// Deprecated: only dataelem.ShouldUseNoneAsEmptyTextVR reads this, and nothing calls it; see [Settings].
 func (s *Settings) SetUseNoneAsEmptyTextVR(useNone bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,6 +315,8 @@ func (s *Settings) SetUseNoneAsEmptyTextVR(useNone bool) {
 }
 
 // GetUseNoneAsEmptyTextVR gets whether to use nil vs empty string for empty text VR.
+//
+// Deprecated: only dataelem.ShouldUseNoneAsEmptyTextVR reads this, and nothing calls it; see [Settings].
 func (s *Settings) GetUseNoneAsEmptyTextVR() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -265,6 +324,8 @@ func (s *Settings) GetUseNoneAsEmptyTextVR() bool {
 }
 
 // SetApplyJ2KCorrections sets whether to apply JPEG 2000 corrections.
+//
+// Deprecated: only dataelem.ShouldApplyJ2KCorrections reads this, and nothing calls it; see [Settings].
 func (s *Settings) SetApplyJ2KCorrections(apply bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -272,6 +333,8 @@ func (s *Settings) SetApplyJ2KCorrections(apply bool) {
 }
 
 // GetApplyJ2KCorrections gets whether to apply JPEG 2000 corrections.
+//
+// Deprecated: only dataelem.ShouldApplyJ2KCorrections reads this, and nothing calls it; see [Settings].
 func (s *Settings) GetApplyJ2KCorrections() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

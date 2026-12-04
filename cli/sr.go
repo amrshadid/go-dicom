@@ -18,6 +18,7 @@ import (
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/sr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // srSchemaVersion is the version of the document `sr --json` prints. It goes
@@ -661,9 +662,18 @@ var srClassNames = map[string]string{
 	"1.2.840.10008.5.1.4.1.1.9.2.1": "Hemodynamic Waveform",
 }
 
-// srClassName is the name of a SOP class, empty when it is not known.
-func srClassName(uid string) string {
-	return srClassNames[uid]
+// srClassName is the name of a SOP class, empty when it is not known: the
+// short name of the table above, or else the UID registry's name without its
+// " Storage", so that a class the table leaves out, such as Segmentation
+// Storage, is named all the same.
+func srClassName(classUID string) string {
+	if name, ok := srClassNames[classUID]; ok {
+		return name
+	}
+	if info := uid.GetUIDInfo(classUID); info != nil && info.Type == "SOPClass" {
+		return strings.TrimSuffix(info.Name, " Storage")
+	}
+	return ""
 }
 
 // writeText prints the document as an indented outline.
@@ -1047,9 +1057,10 @@ DESCRIPTION:
 OPTIONS:
   -h, --help    Show help for this command
   --json        Print the report as JSON, with "schemaVersion" 1: the header,
-                and the tree as nested "content" items with their position,
-                relationship, value type, concept name and the value in a
-                field of its own kind. A field is present only where the
+                and the tree from its root item, "content", each item with
+                its position, relationship, value type, concept name, the
+                value in a field of its own kind, and the items beneath it
+                in "children". A field is present only where the
                 document has it: "verifyingObservers" and
                 "predecessorDocuments" in the header, "template" on an item,
                 "realWorldValueMappings" in an image reference. They were

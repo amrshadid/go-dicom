@@ -30,7 +30,7 @@ func GetExternalRegistry() *ExternalDecoderRegistry {
 }
 
 // initializeExternalDecoders seeds the registry with the decoders this package
-// implements, so that JPEG-LS, lossless JPEG and JPEG 2000 pixel data decodes
+// implements, so that JPEG-LS, lossless JPEG, JPEG 2000 and JPEG XL pixel data decodes
 // without the caller registering anything.
 func initializeExternalDecoders() {
 	registry := GetExternalRegistry()
@@ -329,6 +329,10 @@ will do.
 
 // JPEG2000DecoderSkeleton provides skeleton for JPEG-2000 implementation
 // Uncomment cgo directives and implement actual cgo code to enable
+//
+// Deprecated: JPEG 2000 is decoded by this package in pure Go, and the
+// external registry is seeded with that decoder; this empty type does
+// nothing and is kept only so that programs naming it still build.
 type JPEG2000DecoderSkeleton struct {
 	// When implementing with cgo:
 	// - Import OpenJPEG library

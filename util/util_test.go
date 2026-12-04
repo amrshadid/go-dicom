@@ -335,6 +335,28 @@ func TestGetDatasetInfo(t *testing.T) {
 	}
 }
 
+// TestGetDatasetInfoTrimsPadding checks that the values come without the
+// padding DICOM adds to reach an even length: a space for text, a NUL for a
+// UID. They used to keep it, so "CT " did not equal "CT".
+func TestGetDatasetInfoTrimsPadding(t *testing.T) {
+	ds := dataset.NewDataset()
+	ds.Add(dataelem.NewDataElement(tag.New(0x0010, 0x0010), dataelem.PN, []byte("Doe^Jane ")))
+	ds.Add(dataelem.NewDataElement(tag.New(0x0010, 0x0020), dataelem.LO, []byte("ABC ")))
+	ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0060), dataelem.CS, []byte("MR")))
+	ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0060), dataelem.CS, []byte("CT ")))
+	ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0018), dataelem.UI, []byte("1.2.3\x00")))
+	ds.Add(dataelem.NewDataElement(tag.New(0x0020, 0x0013), dataelem.IS, []byte(" 7 ")))
+
+	info, err := util.GetDatasetInfo(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.PatientName != "Doe^Jane" || info.PatientID != "ABC" || info.Modality != "CT" ||
+		info.SOPInstanceUID != "1.2.3" || info.InstanceNumber != 7 {
+		t.Errorf("padding kept: %+v", *info)
+	}
+}
+
 func TestGetDatasetInfoEmpty(t *testing.T) {
 	// Create empty dataset
 	ds := dataset.NewDataset()

@@ -55,7 +55,21 @@ go-dicom show "ct.dcm::Patient's Name"
 ```
 
 The element is named by its keyword, its tag (`0010,0010` or `(0010,0010)`)
-or its dictionary name. The value is printed whole, however long it is.
+or its dictionary name. The value is printed whole, however long it is. A
+sequence is printed with the elements of its items beneath it, as
+the full listing prints them:
+
+```bash
+go-dicom show ct.dcm::OtherPatientIDsSequence
+```
+
+```
+0010,1002    SQ  0
+0010,0020    LO  8         ABCD1234
+0010,0022    CS  4         TEXT
+0010,0020    LO  8         1234ABCD
+0010,0022    CS  4         TEXT
+```
 
 ### Only the top level, without private tags
 

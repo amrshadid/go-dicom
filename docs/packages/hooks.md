@@ -9,8 +9,12 @@ functions at named stages, and raw-element callbacks with keyword arguments.
 
 Rarely. A chain runs only where a caller runs it: the legacy
 `filereader.DCMFileReader.RegisterHook` runs `PostValidation` hooks on each
-element it reads. `filereader.ReadDICOMFile`, the data set and the
-`DICOMFileWriter` do not run hooks at all.
+element it reads, and `filewriter.DCMFileWriter.RegisterHook` runs
+`PreSerialization` hooks before writing each element (writing what they
+return, and nothing when one returns nil) and `PostSerialization` hooks
+after, for the elements of the data set and its sequence items but not
+group 0002. `filereader.ReadDICOMFile`, the data set and the
+`DICOMFileWriter` do not run hooks.
 
 To change elements, change them on the [dataset](dataset.md) after reading
 (`ForEach`, `Remove`, `SetValue`) or before writing.
@@ -47,7 +51,7 @@ import (
 func main() {
 	chain := hooks.NewHookChain()
 	err := chain.RegisterHook(hooks.PreSerialization, hooks.FilteringHookFunc(func(e *dataelem.DataElement) bool {
-		return !e.IsPrivate() // false stops the chain with an error
+		return !e.IsPrivate() // false drops the element
 	}))
 	if err != nil {
 		log.Fatal(err)
@@ -83,16 +87,17 @@ It prints `(0008,0060) CT` and reports the private element as dropped.
 
 ## Notes
 
-- A filter whose predicate is false returns an error, and `ExecuteHooks`
-  stops there; handle it as "dropped".
-- `GlobalHooks` and the raw-element callbacks are not called by any reader in
-  this module.
+- A filter whose predicate is false returns nil with no error, and
+  `ExecuteHooks` then stops with an error naming the nil element; handle it
+  as "dropped".
+- `GlobalHooks` and the raw-element callbacks are called by nothing in this
+  module and are deprecated.
 - Global chains and `GlobalHooks` are process-wide state; prefer a
   `HookChain` you own.
 
 > [!NOTE]
-> This package is reached only through the legacy `DCMFileReader`. For new
-> code, work on the [dataset](dataset.md) directly.
+> This package is reached only through the legacy `DCMFileReader` and
+> `DCMFileWriter`. For new code, work on the [dataset](dataset.md) directly.
 
 ## See also
 
