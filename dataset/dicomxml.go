@@ -416,7 +416,7 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 			if errors.Is(err, errEmptyNumber) {
 				// As for DICOM JSON: a binary value has no empty component,
 				// so the element is dropped with a warning and the rest kept.
-				config.Logger.Warn("dataset: dropping a Native DICOM Model element with an empty value among binary numbers",
+				config.GetLogger().Warn("dataset: dropping a Native DICOM Model element with an empty value among binary numbers",
 					"tag", key, "vr", string(vrName))
 				return nil
 			}

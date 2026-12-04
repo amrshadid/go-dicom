@@ -239,7 +239,7 @@ func (dfw *DCMFileWriterWithValidation) WriteFileMetaInfoWithValidation(metaInfo
 				return err
 			}
 			// ValidationWarn: log warning but continue
-			config.Logger.Warn("filewriter: file meta info validation", "err", err)
+			config.GetLogger().Warn("filewriter: file meta info validation", "err", err)
 		}
 	}
 
@@ -263,7 +263,7 @@ func (dfw *DCMFileWriterWithValidation) WriteElementWithValidation(elem *DataEle
 				return fmt.Errorf("element validation failed: %w", err)
 			}
 			// ValidationWarn: log warning but continue
-			config.Logger.Warn("filewriter: element validation",
+			config.GetLogger().Warn("filewriter: element validation",
 				"tag", elem.Tag.String(), "err", err)
 		}
 	}
@@ -342,7 +342,7 @@ func (tvw *TrackingValidationWriter) WriteElementTracked(elem *DataElement) erro
 				return err
 			}
 			tvw.stats.Warnings++
-			config.Logger.Warn("filewriter: element validation", "err", err)
+			config.GetLogger().Warn("filewriter: element validation", "err", err)
 		}
 	}
 
