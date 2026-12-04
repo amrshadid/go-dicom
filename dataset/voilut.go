@@ -92,7 +92,7 @@ func (ds *Dataset) ApplyVOILUTToPixelData() (interface{}, error) {
 	lut, err := ds.GetVOILUTSequence()
 	if err != nil {
 		// No VOI LUT, try windowing instead
-		params := ds.GetWindowingParameters()
+		params := ds.windowingOrDefault()
 		return ds.ApplyWindowing(params.Center, params.Width)
 	}
 
@@ -363,7 +363,7 @@ func (ds *Dataset) ApplyPresentationLUT() (interface{}, error) {
 	}
 
 	// Fall back to windowing
-	params := ds.GetWindowingParameters()
+	params := ds.windowingOrDefault()
 	return ds.ApplyWindowing(params.Center, params.Width)
 }
 

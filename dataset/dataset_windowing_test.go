@@ -28,18 +28,39 @@ func TestGetWindowingParameters(t *testing.T) {
 	}
 }
 
-// TestGetWindowingParametersDefault tests default windowing parameters
+// TestGetWindowingParametersDefault: a data set with no window gives the
+// zero WindowingParams, Width 0, which no window has, and not a CT window
+// made up for it; a window written as DS, with a fraction or several
+// values, is read from its first values.
 func TestGetWindowingParametersDefault(t *testing.T) {
 	ds := dataset.NewDataset()
 
 	params := ds.GetWindowingParameters()
-
-	// Should have default CT windowing
-	if params.Center != 40 {
-		t.Errorf("Default Center = %d, want 40", params.Center)
+	if params == nil || *params != (dataset.WindowingParams{}) {
+		t.Errorf("no window: %+v, want the zero WindowingParams", params)
 	}
-	if params.Width != 400 {
-		t.Errorf("Default Width = %d, want 400", params.Width)
+
+	for _, c := range []struct {
+		center, width string
+		want          dataset.WindowingParams
+	}{
+		{"40", "400", dataset.WindowingParams{Center: 40, Width: 400}},
+		{"-600.4\\40 ", "1500.6\\400", dataset.WindowingParams{Center: -600, Width: 1501}},
+		{"40", "", dataset.WindowingParams{}},
+		{"", "400", dataset.WindowingParams{}},
+		{"40", "0", dataset.WindowingParams{}},
+		{"x", "400", dataset.WindowingParams{}},
+	} {
+		ds := dataset.NewDataset()
+		if c.center != "" {
+			ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x1050), dataelem.DS, []byte(c.center)))
+		}
+		if c.width != "" {
+			ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x1051), dataelem.DS, []byte(c.width)))
+		}
+		if got := ds.GetWindowingParameters(); got == nil || *got != c.want {
+			t.Errorf("center %q width %q: %+v, want %+v", c.center, c.width, got, c.want)
+		}
 	}
 }
 
