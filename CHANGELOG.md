@@ -682,6 +682,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   libjpeg (dcmtk's `dcmdjpeg`) warns and decodes it so; the decoder now reads
   them so too. The file decodes within one level of dcmtk. Progressive frames
   are refused as before.
+- **DIMSE command elements are written in ascending tag order.** An element a
+  builder's caller added afterwards was written last: a C-MOVE or C-GET
+  failure with an Error Comment (0000,0902) put it after the sub-operation
+  counts (0000,1021-1023), and dcmtk's `movescu` warned that the data set was
+  not in ascending order (PS3.5 7.1, PS3.7 6.3.1). `EncodeCommandDataset`
+  sorts by tag.
 
 - **Frames of a video are refused typed:** `FrameReader` and `FrameRanges`
   refuse MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265 with

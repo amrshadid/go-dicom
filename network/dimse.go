@@ -2,10 +2,12 @@ package network
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -244,10 +246,16 @@ func EncodeCommandDataset(ds *dataset.Dataset) ([]byte, error) {
 	// Command datasets are always Implicit VR Little Endian
 	var buf bytes.Buffer
 
-	// First encode all elements except CommandGroupLength
-	var elemBuf bytes.Buffer
-	elements := ds.GetAll()
-	for _, elem := range elements {
+	// First encode all elements except CommandGroupLength, in ascending tag
+	// order (PS3.5 7.1, PS3.7 6.3.1). The data set keeps the order elements
+	// were added in, and a builder may add one after building, such as an
+	// Error Comment (0000,0902) after the sub-operation counts.
+	type taggedElement struct {
+		tag  tag.Tag
+		elem *dataelem.DataElement
+	}
+	var elements []taggedElement
+	for _, elem := range ds.GetAll() {
 		elemTag, ok := elem.Tag()
 		if !ok {
 			continue
@@ -255,7 +263,14 @@ func EncodeCommandDataset(ds *dataset.Dataset) ([]byte, error) {
 		if elemTag.Equals(tagCommandGroupLength) {
 			continue // Skip, we'll compute this
 		}
-		if err := encodeCommandElement(&elemBuf, elemTag, elem); err != nil {
+		elements = append(elements, taggedElement{elemTag, elem})
+	}
+	slices.SortStableFunc(elements, func(a, b taggedElement) int {
+		return cmp.Compare(a.tag.Uint32(), b.tag.Uint32())
+	})
+	var elemBuf bytes.Buffer
+	for _, e := range elements {
+		if err := encodeCommandElement(&elemBuf, e.tag, e.elem); err != nil {
 			return nil, err
 		}
 	}
