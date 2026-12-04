@@ -256,7 +256,7 @@ func (s *SCP) storedMoveSubOperations(ctx context.Context, assoc *Association, s
 	case watcher != nil && watcher.wasCanceled():
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
-		s.log().Error("C-MOVE handler failed: %v", handlerErr)
+		s.logHandlerError(handlerErr, "C-MOVE handler failed: %v", handlerErr)
 		status, counts.comment = statusOf(handlerErr)
 	default:
 		// Whatever the plan promised and the handler did not emit failed.
@@ -387,7 +387,7 @@ func (s *SCP) storedGetSubOperations(ctx context.Context, assoc *Association, se
 	case canceled.wasSet():
 		status = StatusQRCancelMatchingTerminated
 	case handlerErr != nil:
-		s.log().Error("C-GET handler failed: %v", handlerErr)
+		s.logHandlerError(handlerErr, "C-GET handler failed: %v", handlerErr)
 		status, counts.comment = statusOf(handlerErr)
 	default:
 		for ; sent < plan.Count; sent++ {

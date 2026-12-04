@@ -479,6 +479,12 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 				transport.RemoteAddr(), err)
 			return
 		}
+		// A client the TLS handshake turned away, one speaking plain TCP or
+		// bringing no certificate the server trusts, is the server working.
+		if handshakeFailure(transport, err) != nil {
+			s.log().Warn("failed to read association request: %v", err)
+			return
+		}
 		s.log().Error("failed to read association request: %v", err)
 		return
 	}
@@ -1498,7 +1504,7 @@ func (s *SCP) sendNResponse(ctx context.Context, assoc *Association, ctxID byte,
 // detail to answer it with (nStatusOf).
 func (s *SCP) nFailure(service string, err error) (uint16, StatusDetail) {
 	status, detail := nStatusOf(err)
-	s.log().Error("%s handler failed; answering 0x%04X: %v", service, status, err)
+	s.logHandlerError(err, "%s handler failed; answering 0x%04X: %v", service, status, err)
 	return status, detail
 }
 
