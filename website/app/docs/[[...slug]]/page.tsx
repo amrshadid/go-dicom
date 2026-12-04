@@ -29,6 +29,35 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
       'packages/index.md': 'website/scripts/gen-reference.mjs',
     }[page.path] ?? `docs/${page.path}`;
 
+  // Structured data for search engines: the page as a technical article, and
+  // where it sits in the docs.
+  const url = `${siteUrl}${page.url}/`;
+  const summary = page.data.description ?? page.data.summary;
+  const crumbs = [{ name: 'Docs', url: `${siteUrl}/docs/` }];
+  for (let i = 1; i < page.slugs.length; i++) {
+    const parent = source.getPage(page.slugs.slice(0, i));
+    if (parent) crumbs.push({ name: parent.data.title, url: `${siteUrl}${parent.url}/` });
+  }
+  if (page.slugs.length > 0) crumbs.push({ name: page.data.title, url });
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'TechArticle',
+        headline: page.data.title,
+        description: summary,
+        url,
+        inLanguage: 'en',
+        isPartOf: { '@type': 'WebSite', name: 'go-dicom', url: `${siteUrl}/` },
+        about: { '@type': 'SoftwareSourceCode', name: 'go-dicom', codeRepository: `https://github.com/${gitConfig.user}/${gitConfig.repo}` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: c.url })),
+      },
+    ],
+  };
+
   return (
     <DocsPage
       toc={page.data.toc}
@@ -38,6 +67,7 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
       tableOfContent={{ single: true, list: { thumbBox: false } }}
       tableOfContentPopover={{ list: { thumbBox: false } }}
     >
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
       <div className="flex flex-row gap-2 items-center border-b pb-6">
@@ -69,18 +99,20 @@ export async function generateMetadata(props: PageProps<'/docs/[[...slug]]'>): P
   if (!page) notFound();
 
   const url = `${siteUrl}${page.url}/`;
+  const summary = page.data.description ?? page.data.summary;
   return {
     title: page.data.title,
-    description: page.data.description,
-    alternates: { canonical: url },
+    description: summary,
+    // The canonical page, and its Markdown copy for AI readers.
+    alternates: { canonical: url, types: { 'text/markdown': `${siteUrl}/llms.mdx${page.url}.md` } },
     openGraph: {
       type: 'article',
       url,
       title: `${page.data.title} · go-dicom`,
-      description: page.data.description,
+      description: summary,
       siteName: 'go-dicom',
       images: [{ url: `${siteUrl}/og.png`, width: 1200, height: 630 }],
     },
-    twitter: { card: 'summary_large_image', title: `${page.data.title} · go-dicom`, description: page.data.description },
+    twitter: { card: 'summary_large_image', title: `${page.data.title} · go-dicom`, description: summary },
   };
 }
