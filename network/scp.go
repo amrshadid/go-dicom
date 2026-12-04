@@ -661,6 +661,12 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 				s.log().Debug("association with %s ended: %v", assoc.CallingAE(), err)
 				return
 			}
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				// The server was stopped, by Stop or by its context, with
+				// the association open: an ending asked for, not a fault.
+				s.log().Debug("association with %s ended as the server stopped: %v", assoc.CallingAE(), err)
+				return
+			}
 			s.log().Error("error receiving data: %v", err)
 			return
 		}
