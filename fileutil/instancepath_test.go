@@ -109,6 +109,16 @@ func TestInstanceFilePathAcceptsAUIDAtTheLengthLimit(t *testing.T) {
 	}
 }
 
+// TestValidateUIDForPathAcceptsLeadingZeros checks that a UID with a
+// component that begins with a zero still names a file. PS3.5 forbids it,
+// and uid.UID.IsValid says so, but such UIDs come from real equipment and
+// are safe as a path; an archive that refused them would lose the instance.
+func TestValidateUIDForPathAcceptsLeadingZeros(t *testing.T) {
+	if err := fileutil.ValidateUIDForPath("1.2.840.113619.2.55.3.0123"); err != nil {
+		t.Errorf("a UID with a leading zero was refused: %v", err)
+	}
+}
+
 func TestValidateUIDForPathErrorsAreExplanatory(t *testing.T) {
 	// The error has to say what is wrong, since it surfaces to an operator whose
 	// modality is failing to store.
