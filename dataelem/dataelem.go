@@ -334,12 +334,19 @@ func (de *DataElement) Equals(other *DataElement) bool {
 	}
 
 	de.mu.RLock()
-	defer de.mu.RUnlock()
-
+	t := de.tag
+	de.mu.RUnlock()
 	other.mu.RLock()
-	defer other.mu.RUnlock()
-
-	return de.tag == other.tag && de.Value == other.Value
+	otherTag := other.tag
+	other.mu.RUnlock()
+	if t != otherTag {
+		return false
+	}
+	// The values are compared by CompareValues, as dataset.Diff compares them.
+	// Comparing the interface values with == panics for a value held as a
+	// slice, which is how every element read from a file holds its value.
+	differs, _ := CompareValues(de, other)
+	return !differs
 }
 
 // VRInfo contains metadata about a Value Representation.

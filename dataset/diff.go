@@ -300,42 +300,8 @@ func (d *differ) valuesDiffer(t tag.Tag, a, b *dataelem.DataElement) (bool, int6
 		differs, first, err := d.compareInFile(t, a, b, fa, fb, inA, inB)
 		return differs, first, "", err
 	}
-	ba, okA := a.Bytes()
-	bb, okB := b.Bytes()
-	if !okA || !okB {
-		// Not bytes either side can be asked for: the Go values.
-		if fmt.Sprint(a.GetValue()) == fmt.Sprint(b.GetValue()) {
-			return false, -1, "", nil
-		}
-		return true, -1, "", nil
-	}
-	if isText(a) && isText(b) {
-		ba, bb = trimPad(ba), trimPad(bb)
-	}
-	if bytes.Equal(ba, bb) {
-		return false, -1, "", nil
-	}
-	return true, firstByteDifference(ba, bb), "", nil
-}
-
-func isText(e *dataelem.DataElement) bool {
-	info := dataelem.GetVRInfo(e.GetVR())
-	return info != nil && info.IsText
-}
-
-// trimPad drops the trailing space and NUL a text value is padded with.
-func trimPad(v []byte) []byte { return bytes.TrimRight(v, " \x00") }
-
-// firstByteDifference is where two byte slices first differ; the length of the
-// shorter when one is a prefix of the other.
-func firstByteDifference(a, b []byte) int64 {
-	n := min(len(a), len(b))
-	for i := 0; i < n; i++ {
-		if a[i] != b[i] {
-			return int64(i)
-		}
-	}
-	return int64(n)
+	differs, first := dataelem.CompareValues(a, b)
+	return differs, first, "", nil
 }
 
 // wordSize is the width of the words of a value left in a big endian file,
