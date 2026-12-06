@@ -1,0 +1,35 @@
+name: Standard edition
+
+# Reports, once a month, whether NEMA has published an edition of the DICOM
+# Standard newer than the one the generated tables come from (the "// DICOM
+# edition:" line scripts/standard.sh writes). It only reports: it is not a
+# check on any pull request, and moving to a new edition is a deliberate
+# commit (scripts/standard.sh <edition>, with STANDARD_RECORD=1 for the sums).
+on:
+  schedule:
+    - cron: '17 6 3 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  newer-edition:
+    name: Newer edition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare with NEMA's current edition
+        run: |
+          ours=$(sed -n 's|^// DICOM edition: ||p' tag/gen_dictionary.go)
+          current=$(curl -fsSL https://dicom.nema.org/medical/dicom/current/ \
+            | grep -o 'DocBookDICOM[0-9]\{4\}[a-z]_release' | head -n 1 \
+            | sed 's/DocBookDICOM\(.*\)_release/\1/')
+          echo "ours: $ours; NEMA current: $current"
+          if [ -z "$current" ]; then
+            echo "::warning::could not read the current edition from dicom.nema.org"
+          elif [ "$current" \> "$ours" ]; then
+            echo "::warning::DICOM $current is out; the tables are from $ours. Run scripts/standard.sh $current."
+            echo "DICOM $current is out; the generated tables are from $ours." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "The generated tables are from $ours, the current edition." >>"$GITHUB_STEP_SUMMARY"
+          fi
