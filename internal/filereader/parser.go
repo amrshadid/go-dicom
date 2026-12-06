@@ -27,6 +27,7 @@ import (
 	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 	"github.com/amrshadid/go-dicom/internal/inflate"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
@@ -99,6 +100,11 @@ type Reader struct {
 	// read calls that logs. It is nil for a reader made by NewReader, which
 	// logs to config.Logger.
 	ctx context.Context
+
+	// check looks at ctx every ctxcheck.Elements elements, and the
+	// cancelReader the source is wrapped in every ctxcheck.Bytes bytes. It
+	// is nil when ctx cannot be canceled.
+	check *ctxcheck.Check
 }
 
 // NewReader returns a Reader over reader, positioned at its start.
@@ -778,6 +784,9 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			err = fmt.Errorf("%w: %w", errEndsInsideElement, err)
 		}
 	}()
+	if err := dfr.check.Element(); err != nil {
+		return nil, err
+	}
 	tagValue, err := dfr.ReadTag()
 	if err != nil {
 		return nil, err
@@ -1804,9 +1813,30 @@ func DecodeTextValue(ctx context.Context, vrName string, value []byte, encodings
 // Read reads a whole file, as options say. It logs to options.Logger, or
 // when that is nil to the logger ctx carries (config.WithLogger). filereader.ReadDICOMFileWithOptions and
 // attributes.Read are this.
-func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*File, error) {
+//
+// A ctx that is canceled ends the read with its error (context.Canceled or
+// context.DeadlineExceeded) and no File: the parser looks at it every 256
+// elements and every megabyte of value bytes copied, so a read of a
+// gigabyte stops within a few milliseconds.
+func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (file *File, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	check := ctxcheck.New(ctx)
+	if check != nil {
+		reader = &cancelReader{Reader: reader, check: check}
+		// Whatever the parser made of a read that failed once the context
+		// was done (a truncation, a malformed element), the read was
+		// canceled, and says so.
+		defer func() {
+			if canceled := check.Err(); canceled != nil {
+				file, err = nil, canceled
+			}
+		}()
+	}
 	dfr := NewReader(reader)
 	dfr.options = options
+	dfr.check = check
 	// The logger travels in a context rather than through a global, so two
 	// reads at once each log where they were told to (config.WithLogger).
 	dfr.ctx = config.WithLogger(ctx, options.Logger)
@@ -1921,13 +1951,13 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			if err != nil {
 				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
-			reader = filebase.NewFileReader(stream)
+			reader = dfr.cancellable(filebase.NewFileReader(stream))
 		} else {
 			inflated, err := inflateRemainder(reader, compressedSize)
 			if err != nil {
 				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
-			reader = filebase.NewFileReader(bytes.NewReader(inflated))
+			reader = dfr.cancellable(filebase.NewFileReader(bytes.NewReader(inflated)))
 		}
 		dfr.reader = reader
 		// Offsets now refer to the inflated data set, which begins at zero.
@@ -1953,6 +1983,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		if err != nil {
 			if err == io.EOF {
 				break
+			}
+			// A read the context ended is neither truncated nor malformed,
+			// and says nothing about the file.
+			if canceled := dfr.check.Err(); canceled != nil {
+				return nil, canceled
 			}
 			// Visit ended the read: on purpose, which is no error, or with
 			// its own error, which no test below may take for a truncation.
@@ -2084,12 +2119,26 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	if len(dfr.metaWarnings) > metaWarningCount {
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings[metaWarningCount:]...)
 	}
+	// A read that ended where the context was found done, without a
+	// failure to report, ends with the context's error all the same.
+	if err := dfr.check.Now(); err != nil {
+		return nil, err
+	}
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
 	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
+}
+
+// cancellable wraps a source the read moves to, the inflated data set of a
+// deflated file, in a cancelReader when the read can be canceled.
+func (dfr *Reader) cancellable(reader filebase.Reader) filebase.Reader {
+	if dfr.check == nil {
+		return reader
+	}
+	return &cancelReader{Reader: reader, check: dfr.check}
 }
 
 // DeflatedExplicitVRLittleEndianUID is the transfer syntax whose data set is

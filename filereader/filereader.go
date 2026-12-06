@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -229,15 +230,38 @@ func DecodeText(vr string, value []byte, encodings []string) string {
 }
 
 // ReadDICOMFileWithOptions is ReadDICOMFile with a choice of how to read:
-// see ReadOptions.
+// see ReadOptions. It is ReadContext with context.Background().
 func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DICOMFile, error) {
+	return ReadContext(context.Background(), reader, options)
+}
+
+// ReadContext is ReadDICOMFileWithOptions under ctx, which can end the read:
+// once ctx is done the read returns its error, context.Canceled or
+// context.DeadlineExceeded (errors.Is), and no file. The parser looks at ctx
+// every 256 elements and every megabyte of value bytes it copies, so a read
+// of a gigabyte stops within milliseconds of a cancel, and the looks cost
+// nothing a benchmark can see. A ctx that cannot be canceled is not looked
+// at at all.
+//
+// ctx also carries what it carried before: the logger config.WithLogger put
+// in it is where the read logs when options.Logger is nil. GetDataset, later,
+// logs where the read did, and is not ended by ctx.
+func ReadContext(ctx context.Context, reader filebase.Reader, options ReadOptions) (*DICOMFile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The logger travels in a context rather than through a global, so two
 	// reads at once each log where they were told to (config.WithLogger),
 	// and GetDataset, later, logs where the read did.
-	ctx := config.WithLogger(context.Background(), options.Logger)
+	ctx = config.WithLogger(ctx, options.Logger)
 	parsed, err := fileparse.Read(ctx, reader, options)
 	if err != nil {
 		return nil, err
+	}
+	// What the file keeps is the logger; a cancel after the read has
+	// nothing of it to end.
+	if ctx.Done() != nil {
+		ctx = context.WithoutCancel(ctx)
 	}
 	return &DICOMFile{
 		FileMetaInfo:    parsed.FileMetaInfo,
@@ -569,4 +593,17 @@ func valueInFile(elem *DataElementValue) dataelem.ValueInFile {
 // ReadDICOMFile reads an entire DICOM file.
 func ReadDICOMFile(reader filebase.Reader) (*DICOMFile, error) {
 	return ReadDICOMFileWithOptions(reader, ReadOptions{})
+}
+
+// ReadFile reads the DICOM file at path under ctx, as ReadContext reads one,
+// and closes it. A file read with options.SkipBulkData leaves its bulk values
+// in the file; to write them back, open it again and give it to
+// GetDatasetWithValuesIn.
+func ReadFile(ctx context.Context, path string, options ReadOptions) (*DICOMFile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadContext(ctx, filebase.NewFileReader(f), options)
 }
