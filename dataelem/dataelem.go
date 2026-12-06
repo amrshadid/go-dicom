@@ -112,7 +112,12 @@ func (de *DataElement) GetTag() interface{} {
 func (de *DataElement) Tag() (tag.Tag, bool) {
 	de.mu.RLock()
 	defer de.mu.RUnlock()
+	return de.tagLocked()
+}
 
+// tagLocked is Tag for a caller already holding de.mu. Taking the read lock
+// again from inside a held one deadlocks if a writer queues in between.
+func (de *DataElement) tagLocked() (tag.Tag, bool) {
 	switch v := de.tag.(type) {
 	case tag.Tag:
 		return v, true

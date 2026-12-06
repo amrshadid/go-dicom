@@ -342,6 +342,14 @@ func ResolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
 	return resolveVR(item, a, outers)
 }
 
+// RenderValues renders the stored bytes of a non-sequence, non-binary value as
+// the Value array of the model, nil for an element with no value. It is the
+// rendering Convert uses, for a caller holding one element rather than an
+// Item: dataelem's own JSON, which has to agree with the data set's.
+func RenderValues(vrName string, raw []byte) ([]any, error) {
+	return renderValues(vrName, raw)
+}
+
 // renderValues renders a non-sequence, non-binary value.
 func renderValues(vrName string, raw []byte) ([]any, error) {
 	switch vrName {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -235,9 +236,12 @@ func FromJSON(jsonStr string) (*DataElement, error) {
 
 // Helper functions for JSON conversion
 
+// getTagString is the member name, read from the tag in any form Tag accepts:
+// an element built with a uint32 was written under "00000000". Callers hold
+// de.mu.
 func (de *DataElement) getTagString() string {
-	if t, ok := de.tag.(tag.Tag); ok {
-		return fmt.Sprintf("%08X", uint32(t))
+	if t, ok := de.tagLocked(); ok {
+		return dicomjson.Key(t)
 	}
 	return "00000000"
 }
@@ -267,6 +271,17 @@ func (de *DataElement) convertPNToJSON() []interface{} {
 	result := []interface{}{}
 
 	switch v := de.Value.(type) {
+	// A PN read from a file holds its stored text, and one built by hand often
+	// does too. Only a PersonName was rendered, so these came out with no Value
+	// at all: the element present, its name gone. The text is rendered as the
+	// data set writer renders it (PS3.18 F.2.2), so the two agree.
+	case []byte:
+		return renderPNText(v)
+	case string:
+		return renderPNText([]byte(v))
+	case []string:
+		return renderPNText([]byte(strings.Join(v, `\`)))
+
 	case PersonName:
 		pnMap := map[string]string{
 			"Alphabetic": v.Alphabetic,
@@ -295,6 +310,20 @@ func (de *DataElement) convertPNToJSON() []interface{} {
 	}
 
 	return result
+}
+
+// renderPNText renders stored PN text, multi-valued by backslash and grouped
+// by "=", as the model's Alphabetic, Ideographic and Phonetic objects.
+func renderPNText(raw []byte) []interface{} {
+	values, err := dicomjson.RenderValues(string(PN), raw)
+	if err != nil {
+		// Only AT and the binary numbers can fail to render; PN text cannot.
+		return []interface{}{}
+	}
+	if values == nil {
+		return []interface{}{}
+	}
+	return values
 }
 
 func (de *DataElement) convertDAToJSON() []interface{} {
