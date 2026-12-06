@@ -1,7 +1,9 @@
 package fileset_test
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"io/fs"
 	"os"
@@ -92,10 +94,35 @@ var goldenOptions = fileset.DICOMDIROptions{
 // The corpus and the DICOMDIR WriteDICOMDIR wrote for it before the Builder
 // shared its code path. The output must not change: a file-set written by
 // one release and rewritten by the next should not differ for no reason.
+//
+// The digest is of the DICOMDIR's data set, the bytes after the File Meta
+// Information. The meta group carries Implementation Version Name
+// (0002,0013), which names the release, so a digest of the whole file
+// changed with every version and the test failed after each release
+// without anything in the DICOMDIR having changed. The meta group is
+// written by the code every Part 10 file shares, and tested with it.
 const (
 	goldenCorpusSHA256   = "fe9dce0e1695958903d15cd2f3a996ab8a0b7c5535742ea2a90ce9e12e3438c9"
-	goldenDICOMDIRSHA256 = "9ef06c8dab4c453656b1dd0714d186cb62e2ff7924345701c789ba80dcb5d377"
+	goldenDICOMDIRSHA256 = "afe91a929e4c0ec8212b9cfa75a1c5266a8996547dcd0a3d2eb69a5b233fba02"
 )
+
+// datasetDigest is the SHA-256 of a Part 10 file's data set: what follows
+// the preamble, the DICM prefix and the File Meta Information group, whose
+// length (0002,0000) says where it ends (PS3.10 7.1).
+func datasetDigest(t *testing.T, data []byte) string {
+	t.Helper()
+	const lengthValue = 128 + 4 + 8 // preamble, "DICM", (0002,0000) UL header
+	if len(data) < lengthValue+4 || string(data[128:132]) != "DICM" ||
+		!bytes.Equal(data[132:136], []byte{0x02, 0x00, 0x00, 0x00}) {
+		t.Fatalf("not a Part 10 file with File Meta Information Group Length first")
+	}
+	end := lengthValue + 4 + int(binary.LittleEndian.Uint32(data[lengthValue:]))
+	if end > len(data) {
+		t.Fatalf("the File Meta Information runs past the end of the file")
+	}
+	sum := sha256.Sum256(data[end:])
+	return hex.EncodeToString(sum[:])
+}
 
 // TestWriteDICOMDIRIsByteIdenticalToBefore holds WriteDICOMDIR to the bytes
 // it produced before the Builder was introduced, on a corpus of real files.
@@ -115,8 +142,7 @@ func TestWriteDICOMDIRIsByteIdenticalToBefore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteDICOMDIR: %v", err)
 	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != goldenDICOMDIRSHA256 {
-		t.Errorf("WriteDICOMDIR wrote %d bytes with SHA-256 %s, want %s", len(data), got, goldenDICOMDIRSHA256)
+	if got := datasetDigest(t, data); got != goldenDICOMDIRSHA256 {
+		t.Errorf("WriteDICOMDIR wrote %d bytes whose data set has SHA-256 %s, want %s", len(data), got, goldenDICOMDIRSHA256)
 	}
 }
