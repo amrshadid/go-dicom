@@ -4,11 +4,8 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/network"
@@ -178,17 +175,8 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	// serves it back unchanged, so it does not need to decode one to hold it.
 	scp.SetSupportedTransferSyntaxes(dcmstore.SupportedTransferSyntaxes())
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := scpShutdownContext(scp)
 	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		fmt.Println("\nShutting down...")
-		cancel()
-		scp.Close()
-	}()
 
 	fmt.Printf("Starting DICOM Query/Retrieve SCP\n")
 	fmt.Printf("  AE Title:  %s\n", c.aeTitle)

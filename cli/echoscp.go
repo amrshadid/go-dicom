@@ -1,12 +1,8 @@
 package cli
 
 import (
-	"context"
 	"flag"
 	"fmt"
-	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -57,17 +53,8 @@ func (c *EchoSCPCommand) Execute(args []string) error {
 	scp.SetHandler(&network.EchoHandler{})
 	scp.SetSupportedAbstractSyntaxes([]string{network.VerificationSOPClassUID})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := scpShutdownContext(scp)
 	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		fmt.Println("\nShutting down...")
-		cancel()
-		scp.Close()
-	}()
 
 	fmt.Printf("Starting DICOM Echo SCP\n")
 	fmt.Printf("  AE Title: %s\n", c.aeTitle)

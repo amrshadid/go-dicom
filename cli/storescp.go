@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
@@ -105,18 +103,8 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	}
 	scp.SetHandler(handler)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := scpShutdownContext(scp)
 	defer cancel()
-
-	// Handle OS signals for graceful shutdown
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		fmt.Println("\nShutting down...")
-		cancel()
-		scp.Close()
-	}()
 
 	fmt.Printf("Starting DICOM Store SCP\n")
 	fmt.Printf("  AE Title: %s\n", c.aeTitle)

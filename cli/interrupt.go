@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+
+	"github.com/amrshadid/go-dicom/network"
 )
 
 // The commands that read and write files stop on Ctrl-C through a context
@@ -16,9 +20,9 @@ import (
 // command removes what it wrote, and the program then ends by the interrupt
 // as it always did, with the same exit status and nothing more printed.
 //
-// The network commands handle the interrupt themselves, to close their
-// associations, and never ask for this context, so nothing here is set up
-// for them.
+// The network commands handle the interrupt otherwise, through
+// scpShutdownContext, to close their associations, and never ask for this
+// context, so nothing of it is set up for them.
 
 var (
 	interruptOnce sync.Once
@@ -71,4 +75,21 @@ func endByInterrupt() {
 		time.Sleep(interruptGrace)
 	}
 	os.Exit(130)
+}
+
+// scpShutdownContext is the context a network command serves under (echoscp,
+// storescp, qrscp, wlmscp). At the first SIGINT or SIGTERM it prints
+// "Shutting down...", cancels the context and closes scp, which ends its
+// associations.
+func scpShutdownContext(scp *network.SCP) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		fmt.Println("\nShutting down...")
+		cancel()
+		_ = scp.Close()
+	}()
+	return ctx, cancel
 }

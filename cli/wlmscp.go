@@ -6,12 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -118,17 +116,8 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 		network.ModalityWorklistInformationModelFindUID,
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := scpShutdownContext(scp)
 	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		fmt.Println("\nShutting down...")
-		cancel()
-		scp.Close()
-	}()
 
 	fmt.Printf("Starting DICOM Modality Worklist SCP\n")
 	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
