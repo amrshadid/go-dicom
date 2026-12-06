@@ -107,11 +107,16 @@ func newInstanceUID(ds *dataset.Dataset) (string, error) {
 }
 
 // writeDICOMInstance writes ds to path as a Part 10 file with the meta given, and
-// removes what it wrote if any step fails.
+// removes what it wrote if any step fails. opts says what is done with text
+// the Specific Character Set cannot hold.
 //
 // A partial file at the output path passes for a complete one to whatever
 // reads it next.
-func writeDICOMInstance(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset) error {
+func writeDICOMInstance(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset, opts filewriter.WriteOptions) error {
+	elements, err := filewriter.ElementsFromDatasetWithOptions(ds, opts)
+	if err != nil {
+		return err
+	}
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -123,7 +128,7 @@ func writeDICOMInstance(path string, meta *filewriter.FileMetaInfo, ds *dataset.
 	}
 	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
 	w.SetFileMetaInfo(meta)
-	err = w.AddDataElements(filewriter.ElementsFromDataset(ds))
+	err = w.AddDataElements(elements)
 	if err == nil {
 		err = w.Write()
 	}

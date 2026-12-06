@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/amrshadid/go-dicom/filewriter"
 )
 
 // ModifyCommand sets, inserts and deletes attributes of a DICOM file, one at
@@ -16,6 +18,7 @@ type ModifyCommand struct {
 	inPlace       bool
 	ignoreMissing bool
 	help          bool
+	unencodable   filewriter.UnencodablePolicy
 }
 
 // editList collects -set, -insert and -delete in the order they were given:
@@ -75,6 +78,7 @@ func (mc *ModifyCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&mc.newUID, "new-uid", false, "Give the instance a new SOP Instance UID")
 	fs.BoolVar(&mc.inPlace, "in-place", false, "Write over the input instead of to a new file")
 	fs.BoolVar(&mc.ignoreMissing, "ignore-missing", false, "Skip a -set or -delete whose attribute is not in the file")
+	fs.Var(unencodableFlag{policy: &mc.unencodable}, "unencodable", unencodableUsage)
 }
 
 // Execute runs the modify command.
@@ -108,6 +112,9 @@ func (mc *ModifyCommand) Execute(args []string) error {
 	// Everything is applied before anything is written, so a refused edit
 	// leaves no file behind and the input untouched.
 	changed := 0
+	for i := range mc.edits.edits {
+		mc.edits.edits[i].unencodable = mc.unencodable
+	}
 	for _, e := range mc.edits.edits {
 		n, err := e.apply(ds)
 		if errors.Is(err, errMissing) && mc.ignoreMissing {
@@ -127,7 +134,7 @@ func (mc *ModifyCommand) Execute(args []string) error {
 	}
 
 	meta := instanceMeta(df, ds)
-	if err := writeOutput(output, mc.inPlace, meta, ds); err != nil {
+	if err := writeOutput(output, mc.inPlace, meta, ds, filewriter.WriteOptions{UnencodableText: mc.unencodable}); err != nil {
 		return fmt.Errorf("modify: %w", err)
 	}
 	fmt.Printf("Wrote %s: %d change(s), transfer syntax %s\n", output, changed, meta.TransferSyntaxUID)
@@ -169,6 +176,11 @@ OPTIONS:
   -in-place               Write over the input.
   -ignore-missing         Skip a -set or -delete whose attribute is not in
                           the file, saying so, instead of failing.
+  -unencodable upgrade|replace|fail
+                          Text outside ASCII in a file that declares no
+                          Specific Character Set: upgrade (the default)
+                          declares ISO_IR 192 and writes it in UTF-8,
+                          replace writes ? for each character, fail refuses.
   -h, -help               Show this help message
 
   Each edit flag may be given many times. -set-all and -delete-all take one
@@ -198,7 +210,8 @@ VALUES:
   written: dates (DA) as YYYYMMDD, UIDs, code strings, the range of US, SS,
   UL and SL, the number of values the dictionary allows, and the lengths
   PS3.5 6.2 gives. Text outside ASCII needs a Specific Character Set: in a
-  file that declares none, insert SpecificCharacterSet='ISO_IR 192' first.
+  file that declares none, the file is declared ISO_IR 192, with a note,
+  unless -unencodable says otherwise.
   Binary values (OB, OW, OF, OD, OL, OV, UN) are not given as text but with
   -set-file or -insert-file: the bytes of the file are the value, held
   little endian whatever the file's transfer syntax (the writer swaps a big

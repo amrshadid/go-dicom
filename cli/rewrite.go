@@ -15,7 +15,7 @@ import (
 
 // replaceFile writes ds over path through a file beside it, renamed into place
 // once it is complete, so the original is never left half overwritten.
-func replaceFile(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset) error {
+func replaceFile(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset, opts filewriter.WriteOptions) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
@@ -28,7 +28,8 @@ func replaceFile(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset
 	if info, statErr := os.Stat(path); statErr == nil {
 		_ = os.Chmod(name, info.Mode().Perm())
 	}
-	if err := writeDICOMInstance(name, meta, ds); err != nil {
+	if err := writeDICOMInstance(name, meta, ds, opts); err != nil {
+		_ = os.Remove(name)
 		return err
 	}
 	if err := os.Rename(name, path); err != nil {
@@ -57,9 +58,33 @@ func outputPaths(command string, positional []string, inPlace bool) (input, outp
 }
 
 // writeOutput writes to output, or over it through replaceFile with -in-place.
-func writeOutput(output string, inPlace bool, meta *filewriter.FileMetaInfo, ds *dataset.Dataset) error {
+func writeOutput(output string, inPlace bool, meta *filewriter.FileMetaInfo, ds *dataset.Dataset, opts filewriter.WriteOptions) error {
 	if inPlace {
-		return replaceFile(output, meta, ds)
+		return replaceFile(output, meta, ds, opts)
 	}
-	return writeDICOMInstance(output, meta, ds)
+	return writeDICOMInstance(output, meta, ds, opts)
 }
+
+// unencodableFlag is -unencodable, what create and modify do with text the
+// file's Specific Character Set cannot hold.
+type unencodableFlag struct{ policy *filewriter.UnencodablePolicy }
+
+func (f unencodableFlag) String() string {
+	if f.policy == nil {
+		return filewriter.UpgradeToUTF8.String()
+	}
+	return f.policy.String()
+}
+
+func (f unencodableFlag) Set(value string) error {
+	for _, p := range []filewriter.UnencodablePolicy{filewriter.UpgradeToUTF8, filewriter.Replace, filewriter.Fail} {
+		if value == p.String() {
+			*f.policy = p
+			return nil
+		}
+	}
+	return fmt.Errorf("%q: the choices are upgrade, replace and fail", value)
+}
+
+// unencodableUsage is -unencodable's line in a command's flag listing.
+const unencodableUsage = "Text the Specific Character Set cannot hold: upgrade (re-declare ISO_IR 192 and write the text in UTF-8), replace (write ? for each character) or fail"

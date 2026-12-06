@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/valuerep"
@@ -47,6 +48,11 @@ type edit struct {
 	flagName   string
 	fromFile   bool
 	everywhere bool
+
+	// unencodable is -unencodable: with Fail, text the data set's
+	// Specific Character Set cannot hold is refused here; otherwise it is
+	// kept as Go text, and the writer re-declares the scope or writes "?".
+	unencodable filewriter.UnencodablePolicy
 }
 
 // pathStep is one component of a path: an attribute, and for a sequence the
@@ -444,6 +450,13 @@ func (e edit) applyIn(ds *dataset.Dataset, enclosing []*dataset.Dataset, steps [
 	} else {
 		value, err = encodeValue(t, vr, e.value, characterSetOf(ds, enclosing))
 	}
+	var misfit *unencodableText
+	if errors.As(err, &misfit) && e.unencodable != filewriter.Fail {
+		// Kept as Unicode for the writer, which re-declares the scope
+		// ISO_IR 192 or writes "?" (filewriter.WriteOptions).
+		fmt.Fprintf(os.Stderr, "modify: %s: %s; %s\n", t, misfit.reason, misfitAction(e.unencodable))
+		return 1, ds.Add(dataelem.NewDataElement(t, vr, misfit.text))
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%s %s: %w", t, vr, err)
 	}
@@ -661,8 +674,9 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 		// pydicom does for a file that breaks the rule, and writing by that
 		// reading would make this tool the one breaking it.
 		if describeCharacterSet(characterSet) == defaultRepertoire {
-			return nil, fmt.Errorf("%q is not ASCII and the file declares no Specific Character Set; "+
-				"insert SpecificCharacterSet='ISO_IR 192' before it in the same command", text)
+			return nil, &unencodableText{text: text, reason: "the text is not ASCII and the file declares no Specific Character Set",
+				err: fmt.Errorf("%q is not ASCII and the file declares no Specific Character Set; "+
+					"insert SpecificCharacterSet='ISO_IR 192' before it in the same command", text)}
 		}
 		// The text arrives as UTF-8 and is stored in the set the data set
 		// declares. Encoding strictly: a character the set lacks would
@@ -674,8 +688,10 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 		}
 		out, err = charset.EncodeStringWithContext(ctx, text, encodings.Encodings)
 		if err != nil {
-			return nil, fmt.Errorf("%q cannot be written in the file's character set (%s); set SpecificCharacterSet to ISO_IR 192 first",
-				text, describeCharacterSet(characterSet))
+			return nil, &unencodableText{text: text,
+				reason: fmt.Sprintf("the text is not in the file's character set (%s)", describeCharacterSet(characterSet)),
+				err: fmt.Errorf("%q cannot be written in the file's character set (%s); set SpecificCharacterSet to ISO_IR 192 first",
+					text, describeCharacterSet(characterSet))}
 		}
 	} else if !isASCII(text) {
 		return nil, fmt.Errorf("%q: VR %s holds the default repertoire only", text, vr)
@@ -693,6 +709,26 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 }
 
 const defaultRepertoire = "the default repertoire"
+
+// unencodableText is encodeValue's refusal of text the data set's Specific
+// Character Set cannot hold, carrying the text so that a caller whose
+// -unencodable is not fail can keep it for the writer.
+type unencodableText struct {
+	text   string
+	reason string
+	err    error
+}
+
+func (u *unencodableText) Error() string { return u.err.Error() }
+
+// misfitAction says what the writer will do with text the declaration cannot
+// hold, for the note modify prints.
+func misfitAction(p filewriter.UnencodablePolicy) string {
+	if p == filewriter.Replace {
+		return `each character it cannot hold is written as "?" (-unencodable replace)`
+	}
+	return "the file is re-declared ISO_IR 192 and its text written in UTF-8 (-unencodable upgrade)"
+}
 
 func describeCharacterSet(values []string) string {
 	if len(values) == 0 || strings.TrimSpace(strings.Join(values, "")) == "" {

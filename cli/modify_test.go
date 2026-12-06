@@ -133,7 +133,6 @@ func TestModifyRefusesWhatTheVRDoesNotAllow(t *testing.T) {
 		{"SOPInstanceUID=1.2.03", "UI"},
 		{"SeriesNumber=1.5", "IS"},
 		{"ImageType=ORIGINAL", "multiplicity"},
-		{"PatientName=Jérôme", "Specific Character Set"},
 		{"StudyInstanceUID=" + strings.Repeat("1.", 40) + "1", "UI"},
 	} {
 		out := filepath.Join(t.TempDir(), "out.dcm")

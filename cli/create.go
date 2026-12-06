@@ -29,6 +29,8 @@ type CreateCommand struct {
 	bulkDir  string
 	help     bool
 
+	unencodable filewriter.UnencodablePolicy
+
 	// Patient and study attributes, each a tag, VR and value given by a flag.
 	values map[string]*string
 }
@@ -94,6 +96,7 @@ func (cc *CreateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.bulkDir, "bulk-dir", "", "For json and xml: the directory a BulkDataURI may name a file in (default: the source's)")
 	fs.StringVar(&cc.burnedIn, "burned-in", "yes", "For pdf: whether the document names the patient, yes or no")
 	fs.StringVar(&cc.title, "title", "", "For pdf: Document Title (default: the file's name)")
+	fs.Var(unencodableFlag{policy: &cc.unencodable}, "unencodable", unencodableUsage)
 	cc.values = make(map[string]*string, len(createFields))
 	for _, f := range createFields {
 		cc.values[f.flag] = fs.String(f.flag, "", f.usage)
@@ -193,7 +196,7 @@ func (cc *CreateCommand) Execute(args []string) error {
 		}
 	}
 	for _, f := range files {
-		if err := writeDICOMInstance(f.path, f.meta, f.made.ds); err != nil {
+		if err := writeDICOMInstance(f.path, f.meta, f.made.ds, filewriter.WriteOptions{UnencodableText: cc.unencodable}); err != nil {
 			return fmt.Errorf("create: %w", err)
 		}
 		fmt.Printf("Wrote %s: %s, %s\n", f.path, f.made.what, f.meta.TransferSyntaxUID)
@@ -325,6 +328,13 @@ func (cc *CreateCommand) patientAndStudy() (*dataset.Dataset, error) {
 		if f.flag == "sex" && value != "M" && value != "F" && value != "O" {
 			return nil, fmt.Errorf("-sex %q: M, F or O (PS3.3 C.7.1.1)", value)
 		}
+		if dataelem.IsCharacterSetVR(f.vr) && !isASCII(value) {
+			// Unicode, for the writer to encode in the declared set or to
+			// handle as -unencodable says.
+			out.Remove(f.tag)
+			_ = out.Add(dataelem.NewDataElement(f.tag, f.vr, value))
+			continue
+		}
 		setText(out, f.tag, f.vr, value)
 	}
 	return out, nil
@@ -401,9 +411,10 @@ func setText(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
 	_ = ds.Add(dataelem.NewDataElement(t, vr, b))
 }
 
-// declareUTF8IfNeeded says the text is UTF-8, which is what flags and a
-// template read by this library hold, when any of it is not ASCII and
-// nothing says so already.
+// declareUTF8IfNeeded says the text is UTF-8, which is what a source or a
+// template read by this library holds as bytes, when any of it is not ASCII
+// and nothing says so already. The flags' text, held as Go text, is left to
+// the writer and -unencodable.
 func declareUTF8IfNeeded(ds *dataset.Dataset) {
 	if datasetText(ds, tag.New(0x0008, 0x0005)) != "" || !nonASCIIText(ds) {
 		return
@@ -421,7 +432,7 @@ func nonASCIIText(ds *dataset.Dataset) bool {
 			}
 			continue
 		}
-		raw, ok := elem.Bytes()
+		raw, ok := elem.GetValue().([]byte)
 		if !ok || !dataelem.IsCharacterSetVR(elem.GetVR()) {
 			continue
 		}
@@ -492,6 +503,11 @@ OPTIONS:
   -title <text>            For pdf: Document Title (default: the file's name).
   -burned-in yes|no        For pdf: whether the document identifies the patient
                            (Burned In Annotation, Type 1; default yes).
+  -unencodable upgrade|replace|fail
+                           Flag text outside ASCII when nothing declares a
+                           Specific Character Set: upgrade (the default)
+                           declares ISO_IR 192 and writes it in UTF-8,
+                           replace writes ? for each character, fail refuses.
   -h, -help                Show this help message
 
 PATIENT AND STUDY (each replaces the template's or the JSON's value):
