@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `DataElement.BulkDataURI`: an element read by reference from DICOM JSON
+  (BulkDataURI, PS3.18 F.2.6) or DICOM XML (BulkData uri, PS3.19 A.1.5)
+  keeps the reference, and the JSON and XML writers write it back while the
+  element has no value. The Part 10 writer writes such an element empty,
+  with a warning.
+- `dicomweb.Client.RetrieveMetadataJSON` returns a server's metadata as the
+  JSON it sent.
+- `CLI.RegisterAll` registers every command; the binary and its tests use
+  the same list, so a command can no longer be left out of the tests.
+- `NDeleteResponse.MessageIDRespondedTo`.
+
+### Changed
+- `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
+  when it fits in 32 bits, so `NewDataElement(0x00100010, …)` makes an
+  element with a tag. Before, such an element had none. `IsWaveformSequence`
+  now recognizes the `tag.Tag` the file reader stores, and so finds a
+  Waveform Sequence read from a file.
+- Every N-service of the SCU refuses a response that has the right message
+  ID but another command's field.
+- `Dataset.Add` logs a retired or unknown attribute at Debug, not Warn:
+  both are legal in a stored object. A VR that contradicts the dictionary
+  still warns.
+- `go-dicom <command> -h` and `--help` print the command's help on standard
+  output and exit 0 for every command. `help -h` exited 1, the network
+  commands printed their help on standard error, and `version -h` printed
+  the version.
+
+### Fixed
+- `DataElement.ToJSON` writes the Value of a PN held as text (`[]byte`,
+  `string` or `[]string`), as pydicom's `to_json_dict` does, and keys an
+  element whose tag was given as a number by that tag, not "00000000".
+- `SCU.NDelete` read its response with both decode errors thrown away and
+  no check of the message ID or command field, so a reply it could not
+  decode, or one to another request, came back as Success. It now reads it
+  as the other N-services do, and reports such a reply as an error.
+- `go-dicom wado -metadata` prints the JSON the server sent, BulkDataURIs
+  included. It re-encoded the metadata and dropped them.
+- `Dataset.SaveJSON` writes PS3.18 DICOM JSON. It returned "not fully
+  implemented". `Dataset.ToJSON` writes US, SS, UL, SL, FL, FD, SV and UV as
+  numbers, not as their raw bytes in a string, and `FromJSON` reads them
+  back to the same bytes.
+
 ## [1.12.1] - 2026-12-04
 
 A patch release: the documentation now says what the code does, and the bugs

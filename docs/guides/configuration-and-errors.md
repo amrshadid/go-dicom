@@ -69,7 +69,7 @@ if err != nil {
 	return err
 }
 df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f), filereader.ReadOptions{
-	Logger: slog.New(slog.NewTextHandler(&buf, nil)),
+	Logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
 })
 f.Close()
 if err != nil {
@@ -80,10 +80,12 @@ fmt.Print(buf.String())
 fmt.Println(len(df.Warnings), "warning(s) on the file;", ds.Length(), "elements")
 ```
 
-On pydicom's `chrFrenMulti.dcm`, which holds the retired Other Patient IDs:
+On pydicom's `chrFrenMulti.dcm`, which holds the retired Other Patient IDs.
+A retired or unknown attribute is legal in a stored object, so it is logged
+at Debug, and the handler above is set to show Debug:
 
 ```
-time=… level=WARN msg="dataset: semantic validation" tag=(0010,1000) err="tag (0010,1000) (Other Patient IDs) is retired"
+time=… level=DEBUG msg="dataset: semantic validation" tag=(0010,1000) err="tag (0010,1000) (Other Patient IDs) is retired"
 1 warning(s) on the file; 35 elements
 ```
 
