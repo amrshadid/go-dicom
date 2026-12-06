@@ -314,7 +314,7 @@ func (cc *CompressCommand) Execute(args []string) error {
 		meta = instanceMeta(df, ds)
 	}
 	meta.TransferSyntaxUID = ds.TransferSyntaxUID()
-	if err := writeOutput(output, cc.inPlace, meta, ds, filewriter.WriteOptions{}); err != nil {
+	if err := writeDICOMInstance(output, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	fmt.Printf("Wrote %s: %s (%s)\n", output, target.name, target.uid)
@@ -461,7 +461,7 @@ func (dc *DecompressCommand) Execute(args []string) error {
 		// the native syntax all the same.
 		meta.TransferSyntaxUID = "1.2.840.10008.1.2.1"
 	}
-	if err := writeOutput(output, dc.inPlace, meta, ds, filewriter.WriteOptions{}); err != nil {
+	if err := writeDICOMInstance(output, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return fmt.Errorf("decompress: %w", err)
 	}
 	fmt.Printf("Wrote %s: Explicit VR Little Endian (%s)\n", output, meta.TransferSyntaxUID)

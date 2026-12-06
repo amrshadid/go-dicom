@@ -19,6 +19,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/iccembed"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -238,7 +239,8 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 // imageFiles are pictures written under temporary names beside the names
 // they will have.
 type imageFiles struct {
-	names, temporary []string
+	names []string
+	files []*atomicfile.File
 	// profile is the ICC profile each picture carries, nil for none.
 	profile []byte
 	// space is the color space the pictures were converted into, whose
@@ -290,11 +292,12 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 	if len(opts.outline) > 0 {
 		img = outlined(img, opts.outline)
 	}
-	f, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".*.partial")
+	// Written as os.WriteFile wrote a picture before: readable by all.
+	f, err := atomicfile.Create(name, "."+filepath.Base(name)+".*.partial", 0o644)
 	if err != nil {
 		return err
 	}
-	p.names, p.temporary = append(p.names, name), append(p.temporary, f.Name())
+	p.names, p.files = append(p.names, name), append(p.files, f)
 
 	// A megabyte at a time: the encoders write in small pieces, and a write
 	// to the file for each made a hundred frames take twice as long.
@@ -317,43 +320,33 @@ func (p *imageFiles) write(name string, img image.Image, frame int, opts imageOp
 		err = png.Encode(encoder, img)
 	}
 	if err != nil {
-		_ = f.Close()
 		return fmt.Errorf("encoding frame %d: %w", frame, err)
 	}
 	if err := out.Flush(); err != nil {
-		_ = f.Close()
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	// CreateTemp makes the file readable by its owner alone; a picture is
-	// written as os.WriteFile wrote it before.
-	return os.Chmod(f.Name(), 0o644)
+	return f.Close()
 }
 
 // keep gives every file its name, and returns the names. When one cannot
 // take its name, those that already have theirs are removed: some of the
 // frames would pass for all of them.
 func (p *imageFiles) keep() ([]string, error) {
-	for i, name := range p.names {
-		if err := os.Rename(p.temporary[i], name); err != nil {
+	for i, f := range p.files {
+		if err := f.Rename(); err != nil {
 			for _, kept := range p.names[:i] {
 				_ = os.Remove(kept)
 			}
 			return nil, err
 		}
-		p.temporary[i] = ""
 	}
 	return p.names, nil
 }
 
 // discard removes whatever is still under a temporary name.
 func (p *imageFiles) discard() {
-	for _, name := range p.temporary {
-		if name != "" {
-			_ = os.Remove(name)
-		}
+	for _, f := range p.files {
+		f.Abort()
 	}
 }
 

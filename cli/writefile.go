@@ -7,7 +7,6 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/tag"
@@ -101,39 +100,16 @@ func newInstanceUID(ds *dataset.Dataset) (string, error) {
 	return u, ds.Add(dataelem.NewDataElement(sopInstanceUIDTag, dataelem.UI, value))
 }
 
-// writeDICOMInstance writes ds to path as a Part 10 file with the meta given, and
-// removes what it wrote if any step fails. opts says what is done with text
-// the Specific Character Set cannot hold.
-//
-// A partial file at the output path passes for a complete one to whatever
-// reads it next.
+// writeDICOMInstance writes ds to path as a Part 10 file with the meta given,
+// through filewriter.WriteFile: to a file beside path, renamed onto it once
+// complete, so a failed or interrupted write leaves path as it was, the
+// input of -in-place included. A partial file at the output path would pass
+// for a complete one to whatever reads it next. opts says what is done with
+// text the Specific Character Set cannot hold.
 func writeDICOMInstance(path string, meta *filewriter.FileMetaInfo, ds *dataset.Dataset, opts filewriter.WriteOptions) error {
-	elements, err := filewriter.ElementsFromDatasetWithOptions(ds, opts)
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-	}
-	out, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-	w.SetFileMetaInfo(meta)
-	err = w.AddDataElements(elements)
-	if err == nil {
-		// Ctrl-C ends the write, and the partial file is removed below.
-		err = w.WriteContext(fileContext())
-	}
-	if closeErr := out.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
+	// Ctrl-C ends the write, and nothing is left at path.
+	return filewriter.WriteFile(fileContext(), path, meta, ds, opts)
 }

@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 )
 
 // The index on disk is two files: index.json, a snapshot of every
@@ -228,23 +230,17 @@ func (s *Store) writeSnapshot() error {
 	}
 
 	final := filepath.Join(s.root, indexFileName)
-	temporary, err := os.CreateTemp(s.root, indexFileName+".*")
+	// Readable by the owner alone, as the instances it indexes.
+	temporary, err := atomicfile.Create(final, indexFileName+".*", instanceFileMode)
 	if err != nil {
 		return fmt.Errorf("creating a temporary index file: %w", err)
 	}
-	name := temporary.Name()
 	_, err = temporary.Write(data)
 	if err == nil {
-		err = temporary.Sync()
-	}
-	if closeErr := temporary.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, final)
+		err = temporary.Commit()
 	}
 	if err != nil {
-		_ = os.Remove(name)
+		temporary.Abort()
 		return fmt.Errorf("writing the index: %w", err)
 	}
 

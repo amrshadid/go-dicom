@@ -17,6 +17,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/fileutil"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/attrmatch"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -555,26 +556,34 @@ func (s *Store) loadIndex() error {
 // left an empty or partial file where a good one had been.
 func writeInstance(path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
 	// Not ending in .dcm, so Rebuild passes over one a crash leaves behind.
-	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	// Readable by the owner alone: a stored instance holds patient data.
+	file, err := atomicfile.Create(path, "."+filepath.Base(path)+".*.tmp", instanceFileMode)
 	if err != nil {
 		return fmt.Errorf("creating a file beside %q: %w", path, err)
 	}
-	temporary := file.Name()
-	if err := writePart10(file, temporary, sopClassUID, sopInstanceUID, ds); err != nil {
-		_ = os.Remove(temporary)
+	defer file.Abort()
+	if err := writePart10(file.File, file.Name(), sopClassUID, sopInstanceUID, ds); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
+	// Synced first, so the rename never puts a file in place whose contents
+	// are not yet on disk.
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("syncing %q: %w", file.Name(), err)
+	}
+	if err := file.Rename(); err != nil {
 		return fmt.Errorf("moving %q into place: %w", path, err)
 	}
 	return nil
 }
 
-// writePart10 writes the file and syncs it, so the rename that follows never
-// puts a file in place whose contents are not yet on disk.
-func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
+// instanceFileMode is the permission a stored instance is written with:
+// readable and writable by the store's owner alone, as os.CreateTemp made
+// it when the store wrote through one directly.
+const instanceFileMode os.FileMode = 0o600
 
+// writePart10 writes the Part 10 file into file, which path names in an
+// error.
+func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
 	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(file))
 	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClassUID,
@@ -586,20 +595,14 @@ func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *da
 	// Items writes a file that looks complete with every nested item missing.
 	for _, elem := range filewriter.ElementsFromDataset(ds) {
 		if err := w.AddDataElement(elem); err != nil {
-			_ = w.Close()
 			return fmt.Errorf("adding %s: %w", elem.Tag, err)
 		}
 	}
 
 	if err := w.Write(); err != nil {
-		_ = w.Close()
 		return fmt.Errorf("writing %q: %w", path, err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = w.Close()
-		return fmt.Errorf("syncing %q: %w", path, err)
-	}
-	return w.Close()
+	return nil
 }
 
 // stringValue reads an element's value as the string form matching uses.

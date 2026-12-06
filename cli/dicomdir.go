@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/fileset"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -190,25 +191,15 @@ func (dc *DICOMDIRCommand) runWrite(dir string) error {
 
 	// Written beside its destination and renamed into place, so a failure
 	// part way does not leave half an index where the whole one was.
-	tmp, err := os.CreateTemp(root, ".dicomdir-*")
+	f, err := atomicfile.Create(target, ".dicomdir-*", 0o644)
 	if err != nil {
 		return fmt.Errorf("dicomdir: %v", err)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Abort()
 		return fmt.Errorf("dicomdir: %v", err)
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("dicomdir: %v", err)
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("dicomdir: %v", err)
-	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := f.Rename(); err != nil {
 		return fmt.Errorf("dicomdir: %v", err)
 	}
 

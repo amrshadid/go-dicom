@@ -334,35 +334,13 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 		syntax = filewriter.StorageTransferSyntax(ds)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
-		return err
-	}
-	out, err := os.Create(output)
-	if err != nil {
-		return err
-	}
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-	if source != nil {
-		w.SetValueSource(source, df.IsLittleEndian)
-	}
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
+	// writeDICOMInstance, as the other commands write: a partial file
+	// would pass for a de-identified one, and none is left.
+	return writeDICOMInstance(output, &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: instance,
 		TransferSyntaxUID:          syntax,
-	})
-	err = w.AddDataElements(filewriter.ElementsFromDataset(ds))
-	if err == nil {
-		err = w.WriteContext(fileContext())
-	}
-	if closeErr := out.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		// A partial file would pass for a de-identified one.
-		_ = os.Remove(output)
-		return err
-	}
-	return nil
+	}, ds, filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian})
 }
 
 // readForAnonymizing reads the input as read asks. It returns the source the
