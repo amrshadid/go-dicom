@@ -3,6 +3,7 @@ package dataset
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 
@@ -91,9 +92,10 @@ func (ds *Dataset) AddWithContext(ctx context.Context, elem *dataelem.DataElemen
 	}
 
 	// Perform semantic validation against DICOM dictionary.
-	// Non-fatal; logs a warning through the configurable logger and continues.
-	if err := validateElementSemantics(t, elem); err != nil {
-		config.LoggerFromContext(ctx).Warn("dataset: semantic validation",
+	// Non-fatal; logs through the configurable logger and continues, at the
+	// level validateElementSemantics gives.
+	if level, err := validateElementSemantics(t, elem); err != nil {
+		config.LoggerFromContext(ctx).Log(ctx, level, "dataset: semantic validation",
 			"tag", t.String(), "err", err)
 	}
 
@@ -436,40 +438,48 @@ func copyBytes(b []byte) []byte {
 }
 
 // validateElementSemantics performs semantic validation of a data element using the DICOM dictionary.
-// This is informational and non-fatal; errors are logged but do not prevent adding the element.
-func validateElementSemantics(t tag.Tag, elem *dataelem.DataElement) error {
+// This is informational and non-fatal; errors are logged, at the level
+// returned with them, but do not prevent adding the element.
+//
+// A retired attribute and one this dictionary does not know are Debug: both
+// are legal in a stored object (PS3.5 7.1, PS3.6 retires attributes from new
+// use, not from old files), and one newer than the dictionary is simply
+// newer. At Warn they were three lines a file across a corpus round trip for
+// data nothing was wrong with; validate reports them where they are asked
+// for. A VR that contradicts the dictionary stays a warning.
+func validateElementSemantics(t tag.Tag, elem *dataelem.DataElement) (slog.Level, error) {
 	dict := tag.GlobalDictionary()
 	info := dict.Get(t)
 
 	// Check if tag exists in dictionary (private tags are allowed without entry)
 	if info == nil {
 		if t.IsPrivate() {
-			return nil
+			return 0, nil
 		}
 		// A group length, (gggg,0000), is a standard construct that the dictionary
 		// does not enumerate. Reporting one as an unknown tag warned once per group
 		// for any file that carries them, which older files do as a matter of course.
 		if t.IsGroupLength() {
-			return nil
+			return 0, nil
 		}
-		return fmt.Errorf("unknown standard tag: %s", t.String())
+		return slog.LevelDebug, fmt.Errorf("unknown standard tag: %s", t.String())
 	}
 
 	// Check for retired tags
 	if info.Retired {
-		return fmt.Errorf("tag %s (%s) is retired", t.String(), info.Name)
+		return slog.LevelDebug, fmt.Errorf("tag %s (%s) is retired", t.String(), info.Name)
 	}
 
 	// Validate VR if present in element and dictionary
 	elemVR := elem.GetVR()
 	if elemVR != "" && info.VR != "" {
 		if !dataelem.VRMatchesDictionary(string(elemVR), info.VR) {
-			return fmt.Errorf("VR mismatch for %s: expected %s, got %s",
+			return slog.LevelWarn, fmt.Errorf("VR mismatch for %s: expected %s, got %s",
 				t.String(), info.VR, elemVR)
 		}
 	}
 
-	return nil
+	return 0, nil
 }
 
 // SortedDataset returns a new dataset with elements sorted by tag value.

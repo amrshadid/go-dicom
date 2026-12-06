@@ -31,7 +31,9 @@ func TestFromDICOMJSONWithContextLogsToTheContextLogger(t *testing.T) {
 	t.Cleanup(func() { config.Logger = previous })
 
 	var log bytes.Buffer
-	ctx := config.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	// At Debug: a retired attribute is a Debug line, not a warning.
+	ctx := config.WithLogger(context.Background(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	const text = `{
 		"00080010": {"vr": "SH", "Value": ["RETIRED"]},
