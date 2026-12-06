@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CLI.RegisterAll` registers every command; the binary and its tests use
   the same list, so a command can no longer be left out of the tests.
 - `NDeleteResponse.MessageIDRespondedTo`.
+- A runtime dictionary in `tag`: `RegisterPrivate`, `RegisterPublic`,
+  `OverridePublic` and `LoadDictionary`, which reads DCMTK's `.dic` format
+  (its own `private.dic` loads whole) and a JSON format. Every lookup sees
+  registered entries: VR resolution of implicit private elements, names,
+  and the anonymizer, which keeps a registered entry marked `Safe` under
+  Retain Safe Private (PS3.15 E.3.10). Reads take no lock. The CLI loads
+  extra dictionaries with a global, repeatable `-dict <file>` and the
+  `GO_DICOM_DICT` variable. Also `FindPrivateTagVendors`, `LookupPrivateVR`
+  and `RegisteredPrivate`.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -25,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element with a tag. Before, such an element had none. `IsWaveformSequence`
   now recognizes the `tag.Tag` the file reader stores, and so finds a
   Waveform Sequence read from a file.
+- `Dataset.Add` takes every tag form `DataElement.Tag` reads (a `uint32`,
+  an integer, a "(gggg,eeee)" string), where it returned "invalid tag type"
+  for all but `tag.Tag`.
+- `PrivateTagsTotal` and `CountPrivateTags` are 8858, the size of the
+  private dictionary (they said 6883), plus any registered entries.
+  `FindPrivateTagVendor` gives the same answer on every call (the first
+  creator in sorted order) and finds a tag in any private block.
 - Every N-service of the SCU refuses a response that has the right message
   ID but another command's field.
 - `Dataset.Add` logs a retired or unknown attribute at Debug, not Warn:
@@ -36,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the version.
 
 ### Fixed
+- The repeating groups (50xx), (60xx) and (7Fxx) are even groups from xx00
+  to xx1E (PS3.5 7.6). They also matched odd groups, so the private creator
+  (7FE1,0010) was named "Variable Pixel Data" and, in an Implicit VR file,
+  read as OW instead of the LO it is.
+- Two goroutines listing the private vendors at once raced on the list's
+  cache.
 - `DataElement.ToJSON` writes the Value of a PN held as text (`[]byte`,
   `string` or `[]string`), as pydicom's `to_json_dict` does, and keys an
   element whose tag was given as a number by that tag, not "00000000".
