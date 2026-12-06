@@ -92,7 +92,7 @@ func worklistDate(value string, now time.Time) string {
 func printDataSet(out io.Writer, ds *dataset.Dataset, indent string) {
 	for _, elem := range ds.GetAll() {
 		name := ""
-		if t, ok := elem.GetTag().(tag.Tag); ok {
+		if t, ok := elem.Tag(); ok {
 			name = t.GetName()
 		}
 		if value, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {

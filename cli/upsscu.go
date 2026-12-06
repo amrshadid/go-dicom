@@ -420,7 +420,7 @@ func (c *UPSSCUCommand) dataSet(act upsAction, now time.Time) (*dataset.Dataset,
 			return nil, fmt.Errorf("-json %s holds %d objects; one data set is sent", c.jsonFile, len(made))
 		}
 		for _, element := range made[0].ds.GetAll() {
-			t, ok := element.GetTag().(tag.Tag)
+			t, ok := element.Tag()
 			if !ok {
 				continue
 			}

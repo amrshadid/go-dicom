@@ -397,7 +397,7 @@ func mergeDICOMJSON(ds *dataset.Dataset, path string) error {
 		return err
 	}
 	for _, element := range from.GetAll() {
-		t, ok := element.GetTag().(tag.Tag)
+		t, ok := element.Tag()
 		if !ok {
 			continue
 		}

@@ -694,7 +694,7 @@ func printRawJSON(out io.Writer, objects []json.RawMessage) error {
 func printWebDataset(out io.Writer, ds *dataset.Dataset, depth int) {
 	indent := strings.Repeat("  ", depth)
 	for _, elem := range ds.ElementsInTagOrder() {
-		t, _ := elem.GetTag().(tag.Tag)
+		t, _ := elem.Tag()
 		name := t.GetName()
 		if seq, ok := elem.GetValue().(*sequence.Sequence); ok {
 			fmt.Fprintf(out, "%s%s %-2s %-32s (%d item(s))\n", indent, t, elem.GetVR(), name, seq.Length())
