@@ -106,10 +106,32 @@
 //   - This allows multiple goroutines to safely read waveforms simultaneously while
 //     ensuring exclusive access during modifications
 //
+// # The Waveform Module
+//
+// MultiplexGroup is one item of the Waveform Sequence (5400,0100) as PS3.3
+// C.10.9 defines it, every sample format the standard has (8 bits SB, UB, MB
+// and AB; 16 bits SS and US; 32 bits SL and UL; 64 bits SV and UV), the whole
+// channel definition (Channel), and the samples by channel (Samples, with
+// one concrete slice type for each format). MB and AB are ITU-T G.711 codes;
+// Int64 and Float64 give their linear values. Physical gives a channel in
+// physical units by the formula of pydicom's multiplex_array(as_raw=False).
+//
+// The model cannot read or write a data set itself, since dataset imports
+// this package. It is read with dataset.Dataset.ReadWaveforms (or
+// dataelem.ReadWaveformSequence), written with Dataset.SetWaveforms
+// (dataelem.EncodeWaveformSequence), and an instance of any of the 16
+// Waveform Storage IODs is made with dataset.NewWaveformInstance. A group of a
+// format no edition defines is returned with Err and its Waveform Data in
+// Raw, and written back as it was. Annotations (C.10.10) and presentation
+// states (A.92) are read as data.
+//
+// WaveformGroup, below, is the int16 view that earlier releases offered; it is
+// made from MultiplexGroup.
+//
 // # DICOM Compliance
 //
 // WaveformGroup fields correspond to DICOM attributes from the Waveform Module
-// (5400,1001 onwards):
+// (PS3.3 C.10.9; (003A,0004) onwards and (5400,1004), (5400,1006), (5400,1010)):
 //
 //   - WaveformOriginality: ORIGINAL | DERIVED
 //   - NumberOfWaveformChannels: Number of signals per waveform

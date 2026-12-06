@@ -87,6 +87,19 @@ func (iod WaveformIOD) Name() string {
 // Modality is the Modality (0008,0060) the IOD's series carry by default.
 func (iod WaveformIOD) Modality() string { return iods[iod].modality }
 
+// UsesEnhancedEquipment reports whether the IOD takes the Enhanced General
+// Equipment Module (PS3.3 C.7.5.2), whose Manufacturer, Manufacturer's Model
+// Name, Device Serial Number and Software Versions are all Type 1, in place of
+// the General Equipment Module: every waveform IOD added after the first six
+// does.
+func (iod WaveformIOD) UsesEnhancedEquipment() bool {
+	switch iod {
+	case TwelveLeadECG, GeneralECG, AmbulatoryECG, Hemodynamic, CardiacElectrophysiology, BasicVoiceAudio:
+		return false
+	}
+	return iod.Known()
+}
+
 // Known reports whether the UID is one of the Waveform Storage classes.
 func (iod WaveformIOD) Known() bool { _, ok := iods[iod]; return ok }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/validate"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
 
@@ -81,6 +82,17 @@ func TestEveryWaveformIODIsWritten(t *testing.T) {
 		writeInstance(t, path, ds, "1.2.840.10008.1.2.1")
 		files[path] = want{g, c.iod}
 		paths = append(paths, path)
+
+		// go-dicom's own validator, on the written file, reads every IOD.
+		report, err := validate.Dataset(readInstance(t, path))
+		if err != nil {
+			t.Fatalf("%s: validate: %v", c.iod.Name(), err)
+		}
+		for _, f := range report.Findings {
+			if f.Severity == validate.Error {
+				t.Errorf("%s: validate: %s %s: %s", c.iod.Name(), f.Tag, f.Name, f.Message)
+			}
+		}
 
 		out, _ := exec.Command(verifier, path).CombinedOutput()
 		if bytes.Contains(out, []byte("Information Object Not found")) {
