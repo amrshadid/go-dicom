@@ -456,6 +456,18 @@ jobs:
           export GODICOM_PYDICOM_DATA
           go test ./network/ -race -v -run 'TestDcmtkStoresAStreamedFile|TestPynetdicomStoresAStreamedFile|TestDcmtkStoreFinishesWhileTheServerShutsDown'
 
+      # Every test that reads pydicom's corpus skips without it, and the other
+      # jobs do not have it, so a golden value could go stale unseen: the
+      # DICOMDIR digest did, from 1.12.0 until it was found by hand. Here the
+      # whole suite runs once with the corpus.
+      - name: Run every corpus-gated test
+        run: |
+          GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          echo "corpus: $GODICOM_PYDICOM_DATA"
+          go test ./... -count=1
+
       # Decoding is checked against pydicom's own reading of the same files,
       # not against this library's writer. Unit tests build their fixtures with
       # this library's encoder, so they cannot catch the two halves agreeing on
