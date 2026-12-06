@@ -385,6 +385,24 @@ jobs:
           grep -E "comparing with|returned the samples|^(---|ok|FAIL)" openjpeg-ht-encode.log
           grep -q "OpenJPEG returned the samples of .* HT codestreams" openjpeg-ht-encode.log
 
+      # David Clunie's dicom3tools (dciodvfy, dcdump), the outside IOD
+      # verifier. The apt package is used when there is one, else a pinned
+      # source snapshot is built; the result is cached by the script's hash.
+      - name: Cache dicom3tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dicom3tools
+          key: dicom3tools-${{ runner.os }}-${{ hashFiles('scripts/install-dicom3tools.sh') }}
+
+      - name: Install dicom3tools
+        run: bash scripts/install-dicom3tools.sh "$HOME/.tools/dicom3tools"
+
+      - name: Put dicom3tools on PATH
+        run: echo "$HOME/.tools/dicom3tools/bin" >> "$GITHUB_PATH"
+
+      - name: dciodvfy runs
+        run: dciodvfy -help 2>&1 | head -1 || true
+
       - name: Build CLI
         run: go build -o go-dicom .
 
