@@ -125,6 +125,20 @@
 // Raw, and written back as it was. Annotations (C.10.10) and presentation
 // states (A.92) are read as data.
 //
+// Each IOD's limits (PS3.3 A.34: the sample interpretations, sampling
+// frequency, channels, items and samples it allows) are generated from the
+// standard by scripts/waveform-iods.py into gen_iods.go, and
+// WaveformIOD.Check enforces them. The rules the standard gives in prose
+// only, such as the Channel Source and annotation code lists, are not checked.
+//
+// Waveform Data has the VR OW whatever the sample size (OB for 8 bits in an
+// explicit syntax; PS3.5 8.3), and PS3.5 7.3 counts OW among the 2-byte VRs
+// whose bytes a byte order swaps. In Explicit VR Big Endian, which PS3.5
+// retired in 2016b, 32- and 64-bit samples are therefore swapped by 16-bit
+// words, not as whole numbers; the reader and writer do this, and DCMTK's
+// dcmconv produces the same bytes. Models hold samples as numbers, so the
+// order only matters on disk.
+//
 // WaveformGroup, below, is the int16 view that earlier releases offered; it is
 // made from MultiplexGroup.
 //

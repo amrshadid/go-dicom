@@ -353,11 +353,12 @@ func closeTo(a, b float64) bool {
 // default, and asserts pydicom reads the same samples and our reader gets
 // them back: Waveform Data is converted to the syntax's byte order by the
 // ordinary writer (PS3.5 8.3), not by a serialiser of its own. 32- and 64-bit
-// samples in Big Endian are left out: pydicom reads their bytes as a whole
-// big endian number, while Waveform Data is OW, whose 16-bit words the
-// syntax swaps. pydicom 3.0.2's waveform handler reads Waveform Data as
-// little endian whatever the syntax (numpy_handler.py, WAVEFORM_DTYPES has no
-// byte order), so for a big endian file the dump swaps the words first.
+// samples in Big Endian are held to DCMTK instead, in
+// TestBigEndianWaveformDataAgreesWithDCMTK: Waveform Data is OW, whose 16-bit
+// words the syntax swaps. pydicom 3.0.2's waveform handler reads Waveform
+// Data as little endian whatever the syntax (numpy_handler.py,
+// WAVEFORM_DTYPES has no byte order), so for a big endian file the dump
+// swaps the words first.
 func TestWaveformsInEveryTransferSyntax(t *testing.T) {
 	syntaxes := map[string]string{
 		"implicit": "1.2.840.10008.1.2", "explicit": "1.2.840.10008.1.2.1", "big": "1.2.840.10008.1.2.2",
