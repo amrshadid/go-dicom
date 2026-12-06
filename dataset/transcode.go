@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -151,6 +152,22 @@ func (ds *Dataset) refuseSecondLoss(prefix, name string, allowed bool) error {
 // identity is kept here because a copy made to travel in another syntax,
 // such as one sent over a presentation context, is the same instance.
 func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Dataset, error) {
+	return ds.TranscodeContext(context.Background(), targetSyntax, opts)
+}
+
+// TranscodeContext is Transcode under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no data set, and ds is untouched as it
+// always is. The decode looks at ctx as DecompressInPlaceContext does, and
+// the coding as PixelEncoder.EncodeInPlaceContext does: within milliseconds
+// for RLE, and between frames, or before the coding starts, for a codec
+// that does not take a context yet.
+func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, opts TranscodeOptions) (*Dataset, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if targetSyntax == "" {
 		return nil, fmt.Errorf("transcode: no target transfer syntax")
 	}
@@ -167,8 +184,8 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 			// layout as well. Samples come out by pixel, a 4:2:2 JPEG comes
 			// out with chroma for every pixel, and a JPEG 2000 color
 			// transform is undone.
-			if err := out.DecompressInPlace(); err != nil {
-				return nil, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err)
+			if err := out.DecompressInPlaceContext(ctx); err != nil {
+				return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 			}
 		}
 		out.SetTransferSyntaxUID(targetSyntax)
@@ -206,12 +223,20 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 
 	out := ds.Clone()
 	if sourceEncapsulated {
-		if err := out.DecompressInPlace(); err != nil {
-			return nil, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err)
+		if err := out.DecompressInPlaceContext(ctx); err != nil {
+			return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 		}
 	}
-	if err := encoder.EncodeInPlace(out, params); err != nil {
-		return nil, fmt.Errorf("transcode: coding the pixel data as %s: %w", encoder.Name, err)
+	if err := encoder.EncodeInPlaceContext(ctx, out, params); err != nil {
+		return nil, transcodeErr(ctx, fmt.Errorf("transcode: coding the pixel data as %s: %w", encoder.Name, err))
 	}
 	return out, nil
+}
+
+// transcodeErr is err, or ctx's error when ctx is what ended the work.
+func transcodeErr(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return err
 }

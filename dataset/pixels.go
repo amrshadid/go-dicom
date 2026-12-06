@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -710,6 +711,13 @@ func extractBytesValue(elem *dataelem.DataElement) ([]byte, error) {
 // on every compressed file, because the parsers were reading a JPEG or RLE
 // stream as though it were samples.
 func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
+	return ds.pixelBytesForDecodingContext(context.Background(), info)
+}
+
+// pixelBytesForDecodingContext is pixelBytesForDecoding under ctx, which is
+// looked at before each frame and given to a decoder that takes one
+// (compress.ContextFrameDecompressor, compress.ContextDecompressor).
+func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *PixelDataInfo) ([]byte, error) {
 	pixelDataElem, ok := ds.Get(tag.New(0x7FE0, 0x0010))
 	if !ok {
 		return nil, fmt.Errorf("pixel data element (7FE0,0010) not found")
@@ -761,8 +769,14 @@ func (ds *Dataset) pixelBytesForDecoding(info *PixelDataInfo) ([]byte, error) {
 	var out []byte
 	var decoded [][]byte
 	for i, fragment := range frames {
-		frame, err := decompressPixelFrame(compression, fragment, info)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		frame, err := decompressPixelFrameContext(ctx, compression, fragment, info)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			return nil, fmt.Errorf("failed to decode %s frame %d: %w", compression, i, err)
 		}
 		if bitFrames {
@@ -1049,10 +1063,16 @@ func checkFrameSize(frame []byte, info *PixelDataInfo) error {
 // so the size the data set declares, not the codestream's, is what a frame
 // may cost. Every frame is then held to the frame length the data set gives.
 func decompressPixelFrame(compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
+	return decompressPixelFrameContext(context.Background(), compression, fragment, info)
+}
+
+// decompressPixelFrameContext is decompressPixelFrame with a context for
+// the decoder.
+func decompressPixelFrameContext(ctx context.Context, compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	if compression == compress.DEFLATED_IMAGE_FRAME {
 		return inflatePixelFrame(fragment, info)
 	}
-	frame, err := decodePixelFrame(compression, fragment, info)
+	frame, err := decodePixelFrame(ctx, compression, fragment, info)
 	if err != nil {
 		if errors.Is(err, compress.ErrJPEGXLNotDecoded) {
 			return nil, undecodedCodingError{err}
@@ -1090,14 +1110,16 @@ func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	return normalizeNativePixelBytes(frame, &one), nil
 }
 
-// decodePixelFrame chooses the decoder for one frame and runs it.
-func decodePixelFrame(compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
+// decodePixelFrame chooses the decoder for one frame and runs it. A decoder
+// that takes a context is given ctx; one that does not is called as before,
+// and ctx can only stop the frames around it.
+func decodePixelFrame(ctx context.Context, compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	// RLE needs the image layout: its segments are planar, one per byte of
 	// each sample, and interleaving them requires knowing how many of each.
 	// It has no size of its own, so it is told the number of pixels, which
 	// each segment must hold one byte of.
 	if compression == compress.RLE {
-		return compress.NewRLEDecompressor().DecompressFrameOfSize(
+		return compress.NewRLEDecompressor().DecompressFrameOfSizeContext(ctx,
 			fragment, info.SamplesPerPixel, info.BitsAllocated, info.Rows*info.Columns)
 	}
 
@@ -1132,9 +1154,21 @@ func decodePixelFrame(compression compress.CompressionType, fragment []byte, inf
 	// is the authority. A decoder that can write the data set's layout says so
 	// by satisfying FrameDecompressor, as every bundled one does; one the caller
 	// registered without it gets the plain call.
+	//
+	// The context variants come first when the call can be canceled: a
+	// decoder of a frame of a gigabyte that looks at it stops within
+	// milliseconds, and one that does not runs to the end of the frame.
+	cancellable := ctx.Done() != nil
+	if framed, ok := decoder.(compress.ContextFrameDecompressor); ok && cancellable {
+		return framed.DecompressFrameContext(ctx, fragment, info.BitsAllocated, info.BitsStored,
+			info.PixelRepresentation)
+	}
 	if framed, ok := decoder.(compress.FrameDecompressor); ok {
 		return framed.DecompressFrame(fragment, info.BitsAllocated, info.BitsStored,
 			info.PixelRepresentation)
+	}
+	if plain, ok := decoder.(compress.ContextDecompressor); ok && cancellable {
+		return plain.DecompressContext(ctx, fragment)
 	}
 	return decoder.Decompress(fragment)
 }

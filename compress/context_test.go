@@ -53,8 +53,8 @@ func TestRLEDecodeStopsWhenCanceled(t *testing.T) {
 	cancel()
 	select {
 	case r := <-done:
-		if r.err == nil {
-			t.Skipf("the frame decoded in under 10 ms; nothing to cancel")
+		if r.err == nil && r.at.Before(canceled) {
+			t.Skip("the frame decoded in under 10 ms; nothing to cancel")
 		}
 		if !errors.Is(r.err, context.Canceled) || r.out != nil {
 			t.Fatalf("got %d bytes, %v; want context.Canceled", len(r.out), r.err)

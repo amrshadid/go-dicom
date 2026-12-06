@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -31,6 +32,22 @@ import (
 // A data set with native pixel data, or none, is left alone. On an error
 // nothing is changed.
 func (ds *Dataset) DecompressInPlace() error {
+	return ds.DecompressInPlaceContext(context.Background())
+}
+
+// DecompressInPlaceContext is DecompressInPlace under ctx, which can stop
+// it: once ctx is done it returns ctx's error and the data set is as it
+// was. ctx is looked at before each frame and given to a decoder that takes
+// one (compress.ContextFrameDecompressor, compress.ContextDecompressor); the
+// RLE decoder does, and stops a frame of any size within milliseconds. A
+// decoder that does not runs to the end of its frame.
+func (ds *Dataset) DecompressInPlaceContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
 	if !ok {
@@ -47,8 +64,11 @@ func (ds *Dataset) DecompressInPlace() error {
 	if _, encapsulated := ds.pixelCompression(stored, info); !encapsulated {
 		return nil
 	}
-	samples, err := ds.pixelBytesForDecoding(info)
+	samples, err := ds.pixelBytesForDecodingContext(ctx, info)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("decompress: %w", err)
 	}
 	if need := info.BytesPerFrame * info.NumberOfFrames; len(samples) < need {

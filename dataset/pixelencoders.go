@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -83,6 +84,15 @@ type PixelEncoder struct {
 	encode func(*Dataset, EncoderParams) error
 }
 
+// contextEncoders are the coders, by transfer syntax, that look at a
+// context as they code; the others are looked at before they start
+// (EncodeInPlaceContext).
+var contextEncoders = map[string]func(context.Context, *Dataset, EncoderParams) error{
+	rleLosslessSyntax: func(ctx context.Context, ds *Dataset, _ EncoderParams) error {
+		return ds.compressRLELossless(ctx)
+	},
+}
+
 // ErrNoEncoder is what EncodeInPlace reports, through errors.Is, when this
 // library has no coder for the encoder's transfer syntax: the PixelEncoder
 // PixelEncoderFor returns with false, and a zero one. Nothing was changed,
@@ -110,6 +120,28 @@ func (e noEncoderError) Is(target error) bool { return target == ErrNoEncoder }
 func (e PixelEncoder) EncodeInPlace(ds *Dataset, params EncoderParams) error {
 	if e.encode == nil {
 		return noEncoderError{e.UID}
+	}
+	return e.encode(ds, params)
+}
+
+// EncodeInPlaceContext is EncodeInPlace under ctx, which can stop it: once
+// ctx is done it returns ctx's error and the data set is as it was. The RLE
+// Lossless coder looks at ctx before each frame, once a segment and once a
+// megabyte coded. The others look at it before they start and code to the
+// end once started, until each of their codecs takes a context
+// (compress.ContextCompressor).
+func (e PixelEncoder) EncodeInPlaceContext(ctx context.Context, ds *Dataset, params EncoderParams) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if e.encode == nil {
+		return noEncoderError{e.UID}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if encode, ok := contextEncoders[e.UID]; ok {
+		return encode(ctx, ds, params)
 	}
 	return e.encode(ds, params)
 }
