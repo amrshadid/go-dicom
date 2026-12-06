@@ -13,7 +13,6 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -204,12 +203,16 @@ func TestDiffFindsEachKindOfDifference(t *testing.T) {
 	}
 }
 
+// bulkChunk is the size dataset.Diff reads bulk values in; the cases below
+// are placed on and around its boundaries.
+const bulkChunk = 64 * 1024
+
 // A bulk value is compared from the two files in chunks, and says where it
 // first differs: past the first chunk, in the last byte, and by one file
 // being longer than the other.
 func TestDiffComparesBulkValuesByStreaming(t *testing.T) {
 	dir := t.TempDir()
-	const size = 3*diffChunk + 1000
+	const size = 3*bulkChunk + 1000
 	pixels := make([]byte, size)
 	for i := range pixels {
 		pixels[i] = byte(i * 7)
@@ -222,9 +225,9 @@ func TestDiffComparesBulkValuesByStreaming(t *testing.T) {
 		at    int64
 		other []byte
 	}{
-		{"in the third chunk", 2*diffChunk + 17, nil},
+		{"in the third chunk", 2*bulkChunk + 17, nil},
 		{"in the last byte", size - 1, nil},
-		{"on a chunk boundary", diffChunk, nil},
+		{"on a chunk boundary", bulkChunk, nil},
 		{"one longer", size, append(append([]byte{}, pixels...), 0, 0)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -254,27 +257,6 @@ func TestDiffComparesBulkValuesByStreaming(t *testing.T) {
 
 func itoa(n int64) string {
 	return strconv.FormatInt(n, 10)
-}
-
-// Words of a bulk value are the other way round in a big endian file, and
-// are the same pixels. They are compared as they mean, a byte swap not
-// being a difference.
-func TestSwapWordsMakesABigEndianStreamComparable(t *testing.T) {
-	little := []byte{1, 0, 2, 0, 3, 0, 4, 0, 9}
-	big := []byte{0, 1, 0, 2, 0, 3, 0, 4, 9}
-	at, err := streamsDiffer(bytes.NewReader(little), bytes.NewReader(big), 1, 2)
-	if err != nil || at != -1 {
-		t.Fatalf("the same words in two byte orders differ at %d (%v)", at, err)
-	}
-	at, _ = streamsDiffer(bytes.NewReader(little), bytes.NewReader(big), 1, 1)
-	if at != 0 {
-		t.Fatalf("without the swap they differ at byte 0, got %d", at)
-	}
-	swapped := bytes.Clone(big)
-	swapWords(swapped, 4)
-	if !bytes.Equal(swapped[:4], []byte{2, 0, 1, 0}) || swapped[8] != 9 {
-		t.Errorf("swapWords(4) = %v", swapped)
-	}
 }
 
 // --ignore leaves a tag out wherever it is, given as a keyword, as numbers
@@ -532,33 +514,5 @@ func TestDiffSaysWhenAFileWasOnlyPartlyRead(t *testing.T) {
 	doc := decodeDiff(t, out)
 	if code != 0 || len(doc.Warnings.A) == 0 || !strings.Contains(doc.Warnings.A[0], "truncated") {
 		t.Errorf("status %d, warnings %v", code, doc.Warnings)
-	}
-}
-
-// A VR is compared where both files state one. An implicit VR file states
-// none, and the VR it is shown under is what the reader made of an "OB or
-// OW": a copy of a file in implicit VR must not differ in it.
-func TestDiffDoesNotCompareAVRTheFileDoesNotState(t *testing.T) {
-	scope := func() *displayScope { return &displayScope{deciding: dataset.NewDataset()} }
-	element := func(vr string, explicit bool) *filereader.DataElementValue {
-		return &filereader.DataElementValue{
-			Tag: tag.New(0x0028, 0x0010), VR: vr, Value: []byte{1, 0},
-			Position: filereader.ElementPosition{ExplicitVR: explicit},
-		}
-	}
-	for _, c := range []struct {
-		name string
-		a, b *filereader.DataElementValue
-		want int
-	}{
-		{"explicit against implicit", element("US", true), element("SS", false), 0},
-		{"implicit against implicit", element("US", false), element("SS", false), 0},
-		{"explicit against explicit", element("US", true), element("SS", true), 1},
-	} {
-		d := &differ{ignore: map[tag.Tag]bool{}}
-		d.compareElement("(0028,0010)", c.a, c.b, scope(), scope())
-		if len(d.entries) != c.want {
-			t.Errorf("%s: %d differences, want %d: %+v", c.name, len(d.entries), c.want, d.entries)
-		}
 	}
 }

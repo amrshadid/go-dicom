@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -23,10 +21,6 @@ import (
 // goes up when a field is renamed, removed or changes meaning; a field added
 // does not change it.
 const diffSchemaVersion = 1
-
-// diffChunk is how much of a bulk value is held at a time while two are
-// compared. A multiple of 8, so that a word swap never straddles a chunk.
-const diffChunk = 64 * 1024
 
 // DiffCommand compares two DICOM files element by element.
 type DiffCommand struct {
@@ -169,19 +163,10 @@ func (dc *DiffCommand) run(args []string) error {
 	}
 	defer b.close()
 
-	d := &differ{
-		ignore:        map[tag.Tag]bool{},
-		ignorePrivate: dc.ignorePrivate,
-	}
-	for _, t := range dc.ignore {
-		d.ignore[t] = true
-	}
-	if !dc.ignoreMeta {
-		d.compareSets("", a.df.MetaElements, b.df.MetaElements, a.scope, b.scope)
-	}
-	d.compareSets("", a.df.DataElements, b.df.DataElements, a.scope, b.scope)
-	if d.err != nil {
-		return fmt.Errorf("diff: %v", d.err)
+	opts := dataset.DiffOptions{IgnoreTags: dc.ignore, IgnorePrivate: dc.ignorePrivate}
+	entries, err := compareFiles(a, b, opts, dc.ignoreMeta)
+	if err != nil {
+		return fmt.Errorf("diff: %v", err)
 	}
 
 	out := orStdout(dc.out)
@@ -190,7 +175,7 @@ func (dc *DiffCommand) run(args []string) error {
 			SchemaVersion: diffSchemaVersion,
 			A:             positional[0],
 			B:             positional[1],
-			Equal:         len(d.entries) == 0,
+			Equal:         len(entries) == 0,
 			Warnings: diffWarnings{
 				A: append([]string{}, a.df.Warnings...),
 				B: append([]string{}, b.df.Warnings...),
@@ -198,7 +183,7 @@ func (dc *DiffCommand) run(args []string) error {
 			IgnoredTags: []string{},
 			IgnoredMeta: dc.ignoreMeta,
 			IgnoredPriv: dc.ignorePrivate,
-			Differences: append([]diffEntry{}, d.entries...),
+			Differences: append([]diffEntry{}, entries...),
 		}
 		for _, t := range dc.ignore {
 			doc.IgnoredTags = append(doc.IgnoredTags, t.String())
@@ -209,8 +194,8 @@ func (dc *DiffCommand) run(args []string) error {
 		if err := encoder.Encode(doc); err != nil {
 			return fmt.Errorf("diff: %v", err)
 		}
-	} else if !dc.quiet && len(d.entries) > 0 {
-		writeDiffText(out, positional[0], positional[1], d.entries)
+	} else if !dc.quiet && len(entries) > 0 {
+		writeDiffText(out, positional[0], positional[1], entries)
 	}
 	// A file the reader could only partly read is compared as far as it went.
 	// Said on standard error, where the report is not, so that "no
@@ -223,7 +208,7 @@ func (dc *DiffCommand) run(args []string) error {
 			fmt.Fprintf(os.Stderr, "warning: %s: %s\n", positional[1], w)
 		}
 	}
-	if len(d.entries) > 0 {
+	if len(entries) > 0 {
 		return &ExitError{Code: 1}
 	}
 	return nil
@@ -236,6 +221,9 @@ type diffFile struct {
 	// scope is the root scope of its elements: where a value left in the
 	// file is read from.
 	scope *displayScope
+	// meta is the file meta group and data the data set, with the values
+	// left in the file where they are bulk.
+	meta, data *dataset.Dataset
 }
 
 func (f *diffFile) close() { _ = f.f.Close() }
@@ -259,7 +247,18 @@ func openDiffFile(path string) (*diffFile, error) {
 		return nil, fmt.Errorf("%s does not look like a DICOM file: no data elements could be read from it", path)
 	}
 	root := &displayScope{deciding: dataset.NewDataset(), source: df.ValueSource(f), bigEndian: !df.IsLittleEndian && !df.Deflated}
-	return &diffFile{f: f, df: df, scope: root}, nil
+	ds, _, err := df.GetDatasetWithValuesIn(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("failed to read %s: %v", path, err)
+	}
+	restoreCharsetDeclarations(ds, df.DataElements)
+	// A file with no file meta group is read as Implicit VR Little Endian,
+	// which states no VR to compare.
+	if ds.TransferSyntaxUID() == "" && !df.ExplicitVR {
+		ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
+	}
+	return &diffFile{f: f, df: df, scope: root, meta: metaDataset(df), data: ds}, nil
 }
 
 // diffDocument is what `diff --json` prints.
@@ -328,94 +327,169 @@ type diffValue struct {
 	Fragments *int `json:"fragments,omitempty"`
 }
 
-// differ collects the differences of one comparison.
-type differ struct {
-	ignore        map[tag.Tag]bool
-	ignorePrivate bool
-	entries       []diffEntry
-	// err is the first failure to read a value out of a file.
-	err error
-}
-
-// keyedElement is an element and which of those with its tag it is: a data
-// set may repeat a tag, and the repeats are matched in order.
-type keyedElement struct {
-	tag tag.Tag
-	n   int
-}
-
-// group indexes elements by tag and occurrence, and lists the keys in
-// order.
-func group(elements []*filereader.DataElementValue) (map[keyedElement]*filereader.DataElementValue, []keyedElement) {
-	index := make(map[keyedElement]*filereader.DataElementValue, len(elements))
-	keys := make([]keyedElement, 0, len(elements))
-	seen := map[tag.Tag]int{}
-	for _, e := range elements {
-		k := keyedElement{e.Tag, seen[e.Tag]}
-		seen[e.Tag]++
-		index[k] = e
-		keys = append(keys, k)
+// compareFiles compares two opened files with dataset.Diff and describes
+// what it found as the entries the report prints: the file meta group first,
+// unless left out, then the data set.
+func compareFiles(a, b *diffFile, opts dataset.DiffOptions, ignoreMeta bool) ([]diffEntry, error) {
+	var found []dataset.Difference
+	var entries []diffEntry
+	add := func(fa, fb *diffFile, metaA, metaB *dataset.Dataset, elemsA, elemsB []*filereader.DataElementValue) error {
+		o := opts
+		o.SourceA, o.SourceB = fa.scope.source, fb.scope.source
+		o.BigEndianA, o.BigEndianB = fa.scope.bigEndian, fb.scope.bigEndian
+		found = dataset.Diff(metaA, metaB, o)
+		for _, x := range found {
+			if x.Err != nil {
+				return x.Err
+			}
+			entries = append(entries, describeDifference(x, fa, fb, elemsA, elemsB))
+		}
+		return nil
 	}
-	return index, keys
-}
-
-// compareSets compares the elements of a data set in each file. path is
-// where the data set is, empty at the top; outerA and outerB are the scopes
-// of the data sets it is an item of.
-func (d *differ) compareSets(path string, a, b []*filereader.DataElementValue, outerA, outerB *displayScope) {
-	scopeA, scopeB := newDisplayScope(a, outerA), newDisplayScope(b, outerB)
-	indexA, keysA := group(a)
-	indexB, keysB := group(b)
-
-	seen := make(map[keyedElement]bool, len(keysA)+len(keysB))
-	keys := make([]keyedElement, 0, len(keysA)+len(keysB))
-	for _, k := range append(keysA, keysB...) {
-		if !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
+	if !ignoreMeta {
+		if err := add(a, b, a.meta, b.meta, a.df.MetaElements, b.df.MetaElements); err != nil {
+			return nil, err
 		}
 	}
-	sort.SliceStable(keys, func(i, j int) bool {
-		if keys[i].tag != keys[j].tag {
-			return keys[i].tag < keys[j].tag
-		}
-		return keys[i].n < keys[j].n
-	})
+	if err := add(a, b, a.data, b.data, a.df.DataElements, b.df.DataElements); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
 
-	for _, k := range keys {
-		if d.ignore[k.tag] || (d.ignorePrivate && k.tag.IsPrivate()) {
+// restoreCharsetDeclarations puts back the Specific Character Set each data set
+// of the file declared. Reading decodes the text and declares UTF-8 for it, so
+// the data set no longer says what the file did, and the declaration is an
+// element of the file that a comparison of its elements reports.
+func restoreCharsetDeclarations(ds *dataset.Dataset, elems []*filereader.DataElementValue) {
+	for _, e := range elems {
+		if e.Tag == specificCharacterSet {
+			_ = ds.Add(dataelem.NewDataElement(e.Tag, dataelem.VR(e.VR), e.Value))
+			break
+		}
+	}
+	if !slices.ContainsFunc(elems, func(e *filereader.DataElementValue) bool { return e.Tag == specificCharacterSet }) {
+		ds.Remove(specificCharacterSet)
+	}
+	for _, e := range elems {
+		if len(e.Items) == 0 {
 			continue
 		}
-		ea, inA := indexA[k]
-		eb, inB := indexB[k]
-		p := path + k.tag.String()
-		switch {
-		case inA && !inB:
-			d.only("onlyInA", p, ea, scopeA)
-		case inB && !inA:
-			d.only("onlyInB", p, eb, scopeB)
-		default:
-			d.compareElement(p, ea, eb, scopeA, scopeB)
+		seq, err := ds.GetSequence(e.Tag)
+		if err != nil {
+			continue
+		}
+		for i, item := range e.Items {
+			if i >= seq.Length() {
+				break
+			}
+			if child, err := seq.Get(i); err == nil {
+				if cds, ok := child.(*dataset.Dataset); ok {
+					restoreCharsetDeclarations(cds, item.Elements)
+				}
+			}
 		}
 	}
 }
 
-func (d *differ) entry(kind, path string, t tag.Tag) diffEntry {
-	return diffEntry{
-		Path: path, Tag: t.String(), Keyword: t.GetKeyword(), Name: t.GetName(), Kind: kind,
+// metaDataset holds the elements of the file meta group as they were read.
+// The group is not part of the data set filereader builds.
+func metaDataset(df *filereader.DICOMFile) *dataset.Dataset {
+	ds := dataset.NewDataset()
+	for _, e := range df.MetaElements {
+		_ = ds.Add(dataelem.NewDataElement(e.Tag, dataelem.VR(e.VR), e.Value))
 	}
+	return ds
 }
 
-// only records an element that one file has and the other lacks.
-func (d *differ) only(kind, path string, e *filereader.DataElementValue, scope *displayScope) {
-	entry := d.entry(kind, path, e.Tag)
-	v := d.describe(e, scope)
-	if kind == "onlyInA" {
-		entry.A = &v
-	} else {
-		entry.B = &v
+// locate finds the element a difference is at in the elements a file was read
+// into, and the scope of the data set it is in. An item the difference is
+// about is returned as well.
+func locate(steps []dataset.DiffStep, elems []*filereader.DataElementValue, root *displayScope) (*filereader.DataElementValue, *displayScope, *filereader.SequenceItemValue) {
+	scope := newDisplayScope(elems, root)
+	for i, step := range steps {
+		var found *filereader.DataElementValue
+		for _, e := range elems {
+			if e.Tag == step.Tag {
+				found = e
+				break
+			}
+		}
+		if found == nil {
+			return nil, scope, nil
+		}
+		if i == len(steps)-1 {
+			if step.Item >= 0 && step.Item < len(found.Items) {
+				return found, scope, found.Items[step.Item]
+			}
+			return found, scope, nil
+		}
+		elems = found.Items[step.Item].Elements
+		scope = newDisplayScope(elems, scope)
 	}
-	d.entries = append(d.entries, entry)
+	return nil, scope, nil
+}
+
+// describeDifference is a difference as the report states it, the elements
+// described as the files hold them.
+func describeDifference(x dataset.Difference, fa, fb *diffFile, elemsA, elemsB []*filereader.DataElementValue) diffEntry {
+	entry := diffEntry{
+		Path: diffPath(x.Steps), Tag: x.Tag.String(), Keyword: x.Tag.GetKeyword(), Name: x.Tag.GetName(),
+	}
+	ea, scopeA, itemA := locate(x.Steps, elemsA, fa.scope)
+	eb, scopeB, itemB := locate(x.Steps, elemsB, fb.scope)
+	describe := func(e *filereader.DataElementValue, scope *displayScope, item *filereader.SequenceItemValue) *diffValue {
+		if x.Item != nil {
+			n := len(item.Elements)
+			return &diffValue{VR: "SQ", Items: &n}
+		}
+		v := describeValue(e, scope)
+		return &v
+	}
+	switch x.Kind {
+	case dataset.DiffRemoved:
+		entry.Kind = "onlyInA"
+		entry.Item = x.Item
+		entry.A = describe(ea, scopeA, itemA)
+	case dataset.DiffAdded:
+		entry.Kind = "onlyInB"
+		entry.Item = x.Item
+		entry.B = describe(eb, scopeB, itemB)
+	default:
+		entry.Kind = "changed"
+		if x.VRChanged {
+			entry.Differs = append(entry.Differs, "vr")
+		}
+		if x.ValueChanged {
+			entry.Differs = append(entry.Differs, "value")
+			entry.Detail = x.Detail
+		}
+		entry.A, entry.B = describe(ea, scopeA, nil), describe(eb, scopeB, nil)
+		// Where a binary value first differs. A value that is shown as text
+		// was compared as text, and has no byte to point at.
+		if x.ValueChanged && x.FirstDifference >= 0 && (entry.A.Value == nil || entry.B.Value == nil) {
+			at := x.FirstDifference
+			entry.FirstDifference = &at
+		}
+	}
+	return entry
+}
+
+// diffPath writes where a difference is: the tags of the sequences it is
+// inside, each followed by the index of its item, then its own tag, as in
+// (0008,1140)[0]/(0008,1150).
+func diffPath(steps []dataset.DiffStep) string {
+	var b strings.Builder
+	for i, s := range steps {
+		if i > 0 {
+			b.WriteByte('/')
+		}
+		b.WriteString(s.Tag.String())
+		if s.Item >= 0 {
+			fmt.Fprintf(&b, "[%d]", s.Item)
+		}
+	}
+	return b.String()
 }
 
 // isSequence reports whether an element is a sequence.
@@ -423,8 +497,8 @@ func isSequence(e *filereader.DataElementValue) bool {
 	return e.VR == "SQ" || e.Items != nil
 }
 
-// describe is an element as its file has it.
-func (d *differ) describe(e *filereader.DataElementValue, scope *displayScope) diffValue {
+// describeElement is an element as its file has it.
+func describeValue(e *filereader.DataElementValue, scope *displayScope) diffValue {
 	vr := scope.vr(e)
 	if isSequence(e) {
 		n := len(e.Items)
@@ -445,268 +519,6 @@ func (d *differ) describe(e *filereader.DataElementValue, scope *displayScope) d
 		}
 	}
 	return v
-}
-
-// compareElement compares an element both files have.
-func (d *differ) compareElement(path string, a, b *filereader.DataElementValue, scopeA, scopeB *displayScope) {
-	sa, sb := isSequence(a), isSequence(b)
-	vrA, vrB := scopeA.vr(a), scopeB.vr(b)
-	entry := d.entry("changed", path, a.Tag)
-
-	if sa && sb {
-		d.compareItems(path, a, b, scopeA, scopeB)
-		return
-	}
-	// The VR is compared when each file states one. An implicit VR file
-	// states none: the VR it is shown under is the dictionary's, or a guess
-	// where the dictionary offers a choice (OB or OW), and a copy of the
-	// file in another transfer syntax would differ in what the reader guessed
-	// and not in what was written.
-	if sa != sb || (a.Position.ExplicitVR && b.Position.ExplicitVR && vrA != vrB) {
-		entry.Differs = append(entry.Differs, "vr")
-	}
-	va, vb := d.describe(a, scopeA), d.describe(b, scopeB)
-	if sa != sb {
-		entry.A, entry.B = &va, &vb
-		d.entries = append(d.entries, entry)
-		return
-	}
-
-	differs, first, detail := d.compareValues(a, b, scopeA, scopeB, vrA, vrB)
-	if d.err != nil {
-		return
-	}
-	if differs {
-		entry.Differs = append(entry.Differs, "value")
-		entry.FirstDifference = first
-		entry.Detail = detail
-	}
-	if len(entry.Differs) == 0 {
-		return
-	}
-	// Text that is equal is not shown as a value that differs: say what
-	// each side holds, always, so the VR change is readable.
-	entry.A, entry.B = &va, &vb
-	d.entries = append(d.entries, entry)
-}
-
-// compareItems compares the items of two sequences by position. An item
-// that one sequence has beyond the other's last is a difference of its own.
-func (d *differ) compareItems(path string, a, b *filereader.DataElementValue, scopeA, scopeB *displayScope) {
-	n := max(len(a.Items), len(b.Items))
-	for i := 0; i < n; i++ {
-		p := fmt.Sprintf("%s[%d]", path, i)
-		switch {
-		case i >= len(b.Items):
-			d.onlyItem("onlyInA", p, a, i, scopeA)
-		case i >= len(a.Items):
-			d.onlyItem("onlyInB", p, b, i, scopeB)
-		default:
-			d.compareSets(p+"/", a.Items[i].Elements, b.Items[i].Elements, scopeA, scopeB)
-		}
-	}
-}
-
-// onlyItem records an item one sequence has and the other lacks.
-func (d *differ) onlyItem(kind, path string, seq *filereader.DataElementValue, i int, scope *displayScope) {
-	entry := d.entry(kind, path, seq.Tag)
-	entry.Item = &i
-	n := len(seq.Items[i].Elements)
-	v := diffValue{VR: "SQ", Items: &n}
-	if kind == "onlyInA" {
-		entry.A = &v
-	} else {
-		entry.B = &v
-	}
-	d.entries = append(d.entries, entry)
-}
-
-// compareValues reports whether two values differ, and where in a binary
-// one.
-//
-// What is compared is what the value means, not its bytes, where the bytes
-// are one of several ways of writing it: the padding that makes a text
-// value even in length, the character set a text is in, and the byte order
-// of a number do not make two files differ. Everything else is compared
-// byte for byte, a bulk value being read from each file in chunks.
-func (d *differ) compareValues(a, b *filereader.DataElementValue, scopeA, scopeB *displayScope, vrA, vrB string) (differs bool, first *int64, detail string) {
-	fragA, fragB := a.ValueSkipped && a.Position.Fragments != nil, b.ValueSkipped && b.Position.Fragments != nil
-	if fragA || fragB {
-		return d.compareFragments(a, b, scopeA, scopeB)
-	}
-
-	if !a.ValueSkipped && !b.ValueSkipped {
-		vr := vrA
-		if vr == "" {
-			vr = vrB
-		}
-		if vrA == vrB || vrA == "" || vrB == "" || !a.Position.ExplicitVR || !b.Position.ExplicitVR {
-			ta, _, okA := displayValue(vr, a.Value, scopeA.encodings)
-			tb, _, okB := displayValue(vr, b.Value, scopeB.encodings)
-			if okA && okB {
-				return ta != tb, nil, ""
-			}
-		}
-		// Different VRs, or no text to compare: the bytes, less padding.
-		return !bytes.Equal(trimPad(a.Value), trimPad(b.Value)), firstByteDifference(a.Value, b.Value), ""
-	}
-
-	ra, na := d.valueReader(a, scopeA)
-	rb, nb := d.valueReader(b, scopeB)
-	at, err := streamsDiffer(ra, rb, wordSize(a, vrA, scopeA), wordSize(b, vrB, scopeB))
-	if err != nil {
-		d.err = err
-		return false, nil, ""
-	}
-	if at < 0 && na == nb {
-		return false, nil, ""
-	}
-	if at < 0 {
-		at = min(na, nb)
-	}
-	return true, &at, ""
-}
-
-// trimPad drops the trailing space and NUL a text value is padded with.
-func trimPad(v []byte) []byte {
-	return bytes.TrimRight(v, " \x00")
-}
-
-// firstByteDifference is where two byte slices first differ, or nil when
-// they are the same bytes.
-func firstByteDifference(a, b []byte) *int64 {
-	n := min(len(a), len(b))
-	for i := 0; i < n; i++ {
-		if a[i] != b[i] {
-			at := int64(i)
-			return &at
-		}
-	}
-	if len(a) == len(b) {
-		return nil
-	}
-	at := int64(n)
-	return &at
-}
-
-// valueReader is an element's value, from memory or from the file it was
-// left in, and how long it is.
-func (d *differ) valueReader(e *filereader.DataElementValue, scope *displayScope) (io.Reader, int64) {
-	if !e.ValueSkipped {
-		return bytes.NewReader(e.Value), int64(len(e.Value))
-	}
-	n := int64(valueBytes(e))
-	return io.NewSectionReader(scope.source, e.Position.ValueOffset, n), n
-}
-
-// wordSize is the width of the words of a bulk value, which a big endian
-// file writes the other way round. A little endian file's are left as they
-// are.
-//
-// The width is the one the reader swaps at, from the same function: the VR's
-// for most values (2 for OW, 4 for OL and OF, 8 for OD and OV, none for OB and
-// UN), and for native Pixel Data the sample width, which Bits Allocated gives.
-// Taking OW's two bytes for Pixel Data of 32-bit samples transposed each
-// sample's halves on one side only, so a big endian RT Dose and its correct
-// little endian copy were reported as different from the first byte (#426).
-func wordSize(e *filereader.DataElementValue, vr string, scope *displayScope) int {
-	if !scope.bigEndian {
-		return 1
-	}
-	bitsAllocated := 0
-	if e.Tag == tag.New(0x7FE0, 0x0010) {
-		// Read little endian: the reader normalizes the values it keeps.
-		if elem, ok := scope.deciding.Get(tag.New(0x0028, 0x0100)); ok {
-			if raw, isBytes := elem.GetValue().([]byte); isBytes && len(raw) >= 2 {
-				bitsAllocated = int(binary.LittleEndian.Uint16(raw))
-			}
-		}
-	}
-	if width := dataelem.PixelDataSwapWidth(dataelem.VR(vr), bitsAllocated); width > 1 {
-		return width
-	}
-	return 1
-}
-
-// streamsDiffer compares two byte streams chunk by chunk and returns the
-// offset of the first byte that differs, or -1 when they are the same up to
-// the end of the shorter. A size above 1 reverses the words of that stream
-// first, as a big endian file's are.
-func streamsDiffer(a, b io.Reader, sizeA, sizeB int) (int64, error) {
-	bufA, bufB := make([]byte, diffChunk), make([]byte, diffChunk)
-	var offset int64
-	for {
-		na, errA := io.ReadFull(a, bufA)
-		nb, errB := io.ReadFull(b, bufB)
-		if errA != nil && errA != io.EOF && errA != io.ErrUnexpectedEOF {
-			return 0, errA
-		}
-		if errB != nil && errB != io.EOF && errB != io.ErrUnexpectedEOF {
-			return 0, errB
-		}
-		swapWords(bufA[:na], sizeA)
-		swapWords(bufB[:nb], sizeB)
-		n := min(na, nb)
-		for i := 0; i < n; i++ {
-			if bufA[i] != bufB[i] {
-				return offset + int64(i), nil
-			}
-		}
-		if na != nb {
-			return offset + int64(n), nil
-		}
-		if na < diffChunk {
-			return -1, nil
-		}
-		offset += int64(na)
-	}
-}
-
-// swapWords reverses the bytes of each whole word of buf, in place.
-func swapWords(buf []byte, size int) {
-	if size <= 1 {
-		return
-	}
-	for i := 0; i+size <= len(buf); i += size {
-		for l, r := i, i+size-1; l < r; l, r = l+1, r-1 {
-			buf[l], buf[r] = buf[r], buf[l]
-		}
-	}
-}
-
-// compareFragments compares encapsulated pixel data by its fragments: how
-// many, then each one's bytes. The Basic Offset Table is the first.
-func (d *differ) compareFragments(a, b *filereader.DataElementValue, scopeA, scopeB *displayScope) (bool, *int64, string) {
-	fa, fb := a.Position.Fragments, b.Position.Fragments
-	if (a.ValueSkipped && a.Position.Fragments == nil) || (b.ValueSkipped && b.Position.Fragments == nil) ||
-		len(fa) == 0 || len(fb) == 0 {
-		return true, nil, "one is encapsulated and the other is not"
-	}
-	if len(fa) != len(fb) {
-		return true, nil, fmt.Sprintf("%d fragments against %d", len(fa), len(fb))
-	}
-	for i := range fa {
-		ra := io.NewSectionReader(scopeA.source, fa[i].ValueOffset, fa[i].End-fa[i].ValueOffset)
-		rb := io.NewSectionReader(scopeB.source, fb[i].ValueOffset, fb[i].End-fb[i].ValueOffset)
-		la, lb := fa[i].End-fa[i].ValueOffset, fb[i].End-fb[i].ValueOffset
-		at, err := streamsDiffer(ra, rb, 1, 1)
-		if err != nil {
-			d.err = err
-			return false, nil, ""
-		}
-		if at < 0 && la == lb {
-			continue
-		}
-		if at < 0 {
-			at = min(la, lb)
-		}
-		name := fmt.Sprintf("fragment %d", i)
-		if i == 0 {
-			name = "the Basic Offset Table"
-		}
-		return true, &at, fmt.Sprintf("%s differs from byte %d (%d bytes against %d)", name, at, la, lb)
-	}
-	return false, nil, ""
 }
 
 // writeDiffText prints the differences in a form that reads as a diff: a
