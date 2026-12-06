@@ -229,6 +229,24 @@ func sampleGroup(t testing.TB, f waveforms.SampleFormat, channels, n int, rng *r
 	return g
 }
 
+// anyFormatInstance builds a Routine Scalp EEG instance holding g whatever
+// its sample format or channel count. The IODs allow only some formats
+// (PS3.3 A.34; WaveformIOD.Check refuses the rest), but the format coverage
+// of the writer and of pydicom's reader is not limited to them, so the
+// instance is made with a group the IOD allows and g is set in its place.
+func anyFormatInstance(t testing.TB, g *waveforms.MultiplexGroup) *dataset.Dataset {
+	t.Helper()
+	ok := sampleGroup(t, waveforms.SampleFormat{BitsAllocated: 16, Interpretation: "SS"}, 1, 4, rand.New(rand.NewSource(1)))
+	ds, err := dataset.NewWaveformInstance(waveforms.RoutineScalpEEG, []*waveforms.MultiplexGroup{ok}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SetWaveforms([]*waveforms.MultiplexGroup{g}); err != nil {
+		t.Fatal(err)
+	}
+	return ds
+}
+
 // samplesText renders sample i of a channel as the decimal text pydicom's
 // JSON has for it.
 func samplesText(s waveforms.Samples, i int) string {
@@ -266,15 +284,8 @@ func TestWrittenWaveformsReadByPydicom(t *testing.T) {
 	var paths []string
 	for _, f := range formats {
 		for _, channels := range []int{1, 3, 12} {
-			iod := waveforms.RoutineScalpEEG
-			if f.Interpretation == "MB" || f.Interpretation == "AB" {
-				iod = waveforms.BasicVoiceAudio
-			}
 			g := sampleGroup(t, f, channels, 40, rng)
-			ds, err := dataset.NewWaveformInstance(iod, []*waveforms.MultiplexGroup{g}, nil)
-			if err != nil {
-				t.Fatalf("%s x%d: %v", f, channels, err)
-			}
+			ds := anyFormatInstance(t, g)
 			path := filepath.Join(dir, fmt.Sprintf("%s-%d-%d.dcm", f.Interpretation, f.BitsAllocated, channels))
 			writeInstance(t, path, ds, "1.2.840.10008.1.2.1")
 			files[path] = written{g}
@@ -366,10 +377,7 @@ func TestWaveformsInEveryTransferSyntax(t *testing.T) {
 	for name, ts := range syntaxes {
 		for _, f := range formats {
 			g := sampleGroup(t, f, 3, 33, rng)
-			ds, err := dataset.NewWaveformInstance(waveforms.RoutineScalpEEG, []*waveforms.MultiplexGroup{g}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ds := anyFormatInstance(t, g)
 			path := filepath.Join(dir, fmt.Sprintf("%s-%s.dcm", name, f.Interpretation))
 			writeInstance(t, path, ds, ts)
 			files[path] = written{g, ts}
