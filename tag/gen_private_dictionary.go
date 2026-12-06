@@ -9718,3 +9718,7 @@ var privateDictionary = map[string]map[uint32]TagInfo{
 		0x002110AE: {Tag: 0x002110AE, VR: "OB", VM: "1", Name: "Unknown", Retired: false, Keyword: "Unknown"},
 	},
 }
+
+// privateTagsBuiltin is the number of entries in privateDictionary, counted
+// when it was generated.
+const privateTagsBuiltin = 8858

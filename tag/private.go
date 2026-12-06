@@ -1,7 +1,10 @@
 package tag
 
 import (
+	"slices"
+	"sort"
 	"strings"
+	"sync"
 )
 
 // GetPrivateTagInfo retrieves info about a private tag by vendor name.
@@ -27,54 +30,34 @@ func (t Tag) GetPrivateTagInfo(vendorName string) *TagInfo {
 	return &info
 }
 
-// Cached private vendors list (lazy-loaded)
-var (
-	cachedVendors []string
-	initialized   bool
-)
-
-// initPrivateDictCache initializes the cache for vendors and count
-func initPrivateDictCache() {
-	if initialized {
-		return
-	}
-
-	// Get vendors
+// builtinVendors is the sorted list of the generated table's creators.
+//
+// It was built lazily behind a plain bool, so two goroutines asking first
+// raced, and one could see the flag set before the list was published.
+// sync.OnceValue publishes the list with the flag. The list was also sorted
+// with an O(n^2) exchange sort.
+var builtinVendors = sync.OnceValue(func() []string {
 	vendors := make([]string, 0, len(privateDictionary))
 	for vendor := range privateDictionary {
 		vendors = append(vendors, vendor)
 	}
-
-	// Sort for deterministic output
-	for i := 0; i < len(vendors); i++ {
-		for j := i + 1; j < len(vendors); j++ {
-			if vendors[i] > vendors[j] {
-				vendors[i], vendors[j] = vendors[j], vendors[i]
-			}
-		}
-	}
-
-	cachedVendors = vendors
-
-	initialized = true
-}
+	sort.Strings(vendors)
+	return vendors
+})
 
 // GetAllPrivateVendors returns a sorted list of all available private tag vendors.
-// Results are cached for performance. Call is O(1) after first invocation.
+// The list is built once; each call returns a copy.
 func GetAllPrivateVendors() []string {
-	initPrivateDictCache()
-	// Return copy to prevent external modification
-	result := make([]string, len(cachedVendors))
-	copy(result, cachedVendors)
-	return result
+	return slices.Clone(builtinVendors())
 }
 
-// CountPrivateTags returns the total count of private tags in the dictionary.
-// Result is cached for O(1) performance.
-// PrivateTagsTotal is the approximate total number of private tags.
-// This is updated when the private dictionary is regenerated.
-const PrivateTagsTotal = 6883
+// PrivateTagsTotal is the number of attributes in the built-in private
+// dictionary, counted by the generator, scripts/private-dictionary.py, when
+// it wrote the table.
+const PrivateTagsTotal = privateTagsBuiltin
 
+// CountPrivateTags returns the number of attributes in the private
+// dictionary.
 func CountPrivateTags() int {
 	return PrivateTagsTotal
 }
@@ -94,20 +77,49 @@ func GetPrivateTagsByVendor(vendorName string) map[uint32]TagInfo {
 	return result
 }
 
-// FindPrivateTagVendor returns the vendor name for a given private tag.
-// Returns empty string if not found.
+// FindPrivateTagVendor returns the first, in sorted order, of the creators
+// whose dictionaries hold a private tag (see [FindPrivateTagVendors]), or ""
+// when none does.
+//
+// Several creators can define the same element: it ranged over a map and
+// named whichever came first, so the answer changed from run to run.
 func FindPrivateTagVendor(t Tag) string {
-	if !t.IsPrivate() {
-		return ""
-	}
-
-	tagVal := uint32(t)
-	for vendor, vendorDict := range privateDictionary {
-		if _, found := vendorDict[tagVal]; found {
-			return vendor
-		}
+	if vendors := FindPrivateTagVendors(t); len(vendors) > 0 {
+		return vendors[0]
 	}
 	return ""
+}
+
+// FindPrivateTagVendors returns, sorted, the creators whose dictionaries
+// hold a private tag, or nil when none does.
+//
+// The block the tag sits in is the file's choice (PS3.5 7.8.1), so a tag of
+// any block from 0x10 to 0xFF is looked up as the same element of block
+// 0x10, where the dictionary keeps it: (0019,1002) and (0019,4302) have the
+// same creators. Without the creator, which only the file names, a tag that
+// several vendors define cannot be told apart; this lists the candidates.
+func FindPrivateTagVendors(t Tag) []string {
+	key, ok := privateKey(t)
+	if !ok {
+		return nil
+	}
+	var vendors []string
+	for _, vendor := range builtinVendors() {
+		if _, found := privateDictionary[vendor][key]; found {
+			vendors = append(vendors, vendor)
+		}
+	}
+	return vendors
+}
+
+// privateKey is a private data element's tag as the dictionary keys it, in
+// block 0x10, and false for a tag that is not a private data element: a
+// public tag, a private creator, or one below the blocks.
+func privateKey(t Tag) (uint32, bool) {
+	if !t.IsPrivate() || t.Element() < 0x1000 {
+		return 0, false
+	}
+	return uint32(New(t.Group(), 0x1000|t.Element()&0x00FF)), true
 }
 
 // SearchPrivateTags searches for private tags matching a keyword or name pattern.
