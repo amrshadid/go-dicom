@@ -96,11 +96,12 @@ python3 -I scripts/iod-tables.py "$xml/part03.xml" "$xml/part04.xml" >validate/t
 python3 -I scripts/ps315-table.py "$xml/part15.xml" >anonymize/ps315_table.go.new
 python3 -I scripts/safe-private-table.py "$xml/part15.xml" >anonymize/safe_private_table.go.new
 python3 -I scripts/private-dictionary.py "$src/src" "pydicom $pydicom (GDCM)" >tag/gen_private_dictionary.go.new
+python3 -I scripts/charset-terms.py "$xml/part03.xml" >charset/gen_terms.go.new
 for f in validate/tables.go anonymize/ps315_table.go anonymize/safe_private_table.go \
-	tag/gen_private_dictionary.go; do
+	tag/gen_private_dictionary.go charset/gen_terms.go; do
 	mv "$f.new" "$f"
 done
 gofmt -w tag/gen_dictionary.go tag/gen_private_dictionary.go uid/gen_registry.go \
-	validate/tables.go anonymize/ps315_table.go anonymize/safe_private_table.go
+	validate/tables.go anonymize/ps315_table.go anonymize/safe_private_table.go charset/gen_terms.go
 rm -rf "$src"
 echo "generated from DICOM $edition and pydicom $pydicom" >&2

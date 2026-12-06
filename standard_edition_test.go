@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/anonymize"
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/validate"
@@ -131,7 +132,7 @@ func TestGeneratedTablesShareOneEdition(t *testing.T) {
 	files := generatedFiles(t)
 	for _, want := range []string{
 		"tag/gen_dictionary.go", "tag/gen_private_dictionary.go", "uid/gen_registry.go",
-		"validate/tables.go", "anonymize/ps315_table.go", "anonymize/safe_private_table.go",
+		"validate/tables.go", "anonymize/ps315_table.go", "anonymize/safe_private_table.go", "charset/gen_terms.go",
 	} {
 		if _, ok := files[want]; !ok {
 			t.Errorf("%s is not found as a generated file", want)
@@ -148,6 +149,7 @@ func TestGeneratedTablesShareOneEdition(t *testing.T) {
 		"anonymize.ProfileTableEdition": anonymize.ProfileTableEdition,
 		"anonymize.SafePrivateEdition":  anonymize.SafePrivateEdition,
 		"validate.Edition()":            validate.Edition(),
+		"charset.Edition":               charset.Edition,
 	} {
 		if got != edition {
 			t.Errorf("%s is %q; the generated files say %q", name, got, edition)

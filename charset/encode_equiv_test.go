@@ -52,7 +52,7 @@ func referenceEncodeStringParts(value string, encodings []string) ([]byte, error
 		result = append(result, encoded...)
 		remaining = string([]rune(remaining)[consumed:])
 	}
-	if RequiresTailEscape(current) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) {
+	if RequiresTailEscape(current) && endsInJIS(result) {
 		result = append(result, GetReturnToASCIIEscape()...)
 	}
 	return result, nil

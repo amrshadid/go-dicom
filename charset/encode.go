@@ -35,13 +35,22 @@ func EncodeStringWithContext(ctx context.Context, value string, encodings []stri
 
 	validationMode := config.WritingValidationModeFromContext(ctx)
 
-	// Try encoding with first encoding
+	result, err := encodeStrict(ctx, value, encodings, validationMode)
+	if err == nil {
+		return result, nil
+	}
+	return handleEncodingError(ctx, value, encodings, err, validationMode)
+}
+
+// encodeStrict encodes value in the first of encodings alone when it can,
+// and otherwise in runs of each, failing for a character none of them holds.
+func encodeStrict(ctx context.Context, value string, encodings []string, validationMode config.ValidationMode) ([]byte, error) {
 	result, err := encodeFirst(ctx, value, encodings, validationMode)
 	if err == nil {
 		// Success with single encoding. Add the tail escape if needed and
 		// the encoder has not returned to ASCII itself: ISO-2022-JP's does,
 		// and appending another only repeated it.
-		if RequiresTailEscape(encodings[0]) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) {
+		if RequiresTailEscape(encodings[0]) && endsInJIS(result) {
 			result = append(result, GetReturnToASCIIEscape()...)
 		}
 		return result, nil
@@ -54,9 +63,7 @@ func EncodeStringWithContext(ctx context.Context, value string, encodings []stri
 			return result, nil
 		}
 	}
-
-	// All attempts failed
-	return handleEncodingError(ctx, value, encodings, err, validationMode)
+	return nil, err
 }
 
 // encodeSimple performs simple encoding without escape sequences.
@@ -220,16 +227,29 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 		// writes its own: ISO-2022-JP's already begins with ESC $ B, and the
 		// table maps both IR 87 and IR 159 to it, so what was prepended could
 		// be IR 159's ESC $ ( D in front of IR 87 text (#197).
-		if ir13 && usedEncoding == "ISO-2022-JP" {
+		jis := IsPythonHandledEncoding(usedEncoding)
+		if ir13 && jis {
 			// The run returns G0 to ASCII at its end, where IR 13's
 			// initial state is JIS X 0201 Roman (PS3.5 6.1.2.5.3).
 			encoded = bytes.ReplaceAll(encoded, GetReturnToASCIIEscape(), jisRomanEscape)
 		}
 		if usedEncoding != currentEncoding {
+			prevJIS := IsPythonHandledEncoding(currentEncoding)
+			if jis && prevJIS {
+				// IR 87 after IR 159, or the reverse: the run's own escape
+				// designates G0, so the return to ASCII the previous run
+				// ended with is dropped, as pydicom writes it.
+				result = bytes.TrimSuffix(result, GetReturnToASCIIEscape())
+				result = bytes.TrimSuffix(result, jisRomanEscape)
+			}
 			// Back to IR 13 after an IR 87 run needs no escape: the run
-			// ended with ESC ( J and left G1's Katakana designated.
-			back := ir13 && usedEncoding == encodings[0]
-			if !IsPythonHandledEncoding(usedEncoding) && !back {
+			// ended with ESC ( J and left G1's Katakana designated. Nor does
+			// ASCII after a JIS X 0208 or 0212 run that returned G0 to ASCII
+			// (ESC ( B), as pydicom writes it: ASCII is in G0, which no other
+			// set changed.
+			back := usedEncoding == encodings[0] && (ir13 ||
+				prevJIS && bytes.HasSuffix(result, GetReturnToASCIIEscape()) && isASCIIBytes(encoded))
+			if !jis && !back {
 				result = append(result, GetEscapeSequenceForEncoding(usedEncoding, encoded)...)
 			}
 			currentEncoding = usedEncoding
@@ -244,13 +264,32 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 		at += consumed
 	}
 
-	// Add tail escape if the last encoding requires it and has not already.
-	if RequiresTailEscape(currentEncoding) && !bytes.HasSuffix(result, GetReturnToASCIIEscape()) &&
-		(!ir13 || !bytes.HasSuffix(result, jisRomanEscape)) {
+	// Add tail escape if the last encoding requires it and G0 is still in a
+	// multi-byte set. ISO-2022-JP's encoder returns to ASCII itself before
+	// any ASCII it writes, so a run ending in ASCII needs none.
+	if RequiresTailEscape(currentEncoding) && endsInJIS(result) {
 		result = append(result, GetReturnToASCIIEscape()...)
 	}
 
 	return result, nil
+}
+
+// endsInJIS reports whether the last escape sequence in b designates a
+// multi-byte set to G0 (ESC $ B, ESC $ @, ESC $ ( D), so the text ends with G0
+// in JIS X 0208 or 0212 and needs a return to ASCII (PS3.5 6.1.2.5.3).
+func endsInJIS(b []byte) bool {
+	i := bytes.LastIndexByte(b, ESC)
+	return i >= 0 && i+1 < len(b) && b[i+1] == '$' && (i+2 >= len(b) || b[i+2] != ')')
+}
+
+// isASCIIBytes reports whether every byte of b is below 0x80.
+func isASCIIBytes(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // findLongestEncodable finds the longest prefix of the string that can be encoded with one of the given encodings.
@@ -320,42 +359,56 @@ func longestEncodableWith(runes []rune, encodings []string, encoders []*encoding
 
 // handleEncodingError handles encoding errors based on validation mode.
 //
-// RAISE returns the error. WARN logs that the value is written as UTF-8 and
-// returns those bytes with a nil error; IGNORE does the same without the log.
-// The bytes are then not in the declared character set, so a caller that
-// cannot accept that sets RAISE (config.WithWritingValidationMode).
+// RAISE returns the error. WARN writes "?" for each character none of the
+// encodings holds, encodes the rest, and logs; IGNORE does the same without
+// the log. That is what pydicom's encode_string writes (errors="replace").
+//
+// This wrote the value's UTF-8 bytes under WARN and IGNORE, so a file that
+// said ISO_IR 100 held UTF-8, and every reader showed something other than
+// what was meant without being told. A "?" loses the character but not the
+// truth of the declaration. A writer that can still change the declaration
+// does better: filewriter re-declares the scope ISO_IR 192 (UnencodableText).
 func handleEncodingError(ctx context.Context, value string, encodings []string, err error, validationMode config.ValidationMode) ([]byte, error) {
-	switch validationMode {
-	case config.RAISE:
+	if validationMode == config.RAISE {
 		if err != nil {
 			return nil, err
 		}
 		return nil, errors.NewDicomUnicodeDecodeError(encodings[0], []byte(value), "Failed to encode value")
-	case config.WARN:
-		msg := fmt.Sprintf("Failed to encode value with encodings: %v - writing it as UTF-8", encodings)
-		logWarning(ctx, msg)
-		return encodeWithReplacement(value, encodings[0]), nil
-	default:
-		return encodeWithReplacement(value, encodings[0]), nil
 	}
+	replaced, n := replaceUnencodable(value, encodings)
+	if validationMode == config.WARN {
+		logWarning(ctx, fmt.Sprintf("Failed to encode value with encodings: %v - writing \"?\" for the %d characters they do not hold", encodings, n))
+	}
+	result, err := encodeStrict(ctx, replaced, encodings, validationMode)
+	if err != nil {
+		// No encoder for the encodings at all: what is left is ASCII.
+		return []byte(replaced), nil
+	}
+	return result, nil
 }
 
-// encodeWithReplacement encodes using replacement characters for unencodable characters.
-func encodeWithReplacement(value string, encoding string) []byte {
-	encoder := getEncoder(encoding)
-	if encoder == nil {
-		// Fallback to UTF-8
-		return []byte(value)
+// replaceUnencodable returns value with "?" for each character none of
+// encodings holds, and how many there were. Invalid UTF-8 counts as a
+// character none holds, a byte at a time.
+func replaceUnencodable(value string, encodings []string) (string, int) {
+	sets := newRuneSets(encodings, nil)
+	var b strings.Builder
+	b.Grow(len(value))
+	n := 0
+	for i, r := range value {
+		invalid := false
+		if r == utf8.RuneError {
+			_, size := utf8.DecodeRuneInString(value[i:])
+			invalid = size == 1
+		}
+		if invalid || !sets.holds(r) {
+			b.WriteByte('?')
+			n++
+			continue
+		}
+		b.WriteRune(r)
 	}
-
-	// Try encoding with replacement
-	result, err := encoder.Bytes([]byte(value))
-	if err != nil {
-		// Final fallback
-		return []byte(value)
-	}
-
-	return result
+	return b.String(), n
 }
 
 // getEncoder returns an encoder for the given encoding name.
@@ -403,29 +456,36 @@ func getEncoder(encodingName string) *encoding.Encoder {
 		// every Thai character (#195).
 		enc = charmap.Windows874
 
-	// Japanese
+	// Latin alphabet No. 9 (ISO_IR 203)
+	case "ISO-8859-15":
+		enc = charmap.ISO8859_15
+
+	// Japanese. ISO_IR 13 is JIS X 0201 alone, Romaji and Katakana: the
+	// Shift_JIS encoder's JIS X 0208 is IR 87's, written in its own run.
 	case "Shift_JIS":
-		enc = japanese.ShiftJIS
+		enc = restricted{inner: japanese.ShiftJIS, allow: inJISX0201}
 	case "ISO-2022-JP":
 		enc = japanese.ISO2022JP
+	case jisX0212Name:
+		enc = jisX0212{}
 	case "EUC-JP":
 		enc = japanese.EUCJP
 
-	// Korean
+	// Korean: KS X 1001 (ISO-IR 149) only, not the rest of CP949.
 	case "EUC-KR":
-		enc = korean.EUCKR
+		enc = restricted{inner: korean.EUCKR, allow: inGR94}
 
 	// Chinese
 	case "GB18030":
 		enc = simplifiedchinese.GB18030
 	case "GBK":
 		enc = simplifiedchinese.GBK
-	case "ISO-2022-CN":
-		// Note: golang.org/x/text doesn't have ISO-2022-CN
-		// Use GB18030 as fallback
-		enc = simplifiedchinese.GB18030
-	case "GB2312":
-		enc = simplifiedchinese.HZGB2312
+	case "ISO-2022-CN", "GB2312":
+		// GB 2312 (ISO-IR 58) in G1, EUC-CN form, and nothing else of GBK.
+		// x/text has neither ISO-2022-CN nor a GB 2312 encoder; the GB18030
+		// encoder this used wrote GBK and four-byte codes, and "GB2312" was
+		// HZ, the 7-bit form with ~{ ~} shifts that no DICOM term names.
+		enc = restricted{inner: simplifiedchinese.GBK, allow: inGR94}
 
 	default:
 		return nil

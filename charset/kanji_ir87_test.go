@@ -73,7 +73,10 @@ func TestEncodeKanjiInIR87Run(t *testing.T) {
 }
 
 // TestShiftJISAloneUnchanged checks that a value under ISO_IR 13 alone, with
-// no code extensions to carry Kanji, is still written as before.
+// no code extensions to carry Kanji, is written in JIS X 0201, the only set
+// ISO_IR 13 has (PS3.3 Table C.12-2). The Kanji were written as Shift_JIS
+// double bytes, which are not JIS X 0201; pydicom writes "?" for each, and so
+// does this now, while Katakana and Romaji are written as before.
 func TestShiftJISAloneUnchanged(t *testing.T) {
 	cs, err := NewCharacterSet([]string{"ISO_IR 13"})
 	if err != nil {
@@ -83,7 +86,14 @@ func TestShiftJISAloneUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []byte{0x8e, 'R', 0x93, 'c'}; !bytes.Equal(got, want) {
+	if want := []byte("??"); !bytes.Equal(got, want) {
+		t.Errorf("got % x, want % x", got, want)
+	}
+	got, err = EncodeWithCharset("ﾔﾏﾀﾞ^Taro", cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte{0xD4, 0xCF, 0xC0, 0xDE, '^', 'T', 'a', 'r', 'o'}; !bytes.Equal(got, want) {
 		t.Errorf("got % x, want % x", got, want)
 	}
 }

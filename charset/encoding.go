@@ -238,6 +238,22 @@ var encodingInfoList = []*EncodingInfo{
 		EscapeSequence: []byte{ESC, '-', 'M'},
 	},
 
+	// Latin alphabet No. 9 (ISO 8859-15, with the euro sign)
+	{
+		DicomName:      "ISO_IR 203",
+		GoEncoding:     "ISO-8859-15",
+		Type:           EncodingTypeSingleByte,
+		Description:    "Latin alphabet No. 9",
+		EscapeSequence: nil,
+	},
+	{
+		DicomName:      "ISO 2022 IR 203",
+		GoEncoding:     "ISO-8859-15",
+		Type:           EncodingTypeSingleByte,
+		Description:    "Latin alphabet No. 9 with code extensions",
+		EscapeSequence: []byte{ESC, '-', 'b'},
+	},
+
 	// Thai
 	{
 		DicomName:      "ISO_IR 166",
@@ -283,7 +299,7 @@ var encodingInfoList = []*EncodingInfo{
 	// Japanese - Extended Kanji (JIS X 0212)
 	{
 		DicomName:          "ISO 2022 IR 159",
-		GoEncoding:         "ISO-2022-JP",
+		GoEncoding:         jisX0212Name,
 		Type:               EncodingTypeMultiByte,
 		Description:        "Japanese (Supplementary Kanji - JIS X 0212)",
 		EscapeSequence:     []byte{ESC, '$', '(', 'D'},

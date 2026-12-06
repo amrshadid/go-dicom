@@ -29,8 +29,7 @@ import (
 // character that decodes to U+FFFD.
 //
 // It returns -1 when b ends inside the character, and 0 when b is empty or
-// encoding is not one this package decodes, or is GB2312, whose HZ shifts
-// are a state of the text that no escape sets. A value may always be cut
+// encoding is not one this package decodes. A value may always be cut
 // before an escape sequence, which begins a run of its own: for b that
 // begins with ESC, it returns the length of the escape sequence when this
 // package knows it, -1 when b ends before that can be told, and otherwise 1.
@@ -45,16 +44,12 @@ func characterLength(name string, escape, b []byte) int {
 	if b[0] == ESC {
 		return escapeLength(b)
 	}
-	// GB2312 is decoded as HZ, whose state is set by ~{ and ~} in the text,
-	// not by an escape sequence this takes. No DICOM term names it.
-	if name == "GB2312" {
-		return 0
-	}
 	pool := decoderPool(name)
 	if pool == nil {
 		return 0
 	}
-	jis := name == "ISO-2022-JP" && len(escape) > 1 && escape[1] == '$'
+	iso2022jp := name == "ISO-2022-JP" || name == jisX0212Name
+	jis := iso2022jp && len(escape) > 1 && escape[1] == '$'
 	// An ISO 8859 part is a byte a character, and below 0x80 so is every
 	// other set here, but in a run of JIS X 0208 or 0212.
 	if strings.HasPrefix(name, "ISO-8859-") || b[0] < utf8.RuneSelf && !jis {
@@ -67,7 +62,7 @@ func characterLength(name string, escape, b []byte) int {
 	// The escape goes first, for the decoder's state, and is consumed with
 	// no output.
 	prefix := 0
-	if name == "ISO-2022-JP" && len(escape) > 0 && len(escape) <= 4 {
+	if iso2022jp && len(escape) > 0 && len(escape) <= 4 {
 		prefix = copy(buf, escape)
 	}
 	have := copy(buf[prefix:], b)
@@ -121,8 +116,8 @@ type lengthWork struct {
 // decodedNames are the encodings getDecoder knows.
 var decodedNames = []string{
 	"UTF-8", "ISO-8859-1", "ISO-8859-2", "ISO-8859-3", "ISO-8859-4", "ISO-8859-5",
-	"ISO-8859-6", "ISO-8859-7", "ISO-8859-8", "ISO-8859-9", "ISO-8859-11",
-	"Shift_JIS", "ISO-2022-JP", "EUC-JP", "EUC-KR", "GB18030", "GBK", "ISO-2022-CN", "GB2312",
+	"ISO-8859-6", "ISO-8859-7", "ISO-8859-8", "ISO-8859-9", "ISO-8859-11", "ISO-8859-15",
+	"Shift_JIS", "ISO-2022-JP", jisX0212Name, "EUC-JP", "EUC-KR", "GB18030", "GBK", "ISO-2022-CN", "GB2312",
 }
 
 var (

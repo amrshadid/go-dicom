@@ -301,10 +301,15 @@ func getDecoder(encodingName string) *encoding.Decoder {
 		// character into U+FFFD (#195).
 		enc = charmap.Windows874
 
+	// Latin alphabet No. 9 (ISO_IR 203)
+	case "ISO-8859-15":
+		enc = charmap.ISO8859_15
+
 	// Japanese
 	case "Shift_JIS":
 		enc = japanese.ShiftJIS
-	case "ISO-2022-JP":
+	case "ISO-2022-JP", jisX0212Name:
+		// x/text's ISO-2022-JP decoder reads ESC $ ( D and JIS X 0212 too.
 		enc = japanese.ISO2022JP
 	case "EUC-JP":
 		enc = japanese.EUCJP
@@ -323,7 +328,9 @@ func getDecoder(encodingName string) *encoding.Decoder {
 		// Use GB18030 as fallback
 		enc = simplifiedchinese.GB18030
 	case "GB2312":
-		enc = simplifiedchinese.HZGB2312
+		// GB 2312 in EUC-CN form, which GBK extends. It was HZ, the 7-bit
+		// form with ~{ ~} shifts, which is not what the name means.
+		enc = simplifiedchinese.GBK
 
 	default:
 		return nil

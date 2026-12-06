@@ -13,6 +13,14 @@
 //   - Cyrillic: Russian
 //   - Default: ISO_IR 6 (ASCII/ISO-8859)
 //
+// Every defined term of PS3.3 C.12.1.1.2 (Tables C.12-2 to C.12-5) is read
+// and written, ISO_IR 203 and ISO 2022 IR 159 among them; Terms lists them as
+// the standard's XML gives them, and CanEncode says whether text fits a
+// declaration. A character the declared sets do not hold is written as "?"
+// under WARN (with a log) and IGNORE, as pydicom writes it, and is an error
+// under RAISE; filewriter, which can still change the declaration, writes it
+// in UTF-8 under ISO_IR 192 instead (filewriter.WriteOptions).
+//
 // # Key Features
 //
 //   - Automatic escape sequence handling for multi-byte character sets

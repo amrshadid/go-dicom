@@ -32,9 +32,9 @@ func TestDataElementIntegration(t *testing.T) {
 			vr:       dataelem.PN,
 		},
 		{
-			name:     "Japanese Shift-JIS",
+			name:     "Japanese half-width Katakana (JIS X 0201)",
 			encoding: "ISO_IR 13",
-			text:     "患者名",
+			text:     "ｶﾝｼﾞｬﾒｲ",
 			vr:       dataelem.LO,
 		},
 		{

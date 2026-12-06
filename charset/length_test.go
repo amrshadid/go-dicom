@@ -145,7 +145,8 @@ func TestCharacterLengthEdges(t *testing.T) {
 		{"UTF-8", []byte("\x1bZZZZ"), 1},
 		{"UTF-8", nil, 0},
 		{"no-such-encoding", []byte("A"), 0},
-		{"GB2312", []byte("A"), 0},
+		{"GB2312", []byte("A"), 1},
+		{"GB2312", []byte{0xD5, 0xC5}, 2},
 	} {
 		if got := CharacterLength(c.enc, nil, c.b); got != c.want {
 			t.Errorf("%s % X: %d, want %d", c.enc, c.b, got, c.want)
