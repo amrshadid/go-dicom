@@ -33,20 +33,29 @@ git -C "$root" worktree add --detach "$old" "$tag" >/dev/null 2>&1
 # with the declaration it belongs to ("type T struct {", "const (" ...), so
 # a field removed from one struct is not hidden by the same line in another.
 # Runs of spaces and tabs are folded to one space, so gofmt realigning the
-# fields of a struct is not reported as a change.
+# fields of a struct is not reported as a change. A constant's value is
+# dropped: it may change (rules: an exported const may change value).
 declarations() {
   awk '
+    # go doc -all prints the package overview first, as unindented prose;
+    # the declarations start at the first section heading.
+    /^(CONSTANTS|VARIABLES|FUNCTIONS|TYPES)$/ { started = 1; next }
+    !started { next }
     /^[ \t]*$/ { next }
     /^\t?\/\// { next }
     /^[^\t ]/ {
       line = $0; gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
       if (line ~ /[{(]$/) { owner = line } else if (line ~ /^[})]/) { owner = "" }
+      # A constant may change value between releases (a count, a version);
+      # its name and type are the API.
+      if (line ~ /^const /) sub(/ = .*/, "", line)
       if (line !~ /^[})]/) print line
       next
     }
     /^\t[^\t ]/ {
       line = $0; sub(/^\t/, "", line); gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
       if (line ~ /^\/\//) next
+      if (owner ~ /^const \(/) sub(/ = .*/, "", line)
       print (owner != "" ? owner " :: " : "") line
     }
   '
