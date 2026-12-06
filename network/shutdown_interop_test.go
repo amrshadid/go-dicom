@@ -111,17 +111,31 @@ func TestDcmtkStoreFinishesWhileTheServerShutsDown(t *testing.T) {
 
 // refusedScript associates as pynetdicom, which does not retry, and prints how
 // the association was answered: the result, source and reason of the
-// A-ASSOCIATE-RJ as pynetdicom read them.
+// A-ASSOCIATE-RJ as it arrived. They are read from the PDU as pynetdicom's
+// upper layer receives it, not from assoc.acceptor.primitive: pynetdicom closes
+// its own socket as soon as it has the A-ASSOCIATE-RJ, and a loaded machine can
+// run its association thread only after that, when it sees the closed socket,
+// aborts, and never reads the rejection it was sent.
 const refusedScript = `
 import sys
-from pynetdicom import AE
+from pynetdicom import AE, evt
+from pynetdicom.pdu import A_ASSOCIATE_RJ
 from pynetdicom.sop_class import CTImageStorage
+
+rj = []
+
+def received(event):
+    pdu = event.pdu
+    if isinstance(pdu, A_ASSOCIATE_RJ):
+        rj.append((pdu.result, pdu.source, pdu.reason_diagnostic))
 
 ae = AE(ae_title="SCANNER")
 ae.add_requested_context(CTImageStorage)
-assoc = ae.associate(sys.argv[1], int(sys.argv[2]), ae_title="ARCHIVE")
-p = assoc.acceptor.primitive
-print("rejected=%s result=%s source=%s diagnostic=%s" % (assoc.is_rejected, p.result, p.result_source, p.diagnostic))
+ae.associate(sys.argv[1], int(sys.argv[2]), ae_title="ARCHIVE", evt_handlers=[(evt.EVT_PDU_RECV, received)])
+if rj:
+    print("rejected=True result=%d source=%d diagnostic=%d" % rj[0])
+else:
+    print("rejected=False")
 `
 
 // blockedReader yields a few bytes and then waits to be told to end.
