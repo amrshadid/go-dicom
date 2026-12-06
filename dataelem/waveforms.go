@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
 
@@ -350,23 +351,12 @@ func encodeWaveformData(channelData [][]int16, numChannels int, numSamples int, 
 	return buf.Bytes(), nil
 }
 
-// IsWaveformSequence checks if the data element is a waveform sequence.
+// IsWaveformSequence reports whether the element is the Waveform Sequence
+// (5400,0100). The tag is read as Tag reads it; a switch of its own here
+// missed tag.Tag, the form the file reader stores.
 func (de *DataElement) IsWaveformSequence() bool {
-	de.mu.RLock()
-	defer de.mu.RUnlock()
-
-	// Check if tag is 0x54000100 (Waveform Sequence)
-	switch t := de.tag.(type) {
-	case uint32:
-		return t == 0x54000100
-	case int:
-		return uint32(t) == 0x54000100
-	case string:
-		// Handle string tag representations
-		return t == "54000100" || t == "(5400,0100)"
-	default:
-		return false
-	}
+	t, ok := de.Tag()
+	return ok && t == tag.New(0x5400, 0x0100)
 }
 
 // GetWaveformTimestamp extracts the timestamp from waveform metadata if available.

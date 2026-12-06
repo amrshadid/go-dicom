@@ -123,6 +123,17 @@ func (de *DataElement) tagLocked() (tag.Tag, bool) {
 		return v, true
 	case uint32:
 		return tag.Tag(v), true
+	// An integer literal passed as the tag, NewDataElement(0x00100010, ...),
+	// arrives as int, and a computed one as whatever type it was computed in.
+	// Each is a tag when it fits in 32 bits.
+	case int:
+		return tagFromInteger(v >= 0, uint64(v))
+	case int64:
+		return tagFromInteger(v >= 0, uint64(v))
+	case uint:
+		return tagFromInteger(true, uint64(v))
+	case uint64:
+		return tagFromInteger(true, v)
 	case string:
 		parsed, err := tag.ParseTag(v)
 		if err != nil {
@@ -132,6 +143,15 @@ func (de *DataElement) tagLocked() (tag.Tag, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// tagFromInteger is n as a tag, when it is not negative and fits the 32 bits
+// of (gggg,eeee).
+func tagFromInteger(nonNegative bool, n uint64) (tag.Tag, bool) {
+	if !nonNegative || n > 0xFFFFFFFF {
+		return 0, false
+	}
+	return tag.Tag(uint32(n)), true
 }
 
 // MustTag returns the element's tag, or zero if it is not a tag.

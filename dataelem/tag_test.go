@@ -52,7 +52,7 @@ func TestTagAcceptsTheFormsCallersUse(t *testing.T) {
 func TestTagReportsWhatItCannotRead(t *testing.T) {
 	for _, value := range []interface{}{
 		nil,
-		42,
+		-42,
 		3.14,
 		"not a tag",
 		"(00zz,0060)",
@@ -93,5 +93,66 @@ func TestTagAfterSetTag(t *testing.T) {
 	}
 	if want := tag.New(0x0010, 0x0010); got != want {
 		t.Errorf("Tag() = %s, want %s", got, want)
+	}
+}
+
+// TestTagFromEveryIntegerKind checks that a tag written as an integer literal
+// is read whatever integer type holds it. NewDataElement(0x00100010, ...)
+// stores an untyped constant as int, which Tag() did not accept, so the
+// element was dropped or misfiled by every caller that checked.
+func TestTagFromEveryIntegerKind(t *testing.T) {
+	want := tag.New(0x0010, 0x0010)
+	for _, value := range []interface{}{
+		0x00100010,
+		int64(0x00100010),
+		uint(0x00100010),
+		uint64(0x00100010),
+		uint32(0x00100010),
+	} {
+		elem := dataelem.NewDataElement(value, dataelem.PN, []byte("Doe^Jane"))
+		got, ok := elem.Tag()
+		if !ok || got != want {
+			t.Errorf("%T: Tag() = %s, %v; want %s, true", value, got, ok, want)
+		}
+	}
+
+	// The largest tag is (FFFF,FFFF); past it, or below zero, is not a tag.
+	elem := dataelem.NewDataElement(int64(0xFFFFFFFF), dataelem.UN, nil)
+	if got, ok := elem.Tag(); !ok || got != tag.New(0xFFFF, 0xFFFF) {
+		t.Errorf("0xFFFFFFFF: Tag() = %s, %v", got, ok)
+	}
+	for _, value := range []interface{}{
+		-1,
+		int64(-1),
+		int64(1 << 32),
+		uint64(1 << 32),
+		uint(1 << 40),
+	} {
+		elem := dataelem.NewDataElement(value, dataelem.UN, nil)
+		if got, ok := elem.Tag(); ok {
+			t.Errorf("%T %v: Tag() accepted it as %s", value, value, got)
+		}
+	}
+}
+
+// TestIsWaveformSequenceReadsTheTag checks that IsWaveformSequence recognizes
+// (5400,0100) in every form Tag() accepts. It had a switch of its own that
+// missed tag.Tag, the form the file reader uses, and int64.
+func TestIsWaveformSequenceReadsTheTag(t *testing.T) {
+	for _, value := range []interface{}{
+		tag.New(0x5400, 0x0100),
+		uint32(0x54000100),
+		0x54000100,
+		int64(0x54000100),
+		"(5400,0100)",
+		"54000100",
+	} {
+		elem := dataelem.NewDataElement(value, dataelem.SQ, nil)
+		if !elem.IsWaveformSequence() {
+			t.Errorf("%T %v: IsWaveformSequence() = false", value, value)
+		}
+	}
+	if dataelem.NewDataElement(tag.New(0x5400, 0x1010), dataelem.OW, nil).IsWaveformSequence() {
+		t.Error("(5400,1010) reported as the Waveform Sequence")
 	}
 }
