@@ -88,6 +88,13 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 			continue
 		}
 
+		// Supplied as a stream by the caller, and copied from it as it is
+		// written: a value larger than memory, for one.
+		if source, isSource := elem.GetValue().(dataelem.ValueSource); isSource {
+			out = append(out, &DataElement{Tag: t, VR: string(vr), Source: source})
+			continue
+		}
+
 		value, err := dataelem.ValueBytes(vr, elem.GetValue())
 		if err != nil {
 			// A value that cannot be rendered is reported rather than written as

@@ -68,6 +68,10 @@ func ValueBytes(vr VR, value any) ([]byte, error) {
 		// Made as the element is written, from a file this function cannot
 		// see, for the same reason.
 		return nil, fmt.Errorf("the value is not in memory: %s; only filewriter, given its source, can write it", v)
+	case ValueSource:
+		// A stream the writer copies, possibly larger than memory: read
+		// here it would be held whole, which is what it exists to avoid.
+		return nil, fmt.Errorf("the value is not in memory: a %T of %d bytes; only filewriter can write it", v, v.Len())
 	}
 
 	numbers, ok := numericValues(value)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -51,6 +52,17 @@ type WriteOptions struct {
 	// UnencodableText is what is done with text the declared character set
 	// cannot hold (see UnencodablePolicy). The zero value is UpgradeToUTF8.
 	UnencodableText UnencodablePolicy
+
+	// Source is where Write and WriteFile copy the values a data set left
+	// in its file (dataelem.ValueInFile) from: the file it was read from
+	// with filereader.ReadOptions.SkipBulkData, or the source
+	// GetDatasetWithValuesIn gives for it. It is DCMFileWriter's
+	// SetValueSource; nil is none, and such a value is then refused.
+	Source io.ReaderAt
+
+	// SourceBigEndian says the data set of Source is big endian (Explicit
+	// VR Big Endian); the zero value is little endian, every other syntax.
+	SourceBigEndian bool
 }
 
 // ElementsFromDatasetWithOptions is ElementsFromDataset with the choices in

@@ -13,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/hooks"
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -119,6 +120,13 @@ type DataElement struct {
 	// redacted while they are copied from the file is written: see
 	// dataset.Dataset.RedactPixelRegions.
 	Stream *dataelem.StreamedValue
+
+	// Source, when set, says the value is read from it as the element is
+	// written, a megabyte at a time: Source.Len() bytes, as a data set
+	// holds them, little endian. Value and Length are then ignored. It is
+	// how a value larger than memory is written; ElementsFromDataset puts
+	// one here for an element whose value is a dataelem.ValueSource.
+	Source dataelem.ValueSource
 }
 
 // SequenceItem is one item within a Sequence (SQ) element.
@@ -148,6 +156,11 @@ type DCMFileWriter struct {
 	// from, and sourceLittleEndian the byte order they are in there.
 	source             io.ReaderAt
 	sourceLittleEndian bool
+
+	// check looks at the context of a Write every 256 elements and every
+	// megabyte of value bytes, and is nil for a writer with no context
+	// that can be canceled, which writes as it always did.
+	check *ctxcheck.Check
 }
 
 // NewDCMFileWriter creates a new DICOM file writer.
@@ -363,6 +376,9 @@ func (dfw *DCMFileWriter) WriteDataElement(elem *DataElement, forceExplicitVR bo
 	if elem == nil {
 		return fmt.Errorf("data element is nil")
 	}
+	if err := dfw.check.Element(); err != nil {
+		return err
+	}
 	if dfw.hookChain == nil || dfw.hookChain.HookCount() == 0 || elem.Tag.Group() == 0x0002 {
 		return dfw.writeDataElement(elem, forceExplicitVR)
 	}
@@ -387,7 +403,7 @@ func (dfw *DCMFileWriter) runHooks(elem *DataElement, level hooks.HookLevel) (*D
 	if dfw.hookChain.HookCountAtLevel(level) == 0 {
 		return elem, false, nil
 	}
-	plain := elem.VR != "SQ" && elem.Items == nil && elem.InFile == nil && elem.Stream == nil
+	plain := elem.VR != "SQ" && elem.Items == nil && elem.InFile == nil && elem.Stream == nil && elem.Source == nil
 	var value interface{}
 	if plain {
 		value = append([]byte(nil), elem.Value...)
@@ -432,6 +448,9 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	}
 	if elem.Stream != nil {
 		return dfw.writeStreamed(elem, forceExplicitVR)
+	}
+	if elem.Source != nil {
+		return dfw.writeValueSource(elem, forceExplicitVR)
 	}
 
 	// Bits Allocated decides the width Pixel Data is byte-swapped in below, and
@@ -512,12 +531,33 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 
 	// Write value
 	if elem.Length > 0 {
-		if err := dfw.writer.WriteBytes(elem.Value); err != nil {
+		if err := dfw.writeValue(elem.Value); err != nil {
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
 		dfw.position += int64(elem.Length)
 	}
 
+	return nil
+}
+
+// writeValue writes a value held in memory: in one write, or under a
+// context that can be canceled in pieces of a megabyte with a look at it
+// between, so a gigabyte in memory is not one write the context cannot
+// interrupt.
+func (dfw *DCMFileWriter) writeValue(value []byte) error {
+	if dfw.check == nil {
+		return dfw.writer.WriteBytes(value)
+	}
+	for len(value) > 0 {
+		n := min(len(value), ctxcheck.Bytes)
+		if err := dfw.check.Copied(n); err != nil {
+			return err
+		}
+		if err := dfw.writer.WriteBytes(value[:n]); err != nil {
+			return err
+		}
+		value = value[n:]
+	}
 	return nil
 }
 
@@ -631,6 +671,9 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 	buf := make([]byte, min(int64(copyChunk), ref.Length))
 	for done := int64(0); done < ref.Length; {
 		chunk := buf[:min(int64(len(buf)), ref.Length-done)]
+		if err := dfw.check.Copied(len(chunk)); err != nil {
+			return err
+		}
 		if _, err := dfw.source.ReadAt(chunk, ref.Offset+done); err != nil {
 			return fmt.Errorf("element %s: copying its value from the source at offset %d: %w",
 				elem.Tag.String(), ref.Offset+done, err)
@@ -683,6 +726,10 @@ func (s *streamWriter) Write(p []byte) (int, error) {
 func (s *streamWriter) put(p []byte) error {
 	if len(p) == 0 {
 		return nil
+	}
+	if err := s.dfw.check.Copied(len(p)); err != nil {
+		s.err = err
+		return err
 	}
 	if err := s.dfw.writer.WriteBytes(p); err != nil {
 		s.err = fmt.Errorf("failed to write data element value: %w", err)
@@ -744,6 +791,88 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 	}
 	if out.written != stream.Length {
 		return fmt.Errorf("element %s: its value is %d bytes and %d were made", elem.Tag.String(), stream.Length, out.written)
+	}
+
+	if pad {
+		if err := dfw.writer.WriteBytes(padValueForVR(vr, []byte{0})[1:]); err != nil {
+			return fmt.Errorf("failed to write data element value: %w", err)
+		}
+		dfw.position++
+	}
+	return nil
+}
+
+// writeValueSource writes an element whose value is read from a
+// dataelem.ValueSource. It makes the choices writeValueInFile makes, in the
+// same order, so the two write the same bytes: the VR, the byte order (the
+// source is little endian, as a data set holds a value), undefined length
+// for encapsulated Pixel Data, and padding. The value is copied a megabyte
+// at a time, with a look at the context between pieces.
+func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bool) (err error) {
+	size := elem.Source.Len()
+	if size < 0 || size >= int64(undefinedLength) {
+		return fmt.Errorf("element %s: a value of %d bytes cannot be written as one value", elem.Tag.String(), size)
+	}
+	vr := elem.VR
+	if len(vr) != 2 {
+		vr = "UN"
+	}
+	swapWidth := 0
+	if !dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
+		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
+		if elem.Tag == pixelDataTag {
+			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
+		}
+	}
+
+	length := uint32(size)
+	pad := length%2 != 0
+	if dfw.encapsulated && elem.Tag == pixelDataTag {
+		// As WriteDataElement: undefined length and a closing delimiter
+		// (PS3.5 A.4). The items are the value, and are never padded.
+		length, pad = undefinedLength, false
+		defer func() {
+			if err == nil {
+				err = dfw.writeSequenceDelimiter()
+			}
+		}()
+	} else if pad {
+		length++
+	}
+
+	// Opened before the header is written, so a source that cannot be
+	// opened leaves nothing of the element behind.
+	r, err := elem.Source.Open()
+	if err != nil {
+		return fmt.Errorf("element %s: opening its value: %w", elem.Tag.String(), err)
+	}
+	defer r.Close()
+
+	if err := dfw.writeHeader(elem.Tag, vr, length, dfw.explicitVR || forceExplicitVR); err != nil {
+		return err
+	}
+
+	buf := make([]byte, min(int64(copyChunk), max(size, 1)))
+	for done := int64(0); done < size; {
+		chunk := buf[:min(int64(len(buf)), size-done)]
+		if err := dfw.check.Copied(len(chunk)); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(r, chunk); err != nil {
+			return fmt.Errorf("element %s: its value is %d bytes and the source gave %d: %w",
+				elem.Tag.String(), size, done, err)
+		}
+		dataelem.SwapBytes(chunk, swapWidth)
+		if err := dfw.writer.WriteBytes(chunk); err != nil {
+			return fmt.Errorf("failed to write data element value: %w", err)
+		}
+		done += int64(len(chunk))
+		dfw.position += int64(len(chunk))
+	}
+	// A source that has more than it said would leave a length field that
+	// does not describe what it holds.
+	if n, _ := r.Read(make([]byte, 1)); n > 0 {
+		return fmt.Errorf("element %s: its value is %d bytes and the source gives more", elem.Tag.String(), size)
 	}
 
 	if pad {
@@ -840,7 +969,7 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 	dfw.position += 4
 
 	if len(itemBytes) > 0 {
-		if err := dfw.writer.WriteBytes(itemBytes); err != nil {
+		if err := dfw.writeValue(itemBytes); err != nil {
 			return fmt.Errorf("failed to write sequence items: %w", err)
 		}
 		dfw.position += int64(len(itemBytes))
@@ -905,6 +1034,7 @@ func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitV
 	nested.explicitVR = dfw.explicitVR
 	nested.littleEndian = dfw.littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
+	nested.check = dfw.check
 
 	for _, e := range elements {
 		if e == nil {
@@ -1133,6 +1263,7 @@ func (dfw *DICOMFileWriter) writeDeflatedDataSet() error {
 	nested.explicitVR = dfw.writer.explicitVR
 	nested.littleEndian = dfw.writer.littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.writer.source, dfw.writer.sourceLittleEndian
+	nested.check = dfw.writer.check
 	for _, e := range dfw.dataElements {
 		if e == nil {
 			continue
