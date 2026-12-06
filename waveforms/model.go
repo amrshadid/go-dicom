@@ -7,8 +7,9 @@ import (
 )
 
 // Code is a coded entry (PS3.3 Table 8.8-1): the four attributes of every
-// Code Sequence item. It stands in for a type of the sr package, which cannot
-// be imported here.
+// Code Sequence item. It has the four fields, with the names, of sr.Code. It
+// is a second type only because sr imports dataelem, which imports this
+// package, so sr.Code cannot be used here.
 type Code struct {
 	Value            string // (0008,0100) Code Value
 	SchemeDesignator string // (0008,0102) Coding Scheme Designator

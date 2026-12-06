@@ -3,6 +3,8 @@ package waveforms
 import (
 	"fmt"
 	"math"
+
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // WaveformIOD is a Waveform Storage SOP Class UID: one of the 16 composite
@@ -31,7 +33,6 @@ const (
 
 // iodInfo is what is known of each waveform IOD.
 type iodInfo struct {
-	name     string
 	modality string
 	// formats lists the sample formats the IOD allows; nil allows every one
 	// the standard defines but G.711.
@@ -39,22 +40,22 @@ type iodInfo struct {
 }
 
 var iods = map[WaveformIOD]iodInfo{
-	TwelveLeadECG:            {"12-lead ECG Waveform Storage", "ECG", []SampleFormat{{16, "SS"}}},
-	GeneralECG:               {"General ECG Waveform Storage", "ECG", []SampleFormat{{16, "SS"}}},
-	AmbulatoryECG:            {"Ambulatory ECG Waveform Storage", "ECG", []SampleFormat{{16, "SS"}}},
-	General32BitECG:          {"General 32-bit ECG Waveform Storage", "ECG", []SampleFormat{{16, "SS"}, {32, "SL"}}},
-	Hemodynamic:              {"Hemodynamic Waveform Storage", "HD", []SampleFormat{{16, "SS"}}},
-	CardiacElectrophysiology: {"Cardiac Electrophysiology Waveform Storage", "EPS", []SampleFormat{{16, "SS"}}},
-	BasicVoiceAudio:          {"Basic Voice Audio Waveform Storage", "AU", []SampleFormat{{8, "MB"}, {8, "AB"}}},
-	GeneralAudio:             {"General Audio Waveform Storage", "AU", []SampleFormat{{8, "MB"}, {8, "AB"}, {16, "SS"}}},
-	ArterialPulse:            {"Arterial Pulse Waveform Storage", "HD", []SampleFormat{{16, "SS"}}},
-	Respiratory:              {"Respiratory Waveform Storage", "RESP", []SampleFormat{{16, "SS"}}},
-	MultichannelRespiratory:  {"Multi-channel Respiratory Waveform Storage", "RESP", nil},
-	RoutineScalpEEG:          {"Routine Scalp Electroencephalogram Waveform Storage", "EEG", nil},
-	Electromyogram:           {"Electromyogram Waveform Storage", "EMG", nil},
-	Electrooculogram:         {"Electrooculogram Waveform Storage", "EOG", nil},
-	SleepEEG:                 {"Sleep Electroencephalogram Waveform Storage", "EEG", nil},
-	BodyPosition:             {"Body Position Waveform Storage", "POS", nil},
+	TwelveLeadECG:            {"ECG", []SampleFormat{{16, "SS"}}},
+	GeneralECG:               {"ECG", []SampleFormat{{16, "SS"}}},
+	AmbulatoryECG:            {"ECG", []SampleFormat{{16, "SS"}}},
+	General32BitECG:          {"ECG", []SampleFormat{{16, "SS"}, {32, "SL"}}},
+	Hemodynamic:              {"HD", []SampleFormat{{16, "SS"}}},
+	CardiacElectrophysiology: {"EPS", []SampleFormat{{16, "SS"}}},
+	BasicVoiceAudio:          {"AU", []SampleFormat{{8, "MB"}, {8, "AB"}}},
+	GeneralAudio:             {"AU", []SampleFormat{{8, "MB"}, {8, "AB"}, {16, "SS"}}},
+	ArterialPulse:            {"HD", []SampleFormat{{16, "SS"}}},
+	Respiratory:              {"RESP", []SampleFormat{{16, "SS"}}},
+	MultichannelRespiratory:  {"RESP", nil},
+	RoutineScalpEEG:          {"EEG", nil},
+	Electromyogram:           {"EMG", nil},
+	Electrooculogram:         {"EOG", nil},
+	SleepEEG:                 {"EEG", nil},
+	BodyPosition:             {"POS", nil},
 }
 
 // WaveformIODs lists the 16 Waveform Storage SOP classes, in the order of the
@@ -73,7 +74,15 @@ func (iod WaveformIOD) UID() string { return string(iod) }
 
 // Name is the SOP class's name in PS3.6, or "" for a UID that is not a
 // Waveform Storage class.
-func (iod WaveformIOD) Name() string { return iods[iod].name }
+func (iod WaveformIOD) Name() string {
+	if !iod.Known() {
+		return ""
+	}
+	if info := uid.GetUIDInfo(string(iod)); info != nil {
+		return info.Name
+	}
+	return ""
+}
 
 // Modality is the Modality (0008,0060) the IOD's series carry by default.
 func (iod WaveformIOD) Modality() string { return iods[iod].modality }
@@ -94,7 +103,7 @@ func (iod WaveformIOD) Check(groups []*MultiplexGroup) error {
 		return fmt.Errorf("waveforms: %q is not a Waveform Storage SOP class", string(iod))
 	}
 	if len(groups) == 0 {
-		return fmt.Errorf("waveforms: %s needs at least one multiplex group", info.name)
+		return fmt.Errorf("waveforms: %s needs at least one multiplex group", iod.Name())
 	}
 	for i, g := range groups {
 		if g == nil {
@@ -104,7 +113,7 @@ func (iod WaveformIOD) Check(groups []*MultiplexGroup) error {
 			return fmt.Errorf("waveforms: multiplex group %d: %w", i, err)
 		}
 		if !info.allows(g.Format) {
-			return fmt.Errorf("waveforms: multiplex group %d: %s does not allow sample format %s", i, info.name, g.Format)
+			return fmt.Errorf("waveforms: multiplex group %d: %s does not allow sample format %s", i, iod.Name(), g.Format)
 		}
 	}
 	return nil
