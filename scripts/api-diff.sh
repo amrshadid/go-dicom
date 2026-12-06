@@ -29,9 +29,27 @@ trap cleanup EXIT
 git -C "$root" worktree add --detach "$old" "$tag" >/dev/null 2>&1
 
 # Declaration lines: no indent or one tab (struct fields, interface methods,
-# grouped consts), not comments, blank lines or closing braces.
+# grouped consts), not comments or blank lines. An indented line is prefixed
+# with the declaration it belongs to ("type T struct {", "const (" ...), so
+# a field removed from one struct is not hidden by the same line in another.
+# Runs of spaces and tabs are folded to one space, so gofmt realigning the
+# fields of a struct is not reported as a change.
 declarations() {
-  grep -E '^(	)?[^	 /}]' | grep -vE '^(	)?//' | sed -E 's/[ 	]+$//'
+  awk '
+    /^[ \t]*$/ { next }
+    /^\t?\/\// { next }
+    /^[^\t ]/ {
+      line = $0; gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
+      if (line ~ /[{(]$/) { owner = line } else if (line ~ /^[})]/) { owner = "" }
+      if (line !~ /^[})]/) print line
+      next
+    }
+    /^\t[^\t ]/ {
+      line = $0; sub(/^\t/, "", line); gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
+      if (line ~ /^\/\//) next
+      print (owner != "" ? owner " :: " : "") line
+    }
+  '
 }
 
 # Prints "importpath<TAB>dir" for each public package of the tree in $1.
