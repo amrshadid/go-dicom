@@ -15,44 +15,10 @@ import (
 	"testing"
 )
 
-// allCommands returns one of every command the binary registers.
-//
-// Kept in step with the help output by TestHelpListingMatchesRealCommands, so a
-// network command cannot be added to one without the other noticing.
+// allCommands returns one of every command the binary registers: the
+// dispatcher's own list, so the two cannot drift apart.
 func allCommands() []Command {
-	return []Command{
-		&ShowCommand{},
-		&InfoCommand{},
-		&ConvertCommand{},
-		&TagDocCommand{},
-		&CodifyCommand{},
-		&CompressCommand{},
-		&DecompressCommand{},
-		&CreateCommand{},
-		&AnonymizeCommand{},
-		&ModifyCommand{},
-		&ShareCommand{},
-		&DiffCommand{},
-		&DICOMDIRCommand{},
-		&SRCommand{},
-		&HelpCommand{},
-		&VersionCommand{},
-		&EchoSCUCommand{},
-		&EchoSCPCommand{},
-		&StoreSCUCommand{},
-		&StoreSCPCommand{},
-		&CommitSCUCommand{},
-		&MPPSSCUCommand{},
-		&UPSSCUCommand{},
-		&FindSCUCommand{},
-		&MoveSCUCommand{},
-		&GetSCUCommand{},
-		&QRSCPCommand{},
-		&WLMSCPCommand{},
-		&QidoCommand{},
-		&WadoCommand{},
-		&StowCommand{},
-	}
+	return registeredCommands("test")
 }
 
 // TestEveryCommandIsWellFormed covers the contract the CLI relies on for each
@@ -342,6 +308,29 @@ func advertisedCommands(t *testing.T, binary string) []string {
 			len(names), out)
 	}
 	return names
+}
+
+// TestAllCommandsIsWhatTheBinaryRegisters: the tests' list of commands is the
+// binary's. It was a copy, which missed validate, so every test walking it
+// skipped validate and help_text_test.go had to append it by hand.
+func TestAllCommandsIsWhatTheBinaryRegisters(t *testing.T) {
+	binary := buildCLI(t)
+	listed := map[string]bool{}
+	for _, cmd := range allCommands() {
+		listed[cmd.Name()] = true
+	}
+	advertised := map[string]bool{}
+	for _, name := range advertisedCommands(t, binary) {
+		advertised[name] = true
+		if !listed[name] {
+			t.Errorf("the binary has %q, which allCommands() leaves out", name)
+		}
+	}
+	for name := range listed {
+		if !advertised[name] {
+			t.Errorf("allCommands() has %q, which the binary does not list", name)
+		}
+	}
 }
 
 // Every command the CLI advertises must answer `help <name>` with its help, not with

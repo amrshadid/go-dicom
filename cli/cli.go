@@ -115,6 +115,60 @@ func (c *CLI) RegisterCommand(cmd Command) {
 	}
 }
 
+// RegisterAll registers every command the go-dicom binary has, with c.Version
+// as the version the version command reports.
+func (c *CLI) RegisterAll() {
+	for _, cmd := range registeredCommands(c.Version) {
+		c.RegisterCommand(cmd)
+	}
+}
+
+// registeredCommands is every command the binary has, in the order they are
+// registered. It is the one list: main registers it through RegisterAll and
+// the tests walk it. The tests had a copy of their own, which missed validate,
+// so every check run over all commands skipped it.
+func registeredCommands(version string) []Command {
+	return []Command{
+		// File commands.
+		&ShowCommand{},
+		&InfoCommand{},
+		&ConvertCommand{},
+		&TagDocCommand{},
+		&CodifyCommand{},
+		&CompressCommand{},
+		&DecompressCommand{},
+		&CreateCommand{},
+		&AnonymizeCommand{},
+		&DICOMDIRCommand{},
+		&ModifyCommand{},
+		&ShareCommand{},
+		&DiffCommand{},
+		&SRCommand{},
+		&ValidateCommand{},
+		&HelpCommand{},
+		&VersionCommand{AppName: "go-dicom", AppVersion: version},
+
+		// Network commands.
+		&EchoSCUCommand{},
+		&EchoSCPCommand{},
+		&StoreSCUCommand{},
+		&StoreSCPCommand{},
+		&CommitSCUCommand{},
+		&MPPSSCUCommand{},
+		&UPSSCUCommand{},
+		&FindSCUCommand{},
+		&MoveSCUCommand{},
+		&GetSCUCommand{},
+		&QRSCPCommand{},
+		&WLMSCPCommand{},
+
+		// DICOMweb commands.
+		&QidoCommand{},
+		&WadoCommand{},
+		&StowCommand{},
+	}
+}
+
 // Run executes a command based on arguments.
 func (c *CLI) Run(args []string) error {
 	// Handle global flags first, before trying to parse commands

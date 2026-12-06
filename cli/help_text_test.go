@@ -28,7 +28,7 @@ func TestDecompressHelpNamesJPEGXL(t *testing.T) {
 // lines or more twice. validate's printed one three times.
 func TestHelpRepeatsNoParagraph(t *testing.T) {
 	binary := buildCLI(t)
-	for _, cmd := range append(allCommands(), &ValidateCommand{}) {
+	for _, cmd := range allCommands() {
 		if cmd.Name() == "help" {
 			continue // help is the help; it takes no -h
 		}

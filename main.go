@@ -49,46 +49,8 @@ func main() {
 	// Create CLI instance
 	dicomCLI := cli.NewCLI(programName(), Version)
 
-	// Register file commands
-	dicomCLI.RegisterCommand(&cli.ShowCommand{})
-	dicomCLI.RegisterCommand(&cli.InfoCommand{})
-	dicomCLI.RegisterCommand(&cli.ConvertCommand{})
-	dicomCLI.RegisterCommand(&cli.TagDocCommand{})
-	dicomCLI.RegisterCommand(&cli.CodifyCommand{})
-	dicomCLI.RegisterCommand(&cli.CompressCommand{})
-	dicomCLI.RegisterCommand(&cli.DecompressCommand{})
-	dicomCLI.RegisterCommand(&cli.CreateCommand{})
-	dicomCLI.RegisterCommand(&cli.AnonymizeCommand{})
-	dicomCLI.RegisterCommand(&cli.DICOMDIRCommand{})
-	dicomCLI.RegisterCommand(&cli.ModifyCommand{})
-	dicomCLI.RegisterCommand(&cli.ShareCommand{})
-	dicomCLI.RegisterCommand(&cli.DiffCommand{})
-	dicomCLI.RegisterCommand(&cli.SRCommand{})
-	dicomCLI.RegisterCommand(&cli.ValidateCommand{})
-	dicomCLI.RegisterCommand(&cli.HelpCommand{})
-	dicomCLI.RegisterCommand(&cli.VersionCommand{
-		AppName:    "go-dicom",
-		AppVersion: Version,
-	})
-
-	// Register network commands
-	dicomCLI.RegisterCommand(&cli.EchoSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.EchoSCPCommand{})
-	dicomCLI.RegisterCommand(&cli.StoreSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.StoreSCPCommand{})
-	dicomCLI.RegisterCommand(&cli.CommitSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.MPPSSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.UPSSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.FindSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.MoveSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.GetSCUCommand{})
-	dicomCLI.RegisterCommand(&cli.QRSCPCommand{})
-	dicomCLI.RegisterCommand(&cli.WLMSCPCommand{})
-
-	// Register DICOMweb commands
-	dicomCLI.RegisterCommand(&cli.QidoCommand{})
-	dicomCLI.RegisterCommand(&cli.WadoCommand{})
-	dicomCLI.RegisterCommand(&cli.StowCommand{})
+	// Every command, from the one list the tests walk as well.
+	dicomCLI.RegisterAll()
 
 	// Run CLI with command-line arguments
 	if err := dicomCLI.Run(os.Args[1:]); err != nil {
