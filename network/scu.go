@@ -1024,7 +1024,7 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 		}
 	}
 
-	reply, err := receiveNReply(ctx, assoc, messageID, "N-EVENT-REPORT-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNEventReportRSP)
 	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
@@ -1086,7 +1086,7 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 		return nil, err
 	}
 
-	reply, err := receiveNReply(ctx, assoc, messageID, "N-GET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNGetRSP)
 	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
@@ -1132,7 +1132,7 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 		return nil, err
 	}
 
-	reply, err := receiveNReply(ctx, assoc, messageID, "N-SET-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNSetRSP)
 	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
@@ -1182,7 +1182,7 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 		}
 	}
 
-	reply, err := receiveNReply(ctx, assoc, messageID, "N-ACTION-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNActionRSP)
 	status, respSet := reply.status, reply.data
 	if err != nil {
 		return nil, err
@@ -1233,7 +1233,7 @@ func (s *SCU) NCreate(ctx context.Context, sopClassUID, sopInstanceUID string, d
 		}
 	}
 
-	reply, err := receiveNReply(ctx, assoc, messageID, "N-CREATE-RSP")
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNCreateRSP)
 	if err != nil {
 		return nil, err
 	}
@@ -1271,7 +1271,8 @@ func (s *SCU) NDelete(ctx context.Context, sopClassUID, sopInstanceUID string) (
 		return nil, NewAssociationError("NO_CONTEXT", fmt.Sprintf("no context for %s", sopClassUID))
 	}
 
-	cmdDS := BuildNDeleteRQ(s.nextMessageID(), sopClassUID, sopInstanceUID)
+	messageID := s.nextMessageID()
+	cmdDS := BuildNDeleteRQ(messageID, sopClassUID, sopInstanceUID)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode N-DELETE-RQ: %w", err)
@@ -1280,18 +1281,21 @@ func (s *SCU) NDelete(ctx context.Context, sopClassUID, sopInstanceUID string) (
 		return nil, err
 	}
 
-	_, respData, _, err := assoc.ReceivePData(ctx)
+	// Read as the other N-services read theirs. This read its own response
+	// with both errors discarded and no check of the message ID or command
+	// field, so a reply it could not decode, or one to another request, came
+	// back as 0x0000 Success.
+	reply, err := receiveNReply(ctx, assoc, messageID, CommandNDeleteRSP)
 	if err != nil {
 		return nil, err
 	}
-	respDS, _ := decodeCommandDataset(assoc.logContext(ctx), respData)
-	_, _, status, _ := ParseCommandDataset(respDS)
 
 	return &NDeleteResponse{
-		AffectedSOPClass:    sopClassUID,
-		AffectedSOPInstance: sopInstanceUID,
-		Status:              status,
-		Detail:              statusDetailOf(respDS),
+		MessageIDRespondedTo: messageID,
+		AffectedSOPClass:     sopClassUID,
+		AffectedSOPInstance:  sopInstanceUID,
+		Status:               reply.status,
+		Detail:               reply.detail,
 	}, nil
 }
 
@@ -1390,9 +1394,13 @@ type nResponseRead struct {
 	data     *dataset.Dataset
 }
 
-// receiveNReply reads the response to an N-service request.
-func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, name string) (nResponseRead, error) {
+// receiveNReply reads the response to an N-service request: the response with
+// the request's Message ID Being Responded To, which must be the command want
+// names (PS3.7 9.3, 10.3). A response to the same message ID that is another
+// service's is not this request's answer, and its status says nothing of it.
+func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, want uint16) (nResponseRead, error) {
 	var reply nResponseRead
+	name := commandName(want)
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
 		return reply, fmt.Errorf("failed to receive %s: %w", name, err)
@@ -1401,9 +1409,13 @@ func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, na
 	if err != nil {
 		return reply, fmt.Errorf("failed to decode %s: %w", name, err)
 	}
-	_, _, status, err := ParseCommandDataset(respDS)
+	field, _, status, err := ParseCommandDataset(respDS)
 	if err != nil {
 		return reply, fmt.Errorf("failed to parse %s: %w", name, err)
+	}
+	if field != want {
+		return reply, fmt.Errorf("expected %s for message %d, the peer sent %s (0x%04X)",
+			name, messageID, commandName(field), field)
 	}
 	reply.status = status
 	reply.detail = statusDetailOf(respDS)
