@@ -16,6 +16,34 @@ func helpText(t *testing.T, binary, command string) string {
 	return string(out)
 }
 
+// TestEveryCommandAnswersHelpOnStdout: -h and --help, asked of any command,
+// print that command's help on standard output and exit 0. help -h printed
+// "Error: help: failed to parse flags: flag: help requested" and exited 1,
+// and the network commands printed their usage on standard error, so
+// `go-dicom echoscu -h | less` showed nothing.
+func TestEveryCommandAnswersHelpOnStdout(t *testing.T) {
+	binary := buildCLI(t)
+	for _, cmd := range allCommands() {
+		for _, flagName := range []string{"-h", "--help"} {
+			var stdout, stderr strings.Builder
+			run := exec.Command(binary, cmd.Name(), flagName)
+			run.Stdout, run.Stderr = &stdout, &stderr
+			if err := run.Run(); err != nil {
+				t.Errorf("%s %s: %v\n%s", cmd.Name(), flagName, err, stderr.String())
+				continue
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("%s %s wrote to standard error:\n%s", cmd.Name(), flagName, stderr.String())
+			}
+			// Help names the command, and says how it is used.
+			out := stdout.String()
+			if !strings.Contains(out, cmd.Name()) || !strings.Contains(strings.ToLower(out), "usage") {
+				t.Errorf("%s %s printed no help on standard output:\n%s", cmd.Name(), flagName, out)
+			}
+		}
+	}
+}
+
 // TestDecompressHelpNamesJPEGXL: decompress decodes JPEG XL, and its help
 // says so.
 func TestDecompressHelpNamesJPEGXL(t *testing.T) {

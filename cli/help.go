@@ -1,11 +1,58 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"os"
+	"reflect"
 	"sort"
 	"strings"
 )
+
+// flagHelp prints cmd's help on standard output when args ask for it with the
+// flag package's own -h, -help or --help, and reports whether they did.
+//
+// Most commands define -h themselves and print a page of their own; for them
+// this is false and the command answers. The rest left -h to the flag
+// package: the network commands' ExitOnError flag sets printed the usage on
+// standard error, so `echoscu -h | less` showed nothing, and help's returned
+// flag.ErrHelp, which went out as "Error: ... flag: help requested" with exit
+// status 1.
+//
+// The arguments are parsed against a fresh copy of the command, read with its
+// own flags so a flag's value is not taken for -h. A fresh copy, because
+// parsing sets every flag before the -h, and a repeatable one (commitscu's
+// -instance) would otherwise hold its values twice when the command then runs.
+func flagHelp(cmd Command, args []string) bool {
+	typ := reflect.TypeOf(cmd)
+	if typ == nil || typ.Kind() != reflect.Pointer || typ.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	fresh, ok := reflect.New(typ.Elem()).Interface().(Command)
+	if !ok {
+		return false
+	}
+	fs := flag.NewFlagSet(cmd.Name(), flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fresh.AddFlags(fs)
+	if !errors.Is(fs.Parse(args), flag.ErrHelp) {
+		return false
+	}
+
+	switch c := cmd.(type) {
+	case *HelpCommand:
+		_ = c.helpHelp()
+	case *VersionCommand:
+		_ = (&HelpCommand{programName: invokedAs}).helpVersion()
+	default:
+		fmt.Printf("Usage of %s:\n", cmd.Name())
+		fs.SetOutput(os.Stdout)
+		fs.PrintDefaults()
+	}
+	return true
+}
 
 // HelpCommand displays help for available commands.
 type HelpCommand struct {
@@ -81,6 +128,10 @@ func (hc *HelpCommand) Execute(args []string) error {
 	hc.AddFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
+		// help -h asks for help's own help, which is not a failure.
+		if errors.Is(err, flag.ErrHelp) {
+			return hc.helpHelp()
+		}
 		return fmt.Errorf("help: failed to parse flags: %v", err)
 	}
 
@@ -174,6 +225,9 @@ func (hc *HelpCommand) displayCommandHelp(cmdName string) error {
 		// which is that a command's help lives in two places and only one of them
 		// is exercised when the command is used.
 		if cmd, ok := hc.allCommands[cmdName]; ok {
+			if flagHelp(cmd, []string{"-h"}) {
+				return nil
+			}
 			return cmd.Execute([]string{"-h"})
 		}
 		return fmt.Errorf("help: unknown command '%s'", cmdName)

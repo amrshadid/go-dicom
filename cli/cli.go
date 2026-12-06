@@ -195,6 +195,12 @@ func (c *CLI) Run(args []string) error {
 		return fmt.Errorf("unknown command: %s\nRun '%s --help' for usage", cmdName, c.Name)
 	}
 
+	// -h is never a failure: a command that leaves it to the flag package has
+	// its usage printed here, on standard output, with exit status 0.
+	if flagHelp(cmd, args[1:]) {
+		return nil
+	}
+
 	quietLibrary()
 
 	return cmd.Execute(args[1:])
