@@ -60,6 +60,17 @@ type encoder struct{ err error }
 type item struct {
 	m map[uint32]*DataElement
 	e *encoder
+	// kept is the item this one is made from, when it was read: a Decimal
+	// String it holds is written as it was, not as its number prints, when the
+	// field still has that number ("0.050" stays "0.050").
+	kept *wfItem
+}
+
+// keep notes the item this one is made from.
+func (it *item) keep(kept any) {
+	if k, ok := waveformItem(kept); ok && kept != nil {
+		it.kept = &k
+	}
 }
 
 func (e *encoder) item() *item { return &item{m: map[uint32]*DataElement{}, e: e} }
@@ -103,14 +114,29 @@ func (it *item) text(t uint32, vr VR, s string) {
 
 func (it *item) decimal(t uint32, v *float64) {
 	if v != nil {
-		it.put(t, DS, *v)
+		it.decimals(t, []float64{*v})
 	}
 }
 
 func (it *item) decimals(t uint32, v []float64) {
-	if len(v) > 0 {
-		it.put(t, DS, v)
+	if len(v) == 0 {
+		return
 	}
+	if it.kept != nil {
+		if old, ok := it.kept.get(t); ok && old.GetVR() == DS {
+			if was, ok := it.kept.decimals(t); ok && len(was) == len(v) {
+				same := true
+				for i := range v {
+					same = same && was[i] == v[i]
+				}
+				if same {
+					it.m[t] = old
+					return
+				}
+			}
+		}
+	}
+	it.put(t, DS, v)
 }
 
 func (it *item) float32(t uint32, v *float64) {
@@ -173,6 +199,13 @@ var (
 	}
 )
 
+// annotationOwned are the attributes of an Annotation item the fields write.
+var annotationOwned = map[uint32]bool{
+	tagUnformattedTxt: true, tagTextValue: true, tagConceptName: true, tagConceptCode: true,
+	tagNumericValue: true, tagMeasurementUn: true, tagReferencedChan: true, tagTemporalRange: true,
+	tagRefSamplePos: true, tagRefTimeOffsets: true, tagRefDateTime: true, tagAnnotationGrp: true,
+}
+
 // passThrough copies the elements of a kept item that no field owns.
 func (it *item) passThrough(kept any, owned map[uint32]bool) {
 	if kept == nil {
@@ -217,6 +250,7 @@ func (e *encoder) group(g *waveforms.MultiplexGroup) (*item, error) {
 	}
 
 	it := e.item()
+	it.keep(g.Item)
 	it.decimal(tagMultiplexGroupTimeOffset, g.TimeOffset)
 	it.decimal(tagTriggerTimeOffset, g.TriggerTimeOffset)
 	if g.TriggerSamplePosition != nil {
@@ -287,6 +321,7 @@ func scalarValue(v int64, f waveforms.SampleFormat) any {
 
 func (e *encoder) channel(c waveforms.Channel, f waveforms.SampleFormat) *item {
 	it := e.item()
+	it.keep(c.Item)
 	if c.Number > 0 {
 		it.put(tagWaveformChannelNumber, IS, c.Number)
 	}
@@ -384,6 +419,7 @@ func EncodeWaveformAnnotations(annotations []waveforms.Annotation) (*DataElement
 			return nil, fmt.Errorf("annotation %d refers to no channels", i)
 		}
 		it := e.item()
+		it.keep(a.Item)
 		it.text(tagUnformattedTxt, ST, a.Text)
 		it.code(tagConceptName, a.ConceptName)
 		it.code(tagConceptCode, a.Concept)
@@ -405,6 +441,7 @@ func EncodeWaveformAnnotations(annotations []waveforms.Annotation) (*DataElement
 		if a.GroupNumber != nil {
 			it.put(tagAnnotationGrp, US, *a.GroupNumber)
 		}
+		it.passThrough(a.Item, annotationOwned)
 		items = append(items, it)
 	}
 	if e.err != nil {
