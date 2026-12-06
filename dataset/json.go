@@ -4,8 +4,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -101,10 +103,14 @@ func (ds *Dataset) elementToJSON(t tag.Tag, elem *dataelem.DataElement) JSONElem
 			jsonElem.Value = base64.StdEncoding.EncodeToString(b)
 		}
 
-	case dataelem.US, dataelem.SS, dataelem.UL, dataelem.SL, dataelem.FL, dataelem.FD:
-		// Numeric data - parse based on VR
-		if b, ok := elem.Bytes(); ok {
-			jsonElem.Value = string(b) // Will be parsed appropriately
+	case dataelem.US, dataelem.SS, dataelem.UL, dataelem.SL, dataelem.FL, dataelem.FD,
+		dataelem.SV, dataelem.UV:
+		// Binary numbers, decoded by VR from the little endian bytes a data
+		// set holds (a big endian file is put in little endian as it is
+		// read). The bytes went into a string, so Rows of 512 came out as
+		// "\u0000\u0002". One value is a number, several an array.
+		if b, ok := elem.Bytes(); ok && len(b) > 0 {
+			jsonElem.Value = binaryNumbersToJSON(vr, b)
 		}
 
 	default:
@@ -117,6 +123,21 @@ func (ds *Dataset) elementToJSON(t tag.Tag, elem *dataelem.DataElement) JSONElem
 	}
 
 	return jsonElem
+}
+
+// binaryNumbersToJSON decodes a binary-number value as the DICOM JSON
+// writer does, giving one number alone and several as an array. A value
+// whose length is not a whole number of values is shown as its bytes in
+// base64, which is what it is.
+func binaryNumbersToJSON(vr dataelem.VR, raw []byte) interface{} {
+	values, err := dicomjson.RenderValues(string(vr), raw)
+	if err != nil {
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	if len(values) == 1 {
+		return values[0]
+	}
+	return values
 }
 
 // FromJSON populates the dataset from JSON representation.
@@ -194,7 +215,34 @@ func (ds *Dataset) jsonToElement(t tag.Tag, jsonElem *JSONElement) (*dataelem.Da
 		}
 	}
 
-	// Handle text/numeric data
+	// Binary numbers, as elementToJSON writes them: a number, an array of
+	// numbers, or the bytes in base64 when they were not whole values.
+	if binaryNumberVRs[vr] {
+		switch v := jsonElem.Value.(type) {
+		case nil:
+			return dataelem.NewDataElement(t, vr, []byte{}), nil
+		case string:
+			decoded, err := base64.StdEncoding.DecodeString(v)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decode base64: %w", err)
+			}
+			return dataelem.NewDataElement(t, vr, decoded), nil
+		case []interface{}:
+			raw, err := dicomJSONToBytes(vr, v)
+			if err != nil {
+				return nil, err
+			}
+			return dataelem.NewDataElement(t, vr, raw), nil
+		default:
+			raw, err := dicomJSONToBytes(vr, []interface{}{v})
+			if err != nil {
+				return nil, err
+			}
+			return dataelem.NewDataElement(t, vr, raw), nil
+		}
+	}
+
+	// Handle text data
 	var value []byte
 	switch v := jsonElem.Value.(type) {
 	case string:
@@ -232,15 +280,26 @@ func (ds *Dataset) FromJSONString(jsonStr string) error {
 	return ds.UnmarshalJSON([]byte(jsonStr))
 }
 
-// SaveJSON writes the dataset to a JSON file.
+// SaveJSON writes the data set to a file in the DICOM JSON Model of PS3.18
+// Annex F, indented: the document ToDICOMJSON gives, which pydicom's
+// from_json, dcm4che and DICOMweb read. Binary values are inline. It returned
+// "not fully implemented" and wrote nothing.
+//
+// The model, not ToJSON's readable rendering: a file is for another program
+// to read, and nothing outside this library reads that rendering.
 func (ds *Dataset) SaveJSON(filepath string) error {
-	_, err := ds.ToJSONPretty()
+	m, err := ds.ToDICOMJSON()
 	if err != nil {
 		return err
 	}
-
-	// Would use os.WriteFile here, but keeping it simple
-	return fmt.Errorf("SaveJSON not fully implemented - use ToJSONPretty() and write manually")
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("dataset: marshaling DICOM JSON: %w", err)
+	}
+	if err := os.WriteFile(filepath, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("dataset: %w", err)
+	}
+	return nil
 }
 
 // LoadJSON reads a dataset from a JSON file.
