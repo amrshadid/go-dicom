@@ -238,13 +238,17 @@ func (hc *HelpCommand) helpVersion() error {
 	hc.print(`COMMAND: version - Display version information
 
 USAGE:
-  go-dicom version
+  go-dicom version [-v]
 
 DESCRIPTION:
-  Display the version of the Go DICOM command-line tool.
+  Display the version of the Go DICOM command-line tool. With -v (or
+  -verbose), also the edition of the DICOM Standard its dictionary, UID
+  registry, IOD tables and de-identification tables are generated from, and
+  the source of its private dictionary.
 
 EXAMPLES:
   go-dicom version
+  go-dicom version -v
 `)
 	return nil
 }

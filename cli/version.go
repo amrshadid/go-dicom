@@ -3,12 +3,16 @@ package cli
 import (
 	"flag"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // VersionCommand displays version information.
 type VersionCommand struct {
 	AppName    string
 	AppVersion string
+
+	verbose bool
 }
 
 // Name returns the command name.
@@ -23,11 +27,27 @@ func (vc *VersionCommand) Description() string {
 
 // AddFlags adds command flags.
 func (vc *VersionCommand) AddFlags(fs *flag.FlagSet) {
+	fs.BoolVar(&vc.verbose, "v", false, "also print the DICOM Standard edition and the private dictionary's source")
+	fs.BoolVar(&vc.verbose, "verbose", false, "same as -v")
 }
 
 // Execute runs the version command.
 func (vc *VersionCommand) Execute(args []string) error {
+	fs := flag.NewFlagSet(vc.Name(), flag.ContinueOnError)
+	vc.AddFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	PrintVersion(vc.AppName, vc.AppVersion)
+	if vc.verbose {
+		// Every table taken from the standard is generated from one edition
+		// (scripts/standard.sh; standard_edition_test.go holds them to it),
+		// so the dictionary's edition is the edition of all of them. The
+		// private dictionary is not part of the standard and has no edition:
+		// its source is named instead.
+		fmt.Printf("DICOM Standard edition: %s (PS3.3, PS3.4, PS3.6, PS3.15)\n", tag.Edition)
+		fmt.Printf("Private dictionary: %s\n", tag.PrivateDictionarySource)
+	}
 	return nil
 }
 
