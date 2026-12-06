@@ -209,3 +209,45 @@ func TestUpgradeReencodesSevenBitText(t *testing.T) {
 		t.Errorf("Patient's Name %q, want 山田 in UTF-8", got)
 	}
 }
+
+// TestUpgradeKeepsOnePad re-encodes text read from a file, which carries its
+// padding: "Hôpital " in Latin-1 is eight bytes, the last a pad space
+// (PS3.5 6.2). Decoded with the pad it became nine bytes of UTF-8, and the
+// writer padded those to ten, "Hôpital" and two spaces. The old pad is
+// dropped before re-encoding, so the value is "Hôpital" in eight bytes of
+// UTF-8 and needs no pad. Go text encoded into a narrower set is treated the
+// same way.
+func TestUpgradeKeepsOnePad(t *testing.T) {
+	captureLog(t)
+	tagInstitution := tag.New(0x0008, 0x0080)
+	ds := dataset.NewDataset()
+	_ = ds.Add(dataelem.NewDataElement(tagCharset, dataelem.CS, []byte("ISO_IR 100")))
+	_ = ds.Add(dataelem.NewDataElement(tagInstitution, dataelem.LO, []byte("H\xf4pital ")))
+	_ = ds.Add(dataelem.NewDataElement(tagStudyDesc, dataelem.LO, "5 €"))
+	written := writtenValue(t, ElementsFromDataset(ds), tagInstitution)
+	if want := []byte{'H', 0xC3, 0xB4, 'p', 'i', 't', 'a', 'l'}; !bytes.Equal(written, want) {
+		t.Errorf("Institution Name % x, want % x", written, want)
+	}
+
+	// Encoded into the declared set: "Hôpitalx " is ten bytes of UTF-8 and
+	// nine of Latin-1, which were padded to "Hôpitalx" and two spaces.
+	latin := dataset.NewDataset()
+	_ = latin.Add(dataelem.NewDataElement(tagCharset, dataelem.CS, []byte("ISO_IR 100")))
+	_ = latin.Add(dataelem.NewDataElement(tagInstitution, dataelem.LO, "Hôpitalx "))
+	written = writtenValue(t, ElementsFromDataset(latin), tagInstitution)
+	if want := []byte("H\xf4pitalx"); !bytes.Equal(written, want) {
+		t.Errorf("Institution Name % x, want % x", written, want)
+	}
+}
+
+// writtenValue is the value of want as the writer pads it.
+func writtenValue(t *testing.T, elements []*DataElement, want tag.Tag) []byte {
+	t.Helper()
+	for _, e := range elements {
+		if e.Tag == want {
+			return padValueForVR(e.VR, e.Value)
+		}
+	}
+	t.Fatalf("%s is not written", want)
+	return nil
+}

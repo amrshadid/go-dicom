@@ -1,6 +1,7 @@
 package filewriter
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -210,6 +211,11 @@ func isASCII(s string) bool {
 // bytes ValueBytes rendered: Go text encoded in the scope's set (or UTF-8
 // when the scope is re-declared), and bytes held in the old set re-encoded
 // as UTF-8 when it is. Anything else is returned as it is.
+//
+// A value re-encoded loses its trailing spaces first. They are padding
+// (PS3.5 6.2), insignificant in every text VR, and kept they would come out
+// at a new length the writer pads again: "Hôpital " read from a Latin-1 file
+// became "Hôpital" and two spaces in UTF-8.
 func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, rendered []byte) []byte {
 	if c == nil || !dataelem.IsCharacterSetVR(vr) {
 		return rendered
@@ -222,6 +228,7 @@ func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, ren
 		if isASCII(text) || scope.upgrade {
 			return []byte(text)
 		}
+		text = strings.TrimRight(text, " ")
 		if c.opts.UnencodableText == Replace {
 			text = replaceMisfits(text, scope.terms)
 		}
@@ -241,7 +248,7 @@ func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, ren
 	if vr == dataelem.PN {
 		delimiters = charset.PersonNameDelimiters
 	}
-	decoded, err := charset.DecodeBytes(rendered, scope.encodings, delimiters)
+	decoded, err := charset.DecodeBytes(bytes.TrimRight(rendered, " "), scope.encodings, delimiters)
 	if err != nil {
 		return rendered
 	}
