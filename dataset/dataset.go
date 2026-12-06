@@ -80,16 +80,15 @@ func (ds *Dataset) AddWithContext(ctx context.Context, elem *dataelem.DataElemen
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 
-	// Extract tag from element
-	var tagVal uint32
-	var t tag.Tag
-	tagIface := elem.GetTag()
-	if tagAsTag, ok := tagIface.(tag.Tag); ok {
-		tagVal = uint32(tagAsTag)
-		t = tagAsTag
-	} else {
-		return fmt.Errorf("invalid tag type")
+	// Every form DataElement.Tag reads is a tag: tag.Tag, uint32, an integer
+	// that fits, a "(gggg,eeee)" string. Asserting tag.Tag alone refused an
+	// element built as NewDataElement(0x00100010, ...), which the element
+	// itself reads as Patient Name.
+	t, ok := elem.Tag()
+	if !ok {
+		return fmt.Errorf("invalid tag type %T: %v", elem.GetTag(), elem.GetTag())
 	}
+	tagVal := uint32(t)
 
 	// Perform semantic validation against DICOM dictionary.
 	// Non-fatal; logs through the configurable logger and continues, at the

@@ -130,7 +130,7 @@
 // Retrieve elements matching custom criteria:
 //
 //	oddTagElems := ds.FilteredElements(func(elem *dataelem.DataElement) bool {
-//	    t, ok := elem.GetTag().(tag.Tag) // GetTag returns interface{}
+//	    t, ok := elem.Tag()
 //	    return ok && t.Element()&1 == 1  // Odd element numbers
 //	})
 //
