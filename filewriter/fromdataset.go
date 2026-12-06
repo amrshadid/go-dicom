@@ -28,18 +28,27 @@ import (
 // Elements whose tag cannot be read are dropped, with a warning naming the type
 // found. There is no tag to write them under, so the alternative is refusing the
 // whole data set for one unreadable element.
+//
+// Text held as Go text is written in the character set its Specific
+// Character Set scope declares, and text the set cannot hold re-declares the
+// scope ISO_IR 192, with a warning (UpgradeToUTF8); see
+// ElementsFromDatasetWithOptions for the other choices. It was written as
+// its UTF-8 bytes whatever the declaration said.
 func ElementsFromDataset(ds *dataset.Dataset) []*DataElement {
-	return elementsFromDataset(ds, nil)
+	out, _ := ElementsFromDatasetWithOptions(ds, WriteOptions{})
+	return out
 }
 
 // elementsFromDataset converts ds as an item of enclosing, nearest first, which
 // is where an item's elements find the Pixel Representation deciding their VR.
-func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*DataElement {
+// text encodes the text of each scope as ElementsFromDatasetWithOptions planned.
+func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text *textConverter) []*DataElement {
 	if ds == nil {
 		return nil
 	}
 
-	out := make([]*DataElement, 0, ds.Length())
+	out := make([]*DataElement, 0, ds.Length()+1)
+	declaration, replaces := text.declaration(ds)
 	// In tag order, which PS3.5 7.1 requires; it also puts Bits Allocated
 	// ahead of Pixel Data, which a big endian write needs to swap at the
 	// right width (#214).
@@ -55,7 +64,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			out = append(out, &DataElement{
 				Tag:   t,
 				VR:    "SQ",
-				Items: sequenceItems(seq, append([]*dataset.Dataset{ds}, enclosing...)),
+				Items: sequenceItems(seq, append([]*dataset.Dataset{ds}, enclosing...), text),
 			})
 			continue
 		}
@@ -90,6 +99,12 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			continue
 		}
 
+		if declaration != nil && replaces && t == specificCharacterSetTag {
+			out = append(out, declaration)
+			continue
+		}
+		value = text.text(ds, vr, elem.GetValue(), value)
+
 		// A value held by reference, never fetched, has nothing a file can
 		// carry: it is written empty, as it always was, and said so.
 		if len(value) == 0 && elem.BulkDataURI != "" {
@@ -104,13 +119,24 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			Length: uint32(len(value)),
 		})
 	}
+	if declaration != nil && !replaces {
+		// Added where tag order puts it (PS3.5 7.1).
+		at := len(out)
+		for i, e := range out {
+			if e.Tag > specificCharacterSetTag {
+				at = i
+				break
+			}
+		}
+		out = append(out[:at], append([]*DataElement{declaration}, out[at:]...)...)
+	}
 	return out
 }
 
 // sequenceItems converts a sequence's items, recursing through
 // elementsFromDataset so nesting of any depth is carried across. enclosing is
 // the chain of data sets the items sit inside, nearest first.
-func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset) []*SequenceItem {
+func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset, text *textConverter) []*SequenceItem {
 	if seq == nil {
 		return nil
 	}
@@ -123,7 +149,7 @@ func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset) []*Sequ
 			// as an item, and guessing would corrupt the sequence.
 			continue
 		}
-		items = append(items, &SequenceItem{Elements: elementsFromDataset(child, enclosing)})
+		items = append(items, &SequenceItem{Elements: elementsFromDataset(child, enclosing, text)})
 	}
 	return items
 }
