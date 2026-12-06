@@ -620,7 +620,7 @@ const copyChunk = 1 << 20
 // source. It makes the same choices WriteDataElement makes for a value in
 // memory, in the same order, so the two write the same bytes: the VR, the
 // byte order, undefined length for encapsulated Pixel Data, and padding.
-func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bool) (err error) {
+func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bool) error {
 	ref := *elem.InFile
 	if dfw.source == nil {
 		// Writing nothing in its place would make an image with no pixels
@@ -631,30 +631,60 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 	if ref.Offset < 0 || ref.Length < 0 || ref.Length >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: %s cannot be written as one value", elem.Tag.String(), ref)
 	}
-
-	vr := elem.VR
-	if len(vr) != 2 {
-		vr = "UN"
-	}
-
 	// The source holds the value in its own byte order and memory holds it
 	// little endian. A whole read swaps a big endian value into memory, and
 	// the writer swaps it out again for a big endian target, both at the
 	// same width; with the value never in memory, a swap is needed only when
 	// the two orders differ, and then once.
-	swapWidth := 0
-	if dfw.sourceLittleEndian != dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
-		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
-		if elem.Tag == pixelDataTag {
-			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
-		}
-	}
+	return dfw.copyValue(elem, forceExplicitVR, ref.Length, dfw.sourceLittleEndian,
+		func(chunk []byte, done int64) error {
+			if _, err := dfw.source.ReadAt(chunk, ref.Offset+done); err != nil {
+				return fmt.Errorf("element %s: copying its value from the source at offset %d: %w",
+					elem.Tag.String(), ref.Offset+done, err)
+			}
+			return nil
+		})
+}
 
-	length := uint32(ref.Length)
+// elementVR is the VR an element is written under: its own, or UN for one
+// that is not two characters, which the VR field could not hold (PS3.5 6.2).
+func elementVR(elem *DataElement) string {
+	if len(elem.VR) != 2 {
+		return "UN"
+	}
+	return elem.VR
+}
+
+// swapWidth is the width at which a value held in a byte order (little
+// endian when sourceLittleEndian) is reversed to be written in the
+// writer's, or 0 when it is written as it is.
+func (dfw *DCMFileWriter) swapWidth(elem *DataElement, vr string, sourceLittleEndian bool) int {
+	if sourceLittleEndian == dfw.littleEndian || !dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
+		return 0
+	}
+	if elem.Tag == pixelDataTag {
+		return dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
+	}
+	return dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
+}
+
+// copyValue writes an element whose size bytes are not in memory but read,
+// a megabyte at a time, by read(chunk, done), which fills chunk with the
+// bytes from offset done. It is what writeValueInFile and writeValueSource
+// share, and makes the choices WriteDataElement makes for a value in
+// memory, in the same order: the VR, the byte order (the value is held in
+// the order sourceLittleEndian says), undefined length and a closing
+// delimiter for encapsulated Pixel Data (PS3.5 A.4), whose items are never
+// padded, and the padding of an odd length. The context is looked at
+// before each piece.
+func (dfw *DCMFileWriter) copyValue(elem *DataElement, forceExplicitVR bool, size int64, sourceLittleEndian bool,
+	read func(chunk []byte, done int64) error) (err error) {
+	vr := elementVR(elem)
+	swap := dfw.swapWidth(elem, vr, sourceLittleEndian)
+
+	length := uint32(size)
 	pad := length%2 != 0
 	if dfw.encapsulated && elem.Tag == pixelDataTag {
-		// As WriteDataElement: undefined length and a closing delimiter
-		// (PS3.5 A.4). The items are the value, and are never padded.
 		length, pad = undefinedLength, false
 		defer func() {
 			if err == nil {
@@ -669,17 +699,16 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 		return err
 	}
 
-	buf := make([]byte, min(int64(copyChunk), ref.Length))
-	for done := int64(0); done < ref.Length; {
-		chunk := buf[:min(int64(len(buf)), ref.Length-done)]
+	buf := make([]byte, min(int64(copyChunk), size))
+	for done := int64(0); done < size; {
+		chunk := buf[:min(int64(len(buf)), size-done)]
 		if err := dfw.check.Copied(len(chunk)); err != nil {
 			return err
 		}
-		if _, err := dfw.source.ReadAt(chunk, ref.Offset+done); err != nil {
-			return fmt.Errorf("element %s: copying its value from the source at offset %d: %w",
-				elem.Tag.String(), ref.Offset+done, err)
+		if err := read(chunk, done); err != nil {
+			return err
 		}
-		dataelem.SwapBytes(chunk, swapWidth)
+		dataelem.SwapBytes(chunk, swap)
 		if err := dfw.writer.WriteBytes(chunk); err != nil {
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
@@ -756,18 +785,9 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 			elem.Tag.String(), stream)
 	}
 
-	vr := elem.VR
-	if len(vr) != 2 {
-		vr = "UN"
-	}
+	vr := elementVR(elem)
 	// The value arrives little endian, as a data set holds it.
-	swapWidth := 0
-	if !dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
-		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
-		if elem.Tag == pixelDataTag {
-			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
-		}
-	}
+	swapWidth := dfw.swapWidth(elem, vr, true)
 
 	length := uint32(stream.Length)
 	pad := length%2 != 0
@@ -804,43 +824,14 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 }
 
 // writeValueSource writes an element whose value is read from a
-// dataelem.ValueSource. It makes the choices writeValueInFile makes, in the
-// same order, so the two write the same bytes: the VR, the byte order (the
-// source is little endian, as a data set holds a value), undefined length
-// for encapsulated Pixel Data, and padding. The value is copied a megabyte
-// at a time, with a look at the context between pieces.
-func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bool) (err error) {
+// dataelem.ValueSource, through copyValue as writeValueInFile does, so the
+// two write the same bytes. The source is little endian, as a data set
+// holds a value.
+func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bool) error {
 	size := elem.Source.Len()
 	if size < 0 || size >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: a value of %d bytes cannot be written as one value", elem.Tag.String(), size)
 	}
-	vr := elem.VR
-	if len(vr) != 2 {
-		vr = "UN"
-	}
-	swapWidth := 0
-	if !dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
-		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
-		if elem.Tag == pixelDataTag {
-			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
-		}
-	}
-
-	length := uint32(size)
-	pad := length%2 != 0
-	if dfw.encapsulated && elem.Tag == pixelDataTag {
-		// As WriteDataElement: undefined length and a closing delimiter
-		// (PS3.5 A.4). The items are the value, and are never padded.
-		length, pad = undefinedLength, false
-		defer func() {
-			if err == nil {
-				err = dfw.writeSequenceDelimiter()
-			}
-		}()
-	} else if pad {
-		length++
-	}
-
 	// Opened before the header is written, so a source that cannot be
 	// opened leaves nothing of the element behind.
 	r, err := elem.Source.Open()
@@ -848,39 +839,19 @@ func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bo
 		return fmt.Errorf("element %s: opening its value: %w", elem.Tag.String(), err)
 	}
 	defer r.Close()
-
-	if err := dfw.writeHeader(elem.Tag, vr, length, dfw.explicitVR || forceExplicitVR); err != nil {
-		return err
-	}
-
-	buf := make([]byte, min(int64(copyChunk), max(size, 1)))
-	for done := int64(0); done < size; {
-		chunk := buf[:min(int64(len(buf)), size-done)]
-		if err := dfw.check.Copied(len(chunk)); err != nil {
-			return err
-		}
+	if err := dfw.copyValue(elem, forceExplicitVR, size, true, func(chunk []byte, done int64) error {
 		if _, err := io.ReadFull(r, chunk); err != nil {
 			return fmt.Errorf("element %s: its value is %d bytes and the source gave %d: %w",
 				elem.Tag.String(), size, done, err)
 		}
-		dataelem.SwapBytes(chunk, swapWidth)
-		if err := dfw.writer.WriteBytes(chunk); err != nil {
-			return fmt.Errorf("failed to write data element value: %w", err)
-		}
-		done += int64(len(chunk))
-		dfw.position += int64(len(chunk))
+		return nil
+	}); err != nil {
+		return err
 	}
-	// A source that has more than it said would leave a length field that
-	// does not describe what it holds.
+	// A source that has more than it said leaves a length field that does
+	// not describe what it holds.
 	if n, _ := r.Read(make([]byte, 1)); n > 0 {
 		return fmt.Errorf("element %s: its value is %d bytes and the source gives more", elem.Tag.String(), size)
-	}
-
-	if pad {
-		if err := dfw.writer.WriteBytes(padValueForVR(vr, []byte{0})[1:]); err != nil {
-			return fmt.Errorf("failed to write data element value: %w", err)
-		}
-		dfw.position++
 	}
 	return nil
 }

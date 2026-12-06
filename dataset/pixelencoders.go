@@ -118,10 +118,7 @@ func (e noEncoderError) Is(target error) bool { return target == ErrNoEncoder }
 // refuse it, with an error that is ErrLossyNotAllowed, unless
 // params.AllowFurtherLoss is set.
 func (e PixelEncoder) EncodeInPlace(ds *Dataset, params EncoderParams) error {
-	if e.encode == nil {
-		return noEncoderError{e.UID}
-	}
-	return e.encode(ds, params)
+	return e.EncodeInPlaceContext(context.Background(), ds, params)
 }
 
 // EncodeInPlaceContext is EncodeInPlace under ctx, which can stop it: once
