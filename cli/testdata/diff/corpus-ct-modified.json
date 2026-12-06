@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/CT_small.dcm",
+  "b": "<dir>/ct-changed.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0002,0012)",
+      "tag": "(0002,0012)",
+      "keyword": "ImplementationClassUID",
+      "name": "Implementation Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.2",
+        "length": 18
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.826.0.1.3680043.10.511",
+        "length": 26
+      }
+    },
+    {
+      "path": "(0002,0013)",
+      "tag": "(0002,0013)",
+      "keyword": "ImplementationVersionName",
+      "name": "Implementation Version Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "DCTOOL100",
+        "length": 10
+      },
+      "b": {
+        "vr": "SH",
+        "value": "GO-DICOM-1.12.1",
+        "length": 16
+      }
+    },
+    {
+      "path": "(0008,0005)",
+      "tag": "(0008,0005)",
+      "keyword": "SpecificCharacterSet",
+      "name": "Specific Character Set",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "ISO_IR 100",
+        "length": 10
+      },
+      "b": {
+        "vr": "CS",
+        "value": "ISO_IR 192",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0008,0060)",
+      "tag": "(0008,0060)",
+      "keyword": "Modality",
+      "name": "Modality",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "CS",
+        "value": "CT",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0008,1030)",
+      "tag": "(0008,1030)",
+      "keyword": "StudyDescription",
+      "name": "Study Description",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "e+1",
+        "length": 4
+      },
+      "b": {
+        "vr": "LO",
+        "value": "Changed",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "CompressedSamples^CT1",
+        "length": 22
+      },
+      "b": {
+        "vr": "PN",
+        "value": "Roe^Jane",
+        "length": 8
+      }
+    }
+  ]
+}
+exit 1

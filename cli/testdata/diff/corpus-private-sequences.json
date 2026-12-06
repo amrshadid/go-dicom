@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/priv_SQ.dcm",
+  "b": "<corpus>/nested_priv_SQ.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0002,0002)",
+      "tag": "(0002,0002)",
+      "keyword": "MediaStorageSOPClassUID",
+      "name": "Media Storage SOP Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.4",
+        "length": 26
+      },
+      "b": {
+        "vr": "UI",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0002,0003)",
+      "tag": "(0002,0003)",
+      "keyword": "MediaStorageSOPInstanceUID",
+      "name": "Media Storage SOP Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.1.111.111111.1.111.1111111111.1111.1111111111.111",
+        "length": 52
+      },
+      "b": {
+        "vr": "UI",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0002,0012)",
+      "tag": "(0002,0012)",
+      "keyword": "ImplementationClassUID",
+      "name": "Implementation Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.276.0.7230010.3.0.3.6.3",
+        "length": 28
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1234567890.1998.310",
+        "length": 20
+      }
+    },
+    {
+      "path": "(0002,0013)",
+      "tag": "(0002,0013)",
+      "keyword": "ImplementationVersionName",
+      "name": "Implementation Version Name",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SH",
+        "value": "OFFIS_DCMTK_363",
+        "length": 16
+      }
+    },
+    {
+      "path": "(0001,0001)",
+      "tag": "(0001,0001)",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(3F03,0010)",
+      "tag": "(3F03,0010)",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "aaabbbccc MEDICAL SYSTEMS",
+        "length": 26
+      }
+    },
+    {
+      "path": "(3F03,1001)",
+      "tag": "(3F03,1001)",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "",
+        "length": 166
+      }
+    },
+    {
+      "path": "(7FE0,0010)",
+      "tag": "(7FE0,0010)",
+      "keyword": "PixelData",
+      "name": "Pixel Data",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "OW",
+        "length": 2
+      }
+    }
+  ]
+}
+exit 1

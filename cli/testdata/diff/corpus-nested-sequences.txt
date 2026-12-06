@@ -1,0 +1,128 @@
+--- <corpus>/rtplan.dcm
++++ <corpus>/rtstruct.dcm
+(0002,0001) File Meta Information Version
+- OB <2 bytes>
+(0002,0002) Media Storage SOP Class UID
+- UI 1.2.840.10008.5.1.4.1.1.481.5
+(0002,0003) Media Storage SOP Instance UID
+- UI 1.2.999.999.99.9.9999.9999.20030903150023
+(0002,0010) Transfer Syntax UID
+- UI 1.2.840.10008.1.2
+(0002,0012) Implementation Class UID
+- UI 1.2.888.888.88.8.8.8
+(0008,0005) Specific Character Set
++ CS ISO_IR 100
+(0008,0012) Instance Creation Date
+- DA 20030903
++ DA 20091223
+(0008,0013) Instance Creation Time
+- TM 150031
++ TM 123840
+(0008,0014) Instance Creator UID
++ UI 1.2.826.0.1.3680043.8.498
+(0008,0016) SOP Class UID
+- UI 1.2.840.10008.5.1.4.1.1.481.5
++ UI 1.2.840.10008.5.1.4.1.1.481.3
+(0008,0018) SOP Instance UID
+- UI 1.2.777.777.77.7.7777.7777.20030903150023
++ UI 1.2.826.0.1.3680043.8.498.2010020400001
+(0008,0020) Study Date
+- DA 20030716
++ DA
+(0008,0030) Study Time
+- TM 153557
++ TM
+(0008,0050) Accession Number
+- SH
++ SH 1
+(0008,0060) Modality
+- CS RTPLAN
++ CS RTSTRUCT
+(0008,0070) Manufacturer
+- LO Manufacturer name here
++ LO pydicom
+(0008,0080) Institution Name
+- LO Here
+(0008,1010) Station Name
+- SH COMPUTER002
++ SH station1
+(0008,1040) Institutional Department Name
+- LO Radiation Therap
+(0008,1070) Operators' Name
+- PN operator
++ PN dmason
+(0008,1090) Manufacturer's Model Name
+- LO Treatment Planning System name here
++ LO TPS
+(0010,0010) Patient's Name
+- PN Last^First^mid^pre
++ PN Test^Phantom30sep
+(0010,0020) Patient ID
+- LO id00001
++ LO tPhantom30sep
+(0010,0030) Patient's Birth Date
+- DA
++ DA 19691231
+(0010,0040) Patient's Sex
+- CS O
++ CS M
+(0018,1020) Software Versions
+- LO softwareV1
++ LO 0.9.3
+(0018,5100) Patient Position
++ CS HFS
+(0020,000D) Study Instance UID
+- UI 1.22.333.4.555555.6.7777777777777777777777777777
++ UI 1.2.826.0.1.3680043.8.498.2010020400001.1
+(0020,000E) Series Instance UID
+- UI 1.2.333.444.55.6.7777.8888
++ UI 1.2.826.0.1.3680043.8.498.2010020400001.1.1
+(0020,0010) Study ID
+- SH study1
++ SH sep30
+(0020,0011) Series Number
+- IS 2
++ IS 1
+(0020,0013) Instance Number
++ IS 1
+(3006,0002) Structure Set Label
++ SH sep30
+(3006,0004) Structure Set Name
++ LO sep30
+(3006,0008) Structure Set Date
++ DA 20091223
+(3006,0009) Structure Set Time
++ TM 122507
+(3006,0010) Referenced Frame of Reference Sequence
++ SQ <1 items>
+(3006,0020) Structure Set ROI Sequence
++ SQ <3 items>
+(3006,0039) ROI Contour Sequence
++ SQ <3 items>
+(3006,0080) RT ROI Observations Sequence
++ SQ <3 items>
+(300A,0002) RT Plan Label
+- SH Plan1
+(300A,0003) RT Plan Name
+- LO Plan1
+(300A,0006) RT Plan Date
+- DA 20030903
+(300A,0007) RT Plan Time
+- TM 150023
+(300A,000C) RT Plan Geometry
+- CS PATIENT
+(300A,0010) Dose Reference Sequence
+- SQ <2 items>
+(300A,0070) Fraction Group Sequence
+- SQ <1 items>
+(300A,00B0) Beam Sequence
+- SQ <1 items>
+(300A,0180) Patient Setup Sequence
+- SQ <1 items>
+(300C,0002) Referenced RT Plan Sequence
+- SQ <1 items>
+(300C,0060) Referenced Structure Set Sequence
+- SQ <1 items>
+(300E,0002) Approval Status
+- CS UNAPPROVED
+exit 1

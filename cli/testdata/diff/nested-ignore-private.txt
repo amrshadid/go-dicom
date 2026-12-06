@@ -1,0 +1,8 @@
+--- <dir>/a.dcm
++++ <dir>/b.dcm
+(0008,1115)[0]/(0008,1140)[0]/(0008,1150) Referenced SOP Class UID
+- UI 1.1.1
++ UI 1.1.2
+(0008,1115)[0]/(0008,1140)[1] Referenced Image Sequence
++ SQ <2 items>
+exit 1

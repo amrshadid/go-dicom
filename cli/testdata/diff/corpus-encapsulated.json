@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/MR_small_RLE.dcm",
+  "b": "<corpus>/MR_small.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0002,0010)",
+      "tag": "(0002,0010)",
+      "keyword": "TransferSyntaxUID",
+      "name": "Transfer Syntax UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.1.2.5",
+        "length": 20
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.840.10008.1.2.1",
+        "length": 20
+      }
+    },
+    {
+      "path": "(0002,0012)",
+      "tag": "(0002,0012)",
+      "keyword": "ImplementationClassUID",
+      "name": "Implementation Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.276.0.7230010.3.0.3.6.1",
+        "length": 28
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.2",
+        "length": 18
+      }
+    },
+    {
+      "path": "(0002,0013)",
+      "tag": "(0002,0013)",
+      "keyword": "ImplementationVersionName",
+      "name": "Implementation Version Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "OFFIS_DCMTK_361",
+        "length": 16
+      },
+      "b": {
+        "vr": "SH",
+        "value": "DCTOOL100",
+        "length": 10
+      }
+    },
+    {
+      "path": "(7FE0,0010)",
+      "tag": "(7FE0,0010)",
+      "keyword": "PixelData",
+      "name": "Pixel Data",
+      "kind": "changed",
+      "differs": [
+        "vr",
+        "value"
+      ],
+      "a": {
+        "vr": "OB",
+        "length": 6112,
+        "fragments": 2
+      },
+      "b": {
+        "vr": "OW",
+        "length": 8192
+      },
+      "detail": "one is encapsulated and the other is not"
+    }
+  ]
+}
+exit 1

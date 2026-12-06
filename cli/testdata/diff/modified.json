@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "a": "<dir>/a.dcm",
+  "b": "<dir>/changed.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0008,1115)[0]/(0020,000E)",
+      "tag": "(0020,000E)",
+      "keyword": "SeriesInstanceUID",
+      "name": "Series Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.5.7",
+        "length": 6
+      },
+      "b": {
+        "vr": "UI",
+        "value": "9.9.9",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "PN",
+        "value": "Roe^Jane",
+        "length": 8
+      }
+    }
+  ]
+}
+exit 1

@@ -1,0 +1,6 @@
+--- <corpus>/MR_small_bigendian.dcm
++++ <corpus>/MR_small_implicit.dcm
+(0002,0010) Transfer Syntax UID
+- UI 1.2.840.10008.1.2.2
++ UI 1.2.840.10008.1.2
+exit 1

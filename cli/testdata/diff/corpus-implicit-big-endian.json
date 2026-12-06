@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/MR_small_bigendian.dcm",
+  "b": "<corpus>/MR_small_implicit.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0002,0010)",
+      "tag": "(0002,0010)",
+      "keyword": "TransferSyntaxUID",
+      "name": "Transfer Syntax UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.1.2.2",
+        "length": 20
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.840.10008.1.2",
+        "length": 18
+      }
+    }
+  ]
+}
+exit 1
