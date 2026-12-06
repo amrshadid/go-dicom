@@ -1,0 +1,5 @@
+--- <repeats>/thrice.dcm
++++ <repeats>/twice.dcm
+(0010,0010) Patient's Name
+- PN DDD
+exit 1

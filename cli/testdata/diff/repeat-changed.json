@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "a": "<repeats>/twice.dcm",
+  "b": "<repeats>/twice-other.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [
+      "data element (0010,0010) at offset 282 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept"
+    ],
+    "b": [
+      "data element (0010,0010) at offset 282 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept"
+    ]
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "BBB",
+        "length": 4
+      },
+      "b": {
+        "vr": "PN",
+        "value": "CCC",
+        "length": 4
+      }
+    }
+  ]
+}
+exit 1

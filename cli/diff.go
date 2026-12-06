@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -222,8 +223,37 @@ type diffFile struct {
 	// file is read from.
 	scope *displayScope
 	// meta is the file meta group and data the data set, with the values
-	// left in the file where they are bulk.
-	meta, data *dataset.Dataset
+	// left in the file where they are bulk. A Dataset holds one element per
+	// tag, so an element that a group repeats (PS3.5 7.1 allows each tag once;
+	// the reader keeps every one) is in a layer of its own: layer 0 has the
+	// first of each tag, layer 1 the second of those that have one, and so on.
+	meta, data []diffLayer
+}
+
+// diffLayer is the n-th occurrence of every tag of a group of elements, as
+// the elements the file was read into and as a Dataset.
+type diffLayer struct {
+	elems []*filereader.DataElementValue
+	ds    *dataset.Dataset
+}
+
+// occurrenceLayers splits the elements of a group into layers by occurrence
+// of the tag, in the order they are in the file.
+func occurrenceLayers(elems []*filereader.DataElementValue) [][]*filereader.DataElementValue {
+	seen := map[tag.Tag]int{}
+	var layers [][]*filereader.DataElementValue
+	for _, e := range elems {
+		n := seen[e.Tag]
+		seen[e.Tag]++
+		if n == len(layers) {
+			layers = append(layers, nil)
+		}
+		layers[n] = append(layers[n], e)
+	}
+	if len(layers) == 0 {
+		layers = [][]*filereader.DataElementValue{nil}
+	}
+	return layers
 }
 
 func (f *diffFile) close() { _ = f.f.Close() }
@@ -247,18 +277,27 @@ func openDiffFile(path string) (*diffFile, error) {
 		return nil, fmt.Errorf("%s does not look like a DICOM file: no data elements could be read from it", path)
 	}
 	root := &displayScope{deciding: dataset.NewDataset(), source: df.ValueSource(f), bigEndian: !df.IsLittleEndian && !df.Deflated}
-	ds, _, err := df.GetDatasetWithValuesIn(f)
-	if err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("failed to read %s: %v", path, err)
+	out := &diffFile{f: f, df: df, scope: root}
+	for _, elems := range occurrenceLayers(df.MetaElements) {
+		out.meta = append(out.meta, diffLayer{elems: elems, ds: metaDataset(elems)})
 	}
-	restoreCharsetDeclarations(ds, df.DataElements)
-	// A file with no file meta group is read as Implicit VR Little Endian,
-	// which states no VR to compare.
-	if ds.TransferSyntaxUID() == "" && !df.ExplicitVR {
-		ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
+	for _, elems := range occurrenceLayers(df.DataElements) {
+		layer := *df
+		layer.DataElements = elems
+		ds, _, err := layer.GetDatasetWithValuesIn(f)
+		if err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("failed to read %s: %v", path, err)
+		}
+		restoreCharsetDeclarations(ds, elems)
+		// A file with no file meta group is read as Implicit VR Little
+		// Endian, which states no VR to compare.
+		if ds.TransferSyntaxUID() == "" && !df.ExplicitVR {
+			ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
+		}
+		out.data = append(out.data, diffLayer{elems: elems, ds: ds})
 	}
-	return &diffFile{f: f, df: df, scope: root, meta: metaDataset(df), data: ds}, nil
+	return out, nil
 }
 
 // diffDocument is what `diff --json` prints.
@@ -329,32 +368,53 @@ type diffValue struct {
 
 // compareFiles compares two opened files with dataset.Diff and describes
 // what it found as the entries the report prints: the file meta group first,
-// unless left out, then the data set.
+// unless left out, then the data set. A group with repeated tags is compared
+// a layer at a time, and what is found is put in the order of the tags, each
+// tag's occurrences in the order of the file.
 func compareFiles(a, b *diffFile, opts dataset.DiffOptions, ignoreMeta bool) ([]diffEntry, error) {
-	var found []dataset.Difference
 	var entries []diffEntry
-	add := func(fa, fb *diffFile, metaA, metaB *dataset.Dataset, elemsA, elemsB []*filereader.DataElementValue) error {
+	group := func(layersA, layersB []diffLayer) error {
+		type found struct {
+			x      dataset.Difference
+			ea, eb []*filereader.DataElementValue
+		}
+		var all []found
 		o := opts
-		o.SourceA, o.SourceB = fa.scope.source, fb.scope.source
-		o.BigEndianA, o.BigEndianB = fa.scope.bigEndian, fb.scope.bigEndian
-		found = dataset.Diff(metaA, metaB, o)
-		for _, x := range found {
-			if x.Err != nil {
-				return x.Err
+		o.SourceA, o.SourceB = a.scope.source, b.scope.source
+		o.BigEndianA, o.BigEndianB = a.scope.bigEndian, b.scope.bigEndian
+		for n := range max(len(layersA), len(layersB)) {
+			la, lb := layerAt(layersA, n), layerAt(layersB, n)
+			for _, x := range dataset.Diff(la.ds, lb.ds, o) {
+				if x.Err != nil {
+					return x.Err
+				}
+				all = append(all, found{x, la.elems, lb.elems})
 			}
-			entries = append(entries, describeDifference(x, fa, fb, elemsA, elemsB))
+		}
+		slices.SortStableFunc(all, func(p, q found) int { return cmp.Compare(p.x.Steps[0].Tag, q.x.Steps[0].Tag) })
+		for _, f := range all {
+			entries = append(entries, describeDifference(f.x, a, b, f.ea, f.eb))
 		}
 		return nil
 	}
 	if !ignoreMeta {
-		if err := add(a, b, a.meta, b.meta, a.df.MetaElements, b.df.MetaElements); err != nil {
+		if err := group(a.meta, b.meta); err != nil {
 			return nil, err
 		}
 	}
-	if err := add(a, b, a.data, b.data, a.df.DataElements, b.df.DataElements); err != nil {
+	if err := group(a.data, b.data); err != nil {
 		return nil, err
 	}
 	return entries, nil
+}
+
+// layerAt is layer n of a file, or an empty one where the file has no more
+// repeats of its tags.
+func layerAt(layers []diffLayer, n int) diffLayer {
+	if n < len(layers) {
+		return layers[n]
+	}
+	return diffLayer{ds: dataset.NewDataset()}
 }
 
 // restoreCharsetDeclarations puts back the Specific Character Set each data set
@@ -394,9 +454,9 @@ func restoreCharsetDeclarations(ds *dataset.Dataset, elems []*filereader.DataEle
 
 // metaDataset holds the elements of the file meta group as they were read.
 // The group is not part of the data set filereader builds.
-func metaDataset(df *filereader.DICOMFile) *dataset.Dataset {
+func metaDataset(elems []*filereader.DataElementValue) *dataset.Dataset {
 	ds := dataset.NewDataset()
-	for _, e := range df.MetaElements {
+	for _, e := range elems {
 		_ = ds.Add(dataelem.NewDataElement(e.Tag, dataelem.VR(e.VR), e.Value))
 	}
 	return ds

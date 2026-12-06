@@ -163,3 +163,17 @@ func TestDiffGoldensOnCorpusPairs(t *testing.T) {
 	checkDiffGolden(t, "corpus-nested-sequences", dirs, filepath.Join(dir, "rtplan.dcm"), filepath.Join(dir, "rtstruct.dcm"))
 	checkDiffGolden(t, "corpus-ignore", dirs, ct, filepath.Join(dir, "MR_small.dcm"), "--ignore-meta", "--ignore-private", "--ignore", "PatientName")
 }
+
+// A file that repeats a tag (the reader keeps each) is compared occurrence
+// by occurrence, as it was before diff ran on data sets, which hold one
+// element per tag. The files are hand built: a Patient's Name once, twice,
+// twice with another second, and three times.
+func TestDiffGoldensOnRepeatedElements(t *testing.T) {
+	dirs := map[string]string{filepath.Join("testdata", "diff", "repeats"): "<repeats>"}
+	file := func(name string) string { return filepath.Join("testdata", "diff", "repeats", name+".dcm") }
+	checkDiffGolden(t, "repeat-removed", dirs, file("twice"), file("once"))
+	checkDiffGolden(t, "repeat-added", dirs, file("once"), file("twice"))
+	checkDiffGolden(t, "repeat-changed", dirs, file("twice"), file("twice-other"))
+	checkDiffGolden(t, "repeat-extra", dirs, file("thrice"), file("twice"))
+	checkDiffGolden(t, "repeat-same", dirs, file("twice"), file("twice"))
+}

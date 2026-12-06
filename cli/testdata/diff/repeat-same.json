@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "a": "<repeats>/twice.dcm",
+  "b": "<repeats>/twice.dcm",
+  "equal": true,
+  "warnings": {
+    "a": [
+      "data element (0010,0010) at offset 282 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept"
+    ],
+    "b": [
+      "data element (0010,0010) at offset 282 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept"
+    ]
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": []
+}
+exit 0
