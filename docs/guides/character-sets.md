@@ -239,8 +239,9 @@ true encoding: rune not supported by encoding.
 
 > [!CAUTION]
 > Without `config.StrictWriting`, a character the set cannot hold is not an
-> error: `EncodeString` writes `?` for it under WARN (with a warning that does
-> not include the text) and IGNORE, as pydicom does, and returns an error
+> error: `EncodeString`, `EncodeToBytes`, `EncodeElement` and
+> `BatchEncodeStrings` write `?` for it under WARN (with a warning that does
+> not include the text) and IGNORE, as pydicom does, and return an error
 > under RAISE. Pass a strict context, or
 > `config.Get().SetWritingValidationMode(config.RAISE)`, to have it refused.
 

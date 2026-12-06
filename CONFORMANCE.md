@@ -686,8 +686,10 @@ Specific Character Set and a warning on `DICOMFile.Warnings`. Text the declared
 set cannot encode, given to `charset.EncodeString`, follows the writing
 validation mode: under WARN and IGNORE each character the set cannot hold is
 written as "?" (under WARN with a warning that does not include the text), as
-pydicom does, and under RAISE it is an error. Both accept the defined terms of PS3.3 C.12.1.1.2 (`ISO_IR 100`, `ISO 2022 IR 87`)
-as well as the names `ConvertEncodings` returns.
+pydicom does, and under RAISE it is an error; `EncodeToBytes`,
+`EncodeElement` and `BatchEncodeStrings` do the same. Both accept the defined
+terms of PS3.3 C.12.1.1.2 (`ISO_IR 100`, `ISO 2022 IR 87`) as well as the names
+`ConvertEncodings` returns.
 
 The file writer encodes text held as Go text in the character set its scope
 declares, and `filewriter.WriteOptions.UnencodableText` says what it does with
