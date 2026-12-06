@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Compares the exported Go API of this checkout with a released tag and fails
+# on any removal or signature change. Additions are listed only with -v.
+#
+# For every package (internal packages and main excluded) it takes the
+# declaration lines of `go doc -all` in both trees, drops comments and the
+# indented prose, and reports each line the tag has that the checkout lacks.
+# A changed signature shows up as a removed line.
+#
+# Usage: scripts/api-diff.sh [-v] [tag]      (tag defaults to v1.12.1)
+set -euo pipefail
+
+verbose=0
+if [ "${1:-}" = "-v" ]; then
+  verbose=1
+  shift
+fi
+tag=${1:-v1.12.1}
+
+root=$(git rev-parse --show-toplevel)
+work=$(mktemp -d)
+old="$work/old"
+cleanup() {
+  git -C "$root" worktree remove --force "$old" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+git -C "$root" worktree add --detach "$old" "$tag" >/dev/null 2>&1
+
+# Declaration lines: no indent or one tab (struct fields, interface methods,
+# grouped consts), not comments, blank lines or closing braces.
+declarations() {
+  grep -E '^(	)?[^	 /}]' | grep -vE '^(	)?//' | sed -E 's/[ 	]+$//'
+}
+
+# Prints "importpath<TAB>dir" for each public package of the tree in $1.
+packages() {
+  (cd "$1" && go list -f '{{.ImportPath}} {{.Name}}' ./... |
+    awk '$2 != "main" && $1 !~ /\/internal(\/|$)/ {print $1}')
+}
+
+fail=0
+for pkg in $(packages "$root"); do
+  rel=${pkg#github.com/amrshadid/go-dicom}
+  rel=${rel#/}
+  new_doc="$work/new.txt"
+  old_doc="$work/old.txt"
+  (cd "$root" && go doc -all "./$rel") 2>/dev/null | declarations | sort -u >"$new_doc" || true
+  if [ ! -d "$old/$rel" ] || [ -z "$(ls "$old/$rel"/*.go 2>/dev/null)" ]; then
+    # A package that is new since the tag: nothing can have been removed.
+    [ "$verbose" = 1 ] && echo "ADDED package $pkg"
+    continue
+  fi
+  (cd "$old" && go doc -all "./$rel") 2>/dev/null | declarations | sort -u >"$old_doc" || true
+  while IFS= read -r line; do
+    echo "REMOVED/CHANGED [$pkg] $line"
+    fail=1
+  done < <(comm -23 "$old_doc" "$new_doc")
+  if [ "$verbose" = 1 ]; then
+    while IFS= read -r line; do
+      echo "ADDED [$pkg] $line"
+    done < <(comm -13 "$old_doc" "$new_doc")
+  fi
+done
+
+if [ "$fail" = 1 ]; then
+  echo "api-diff: the exported API lost or changed lines against $tag" >&2
+  exit 1
+fi
+echo "api-diff: no removals or changes against $tag"
