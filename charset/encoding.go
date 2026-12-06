@@ -39,6 +39,14 @@ func initializeEncodingMaps() {
 			goToDicomEncoding[info.GoEncoding] = info.DicomName
 		}
 
+		// The escape sequences are the standard's (gen_terms.go), not typed
+		// again here: a term with code extensions takes the escape of its
+		// first code element that has one, and the default repertoire takes
+		// ISO 2022 IR 6's, the escape back to ASCII.
+		for _, info := range encodingInfoList {
+			info.EscapeSequence = standardEscape(info.DicomName)
+		}
+
 		// Build escape sequence mappings
 		escapeToGoEncoding = make(map[string]string)
 		goEncodingToEscape = make(map[string][]byte)
@@ -80,210 +88,183 @@ func initializeEncodingMaps() {
 var encodingInfoList = []*EncodingInfo{
 	// Default and ASCII
 	{
-		DicomName:      "",
-		GoEncoding:     "ISO-8859-1",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Default repertoire (ISO-IR 6)",
-		EscapeSequence: []byte{ESC, '(', 'B'},
+		DicomName:   "",
+		GoEncoding:  "ISO-8859-1",
+		Type:        EncodingTypeSingleByte,
+		Description: "Default repertoire (ISO-IR 6)",
 	},
 	{
-		DicomName:      "ISO_IR 6",
-		GoEncoding:     "ISO-8859-1",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Default repertoire (ASCII)",
-		EscapeSequence: []byte{ESC, '(', 'B'},
+		DicomName:   "ISO_IR 6",
+		GoEncoding:  "ISO-8859-1",
+		Type:        EncodingTypeSingleByte,
+		Description: "Default repertoire (ASCII)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 6",
-		GoEncoding:     "ISO-8859-1",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Default repertoire with code extensions",
-		EscapeSequence: []byte{ESC, '(', 'B'},
+		DicomName:   "ISO 2022 IR 6",
+		GoEncoding:  "ISO-8859-1",
+		Type:        EncodingTypeSingleByte,
+		Description: "Default repertoire with code extensions",
 	},
 	// Western European (Latin-1 to Latin-4)
 	{
-		DicomName:      "ISO_IR 100",
-		GoEncoding:     "ISO-8859-1",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 1 (Western European)",
-		EscapeSequence: nil, // No escape for single-byte without code extensions
+		DicomName:   "ISO_IR 100",
+		GoEncoding:  "ISO-8859-1",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 1 (Western European)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 100",
-		GoEncoding:     "ISO-8859-1",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 1 with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'A'},
+		DicomName:   "ISO 2022 IR 100",
+		GoEncoding:  "ISO-8859-1",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 1 with code extensions",
 	},
 	{
-		DicomName:      "ISO_IR 101",
-		GoEncoding:     "ISO-8859-2",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 2 (Central European)",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 101",
+		GoEncoding:  "ISO-8859-2",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 2 (Central European)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 101",
-		GoEncoding:     "ISO-8859-2",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 2 with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'B'},
+		DicomName:   "ISO 2022 IR 101",
+		GoEncoding:  "ISO-8859-2",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 2 with code extensions",
 	},
 	{
-		DicomName:      "ISO_IR 109",
-		GoEncoding:     "ISO-8859-3",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 3 (South European)",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 109",
+		GoEncoding:  "ISO-8859-3",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 3 (South European)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 109",
-		GoEncoding:     "ISO-8859-3",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 3 with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'C'},
+		DicomName:   "ISO 2022 IR 109",
+		GoEncoding:  "ISO-8859-3",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 3 with code extensions",
 	},
 	{
-		DicomName:      "ISO_IR 110",
-		GoEncoding:     "ISO-8859-4",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 4 (North European)",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 110",
+		GoEncoding:  "ISO-8859-4",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 4 (North European)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 110",
-		GoEncoding:     "ISO-8859-4",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 4 with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'D'},
+		DicomName:   "ISO 2022 IR 110",
+		GoEncoding:  "ISO-8859-4",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 4 with code extensions",
 	},
 
 	// Greek
 	{
-		DicomName:      "ISO_IR 126",
-		GoEncoding:     "ISO-8859-7",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Greek",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 126",
+		GoEncoding:  "ISO-8859-7",
+		Type:        EncodingTypeSingleByte,
+		Description: "Greek",
 	},
 	{
-		DicomName:      "ISO 2022 IR 126",
-		GoEncoding:     "ISO-8859-7",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Greek with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'F'},
+		DicomName:   "ISO 2022 IR 126",
+		GoEncoding:  "ISO-8859-7",
+		Type:        EncodingTypeSingleByte,
+		Description: "Greek with code extensions",
 	},
 
 	// Arabic
 	{
-		DicomName:      "ISO_IR 127",
-		GoEncoding:     "ISO-8859-6",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Arabic",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 127",
+		GoEncoding:  "ISO-8859-6",
+		Type:        EncodingTypeSingleByte,
+		Description: "Arabic",
 	},
 	{
-		DicomName:      "ISO 2022 IR 127",
-		GoEncoding:     "ISO-8859-6",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Arabic with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'G'},
+		DicomName:   "ISO 2022 IR 127",
+		GoEncoding:  "ISO-8859-6",
+		Type:        EncodingTypeSingleByte,
+		Description: "Arabic with code extensions",
 	},
 
 	// Hebrew
 	{
-		DicomName:      "ISO_IR 138",
-		GoEncoding:     "ISO-8859-8",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Hebrew",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 138",
+		GoEncoding:  "ISO-8859-8",
+		Type:        EncodingTypeSingleByte,
+		Description: "Hebrew",
 	},
 	{
-		DicomName:      "ISO 2022 IR 138",
-		GoEncoding:     "ISO-8859-8",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Hebrew with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'H'},
+		DicomName:   "ISO 2022 IR 138",
+		GoEncoding:  "ISO-8859-8",
+		Type:        EncodingTypeSingleByte,
+		Description: "Hebrew with code extensions",
 	},
 
 	// Cyrillic (Russian)
 	{
-		DicomName:      "ISO_IR 144",
-		GoEncoding:     "ISO-8859-5",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Cyrillic",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 144",
+		GoEncoding:  "ISO-8859-5",
+		Type:        EncodingTypeSingleByte,
+		Description: "Cyrillic",
 	},
 	{
-		DicomName:      "ISO 2022 IR 144",
-		GoEncoding:     "ISO-8859-5",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Cyrillic with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'L'},
+		DicomName:   "ISO 2022 IR 144",
+		GoEncoding:  "ISO-8859-5",
+		Type:        EncodingTypeSingleByte,
+		Description: "Cyrillic with code extensions",
 	},
 
 	// Turkish
 	{
-		DicomName:      "ISO_IR 148",
-		GoEncoding:     "ISO-8859-9",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Turkish",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 148",
+		GoEncoding:  "ISO-8859-9",
+		Type:        EncodingTypeSingleByte,
+		Description: "Turkish",
 	},
 	{
-		DicomName:      "ISO 2022 IR 148",
-		GoEncoding:     "ISO-8859-9",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Turkish with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'M'},
+		DicomName:   "ISO 2022 IR 148",
+		GoEncoding:  "ISO-8859-9",
+		Type:        EncodingTypeSingleByte,
+		Description: "Turkish with code extensions",
 	},
 
 	// Latin alphabet No. 9 (ISO 8859-15, with the euro sign)
 	{
-		DicomName:      "ISO_IR 203",
-		GoEncoding:     "ISO-8859-15",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 9",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 203",
+		GoEncoding:  "ISO-8859-15",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 9",
 	},
 	{
-		DicomName:      "ISO 2022 IR 203",
-		GoEncoding:     "ISO-8859-15",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Latin alphabet No. 9 with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'b'},
+		DicomName:   "ISO 2022 IR 203",
+		GoEncoding:  "ISO-8859-15",
+		Type:        EncodingTypeSingleByte,
+		Description: "Latin alphabet No. 9 with code extensions",
 	},
 
 	// Thai
 	{
-		DicomName:      "ISO_IR 166",
-		GoEncoding:     "ISO-8859-11",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Thai",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 166",
+		GoEncoding:  "ISO-8859-11",
+		Type:        EncodingTypeSingleByte,
+		Description: "Thai",
 	},
 	{
-		DicomName:      "ISO 2022 IR 166",
-		GoEncoding:     "ISO-8859-11",
-		Type:           EncodingTypeSingleByte,
-		Description:    "Thai with code extensions",
-		EscapeSequence: []byte{ESC, '-', 'T'},
+		DicomName:   "ISO 2022 IR 166",
+		GoEncoding:  "ISO-8859-11",
+		Type:        EncodingTypeSingleByte,
+		Description: "Thai with code extensions",
 	},
 
 	// Japanese - Romaji and Katakana
 	{
-		DicomName:      "ISO_IR 13",
-		GoEncoding:     "Shift_JIS",
-		Type:           EncodingTypeMultiByte,
-		Description:    "Japanese (Romaji and Katakana)",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 13",
+		GoEncoding:  "Shift_JIS",
+		Type:        EncodingTypeMultiByte,
+		Description: "Japanese (Romaji and Katakana)",
 	},
 	{
-		DicomName:      "ISO 2022 IR 13",
-		GoEncoding:     "Shift_JIS",
-		Type:           EncodingTypeMultiByte,
-		Description:    "Japanese (Katakana) with code extensions",
-		EscapeSequence: []byte{ESC, ')', 'I'},
+		DicomName:   "ISO 2022 IR 13",
+		GoEncoding:  "Shift_JIS",
+		Type:        EncodingTypeMultiByte,
+		Description: "Japanese (Katakana) with code extensions",
 	},
 
 	// Japanese - Kanji (JIS X 0208)
@@ -292,7 +273,6 @@ var encodingInfoList = []*EncodingInfo{
 		GoEncoding:         "ISO-2022-JP",
 		Type:               EncodingTypeMultiByte,
 		Description:        "Japanese (Kanji - JIS X 0208)",
-		EscapeSequence:     []byte{ESC, '$', 'B'},
 		RequiresTailEscape: true,
 	},
 
@@ -302,60 +282,53 @@ var encodingInfoList = []*EncodingInfo{
 		GoEncoding:         jisX0212Name,
 		Type:               EncodingTypeMultiByte,
 		Description:        "Japanese (Supplementary Kanji - JIS X 0212)",
-		EscapeSequence:     []byte{ESC, '$', '(', 'D'},
 		RequiresTailEscape: true,
 	},
 
 	// Korean
 	{
-		DicomName:      "ISO 2022 IR 149",
-		GoEncoding:     "EUC-KR",
-		Type:           EncodingTypeMultiByte,
-		Description:    "Korean (KS X 1001)",
-		EscapeSequence: []byte{ESC, '$', ')', 'C'},
+		DicomName:   "ISO 2022 IR 149",
+		GoEncoding:  "EUC-KR",
+		Type:        EncodingTypeMultiByte,
+		Description: "Korean (KS X 1001)",
 	},
 
 	// Chinese Simplified
 	{
-		DicomName:      "ISO 2022 IR 58",
-		GoEncoding:     "ISO-2022-CN",
-		Type:           EncodingTypeMultiByte,
-		Description:    "Chinese Simplified (GB2312)",
-		EscapeSequence: []byte{ESC, '$', ')', 'A'},
+		DicomName:   "ISO 2022 IR 58",
+		GoEncoding:  "ISO-2022-CN",
+		Type:        EncodingTypeMultiByte,
+		Description: "Chinese Simplified (GB2312)",
 	},
 
 	// Unicode UTF-8 (Stand-alone)
 	{
-		DicomName:      "ISO_IR 192",
-		GoEncoding:     "UTF-8",
-		Type:           EncodingTypeStandAlone,
-		Description:    "Unicode in UTF-8",
-		EscapeSequence: nil,
+		DicomName:   "ISO_IR 192",
+		GoEncoding:  "UTF-8",
+		Type:        EncodingTypeStandAlone,
+		Description: "Unicode in UTF-8",
 	},
 
 	// Chinese GB18030 (Stand-alone)
 	{
-		DicomName:      "GB18030",
-		GoEncoding:     "GB18030",
-		Type:           EncodingTypeStandAlone,
-		Description:    "Chinese (GB18030)",
-		EscapeSequence: nil,
+		DicomName:   "GB18030",
+		GoEncoding:  "GB18030",
+		Type:        EncodingTypeStandAlone,
+		Description: "Chinese (GB18030)",
 	},
 
 	// Chinese GBK (Stand-alone)
 	{
-		DicomName:      "GBK",
-		GoEncoding:     "GBK",
-		Type:           EncodingTypeStandAlone,
-		Description:    "Chinese (GBK)",
-		EscapeSequence: nil,
+		DicomName:   "GBK",
+		GoEncoding:  "GBK",
+		Type:        EncodingTypeStandAlone,
+		Description: "Chinese (GBK)",
 	},
 	{
-		DicomName:      "ISO 2022 GBK",
-		GoEncoding:     "GBK",
-		Type:           EncodingTypeStandAlone,
-		Description:    "Chinese (GBK) with code extensions",
-		EscapeSequence: nil,
+		DicomName:   "ISO 2022 GBK",
+		GoEncoding:  "GBK",
+		Type:        EncodingTypeStandAlone,
+		Description: "Chinese (GBK) with code extensions",
 	},
 }
 
@@ -405,4 +378,25 @@ func IsStandAloneEncoding(dicomName string) bool {
 func RequiresTailEscape(goEncoding string) bool {
 	info := GetEncodingInfoByGoName(goEncoding)
 	return info != nil && info.RequiresTailEscape
+}
+
+// standardEscape is the escape sequence PS3.3 Table C.12-3 and the tables
+// after it give term, or, for the default repertoire, the one that returns
+// to it; nil for a term without code extensions.
+func standardEscape(term string) []byte {
+	if term == "" || term == "ISO_IR 6" {
+		term = "ISO 2022 IR 6"
+	}
+	for _, info := range definedTerms {
+		if info.Term != term {
+			continue
+		}
+		for _, e := range info.Elements {
+			if e.Escape != nil {
+				return append([]byte(nil), e.Escape...)
+			}
+		}
+		return nil
+	}
+	return nil
 }
