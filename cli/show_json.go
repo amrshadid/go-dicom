@@ -189,8 +189,8 @@ func describeElement(e *filereader.DataElementValue, scope *displayScope) showEl
 	vr := scope.vr(e)
 	out := showElement{
 		Tag:             e.Tag.String(),
-		Keyword:         e.Tag.GetKeyword(),
-		Name:            e.Tag.GetName(),
+		Keyword:         scope.keyword(e.Tag),
+		Name:            scope.name(e.Tag),
 		VR:              vr,
 		TagOffset:       p.Offset,
 		LengthOffset:    p.LengthOffset,

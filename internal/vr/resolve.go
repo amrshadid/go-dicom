@@ -90,7 +90,9 @@ func Resolve(t tag.Tag, vr string, sequence bool, raw []byte, rawOK bool, scope 
 // table it replaced was itself generated, with VRs given in rotation, and
 // trusting that one relabeled real data, so for a while nothing was trusted
 // and every private attribute was UN (#186). An entry with an unambiguous VR
-// is used again; anything else stays UN (#188).
+// is used again; anything else stays UN (#188). Entries the program
+// registered (tag.RegisterPrivate, tag.LoadDictionary) come before the
+// table's and are trusted further, as below.
 func PrivateVR(t tag.Tag, raw []byte, rawOK bool, scope Scope) string {
 	if t.Group()%2 == 0 {
 		return ""
@@ -112,18 +114,35 @@ func PrivateVR(t tag.Tag, raw []byte, rawOK bool, scope Scope) string {
 	if !ok {
 		return "" // the block was never claimed, so nothing can say what this is
 	}
-	vendor := strings.TrimRight(string(creator), " \x00")
+	// The padding is cut from the bytes before the string is made, with a
+	// loop: strings.TrimRight compiles its cutset on every call.
+	n := len(creator)
+	for n > 0 && (creator[n-1] == ' ' || creator[n-1] == 0) {
+		n--
+	}
+	vendor := string(creator[:n])
 	if vendor == "" {
 		return ""
 	}
 
-	canonical := tag.New(t.Group(), 0x1000|(element&0x00FF))
-	if info := canonical.GetPrivateTagInfo(vendor); info != nil {
-		known := info.VR
-		if known != "" && known != "UN" && known != "SQ" && !IsBinary(known) &&
-			!OffersChoice(known) && fits(known, raw, rawOK) {
-			return known
-		}
+	known, registered, ok := tag.LookupPrivateVR(vendor, t.Group(), uint8(element))
+	if !ok {
+		return ""
+	}
+	if known != "" && known != "UN" && known != "SQ" && !IsBinary(known) &&
+		!OffersChoice(known) && fits(known, raw, rawOK) {
+		return known
+	}
+
+	// An entry registered at run time (tag.RegisterPrivate, a dictionary
+	// file) is the program's own statement of what the attribute is, so it
+	// is taken as given, a binary VR or UN included, as DCMTK takes the
+	// dictionaries it is given. Only what cannot describe bytes is left
+	// out: SQ, whose items nobody parsed, and a choice, which nothing here
+	// can settle. A value that is not a whole number of the VR's values
+	// still stays unresolved.
+	if registered && len(known) == 2 && known != "SQ" && fits(known, raw, rawOK) {
+		return known
 	}
 	return ""
 }

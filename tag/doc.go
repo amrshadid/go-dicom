@@ -66,8 +66,25 @@
 //   - Hex() - Hex format without separators (GGGGEEEE)
 //   - ParseTag() - Parse from various string formats
 //
+// # Runtime Dictionary
+//
+// The built-in dictionaries are PS3.6 of the edition the package was
+// generated from and GDCM's private dictionary. A program can add to them:
+//   - RegisterPrivate(entries...) - private attributes, by creator, group and
+//     element within the block; they replace built-in entries for the same
+//     attribute, and one marked Safe is kept by the anonymizer's Retain Safe
+//     Private Option
+//   - RegisterPublic(entries...) - public attributes the edition lacks;
+//     OverridePublic replaces the edition's
+//   - LoadDictionary(r, format) - a DCMTK .dic file (DCMTK's private.dic and
+//     dicom.dic load as they are) or the JSON format DictionaryJSON describes
+//
+// Registration is safe while other goroutines look tags up, and lookups take
+// no lock. A data set read before an entry was registered keeps the VRs it
+// was read with.
+//
 // # Performance Notes
 //
 // The tag dictionary is loaded once and cached globally, making lookups O(1)
-// for standard tags. Private tags can be added at runtime as needed.
+// for standard tags.
 package tag

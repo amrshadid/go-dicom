@@ -140,7 +140,7 @@ func appendElements(out []DicomElement, elems []*filereader.DataElementValue, de
 	for _, e := range elems {
 		out = append(out, DicomElement{
 			Tag:       fmt.Sprintf("%04X,%04X", e.Tag.Group(), e.Tag.Element()),
-			Name:      getElementName(e.Tag.Group(), e.Tag.Element()),
+			Name:      scope.elementName(e),
 			VR:        scope.vr(e),
 			Value:     scope.shown(e),
 			Depth:     depth,
@@ -154,6 +154,15 @@ func appendElements(out []DicomElement, elems []*filereader.DataElementValue, de
 		}
 	}
 	return out
+}
+
+// elementName is getElementName with a registered private entry's name
+// first.
+func (s *displayScope) elementName(e *filereader.DataElementValue) string {
+	if entry, ok := s.registered(e.Tag); ok && entry.Name != "" {
+		return entry.Name
+	}
+	return getElementName(e.Tag.Group(), e.Tag.Element())
 }
 
 // getElementName maps DICOM tag to human-readable name using the dictionary.

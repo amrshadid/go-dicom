@@ -36,9 +36,22 @@ const SafePrivateEdition = "2026d"
 // ok is false for an attribute the table does not list, which the Retain Safe
 // Private Option removes. vr is empty for the five rows of the SIEMENS
 // Ultrasound SC2000 creator whose value representation the table leaves blank.
+//
+// An attribute the program registered with Safe set (tag.RegisterPrivate,
+// or a dictionary file's "safe": true) is safe too, with the VR it was
+// registered with: PS3.15 E.3.10 lets a de-identifier keep the private
+// attributes it knows to be safe, as a device's conformance statement may
+// describe them, besides those the table lists. The table's answer comes
+// first.
 func LookupSafePrivate(group uint16, creator string, element byte) (vr dataelem.VR, ok bool) {
-	v, ok := safePrivateAttributes[safePrivateKey{group: group, creator: strings.TrimRight(creator, " \x00"), element: element}]
-	return dataelem.VR(v), ok
+	creator = strings.TrimRight(creator, " \x00")
+	if v, ok := safePrivateAttributes[safePrivateKey{group: group, creator: creator, element: element}]; ok {
+		return dataelem.VR(v), true
+	}
+	if e, ok := tag.RegisteredPrivate(creator, group, element); ok && e.Safe {
+		return dataelem.VR(e.VR), true
+	}
+	return "", false
 }
 
 // SafePrivateEntry is one row of PS3.15 Table E.3.10-1.
@@ -129,8 +142,7 @@ func removeUnsafePrivate(ds *dataset.Dataset) {
 			continue
 		}
 		b := block{t.Group(), t.Element() >> 8}
-		key := safePrivateKey{group: t.Group(), creator: creators[b], element: byte(t.Element())}
-		if _, safe := safePrivateAttributes[key]; creators[b] != "" && safe {
+		if _, safe := LookupSafePrivate(t.Group(), creators[b], byte(t.Element())); creators[b] != "" && safe {
 			used[b] = true
 			continue
 		}

@@ -34,8 +34,19 @@ func buildKeywordIndex() map[string]uint32 {
 	return m
 }
 
-// Get returns metadata for a tag
+// Get returns metadata for a tag: an entry registered with RegisterPublic or
+// OverridePublic, else the built-in edition's.
 func (d *DicomDictionary) Get(tag Tag) *TagInfo {
+	if o := registry.Load(); o != nil {
+		if info, ok := o.public[uint32(tag)]; ok {
+			return info
+		}
+	}
+	return d.getBuiltin(tag)
+}
+
+// getBuiltin is the built-in edition's entry for a tag.
+func (d *DicomDictionary) getBuiltin(tag Tag) *TagInfo {
 	tagVal := uint32(tag)
 
 	// Check standard tags
@@ -60,8 +71,13 @@ func (d *DicomDictionary) Get(tag Tag) *TagInfo {
 	return nil
 }
 
-// GetByKeyword returns a tag by its keyword
+// GetByKeyword returns a tag by its keyword, a registered entry's first.
 func (d *DicomDictionary) GetByKeyword(keyword string) Tag {
+	if o := registry.Load(); o != nil {
+		if tagVal, ok := o.keywords[keyword]; ok {
+			return Tag(tagVal)
+		}
+	}
 	if tagVal, ok := d.keyword[keyword]; ok {
 		return Tag(tagVal)
 	}

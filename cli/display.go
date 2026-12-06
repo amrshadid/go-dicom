@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -36,6 +37,9 @@ type displayScope struct {
 	// bigEndian reports that the file writes the words of its bulk values
 	// with the most significant byte first, as Explicit VR Big Endian does.
 	bigEndian bool
+	// creators are the private creators of this data set, by the tag of
+	// their element, (gggg,00xx), without padding.
+	creators map[tag.Tag]string
 }
 
 // decidingTags are the attributes dataset.ResolveVR consults. Each is read
@@ -53,6 +57,12 @@ func newDisplayScope(elements []*filereader.DataElementValue, outer *displayScop
 	for _, e := range elements {
 		if decidingTags[e.Tag] {
 			_ = scope.deciding.Add(dataelem.NewDataElement(e.Tag, dataelem.US, e.Value))
+		}
+		if e.Tag.IsPrivateCreator() && e.Items == nil {
+			if scope.creators == nil {
+				scope.creators = map[tag.Tag]string{}
+			}
+			scope.creators[e.Tag] = strings.TrimRight(string(e.Value), " \x00")
 		}
 	}
 	var inherited []string
@@ -80,6 +90,9 @@ func (s *displayScope) vr(e *filereader.DataElementValue) string {
 		if e.Tag.IsPrivateCreator() {
 			return "LO"
 		}
+		if entry, ok := s.registered(e.Tag); ok && len(entry.VR) == 2 && entry.VR != "SQ" {
+			return entry.VR
+		}
 		return ""
 	}
 	if !dataelem.OffersVRChoice(e.VR) {
@@ -87,6 +100,39 @@ func (s *displayScope) vr(e *filereader.DataElementValue) string {
 	}
 	elem := dataelem.NewDataElement(e.Tag, dataelem.VR(e.VR), e.Value)
 	return string(s.deciding.ResolveVR(e.Tag, elem, s.enclosing...))
+}
+
+// registered is the entry registered at run time (tag.RegisterPrivate, a
+// -dict file) for a private data element of this data set, found by the
+// creator of its block (PS3.5 7.8.1). The built-in private table is not
+// consulted: what show prints changes only for a dictionary the person
+// running it gave.
+func (s *displayScope) registered(t tag.Tag) (tag.PrivateEntry, bool) {
+	if len(s.creators) == 0 || !t.IsPrivate() || t.Element() < 0x1000 {
+		return tag.PrivateEntry{}, false
+	}
+	creator, ok := s.creators[tag.New(t.Group(), t.Element()>>8)]
+	if !ok || creator == "" {
+		return tag.PrivateEntry{}, false
+	}
+	return tag.RegisteredPrivate(creator, t.Group(), uint8(t.Element()))
+}
+
+// keyword and name are the dictionary's keyword and name for an element:
+// the public dictionary's, or for a private data element a registered
+// entry's.
+func (s *displayScope) keyword(t tag.Tag) string {
+	if entry, ok := s.registered(t); ok {
+		return entry.Keyword
+	}
+	return t.GetKeyword()
+}
+
+func (s *displayScope) name(t tag.Tag) string {
+	if entry, ok := s.registered(t); ok {
+		return entry.Name
+	}
+	return t.GetName()
 }
 
 // valueBytes is how many bytes an element's value is in the file: what it

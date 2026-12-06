@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/config"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Command interface all CLI commands must implement.
@@ -171,6 +173,11 @@ func registeredCommands(version string) []Command {
 
 // Run executes a command based on arguments.
 func (c *CLI) Run(args []string) error {
+	args, dictionaries, err := splitDictionaryFlags(args)
+	if err != nil {
+		return err
+	}
+
 	// Handle global flags first, before trying to parse commands
 	if len(args) > 0 {
 		switch args[0] {
@@ -203,7 +210,80 @@ func (c *CLI) Run(args []string) error {
 
 	quietLibrary()
 
+	if err := loadDictionaries(dictionaries); err != nil {
+		return err
+	}
+
 	return cmd.Execute(args[1:])
+}
+
+// dictionaryEnv names a list of dictionary files loaded before any command,
+// separated as PATH is (':', or ';' on Windows), as DCMTK's DCMDICTPATH is.
+const dictionaryEnv = "GO_DICOM_DICT"
+
+// splitDictionaryFlags takes the global -dict options from the front of the
+// arguments, before the command's name: -dict file, -dict=file, and the
+// same with two dashes. Each may be given more than once.
+func splitDictionaryFlags(args []string) (rest, files []string, err error) {
+	for len(args) > 0 {
+		arg := args[0]
+		switch {
+		case arg == "-dict" || arg == "--dict":
+			if len(args) < 2 || args[1] == "" {
+				return nil, nil, fmt.Errorf("%s needs a dictionary file", arg)
+			}
+			files = append(files, args[1])
+			args = args[2:]
+		case strings.HasPrefix(arg, "-dict=") || strings.HasPrefix(arg, "--dict="):
+			_, file, _ := strings.Cut(arg, "=")
+			if file == "" {
+				return nil, nil, fmt.Errorf("%s needs a dictionary file", arg)
+			}
+			files = append(files, file)
+			args = args[1:]
+		default:
+			return args, files, nil
+		}
+	}
+	return args, files, nil
+}
+
+// loadDictionaries registers the dictionaries GO_DICOM_DICT names, then the
+// -dict files, in order, so a later file's entries replace an earlier
+// one's. A file named .json is read as tag.DictionaryJSON, any other as
+// DCMTK's dic format. Private entries add to or replace the built-in
+// private table's; a public entry for a tag the built-in edition already
+// defines is skipped (tag.LoadDictionary).
+func loadDictionaries(files []string) error {
+	var all []string
+	for _, f := range filepath.SplitList(os.Getenv(dictionaryEnv)) {
+		if f != "" {
+			all = append(all, f)
+		}
+	}
+	all = append(all, files...)
+	for _, path := range all {
+		if err := loadDictionary(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadDictionary(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("dictionary: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	format := tag.DCMTKDic
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		format = tag.DictionaryJSON
+	}
+	if _, err := tag.LoadDictionary(f, format); err != nil {
+		return fmt.Errorf("dictionary %s: %w", path, err)
+	}
+	return nil
 }
 
 // libraryLogEnv names the level the library logs at while a command runs:
@@ -287,8 +367,17 @@ func (c *CLI) ShowHelp() {
 	fmt.Printf("\nGLOBAL OPTIONS:\n")
 	fmt.Printf("  -h, --help      Show help message\n")
 	fmt.Printf("  -v, --version   Show version information\n")
+	fmt.Printf("  -dict <file>    Load a data dictionary before the command runs, given\n")
+	fmt.Printf("                  before the command's name; may be repeated. A .json\n")
+	fmt.Printf("                  file is go-dicom's JSON format, any other DCMTK's .dic\n")
+	fmt.Printf("                  format (such as DCMTK's private.dic). Its private\n")
+	fmt.Printf("                  attributes name and type private elements read after it\n")
+	fmt.Printf("\nENVIRONMENT:\n")
+	fmt.Printf("  %s   Dictionary files to load before any -dict, separated\n", dictionaryEnv)
+	fmt.Printf("                  as PATH is\n")
 	fmt.Printf("\nEXAMPLES:\n")
 	fmt.Printf("  %s show patient.dcm\n", c.Name)
+	fmt.Printf("  %s -dict /usr/share/dcmtk/private.dic show --json ct.dcm\n", c.Name)
 	fmt.Printf("  %s anonymize study/ clean-study/\n", c.Name)
 	fmt.Printf("  %s share -redact 0,0,640,40 ultrasound.dcm ultrasound.png\n", c.Name)
 	fmt.Printf("  %s echoscu -aec PACS pacs.hospital.com:11112\n", c.Name)
