@@ -38,7 +38,7 @@ const (
 type edit struct {
 	kind  editKind
 	given string
-	path  []pathStep
+	path  []dataset.PathStep
 	value string
 
 	// flagName is the flag the edit came from, for the messages. fromFile
@@ -55,28 +55,6 @@ type edit struct {
 	unencodable filewriter.UnencodablePolicy
 }
 
-// pathStep is one component of a path: an attribute, and for a sequence the
-// item or items the next component is looked for in.
-type pathStep struct {
-	tag tag.Tag
-
-	// creator names the private block a private attribute is in, and offset
-	// is its element number within the block (the ee of xxee). The block
-	// number itself is not known until the data set is looked at: PS3.5
-	// 7.8.1 lets each file reserve a different one for the same creator.
-	creator string
-	offset  uint8
-
-	// vr is a private attribute's VR when the path gives it.
-	vr dataelem.VR
-
-	// item is the item from 0, -1 for none; all is [*].
-	item int
-	all  bool
-}
-
-func (s pathStep) hasItem() bool { return s.item >= 0 || s.all }
-
 // errMissing reports that a path names something the file does not have.
 var errMissing = errors.New("not in the file")
 
@@ -88,29 +66,29 @@ func parseEdit(kind editKind, arg string) (edit, error) {
 	if kind != editDelete {
 		// The first "=" outside a quoted creator ends the path: a value may
 		// hold "=" itself, a person name's groups for one.
-		at := indexOutside(arg, '=')
+		at := dataset.IndexOutside(arg, '=')
 		if at < 0 {
 			return e, errors.New("expected path=value")
 		}
 		pathText, e.value = arg[:at], arg[at+1:]
 	}
-	path, err := parsePath(pathText)
+	path, err := dataset.ParsePath(pathText)
 	if err != nil {
 		return e, err
 	}
 	last := path[len(path)-1]
-	if last.hasItem() && kind != editDelete {
+	if last.HasItem() && kind != editDelete {
 		return e, errors.New("the path ends in an item; a value is set on an attribute")
 	}
 	for _, step := range path {
-		if err := refuseTag(step.tag, kind); err != nil {
+		if err := refuseTag(step.Tag, kind); err != nil {
 			return e, err
 		}
 	}
 	// The reader holds every text value as UTF-8 and declares ISO_IR 192 for
 	// it, so that is what the file is written in. Another declaration, or
 	// none, would describe the text as something it is not.
-	if last.tag == specificCharacterSet && last.creator == "" &&
+	if last.Tag == specificCharacterSet && last.Creator == "" &&
 		(kind == editDelete || strings.TrimSpace(e.value) != utf8Term) {
 		return e, fmt.Errorf("text is read into UTF-8 and written as %s; SpecificCharacterSet may only be set to that", utf8Term)
 	}
@@ -140,179 +118,9 @@ func refuseTag(t tag.Tag, kind editKind) error {
 	return nil
 }
 
-// indexOutside returns the index of the first c outside double quotes and
-// parentheses, or -1.
-func indexOutside(s string, c byte) int {
-	depth, quoted := 0, false
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '"':
-			quoted = !quoted
-		case quoted:
-		case s[i] == '(':
-			depth++
-		case s[i] == ')':
-			depth--
-		case s[i] == c && depth == 0:
-			return i
-		}
-	}
-	return -1
-}
-
-// parsePath reads a path: components joined by ".", each an attribute with
-// an optional [n] or [*].
-func parsePath(text string) ([]pathStep, error) {
-	if strings.TrimSpace(text) == "" {
-		return nil, errors.New("the path is empty")
-	}
-	var steps []pathStep
-	for rest := text; ; {
-		at := indexOutside(rest, '.')
-		component := rest
-		if at >= 0 {
-			component = rest[:at]
-		}
-		step, err := parseStep(component)
-		if err != nil {
-			return nil, err
-		}
-		steps = append(steps, step)
-		if at < 0 {
-			break
-		}
-		rest = rest[at+1:]
-	}
-	for _, step := range steps[:len(steps)-1] {
-		if !step.hasItem() {
-			return nil, fmt.Errorf("%s is followed by another attribute, so it needs an item: [0] for the first, [*] for all", step.tag)
-		}
-	}
-	return steps, nil
-}
-
-// parseStep reads one component.
-func parseStep(text string) (pathStep, error) {
-	step := pathStep{item: -1}
-	text = strings.TrimSpace(text)
-	if strings.HasSuffix(text, "]") {
-		open := strings.LastIndex(text, "[")
-		if open < 0 {
-			return step, fmt.Errorf("%q has a ] with no [", text)
-		}
-		index := text[open+1 : len(text)-1]
-		text = text[:open]
-		if index == "*" {
-			step.all = true
-		} else {
-			n, err := strconv.Atoi(index)
-			if err != nil || n < 0 {
-				return step, fmt.Errorf("[%s] is not an item number; items count from 0, or [*] for all", index)
-			}
-			step.item = n
-		}
-	}
-
-	if strings.HasPrefix(text, "(") && strings.HasSuffix(text, ")") {
-		fields := splitOutsideQuotes(text[1:len(text)-1], ',')
-		switch len(fields) {
-		case 2:
-			t, err := parseGroupElement(fields[0], fields[1])
-			step.tag = t
-			return step, err
-		case 3, 4:
-			return parsePrivateStep(step, fields)
-		}
-		return step, fmt.Errorf("%q is not a tag: (gggg,eeee) or (gggg,xxee,\"CREATOR\")", text)
-	}
-	if group, element, ok := strings.Cut(text, ","); ok {
-		t, err := parseGroupElement(group, element)
-		step.tag = t
-		return step, err
-	}
-	if len(text) == 8 && isHex(text) {
-		n, _ := strconv.ParseUint(text, 16, 32)
-		step.tag = tag.Tag(n)
-		return step, nil
-	}
-	t := tag.GlobalDictionary().GetByKeyword(text)
-	if t == 0 {
-		return step, fmt.Errorf("%q is neither a tag nor a keyword the dictionary knows", text)
-	}
-	step.tag = t
-	return step, nil
-}
-
-// parsePrivateStep reads (gggg,xxee,"CREATOR") and (gggg,xxee,"CREATOR",VR).
-func parsePrivateStep(step pathStep, fields []string) (pathStep, error) {
-	group, err := strconv.ParseUint(strings.TrimSpace(fields[0]), 16, 16)
-	if err != nil || group%2 == 0 {
-		return step, fmt.Errorf("a private creator is given for group %s, which is not a private (odd) group", fields[0])
-	}
-	element := strings.ToLower(strings.TrimSpace(fields[1]))
-	if len(element) != 4 || !strings.HasPrefix(element, "xx") || !isHex(element[2:]) {
-		return step, fmt.Errorf("%q: with a creator the element is xxee, where the block xx is the file's own", fields[1])
-	}
-	offset, _ := strconv.ParseUint(element[2:], 16, 8)
-	creator := strings.TrimSpace(fields[2])
-	if len(creator) < 2 || creator[0] != '"' || creator[len(creator)-1] != '"' {
-		return step, fmt.Errorf("the private creator %s must be in double quotes", creator)
-	}
-	creator = creator[1 : len(creator)-1]
-	if creator == "" {
-		return step, errors.New("the private creator is empty")
-	}
-	step.tag = tag.New(uint16(group), 0x1000|uint16(offset))
-	step.creator = creator
-	step.offset = uint8(offset)
-	if len(fields) == 4 {
-		vr := dataelem.VR(strings.ToUpper(strings.TrimSpace(fields[3])))
-		if !valuerep.IsValidVR(string(vr)) {
-			return step, fmt.Errorf("%q is not a VR", fields[3])
-		}
-		step.vr = vr
-	}
-	return step, nil
-}
-
-// parseGroupElement reads the two hexadecimal halves of a tag.
-func parseGroupElement(group, element string) (tag.Tag, error) {
-	g, errG := strconv.ParseUint(strings.TrimSpace(group), 16, 16)
-	e, errE := strconv.ParseUint(strings.TrimSpace(element), 16, 16)
-	if errG != nil || errE != nil {
-		return 0, fmt.Errorf("(%s,%s) is not a tag of four hexadecimal digits each", group, element)
-	}
-	return tag.New(uint16(g), uint16(e)), nil
-}
-
-func isHex(s string) bool {
-	for _, c := range s {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-			return false
-		}
-	}
-	return s != ""
-}
-
-// splitOutsideQuotes splits s at sep where sep is not inside double quotes.
-func splitOutsideQuotes(s string, sep byte) []string {
-	var parts []string
-	quoted, start := false, 0
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '"':
-			quoted = !quoted
-		case s[i] == sep && !quoted:
-			parts = append(parts, s[start:i])
-			start = i + 1
-		}
-	}
-	return append(parts, s[start:])
-}
-
 // checkMode holds an edit to what its flag allows once its path is parsed.
 func (e edit) checkMode() error {
-	if e.everywhere && (len(e.path) != 1 || e.path[0].hasItem()) {
+	if e.everywhere && (len(e.path) != 1 || e.path[0].HasItem()) {
 		return fmt.Errorf("%s names one attribute, not a path: it is looked for in every item already", e.flagName)
 	}
 	if e.fromFile && strings.TrimSpace(e.value) == "" {
@@ -327,7 +135,7 @@ func (e edit) apply(root *dataset.Dataset) (int, error) {
 	if e.everywhere {
 		n, err := e.applyEverywhere(root, nil)
 		if err == nil && n == 0 {
-			return 0, fmt.Errorf("%s: %w", e.path[0].tag, errMissing)
+			return 0, fmt.Errorf("%s: %w", e.path[0].Tag, errMissing)
 		}
 		return n, err
 	}
@@ -376,7 +184,7 @@ func (e edit) applyEverywhere(ds *dataset.Dataset, enclosing []*dataset.Dataset)
 
 // applyIn makes the rest of the edit in ds, an item of enclosing (nearest
 // first), which is where an item's VRs and character set are found.
-func (e edit) applyIn(ds *dataset.Dataset, enclosing []*dataset.Dataset, steps []pathStep) (int, error) {
+func (e edit) applyIn(ds *dataset.Dataset, enclosing []*dataset.Dataset, steps []dataset.PathStep) (int, error) {
 	step := steps[0]
 	t, err := e.locate(ds, step)
 	if err != nil {
@@ -384,7 +192,7 @@ func (e edit) applyIn(ds *dataset.Dataset, enclosing []*dataset.Dataset, steps [
 	}
 	elem, present := ds.Get(t)
 
-	if len(steps) > 1 || (step.hasItem() && e.kind == editDelete) {
+	if len(steps) > 1 || (step.HasItem() && e.kind == editDelete) {
 		if !present {
 			if e.kind != editInsert {
 				return 0, fmt.Errorf("%s: %w", t, errMissing)
@@ -465,35 +273,35 @@ func (e edit) applyIn(ds *dataset.Dataset, enclosing []*dataset.Dataset, steps [
 
 // locate finds the tag a step names in ds. A private creator with no block
 // here is missing, except for an insert, which reserves one.
-func (e edit) locate(ds *dataset.Dataset, step pathStep) (tag.Tag, error) {
-	if step.creator == "" {
-		if step.tag.IsPrivate() && e.kind == editInsert && step.tag.Element() >= 0x1000 && !ds.Contains(step.tag) {
+func (e edit) locate(ds *dataset.Dataset, step dataset.PathStep) (tag.Tag, error) {
+	if step.Creator == "" {
+		if step.Tag.IsPrivate() && e.kind == editInsert && step.Tag.Element() >= 0x1000 && !ds.Contains(step.Tag) {
 			// A private attribute by number alone is only meaningful in the
 			// block its creator reserved (PS3.5 7.8.1); without that
 			// reservation the number names nothing.
-			creator := tag.New(step.tag.Group(), step.tag.Element()>>8)
+			creator := tag.New(step.Tag.Group(), step.Tag.Element()>>8)
 			if !ds.Contains(creator) {
 				return 0, fmt.Errorf("%s has no private creator at %s; name it as (%04X,xx%02X,\"CREATOR\")",
-					step.tag, creator, step.tag.Group(), step.tag.Element()&0xFF)
+					step.Tag, creator, step.Tag.Group(), step.Tag.Element()&0xFF)
 			}
 		}
-		return step.tag, nil
+		return step.Tag, nil
 	}
-	group := step.tag.Group()
-	if !ds.HasPrivateCreator(group, step.creator) && e.kind != editInsert {
-		return 0, fmt.Errorf("(%04X,xx%02X,%q): %w", group, step.offset, step.creator, errMissing)
+	group := step.Tag.Group()
+	if !ds.HasPrivateCreator(group, step.Creator) && e.kind != editInsert {
+		return 0, fmt.Errorf("(%04X,xx%02X,%q): %w", group, step.Offset, step.Creator, errMissing)
 	}
-	block, err := ds.PrivateBlock(group, step.creator)
+	block, err := ds.PrivateBlock(group, step.Creator)
 	if err != nil {
 		return 0, err
 	}
-	return block.GetTag(step.offset), nil
+	return block.GetTag(step.Offset), nil
 }
 
 // itemsOf returns the items a step names, creating them up to the one named
 // for an insert.
-func (e edit) itemsOf(seq *sequence.Sequence, step pathStep, t tag.Tag) ([]*dataset.Dataset, error) {
-	if step.all {
+func (e edit) itemsOf(seq *sequence.Sequence, step dataset.PathStep, t tag.Tag) ([]*dataset.Dataset, error) {
+	if step.All {
 		var items []*dataset.Dataset
 		for _, raw := range seq.Items() {
 			if item, ok := raw.(*dataset.Dataset); ok {
@@ -502,44 +310,44 @@ func (e edit) itemsOf(seq *sequence.Sequence, step pathStep, t tag.Tag) ([]*data
 		}
 		return items, nil
 	}
-	for seq.Length() <= step.item {
+	for seq.Length() <= step.Item {
 		if e.kind != editInsert {
-			return nil, fmt.Errorf("%s[%d]: %w; it has %d item(s)", t, step.item, errMissing, seq.Length())
+			return nil, fmt.Errorf("%s[%d]: %w; it has %d item(s)", t, step.Item, errMissing, seq.Length())
 		}
 		if err := seq.Append(dataset.NewDataset()); err != nil {
 			return nil, err
 		}
 	}
-	raw, err := seq.Get(step.item)
+	raw, err := seq.Get(step.Item)
 	if err != nil {
 		return nil, err
 	}
 	item, ok := raw.(*dataset.Dataset)
 	if !ok {
-		return nil, fmt.Errorf("%s[%d] is not an item this tool can read", t, step.item)
+		return nil, fmt.Errorf("%s[%d] is not an item this tool can read", t, step.Item)
 	}
 	return []*dataset.Dataset{item}, nil
 }
 
 // deleteItems removes the item a delete path ends in, or all of them.
-func deleteItems(seq *sequence.Sequence, step pathStep, t tag.Tag) (int, error) {
-	if step.all {
+func deleteItems(seq *sequence.Sequence, step dataset.PathStep, t tag.Tag) (int, error) {
+	if step.All {
 		n := seq.Length()
 		seq.Clear()
 		return n, nil
 	}
-	if step.item >= seq.Length() {
-		return 0, fmt.Errorf("%s[%d]: %w; it has %d item(s)", t, step.item, errMissing, seq.Length())
+	if step.Item >= seq.Length() {
+		return 0, fmt.Errorf("%s[%d]: %w; it has %d item(s)", t, step.Item, errMissing, seq.Length())
 	}
-	return 1, seq.Remove(step.item)
+	return 1, seq.Remove(step.Item)
 }
 
 // valueVR settles the VR a value is encoded in: the element's own when it is
 // there, else the dictionary's, else the private dictionary's, else the one
 // the path gives.
-func valueVR(ds *dataset.Dataset, enclosing []*dataset.Dataset, t tag.Tag, elem *dataelem.DataElement, present bool, step pathStep) (dataelem.VR, error) {
-	if step.vr != "" {
-		return step.vr, nil
+func valueVR(ds *dataset.Dataset, enclosing []*dataset.Dataset, t tag.Tag, elem *dataelem.DataElement, present bool, step dataset.PathStep) (dataelem.VR, error) {
+	if step.VR != "" {
+		return step.VR, nil
 	}
 	if present {
 		if _, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
@@ -652,12 +460,12 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 	case dataelem.AT:
 		var out []byte
 		for _, v := range values {
-			step, err := parseStep(v)
-			if err != nil || step.hasItem() || step.creator != "" {
+			step, err := dataset.ParsePathStep(v)
+			if err != nil || step.HasItem() || step.Creator != "" {
 				return nil, fmt.Errorf("%q is not a tag", v)
 			}
-			out = binary.LittleEndian.AppendUint16(out, step.tag.Group())
-			out = binary.LittleEndian.AppendUint16(out, step.tag.Element())
+			out = binary.LittleEndian.AppendUint16(out, step.Tag.Group())
+			out = binary.LittleEndian.AppendUint16(out, step.Tag.Element())
 		}
 		return out, nil
 	}

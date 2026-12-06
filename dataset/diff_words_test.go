@@ -52,10 +52,10 @@ func TestDiffSteps(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("%+v", got)
 	}
-	if s := got[0].Steps; len(s) != 2 || s[0] != (DiffStep{ref, 0}) || s[1] != (DiffStep{seriesUID, -1}) {
+	if s := got[0].Steps; len(s) != 2 || s[0] != (PathStep{Tag: ref, Item: 0}) || s[1] != (PathStep{Tag: seriesUID, Item: -1}) {
 		t.Errorf("steps of a nested element: %+v", s)
 	}
-	if s := got[1].Steps; len(s) != 1 || s[0] != (DiffStep{ref, 1}) {
+	if s := got[1].Steps; len(s) != 1 || s[0] != (PathStep{Tag: ref, Item: 1}) {
 		t.Errorf("steps of a missing item: %+v", s)
 	}
 }

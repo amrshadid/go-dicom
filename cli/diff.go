@@ -405,7 +405,7 @@ func metaDataset(df *filereader.DICOMFile) *dataset.Dataset {
 // locate finds the element a difference is at in the elements a file was read
 // into, and the scope of the data set it is in. An item the difference is
 // about is returned as well.
-func locate(steps []dataset.DiffStep, elems []*filereader.DataElementValue, root *displayScope) (*filereader.DataElementValue, *displayScope, *filereader.SequenceItemValue) {
+func locate(steps []dataset.PathStep, elems []*filereader.DataElementValue, root *displayScope) (*filereader.DataElementValue, *displayScope, *filereader.SequenceItemValue) {
 	scope := newDisplayScope(elems, root)
 	for i, step := range steps {
 		var found *filereader.DataElementValue
@@ -478,7 +478,7 @@ func describeDifference(x dataset.Difference, fa, fb *diffFile, elemsA, elemsB [
 // diffPath writes where a difference is: the tags of the sequences it is
 // inside, each followed by the index of its item, then its own tag, as in
 // (0008,1140)[0]/(0008,1150).
-func diffPath(steps []dataset.DiffStep) string {
+func diffPath(steps []dataset.PathStep) string {
 	var b strings.Builder
 	for i, s := range steps {
 		if i > 0 {

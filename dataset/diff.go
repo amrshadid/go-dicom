@@ -42,13 +42,12 @@ func (k DiffKind) String() string {
 
 // Difference is one place where two data sets differ.
 type Difference struct {
-	// Path locates the element in the path syntax of `go-dicom modify`:
-	// attributes joined by ".", each sequence followed by the index of its
-	// item, as in ReferencedSeriesSequence[0].SeriesInstanceUID. An attribute
-	// is written by its keyword where the dictionary has one, as
-	// (gggg,eeee) otherwise, and a private attribute by the creator of its
-	// block, as (0009,xx01,"ACME 1.0"). For a whole item that only one
-	// sequence has, Path ends in its index: ReferencedSeriesSequence[2].
+	// Path locates the element in the path syntax of `go-dicom modify`
+	// (FormatPath): attributes joined by ".", each sequence followed by the
+	// index of its item, as in ReferencedSeriesSequence[0].SeriesInstanceUID.
+	// A private attribute is written by the creator of its block, as
+	// (0009,xx01,"ACME 1.0"). For a whole item that only one sequence has,
+	// Path ends in its index: ReferencedSeriesSequence[2].
 	Path string
 	// Tag is the tag of the element, which for a missing item is that of the
 	// sequence.
@@ -71,8 +70,10 @@ type Difference struct {
 	FirstDifference int64
 	// Steps is Path as data: the attributes from the top down, each with the
 	// index of the item the next one is in, -1 for the last. A missing item
-	// ends in its own index.
-	Steps []DiffStep
+	// ends in its own index. Each step's Tag is the tag the element has in the
+	// data sets; a private one also names its creator, which is what Path
+	// writes it by.
+	Steps []PathStep
 	// Detail is a sentence for a difference the other fields do not say,
 	// such as which fragment of encapsulated Pixel Data differs.
 	Detail string
@@ -80,14 +81,6 @@ type Difference struct {
 	// compared. The element is then reported as changed, as the comparison
 	// could not show it equal.
 	Err error
-}
-
-// DiffStep is one level of a Difference's path.
-type DiffStep struct {
-	Tag tag.Tag
-	// Item is the index of the item of this sequence the next step is in, or
-	// -1 for the last step of a path that does not end in an item.
-	Item int
 }
 
 // DiffOptions say what Diff leaves out and where it reads values from.
@@ -154,7 +147,7 @@ func Diff(a, b *Dataset, opts DiffOptions) []Difference {
 	}
 	d.ignoreVR = opts.IgnoreVR ||
 		a.TransferSyntaxUID() == implicitVRLittleEndianUID || b.TransferSyntaxUID() == implicitVRLittleEndianUID
-	d.compareSets("", nil, a, b)
+	d.compareSets(nil, a, b)
 	return d.found
 }
 
@@ -171,10 +164,9 @@ func (d *differ) skipped(t tag.Tag) bool {
 	return d.ignore[t] || d.groups[t.Group()] || (d.opts.IgnorePrivate && t.IsPrivate())
 }
 
-// compareSets compares the elements of two data sets. prefix is the path to
-// them, empty at the top and ending in "." inside an item, and steps the same
-// as data.
-func (d *differ) compareSets(prefix string, steps []DiffStep, a, b *Dataset) {
+// compareSets compares the elements of two data sets. steps is the path to
+// them, empty at the top.
+func (d *differ) compareSets(steps []PathStep, a, b *Dataset) {
 	ea, eb := a.ElementsInTagOrder(), b.ElementsInTagOrder()
 	creatorsA, creatorsB := creatorsOf(ea), creatorsOf(eb)
 	i, j := 0, 0
@@ -198,18 +190,19 @@ func (d *differ) compareSets(prefix string, steps []DiffStep, a, b *Dataset) {
 		}
 		switch {
 		case elemB == nil:
-			d.report(Difference{Path: prefix + stepName(t, creatorsA), Steps: leaf(steps, t), Tag: t, Kind: DiffRemoved, A: elemA, FirstDifference: -1})
+			d.report(Difference{Steps: leaf(steps, stepOf(t, creatorsA)), Tag: t, Kind: DiffRemoved, A: elemA, FirstDifference: -1})
 		case elemA == nil:
-			d.report(Difference{Path: prefix + stepName(t, creatorsB), Steps: leaf(steps, t), Tag: t, Kind: DiffAdded, B: elemB, FirstDifference: -1})
+			d.report(Difference{Steps: leaf(steps, stepOf(t, creatorsB)), Tag: t, Kind: DiffAdded, B: elemB, FirstDifference: -1})
 		default:
 			// Named by the creator, so the same whichever block each
 			// data set reserved for it.
-			d.compareElement(prefix+stepName(t, creatorsA), steps, t, elemA, elemB)
+			d.compareElement(steps, stepOf(t, creatorsA), elemA, elemB)
 		}
 	}
 }
 
 func (d *differ) report(x Difference) {
+	x.Path = FormatPath(x.Steps)
 	d.found = append(d.found, x)
 }
 
@@ -230,36 +223,37 @@ func itemsOf(e *dataelem.DataElement) ([]*Dataset, bool) {
 	return items, true
 }
 
-// leaf is steps with the attribute t added as the last.
-func leaf(steps []DiffStep, t tag.Tag) []DiffStep {
-	return append(append([]DiffStep(nil), steps...), DiffStep{Tag: t, Item: -1})
+// leaf is steps with step added as the last.
+func leaf(steps []PathStep, step PathStep) []PathStep {
+	return append(append([]PathStep(nil), steps...), step)
 }
 
-// inItem is steps with the attribute t added, in its item i.
-func inItem(steps []DiffStep, t tag.Tag, i int) []DiffStep {
-	return append(append([]DiffStep(nil), steps...), DiffStep{Tag: t, Item: i})
+// inItem is steps with step added, in its item i.
+func inItem(steps []PathStep, step PathStep, i int) []PathStep {
+	step.Item = i
+	return append(append([]PathStep(nil), steps...), step)
 }
 
-func (d *differ) compareElement(path string, steps []DiffStep, t tag.Tag, a, b *dataelem.DataElement) {
+func (d *differ) compareElement(steps []PathStep, step PathStep, a, b *dataelem.DataElement) {
+	t := step.Tag
 	itemsA, seqA := itemsOf(a)
 	itemsB, seqB := itemsOf(b)
 	if seqA && seqB {
 		n := max(len(itemsA), len(itemsB))
 		for i := 0; i < n; i++ {
-			p := path + "[" + strconv.Itoa(i) + "]"
 			item := i
 			switch {
 			case i >= len(itemsB):
-				d.report(Difference{Path: p, Steps: inItem(steps, t, i), Tag: t, Kind: DiffRemoved, A: a, Item: &item, FirstDifference: -1})
+				d.report(Difference{Steps: inItem(steps, step, i), Tag: t, Kind: DiffRemoved, A: a, Item: &item, FirstDifference: -1})
 			case i >= len(itemsA):
-				d.report(Difference{Path: p, Steps: inItem(steps, t, i), Tag: t, Kind: DiffAdded, B: b, Item: &item, FirstDifference: -1})
+				d.report(Difference{Steps: inItem(steps, step, i), Tag: t, Kind: DiffAdded, B: b, Item: &item, FirstDifference: -1})
 			default:
-				d.compareSets(p+".", inItem(steps, t, i), itemsA[i], itemsB[i])
+				d.compareSets(inItem(steps, step, i), itemsA[i], itemsB[i])
 			}
 		}
 		return
 	}
-	x := Difference{Path: path, Steps: leaf(steps, t), Tag: t, Kind: DiffChanged, A: a, B: b, FirstDifference: -1}
+	x := Difference{Steps: leaf(steps, step), Tag: t, Kind: DiffChanged, A: a, B: b, FirstDifference: -1}
 	if seqA != seqB {
 		x.VRChanged = true
 		d.report(x)
@@ -507,18 +501,16 @@ func creatorsOf(elements []*dataelem.DataElement) map[tag.Tag]string {
 	return creators
 }
 
-// stepName writes an attribute as one component of a path.
-func stepName(t tag.Tag, creators map[tag.Tag]string) string {
-	if t.IsPrivate() {
-		if t.Element() >= 0x1000 {
-			if creator := creators[tag.New(t.Group(), t.Element()>>8)]; creator != "" && !strings.Contains(creator, `"`) {
-				return fmt.Sprintf("(%04X,xx%02X,%q)", t.Group(), t.Element()&0xFF, creator)
-			}
+// stepOf is the step of a path that names the element t of a data set whose
+// private creators are creators: by its creator where it is a private element
+// of a block that has one, so that the path is the same whichever block each
+// data set reserved for it.
+func stepOf(t tag.Tag, creators map[tag.Tag]string) PathStep {
+	step := PathStep{Tag: t, Item: -1}
+	if t.IsPrivate() && t.Element() >= 0x1000 {
+		if creator := creators[tag.New(t.Group(), t.Element()>>8)]; creator != "" && !strings.Contains(creator, `"`) {
+			step.Creator, step.Offset = creator, uint8(t.Element()&0xFF)
 		}
-		return t.String()
 	}
-	if kw := t.GetKeyword(); kw != "" {
-		return kw
-	}
-	return t.String()
+	return step
 }
