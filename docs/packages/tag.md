@@ -29,6 +29,9 @@ and looking up a tag's keyword, name, VR and VM, or a keyword's tag.
 | [`Tag.Hex`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#Tag.Hex), [`ToBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#Tag.ToBytes), [`FromBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#FromBytes) | Other forms of a tag. |
 | [`ItemTag`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#ItemTag) and the delimiters | The item and delimitation tags of PS3.5 7.5. |
 | [`FindPrivateTagVendor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#FindPrivateTagVendor), [`SearchPrivateTags`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#SearchPrivateTags) | The private dictionary of vendor tags. |
+| [`RegisterPrivate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#RegisterPrivate), [`RegisterPublic`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#RegisterPublic), [`OverridePublic`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#OverridePublic), [`LoadDictionary`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#LoadDictionary) | Add to the dictionary at run time: private attributes, public attributes newer than the built-in edition, or replacements for the standard's. `LoadDictionary` reads DCMTK's `.dic` format (`tag.DCMTKDic`; its `private.dic` loads whole) or JSON (`tag.DictionaryJSON`). |
+| [`FindPrivateTagVendors`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#FindPrivateTagVendors), [`LookupPrivateVR`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#LookupPrivateVR), [`RegisteredPrivate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#RegisteredPrivate) | The creators that define a private tag, the VR the dictionary gives a private attribute, and a registered entry. |
+| [`Edition`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#Edition), [`PrivateDictionarySource`](https://pkg.go.dev/github.com/amrshadid/go-dicom/tag#PrivateDictionarySource) | The edition of the Standard the tables come from, and where the private dictionary comes from. |
 
 ## Example
 
@@ -66,6 +69,13 @@ and `(0029,1010) private: true in dictionary: false`.
 
 - The dictionary is built once and shared; lookups are safe from any
   goroutine.
+- A registered entry is seen by every lookup that follows, including the VR of
+  an implicit private element read afterwards and, for an entry marked `Safe`,
+  the anonymizer's Retain Safe Private Option. A data set read before keeps the
+  VRs it was given. The command line loads files with `-dict` and
+  `GO_DICOM_DICT` ([getting started](../getting-started.md)).
+- The repeating groups (50xx), (60xx) and (7Fxx) are the even groups xx00 to
+  xx1E (PS3.5 7.6); an odd group in that range is private.
 - A private tag's meaning depends on its private creator. `Tag.GetVR` of a
   private element is the standard dictionary's answer, which is usually none;
   the [dataset](dataset.md) methods `PrivateBlock` and `GetPrivateValue` find

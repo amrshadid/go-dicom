@@ -34,12 +34,13 @@ flowchart LR
 
 ## Supported character sets
 
-`charset.GetSupportedEncodings()` lists the 32 terms this build knows:
+`charset.GetSupportedEncodings()` lists the 34 terms this build knows:
 
 | Terms | Encoding | For |
 |---|---|---|
 | none, `ISO_IR 6`, `ISO 2022 IR 6` | ASCII | The default repertoire |
 | `ISO_IR 100`, `101`, `109`, `110`, `148` | ISO-8859-1, -2, -3, -4, -9 | Latin alphabets: Western, Central, South and North European, Turkish |
+| `ISO_IR 203`, `ISO 2022 IR 203` | ISO-8859-15 | Latin alphabet No. 9 (Latin-9, with the euro sign) |
 | `ISO_IR 126`, `127`, `138`, `144`, `166` | ISO-8859-7, -6, -8, -5, -11 | Greek, Arabic, Hebrew, Cyrillic, Thai |
 | `ISO 2022 IR 100` … `ISO 2022 IR 166` | as above | The same sets, with code extensions |
 | `ISO_IR 13`, `ISO 2022 IR 13` | JIS X 0201 | Japanese Romaji and half-width Katakana |
@@ -195,16 +196,19 @@ if !ds.ContainsByKeyword("SpecificCharacterSet") {
 }
 ```
 
-> [!IMPORTANT]
-> A data set read from a file that had only ASCII text, and declared nothing,
-> still declares nothing. Setting a non-ASCII value does not add a
-> declaration, and the file written then holds UTF-8 that a reader takes as
-> ASCII. Add `SpecificCharacterSet` `ISO_IR 192` as above whenever you write
-> text outside ASCII.
+The writer encodes text held as Go text in the character set its scope
+declares, and `charset.CanEncode(text, terms)` says whether text fits a
+declaration. Text the declared set cannot hold, which includes any text outside
+ASCII when nothing is declared, is handled as
+`filewriter.WriteOptions.UnencodableText` says: `UpgradeToUTF8`, the default,
+re-declares the scope `ISO_IR 192` and writes all its text in UTF-8, with a
+warning; `Replace` keeps the declaration and writes `?` for each such
+character; `Fail` refuses the data set. The command line takes the same choice
+as `-unencodable upgrade|replace|fail` on `create` and `modify`.
 
-The writer does not convert text to another character set on its way out.
-To store a value in Latin-1, Cyrillic or another set, encode it yourself and
-declare that set; the next section shows how.
+To store a value in Latin-1, Cyrillic or another set, declare that set and
+set the value as a Go string, or encode it yourself; the next section shows
+how.
 
 ## Encode in another character set
 
@@ -235,14 +239,10 @@ true encoding: rune not supported by encoding.
 
 > [!CAUTION]
 > Without `config.StrictWriting`, a character the set cannot hold is not an
-> error: `EncodeString`, `EncodeToBytes`, `EncodeElement`,
-> `BatchEncodeStrings` and the writer in `filewriter.NewDICOMFileWriterWithCharset`
-> log a warning and return the value's UTF-8 bytes with a nil error.
-> Declared as `ISO_IR 100`, those bytes are wrong for every reader. The same
-> happens when the encodings are DICOM terms such as `ISO_IR 100` rather than
-> what `ConvertEncodings` returns. Pass a strict context, or
-> `config.Get().SetWritingValidationMode(config.RAISE)`, and use
-> `ConvertEncodings` first.
+> error: `EncodeString` writes `?` for it under WARN (with a warning that does
+> not include the text) and IGNORE, as pydicom does, and returns an error
+> under RAISE. Pass a strict context, or
+> `config.Get().SetWritingValidationMode(config.RAISE)`, to have it refused.
 
 `charset.NewCharacterSet(terms)` holds a declaration with its encodings
 (`Encodings`, `PrimaryEncoding()`, `SupportsCodeExtensions()`), for

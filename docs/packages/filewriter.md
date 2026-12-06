@@ -95,6 +95,13 @@ data set with the new Patient ID.
   writer encodes them in the syntax `FileMetaInfo.TransferSyntaxUID` names.
   Explicit VR Little Endian, Implicit VR Little Endian, Explicit VR Big Endian
   and Deflated are written; compressed pixel data is written as it is held.
+- Text held as Go text is written in the character set its Specific Character
+  Set scope declares. Text that set cannot hold is handled as
+  [`WriteOptions.UnencodableText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#WriteOptions)
+  says (pass it to `ElementsFromDatasetWithOptions`): `UpgradeToUTF8`, the
+  default, re-declares the scope `ISO_IR 192` and writes all its text in
+  UTF-8, with a warning; `Replace` keeps the declaration and writes `?` for
+  each such character; `Fail` refuses the data set.
 - `FileMetaInformationVersion` defaults to `00 01`. How sequences, items and
   encapsulated pixel data are written is in
   [CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing).

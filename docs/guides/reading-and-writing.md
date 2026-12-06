@@ -406,7 +406,10 @@ fmt.Println(tag.GlobalDictionary().GetByKeyword("StudyInstanceUID")) // (0020,00
 does. `t.IsPrivate()`, `t.IsPrivateCreator()` and `t.IsRetired()` classify a
 tag. The private dictionary (`tag.FindPrivateTagVendor`,
 `tag.GetPrivateTagsByVendor`) is GDCM's, and supplies the VR of a private
-element read from an implicit VR file when it is written
+element read from an implicit VR file when it is written. `tag.RegisterPrivate`
+and `tag.LoadDictionary` (DCMTK's `.dic` format, `private.dic` included, or
+JSON) add your own entries, which every later lookup sees; the repeating groups
+(50xx), (60xx) and (7Fxx) are the even groups up to xx1E (PS3.5 7.6)
 ([CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing)).
 
 ## Write a file

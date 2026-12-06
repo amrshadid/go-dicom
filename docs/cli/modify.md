@@ -121,8 +121,10 @@ UID, whatever changed.
 - Text is read into UTF-8, so the output declares Specific Character Set
   `ISO_IR 192` even when the input declared another; the characters are the
   same. For the same reason `SpecificCharacterSet` may only be set to
-  `ISO_IR 192`. A file that declares no character set needs
-  `-insert SpecificCharacterSet='ISO_IR 192'` before text outside ASCII.
+  `ISO_IR 192`. A file that declares no character set and is given text
+  outside ASCII is declared `ISO_IR 192`, with a note on standard error;
+  `-unencodable upgrade|replace|fail` chooses otherwise: `replace` writes `?`
+  for each character, `fail` refuses.
 - Binary values from a file are taken as little endian; an odd length is
   padded with a NUL.
 - Exit status is 0 when the file was written, 1 when any edit was refused or

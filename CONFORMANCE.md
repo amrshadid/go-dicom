@@ -20,6 +20,7 @@ the library falls short of the standard, that appears in
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
 | Documented against | `v1.12.1` |
 | Last verified | 2026-12-04 |
+| DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026d` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/standard.sh <edition>` regenerates every table from one edition |
 
 ---
 
@@ -682,14 +683,29 @@ Bytes the declared set cannot decode follow the reading validation mode
 in their place and a warning is logged; under RAISE, decoding the value is an
 error, and a file read that way keeps that value as stored, with its own
 Specific Character Set and a warning on `DICOMFile.Warnings`. Text the declared
-set cannot encode follows the writing validation mode in the same way: under
-WARN it is written as UTF-8 with a warning, under RAISE it is an error. Both
-accept the defined terms of PS3.3 C.12.1.1.2 (`ISO_IR 100`, `ISO 2022 IR 87`)
+set cannot encode, given to `charset.EncodeString`, follows the writing
+validation mode: under WARN and IGNORE each character the set cannot hold is
+written as "?" (under WARN with a warning that does not include the text), as
+pydicom does, and under RAISE it is an error. Both accept the defined terms of PS3.3 C.12.1.1.2 (`ISO_IR 100`, `ISO 2022 IR 87`)
 as well as the names `ConvertEncodings` returns.
 
-Under `ISO 2022 IR 13\ISO 2022 IR 87`, Kanji and full-width kana are written as
-JIS X 0208 inside an `ESC $ B` run that returns with `ESC ( J`, as in PS3.5
-H.3.1; `ISO_IR 13` alone is written as Shift_JIS, which is what it means.
+The file writer encodes text held as Go text in the character set its scope
+declares, and `filewriter.WriteOptions.UnencodableText` says what it does with
+text that set cannot hold: `UpgradeToUTF8`, the default, re-declares the scope
+`ISO_IR 192` and writes all its text in UTF-8, with one warning; `Replace` keeps
+the declaration and writes "?" for each such character; `Fail` refuses the data
+set. `charset.CanEncode` reports whether text fits the sets a declaration names,
+and `charset.Terms` lists every defined term of PS3.3 C.12.1.1.2 (edition
+2026d). `go-dicom create` and `modify` take `-unencodable upgrade|replace|fail`.
+
+`ISO_IR 203` and `ISO 2022 IR 203` (Latin alphabet No. 9) are read and written,
+and `ISO 2022 IR 159` (JIS X 0212) is written. The encoders keep to the sets the
+terms name: `ISO_IR 13` writes JIS X 0201 only (kanji need `ISO 2022 IR 87`),
+`ISO 2022 IR 149` writes KS X 1001 only, and `ISO 2022 IR 58` writes GB2312 as
+EUC-CN. Under `ISO 2022 IR 13\ISO 2022 IR 87`, Kanji and full-width kana are
+written as JIS X 0208 inside an `ESC $ B` run, with no escape repeated to a set
+that is already active, closed by `ESC ( B` only when the value ends in a JIS
+run (PS3.5 H.3).
 
 Over 30 encodings are supported: the single-byte ISO_IR sets, and ISO 2022
 escape sequences for Japanese, Chinese and Korean. Measured against pydicom's
@@ -1397,6 +1413,20 @@ whole number of, it is written as UN with its value unchanged, which PS3.5
 pydicom gives it. The dictionary this replaced was generated, with VRs in
 rotation, and an implicit Siemens MR written through it had text relabeled as
 numbers (#186, #188).
+
+The dictionary can be extended at run time: `tag.RegisterPrivate`,
+`tag.RegisterPublic`, `tag.OverridePublic` and `tag.LoadDictionary`, which reads
+DCMTK's `.dic` format (its `private.dic` loads whole) and a JSON format. A
+registered private entry is used by every lookup that knows the creator, the VR
+of an implicit private element read afterwards among them, and by the
+anonymizer when it is marked `Safe` (Retain Safe Private, PS3.15 E.3.10); a data
+set read before keeps the VRs it was given. `go-dicom -dict <file> <command>`
+(repeatable, given before the command's name) and the `GO_DICOM_DICT` variable
+load dictionary files for the command line.
+
+The repeating groups (50xx), (60xx) and (7Fxx) are the even groups xx00 to xx1E
+(PS3.5 7.6); an odd group in them is private (PS3.5 7.8), so the private creator
+(7FE1,0010) is LO, not "Variable Pixel Data".
 
 Where the dictionary gives an attribute two VRs, the one written is the one the
 data set calls for, resolved as pydicom resolves it. `US or SS` follows Pixel

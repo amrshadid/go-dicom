@@ -215,6 +215,27 @@ Tag          VR  Length  Value
 sequence. `show file::Element` takes a keyword, a tag (`0010,0010`) or the
 dictionary name, and prints that one element whole.
 
+`go-dicom version -v` also prints the edition of the DICOM Standard the
+dictionary, UID registry, IOD tables and de-identification tables come from,
+and the source of the private dictionary:
+
+```console
+$ go-dicom version -v
+go-dicom version 1.12.1
+DICOM Standard edition: 2026d (PS3.3, PS3.4, PS3.6, PS3.15)
+Private dictionary: pydicom v3.0.2 (GDCM)
+```
+
+A dictionary file of your own is loaded with the global `-dict <file>`, given
+before the command's name and repeatable, or with `GO_DICOM_DICT`, a list of
+files separated as `PATH` is. A `.json` file is go-dicom's JSON format, any
+other DCMTK's `.dic` format (DCMTK's `private.dic` loads whole). Its private
+attributes name and type the private elements read after it:
+
+```console
+$ go-dicom -dict private.dic show scan.dcm
+```
+
 ## Change an attribute and write the file
 
 In Go, change the data set and write it with `filewriter`:

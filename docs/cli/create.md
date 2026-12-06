@@ -134,6 +134,10 @@ document does not identify the patient (the default is `yes`).
 - A JSON `BulkDataURI` is read only for a binary VR, only as a `file:` URI or
   a path, and only from inside `-bulk-dir` (default: the JSON file's
   directory).
+- `-unencodable upgrade|replace|fail` says what to do with text outside ASCII
+  when nothing declares a Specific Character Set: `upgrade` (the default)
+  declares `ISO_IR 192` and writes it in UTF-8, `replace` writes `?` for each
+  character, `fail` refuses.
 - Exit status is 0 when every file was written, 1 otherwise.
 
 ## See also
