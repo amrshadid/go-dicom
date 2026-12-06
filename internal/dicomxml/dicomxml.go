@@ -162,6 +162,16 @@ func (x *writer) attribute(item *dicomjson.Item, a *dicomjson.Attribute, outers 
 		}
 	}
 
+	// An element with no value that was read by reference is written with
+	// the reference, as DICOM JSON's writer does (PS3.19 A.1.5).
+	if len(raw) == 0 && !a.InFile && a.BulkDataURI != "" {
+		x.open(item, a.Tag, resolved)
+		x.str(`<BulkData uri="`)
+		x.text(a.BulkDataURI)
+		x.str(`"/>` + "\n</DicomAttribute>\n")
+		return x.err
+	}
+
 	if vr.IsBinary(resolved) && (len(raw) > 0 || a.InFile) {
 		decision := BulkDecision{}
 		if x.opts.Bulk != nil {

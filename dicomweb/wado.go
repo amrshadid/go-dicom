@@ -3,6 +3,7 @@ package dicomweb
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -310,8 +311,21 @@ func (c *Client) retrieve(ctx context.Context, studyUID, seriesUID, instanceUID 
 // RetrieveMetadata returns the instances of a study, a series or one
 // instance as data sets without their bulk data, which is how a study is
 // examined without downloading it. Pixel Data and other large values come
-// back empty.
+// back empty, each with the BulkDataURI the server gave it in its
+// element's BulkDataURI field.
 func (c *Client) RetrieveMetadata(ctx context.Context, studyUID, seriesUID, instanceUID string) ([]*dataset.Dataset, error) {
+	objects, err := c.RetrieveMetadataJSON(ctx, studyUID, seriesUID, instanceUID)
+	if err != nil {
+		return nil, err
+	}
+	return jsonToDatasets(objects)
+}
+
+// RetrieveMetadataJSON is RetrieveMetadata without the parsing: one DICOM
+// JSON object per instance, as the server sent it. A program that shows or
+// stores the metadata has the server's document, not this library's
+// rendering of it.
+func (c *Client) RetrieveMetadataJSON(ctx context.Context, studyUID, seriesUID, instanceUID string) ([]json.RawMessage, error) {
 	segments, err := instancePath(studyUID, seriesUID, instanceUID)
 	if err != nil {
 		return nil, err
@@ -321,7 +335,7 @@ func (c *Client) RetrieveMetadata(ctx context.Context, studyUID, seriesUID, inst
 	if err != nil {
 		return nil, err
 	}
-	return c.jsonDatasets(response)
+	return c.jsonObjects(response)
 }
 
 // instancePath is the resource for a study, one of its series, or one of

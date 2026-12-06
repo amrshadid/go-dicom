@@ -57,7 +57,17 @@ type DataElement struct {
 	Keyword     string      // DICOM keyword
 	VM          int         // Value Multiplicity (number of values)
 	Description string      // Human-readable description
-	mu          sync.RWMutex
+
+	// BulkDataURI is where the value is when it was read by reference: from
+	// a DICOM JSON BulkDataURI (PS3.18 F.2.6) or a Native DICOM Model
+	// BulkData uri (PS3.19 A.1.5). The element is then read with no value,
+	// and the DICOM JSON and XML writers write the reference back while it
+	// has none, so a data set read from a server's metadata and written
+	// again still says where its values are. The Part 10 writer cannot
+	// follow it and writes the element empty, with a warning.
+	BulkDataURI string
+
+	mu sync.RWMutex
 }
 
 // NewDataElement creates a new DataElement.
@@ -313,6 +323,7 @@ func (de *DataElement) Clone() *DataElement {
 		Keyword:     de.Keyword,
 		VM:          de.VM,
 		Description: de.Description,
+		BulkDataURI: de.BulkDataURI,
 	}
 }
 

@@ -227,6 +227,7 @@ func (ds *Dataset) Clone() *Dataset {
 
 		clonedElem := dataelem.NewDataElement(
 			origElem.GetTag(), origElem.GetVR(), cloneValue(origElem.GetValue()))
+		clonedElem.BulkDataURI = origElem.BulkDataURI
 		cloned.elements[tagVal] = clonedElem
 		cloned.order = append(cloned.order, tagVal)
 	}

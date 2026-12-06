@@ -90,6 +90,13 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			continue
 		}
 
+		// A value held by reference, never fetched, has nothing a file can
+		// carry: it is written empty, as it always was, and said so.
+		if len(value) == 0 && elem.BulkDataURI != "" {
+			config.GetLogger().Warn("filewriter: writing an element held by BulkDataURI with no value; fetch it first to keep it",
+				"tag", t.String(), "vr", vr, "uri", elem.BulkDataURI)
+		}
+
 		out = append(out, &DataElement{
 			Tag:    t,
 			VR:     string(vr),

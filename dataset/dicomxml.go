@@ -385,7 +385,12 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 				return fmt.Errorf("dataset: %s BulkData: %w", key, err)
 			}
 		}
-		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
+		// The uri is kept as DICOM JSON's BulkDataURI is, and written back
+		// while the element has no value. A uuid names a part of the message
+		// the document came in, which means nothing once it is written again.
+		elem := dataelem.NewDataElement(t, vrName, raw)
+		elem.BulkDataURI = a.BulkData.URI
+		return ds.Add(elem)
 
 	case vrName == dataelem.PN:
 		names := make([]numbered, 0, len(a.Names))

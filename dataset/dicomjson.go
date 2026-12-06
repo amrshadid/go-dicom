@@ -142,6 +142,7 @@ func (ds *Dataset) jsonItem() (*dicomjson.Item, error) {
 		value := elem.GetValue()
 		a.Value, ok = elem.Bytes()
 		a.NoBytes = !ok
+		a.BulkDataURI = elem.BulkDataURI
 		if _, isBytes := value.([]byte); !isBytes {
 			a.Encode = func(vr string) ([]byte, error) {
 				return dataelem.ValueBytes(dataelem.VR(vr), value)
@@ -325,10 +326,14 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, raw))
 	}
 	if elem.BulkDataURI != "" {
-		// The value is elsewhere. Recording an empty element keeps the tag and
-		// its VR, which is more than dropping it, and is as much as can be
-		// known without fetching.
-		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, []byte{}))
+		// The value is elsewhere. The element is recorded empty, with the
+		// reference, which the writers put back while it has no value: a data
+		// set read from metadata and written again still says where its values
+		// are. It was recorded with the tag and VR alone, and wado -metadata
+		// printed {"vr":"OB"} for every value the server held by reference.
+		empty := dataelem.NewDataElement(t, vr, []byte{})
+		empty.BulkDataURI = elem.BulkDataURI
+		return ds.AddWithContext(ctx, empty)
 	}
 	// A sequence present with no items is a sequence, not an absent value.
 	if vr == dataelem.SQ && elem.Value != nil && len(elem.Value) == 0 {

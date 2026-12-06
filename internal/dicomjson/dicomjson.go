@@ -105,6 +105,11 @@ type Attribute struct {
 	// attribute that was not read from a file, and Length how many bytes a
 	// value left in the file has.
 	Offset, Length int64
+
+	// BulkDataURI is the reference the element was read with, when its value
+	// was held elsewhere. It is written in place of a value only while the
+	// element has none: a value fetched or set since is the value.
+	BulkDataURI string
 }
 
 // bytes is what the VR rules may read of the attribute.
@@ -258,7 +263,10 @@ func convertAttribute(item *Item, a *Attribute, opts Options, outers []vr.Scope,
 		}
 	}
 	if len(raw) == 0 && !a.InFile {
-		return out, true, nil // no Value member at all, which is what empty means here
+		// No Value member at all, which is what empty means here, or the
+		// reference the value was read by (PS3.18 F.2.6).
+		out.BulkDataURI = a.BulkDataURI
+		return out, true, nil
 	}
 
 	if opts.Bulk != nil {

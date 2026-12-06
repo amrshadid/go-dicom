@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -338,11 +339,14 @@ func (c *WadoCommand) Execute(args []string) error {
 	defer cancel()
 
 	if c.metadata {
-		results, err := client.RetrieveMetadata(ctx, c.study, c.series, c.instance)
+		// What the server sent, indented. Parsed into data sets and printed
+		// again, it was this library's rendering instead, and lost what the
+		// rendering did not carry: every BulkDataURI came out as {"vr":"OB"}.
+		objects, err := client.RetrieveMetadataJSON(ctx, c.study, c.series, c.instance)
 		if err != nil {
 			return fmt.Errorf("wado: %w", err)
 		}
-		return printDICOMJSON(out, results)
+		return printRawJSON(out, objects)
 	}
 
 	output := positional[1]
@@ -661,6 +665,27 @@ func printDICOMJSON(out io.Writer, results []*dataset.Dataset) error {
 		return err
 	}
 	_, err = fmt.Fprintln(out, string(encoded))
+	return err
+}
+
+// printRawJSON prints DICOM JSON objects as one indented array, each object
+// as it was received: re-indented, never re-encoded.
+func printRawJSON(out io.Writer, objects []json.RawMessage) error {
+	var joined bytes.Buffer
+	joined.WriteByte('[')
+	for i, object := range objects {
+		if i > 0 {
+			joined.WriteByte(',')
+		}
+		joined.Write(object)
+	}
+	joined.WriteByte(']')
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, joined.Bytes(), "", "  "); err != nil {
+		return fmt.Errorf("the server's DICOM JSON is not JSON: %w", err)
+	}
+	indented.WriteByte('\n')
+	_, err := out.Write(indented.Bytes())
 	return err
 }
 
