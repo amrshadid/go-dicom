@@ -3,6 +3,7 @@ package filewriter
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -1193,6 +1194,33 @@ func (dfw *DICOMFileWriter) AddDataElements(elements []*DataElement) error {
 
 // Write writes the complete DICOM file.
 func (dfw *DICOMFileWriter) Write() error {
+	return dfw.WriteContext(context.Background())
+}
+
+// WriteContext is Write under ctx, which can end it: the writer looks at
+// ctx every 256 elements and every megabyte of value bytes, and once it is
+// done returns its error (context.Canceled or context.DeadlineExceeded),
+// with what was written so far left in the output. A ctx that cannot be
+// canceled is not looked at, and the file is written as Write writes it.
+func (dfw *DICOMFileWriter) WriteContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return err
+	}
+	dfw.writer.check = check
+	defer func() { dfw.writer.check = nil }()
+	err := dfw.write()
+	if canceled := check.Err(); canceled != nil {
+		return canceled
+	}
+	return err
+}
+
+// write is Write, under the check WriteContext set.
+func (dfw *DICOMFileWriter) write() error {
 	// Write preamble
 	if err := dfw.writer.WritePreamble(); err != nil {
 		return fmt.Errorf("failed to write preamble: %w", err)

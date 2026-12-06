@@ -27,12 +27,7 @@ var (
 // readInstance reads a whole DICOM file: its meta and its data set, pixel data
 // included.
 func readInstance(path string) (*filereader.DICOMFile, error) {
-	in, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer in.Close()
-	return filereader.ReadDICOMFile(filebase.NewFileReader(in))
+	return filereader.ReadFile(fileContext(), path, filereader.ReadOptions{})
 }
 
 // readForRewrite reads the file a command is about to change, and refuses
@@ -130,7 +125,8 @@ func writeDICOMInstance(path string, meta *filewriter.FileMetaInfo, ds *dataset.
 	w.SetFileMetaInfo(meta)
 	err = w.AddDataElements(elements)
 	if err == nil {
-		err = w.Write()
+		// Ctrl-C ends the write, and the partial file is removed below.
+		err = w.WriteContext(fileContext())
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr

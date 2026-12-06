@@ -11,7 +11,6 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
-	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -48,8 +47,6 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	// buffered, they are not a system call each.
 	buffered := bufio.NewWriterSize(w, 64<<10)
 	dfw := NewDICOMFileWriter(filebase.NewFileWriter(&streamSink{w: buffered}))
-	check := ctxcheck.New(ctx)
-	dfw.writer.check = check
 	dfw.SetFileMetaInfo(meta)
 	if opts.Source != nil {
 		dfw.SetValueSource(opts.Source, !opts.SourceBigEndian)
@@ -57,10 +54,7 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	if err := dfw.AddDataElements(elements); err != nil {
 		return err
 	}
-	if err := dfw.Write(); err != nil {
-		if canceled := check.Err(); canceled != nil {
-			return canceled
-		}
+	if err := dfw.WriteContext(ctx); err != nil {
 		return err
 	}
 	return buffered.Flush()

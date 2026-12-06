@@ -214,7 +214,9 @@ func (c *CLI) Run(args []string) error {
 		return err
 	}
 
-	return cmd.Execute(args[1:])
+	err = cmd.Execute(args[1:])
+	afterCommand()
+	return err
 }
 
 // dictionaryEnv names a list of dictionary files loaded before any command,

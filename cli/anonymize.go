@@ -352,7 +352,7 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 	})
 	err = w.AddDataElements(filewriter.ElementsFromDataset(ds))
 	if err == nil {
-		err = w.Write()
+		err = w.WriteContext(fileContext())
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
@@ -373,7 +373,7 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 // is read whole, so it fails, or not, as it always did.
 func readForAnonymizing(in *os.File, read anonymizeRead) (*filereader.DICOMFile, *dataset.Dataset, io.ReaderAt, error) {
 	if !read.whole {
-		df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(in),
+		df, err := filereader.ReadContext(fileContext(), filebase.NewFileReader(in),
 			filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: read.threshold})
 		if err == nil {
 			if ds, source, err := df.GetDatasetWithValuesIn(in); err == nil {
@@ -384,7 +384,7 @@ func readForAnonymizing(in *os.File, read anonymizeRead) (*filereader.DICOMFile,
 			return nil, nil, nil, err
 		}
 	}
-	df, err := filereader.ReadDICOMFile(filebase.NewFileReader(in))
+	df, err := filereader.ReadContext(fileContext(), filebase.NewFileReader(in), filereader.ReadOptions{})
 	if err != nil {
 		return nil, nil, nil, err
 	}

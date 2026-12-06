@@ -127,7 +127,7 @@ func writeShowJSON(out io.Writer, path string) error {
 	}
 	// The document gives bulk values by their position alone, so they are
 	// left in the file: memory follows the metadata, not the image (#274).
-	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f), filereader.ReadOptions{SkipBulkData: true})
+	df, err := filereader.ReadContext(fileContext(), filebase.NewFileReader(f), filereader.ReadOptions{SkipBulkData: true})
 	if err != nil {
 		return err
 	}

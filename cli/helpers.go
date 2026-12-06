@@ -93,7 +93,7 @@ func readDICOMElements(filename string, how listing) ([]DicomElement, error) {
 	defer file.Close()
 
 	options := filereader.ReadOptions{SkipBulkData: how.skipBulk, BulkDataThreshold: shownBytes}
-	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file), options)
+	df, err := filereader.ReadContext(fileContext(), filebase.NewFileReader(file), options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read DICOM file: %w", err)
 	}
