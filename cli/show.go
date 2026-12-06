@@ -17,6 +17,8 @@ type ShowCommand struct {
 	quiet          bool
 	json           bool
 	full           bool
+	format         string
+	long           bool
 	help           bool
 	// out is where --json writes; nil means standard output.
 	out io.Writer
@@ -46,6 +48,8 @@ func (sc *ShowCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&sc.quiet, "quiet", false, "Minimal output")
 	fs.BoolVar(&sc.json, "json", false, "Print every element as JSON with its byte offsets in the file")
 	fs.BoolVar(&sc.full, "full", false, "Print whole values in the table, where it prints the first 100 bytes")
+	fs.StringVar(&sc.format, "format", "", "Print in another tool's format: dcmdump")
+	fs.BoolVar(&sc.long, "long", false, "With -format dcmdump, print long values whole, as dcmdump's +L does")
 }
 
 // Execute runs the show command.
@@ -79,6 +83,19 @@ func (sc *ShowCommand) Execute(args []string) error {
 
 	if _, err := os.Stat(sc.filespec); os.IsNotExist(err) {
 		return fmt.Errorf("show: file not found: %s", sc.filespec)
+	}
+
+	if sc.format != "" || sc.long {
+		if sc.format != "dcmdump" {
+			return fmt.Errorf("show: -format takes dcmdump, and -long goes with it")
+		}
+		if sc.json || sc.element != "" || sc.quiet || sc.full || sc.topLevelOnly || sc.excludePrivate {
+			return fmt.Errorf("show: -format dcmdump prints the whole file; it goes with -long only")
+		}
+		if err := writeDcmdump(orStdout(sc.out), sc.filespec, sc.long); err != nil {
+			return fmt.Errorf("show: failed to read DICOM file: %v", err)
+		}
+		return nil
 	}
 
 	if sc.json {
@@ -198,9 +215,16 @@ OPTIONS:
                        Offsets count from the start of the file, except in a
                        deflated data set, where they count from the start of
                        the inflated one; "offsetsRelativeTo" says which.
+  -format dcmdump      Print in the line format of DCMTK's dcmdump,
+                       (gggg,eeee) VR [value]  # length, vm Keyword, with
+                       nested items indented and delimitation items as lines.
+                       Long values are cut as dcmdump cuts them.
+  -long                With -format dcmdump, print long values whole, as
+                       dcmdump's +L does.
 
 EXAMPLES:
   go-dicom show patient.dcm
+  go-dicom show patient.dcm -format dcmdump
   go-dicom show patient.dcm --exclude-private
   go-dicom show patient.dcm --top --quiet
   go-dicom show patient.dcm --json
