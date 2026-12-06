@@ -229,6 +229,12 @@ func objectLabel(i int, many bool) string {
 // identifiers a picture or a PDF is new in, and the UTF-8 declaration.
 func finishInstance(made *created, kind, source string, patient *dataset.Dataset, label string) (*filewriter.FileMetaInfo, error) {
 	ds := made.ds
+	// Text outside ASCII in the source, however it is held (bytes from a
+	// file, Go text from a JSON source), or in the template's bytes, is
+	// UTF-8 as this library read it, and is declared so. The flags' text is
+	// held as Go text for the writer to encode as -unencodable says, so it
+	// is not counted here.
+	needUTF8 := nonASCIIText(ds, false) || nonASCIIText(patient, true)
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
 	}
@@ -245,7 +251,7 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	if datasetText(ds, sopClassUIDTag) == "" {
 		return nil, fmt.Errorf("%s%s has no SOP Class UID, so it is no kind of instance", label, source)
 	}
-	declareUTF8IfNeeded(ds)
+	declareUTF8IfNeeded(ds, needUTF8)
 	return &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    datasetText(ds, sopClassUIDTag),
 		MediaStorageSOPInstanceUID: datasetText(ds, sopInstanceUIDTag),
@@ -415,24 +421,34 @@ func setText(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
 // template read by this library holds as bytes, when any of it is not ASCII
 // and nothing says so already. The flags' text, held as Go text, is left to
 // the writer and -unencodable.
-func declareUTF8IfNeeded(ds *dataset.Dataset) {
-	if datasetText(ds, tag.New(0x0008, 0x0005)) != "" || !nonASCIIText(ds) {
+func declareUTF8IfNeeded(ds *dataset.Dataset, nonASCII bool) {
+	if datasetText(ds, tag.New(0x0008, 0x0005)) != "" || !nonASCII {
 		return
 	}
 	setText(ds, tag.New(0x0008, 0x0005), dataelem.CS, "ISO_IR 192")
 }
 
-func nonASCIIText(ds *dataset.Dataset) bool {
+// nonASCIIText reports whether any text value of ds, in its items too, has a
+// byte outside ASCII. With onlyBytes it looks only at values held as bytes,
+// and passes over values held as Go text; otherwise it reads every way a
+// value may be held, as the other commands' readers do (#420).
+func nonASCIIText(ds *dataset.Dataset, onlyBytes bool) bool {
 	for _, elem := range ds.GetAll() {
 		if seq, ok := elem.GetValue().(*sequence.Sequence); ok {
 			for _, item := range seq.Items() {
-				if inner, ok := item.(*dataset.Dataset); ok && nonASCIIText(inner) {
+				if inner, ok := item.(*dataset.Dataset); ok && nonASCIIText(inner, onlyBytes) {
 					return true
 				}
 			}
 			continue
 		}
-		raw, ok := elem.GetValue().([]byte)
+		var raw []byte
+		var ok bool
+		if onlyBytes {
+			raw, ok = elem.GetValue().([]byte)
+		} else {
+			raw, ok = elem.Bytes()
+		}
 		if !ok || !dataelem.IsCharacterSetVR(elem.GetVR()) {
 			continue
 		}

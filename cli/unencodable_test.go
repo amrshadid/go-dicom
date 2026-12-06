@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -101,5 +103,27 @@ func TestCreateUnencodable(t *testing.T) {
 	}
 	if _, err := os.Stat(fail); err == nil {
 		t.Error("fail: a file was written")
+	}
+}
+
+// TestNonASCIITextReadsEveryHeldForm: create's character-set test counts a
+// source's text outside ASCII however the value is held (#420), and with
+// onlyBytes passes over Go text, which is the flags' text that -unencodable
+// governs.
+func TestNonASCIITextReadsEveryHeldForm(t *testing.T) {
+	for name, value := range map[string]any{
+		"bytes":    []byte("Gérard^Hôpital"),
+		"string":   "Gérard^Hôpital",
+		"[]string": []string{"Gérard^Hôpital"},
+	} {
+		ds := dataset.NewDataset()
+		_ = ds.Add(dataelem.NewDataElement(tagPatientsName, dataelem.PN, value))
+		if !nonASCIIText(ds, false) {
+			t.Errorf("%s: nonASCIIText(ds, false) = false, want true", name)
+		}
+		_, isBytes := value.([]byte)
+		if got := nonASCIIText(ds, true); got != isBytes {
+			t.Errorf("%s: nonASCIIText(ds, true) = %v, want %v", name, got, isBytes)
+		}
 	}
 }

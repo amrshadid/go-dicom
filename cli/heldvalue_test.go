@@ -61,7 +61,7 @@ func TestCommandsReadAValueHeldAsAGoValueAsTheFile(t *testing.T) {
 			}
 		}
 
-		if want, got := nonASCIIText(file), nonASCIIText(held); want != got || !want {
+		if want, got := nonASCIIText(file, false), nonASCIIText(held, false); want != got || !want {
 			t.Errorf("%s nonASCIIText: %v from the file, %v held as Go values; want true for both", name, want, got)
 		}
 
