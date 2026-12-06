@@ -27,6 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   extra dictionaries with a global, repeatable `-dict <file>` and the
   `GO_DICOM_DICT` variable. Also `FindPrivateTagVendors`, `LookupPrivateVR`
   and `RegisteredPrivate`.
+- Every generated table names the edition of the Standard it comes from
+  (2026d) in a `// DICOM edition:` line and a constant: `tag.Edition`,
+  `uid.Edition`, `anonymize.Edition`, `charset.Edition`, and
+  `tag.PrivateDictionarySource` for the private dictionary. A test fails
+  when two tables come from different editions, and `scripts/standard.sh
+  <edition>` downloads the Standard (checked against recorded SHA-256s) and
+  regenerates every table. `anonymize.SafePrivateEdition` is now generated
+  from PS3.15 Table E.3.10-1 as well.
+- `go-dicom version -v` prints the edition and the private dictionary's
+  source.
+- Character sets: ISO_IR 203 and ISO 2022 IR 203 (Latin-9) are read and
+  written, and ISO 2022 IR 159 (JIS X 0212) is written. `charset.Terms`
+  lists every defined term of PS3.3 C.12.1.1.2, and `charset.CanEncode`
+  says whether text fits the sets a data set declares.
+- `filewriter.WriteOptions` with `UnencodableText`: when text cannot be
+  written in the character set its scope declares, the writer re-declares
+  that scope ISO_IR 192 and writes all its text as UTF-8 (the default),
+  replaces each such character with "?" (`Replace`), or fails (`Fail`).
+  `create` and `modify` take `-unencodable upgrade|replace|fail`.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -41,6 +60,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   private dictionary (they said 6883), plus any registered entries.
   `FindPrivateTagVendor` gives the same answer on every call (the first
   creator in sorted order) and finds a tag in any private block.
+- The writer encodes text in the character set its scope declares. It
+  wrote the UTF-8 bytes of a Go string under whatever the declaration said,
+  so a file could declare Latin-1 and hold UTF-8.
+- `charset.EncodeString` writes "?" for a character the set cannot hold
+  under WARN (with a warning that does not include the text) and IGNORE,
+  as pydicom does, and returns an error under RAISE.
+- The encoders keep to the sets the terms name: ISO_IR 13 writes JIS X 0201
+  only (kanji need ISO 2022 IR 87), ISO 2022 IR 149 writes KS X 1001 only,
+  and ISO 2022 IR 58 writes GB2312 as EUC-CN, where it used the wider
+  GB18030 or CP949 encoders. ISO 2022 Japanese output no longer repeats an
+  escape to a set that is already active, and closes with ESC ( B only when
+  the value ends in a JIS run (PS3.5 H.3).
+- `go-dicom modify` on a file without Specific Character Set no longer
+  refuses non-ASCII text: it declares ISO_IR 192 and says so on standard
+  error. `-unencodable fail` refuses as before.
 - Every N-service of the SCU refuses a response that has the right message
   ID but another command's field.
 - `Dataset.Add` logs a retired or unknown attribute at Debug, not Warn:
