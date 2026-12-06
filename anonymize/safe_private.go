@@ -20,10 +20,6 @@ type safePrivateKey struct {
 	element byte
 }
 
-// SafePrivateEdition is the edition of the DICOM Standard that Table E.3.10-1,
-// the safe private attributes, was generated from.
-const SafePrivateEdition = "2026d"
-
 // LookupSafePrivate reports whether PS3.15 Table E.3.10-1 lists a private
 // attribute as safe to retain, and the value representation the table gives
 // it. The attribute is named as the table names it: by the group of the data
