@@ -232,10 +232,9 @@ type Condition struct {
 	// present." Their Otherwise is unused.
 	And []Condition
 	// Or are further clauses PS3.3 joins to this one with "or", any one of
-	// which holding is enough: "Required if Referenced Image Sequence
-	// (0008,1140) is present or Referenced Instance Sequence (0008,114A) is
-	// present." A condition has And or Or, not both. Their Otherwise is
-	// unused.
+	// which holding is enough: "Required if Field of View Rotation
+	// (0018,7032) or Field of View Horizontal Flip (0018,7034) is present."
+	// A condition has And or Or, not both. Their Otherwise is unused.
 	Or []Condition
 }
 

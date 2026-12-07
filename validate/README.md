@@ -41,8 +41,8 @@ broken_ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3
 
 ## Conditions
 
-A condition PS3.3 states in one of a few fixed sentence forms, naming one
-attribute by its tag, is generated as data (`Condition`) and evaluated:
+A condition PS3.3 states in one of a few fixed sentence forms, naming
+attributes by their tags, is generated as data (`Condition`) and evaluated:
 
 | Form | Example (PS3.3 2026d) |
 |---|---|
@@ -50,89 +50,55 @@ attribute by its tag, is generated as data (`Condition`) and evaluated:
 | `IsAbsent` | Required if Pixel Data Provider URL (0028,7FE0) is not present. |
 | `HasValue` | Required if Multi-energy CT Acquisition (0018,9361) is YES. / Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. |
 | `IsPresentWithValue` | Required if Partial View (0028,1350) is present with a Value of YES. |
+| `IsNotValue` | ... is not TILED_FULL. |
+| `HasValueOtherThan` | ... equals other than NONE. |
+| `IsGreaterThan` | Required if Number of Frames is greater than 1. / ... is present and has a non-zero value. |
+| `IsNotEmpty` | ... is present and has a Value. |
+| `IncludesValue` | Frame Increment Pointer (0028,0009) points to Frame Time (0018,1063). |
+| `ContainsCode` | ... contains an Item with the value (392012008, SCT, "Optical Coherence Tomography Scanner"). |
+| `IsFirstItem` | Required for first Item of Control Point Sequence, or if ... changes. |
+| `IsPairedStructure` | Laterality: the body part examined is a paired structure (PS3.16 Tables L-1, L-5). |
+| `RecordedOnlyHere` | Required if cardiac synchronization was applied. |
 
-each optionally followed by "May be present otherwise." (`Otherwise`). An
-attribute or module whose condition holds and that is absent is an error, and
-so is one present where its condition does not hold and PS3.3 does not say it
-may be present otherwise (PS3.5 7.4.2, 7.4.4; PS3.3 A.1.3.2).
-
-The generator reads a condition so only when the whole of what the
-description says about presence is that one sentence. A sentence that matches
-a form in part ("has a Value greater than 1"), two tests joined, a condition
-another sentence qualifies, or a name that does not agree with its tag, is
-prose. The numbers, from the tables generated from PS3.3 2026d:
-
-| | Conditions | IsPresent | IsAbsent | HasValue | IsPresentWithValue | Prose |
-|---|---|---|---|---|---|---|
-| Type 1C and 2C attributes | 1681 | 99 | 67 | 402 | 12 | 1101 |
-| Conditional modules | 316 | 0 | 0 | 23 | 2 | 291 |
-
-`scripts/iod-tables.py` prints them on standard error, with why each prose
-condition was not read.
-
-## Conditions
-
-A condition PS3.3 states in one of a few fixed sentence forms, naming one
-attribute by its tag, is generated as data (`Condition`) and evaluated:
-
-| Form | Example (PS3.3 2026d) |
-|---|---|
-| `IsPresent` | Required if Extended Offset Table (7FE0,0001) is present. |
-| `IsAbsent` | Required if Pixel Data Provider URL (0028,7FE0) is not present. |
-| `HasValue` | Required if Multi-energy CT Acquisition (0018,9361) is YES. / Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. |
-| `IsPresentWithValue` | Required if Partial View (0028,1350) is present with a Value of YES. |
-
-each optionally followed by "May be present otherwise." (`Otherwise`). An
-attribute or module whose condition holds and that is absent is an error, and
-so is one present where its condition does not hold and PS3.3 does not say it
-may be present otherwise (PS3.5 7.4.2, 7.4.4; PS3.3 A.1.3.2).
+Clauses join with "and" (`And`) or "or" (`Or`), one may be about an
+attribute "of this Frame" (`InFrame`), and each condition may be followed by
+"May be present otherwise." (`Otherwise`). An attribute or module whose
+condition holds and that is absent is an error, and so is one present where
+its condition does not hold and PS3.3 does not say it may be present
+otherwise (PS3.5 7.4.2, 7.4.4; PS3.3 A.1.3.2). The last two forms are read
+by hand, each with its section, in `conditions_manual.go`; a
+`RecordedOnlyHere` condition holds when what it is for is there, so its
+presence and its absence are both right.
 
 The generator reads a condition so only when the whole of what the
-description says about presence is that one sentence. A sentence that matches
-a form in part ("has a Value greater than 1"), two tests joined, a condition
-another sentence qualifies, or a name that does not agree with its tag, is
-prose. The numbers, from the tables generated from PS3.3 2026d:
+description says about presence is in these forms; the rest is prose, and
+reported as not checked. The numbers, from PS3.3 2026d
+(`go-dicom validate -coverage` prints them):
 
-| | Conditions | IsPresent | IsAbsent | HasValue | IsPresentWithValue | Prose |
-|---|---|---|---|---|---|---|
-| Type 1C and 2C attributes | 1867 | 104 | 73 | 455 | 13 | 1222 |
-| Conditional modules | 316 | 0 | 0 | 23 | 2 | 291 |
-| Conditional Functional Group Macros | 171 | 2 | 0 | 43 | 0 | 126 |
+| | Conditions | Read as data | of them `RecordedOnlyHere` | Prose |
+|---|---|---|---|---|
+| Type 1C and 2C attributes | 1891 | 1254 (66%) | 95 | 637 |
+| Conditional modules | 323 | 232 (72%) | 188 | 91 |
+| Conditional Functional Group Macros | 171 | 107 (63%) | 32 | 64 |
 
-`scripts/iod-tables.py` prints them on standard error, with why each prose
-condition was not read.
+`scripts/iod-tables.py` prints them by form on standard error, with why each
+prose condition was not read.
 
-## Conditions
+A Conditional or User Option module is present when an attribute of it that
+no Mandatory module of the IOD names is in the data set. A row saying "This
+type definition shall override the definition in the" other module
+(`OverridesType`, SC Equipment's Modality, PS3.3 C.8.6.1) sets the
+attribute's Type in that IOD.
 
-A condition PS3.3 states in one of a few fixed sentence forms, naming one
-attribute by its tag, is generated as data (`Condition`) and evaluated:
+## Beyond the module tables
 
-| Form | Example (PS3.3 2026d) |
-|---|---|
-| `IsPresent` | Required if Extended Offset Table (7FE0,0001) is present. |
-| `IsAbsent` | Required if Pixel Data Provider URL (0028,7FE0) is not present. |
-| `HasValue` | Required if Multi-energy CT Acquisition (0018,9361) is YES. / Image Type (0008,0008) Value 1 is ORIGINAL or MIXED. |
-| `IsPresentWithValue` | Required if Partial View (0028,1350) is present with a Value of YES. |
-
-each optionally followed by "May be present otherwise." (`Otherwise`). An
-attribute or module whose condition holds and that is absent is an error, and
-so is one present where its condition does not hold and PS3.3 does not say it
-may be present otherwise (PS3.5 7.4.2, 7.4.4; PS3.3 A.1.3.2).
-
-The generator reads a condition so only when the whole of what the
-description says about presence is that one sentence. A sentence that matches
-a form in part ("has a Value greater than 1"), two tests joined, a condition
-another sentence qualifies, or a name that does not agree with its tag, is
-prose. The numbers, from the tables generated from PS3.3 2026d:
-
-| | Conditions | IsPresent | IsAbsent | HasValue | IsPresentWithValue | Prose |
-|---|---|---|---|---|---|---|
-| Type 1C and 2C attributes | 1867 | 104 | 73 | 455 | 13 | 1222 |
-| Conditional modules | 316 | 0 | 0 | 23 | 2 | 291 |
-| Conditional Functional Group Macros | 171 | 2 | 0 | 43 | 0 | 126 |
-
-`scripts/iod-tables.py` prints them on standard error, with why each prose
-condition was not read.
+`DatasetWithOptions` also checks, unless `Options` leaves them out: value
+representations (PS3.5 6.2), codes against the context group PS3.3 names
+(PS3.16), rules between attributes (Bits Allocated, Bits Stored and High
+Bit; Samples per Pixel for the Photometric Interpretation; the length of
+native Pixel Data; the Basic Offset Table; the File Meta Information against
+the data set; one UID for two things; SR evidence), and retired attributes.
+`Options.NotInIOD` reports attributes no module of the IOD names.
 
 ## API Reference
 
@@ -164,7 +130,7 @@ type FunctionalGroup struct { Macro, Table string; Usage Usage; Condition string
 type ModuleUsage struct { Module, Table string; Usage Usage; Condition string; When *Condition }
 type Table struct { Name, Section string; Rows []Row }
 type Row struct { Depth int; Include string; Tag, Mask uint32; Name string; Type AttributeType; Condition string; When *Condition; ... }
-type Condition struct { Test ConditionTest; Tag uint32; Value int; Values []string; Otherwise bool }
+type Condition struct { Test ConditionTest; Tag uint32; InFrame bool; Value int; Values []string; Otherwise bool; And, Or []Condition }
 ```
 
 ## What is not checked
@@ -173,10 +139,11 @@ A condition in prose is not evaluated: a Conditional module and an absent
 Type 1C or 2C attribute whose condition is prose, and a macro included under
 a condition, are each reported as `NotChecked`, with the condition, never
 passed. So is a condition in a sequence item that names an attribute outside
-the item, and one testing "a Value" of an attribute holding several. Also
-reported as not checked: the functional
-groups of Enhanced MR Color Image, whose Functional Group Macros table is
-another IOD's, and SR content nested deeper than twelve levels.
+the item. Also reported as not checked: the functional groups of Enhanced MR
+Color Image, whose Functional Group Macros table is another IOD's, and SR
+content nested deeper than twelve levels. Not checked at all: Private
+Creator elements, LUT Data against its descriptor, the instances a reference
+names, the root of a UID, and the File Meta Information beyond its UIDs.
 
 ## Functional groups
 
@@ -195,9 +162,7 @@ Sequences are checked against it:
 ```
 $ go-dicom validate no_plane_position_f2.dcm
   error       Plane Position (Patient) (functional group): Usage M: absent from 1 of the 2 per-frame items (frame 2 first) and from the shared item; the macro is required [...; PS3.3 A.38.1 Table A.38-2]
-``` Not checked at all: context groups (PS3.16), rules between
-attributes, the form of values (see `valuerep`), and attributes the IOD does
-not name.
+```
 
 ## Regenerating the tables
 

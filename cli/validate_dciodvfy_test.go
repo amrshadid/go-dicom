@@ -272,7 +272,8 @@ var parityVerdicts = map[string]bool{
 // loadParityExceptions reads exceptions.txt: tab-separated fields, file
 // pattern, path pattern, class, severity, side (ours or theirs, which tool
 // alone reports it), verdict and reason. Patterns are path.Match patterns;
-// "*" in the path matches any path.
+// a file pattern of "*" matches any file, at any depth, and "*" in the path
+// matches any path.
 func loadParityExceptions(t *testing.T) []*parityException {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "dciodvfy", "exceptions.txt"))
@@ -310,7 +311,7 @@ func matchParity(exceptions []*parityException, file, side string, k parityKey) 
 		if e.side != side || e.class != k.Class && e.class != "*" || e.severity != k.Severity && e.severity != "*" {
 			continue
 		}
-		if ok, _ := path.Match(e.file, file); !ok {
+		if ok, _ := path.Match(e.file, file); !ok && e.file != "*" {
 			continue
 		}
 		if e.path != "*" {

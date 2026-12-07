@@ -1,1 +1,42 @@
 # Disagreements with dciodvfy, explained. See TestValidateAgreesWithDciodvfy.
+#
+# Fields, tab-separated: file pattern, path pattern, class, severity, side
+# (which tool alone reports it), verdict, reason. Verdicts: ours-wrong (left
+# to fix), theirs-wrong (cites the standard), policy (both defensible),
+# not-modeled (a rule validate does not check yet). A file pattern of "*"
+# matches any file.
+
+# Conditions.
+*	(0020,0060)	type	error	theirs	policy	Laterality is required "if the body part examined is a paired structure" (PS3.3 C.7.3.1); with neither Body Part Examined nor Anatomic Region Sequence there is no body part to look up in PS3.16 Table L-5, so validate neither requires nor forbids it, where dciodvfy requires it, or forbids it when present and empty
+*	(0020,0020)	type	error	theirs	not-modeled	Patient Orientation is required "if image does not require Image Orientation (Patient) and Image Position (Patient)" (PS3.3 C.7.6.1): prose that depends on the IOD, not read as data
+pydicom/waveform_ecg.dcm	(5400,0100)\[*\] (0018,1068)	type	error	theirs	theirs-wrong	Multiplex Group Time Offset is "Required if Acquisition Time Synchronized (0018,1800) Value is Y; may be present otherwise" (PS3.3 C.10.9.1): present when the condition does not hold is allowed
+pydicom/dicomdirtests/77654033/CR*/*	(0028,0034)	consistency	error	theirs	not-modeled	Pixel Aspect Ratio "shall not be present" with Imager Pixel Spacing: a compound prose condition of Image Pixel (PS3.3 C.7.6.3) not read as data
+pydicom/dicomdirtests/77654033/CR*/*	(0018,0010)	type	error	ours	policy	Contrast/Bolus is present through its Type 3 attributes (0018,1041) and (0018,1044), so its Type 2 Contrast/Bolus Agent is required (PS3.3 C.7.6.4); dciodvfy takes the module as absent
+pydicom/rtdose_rle_1frame.dcm	(0028,0008)	type	error	ours	policy	Multi-frame is present through Frame Increment Pointer, so its Type 1 Number of Frames is required (PS3.3 C.7.6.6); dciodvfy takes the module as absent
+pydicom/liver*_1frame.dcm	(5200,9230)	items	error	theirs	policy	Number of Frames is absent, which validate reports as the Type 1 attribute missing; dciodvfy compares the item count with it
+
+# Values.
+*	(0008,0008)	value	error	theirs	policy	PS3.3 C.8.2.1.1.1 gives Defined Terms for Value 3 of Image Type in CT Images but does not say it shall be present (C.7.6.1.1.2 asks only Values 1 and 2); dciodvfy requires it
+pydicom/SC_*.dcm	(0028,0004)	enumerated	error	theirs	theirs-wrong	Photometric Interpretation lists Defined Terms, YBR_FULL and YBR_FULL_422 among them (PS3.3 C.7.6.3.1.2), and the SC Image IOD has no constraint on the pixel data format (A.8.1); dciodvfy holds it to Enumerated Values
+pydicom/SC_rgb_*2frame.dcm	(0028,0008)	enumerated	error	theirs	policy	Number of Frames is not an attribute of the SC Image IOD (PS3.3 A.8.1), which validate reports as not in the IOD; dciodvfy checks it against an Enumerated Value of its own
+pydicom/SC_ybr_full_422_uncompressed.dcm	(7FE0,0010)	consistency	error	theirs	theirs-wrong	native YBR_FULL_422 holds two of every three samples (PS3.3 C.7.6.3.1.2): 100 x 100 x 2 = 20000 bytes is the right length, not 30000
+repo/dataset/testdata/lut/presentation_lut_inverse.dcm	(2050,0020)	enumerated	error	theirs	policy	Presentation LUT Shape is not in the IOD's modules, where validate does not check its values; dciodvfy holds it to the Enumerated Values of another module
+repo/dataset/testdata/lut/voi_lut_signed.dcm	(0028,3010)\[*\] (0028,3002)	enumerated	error	theirs	not-modeled	the third value of LUT Descriptor "shall be 8 or 16 bits" in an image IOD (PS3.3 C.11.2.1.1): prose, not an Enumerated Values list
+repo/dataset/testdata/lut/*.dcm	(0028,3010)\[*\] (0028,3006)	other	error	theirs	not-modeled	LUT Data length against LUT Descriptor (PS3.3 C.11.2.1.1) is not checked
+repo/dataset/testdata/lut/*.dcm	(0028,3000)\[*\] (0028,3006)	other	error	theirs	not-modeled	LUT Data values against the bits of LUT Descriptor (PS3.3 C.11.1.1) are not checked
+
+# References between attributes.
+repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	that a Referenced Series Sequence references instances (PS3.3 C.7.6.1) is not checked
+*	(0040,A730)\[*\] (0008,1199)\[*\] (0008,1160)	consistency	error	theirs	not-modeled	Referenced Frame Number for a SOP Class that is not multi-frame (PS3.3 C.17.2.1) is not checked: it needs the multi-frame classes of PS3.4
+
+# UIDs.
+pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3.5 9.1 (a component is "0" or does not start with "0"); dciodvfy rejects a UID of zero components only, and validate checks the syntax
+pydicom/rt*.dcm	*	vr	error	theirs	not-modeled	that a UID's root is an allocated ISO or Joint ISO/ITU-T arc needs the OID registry, which validate does not hold
+repo/cli/testdata/diff/repeats/*.dcm	(0002,0012)	type	error	theirs	not-modeled	the File Meta Information of PS3.10 Table 7.1-1 is checked for its UIDs (PS3.10 7.1), not yet for every Type 1 element
+
+# Private data elements.
+pydicom/dicomdirtests/77654033/CT2/*	(3109,*)	private	error	theirs	not-modeled	Private Creator elements (PS3.5 7.8.1) are not checked
+
+# Reading.
+*	*	read	error	theirs	policy	the reader is lenient: it reads what dciodvfy refuses (implicit VR in an explicit VR file, out of order or repeated elements, truncated files), logs it, and validate checks the data set it read
+repo/cli/testdata/diff/repeats/charset-*.dcm	(0010,0010)	type	error	theirs	policy	Patient's Name is in the file twice, out of order; the reader keeps it, and dciodvfy stops at the order error and misses it
