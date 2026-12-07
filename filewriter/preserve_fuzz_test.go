@@ -3,8 +3,10 @@ package filewriter_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -31,11 +33,21 @@ func paddedToEven(d dataset.Difference) bool {
 // writes conformant, so that the second read is of a different structure: an
 // element the first read could not give a VR (an implicit element in an
 // explicit VR data set, or a tag the dictionary lacks), whose text the
-// second read decodes as it was not; and the ISO_IR 192 declaration the
-// reader adds over text it decoded from a guess.
+// second read decodes as it was not; an implicit element in an explicit VR
+// data set whose dictionary entry offers a choice ("US or SS"), which the
+// first read holds as the entry and the writer states as the one VR the data
+// set settles it to (dataset.ResolveVR, PS3.5 6.2), with the same bytes; and
+// the ISO_IR 192 declaration the reader adds over text it decoded from a
+// guess.
 func repaired(d dataset.Difference) bool {
 	if d.A != nil && d.A.GetVR() == "" {
 		return true
+	}
+	if d.A != nil && d.B != nil && dataelem.OffersVRChoice(string(d.A.GetVR())) &&
+		slices.Contains(dataelem.VRChoices(string(d.A.GetVR())), string(d.B.GetVR())) {
+		a, okA := d.A.Bytes()
+		b, okB := d.B.Bytes()
+		return okA && okB && bytes.Equal(a, b)
 	}
 	return d.Kind == dataset.DiffAdded && d.Tag == tag.New(0x0008, 0x0005)
 }
