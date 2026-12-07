@@ -75,8 +75,9 @@ type MultiplexGroup struct {
 	GroupUID          string // (003A,0310) Multiplex Group UID
 	SamplingFrequency float64
 	NumberOfSamples   int
-	// TimeOffset is (0018,1068), seconds from the synchronization time to the
-	// first sample; TriggerTimeOffset is (0018,1069).
+	// TimeOffset is (0018,1068), milliseconds from the synchronization time to
+	// the first sample; TriggerTimeOffset is (0018,1069), milliseconds from
+	// the trigger to the first sample (PS3.3 C.10.9.1).
 	TimeOffset            *float64
 	TriggerTimeOffset     *float64
 	TriggerSamplePosition *uint32 // (0018,106E)
