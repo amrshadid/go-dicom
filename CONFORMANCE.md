@@ -1965,7 +1965,8 @@ falls back to the default.
 **Dummies (D).** A non-empty value valid for the VR (`anonymize.DummyValue`):
 `ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and
 `19000101000000` for DA, TM and DT, `DEIDENTIFIED` for AE, `0` for numbers,
-zero bytes for OB, OW and UN; a UID gets the new UID its original maps to. A
+zero bytes for OB, OW and UN; a UID gets the new UID its original maps to; an
+attribute that held no value stays empty, as there was nothing to hide. A
 sequence whose code is D keeps its items, and every value in them gets its
 dummy (PS3.15 Table E.1-1a: for a sequence "the action is applicable to the
 Sequence and all of its contents").
@@ -2056,7 +2057,12 @@ policy.
 
 These claims are checked by an oracle written from the standard's own XML
 (PS3.15 Table E.1-1, read independently of the generated table) against every
-option combination, and by comparing shifted dates with pydicom `deid`.
+option combination; by comparing shifted dates with pydicom `deid`; and, in
+continuous integration, by running the Basic Profile, pydicom `deid` 0.4.13
+and `dicom-anonymizer` 2.1.0 on pydicom's test files and comparing what each
+did to every attribute at every depth. Every difference must be one listed
+with its reason (the tools' own recipes, the choices each resolves, the
+overlay group removed whole here, D on an empty value), or the check fails.
 
 ---
 

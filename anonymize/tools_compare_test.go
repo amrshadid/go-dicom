@@ -18,6 +18,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/validate"
 )
 
 // held is what one attribute of a data set holds, at any depth: a value's
@@ -112,7 +113,11 @@ type toolDifference struct {
 	// nested is true for an attribute inside a sequence.
 	nested bool
 	// wasEmpty is true when the attribute held no value before.
-	wasEmpty     bool
+	wasEmpty bool
+	// value is what the attribute held before, and sop the file's SOP
+	// Class UID, for an entry that accepts a value only of a kind.
+	value        []byte
+	sop          string
 	ours, theirs string
 }
 
@@ -148,6 +153,7 @@ func compared(path string, t tag.Tag) bool {
 // differently is not listed: what was done to the sequence says it.
 func differences(tool, file string, before, ours, theirs map[string]held) []toolDifference {
 	differ := map[string]toolDifference{}
+	sop := strings.Trim(string(before["(0008,0016)"].value), " \x00")
 	for _, m := range []map[string]held{before, ours, theirs} {
 		for p, h := range m {
 			if _, seen := differ[p]; seen || !compared(p, h.tag) {
@@ -163,7 +169,7 @@ func differences(tool, file string, before, ours, theirs map[string]held) []tool
 			top, _ := tagAt(p[:11])
 			differ[p] = toolDifference{tool: tool, file: file, path: p, tag: h.tag, vr: h.vr, top: top,
 				nested: len(p) > 11, wasEmpty: h.items <= 0 && len(bytes.Trim(h.value, " \x00")) == 0,
-				ours: o, theirs: th}
+				value: h.value, sop: sop, ours: o, theirs: th}
 		}
 	}
 	var out []toolDifference
@@ -345,6 +351,39 @@ func inOverlayGroup(t tag.Tag) bool {
 // inDSequence reports whether the difference is inside one of the
 // sequences whose Basic Profile code is D or a choice this package resolves
 // to D: their items are kept and every value in them is given a dummy.
+// holdsListedTerms is true when every value the attribute held is a term
+// PS3.3 lists for it at its place in the file's IOD, the only code strings
+// this package keeps inside a sequence D applies to. A kept code string
+// that is not one is not explained by that entry, and fails.
+func holdsListedTerms(d toolDifference) bool {
+	var path []tag.Tag
+	for _, seg := range strings.Split(d.path, ".") {
+		if i := strings.IndexByte(seg, '['); i >= 0 {
+			seg = seg[:i]
+		}
+		t, ok := tagAt(seg)
+		if !ok {
+			return false
+		}
+		path = append(path, t)
+	}
+	terms, ok := validate.LookupAttributeTerms(d.sop, path)
+	if !ok {
+		return false
+	}
+	held := false
+	for _, v := range strings.Split(string(d.value), `\`) {
+		if v = strings.Trim(v, " \x00"); v == "" {
+			continue
+		}
+		if !terms.Contains(v) {
+			return false
+		}
+		held = true
+	}
+	return held
+}
+
 func inDSequence(d toolDifference) bool {
 	return d.nested && codeIn(d.top, "D", "X/D", "X/Z/D", "Z/D")
 }
@@ -489,7 +528,11 @@ var expectedToolDifferences = []expectedDifference{
 			"and the institution of an RT beam as they were.",
 	},
 	{
-		tool: "dicom-anonymizer", match: func(d toolDifference) bool { return d.nested && codeIn(d.top, "X/Z/U*") },
+		tool: "dicom-anonymizer", match: func(d toolDifference) bool {
+			// Kept only where the table names nothing for the attribute
+			// itself: one the table names, kept, is a leak and fails.
+			return d.nested && codeIn(d.top, "X/Z/U*") && (d.ours == didUID || basicCode(d.tag) == "")
+		},
 		ours: keptOrUID, theirs: []string{didEmpty},
 		reason: "X/Z/U* is \"X unless Z or replacement of contained instance UIDs (U) is required\". This " +
 			"package resolves it to U*: the sequence is kept and the instance UIDs in it replaced. " +
@@ -509,7 +552,7 @@ var expectedToolDifferences = []expectedDifference{
 			"removing it. Its own defect.",
 	},
 	{
-		tool: "dicom-anonymizer", match: func(d toolDifference) bool { return inDSequence(d) && d.vr == "CS" },
+		tool: "dicom-anonymizer", match: func(d toolDifference) bool { return inDSequence(d) && d.vr == "CS" && holdsListedTerms(d) },
 		ours: leftAlone, theirs: []string{didReplace},
 		reason: "Inside a sequence whose code is D, this package keeps a CS that holds one of the terms the " +
 			"standard lists for it (Value Type, Relationship Type, Continuity Of Content), so that the " +
