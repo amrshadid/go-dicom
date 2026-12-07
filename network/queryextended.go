@@ -117,17 +117,31 @@ var (
 // that answers the Query/Retrieve SOP classes: a C-FIND class with what find
 // supports of what was proposed, a C-MOVE or C-GET class with what retrieve
 // supports. Any other class is not answered.
+//
+// The answer is as long as the proposal, and no longer than the fields it
+// knows: an acceptor offered a single byte returns a single byte (PS3.4
+// C.5.1.1), since a requestor of the first editions expects no more, and the
+// fields a shorter answer leaves out are 0.
 func AnswerQueryRetrieveNegotiation(find QueryExtendedNegotiation,
 	retrieve RetrieveExtendedNegotiation) func(sopClassUID string, proposed []byte) ([]byte, bool) {
 	return func(sopClassUID string, proposed []byte) ([]byte, bool) {
 		switch {
 		case queryRetrieveFindClasses[sopClassUID]:
-			return find.Agreed(DecodeQueryExtendedNegotiation(proposed)).Encode(), true
+			return asLongAs(find.Agreed(DecodeQueryExtendedNegotiation(proposed)).Encode(), proposed), true
 		case queryRetrieveRetrieveClasses[sopClassUID]:
-			return retrieve.Agreed(DecodeRetrieveExtendedNegotiation(proposed)).Encode(), true
+			return asLongAs(retrieve.Agreed(DecodeRetrieveExtendedNegotiation(proposed)).Encode(), proposed), true
 		}
 		return nil, false
 	}
+}
+
+// asLongAs cuts an answer to the length of the proposal, keeping at least
+// one byte.
+func asLongAs(answer, proposed []byte) []byte {
+	if n := max(len(proposed), 1); n < len(answer) {
+		return answer[:n]
+	}
+	return answer
 }
 
 func flag(b bool) byte {
