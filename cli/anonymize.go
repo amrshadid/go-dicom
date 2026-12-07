@@ -1,7 +1,8 @@
 package cli
 
 import (
-	"encoding/json"
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -26,6 +28,9 @@ import (
 type AnonymizeCommand struct {
 	profile       string
 	uidMap        string
+	seedUIDMap    string
+	uids          string
+	keyFile       string
 	redact        redaction
 	detect        bool
 	allowBurnedIn bool
@@ -99,6 +104,9 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&ac.help, "help", false, "Show help for this command")
 	fs.StringVar(&ac.profile, "profile", "basic", "Profile: "+profileNames())
 	fs.StringVar(&ac.uidMap, "uid-map", "", "Write the original-to-new UID mapping to this file as JSON")
+	fs.StringVar(&ac.seedUIDMap, "seed-uid-map", "", "Start from the UID mapping in this file, as -uid-map writes it")
+	fs.StringVar(&ac.uids, "uids", "random", "New UIDs: random (kept in a map for the run) or keyed (derived from -key-file)")
+	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed: at least 16 bytes, raw or as hex")
 	fs.Var(&ac.redact, "redact", "Fill the rectangle x,y,width,height with black in every frame (repeatable), or auto for what a detector finds")
 	fs.BoolVar(&ac.detect, "detect", false, "Print the regions in which a detector finds text in one file, and write nothing")
 	fs.BoolVar(&ac.allowBurnedIn, "allow-burned-in", false, "Write images that may hold burned-in text without -redact")
@@ -139,9 +147,17 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 		return fmt.Errorf("anonymize: %w", err)
 	}
 
+	// Before anything is written: a key or map that cannot be used stops the
+	// run, rather than leaving some files with UIDs the next run will not
+	// give again.
+	uids, uidMap, err := ac.uidMapper()
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+
 	// One Anonymizer for the whole run: its UID mapping is what keeps the
 	// instances of a study in one study once their UIDs are replaced.
-	anonymizer, err := anonymize.New(anonymize.Config{Options: options})
+	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids})
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
@@ -167,7 +183,7 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 	}
 
 	if ac.uidMap != "" {
-		if err := writeUIDMap(ac.uidMap, anonymizer.GetUIDMapping()); err != nil {
+		if err := writeUIDMap(ac.uidMap, uidMap); err != nil {
 			return fmt.Errorf("anonymize: %w", err)
 		}
 	}
@@ -428,12 +444,86 @@ func sameFile(a, b string) bool {
 
 // writeUIDMap writes the mapping readable by its owner alone: it is the link
 // from the de-identified data back to the original.
-func writeUIDMap(path string, mapping map[string]string) error {
-	data, err := json.MarshalIndent(mapping, "", "  ")
-	if err != nil {
+func writeUIDMap(path string, mapping *anonymize.UIDMap) error {
+	var data bytes.Buffer
+	if err := mapping.Save(&data); err != nil {
 		return err
 	}
-	return atomicfile.WriteFile(path, append(data, '\n'), 0o600)
+	return atomicfile.WriteFile(path, data.Bytes(), 0o600)
+}
+
+// uidMapper returns the mapper -uids, -key-file and -seed-uid-map ask for,
+// and the map it keeps, which is nil for keyed UIDs.
+//
+// Keyed UIDs keep no map: the key gives every UID again, so there is none
+// to write with -uid-map or to start from with -seed-uid-map, and either
+// flag with -uids keyed is refused rather than ignored. A -key-file without
+// -uids keyed is refused too, so that nobody believes a run keyed that was
+// not.
+func (ac *AnonymizeCommand) uidMapper() (anonymize.UIDMapper, *anonymize.UIDMap, error) {
+	switch ac.uids {
+	case "random":
+		if ac.keyFile != "" {
+			return nil, nil, errors.New("-key-file is used by -uids keyed; add -uids keyed, or leave the key out")
+		}
+		m := anonymize.NewRandomUIDMap()
+		if ac.seedUIDMap != "" {
+			f, err := os.Open(ac.seedUIDMap)
+			if err != nil {
+				return nil, nil, fmt.Errorf("-seed-uid-map: %w", err)
+			}
+			defer f.Close()
+			if err := m.Load(f); err != nil {
+				return nil, nil, fmt.Errorf("-seed-uid-map %s: %w", ac.seedUIDMap, err)
+			}
+		}
+		return m, m, nil
+	case "keyed":
+		if ac.keyFile == "" {
+			return nil, nil, errors.New("-uids keyed derives the UIDs from a secret key: give it with -key-file")
+		}
+		if ac.uidMap != "" {
+			return nil, nil, errors.New("-uids keyed keeps no UID map for -uid-map to write: the key gives every UID again")
+		}
+		if ac.seedUIDMap != "" {
+			return nil, nil, errors.New("-uids keyed derives every UID from the key: -seed-uid-map cannot be used with it")
+		}
+		key, err := readKeyFile(ac.keyFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		m, err := anonymize.NewKeyedUIDs(key)
+		if err != nil {
+			return nil, nil, fmt.Errorf("-key-file %s: %w", ac.keyFile, err)
+		}
+		return m, nil, nil
+	}
+	return nil, nil, fmt.Errorf("-uids %q: it is random or keyed", ac.uids)
+}
+
+// readKeyFile reads a secret key: the file's bytes, or, when its content
+// less surrounding white space is an even number of hexadecimal digits, the
+// bytes they spell. On a system with Unix permissions a file the group or
+// others can read is refused: the key links known UIDs to their
+// replacements, as a UID map does.
+func readKeyFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("-key-file: %w", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0 {
+		return nil, fmt.Errorf("-key-file %s is readable by others (mode %v); make it readable by its owner alone, for example with chmod 600", path, info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("-key-file: %w", err)
+	}
+	if text := strings.TrimSpace(string(data)); text != "" {
+		if key, err := hex.DecodeString(text); err == nil {
+			return key, nil
+		}
+	}
+	return data, nil
 }
 
 func (ac *AnonymizeCommand) showHelp() {
@@ -456,9 +546,27 @@ OPTIONS:
                        retain-device-identity, retain-institution-identity,
                        retain-uids, retain-safe-private
                      Each option applies its whole column of Table E.1-1.
+  -uids random       Give each original UID a new random one, kept in a map
+                     for the run (the default).
+  -uids keyed        Derive each new UID from the original and a secret key
+                     (HMAC-SHA256, as a version 8 UUID under 2.25): the same
+                     key gives the same UIDs in every run and on every
+                     machine, so a study de-identified in parts stays one
+                     study, with no map to keep. Needs -key-file.
+  -key-file <file>   The key for -uids keyed: at least 16 bytes, as the
+                     file's raw bytes or as hexadecimal text. The file must
+                     be readable by its owner alone. Anyone with the key can
+                     link a known UID to its replacement: keep it as you
+                     would the map, apart from the output.
   -uid-map <file>    Write the original-to-new UID mapping as JSON. It links
                      the output back to the patient: keep it apart from the
-                     output, or do not write it.
+                     output, or do not write it. Not with -uids keyed.
+  -seed-uid-map <file>
+                     Start from a mapping -uid-map wrote, so the UIDs an
+                     earlier run gave are given again. It may be the
+                     -uid-map file itself: it is read first, and written
+                     with this run's UIDs added at the end. Not with
+                     -uids keyed.
   -redact x,y,w,h    Fill a rectangle with black in every frame of every
                      image, counted in pixels from the top left. Repeat it
                      for more rectangles. Sets Burned In Annotation to NO and
@@ -505,6 +613,8 @@ EXAMPLES:
   go-dicom anonymize scan.dcm clean.dcm
   go-dicom anonymize study/ clean-study/
   go-dicom anonymize -profile retain-dates study/ clean-study/
+  go-dicom anonymize -uids keyed -key-file site.key study/ clean-study/
+  go-dicom anonymize -seed-uid-map uids.json -uid-map uids.json more/ clean-more/
   go-dicom anonymize -redact 0,0,640,40 ultrasound.dcm clean.dcm
   go-dicom anonymize -detect ultrasound.dcm
   go-dicom anonymize -redact auto ultrasound.dcm clean.dcm
