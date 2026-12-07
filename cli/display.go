@@ -181,7 +181,7 @@ func (s *displayScope) shown(e *filereader.DataElementValue) []byte {
 	length := min(valueBytes(e), shownBytes)
 	// A value of UN, or of no known VR, was left in the file for being long,
 	// and is printed when it reads as text. Bulk binary is never printed.
-	if s.whole && !bulkVRs[s.vr(e)] {
+	if s.whole && !isBulkVR(s.vr(e)) {
 		length = valueBytes(e)
 	}
 	start := make([]byte, length)

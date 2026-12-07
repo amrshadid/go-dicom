@@ -191,9 +191,11 @@ func formatValue(vr string, value []byte, maxLen int) string {
 	return formatValueIn(vr, value, maxLen, nil)
 }
 
-// bulkVRs are the VRs whose values are bytes, words and floats in bulk. The
-// table gives their length and nothing of them.
-var bulkVRs = map[string]bool{"OB": true, "OW": true, "OF": true, "OD": true, "OL": true, "OV": true}
+// isBulkVR reports whether a VR is one whose values are bytes, words and
+// floats in bulk: the binary VRs (internal/vr), but not UN. A value of UN is
+// often a line of text a writer did not know the VR of, so show prints it when
+// it reads as text and gives its length only when it does not.
+func isBulkVR(vr string) bool { return vrfacts.IsBinary(vr) && vr != "UN" }
 
 // display is the element's value as show prints it. With a limit it is all
 // of a short value, and the start of a long one with how long it is. With
@@ -203,7 +205,7 @@ func (e DicomElement) display(limit int) string {
 		return ""
 	}
 	if limit <= 0 {
-		if bulkVRs[strings.TrimSpace(e.VR)] {
+		if isBulkVR(strings.TrimSpace(e.VR)) {
 			return fmt.Sprintf("<%d bytes>", e.Length)
 		}
 		return formatValueRawIn(e.VR, e.Value, e.Encodings)
@@ -267,7 +269,7 @@ func formatValueRawIn(vr string, value []byte, encodings []string) string {
 	vr = strings.TrimSpace(vr)
 
 	// Bytes are counted, never printed.
-	if bulkVRs[vr] {
+	if isBulkVR(vr) {
 		return fmt.Sprintf("<%d bytes>", len(value))
 	}
 	if text, _, ok := formatNumbers(vr, value); ok {

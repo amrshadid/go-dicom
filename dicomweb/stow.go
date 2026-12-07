@@ -317,36 +317,29 @@ func items(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
 	return out
 }
 
-// text reads a text value without its padding.
+// text reads a text value without its padding, through
+// dataelem.DataElement.Text, so a value held as bytes, a string or a list of
+// strings reads alike.
 func text(ds *dataset.Dataset, t tag.Tag) string {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return ""
 	}
-	switch v := elem.GetValue().(type) {
-	case []byte:
-		return strings.TrimRight(string(v), " \x00")
-	case string:
-		return strings.TrimRight(v, " \x00")
-	}
-	return ""
+	s, _ := elem.Text()
+	return s
 }
 
-// number reads an unsigned short, however a JSON-built data set holds it.
+// number reads an unsigned short, however a JSON-built data set holds it. It
+// stays beside text and does not read through DataElement.Bytes: a data set
+// built from a JSON response holds a US as a json.Number or a decimal string,
+// which ValueBytes does not parse as a number, so Bytes would read it as bytes
+// of text. The bytes of a file and a Go number are read as they are held.
 func number(ds *dataset.Dataset, t tag.Tag) uint16 {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return 0
 	}
 	switch v := elem.GetValue().(type) {
-	case []byte:
-		if len(v) >= 2 {
-			return binary.LittleEndian.Uint16(v)
-		}
-	case uint16:
-		return v
-	case int:
-		return uint16(v)
 	case json.Number:
 		n, _ := strconv.ParseUint(v.String(), 10, 16)
 		return uint16(n)
@@ -354,7 +347,11 @@ func number(ds *dataset.Dataset, t tag.Tag) uint16 {
 		n, _ := strconv.ParseUint(strings.TrimSpace(v), 10, 16)
 		return uint16(n)
 	}
-	return 0
+	b, ok := elem.Bytes()
+	if !ok || len(b) < 2 {
+		return 0
+	}
+	return binary.LittleEndian.Uint16(b)
 }
 
 // encodeFile writes a data set as a DICOM Part 10 file.

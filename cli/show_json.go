@@ -13,6 +13,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -278,14 +279,15 @@ func displayValue(vr string, raw []byte, encodings []string) (text string, vm in
 		// empty string. For bulk binary nothing is shown, as when it holds
 		// bytes: a reader told that such a VR never has a value should not
 		// meet one because the element happens to be empty.
-		return "", 0, !bulkVRs[vr] && vr != "UN"
+		return "", 0, !vrfacts.IsBinary(vr)
 	}
 	if text, vm, ok := formatNumbers(vr, raw); ok {
 		return text, vm, true
 	}
-	switch vr {
-	case "OB", "OW", "OF", "OD", "OL", "OV", "UN":
+	if vrfacts.IsBinary(vr) {
 		return "", 1, false
+	}
+	switch vr {
 	case "":
 		// Nobody knows what this is: the file states no VR and the
 		// dictionary has none. It is shown when it reads as text, which is

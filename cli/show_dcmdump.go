@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -280,11 +281,9 @@ func (p *dcmdumpPrinter) read(offset, length int64) []byte {
 // dcmdumpIsBinary reports the VRs that hold one value, however long: dcmdump
 // counts them as 1 even when empty.
 func dcmdumpIsBinary(vr string) bool {
-	switch vr {
-	case "OB", "OW", "OF", "OD", "OL", "OV", "UN", "??":
-		return true
-	}
-	return false
+	// "??" is what dcmdump prints for a VR that is not known; it counts such a
+	// value as one, which is not a VR the library has.
+	return vrfacts.IsBinary(vr) || vr == "??"
 }
 
 // value is the text dcmdump prints for a value and the number of values it
