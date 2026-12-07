@@ -11,7 +11,7 @@ Notification, each as an SCU (in Go and with `mppsscu`, `upsscu`,
 | Service | SOP class | Messages | SCU | SCP |
 |---|---|---|---|---|
 | MPPS | `1.2.840.10008.3.1.2.3.3` | N-CREATE, N-SET | `SCU.CreateMPPS`, `SetMPPS`; `mppsscu` | `MPPSHandler` |
-| UPS Push, Pull, Watch, Event | `1.2.840.10008.5.1.4.34.6.{1,3,2,4}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler` |
+| UPS Push, Pull, Watch, Event, Query | `1.2.840.10008.5.1.4.34.6.{1,3,2,4,5}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT, C-FIND | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler`, `UPSService` |
 | Instance Availability Notification | `1.2.840.10008.5.1.4.33` | N-CREATE | `SCU.NotifyInstanceAvailability`; `ianscu` | `InstanceAvailabilityReceiver` |
 | Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`, `CommitAndWait`, `CommitmentWaiter`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
 
@@ -139,15 +139,27 @@ stateDiagram-v2
 ```
 
 [`UPSHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSHandler)
-answers N-CREATE, N-SET, N-GET and N-ACTION over a
-[`UPSStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSStore),
-which you supply (three methods: `FindUPS`, `CreateUPS`, `UpdateUPS`).
-A request to cancel is passed to `OnCancelRequested`: the performer decides,
-with its own state change.
+answers N-CREATE, N-SET, N-GET and N-ACTION, and C-FIND on UPS Pull, Watch
+and Query, over a
+[`UPSStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSStore)
+(three methods: `FindUPS`, `CreateUPS`, `UpdateUPS`).
+[`NewUPSMemoryStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewUPSMemoryStore)
+keeps steps in memory, and
+[`NewUPSFileStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewUPSFileStore)
+one JSON file per step in a directory, so they outlive the process. Your own
+store is searched when it also lists its steps (`UPSQueryStore`) or matches a
+query itself (`UPSMatcher`, for a database). A request to cancel is passed to
+`OnCancelRequested`: the performer decides, with its own state change.
+
+The rules (the transitions, the Transaction UID lock, the subscriptions)
+live in
+[`UPSService`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSService),
+which knows no transport. Set `UPSHandler.Service` to share one service with
+another transport; left nil, the handler builds it from its own fields.
 
 ```go
 ups := &network.UPSHandler{
-	Store:         &memoryUPS{steps: map[string]*network.UPSStep{}}, // a map behind a mutex
+	Store:         network.NewUPSMemoryStore(),
 	Subscriptions: network.NewUPSMemorySubscriptions(),
 	OnStateChange: func(ctx context.Context, step *network.UPSStep, from, to network.UPSState) {
 		log.Printf("UPS %s: %s -> %s", step.SOPInstanceUID, from, to)
@@ -166,6 +178,7 @@ upsServer, err := network.StartServer(ctx, network.SCPConfig{
 		network.VerificationSOPClassUID,
 		network.UnifiedProcedureStepPushUID, network.UnifiedProcedureStepPullUID,
 		network.UnifiedProcedureStepWatchUID, network.UnifiedProcedureStepEventUID,
+		network.UnifiedProcedureStepQueryUID,
 	},
 }, ups)
 if err != nil {
@@ -177,6 +190,10 @@ ups.Notifier = upsServer // events to subscribers on associations it opens
 
 - **`Subscriptions`** enables UPS Watch (subscribe, unsubscribe, suspend);
   without it those N-ACTIONs are refused.
+- **C-FIND** matches the query's keys against each step, with its state as
+  it is now, and answers with the keys asked for (PS3.4 CC.2.8, the Worklist
+  Search Method). The Transaction UID is never matched or returned, and a
+  query with no keys finds nothing (CC.2.8.3.1). A C-CANCEL stops the search.
 - **`Notifier`** delivers N-EVENT-REPORTs. A `*Server` delivers each on a new
   association to the subscriber's AE title, resolved through
   `CommitmentRequestors` or `ResolveCommitmentRequestor`. A failure to
