@@ -254,6 +254,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
+- Clean Structured Content decides each content item of Content,
+  Acquisition Context, Specimen Preparation and Waveform Annotation
+  Sequences, at any depth, by its concept name and value type from PS3.15
+  Table E.3.4-1: items marked X are removed with their subtree (Accession
+  Number TEXT, for one), D items get a dummy of their value type, option
+  columns are honoured. A TEXT item the table does not list goes through
+  the text cleaner (`CLEANED` by default) where its Text Value was emptied,
+  which left an empty Type 1C value; an unlisted UIDREF is kept under
+  Retain UIDs.
 - Clean Graphics keeps Graphic Annotation Sequence, with its Unformatted
   Text Values cleaned (`CLEANED` by default) and its geometry kept, where
   it was emptied; Curve Data is removed; an overlay is kept, with its
