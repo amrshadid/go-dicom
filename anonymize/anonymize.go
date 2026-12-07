@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -286,9 +287,7 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		ds.Remove(t)
 
 	case ActionEmpty:
-		if err := ds.SetValue(t, []byte{}); err != nil {
-			return fmt.Errorf("setting empty value for %s: %w", t.String(), err)
-		}
+		return a.setEmpty(ds, t)
 
 	case ActionReplace:
 		replacement := a.getReplacementValue(t)
@@ -328,10 +327,7 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		}
 
 	case ActionDummy:
-		replacement := a.getDummyValue(t)
-		if err := ds.SetValue(t, []byte(replacement)); err != nil {
-			return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)
-		}
+		return a.applyDummy(ds, t)
 
 	default:
 		return fmt.Errorf("unknown action %d for tag %s", action, t.String())
@@ -352,21 +348,41 @@ func (a *Anonymizer) getReplacementValue(t tag.Tag) string {
 	}
 }
 
-// getDummyValue returns a default dummy value for a tag based on its VR.
-func (a *Anonymizer) getDummyValue(t tag.Tag) string {
-	vr := t.GetVR()
-	switch vr {
-	case "DA":
-		return "19000101"
-	case "TM":
-		return "000000"
-	case "DT":
-		return "19000101000000"
-	case "PN":
-		return "ANONYMOUS"
-	default:
-		return ""
+// applyDummy writes the D code (PS3.15 E.1.1): a non-zero length value of the
+// element's VR from [DummyValue], and for a UID the new UID its original maps
+// to, as the U code gives. An element with no value stays empty: the file had
+// none to hide, and a value would be one it never held. The VR is the
+// element's own, which a tag the dictionary gives two VRs (US or SS) resolves.
+func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag) error {
+	elem, exists := ds.Get(t)
+	if !exists {
+		return a.setEmpty(ds, t)
 	}
+	raw, _ := elem.Bytes()
+	if len(strings.Trim(string(raw), "\x00 ")) == 0 {
+		return a.setEmpty(ds, t)
+	}
+	vr := elem.GetVR()
+	if vr == dataelem.UI {
+		return a.applyAction(ds, t, ActionUID)
+	}
+	value := DummyValue(vr)
+	if value == nil {
+		// A VR with no dummy (a number, a tag, a sequence): empty, as before.
+		return a.setEmpty(ds, t)
+	}
+	if err := ds.SetValue(t, value); err != nil {
+		return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)
+	}
+	return nil
+}
+
+// setEmpty gives the element a zero length value.
+func (a *Anonymizer) setEmpty(ds *dataset.Dataset, t tag.Tag) error {
+	if err := ds.SetValue(t, []byte{}); err != nil {
+		return fmt.Errorf("setting empty value for %s: %w", t.String(), err)
+	}
+	return nil
 }
 
 // generateAnonymousID generates a random anonymous patient ID.
