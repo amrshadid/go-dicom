@@ -76,6 +76,68 @@ var recordedOnlyHere = []string{
 	"Required if a Performed Procedure Step SOP Class was involved in the creation of this Series.",
 	"Required if the right eye is measured.",
 	"Required if the left eye is measured.",
+
+	// Attributes whose condition is a choice or a fact of the acquisition
+	// that no other attribute records: the attribute being there is the
+	// record. Each names its section; one table may use it several times.
+	"Required if needed to fully specify the orientation of the Patient with respect to gravity.",                                 // 10.12
+	"Required if needed to fully specify the orientation of the patient with respect to gravity.",                                 // C.8.4.6, C.8.19.2
+	"Required if needed to fully specify the View.",                                                                               // 10.20, C.8.4.11
+	"Required if this differs from the natural interpretation.",                                                                   // C.8.12.5, C.8.17.3
+	"Required if a related Performed Procedure Protocol SOP Instance was created.",                                                // 10.41
+	"Required if Presentation State is created together with the images.",                                                         // 10.42
+	"Required if acquisition equipment inserts padding.",                                                                          // C.10.9
+	"Required if presentation controls are to be applied to the image or image Frame before rendering in the Structured Display.", // C.11.17
+	"Required if synchronized display is specified between Image Boxes.",                                                          // C.11.17
+	"Required if the geometry of this input is to be used as the geometry for the blending operation.",                            // C.11.33
+	"Required if application level confidentiality is needed and certain recipients are allowed to decrypt all or portions " +
+		"of the Encrypted Attributes Data Set.", // C.12.1
+	"Required if this document includes content from other documents.",                                       // C.17.2
+	"Required if this document is stored with different SOP Instance UIDs in one or more other Studies.",     // C.17.2
+	"Required if pertinent evidence from other Requested Procedures needs to be recorded.",                   // C.17.2
+	"Required if deformation is performed.",                                                                  // C.20.3
+	"Required if a matrix transformation is to be applied prior to deformation.",                             // C.20.3
+	"Required if matrix transformation is to be performed after application of the deformation.",             // C.20.3
+	"Required if the assessor used comparison SOP Instances.",                                                // C.33.1
+	"Required if dose is calculated at a point.",                                                             // C.36.11
+	"Required if the Meterset to dose mapping is defined.",                                                   // C.36.11
+	"Required if expected values are calculated for in-vivo measurement for this RT Radiation SOP Instance.", // C.36.11
+	"Required if a fraction pattern has been defined.",                                                       // C.36.2.1.1
+	"Required if beam shall be limited.",                                                                     // C.36.2.2.6
+	"Required if the Frame is related to a specific Fraction.",                                               // C.36.2.4.11
+	"Required if the image was acquired while therapeutic radiation was applied.",                            // C.36.2.4.8, C.36.27
+	"Required if additional RT Accessory Devices are to be used during patient position acquisition.",        // C.36.29
+	"Required if this RT Physician Intent replaces a previous version.",                                      // C.36.5
+	"Required if the Dosimetric Objective applies to a specific anatomy.",                                    // C.36.6
+	"Required if a high-pass filter is used.",                                                                // C.39.7
+	"Required if a low-pass filter is used.",                                                                 // C.39.7
+	"Required if pixel padding is to be defined as a range rather than a single Value.",                      // C.7.6.3
+	"Required if treatment technique requires a dose that would normally require overriding of treatment machine safety " +
+		"controls.", // C.8.8.14, C.8.8.21
+	"Required if there are multiple devices in the treatment delivery device that can trigger the beam hold.", // C.8.8.21
+	"Required if required by law or regulations.",                                                             // C.8.13.5.2
+	"Required if segmentation is used to select the en face data volume or surface.",                          // C.8.17.14
+	"Required if detector binning was applied to the projection images.",                                      // C.8.21.3.4
+	"Required if secondary positioner was used during acquisition.",                                           // C.8.21.3.4
+	"Required if the transducer position and/or orientation relative to the volume is not constant.",          // C.8.24.2
+	"Required if one or more intervals was excluded.",                                                         // C.8.24.5
+	"Required if near point refraction is done.",                                                              // C.8.25.11
+	"Required if intermediate point refraction is done.",                                                      // C.8.25.11
+	"Required if the device calculated intraocular lens power for the right eye.",                             // C.8.25.16
+	"Required if the device calculated intraocular lens power for the left eye.",                              // C.8.25.16
+	"Required if astigmatic correction or astigmatism is measured.",                                           // C.8.25.6.1
+	"Required if the right lens is measured.",                                                                 // C.8.25.8
+	"Required if the left lens is measured.",                                                                  // C.8.25.8
+	"Required if Add Near is measured in the lens.",                                                           // C.8.25.8.1
+	"Required if Add intermediate is measured in the lens.",                                                   // C.8.25.8.1
+	"Required if rotational catheter is used.",                                                                // C.8.27.5
+	"Required if Ophthalmic Photography Reference Image available.",                                           // C.8.28.2
+	"Required if a quality rating value exists for the corneal topography map.",                               // C.8.30.3
+	"Required if a normative data base was used.",                                                             // C.8.30.3
+	"Required if X-Ray source can be moved in the coronal anatomical plane.",                                  // C.8.31.2
+	"Required if the X-Ray source can be moved in the sagittal anatomical plane.",                             // C.8.31.2
+	"Required if the detector can be moved in the row direction.",                                             // C.8.31.3
+	"Required if the detector can be moved in the column direction.",                                          // C.8.31.3
 }
 
 // manualConditions are prose conditions that can be decided from the data

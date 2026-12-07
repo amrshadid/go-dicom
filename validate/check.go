@@ -905,12 +905,14 @@ func (c *checker) evaluate(ds *dataset.Dataset, cond *Condition, siblings map[ui
 	}
 	// Clauses joined by "and": one that does not hold decides it, even when
 	// another cannot be decided; it holds only when every one is known to.
+	// A clause may be several joined by "or" itself (any of several codes),
+	// so each is decided as a condition.
 	holds, known, why = c.evaluateClause(ds, cond, siblings)
 	for i := range cond.And {
 		if known && !holds {
 			return false, true, ""
 		}
-		h, k, w := c.evaluateClause(ds, &cond.And[i], siblings)
+		h, k, w := c.evaluate(ds, &cond.And[i], siblings)
 		switch {
 		case k && !h:
 			return false, true, ""
@@ -926,7 +928,7 @@ func (c *checker) evaluate(ds *dataset.Dataset, cond *Condition, siblings map[ui
 		if known && holds {
 			return true, true, ""
 		}
-		h, k, w := c.evaluateClause(ds, &cond.Or[i], siblings)
+		h, k, w := c.evaluate(ds, &cond.Or[i], siblings)
 		switch {
 		case k && h:
 			return true, true, ""

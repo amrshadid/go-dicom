@@ -417,7 +417,7 @@ func TestAConditionThatIsNotOfARecognizedFormStaysProse(t *testing.T) {
 	for _, c := range []struct{ table, name string }{
 		{"C.12-1", "Query/Retrieve View"},                 // about the world, not the data set
 		{"C.7-1", "Patient Species Description"},          // two tests joined
-		{"C.8-38", "Reported Values Origin"},              // "Value 3 of Image Type": not the form "Image Type Value 3"
+		{"C.8-3", "Rescale Type"},                         // a condition on its own value
 		{"C.21.2-1", "Fiducial Identifier Code Sequence"}, // names Identifier (0070,0310), which the tables call another name
 	} {
 		table, ok := validate.LookupTable(c.table)

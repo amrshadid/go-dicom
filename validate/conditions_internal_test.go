@@ -63,6 +63,13 @@ func TestEachConditionTestDecides(t *testing.T) {
 		{"or: absent or empty", Condition{Test: IsPresent, Tag: 0x00280008, Or: []Condition{{Test: IsNotEmpty, Tag: 0x3010001B}}}, false, true},
 		{"or: absent or prose", Condition{Test: IsPresent, Tag: 0x00280008, Or: []Condition{{Test: 0, Tag: 0x3010001B}}}, false, false},
 		{"recorded here, absent", Condition{Test: RecordedOnlyHere, Tag: 0x00280008}, false, true},
+		// A clause of "and" that is itself several joined by "or".
+		{"and: 2, and another code or the OCT code", Condition{Test: IsNotEmpty, Tag: 0x300A00D0, And: []Condition{
+			{Test: ContainsCode, Tag: 0x00220015, Values: []string{"1", "SCT"},
+				Or: []Condition{{Test: ContainsCode, Tag: 0x00220015, Values: []string{"392012008", "SCT"}}}}}}, true, true},
+		{"and: 2, and another code or a third", Condition{Test: IsNotEmpty, Tag: 0x300A00D0, And: []Condition{
+			{Test: ContainsCode, Tag: 0x00220015, Values: []string{"1", "SCT"},
+				Or: []Condition{{Test: ContainsCode, Tag: 0x00220015, Values: []string{"2", "SCT"}}}}}}, false, true},
 	}
 	for _, k := range cases {
 		holds, known, _ := c.evaluate(ds, &k.cond, nil)

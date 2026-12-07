@@ -234,7 +234,9 @@ type Condition struct {
 	// Or are further clauses PS3.3 joins to this one with "or", any one of
 	// which holding is enough: "Required if Field of View Rotation
 	// (0018,7032) or Field of View Horizontal Flip (0018,7034) is present."
-	// A condition has And or Or, not both. Their Otherwise is unused.
+	// A condition has And or Or, not both. Their Otherwise is unused. A
+	// clause of And may have Or of its own: "Required if A is present and
+	// B contains an Item of Coded Entry Value (x) or (y)".
 	Or []Condition
 }
 
