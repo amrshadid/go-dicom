@@ -388,6 +388,14 @@ func GenerateReportSummary(report *StructuredReport) string {
 // ========== Advanced SR Code System ==========
 
 // SRCode represents a coded concept in a Structured Report.
+//
+// It is the builder API's own code type, from before there was one Code
+// (the alias of codes.Code, PS3.3 Table 8.8-1), and it is not an alias of it
+// because it differs: it has a PrivateScheme field, its String is the form
+// "Code(value, scheme, meaning)", and its Hash and Equals treat the retired
+// scheme designator SRT as SCT. An alias would drop the field and change those
+// methods, which is not source compatible. Code converts to and from it in
+// one place each, SRCodeFrom and (*SRCode).Code; new code uses Code.
 type SRCode struct {
 	Value            string
 	SchemeDesignator string
@@ -424,20 +432,33 @@ var CodeSchemes = SRCodeSchemes{
 
 // NewSRCode creates a new coded concept.
 func NewSRCode(value, schemeDesignator, meaning string) *SRCode {
-	return &SRCode{
-		Value:            value,
-		SchemeDesignator: schemeDesignator,
-		Meaning:          meaning,
-	}
+	return SRCodeFrom(Code{Value: value, SchemeDesignator: schemeDesignator, Meaning: meaning})
 }
 
 // NewSRCodeWithVersion creates a new coded concept with scheme version.
 func NewSRCodeWithVersion(value, schemeDesignator, meaning, schemeVersion string) *SRCode {
+	return SRCodeFrom(Code{Value: value, SchemeDesignator: schemeDesignator, SchemeVersion: schemeVersion, Meaning: meaning})
+}
+
+// SRCodeFrom returns the SRCode of a Code: the four attributes of the Code
+// Sequence item, and PrivateScheme false.
+func SRCodeFrom(c Code) *SRCode {
 	return &SRCode{
-		Value:            value,
-		SchemeDesignator: schemeDesignator,
-		Meaning:          meaning,
-		SchemeVersion:    schemeVersion,
+		Value:            c.Value,
+		SchemeDesignator: c.SchemeDesignator,
+		Meaning:          c.Meaning,
+		SchemeVersion:    c.SchemeVersion,
+	}
+}
+
+// Code returns the four attributes of the Code Sequence item the SRCode
+// stands for. PrivateScheme, which Code has no field for, is not carried.
+func (sc *SRCode) Code() Code {
+	return Code{
+		Value:            sc.Value,
+		SchemeDesignator: sc.SchemeDesignator,
+		SchemeVersion:    sc.SchemeVersion,
+		Meaning:          sc.Meaning,
 	}
 }
 

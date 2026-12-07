@@ -204,7 +204,7 @@ func newWaveformDocument(file, sopClass string, groups []*waveforms.MultiplexGro
 }
 
 func waveformCode(c waveforms.Code) *srCode {
-	return &srCode{Value: c.Value, Scheme: c.SchemeDesignator, SchemeVersion: c.SchemeVersion, Meaning: c.Meaning}
+	return newSRCode(c)
 }
 
 // writeText prints the groups and their channels for a person.

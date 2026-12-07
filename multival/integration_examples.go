@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 )
 
 // DICOM VR Constructors
@@ -222,18 +224,21 @@ func (dmv *DatasetMultiValue) GetDICOMString() string {
 // GetConstructorForVR returns the appropriate constructor for a DICOM VR type.
 // This function can be expanded as more VRs are needed.
 func GetConstructorForVR(vr string) func(interface{}) interface{} {
-	switch vr {
-	case "DS", "FD", "FL":
+	switch {
+	case vr == "DS" || vrfacts.IsFloatingPoint(vr):
 		return DSConstructor
-	case "IS", "US", "UL", "SL", "SS":
+	case vr == "IS" || (vrfacts.IsBinaryNumber(vr) && vrfacts.ValueSize(vr) <= 4):
+		// An int holds every value of a 2 or 4 byte number. SV and UV (8 bytes)
+		// may not, and ISConstructor reads an out of range one as 0, so they
+		// stay with the strings.
 		return ISConstructor
-	case "CS":
+	case vr == "CS":
 		return CSConstructor
-	case "LO":
+	case vr == "LO":
 		return LOConstructor
-	case "SH":
+	case vr == "SH":
 		return SHConstructor
-	case "ST", "LT", "UT", "PN":
+	case vr == "PN" || vrfacts.IsSingleValued(vr):
 		return STConstructor
 	default:
 		return StringConstructor

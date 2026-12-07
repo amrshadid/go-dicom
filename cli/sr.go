@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -170,7 +171,11 @@ type srTemplate struct {
 	Resource string `json:"resource,omitempty"`
 }
 
-// srCode is a coded concept.
+// srCode is a coded concept as the JSON output of sr and waveform writes it.
+// It is not codes.Code, which has no JSON form and would write the key
+// "SchemeDesignator" where this writes "scheme"; newSRCode makes one from it,
+// and the output of the commands is fixed by these tags (the extension that
+// reads it relies on them).
 type srCode struct {
 	Value         string `json:"value"`
 	Scheme        string `json:"scheme"`
@@ -346,7 +351,7 @@ func readSRVerifiers(ds *dataset.Dataset) []srVerifier {
 			Name:           dsString(item, tag.New(0x0040, 0xA075)),
 			Organization:   dsString(item, tag.New(0x0040, 0xA027)),
 			DateTime:       dsString(item, tag.New(0x0040, 0xA030)),
-			Identification: convertSRCode(srCodeOf(item, tag.New(0x0040, 0xA088))),
+			Identification: convertSRCode(sr.ReadCode(item, tag.New(0x0040, 0xA088))),
 		})
 	}
 	return out
@@ -415,7 +420,7 @@ func buildSRNode(item *sr.ContentItem, position string) srNode {
 	case sr.ValueTypeCode:
 		n.Code = convertSRCode(item.Code)
 	case sr.ValueTypeNum:
-		num := &srNumeric{Qualifier: convertSRCode(srCodeOf(ds, tag.New(0x0040, 0xA301)))}
+		num := &srNumeric{Qualifier: convertSRCode(sr.ReadCode(ds, tag.New(0x0040, 0xA301)))}
 		if item.Measurement != nil {
 			num.Value = item.Measurement.Value
 			num.Units = convertSRCode(item.Measurement.Units)
@@ -452,21 +457,13 @@ func convertSRCode(c *sr.Code) *srCode {
 	if c == nil {
 		return nil
 	}
-	return &srCode{Value: c.Value, Scheme: c.SchemeDesignator, SchemeVersion: c.SchemeVersion, Meaning: c.Meaning}
+	return newSRCode(*c)
 }
 
-// srCodeOf reads a code from a one-item code sequence of an item.
-func srCodeOf(ds *dataset.Dataset, t tag.Tag) *sr.Code {
-	item := dsFirst(ds, t)
-	if item == nil {
-		return nil
-	}
-	return &sr.Code{
-		Value:            dsString(item, tag.New(0x0008, 0x0100)),
-		SchemeDesignator: dsString(item, tag.New(0x0008, 0x0102)),
-		SchemeVersion:    dsString(item, tag.New(0x0008, 0x0103)),
-		Meaning:          dsString(item, tag.New(0x0008, 0x0104)),
-	}
+// newSRCode is the one conversion of a code to its JSON form: sr and waveform
+// both use it.
+func newSRCode(c codes.Code) *srCode {
+	return &srCode{Value: c.Value, Scheme: c.SchemeDesignator, SchemeVersion: c.SchemeVersion, Meaning: c.Meaning}
 }
 
 // readSRReference reads the Referenced SOP Sequence of an IMAGE, WAVEFORM or

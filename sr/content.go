@@ -400,6 +400,11 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 	return ds, nil
 }
 
+// ReadCode reads the coded concept of the Code Sequence attribute t of ds, from
+// the first item of the sequence, and nil when there is none. It is the one
+// reader of a code of a report: the sr command line uses it too.
+func ReadCode(ds *dataset.Dataset, t tag.Tag) *Code { return readCode(ds, t) }
+
 // readCode reads a coded concept from a sequence that holds one item.
 func readCode(ds *dataset.Dataset, t tag.Tag) *Code {
 	item := firstItem(ds, t)
