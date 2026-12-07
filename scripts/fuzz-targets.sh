@@ -18,11 +18,14 @@ if [ -n "$shard" ] && { [ -z "$shards" ] || [ "$shard" -ge "$shards" ]; }; then
   exit 2
 fi
 
-# Only the directories with a fuzz target are asked, so the other packages'
-# tests are not compiled to be listed.
-dirs=$(grep -rl --include='*_test.go' '^func Fuzz' . | xargs -n1 dirname | sort -u)
-for dir in $dirs; do
-  pkg=$(go list "$dir")
+# Only the packages with a fuzz target are asked, so the other packages'
+# tests are not compiled to be listed. The packages come from go list, which
+# leaves out what the go tool leaves out (testdata, and directories starting
+# with "." or "_", such as other checkouts kept inside this one).
+for line in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}={{.Dir}}{{end}}' ./...); do
+  pkg=${line%%=*}
+  dir=${line#*=}
+  grep -qs '^func Fuzz' "$dir"/*_test.go || continue
   for target in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
     if [ -n "$shard" ]; then
       hash=$(printf '%s %s' "$pkg" "$target" | cksum | cut -d' ' -f1)
