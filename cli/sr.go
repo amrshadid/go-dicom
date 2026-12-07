@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -433,13 +431,13 @@ func buildSRNode(item *sr.ContentItem, position string) srNode {
 	case sr.ValueTypePName:
 		n.PersonName = ptr(item.PersonName)
 	case sr.ValueTypeComposite, sr.ValueTypeImage, sr.ValueTypeWaveform:
-		n.Reference = readSRReference(ds, item.ValueType)
+		n.Reference = srReferenceOf(item)
 	case sr.ValueTypeSCoord:
-		n.Spatial = readSRSCoord(ds, 2)
+		n.Spatial = srSCoordOf(item.SCoord)
 	case sr.ValueTypeSCoord3D:
-		n.Spatial = readSRSCoord(ds, 3)
+		n.Spatial = srSCoord3DOf(item.SCoord3D)
 	case sr.ValueTypeTCoord:
-		n.Temporal = readSRTCoord(ds)
+		n.Temporal = srTCoordOf(item.TCoord)
 	case sr.ValueTypeContainer:
 		n.Continuity = item.ContinuityOfContent
 	}
@@ -466,96 +464,85 @@ func newSRCode(c codes.Code) *srCode {
 	return &srCode{Value: c.Value, Scheme: c.SchemeDesignator, SchemeVersion: c.SchemeVersion, Meaning: c.Meaning}
 }
 
-// readSRReference reads the Referenced SOP Sequence of an IMAGE, WAVEFORM or
-// COMPOSITE item.
-func readSRReference(ds *dataset.Dataset, valueType string) *srReference {
-	ref := dsFirst(ds, tag.New(0x0008, 0x1199))
-	if ref == nil {
+// srReferenceOf is the instance an IMAGE, WAVEFORM or COMPOSITE item points at,
+// from what the sr package read of it: its frames, segments and presentation
+// state are those of an image, and its channels those of a waveform.
+func srReferenceOf(item *sr.ContentItem) *srReference {
+	if item.Reference == nil {
 		return nil
 	}
-	return readSRReferenceItem(ref, valueType, true)
-}
-
-// readSRReferenceItem reads one referenced instance. Its frames, segments and
-// presentation state are those of an image, and its channels those of a
-// waveform: what an item carries depends on its value type, and an attribute
-// of another is not read as this one's.
-func readSRReferenceItem(ref *dataset.Dataset, valueType string, nested bool) *srReference {
 	out := &srReference{
-		SOPClassUID:    dsString(ref, tag.New(0x0008, 0x1150)),
-		SOPInstanceUID: dsString(ref, tag.New(0x0008, 0x1155)),
+		SOPClassUID:    item.Reference.SOPClassUID,
+		SOPInstanceUID: item.Reference.SOPInstanceUID,
 	}
 	out.SOPClassName = srClassName(out.SOPClassUID)
-	if valueType == sr.ValueTypeImage {
-		for _, s := range strings.Split(dsString(ref, tag.New(0x0008, 0x1160)), `\`) {
-			if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
-				out.Frames = append(out.Frames, n)
-			}
-		}
-		for _, v := range dsUint16s(ref, tag.New(0x0062, 0x000B)) {
-			out.Segments = append(out.Segments, int(v))
-		}
-		if nested {
-			if ps := dsFirst(ref, tag.New(0x0008, 0x1199)); ps != nil {
-				out.PresentationState = readSRReferenceItem(ps, "", false)
-			}
-			for _, mapping := range dsItems(ref, tag.New(0x0008, 0x114B)) {
-				out.ValueMappings = append(out.ValueMappings, readSRInstance(mapping))
-			}
+	d := item.ReferenceDetails
+	if d == nil {
+		return out
+	}
+	out.Frames = d.Frames
+	out.Segments = d.Segments
+	out.Channels = d.Channels
+	if ps := d.PresentationState; ps != nil {
+		out.PresentationState = &srReference{
+			SOPClassUID:    ps.SOPClassUID,
+			SOPClassName:   srClassName(ps.SOPClassUID),
+			SOPInstanceUID: ps.SOPInstanceUID,
 		}
 	}
-	if valueType == sr.ValueTypeWaveform {
-		values := dsUint16s(ref, tag.New(0x0040, 0xA0B0))
-		for i := 0; i+1 < len(values); i += 2 {
-			out.Channels = append(out.Channels, [2]int{int(values[i]), int(values[i+1])})
-		}
+	for _, m := range d.RealWorldValueMappings {
+		out.ValueMappings = append(out.ValueMappings, srInstance{
+			SOPClassUID:    m.SOPClassUID,
+			SOPClassName:   srClassName(m.SOPClassUID),
+			SOPInstanceUID: m.SOPInstanceUID,
+		})
 	}
 	return out
 }
 
-// readSRSCoord reads the Graphic Type and Graphic Data of an SCOORD or
-// SCOORD3D item, whose data are float pairs or triples.
-func readSRSCoord(ds *dataset.Dataset, dimensions int) *srSCoord {
+// srSCoordOf is the shape of an SCOORD item as the command prints it.
+func srSCoordOf(c *sr.SpatialCoords) *srSCoord {
+	if c == nil {
+		return nil
+	}
 	out := &srSCoord{
-		GraphicType:               dsString(ds, tag.New(0x0070, 0x0023)),
-		FrameOfReferenceUID:       dsString(ds, tag.New(0x3006, 0x0024)),
-		PixelOriginInterpretation: dsString(ds, tag.New(0x0048, 0x0301)),
+		GraphicType:               c.GraphicType,
+		PixelOriginInterpretation: c.PixelOriginInterpretation,
 		Points:                    [][]float64{},
 	}
-	data := dsFloat32s(ds, tag.New(0x0070, 0x0022))
-	for i := 0; i+dimensions <= len(data); i += dimensions {
-		point := make([]float64, dimensions)
-		for d := range point {
-			point[d] = float64(data[i+d])
-		}
-		out.Points = append(out.Points, point)
+	for _, p := range c.Points {
+		out.Points = append(out.Points, []float64{float64(p[0]), float64(p[1])})
 	}
 	return out
 }
 
-// readSRTCoord reads the Temporal Range Type and what it covers.
-func readSRTCoord(ds *dataset.Dataset) *srTCoord {
-	out := &srTCoord{RangeType: dsString(ds, tag.New(0x0040, 0xA130))}
-	if raw := dsBytes(ds, tag.New(0x0040, 0xA132)); len(raw)%4 == 0 {
-		for i := 0; i+4 <= len(raw); i += 4 {
-			out.SamplePositions = append(out.SamplePositions, binary.LittleEndian.Uint32(raw[i:]))
-		}
+// srSCoord3DOf is the shape of an SCOORD3D item as the command prints it.
+func srSCoord3DOf(c *sr.SpatialCoords3D) *srSCoord {
+	if c == nil {
+		return nil
 	}
-	if s := dsString(ds, tag.New(0x0040, 0xA138)); s != "" {
-		out.TimeOffsets = splitMulti(s)
+	out := &srSCoord{
+		GraphicType:         c.GraphicType,
+		FrameOfReferenceUID: c.FrameOfReferenceUID,
+		Points:              [][]float64{},
 	}
-	if s := dsString(ds, tag.New(0x0040, 0xA13A)); s != "" {
-		out.DateTimes = splitMulti(s)
+	for _, p := range c.Points {
+		out.Points = append(out.Points, []float64{float64(p[0]), float64(p[1]), float64(p[2])})
 	}
 	return out
 }
 
-func splitMulti(s string) []string {
-	parts := strings.Split(s, `\`)
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
+// srTCoordOf is the range of a TCOORD item as the command prints it.
+func srTCoordOf(c *sr.TemporalCoords) *srTCoord {
+	if c == nil {
+		return nil
 	}
-	return parts
+	return &srTCoord{
+		RangeType:       c.RangeType,
+		SamplePositions: c.SamplePositions,
+		TimeOffsets:     c.TimeOffsets,
+		DateTimes:       c.DateTimes,
+	}
 }
 
 // dsBytes is the raw value of an element, nil when it is absent.
@@ -574,24 +561,6 @@ func dsBytes(ds *dataset.Dataset, t tag.Tag) []byte {
 // dsString is a text value without its padding.
 func dsString(ds *dataset.Dataset, t tag.Tag) string {
 	return strings.TrimRight(string(dsBytes(ds, t)), " \x00")
-}
-
-func dsUint16s(ds *dataset.Dataset, t tag.Tag) []uint16 {
-	raw := dsBytes(ds, t)
-	out := make([]uint16, 0, len(raw)/2)
-	for i := 0; i+2 <= len(raw); i += 2 {
-		out = append(out, binary.LittleEndian.Uint16(raw[i:]))
-	}
-	return out
-}
-
-func dsFloat32s(ds *dataset.Dataset, t tag.Tag) []float32 {
-	raw := dsBytes(ds, t)
-	out := make([]float32, 0, len(raw)/4)
-	for i := 0; i+4 <= len(raw); i += 4 {
-		out = append(out, math.Float32frombits(binary.LittleEndian.Uint32(raw[i:])))
-	}
-	return out
 }
 
 // dsFirst is the first item of a sequence, nil when there is none.
