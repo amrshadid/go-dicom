@@ -47,6 +47,7 @@ new UIDs.
 | [`Anonymizer.RedactDetectedText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.RedactDetectedText), [`Anonymizer.CleanPixelData`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.CleanPixelData) | Fill what was found, or the regions you name. |
 | [`RemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RemoveJPEGText), [`Anonymizer.SetRemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.SetRemoveJPEGText) | Remove COM and APPn text from JPEG, COM from JPEG 2000 and HTJ2K, and metadata boxes from JPEG XL, without re-coding. |
 | [`ProfileTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#ProfileTable), [`LookupSafePrivate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#LookupSafePrivate), [`ContentItemTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#ContentItemTable) | PS3.15 Tables E.1-1, E.3.10-1 and E.3.4-1 as data. |
+| [`Reidentify`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Reidentify), [`Config.Recipients`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Config) | Keep the originals encrypted for recipients (Encrypted Attributes Sequence), and restore them with a private key. |
 | [`RecordDeidentificationMethod`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RecordDeidentificationMethod) | Record the method for de-identification done by your own rules. |
 
 ## Example

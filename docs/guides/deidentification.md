@@ -270,6 +270,39 @@ a.SetReplaceFunc(tag.New(0x0010, 0x1010), func(original []byte, ds *dataset.Data
 })
 ```
 
+## Keep the originals for re-identification
+
+PS3.15 E.1.1 lets a de-identifier keep what it changed, encrypted for named
+recipients, inside the file itself. Give the recipients' certificates:
+
+```go
+a, err := anonymize.New(anonymize.Config{
+	Options:    anonymize.Options{RetainUIDs: true},
+	Recipients: []*x509.Certificate{registryCert},
+})
+```
+
+`Anonymize` then copies every top-level attribute it removes or changes, as
+it was (a sequence whole; never Pixel Data or the file meta), into one item
+of Modified Attributes Sequence, encodes it in Explicit VR Little Endian and
+encrypts it as CMS EnvelopedData for each certificate: RSA key transport,
+PKCS#1 v1.5 by default (`KeyTransport: KeyTransportOAEP` for OAEP), and
+AES-128-CBC (`Cipher: CipherAES256CBC` for AES-256). The result is an item of
+Encrypted Attributes Sequence (0400,0500). OpenSSL's `openssl cms -decrypt`
+opens it.
+
+A holder of the private key restores the originals:
+
+```go
+err := anonymize.Reidentify(ds, privateKey, registryCert)
+```
+
+`Reidentify` puts back every removed attribute and the original of every
+changed one, and leaves the Encrypted Attributes Sequence and the
+de-identification record in place. `ErrNoEncryptedAttributes` says the data
+set holds nothing for that certificate. Anyone with the key re-identifies
+every file made for it: keep it as you would the patient list.
+
 ## Override attributes
 
 `SetCustomAction` sets the action for one tag, ahead of the profile and its

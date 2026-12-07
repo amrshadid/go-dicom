@@ -229,6 +229,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, IDs, dates and places the data set carries in attributes the
   profile removes or replaces (`KnownIdentifiers`), shifting dates under
   Modified Dates.
+- The Encrypted Attributes Data Set (PS3.15 E.1.1): with
+  `Config.Recipients`, `Anonymize` keeps the original of every top-level
+  attribute it removes or changes in a Modified Attributes Sequence,
+  encrypted as CMS EnvelopedData for each certificate (`KeyTransport`:
+  PKCS#1 v1.5 by default or OAEP; `Cipher`: AES-128-CBC by default or
+  AES-256-CBC) in Encrypted Attributes Sequence (0400,0500). `Reidentify`
+  restores them; `ErrNoEncryptedAttributes`.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
