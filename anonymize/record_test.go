@@ -138,3 +138,72 @@ func TestFileMetaGetsTheRemappedUID(t *testing.T) {
 		t.Errorf("Retain UIDs changed the meta's UID to %q", kept.MediaStorageSOPInstanceUID)
 	}
 }
+
+// TestEveryCombinationRecordsItsOptions: PS3.15 E.1.1 records the profile and
+// every option applied, by their PS3.16 CID 7050 codes, and E.3.6 has
+// Longitudinal Temporal Information Modified (0028,0303) say what was done to
+// the dates: UNMODIFIED under Full Dates. The codes here are written out from
+// CID 7050, not taken from the engine.
+func TestEveryCombinationRecordsItsOptions(t *testing.T) {
+	for _, o := range allOracleOptions() {
+		if o.dates == datesModified {
+			continue // refused until a date shifter can be given
+		}
+		want := map[string]bool{"113100": true}
+		for code, on := range map[string]bool{
+			"113103": o.cleanGraphics, "113104": o.cleanStructured, "113105": o.cleanDescriptors,
+			"113106": o.dates == datesFull, "113108": o.patientChars, "113109": o.device,
+			"113110": o.uids, "113111": o.safePrivate, "113112": o.institution,
+		} {
+			if on {
+				want[code] = true
+			}
+		}
+
+		ds := dataset.NewDataset()
+		withValue(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "Doe^John")
+		a, err := anonymize.New(anonymize.Config{Options: o.engineOptions()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatalf("%v: %v", o, err)
+		}
+
+		got := map[string]bool{}
+		var meanings []string
+		if elem, ok := ds.Get(tag.New(0x0012, 0x0064)); ok {
+			seq, _ := elem.GetValue().(*sequence.Sequence)
+			for _, item := range seq.Items() {
+				code := item.(*dataset.Dataset)
+				value := stringValue(t, code, tag.New(0x0008, 0x0100))
+				if got[value] {
+					t.Errorf("%v: code %s recorded twice", o, value)
+				}
+				got[value] = true
+				meanings = append(meanings, stringValue(t, code, tag.New(0x0008, 0x0104)))
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("%v: codes %v, want %v", o, got, want)
+		}
+		for code := range want {
+			if !got[code] {
+				t.Errorf("%v: code %s not recorded", o, code)
+			}
+		}
+		if method := stringValue(t, ds, tag.New(0x0012, 0x0063)); method != strings.Join(meanings, `\`) {
+			t.Errorf("%v: De-identification Method %q, want the codes' meanings %q", o, method, strings.Join(meanings, `\`))
+		}
+
+		ltim := stringValue(t, ds, tag.New(0x0028, 0x0303))
+		if o.dates == datesFull && ltim != "UNMODIFIED" {
+			t.Errorf("%v: Longitudinal Temporal Information Modified %q, want UNMODIFIED", o, ltim)
+		}
+		if o.dates == datesNone {
+			if _, ok := ds.Get(tag.New(0x0028, 0x0303)); ok {
+				t.Errorf("%v: Longitudinal Temporal Information Modified %q written without a date option", o, ltim)
+			}
+		}
+	}
+}

@@ -315,6 +315,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value stays empty. Patient ID (Z/D, resolved to D) is `ANONYMIZED` in every
   output, where it was empty in every output: either way, outputs of
   different patients share one Patient ID.
+- `anonymize`: under Retain Longitudinal Temporal Information with Full
+  Dates, `Anonymize` writes Longitudinal Temporal Information Modified
+  (0028,0303) as UNMODIFIED (PS3.15 E.3.6); without a date option it writes
+  nothing there, as before.
 
 ### Fixed
 - An empty item (length 0) that ends a defined-length sequence is read as an

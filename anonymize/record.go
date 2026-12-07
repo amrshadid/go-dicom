@@ -105,7 +105,16 @@ func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
 	// So is an automatic redaction, which has no code: it is said in words,
 	// and the words are put back after the codes' meanings replace them.
 	automatic := hasAutomaticNote(ds)
-	if err := RecordDeidentificationMethod(ds, codes, MethodRecord{IdentityRemoved: true}); err != nil {
+	record := MethodRecord{IdentityRemoved: true}
+	// PS3.15 E.3.6: Longitudinal Temporal Information Modified says what the
+	// date option did. Without one nothing is written, as before.
+	switch a.opts.Dates {
+	case DatesFull:
+		record.LongitudinalTemporalInformation = "UNMODIFIED"
+	case DatesModified:
+		record.LongitudinalTemporalInformation = "MODIFIED"
+	}
+	if err := RecordDeidentificationMethod(ds, codes, record); err != nil {
 		return err
 	}
 	if automatic {
