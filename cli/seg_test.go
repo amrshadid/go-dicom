@@ -12,12 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
-	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/internal/testseries"
 	"github.com/amrshadid/go-dicom/volume"
 )
 
@@ -30,45 +29,12 @@ const (
 func segSeriesDir(t *testing.T) (dir string, series []*dataset.Dataset) {
 	t.Helper()
 	dir = t.TempDir()
-	set := func(ds *dataset.Dataset, t0 tag.Tag, vr dataelem.VR, v any) {
-		ds.Remove(t0)
-		if err := ds.Add(dataelem.NewDataElement(t0, vr, v)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a := 12 * math.Pi / 180
-	for k := 0; k < segSlices; k++ {
-		ds := dataset.NewDataset()
-		set(ds, tag.New(0x0008, 0x0016), dataelem.UI, "1.2.840.10008.5.1.4.1.1.4")
-		set(ds, tag.New(0x0008, 0x0018), dataelem.UI, fmt.Sprintf("1.2.826.0.1.3680043.8.498.11.%d", k+1))
-		set(ds, tag.New(0x0010, 0x0010), dataelem.PN, "Test^Mask")
-		set(ds, tag.New(0x0010, 0x0020), dataelem.LO, "M-1")
-		set(ds, tag.New(0x0010, 0x0030), dataelem.DA, "19800101")
-		set(ds, tag.New(0x0010, 0x0040), dataelem.CS, "O")
-		set(ds, tag.New(0x0020, 0x000D), dataelem.UI, "1.2.826.0.1.3680043.8.498.12")
-		set(ds, tag.New(0x0020, 0x000E), dataelem.UI, "1.2.826.0.1.3680043.8.498.13")
-		set(ds, tag.New(0x0020, 0x0052), dataelem.UI, "1.2.826.0.1.3680043.8.498.14")
-		set(ds, tag.New(0x0008, 0x0020), dataelem.DA, "20260101")
-		set(ds, tag.New(0x0008, 0x0030), dataelem.TM, "090000")
-		set(ds, tag.New(0x0008, 0x0050), dataelem.SH, "ACC")
-		set(ds, tag.New(0x0020, 0x0010), dataelem.SH, "STUDY")
-		set(ds, tag.New(0x0008, 0x0060), dataelem.CS, "MR")
-		set(ds, tag.New(0x0020, 0x0011), dataelem.IS, 2)
-		set(ds, tag.New(0x0020, 0x0013), dataelem.IS, k+1)
-		set(ds, tag.New(0x0028, 0x0002), dataelem.US, uint16(1))
-		set(ds, tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2")
-		set(ds, tag.New(0x0028, 0x0010), dataelem.US, uint16(segRows))
-		set(ds, tag.New(0x0028, 0x0011), dataelem.US, uint16(segCols))
-		set(ds, tag.New(0x0028, 0x0100), dataelem.US, uint16(16))
-		set(ds, tag.New(0x0028, 0x0101), dataelem.US, uint16(16))
-		set(ds, tag.New(0x0028, 0x0102), dataelem.US, uint16(15))
-		set(ds, tag.New(0x0028, 0x0103), dataelem.US, uint16(0))
-		set(ds, tag.New(0x0028, 0x0030), dataelem.DS, []float64{0.9, 0.9})
-		set(ds, tag.New(0x0018, 0x0050), dataelem.DS, 2.0)
-		set(ds, tag.New(0x0020, 0x0037), dataelem.DS, []float64{math.Cos(a), math.Sin(a), 0, -math.Sin(a), math.Cos(a), 0})
-		set(ds, tag.New(0x0020, 0x0032), dataelem.DS, []float64{-10.5, 4.25, -6 + 2*float64(k)})
-		set(ds, tag.New(0x7FE0, 0x0010), dataelem.OW, make([]byte, segRows*segCols*2))
-		series = append(series, ds)
+	series = testseries.Build(t, testseries.Spec{
+		PatientName: "Test^Mask", PatientID: "M-1",
+		Rows: segRows, Columns: segCols, Slices: segSlices, PixelSpacing: 0.9, Gap: 2,
+		Orientation: testseries.RotatedAboutZ(12 * math.Pi / 180), Origin: [3]float64{-10.5, 4.25, -6},
+	})
+	for k, ds := range series {
 		// File names run against the stack.
 		path := filepath.Join(dir, fmt.Sprintf("img%02d.dcm", (k*3)%segSlices))
 		if err := filewriter.WriteFile(context.Background(), path, nil, ds, filewriter.WriteOptions{}); err != nil {

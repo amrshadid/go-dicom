@@ -2,20 +2,18 @@ package pmap_test
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/amrshadid/go-dicom/codes"
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/testseries"
 	"github.com/amrshadid/go-dicom/pmap"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 const (
@@ -28,13 +26,7 @@ const (
 	rotation = 15 * math.Pi / 180
 )
 
-func set(t testing.TB, ds *dataset.Dataset, tg tag.Tag, vr dataelem.VR, value any) {
-	t.Helper()
-	ds.Remove(tg)
-	if err := ds.Add(dataelem.NewDataElement(tg, vr, value)); err != nil {
-		t.Fatal(err)
-	}
-}
+var set = testseries.Set
 
 func now() time.Time { return time.Date(2026, 12, 8, 8, 9, 10, 0, time.UTC) }
 
@@ -47,43 +39,11 @@ func slicePosition(k int) [3]float64 { return [3]float64{-20.5, 7.25, -10 + gap*
 // series is MR slices in file order, lying rotated about z.
 func series(t testing.TB) []*dataset.Dataset {
 	t.Helper()
-	var out []*dataset.Dataset
-	for k := 0; k < slices; k++ {
-		ds := dataset.NewDataset()
-		set(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, mrClass)
-		set(t, ds, tag.New(0x0008, 0x0018), dataelem.UI, fmt.Sprintf("1.2.826.0.1.3680043.8.498.1.%d", k+1))
-		set(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "Test^Map")
-		set(t, ds, tag.New(0x0010, 0x0020), dataelem.LO, "PM-001")
-		set(t, ds, tag.New(0x0010, 0x0030), dataelem.DA, "19800101")
-		set(t, ds, tag.New(0x0010, 0x0040), dataelem.CS, "O")
-		set(t, ds, tag.New(0x0020, 0x000D), dataelem.UI, "1.2.826.0.1.3680043.8.498.2")
-		set(t, ds, tag.New(0x0020, 0x000E), dataelem.UI, "1.2.826.0.1.3680043.8.498.3")
-		set(t, ds, tag.New(0x0020, 0x0052), dataelem.UI, "1.2.826.0.1.3680043.8.498.4")
-		set(t, ds, tag.New(0x0008, 0x0020), dataelem.DA, "20260101")
-		set(t, ds, tag.New(0x0008, 0x0030), dataelem.TM, "090000")
-		set(t, ds, tag.New(0x0008, 0x0050), dataelem.SH, "ACC-1")
-		set(t, ds, tag.New(0x0020, 0x0010), dataelem.SH, "STUDY-1")
-		set(t, ds, tag.New(0x0008, 0x0060), dataelem.CS, "MR")
-		set(t, ds, tag.New(0x0020, 0x0011), dataelem.IS, 2)
-		set(t, ds, tag.New(0x0020, 0x0013), dataelem.IS, k+1)
-		set(t, ds, tag.New(0x0008, 0x0070), dataelem.LO, "Scanner")
-		set(t, ds, tag.New(0x0028, 0x0002), dataelem.US, uint16(1))
-		set(t, ds, tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2")
-		set(t, ds, tag.New(0x0028, 0x0010), dataelem.US, uint16(rows))
-		set(t, ds, tag.New(0x0028, 0x0011), dataelem.US, uint16(cols))
-		set(t, ds, tag.New(0x0028, 0x0100), dataelem.US, uint16(16))
-		set(t, ds, tag.New(0x0028, 0x0101), dataelem.US, uint16(16))
-		set(t, ds, tag.New(0x0028, 0x0102), dataelem.US, uint16(15))
-		set(t, ds, tag.New(0x0028, 0x0103), dataelem.US, uint16(0))
-		set(t, ds, tag.New(0x0028, 0x0030), dataelem.DS, []float64{spacing, spacing})
-		set(t, ds, tag.New(0x0018, 0x0050), dataelem.DS, gap)
-		set(t, ds, tag.New(0x0020, 0x0037), dataelem.DS, []float64{math.Cos(rotation), math.Sin(rotation), 0, -math.Sin(rotation), math.Cos(rotation), 0})
-		p := slicePosition(k)
-		set(t, ds, tag.New(0x0020, 0x0032), dataelem.DS, p[:])
-		set(t, ds, tag.New(0x7FE0, 0x0010), dataelem.OW, make([]byte, rows*cols*2))
-		out = append(out, ds)
-	}
-	return out
+	return testseries.Build(t, testseries.Spec{
+		PatientName: "Test^Map", PatientID: "PM-001",
+		Rows: rows, Columns: cols, Slices: slices, PixelSpacing: spacing, Gap: gap,
+		Orientation: testseries.RotatedAboutZ(rotation), Origin: slicePosition(0),
+	})
 }
 
 func adc() pmap.RWVM {

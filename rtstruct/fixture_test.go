@@ -2,7 +2,6 @@ package rtstruct_test
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/testseries"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/volume"
 )
@@ -26,13 +26,7 @@ const (
 	gap     = 2.5
 )
 
-func set(t testing.TB, ds *dataset.Dataset, tg tag.Tag, vr dataelem.VR, value any) {
-	t.Helper()
-	ds.Remove(tg)
-	if err := ds.Add(dataelem.NewDataElement(tg, vr, value)); err != nil {
-		t.Fatal(err)
-	}
-}
+var set = testseries.Set
 
 func now() time.Time { return time.Date(2026, 12, 8, 8, 9, 10, 0, time.UTC) }
 
@@ -60,45 +54,11 @@ func ctSeries(t testing.TB, degrees float64) []*dataset.Dataset {
 // file order, with the first pixel of each at origin in x and y.
 func buildCT(t testing.TB, nrows, ncols int, spacing float64, orientation [6]float64, origin [2]float64, zs []float64) []*dataset.Dataset {
 	t.Helper()
-	var out []*dataset.Dataset
-	for k, z := range zs {
-		ds := dataset.NewDataset()
-		set(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, ctClass)
-		set(t, ds, tag.New(0x0008, 0x0018), dataelem.UI, fmt.Sprintf("1.2.826.0.1.3680043.8.498.1.%d", k+1))
-		set(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "Test^Struct")
-		set(t, ds, tag.New(0x0010, 0x0020), dataelem.LO, "RT-001")
-		set(t, ds, tag.New(0x0010, 0x0030), dataelem.DA, "19800101")
-		set(t, ds, tag.New(0x0010, 0x0040), dataelem.CS, "O")
-		set(t, ds, tag.New(0x0020, 0x000D), dataelem.UI, "1.2.826.0.1.3680043.8.498.2")
-		set(t, ds, tag.New(0x0020, 0x000E), dataelem.UI, "1.2.826.0.1.3680043.8.498.3")
-		set(t, ds, tag.New(0x0020, 0x0052), dataelem.UI, "1.2.826.0.1.3680043.8.498.4")
-		set(t, ds, tag.New(0x0008, 0x0020), dataelem.DA, "20260101")
-		set(t, ds, tag.New(0x0008, 0x0030), dataelem.TM, "090000")
-		set(t, ds, tag.New(0x0008, 0x0050), dataelem.SH, "ACC-1")
-		set(t, ds, tag.New(0x0020, 0x0010), dataelem.SH, "STUDY-1")
-		set(t, ds, tag.New(0x0008, 0x0060), dataelem.CS, "CT")
-		set(t, ds, tag.New(0x0020, 0x0011), dataelem.IS, 2)
-		set(t, ds, tag.New(0x0020, 0x0013), dataelem.IS, k+1)
-		set(t, ds, tag.New(0x0008, 0x0070), dataelem.LO, "Scanner")
-		set(t, ds, tag.New(0x0028, 0x0002), dataelem.US, uint16(1))
-		set(t, ds, tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2")
-		set(t, ds, tag.New(0x0028, 0x0010), dataelem.US, uint16(nrows))
-		set(t, ds, tag.New(0x0028, 0x0011), dataelem.US, uint16(ncols))
-		set(t, ds, tag.New(0x0028, 0x0100), dataelem.US, uint16(16))
-		set(t, ds, tag.New(0x0028, 0x0101), dataelem.US, uint16(16))
-		set(t, ds, tag.New(0x0028, 0x0102), dataelem.US, uint16(15))
-		set(t, ds, tag.New(0x0028, 0x0103), dataelem.US, uint16(0))
-		set(t, ds, tag.New(0x0028, 0x0030), dataelem.DS, []float64{spacing, spacing})
-		if len(zs) > 1 {
-			set(t, ds, tag.New(0x0018, 0x0050), dataelem.DS, math.Abs(zs[1]-zs[0]))
-		}
-		set(t, ds, tag.New(0x0020, 0x0037), dataelem.DS, orientation[:])
-		p := [3]float64{origin[0], origin[1], z}
-		set(t, ds, tag.New(0x0020, 0x0032), dataelem.DS, p[:])
-		set(t, ds, tag.New(0x7FE0, 0x0010), dataelem.OW, make([]byte, nrows*ncols*2))
-		out = append(out, ds)
-	}
-	return out
+	return testseries.Build(t, testseries.Spec{
+		Modality: "CT", PatientName: "Test^Struct", PatientID: "RT-001",
+		Rows: nrows, Columns: ncols, PixelSpacing: spacing, Gap: math.Abs(zs[1] - zs[0]),
+		Orientation: orientation, Origin: [3]float64{origin[0], origin[1], 0}, Z: zs,
+	})
 }
 
 func assemble(t testing.TB, series []*dataset.Dataset) *volume.Volume {
