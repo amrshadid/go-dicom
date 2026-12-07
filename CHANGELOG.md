@@ -473,6 +473,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and writes a new creator padded to an even length.
 
 ### Fixed
+- `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
+  WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
+  Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the
+  content item; a reader of the standard found no channels. The waveform
+  annotation reader takes it from there, and from the content item for
+  documents written before.
 - An empty item (length 0) that ends a defined-length sequence is read as an
   item, as DCMTK and pydicom read it; it was dropped with a warning, so a
   Legacy Converted image's empty Frame Content items read as a Type 1
