@@ -183,6 +183,9 @@ type Plane struct {
 	Orientation   [6]float64
 	PixelSpacing  [2]float64
 	Rows, Columns int
+	// SliceThickness is Slice Thickness (0018,0050) in millimeters, 0 when the
+	// image or frame does not give one.
+	SliceThickness float64
 }
 
 // PlaneOf reads the geometry of one image, or of one frame (counted from 0) of
@@ -202,7 +205,7 @@ func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
 		return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist; the data set has %d", frame, len(slices))
 	}
 	s := slices[frame]
-	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns}, nil
+	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns, SliceThickness: s.thickness}, nil
 }
 
 // slice is the geometry of one image, as read.
@@ -213,6 +216,7 @@ type slice struct {
 	pixelSpacing  [2]float64
 	rows, columns int
 	tilt          float64
+	thickness     float64
 }
 
 // Assemble puts the series in stack order and checks that it is a regular
@@ -416,6 +420,9 @@ func fillGeometry(s *slice, position, orientation, measures *dataset.Dataset, so
 		return refuse(KindMissingGeometry, source, "Pixel Spacing (0028,0030) is missing or is not two positive numbers")
 	}
 	copy(s.pixelSpacing[:], values)
+	if t := listOf(measures, tag.New(0x0018, 0x0050)); len(t) == 1 && t[0] > 0 {
+		s.thickness = t[0]
+	}
 	return nil
 }
 

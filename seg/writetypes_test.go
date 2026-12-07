@@ -354,12 +354,15 @@ func TestGeometryPlanesRefuseWhatIsAmbiguous(t *testing.T) {
 	flat.PixelSpacing = [2]float64{0, 1}
 	short := g
 	short.Rows = 5
+	thin := g
+	thin.SliceThickness = 0
 	for name, planes := range map[string][]seg.Plane{
 		"both":      {{Source: sources[4], Geometry: &g, Mask: lMask(4)}},
 		"mixed":     {{Geometry: &g, Mask: lMask(4)}, {Source: sources[5], Mask: lMask(5)}},
 		"same spot": {{Geometry: &g, Mask: lMask(4)}, {Geometry: &g, Mask: lMask(4)}},
 		"the size":  {{Geometry: &short, Mask: lMask(4)}},
 		"spacing":   {{Geometry: &flat, Mask: lMask(4)}},
+		"thickness": {{Geometry: &thin, Mask: lMask(4)}},
 		"none":      {{Mask: lMask(4)}},
 		"unequal":   {{Geometry: &g, Mask: lMask(4)}, {Geometry: &wide, Mask: lMask(5)}},
 	} {

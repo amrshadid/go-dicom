@@ -305,11 +305,9 @@ func (b *builder) setGroups(perFrameOrientation bool) error {
 	if err := measures.Add(dataelem.NewDataElement(tagPixelSpacing, dataelem.DS, first.PixelSpacing[:])); err != nil {
 		return err
 	}
-	if b.entries[0].source >= 0 {
-		if thickness, ok := b.sources[b.entries[0].source].Text(tag.New(0x0018, 0x0050)); ok && thickness != "" {
-			if err := measures.Add(dataelem.NewDataElement(tag.New(0x0018, 0x0050), dataelem.DS, thickness)); err != nil {
-				return err
-			}
+	if first.SliceThickness > 0 {
+		if err := measures.Add(dataelem.NewDataElement(tag.New(0x0018, 0x0050), dataelem.DS, first.SliceThickness)); err != nil {
+			return err
 		}
 	}
 	orientation := func(o [6]float64) (*dataset.Dataset, error) {
