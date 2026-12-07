@@ -240,7 +240,7 @@ func Example_anonymize() {
 	// Output:
 	// Patient: ""
 	// Birth date: ""
-	// Institution: ""
+	// Institution: "ANONYMIZED"
 	// New instance UID: true
 	// Recorded as de-identified: true
 }
