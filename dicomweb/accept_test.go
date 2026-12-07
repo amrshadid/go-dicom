@@ -53,7 +53,7 @@ func TestAcceptListIsRanked(t *testing.T) {
 func TestJSONTypeByRank(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/studies", nil)
 	r.Header.Set("Accept", "application/dicom+json;q=0.5, application/json")
-	if got, err := jsonContentType(r); err != nil || got != mediaJSON {
+	if got, err := metadataMedia(r, "search results"); err != nil || got != mediaJSON {
 		t.Errorf("%q, %v; want %s", got, err, mediaJSON)
 	}
 }

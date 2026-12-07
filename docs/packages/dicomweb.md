@@ -39,6 +39,7 @@ HTTP alike.
 | [`NewClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewClient), [`Client`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client) | A client for a base URL such as `https://host/dicom-web`. |
 | [`WithBearerToken`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBearerToken), [`WithBasicAuth`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBasicAuth), [`WithHTTPClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithHTTPClient) | Credentials and transport. |
 | [`WithMaxResponseBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxResponseBytes) | Bound what a response may hold. |
+| [`WithMetadataEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMetadataEncoding), [`EncodingXML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#EncodingXML) | Ask for search results, metadata and store accounts as XML (the Native DICOM Model) instead of DICOM JSON. |
 | [`Client.SearchForStudies`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchForStudies), [`Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Query) | QIDO-RS; matches, fields, limit and offset. |
 | [`Client.SearchEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchEach) | The same, one result at a time. |
 | [`Client.RetrieveStudy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStudy), [`Client.RetrieveInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveInstance) | WADO-RS instances as data sets. |
@@ -142,6 +143,9 @@ instance's metadata.
   palettes, implant templates, defined procedure protocols, protocol
   approvals, inventories) is served at `/{npi-name}` over a backend that is a
   `NonPatientBackend`; see the [server guide](../guides/dicomweb-server.md#routes).
+- The server answers search results, metadata and store accounts in XML to
+  a request that ranks it highest; see the
+  [server guide](../guides/dicomweb-server.md#json-and-xml).
 - Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).

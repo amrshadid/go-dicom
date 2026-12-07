@@ -3,7 +3,6 @@ package dicomweb
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,13 +10,13 @@ import (
 	"net/http"
 	"net/textproto"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // The retrieve service, WADO-RS (PS3.18 10.4): the instances of a study, of
@@ -369,11 +368,12 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 const metadataThreshold = 1 << 10
 
 // metadata answers a request for the metadata of instances: each data set
-// as DICOM JSON with its bulk data left out (PS3.18 10.4.1.1.2), and a
-// BulkDataURI where each bulk value was, at which the bulk data resource
-// serves it (PS3.18 F.2.6).
+// as DICOM JSON, or as the Native DICOM Model, with its bulk data left out
+// (PS3.18 10.4.1.1.2), and a BulkDataURI where each bulk value was, at which
+// the bulk data resource serves it (PS3.18 F.2.6). An instance is read when
+// it is written, so memory holds one.
 func (s *Server) metadata(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
-	contentType, refused := jsonContentType(r)
+	media, refused := metadataMedia(r, "metadata")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -388,29 +388,15 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 
-	results := make([]map[string]dataset.DICOMJSONElement, 0, len(uids))
-	for _, uid := range uids {
-		result, err := s.instanceMetadata(r, uid)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		results = append(results, result)
-	}
-	body, err := json.Marshal(results)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	s.writeDataSets(w, media, len(uids), func(i int) (*dataset.Dataset, error) {
+		return s.instanceMetadata(r, uids[i])
+	})
 }
 
 // instanceMetadata reads one instance without its bulk data, so memory
-// follows the attributes and not the image.
-func (s *Server) instanceMetadata(r *http.Request, uid string) (map[string]dataset.DICOMJSONElement, error) {
+// follows the attributes and not the image, each value left out holding the
+// URI of its bulk data resource.
+func (s *Server) instanceMetadata(r *http.Request, uid string) (*dataset.Dataset, error) {
 	file, err := s.backend.Open(r.Context(), uid)
 	if err != nil {
 		return nil, err
@@ -422,18 +408,17 @@ func (s *Server) instanceMetadata(r *http.Request, uid string) (map[string]datas
 		return nil, fmt.Errorf("%s: %w", uid, err)
 	}
 	ds := parsed.GetDataset()
-	described, err := ds.ToDICOMJSON()
-	if err != nil {
-		return nil, err
-	}
 	// Data Set Trailing Padding fills the file and is no attribute of the
 	// instance (PS3.10 7.2).
-	delete(described, "FFFCFFFC")
+	ds.Remove(tagTrailingPadding)
 	// The instance's own resource, by the UIDs it holds, which are the ones
 	// the archive found it by.
 	base := retrieveURL(serviceRoot(r), ds, levelInstance)
 	if base != "" {
-		bulkDataURIs(described, parsed.DataElements, base, bulkPath{})
+		bulkDataURIs(ds, parsed.DataElements, base, bulkPath{})
 	}
-	return described, nil
+	return ds, nil
 }
+
+// tagTrailingPadding is Data Set Trailing Padding (FFFC,FFFC).
+const tagTrailingPadding = tag.Tag(0xFFFCFFFC)

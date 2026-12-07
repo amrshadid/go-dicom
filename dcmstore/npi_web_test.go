@@ -88,6 +88,16 @@ func TestNonPatientInstanceService(t *testing.T) {
 		string(body[128:132]) != "DICM" {
 		t.Errorf("retrieve as a file: %d %s, %d bytes", status, ctype, len(body))
 	}
+	// The Native DICOM Model, required beside JSON (PS3.18 Table 12.1.3-1),
+	// for a search and a retrieval alike: a part a data set.
+	xmlType := `multipart/related; type="application/dicom+xml"`
+	for _, target := range []string{"/hanging-protocols?HangingProtocolName=CHEST*", "/hanging-protocols/1.9.7.1"} {
+		status, ctype, body = npiDo(t, http.MethodGet, root+target, xmlType, "", nil)
+		if status != http.StatusOK || !strings.HasPrefix(ctype, xmlType+"; boundary=") ||
+			strings.Count(string(body), "<NativeDicomModel ") != 1 || !strings.Contains(string(body), "1.9.7.1") {
+			t.Errorf("%s as XML: %d %s\n%s", target, status, ctype, body)
+		}
+	}
 	if status, _, _ := npiDo(t, http.MethodGet, root+"/hanging-protocols/1.9.7.3", "", "", nil); status != http.StatusNotFound {
 		t.Errorf("a palette as a hanging protocol: %d, want 404", status)
 	}

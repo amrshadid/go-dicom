@@ -2,11 +2,9 @@ package dicomweb
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -128,7 +126,7 @@ func (s *Server) nonPatient(w http.ResponseWriter, r *http.Request, category *np
 // searchNonPatient answers the Search transaction (PS3.18 12.6).
 func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backend NonPatientBackend,
 	category *npiCategory) {
-	contentType, refused := jsonContentType(r)
+	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -170,39 +168,19 @@ func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backen
 		return
 	}
 	root := serviceRoot(r)
-	results := make([]map[string]dataset.DICOMJSONElement, 0, len(matches))
-	for _, match := range matches {
-		found := searchResult(match)
+	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+		found := searchResult(matches[i])
 		if instance := text(found, tag.New(0x0008, 0x0018)); validUID(instance) {
 			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, root+"/"+category.name+"/"+instance))
 		}
-		result, err := found.ToDICOMJSON()
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		results = append(results, result)
-	}
-	writeJSON(w, s, contentType, http.StatusOK, results)
-}
-
-// writeJSON writes v as the JSON body of a response.
-func writeJSON(w http.ResponseWriter, s *Server, contentType string, status int, v any) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
+		return found, nil
+	})
 }
 
 // retrieveNonPatient answers the Retrieve transaction (PS3.18 12.4): the
-// instance as application/dicom, or as DICOM JSON, the default (Table
-// 12.1.3-1). An instance the archive holds of another category is not
-// found.
+// instance as application/dicom, as DICOM JSON, the default, or as
+// multipart/related; type="application/dicom+xml" (Table 12.1.3-1). An
+// instance the archive holds of another category is not found.
 func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, backend NonPatientBackend,
 	category *npiCategory, instance string) {
 	media, wants, refused := npiMediaOf(r)
@@ -248,18 +226,13 @@ func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, back
 		s.fail(w, err)
 		return
 	}
-	object, err := parsed.GetDataset().ToDICOMJSON()
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	writeJSON(w, s, media, http.StatusOK, []map[string]dataset.DICOMJSONElement{object})
+	s.writeDataSets(w, media, 1, func(int) (*dataset.Dataset, error) { return parsed.GetDataset(), nil })
 }
 
 // npiMediaOf is the media type a Non-Patient Instance retrieval is answered
-// in: application/dicom, with the transfer syntax asked for, or DICOM JSON,
-// or plain JSON when only that is accepted. No Accept is DICOM JSON, the
-// service's default.
+// in: application/dicom, with the transfer syntax asked for, DICOM JSON,
+// plain JSON, or XML, by rank. No Accept is DICOM JSON, the service's
+// default.
 func npiMediaOf(r *http.Request) (string, []wanted, *requestError) {
 	accept := acceptText(r)
 	if strings.TrimSpace(accept) == "" {
@@ -277,8 +250,15 @@ func npiMediaOf(r *http.Request) (string, []wanted, *requestError) {
 			return mediaDICOMJSON, nil, nil
 		case mediaJSON:
 			return mediaJSON, nil, nil
+		case mediaDICOMXML:
+			return mediaDICOMXML, nil, nil
+		case "multipart/related":
+			if strings.EqualFold(entry.params["type"], mediaDICOMXML) {
+				return mediaDICOMXML, nil, nil
+			}
 		}
 	}
 	return "", nil, refuse(http.StatusNotAcceptable,
-		"a non-patient instance is retrieved as %s or %s; the request accepts %q", mediaDICOM, mediaDICOMJSON, accept)
+		"a non-patient instance is retrieved as %s, %s or %s; the request accepts %q",
+		mediaDICOM, mediaDICOMJSON, mediaDICOMXML, accept)
 }

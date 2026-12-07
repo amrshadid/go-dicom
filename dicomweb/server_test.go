@@ -285,7 +285,6 @@ func TestSearchRefusals(t *testing.T) {
 		{"a negative offset", "GET", "/studies?offset=-1", nil, http.StatusBadRequest},
 		{"fuzzy matching that is neither", "GET", "/studies?fuzzymatching=maybe", nil, http.StatusBadRequest},
 		{"an unknown field to include", "GET", "/studies?includefield=Nothing", nil, http.StatusBadRequest},
-		{"XML", "GET", "/studies", []string{"Accept", `multipart/related; type="application/dicom+xml"`}, http.StatusNotAcceptable},
 		{"JSON refused", "GET", "/studies", []string{"Accept", "application/dicom+json;q=0, text/html"}, http.StatusNotAcceptable},
 		{"another character set", "GET", "/studies?charset=iso-8859-1", nil, http.StatusNotAcceptable},
 		{"a query string that is not one", "GET", "/studies?PatientName=%zz", nil, http.StatusBadRequest},

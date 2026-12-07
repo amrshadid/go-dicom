@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -209,17 +210,17 @@ func readerAtOf(file io.ReadSeeker) io.ReaderAt {
 	return readerAt{file}
 }
 
-// bulkDataURIs puts a BulkDataURI in metadata where each value was left in
-// the file (PS3.18 F.2.6): elements are the file's, read with its bulk data
-// skipped, and described is the DICOM JSON made of them. It returns the
-// paths it named, in the order of the data set, which is the order the bulk
-// data of a study, a series or an instance sends them in.
-func bulkDataURIs(described map[string]dataset.DICOMJSONElement, elements []*filereader.DataElementValue,
+// bulkDataURIs gives each value left in the file a BulkDataURI (PS3.18
+// F.2.6), which the DICOM JSON and the Native DICOM Model of ds then carry in
+// its place: elements are the file's, read with its bulk data skipped, and
+// ds the data set made of them. It returns the paths it named, in the order
+// of the data set, which is the order the bulk data of a study, a series or
+// an instance sends them in.
+func bulkDataURIs(ds *dataset.Dataset, elements []*filereader.DataElementValue,
 	base string, path bulkPath) []bulkPath {
 	var named []bulkPath
 	for _, element := range elements {
-		key := fmt.Sprintf("%04X%04X", element.Tag.Group(), element.Tag.Element())
-		entry, ok := described[key]
+		entry, ok := ds.Get(element.Tag)
 		if !ok {
 			continue
 		}
@@ -229,15 +230,19 @@ func bulkDataURIs(described map[string]dataset.DICOMJSONElement, elements []*fil
 		nestedFragments := len(at.tags) > 1 && element.UndefinedLength
 		if element.ValueSkipped && !nestedFragments {
 			entry.BulkDataURI = base + "/bulkdata/" + at.String()
-			described[key] = entry
 			named = append(named, at)
 			continue
 		}
+		seq, ok := entry.GetValue().(*sequence.Sequence)
+		if !ok {
+			continue
+		}
 		for i, item := range element.Items {
-			if i >= len(entry.Value) {
+			got, err := seq.Get(i)
+			if err != nil {
 				break
 			}
-			nested, ok := entry.Value[i].(map[string]dataset.DICOMJSONElement)
+			nested, ok := got.(*dataset.Dataset)
 			if !ok {
 				continue
 			}

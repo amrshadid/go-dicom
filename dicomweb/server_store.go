@@ -2,14 +2,12 @@ package dicomweb
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -77,7 +75,7 @@ func (t storeTarget) instanceURL(root string, outcome stored) string {
 // store answers a store request: to the service, into a study when the
 // path names one, or into a Non-Patient Instance category.
 func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarget) {
-	contentType, refused := jsonContentType(r)
+	answerMedia, refused := metadataMedia(r, "the account of a store")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -148,20 +146,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 		status = http.StatusAccepted
 	}
 
-	answer, err := storeAnswer(serviceRoot(r), target, outcomes).ToDICOMJSON()
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	body, err := json.Marshal(answer)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	s.writeDataSet(w, answerMedia, status, storeAnswer(serviceRoot(r), target, outcomes))
 }
 
 // storeOne keeps one part. It reports false for a part that cannot be read

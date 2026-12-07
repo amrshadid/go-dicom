@@ -264,24 +264,3 @@ const (
 	mediaDICOMJSON = "application/dicom+json"
 	mediaJSON      = "application/json"
 )
-
-// jsonContentType chooses the media type of a JSON answer from what the
-// request accepts, by rank (acceptList): DICOM JSON, or plain JSON when the
-// request ranks that higher or takes nothing else. A request with no Accept
-// takes anything (RFC 9110 12.5.1).
-func jsonContentType(r *http.Request) (string, *requestError) {
-	accept := acceptText(r)
-	if strings.TrimSpace(accept) == "" {
-		return mediaDICOMJSON, nil
-	}
-	for _, entry := range acceptList(r) {
-		switch entry.media {
-		case mediaDICOMJSON, "application/*", "*/*":
-			return mediaDICOMJSON, nil
-		case mediaJSON:
-			return mediaJSON, nil
-		}
-	}
-	return "", refuse(http.StatusNotAcceptable,
-		"search results are %s; the request accepts %q", mediaDICOMJSON, accept)
-}

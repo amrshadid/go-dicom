@@ -80,18 +80,18 @@ goroutines when its `Backend` is. Every response carries
 
 | Method and path | Service | Answers |
 |---|---|---|
-| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON; 204 when nothing matches |
+| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON, or [XML](#json-and-xml); 204 when nothing matches |
 | `GET /studies/{study}/series`, `.../series/{series}/instances`, `/studies/{study}/instances` | QIDO-RS | the same, within a study or series |
 | `GET /studies/{study}[/series/{series}[/instances/{instance}]]` | WADO-RS | `multipart/related; type="application/dicom"` |
-| `GET` any of those with `/metadata` | WADO-RS | DICOM JSON, with a BulkDataURI for each value left out |
+| `GET` any of those with `/metadata` | WADO-RS | DICOM JSON or [XML](#json-and-xml), with a BulkDataURI for each value left out |
 | `GET .../instances/{instance}/frames/{list}` | WADO-RS | one part per frame |
 | `GET .../instances/{instance}/bulkdata/{tag}` | WADO-RS | one value, `application/octet-stream` |
 | `GET` a study, series or instance with `/bulkdata` | WADO-RS | every bulk value, one part each |
 | `GET` an instance or its frames with `/rendered` or `/thumbnail` | WADO-RS | `image/jpeg` (default) or `image/png` |
 | `GET /studies/{study}/thumbnail`, `.../series/{series}/thumbnail` | WADO-RS | the first image's first frame |
 | `POST /studies`, `POST /studies/{study}` | STOW-RS | 200 all kept, 202 some, 409 none |
-| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
-| `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), or the file as `application/dicom`; 404 for an instance of another category |
+| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
+| `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), XML, or the file as `application/dicom`; 404 for an instance of another category |
 | `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
 
 `{npi-name}` is `color-palettes`, `defined-procedure-protocols`,
@@ -180,6 +180,24 @@ if errors.As(err, &refused) {
 ```
 
 `ParseRender` and `Render.Picture` do the same for rendered pictures.
+
+## JSON and XML
+
+Search results, metadata and the account of a store are DICOM JSON unless
+the request ranks something else higher:
+
+| The request accepts | The answer is |
+|---|---|
+| nothing said, `*/*`, `application/*` or `application/dicom+json` | DICOM JSON |
+| `application/json` ranked above DICOM JSON | the same JSON, labeled `application/json` |
+| `multipart/related; type="application/dicom+xml"`, or `application/dicom+xml` | the Native DICOM Model (PS3.19 Annex A) |
+
+In XML a search or metadata is `multipart/related; type="application/dicom+xml"`,
+one document a data set (PS3.18 10.4.3, 10.6.3), and the account of a store
+is one `application/dicom+xml` document, as dcm4che's `stowrs` asks for it.
+A value metadata leaves out is a `BulkData uri` in XML where it is a
+`BulkDataURI` in JSON, at the same address. Each document is made whole
+before it is sent, so metadata holds one instance in memory at a time.
 
 ## Writing a Backend
 
@@ -311,8 +329,8 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 
 ## Limits and gotchas
 
-- **No XML, no UPS-RS, no capabilities service.** STOW with metadata and
-  separate bulk data gets 415.
+- **No UPS-RS, no capabilities service.** STOW with metadata and separate
+  bulk data gets 415.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with

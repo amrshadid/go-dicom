@@ -78,8 +78,18 @@
 // carries the start of the server's explanation.
 //
 // The parts of a multipart response are read together within that bound,
-// whatever their number. The XML encoding and worklists (UPS-RS) are not
-// implemented.
+// whatever their number. Worklists (UPS-RS) are not implemented.
+//
+// # XML
+//
+// Data sets come as DICOM JSON by default. [WithMetadataEncoding] with
+// [EncodingXML] has searches, metadata and stores ask for the Native DICOM
+// Model (PS3.19 Annex A) instead, which every origin server is required to
+// offer; the answer is read in whichever form it comes, so the data sets
+// are the same either way. The server answers in XML whoever asks for it:
+// a search or metadata as multipart/related; type="application/dicom+xml",
+// one document a data set, and the account of a store as one
+// application/dicom+xml document.
 //
 // # Serving
 //

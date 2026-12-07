@@ -51,6 +51,7 @@ The URL is the service root, under which `studies` lives. Options:
 | `WithHTTPClient(c)` | Your `*http.Client`: its transport carries TLS, proxies and timeouts. See [TLS and security](tls-and-security.md#dicomweb-over-https). |
 | `WithMaxResponseBytes(n)` | The most bytes of one response; past it the call fails. Default 4 GiB (`DefaultMaxResponseBytes`). |
 | `WithRetrieveTransferSyntax(uid)` | The transfer syntax WADO-RS asks instances in; default `*`, each as stored |
+| `WithMetadataEncoding(EncodingXML)` | Searches, metadata and stores ask for the Native DICOM Model (XML) instead of DICOM JSON. The answer is read in whichever form it comes, so the data sets are the same; `RetrieveMetadataJSON` asks for JSON whatever this says. |
 
 Without `WithHTTPClient`, a request has no overall time limit, since
 retrieving a study may take long; the context of each call stops it, and
@@ -330,8 +331,7 @@ printed `server said 404 the archive holds no such instances`.
 
 ## Limits and gotchas
 
-- **XML responses, UPS-RS and the capabilities service are not
-  implemented.**
+- **UPS-RS and the capabilities service are not implemented.**
 - **A BulkDataURI on another scheme, host or port than the service is
   refused before any request**, so the client's credentials go nowhere
   else.
