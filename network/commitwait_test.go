@@ -201,3 +201,53 @@ func TestCommitAndWait(t *testing.T) {
 		t.Fatalf("%+v, %v", result, err)
 	}
 }
+
+// TestCommitAndWaitForgetsARefusedRequest: a refused N-ACTION leaves nothing
+// expected on a shared waiter, and a result for that transaction that
+// arrives after is kept for a Wait, not put in a channel nobody reads.
+func TestCommitAndWaitForgetsARefusedRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	server, err := StartServer(ctx, SCPConfig{AETitle: "COMMIT_SCP", Port: 0, BindAddress: "127.0.0.1"},
+		&refusingCommit{err: &StatusError{Status: StatusProcessingFailure, Comment: "no"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	scu := NewSCU(SCUConfig{CallingAE: "COMMIT_SCU", CalledAE: "COMMIT_SCP", Address: server.Addr()})
+	if err := scu.Associate(ctx, StorageCommitmentPresentationContexts()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = scu.Release(ctx) }()
+
+	w := NewCommitmentWaiter()
+	const tx = "1.2.826.0.1.3680043.8.498.88803"
+	if _, err := scu.CommitAndWait(ctx, &StorageCommitmentRequest{TransactionUID: tx,
+		Instances: instanceRefs("1.2.3.1")}, w); err == nil {
+		t.Fatal("a refused request returned no error")
+	}
+	w.mu.Lock()
+	_, waiting := w.waiting[tx]
+	w.mu.Unlock()
+	if waiting {
+		t.Fatal("the refused transaction is still expected")
+	}
+	_ = w.HandleStorageCommitmentResult(ctx, &StorageCommitmentResult{TransactionUID: tx})
+	short, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	if r, err := w.Wait(short, tx); err != nil || r.TransactionUID != tx {
+		t.Errorf("a result after the refusal: %+v, %v", r, err)
+	}
+}
+
+// TestUnexpectKeepsWhatArrived: a result delivered before Unexpect is kept
+// for the next Wait.
+func TestUnexpectKeepsWhatArrived(t *testing.T) {
+	w := NewCommitmentWaiter()
+	w.Expect("1.2.20")
+	_ = w.HandleStorageCommitmentResult(context.Background(), &StorageCommitmentResult{TransactionUID: "1.2.20"})
+	w.Unexpect("1.2.20")
+	if r, err := w.Wait(context.Background(), "1.2.20"); err != nil || r.TransactionUID != "1.2.20" {
+		t.Errorf("%+v, %v", r, err)
+	}
+}

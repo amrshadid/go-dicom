@@ -72,6 +72,31 @@ func (w *CommitmentWaiter) expect(transactionUID string) chan *StorageCommitment
 	return ch
 }
 
+// Unexpect takes back an Expect, for a request that failed or was refused,
+// so that nothing stays expected for a result that is not coming. A result
+// that has already arrived for transactionUID is kept for a Wait to come, as
+// one nobody expects.
+func (w *CommitmentWaiter) Unexpect(transactionUID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.unexpect(transactionUID)
+}
+
+// unexpect removes what is expected for transactionUID and keeps a result
+// already delivered to it. w.mu is held.
+func (w *CommitmentWaiter) unexpect(transactionUID string) {
+	ch, ok := w.waiting[transactionUID]
+	if !ok {
+		return
+	}
+	delete(w.waiting, transactionUID)
+	select {
+	case r := <-ch:
+		w.keep(r)
+	default:
+	}
+}
+
 // Wait returns the result for transactionUID, waiting for it until ctx is
 // done. A Wait that ends with ctx leaves a result that arrives after it to
 // the next Wait, kept as one nobody expects.
@@ -90,12 +115,7 @@ func (w *CommitmentWaiter) Wait(ctx context.Context, transactionUID string) (*St
 	case <-ctx.Done():
 		w.mu.Lock()
 		if w.waiting[transactionUID] == ch {
-			delete(w.waiting, transactionUID)
-			select {
-			case r := <-ch: // arrived as ctx ended: kept
-				w.keep(r)
-			default:
-			}
+			w.unexpect(transactionUID) // what arrived as ctx ended is kept
 		}
 		w.mu.Unlock()
 		return nil, ctx.Err()
@@ -151,7 +171,8 @@ func (w *CommitmentWaiter) keep(result *StorageCommitmentResult) {
 // or through w, the handler of an SCP the archive reports to on an
 // association of its own. A nil w waits on this association alone. Results
 // for other transactions that arrive on this association go to w as well.
-// An N-ACTION refused is an error carrying its status. Once it returns, the
+// An N-ACTION refused is an error carrying its status, and a request that
+// fails or is refused leaves nothing expected on w. Once it returns, the
 // association is free for other operations; what was said of
 // ReceiveStorageCommitmentResult running alongside them holds meanwhile.
 func (s *SCU) CommitAndWait(ctx context.Context, req *StorageCommitmentRequest, w *CommitmentWaiter) (*StorageCommitmentResult, error) {
@@ -164,9 +185,11 @@ func (s *SCU) CommitAndWait(ctx context.Context, req *StorageCommitmentRequest, 
 	w.Expect(req.TransactionUID)
 	rsp, err := s.RequestStorageCommitment(ctx, req)
 	if err != nil {
+		w.Unexpect(req.TransactionUID)
 		return nil, err
 	}
 	if !IsSuccess(rsp.Status) && !IsWarning(rsp.Status) {
+		w.Unexpect(req.TransactionUID)
 		return nil, NewDIMSEError("STORAGE_COMMITMENT",
 			fmt.Sprintf("the storage commitment request was refused with status 0x%04X", rsp.Status), rsp.Status)
 	}
