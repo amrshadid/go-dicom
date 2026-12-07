@@ -148,10 +148,16 @@ func resolveChoice(code string, typ validate.AttributeType, named bool) (Action,
 // ExplainIn is [Anonymizer.Explain] for the attribute t of ds, the data set
 // itself and not an item of a sequence, resolving a choice code as
 // [Config.Choices] says. Under [ChoicesKeepAttribute], or when ds has no SOP
-// Class UID, it is Explain.
+// Class UID, it is Explain. A private attribute is decided as the walk
+// decides it, by its creator in ds: the action set for it by creator, or
+// under Retain Safe Private whether Table E.3.10-1 lists it, and whether
+// Clean Descriptors cleans its value, which it does for a text.
 func (a *Anonymizer) ExplainIn(ds *dataset.Dataset, t tag.Tag) Decision {
 	d := a.Explain(t)
-	if ds == nil || t.IsPrivate() {
+	if ds != nil && t.IsPrivate() {
+		return a.explainPrivate(ds, t, d)
+	}
+	if ds == nil {
 		return d
 	}
 	if c := a.choiceStart(ds); c != nil && a.choices == ChoicesByIOD {

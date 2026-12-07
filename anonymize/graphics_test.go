@@ -464,3 +464,70 @@ func TestCleanOverlayFillsEveryFrame(t *testing.T) {
 		t.Errorf("a row that is not in the region was changed")
 	}
 }
+
+// TestOverlayDataPastThePlaneIsDropped: Overlay Data longer than its rows,
+// columns and frames need holds bits no frame shows, and no region or
+// detector looks at them. They were written back as they were, with the
+// Clean Graphics code recorded for an overlay whose excess still held what
+// it held (PS3.15 E.3.3). The Overlay Data is cut to the bytes the plane
+// needs, padded to even length (PS3.5 8.1.2), whether the caller or the
+// detector cleaned it.
+func TestOverlayDataPastThePlaneIsDropped(t *testing.T) {
+	long := func(t *testing.T) *dataset.Dataset {
+		ds := overlayImage(t)
+		if err := ds.SetValue(tag.New(0x6000, 0x3000), slices.Repeat([]byte{0xFF}, 16+6)); err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	data := func(t *testing.T, ds *dataset.Dataset) []byte {
+		elem, ok := ds.Get(tag.New(0x6000, 0x3000))
+		if !ok {
+			t.Fatal("no Overlay Data")
+		}
+		raw, _ := elem.Bytes()
+		return raw
+	}
+
+	t.Run("caller", func(t *testing.T) {
+		ds := long(t)
+		a := mustNew(t, anonymize.Options{CleanGraphics: true})
+		if err := a.CleanOverlay(ds, 0x6000, dataset.PixelRegion{X: 0, Y: 0, Width: 16, Height: 8}); err != nil {
+			t.Fatal(err)
+		}
+		if got := data(t, ds); !slices.Equal(got, make([]byte, 16)) {
+			t.Errorf("Overlay Data % x, want 16 zero bytes", got)
+		}
+	})
+	t.Run("detector", func(t *testing.T) {
+		ds := long(t)
+		a := mustNewConfig(t, anonymize.Config{
+			Options:         anonymize.Options{CleanGraphics: true},
+			OverlayDetector: rectDetector(image.Rect(0, 0, 16, 2)),
+		})
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+		want := append(make([]byte, 4), slices.Repeat([]byte{0xFF}, 12)...)
+		if got := data(t, ds); !slices.Equal(got, want) {
+			t.Errorf("Overlay Data % x, want % x", got, want)
+		}
+	})
+	t.Run("odd plane", func(t *testing.T) {
+		// 8 by 3 is 3 bytes, written as 4.
+		ds := long(t)
+		if err := ds.SetValue(tag.New(0x6000, 0x0010), usBytes(3)); err != nil {
+			t.Fatal(err)
+		}
+		if err := ds.SetValue(tag.New(0x6000, 0x0011), usBytes(8)); err != nil {
+			t.Fatal(err)
+		}
+		a := mustNew(t, anonymize.Options{CleanGraphics: true})
+		if err := a.CleanOverlay(ds, 0x6000, dataset.PixelRegion{X: 0, Y: 0, Width: 8, Height: 3}); err != nil {
+			t.Fatal(err)
+		}
+		if got := data(t, ds); !slices.Equal(got, make([]byte, 4)) {
+			t.Errorf("Overlay Data % x, want 4 zero bytes", got)
+		}
+	})
+}

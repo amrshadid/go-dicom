@@ -63,13 +63,11 @@ func (rc *ReidentifyCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("reidentify: %w", err)
 	}
-	var cert *x509.Certificate
+	var certs []*x509.Certificate
 	if rc.certFile != "" {
-		certs, err := readCertificates(rc.certFile)
-		if err != nil {
+		if certs, err = readCertificates(rc.certFile); err != nil {
 			return fmt.Errorf("reidentify: -cert: %w", err)
 		}
-		cert = certs[0]
 	}
 
 	input, output := positional[0], positional[1]
@@ -77,7 +75,7 @@ func (rc *ReidentifyCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("reidentify: %w", err)
 	}
-	convert := func(in, out string) error { return reidentifyFile(key, cert, in, out) }
+	convert := func(in, out string) error { return reidentifyFile(key, certs, in, out) }
 
 	var done, skipped, failed int
 	if info.IsDir() {
@@ -109,23 +107,25 @@ func (rc *ReidentifyCommand) Execute(args []string) error {
 	return nil
 }
 
-// reidentifyFile restores the attributes encrypted for cert in the file at
-// input and writes the result to output. A file with no item for the
-// certificate is skipped, not copied: nothing in it was restored.
-func reidentifyFile(key crypto.Decrypter, cert *x509.Certificate, input, output string) error {
+// reidentifyFile restores the attributes encrypted for any of certs, or for
+// key when there are none, in the file at input and writes the result to
+// output. A file with no item for them is skipped, not copied: nothing in it
+// was restored.
+func reidentifyFile(key crypto.Decrypter, certs []*x509.Certificate, input, output string) error {
 	in, err := os.Open(input)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	// Every value but Pixel Data is read: an Encrypted Content, and the
-	// originals it restores, may be longer than what anonymize leaves in the
-	// file, and a value left there could not be decrypted.
+	// Every value but the top-level Pixel Data is read: an Encrypted
+	// Content, and the originals it restores, may be longer than what
+	// anonymize leaves in the file, and a value left there could not be
+	// decrypted.
 	df, ds, source, err := readForAnonymizing(in, anonymizeRead{threshold: math.MaxUint32})
 	if err != nil {
 		return errNotDICOM
 	}
-	if err := anonymize.Reidentify(ds, key, cert); err != nil {
+	if err := anonymize.ReidentifyWithCertificates(ds, key, certs...); err != nil {
 		if errors.Is(err, anonymize.ErrNoEncryptedAttributes) {
 			return skipError(err.Error())
 		}
@@ -198,10 +198,15 @@ OPTIONS:
                      without a passphrase. The file must be readable by its
                      owner alone.
   -cert <file>       The certificate the key belongs to, a PEM file. Only the
-                     items encrypted for it are opened; without it, each
-                     item is tried with the key.
+                     items encrypted for it are opened. The file may hold
+                     several certificates: each that holds the key's public
+                     key is used, and the others are left out. Without it,
+                     each item is tried with the key, and one that does not
+                     open is passed over; an item encrypted for several
+                     recipients then needs -cert to pick the key's own.
   -h, -help          Show this help message
 
-A file with no item for the certificate is named and not written.
+A file with no item for the certificate is named, with why each item did not
+open, and not written.
 `)
 }

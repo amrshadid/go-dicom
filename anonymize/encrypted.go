@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -46,7 +48,6 @@ var (
 	tagEncryptedContentSyntaxUID   = tag.New(0x0400, 0x0510)
 	tagEncryptedContent            = tag.New(0x0400, 0x0520)
 	tagModifiedAttributesSequence  = tag.New(0x0400, 0x0550)
-	tagSpecificCharacterSet        = tag.New(0x0008, 0x0005)
 
 	// explicitVRLittleEndian is the transfer syntax the Encrypted Attributes
 	// Data Set is encoded in, from the registry.
@@ -175,7 +176,7 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 	}
 	// Text in the item is in the character set of the data set it came
 	// from, which the item does not otherwise say (PS3.5 6.1.2.3).
-	if cs, ok := before.Get(tagSpecificCharacterSet); ok && !item.Contains(tagSpecificCharacterSet) {
+	if cs, ok := before.Get(dataset.SpecificCharacterSetTag); ok && !item.Contains(dataset.SpecificCharacterSetTag) {
 		if err := item.AddWithContext(quiet, cs); err != nil {
 			return err
 		}
@@ -190,7 +191,7 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 	}
 	enc := dataset.NewDataset()
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContentSyntaxUID, dataelem.UI,
-		[]byte(padUID(explicitVRLittleEndian)))); err != nil {
+		dataelem.PadToEven(dataelem.UI, []byte(explicitVRLittleEndian)))); err != nil {
 		return err
 	}
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der)); err != nil {
@@ -217,14 +218,6 @@ func appendEncryptedItem(ds, item *dataset.Dataset) error {
 		return seq.Append(item)
 	}
 	return ds.AddSequenceWithContext(quiet, tagEncryptedAttributesSequence, sequence.NewFromItems(item))
-}
-
-// padUID pads a UID to an even length with a NUL (PS3.5 9.1).
-func padUID(s string) string {
-	if len(s)%2 == 1 {
-		return s + "\x00"
-	}
-	return s
 }
 
 // sameElement says whether two elements hold the same attribute: the same VR
@@ -274,40 +267,93 @@ var ErrNoEncryptedAttributes = errors.New("anonymize: no Encrypted Attributes Se
 //
 // When several items open, the last is applied first and the first last, so
 // that the attributes as they were before any de-identification win. An item
-// for other recipients is skipped, which needs cert: without it an item is
-// read with whatever key is given. Pixel Data is never part of an item, and
-// a change to it is not undone. Reidentify returns [ErrNoEncryptedAttributes]
+// for other recipients is skipped. Pixel Data is never part of an item, and
+// a change to it is not undone, though Pixel Data an item holds is restored.
+// An element of group 0000, 0001 or 0002 in an item is never restored: such
+// an element is a command or file meta element (PS3.7 E.1, PS3.10 7.1),
+// not an attribute of the data set, and no Anonymizer keeps one, while the
+// content of an item is not authenticated, so whoever holds a recipient's
+// certificate can write one. Reidentify returns [ErrNoEncryptedAttributes]
 // when no item is for cert; an item that is for it and cannot be read is an
 // error, and ds is not changed.
+//
+// cert may be nil. Each item is then tried with key, and one that does not
+// open is skipped: without the certificate an item for someone else is told
+// from a damaged one only by failing, and under PKCS#1 v1.5 key transport
+// the failure comes late, at the content's padding or its decoding, since
+// RSA decryption with another key gives a random content key (implicit
+// rejection). When no item opens the error is [ErrNoEncryptedAttributes],
+// saying why each failed. An item with more than one recipient needs the
+// certificate to pick its own.
 func Reidentify(ds *dataset.Dataset, key crypto.Decrypter, cert *x509.Certificate) error {
+	if cert == nil {
+		return ReidentifyWithCertificates(ds, key)
+	}
+	return ReidentifyWithCertificates(ds, key, cert)
+}
+
+// ReidentifyWithCertificates is [Reidentify] for a key that may have several
+// certificates, as a PEM file can hold: an item opens when it is for any of
+// certs. A certificate whose public key is not key's is left out, since no
+// item for it can be opened with key; when none is left the error is
+// [ErrNoEncryptedAttributes]. With no certificate it is Reidentify with a
+// nil cert.
+func ReidentifyWithCertificates(ds *dataset.Dataset, key crypto.Decrypter, certs ...*x509.Certificate) error {
 	if ds == nil {
 		return errors.New("anonymize: dataset is nil")
+	}
+	if key == nil {
+		return errors.New("anonymize: no key to re-identify with")
+	}
+	given := len(certs)
+	certs = keyCertificates(key, certs)
+	if given > 0 && len(certs) == 0 {
+		return fmt.Errorf("%w: none of the %d certificates given holds the key's public key", ErrNoEncryptedAttributes, given)
 	}
 	seq, err := ds.GetSequence(tagEncryptedAttributesSequence)
 	if err != nil {
 		return ErrNoEncryptedAttributes
 	}
 	var restore []*dataset.Dataset
+	var failed []string
 	items := seq.Items()
 	for i := len(items) - 1; i >= 0; i-- {
 		item, ok := items[i].(*dataset.Dataset)
 		if !ok {
 			continue
 		}
-		modified, opened, err := openEncryptedItem(item, key, cert)
+		modified, opened, err := openForAny(item, key, certs)
 		if err != nil {
-			return fmt.Errorf("anonymize: Encrypted Attributes Sequence item %d: %w", i+1, err)
+			if len(certs) > 0 || errors.Is(err, errLeftInFile) {
+				return fmt.Errorf("anonymize: Encrypted Attributes Sequence item %d: %w", i+1, err)
+			}
+			failed = append(failed, fmt.Sprintf("item %d: %v", i+1, err))
+			continue
 		}
 		if opened {
 			restore = append(restore, modified)
 		}
 	}
 	if len(restore) == 0 {
+		if len(failed) > 0 {
+			slices.Reverse(failed)
+			return fmt.Errorf("%w (%s)", ErrNoEncryptedAttributes, strings.Join(failed, "; "))
+		}
 		return ErrNoEncryptedAttributes
 	}
 	for _, m := range restore {
 		for _, e := range m.ElementsInTagOrder() {
 			t, _ := e.Tag()
+			if t.Group() <= 0x0002 {
+				continue
+			}
+			if t == dataset.SpecificCharacterSetTag && ds.Contains(t) {
+				// The item's Specific Character Set says what its own text
+				// is in (sealModified adds it); no profile changes the data
+				// set's. The restored text is held decoded, and is written
+				// in the data set's character set where it can be.
+				continue
+			}
 			ds.Remove(t)
 			if err := ds.AddWithContext(quiet, e); err != nil {
 				return err
@@ -316,6 +362,38 @@ func Reidentify(ds *dataset.Dataset, key crypto.Decrypter, cert *x509.Certificat
 	}
 	return nil
 }
+
+// keyCertificates returns the certificates of certs whose public key is
+// key's.
+func keyCertificates(key crypto.Decrypter, certs []*x509.Certificate) []*x509.Certificate {
+	pub, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool })
+	var out []*x509.Certificate
+	for _, c := range certs {
+		if c != nil && (!ok || pub.Equal(c.PublicKey)) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// openForAny opens item with key for the first of certs it is for, or with
+// no certificate when certs is empty.
+func openForAny(item *dataset.Dataset, key crypto.Decrypter, certs []*x509.Certificate) (*dataset.Dataset, bool, error) {
+	if len(certs) == 0 {
+		return openEncryptedItem(item, key, nil)
+	}
+	for _, c := range certs {
+		modified, opened, err := openEncryptedItem(item, key, c)
+		if err != nil || opened {
+			return modified, opened, err
+		}
+	}
+	return nil, false, nil
+}
+
+// errLeftInFile is an Encrypted Content the reader left in the file: a
+// failure to read, never an item to skip as someone else's.
+var errLeftInFile = errors.New("anonymize: the Encrypted Content (0400,0520) was left in the file when it was read; read it into memory to re-identify")
 
 // openEncryptedItem decrypts one item of the Encrypted Attributes Sequence
 // and returns the item of its Modified Attributes Sequence. opened is false
@@ -343,7 +421,7 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 	if !ok {
 		// Left in the file when it was read: not something to skip as
 		// meant for another certificate.
-		return nil, false, errors.New("anonymize: the Encrypted Content (0400,0520) was left in the file when it was read; read it into memory to re-identify")
+		return nil, false, errLeftInFile
 	}
 	syntax := explicitVRLittleEndian
 	if u, ok := item.Get(tagEncryptedContentSyntaxUID); ok {

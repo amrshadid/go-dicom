@@ -209,7 +209,9 @@ func (ac *AnonymizeCommand) cleanOverlays(anonymizer *anonymize.Anonymizer, ds *
 // leftInFile is the length above which a binary value other than Pixel Data
 // stays in the input file as it is read. Encrypting what the run changes and
 // cleaning an overlay need the values themselves, so with either every value
-// is read; Pixel Data stays in the file whatever is asked.
+// is read; the top-level Pixel Data stays in the file whatever is asked, and
+// the Pixel Data of an item, which the reader leaves there too, is then read
+// (readNestedValues).
 func (ac *AnonymizeCommand) leftInFile() uint32 {
 	if len(ac.encryptFor) > 0 || ac.overlay.asked() {
 		return math.MaxUint32

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/anonymize"
@@ -283,5 +284,70 @@ print(b.block_start, str(b[0x01].value).strip())
 	// pydicom finds the first block of the creator, 0x10.
 	if got := string(out); got != "4096 SCANNER MODE A\n" {
 		t.Errorf("pydicom printed %q", got)
+	}
+}
+
+// TestSafePrivateTextUnderCleanDescriptors: a private attribute Retain Safe
+// Private keeps (PS3.15 E.3.10) is cleaned as a descriptor under Clean
+// Descriptors (E.3.5) when its value is text, and kept as it is otherwise.
+// Explain said C and ActionClean for it, yet the value was kept untouched:
+// "SMITH JOHN" in GEMS_ACQU_01 (0019,xx9E) survived ScrubKnownIdentifiers
+// with the patient named SMITH^JOHN. Without Clean Descriptors it is kept,
+// and Explain says so; ExplainIn, which sees the creator and the value,
+// says exactly what is done to each element.
+func TestSafePrivateTextUnderCleanDescriptors(t *testing.T) {
+	build := func() *dataset.Dataset {
+		ds := dataset.NewDataset()
+		withValue(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "SMITH^JOHN")
+		withValue(t, ds, tag.New(0x0019, 0x0010), dataelem.LO, "GEMS_ACQU_01")
+		withValue(t, ds, tag.New(0x0019, 0x1023), dataelem.DS, "1.5")
+		withValue(t, ds, tag.New(0x0019, 0x109E), dataelem.LO, "SMITH JOHN")
+		withValue(t, ds, tag.New(0x0029, 0x0010), dataelem.LO, "ACME VENDOR")
+		withValue(t, ds, tag.New(0x0029, 0x1001), dataelem.LO, "SMITH JOHN")
+		return ds
+	}
+	text, number, unsafe := tag.New(0x0019, 0x109E), tag.New(0x0019, 0x1023), tag.New(0x0029, 0x1001)
+	for _, c := range []struct {
+		name     string
+		opts     anonymize.Options
+		wantText string
+		action   anonymize.Action // of the text element, by ExplainIn and by Explain
+	}{
+		{"retain safe private", anonymize.Options{RetainSafePrivate: true}, "SMITH JOHN", anonymize.ActionKeep},
+		{"with clean descriptors", anonymize.Options{RetainSafePrivate: true, CleanDescriptors: true}, "", anonymize.ActionClean},
+	} {
+		a := mustNewConfig(t, anonymize.Config{Options: c.opts, TextCleaner: anonymize.ScrubKnownIdentifiers})
+		ds := build()
+		for _, e := range []struct {
+			tg     tag.Tag
+			code   string
+			action anonymize.Action
+		}{{text, "C", c.action}, {number, "C", anonymize.ActionKeep}, {unsafe, "X", anonymize.ActionRemove}} {
+			if d := a.ExplainIn(ds, e.tg); d.Code != e.code || d.Action != e.action {
+				t.Errorf("%s: ExplainIn %v = %+v, want code %s action %v", c.name, e.tg, d, e.code, e.action)
+			}
+		}
+		if d := a.Explain(text); d.Code != "C" || d.Column != anonymize.ColumnRetainSafePrivate || d.Action != c.action {
+			t.Errorf("%s: Explain %v = %+v, want C from Retain Safe Private, action %v", c.name, text, d, c.action)
+		}
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := ds.Text(text)
+		if !ok {
+			t.Fatalf("%s: the safe private text was removed", c.name)
+		}
+		switch {
+		case c.wantText != "" && got != c.wantText:
+			t.Errorf("%s: safe private text %q, want it kept as %q", c.name, got, c.wantText)
+		case c.wantText == "" && (strings.Contains(got, "SMITH") || strings.Contains(got, "JOHN")):
+			t.Errorf("%s: safe private text %q still names the patient", c.name, got)
+		}
+		if v, _ := ds.Text(number); strings.TrimSpace(v) != "1.5" {
+			t.Errorf("%s: the safe private number is %q, want it kept", c.name, v)
+		}
+		if ds.Contains(unsafe) {
+			t.Errorf("%s: an unsafe private attribute survived", c.name)
+		}
 	}
 }

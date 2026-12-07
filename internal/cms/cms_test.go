@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"os/exec"
@@ -308,6 +309,26 @@ func TestSubjectKeyIdentifierRecipient(t *testing.T) {
 	}
 	if _, err := Decrypt(out, id[0].key, id[0].cert); err == nil {
 		t.Fatal("other certificate matched a SKI recipient")
+	}
+}
+
+// TestNoKeyTransportRecipientIsNoRecipient: a message whose only recipient
+// is not a key-transport one (a KEKRecipientInfo, [2], RFC 5652 6.2.3) is
+// for someone this package cannot be, with or without a certificate: it is
+// ErrNoRecipient, which a caller holding several messages skips, and not an
+// error that stops it.
+func TestNoKeyTransportRecipientIsNoRecipient(t *testing.T) {
+	id := testIdentities(t)
+	good, _ := Encrypt([]byte("for a KEK"), []*x509.Certificate{id[0].cert}, Options{KeyTransport: PKCS1v15})
+	ci, _ := sequence(good)
+	env, _ := sequence(ci[1].Bytes)
+	kek, _ := asn1.Marshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, IsCompound: true, Bytes: []byte{0x02, 0x01, 0x04}})
+	newEnv, _ := asn1.Marshal(envelopedData{Version: 2, Recipients: []asn1.RawValue{{FullBytes: kek}}, EncContent: asn1.RawValue{FullBytes: env[2].FullBytes}})
+	out, _ := asn1.Marshal(contentInfo{Type: oidEnveloped, Content: asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: newEnv}})
+	for _, cert := range []*x509.Certificate{id[0].cert, nil} {
+		if _, err := Decrypt(out, id[0].key, cert); !errors.Is(err, ErrNoRecipient) {
+			t.Errorf("certificate %v: err = %v, want ErrNoRecipient", cert != nil, err)
+		}
 	}
 }
 

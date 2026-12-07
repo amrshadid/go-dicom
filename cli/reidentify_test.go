@@ -182,6 +182,92 @@ func TestEncryptForManyRecipients(t *testing.T) {
 	}
 }
 
+// TestReidentifyFileOfTwoPasses: a file anonymized for alice and its output
+// anonymized again for bob holds an item for each. Without -cert, bob's key
+// tried on alice's item gives a random content key (PKCS#1 v1.5 implicit
+// rejection) and the item fails at its padding; that stopped reidentify
+// ("cms: bad padding") though the other item was bob's. It is passed over
+// now. And -cert with a file holding bob's certificate before alice's uses
+// each: alice's key opens her item.
+func TestReidentifyFileOfTwoPasses(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.22")
+	alice, bob := newRecipient(t, dir, "alice", 0o600), newRecipient(t, dir, "bob", 0o600)
+	first, second := filepath.Join(dir, "first.dcm"), filepath.Join(dir, "second.dcm")
+	if err := runAnonymize("-encrypt-for", alice.certPath, in, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAnonymize("-encrypt-for", bob.certPath, first, second); err != nil {
+		t.Fatal(err)
+	}
+	_, ds := readAnonymized(t, first)
+	firstUID := text(ds, tagSOPInstanceUID)
+
+	for range 3 {
+		back := filepath.Join(dir, "bob.dcm")
+		if err := (&ReidentifyCommand{}).Execute([]string{"-key", bob.keyPath, second, back}); err != nil {
+			t.Fatalf("bob without -cert: %v", err)
+		}
+		if _, ds := readAnonymized(t, back); text(ds, tagSOPInstanceUID) != firstUID {
+			t.Fatalf("bob restored SOP Instance UID %q, want the first pass's %q", text(ds, tagSOPInstanceUID), firstUID)
+		}
+	}
+
+	both := filepath.Join(dir, "bob-then-alice.pem")
+	var pems []byte
+	for _, r := range []recipient{bob, alice} {
+		b, err := os.ReadFile(r.certPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pems = append(pems, b...)
+	}
+	if err := os.WriteFile(both, pems, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	back := filepath.Join(dir, "alice.dcm")
+	if err := (&ReidentifyCommand{}).Execute([]string{"-key", alice.keyPath, "-cert", both, second, back}); err != nil {
+		t.Fatalf("alice with both certificates: %v", err)
+	}
+	if _, ds := readAnonymized(t, back); text(ds, tagPatientName) != "Doe^John" {
+		t.Errorf("alice restored Patient's Name %q", text(ds, tagPatientName))
+	}
+}
+
+// TestReidentifyKeepsTheCharacterSet: a file in ISO_IR 100 comes back from
+// anonymize -encrypt-for and reidentify in ISO_IR 100, its restored name in
+// Latin-1 bytes as it was. The Encrypted Attributes item carries the
+// Specific Character Set its text is in, and restoring that element over
+// the file's own made the writer re-declare ISO_IR 192 and transcode the
+// text, though the file is written as it was.
+func TestReidentifyKeepsTheCharacterSet(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	latin1 := []byte("Buc^J\xe9r\xf4me")
+	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.23",
+		extra{tag.New(0x0008, 0x0005), dataelem.CS, "ISO_IR 100"},
+		extra{tag.New(0x0010, 0x1001), dataelem.PN, latin1})
+	alice := newRecipient(t, dir, "alice", 0o600)
+	anon, back := filepath.Join(dir, "anon.dcm"), filepath.Join(dir, "back.dcm")
+	if err := runAnonymize("-encrypt-for", alice.certPath, in, anon); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&ReidentifyCommand{}).Execute([]string{"-key", alice.keyPath, anon, back}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("ISO_IR 100")) || bytes.Contains(raw, []byte("ISO_IR 192")) {
+		t.Error("the output does not declare ISO_IR 100 alone")
+	}
+	if !bytes.Contains(raw, latin1) {
+		t.Error("the restored Other Patient Names are not the Latin-1 bytes they were")
+	}
+}
+
 func TestEncryptForRefusals(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "in.dcm")

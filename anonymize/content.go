@@ -40,7 +40,6 @@ var (
 	tagConceptCodes     = tag.New(0x0040, 0xA168)
 	tagNumericValue     = tag.New(0x0040, 0xA30A)
 	tagTextValue        = tag.New(0x0040, 0xA160)
-	tagUnformattedText  = tag.New(0x0070, 0x0006) // the text of a waveform annotation, PS3.3 C.10.10.1.2
 	tagCodeValue        = tag.New(0x0008, 0x0100)
 	tagCodingScheme     = tag.New(0x0008, 0x0102)
 	tagLongCodeValue    = tag.New(0x0008, 0x0119)
@@ -160,19 +159,14 @@ func contentValueType(item *dataset.Dataset) string {
 		}
 	}
 	switch {
-	case has(item, tagUnformattedText):
+	case item.Contains(tagUnformattedTextValue):
 		return "TEXT"
-	case has(item, tagConceptCodes):
+	case item.Contains(tagConceptCodes):
 		return "CODE"
-	case has(item, tagNumericValue):
+	case item.Contains(tagNumericValue):
 		return "NUM"
 	}
 	return ""
-}
-
-func has(ds *dataset.Dataset, t tag.Tag) bool {
-	_, ok := ds.Get(t)
-	return ok
 }
 
 // conceptName returns the code value and coding scheme designator of a
@@ -236,10 +230,18 @@ func (a *Anonymizer) cleanContentSequence(seq *sequence.Sequence, depth int, w *
 }
 
 // cleanContentItem de-identifies one content item, and reports whether it
-// is removed. The value is taken out while the walk de-identifies the rest
-// of the item, so that the attribute's own row of Table E.1-1 (Person Name
-// D, UID U, the dates) does not act on it a second time; then the item's
-// decision is applied to it.
+// is removed. Its value attributes are taken out while the walk
+// de-identifies the rest of the item, so that an attribute's own row of
+// Table E.1-1 (Person Name D, UID U, the dates) does not act on it a second
+// time; then each is put back and decided.
+//
+// The value the item's Value Type names is decided by the item's concept
+// (decideContentItem). Any other value attribute it holds, a Text Value in
+// a NUM or CODE item or in one with no Value Type, a Person Name beside a
+// code, is decided by its own kind as the value of an unlisted content item
+// (unlistedContentItem): its Value Type says nothing about it, and Table
+// E.1-1 has no row for Text Value, so left to the walk a name written there
+// survived Clean Structured Content (PS3.15 E.3.4).
 func (a *Anonymizer) cleanContentItem(item *dataset.Dataset, depth int, w *walk) (bool, error) {
 	valueType := contentValueType(item)
 	codeValue, scheme := conceptName(item)
@@ -248,8 +250,8 @@ func (a *Anonymizer) cleanContentItem(item *dataset.Dataset, depth int, w *walk)
 		return true, nil
 	}
 	valueTag, single := contentValueTags[valueType]
-	if valueType == "TEXT" && !has(item, tagTextValue) && has(item, tagUnformattedText) {
-		valueTag = tagUnformattedText
+	if valueType == "TEXT" && !item.Contains(tagTextValue) && item.Contains(tagUnformattedTextValue) {
+		valueTag = tagUnformattedTextValue
 	}
 	if d.action == ActionDummy && !single && !isReferenceValueType(valueType) {
 		// A code, number, container or coordinates has no dummy; Table
@@ -257,37 +259,63 @@ func (a *Anonymizer) cleanContentItem(item *dataset.Dataset, depth int, w *walk)
 		// own to put in its place, the item goes.
 		return true, nil
 	}
-	if single && a.decide(valueTag).Custom {
-		// The caller's action for the value's attribute wins over the
-		// table, as it does over Table E.1-1 (Explain); the walk applies it.
-		single = false
+	type heldValue struct {
+		at   tag.Tag
+		elem *dataelem.DataElement
+		d    contentDecision
 	}
-	var value *dataelem.DataElement
+	var held []heldValue
+	hold := func(t tag.Tag, d contentDecision) {
+		if a.decide(t).Custom {
+			// The caller's action for the value's attribute wins over the
+			// table, as it does over Table E.1-1 (Explain); the walk
+			// applies it.
+			return
+		}
+		if elem, ok := item.Get(t); ok {
+			item.Remove(t)
+			held = append(held, heldValue{t, elem, d})
+		}
+	}
 	if single {
-		if value, single = item.Get(valueTag); single {
-			item.Remove(valueTag)
+		hold(valueTag, d)
+	}
+	for _, kind := range contentValueKinds {
+		if t := contentValueTags[kind]; !single || t != valueTag {
+			hold(t, a.unlistedContentItem(kind))
 		}
 	}
 	if err := a.anonymizeDataset(item, depth, w); err != nil {
 		return false, err
 	}
-	if !single {
-		return false, nil
+	for _, h := range held {
+		if err := item.Add(h.elem); err != nil {
+			return false, fmt.Errorf("anonymize: restoring the value of a content item: %w", err)
+		}
+		if err := a.applyContentDecision(item, h.at, h.d, w); err != nil {
+			return false, err
+		}
 	}
-	if err := item.Add(value); err != nil {
-		return false, fmt.Errorf("anonymize: restoring the value of a content item: %w", err)
-	}
+	return false, nil
+}
+
+// contentValueKinds are the value types of contentValueTags in a fixed
+// order, so that an item's values are decided in the same order every time.
+var contentValueKinds = []string{"TEXT", "PNAME", "DATE", "TIME", "DATETIME", "UIDREF"}
+
+// applyContentDecision applies a content item decision to the value at t.
+func (a *Anonymizer) applyContentDecision(item *dataset.Dataset, t tag.Tag, d contentDecision, w *walk) error {
 	switch d.action {
 	case ActionKeep:
-		return false, nil
+		return nil
 	case ActionClean:
 		if d.column == ColumnRetainLongitudinalModifiedDates {
-			return false, a.shiftElement(item, valueTag, w)
+			return a.shiftElement(item, t, w)
 		}
-		return false, a.applyClean(item, valueTag, w)
+		return a.applyClean(item, t, w)
 	}
 	// D: the dummy of the value's VR from DummyValue ("ANONYMIZED",
 	// "ANONYMOUS", the date and time dummies), and a UID mapped as U maps
 	// it, consistent with the instance UIDs.
-	return false, a.applyAction(item, valueTag, d.action, w)
+	return a.applyAction(item, t, d.action, w)
 }

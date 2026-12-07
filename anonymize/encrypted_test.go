@@ -24,6 +24,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/cms"
 	"github.com/amrshadid/go-dicom/internal/dscodec"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -179,6 +180,7 @@ func TestRecipientsRoundTrip(t *testing.T) {
 				// The sentinel has a Patient's Name, which the profile replaces.
 				t.Log("no Patient's Name in the output")
 			}
+			deidentified := ds.Clone()
 			if err := anonymize.Reidentify(ds, r[1].key, r[1].cert); err != nil {
 				t.Fatalf("kt %d cipher %d: %v", kt, c, err)
 			}
@@ -189,6 +191,12 @@ func TestRecipientsRoundTrip(t *testing.T) {
 					continue
 				}
 				want := encodedElement(t, original, tg)
+				if tg.Group() <= 0x0002 {
+					// A command or file meta element is never restored
+					// (TestReidentifyRestoresDataSetElementsOnly): it stays
+					// as the de-identification left it.
+					want = encodedElement(t, deidentified, tg)
+				}
 				got := encodedElement(t, ds, tg)
 				if !bytes.Equal(want, got) {
 					t.Errorf("kt %d cipher %d: %s is not restored byte for byte\nwant %x\n got %x", kt, c, tg, want, got)
@@ -623,5 +631,158 @@ func TestReidentifyAfterAFileRoundTrip(t *testing.T) {
 	}
 	if !parity[0] || !parity[1] {
 		t.Fatalf("content lengths of one parity only (%v): the odd case was not tested", parity)
+	}
+}
+
+// twoPasses is the sentinel data set de-identified for r[0], then given a
+// Patient's Name of its own and de-identified again for r[1], with PKCS#1
+// v1.5 key transport: two Encrypted Attributes Sequence items, each for one
+// recipient. It returns the data set and the two names, the original and
+// the second pass's.
+func twoPasses(t *testing.T, r []recipientKey) (ds *dataset.Dataset, original, second string) {
+	t.Helper()
+	ds = sealedInput(t)
+	original, _ = ds.Text(tag.New(0x0010, 0x0010))
+	for i, k := range r {
+		a, err := anonymize.New(anonymize.Config{Recipients: []*x509.Certificate{k.cert}, KeyTransport: anonymize.KeyTransportPKCS1v15})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			if err := ds.SetValue(tag.New(0x0010, 0x0010), []byte("SECOND^PASS")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ds, original, "SECOND^PASS"
+}
+
+// TestReidentifyWithoutCertificateSkipsOtherItems: without a certificate
+// each item is tried with the key, and an item for another recipient does
+// not stop the others. Under PKCS#1 v1.5 the RSA decryption of another
+// recipient's key does not fail (implicit rejection gives a random key), so
+// the item fails later, at the padding or the decoding, and that failure
+// stopped Reidentify ("cms: bad padding"). Such an item is now skipped; only
+// when no item opens is it an error, ErrNoEncryptedAttributes saying why
+// each failed.
+func TestReidentifyWithoutCertificateSkipsOtherItems(t *testing.T) {
+	r := testRecipients(t)
+	ds, original, second := twoPasses(t, r)
+	name := func(ds *dataset.Dataset) string {
+		v, _ := ds.Text(tag.New(0x0010, 0x0010))
+		return strings.TrimSpace(v)
+	}
+	for range 4 {
+		got := ds.Clone()
+		if err := anonymize.Reidentify(got, r[1].key, nil); err != nil {
+			t.Fatalf("the second recipient without a certificate: %v", err)
+		}
+		if name(got) != second {
+			t.Fatalf("the second recipient restored %q, want %q", name(got), second)
+		}
+		got = ds.Clone()
+		if err := anonymize.Reidentify(got, r[0].key, nil); err != nil {
+			t.Fatalf("the first recipient without a certificate: %v", err)
+		}
+		if name(got) != strings.TrimSpace(original) {
+			t.Fatalf("the first recipient restored %q, want %q", name(got), original)
+		}
+	}
+	stranger, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ds.Clone()
+	err = anonymize.Reidentify(got, stranger, nil)
+	if !errors.Is(err, anonymize.ErrNoEncryptedAttributes) || !strings.Contains(err.Error(), "item 1") || !strings.Contains(err.Error(), "item 2") {
+		t.Fatalf("a key no item is for: err = %v, want ErrNoEncryptedAttributes naming each item", err)
+	}
+	if name(got) != name(ds) {
+		t.Error("a failed Reidentify changed the data set")
+	}
+}
+
+// TestReidentifyWithCertificates: of several certificates, those that
+// belong to the key are each tried on every item, so a PEM file holding
+// other recipients' certificates beside the key's own opens what is for it.
+func TestReidentifyWithCertificates(t *testing.T) {
+	r := testRecipients(t)
+	ds, original, second := twoPasses(t, r)
+	for i, c := range []struct {
+		key   *rsa.PrivateKey
+		certs []*x509.Certificate
+		want  string
+	}{
+		{r[0].key, []*x509.Certificate{r[1].cert, r[0].cert}, original},
+		{r[1].key, []*x509.Certificate{r[0].cert, r[1].cert}, second},
+	} {
+		got := ds.Clone()
+		if err := anonymize.ReidentifyWithCertificates(got, c.key, c.certs...); err != nil {
+			t.Fatalf("case %d: %v", i, err)
+		}
+		if v, _ := got.Text(tag.New(0x0010, 0x0010)); strings.TrimSpace(v) != strings.TrimSpace(c.want) {
+			t.Errorf("case %d: Patient's Name %q, want %q", i, v, c.want)
+		}
+	}
+	if err := anonymize.ReidentifyWithCertificates(ds.Clone(), r[0].key, r[1].cert); !errors.Is(err, anonymize.ErrNoEncryptedAttributes) {
+		t.Errorf("no certificate of the key: err = %v, want ErrNoEncryptedAttributes", err)
+	}
+}
+
+// TestReidentifyRestoresDataSetElementsOnly: the content of an item is not
+// authenticated (CMS EnvelopedData carries no signature), so anyone holding
+// a recipient's certificate can write one. An element of group 0000 or 0002
+// in it is a command or file meta element (PS3.7 E.1, PS3.10 7.1), not a
+// data set attribute, and nothing anonymize keeps is one: it is never
+// restored, so an item cannot set the file's Transfer Syntax UID. Its data
+// set elements are.
+func TestReidentifyRestoresDataSetElementsOnly(t *testing.T) {
+	r := testRecipients(t)
+	item := dataset.NewDataset()
+	for _, e := range []struct {
+		tg    tag.Tag
+		vr    dataelem.VR
+		value string
+	}{
+		{tag.New(0x0002, 0x0010), dataelem.UI, "1.2.840.10008.1.2.2\x00"},
+		{tag.New(0x0002, 0x0013), dataelem.SH, "PLANTED "},
+		{tag.New(0x0010, 0x0010), dataelem.PN, "REAL^NAME "},
+	} {
+		if err := item.Add(dataelem.NewDataElement(e.tg, e.vr, []byte(e.value))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := dataset.NewDataset()
+	if err := set.AddSequence(tagModifiedSeq, sequence.NewFromItems(item)); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := dscodec.Encode(set, explicitVRLittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := cms.Encrypt(plain, []*x509.Certificate{r[0].cert}, cms.Options{KeyTransport: cms.PKCS1v15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := dataset.NewDataset()
+	content := dataset.NewDataset()
+	_ = content.Add(dataelem.NewDataElement(tagEncryptedSyntax, dataelem.UI, []byte(explicitVRLittleEndian+"\x00")))
+	_ = content.Add(dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der))
+	if err := ds.AddSequence(tagEncryptedSeq, sequence.NewFromItems(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := anonymize.Reidentify(ds, r[0].key, r[0].cert); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := ds.Text(tag.New(0x0010, 0x0010)); strings.TrimSpace(v) != "REAL^NAME" {
+		t.Errorf("Patient's Name %q, want it restored", v)
+	}
+	for _, tg := range []tag.Tag{tag.New(0x0002, 0x0010), tag.New(0x0002, 0x0013)} {
+		if ds.Contains(tg) {
+			t.Errorf("%v was restored from the item", tg)
+		}
 	}
 }

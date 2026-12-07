@@ -35,7 +35,7 @@ import (
 
 var (
 	tagGraphicAnnotationSequence = tag.New(0x0070, 0x0001)
-	tagUnformattedTextValue      = tag.New(0x0070, 0x0006)
+	tagUnformattedTextValue      = tag.New(0x0070, 0x0006) // also the text of a waveform annotation, PS3.3 C.10.10.1.2
 )
 
 // Elements of an overlay group (PS3.3 C.9.2, Table C.9-1), besides those
@@ -190,7 +190,10 @@ func readOverlayPlane(ds *dataset.Dataset, g uint16) (*overlayPlane, error) {
 	if uint64(len(raw)) < need {
 		return nil, fmt.Errorf("anonymize: Overlay Data of group %04X holds %d bytes, %d needed", g, len(raw), need)
 	}
-	return &overlayPlane{rows: int(rows), columns: int(columns), frames: frames, bits: append([]byte(nil), raw...)}, nil
+	// Bytes past the last frame belong to no frame: no region and no
+	// detector looks at them, so the plane leaves them out and write drops
+	// them, rather than putting back bits nobody has seen (PS3.15 E.3.3).
+	return &overlayPlane{rows: int(rows), columns: int(columns), frames: frames, bits: append([]byte(nil), raw[:need]...)}, nil
 }
 
 // write puts the plane back as the Overlay Data of group g.
