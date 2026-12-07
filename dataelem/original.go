@@ -9,7 +9,8 @@ import (
 
 // originalRecord is how an element was encoded in its file, and what the
 // element held when the reader made it, to tell whether it has changed
-// since. It is never changed once made: a copy of the element shares it.
+// since. It is never changed once made. A copy of the element gets a record
+// of its own, with Raw bytes of its own, so it shares no mutable state.
 type originalRecord struct {
 	encoded original.Element
 	// vr and value are what the element held when it was read. Value is an
@@ -43,9 +44,26 @@ func init() {
 		if !ok1 || !ok2 {
 			return
 		}
-		if e, unchanged := src.original(); unchanged {
-			dst.attachOriginal(e)
+		e, unchanged := src.original()
+		if !unchanged {
+			return
 		}
+		// The copy gets bytes of its own. Raw shared with from would let an
+		// edit made in place to from's value, which is Raw when the reader
+		// kept the bytes it read, reach the copy's original, and a writer
+		// keeping the file as it was would write the edit for the copy.
+		// Where from's value is Raw, the copy's value takes Raw's place, as
+		// for an element the reader made.
+		if e.Raw != nil {
+			srcValue, _ := src.GetValue().([]byte)
+			dstValue, own := dst.GetValue().([]byte)
+			if own && sameBytes(srcValue, e.Raw) && bytes.Equal(dstValue, e.Raw) {
+				e.Raw = dstValue
+			} else {
+				e.Raw = bytes.Clone(e.Raw)
+			}
+		}
+		dst.attachOriginal(e)
 	}
 }
 

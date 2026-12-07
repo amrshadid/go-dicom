@@ -36,5 +36,6 @@ var Attach func(elem any, e Element)
 var Of func(elem any) (Element, bool)
 
 // Carry gives to, a copy of from that holds a copy of its value, the
-// original from has, when from is unchanged. Set by package dataelem.
+// original from has, when from is unchanged, with Raw bytes of its own so an
+// edit made in place to from does not reach it. Set by package dataelem.
 var Carry func(from, to any)
