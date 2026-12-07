@@ -1368,7 +1368,7 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 				// read: a Type 1 functional group macro whose attributes are
 				// all optional is written so. Only a header that claims bytes
 				// with none left is not an item.
-				if remaining <= 0 && !(remaining == 0 && length == 0) {
+				if remaining < 0 || remaining == 0 && length > 0 {
 					// A body declared with no room left goes on past the
 					// sequence, read at the level above: an overrun, as below.
 					if length > 0 {
