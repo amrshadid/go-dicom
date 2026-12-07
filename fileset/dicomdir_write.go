@@ -438,6 +438,9 @@ func recordItemPositions(data []byte) ([]int64, error) {
 
 // ExplicitVRLittleEndianUID is the transfer syntax PS3.10 requires of a
 // DICOMDIR. Media has to be readable by anything, so there is no choice here.
+// It is the uid registry's uid.ExplicitVRLittleEndian, as an untyped constant so
+// that a caller may use it in a constant expression; a test holds the two
+// together.
 const ExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
 
 // encodeDICOMDIR writes the file.
