@@ -90,6 +90,7 @@ type Anonymizer struct {
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
 	dates             DateShifter               // fixed when built; nil unless Modified Dates
 	text              TextCleaner               // fixed when built; never nil
+	choices           ChoicePolicy              // fixed when built, see Config.Choices
 	encrypt           *encryption               // fixed when built; nil without Config.Recipients
 	overlayDetector   TextDetector              // fixed when built; nil unless set, see Config.OverlayDetector
 	overlays          overlayLedger             // see CleanOverlay
@@ -237,7 +238,7 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 			// value types it knew, and returned. Every referenced UID inside
 			// survived, in 18 of pydicom's 69 files, each one linking the
 			// de-identified object straight back to the instance it came from.
-			action := a.getDefaultAction(t)
+			action := a.choose(a.decide(t), t, w).Action
 			// D on a sequence replaces what it holds with nothing identifying,
 			// which for a sequence is no items. Walking into it instead, as
 			// into any other, kept the free text of an SR Content Sequence in
@@ -276,7 +277,7 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 					if !isDS {
 						continue
 					}
-					if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner)); err != nil {
+					if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
 						return err
 					}
 				}
@@ -330,7 +331,7 @@ func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 			days, _ = a.dateShift(ds)
 		}
 	}
-	w := &walk{days: days, cs: ds.GetCharacterSet()}
+	w := &walk{days: days, cs: ds.GetCharacterSet(), choice: a.choiceStart(ds)}
 	if d.Action == ActionClean {
 		w = a.newWalk(ds, days)
 	}
@@ -343,17 +344,11 @@ func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, w *walk) e
 	if done, err := a.cleanGraphicsElement(ds, t, w); done || err != nil {
 		return err
 	}
-	d := a.decide(t)
+	d := a.choose(a.decide(t), t, w)
 	if isDateShift(d) {
 		return a.shiftElement(ds, t, w)
 	}
 	return a.applyAction(ds, t, d.Action, w)
-}
-
-// getDefaultAction is the action the walk applies to a tag: see
-// [Anonymizer.Explain] for the rule.
-func (a *Anonymizer) getDefaultAction(t tag.Tag) Action {
-	return a.decide(t).Action
 }
 
 // applyAction applies a single de-identification action to an element in the

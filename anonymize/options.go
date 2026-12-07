@@ -227,6 +227,12 @@ type Config struct {
 	// It does nothing without CleanGraphics. [NewTextDetector] is the
 	// detector this package has.
 	OverlayDetector TextDetector
+	// Choices says how the choice codes of Table E.1-1 (X/Z, X/D, X/Z/D,
+	// Z/D, X/Z/U*) are resolved. The zero value, [ChoicesKeepAttribute], is
+	// what the package has always done; [ChoicesByIOD] resolves them for
+	// each instance's SOP class. There is no effect on a row an option's
+	// column or a custom action decides.
+	Choices ChoicePolicy
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -264,12 +270,16 @@ func New(cfg Config) (*Anonymizer, error) {
 		return nil, err
 	}
 	uids, uidMap := cfg.uidMapper()
+	if cfg.Choices != ChoicesKeepAttribute && cfg.Choices != ChoicesByIOD {
+		return nil, fmt.Errorf("anonymize: choice policy %d is not ChoicesKeepAttribute or ChoicesByIOD", cfg.Choices)
+	}
 	text := cfg.TextCleaner
 	if text == nil {
 		text = defaultTextCleaner
 	}
 	return &Anonymizer{
 		text:            text,
+		choices:         cfg.Choices,
 		overlayDetector: cfg.OverlayDetector,
 		encrypt:         encrypt,
 		pseudonyms:      pseudonyms,
