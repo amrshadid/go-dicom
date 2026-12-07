@@ -341,7 +341,8 @@ type Decision struct {
 //
 // K or C on a sequence keeps the sequence, and its items are de-identified
 // by the same rules, so an identifier inside a kept sequence of references
-// still goes.
+// still goes. D on a sequence keeps it and its items, and every attribute
+// in them takes D, unless a custom action names it; Z leaves it no items.
 //
 // C is carried out as follows in this version. Under Retain Device
 // Identity, Retain Patient Characteristics and Clean Descriptors, a text

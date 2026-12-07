@@ -483,16 +483,23 @@ func TestContentItemsAtEveryDepth(t *testing.T) {
 	check("Waveform Annotation Sequence", ds, tag.New(0x0040, 0xB020), tag.New(0x0070, 0x0006))
 }
 
-// TestContentSequenceEmptiedWithoutTheOption: without Clean Structured
-// Content the Content Sequence is D, which leaves it no items, whatever its
-// items' concepts are.
-func TestContentSequenceEmptiedWithoutTheOption(t *testing.T) {
+// TestContentSequenceDummiedWithoutTheOption: without Clean Structured
+// Content the Content Sequence is D, which keeps its items and replaces
+// every value in them, whatever their concepts are (PS3.15 Table E.1-1a).
+func TestContentSequenceDummiedWithoutTheOption(t *testing.T) {
 	ds := srHolding(t, contentItem(t, "99UNLISTED", "99TEST", "CODE"))
+	before, _ := itemsOf(ds, tagContentSequence)
 	if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
 		t.Fatal(err)
 	}
-	if items, _ := itemsOf(ds, tagContentSequence); len(items) != 0 {
-		t.Errorf("Content Sequence holds %d items, want none", len(items))
+	items, _ := itemsOf(ds, tagContentSequence)
+	if len(items) != len(before) {
+		t.Fatalf("Content Sequence holds %d items, want %d", len(items), len(before))
+	}
+	for _, s := range []string{"99UNLISTED", "99TEST"} {
+		if holds(ds, s) {
+			t.Errorf("%q survived", s)
+		}
 	}
 }
 
@@ -534,8 +541,8 @@ func errorKeys(t *testing.T, ds *dataset.Dataset) map[string]bool {
 // files, de-identified with Clean Structured Content, raise no validation
 // error that neither the file nor the Basic Profile alone raised, and keep
 // every CODE and CONTAINER item. The Basic Profile's own errors are those
-// of the attributes outside the content tree; in test-SR.dcm, Verifying
-// Observer Sequence (0040,A073), D in Table E.1-1, left with no items.
+// of a content tree whose every value is a dummy (a Value Type of
+// "UNKNOWN"), which Clean Structured Content does not produce.
 func TestCorpusReportsStayValid(t *testing.T) {
 	dir := os.Getenv("GODICOM_PYDICOM_DATA")
 	if dir == "" {

@@ -158,12 +158,44 @@
 // name elsewhere. A cleaner that detects more is plugged in through the
 // [TextCleaner] interface.
 //
+// # Dummy values in sequences
+//
+// PS3.15 Table E.1-1a: "These action codes are applicable to both Sequence
+// and non-Sequence Attributes; in the case of Sequences, the action is
+// applicable to the Sequence and all of its contents." Z on a sequence
+// leaves it no items, its zero length value. D, "a non-zero length value",
+// keeps the sequence and every item, and every attribute in them, at any
+// depth, takes the D of its VR from [DummyValue]: "ANONYMOUS" for a name,
+// "ANONYMIZED" for a text, the date and time dummies, "UNKNOWN" for a code
+// string, and for a UID the new UID it maps to, the same as anywhere else
+// in the data set. An attribute with no value stays empty. A number or an
+// attribute tag, which has no dummy, is emptied. Specific Character Set is
+// kept, since it says how the dummies are encoded. Private attributes in
+// the items are removed, unless Retain Safe Private or the caller keeps
+// them, as at the top level. A custom action for an attribute inside wins
+// over the D. The items are not de-identified by their attributes' own
+// rows, which would keep whatever the table does not name, such as the
+// text of an SR TEXT item.
+//
+// Nine sequences take D in the Basic Profile of the 2026d table: Institution
+// Code, Operator Identification, Referenced Performed Procedure Step, Flow
+// Identifier, Person Identification Code, Verifying Observer, Content,
+// Waveform Annotation and Graphic Annotation Sequence. An option that keeps
+// or cleans one of them (Retain Institution Identity, Retain UIDs, Clean
+// Structured Content, Clean Graphics) overrides the D, and its items are
+// then de-identified by the rules.
+//
 // # Structured content
 //
-// The Basic Profile empties Content Sequence (0040,A730), and with it the
-// whole tree of a structured report, and empties or removes Acquisition
-// Context Sequence, Specimen Preparation Sequence and Waveform Annotation
-// Sequence. The Clean Structured Content Option (PS3.15 E.3.4) keeps the
+// The Basic Profile gives Content Sequence (0040,A730) D, which PS3.15
+// Table E.1-1a applies "to the Sequence and all of its contents": the tree
+// of a structured report keeps its shape, every item and attribute where it
+// was, and every value in it is a dummy (its Value Types "UNKNOWN", its
+// texts "ANONYMIZED", its UIDs replaced, its numbers emptied), which no
+// longer reads as a report. It empties or removes Acquisition Context
+// Sequence and Specimen Preparation Sequence, and Waveform Annotation
+// Sequence takes D as Content Sequence does (see Dummy values in
+// sequences). The Clean Structured Content Option (PS3.15 E.3.4) keeps the
 // four, and decides each content item in them, at any depth, by its concept
 // name (the Code Value, Long Code Value or URN Code Value and the Coding
 // Scheme Designator of Concept Name Code Sequence) and its value type, from

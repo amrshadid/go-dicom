@@ -239,48 +239,8 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 			// survived, in 18 of pydicom's 69 files, each one linking the
 			// de-identified object straight back to the instance it came from.
 			action := a.choose(a.decide(t), t, w).Action
-			// D on a sequence replaces what it holds with nothing identifying,
-			// which for a sequence is no items. Walking into it instead, as
-			// into any other, kept the free text of an SR Content Sequence in
-			// every profile (#212). K and C keep the sequence, and the walk
-			// below de-identifies its items: Clean Structured Content's C on
-			// Content Sequence, and Retain UIDs' K on Referenced Patient
-			// Sequence, whose items still carry a Patient ID.
-			if action == ActionDummy {
-				action = ActionEmpty
-			}
-			switch action {
-			case ActionRemove:
-				ds.Remove(t)
-			case ActionEmpty:
-				// Emptying a sequence means no items, not an empty value.
-				for seq.Length() > 0 {
-					if err := seq.Remove(0); err != nil {
-						break
-					}
-				}
-			default:
-				if a.opts.CleanStructuredContent && contentItemSequences[t] {
-					// Content items are decided by their concept names and
-					// value types (content.go), not by their attributes' tags.
-					if err := a.cleanContentSequence(seq, depth, w); err != nil {
-						return err
-					}
-					continue
-				}
-				for i := 0; i < seq.Length(); i++ {
-					item, err := seq.Get(i)
-					if err != nil {
-						continue
-					}
-					inner, isDS := item.(*dataset.Dataset)
-					if !isDS {
-						continue
-					}
-					if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
-						return err
-					}
-				}
+			if err := a.anonymizeSequence(ds, t, seq, action, depth, w); err != nil {
+				return err
 			}
 			continue
 		}
@@ -299,6 +259,127 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 	}
 
 	return nil
+}
+
+// anonymizeSequence applies action to the sequence t of ds, which holds seq.
+//
+// PS3.15 Table E.1-1a: "These action codes are applicable to both Sequence
+// and non-Sequence Attributes; in the case of Sequences, the action is
+// applicable to the Sequence and all of its contents." X removes the
+// sequence. Z, "replace with a zero length value", leaves it no items. D,
+// "replace with a non-zero length value that may be a dummy value and
+// consistent with the VR", keeps the sequence and its items and replaces
+// every value in them (dummySequence). K, C and U* keep the sequence, and
+// its items are de-identified by the same rules: Clean Structured Content's
+// C on Content Sequence, and Retain UIDs' K on Referenced Patient Sequence,
+// whose items still carry a Patient ID.
+func (a *Anonymizer) anonymizeSequence(ds *dataset.Dataset, t tag.Tag, seq *sequence.Sequence, action Action, depth int, w *walk) error {
+	switch action {
+	case ActionRemove:
+		ds.Remove(t)
+	case ActionEmpty:
+		// Emptying a sequence means no items, not an empty value.
+		for seq.Length() > 0 {
+			if err := seq.Remove(0); err != nil {
+				break
+			}
+		}
+	case ActionDummy:
+		return a.dummySequence(t, seq, depth, w)
+	default:
+		if a.opts.CleanStructuredContent && contentItemSequences[t] {
+			// Content items are decided by their concept names and
+			// value types (content.go), not by their attributes' tags.
+			return a.cleanContentSequence(seq, depth, w)
+		}
+		for i := 0; i < seq.Length(); i++ {
+			item, err := seq.Get(i)
+			if err != nil {
+				continue
+			}
+			inner, isDS := item.(*dataset.Dataset)
+			if !isDS {
+				continue
+			}
+			if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// dummySequence carries out D on the sequence t: every item is kept, and
+// every attribute in it, at any depth, takes D as applyDummy writes it, the
+// dummy of its VR from [DummyValue] and for a UID the new UID U maps it to,
+// consistent with the same UID elsewhere. An attribute with no value stays
+// empty, and one of a VR with no dummy (a number, an attribute tag) is
+// emptied, as D does to such a value anywhere. A nested sequence takes the
+// same D.
+//
+// The items are not walked by the rules of their attributes' own rows.
+// They were once, as any sequence's are, and an SR Content Sequence, D in
+// the Basic Profile, kept the free text of its TEXT items: Text Value is in
+// no row of Table E.1-1 (#212). Emptying the sequence instead kept nothing,
+// but is the zero length value D does not allow, and left a Type 1C
+// sequence such as Verifying Observer Sequence with no items.
+//
+// Three things are not replaced. An action the caller set for an attribute
+// inside wins, as it does everywhere ([Anonymizer.Explain]). Specific
+// Character Set is kept: it says how the dummies are encoded. Private
+// attributes are left to the private sweep, which removes them unless the
+// caller or Retain Safe Private keeps them, as at the top level.
+func (a *Anonymizer) dummySequence(t tag.Tag, seq *sequence.Sequence, depth int, w *walk) error {
+	for i := 0; i < seq.Length(); i++ {
+		item, err := seq.Get(i)
+		if err != nil {
+			continue
+		}
+		inner, isDS := item.(*dataset.Dataset)
+		if !isDS {
+			continue
+		}
+		if err := a.dummyItem(inner, depth+1, w.inside(inner).under(t)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dummyItem replaces every value of one item of a sequence D applies to
+// (see dummySequence).
+func (a *Anonymizer) dummyItem(ds *dataset.Dataset, depth int, w *walk) error {
+	if depth > maxAnonymizeDepth {
+		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
+	}
+	defer a.noteIssuer(ds)()
+	for _, t := range ds.Tags() {
+		elem, ok := ds.Get(t)
+		if !ok || t.IsPrivate() || t == dataset.SpecificCharacterSetTag {
+			continue
+		}
+		d := a.decide(t)
+		seq, isSeq := elem.GetValue().(*sequence.Sequence)
+		switch {
+		case isSeq && d.Custom:
+			if err := a.anonymizeSequence(ds, t, seq, d.Action, depth, w); err != nil {
+				return err
+			}
+		case isSeq:
+			if err := a.dummySequence(t, seq, depth, w); err != nil {
+				return err
+			}
+		case d.Custom:
+			if err := a.anonymizeElement(ds, t, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		default:
+			if err := a.applyAction(ds, t, ActionDummy, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		}
+	}
+	return a.sweepPrivate(ds, w)
 }
 
 // AnonymizeElement applies the appropriate de-identification action to a

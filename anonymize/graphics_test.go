@@ -139,15 +139,28 @@ func TestCleanGraphicsScrubsTheNameOutOfAnAnnotation(t *testing.T) {
 	}
 }
 
-// Without the option the annotations go, as the Basic Profile says.
-func TestBasicStillEmptiesTheAnnotations(t *testing.T) {
+// Without the option the annotations take the Basic Profile's D, which
+// applies to the sequence and all of its contents (PS3.15 Table E.1-1a):
+// the annotation and its objects are kept, the text is the dummy, and the
+// geometry, a number with no dummy, is emptied.
+func TestBasicReplacesTheAnnotationsWithDummies(t *testing.T) {
 	ds := presentationState(t, "SMITH JOHN")
 	a := mustNew(t, anonymize.Options{})
 	if err := a.Anonymize(ds); err != nil {
 		t.Fatal(err)
 	}
-	if seq := sequenceIn(t, ds, tagGraphicAnnotations); seq.Length() != 0 {
-		t.Errorf("Basic kept %d annotations", seq.Length())
+	if seq := sequenceIn(t, ds, tagGraphicAnnotations); seq.Length() != 1 {
+		t.Fatalf("Basic kept %d annotations, want 1", seq.Length())
+	}
+	text, geometry := annotationParts(t, ds)
+	if text != "ANONYMIZED" {
+		t.Errorf("text object = %q, want the dummy", text)
+	}
+	if geometry != "" {
+		t.Errorf("geometry = %x, want no value", geometry)
+	}
+	if holds(ds, "SMITH") {
+		t.Error("the name survived in the annotation")
 	}
 }
 
