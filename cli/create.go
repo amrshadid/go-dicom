@@ -29,6 +29,8 @@ type CreateCommand struct {
 	bulkDir  string
 	help     bool
 
+	waveform waveformOptions
+
 	unencodable filewriter.UnencodablePolicy
 
 	// Patient and study attributes, each a tag, VR and value given by a flag.
@@ -83,7 +85,7 @@ func (cc *CreateCommand) Name() string { return "create" }
 
 // Description returns the command description.
 func (cc *CreateCommand) Description() string {
-	return "Make a DICOM file from DICOM JSON, a PNG or JPEG picture, or a PDF"
+	return "Make a DICOM file from DICOM JSON, a PNG or JPEG picture, a PDF, or a CSV of waveform values"
 }
 
 // AddFlags adds command flags to the flag set.
@@ -96,6 +98,11 @@ func (cc *CreateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.bulkDir, "bulk-dir", "", "For json and xml: the directory a BulkDataURI may name a file in (default: the source's)")
 	fs.StringVar(&cc.burnedIn, "burned-in", "yes", "For pdf: whether the document names the patient, yes or no")
 	fs.StringVar(&cc.title, "title", "", "For pdf: Document Title (default: the file's name)")
+	fs.StringVar(&cc.waveform.iod, "iod", "", "For waveform: the Waveform Storage SOP class, by name or UID")
+	fs.Float64Var(&cc.waveform.frequency, "frequency", 0, "For waveform: the sampling frequency in Hz (default: from the CSV's time column)")
+	fs.StringVar(&cc.waveform.units, "units", "", "For waveform: the UCUM unit of the values, such as mV")
+	fs.StringVar(&cc.waveform.interpretation, "interpretation", "", "For waveform: how a sample is stored, SB, UB, SS, US, SL, UL, SV or UV (default: SS)")
+	fs.Float64Var(&cc.waveform.sensitivity, "sensitivity", 0, "For waveform: the size of one stored step in -units (default: made for each channel)")
 	fs.Var(unencodableFlag{policy: &cc.unencodable}, "unencodable", unencodableUsage)
 	cc.values = make(map[string]*string, len(createFields))
 	for _, f := range createFields {
@@ -133,6 +140,9 @@ func (cc *CreateCommand) Execute(args []string) error {
 	if cc.bulkDir != "" && !isDataSetModel(kind) {
 		return fmt.Errorf("create: -bulk-dir is for json and xml")
 	}
+	if kind != "waveform" && cc.waveform != (waveformOptions{}) {
+		return fmt.Errorf("create: -iod, -frequency, -units, -interpretation and -sensitivity are for waveform")
+	}
 	if kind != "pdf" && (cc.title != "" || cc.burnedIn != "yes") {
 		return fmt.Errorf("create: -title and -burned-in are for pdf")
 	}
@@ -159,6 +169,10 @@ func (cc *CreateCommand) Execute(args []string) error {
 	case "pdf":
 		var made *created
 		made, err = createFromPDF(source, cc.title, cc.burnedIn)
+		all = []*created{made}
+	case "waveform":
+		var made *created
+		made, err = createFromWaveformCSV(source, cc.waveform)
 		all = []*created{made}
 	}
 	if err != nil {
@@ -238,7 +252,8 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
 	}
-	if !isDataSetModel(kind) {
+	if !isDataSetModel(kind) && kind != "waveform" {
+		// A waveform instance is made whole by dataset.NewWaveformInstance.
 		fillNewInstance(ds, made.modality)
 	}
 	if !ds.Contains(sopInstanceUIDTag) {
@@ -252,11 +267,12 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 		return nil, fmt.Errorf("%s%s has no SOP Class UID, so it is no kind of instance", label, source)
 	}
 	declareUTF8IfNeeded(ds, needUTF8)
-	return &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    datasetText(ds, sopClassUIDTag),
-		MediaStorageSOPInstanceUID: datasetText(ds, sopInstanceUIDTag),
-		TransferSyntaxUID:          made.syntax,
-	}, nil
+	// A new instance has no file whose meta to keep: instanceMeta with none
+	// is the one builder of the SOP class and instance, and the syntax is
+	// the one the source was made in.
+	meta := instanceMeta(nil, ds)
+	meta.TransferSyntaxUID = made.syntax
+	return meta, nil
 }
 
 // created is what a source made: the data set, the syntax it is written in,
@@ -271,11 +287,11 @@ type created struct {
 // sourceKind is -from, or the source's extension.
 func sourceKind(from, source string) (string, error) {
 	switch strings.ToLower(from) {
-	case "json", "xml", "picture", "pdf":
+	case "json", "xml", "picture", "pdf", "waveform":
 		return strings.ToLower(from), nil
 	case "":
 	default:
-		return "", fmt.Errorf("-from %q: the sources are json, xml, picture and pdf", from)
+		return "", fmt.Errorf("-from %q: the sources are json, xml, picture, pdf and waveform", from)
 	}
 	switch strings.ToLower(filepath.Ext(source)) {
 	case ".json":
@@ -286,8 +302,10 @@ func sourceKind(from, source string) (string, error) {
 		return "picture", nil
 	case ".pdf":
 		return "pdf", nil
+	case ".csv":
+		return "waveform", nil
 	}
-	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, xml, picture or pdf", source)
+	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, xml, picture, pdf or waveform", source)
 }
 
 // isDataSetModel reports whether a source is a whole data set, DICOM JSON or
@@ -462,14 +480,14 @@ func nonASCIIText(ds *dataset.Dataset, onlyBytes bool) bool {
 }
 
 func (cc *CreateCommand) showHelp() {
-	printHelp(`Make a DICOM file from DICOM JSON, a PNG or JPEG picture, or a PDF
+	printHelp(`Make a DICOM file from DICOM JSON, a PNG or JPEG picture, a PDF, or a CSV of waveform values
 
 USAGE:
   go-dicom create [options] <source> <output>
   go-dicom create [options] <array.json> <directory>
 
   What the source is comes from its extension (.json, .xml, .png, .jpg,
-  .jpeg, .pdf), or from -from.
+  .jpeg, .pdf, .csv), or from -from.
 
 SOURCES:
   json      A DICOM JSON object (PS3.18 Annex F), or an array of them, as a
@@ -505,6 +523,18 @@ SOURCES:
             8-bit JPEG fits that syntax, and a progressive one is refused.
   pdf       An Encapsulated PDF (PS3.3 A.45.1), the document's bytes as they
             are, its length in Encapsulated Document Length.
+  waveform  A Waveform Storage instance (PS3.3 A.34) of one multiplex group,
+            from a CSV of physical values: a header of channel labels, with
+            an optional first column named time or time_s, then a row for
+            each sample time ('go-dicom waveform -csv' writes this form). The
+            values are stored as integers, each channel with a Sensitivity
+            that says what one step is (made for each channel, or -sensitivity),
+            so a value is kept to half a step. An empty cell is a sample not
+            measured, stored as the group's Waveform Padding Value. The group
+            is held to what the IOD allows (channels, samples, sampling
+            frequency, sample interpretation); G.711 (MB, AB) is not made from
+            values. A channel's source is its label in the private scheme
+            99GODICOM, since a CSV has no coded source.
 
 OPTIONS:
   -from json|xml|picture|pdf
@@ -524,6 +554,18 @@ OPTIONS:
                            Specific Character Set: upgrade (the default)
                            declares ISO_IR 192 and writes it in UTF-8,
                            replace writes ? for each character, fail refuses.
+  -iod <name|uid>          For waveform: the Waveform Storage SOP class, by its
+                           name in PS3.6 ("12-lead ECG Waveform Storage"), a
+                           part of it that only one has ("Basic Voice"), or
+                           its UID. Needed.
+  -units <ucum>            For waveform: the unit of the values, such as mV.
+                           Needed.
+  -frequency <hz>          For waveform: the sampling frequency (default: from
+                           the time column).
+  -interpretation <code>   For waveform: SB, UB, SS, US, SL, UL, SV or UV
+                           (default SS).
+  -sensitivity <n>         For waveform: the size of one stored step, in
+                           -units, for every channel.
   -h, -help                Show this help message
 
 PATIENT AND STUDY (each replaces the template's or the JSON's value):
@@ -545,5 +587,6 @@ EXAMPLES:
   go-dicom create -template ct.dcm screenshot.png sc.dcm
   go-dicom create -patient-name 'Doe^Jane' -patient-id 12345 photo.jpg sc.dcm
   go-dicom create -template ct.dcm -title 'Radiology report' report.pdf report.dcm
+  go-dicom create -iod 'General ECG' -units mV -frequency 500 ecg.csv ecg.dcm
 `)
 }
