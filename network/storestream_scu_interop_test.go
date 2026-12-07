@@ -3,6 +3,7 @@ package network_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -248,7 +249,8 @@ func TestStoreStreamToPynetdicom(t *testing.T) {
 
 // TestStoreStreamReportsAWarningFromPynetdicom: an SCP that stores the
 // instance and answers 0xB000, coercion of data elements, gives StoreStream
-// the status 0xB000 and a nil error: a warning is a stored instance.
+// the status 0xB000 and a nil error: a warning is a stored instance. A
+// failure, 0xA700, comes back with its status and a *DIMSEError carrying it.
 func TestStoreStreamReportsAWarningFromPynetdicom(t *testing.T) {
 	dir := corpusDir(t)
 	for _, status := range []uint16{0xB000, 0xB006, 0xB007, 0xA700} {
@@ -258,7 +260,9 @@ func TestStoreStreamReportsAWarningFromPynetdicom(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		got, err := sendStream(ctx, t, addr, "PYSTORE", req)
 		cancel()
-		if err != nil || got != status {
+		var dimse *network.DIMSEError
+		failed := errors.As(err, &dimse) && dimse.Status == status
+		if got != status || (network.IsFailure(status) != failed) || (!failed && err != nil) {
 			t.Errorf("pynetdicom answered 0x%04X: StoreStream returned 0x%04X, %v", status, got, err)
 		}
 	}

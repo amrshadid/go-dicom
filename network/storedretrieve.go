@@ -160,10 +160,10 @@ func (c *subOperationCounts) failItem(item RetrieveItem) { c.fail(item.Request.S
 // storeStatusCounts adds the outcome of one C-STORE sub-operation: Success,
 // a warning (0001 or B000 to BFFF) or a failure.
 func (c *subOperationCounts) storeStatus(item RetrieveItem, status uint16) {
-	switch {
-	case status == StatusSuccess:
+	switch CategorizeStatus(status) {
+	case StatusCategorySuccess:
 		c.completed++
-	case status == StatusWarning || status&0xF000 == 0xB000:
+	case StatusCategoryWarning:
 		c.warning++
 	default:
 		c.failItem(item)
@@ -292,10 +292,12 @@ func (s *SCP) sendStoredMoveItem(ctx context.Context, dest *SCU, item RetrieveIt
 	request.MoveOriginatorAETitle = originatorAE
 	request.MoveOriginatorMessageID = messageID
 	status, err := dest.StoreStream(ctx, request)
-	if err != nil {
+	if IsTransportError(err) {
 		s.log().Error("C-MOVE sub-operation for %s failed: %v", item.Request.SOPInstanceUID, err)
 		return RetrieveOutcome{Err: err, TransferSyntaxUID: syntax}
 	}
+	// A failure status is the destination's answer, counted from the status
+	// like a success or a warning.
 	return RetrieveOutcome{Status: status, TransferSyntaxUID: syntax}
 }
 

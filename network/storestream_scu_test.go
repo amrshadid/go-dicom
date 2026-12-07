@@ -113,8 +113,9 @@ func TestStoreStreamSendsTheBytesGiven(t *testing.T) {
 }
 
 // TestStoreStreamReturnsThePeersStatus: success, each warning and a failure
-// all come back as the status with a nil error, since each is an answer. A
-// warning is not turned into an error as Store's failure statuses are.
+// all come back as the status. A success or a warning has a nil error, since
+// the instance was stored; a failure has a *DIMSEError carrying the status,
+// as Store's does.
 func TestStoreStreamReturnsThePeersStatus(t *testing.T) {
 	for _, want := range []uint16{StatusSuccess, 0xB000, 0xB006, 0xB007, 0xA700, 0xC000} {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -123,8 +124,11 @@ func TestStoreStreamReturnsThePeersStatus(t *testing.T) {
 			SOPClassUID: CTImageStorageUID, SOPInstanceUID: "1.2.3.4",
 			TransferSyntaxUID: ImplicitVRLittleEndianUID, DataSet: &patternReader{n: 100},
 		})
-		if err != nil || status != want {
+		if status != want {
 			t.Errorf("peer answered 0x%04X: StoreStream returned 0x%04X, %v", want, status, err)
+		}
+		if msg := checkStatusError(want, err); msg != "" {
+			t.Errorf("peer answered 0x%04X: %s", want, msg)
 		}
 		cancel()
 	}

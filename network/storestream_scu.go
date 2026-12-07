@@ -76,6 +76,9 @@ type StoreStreamResponse struct {
 	// request's own, or the one it was re-encoded in under
 	// StoreStreamRequest.Transcode.
 	TransferSyntaxUID string
+	// Detail is what the response said beside the status: Error Comment
+	// (0000,0902), Offending Element (0000,0901) and Error ID.
+	Detail StatusDetail
 }
 
 // ErrStoreStreamTooLarge is matched, through errors.Is, by the error of a
@@ -104,14 +107,14 @@ var ErrStoreStreamTooLarge = errors.New("network: the data set to transcode is l
 // just before it is sent. What is held at any moment is two fragments, so
 // memory does not grow with the size of the instance.
 //
-// The returned status is the peer's, for success (0x0000), warning (0xB000,
-// 0xB006, 0xB007) and failure alike: a peer that refused the instance has
-// answered, and has not failed as a transport, so the caller decides what each
-// status means. Store, by contrast, returns a *DIMSEError for every status but
-// 0x0000 and 0x0001, the warnings included. The error is non-nil only when no
-// status was obtained: there
-// was no usable presentation context, the association is not up, the
-// connection or the protocol failed, ctx ended, or the reader failed.
+// The returned status is the peer's, for success (0x0000), warning (0x0001,
+// 0xB000, 0xB006, 0xB007) and failure alike. The error follows the rule
+// Store, Move and Get follow: nil for Success and Warning, which mean the
+// instance was stored (PS3.4 B.2.3); a *DIMSEError carrying the status for a
+// Failure or Cancel, returned with that status; and any other error, with a
+// status of 0, when no status was obtained (IsTransportError): there was no
+// usable presentation context, the association is not up, the connection or
+// the protocol failed, ctx ended, or the reader failed.
 //
 // A reader that fails before its end never completes the data set on the
 // wire. A fragment is sent as the last only once the reader has reported
@@ -140,22 +143,25 @@ func (s *SCU) StoreStreamWithResponse(ctx context.Context, req StoreStreamReques
 		return StoreStreamResponse{}, err
 	}
 	defer release()
-	status, syntax, err := s.storeStream(ctx, req)
+	status, syntax, detail, err := s.storeStream(ctx, req)
 	if err != nil {
 		return StoreStreamResponse{}, err
 	}
-	return StoreStreamResponse{Status: status, TransferSyntaxUID: syntax}, nil
+	response := StoreStreamResponse{Status: status, TransferSyntaxUID: syntax, Detail: detail}
+	return response, statusError("STORE_FAILED", "C-STORE", status)
 }
 
 // storeStream is StoreStreamWithResponse once the operation has begun.
-func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status uint16, syntax string, err error) {
+// Its error is non-nil only when no status was obtained.
+func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status uint16, syntax string,
+	detail StatusDetail, err error) {
 
 	s.mu.Lock()
 	assoc := s.association
 	s.mu.Unlock()
 
 	if assoc == nil || assoc.State() != StateAssociated {
-		return 0, "", NewAssociationError("NOT_ASSOCIATED", "not associated")
+		return 0, "", StatusDetail{}, NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
 
 	accepted := assoc.AcceptedContexts()
@@ -167,13 +173,13 @@ func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status u
 			syntax = accepted[pcID].TransferSyntax
 			data, err := s.transcodeStream(ctx, req, syntax)
 			if err != nil {
-				return 0, "", err
+				return 0, "", StatusDetail{}, err
 			}
 			req.DataSet = bytes.NewReader(data)
 		}
 	}
 	if !ok {
-		return 0, "", NewAssociationError("NO_CONTEXT",
+		return 0, "", StatusDetail{}, NewAssociationError("NO_CONTEXT",
 			fmt.Sprintf("no accepted presentation context for SOP Class %s with transfer syntax %s: %s",
 				req.SOPClassUID, req.TransferSyntaxUID, assoc.ExplainNoContextFor(req.SOPClassUID)))
 	}
@@ -183,7 +189,7 @@ func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status u
 	addMoveOriginator(command, req)
 	cmdBytes, err := EncodeCommandDataset(command)
 	if err != nil {
-		return 0, "", fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
+		return 0, "", StatusDetail{}, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
 	}
 
 	// The command and the data set go out as one message: nothing of another's
@@ -200,7 +206,7 @@ func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status u
 		// The peer has been told a data set follows and has not been given its
 		// last fragment. An abort is the only way to say it will not come.
 		_ = assoc.Abort(ctx, abortSourceServiceUser, abortReasonNotSpecified)
-		return 0, "", fmt.Errorf("network: reading the data set to send: %w", source.err)
+		return 0, "", StatusDetail{}, fmt.Errorf("network: reading the data set to send: %w", source.err)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -208,22 +214,22 @@ func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status u
 			// another, so the connection is over.
 			_ = assoc.transport.Close()
 		}
-		return 0, "", fmt.Errorf("failed to send C-STORE-RQ: %w", err)
+		return 0, "", StatusDetail{}, fmt.Errorf("failed to send C-STORE-RQ: %w", err)
 	}
 
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
-		return 0, "", fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
+		return 0, "", StatusDetail{}, fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
 	}
 	respDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
 	if err != nil {
-		return 0, "", fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
+		return 0, "", StatusDetail{}, fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
 	}
 	_, _, status, err = ParseCommandDataset(respDS)
 	if err != nil {
-		return 0, "", err
+		return 0, "", StatusDetail{}, err
 	}
-	return status, syntax, nil
+	return status, syntax, statusDetailOf(respDS), nil
 }
 
 // transcodeStream reads the data set of a request whole, up to its MaxBytes,

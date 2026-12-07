@@ -332,20 +332,44 @@ func (s *SCU) Echo(ctx context.Context) error {
 	return nil
 }
 
+// StoreResponse is how a C-STORE of [SCU.StoreWithResponse] ended.
+type StoreResponse struct {
+	// Status is the peer's C-STORE status; 0 when none was obtained.
+	Status uint16
+	// Detail is what the response said beside the status: Error Comment
+	// (0000,0902) and Offending Element (0000,0901), which PS3.7 9.1.1.1
+	// lets a C-STORE-RSP carry with a failure or a warning, and Error ID.
+	Detail StatusDetail
+	// TransferSyntaxUID is the transfer syntax the data set was sent in: the
+	// one of the presentation context it went out on.
+	TransferSyntaxUID string
+}
+
 // Store sends a DICOM dataset to the SCP using C-STORE.
 //
-// It returns nil for status 0x0000 (Success) and for 0x0001 (StatusWarning).
-// Every other status returns a *DIMSEError whose Status is the peer's, the
-// storage warnings 0xB000 (Coercion of Data Elements), 0xB006 (Elements
-// Discarded) and 0xB007 (Data Set Does Not Match SOP Class) included, though
-// with a warning the peer has stored the instance (PS3.4 B.2.3). A caller that
-// treats a warning as stored checks the error's Status with errors.As. Store
-// differs here from StoreStream, which returns every status the peer gave,
-// warnings and failures alike, with a nil error.
+// The error is nil exactly when the peer's status says the instance was
+// stored: Success (0x0000) or a Warning, which for C-STORE is 0x0001,
+// 0xB000 (Coercion of Data Elements), 0xB006 (Elements Discarded) or 0xB007
+// (Data Set Does Not Match SOP Class) (PS3.4 B.2.3, PS3.7 Annex C). A
+// Failure or Cancel status is a *DIMSEError whose Status is the peer's. Any
+// other error means no status was obtained (IsTransportError).
+// StoreWithResponse returns the status, warnings included, with the same
+// error. StoreStream, Move and Get follow the same rule.
 func (s *SCU) Store(ctx context.Context, ds *dataset.Dataset) error {
+	_, err := s.StoreWithResponse(ctx, ds)
+	return err
+}
+
+// StoreWithResponse is Store that returns the peer's response as well: its
+// status, warning or failure, the Error Comment and Offending Element it
+// carried, and the transfer syntax the data set went out in. The error is
+// Store's: nil for Success and Warning, a *DIMSEError for a Failure or
+// Cancel, whose status is also in the response, and any other error when
+// there is no status, with a zero response.
+func (s *SCU) StoreWithResponse(ctx context.Context, ds *dataset.Dataset) (StoreResponse, error) {
 	release, err := s.beginOperation(ctx)
 	if err != nil {
-		return err
+		return StoreResponse{}, err
 	}
 	defer release()
 
@@ -354,28 +378,29 @@ func (s *SCU) Store(ctx context.Context, ds *dataset.Dataset) error {
 	s.mu.Unlock()
 
 	if assoc == nil || assoc.State() != StateAssociated {
-		return NewAssociationError("NOT_ASSOCIATED", "not associated")
+		return StoreResponse{}, NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
 
 	// Extract SOP Class and Instance UIDs from the dataset
 	sopClassElem, ok := ds.Get(tag.New(0x0008, 0x0016)) // SOPClassUID
 	if !ok {
-		return fmt.Errorf("dataset missing SOP Class UID (0008,0016)")
+		return StoreResponse{}, fmt.Errorf("dataset missing SOP Class UID (0008,0016)")
 	}
 	sopClassUID := extractStringValue(sopClassElem)
 
 	sopInstanceElem, ok := ds.Get(tag.New(0x0008, 0x0018)) // SOPInstanceUID
 	if !ok {
-		return fmt.Errorf("dataset missing SOP Instance UID (0008,0018)")
+		return StoreResponse{}, fmt.Errorf("dataset missing SOP Instance UID (0008,0018)")
 	}
 	sopInstanceUID := extractStringValue(sopInstanceElem)
 
 	pcID, ok := storeContextFor(assoc.AcceptedContexts(), sopClassUID, ds.TransferSyntaxUID())
 	if !ok {
-		return NewAssociationError("NO_CONTEXT",
+		return StoreResponse{}, NewAssociationError("NO_CONTEXT",
 			fmt.Sprintf("no accepted presentation context for SOP Class %s: %s",
 				sopClassUID, assoc.ExplainNoContextFor(sopClassUID)))
 	}
+	syntax := assoc.TransferSyntaxFor(pcID)
 
 	// Build the command and the data set, then send them as one message: the
 	// command says a data set follows, so nothing of another message's may come
@@ -384,40 +409,36 @@ func (s *SCU) Store(ctx context.Context, ds *dataset.Dataset) error {
 	cmdDS := BuildCStoreRQ(messageID, sopClassUID, sopInstanceUID, PriorityMedium)
 	cmdBytes, err := EncodeCommandDataset(cmdDS)
 	if err != nil {
-		return fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
+		return StoreResponse{}, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
 	}
 
-	dataBytes, err := encodeDataset(ds, assoc.TransferSyntaxFor(pcID), s.config.Network)
+	dataBytes, err := encodeDataset(ds, syntax, s.config.Network)
 	if err != nil {
-		return fmt.Errorf("failed to encode dataset: %w", err)
+		return StoreResponse{}, fmt.Errorf("failed to encode dataset: %w", err)
 	}
 
 	if err := s.sendMessage(ctx, assoc, pcID, cmdBytes, dataBytes, true); err != nil {
-		return fmt.Errorf("failed to send C-STORE-RQ: %w", err)
+		return StoreResponse{}, fmt.Errorf("failed to send C-STORE-RQ: %w", err)
 	}
 
 	// This operation's response, by message ID.
 	msg, err := assoc.ReceiveResponse(ctx, messageID)
 	if err != nil {
-		return fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
+		return StoreResponse{}, fmt.Errorf("failed to receive C-STORE-RSP: %w", err)
 	}
 
 	respDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
 	if err != nil {
-		return fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
+		return StoreResponse{}, fmt.Errorf("failed to decode C-STORE-RSP: %w", err)
 	}
 
 	_, _, status, err := ParseCommandDataset(respDS)
 	if err != nil {
-		return err
+		return StoreResponse{}, err
 	}
 
-	if status != StatusSuccess && status != StatusWarning {
-		return NewDIMSEError("STORE_FAILED",
-			fmt.Sprintf("C-STORE failed with status 0x%04X", status), status)
-	}
-
-	return nil
+	response := StoreResponse{Status: status, Detail: statusDetailOf(respDS), TransferSyntaxUID: syntax}
+	return response, statusError("STORE_FAILED", "C-STORE", status)
 }
 
 // storeContextFor picks the accepted context to send a data set on, given its
@@ -645,12 +666,12 @@ func (s *SCU) receiveFindResults(ctx context.Context, assoc *Association, messag
 
 // Move performs a C-MOVE request.
 //
-// It returns nil when the final status is 0x0000 (Success) or 0x0001
-// (StatusWarning). Every other final status returns a *DIMSEError whose
-// Status is the peer's, 0xB000 included, which the peer sends when some
+// It returns nil when the final status says the move was performed: Success
+// (0x0000) or a Warning, 0xB000 included, which the peer sends when some
 // sub-operations failed or warned and others succeeded (PS3.4 C.4.2.1.5):
-// those that succeeded did reach the destination. Move differs here from Get,
-// which returns nil for 0xB000. MoveWithSOPClass returns the final response,
+// those that succeeded did reach the destination. A Failure or Cancel status
+// is a *DIMSEError whose Status is the peer's. This is the rule Store,
+// StoreStream and Get follow. MoveWithSOPClass returns the final response,
 // with its counts, whatever its status.
 func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestination string) error {
 	release, err := s.beginExclusiveOperation(ctx)
@@ -736,23 +757,20 @@ func (s *SCU) Move(ctx context.Context, queryDS *dataset.Dataset, moveDestinatio
 			if err := discardFinalIdentifier(ctx, assoc, respDS); err != nil {
 				return err
 			}
-			if status != StatusSuccess && status != StatusWarning {
-				return NewDIMSEError("MOVE_FAILED",
-					fmt.Sprintf("C-MOVE failed with status 0x%04X", status), status)
-			}
-			return nil
+			return statusError("MOVE_FAILED", "C-MOVE", status)
 		}
 	}
 }
 
 // Get performs a C-GET request (retrieve objects on the same association).
 //
-// It returns nil when the final status is 0x0000 (Success), 0x0001
-// (StatusWarning) or 0xB000 (StatusGetWarningPartial: some sub-operations
-// failed or warned and others succeeded, PS3.4 C.4.3.1.4). Every other final
-// status returns a *DIMSEError whose Status is the peer's. Get differs here
-// from Move, which returns an error for 0xB000. GetWithSOPClass returns the final
-// response, with its counts, whatever its status.
+// It returns nil when the final status says the retrieval was performed:
+// Success (0x0000) or a Warning, 0xB000 (StatusGetWarningPartial: some
+// sub-operations failed or warned and others succeeded, PS3.4 C.4.3.1.4)
+// included. A Failure or Cancel status is a *DIMSEError whose Status is the
+// peer's. This is the rule Store, StoreStream and Move follow.
+// GetWithSOPClass returns the final response, with its counts, whatever its
+// status.
 func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 	release, err := s.beginExclusiveOperation(ctx)
 	if err != nil {
@@ -845,12 +863,7 @@ func (s *SCU) Get(ctx context.Context, queryDS *dataset.Dataset) error {
 			if err := discardFinalIdentifier(ctx, assoc, cmdDS); err != nil {
 				return err
 			}
-			if status != StatusSuccess && status != StatusWarning &&
-				status != StatusGetWarningPartial {
-				return NewDIMSEError("GET_FAILED",
-					fmt.Sprintf("C-GET failed with status 0x%04X", status), status)
-			}
-			return nil
+			return statusError("GET_FAILED", "C-GET", status)
 		}
 	}
 }
