@@ -82,7 +82,7 @@ var (
 	// DT is YYYY[MM[DD[HH[MM[SS[.F{1,6}]]]]]][&ZZXX], each part only after the
 	// one before it, and an offset from UTC of sign, hours and minutes, which
 	// is -1200 to +1400 (PS3.5 Table 6.2-1).
-	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])((0[1-9]|[12]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?(\+(0\d|1[0-4])[0-5]\d|-(0\d|1[0-2])[0-5]\d)?$`)
+	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])((0[1-9]|[12]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?(\+((0\d|1[0-3])[0-5]\d|1400)|-((0\d|11)[0-5]\d|1200))?$`)
 	reUI = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*$`)
 	reUR = regexp.MustCompile(`^[A-Za-z_\d:/?#\[\]@!$&'()*+,;=%\-.~]* *$`)
 )
