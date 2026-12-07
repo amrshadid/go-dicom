@@ -67,7 +67,7 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 // binaryNumbers reads the binary numbers of an FD, FL, SL, SS, UL or US value:
 // the one value as a scalar, or all of them as a slice when there are more.
 func binaryNumbers(vr string, rawValue []byte, isLittleEndian bool) (interface{}, error) {
-	size := map[string]int{"FD": 8, "FL": 4, "SL": 4, "SS": 2, "UL": 4, "US": 2}[vr]
+	size := vrfacts.ValueSize(vr)
 	if len(rawValue) < size {
 		return nil, fmt.Errorf("%s value too short: %d bytes", vr, len(rawValue))
 	}

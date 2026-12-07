@@ -300,26 +300,22 @@ func (p *dcmdumpPrinter) value(e showElement, vr string, raw []byte) (string, in
 	if p.bigEndian {
 		dataelem.SwapByteOrder(dataelem.VR(vr), raw)
 	}
-	switch vr {
-	case "US", "SS", "UL", "SL", "UV", "SV", "AT":
+	switch {
+	case vrfacts.IsFloatingPoint(vr):
+		if size := vrfacts.ValueSize(vr); len(raw)%size == 0 {
+			return p.floats(raw, size), vm
+		}
+	case vr == "AT" || vrfacts.IsBinaryNumber(vr):
 		if _, _, ok := formatNumbers(vr, raw); ok {
 			return p.numbers(vr, raw), vm
 		}
-	case "FL", "FD":
-		if size := map[string]int{"FL": 4, "FD": 8}[vr]; len(raw)%size == 0 {
-			return p.floats(raw, size), vm
-		}
-	case "OF":
-		return p.floats(raw, 4), 1
-	case "OD":
-		return p.floats(raw, 8), 1
-	case "OL":
-		return p.integers(raw, 4), 1
-	case "OV":
-		return p.integers(raw, 8), 1
-	case "OW":
-		return p.hex(raw, 2), 1
-	case "OB", "UN", "??":
+	case vr == "OF" || vr == "OD":
+		return p.floats(raw, vrfacts.Widths[vr]), 1
+	case vr == "OL" || vr == "OV":
+		return p.integers(raw, vrfacts.Widths[vr]), 1
+	case vr == "OW":
+		return p.hex(raw, vrfacts.Widths[vr]), 1
+	case vr == "OB" || vr == "UN" || vr == "??":
 		return p.hex(raw, 1), 1
 	}
 	// Text, as the file holds it: dcmdump converts no character set.

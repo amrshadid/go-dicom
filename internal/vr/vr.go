@@ -63,10 +63,67 @@ func IsCharacterSet(vr string) bool {
 // width of one number. Text VRs and byte-oriented VRs (OB, UN) carry no byte
 // order and are absent. AT is a pair of 16-bit values (group then element),
 // so it swaps as 2-byte units like US.
+//
+// It is the one table of widths: ValueSize reads it for the size of one
+// value, and every package that needs a width asks this one.
 var Widths = map[string]int{
 	"US": 2, "SS": 2, "OW": 2, "AT": 2,
 	"UL": 4, "SL": 4, "FL": 4, "OL": 4, "OF": 4,
 	"FD": 8, "OD": 8, "SV": 8, "UV": 8, "OV": 8,
+}
+
+// IsBinaryNumber reports whether a value of vr is a sequence of fixed-width
+// binary numbers: US, SS, UL, SL, SV, UV, FL and FD (PS3.5 Table 6.2-1).
+// AT, which is a sequence of tags, and DS and IS, which are text, are not.
+func IsBinaryNumber(vr string) bool {
+	switch vr {
+	case "US", "SS", "UL", "SL", "SV", "UV", "FL", "FD":
+		return true
+	}
+	return false
+}
+
+// IsFloatingPoint reports whether vr holds IEEE floating point numbers: FL and
+// FD (PS3.5 Table 6.2-1).
+func IsFloatingPoint(vr string) bool { return vr == "FL" || vr == "FD" }
+
+// IsSingleValued reports whether an element of vr holds one value whatever
+// it contains, so that a backslash in it is a character and not a separator:
+// LT, ST, UT and UR (PS3.5 6.2, Table 6.2-1 and 6.4).
+func IsSingleValued(vr string) bool {
+	switch vr {
+	case "LT", "ST", "UT", "UR":
+		return true
+	}
+	return false
+}
+
+// LengthInCharacters reports whether PS3.5 Table 6.2-1 gives the maximum
+// length of a value of vr in characters, as it does for LO, LT, PN, SH and ST;
+// for the others it is in bytes.
+func LengthInCharacters(vr string) bool {
+	switch vr {
+	case "LO", "LT", "PN", "SH", "ST":
+		return true
+	}
+	return false
+}
+
+// ValueSize gives the number of bytes of one value of a VR whose values all
+// have one length, and 0 for the others (PS3.5 Table 6.2-1): the binary numbers
+// by their width, AT, AS and DA by the length of the value. It differs from
+// Widths for AT (a 4-byte value that swaps as two 2-byte units) and in leaving
+// out OW, OL, OF, OD and OV, whose elements hold any number of values.
+func ValueSize(vr string) int {
+	switch {
+	case IsBinaryNumber(vr):
+		return Widths[vr]
+	case vr == "AT" || vr == "AS":
+		return 4
+	case vr == "DA":
+		return 8
+	}
+	return 0
 }
 
 // SwapBytes reverses each width-byte unit of value in place. A width below

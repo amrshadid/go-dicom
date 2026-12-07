@@ -37,12 +37,6 @@ func IsBinary(vr string) bool {
 	return false
 }
 
-// fixedSize is the width of one value of the VRs that have one.
-var fixedSize = map[string]int{
-	"AS": 4, "AT": 4, "DA": 8, "FD": 8, "FL": 4, "SL": 4, "SS": 2, "US": 2,
-	"SV": 8, "UV": 8, "UL": 4,
-}
-
 // Resolve settles the one VR an element is written with. It is the rule
 // dataset.ResolveVR documents, given the element as its parts: the VR it
 // carries ("" for none), whether it holds a sequence, its bytes (rawOK false
@@ -152,7 +146,7 @@ func PrivateVR(t tag.Tag, raw []byte, rawOK bool, scope Scope) string {
 // software version, and labeling 2 bytes FL is the file pydicom refuses that
 // #186 produced; such a value stays UN.
 func fits(vr string, raw []byte, rawOK bool) bool {
-	width := fixedSize[vr]
+	width := ValueSize(vr)
 	if width <= 0 {
 		return true
 	}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 )
 
 // VRMetadata contains metadata about a Value Representation type.
@@ -46,15 +48,15 @@ var VRMetadataMap = map[string]VRMetadata{
 	"OL": {Code: "OL", Name: "Other Long", MaxLength: 0, IsBinary: true},
 	"OV": {Code: "OV", Name: "Other 64-bit Very Long", MaxLength: 0, IsBinary: true},
 	"OW": {Code: "OW", Name: "Other Word", MaxLength: 0, IsBinary: true},
-	"FD": {Code: "FD", Name: "Floating Point Double", MaxLength: 8, IsNumeric: true, IsBinary: true},
-	"FL": {Code: "FL", Name: "Floating Point Single", MaxLength: 4, IsNumeric: true, IsBinary: true},
-	"SL": {Code: "SL", Name: "Signed Long", MaxLength: 4, IsNumeric: true, IsBinary: true},
-	"SS": {Code: "SS", Name: "Signed Short", MaxLength: 2, IsNumeric: true, IsBinary: true},
-	"SV": {Code: "SV", Name: "Signed 64-bit Very Long", MaxLength: 8, IsNumeric: true, IsBinary: true},
-	"UL": {Code: "UL", Name: "Unsigned Long", MaxLength: 4, IsNumeric: true, IsBinary: true},
-	"US": {Code: "US", Name: "Unsigned Short", MaxLength: 2, IsNumeric: true, IsBinary: true},
-	"UV": {Code: "UV", Name: "Unsigned 64-bit Very Long", MaxLength: 8, IsNumeric: true, IsBinary: true},
-	"AT": {Code: "AT", Name: "Attribute Tag", MaxLength: 4, IsBinary: true},
+	"FD": {Code: "FD", Name: "Floating Point Double", MaxLength: vrfacts.ValueSize("FD"), IsNumeric: true, IsBinary: true},
+	"FL": {Code: "FL", Name: "Floating Point Single", MaxLength: vrfacts.ValueSize("FL"), IsNumeric: true, IsBinary: true},
+	"SL": {Code: "SL", Name: "Signed Long", MaxLength: vrfacts.ValueSize("SL"), IsNumeric: true, IsBinary: true},
+	"SS": {Code: "SS", Name: "Signed Short", MaxLength: vrfacts.ValueSize("SS"), IsNumeric: true, IsBinary: true},
+	"SV": {Code: "SV", Name: "Signed 64-bit Very Long", MaxLength: vrfacts.ValueSize("SV"), IsNumeric: true, IsBinary: true},
+	"UL": {Code: "UL", Name: "Unsigned Long", MaxLength: vrfacts.ValueSize("UL"), IsNumeric: true, IsBinary: true},
+	"US": {Code: "US", Name: "Unsigned Short", MaxLength: vrfacts.ValueSize("US"), IsNumeric: true, IsBinary: true},
+	"UV": {Code: "UV", Name: "Unsigned 64-bit Very Long", MaxLength: vrfacts.ValueSize("UV"), IsNumeric: true, IsBinary: true},
+	"AT": {Code: "AT", Name: "Attribute Tag", MaxLength: vrfacts.ValueSize("AT"), IsBinary: true},
 	"SQ": {Code: "SQ", Name: "Sequence of Items", MaxLength: 0, IsBinary: true},
 	"UN": {Code: "UN", Name: "Unknown", MaxLength: 0, IsBinary: true},
 }
@@ -110,10 +112,6 @@ func ValidateType(vr string, value interface{}) (bool, string) {
 
 	return true, ""
 }
-
-// lengthInCharacters are the VRs whose maximum length PS3.5 Table 6.2-1 gives in
-// characters; the others are in bytes.
-var lengthInCharacters = map[string]bool{"LO": true, "LT": true, "PN": true, "SH": true, "ST": true}
 
 // ValidateVRLength checks if a value length is within the VR's constraints.
 //
@@ -173,7 +171,7 @@ func ValidateVRLength(vr string, value interface{}) (bool, string) {
 		}
 		for _, part := range parts {
 			length := len(part)
-			if lengthInCharacters[vr] && utf8.ValidString(part) {
+			if vrfacts.LengthInCharacters(vr) && utf8.ValidString(part) {
 				length = utf8.RuneCountInString(part)
 			}
 			if length > metadata.MaxLength {
@@ -189,11 +187,7 @@ func ValidateVRLength(vr string, value interface{}) (bool, string) {
 // element of the VR: the character strings other than LT, ST, UT and UR, which
 // hold one value (PS3.5 6.4).
 func splitsOnBackslash(m VRMetadata) bool {
-	switch m.Code {
-	case "LT", "ST", "UT", "UR":
-		return false
-	}
-	return m.IsString
+	return m.IsString && !vrfacts.IsSingleValued(m.Code)
 }
 
 // ValidateRegex validates a value against the VR's regex pattern.

@@ -300,14 +300,14 @@ func displayValue(vr string, raw []byte, encodings []string) (text string, vm in
 			}
 		}
 		return text, 1, true
-	case "US", "SS", "UL", "SL", "UV", "SV", "FL", "FD", "AT":
+	}
+	if vr == "AT" || vrfacts.IsBinaryNumber(vr) {
 		// A number VR whose length is not a whole number of values.
 		return "", 1, false
 	}
 	text = strings.TrimRight(decodeTextWithCharset(raw, vr, encodings), " \x00")
-	switch vr {
-	// One value whatever it holds: a backslash is text in these.
-	case "LT", "ST", "UT", "UR":
+	if vrfacts.IsSingleValued(vr) {
+		// One value whatever it holds: a backslash is text in these.
 		return text, 1, true
 	}
 	return text, strings.Count(text, `\`) + 1, true
@@ -322,30 +322,30 @@ func displayValue(vr string, raw []byte, encodings []string) (text string, vm in
 // there was exactly one, and `<6 bytes>` for three (#282).
 func formatNumbers(vr string, raw []byte) (text string, count int, ok bool) {
 	le := binary.LittleEndian
-	var size int
 	var format func([]byte) string
 	switch vr {
 	case "US":
-		size, format = 2, func(b []byte) string { return fmt.Sprint(le.Uint16(b)) }
+		format = func(b []byte) string { return fmt.Sprint(le.Uint16(b)) }
 	case "SS":
-		size, format = 2, func(b []byte) string { return fmt.Sprint(int16(le.Uint16(b))) }
+		format = func(b []byte) string { return fmt.Sprint(int16(le.Uint16(b))) }
 	case "UL":
-		size, format = 4, func(b []byte) string { return fmt.Sprint(le.Uint32(b)) }
+		format = func(b []byte) string { return fmt.Sprint(le.Uint32(b)) }
 	case "SL":
-		size, format = 4, func(b []byte) string { return fmt.Sprint(int32(le.Uint32(b))) }
+		format = func(b []byte) string { return fmt.Sprint(int32(le.Uint32(b))) }
 	case "UV":
-		size, format = 8, func(b []byte) string { return fmt.Sprint(le.Uint64(b)) }
+		format = func(b []byte) string { return fmt.Sprint(le.Uint64(b)) }
 	case "SV":
-		size, format = 8, func(b []byte) string { return fmt.Sprint(int64(le.Uint64(b))) }
+		format = func(b []byte) string { return fmt.Sprint(int64(le.Uint64(b))) }
 	case "FL":
-		size, format = 4, func(b []byte) string { return fmt.Sprint(math.Float32frombits(le.Uint32(b))) }
+		format = func(b []byte) string { return fmt.Sprint(math.Float32frombits(le.Uint32(b))) }
 	case "FD":
-		size, format = 8, func(b []byte) string { return fmt.Sprint(math.Float64frombits(le.Uint64(b))) }
+		format = func(b []byte) string { return fmt.Sprint(math.Float64frombits(le.Uint64(b))) }
 	case "AT":
-		size, format = 4, func(b []byte) string { return tag.New(le.Uint16(b), le.Uint16(b[2:])).String() }
+		format = func(b []byte) string { return tag.New(le.Uint16(b), le.Uint16(b[2:])).String() }
 	default:
 		return "", 0, false
 	}
+	size := vrfacts.ValueSize(vr)
 	if len(raw) == 0 || len(raw)%size != 0 {
 		return "", 0, false
 	}

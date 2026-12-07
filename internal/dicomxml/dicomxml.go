@@ -307,7 +307,8 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 				binary.LittleEndian.Uint16(raw[i:]), binary.LittleEndian.Uint16(raw[i+2:])))
 		}
 		return out, nil
-	case "US", "SS", "UL", "SL", "SV", "UV", "FL", "FD":
+	}
+	if vr.IsBinaryNumber(vrName) {
 		return binaryNumbers(vrName, raw)
 	}
 
@@ -317,8 +318,7 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 	}
 	// LT, ST, UT and UR hold one value, and a backslash in them is a
 	// character, not a separator (PS3.5 6.2).
-	switch vrName {
-	case "LT", "ST", "UT", "UR":
+	if vr.IsSingleValued(vrName) {
 		return []string{text}, nil
 	}
 	parts := strings.Split(text, `\`)
@@ -338,7 +338,7 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 // is written with as many digits as it takes to read back the same value,
 // and infinities and NaN by the names strconv reads.
 func binaryNumbers(vrName string, raw []byte) ([]string, error) {
-	width := map[string]int{"US": 2, "SS": 2, "UL": 4, "SL": 4, "FL": 4, "SV": 8, "UV": 8, "FD": 8}[vrName]
+	width := vr.ValueSize(vrName)
 	if len(raw)%width != 0 {
 		return nil, fmt.Errorf("a %s value of %d bytes is not a whole number of %d-byte values",
 			vrName, len(raw), width)

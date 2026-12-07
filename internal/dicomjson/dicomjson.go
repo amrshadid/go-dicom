@@ -360,10 +360,10 @@ func RenderValues(vrName string, raw []byte) ([]any, error) {
 
 // renderValues renders a non-sequence, non-binary value.
 func renderValues(vrName string, raw []byte) ([]any, error) {
-	switch vrName {
-	case "AT":
+	switch {
+	case vrName == "AT":
 		return attributeTagValues(raw)
-	case "US", "SS", "UL", "SL", "SV", "UV", "FL", "FD":
+	case vr.IsBinaryNumber(vrName):
 		return binaryNumberValues(vrName, raw)
 	}
 
@@ -380,8 +380,7 @@ func renderValues(vrName string, raw []byte) ([]any, error) {
 	// character, not a separator (PS3.5 6.2). Splitting them turned the XML in
 	// examples_ybr_color.dcm's private UT into 17 values with every backslash
 	// gone, and trimming the pieces changed the text besides (#121).
-	switch vrName {
-	case "LT", "ST", "UT", "UR":
+	if vr.IsSingleValued(vrName) {
 		return []any{text}, nil
 	}
 
@@ -453,11 +452,7 @@ func attributeTagValues(raw []byte) ([]any, error) {
 
 // binaryNumberValues renders the fixed-width numeric VRs.
 func binaryNumberValues(vrName string, raw []byte) ([]any, error) {
-	width := map[string]int{
-		"US": 2, "SS": 2,
-		"UL": 4, "SL": 4, "FL": 4,
-		"SV": 8, "UV": 8, "FD": 8,
-	}[vrName]
+	width := vr.ValueSize(vrName)
 	if width == 0 {
 		return nil, fmt.Errorf("no width known for %s", vrName)
 	}
