@@ -147,6 +147,7 @@ func registeredCommands(version string) []Command {
 		&ShareCommand{},
 		&DiffCommand{},
 		&SRCommand{},
+		&WaveformCommand{},
 		&ValidateCommand{},
 		&HelpCommand{},
 		&VersionCommand{AppName: "go-dicom", AppVersion: version},
@@ -326,7 +327,7 @@ func (c *CLI) ShowHelp() {
 
 	// Display commands in a specific order
 	fmt.Printf("  FILE COMMANDS:\n")
-	fileCommands := []string{"show", "info", "convert", "anonymize", "share", "diff", "dicomdir", "sr", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "tag-doc", "codify"}
+	fileCommands := []string{"show", "info", "convert", "anonymize", "share", "diff", "dicomdir", "sr", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "tag-doc", "codify"}
 	fileDescriptions := map[string]string{
 		"show":      "Display DICOM file contents",
 		"info":      "Show DICOM file metadata and information",
@@ -338,6 +339,7 @@ func (c *CLI) ShowHelp() {
 		"diff":      "Compare two DICOM files element by element",
 		"dicomdir":  "Write the DICOMDIR of a directory, or list one",
 		"sr":        "Print the content tree of a structured report",
+		"waveform":  "List the waveform groups and channels of a file, or export one as CSV",
 		"tag-doc":   "Generate documentation for DICOM tags",
 		"codify":    "Read a DICOM file and produce Go code to create it",
 
