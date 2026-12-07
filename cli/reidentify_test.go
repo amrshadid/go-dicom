@@ -235,6 +235,39 @@ func TestReidentifyFileOfTwoPasses(t *testing.T) {
 	}
 }
 
+// TestReidentifyKeepsTheCharacterSet: a file in ISO_IR 100 comes back from
+// anonymize -encrypt-for and reidentify in ISO_IR 100, its restored name in
+// Latin-1 bytes as it was. The Encrypted Attributes item carries the
+// Specific Character Set its text is in, and restoring that element over
+// the file's own made the writer re-declare ISO_IR 192 and transcode the
+// text, though the file is written as it was.
+func TestReidentifyKeepsTheCharacterSet(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	latin1 := []byte("Buc^J\xe9r\xf4me")
+	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.23",
+		extra{tag.New(0x0008, 0x0005), dataelem.CS, "ISO_IR 100"},
+		extra{tag.New(0x0010, 0x1001), dataelem.PN, latin1})
+	alice := newRecipient(t, dir, "alice", 0o600)
+	anon, back := filepath.Join(dir, "anon.dcm"), filepath.Join(dir, "back.dcm")
+	if err := runAnonymize("-encrypt-for", alice.certPath, in, anon); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&ReidentifyCommand{}).Execute([]string{"-key", alice.keyPath, anon, back}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("ISO_IR 100")) || bytes.Contains(raw, []byte("ISO_IR 192")) {
+		t.Error("the output does not declare ISO_IR 100 alone")
+	}
+	if !bytes.Contains(raw, latin1) {
+		t.Error("the restored Other Patient Names are not the Latin-1 bytes they were")
+	}
+}
+
 func TestEncryptForRefusals(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "in.dcm")

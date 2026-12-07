@@ -347,6 +347,13 @@ func ReidentifyWithCertificates(ds *dataset.Dataset, key crypto.Decrypter, certs
 			if t.Group() <= 0x0002 {
 				continue
 			}
+			if t == dataset.SpecificCharacterSetTag && ds.Contains(t) {
+				// The item's Specific Character Set says what its own text
+				// is in (sealModified adds it); no profile changes the data
+				// set's. The restored text is held decoded, and is written
+				// in the data set's character set where it can be.
+				continue
+			}
 			ds.Remove(t)
 			if err := ds.AddWithContext(quiet, e); err != nil {
 				return err
