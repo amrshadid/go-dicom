@@ -468,7 +468,11 @@ func multiFrame(ds *dataset.Dataset, s Samples, n int, class string, opts Option
 		if opts.FrameTime < 0 {
 			return fmt.Errorf("capture: FrameTime %g is negative", opts.FrameTime)
 		}
-		setText(ds, tag.New(0x0018, 0x1063), dataelem.DS, decimal(opts.FrameTime))
+		frameTime, err := dataelem.FormatDS(opts.FrameTime)
+		if err != nil {
+			return fmt.Errorf("capture: FrameTime: %v", err)
+		}
+		setText(ds, tag.New(0x0018, 0x1063), dataelem.DS, frameTime)
 		pointer = tag.New(0x0018, 0x1063)
 	case len(opts.FrameTimes) != 0:
 		if len(opts.FrameTimes) != n {
@@ -479,7 +483,10 @@ func multiFrame(ds *dataset.Dataset, s Samples, n int, class string, opts Option
 			if t < 0 || (i > 0 && t < opts.FrameTimes[i-1]) {
 				return fmt.Errorf("capture: FrameTimes[%d] = %g, which is before the frame before it", i, t)
 			}
-			parts[i] = decimal(t)
+			var err error
+			if parts[i], err = dataelem.FormatDS(t); err != nil {
+				return fmt.Errorf("capture: FrameTimes[%d]: %v", i, err)
+			}
 		}
 		setText(ds, tag.New(0x0018, 0x1065), dataelem.DS, strings.Join(parts, `\`))
 		pointer = tag.New(0x0018, 0x1065)
@@ -508,10 +515,6 @@ func multiFrame(ds *dataset.Dataset, s Samples, n int, class string, opts Option
 		setText(ds, tag.New(0x0028, 0x1054), dataelem.LO, "US")
 	}
 	return nil
-}
-
-func decimal(v float64) string {
-	return strconv.FormatFloat(v, 'g', 10, 64)
 }
 
 // setText sets a text attribute padded to an even length, a UID with a NUL

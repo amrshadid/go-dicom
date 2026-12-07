@@ -5,6 +5,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
+	"github.com/amrshadid/go-dicom/internal/planemap"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -256,42 +257,12 @@ func codeItems(list []codes.Code) []*dataset.Dataset {
 // organization, and the dimensions: the segment and the position, or the
 // position alone for a label map, whose frames hold every segment.
 func (b *builder) setDimensions(orgUID string) error {
-	org := dataset.NewDataset()
-	if err := org.Add(dataelem.NewDataElement(tag.New(0x0020, 0x9164), dataelem.UI, orgUID)); err != nil {
-		return err
-	}
-	if err := b.ds.SetSequence(tag.New(0x0020, 0x9221), org); err != nil {
-		return err
-	}
-	if err := b.set(tagDimensionOrg, dataelem.CS, "3D"); err != nil {
-		return err
-	}
-	index := func(pointer, group tag.Tag, label string) (*dataset.Dataset, error) {
-		it := dataset.NewDataset()
-		for _, e := range []*dataelem.DataElement{
-			dataelem.NewDataElement(tag.New(0x0020, 0x9165), dataelem.AT, pointer),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9167), dataelem.AT, group),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9164), dataelem.UI, orgUID),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9421), dataelem.LO, label),
-		} {
-			if err := it.Add(e); err != nil {
-				return nil, err
-			}
-		}
-		return it, nil
-	}
-	position, err := index(tagImagePosition, tagPlanePosition, "Image Position (Patient)")
-	if err != nil {
-		return err
-	}
+	position := planemap.Index{Pointer: tagImagePosition, Group: tagPlanePosition, Label: "Image Position (Patient)"}
 	if b.opts.Type == LabelMap {
-		return b.ds.SetSequence(tag.New(0x0020, 0x9222), position)
+		return planemap.WriteDimensions(b.ds, orgUID, position)
 	}
-	segment, err := index(tagReferencedSegment, tagSegmentIDSequence, "Segment Number")
-	if err != nil {
-		return err
-	}
-	return b.ds.SetSequence(tag.New(0x0020, 0x9222), segment, position)
+	segment := planemap.Index{Pointer: tagReferencedSegment, Group: tagSegmentIDSequence, Label: "Segment Number"}
+	return planemap.WriteDimensions(b.ds, orgUID, segment, position)
 }
 
 // setGroups writes the Shared and Per-Frame Functional Groups (PS3.3 C.7.6.16):
@@ -395,27 +366,13 @@ func (b *builder) derivation(e entry) (*dataset.Dataset, error) {
 	if len(src.Items(tagPerFrameGroups)) > 0 {
 		ref.Frames = []int{e.frame + 1}
 	}
-	derivation := dataset.NewDataset()
-	sourceItem := derive.SourceImageItem(ref, PurposeSourceImage)
 	// The frame lies on the source's plane, pixel for pixel (PS3.3
 	// C.7.6.16.2.6): readers index by source frame only when this says so.
-	if err := sourceItem.Add(dataelem.NewDataElement(tagSpatialLocations, dataelem.CS, "YES")); err != nil {
-		return nil, err
-	}
-	if err := derivation.SetSequence(tagSourceImages, sourceItem); err != nil {
-		return nil, err
-	}
-	if err := derivation.SetSequence(tag.New(0x0008, 0x9215), dataset.CodeItem(DerivationSegmentation)); err != nil {
-		return nil, err
-	}
-	return derivation, nil
+	return derive.DerivationItem(ref, PurposeSourceImage, DerivationSegmentation, true)
 }
 
 // sequenceElement is a sequence element of one item, to add to the item of a
 // functional group sequence.
 func sequenceElement(t tag.Tag, item *dataset.Dataset) *dataelem.DataElement {
-	holder := dataset.NewDataset()
-	_ = holder.SetSequence(t, item)
-	e, _ := holder.Get(t)
-	return e
+	return planemap.SequenceElement(t, item)
 }

@@ -151,6 +151,7 @@ func registeredCommands(version string) []Command {
 		&DiffCommand{},
 		&SRCommand{},
 		&SegCommand{Version: version},
+		&RTStructCommand{},
 		&WaveformCommand{},
 		&ValidateCommand{},
 		&HelpCommand{},
@@ -332,7 +333,7 @@ func (c *CLI) ShowHelp() {
 
 	// Display commands in a specific order
 	fmt.Printf("  FILE COMMANDS:\n")
-	fileCommands := []string{"show", "info", "convert", "anonymize", "reidentify", "share", "diff", "dicomdir", "sr", "seg", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "extract", "tag-doc", "codify"}
+	fileCommands := []string{"show", "info", "convert", "anonymize", "reidentify", "share", "diff", "dicomdir", "sr", "seg", "rtstruct", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "extract", "tag-doc", "codify"}
 	fileDescriptions := map[string]string{
 		"show":       "Display DICOM file contents",
 		"info":       "Show DICOM file metadata and information",
@@ -346,6 +347,7 @@ func (c *CLI) ShowHelp() {
 		"dicomdir":   "Write the DICOMDIR of a directory, or list one",
 		"sr":         "Print the content tree of a structured report",
 		"seg":        "Read a segmentation, export a segment as PNG or NIfTI, make one from a NIfTI mask",
+		"rtstruct":   "Read an RT Structure Set, export one of its ROIs as PNG or NIfTI",
 		"waveform":   "List the waveform groups and channels of a file, or export one as CSV",
 		"tag-doc":    "Generate documentation for DICOM tags",
 		"codify":     "Read a DICOM file and produce Go code to create it",

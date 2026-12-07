@@ -307,21 +307,31 @@ func integerStrings(numbers []number) ([]byte, error) {
 	return []byte(strings.Join(parts, `\`)), nil
 }
 
-// decimalStrings renders DS values in at most 16 characters each, the limit
-// PS3.5 Table 6.2-1 sets, dropping precision rather than exceeding it.
+// FormatDS renders a number as a DS value of at most 16 characters, the limit
+// PS3.5 Table 6.2-1 sets, dropping precision rather than exceeding it. It is
+// how a float64 value of a DS element is written, so a caller that needs to know
+// the value a file will hold can parse what FormatDS returns.
+func FormatDS(f float64) (string, error) {
+	if math.IsInf(f, 0) || math.IsNaN(f) {
+		return "", fmt.Errorf("%v cannot be written as DS", f)
+	}
+	s := strconv.FormatFloat(f, 'g', -1, 64)
+	for precision := 15; len(s) > 16 && precision > 0; precision-- {
+		s = strconv.FormatFloat(f, 'g', precision, 64)
+	}
+	if len(s) > 16 {
+		return "", fmt.Errorf("%v does not fit the 16 characters of DS", f)
+	}
+	return s, nil
+}
+
+// decimalStrings renders DS values with FormatDS.
 func decimalStrings(numbers []number) ([]byte, error) {
 	parts := make([]string, len(numbers))
 	for i, n := range numbers {
-		f := n.float()
-		if math.IsInf(f, 0) || math.IsNaN(f) {
-			return nil, fmt.Errorf("%v cannot be written as DS", f)
-		}
-		s := strconv.FormatFloat(f, 'g', -1, 64)
-		for precision := 15; len(s) > 16 && precision > 0; precision-- {
-			s = strconv.FormatFloat(f, 'g', precision, 64)
-		}
-		if len(s) > 16 {
-			return nil, fmt.Errorf("%v does not fit the 16 characters of DS", f)
+		s, err := FormatDS(n.float())
+		if err != nil {
+			return nil, err
 		}
 		parts[i] = s
 	}

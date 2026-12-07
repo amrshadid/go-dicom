@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"math"
 	"os"
 	"os/exec"
@@ -19,10 +20,7 @@ import (
 // GODICOM_PYDICOM_DATA names.
 func pydicomECGFile(t testing.TB) string {
 	t.Helper()
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
-	if dir == "" {
-		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
-	}
+	dir := outsidetools.PydicomData(t)
 	p := filepath.Join(dir, "waveform_ecg.dcm")
 	if _, err := os.Stat(p); err != nil {
 		t.Skip(err)
@@ -61,18 +59,12 @@ type pydicomGroup struct {
 
 func readWithPydicom(t testing.TB, path string) []pydicomGroup {
 	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH")
-	}
+	py, _ := outsidetools.Python(t)
 	var stderr bytes.Buffer
 	cmd := exec.Command(py, "-I", "-c", pydicomWaveforms, path)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if strings.Contains(stderr.String(), "No module named") {
-			t.Skipf("pydicom is not installed: %s", stderr.String())
-		}
 		t.Fatalf("python: %v\n%s", err, stderr.String())
 	}
 	var groups []pydicomGroup

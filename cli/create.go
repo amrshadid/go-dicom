@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -16,7 +15,6 @@ import (
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
-	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/valuerep"
 )
 
@@ -264,11 +262,6 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
 	}
-	if !isDataSetModel(kind) && kind != "waveform" && !made.standalone {
-		// A waveform instance is made whole by dataset.NewWaveformInstance,
-		// and a picture by the capture package.
-		fillNewInstance(ds, made.modality)
-	}
 	if !ds.Contains(sopInstanceUIDTag) {
 		u, err := newInstanceUID(ds)
 		if err != nil {
@@ -289,12 +282,11 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 }
 
 // created is what a source made: the data set, the syntax it is written in,
-// and, for a picture or a PDF, the modality its series takes by default.
+// and what it is called in messages.
 type created struct {
-	ds       *dataset.Dataset
-	syntax   string
-	modality string
-	what     string
+	ds     *dataset.Dataset
+	syntax string
+	what   string
 	// standalone says the library made the identity of the instance
 	// (derive.NewStandalone), so finishInstance does not.
 	standalone bool
@@ -397,52 +389,6 @@ func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
 	return dataset.CloneElement(elem)
 }
 
-// fillNewInstance gives a picture or a PDF what its IOD requires that the
-// source cannot say: a study when none was given, a new series and instance,
-// the dates of its making, and the Type 2 attributes of the Patient and
-// General Study modules, present and empty when nothing gave them a value
-// (PS3.3 C.7.1.1, C.7.2.1, C.7.3.1, C.12.1).
-func fillNewInstance(ds *dataset.Dataset, modality string) {
-	now := time.Now()
-	date, clock := now.Format("20060102"), now.Format("150405")
-	newStudy := !ds.Contains(tag.New(0x0020, 0x000D))
-	if newStudy {
-		setText(ds, tag.New(0x0020, 0x000D), dataelem.UI, uid.Generate())
-		if !ds.Contains(tag.New(0x0008, 0x0020)) {
-			setText(ds, tag.New(0x0008, 0x0020), dataelem.DA, date)
-		}
-		if !ds.Contains(tag.New(0x0008, 0x0030)) {
-			setText(ds, tag.New(0x0008, 0x0030), dataelem.TM, clock)
-		}
-	}
-	setText(ds, tag.New(0x0020, 0x000E), dataelem.UI, uid.Generate())
-	setText(ds, sopInstanceUIDTag, dataelem.UI, uid.Generate())
-	if !ds.Contains(tag.New(0x0008, 0x0060)) {
-		setText(ds, tag.New(0x0008, 0x0060), dataelem.CS, modality)
-	}
-	setText(ds, tag.New(0x0008, 0x0012), dataelem.DA, date) // Instance Creation Date
-	setText(ds, tag.New(0x0008, 0x0013), dataelem.TM, clock)
-	setText(ds, tag.New(0x0008, 0x0023), dataelem.DA, date) // Content Date
-	setText(ds, tag.New(0x0008, 0x0033), dataelem.TM, clock)
-	for _, empty := range []struct {
-		t  tag.Tag
-		vr dataelem.VR
-	}{
-		{tag.New(0x0010, 0x0010), dataelem.PN}, {tag.New(0x0010, 0x0020), dataelem.LO},
-		{tag.New(0x0010, 0x0030), dataelem.DA}, {tag.New(0x0010, 0x0040), dataelem.CS},
-		{tag.New(0x0008, 0x0020), dataelem.DA}, {tag.New(0x0008, 0x0030), dataelem.TM},
-		{tag.New(0x0008, 0x0090), dataelem.PN}, {tag.New(0x0020, 0x0010), dataelem.SH},
-		{tag.New(0x0008, 0x0050), dataelem.SH},
-	} {
-		if !ds.Contains(empty.t) {
-			_ = ds.Add(dataelem.NewDataElement(empty.t, empty.vr, []byte{}))
-		}
-	}
-	// SC Equipment, Conversion Type (0008,0064), Type 1 in both IODs: made
-	// on a workstation (PS3.3 C.8.6.1).
-	setText(ds, tag.New(0x0008, 0x0064), dataelem.CS, "WSD")
-}
-
 // setText sets a text attribute padded to an even length, a UID with a NUL
 // and anything else with a space (PS3.5 7.1.1).
 func setText(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
@@ -493,10 +439,8 @@ func nonASCIIText(ds *dataset.Dataset, onlyBytes bool) bool {
 		if !ok || !dataelem.IsCharacterSetVR(elem.GetVR()) {
 			continue
 		}
-		for _, b := range raw {
-			if b > 0x7F {
-				return true
-			}
+		if !charset.IsASCII(raw) {
+			return true
 		}
 	}
 	return false

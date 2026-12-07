@@ -2,7 +2,6 @@ package seg
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -82,7 +81,7 @@ type WriteOptions struct {
 	// highdicom does.
 	KeepEmptyFrames bool
 	// TransferSyntax is Explicit VR Little Endian when empty, or Deflated Image
-	// Frame Compression ("1.2.840.10008.1.2.1.98"), the syntax meant for the
+	// Frame Compression ("1.2.840.10008.1.2.8.1"), the syntax meant for the
 	// 1-bit frames of a BINARY segmentation.
 	TransferSyntax string
 	// ContentLabel is Content Label (0070,0080): a Code String, so capitals,
@@ -371,7 +370,7 @@ func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]
 				what = "source " + u
 			case p.Geometry != nil:
 				geometry = *p.Geometry
-				if err := checkGeometry(geometry); err != nil {
+				if err := planemap.CheckGeometry(geometry); err != nil {
 					return nil, refuse(MapMissingGeometry, idx, "%v", err)
 				}
 			default:
@@ -421,31 +420,6 @@ func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]
 		return nil, refuse(MapNoPlanes, -1, "no plane was given")
 	}
 	return out, nil
-}
-
-// checkGeometry checks a plane given by its geometry.
-func checkGeometry(g volume.Plane) error {
-	if g.Rows < 1 || g.Rows > 65535 || g.Columns < 1 || g.Columns > 65535 {
-		return fmt.Errorf("the geometry is %d by %d pixels; Rows and Columns are 1 to 65535", g.Rows, g.Columns)
-	}
-	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-	for _, v := range g.Position {
-		if !finite(v) {
-			return errors.New("the Image Position (Patient) is not finite")
-		}
-	}
-	for _, v := range g.Orientation {
-		if !finite(v) {
-			return errors.New("the Image Orientation (Patient) is not finite")
-		}
-	}
-	if !(g.SliceThickness > 0) || math.IsInf(g.SliceThickness, 0) {
-		return errors.New("SliceThickness is required and must be positive: Slice Thickness is Type 1C in the Pixel Measures of a segmentation, and a plane with no source has nowhere to take it from")
-	}
-	if !(g.PixelSpacing[0] > 0 && g.PixelSpacing[1] > 0 && finite(g.PixelSpacing[0]) && finite(g.PixelSpacing[1])) {
-		return errors.New("the Pixel Spacing must be positive")
-	}
-	return nil
 }
 
 // combineLabels makes the frames of a label map: the planes of all segments at

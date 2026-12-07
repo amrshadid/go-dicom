@@ -16,8 +16,9 @@ import (
 // wrapper) into one fragment, with a Basic Offset Table. The coding is exact
 // and takes any image: the syntax puts no restriction on the Image Pixel
 // Module, and is meant above all for what the other lossless syntaxes code
-// badly or not at all — Segmentation frames of Bits Allocated 1, and float
-// and parametric map frames. A single-bit frame is packed by itself from bit
+// badly or not at all — Segmentation frames of Bits Allocated 1. Float and
+// Double Float Pixel Data have no encapsulated form (PS3.5 8.2) and are not
+// taken. A single-bit frame is packed by itself from bit
 // 0 of its first byte, so a frame whose bits do not fill its last byte ends
 // with padding bits and the next frame starts on a byte of its own.
 //
