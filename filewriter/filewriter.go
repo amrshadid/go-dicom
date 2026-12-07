@@ -184,6 +184,19 @@ type DCMFileWriter struct {
 	// megabyte of value bytes, and is nil for a writer with no context
 	// that can be canceled, which writes as it always did.
 	check *ctxcheck.Check
+
+	// measuring marks a writer that only counts what a group takes, for its
+	// group length: a value not in memory (in the source file, streamed, or
+	// from a ValueSource) is not read, and its bytes are added to skipped.
+	// A 4 GB Pixel Data is then read once, when it is written, and a source
+	// that can be read only once still can be.
+	measuring bool
+	skipped   int64
+
+	// encodedItems holds the items of a sequence that measuring a group
+	// encoded, for the writer of the group to write instead of encoding
+	// them again, so the hooks run once for each element in them.
+	encodedItems map[*DataElement][]byte
 }
 
 // NewDCMFileWriter creates a new DICOM file writer.
@@ -417,17 +430,38 @@ func (dfw *DCMFileWriter) WriteDataElement(elem *DataElement, forceExplicitVR bo
 	if err := dfw.check.Element(); err != nil {
 		return err
 	}
-	if dfw.hookChain == nil || dfw.hookChain.HookCount() == 0 || elem.Tag.Group() == 0x0002 {
-		return dfw.writeDataElement(elem, forceExplicitVR)
-	}
-	written, dropped, err := dfw.runHooks(elem, hooks.PreSerialization)
+	written, dropped, err := dfw.preSerialize(elem)
 	if err != nil || dropped {
 		return err
 	}
-	if err := dfw.writeDataElement(written, forceExplicitVR); err != nil {
+	return dfw.writeSerialized(written, forceExplicitVR)
+}
+
+// hooked reports whether the hooks are run for elem: there are some, and
+// elem is not of the file meta group.
+func (dfw *DCMFileWriter) hooked(elem *DataElement) bool {
+	return dfw.hookChain != nil && dfw.hookChain.HookCount() > 0 && elem.Tag.Group() != 0x0002
+}
+
+// preSerialize runs the PreSerialization hooks for elem, and returns the
+// element to write and whether a hook dropped it.
+func (dfw *DCMFileWriter) preSerialize(elem *DataElement) (*DataElement, bool, error) {
+	if !dfw.hooked(elem) {
+		return elem, false, nil
+	}
+	return dfw.runHooks(elem, hooks.PreSerialization)
+}
+
+// writeSerialized writes elem, which the PreSerialization hooks have
+// already made, then runs the PostSerialization hooks for it.
+func (dfw *DCMFileWriter) writeSerialized(elem *DataElement, forceExplicitVR bool) error {
+	if err := dfw.writeDataElement(elem, forceExplicitVR); err != nil {
 		return err
 	}
-	_, _, err = dfw.runHooks(written, hooks.PostSerialization)
+	if !dfw.hooked(elem) {
+		return nil
+	}
+	_, _, err := dfw.runHooks(elem, hooks.PostSerialization)
 	return err
 }
 
@@ -963,9 +997,19 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 	}
 
 	// Serialize the items first so the sequence length is known up front.
-	itemBytes, err := dfw.encodeSequenceItems(elem.Items, forceExplicitVR, implicitItems)
-	if err != nil {
-		return err
+	// Measuring the group for its length may have encoded them already.
+	itemBytes, encoded := dfw.encodedItems[elem]
+	if encoded && !dfw.measuring {
+		delete(dfw.encodedItems, elem)
+	}
+	if !encoded {
+		var err error
+		if itemBytes, err = dfw.encodeSequenceItems(elem.Items, forceExplicitVR, implicitItems); err != nil {
+			return err
+		}
+		if dfw.measuring && dfw.encodedItems != nil {
+			dfw.encodedItems[elem] = itemBytes
+		}
 	}
 
 	length := uint32(len(itemBytes))
@@ -1084,7 +1128,28 @@ func (dfw *DCMFileWriter) nested(sink io.WriteSeeker, explicitVR, littleEndian b
 
 // writeElements writes the elements of one data set, or of one item, in
 // order, each group length among them first set to what follows it.
+//
+// The PreSerialization hooks run for every element first, so a group length
+// counts its group as the hooks have it written: without an element a hook
+// drops, and an element a hook changes at its new length.
 func (dfw *DCMFileWriter) writeElements(elements []*DataElement, forceExplicitVR bool) error {
+	if dfw.hookChain != nil && dfw.hookChain.HookCountAtLevel(hooks.PreSerialization) > 0 {
+		serialized := make([]*DataElement, 0, len(elements))
+		for _, e := range elements {
+			if e == nil {
+				continue
+			}
+			written, dropped, err := dfw.preSerialize(e)
+			if err != nil {
+				return err
+			}
+			if !dropped {
+				serialized = append(serialized, written)
+			}
+		}
+		elements = serialized
+	}
+	defer func() { dfw.encodedItems = nil }()
 	elements, err := dfw.withGroupLengths(elements, forceExplicitVR)
 	if err != nil {
 		return err
@@ -1093,7 +1158,10 @@ func (dfw *DCMFileWriter) writeElements(elements []*DataElement, forceExplicitVR
 		if e == nil {
 			continue
 		}
-		if err := dfw.WriteDataElement(e, forceExplicitVR); err != nil {
+		if err := dfw.check.Element(); err != nil {
+			return err
+		}
+		if err := dfw.writeSerialized(e, forceExplicitVR); err != nil {
 			return err
 		}
 	}
@@ -1113,11 +1181,18 @@ func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplici
 			e.Items != nil || e.InFile != nil || e.Stream != nil || e.Source != nil || len(e.Value) != 4 {
 			continue
 		}
-		// Measured with a writer that writes nowhere, and runs no hooks:
-		// they run once, when the elements are written.
+		// Measured with a writer that writes nowhere. The elements have been
+		// through the PreSerialization hooks already, and the measuring
+		// writer does not run them again for these; the items of a sequence
+		// are encoded through them, once, and kept for the write. A value
+		// not in memory is counted from its length, not read.
 		counter := &streamSink{w: io.Discard}
 		measure := dfw.nested(counter, dfw.explicitVR, dfw.littleEndian)
-		measure.hookChain = nil
+		measure.measuring = true
+		if dfw.encodedItems == nil {
+			dfw.encodedItems = map[*DataElement][]byte{}
+		}
+		measure.encodedItems = dfw.encodedItems
 		// Pixel Data of this data set is written with the delimiter that
 		// closes its fragments, and that is counted too.
 		measure.encapsulated = dfw.encapsulated
@@ -1132,13 +1207,13 @@ func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplici
 				return nil, err
 			}
 		}
-		if counter.n > int64(^uint32(0)) {
+		if counter.n+measure.skipped > int64(^uint32(0)) {
 			continue
 		}
 		if out == nil {
 			out = append([]*DataElement(nil), elements...)
 		}
-		value := binary.LittleEndian.AppendUint32(nil, uint32(counter.n))
+		value := binary.LittleEndian.AppendUint32(nil, uint32(counter.n+measure.skipped))
 		out[i] = &DataElement{Tag: e.Tag, VR: e.VR, Value: value, Length: 4}
 	}
 	if out == nil {
