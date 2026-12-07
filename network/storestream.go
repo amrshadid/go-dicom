@@ -365,6 +365,11 @@ func WriteCStoreFile(ctx context.Context, w io.Writer, req *CStoreRequest, trans
 	if err := valuerep.ValidateUID(transferSyntax); err != nil {
 		return 0, fmt.Errorf("%w: transfer syntax: %v", ErrInvalidStoreCommand, shortened(err))
 	}
+	// Not filewriter.MetaFromFile: that describes a DICOMFile that was read,
+	// and a streamed data set is never parsed, so there is none. The meta is
+	// made from the command and the association, and goes through the same
+	// filewriter.EncodeFileHeader; TestStreamedFileMetaIsWhatMetaFromFileMakesOfIt
+	// holds the two to the same meta.
 	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    req.AffectedSOPClass,
 		MediaStorageSOPInstanceUID: req.AffectedSOPInstance,
