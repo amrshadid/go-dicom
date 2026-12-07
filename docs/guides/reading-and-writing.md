@@ -609,7 +609,7 @@ which the hook gives neither a URI nor `Omit` is an error.
 ```console
 $ go-dicom modify -set PatientName='Roe^Richard' -insert AccessionNumber=A1234 -delete PatientBirthDate ct.dcm ct-mod.dcm
 Wrote ct-mod.dcm: 3 change(s), transfer syntax 1.2.840.10008.1.2.1
-$ go-dicom diff ct.dcm ct-mod.dcm --ignore-meta --ignore SpecificCharacterSet
+$ go-dicom diff ct.dcm ct-mod.dcm --ignore-meta
 --- ct.dcm
 +++ ct-mod.dcm
 (0008,0050) Accession Number
@@ -627,7 +627,9 @@ Error: modify: -set Rows=70000: (0028,0010) US: "70000" is not an unsigned 16-bi
 ```
 
 `modify` checks every value against its VR before writing anything, keeps the
-transfer syntax and copies pixel data untouched. `-new-uid` gives the instance
+transfer syntax and copies pixel data untouched. It writes in preserve mode, so
+everything it did not edit, the Specific Character Set included, is as the file
+had it. `-new-uid` gives the instance
 a new SOP Instance UID; without it the UID is kept. `go-dicom modify -h` has
 the path syntax, private attributes included.
 
@@ -666,7 +668,10 @@ rendering for reading and cannot be read back.
 - **`SetStringByKeyword` does not add.** See the warning under
   [Set, add and remove](#set-add-and-remove).
 - **Text comes back as UTF-8, and is written as UTF-8.** A file read and
-  written again declares `ISO_IR 192`; see [Character sets](character-sets.md).
+  written again declares `ISO_IR 192`, unless it is written with
+  `filewriter.WriteOptions{Preserve: true}`, which keeps the file's set and
+  the bytes of every element not changed; see
+  [Character sets](character-sets.md).
 - **No limits by default.** Set `MaxValueLength` and `MaxHeaderBytes` for
   untrusted input.
 - **A truncated element is dropped, not shortened**

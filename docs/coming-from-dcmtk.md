@@ -19,14 +19,15 @@ The network commands keep dcmtk's names. Two habits change:
 |---|---|---|
 | `dcmdump file.dcm` | `go-dicom show file.dcm` | `--top` for the top level, `--exclude-private` |
 | `dcmdump +L file.dcm` | `go-dicom show file.dcm --full` | Whole values, bulk data still a count of bytes |
+| `dcmdump file.dcm`, its line format | `go-dicom show file.dcm -format dcmdump` (`-long` for `+L`) | The same lines as dcmdump's on pydicom's `CT_small.dcm`, for a script written against dcmdump |
 | `dcmdump +P 0010,0010 file.dcm` | `go-dicom show file.dcm::0010,0010` | The tag or a keyword: `dcmdump +P PatientName file.dcm` is `go-dicom show file.dcm::PatientName` |
 | (dcmdump prints no positions) | `go-dicom show file.dcm --json` | Every element with the offsets of its tag, VR, length and value in the file |
 | `dcm2json file.dcm` | `go-dicom convert file.dcm out.json` | |
-| `dcm2xml` | none | |
+| `dcm2xml --native-format` | `go-dicom convert file.dcm out.xml --format dicom-xml` | The Native DICOM Model (PS3.19 Annex A); `go-dicom create out.xml` reads it back |
 | `dcm2pnm`, `dcmj2pnm`, `dcm2img` with `+on` / `+oj` | `go-dicom convert file.dcm out.png --format png` (or `--format jpeg --quality 90`) | The file's window is applied by default, where dcm2pnm applies none unless `+Wi 1` |
 | `dcm2pnm +Ww 400 1800` | `go-dicom convert file.dcm out.png --format png --window 400,1800` | |
 | `dcm2pnm +Fa` (all frames) | `go-dicom convert file.dcm out.png --format png --frame all` | `out-0001.png`, `out-0002.png`... |
-| `dcmodify -m "(0010,0010)=Roe^Richard"` | `go-dicom modify`; in Go `ds.SetStringByKeyword` and a file writer | `Example_modifyAndSave` |
+| `dcmodify -m "(0010,0010)=Roe^Richard"` | `go-dicom modify -set PatientName=Roe^Richard`; in Go `ds.SetStringByKeyword` and `filewriter.WriteFile` with `WriteOptions{Preserve: true}` | `Example_modifyAndSave`. As with dcmodify, only what is edited changes |
 | `dcmodify -ea`, or a script of `dcmodify` calls to de-identify | `go-dicom anonymize in.dcm out.dcm` | The PS3.15 Annex E basic profile and its options (`-profile`); directories too |
 | (no dcmtk tool) | `go-dicom anonymize -redact x,y,w,h`, `-redact auto`, `-detect`; `go-dicom share` | Text burned into the pixels |
 | `dcmcjpeg`, `dcmcrle`, `dcmcjpls`, `dcmcjp2k` | `go-dicom compress -syntax <name> in.dcm out.dcm`; in Go `dataset.PixelEncoderFor(uid)` or a `ds.Compress…InPlace` method | `Example_compress`. RLE, JPEG, JPEG-LS, JPEG 2000 and HTJ2K; `go-dicom compress -h` lists the names. A lossy syntax needs `-quality`, `-near`, `-ratio` or `-psnr` |
@@ -34,6 +35,7 @@ The network commands keep dcmtk's names. Two habits change:
 | `dcmmkdir` | `go-dicom dicomdir`; in Go package `fileset`, `FileSet.WriteDICOMDIR` | |
 | dcmtk's data dictionary (`dicom.dic`) | `go-dicom tag-doc 0010,0010` | Name, keyword, VR, VM and status of a tag |
 | (no dcmtk tool) | `go-dicom codify file.dcm` | Go source that recreates the file |
+| `dciodvfy` (dicom3tools, not dcmtk) | `go-dicom validate file.dcm` | The IOD's modules and attributes, VRs, context groups, rules between attributes, private elements; compared with dciodvfy in CI |
 
 ## Network
 

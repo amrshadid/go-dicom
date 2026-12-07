@@ -1,6 +1,8 @@
 # Waveforms
 
-Thread-safe management of DICOM physiological signal data (ECG, EEG) with multi-channel support, QRS complex detection, heart rate calculation, statistical analysis, and time window extraction.
+The Waveform Module (PS3.3 C.10.9) as structs: `MultiplexGroup` and `Channel` with every sample format the standard defines (SB, UB, MB, AB, SS, US, SL, UL, SV, UV), `Physical` for a channel in physical units, the limits of the 16 Waveform Storage IODs (`WaveformIOD`), annotations (C.10.10) and presentation states (A.92). A data set's groups are read with `dataset.Dataset.ReadWaveforms` and written with `SetWaveforms`. `ResolveAnnotations` looks annotations, those of the module or of a Waveform Annotation SR (`sr.ReadWaveformAnnotations`), up in a waveform's channels and times.
+
+Below that, the int16 view of earlier releases: thread-safe management of physiological signal data (ECG, EEG) with multi-channel support, QRS complex detection, heart rate calculation, statistical analysis, and time window extraction.
 
 ## Quick Start
 

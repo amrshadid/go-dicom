@@ -228,6 +228,24 @@
 //		fmt.Println("Compression is lossless")
 //	}
 //
+// ### TransferSyntaxFacts
+//
+// What the standard says about one transfer syntax, in one place: its UID,
+// keyword and retirement from the registry (PS3.6 Table A-1), and from
+// PS3.5 whether its Pixel Data is encapsulated, whether it compresses,
+// whether it is lossless, whether it carries multiple frames and whether it
+// is a video stream. IsCompressed, IsLossless and SupportsMultipleFrames
+// answer from it, and so do compress.IsEncapsulated and compress.IsCompressed.
+//
+//	f, ok := uid.GetTransferSyntaxFacts("1.2.840.10008.1.2.4.201")
+//	if ok && f.Lossless {
+//		fmt.Println(f.Keyword) // "HTJ2KLossless"
+//	}
+//
+// AllTransferSyntaxFacts lists every syntax of the registry. Code that names
+// a syntax by its keyword gets the UID from MustTransferSyntaxUID (known at
+// compile time) or TransferSyntaxByKeyword (from outside), never by typing it.
+//
 // ### CompressedTransferSyntaxes
 //
 // Returns all compressed transfer syntax UIDs.

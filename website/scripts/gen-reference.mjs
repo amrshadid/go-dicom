@@ -34,7 +34,7 @@ run('go', ['build', '-o', bin, '.']);
 const groups = [];
 for (const line of run(bin, ['-h']).split('\n')) {
   const group = line.match(/^ {2}([A-Z][A-Z ]+):$/);
-  const command = line.match(/^ {4}([a-z][\w-]*)\s{2,}(.+)$/);
+  const command = line.match(/^ {4}([a-z][\w-]*)\s+(.+)$/);
   if (group) groups.push({ name: group[1], commands: [] });
   else if (command && groups.length) groups.at(-1).commands.push({ name: command[1], summary: command[2].trim() });
 }

@@ -8,7 +8,8 @@ element, whole.
 
 Use `show` to see what a file holds, as it is stored: every element of the
 file meta group and the data set, nested sequence items included. With
-`--json` it also says where each element sits in the file, byte by byte.
+`--json` it also says where each element sits in the file, byte by byte, and
+with `-format dcmdump` it prints dcmtk's `dcmdump` format, line for line.
 
 It does not interpret the file: for the patient, study and image size at a
 glance use [info](info.md), for a structured report's content tree use
@@ -80,6 +81,31 @@ go-dicom show ct.dcm --top --exclude-private
 `--top` leaves out the items of sequences; `--exclude-private` leaves out
 private elements. On `CT_small.dcm` the two together cut 273 lines to 90.
 
+### Whose private elements they are
+
+```bash
+go-dicom show ct.dcm --private
+```
+
+```
+=== DICOM File: ct.dcm ===
+Tag          VR  Length  Value  # private creator: private name
+─────────────────────────────────────────────
+…
+0019,1017    SS  2       2  # GEMS_ACQU_01: Series plane
+0019,1018    LO  2       S   # GEMS_ACQU_01: First scan ras
+0019,1019    DS  8       7.791870  # GEMS_ACQU_01: First scan location
+…
+0019,1023    DS  8       5.000000  # GEMS_ACQU_01: Table Speed [mm/rotation]
+…
+```
+
+`--private` writes, after the value of each private element, the creator of
+its block (PS3.5 7.8.1) and the private dictionary's name for it, as
+`--json` gives them in `privateCreator` and `privateName`. Without it the
+table is unchanged. It is refused with `--json`, which has those fields
+already, and with `-format dcmdump`.
+
 ### A terse listing
 
 ```bash
@@ -101,6 +127,43 @@ go-dicom show ct.dcm --full
 
 The table prints the first 100 bytes of a value; `--full` prints every value
 whole. Bulk binary such as Pixel Data is still shown as a count of bytes.
+
+### In dcmdump's format
+
+```bash
+go-dicom show ct.dcm -format dcmdump
+```
+
+```
+# Dicom-File-Format
+
+# Dicom-Meta-Information-Header
+# Used TransferSyntax: Little Endian Explicit
+(0002,0000) UL 192                                      #   4, 1 FileMetaInformationGroupLength
+(0002,0001) OB 00\01                                    #   2, 1 FileMetaInformationVersion
+(0002,0002) UI =CTImageStorage                          #  26, 1 MediaStorageSOPClassUID
+…
+
+# Dicom-Data-Set
+# Used TransferSyntax: Little Endian Explicit
+(0008,0005) CS [ISO_IR 100]                             #  10, 1 SpecificCharacterSet
+(0008,0008) CS [ORIGINAL\PRIMARY\AXIAL]                 #  22, 3 ImageType
+…
+(0010,1002) SQ (Sequence with explicit length #=2)      #  72, 1 OtherPatientIDsSequence
+  (fffe,e000) na (Item with explicit length #=2)          #  28, 1 Item
+    (0010,0020) LO [ABCD1234]                               #   8, 1 PatientID
+    (0010,0022) CS [TEXT]                                   #   4, 1 TypeOfPatientID
+  (fffe,e00d) na (ItemDelimitationItem for re-encoding)   #   0, 0 ItemDelimitationItem
+…
+```
+
+Each line is `(gggg,eeee) VR value # length, multiplicity Keyword`, with the
+items of a sequence indented and the delimitation items as lines of their
+own, as `dcmdump` prints them; a UID the dictionary knows is written as its
+name after `=`. Long values are cut as `dcmdump` cuts them, and `-long` prints
+them whole, as `dcmdump +L` does. On `CT_small.dcm` the output is the same as
+`dcmdump`'s, and with `-long` the same as `dcmdump +L`'s. `-long` without
+`-format dcmdump` is refused.
 
 ### Where each element sits in the file
 

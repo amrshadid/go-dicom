@@ -142,8 +142,14 @@ De-identified 1 file(s)
   secondary and screen captures) and does not say `NO`.
 - When what `-redact auto` finds covers more than a quarter of the picture,
   nothing is filled and that file is not written.
-- An output file that already exists is overwritten. Writing over the input
-  itself is refused: `the output is the input; the original would be lost`.
+- What the profile keeps is written as the file had it, byte for byte: the
+  same VR, padding and character set (a Latin-1 file stays Latin-1 unless a
+  replaced value needs another set). The file meta is the anonymizer's own:
+  the file's Private Information and Source Application Entity Title are not
+  carried over.
+- An output file that already exists is replaced whole, and so is the
+  `-uid-map` file: a failed or interrupted write leaves the file that was there and no temporary file. Writing over the input itself is
+  refused: `the output is the input; the original would be lost`.
 - Exit status is 0 when every DICOM file was written and 1 on any error.
 
 ## See also

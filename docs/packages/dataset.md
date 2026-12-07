@@ -47,12 +47,20 @@ flowchart LR
 | [`NewDataset`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#NewDataset) | An empty data set to fill in code. |
 | [`Dataset.GetStringByKeyword`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.GetStringByKeyword) | A text value by keyword, padding trimmed; `""` when absent. |
 | [`Dataset.Get`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Get) | The element for a tag, and whether it is there. |
+| [`Dataset.Text`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Text), [`TextOrEmpty`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.TextOrEmpty) | A text value by tag, padding removed, whatever Go form it is held in; `Text` also says whether there is one. |
+| [`Dataset.Values`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Values) | The values of a multi-valued text element, split at the backslash: `["ORIGINAL" "PRIMARY" "AXIAL"]`. |
+| [`Dataset.Uint`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Uint) | An unsigned number: a US, a UL, or the number an IS gives. |
+| [`Dataset.Items`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Items), [`FirstItem`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.FirstItem) | The items of a sequence as `*Dataset`, or the first one. |
+| [`FrameGroup`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#FrameGroup) | The functional group macro of a frame of an enhanced image: the frame's own item, else the shared one (PS3.3 C.7.6.16). |
 | [`Dataset.Add`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Add), [`AddByKeyword`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.AddByKeyword) | Add or replace an element with the VR you give. |
 | [`Dataset.SetStringByKeyword`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.SetStringByKeyword) | Change the value of an element that is already there. |
 | [`Dataset.RemoveByKeyword`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RemoveByKeyword), [`Remove`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Remove) | Delete an element. |
 | [`Dataset.GetSequence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.GetSequence), [`AddSequence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.AddSequence) | Read or add a sequence; its items are `*Dataset`. |
 | [`Dataset.ForEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ForEach), [`IterAll`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.IterAll) | Visit the top-level elements, or every element at every depth. |
 | [`Dataset.Clone`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Clone) | A deep copy, sequences included. |
+| [`Diff`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Diff), [`Difference`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Difference) | Where two data sets differ, into sequences and items, values left in the file included; what `go-dicom diff` prints. |
+| [`Dataset.SourceEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.SourceEncoding), [`IsModified`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.IsModified) | The transfer syntax and character set the data set was read in, and whether an element changed since; what preserve mode writes from ([filewriter](filewriter.md#preserve-mode)). |
+| [`ParsePath`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#ParsePath), [`FormatPath`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#FormatPath) | The path syntax of `go-dicom modify`: `ReferencedSeriesSequence[0].SeriesInstanceUID`. |
 | **Pixels** | |
 | [`Dataset.GetPixelDataInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.GetPixelDataInfo) | Rows, Columns, bits, samples, frames, rescale, as one struct. |
 | [`Dataset.PixelArrayInterpreted`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.PixelArrayInterpreted) | Samples as `[frame][row][column]`, signed when Pixel Representation says so. |
@@ -61,6 +69,10 @@ flowchart LR
 | [`PixelEncoderFor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#PixelEncoderFor), [`PixelEncoders`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#PixelEncoders) | The coder for a target transfer syntax, and the list of syntaxes written here. |
 | [`Dataset.Transcode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.Transcode), [`TranscodeOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#TranscodeOptions) | A copy in another transfer syntax; lossy only when the options allow it. |
 | [`FrameReader`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#FrameReader), [`Dataset.RenderFramesFrom`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RenderFramesFrom) | Render frames read one at a time from the file, without the Pixel Data in memory. |
+| [`Dataset.TranscodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.TranscodeContext), [`DecompressInPlaceContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.DecompressInPlaceContext) | The same under a context: a decode or coding stops when it is done, the data set unchanged. |
+| **Waveforms** | |
+| [`Dataset.ReadWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ReadWaveforms), [`SetWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.SetWaveforms) | The Waveform Sequence as [waveforms](waveforms.md) multiplex groups, every sample format. |
+| [`NewWaveformInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#NewWaveformInstance) | An instance of one of the 16 Waveform Storage IODs, held to the IOD's limits. |
 | **Other forms** | |
 | [`Dataset.ToDICOMJSON`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ToDICOMJSON), [`FromDICOMJSON`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.FromDICOMJSON) | The DICOM JSON Model of PS3.18 Annex F. |
 | [`Dataset.ToDICOMXML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ToDICOMXML), [`FromDICOMXML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.FromDICOMXML) | The Native DICOM Model of PS3.19. |
@@ -138,13 +150,16 @@ Run on pydicom's `CT_small.dcm` it prints the patient name, `Rows element: US
 ## Notes
 
 - Text values are held as the file's bytes with their padding; read them with
-  `GetStringByKeyword`, which trims it. Numbers stored in binary (US, SS, UL,
+  `Text` or `GetStringByKeyword`, which trim it. `Text` reads a value held as
+  bytes, a string, a list of strings or a number alike. Numbers stored in binary (US, SS, UL,
   FL, FD) are read with `elem.Bytes()` or through a type that knows them, such
   as `GetPixelDataInfo`.
 - `GetDataset` decodes text to UTF-8, and the data set it builds then declares
   `ISO_IR 192`; see [charset](charset.md).
 - Methods take a lock, so concurrent calls do not corrupt the data set. A
   read followed by a write is two calls, not one transaction.
+- `PixelArray` refuses an image with Rows, Columns or Samples per Pixel of 0,
+  and a Number of Frames the Pixel Data cannot hold, before it allocates.
 - Pixel decoding refuses rather than guesses: a syntax with no decoder is
   `ErrUndecodedSyntax`, a frame whose header disagrees with Rows, Columns or
   Samples per Pixel is refused before it is decoded, and decoded sizes are
@@ -155,9 +170,10 @@ Run on pydicom's `CT_small.dcm` it prints the patient name, `Rows element: US
 
 > [!WARNING]
 > `SetValue`, and so `SetStringByKeyword` and `SetValueByKeyword`, create an
-> element that is not yet in the data set with VR `OB`, not the dictionary's VR.
-> Use them to change an attribute that is there; add a new one with
-> `AddByKeyword(keyword, vr, value)` or `Add(dataelem.NewDataElement(...))`.
+> element that is not yet in the data set with the dictionary's VR, and with
+> `OB` for a tag the dictionary does not know. To add one with a VR of your
+> choosing, use `AddByKeyword(keyword, vr, value)` or
+> `Add(dataelem.NewDataElement(...))`.
 
 > [!NOTE]
 > The long "API Reference" section in the package's own documentation lists

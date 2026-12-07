@@ -30,9 +30,9 @@ go-dicom diff ct.dcm ct-anon.dcm --ignore-meta --ignore-private
 ```
 --- ct.dcm
 +++ ct-anon.dcm
-(0008,0005) Specific Character Set
-- CS ISO_IR 100
-+ CS ISO_IR 192
+(0008,0012) Instance Creation Date
+- DA 20040119
++ DA 19000101
 …
 (0008,0201) Timezone Offset From UTC
 - SH -0500
@@ -54,10 +54,12 @@ has shows one line. Inside a sequence the path names each item:
 ### Leave out what you expect to differ
 
 ```bash
-go-dicom diff ct.dcm ct-jane.dcm --ignore-meta --ignore SpecificCharacterSet
+go-dicom modify -set PatientName='Doe^Jane' ct.dcm ct-jane.dcm
+go-dicom diff ct.dcm ct-jane.dcm --ignore-meta
 ```
 
 ```
+Wrote ct-jane.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
 --- ct.dcm
 +++ ct-jane.dcm
 (0010,0010) Patient's Name
@@ -65,10 +67,12 @@ go-dicom diff ct.dcm ct-jane.dcm --ignore-meta --ignore SpecificCharacterSet
 + PN Doe^Jane
 ```
 
-`--ignore` takes a keyword or a tag (`(0010,0010)`, `0010,0010`,
-`00100010`), repeated or separated by commas, and leaves the element out at
-every depth. `--ignore-meta` leaves out the file meta group (0002), which any
-writer changes (Implementation Class UID, Implementation Version Name).
+`--ignore-meta` leaves out the file meta group (0002), which a writer
+changes (`modify` names itself in Implementation Class UID and Implementation
+Version Name). `modify` writes everything it did not edit as it was read, so
+nothing else differs. `--ignore` takes a keyword or a tag (`(0010,0010)`,
+`0010,0010`, `00100010`), repeated or separated by commas, and leaves the
+element out at every depth: `--ignore SOPInstanceUID,StudyDate`.
 
 ### In a script
 

@@ -10,10 +10,15 @@ attribute, fill in a sequence item or set a private attribute, from a shell
 or a script. Every value is checked against its VR before anything is
 written, and nothing is written if any edit is refused.
 
-It keeps the transfer syntax and copies Pixel Data as it was read, so it
-never decodes or re-encodes an image; it does not set Pixel Data. It does
-not edit the file meta group directly: that group is written from the data
-set (change `SOPInstanceUID`, or give `-new-uid`, and the meta follows). To
+Only what it edits changes. Every element it does not touch is written as
+the file had it, byte for byte: the same VR (a UN stays UN), the same
+padding, the same character set, sequences and items with the length form
+they had. It keeps the transfer syntax and copies Pixel Data as it was read,
+so it never decodes or re-encodes an image; it does not set Pixel Data. It
+keeps the file's meta group (Source Application Entity Title and Private
+Information among it) and its preamble, and names itself as the
+implementation that wrote the file. It does not edit the meta group directly:
+change `SOPInstanceUID`, or give `-new-uid`, and the meta follows. To
 de-identify, use [anonymize](anonymize.md), which knows what to remove.
 
 The flags follow dcmtk's `dcmodify`: `-set` is `-m`, `-insert` is `-i`,
@@ -93,6 +98,33 @@ when the creator has none (here `(0029,0011) ACME 1.0`, so the value lands in
 `(0029,1110)`). Binary values come from a file with `-set-file` or
 `-insert-file`.
 
+### Nothing else changes
+
+```bash
+go-dicom modify -set PatientName='Doe^Jane' ct.dcm out.dcm
+go-dicom diff ct.dcm out.dcm
+```
+
+```
+Wrote out.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
+--- ct.dcm
++++ out.dcm
+(0002,0012) Implementation Class UID
+- UI 1.3.6.1.4.1.5962.2
++ UI 1.2.826.0.1.3680043.10.511
+(0002,0013) Implementation Version Name
+- SH DCTOOL100
++ SH GO-DICOM-1.12.1
+(0010,0010) Patient's Name
+- PN CompressedSamples^CT1
++ PN Doe^Jane
+```
+
+`ct.dcm` declares `ISO_IR 100` (Latin-1), and so does `out.dcm`. A value
+that Latin-1 can hold is written in Latin-1 (`Müller` stays one byte a
+letter); one it cannot hold re-declares the file `ISO_IR 192` and writes its
+text in UTF-8, under `-unencodable`.
+
 ### Change the file itself, as a new instance
 
 ```bash
@@ -118,13 +150,16 @@ UID, whatever changed.
   code strings, the range of US, SS, UL and SL, value multiplicity and the
   lengths of PS3.5 6.2. A refusal names the edit:
   `Error: modify: -set StudyDate=2024-01-01: (0008,0020) DA: "2024-01-01": length validation: VR DA value length 10 exceeds maximum 8`.
-- Text is read into UTF-8, so the output declares Specific Character Set
-  `ISO_IR 192` even when the input declared another; the characters are the
-  same. For the same reason `SpecificCharacterSet` may only be set to
-  `ISO_IR 192`. A file that declares no character set and is given text
-  outside ASCII is declared `ISO_IR 192`, with a note on standard error;
+- The output keeps the Specific Character Set the input declared, and the
+  bytes of every text value not edited. An edited value is encoded in that
+  set; when the set cannot hold it, the file is re-declared `ISO_IR 192` and
+  its text written in UTF-8. A file that declares no character set and is
+  given text outside ASCII is declared `ISO_IR 192`, with a note on standard
+  error:
+  `modify: (0010,0010): the text is not ASCII and the file declares no Specific Character Set; the file is re-declared ISO_IR 192 and its text written in UTF-8 (-unencodable upgrade)`.
   `-unencodable upgrade|replace|fail` chooses otherwise: `replace` writes `?`
-  for each character, `fail` refuses.
+  for each character, `fail` refuses. `SpecificCharacterSet` may only be set
+  to `ISO_IR 192`.
 - Binary values from a file are taken as little endian; an odd length is
   padded with a NUL.
 - Exit status is 0 when the file was written, 1 when any edit was refused or

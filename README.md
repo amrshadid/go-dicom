@@ -31,9 +31,14 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Rendering for display** — a windowed PNG or JPEG of any frame, as a viewer shows it: the modality, VOI and presentation lookup tables or rescale and window, MONOCHROME1, YBR and palette color
 - **Inspection** — `show --json` gives every element with its byte offsets in the file, and `-events` on the network commands logs every PDU, presentation context and DIMSE message of an association as JSON lines. Both formats are written down, each with a JSON Schema: [`show --json`](docs/show-json.md) and [`-events`](docs/events.md)
 - **Pixel data extraction** with multi-frame and multi-bit-depth support
+- **Edits that change nothing else** — preserve mode (`filewriter.WriteOptions.Preserve`, and `modify` and `anonymize` by default) writes a changed file in the transfer syntax and character set it was read in, its file meta and every value it did not change byte for byte; every writer replaces its output whole, so a failed write leaves the file that was there
+- **Validation against the IOD, compared with dciodvfy** — module and attribute tables generated from PS3.3, 75% of its conditions evaluated, and checks beyond the tables (value representation, context groups, rules between attributes, retired attributes, private data elements); every Error that `validate` and dciodvfy disagree on over 169 files is explained in CI
+- **Multi-frame conversion** — a series of Classic CT, MR or PET images as one Legacy Converted Enhanced image and back (`multiframe`, `convert-multiframe`), and the Query/Retrieve View of PS3.4 C.4.1.2.2.2 for an archive, with UIDs derived so a conversion is repeatable
+- **Waveforms** — the whole Waveform Module, every sample format the standard defines, the limits of the 16 Waveform Storage IODs, a channel in physical units, a Waveform Annotation SR resolved to channels and times; `waveform` lists and exports a file as CSV, and `create` makes one from a CSV
+- **Codes and context groups** — the context groups and coding schemes of PS3.16, generated from the standard (`codes`)
 - **30+ international character encodings** (Japanese, Chinese, Korean, Arabic, etc.), read and written in the set a file declares; text the set cannot hold is re-declared `ISO_IR 192` by default (`filewriter.WriteOptions`, `-unencodable`)
 - **TLS support** for encrypted DICOM communication (HIPAA compliance)
-- **CLI tools** — 32 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax (`compress`, `decompress`), media (`dicomdir`), de-identification and sharing (`anonymize`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
+- **CLI tools** — 32 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
 
 ## Quick Start
 
@@ -322,6 +327,9 @@ go build -o go-dicom .
 ./go-dicom dicomdir --list study/     # List a DICOMDIR as a tree (--json for a document)
 ./go-dicom sr report.dcm              # A structured report's content tree as a document (--json too)
 ./go-dicom tag-doc 0010,0010          # What a tag means, from the dictionary
+./go-dicom waveform ecg.dcm           # The multiplex groups and channels of a waveform (-csv 0 for samples)
+./go-dicom create -iod '12-lead ECG' -units uV rhythm.csv ecg.dcm   # A waveform instance from a CSV
+./go-dicom convert-multiframe -to enhanced series/ enhanced/        # Classic CT, MR or PET images as one enhanced image (-to classic back)
 
 # === Network Operations (like pynetdicom CLI) ===
 # Verification (ping a PACS). -aec names the PACS's AE title: servers,
@@ -465,9 +473,11 @@ The library is organized into focused packages, each handling a specific DICOM a
 | [pixels](./pixels/) | Pixel data access and statistical analysis |
 | [overlays](./overlays/) | Overlay groups, ROI analysis, graphics |
 | [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, with typed refusals for gaps, uneven spacing, tilt, mixed sizes, duplicates and missing geometry; one file per slice or Enhanced and Legacy Converted multi-frame |
-| [waveforms](./waveforms/) | Physiological signals (ECG, EEG) with QRS detection |
+| [waveforms](./waveforms/) | The Waveform Module (PS3.3 C.10.9): multiplex groups and channels in every sample format, a channel in physical units, the limits of the 16 Waveform Storage IODs, annotations and presentation states |
+| [multiframe](./multiframe/) | Classic single-frame CT, MR and PET images to one Legacy Converted Enhanced image and back, and the Query/Retrieve View an archive presents |
+| [codes](./codes/) | The Code of a Code Sequence item, and the context groups and coding schemes of PS3.16, generated from the standard |
 | [sr](./sr/) | Structured reports: the PS3.3 C.17 content tree, read and written, including by-reference relationships. A tree read and written back keeps everything it was read with. `StructuredReport` alongside it is a simpler bespoke model, written as a content tree that dcmtk and pydicom read |
-| [validate](./validate/) | An instance checked against its IOD: modules, attribute Types, value multiplicity, Enumerated Values and Defined Terms, generated from PS3.3; conditions in a fixed form evaluated, those in prose reported as not checked |
+| [validate](./validate/) | An instance checked against its IOD: modules, attribute Types, value multiplicity, Enumerated Values and Defined Terms, generated from PS3.3; conditions in a fixed form evaluated, those in prose reported as not checked; beyond the tables, value representations, context groups, rules between attributes, retired attributes and private data elements. Compared with dciodvfy in CI |
 | [anonymize](./anonymize/) | De-identification per DICOM PS3.15 Annex E — the whole of Table E.1-1, sequences and repeating groups included |
 
 #### Serialization and Utilities

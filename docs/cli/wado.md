@@ -98,7 +98,10 @@ Error: wado: after 0 instance(s): dicomweb: https://pacs.example.org/dicom-web/s
 - `-study` is required. Exit status is 0 when everything asked for was
   written, 1 on any HTTP or write error; the error says how many instances
   were written before it.
-- An instance already in the output directory is written over.
+- An instance already in the output directory is written over, through a
+  temporary file renamed into place: a failed or interrupted write leaves the file that was there and no temporary file. A new file is made
+  readable by all (0644, less the umask); a file written over keeps its
+  permission.
 - Authentication and TLS options are those of [qido](qido.md): set
   `DICOMWEB_TOKEN` rather than `-token`, which shows in the process list.
 - `-timeout` is in seconds; by default there is no limit.

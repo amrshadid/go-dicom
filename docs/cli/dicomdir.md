@@ -104,6 +104,10 @@ the media, at most 16 characters.
   lists every such file and exits 1.
 - The DICOMDIR is written at the root of the directory it indexes (or of the
   `--copy-to` directory). Exit status is 0 on success, 1 on any error.
+- `--copy-to` never replaces a file: each copy is written to a temporary file
+  and linked into place only if nothing is at its path, so a copy that fails
+  or is interrupted leaves no partial file. On a file system without hard
+  links it is renamed after a check instead.
 - To de-identify files for media, run [anonymize](anonymize.md) first, then
   `dicomdir` on its output: anonymize does not write a DICOMDIR.
 - See [CONFORMANCE.md, Media, Key Object Selection and video](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#86-media-key-object-selection-and-video).

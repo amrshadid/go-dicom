@@ -46,6 +46,134 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that scope ISO_IR 192 and writes all its text as UTF-8 (the default),
   replaces each such character with "?" (`Replace`), or fails (`Fail`).
   `create` and `modify` take `-unencodable upgrade|replace|fail`.
+- Preserve mode: `filewriter.WriteOptions.Preserve` writes a data set read
+  from a file as the file had it, except where it was changed. An unchanged
+  element is written from the bytes read, under the VR the file wrote (a UN
+  stays UN, PS3.5 6.2.2); each sequence and item keeps its length form
+  (PS3.5 7.5); text keeps the character set the file declared. Nothing
+  changed, the file is written back byte for byte. What makes it possible:
+  `DataElement.Original` (the bytes, VR and length form an element was read
+  with), `Dataset.SourceEncoding`, `SetSourceEncoding` and `IsModified`,
+  `DICOMFile.Preamble` and `DataSetTransferSyntax`, the reader's
+  `WrittenVR`, and on the writer's side `DataElement.UndefinedLength` and
+  `SequenceItem.UndefinedLength` (a UN element with items is written in
+  Implicit VR Little Endian, PS3.5 6.2.2 Note 2).
+- `filewriter.MetaFromFile` gives the File Meta Information to write a file
+  back with: every element of the file's meta, those it has no field for in
+  the new `FileMetaInfo.OtherElements` (Private Information (0002,0100) and
+  (0002,0102), Source Application Entity Title), and the file's preamble in
+  `FileMetaInfo.Preamble`. A preamble that is not 128 bytes writes zeros.
+- `scripts/roundtrip-check -preserve` writes each file in preserve mode and
+  counts those written back byte-identical.
+- `show --json` names the private creator and the private dictionary's name
+  of a private element (`privateCreator`, `privateName`), and says why an
+  element has no VR (`vrSource`); see [show --json](docs/show-json.md).
+- Package `multiframe` converts between Classic single-frame images and the
+  enhanced multi-frame form. `ToEnhanced` makes one Legacy Converted
+  Enhanced CT, MR or PET image of a series (PS3.3 A.70, A.71, A.72): what
+  every frame shares in the Shared Functional Groups, what differs per
+  frame, and what no macro holds in the Unassigned Converted Attributes
+  (C.7.6.16.2.25), each attribute placed by the IOD tables `validate`
+  generates. `ToClassic` makes a Classic image of each frame of an enhanced
+  or Legacy Converted image. `ApplyView` and `ParseView` present a stored
+  set in the Classic or Enhanced Query/Retrieve View (0008,0053) of PS3.4
+  C.4.1.2.2.2, deterministically, as PS3.4 C.3.5 requires: the same images
+  give the same UIDs and attributes. `go-dicom convert-multiframe -to
+  enhanced|classic` is the command for it; it keeps the source's Specific
+  Character Set and the bytes of its text.
+- `uid.Derive` makes a UID that is a function of its inputs (a name-based
+  UUID under `2.25`), for a result that must get the same UID every time.
+- `Dataset.Text`, `TextOrEmpty`, `Values`, `Uint`, `Items`, `FirstItem` and
+  `dataset.FrameGroup` read text, numbers, sequence items and the functional
+  group of a frame (PS3.3 C.7.6.16) from a data set. `DataElement.Text` is
+  the one reader of a text attribute, for every Go form a value is held in.
+- `go-dicom waveform <file>` lists the multiplex groups and channels of a
+  waveform file, or of an image that holds a Waveform Sequence; `-json`
+  prints them as JSON, `-csv <group>` writes one group's samples in
+  physical units (the values pydicom's `waveform_array` gives), and `-raw`
+  writes them as stored.
+- `go-dicom create` makes a Waveform Storage instance (PS3.3 A.34) from a CSV
+  of physical values, `go-dicom waveform -csv`'s form: `-iod` names the
+  SOP class and `-units` the UCUM unit; `-frequency`, `-interpretation` and
+  `-sensitivity` are optional. The group is held to the limits generated
+  for its IOD.
+- The waveform model in package `waveforms`: `MultiplexGroup` and `Channel`
+  hold the whole Waveform Module (PS3.3 C.10.9), every sample format (SB,
+  UB, MB, AB, SS, US, SL, UL, SV, UV; MB and AB expanded from G.711),
+  `Physical` gives a channel in physical units, and annotations (C.10.10) and
+  waveform presentation states (A.92) are read. `Dataset.ReadWaveforms`,
+  `SetWaveforms` and `dataset.NewWaveformInstance` read, write and make an
+  instance of any of the 16 Waveform Storage IODs, whose limits (`WaveformIOD`)
+  are generated from PS3.3 A.34.
+- Waveform Annotation SR (PS3.3 A.35.23, TID 3750) is read:
+  `sr.ReadWaveformAnnotations` gives each annotation as a
+  `sr.WaveformAnnotation` (a `waveforms.Annotation` and the waveform instance
+  it refers to), and `sr.ResolveWaveformAnnotations` looks them up in that
+  instance by channel and time (`waveforms.ResolveAnnotations`,
+  `ResolvedAnnotation`, `ResolvedChannel`; a channel the waveform does not
+  have is an error wrapping `waveforms.ErrAnnotationReference`).
+  `dataelem.ReadWaveformAnnotation` reads the annotation attributes of a
+  Waveform Annotation Sequence item and of an SR's WAVEFORM and TCOORD items
+  alike. `go-dicom waveform -annotations <sr file>` lists them against the
+  file's channels, and `-json` gives them as an `annotations` field
+  (`schemaVersion` stays 1).
+- Package `codes`: one `Code` type for a Code Sequence item (PS3.3 Table
+  8.8-1), the context groups of PS3.16 Annex B and its coding schemes
+  (Table 8-1), generated from the standard (`ContextGroup`, `Scheme`),
+  `BodyPart` for the code of a Body Part Examined term (PS3.16 Table L-1),
+  `Paired` (Table L-5), and `LocalScheme`, the private designator go-dicom
+  writes its own codes in.
+- `validate` checks beyond the module tables, each on unless turned off: the
+  form of every value against its VR (`RuleVR`, PS3.5 6.2), codes against
+  the context group PS3.3 names for them (`RuleContextGroup`, PS3.16), rules
+  between attributes (`RuleConsistency`: Bits Allocated, Stored and High
+  Bit, Pixel Data's length, the Basic Offset Table, the File Meta
+  Information against the data set and each of its elements against PS3.10
+  Table 7.1-1, one UID for two things, LUT Data against its LUT Descriptor
+  (PS3.3 C.11), a Referenced Frame Number of a single-frame IOD), retired
+  attributes (`RuleRetired`), and private data elements and their creators
+  (`RulePrivate`, PS3.5 7.8.1). Attributes no module of the IOD names are
+  reported when asked (`RuleNotInIOD`). `DatasetWithOptions` and `Options`
+  choose them (`Options.FileMeta` and `FileMetaElement` carry the file meta,
+  `Options.Values` the file); `Coverage` says how many of PS3.3's conditions
+  are evaluated. More condition forms are read (`Condition.Or`, `InFrame`,
+  and new `ConditionTest`s), so 75% of the 1891 Type 1C and 2C conditions of
+  2026d are evaluated, where 36% were; `Row.OverridesType` is a row that sets
+  an attribute's Type for its IOD.
+- `go-dicom validate` takes `-vr=false`, `-cid=false`, `-consistency=false`,
+  `-retired=false` and `-private=false` to leave a check out, `-not-in-iod`
+  to warn of attributes the IOD does not name, and `-coverage` to print how
+  many conditions are evaluated. It is compared with dciodvfy over 169 files
+  in CI, every disagreement of severity Error explained
+  (CONFORMANCE.md §8.7).
+- `uid.TransferSyntaxFacts`, `GetTransferSyntaxFacts` and
+  `AllTransferSyntaxFacts`: what PS3.5 says of each transfer syntax
+  (encapsulated, compressed, lossless, multi-frame, video), in one table that
+  `uid` and `compress` answer from. `uid.MustTransferSyntaxUID`,
+  `TransferSyntaxByKeyword` and `InTransferSyntaxRoot` give a syntax's UID
+  from its PS3.6 keyword.
+- `dataset.Diff` lists where two data sets differ, into sequences and items,
+  values left in the file included; `go-dicom diff` prints what it finds.
+  `dataset.ParsePath` and `FormatPath` are the path syntax of `modify`.
+- `go-dicom show -format dcmdump` prints dcmdump's line format, and `-long`
+  prints long values whole, as dcmdump's `+L` does.
+- `go-dicom show --private` writes, after each private element's value, the
+  creator of its block and the private dictionary's name for it, as
+  `--json` gives them in `privateCreator` and `privateName`. It is refused
+  with `--json` and with `-format dcmdump`.
+- Reads, writes and decodes that stop when a context is done:
+  `filereader.ReadContext` and `ReadFile`, `filewriter.Write` and
+  `WriteFile` (which also stream a `dataelem.ValueSource`, a value larger
+  than memory), `DICOMFileWriter.WriteContext`,
+  `Dataset.TranscodeContext`, `DecompressInPlaceContext` and
+  `PixelEncoder.EncodeInPlaceContext`, and the optional codec interfaces
+  `compress.ContextDecompressor`, `ContextFrameDecompressor` and
+  `ContextCompressor`, which RLE implements. Ctrl-C stops a file command's
+  read or write and leaves no partial file.
+- `dataelem.IsBinaryVR`, `dataelem.PadToEven`, `dataelem.CompareValues`,
+  `valuerep.CheckValue`, `sr.ReadCode`, `sr.SRCodeFrom` and `SRCode.Code`.
+- `multiframe.Options.MaxCopiedElements` bounds the elements `ToClassic`
+  copies into its images; negative is no limit.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -84,6 +212,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   output and exit 0 for every command. `help -h` exited 1, the network
   commands printed their help on standard error, and `version -h` printed
   the version.
+- `go-dicom modify` and `go-dicom anonymize` write in preserve mode: only
+  what they edit changes, and the rest is written as it was read. A file
+  that declares Latin-1 (or any other set) keeps its declaration and its
+  bytes when the edits fit that set; it is re-declared `ISO_IR 192` only
+  for text the set cannot hold. `modify` keeps the file's meta (Source
+  Application Entity Title, Private Information) and preamble, and names
+  itself as the implementation; `anonymize` writes a meta of its own and
+  carries no Private Information. A script that compared output with
+  `--ignore SpecificCharacterSet`, or expected UTF-8 bytes, now sees the
+  source's set: read text through the library, which decodes it.
+- `storescp` writes each instance through a temporary file renamed into
+  place; it, `dcmstore`, the STOW-RS server and the SR writer write through
+  `filewriter.Write`.
+- `codify -output`, `convert` (every format), `tag-doc -output`, `wado`,
+  `anonymize -uid-map`, `Dataset.SaveJSON`, `SaveAsPNG` and the other image
+  exports, bulk data files, `dicomdir --copy-to` and `roundtrip-check`
+  replace their output whole: a failed or interrupted write leaves the file
+  that was there and no temporary file. A new file has the permission it
+  had before less the umask; a file written over keeps its own. `convert`
+  to `dicom-xml` no longer truncates the output when it fails, and
+  `dicomdir --copy-to` never replaces a file that is already there.
+- `go-dicom validate` reports more: values that break their VR, codes outside
+  their context group, rules between attributes, retired attributes, private
+  elements without their creator, a File Meta Information that breaks PS3.10
+  Table 7.1-1 (a wrong group length among them), 8-bit LUT Data held in 16-bit
+  words, and more conditions evaluated. A file that passed can now report
+  errors or warnings, and the exit status changes with them (2 for
+  warnings, 3 for errors). A script that gates on the exit status can leave
+  a check out with `-vr=false`, `-cid=false`, `-consistency=false`,
+  `-retired=false` or `-private=false`. A Conditional or User Option module
+  is no longer taken as present because of an attribute a Mandatory module
+  names too.
+- `validate` reports four more things, and a file that passed may now
+  report them: a UID whose second arc ITU-T X.660 Annex A does not assign
+  (under iso, 1, only 0 to 3; under itu-t, 0, only 0 to 5 and 9; the limit
+  was 39), a Value Representation error; a value of the File Meta
+  Information that breaks its VR, a Value Representation error; a
+  Referenced Series Sequence that references no instance (PS3.3 C.12.2), a
+  Consistency error; and a Pixel Aspect Ratio beside a Pixel Spacing,
+  Imager Pixel Spacing or Nominal Scanned Pixel Spacing (PS3.3 C.7.6.3), a
+  Type 1C error. The condition of the Single-Frame CT Series module is now
+  read, so a CT image no longer has a "not checked" line for it. Nothing is
+  rejected: `validate` only reports. A script that gates on the exit status
+  can leave the first two out with `-vr=false` and the third with
+  `-consistency=false`.
+- `sr.Code`, `waveforms.Code` and `anonymize.MethodCode` are aliases of
+  `codes.Code`, the same fields and `String`; code that uses them compiles
+  as before. `multiframe` takes PS3.16 Table L-1 from `codes`.
+- `DataElement.Equals` and `dataset.Diff` compare values by meaning: a number
+  held as `uint16` equals the same number held as `int`, and two texts that
+  differ only by their padding are equal. `Equals` no longer panics on a
+  value held as a slice.
+- `Dataset.PixelArray` returns an error for an image with Rows, Columns or
+  Samples per Pixel of 0 (frames of no size), where it returned an array
+  without error; a caller that took such an array for "no pixels" should
+  handle the error. It also checks Number of Frames against the Pixel Data
+  before it allocates anything.
+- `go-dicom create` takes the file meta from the code the other commands
+  use; its output is the same.
 
 ### Fixed
 - The repeating groups (50xx), (60xx) and (7Fxx) are even groups from xx00
@@ -105,6 +292,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implemented". `Dataset.ToJSON` writes US, SS, UL, SL, FL, FD, SV and UV as
   numbers, not as their raw bytes in a string, and `FromJSON` reads them
   back to the same bytes.
+- `uid.IsCompressed` is true for JPEG 2000 Part 2 (`.92`, `.93`), JPEG XL
+  (`.110` to `.112`), HTJ2K (`.201` to `.203`), the video syntaxes (`.100`
+  to `.108` and their fragmentable forms), JPIP (`.94`, `.95`, `.204`,
+  `.205`) and Deflated Image Frame Compression (`1.2.840.10008.1.2.1.99`),
+  and `CompressedTransferSyntaxes` lists them, retired ones too.
+  `uid.IsLossless` is true for `.110`, `.201`, `.202`, `.98` and
+  `1.2.840.10008.1.2.1.99`, and false for `.111`, JPIP, video and the
+  document encodings. `uid.SupportsMultipleFrames` is false for a UID that
+  is not a transfer syntax, for JPIP, the RTV flows and the MIME and XML
+  encodings. `compress.IsCompressed` is false for `.98`, SMPTE ST 2110-20
+  and -30, RFC 2557, XML and Papyrus 3, and `compress.IsEncapsulated` is
+  false for Papyrus 3, which is native. All of them now answer from one
+  table, `uid.TransferSyntaxFacts` (PS3.5).
+- `fileutil.GetTransferSyntaxSupport` names the codec a syntax needs: JPEG-LS,
+  JPEG 2000, HTJ2K, JPEG XL and the deflated syntaxes were reported
+  uncompressed, and `.57` and `.70` as plain JPEG.
+- `Dataset.ToJSON` and `FromJSON` carry OV and UN as base64 InlineBinary
+  (PS3.18 F.2.7), and `MarshalJSON` writes OV so; UR is text everywhere.
+  `go-dicom convert --format json` shows an OV or UN value as `<n bytes>`.
+- `valuerep.ParseTime` takes a fraction of 1 to 6 digits (PS3.5 Table
+  6.2-1). `ValidateVRLength` counts characters, not bytes, for LO, LT, PN,
+  SH and ST, checks each value of a multi-valued element (PN each component
+  group), accepts a multi-valued US, SS, UL, SL, FL, FD, AT, SV or UV, and
+  refuses a length that is not a whole number of values. DA and DT refuse
+  day 00, a day past the end of its month (29 February of a common year
+  among them) and a UTC offset outside -1200 to +1400; only the explicit
+  validation calls refuse, and reading and writing never do. `GetPadByte`
+  is NUL for UI, a space for LT and NUL for OW.
+- `validate` reports a SOP Class UID with a leading space as an Error on
+  (0008,0016), and still chooses the IOD and checks against it.
+- `volume` reads values held as any Go type; a value that does not fit its
+  VR reads as absent.
+- Group lengths are written with the length of the group as written: the
+  (7FE0,0000) of encapsulated Pixel Data was 8 bytes short, leaving out the
+  Sequence Delimitation Item.
+- `values.EncodeValue` accepts OV, where it returned "unsupported VR: OV".
+  The STOW-RS response reads values held as `[]string`, which it read as
+  empty.
+- `filewriter.Write`, `WriteFile` and preserve mode write a Pixel Data held as
+  a plain value under a transfer syntax PS3.6 does not define as native, where
+  they wrote an undefined-length element no reader could parse.
+- `multiframe.ToClassic` no longer trusts Number of Frames: it refuses an
+  instance whose images would copy more than the larger of a million
+  elements and one for every 16 bytes of Pixel Data (a 200 kB file declaring
+  a hundred thousand frames took 3.4 GB), and an empty Per-Frame Functional
+  Groups Sequence no longer panics. `Dataset.PixelArray` checks Number of
+  Frames against the Pixel Data before it allocates (a count of a billion
+  was a 24 GB allocation, a larger one a panic).
+- A DICOM JSON or XML element whose VR PS3.5 6.2 does not define ("ZZ", "0")
+  is read as UN with its bytes and a warning, and the writer writes UN for
+  any such VR; a valued one was written under the undefined VR, which no
+  reader can parse.
+- `go-dicom diff` compares the repeated occurrences of a tag, inside items at
+  any depth, and decodes their text by the character set of their own data
+  set.
+- The waveform writer (`Dataset.AddWaveforms`) put Waveform Originality,
+  the channel and sample counts, the sampling frequency and Waveform Data
+  at tags of group 5400 where PS3.3 C.10.9 has none of them, and wrote no
+  Channel Definition Sequence, so no other reader could read the result.
+  It writes the Waveform Module now, through the one encoder
+  (`dataelem.EncodeWaveformSequence`); items written by 1.12 are still read.
+  Waveform Data of 32 and 64 bits is read, and in Explicit VR Big Endian is
+  swapped by 16-bit words as OW is (PS3.5 7.3), as DCMTK writes it.
+- Text re-encoded into another set is padded once: "Hôpital " read from a
+  Latin-1 file was written as "Hôpital" and two spaces in UTF-8.
+- `matching.MatchWildcard`'s documentation gives its worst case, O(pattern x
+  value) steps.
 
 ## [1.12.1] - 2026-12-04
 

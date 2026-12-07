@@ -141,6 +141,9 @@ written gzipped without `--compress`.
   JPEG or NIfTI: `Error: convert: the instance has no image to convert`.
   NIfTI also refuses color images at more than 8 bits per sample.
 - `--compress` is refused for `dicom-json`, `dicom-xml`, `png` and `jpeg`.
+- The output is written to a temporary file beside it and renamed into place
+  once complete, in every format: a failed or interrupted write leaves the file that was there and no temporary file. A file written over
+  keeps its permission.
 - The input is never changed. Exit status is 0 on success and 1 on any error.
 
 ## See also

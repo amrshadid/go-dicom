@@ -111,6 +111,7 @@ wrote 4844 tags to tags.json
   Pixel Data.
 - `--private` includes private tags in a listing; the built-in dictionary
   holds standard tags, so the listing does not change.
+- `--output` replaces the file it names whole: a failed or interrupted write leaves the file that was there and no temporary file.
 
 ## See also
 

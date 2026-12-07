@@ -7,8 +7,11 @@ encoded in the transfer syntax the meta group names.
 
 ## When to use it
 
-- Save a [`dataset.Dataset`](dataset.md): `ElementsFromDataset`, then
-  `DICOMFileWriter`.
+- Save a [`dataset.Dataset`](dataset.md): `WriteFile`, or
+  `ElementsFromDataset` then `DICOMFileWriter`.
+- Edit a file and write it back with everything you did not change as it was
+  read, byte for byte: `WriteOptions.Preserve` and `MetaFromFile` (see
+  [Preserve mode](#preserve-mode)).
 - Write back a data set read with `SkipBulkData` without loading its pixels:
   the skipped values are copied from the source file (`SetValueSource`).
 - Put a Part 10 header in front of a data set that is already encoded, such as
@@ -22,6 +25,9 @@ Reading is [filereader](filereader.md). Writing a DICOMDIR is
 
 | Name | What it is for |
 |---|---|
+| [`Write`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#Write), [`WriteFile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#WriteFile) | A data set and its meta in one call, under a context; `WriteFile` replaces the file whole, through a temporary file renamed over it. |
+| [`WriteOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#WriteOptions) | `Preserve`, `UnencodableText`, and `Source` for the values a data set left in its file. |
+| [`MetaFromFile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#MetaFromFile) | The meta to write a file back with: every element of its meta (`FileMetaInfo.OtherElements` for those with no field) and its preamble (`FileMetaInfo.Preamble`). |
 | [`NewDICOMFileWriter`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#NewDICOMFileWriter), [`DICOMFileWriter`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#DICOMFileWriter) | The writer for a whole file: meta group, elements, `Write`. |
 | [`DICOMFileWriter.SetFileMetaInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#DICOMFileWriter.SetFileMetaInfo), [`FileMetaInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#FileMetaInfo) | The SOP Class and Instance UID and the transfer syntax to write. |
 | [`ElementsFromDataset`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filewriter#ElementsFromDataset) | Turn a data set into elements to write, sequences included, each with a resolved VR. |
@@ -87,6 +93,79 @@ func main() {
 Run as `go run . CT_small.dcm out.dcm`; reading `out.dcm` back gives the same
 data set with the new Patient ID.
 
+## Preserve mode
+
+`WriteOptions{Preserve: true}` writes a data set read from a file as the file
+had it, except where it was changed: an element unchanged since it was read
+([`dataelem.DataElement.Original`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataelem#DataElement.Original))
+is written from the bytes read, under the VR the file wrote; each sequence and
+item keeps its length form; text keeps the file's character set. Group lengths
+are counted again, and a value of odd length is padded. `MetaFromFile` keeps
+the file's meta and preamble. This is how `go-dicom modify` and `anonymize`
+write.
+
+```go
+// Change one attribute of a file and write the rest as it was read.
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/filewriter"
+)
+
+func main() {
+	ctx := context.Background()
+	in, out := os.Args[1], os.Args[2]
+	df, err := filereader.ReadFile(ctx, in, filereader.ReadOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	ds := df.GetDataset()
+	opts := filewriter.WriteOptions{Preserve: true}
+
+	// Nothing changed: the same bytes.
+	var same bytes.Buffer
+	if err := filewriter.Write(ctx, &same, filewriter.MetaFromFile(df), ds, opts); err != nil {
+		log.Fatal(err)
+	}
+	orig, _ := os.ReadFile(in)
+	fmt.Println("unchanged, byte-identical:", bytes.Equal(same.Bytes(), orig))
+
+	// One attribute changed: the meta names this writer, the rest is kept.
+	if err := ds.SetStringByKeyword("PatientName", "Doe^Jane"); err != nil {
+		log.Fatal(err)
+	}
+	meta := filewriter.MetaFromFile(df)
+	meta.ImplementationClassUID, meta.ImplementationVersionName = "", ""
+	if err := filewriter.WriteFile(ctx, out, meta, ds, opts); err != nil {
+		log.Fatal(err)
+	}
+	cs, _ := ds.SourceEncoding()
+	fmt.Println("read as", cs.TransferSyntaxUID, cs.CharacterSet)
+}
+```
+
+On `CT_small.dcm` it prints `unchanged, byte-identical: true` and
+`read as 1.2.840.10008.1.2.1 [ISO_IR 100]`, and `go-dicom diff` finds the
+output differs from the input only in Patient's Name and the two
+implementation elements of the meta. Clearing them lets the writer name
+itself, as PS3.10 7.1 asks of a file a program changed.
+
+Bytes are kept only in the transfer syntax the data set was read in
+(`Dataset.SourceEncoding`): written in another syntax, or built in memory, a
+data set is written as without `Preserve`. A structure the reader had to
+repair (implicit VR elements in an explicit VR data set, an element cut short)
+is written conformant. Over pydicom's 78 corpus files, written back with
+nothing changed, 66 are byte-identical;
+[CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing)
+gives the reason for each of the other 12.
+
 ## Notes
 
 - `ElementsFromDataset` is the conversion to use. A hand-written one that copies
@@ -102,6 +181,12 @@ data set with the new Patient ID.
   default, re-declares the scope `ISO_IR 192` and writes all its text in
   UTF-8, with a warning; `Replace` keeps the declaration and writes `?` for
   each such character; `Fail` refuses the data set.
+- `WriteFile` writes to a temporary file in the same directory and renames it
+  over the path once it is complete and synced: a failed or canceled write
+  leaves the file that was there and no temporary file. A file written over
+  keeps its permission; a new one is 0644, less the umask. `Write` and
+  `WriteFile` stop when their context is done, and stream a value held as a
+  `dataelem.ValueSource`, so a value larger than memory can be written.
 - `FileMetaInformationVersion` defaults to `00 01`. How sequences, items and
   encapsulated pixel data are written is in
   [CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing).

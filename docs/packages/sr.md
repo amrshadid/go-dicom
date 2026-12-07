@@ -1,7 +1,8 @@
 # sr
 
 Structured Reports: read the content tree of an SR document, change it and
-write it back, and read Key Object Selection documents (TID 2010).
+write it back, and read Key Object Selection documents (TID 2010) and
+Waveform Annotation SR documents (TID 3750).
 
 `import "github.com/amrshadid/go-dicom/sr"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr)
 
@@ -12,8 +13,12 @@ write it back, and read Key Object Selection documents (TID 2010).
 - Write a content tree into a data set: `WriteContentTree`.
 - Find which images a Key Object Selection points at, and whether it is a
   rejection note: `ReadKeyObjectSelection`, `IsRejection`.
+- Read what a Waveform Annotation SR (PS3.3 A.35.23) marks on a waveform, by
+  channel and time: `ReadWaveformAnnotations`, `ResolveWaveformAnnotations`.
 
-The command line's `sr` prints a content tree.
+The command line's `sr` prints a content tree, and
+[`waveform -annotations`](../cli/waveform.md#with-the-annotations-of-an-sr)
+lists a Waveform Annotation SR against the waveform it refers to.
 
 ## Key types and functions
 
@@ -29,6 +34,8 @@ The command line's `sr` prints a content tree.
 | [`KeyObjectSelectionOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#KeyObjectSelectionOptions), [`DefaultMaxKeyObjectReferences`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#DefaultMaxKeyObjectReferences) | The bound on references read. |
 | [`IsRejection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#IsRejection), [`IsRejectionWithdrawal`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#IsRejectionWithdrawal) | Whether a KOS title rejects instances, or withdraws a rejection. |
 | [`ErrNotKeyObjectSelection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ErrNotKeyObjectSelection) | The document is not a KOS. |
+| [`ReadWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadWaveformAnnotations), [`WaveformAnnotation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#WaveformAnnotation) | The annotations of a Waveform Annotation SR, in document order: each CODE, NUM or TEXT item of an annotation group as a [waveforms](waveforms.md) `Annotation`, with the waveform instance it refers to. |
+| [`ResolveWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ResolveWaveformAnnotations) | The annotations that refer to one waveform instance, looked up in its multiplex groups: the channels by label and the samples and seconds they mark (`waveforms.ResolveAnnotations`). |
 
 ## Example
 
@@ -108,7 +115,13 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
 > report that does not follow the content tree. Use `ReadContentTree` and
 > `WriteContentTree` instead.
 
+- An annotation with sources of both kinds (a WAVEFORM item and a TCOORD
+  item), or with several, gives one entry for each source. A document with
+  no annotation groups gives no annotations, and an SR about another
+  instance resolves to none. A reference to a channel the waveform does not
+  have is an error wrapping `waveforms.ErrAnnotationReference`.
+
 ## See also
 
-[dataset](dataset.md) · [validate](validate.md) ·
+[dataset](dataset.md) · [validate](validate.md) · [waveforms](waveforms.md) ·
 [Structured reports](../guides/structured-reports.md)

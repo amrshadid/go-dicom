@@ -96,7 +96,8 @@ binary value written out as bytes, 100 by default.
 - The file meta group (0002) is written into the data set with the rest.
   When you save the result, the file meta information is what you give the
   file writer (`SetFileMetaInfo`), so those elements can be dropped.
-- The code is written to standard output unless `--output` names a file.
+- The code is written to standard output unless `--output` names a file,
+  which is replaced whole: a failed or interrupted write leaves the file that was there and no temporary file.
 - Exit status is 0 on success and 1 when the file cannot be read.
 
 ## See also

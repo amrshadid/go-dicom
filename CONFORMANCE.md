@@ -719,6 +719,16 @@ to read the result.
 `DICOMFile.DataElements` still holds the bytes exactly as stored, for a caller
 who needs them.
 
+Written in preserve mode (`filewriter.WriteOptions.Preserve`, §8.3), which is
+how `go-dicom modify`, `anonymize` and `convert-multiframe` write, a data set
+keeps the Specific Character Set its file declared: an unchanged text value is
+written as the bytes read, and a changed one is encoded in the declared set. The
+scope is re-declared `ISO_IR 192`, under `UnencodableText`, only when a changed
+value holds a character that set cannot. The `ISO_IR 192` declaration the reader
+puts over text it decoded from a guess is not written in this mode. So an ASCII
+edit to a Latin-1 file leaves its declaration and every other byte of its text
+as they were.
+
 A writer that encodes text in a non-default set declares it; one that reverts to
 the default removes the declaration. A file whose text is encoded in a set it
 does not declare cannot be read correctly by anything, since a reader has no
@@ -745,6 +755,8 @@ advisory.
 | `compress.MaxDecompressedSize` | 256 MiB | Decompression bombs in stored pixel data |
 | `compress.MaxInflateRatio` / `MinInflateAllowance` | 1000:1, 8 MiB floor | A *small* input claiming a large expansion |
 | A compressed frame's size | the data set's Rows, Columns and Samples per Pixel, compared before decoding | A small codestream describing a large image in a small data set (§8.1) |
+| Number of Frames, in `Dataset.PixelArray` | the frames the Pixel Data holds, compared before the frames are allocated | A small file declaring a billion frames (a 24 GB allocation) |
+| `multiframe.Options.MaxCopiedElements` | the larger of 1,000,000 and one for every 16 bytes of Pixel Data; negative is no limit | `ToClassic` repeating an instance's attributes for each frame a small file declares (3.4 GB from 200 kB) |
 | `filereader.MaxSequenceDepth` | 64 | Unbounded recursion from deeply nested sequences |
 | `valuerep.MaxUIDLength` | 64 characters | A UID longer than PS3.5 §9.1 permits |
 | Element length verification | every element | An element declaring more bytes than the stream holds; from a stream of unknown size, each value is allocated as its bytes arrive |
@@ -752,9 +764,20 @@ advisory.
 | `filereader.ReadOptions.MaxHeaderBytes` | no limit unless set | A parsed tree larger than the bound, counted per element, item and value held, refused before the value that would pass it is allocated |
 | `filereader.ReadOptions.Visit` | not set | A header of any size read element by element: what Visit discards is not kept and gives its cost back, so memory follows what is kept |
 
-The parsers that consume untrusted input — PDU decoding, data set decoding, DIMSE
-command decoding, and file reading — have fuzz targets that run in continuous
-integration.
+The parsers that consume untrusted input have fuzz targets: PDU, DIMSE command
+and data set decoding, file reading and writing, DICOM JSON and XML, DICOMweb
+requests and responses, DICOMDIR, character sets, matching, value
+representations, the codecs (JPEG 2000 and HTJ2K, JPEG XL, the others in
+`compress`), structured reports, waveforms, multi-frame conversion, the
+validator, the code tables, the anonymizer and the command line's CSV reader:
+46 targets in 19 packages. `scripts/fuzz-targets.sh` finds them, so a new one is
+never left out. Every pull request into `develop` runs each for 30 seconds, in
+three shards that run side by side; a target's shard is a hash of its package
+and name, so adding one moves no other. Once a week (Sunday, 03:17 UTC) every
+target runs for ten minutes on `develop`, in the same three shards; a crash
+uploads its input as an artifact of the run and opens an issue naming the
+target. That run is not a gate. An input that crashed a target is kept as one of
+its seeds once the defect is fixed.
 
 Vulnerability reporting is described in [SECURITY.md](./SECURITY.md).
 
@@ -1447,6 +1470,67 @@ is the only record of which codec made the fragments.
 Every file in pydicom's corpus, read and written back, is read by dcmtk. That includes `SC_rgb_jpeg.dcm`, which holds implicit VR inside a file
 declaring explicit. dcmtk refuses it as supplied and reads it once rewritten.
 
+**Preserve mode.** `filewriter.WriteOptions.Preserve` writes a data set read
+from a file as the file had it, except where it was changed, which is what an
+archive operator expects of an editor such as `dcmodify`. `go-dicom modify`,
+`anonymize` and `convert-multiframe` write this way. In this mode:
+
+- An element unchanged since it was read (`DataElement.Original`) is written from
+  the bytes read, under the VR the file wrote: a UN stays UN (PS3.5 6.2.2), a
+  text keeps its padding and its character set (§6).
+- Each sequence and item keeps the length form it had, defined or undefined
+  (PS3.5 7.5), its length counted again when something inside changed.
+- Group lengths, (gggg,0000), are recounted from the group as written, the
+  File Meta Information Group Length included; a stale one in the source is
+  corrected. The (7FE0,0000) of encapsulated Pixel Data counts its Sequence
+  Delimitation Item (it used to be written 8 bytes short). This holds without
+  Preserve too.
+- A value of odd length is padded to even length (PS3.5 7.1.1), with the pad
+  character of its VR: a space for the character strings, NUL for UI and the
+  binary VRs.
+- The meta is the file's (`filewriter.MetaFromFile`): every element of group
+  0002, those `FileMetaInfo` has no field for in `OtherElements` (Private
+  Information Creator UID and Private Information, Source Application Entity
+  Title), and the preamble, which can be a TIFF header or anything else; a
+  preamble that is not 128 bytes is written as zeros (PS3.10 7.1). `modify`
+  keeps the file's meta and preamble and names itself as the implementation;
+  `anonymize` writes a meta of its own and carries no Private Information.
+- Bytes are kept only in the transfer syntax the data set was read in. Written
+  in another syntax, or built in memory, a data set is written as without
+  Preserve. Elements are still written in ascending tag order, and a structure
+  the reader had to repair (an element written implicitly in an explicit VR data
+  set, an element cut short, a repeated tag) is written conformant.
+
+Over pydicom's 78 corpus files, read and written back in preserve mode with
+nothing changed (`scripts/roundtrip-check -preserve`), 66 are byte-identical.
+Each of the other 12 differs for a stated reason: four have no File Meta
+Information (`no_meta.dcm`, `rtstruct.dcm`, `ExplVR_LitEndNoMeta.dcm`,
+`ExplVR_BigEndNoMeta.dcm`) and are written with a preamble and one; two are
+truncated (`MR_truncated.dcm`, `rtplan_truncated.dcm`) and lose the element
+cut short (§8.4); two have a meta that lacks a Type 1 element, its Transfer
+Syntax UID (`meta_missing_tsyntax.dcm`) or its group length
+(`no_meta_group_length.dcm`), which is written; one holds a private value of
+odd length (`nested_priv_SQ.dcm`), padded; one holds implicit VR elements in an
+explicit VR data set (`SC_rgb_jpeg.dcm`), written explicit; one is deflated
+(`image_dfl.dcm`), its data set the same but compressed again to other bytes;
+and one carries stale group lengths (`693_J2KI.dcm`), recounted. pydicom reads
+all 78 back.
+
+A DICOM JSON or XML element whose VR PS3.5 6.2 does not define ("ZZ", "0") is
+read as UN with its value's bytes and a warning naming the tag and the VR, and
+the Part 10 writer writes UN for any VR PS3.5 6.2 does not define; pydicom and
+dcmdump read the result.
+
+Every file the command line and the library write as a result, DICOM or not
+(`convert`, `codify -output`, `tag-doc -output`, `wado`, `anonymize -uid-map`,
+`Dataset.SaveJSON`, the image exports, bulk data files, `storescp`), is written
+to a temporary file beside the destination and renamed over it once complete: a
+failed or interrupted write leaves the file that was there and no temporary
+file. A new file has the permission its writer asks less the umask (0644 for
+most, 0600 for the UID map and `dcmstore`'s instances and index); a file written
+over keeps its own. `dicomdir --copy-to` never replaces a file that is already
+there.
+
 ### 8.4 Truncated files
 
 An element declaring more bytes than the file holds is **dropped**, with the
@@ -1643,38 +1727,212 @@ of its SOP class, with tables generated from PS3.3 and PS3.4 (the edition is
 printed): module usage, attribute Types 1, 2 and the value of a present 1C,
 value multiplicity from PS3.6, Enumerated Values and Defined Terms where the
 tables list them, and item counts where a sequence's description states them.
-A condition PS3.3 states in one of a few fixed sentence forms naming one
-attribute by its tag ("... is present", "... is not present", "... has a
-Value of X", "... Value 1 is X or Y", "... is present and has a Value of X"),
-or in several of them joined by "and" ("Required if Patient Identity Removed
-(0012,0062) is present and has a Value of YES and De-identification Method
-(0012,0063) is not present"), with or without "May be present otherwise", is
-evaluated: 681 of the 1891 Type 1C and 2C attributes, 25 of the 323
-Conditional modules and 48 of the 171 Conditional Functional Group Macros of
-2026d. The Shared and Per-Frame
-Functional Groups of the 29 enhanced IODs with a Functional Group Macros
-table are checked against it: usage, where a macro may be, one per-frame
-item for each frame, and each macro's attributes.
-Any other condition is prose, and a Conditional module, an absent Type 1C or
-2C attribute and a macro included under a condition whose condition is prose
-are reported as not checked. Each overlay group (6000 to 601E, even) is
-checked on its own against Overlay Plane, and against Multi-frame Overlay,
-Overlay Activation and the US overlay subtype when it holds one of their
-attributes, its findings named by the group's own tag; odd 60xx groups are
-private and not checked. Context groups (PS3.16), rules
-between attributes and attributes the IOD does not name are not checked.
+The Shared and Per-Frame Functional Groups of the 29 enhanced IODs with a
+Functional Group Macros table are checked against it: usage, where a macro may
+be, one per-frame item for each frame, and each macro's attributes. Each
+overlay group (6000 to 601E, even) is checked on its own against Overlay
+Plane, and against Multi-frame Overlay, Overlay Activation and the US overlay
+subtype when it holds one of their attributes, its findings named by the
+group's own tag; odd 60xx groups are private.
 
-It has not been compared with another validator: neither `dciodvfy`
-(dicom3tools) nor the Python `dicom-validator` was available where it was
-built. Its findings were compared with PS3.3 by hand instead, for fifteen
-corpus files of thirteen IODs: CT Image, MR Image, Secondary Capture Image,
-RT Dose and MR Image with an overlay when it was written (#408), and RT
-Structure Set, RT Plan, RT Ion Plan, Segmentation, Ultrasound Multi-frame
-Image, Ultrasound Image, Basic Text SR, Comprehensive SR, 12-Lead ECG and
-Secondary Capture Image again once conditions and functional groups were
-checked (#482). Every error it reported in those files is a real defect of
-the file, and no Type 1 or Type 2 attribute of a Mandatory module that a
-second reading of the tables found missing went unreported.
+A condition PS3.3 states in one of a set of fixed sentence forms naming
+attributes by their tags is evaluated: "... is present", "... is not present",
+"... has a Value of X", "... Value 1 is X or Y", "... is not X", "... has a
+Value other than X", "... is greater than 1", "... contains an Item with the
+value (code)", "... points to (tag)", "Required for the first Item", an
+attribute "of this Frame", and several of these joined by "and" or by "or",
+with or without "May be present otherwise". A few are read by hand, each with
+its section: Laterality for a paired structure (PS3.16 Tables L-1 and L-5),
+Patient Orientation for an image whose IOD requires neither Image Orientation
+(Patient) and Image Position (Patient) nor Image Orientation (Slide), Pixel
+Aspect Ratio, which "shall not be present" beside a physical pixel spacing
+(PS3.3 C.7.6.3), the Single-Frame CT Series module's SOP Class UID condition,
+and
+the conditions on something the data set records only in what the condition
+is for ("Required if cardiac synchronization was applied"), which neither
+require nor forbid. `go-dicom validate -coverage` prints how many are
+evaluated in 2026d:
+
+```
+Conditions of PS3.3 2026d evaluated:
+  Type 1C and 2C attributes     1426 of 1891 (75%), 160 of them by its own presence
+  Conditional modules            233 of  323 (72%), 188 of them by its own presence
+  Conditional functional groups  108 of  171 (63%), 32 of them by its own presence
+```
+
+Any other condition is prose: a Conditional module, an absent Type 1C or 2C
+attribute and a macro included under a condition whose condition is prose are
+reported as not checked, never passed. A Conditional or User Option module is
+present when an attribute only it names is in the data set; an attribute a
+Mandatory module of the IOD names too does not make it present.
+
+Beyond the module tables, each on unless turned off (`validate.Options`, and
+`-vr=false`, `-cid=false`, `-consistency=false`, `-retired=false`,
+`-private=false` on the command line):
+
+| Check | What it reports | Severity |
+|---|---|---|
+| Value Representation | The form of every value, at any depth: its characters, length, date, time, number and UID syntax, PN groups and components, padding (PS3.5 6.2 and Table 6.2-1); a UID under iso or itu-t whose second arc ITU-T X.660 Annex A does not assign (under iso 0 to 3, under itu-t 0 to 5 or 9); the values of the File Meta Information too | Error |
+| Context Group | A code not in the context group PS3.3 names for the attribute (PS3.16 Annex B, generated); a deprecated coding scheme (PS3.16 Table 8-1) | Error for a non-extensible group the attribute is defined by, Warning otherwise |
+| Consistency | Bits Allocated, Bits Stored and High Bit (PS3.5 8.1.1); Samples per Pixel for the Photometric Interpretation (PS3.3 C.7.6.3.1.2); the length of native Pixel Data; the Basic Offset Table (PS3.5 A.4); the File Meta Information against the data set (PS3.10 7.1) and each of its elements against PS3.10 Table 7.1-1 (Type 1 present with a value, the VR PS3.6 gives, the group length the length of the rest); one UID for two things (PS3.5 9); the evidence of an SR document (PS3.3 C.17.2.3); LUT Data against its LUT Descriptor in the Modality, VOI and Presentation LUTs (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1), 8-bit data held in 16-bit words among it; a Referenced Frame Number of an instance whose IOD is not multi-frame (PS3.3 Table 10-3); a Referenced Series Sequence that references no instance (PS3.3 C.12.2) | Error |
+| Retired | An attribute PS3.6 retires, and a Group Length in a data set (PS3.5 7.2) | Warning |
+| Private Data Elements | A private element without the Private Creator of its block; a Private Creator that is empty, not LO, of more than one value, outside the Default Character Repertoire or the same as another in its group (PS3.5 7.8.1) | Error |
+| Not in IOD (`-not-in-iod`, off by default) | A standard attribute no module of the IOD names (PS3.3 A.1.3) | Warning |
+
+Not checked: whether the instances a reference names exist; whether an arc of
+joint-iso-itu-t (2) or a deeper arc is allocated, which needs the OID registry
+(the second arc under iso, 0 to 3, and under itu-t, 0 to 5 or 9, is checked);
+compound prose conditions other than those read by hand; the functional
+groups of Enhanced MR Color Image, whose macros table is not its own, and SR content trees nested deeper than twelve
+levels of one table. Pixel Data and other bulk values are checked for presence
+and length, not decoded.
+
+**Compared with dciodvfy.** `TestValidateAgreesWithDciodvfy`
+(`cli/validate_dciodvfy_test.go`) runs `go-dicom validate` and David Clunie's
+dciodvfy (dicom3tools) over the same files: every file with a DICOM preamble in
+pydicom's test corpus and in this repository's `testdata`, 169 in all. It runs
+in continuous integration. What each reports is brought to one form (the path,
+the class of rule, the severity), and each finding of severity Error that one
+tool reports and the other does not must be explained in
+`cli/testdata/dciodvfy/exceptions.txt`, as dciodvfy wrong (citing the
+standard), a difference of policy (both defensible, the line says how), a rule
+validate does not model yet, or validate wrong; a disagreement with no line
+fails the test. Warnings are counted, not gated: dciodvfy warns of much the
+standard does not ask (DICOMDIR readiness, the ACR-NEMA person name form).
+
+```
+dciodvfy parity: 169 files compared (8 only dciodvfy knows the IOD of, 10 only validate)
+class            agree ours only  theirs only
+cid                 55         2            0
+consistency         51         0            3
+defined              2         0            7
+dicomdir             0         0          218
+enumerated           1         0           11
+items                0         0            2
+not-in-iod         173         7           19
+private              8         3           20
+read                 0         0           43
+retired             39         7            0
+type              1818         4          122
+value                0         0          108
+vr                  26         0           47
+vr-dictionary        0         0           15
+  ours/error/policy                    7
+  ours/warning/unexplained             16
+  theirs/error/policy                  229
+  theirs/error/theirs-wrong            11
+  theirs/warning/unexplained           375
+```
+
+Of the Errors only one tool reports, none is validate wrong. 229 that only
+dciodvfy reports are policy: among them, Laterality with no body part recorded
+to look up in PS3.16 Table L-5 (validate neither requires nor forbids it), Value
+3 of a CT's Image Type (PS3.3 asks only Values 1 and 2), and a UID root under
+joint-iso-itu-t (2.22) whose allocation needs the OID registry. 11 are dciodvfy wrong, each with its
+section: a Multiplex Group Time Offset present where PS3.3 C.10.9.1 says it may
+be, YBR_FULL and YBR_FULL_422 in a Secondary Capture image (Defined Terms, PS3.3
+C.7.6.3.1.2), the length of native YBR_FULL_422 Pixel Data (two samples of
+every three), and a Modality LUT whose entries need not reach the top bit (PS3.3
+C.11.1.1.1). None is left as a rule validate does not model. The 7 only validate reports are policy: a module present through
+its Type 3 attributes, whose Type 1 and 2 attributes validate then requires and
+dciodvfy does not, and a private element without its Private Creator, which
+PS3.5 7.8.1 makes an error and dciodvfy a warning.
+
+Before this comparison, validate's findings were compared with PS3.3 by hand
+for fifteen corpus files of thirteen IODs (#408, #482).
+
+### 8.8 Multi-frame conversion and the Enhanced view
+
+Package `multiframe` and `go-dicom convert-multiframe` convert CT, MR and PET
+images between the Classic single-frame IODs and the enhanced multi-frame form:
+
+- **Classic to enhanced.** The Classic images of a series become one Legacy
+  Converted Enhanced CT, MR or PET image (PS3.3 A.70, A.71, A.72), a frame for
+  each image. What every frame shares is in the Shared Functional Groups
+  Sequence or at the top level, what differs is per frame (C.7.6.16), and an
+  attribute goes where the IOD's tables put it: to a module of the IOD, to the
+  Functional Group Macro whose table holds it, or to the Unassigned Converted
+  Attributes (C.7.6.16.2.25). Those tables are the ones `validate` generates
+  from PS3.3; only the attributes whose tag differs between the two forms are
+  written in the package, each with its section. Image Frame Conversion Source
+  names each source image. MONOCHROME1 is written MONOCHROME2 with its samples
+  inverted (A.70.3.1); an image whose Rescale Slope or Intercept is not the
+  identity cannot be, and is refused. Compressed pixel data is decoded, and the
+  result is Explicit VR Little Endian (Implicit VR Little Endian when the source
+  is).
+- **Enhanced to classic.** An enhanced or Legacy Converted image becomes one
+  Classic image for each frame, with the top-level attributes, those of every
+  Functional Group Macro in the shared item and the frame's own, and the
+  Unassigned Converted Attributes, which win. A true Enhanced instance holds
+  attributes with no Classic equivalent; they are left out and named
+  (`Classic.Dropped`). `Options.ReuseSourceUIDs` gives the images the UIDs of
+  the Classic images an instance was converted from, where it records them.
+
+Every converted instance has a SOP Instance UID derived from what it was made
+of (`uid.Derive`, a name-based UUID under `2.25`), so converting the same
+images again gives the same UIDs, and a Contributing Equipment Sequence item
+for the conversion, as PS3.4 C.3.5 asks of an archive's converted instances.
+The command line keeps the source's Specific Character Set and the bytes of its
+text (preserve mode, §8.3). A converted image passes `validate` with no new
+error, and a round trip restores every attribute and pixel of the source.
+
+`multiframe.ApplyView` presents a stored set in the Query/Retrieve View
+(0008,0053) a request names (PS3.4 C.4.1.2.2.2, C.4.2.2.2.2, C.4.3.2.2.2):
+`CLASSIC` converts each enhanced CT, MR or PET image to Classic images,
+`ENHANCED` converts the Classic images of each series, in Instance Number order,
+to a Legacy Converted Enhanced image, and other instances are in the view as
+they are. The conversion is deterministic, as C.3.5 requires, so a C-FIND and
+the C-MOVE after it agree on each instance; `ViewResult.Conversions` says which
+UIDs replace which, and a set that cannot be converted is in the view as
+received and named in `Unconverted`.
+
+Not done: true Enhanced CT, MR or PET output (a converter cannot supply what
+those IODs require of an acquisition, so `ToEnhanced` writes the Legacy
+Converted classes), the Multi-frame Dimension and temporal macros, rewriting
+the references other instances (a presentation state, a report) hold to the
+converted ones, 1-bit and color images, and the view in the archive: `qrscp`
+and `dcmstore` do not yet apply a Query/Retrieve View a request names.
+
+### 8.9 Waveforms
+
+Package `waveforms` reads and writes the Waveform Module (PS3.3 C.10.9) of the
+16 Waveform Storage IODs and of any instance that holds a Waveform Sequence: a
+multiplex group's channels, with their whole Channel Definition, and every
+sample format the standard defines (SB, UB, MB and AB at 8 bits, SS and US at
+16, SL and UL at 32, SV and UV at 64; MB and AB are ITU-T G.711 and expanded to
+their linear values). A channel in physical units is stored value x Channel
+Sensitivity x Channel Sensitivity Correction Factor + Channel Baseline, as
+pydicom's `multiplex_array` gives it, to within 1e-9 across the formats tested.
+Waveform Data is OW, a 2-byte VR whose bytes a byte order swaps (PS3.5 7.3,
+8.3), so in Explicit VR Big Endian 32- and 64-bit samples are swapped by 16-bit
+words; DCMTK's `dcmconv` produces the same bytes. A group of a format no
+edition defines is kept with its Waveform Data as read and written back
+unchanged. Annotations (C.10.10) and waveform presentation states (A.92) are
+read. Each IOD's limits (A.34: sample interpretations, sampling frequency,
+channels, items and samples) are generated from the standard and enforced when
+an instance is made (`dataset.NewWaveformInstance`, `go-dicom create` from a
+CSV); the rules the standard gives in prose only, such as the Channel Source
+code lists, are not checked. Reading a group costs one decoded copy of its
+Waveform Data beyond what the data set holds.
+
+`go-dicom waveform` lists the groups and channels of a file and writes a group
+as CSV, in physical units or as stored; `go-dicom create` makes an instance
+from such a CSV, each channel stored as integers with a Channel Sensitivity
+that keeps every value within half a step, its source a code in the private
+scheme `99GODICOM` (PS3.16 8.2), since a CSV names no coded source.
+
+A Waveform Annotation SR (PS3.3 A.35.23, TID 3750) is read:
+`sr.ReadWaveformAnnotations` takes each CODE, NUM and TEXT item of an
+annotation group (130872, DCM) as one annotation, in the fields of the
+Waveform Annotation Module (C.10.10), its channels and instants from its
+INFERRED FROM WAVEFORM or TCOORD item (a by-reference source followed), and
+`sr.ResolveWaveformAnnotations` looks those up in the waveform instance the SR
+names: the channel by multiplex group and channel number, both counted from
+1, and the instants by sample position or time offset, each converted to the
+other with the group's sampling frequency (position 1 is the first sample).
+A reference to a group or channel the waveform does not have is an error
+(`waveforms.ErrAnnotationReference`). `go-dicom waveform -annotations <sr>`
+lists them.
 
 ---
 
