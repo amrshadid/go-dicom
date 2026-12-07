@@ -12,7 +12,6 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
-	"github.com/amrshadid/go-dicom/uid"
 )
 
 // Profile names the Basic Application Level Confidentiality Profile of DICOM
@@ -80,7 +79,8 @@ type Anonymizer struct {
 	retainPatientID   bool
 	removeJPEGText    bool
 	customActions     map[tag.Tag]Action
-	uidMap            map[string]string // maps original UIDs to replacement UIDs
+	uids              UIDMapper // fixed when built
+	uidMap            *UIDMap   // uids, when it is a map; nil otherwise
 	mu                sync.RWMutex
 }
 
@@ -118,25 +118,24 @@ func (a *Anonymizer) SetCustomAction(t tag.Tag, action Action) {
 	a.customActions[t] = action
 }
 
-// GetUIDMapping returns a copy of the current UID remapping table. The keys
-// are original UIDs and the values are the replacement UIDs.
+// GetUIDMapping returns a copy of the map the Anonymizer keeps its UIDs in.
+// The keys are original UIDs and the values are the replacement UIDs. It is
+// empty when the Anonymizer's mapper keeps no map, such as one from
+// [NewKeyedUIDs].
 func (a *Anonymizer) GetUIDMapping() map[string]string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	result := make(map[string]string, len(a.uidMap))
-	for k, v := range a.uidMap {
-		result[k] = v
+	if a.uidMap == nil {
+		return map[string]string{}
 	}
-	return result
+	return a.uidMap.mapping()
 }
 
-// ResetUIDMapping clears the UID remapping table. This should be called
-// when starting anonymization of a new patient to avoid UID collisions.
+// ResetUIDMapping clears the map the Anonymizer keeps its UIDs in, if it
+// keeps one. This should be called when starting anonymization of a new
+// patient to avoid UID collisions.
 func (a *Anonymizer) ResetUIDMapping() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.uidMap = make(map[string]string)
+	if a.uidMap != nil {
+		a.uidMap.reset()
+	}
 }
 
 // Anonymize applies de-identification to all applicable elements in the dataset
@@ -317,11 +316,15 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		if !ok {
 			return nil
 		}
-		originalUID := strings.TrimRight(string(raw), "\x00 ")
-		if originalUID == "" {
+		if strings.Trim(string(raw), "\x00 ") == "" {
 			return nil
 		}
-		newUID := a.generateNewUID(originalUID)
+		// Each value of a list on its own: mapped as one string, a list of
+		// two UIDs became one UID that matched neither instance it named.
+		newUID, err := a.remapUIDs(string(raw))
+		if err != nil {
+			return fmt.Errorf("replacing UID for %s: %w", t.String(), err)
+		}
 		if err := ds.SetValue(t, []byte(newUID)); err != nil {
 			return fmt.Errorf("replacing UID for %s: %w", t.String(), err)
 		}
@@ -400,27 +403,6 @@ func generateAnonymousID() string {
 		result[i] = charset[n.Int64()]
 	}
 	return string(result)
-}
-
-// generateNewUID generates a new UID for an original UID, maintaining consistent
-// mapping so the same original UID always maps to the same new UID within a session.
-func (a *Anonymizer) generateNewUID(originalUID string) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	// Return existing mapping if present
-	if newUID, ok := a.uidMap[originalUID]; ok {
-		return newUID
-	}
-
-	// A UID under the UUID-derived arc, with nothing taken from the original.
-	// Keeping the original's first three components as a "root" kept every
-	// UID of three components or fewer whole, 2.25 ones included, so the
-	// original could be read off its replacement (#211).
-	newUID := uid.Generate()
-
-	a.uidMap[originalUID] = newUID
-	return newUID
 }
 
 // Template represents a reusable de-identification template that defines

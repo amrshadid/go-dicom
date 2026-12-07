@@ -281,12 +281,19 @@ func textOf(ds *dataset.Dataset, t tag.Tag) string {
 // RemapUID returns the UID that Anonymize put, or would put, in place of
 // original, and original itself under the Retain UIDs Option. It is for
 // UIDs outside the data set, such as a file meta header written by hand.
+// The UID is given by the Anonymizer's mapper ([Config.UIDs]); a value of
+// several UIDs separated by backslashes has each replaced. When the mapper
+// fails, RemapUID returns the empty string, never the original.
 func (a *Anonymizer) RemapUID(original string) string {
 	original = strings.TrimRight(original, "\x00 ")
 	if original == "" || a.opts.RetainUIDs {
 		return original
 	}
-	return a.generateNewUID(original)
+	replaced, err := a.remapUIDs(original)
+	if err != nil {
+		return ""
+	}
+	return replaced
 }
 
 // AnonymizeFileMeta gives the file meta the UID Anonymize gave the data set.

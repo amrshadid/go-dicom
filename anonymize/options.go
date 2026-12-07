@@ -173,6 +173,13 @@ type Config struct {
 	// Options are the PS3.15 Annex E options applied on top of the Basic
 	// Profile.
 	Options Options
+	// UIDs gives the replacement for each UID the profile replaces (code U),
+	// and for [Anonymizer.RemapUID]. Nil is a new [UIDMap] of random UIDs,
+	// as [NewAnonymizer] has always used; [NewKeyedUIDs] derives them from a
+	// key instead. A [UIDMap] given here is the one
+	// [Anonymizer.GetUIDMapping], [Anonymizer.ResetUIDMapping] and
+	// [Anonymizer.SeedUIDMapping] work on.
+	UIDs UIDMapper
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -195,10 +202,12 @@ func New(cfg Config) (*Anonymizer, error) {
 	default:
 		return nil, fmt.Errorf("anonymize: date option %d is not DatesBasic, DatesFull or DatesModified", cfg.Options.Dates)
 	}
+	uids, uidMap := cfg.uidMapper()
 	return &Anonymizer{
 		opts:          cfg.Options,
 		customActions: make(map[tag.Tag]Action),
-		uidMap:        make(map[string]string),
+		uids:          uids,
+		uidMap:        uidMap,
 	}, nil
 }
 
