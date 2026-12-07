@@ -668,6 +668,15 @@ type DataElementValue struct {
 	Value  []byte
 	Length uint32
 
+	// WrittenVR is the VR the file wrote for the element, the two bytes
+	// after its tag, and empty for an element written implicitly. It
+	// differs from VR where the reader reads the value as something else:
+	// a UN of an attribute the dictionary knows as the dictionary's VR
+	// (PS3.5 6.2.2 Note 2), and an undefined-length element other than
+	// Pixel Data as SQ (Note 5). A writer keeping the file as it was writes
+	// this one.
+	WrittenVR string
+
 	// UndefinedLength reports whether the element declared length 0xFFFFFFFF.
 	// Such elements carry no inline value; their content is delimited and is
 	// parsed separately (see ReadSequence).
@@ -883,6 +892,7 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			elementIsImplicit = true
 		} else {
 			element.VR = string(vrBytes)
+			element.WrittenVR = element.VR
 			element.Position.ExplicitVR = true
 
 			if err := dfr.readExplicitLength(element); err != nil {
