@@ -200,10 +200,18 @@ func (k *keyedUIDs) MapUID(original string) (string, error) {
 	if original == "" {
 		return "", errors.New("anonymize: an empty UID has no replacement")
 	}
-	mac := hmac.New(sha256.New, k.key)
-	mac.Write([]byte("go-dicom/uid\x00"))
-	mac.Write([]byte(original))
-	return uid.FromHash(mac.Sum(nil)), nil
+	return uid.FromHash(keyedMAC(k.key, "go-dicom/uid", original)), nil
+}
+
+// keyedMAC is HMAC-SHA256(key, domain + "\x00" + value), the one derivation
+// the keyed UIDs and the keyed pseudonyms ([Pseudonym]) share. The domain
+// keeps what one derives from ever being what the other derives.
+func keyedMAC(key []byte, domain, value string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(domain))
+	mac.Write([]byte{0})
+	mac.Write([]byte(value))
+	return mac.Sum(nil)
 }
 
 // uidMapper returns the mapper cfg names, or a new random map, and the map

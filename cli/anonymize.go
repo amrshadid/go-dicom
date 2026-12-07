@@ -31,6 +31,7 @@ type AnonymizeCommand struct {
 	seedUIDMap    string
 	uids          string
 	keyFile       string
+	pseudonymize  string
 	redact        redaction
 	detect        bool
 	allowBurnedIn bool
@@ -107,6 +108,7 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&ac.seedUIDMap, "seed-uid-map", "", "Start from the UID mapping in this file, as -uid-map writes it")
 	fs.StringVar(&ac.uids, "uids", "random", "New UIDs: random (kept in a map for the run) or keyed (derived from -key-file)")
 	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed: at least 16 bytes, raw or as hex")
+	fs.StringVar(&ac.pseudonymize, "pseudonymize", "", "Write keyed pseudonyms for id, name, accession, study-id (a list; needs -key-file)")
 	fs.Var(&ac.redact, "redact", "Fill the rectangle x,y,width,height with black in every frame (repeatable), or auto for what a detector finds")
 	fs.BoolVar(&ac.detect, "detect", false, "Print the regions in which a detector finds text in one file, and write nothing")
 	fs.BoolVar(&ac.allowBurnedIn, "allow-burned-in", false, "Write images that may hold burned-in text without -redact")
@@ -155,9 +157,14 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 		return fmt.Errorf("anonymize: %w", err)
 	}
 
+	pseudonyms, err := ac.pseudonyms()
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+
 	// One Anonymizer for the whole run: its UID mapping is what keeps the
 	// instances of a study in one study once their UIDs are replaced.
-	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids})
+	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids, Pseudonyms: pseudonyms})
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
@@ -450,8 +457,8 @@ func writeUIDMap(path string, mapping *anonymize.UIDMap) error {
 func (ac *AnonymizeCommand) uidMapper() (anonymize.UIDMapper, *anonymize.UIDMap, error) {
 	switch ac.uids {
 	case "random":
-		if ac.keyFile != "" {
-			return nil, nil, errors.New("-key-file is used by -uids keyed; add -uids keyed, or leave the key out")
+		if ac.keyFile != "" && ac.pseudonymize == "" {
+			return nil, nil, errors.New("-key-file is used by -uids keyed and -pseudonymize; add one of them, or leave the key out")
 		}
 		m := anonymize.NewRandomUIDMap()
 		if ac.seedUIDMap != "" {
@@ -540,11 +547,19 @@ OPTIONS:
                      key gives the same UIDs in every run and on every
                      machine, so a study de-identified in parts stays one
                      study, with no map to keep. Needs -key-file.
-  -key-file <file>   The key for -uids keyed: at least 16 bytes, as the
+  -key-file <file>   The key for -uids keyed and -pseudonymize: at least 16 bytes, as the
                      file's raw bytes or as hexadecimal text. The file must
                      be readable by its owner alone. Anyone with the key can
                      link a known UID to its replacement: keep it as you
                      would the map, apart from the output.
+  -pseudonymize <fields>
+                     Write keyed pseudonyms, the same for one patient in every
+                     file and every run that uses the key, instead of the
+                     profile's value. Fields, separated by commas: id (Patient
+                     ID, from the issuer and the ID), name (ANON^ and a
+                     pseudonym; a site's choice, the profile empties it),
+                     accession, study-id. Needs -key-file. Anyone with the key
+                     can link a known patient to the pseudonym.
   -uid-map <file>    Write the original-to-new UID mapping as JSON. It links
                      the output back to the patient: keep it apart from the
                      output, or do not write it. Not with -uids keyed.
