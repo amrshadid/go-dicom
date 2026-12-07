@@ -270,11 +270,16 @@ func TestHelpStillRejectsAnUnknownCommand(t *testing.T) {
 // what a user actually runs.
 func buildCLI(t *testing.T) string {
 	t.Helper()
+	return buildCLINamed(t, "dicom")
+}
+
+// buildCLINamed is buildCLI with the binary under name, which its help prints.
+func buildCLINamed(t *testing.T, name string) string {
+	t.Helper()
 
 	// The .exe matters: without it the build succeeds and every exec of the result
 	// fails with "executable file not found in %PATH%", because Windows decides what
 	// is runnable from the extension. Caught on the windows-latest runner.
-	name := "dicom"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -498,15 +503,7 @@ func TestTheTwoTopLevelHelpListingsAgree(t *testing.T) {
 func TestHelpNamesTheBinaryItWasInvokedAs(t *testing.T) {
 	for _, name := range []string{"dicom", "go-dicom", "dcmtool"} {
 		t.Run(name, func(t *testing.T) {
-			binary := filepath.Join(t.TempDir(), name)
-			if runtime.GOOS == "windows" {
-				binary += ".exe"
-			}
-
-			build := exec.Command("go", "build", "-o", binary, "github.com/amrshadid/go-dicom")
-			if out, err := build.CombinedOutput(); err != nil {
-				t.Fatalf("go build: %v\n%s", err, out)
-			}
+			binary := buildCLINamed(t, name)
 
 			// Both listings, and a per-command page, since each is rendered separately.
 			// And a command's own -h, which is what `help <command>` prints.
