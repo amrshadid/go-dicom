@@ -10,8 +10,10 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/validate"
 )
 
 // Profile names the Basic Application Level Confidentiality Profile of DICOM
@@ -239,48 +241,8 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 			// survived, in 18 of pydicom's 69 files, each one linking the
 			// de-identified object straight back to the instance it came from.
 			action := a.choose(a.decide(t), t, w).Action
-			// D on a sequence replaces what it holds with nothing identifying,
-			// which for a sequence is no items. Walking into it instead, as
-			// into any other, kept the free text of an SR Content Sequence in
-			// every profile (#212). K and C keep the sequence, and the walk
-			// below de-identifies its items: Clean Structured Content's C on
-			// Content Sequence, and Retain UIDs' K on Referenced Patient
-			// Sequence, whose items still carry a Patient ID.
-			if action == ActionDummy {
-				action = ActionEmpty
-			}
-			switch action {
-			case ActionRemove:
-				ds.Remove(t)
-			case ActionEmpty:
-				// Emptying a sequence means no items, not an empty value.
-				for seq.Length() > 0 {
-					if err := seq.Remove(0); err != nil {
-						break
-					}
-				}
-			default:
-				if a.opts.CleanStructuredContent && contentItemSequences[t] {
-					// Content items are decided by their concept names and
-					// value types (content.go), not by their attributes' tags.
-					if err := a.cleanContentSequence(seq, depth, w); err != nil {
-						return err
-					}
-					continue
-				}
-				for i := 0; i < seq.Length(); i++ {
-					item, err := seq.Get(i)
-					if err != nil {
-						continue
-					}
-					inner, isDS := item.(*dataset.Dataset)
-					if !isDS {
-						continue
-					}
-					if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
-						return err
-					}
-				}
+			if err := a.anonymizeSequence(ds, t, seq, action, depth, w); err != nil {
+				return err
 			}
 			continue
 		}
@@ -294,11 +256,175 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 	// PS3.15 Table E.3.10-1 lists; keeping every one, as it did, kept a vendor
 	// field holding the patient's name and ID (#212). An action the caller set
 	// for a private attribute is honored over both (see sweepPrivate).
-	if err := a.sweepPrivate(ds, w); err != nil {
+	if err := a.sweepPrivate(ds, depth, w); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// anonymizeSequence applies action to the sequence t of ds, which holds seq.
+//
+// PS3.15 Table E.1-1a: "These action codes are applicable to both Sequence
+// and non-Sequence Attributes; in the case of Sequences, the action is
+// applicable to the Sequence and all of its contents." X removes the
+// sequence. Z, "replace with a zero length value", leaves it no items. D,
+// "replace with a non-zero length value that may be a dummy value and
+// consistent with the VR", keeps the sequence and its items and replaces
+// every value in them (dummySequence). K, C and U* keep the sequence, and
+// its items are de-identified by the same rules: Clean Structured Content's
+// C on Content Sequence, and Retain UIDs' K on Referenced Patient Sequence,
+// whose items still carry a Patient ID.
+func (a *Anonymizer) anonymizeSequence(ds *dataset.Dataset, t tag.Tag, seq *sequence.Sequence, action Action, depth int, w *walk) error {
+	switch action {
+	case ActionRemove:
+		ds.Remove(t)
+	case ActionEmpty:
+		emptySequence(seq)
+	case ActionDummy:
+		return a.dummySequence(t, seq, depth, w)
+	default:
+		if a.opts.CleanStructuredContent && contentItemSequences[t] {
+			// Content items are decided by their concept names and
+			// value types (content.go), not by their attributes' tags.
+			return a.cleanContentSequence(seq, depth, w)
+		}
+		for i := 0; i < seq.Length(); i++ {
+			item, err := seq.Get(i)
+			if err != nil {
+				continue
+			}
+			inner, isDS := item.(*dataset.Dataset)
+			if !isDS {
+				continue
+			}
+			if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// emptySequence carries out Z on a sequence: no items, its zero length
+// value, rather than an empty value of some other kind.
+func emptySequence(seq *sequence.Sequence) {
+	for seq.Length() > 0 {
+		if err := seq.Remove(0); err != nil {
+			return
+		}
+	}
+}
+
+// dummySequence carries out D on the sequence t: every item is kept, and
+// every attribute in it, at any depth, takes D as applyDummy writes it, the
+// dummy of its VR from [DummyValue] and for a UID the new UID U maps it to,
+// consistent with the same UID elsewhere, a number zero. An attribute with
+// no value stays empty. A nested sequence takes the same D.
+//
+// The items are not walked by the rules of their attributes' own rows.
+// They were once, as any sequence's are, and an SR Content Sequence, D in
+// the Basic Profile, kept the free text of its TEXT items: Text Value is in
+// no row of Table E.1-1 (#212). Emptying the sequence instead kept nothing,
+// but is the zero length value D does not allow, and left a Type 1C
+// sequence such as Verifying Observer Sequence with no items.
+//
+// Some values are not replaced. An action the caller set for an attribute
+// inside wins, as it does everywhere ([Anonymizer.Explain]). Specific
+// Character Set is kept: it says how the dummies are encoded. A code string
+// holding only terms PS3.3 lists for it is kept (holdsListedTerms), and so
+// is an attribute tag (applyDummy). Private attributes are left to the
+// private sweep, which removes them unless the caller or Retain Safe Private
+// keeps them, as at the top level.
+func (a *Anonymizer) dummySequence(t tag.Tag, seq *sequence.Sequence, depth int, w *walk) error {
+	for i := 0; i < seq.Length(); i++ {
+		item, err := seq.Get(i)
+		if err != nil {
+			continue
+		}
+		inner, isDS := item.(*dataset.Dataset)
+		if !isDS {
+			continue
+		}
+		if err := a.dummyItem(inner, depth+1, w.inside(inner).under(t)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dummyItem replaces every value of one item of a sequence D applies to
+// (see dummySequence).
+func (a *Anonymizer) dummyItem(ds *dataset.Dataset, depth int, w *walk) error {
+	if depth > maxAnonymizeDepth {
+		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
+	}
+	defer a.noteIssuer(ds)()
+	for _, t := range ds.Tags() {
+		elem, ok := ds.Get(t)
+		if !ok || t.IsPrivate() || t == dataset.SpecificCharacterSetTag {
+			continue
+		}
+		d := a.decide(t)
+		seq, isSeq := elem.GetValue().(*sequence.Sequence)
+		switch {
+		case isSeq && d.Custom:
+			if err := a.anonymizeSequence(ds, t, seq, d.Action, depth, w); err != nil {
+				return err
+			}
+		case isSeq:
+			if err := a.dummySequence(t, seq, depth, w); err != nil {
+				return err
+			}
+		case d.Custom:
+			if err := a.anonymizeElement(ds, t, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		case holdsListedTerms(elem, t, w):
+			// A term of the standard names no one; D "may be a dummy value".
+		default:
+			if err := a.applyAction(ds, t, ActionDummy, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		}
+	}
+	return a.sweepPrivate(ds, depth, w)
+}
+
+// holdsListedTerms reports whether elem, the attribute t of an item where w
+// is, is a code string whose every value is one of the Enumerated Values or
+// Defined Terms PS3.3 lists for it at that place in the instance's IOD.
+// Such a value is a word of the standard, the same in every instance, and
+// names no one: D, "a non-zero length value that may be a dummy value"
+// (PS3.15 Table E.1-1a), keeps it. Replaced by "UNKNOWN", the Value Type and
+// Relationship Type of every SR content item became values PS3.3 does not
+// allow. A SOP class or place the tables do not know, or a value outside
+// the list, takes the dummy.
+func holdsListedTerms(elem *dataelem.DataElement, t tag.Tag, w *walk) bool {
+	if elem.GetVR() != dataelem.CS || w == nil || w.choice == nil {
+		return false
+	}
+	raw, ok := elem.Bytes()
+	if !ok {
+		return false
+	}
+	path := append(append([]tag.Tag(nil), w.choice.path...), t)
+	terms, listed := validate.LookupAttributeTerms(w.choice.sop, path)
+	if !listed {
+		return false
+	}
+	held := false
+	for _, v := range strings.Split(string(raw), `\`) {
+		v = strings.Trim(v, " \x00")
+		if v == "" {
+			continue
+		}
+		if !terms.Contains(v) {
+			return false
+		}
+		held = true
+	}
+	return held
 }
 
 // AnonymizeElement applies the appropriate de-identification action to a
@@ -425,7 +551,8 @@ func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string 
 
 // applyDummy writes the D code (PS3.15 E.1.1): a non-zero length value of the
 // element's VR from [DummyValue], and for a UID the new UID its original maps
-// to, as the U code gives. An element with no value stays empty: the file had
+// to, as the U code gives. A number takes as many zeros as it held values,
+// and an attribute tag is kept. An element with no value stays empty: the file had
 // none to hide, and a value would be one it never held. The VR is the
 // element's own, which a tag the dictionary gives two VRs (US or SS) resolves.
 func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
@@ -434,17 +561,34 @@ func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
 		return a.setEmpty(ds, t)
 	}
 	raw, _ := elem.Bytes()
-	if len(strings.Trim(string(raw), "\x00 ")) == 0 {
+	vr := elem.GetVR()
+	// Padding is no value in a string, but a zero byte is data in a binary
+	// value (PS3.5 6.2): a number 0 is a value, and takes the dummy.
+	noValue := len(strings.Trim(string(raw), "\x00 ")) == 0
+	if _, fixedWidth := vrfacts.Widths[string(vr)]; fixedWidth || dataelem.IsBinaryVR(vr) {
+		noValue = len(raw) == 0
+	}
+	if noValue {
 		return a.setEmpty(ds, t)
 	}
-	vr := elem.GetVR()
 	if vr == dataelem.UI {
 		return a.applyAction(ds, t, ActionUID, w)
 	}
+	if vr == dataelem.AT {
+		// An attribute tag names a data element, not a person, and has no
+		// dummy that points at anything (see DummyValue).
+		return nil
+	}
 	value := DummyValue(vr)
 	if value == nil {
-		// A VR with no dummy (a number, a tag, a sequence): empty, as before.
+		// A VR with no dummy at all (a sequence held as bytes): empty.
 		return a.setEmpty(ds, t)
+	}
+	if vrfacts.IsBinaryNumber(string(vr)) && len(raw) > len(value) {
+		// As many zeros as the original held numbers: an attribute of
+		// VM 2-2n, such as Referenced Waveform Channels (0040,A0B0), is
+		// not valid with one, and a count of zeros says nothing.
+		value = make([]byte, len(raw)/len(value)*len(value))
 	}
 	if err := ds.SetValue(t, value); err != nil {
 		return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)

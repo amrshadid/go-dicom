@@ -345,8 +345,8 @@ type walk struct {
 	// graphics is true inside a Graphic Annotation Sequence under Clean
 	// Graphics (graphics.go).
 	graphics bool
-	// choice is where the walk is in the data set, set under ChoicesByIOD
-	// (choices.go).
+	// choice is where the walk is in the data set, nil when it has no SOP
+	// class (choices.go).
 	choice *choiceContext
 }
 

@@ -47,8 +47,10 @@ const (
 	ChoicesByIOD
 )
 
-// choiceContext is where a walk is in the data set, for ChoicesByIOD: the
-// instance's SOP class, and the tags of the sequences above the item.
+// choiceContext is where a walk is in the data set: the instance's SOP
+// class, and the tags of the sequences above the item. ChoicesByIOD looks
+// up an attribute's Type there, and D on a sequence its listed terms
+// (dummyItem).
 type choiceContext struct {
 	sop  string
 	path []tag.Tag
@@ -67,12 +69,10 @@ func sopClassOf(ds *dataset.Dataset) string {
 	return ""
 }
 
-// choiceStart is the context of a walk of ds: nil when choices are not
-// resolved by IOD, or the SOP class is not known.
+// choiceStart is the context of a walk of ds: nil when ds has no SOP class.
+// It is taken whatever the choice policy; choose reads it only under
+// ChoicesByIOD.
 func (a *Anonymizer) choiceStart(ds *dataset.Dataset) *choiceContext {
-	if a.choices != ChoicesByIOD {
-		return nil
-	}
 	if sop := sopClassOf(ds); sop != "" {
 		return &choiceContext{sop: sop}
 	}
@@ -154,7 +154,7 @@ func (a *Anonymizer) ExplainIn(ds *dataset.Dataset, t tag.Tag) Decision {
 	if ds == nil || t.IsPrivate() {
 		return d
 	}
-	if c := a.choiceStart(ds); c != nil {
+	if c := a.choiceStart(ds); c != nil && a.choices == ChoicesByIOD {
 		return a.chooseIn(d, t, c)
 	}
 	return d

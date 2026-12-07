@@ -48,3 +48,48 @@ func TestLookupAttributeType(t *testing.T) {
 		}
 	}
 }
+
+// TestLookupAttributeTerms: the terms PS3.3 lists for an attribute at a
+// place in an IOD, through the same tree LookupAttributeType reads.
+func TestLookupAttributeTerms(t *testing.T) {
+	const (
+		ct      = "1.2.840.10008.5.1.4.1.1.2"
+		basicSR = "1.2.840.10008.5.1.4.1.1.88.11"
+	)
+	for _, c := range []struct {
+		name  string
+		sop   string
+		path  []tag.Tag
+		has   []string
+		lacks []string
+		ok    bool
+	}{
+		// PS3.3 C.17.3 (Document Content Macro): Value Type, and Relationship
+		// Type of the Document Relationship Macro, in a content item.
+		{"value type", basicSR, []tag.Tag{0x0040A730, 0x0040A040}, []string{"TEXT", "CONTAINER", "CODE"}, []string{"UNKNOWN"}, true},
+		{"relationship type", basicSR, []tag.Tag{0x0040A730, 0x0040A010}, []string{"CONTAINS", "HAS OBS CONTEXT"}, []string{"UNKNOWN"}, true},
+		{"nested", basicSR, []tag.Tag{0x0040A730, 0x0040A730, 0x0040A040}, []string{"TEXT"}, nil, true},
+		// Table C.7-1: Patient's Sex, Enumerated Values M, F, O.
+		{"patient sex", ct, []tag.Tag{0x00100040}, []string{"M", "F", "O"}, []string{"X"}, true},
+		// Patient ID is LO with no list.
+		{"no terms", ct, []tag.Tag{0x00100020}, nil, nil, false},
+		{"unknown class", "1.2.3.4", []tag.Tag{0x00100040}, nil, nil, false},
+		{"empty path", ct, nil, nil, nil, false},
+	} {
+		got, ok := LookupAttributeTerms(c.sop, c.path)
+		if ok != c.ok {
+			t.Errorf("%s: listed %v, want %v (%v)", c.name, ok, c.ok, got)
+			continue
+		}
+		for _, v := range c.has {
+			if !got.Contains(v) {
+				t.Errorf("%s: %q not among %v", c.name, v, got)
+			}
+		}
+		for _, v := range c.lacks {
+			if got.Contains(v) {
+				t.Errorf("%s: %q is among the terms", c.name, v)
+			}
+		}
+	}
+}

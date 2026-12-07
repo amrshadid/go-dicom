@@ -641,21 +641,32 @@ func classify(out *dataset.Dataset, t tag.Tag, sentinel string, isSeq bool) orac
 //	U present, a replacement UID; K present, unchanged; C present and cleaned.
 //
 // A choice (X/Z/D, Z/D, X/Z, X/D, X/Z/U*) allows any of its parts. For a
-// sequence Z and D both leave no items, U* keeps the sequence with its UIDs
+// sequence Z leaves no items, D keeps the sequence and its items with their
+// contents replaced by dummies, U* keeps the sequence with its UIDs
 // replaced, and C keeps it with its content cleaned. C may leave a value as
 // it was when it holds nothing to clean, so it allows kept as well as
 // changed; it never allows removal or emptying.
+//
+// D on a sequence does not allow emptying. Table E.1-1a defines D as
+// "replace with a non-zero length value that may be a dummy value and
+// consistent with the VR", Z as "replace with a zero length value, or a
+// non-zero length value that may be a dummy value", and says: "These action
+// codes are applicable to both Sequence and non-Sequence Attributes; in the
+// case of Sequences, the action is applicable to the Sequence and all of
+// its contents." A sequence with no items is the zero length value only Z
+// allows. The check once accepted it for D, which hid a Type 1C sequence
+// (Verifying Observer Sequence) left empty.
 func acceptable(code string, isSeq bool) map[oracleOutcome]bool {
 	out := map[oracleOutcome]bool{}
 	for _, part := range strings.Split(code, "/") {
 		switch part {
 		case "X":
 			out[oracleRemoved] = true
-		case "Z", "D":
+		case "Z":
+			out[oracleEmptied] = true
+		case "D":
 			if isSeq {
-				out[oracleEmptied] = true
-			} else if part == "Z" {
-				out[oracleEmptied] = true
+				out[oracleKept] = true
 			} else {
 				out[oracleChanged] = true
 			}
@@ -673,6 +684,22 @@ func acceptable(code string, isSeq bool) map[oracleOutcome]bool {
 		}
 	}
 	return out
+}
+
+// keptByDummy reports whether a sequence the code leaves kept was kept by
+// its D part: the code has a D and no other part (K, C, U*) that keeps a
+// sequence.
+func keptByDummy(code string) bool {
+	d := false
+	for _, part := range strings.Split(code, "/") {
+		switch part {
+		case "D":
+			d = true
+		case "K", "C", "U*":
+			return false
+		}
+	}
+	return d
 }
 
 // rowMismatch is one attribute whose oracleOutcome the oracle does not allow.
@@ -724,8 +751,10 @@ func checkSentinelOutput(out *dataset.Dataset, o oracleOptions) ([]rowMismatch, 
 		if !isSeq || got != oracleKept {
 			continue
 		}
-		// A kept sequence keeps its item, which is walked with the same
-		// options: its Patient ID follows the Patient ID row.
+		// A kept sequence keeps its item. Under D the action applies to all
+		// of its contents (Table E.1-1a), so the item's Patient ID is a
+		// dummy. Otherwise the item is walked with the same options: its
+		// Patient ID follows the Patient ID row.
 		elem, _ := out.Get(e.Tag)
 		seq, _ := elem.GetValue().(*sequence.Sequence)
 		item, err := seq.Get(0)
@@ -737,6 +766,12 @@ func checkSentinelOutput(out *dataset.Dataset, o oracleOptions) ([]rowMismatch, 
 			return nil, fmt.Errorf("%s: item is a %T", e.Name, item)
 		}
 		gotInner := classify(itemDS, innerPatientID, valueText([]byte(innerPatientIDSentinel)), false)
+		if keptByDummy(code) {
+			if gotInner != oracleChanged {
+				bad = append(bad, rowMismatch{e.Tag, e.Name + " / item Patient ID", "D", gotInner, "(dummy contents)"})
+			}
+			continue
+		}
 		if !acceptable(innerCode, false)[gotInner] {
 			bad = append(bad, rowMismatch{e.Tag, e.Name + " / item Patient ID", innerCode, gotInner, "(inner walk)"})
 		}
