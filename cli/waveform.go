@@ -426,7 +426,17 @@ func orDash(s string) string {
 // formatFloat is a number in its shortest exact decimal form.
 func formatFloat(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
-// writeWaveformCSV writes the samples of a group: a time column in seconds
+// rawSample is sample i as stored, in decimal. Int64 wraps a 64-bit unsigned
+// (UV) value above the largest int64 to a negative number (Uint64Samples), so
+// those are written from the unsigned value.
+func rawSample(s waveforms.Samples, i int) string {
+	if u, ok := s.(waveforms.Uint64Samples); ok {
+		return strconv.FormatUint(u[i], 10)
+	}
+	return strconv.FormatInt(s.Int64(i), 10)
+}
+
+// writeWaveformCSV writes the samples of a group:a time column in seconds
 // from the first sample (empty when the group has no sampling frequency),
 // then a column for each channel, named by its label.
 // The values are physical (MultiplexGroup.Physical), a sample that is the
@@ -478,7 +488,7 @@ func writeWaveformCSV(out io.Writer, g *waveforms.MultiplexGroup, raw bool) erro
 		for ch, s := range g.Data {
 			switch {
 			case raw:
-				row[1+ch] = strconv.FormatInt(s.Int64(i), 10)
+				row[1+ch] = rawSample(s, i)
 			case math.IsNaN(columns[ch][i]):
 				row[1+ch] = ""
 			default:

@@ -255,3 +255,17 @@ func TestWaveformCSVTimeWithoutAFrequency(t *testing.T) {
 		}
 	}
 }
+
+// TestWaveformCSVRawUnsigned64: -raw writes the values as stored, so a 64-bit
+// unsigned (UV) sample above the largest int64 stays the unsigned number it
+// is rather than wrapping to a negative one.
+func TestWaveformCSVRawUnsigned64(t *testing.T) {
+	g := &waveforms.MultiplexGroup{SamplingFrequency: 1, NumberOfSamples: 3,
+		Format:   waveforms.SampleFormat{BitsAllocated: 64, Interpretation: "UV"},
+		Channels: []waveforms.Channel{{Label: "a"}},
+		Data:     []waveforms.Samples{waveforms.Uint64Samples{0, math.MaxInt64 + 1, math.MaxUint64}}}
+	got := strings.Join(csvOf(t, g, true), "|")
+	if want := "time_s,a|0,0|1,9223372036854775808|2,18446744073709551615"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
