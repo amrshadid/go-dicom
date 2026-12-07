@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -76,7 +77,7 @@ func CodeItem(c codes.Code) *Dataset {
 	switch {
 	case isURNOrURL(c.Value):
 		_ = item.Add(dataelem.NewDataElement(tagURNCodeValue, dataelem.UR, c.Value))
-	case len(c.Value) > maxCodeValue:
+	case utf8.RuneCountInString(c.Value) > maxCodeValue: // SH counts characters (PS3.5 6.2)
 		_ = item.Add(dataelem.NewDataElement(tagLongCodeValue, dataelem.UC, c.Value))
 		withDesignator = true
 	default:

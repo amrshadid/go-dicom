@@ -78,6 +78,8 @@ func TestCodeItemPutsTheValueWhereTable881aSaysAndReadsBack(t *testing.T) {
 		{"113076", "DCM", codeValue, dataelem.SH, true},
 		{sixteen, "99X", codeValue, dataelem.SH, true},
 		{seventeen, "99X", long, dataelem.UC, true},
+		{"éééééééééééééééé", "99X", codeValue, dataelem.SH, true}, // 16 characters, 32 bytes
+		{"ééééééééééééééééé", "99X", long, dataelem.UC, true},     // 17 characters
 		{"urn:oid:1.2.3", "", urnTag, dataelem.UR, false},
 		{"http://example.org/c", "", urnTag, dataelem.UR, false},
 		{"https://e.org/1", "99X", urnTag, dataelem.UR, true},
