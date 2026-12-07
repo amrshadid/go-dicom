@@ -1,0 +1,6 @@
+# Changes api-diff accepts against the tag, one per line, tab separated:
+#   [importpath] start of the removed line <TAB> line the checkout must have instead <TAB> reason
+# A removed line that starts with an accepted prefix passes only while the
+# replacement line is in the checkout's API. Anything else still fails.
+[github.com/amrshadid/go-dicom/sr] type Code struct {	type Code = codes.Code	the struct moved to package codes unchanged (same fields, same String method); the alias keeps every use compiling (one Code type, rules 4a)
+[github.com/amrshadid/go-dicom/sr] func (c *Code) String() string	type Code = codes.Code	String is codes.Code's, identical, through the alias

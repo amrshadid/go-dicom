@@ -67,6 +67,22 @@ packages() {
     awk '$2 != "main" && $1 !~ /\/internal(\/|$)/ {print $1}')
 }
 
+# accepted reports whether a removed line is a change listed in
+# scripts/api-diff-accepted.txt whose replacement is in the checkout's API
+# (the declarations file $2).
+accepted_file="$root/scripts/api-diff-accepted.txt"
+accepted() {
+  [ -f "$accepted_file" ] || return 1
+  local prefix replacement reason
+  while IFS=$'\t' read -r prefix replacement reason; do
+    case "$prefix" in ''|'#'*) continue ;; esac
+    if [[ "$1" == "$prefix"* ]] && grep -qxF -- "$replacement" "$2"; then
+      return 0
+    fi
+  done <"$accepted_file"
+  return 1
+}
+
 fail=0
 for pkg in $(packages "$root"); do
   rel=${pkg#github.com/amrshadid/go-dicom}
@@ -81,6 +97,10 @@ for pkg in $(packages "$root"); do
   fi
   (cd "$old" && go doc -all "./$rel") 2>/dev/null | declarations | sort -u >"$old_doc" || true
   while IFS= read -r line; do
+    if accepted "[$pkg] $line" "$new_doc"; then
+      [ "$verbose" = 1 ] && echo "ACCEPTED [$pkg] $line"
+      continue
+    fi
     echo "REMOVED/CHANGED [$pkg] $line"
     fail=1
   done < <(comm -23 "$old_doc" "$new_doc")
