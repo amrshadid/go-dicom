@@ -10,7 +10,9 @@ with the groups a group includes ("Include CID 4030") resolved into it. A
 row's SNOMED-RT ID, when the table gives one, is kept beside its code: it is
 the Code Value an instance written with the deprecated SRT designator holds.
 It also writes the coding schemes of Table 8-1, with the ones whose
-description says they are deprecated marked so.
+description says they are deprecated marked so, the SNOMED CT code of each
+Body Part Examined term (Table L-1), and whether each anatomic concept of
+Table L-5 is a paired structure.
 
 Codes are written once each, as text with offsets, and a group lists the
 codes it holds by index, so the tables stay small in the binary.
@@ -229,7 +231,42 @@ out.append("// groupCodes are the codes of each group, as indexes into codeIndex
 out.append("var groupCodes = [...]uint16{")
 for i in range(0, len(flat), 16):
     out.append("\t" + ", ".join(str(x) for x in flat[i:i + 16]) + ",")
+out.append("}\n")
+
+# ------------------------------------------------------------- Annex L
+#
+# Table L-1 gives each Body Part Examined term its SNOMED CT code, and Table
+# L-5 says of each anatomic concept whether it is a paired structure.
+
+
+def table_rows(label):
+    for t in root.iter(D + "table"):
+        if t.get("label") == label:
+            return [[text(c) for c in tr.findall(D + "td")] for tr in t.find(D + "tbody")]
+    sys.exit(f"PS3.16 has no Table {label}")
+
+
+body_parts = sorted({(r[3], r[1]) for r in table_rows("L-1") if len(r) > 3 and r[0] == "SCT" and r[3]})
+# A code the table lists twice with different answers (51114001 is Artery,
+# paired, and Endo-arterial, not) is left out: it is not known.
+said = {}
+for r in table_rows("L-5"):
+    if len(r) > 2 and r[2] in ("Y", "N"):
+        said.setdefault(r[0], set()).add(r[2] == "Y")
+paired = sorted((code, answers.pop()) for code, answers in said.items() if len(answers) == 1)
+out.append(f"// bodyPartCodes is the SNOMED CT Code Value of each Body Part Examined term")
+out.append(f"// (PS3.16 Table L-1): {len(body_parts)} terms.")
+out.append("var bodyPartCodes = map[string]string{")
+for term, code in body_parts:
+    out.append(f"\t{q(term)}: {q(code)},")
+out.append("}\n")
+out.append(f"// pairedStructures says of each SNOMED CT Code Value of an anatomic concept")
+out.append(f"// whether it is a paired structure (PS3.16 Table L-5): {len(paired)} concepts.")
+out.append("var pairedStructures = map[string]bool{")
+for code, yes in paired:
+    out.append(f"\t{q(code)}: {'true' if yes else 'false'},")
 out.append("}")
 print("\n".join(out))
 print(f"PS3.16 {edition}: {len(groups)} context groups, {len(code_list)} codes, {len(flat)} memberships, "
-      f"{len(schemes)} coding schemes", file=sys.stderr)
+      f"{len(schemes)} coding schemes, {len(body_parts)} body parts, {len(paired)} concepts paired or not",
+      file=sys.stderr)
