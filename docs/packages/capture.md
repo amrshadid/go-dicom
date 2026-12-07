@@ -87,8 +87,12 @@ func main() {
 - **JPEG is not re-encoded.** The fragment is your file, byte for byte. A JPEG
   that is progressive, extended, lossless or arithmetic is refused; save it as
   baseline or give the pixels as an image.
-- **Laterality** is written empty: General Series makes it Type 2C and a
-  picture has none.
+- **Laterality** (`Options.Laterality`, `R` or `L`) is written only where
+  General Series requires it (PS3.3 C.7.3.1): `Options.BodyPartExamined` is a
+  paired structure (PS3.16 Table L-5) and no Image Laterality is present. It
+  is then empty when no side is given. Everywhere else it is left out, as
+  PS3.5 7.4 says of a Type 2C element whose condition is not met, and giving
+  a side where it does not apply is an error.
 - `Read` is lenient: a multi-frame object with no pointer is read and the
   missing pointer is in `Info.Issues`. It returns an error wrapping
   `ErrNotSecondaryCapture` for any other SOP class.

@@ -190,7 +190,7 @@ Wrote rhythm.dcm: 12-lead ECG Waveform Storage, 12 channel(s), 10000 samples at 
   `-referring-physician`, `-series-description`, `-modality`) replace what
   the template or the JSON gives. What nothing gives is present and empty,
   as Type 2 asks.
-- A picture is made by the [capture](../packages/capture.md) package, and writes an empty Laterality (0020,0060), which General Series makes Type 2C.
+- A picture is made by the [capture](../packages/capture.md) package.
 - An STL or an OBJ needs `-frame-of-reference <uid>`, the space its vertices are in; none is made up. A 3D model is Modality M3D, in millimeters, made by `go-dicom create`, and an ASCII STL is refused (the IOD holds binary). `-title` and `-burned-in` are for every document kind.
 - A picture, a PDF, a CDA, a model or a waveform gets new Series and SOP Instance UIDs (`2.25` UUID UIDs),
   and a new Study Instance UID unless `-template` or `-study-uid` gives one.

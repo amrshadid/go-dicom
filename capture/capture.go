@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -79,6 +80,18 @@ type Options struct {
 	// Page Number Vector (0018,2001), the vector of frames that are not
 	// moments of time. Giving both is an error.
 	FrameTimes []float64
+
+	// BodyPartExamined is Body Part Examined (0018,0015), a term of PS3.16
+	// Table L-1 such as "KNEE". Empty leaves it out (or as the Patient data
+	// set gives it).
+	BodyPartExamined string
+	// Laterality is Laterality (0020,0060), "R" or "L". General Series makes
+	// it Type 2C: required only when the body part examined is a paired
+	// structure and no Image Laterality is given, and not to be included
+	// otherwise (PS3.5 7.4). So it is written, empty when this is empty, only
+	// when the data set holds a paired Body Part Examined and no Image
+	// Laterality; giving a value when that does not hold is an error.
+	Laterality string
 
 	// MultiFrame makes a multi-frame class of one frame, rather than a
 	// Secondary Capture Image (which holds one).
@@ -355,8 +368,12 @@ func base(class string, sources []*dataset.Dataset, opts Options) (*dataset.Data
 	// General Image, Patient Orientation, Type 2C: a picture has none to
 	// give, and an empty value says so (PS3.3 C.7.6.1).
 	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0020, 0x0020), dataelem.CS, []byte{}))
-	// General Series, Laterality, Type 2C: a picture has none (PS3.3 C.7.3.1).
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0020, 0x0060), dataelem.CS, []byte{}))
+	if opts.BodyPartExamined != "" {
+		setText(ds, tag.New(0x0018, 0x0015), dataelem.CS, opts.BodyPartExamined)
+	}
+	if err := laterality(ds, opts.Laterality); err != nil {
+		return nil, err
+	}
 	conversion := opts.ConversionType
 	if conversion == "" {
 		conversion = "WSD"
@@ -369,6 +386,34 @@ func base(class string, sources []*dataset.Dataset, opts Options) (*dataset.Data
 	// SC Equipment, Conversion Type (0008,0064), Type 1 in every SC IOD.
 	setText(ds, tag.New(0x0008, 0x0064), dataelem.CS, conversion)
 	return ds, nil
+}
+
+// laterality writes Laterality (0020,0060) where General Series requires it
+// (PS3.3 C.7.3.1): the body part examined is a paired structure and there is
+// no Image Laterality. Where that does not hold the element is not included
+// (PS3.5 7.4), and a value that was asked for is an error.
+func laterality(ds *dataset.Dataset, value string) error {
+	if value != "" && value != "R" && value != "L" {
+		return fmt.Errorf("capture: Laterality %q; R or L", value)
+	}
+	required := false
+	if _, has := ds.Get(tag.New(0x0020, 0x0062)); !has {
+		if elem, ok := ds.Get(tag.New(0x0018, 0x0015)); ok {
+			raw, _ := elem.Bytes()
+			part := strings.TrimSpace(strings.TrimRight(string(raw), "\x00 "))
+			if code, ok := codes.BodyPart(part); ok {
+				required, _ = codes.Paired(code)
+			}
+		}
+	}
+	if !required {
+		if value != "" {
+			return errors.New("capture: Laterality is given but Body Part Examined is not a paired structure, or Image Laterality is present")
+		}
+		return nil
+	}
+	setText(ds, tag.New(0x0020, 0x0060), dataelem.CS, value)
+	return nil
 }
 
 // describe writes the Image Pixel module (PS3.3 C.7.6.3).

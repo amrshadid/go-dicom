@@ -367,3 +367,37 @@ func TestReadReportsWhatIsWrong(t *testing.T) {
 		}
 	}
 }
+
+// TestLateralityIsWrittenOnlyWhereGeneralSeriesRequiresIt: Laterality is
+// Type 2C, required for a paired body part with no Image Laterality and not
+// to be included otherwise (PS3.5 7.4).
+func TestLateralityIsWrittenOnlyWhereGeneralSeriesRequiresIt(t *testing.T) {
+	lat := tag.New(0x0020, 0x0060)
+	has := func(ds *dataset.Dataset) bool { _, ok := ds.Get(lat); return ok }
+	img := []image.Image{gray8(2, 2, 0)}
+	make1 := func(part, side string) (*dataset.Dataset, error) {
+		o := opts()
+		o.BodyPartExamined, o.Laterality = part, side
+		return capture.FromImages(img, []*dataset.Dataset{source()}, o)
+	}
+
+	if ds, err := make1("", ""); err != nil || has(ds) {
+		t.Errorf("no body part: err %v; want Laterality absent", err)
+	}
+	if ds, err := make1("HEAD", ""); err != nil || has(ds) {
+		t.Errorf("HEAD is not paired: err %v; want Laterality absent", err)
+	}
+	ds, err := make1("KNEE", "")
+	if err != nil || !has(ds) || ds.TextOrEmpty(lat) != "" {
+		t.Errorf("KNEE with no side: err %v, want Laterality present and empty", err)
+	}
+	if ds, err = make1("KNEE", "L"); err != nil || ds.TextOrEmpty(lat) != "L" {
+		t.Errorf("KNEE, L: err %v", err)
+	}
+	if _, err = make1("HEAD", "L"); err == nil {
+		t.Error("a side for an unpaired body part was accepted")
+	}
+	if _, err = make1("KNEE", "X"); err == nil {
+		t.Error("Laterality X was accepted")
+	}
+}
