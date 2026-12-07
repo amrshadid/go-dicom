@@ -272,34 +272,54 @@ func ReadWaveformAnnotations(top sequence.Item) ([]waveforms.Annotation, error) 
 func parseAnnotations(top wfItem) []waveforms.Annotation {
 	var out []waveforms.Annotation
 	for _, ai := range top.seq(tagAnnotationSeq) {
-		a := waveforms.Annotation{
-			Item:               ai.raw,
-			Text:               ai.text(tagUnformattedTxt),
-			ConceptName:        ai.code(tagConceptName),
-			Concept:            ai.code(tagConceptCode),
-			Units:              ai.code(tagMeasurementUn),
-			ReferencedChannels: ai.channelPairs(tagReferencedChan),
-			TemporalRange:      ai.text(tagTemporalRange),
-			SamplePositions:    ai.longs(tagRefSamplePos),
-			DateTimes:          ai.texts(tagRefDateTime),
-		}
-		if a.Text == "" {
-			a.Text = ai.text(tagTextValue)
-		}
-		if v, ok := ai.decimals(tagNumericValue); ok {
-			a.NumericValues = v
-			a.Numeric = &v[0]
-		}
-		if v, ok := ai.decimals(tagRefTimeOffsets); ok {
-			a.TimeOffsets = v
-		}
-		if n, ok := ai.uint(tagAnnotationGrp); ok {
-			v := int(n)
-			a.GroupNumber = &v
-		}
-		out = append(out, a)
+		out = append(out, parseAnnotation(ai))
 	}
 	return out
+}
+
+// ReadWaveformAnnotation reads the attributes one Waveform Annotation
+// Sequence item has (PS3.3 C.10.10) from a data set or a map of elements by
+// tag. A content item of an SR document that refers to a waveform (a WAVEFORM
+// item, the Waveform Reference Macro of C.18.5, or a TCOORD item, the Temporal
+// Coordinates Macro of C.18.7) holds the same channel and temporal attributes
+// under the same tags, so the Waveform Annotation SR is read by this function
+// too.
+func ReadWaveformAnnotation(item sequence.Item) (waveforms.Annotation, error) {
+	it, ok := waveformItem(item)
+	if !ok {
+		return waveforms.Annotation{}, errors.New("not a data set")
+	}
+	return parseAnnotation(it), nil
+}
+
+// parseAnnotation reads one annotation item.
+func parseAnnotation(ai wfItem) waveforms.Annotation {
+	a := waveforms.Annotation{
+		Item:               ai.raw,
+		Text:               ai.text(tagUnformattedTxt),
+		ConceptName:        ai.code(tagConceptName),
+		Concept:            ai.code(tagConceptCode),
+		Units:              ai.code(tagMeasurementUn),
+		ReferencedChannels: ai.channelPairs(tagReferencedChan),
+		TemporalRange:      ai.text(tagTemporalRange),
+		SamplePositions:    ai.longs(tagRefSamplePos),
+		DateTimes:          ai.texts(tagRefDateTime),
+	}
+	if a.Text == "" {
+		a.Text = ai.text(tagTextValue)
+	}
+	if v, ok := ai.decimals(tagNumericValue); ok {
+		a.NumericValues = v
+		a.Numeric = &v[0]
+	}
+	if v, ok := ai.decimals(tagRefTimeOffsets); ok {
+		a.TimeOffsets = v
+	}
+	if n, ok := ai.uint(tagAnnotationGrp); ok {
+		v := int(n)
+		a.GroupNumber = &v
+	}
+	return a
 }
 
 // ReadWaveformPresentationState reads what a Waveform Presentation State or
