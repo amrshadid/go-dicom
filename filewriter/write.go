@@ -2,6 +2,7 @@ package filewriter
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // Write writes ds to w as a Part 10 file: the preamble, "DICM", the File Meta
@@ -54,6 +56,9 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	buffered := bufio.NewWriterSize(w, 64<<10)
 	dfw := NewDICOMFileWriter(filebase.NewFileWriter(&streamSink{w: buffered}))
 	dfw.SetFileMetaInfo(meta)
+	if plainPixelDataUnderUnknownSyntax(elements, meta.TransferSyntaxUID) {
+		dfw.writer.SetEncapsulated(false)
+	}
 	if opts.Source != nil {
 		dfw.SetValueSource(opts.Source, !opts.SourceBigEndian)
 	}
@@ -82,6 +87,31 @@ func WriteFile(ctx context.Context, path string, meta *FileMetaInfo, ds *dataset
 		return Write(ctx, f, meta, ds, opts)
 	})
 }
+
+// plainPixelDataUnderUnknownSyntax says elements hold Pixel Data that is a
+// plain value, in a file that names a transfer syntax PS3.6 does not define.
+//
+// Such a syntax is taken to encapsulate Pixel Data, as a private compressed
+// syntax does (compress.IsEncapsulated), and the writer then writes the value
+// it holds as the fragments, closed by a Sequence Delimitation Item (PS3.5
+// A.4). Fragments begin with an Item tag; a value that does not is the
+// samples of a file that was read with a length, which wrapped in an
+// undefined length value could not be read back.
+func plainPixelDataUnderUnknownSyntax(elements []*DataElement, syntax string) bool {
+	if syntax == "" || uid.IsTransferSyntax(syntax) {
+		return false
+	}
+	for _, e := range elements {
+		if e != nil && e.Tag == pixelDataTag {
+			return e.Items == nil && e.InFile == nil && e.Stream == nil && e.Source == nil &&
+				e.Length != undefinedLength && len(e.Value) > 0 && !bytes.HasPrefix(e.Value, itemTagLE)
+		}
+	}
+	return false
+}
+
+// itemTagLE is the Item tag (FFFE,E000) as Pixel Data's fragments begin.
+var itemTagLE = []byte{0xFE, 0xFF, 0x00, 0xE0}
 
 // metaFor is the File Meta Information for ds when none is given: in the
 // syntax ds was read in when it is to be preserved.
