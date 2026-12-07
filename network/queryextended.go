@@ -1,5 +1,7 @@
 package network
 
+import "github.com/amrshadid/go-dicom/matching"
+
 // SOP Class Extended Negotiation for Query/Retrieve (PS3.4 C.5.1 to C.5.3).
 //
 // A requestor proposes, for a SOP class, a sub-item of service-class
@@ -16,20 +18,20 @@ type QueryExtendedNegotiation struct {
 	// level above the one queried (C.4.1.2.2.1).
 	RelationalQueries bool
 	// CombinedDateTime: a range on a date and the time beside it is matched
-	// as one datetime range (C.2.2.2.5.1).
+	// as one datetime range (C.2.2.2.5.4).
 	CombinedDateTime bool
 	// FuzzyNames: fuzzy semantic matching of person names (C.2.2.2.1.1).
 	FuzzyNames bool
 	// TimezoneAdjustment: Timezone Offset From UTC (0008,0201) in the query
-	// adjusts the meaning of its times and datetimes (C.4.1.1.3.1).
+	// adjusts the meaning of its times and datetimes (C.2.2.2.1.3).
 	TimezoneAdjustment bool
 	// EnhancedConversion: Query/Retrieve View (0008,0053) selects a CLASSIC
 	// or ENHANCED view (C.4.1.2.2.2).
 	EnhancedConversion bool
-	// EmptyValueMatching: "" matches an attribute with no value (C.2.2.2.8).
+	// EmptyValueMatching: "" matches an attribute with no value (C.2.2.2.7).
 	EmptyValueMatching bool
-	// MultipleValueMatching: a key of several values matches any of them
-	// (C.2.2.2.9).
+	// MultipleValueMatching: a key of several values matches only a candidate
+	// holding every one of them (C.2.2.2.8).
 	MultipleValueMatching bool
 }
 
@@ -67,6 +69,21 @@ func (q QueryExtendedNegotiation) Agreed(proposed QueryExtendedNegotiation) Quer
 		EnhancedConversion:    q.EnhancedConversion && proposed.EnhancedConversion,
 		EmptyValueMatching:    q.EmptyValueMatching && proposed.EmptyValueMatching,
 		MultipleValueMatching: q.MultipleValueMatching && proposed.MultipleValueMatching,
+	}
+}
+
+// MatchingOptions returns the matching.Options for a query on an association
+// where q was agreed: CombinedDateTime, FuzzyNames, TimezoneAdjustment and
+// MultipleValueMatching set as agreed. Empty value matching is applied by
+// matching to every query, and relational queries and the enhanced view are
+// the SCP's to act on, not matching's. Any other field is the zero value,
+// for the caller to set.
+func (q QueryExtendedNegotiation) MatchingOptions() matching.Options {
+	return matching.Options{
+		CombinedDateTime:      q.CombinedDateTime,
+		FuzzyNames:            q.FuzzyNames,
+		TimezoneAdjustment:    q.TimezoneAdjustment,
+		MultipleValueMatching: q.MultipleValueMatching,
 	}
 }
 

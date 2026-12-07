@@ -59,6 +59,24 @@ func TestTheAnswerIsNoLongerThanTheProposal(t *testing.T) {
 	}
 }
 
+// TestMatchingOptionsFollowWhatWasAgreed: each matching behavior agreed is
+// set in the options, and nothing else is.
+func TestMatchingOptionsFollowWhatWasAgreed(t *testing.T) {
+	if got := (QueryExtendedNegotiation{}).MatchingOptions(); got.CombinedDateTime || got.FuzzyNames ||
+		got.TimezoneAdjustment || got.MultipleValueMatching || got.Phonetic != nil {
+		t.Errorf("nothing agreed gave %+v", got)
+	}
+	all := QueryExtendedNegotiation{RelationalQueries: true, CombinedDateTime: true, FuzzyNames: true,
+		TimezoneAdjustment: true, EnhancedConversion: true, EmptyValueMatching: true, MultipleValueMatching: true}
+	got := all.MatchingOptions()
+	if !got.CombinedDateTime || !got.FuzzyNames || !got.TimezoneAdjustment || !got.MultipleValueMatching {
+		t.Errorf("everything agreed gave %+v", got)
+	}
+	if got.Skip != nil || got.Literal != nil || got.CombineDateTime != nil || got.AnswerCharacterSet != nil {
+		t.Error("MatchingOptions set a field negotiation does not decide")
+	}
+}
+
 // negotiationRecorder records the agreed negotiation each C-FIND brings.
 type negotiationRecorder struct {
 	BaseHandler

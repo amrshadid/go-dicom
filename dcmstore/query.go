@@ -10,6 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/matching"
+	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -184,13 +185,43 @@ func QueryLevel(query *dataset.Dataset) (Level, error) {
 // treated as unsupported optional keys — returned with a zero-length value, as
 // C.2.2.1.2 allows — rather than matched, since matching on an attribute that
 // was never indexed would silently return nothing.
+//
+// It matches as with nothing agreed by Extended Negotiation; QueryWith
+// applies what was.
 func (s *Store) Query(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
+	return s.QueryWith(ctx, query, QueryOptions{})
+}
+
+// QueryOptions say how Store.QueryWith reads a query.
+type QueryOptions struct {
+	// Negotiated is what the association the query came on agreed by SOP
+	// Class Extended Negotiation (PS3.4 C.5.1.1.1); the zero value is
+	// nothing, which is how Query matches. Combined datetime matching, fuzzy
+	// semantic matching of person names, timezone query adjustment and
+	// multiple value matching are applied as agreed, by package matching's
+	// rules (QueryExtendedNegotiation.MatchingOptions). Under multiple value
+	// matching, Modalities in Study CT\PT finds the studies holding both.
+	Negotiated network.QueryExtendedNegotiation
+}
+
+// QueryWith is Query, with what the association agreed applied.
+func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts QueryOptions) ([]*dataset.Dataset, error) {
+	return s.QueryMatching(ctx, query, opts.Negotiated.MatchingOptions())
+}
+
+// QueryMatching is Query with the matching options given: those a DICOMweb
+// search asks for with its parameters (fuzzymatching, multiplevaluematching),
+// which makes a Store a dicomweb.MatchingBackend. Skip is this store's own,
+// and is replaced.
+func (s *Store) QueryMatching(ctx context.Context, query *dataset.Dataset,
+	opts matching.Options) ([]*dataset.Dataset, error) {
+
 	level, err := QueryLevel(query)
 	if err != nil {
 		return nil, err
 	}
 
-	matched, id, err := s.match(ctx, query)
+	matched, id, err := s.match(ctx, query, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +244,7 @@ func (s *Store) MatchingInstances(ctx context.Context, query *dataset.Dataset) (
 
 // matchInstances returns the instances satisfying a query.
 func (s *Store) matchInstances(ctx context.Context, query *dataset.Dataset, _ Level) ([]*Instance, error) {
-	matched, _, err := s.match(ctx, query)
+	matched, _, err := s.match(ctx, query, matching.Options{})
 	return matched, err
 }
 
@@ -224,7 +255,10 @@ func (s *Store) matchInstances(ctx context.Context, query *dataset.Dataset, _ Le
 // instanceAttributes, so the archive answers a query as anything else built on
 // that package does. What is this store's is which keys it can match on:
 // skipUnindexed passes over the rest.
-func (s *Store) match(ctx context.Context, query *dataset.Dataset) ([]*Instance, *matching.Identifier, error) {
+//
+// opts are the matching the association agreed; Skip is this store's.
+func (s *Store) match(ctx context.Context, query *dataset.Dataset,
+	opts matching.Options) ([]*Instance, *matching.Identifier, error) {
 	if query == nil {
 		return nil, nil, fmt.Errorf("the query is nil")
 	}
@@ -243,7 +277,8 @@ func (s *Store) match(ctx context.Context, query *dataset.Dataset) ([]*Instance,
 
 	// The query's text is read in the character set the query declares, which
 	// need not be the one any instance arrived in.
-	id, err := matching.Compile(query, matching.Options{Skip: skipUnindexed})
+	opts.Skip = skipUnindexed
+	id, err := matching.Compile(query, opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -272,7 +307,8 @@ func (s *Store) match(ctx context.Context, query *dataset.Dataset) ([]*Instance,
 		}
 
 		if len(modalitiesWanted) > 0 &&
-			!studyHoldsAny(studyModalities[inst.value(tagStudyInstanceUID)], modalitiesWanted) {
+			!studyHolds(studyModalities[inst.value(tagStudyInstanceUID)], modalitiesWanted,
+				opts.MultipleValueMatching) {
 			continue
 		}
 		if id.Match(instanceAttributes{inst}) {
@@ -350,9 +386,18 @@ func skipUnindexed(parent tag.Tag, elem *dataelem.DataElement) bool {
 	return false
 }
 
-// studyHoldsAny reports whether any modality asked for, which may carry
-// wildcards, matches one the study holds.
-func studyHoldsAny(held map[string]bool, wanted []string) bool {
+// studyHolds reports whether the modalities asked for, which may carry
+// wildcards, match ones the study holds: any one of them, or with all, which
+// is multiple value matching (PS3.4 C.2.2.2.8), every one.
+func studyHolds(held map[string]bool, wanted []string, all bool) bool {
+	if all {
+		for _, want := range wanted {
+			if !studyHolds(held, []string{want}, false) {
+				return false
+			}
+		}
+		return true
+	}
 	for _, want := range wanted {
 		for modality := range held {
 			if matchValue(dataelem.CS, want, modality) {

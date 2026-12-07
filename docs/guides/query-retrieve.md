@@ -66,11 +66,11 @@ a query answers the same way over each.
 | Range | `20240101-20241231`, `2024-`, `-1200` | DA, TM and DT, both ends inclusive, either optional |
 | Sequence | one item of keys | a candidate with one item that meets every key of it |
 | Empty value | `""` (two quotation marks) | a candidate where the attribute is empty or absent |
-| Multiple values | `CT\MR` | a candidate matching any one value |
+| Multiple values | `CT\MR` | a candidate matching any one value; under negotiated multiple value matching, every one |
 
 Where the standard leaves the choice to the SCP: person names match in any
 case (`smith*` finds `SMITH^JOHN`), accents are kept (`Jerome` does not match
-`Jérôme`), there is no fuzzy matching, a date written `1997.04.24` is read as
+`Jérôme`) unless fuzzy matching was negotiated, a date written `1997.04.24` is read as
 `19970424`, and a candidate without the attribute matches only universal,
 `*` and `""`. The query and the candidate are each read in their own Specific
 Character Set. [CONFORMANCE.md §2.7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive)
@@ -123,7 +123,10 @@ defer server.Stop()
   TLS, timeouts). An unknown title is answered A801. The destination must
   answer to that title: the SCP calls it by it.
 - **`AnswerQueryRetrieveNegotiation`** agrees to the extended negotiation
-  behaviors the store supports: empty value and multiple value matching.
+  behaviors the store supports: combined date and time, fuzzy names,
+  timezone adjustment, empty value and multiple value matching. The handler
+  applies what each association agreed (`Store.QueryWith`); the fuzzy name
+  rules are in the [matching](../packages/matching.md) package documentation.
 - **`store.Query`** answers an identifier directly, without the network:
 
 ```go
@@ -312,8 +315,8 @@ queries with `FindWithSOPClass(ctx, network.ModalityWorklistInformationModelFind
 
 ## Limits and gotchas
 
-- **Relational queries and fuzzy name matching are not offered** by the
-  archive; extended negotiation for them is refused.
+- **Relational queries are not offered** by the archive; extended
+  negotiation for them is refused.
 - **A retrieval returns instances at any level**: a C-GET at STUDY level
   sends every instance of the matching studies.
 - **`qrscp` accepts Modality Worklist contexts but does not serve a

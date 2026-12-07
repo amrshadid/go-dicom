@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -212,16 +214,38 @@ const (
 	parameterLimit         = "limit"
 	parameterOffset        = "offset"
 	parameterFuzzyMatching = "fuzzymatching"
+	parameterEmptyValue    = "emptyvaluematching"
+	parameterMultipleValue = "multiplevaluematching"
 	parameterAccept        = "accept"
 	parameterCharset       = "charset"
 )
 
+// MatchingBackend is a Backend that matches as a search's parameters ask
+// (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6), by the rules of package matching:
+// fuzzymatching=true sets Options.FuzzyNames, multiplevaluematching=true
+// Options.MultipleValueMatching, and emptyvaluematching asks for the empty
+// value matching package matching applies to every query. A Server whose
+// backend is one searches through QueryMatching and answers those parameters
+// with no Warning; with any other Backend it searches through Query and adds
+// the Warning header each section prescribes for a server without it.
+// *dcmstore.Store is one.
+type MatchingBackend interface {
+	// QueryMatching answers a search as Query does, with the matching
+	// options the search asked for; every other field is the zero value.
+	QueryMatching(ctx context.Context, identifier *dataset.Dataset, opts matching.Options) ([]*dataset.Dataset, error)
+}
+
+// searchMatching is the matching a search asks for with its parameters
+// (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6).
+type searchMatching struct {
+	fuzzy, emptyValue, multipleValue bool
+}
+
 // identifier builds the C-FIND identifier of a search from its target and
-// its query parameters, with the results asked for and whether fuzzy
-// matching was.
-func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, bool, *requestError) {
+// its query parameters, with the results and the matching asked for.
+func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, searchMatching, *requestError) {
 	var page paging
-	fuzzy := false
+	var asked searchMatching
 	identifier := dataset.NewDataset()
 	_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
 
@@ -259,7 +283,7 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 			n, err := strconv.Atoi(value[len(value)-1])
 			// A limit of 0 would ask for nothing, which no client means.
 			if err != nil || n < 0 || (name == parameterLimit && n == 0) {
-				return nil, page, false, refuse(http.StatusBadRequest,
+				return nil, page, asked, refuse(http.StatusBadRequest,
 					"%s=%s is not a number of results", name, value[len(value)-1])
 			}
 			if name == parameterLimit {
@@ -267,36 +291,45 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 			} else {
 				page.offset = n
 			}
-		case parameterFuzzyMatching:
+		case parameterFuzzyMatching, parameterEmptyValue, parameterMultipleValue:
+			var on bool
 			switch strings.ToLower(value[len(value)-1]) {
 			case "true":
-				fuzzy = true
+				on = true
 			case "false":
 			default:
-				return nil, page, false, refuse(http.StatusBadRequest,
-					"fuzzymatching=%s is neither true nor false", value[len(value)-1])
+				return nil, page, asked, refuse(http.StatusBadRequest,
+					"%s=%s is neither true nor false", name, value[len(value)-1])
+			}
+			switch name {
+			case parameterFuzzyMatching:
+				asked.fuzzy = on
+			case parameterEmptyValue:
+				asked.emptyValue = on
+			default:
+				asked.multipleValue = on
 			}
 		case parameterAccept:
 			// Read with the Accept header, by jsonContentType.
 		case parameterCharset:
 			if !strings.EqualFold(value[len(value)-1], "utf-8") {
-				return nil, page, false, refuse(http.StatusNotAcceptable,
+				return nil, page, asked, refuse(http.StatusNotAcceptable,
 					"search results are UTF-8; the request asks for %s", value[len(value)-1])
 			}
 		default:
 			path, err := attributePath(name)
 			if err != nil {
-				return nil, page, false, err
+				return nil, page, asked, err
 			}
 			key := attributeKey(path)
 			if given[key] {
-				return nil, page, false, refuse(http.StatusBadRequest,
+				return nil, page, asked, refuse(http.StatusBadRequest,
 					"%s is given more than once, or by the path", name)
 			}
 			given[key] = true
 			matched, err := matchValue(name, path, value)
 			if err != nil {
-				return nil, page, false, err
+				return nil, page, asked, err
 			}
 			setAttribute(identifier, path, matched)
 		}
@@ -319,14 +352,14 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 		}
 		path, err := attributePath(field)
 		if err != nil {
-			return nil, page, false, err
+			return nil, page, asked, err
 		}
 		setAttribute(identifier, path, "")
 	}
 	for _, t := range t.returned() {
 		setAttribute(identifier, []tag.Tag{t}, "")
 	}
-	return identifier, page, fuzzy, nil
+	return identifier, page, asked, nil
 }
 
 // attributePath reads an attribute as a search names it: a keyword or a tag
@@ -457,13 +490,22 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
-	identifier, page, fuzzy, refused := target.identifier(values)
+	identifier, page, asked, refused := target.identifier(values)
 	if refused != nil {
 		s.fail(w, refused)
 		return
 	}
 
-	matches, err := s.backend.Query(r.Context(), identifier)
+	var matches []*dataset.Dataset
+	matcher, applies := s.backend.(MatchingBackend)
+	if applies {
+		matches, err = matcher.QueryMatching(r.Context(), identifier, matching.Options{
+			FuzzyNames:            asked.fuzzy,
+			MultipleValueMatching: asked.multipleValue,
+		})
+	} else {
+		matches, err = s.backend.Query(r.Context(), identifier)
+	}
 	if err != nil {
 		if r.Context().Err() != nil {
 			// The client has gone, and there is nobody to answer.
@@ -501,11 +543,21 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		return
 	}
 
-	if fuzzy {
-		// PS3.18 10.6.1.2.2: a server without fuzzy matching matches
-		// literally and says so.
-		w.Header().Set("Warning", `299 `+warningAgent(r)+
-			` "The fuzzymatching parameter is not supported. Only literal matching has been performed."`)
+	if !applies {
+		// PS3.18 8.3.4.2, 8.3.4.5 and 8.3.4.6: a server without the matching
+		// asked for searches without it and says so.
+		if asked.fuzzy {
+			w.Header().Add("Warning", `299 `+warningAgent(r)+
+				` "The fuzzymatching parameter is not supported. Only literal matching has been performed."`)
+		}
+		if asked.emptyValue {
+			w.Header().Add("Warning", `299 `+warningAgent(r)+
+				` "The emptyvaluematching parameter is not supported. Empty Value Matching has not been performed."`)
+		}
+		if asked.multipleValue {
+			w.Header().Add("Warning", `299 `+warningAgent(r)+
+				` "The multiplevaluematching parameter is not supported. Multiple Value Matching has not been performed."`)
+		}
 	}
 	if len(results) == 0 {
 		// No match is a success with nothing in it (PS3.18 10.6.3.2).

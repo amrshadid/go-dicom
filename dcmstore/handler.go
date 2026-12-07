@@ -17,13 +17,15 @@ import (
 var storeLogger = network.DefaultLogger
 
 // QueryNegotiation returns what a Store's matching does of the C-FIND behaviors
-// SOP Class Extended Negotiation names (PS3.4 C.5.1.1), for an SCP to agree
-// to with network.AnswerQueryRetrieveNegotiation: empty value matching and
-// multiple value matching. Relational queries are refused, combined datetime
-// matching is not applied, and names are not matched fuzzily, so none of
-// those is agreed to.
+// SOP Class Extended Negotiation names (PS3.4 C.5.1.1.1), for an SCP to agree
+// to with network.AnswerQueryRetrieveNegotiation: combined datetime matching,
+// fuzzy semantic matching of person names, timezone query adjustment, empty
+// value matching and multiple value matching. The Handler applies what was
+// agreed on each association to its queries (Store.QueryWith). Relational
+// queries and the enhanced multi-frame view are not agreed to.
 func QueryNegotiation() network.QueryExtendedNegotiation {
-	return network.QueryExtendedNegotiation{EmptyValueMatching: true, MultipleValueMatching: true}
+	return network.QueryExtendedNegotiation{CombinedDateTime: true, FuzzyNames: true, TimezoneAdjustment: true,
+		EmptyValueMatching: true, MultipleValueMatching: true}
 }
 
 // Handler serves Verification, Storage and Query/Retrieve over a Store.
@@ -166,8 +168,11 @@ func (h *Handler) commitment(ref network.SOPInstanceReference) (uint16, bool) {
 }
 
 // HandleCFind matches a query against the store.
+//
+// The matching the association agreed by Extended Negotiation, which arrives
+// in req.ExtendedNegotiation, is applied: see QueryNegotiation.
 func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([]*network.CFindResponse, error) {
-	matches, err := h.store.Query(ctx, req.DataSet)
+	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-FIND could not be answered: %v", err)
 		return []*network.CFindResponse{{
@@ -196,7 +201,7 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	out chan<- *network.CFindResponse) error {
 
-	matches, err := h.store.Query(ctx, req.DataSet)
+	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
 	if err != nil {
 		return err
 	}
@@ -214,6 +219,11 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 		}
 	}
 	return nil
+}
+
+// findOptions are the options of a C-FIND: what its association agreed.
+func findOptions(req *network.CFindRequest) QueryOptions {
+	return QueryOptions{Negotiated: network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)}
 }
 
 // HandleCGet resolves a retrieval to the instances to send back.
