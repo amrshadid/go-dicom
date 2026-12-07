@@ -191,6 +191,12 @@ func (ds *Dataset) PixelArray() (interface{}, error) {
 		return nil, err
 	}
 
+	if info.BitsAllocated != 1 {
+		if err := checkFramesHeld(pixelBytes, info); err != nil {
+			return nil, err
+		}
+	}
+
 	// Parse based on bit depth
 	switch info.BitsAllocated {
 	case 1:
@@ -504,6 +510,22 @@ func parsePixelData1Bit(data []byte, info *PixelDataInfo) ([][][]uint8, error) {
 		}
 	}
 	return out, nil
+}
+
+// checkFramesHeld reports an error when data cannot hold the frames the header
+// declares, before the list of frames is made: Number of Frames is the file's
+// claim, and a count of a billion would otherwise be a 24 GB allocation for
+// data of a few bytes (a larger one, a panic). Rows, Columns, Samples per
+// Pixel and Bits Allocated give the size of a frame, as BytesPerFrame.
+func checkFramesHeld(data []byte, info *PixelDataInfo) error {
+	if info.BytesPerFrame <= 0 {
+		return fmt.Errorf("pixel data describes frames of no size: %d rows, %d columns, %d sample(s) of %d bits",
+			info.Rows, info.Columns, info.SamplesPerPixel, info.BitsAllocated)
+	}
+	if len(data)/info.BytesPerFrame < info.NumberOfFrames {
+		return fmt.Errorf("pixel data holds %d bytes, fewer than %d frames of %d bytes", len(data), info.NumberOfFrames, info.BytesPerFrame)
+	}
+	return nil
 }
 
 func parsePixelData8Bit(data []byte, info *PixelDataInfo) ([][][]uint8, error) {

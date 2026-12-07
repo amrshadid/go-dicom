@@ -10,14 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/multiframe"
-	"github.com/amrshadid/go-dicom/tag"
 )
-
-// maxFuzzFrames is the most frames a data set may declare for the conversion
-// fuzz targets to run on it. Each image ToClassic makes holds a copy of the
-// instance's attributes, so a count of millions with a few bytes of pixels
-// for each is a request for gigabytes that a fuzz run is not to be killed by.
-const maxFuzzFrames = 256
 
 // fuzzFile writes ds as a Part 10 file, for a seed.
 func fuzzFile(f *testing.F, ds *dataset.Dataset) []byte {
@@ -39,11 +32,7 @@ func fuzzDataset(data []byte) (*dataset.Dataset, bool) {
 	if err != nil || df == nil {
 		return nil, false
 	}
-	ds := df.GetDataset()
-	if n, ok := ds.Uint(tag.New(0x0028, 0x0008)); ok && n > maxFuzzFrames {
-		return nil, false
-	}
-	return ds, true
+	return df.GetDataset(), true
 }
 
 // FuzzToClassic fuzzes the conversion of an enhanced multi-frame image into

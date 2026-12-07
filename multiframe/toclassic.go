@@ -108,11 +108,44 @@ func newClassicConverter(src *dataset.Dataset, opts Options) (*classicConverter,
 	if g := src.Items(tagSharedGroups); len(g) > 0 {
 		c.shared = g[0]
 	}
-	c.per = src.Items(tagPerFrameGroups)
+	if per := src.Items(tagPerFrameGroups); len(per) > 0 { // an empty sequence holds no frame's groups
+		c.per = per
+	}
 	if len(c.per) != 0 && len(c.per) != c.n {
 		return nil, fmt.Errorf("multiframe: Per-Frame Functional Groups Sequence has %d items for %d frames", len(c.per), c.n)
 	}
+	if err := c.checkWork(); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// maxConvertedElements is the most data elements ToClassic is to copy into the
+// images it makes, counted as the elements each image holds times the number
+// of images. Every image repeats the instance's top-level attributes and the
+// Functional Group Macros, so what the conversion costs grows with Number of
+// Frames, not with the size of the file: a 200 kB file of one-sample frames
+// declaring a hundred thousand of them took 3.4 GB, some 750 bytes for each
+// attribute copied. A million elements is under a gigabyte; a 5000 frame MR
+// of 200 attributes is that many.
+const maxConvertedElements = 1_000_000
+
+// checkWork refuses an instance whose images would repeat more attributes than
+// maxConvertedElements. The frames the Pixel Data cannot hold are refused by
+// splitPixels.
+func (c *classicConverter) checkWork() error {
+	perImage := c.src.Length()
+	if c.shared != nil {
+		perImage += c.shared.Length()
+	}
+	if len(c.per) > 0 {
+		perImage += c.per[0].Length()
+	}
+	if perImage > 0 && c.n > maxConvertedElements/perImage {
+		return fmt.Errorf("multiframe: Number of Frames is %d, and %d attributes for each image is more than the %d attributes the conversion copies",
+			c.n, perImage, maxConvertedElements)
+	}
+	return nil
 }
 
 func (c *classicConverter) convert() (*Classic, error) {
@@ -145,7 +178,7 @@ func (c *classicConverter) splitPixels() error {
 		return fmt.Errorf("multiframe: %w", err)
 	}
 	size := info.BytesPerFrame
-	if size <= 0 || len(b) < size*c.n {
+	if size <= 0 || len(b)/size < c.n {
 		return fmt.Errorf("multiframe: pixel data is %d bytes, fewer than %d frames of %d", len(b), c.n, size)
 	}
 	for f := 0; f < c.n; f++ {
