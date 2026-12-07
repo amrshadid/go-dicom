@@ -22,7 +22,8 @@ import (
 //
 // The Pixel Data has to be native: encapsulated frames are refused, as
 // RedactPixelRegions refuses them. A bit outside the samples, or no bit, is
-// an error, and the data set is as it was.
+// an error, and the data set is as it was; so is a Bits Allocated that is not
+// a multiple of 8, whose samples do not start on a byte.
 func (ds *Dataset) ClearPixelBits(bits ...int) error {
 	if len(bits) == 0 {
 		return fmt.Errorf("clear bits: no bit given")
@@ -30,6 +31,12 @@ func (ds *Dataset) ClearPixelBits(bits ...int) error {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return fmt.Errorf("clear bits: %w", err)
+	}
+	// The bits are cleared through a mask of one byte per byte of a sample.
+	// A sample that is not a whole number of bytes (Bits Allocated 1, or a
+	// packed 12) has no such mask, and a bit in it would index past one.
+	if info.BitsAllocated <= 0 || info.BitsAllocated%8 != 0 {
+		return fmt.Errorf("clear bits: Bits Allocated %d is not a whole number of bytes", info.BitsAllocated)
 	}
 	width := info.BitsAllocated / 8
 	mask := make([]byte, width)

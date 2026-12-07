@@ -387,3 +387,33 @@ func TestBasicLeavesPixelsAloneWhenNoOverlayIsEmbedded(t *testing.T) {
 		}
 	}
 }
+
+// An overlay embedded in a 12-bit sample (Bits Allocated 12, Bits Stored 8,
+// Overlay Bit Position 10) is in bits that cannot be cleared a byte at a time.
+// Anonymize must not panic, and must not let the overlay through either: it
+// returns the error.
+func TestBasicRefusesAnEmbeddedOverlayItCannotClear(t *testing.T) {
+	ds, _ := embeddedOverlayImage(t)
+	for element, v := range map[uint16]uint16{0x0100: 12, 0x0101: 8, 0x0102: 7} {
+		ds.Remove(tag.New(0x0028, element))
+		if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, element), dataelem.US, usBytes(v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds.Remove(tag.New(0x6000, 0x0102))
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x6000, 0x0102), dataelem.US, usBytes(10))); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("Anonymize panicked: %v", r)
+			}
+		}()
+		err = anonymize.NewAnonymizer(anonymize.BasicProfile).Anonymize(ds)
+	}()
+	if err == nil {
+		t.Fatal("Anonymize returned no error for an embedded overlay it could not clear")
+	}
+}
