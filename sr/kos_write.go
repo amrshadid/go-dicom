@@ -216,10 +216,7 @@ func (k *KeyObjectSelection) ToDataset(sources []*dataset.Dataset, opts KeyObjec
 	if err := WriteContentTree(ds, root); err != nil {
 		return nil, err
 	}
-	template := dataset.NewDataset()
-	_ = template.Add(dataelem.NewDataElement(tagMappingResource, dataelem.CS, "DCMR"))
-	_ = template.Add(dataelem.NewDataElement(tagTemplateIdentifier, dataelem.CS, "2010"))
-	if err := ds.SetSequence(tagTemplateSequence, template); err != nil {
+	if err := SetContentTemplate(ds, "DCMR", "2010"); err != nil {
 		return nil, err
 	}
 	if err := ds.SetSequence(tagEvidenceSequence, hierarchicalItems(evidence)...); err != nil {
