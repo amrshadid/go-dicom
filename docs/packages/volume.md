@@ -17,6 +17,7 @@ Enhanced CT, Enhanced MR and Legacy Converted multi-frame images.
 | Name | What it is for |
 |---|---|
 | [`Assemble`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Assemble) | Order a series' data sets into a stack, or refuse it. |
+| [`PlaneOf`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#PlaneOf), [`Plane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Plane) | The position, orientation, pixel spacing and size of one image or one frame of an enhanced image, read as `Assemble` reads them, for code that places one plane without assembling the stack. |
 | [`Volume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume) | Rows, columns, pixel spacing, orientation, normal, slice spacing, frames, padding. |
 | [`Frame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Frame) | One slice: which data set, which frame in it, position, offset along the normal. |
 | [`Volume.ReadFrame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume.ReadFrame) | A slice's pixels in stack order, through a read function you give. |
