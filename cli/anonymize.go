@@ -33,6 +33,8 @@ type AnonymizeCommand struct {
 	keyFile       string
 	pseudonymize  string
 	redact        redaction
+	keepJPEGText  bool
+	requireClean  bool
 	detect        bool
 	allowBurnedIn bool
 	help          bool
@@ -110,6 +112,8 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed: at least 16 bytes, raw or as hex")
 	fs.StringVar(&ac.pseudonymize, "pseudonymize", "", "Write keyed pseudonyms for id, name, accession, study-id (a list; needs -key-file)")
 	fs.Var(&ac.redact, "redact", "Fill the rectangle x,y,width,height with black in every frame (repeatable), or auto for what a detector finds")
+	fs.BoolVar(&ac.keepJPEGText, "keep-jpeg-text", false, "Leave the comment and application segments of JPEG, JPEG 2000, HTJ2K and JPEG XL pixel data in the output")
+	fs.BoolVar(&ac.requireClean, "require-text-clean", false, "Skip a file whose pixel data is in a syntax searched for no text (video) instead of writing it with a warning")
 	fs.BoolVar(&ac.detect, "detect", false, "Print the regions in which a detector finds text in one file, and write nothing")
 	fs.BoolVar(&ac.allowBurnedIn, "allow-burned-in", false, "Write images that may hold burned-in text without -redact")
 }
@@ -137,6 +141,9 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 	}
 	if len(positional) != 2 {
 		return fmt.Errorf("anonymize: expected an input and an output\nRun 'go-dicom anonymize -h' for usage")
+	}
+	if ac.keepJPEGText && ac.requireClean {
+		return fmt.Errorf("anonymize: -keep-jpeg-text leaves the text in, and -require-text-clean asks for none; give one")
 	}
 	options, err := anonymizeOptions(ac.profile)
 	if err != nil {
@@ -370,6 +377,12 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 		}
 	}
 
+	if !ac.keepJPEGText {
+		if err := ac.removeJPEGText(ds, df, source, input); err != nil {
+			return err
+		}
+	}
+
 	if err := anonymizer.Anonymize(ds); err != nil {
 		return err
 	}
@@ -396,6 +409,36 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 		MediaStorageSOPInstanceUID: instance,
 		TransferSyntaxUID:          syntax,
 	}, ds, filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian, Preserve: true})
+}
+
+// removeJPEGText takes the comment and application segments of JPEG, the COM
+// segments of JPEG 2000 and HTJ2K, and the metadata boxes of JPEG XL out of
+// the pixel data, without decoding it, as the pixel data is read: from the
+// file when the data set does not hold it. Pixel data in a syntax whose
+// segments are not searched (video) is said so on the standard error, and
+// written; with -require-text-clean the file is skipped instead.
+func (ac *AnonymizeCommand) removeJPEGText(ds *dataset.Dataset, df *filereader.DICOMFile, source io.ReaderAt, input string) error {
+	var err error
+	if source != nil {
+		var frames *filereader.FrameReader
+		if frames, err = df.FrameReader(source); err == nil {
+			_, err = anonymize.RemoveJPEGTextFrom(ds, frames)
+		} else if _, notSearched := anonymize.RemoveJPEGText(ds); errors.Is(notSearched, anonymize.ErrJPEGSegmentsNotSearched) {
+			// Video has no frames to read one at a time, and is the
+			// syntax that is not searched: say that, not the reader's refusal.
+			err = notSearched
+		}
+	} else {
+		_, err = anonymize.RemoveJPEGText(ds)
+	}
+	if !errors.Is(err, anonymize.ErrJPEGSegmentsNotSearched) {
+		return err
+	}
+	if ac.requireClean {
+		return skipError(fmt.Sprintf("%v; -require-text-clean skips it", err))
+	}
+	fmt.Fprintf(os.Stderr, "warning: %s: %v; written with its pixel data as it is\n", input, err)
+	return nil
 }
 
 // readForAnonymizing reads the input as read asks. It returns the source the
@@ -582,6 +625,16 @@ OPTIONS:
                      the file is not written.
   -detect            Print those regions for one file, as -redact takes
                      them, and write nothing: go-dicom anonymize -detect x.dcm
+  -keep-jpeg-text    Leave the text in the pixel data. By default the comment
+                     and application segments of JPEG, the COM segments of
+                     JPEG 2000 and HTJ2K and the metadata boxes of JPEG XL
+                     are cut out without decoding, so the samples are the
+                     same. A syntax not searched for it (video) is named on
+                     the standard error and written as it is.
+  -require-text-clean
+                     Skip a file whose pixel data is in a syntax not searched
+                     for text, instead of writing it. Not with
+                     -keep-jpeg-text.
   -allow-burned-in   Write images that may hold burned-in text as they are.
   -h, -help          Show this help message
 

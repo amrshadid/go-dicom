@@ -200,8 +200,37 @@ type TilePart struct {
 	Headers []byte
 }
 
+// Comment is a COM segment (ISO/IEC 15444-1 A.9.2) of a codestream, found
+// where it lies so that a caller can take it out without decoding anything.
+// Offsets are into the codestream the parse was given, or into the one inside
+// its JP2 container when it had one.
+type Comment struct {
+	// Offset is where the segment begins, at the first byte of its marker.
+	Offset int
+	// Length is the segment's size in bytes, the marker and Lcom included.
+	Length int
+	// TilePart is the offset of the SOT marker of the tile-part whose header
+	// holds the segment, or -1 for the main header. The tile-part's Psot is
+	// the four bytes at TilePart+6.
+	TilePart int
+}
+
 // Codestream is a parsed main header plus the tile-parts that follow it.
 type Codestream struct {
+	// Comments are the COM segments of the main header and of every
+	// tile-part header, in file order.
+	Comments []Comment
+	// LengthIndex is set when the codestream has a TLM, PLM or PLT segment:
+	// markers that index the lengths of tile-parts or packets, which a
+	// change to a tile-part's length would leave wrong.
+	LengthIndex bool
+	// InJP2 is set when the codestream was inside a JP2 container; the
+	// container's own boxes were not read.
+	InJP2 bool
+	// End is the offset just after the EOC marker, or the length of the
+	// data when it has none. Bytes from End on are not part of the image.
+	End int
+
 	// The image on the reference grid (Annex A.5.1). Width and Height are the
 	// image's own size, XOffset and YOffset its origin on the grid.
 	Width, Height   uint32
@@ -377,10 +406,12 @@ func (e *ErrUnsupported) Error() string {
 // that remain before it is used, so a truncated or hostile file is an error
 // rather than a panic or an allocation.
 func ParseCodestream(data []byte) (*Codestream, error) {
+	inJP2 := false
 	if box, err := codestreamFromJP2(data); err != nil {
 		return nil, err
 	} else if box != nil {
 		data = box
+		inJP2 = true
 	}
 
 	if len(data) < 4 || be16(data) != markerSOC {
@@ -398,6 +429,7 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 		TileROIShift:        map[TileComponentKey]int{},
 
 		TileProgressionChanges: map[int][]ProgressionChange{},
+		InJP2:                  inJP2,
 	}
 	pos := 2
 	seenSIZ, seenCOD, seenQCD := false, false, false
@@ -408,6 +440,7 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 
 		switch marker {
 		case markerEOC:
+			c.End = pos
 			return c, validate(c, seenSIZ, seenCOD, seenQCD)
 
 		case markerSOD:
@@ -453,6 +486,12 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 		case markerQCC:
 			err = parseQCC(c, segment)
 		case markerCOM, markerTLM, markerPLM, markerPLT, markerCRG, markerCPF:
+			switch marker {
+			case markerCOM:
+				c.Comments = append(c.Comments, Comment{Offset: pos - 2, Length: 2 + length, TilePart: -1})
+			case markerTLM, markerPLM, markerPLT:
+				c.LengthIndex = true
+			}
 			// Comments and length indexes say nothing about how to decode;
 			// skipping them is what the standard expects of a reader that does
 			// not use them. CPF names the Part 1 profile an HTJ2K codestream
@@ -488,6 +527,7 @@ func ParseCodestream(data []byte) (*Codestream, error) {
 		pos += length
 	}
 
+	c.End = len(data)
 	return c, validate(c, seenSIZ, seenCOD, seenQCD)
 }
 
@@ -1047,8 +1087,12 @@ func parseTilePart(c *Codestream, data []byte, pos int) (int, error) {
 			if changes, err = parsePOC(c, segment); err == nil {
 				c.TileProgressionChanges[tile] = append(c.TileProgressionChanges[tile], changes...)
 			}
-		case markerCOM, markerPLT:
+		case markerCOM:
 			// Nothing to decode.
+			c.Comments = append(c.Comments, Comment{Offset: cursor, Length: 2 + length, TilePart: start})
+		case markerPLT:
+			// Nothing to decode.
+			c.LengthIndex = true
 		default:
 			err = fmt.Errorf("jpeg2000: unexpected marker %04X in tile-part %d", marker, tile)
 		}

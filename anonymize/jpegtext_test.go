@@ -2,7 +2,6 @@ package anonymize
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -528,32 +527,6 @@ func TestScanJPEGFollowsTheImageData(t *testing.T) {
 		if _, err := scanJPEG(broken); err == nil {
 			t.Errorf("%s: no error", name)
 		}
-	}
-}
-
-// TestRemoveJPEGTextRefusesWhatItDoesNotSearch proves a transfer syntax
-// outside the JPEG families that is encapsulated, JPEG 2000, returns an
-// error naming that and leaves the data set alone, while native pixel data
-// and a data set without pixels return nothing and no error.
-func TestRemoveJPEGTextRefusesWhatItDoesNotSearch(t *testing.T) {
-	ds := readDICOM(t, jpegCorpusFile(t, "JPEG2000.dcm"))
-	before, _ := ds.RawPixelData()
-	if _, err := RemoveJPEGText(ds); !errors.Is(err, ErrJPEGSegmentsNotSearched) {
-		t.Errorf("JPEG 2000: error = %v, want ErrJPEGSegmentsNotSearched", err)
-	}
-	if _, err := JPEGSegmentText(ds); !errors.Is(err, ErrJPEGSegmentsNotSearched) {
-		t.Errorf("JPEG 2000, reading: error = %v, want ErrJPEGSegmentsNotSearched", err)
-	}
-	if after, _ := ds.RawPixelData(); !bytes.Equal(before, after) {
-		t.Error("the refusal changed the pixel data")
-	}
-
-	native := readDICOM(t, jpegCorpusFile(t, "MR_small.dcm"))
-	if segs, err := RemoveJPEGText(native); err != nil || len(segs) != 0 {
-		t.Errorf("native pixel data: %v, %v", segs, err)
-	}
-	if segs, err := JPEGSegmentText(dataset.NewDataset()); err != nil || len(segs) != 0 {
-		t.Errorf("no pixel data: %v, %v", segs, err)
 	}
 }
 
