@@ -109,8 +109,8 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 - A peer that proposes extended negotiation gets relational queries and
   retrieval, combined date and time, fuzzy names, timezone adjustment, empty
   value and multiple value matching agreed, and each applied on that
-  association. A query at a level its model lacks (PATIENT on Study Root) is
-  answered A900; under relational queries a key below the query level comes
+  association. A query or retrieval at a level its model lacks (PATIENT on
+  Study Root) is answered A900; under relational queries a key below the query level comes
   back with no value. The DICOMweb side applies `fuzzymatching`,
   `emptyvaluematching` and `multiplevaluematching`.
 - Storage Commitment is answered on the same association; an instance is

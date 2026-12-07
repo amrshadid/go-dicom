@@ -127,8 +127,9 @@ defer server.Stop()
   date and time, fuzzy names, timezone adjustment, empty value and multiple
   value matching. The handler applies what each association agreed
   (`Store.QueryWith`); the fuzzy name rules are in the
-  [matching](../packages/matching.md) package documentation. A query at a
-  level its model lacks, such as PATIENT on Study Root, is answered A900.
+  [matching](../packages/matching.md) package documentation. A query or
+  retrieval at a level its model lacks, such as PATIENT on Study Root, is
+  answered A900.
   Under relational queries a key of a level below the query level is matched
   and returned with no value.
 - **`store.Query`** answers an identifier directly, without the network:

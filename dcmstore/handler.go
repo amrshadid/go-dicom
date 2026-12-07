@@ -242,7 +242,7 @@ func findOptions(req *network.CFindRequest) QueryOptions {
 
 // HandleCGet resolves a retrieval to the instances to send back.
 func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*network.CGetResponse, error) {
-	instances, err := h.loadMatching(ctx, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-GET could not be answered: %v", err)
 		return &network.CGetResponse{
@@ -262,7 +262,7 @@ func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*ne
 
 // CountCGetMatches reports how many instances a C-GET will transfer.
 func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest) (int, error) {
-	matched, err := h.store.MatchingInstances(ctx, req.DataSet)
+	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
@@ -275,12 +275,12 @@ func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest
 // otherwise be held in memory in full before the first was sent.
 func (h *Handler) StreamCGet(ctx context.Context, req *network.CGetRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
 }
 
 // HandleCMove resolves a move to the instances to send to the destination.
 func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*network.CMoveResponse, error) {
-	instances, err := h.loadMatching(ctx, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-MOVE could not be answered: %v", err)
 		return &network.CMoveResponse{
@@ -300,7 +300,7 @@ func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*
 
 // CountCMoveMatches reports how many instances a C-MOVE will transfer.
 func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveRequest) (int, error) {
-	matched, err := h.store.MatchingInstances(ctx, req.DataSet)
+	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
@@ -310,12 +310,31 @@ func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveReque
 // StreamCMove sends each matching instance as it is read off disk.
 func (h *Handler) StreamCMove(ctx context.Context, req *network.CMoveRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
 }
 
-// loadMatching reads every instance a query matches.
-func (h *Handler) loadMatching(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
-	matched, err := h.store.MatchingInstances(ctx, query)
+// retrieval returns the instances a C-MOVE or C-GET of a SOP class names.
+//
+// A level the model of the class does not have, such as PATIENT in Study
+// Root, is refused with a *matching.HierarchyError, which is A900, as a
+// C-FIND is. Nothing else of the hierarchy is enforced: a retrieval by the
+// unique key of its level alone is relational retrieval (RetrieveNegotiation),
+// and one with other keys is matched as it always was. A class whose model
+// ModelOf does not know is not checked.
+func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*Instance, error) {
+	if model, ok := matching.ModelOf(sopClass); ok && query != nil {
+		// Read as a relational query: that checks the level and nothing else.
+		if _, err := matching.Plan(query, matching.QueryModel{Model: model, Relational: true},
+			matching.OperationFind); err != nil {
+			return nil, err
+		}
+	}
+	return h.store.MatchingInstances(ctx, query)
+}
+
+// loadMatching reads every instance a retrieval names.
+func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*dataset.Dataset, error) {
+	matched, err := h.retrieval(ctx, sopClass, query)
 	if err != nil {
 		return nil, err
 	}
@@ -336,10 +355,10 @@ func (h *Handler) loadMatching(ctx context.Context, query *dataset.Dataset) ([]*
 }
 
 // streamInstances reads and sends matching instances one at a time.
-func (h *Handler) streamInstances(ctx context.Context, query *dataset.Dataset,
+func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *dataset.Dataset,
 	out chan<- *dataset.Dataset) error {
 
-	matched, err := h.store.MatchingInstances(ctx, query)
+	matched, err := h.retrieval(ctx, sopClass, query)
 	if err != nil {
 		return err
 	}
