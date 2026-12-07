@@ -423,10 +423,12 @@ func (ac *AnonymizeCommand) removeJPEGText(ds *dataset.Dataset, df *filereader.D
 		var frames *filereader.FrameReader
 		if frames, err = df.FrameReader(source); err == nil {
 			_, err = anonymize.RemoveJPEGTextFrom(ds, frames)
-		} else if _, notSearched := anonymize.RemoveJPEGText(ds); errors.Is(notSearched, anonymize.ErrJPEGSegmentsNotSearched) {
-			// Video has no frames to read one at a time, and is the
-			// syntax that is not searched: say that, not the reader's refusal.
-			err = notSearched
+		} else {
+			// No frames to read one at a time: video, which is not
+			// searched, a data set with no pixel bytes to search, or pixel
+			// data that is not encapsulated. Ask for the answer that says
+			// which, not the reader's refusal.
+			_, err = anonymize.RemoveJPEGText(ds)
 		}
 	} else {
 		_, err = anonymize.RemoveJPEGText(ds)
