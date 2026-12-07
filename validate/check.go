@@ -180,10 +180,14 @@ func check(ds *dataset.Dataset, sopClass string, opts Options, spacedClass bool)
 	// the top level, for telling whether an optional module is there.
 	roots := make([][]*node, len(iod.Modules))
 	named := map[uint32]int{}
+	mandatory := map[uint32]bool{} // named by a Mandatory module
 	for i, use := range iod.Modules {
 		roots[i] = tree(use.Table)
 		for t := range topLevelTags(roots[i]) {
 			named[t]++
+			if use.Usage == Mandatory {
+				mandatory[t] = true
+			}
 		}
 	}
 	for i, use := range iod.Modules {
@@ -200,7 +204,7 @@ func check(ds *dataset.Dataset, sopClass string, opts Options, spacedClass bool)
 			}
 			others[t] = n
 		}
-		c.module(ds, iod, use, roots[i], others)
+		c.module(ds, iod, use, roots[i], others, mandatory)
 	}
 	c.beyondTables(ds, named)
 	return c.report, nil
@@ -332,8 +336,9 @@ func topLevelTags(roots []*node) map[uint32]bool {
 }
 
 // module checks one module of the IOD. others are the top-level tags of the
-// IOD's other modules.
-func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots []*node, others map[uint32]int) {
+// IOD's other modules, and mandatory those a Mandatory module of it names.
+func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots []*node, others map[uint32]int,
+	mandatory map[uint32]bool) {
 	table := tables[use.Table]
 	ref := "PS3.3 " + iod.Section + " Table " + iod.Table
 
@@ -342,7 +347,14 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 	// Pixel Spacing is in the SC Image module as well as Image Plane, and
 	// taking it for Image Plane reported a secondary capture for lacking
 	// Image Position (Patient).
-	present, anyPresent, own := false, false, 0
+	//
+	// A module all of whose attributes others name too is there when one of
+	// them is, unless a Mandatory module names it: that module accounts for
+	// it. Enhanced General Equipment (PS3.3 C.7.5.2), a User Option of the
+	// Legacy Converted Enhanced IODs, names only what General Equipment
+	// (C.7.5.1, Mandatory) names, and taking its Manufacturer for it required
+	// a Device Serial Number of every such instance.
+	present, anyPresent, own, unaccounted := false, false, 0, false
 	for _, n := range roots {
 		if n.deeper {
 			continue
@@ -357,10 +369,13 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 			if !shared {
 				present = true
 			}
+			if n.row.Mask != 0 || !mandatory[n.row.Tag] {
+				unaccounted = true
+			}
 		}
 	}
 	if own == 0 {
-		present = anyPresent
+		present = unaccounted
 	}
 
 	switch use.Usage {
