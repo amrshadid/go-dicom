@@ -311,13 +311,13 @@ func createFromPicture(path string, patient *dataset.Dataset) (*created, error) 
 		if err != nil {
 			return nil, err
 		}
-		return &created{ds: ds, syntax: jpegBaselineSyntax, modality: "OT", what: "a Secondary Capture image from a JPEG", standalone: true}, nil
+		return &created{ds: ds, syntax: jpegBaselineSyntax, what: "a Secondary Capture image from a JPEG", standalone: true}, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
 		ds, err := capture.FromPNG(data, nil, opts)
 		if err != nil {
 			return nil, err
 		}
-		return &created{ds: ds, syntax: explicitLittleEndian, modality: "OT", what: "a Secondary Capture image from a PNG", standalone: true}, nil
+		return &created{ds: ds, syntax: explicitLittleEndian, what: "a Secondary Capture image from a PNG", standalone: true}, nil
 	}
 	return nil, errors.New("neither a PNG nor a JPEG")
 }
@@ -348,11 +348,7 @@ func createFromDocument(kind encapdoc.Kind, path, title, burnedIn, frameOfRefere
 	if err != nil {
 		return nil, err
 	}
-	modality := "DOC"
-	if kind == encapdoc.STL || kind == encapdoc.OBJ || kind == encapdoc.MTL {
-		modality = "M3D"
-	}
-	return &created{ds: ds, syntax: explicitLittleEndian, modality: modality, what: documentName(kind), standalone: true}, nil
+	return &created{ds: ds, syntax: explicitLittleEndian, what: documentName(kind), standalone: true}, nil
 }
 
 // documentName says what create made, for its report.
