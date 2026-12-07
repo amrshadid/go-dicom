@@ -29,19 +29,6 @@ import (
 // readiness, the ACR-NEMA person name form), and they are reported so the
 // counts can be followed.
 
-// dciodvfyBinary finds the verifier: GODICOM_DCIODVFY, or PATH.
-func dciodvfyBinary(t *testing.T) string {
-	t.Helper()
-	if p := os.Getenv("GODICOM_DCIODVFY"); p != "" {
-		return p
-	}
-	p, err := exec.LookPath("dciodvfy")
-	if err != nil {
-		t.Skip("dciodvfy is not installed (scripts/install-dicom3tools.sh), and GODICOM_DCIODVFY is not set")
-	}
-	return p
-}
-
 // parityFile is one file of the corpus: a name to report it by, which the
 // exceptions match, and where it is.
 type parityFile struct{ name, path string }
@@ -172,7 +159,7 @@ func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, kno
 		if strings.Contains(msg, "Information Object Not found") {
 			known = false
 		}
-		k := parityKey{dciodvfyPath(m[2]), class, strings.ToLower(m[1])}
+		k := parityKey{parityPath(m[2]), class, strings.ToLower(m[1])}
 		if _, ok := keys[k]; !ok {
 			keys[k] = msg
 		}
@@ -180,11 +167,11 @@ func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, kno
 	return keys, known
 }
 
-// dciodvfyPath turns "/ReferencedImageSequence(0008,1140)[1]/
+// parityPath turns "/ReferencedImageSequence(0008,1140)[1]/
 // ReferencedSOPInstanceUID(0008,1155)" into the path validate reports,
 // "(0008,1140)[1] (0008,1155)". The number dciodvfy gives after the last
 // attribute is of a value, not an item, and is dropped.
-func dciodvfyPath(p string) string {
+func parityPath(p string) string {
 	parts := dvComponent.FindAllStringSubmatch(p, -1)
 	var b strings.Builder
 	for i, c := range parts {
@@ -337,7 +324,7 @@ func TestValidateAgreesWithDciodvfy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("dicom3tools is not built on Windows")
 	}
-	bin := dciodvfyBinary(t)
+	bin := dciodvfyPath(t)
 	files, full := parityCorpus(t)
 	if full {
 		files = append(files, parityFile{"made/vr-violations.dcm", vrViolations(t)})
