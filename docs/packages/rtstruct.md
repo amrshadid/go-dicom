@@ -86,5 +86,9 @@ res, _ := s.ROIs[0].Rasterize(vol, rtstruct.RasterOptions{})
   (a pancreas ROI, and bones, skin and bowel of a pediatric CT) the Dice with
   rt-utils is 0.95 to 0.99 and the count here is 1 to 5 % lower: `cv2.fillPoly`
   fills the boundary pixels, a voxel here is in when its center is in the contour.
-  `export` asks for a regular stack; a series with unequal slice spacing is
-  refused with the gap named.
+  `export` makes pictures of any series that is one volume, a slice missing or
+  uneven spacing included (each contour is filled on its own slice; on a real CT
+  with gaps of 8, 36 and 63 mm the masks equal rt-utils' voxel for voxel). NIfTI
+  needs one distance between slices: a series without one is refused with the
+  distances named, and `-resample <mm>` writes the mask on slices that far apart
+  (nearest neighbor); nothing is resampled unless you ask.

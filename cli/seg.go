@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -105,7 +106,7 @@ DESCRIPTION:
           in a JSON file. The mask's affine must be the source series' grid,
           up to a permutation or flip of its axes: anything else is refused,
           as is a value in the mask the labels do not describe. Nothing is
-          resampled.
+          resampled, unless you give -resample.
 
 OPTIONS:
   -h, --help          Show help for this command
@@ -119,6 +120,10 @@ OPTIONS:
   -source <dir>       The source series, for a NIfTI on its grid
   -o <out>            For png a directory (default <file>-segment<N>), for nifti
                       a file (default <file>-segment<N>.nii)
+  -resample <mm>      For nifti on a source series whose slices are at unequal
+                      distances (a slice missing, spacing that changes): a NIfTI
+                      volume has one distance, so it is refused unless you ask for
+                      slices this many millimeters apart (nearest neighbor)
 
   create:
   -source <dir>       The source series (required): DICOM files of one series
@@ -131,6 +136,9 @@ OPTIONS:
   -deflate            Write Deflated Image Frame Compression (binary only)
   -keep-empty         Write the planes with no pixel set
   -tolerance <mm>     How far the mask's grid may be from the series' (default 0.01)
+  -resample           Take, for each slice of the series, the nearest voxel of the
+                      mask wherever its grid lies; needed when the series' slices are
+                      at unequal distances (nothing is resampled otherwise)
 
 LABELS FILE:
   {
@@ -329,6 +337,7 @@ func (sc *SegCommand) export(args []string) error {
 	format := fs.String("format", "", "")
 	source := fs.String("source", "", "")
 	outPath := fs.String("o", "", "")
+	resample := fs.Float64("resample", 0, "")
 	help := fs.Bool("h", false, "")
 	fs.BoolVar(help, "help", false, "")
 	positional, err := ParseArgs(fs, args)
@@ -372,7 +381,7 @@ func (sc *SegCommand) export(args []string) error {
 	if target == "" {
 		target = fmt.Sprintf("%s-segment%d.nii", base, *segment)
 	}
-	return sc.exportNifti(s, p, *segment, *source, target)
+	return sc.exportNifti(s, p, *segment, *source, target, *resample)
 }
 
 // frameMask is the plane of a frame for a segment as bytes: the stored value for
@@ -476,7 +485,7 @@ func loadSeries(dir string) ([]*dataset.Dataset, error) {
 	return out, nil
 }
 
-func (sc *SegCommand) exportNifti(s *seg.Segmentation, p *seg.Pixels, segment int, source, target string) error {
+func (sc *SegCommand) exportNifti(s *seg.Segmentation, p *seg.Pixels, segment int, source, target string, resample float64) error {
 	var dim [3]int
 	var affine [4][4]float64
 	var data []uint16
@@ -487,7 +496,10 @@ func (sc *SegCommand) exportNifti(s *seg.Segmentation, p *seg.Pixels, segment in
 		}
 		v, err := volume.Assemble(series, volume.Options{})
 		if err != nil {
-			return fmt.Errorf("seg export: the source series is not a regular stack: %v", err)
+			return fmt.Errorf("seg export: the source series is not one volume: %v", err)
+		}
+		if !v.Regular && resample == 0 {
+			return unevenRefusal("seg export", v)
 		}
 		if err := s.MapToSources(series, seg.Tolerance{}); err != nil {
 			return fmt.Errorf("seg export: %v", err)
@@ -507,6 +519,19 @@ func (sc *SegCommand) exportNifti(s *seg.Segmentation, p *seg.Pixels, segment in
 			for _, b := range plane {
 				data = append(data, uint16(b))
 			}
+		}
+		if resample != 0 {
+			to, err := regularGrid(v, resample)
+			if err != nil {
+				return fmt.Errorf("seg export: %v", err)
+			}
+			data, err = volume.Resample(g, data, to, volume.Nearest)
+			if err != nil {
+				return fmt.Errorf("seg export: %v", err)
+			}
+			g = to.Grid()
+			dim = [3]int{g.Columns, g.Rows, g.Slices}
+			affine = g.Affine
 		}
 	} else {
 		var err error
@@ -664,6 +689,7 @@ func (sc *SegCommand) create(args []string) error {
 	deflate := fs.Bool("deflate", false, "")
 	keepEmpty := fs.Bool("keep-empty", false, "")
 	tolerance := fs.Float64("tolerance", planemap.PositionTolerance, "")
+	resample := fs.Bool("resample", false, "")
 	help := fs.Bool("h", false, "")
 	fs.BoolVar(help, "help", false, "")
 	positional, err := ParseArgs(fs, args)
@@ -757,11 +783,27 @@ func (sc *SegCommand) create(args []string) error {
 	}
 	v, err := volume.Assemble(series, volume.Options{})
 	if err != nil {
-		return fmt.Errorf("seg create: the source series is not a regular stack: %v", err)
+		return fmt.Errorf("seg create: the source series is not one volume: %v", err)
 	}
-	onGrid, err := maskOnGrid(mask, v.Grid(), *tolerance)
-	if err != nil {
-		return fmt.Errorf("seg create: %s does not lie on the source series: %v", *maskPath, err)
+	var onGrid []float64
+	switch {
+	case *resample:
+		// Asked for: each slice of the series takes the nearest voxel of the
+		// mask, wherever the mask's own grid lies.
+		grid := volume.Grid{Columns: mask.Dim[0], Rows: mask.Dim[1], Slices: mask.Dim[2], Affine: mask.Affine}
+		onGrid, err = volume.Resample(grid, mask.Data, v, volume.Nearest)
+		if err != nil {
+			return fmt.Errorf("seg create: %v", err)
+		}
+	case !v.Regular:
+		return fmt.Errorf("seg create: the slices of the source series are at unequal distances (from %.4g to %.4g mm over %d slices), so the mask has no grid of the series to lie on. "+
+			"Nothing is resampled unless you ask: give -resample to take, for each slice of the series, the nearest voxel of the mask",
+			slices.Min(v.Intervals), slices.Max(v.Intervals), len(v.Frames))
+	default:
+		onGrid, err = maskOnGrid(mask, v.Grid(), *tolerance)
+		if err != nil {
+			return fmt.Errorf("seg create: %s does not lie on the source series: %v", *maskPath, err)
+		}
 	}
 
 	masks := map[int]seg.MaskVolume{}

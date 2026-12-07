@@ -80,12 +80,14 @@ func TestAssembleAcceptsAGantryTiltedStack(t *testing.T) {
 	}
 }
 
-// TestAssembleKeepsWhatIsIrregularRefused: a tilted stack whose slices are not
-// evenly spaced along the table, whose tilt differs between slices, or one of
-// whose slices leaves the line of the others, is still refused.
-func TestAssembleKeepsWhatIsIrregularRefused(t *testing.T) {
-	if _, err := volume.Assemble(tiltedSeries(t, 20, 0, 3, 6, 11), volume.Options{}); !volume.IsKind(err, volume.KindUnevenSpacing) && !volume.IsKind(err, volume.KindGap) {
-		t.Errorf("uneven spacing along the tilted axis: %v", err)
+// TestAssembleKeepsWhatIsNotOneVolumeRefused: a tilted stack whose tilt differs
+// between slices, or one of whose slices leaves the line of the others, is still
+// refused; one whose slices are at unequal distances along the table is one
+// volume, not a regular one.
+func TestAssembleKeepsWhatIsNotOneVolumeRefused(t *testing.T) {
+	uneven, err := volume.Assemble(tiltedSeries(t, 20, 0, 3, 6, 11), volume.Options{})
+	if err != nil || uneven.Regular || !uneven.Sheared || uneven.Spacing != 0 || len(uneven.Intervals) != 3 {
+		t.Errorf("uneven spacing along the tilted axis: %+v, %v", uneven, err)
 	}
 	mixed := tiltedSeries(t, 20, 0, 3, 6)
 	add(t, mixed[1], 0x0018, 0x1120, dataelem.DS, padded("10"))

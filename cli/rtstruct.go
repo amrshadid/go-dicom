@@ -19,6 +19,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/rtstruct"
+	"github.com/amrshadid/go-dicom/seg"
 	"github.com/amrshadid/go-dicom/volume"
 )
 
@@ -69,7 +70,7 @@ func (rc *RTStructCommand) showHelp() {
 
 USAGE:
   go-dicom rtstruct info <file> [-json]
-  go-dicom rtstruct export <file> -roi NAME|NUMBER -series <dir> -format png|nifti [-o <out>] [-rule evenodd|union] [-tolerance <mm>]
+  go-dicom rtstruct export <file> -roi NAME|NUMBER -series <dir> -format png|nifti [-o <out>] [-rule evenodd|union] [-tolerance <mm>] [-resample <mm>]
 
 DESCRIPTION:
   An RT Structure Set (PS3.3 A.19) holds the contours of a patient's structures
@@ -104,6 +105,11 @@ OPTIONS:
                       an inner contour is a hole) or union
   -tolerance <mm>     How far a contour's points may be from a slice (default the
                       larger of 0.01 and 1% of the slice spacing)
+  -resample <mm>      For nifti, a series whose slices are at unequal distances
+                      (a slice missing, spacing that changes) is refused unless
+                      you ask for a regular grid: the mask is put on slices this
+                      many millimeters apart (nearest neighbor). png never needs it:
+                      each slice is filled on its own plane.
 `)
 }
 
@@ -264,6 +270,7 @@ func (rc *RTStructCommand) export(args []string) error {
 	outPath := fs.String("o", "", "")
 	rule := fs.String("rule", "evenodd", "")
 	tolerance := fs.Float64("tolerance", 0, "")
+	resample := fs.Float64("resample", 0, "")
 	help := fs.Bool("h", false, "")
 	fs.BoolVar(help, "help", false, "")
 	positional, err := ParseArgs(fs, args)
@@ -309,7 +316,13 @@ func (rc *RTStructCommand) export(args []string) error {
 	}
 	v, err := volume.Assemble(sources, volume.Options{})
 	if err != nil {
-		return fmt.Errorf("rtstruct export: the series is not a regular stack: %v", err)
+		return fmt.Errorf("rtstruct export: the series is not one volume: %v", err)
+	}
+	if *resample != 0 && *format != "nifti" {
+		return fmt.Errorf("rtstruct export: -resample is for -format nifti; the pictures are made on each slice of the series as it is")
+	}
+	if *format == "nifti" && !v.Regular && *resample == 0 {
+		return unevenRefusal("rtstruct export", v)
 	}
 	opts.Sources = sources
 	res, err := roi.Rasterize(v, opts)
@@ -337,6 +350,18 @@ func (rc *RTStructCommand) export(args []string) error {
 	target := *outPath
 	if target == "" {
 		target = fmt.Sprintf("%s-roi%d.nii", base, roi.Number)
+	}
+	if *resample != 0 {
+		to, err := regularGrid(v, *resample)
+		if err != nil {
+			return fmt.Errorf("rtstruct export: %v", err)
+		}
+		mask, err := volume.Resample(v.Grid(), res.Mask.Data, to, volume.Nearest)
+		if err != nil {
+			return fmt.Errorf("rtstruct export: %v", err)
+		}
+		res.Mask = seg.MaskArray{Rows: to.Rows, Columns: to.Columns, Data: mask}
+		v = to
 	}
 	return rc.exportNifti(res, v, roi, target)
 }
