@@ -90,6 +90,7 @@ type Anonymizer struct {
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
 	dates             DateShifter               // fixed when built; nil unless Modified Dates
 	text              TextCleaner               // fixed when built; never nil
+	encrypt           *encryption               // fixed when built; nil without Config.Recipients
 	mu                sync.RWMutex
 }
 
@@ -153,6 +154,10 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
+	before, err := a.snapshotForEncryption(ds)
+	if err != nil {
+		return err
+	}
 	// The shift is taken from the data set as it was given, before anything
 	// in it changes: the Patient ID it is keyed on is about to be emptied.
 	days := 0
@@ -180,7 +185,10 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if err := a.anonymizeDataset(ds, 0, w); err != nil {
 		return err
 	}
-	return a.recordMethod(ds)
+	if err := a.recordMethod(ds); err != nil {
+		return err
+	}
+	return a.sealModified(ds, before)
 }
 
 // maxAnonymizeDepth bounds recursion into nested sequences, which a crafted

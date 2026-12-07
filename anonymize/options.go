@@ -1,6 +1,7 @@
 package anonymize
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 
@@ -199,6 +200,18 @@ type Config struct {
 	// removes from it the names, IDs, dates and places the data set carries
 	// in attributes the profile removes or replaces.
 	TextCleaner TextCleaner
+	// Recipients, when not empty, makes Anonymize keep the original of every
+	// attribute it changes or removes, encrypted for each certificate as an
+	// item of the Encrypted Attributes Sequence (0400,0500), and [Reidentify]
+	// restore them (PS3.15 E.1.1). Each certificate must hold an RSA key. Nil
+	// is off, and changes nothing in the output.
+	Recipients []*x509.Certificate
+	// KeyTransport is how the content key is wrapped for each recipient;
+	// the zero value is [KeyTransportPKCS1v15], as the standard says.
+	KeyTransport KeyTransport
+	// Cipher is the content encryption; the zero value is [CipherAES128CBC].
+	// KeyTransport and Cipher do nothing without Recipients.
+	Cipher ContentCipher
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -231,6 +244,10 @@ func New(cfg Config) (*Anonymizer, error) {
 	if cfg.Dates != nil && cfg.Options.Dates != DatesModified {
 		return nil, errors.New("anonymize: a date shifter is given, but the Modified Dates Option (DatesModified) is not selected")
 	}
+	encrypt, err := newEncryption(cfg)
+	if err != nil {
+		return nil, err
+	}
 	uids, uidMap := cfg.uidMapper()
 	text := cfg.TextCleaner
 	if text == nil {
@@ -238,6 +255,7 @@ func New(cfg Config) (*Anonymizer, error) {
 	}
 	return &Anonymizer{
 		text:          text,
+		encrypt:       encrypt,
 		pseudonyms:    pseudonyms,
 		opts:          cfg.Options,
 		customActions: make(map[tag.Tag]Action),

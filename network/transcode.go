@@ -6,11 +6,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/tag"
 )
-
-// pixelDataTag is (7FE0,0010).
-var pixelDataTag = tag.New(0x7FE0, 0x0010)
 
 // transcodeOptions are what a sender has said of the loss it accepts, as
 // dataset.Transcode takes them.

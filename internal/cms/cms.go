@@ -100,6 +100,11 @@ var (
 	oidDES3CBC   = asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7}
 )
 
+// ErrNoRecipient is what [Decrypt] returns when the message has key-transport
+// recipients and none is the certificate given: the message is for someone
+// else, which a caller holding several messages tells from a damaged one.
+var ErrNoRecipient = errors.New("cms: no recipient matches the certificate")
+
 // Encrypt encrypts content for every recipient and returns the DER encoding
 // of a ContentInfo that wraps one EnvelopedData. Each recipient gets one
 // KeyTransRecipientInfo carrying the same content-encryption key. Each
@@ -478,7 +483,7 @@ func findRecipient(infos []asn1.RawValue, cert *x509.Certificate) (*recipient, e
 			return r, nil
 		}
 	}
-	return nil, errors.New("cms: no recipient matches the certificate")
+	return nil, ErrNoRecipient
 }
 
 func unwrapKey(r *recipient, key crypto.Decrypter, keyLen int) ([]byte, error) {
