@@ -32,19 +32,45 @@ func main() {
 }
 ```
 
-## Profiles
+## Options and profiles
 
-| Profile | Description |
-|---------|-------------|
-| `BasicProfile` | Standard PS3.15 Annex E basic profile |
-| `CleanDescriptorsProfile` | Clean description fields instead of removing |
-| `CleanGraphicsProfile` | Record the Clean Graphics Option (113103); changes no attribute itself |
-| `CleanStructuredContentProfile` | Clean structured content |
-| `RetainLongFullDatesProfile` | Keep Study Date and Study Time; other dates follow the Basic Profile |
-| `RetainPatientCharsProfile` | Keep age, sex, size, weight |
-| `RetainDeviceIdentProfile` | Keep device information |
-| `RetainUIDsProfile` | Keep original UIDs |
-| `RetainSafePrivateProfile` | Keep safe private tags |
+The options of PS3.15 Table E.1-1 combine, each applied from its whole
+column of the table:
+
+```go
+anon, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
+    RetainUIDs:           true,
+    RetainDeviceIdentity: true,
+    Dates:                anonymize.DatesFull,
+}})
+```
+
+The fields are `RetainSafePrivate`, `RetainUIDs`, `RetainDeviceIdentity`,
+`RetainInstitutionIdentity`, `RetainPatientCharacteristics`, `Dates`
+(`DatesBasic`, `DatesFull`, `DatesModified`), `CleanDescriptors`,
+`CleanStructuredContent` and `CleanGraphics`. A custom action wins over the
+options, the options over `SetRetainPatientName` / `SetRetainPatientID`, and
+those over the Basic Profile; an attribute the table does not list is kept.
+`Explain(tag)` reports the code applied, the column it came from and the
+action. Modified Dates needs a date shifter, which cannot be given yet:
+`Anonymize` returns `ErrNoDateShifter` for it.
+
+A `Profile` is the Basic Profile with at most one option, and
+`NewAnonymizer(p)` is `New(Config{Options: p.Options()})`:
+
+| Profile | Option |
+|---------|--------|
+| `BasicProfile` | none |
+| `CleanDescriptorsProfile` | Clean Descriptors |
+| `CleanGraphicsProfile` | Clean Graphics |
+| `CleanStructuredContentProfile` | Clean Structured Content |
+| `RetainLongFullDatesProfile` | Retain Longitudinal Temporal Information with Full Dates |
+| `RetainLongModifiedDatesProfile` | Retain Longitudinal Temporal Information with Modified Dates |
+| `RetainPatientCharsProfile` | Retain Patient Characteristics |
+| `RetainDeviceIdentProfile` | Retain Device Identity |
+| `RetainInstitutionIdentityProfile` | Retain Institution Identity |
+| `RetainUIDsProfile` | Retain UIDs |
+| `RetainSafePrivateProfile` | Retain Safe Private |
 
 ## Actions
 
@@ -84,9 +110,9 @@ anon.Anonymize(ds)
 ### Pre-built Templates
 
 - `BasicProfileTemplate()` - every attribute of PS3.15 Table E.1-1, with the action the Basic Profile applies
-- `CleanDescriptorsTemplate()` - Cleans descriptions instead of removing
-- `RetainDatesTemplate()` - Keeps full dates
-- `RetainDeviceTemplate()` - Keeps device identity
+- `CleanDescriptorsTemplate()` - the Clean Descriptors column of Table E.1-1
+- `RetainDatesTemplate()` - the Retain Longitudinal Temporal Information with Full Dates column
+- `RetainDeviceTemplate()` - the Retain Device Identity column
 
 ## The Standard's Table as Data
 

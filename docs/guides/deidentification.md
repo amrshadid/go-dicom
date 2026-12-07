@@ -9,7 +9,7 @@ says plainly what is not removed.
 ## Overview
 
 `anonymize.Anonymizer` applies the Basic Application Level Confidentiality
-Profile of PS3.15 Table E.1-1, with at most one option on top. The pixels are a
+Profile of PS3.15 Table E.1-1, with any of its options on top. The pixels are a
 separate step: an attribute profile does nothing for a name drawn into the
 image.
 
@@ -95,29 +95,61 @@ Instance UID, and `RemapUID` does the same for a meta built by hand.
 
 ## Profiles and options
 
-`NewAnonymizer` takes one `Profile`: the Basic Profile alone, or the Basic
-Profile with one option. Options are not combined. What each changes in this
-version:
+The options of PS3.15 Table E.1-1 combine. Each one applies its own column
+of the table, every row of it, on top of the Basic Profile:
 
-| Profile | CLI `-profile` | Changes from the Basic Profile |
-|---|---|---|
-| `BasicProfile` | `basic` | none |
-| `CleanDescriptorsProfile` | `clean-descriptors` | Study Description and Series Description become `CLEANED` instead of being removed |
-| `CleanGraphicsProfile` | `clean-graphics` | records the Clean Graphics option (113103); the attribute actions are the Basic Profile's |
-| `CleanStructuredContentProfile` | `clean-structured-content` | empties Text Value, Person Name, DateTime, Date, Time and UID content items, and walks Content Sequence instead of emptying it |
-| `RetainLongFullDatesProfile` | `retain-dates` | keeps Study Date and Study Time; other dates and times are handled as in the Basic Profile |
-| `RetainPatientCharsProfile` | `retain-patient-characteristics` | keeps Patient's Sex, Age, Size and Weight |
-| `RetainDeviceIdentProfile` | `retain-device-identity` | keeps Manufacturer, Manufacturer's Model Name, Device Serial Number, Software Versions and Station Name |
-| `RetainUIDsProfile` | `retain-uids` | keeps every UID the Basic Profile would remap |
-| `RetainSafePrivateProfile` | `retain-safe-private` | keeps the private attributes PS3.15 Table E.3.10-1 lists as safe, looked up by creator; removes the rest |
+```go
+a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
+	RetainUIDs:           true,
+	RetainDeviceIdentity: true,
+	Dates:                anonymize.DatesFull,
+}})
+```
+
+| Option | `Options` field | CLI `-profile` | In this version |
+|---|---|---|---|
+| Retain Safe Private | `RetainSafePrivate` | `retain-safe-private` | keeps the private attributes Table E.3.10-1 lists as safe, looked up by creator; removes the rest |
+| Retain UIDs | `RetainUIDs` | `retain-uids` | keeps the 60 attributes of its column, sequences with their items |
+| Retain Device Identity | `RetainDeviceIdentity` | `retain-device-identity` | keeps 48 attributes; its 11 AE rows (C) become `CLEANED` |
+| Retain Institution Identity | `RetainInstitutionIdentity` | `retain-institution-identity` | keeps 10 attributes |
+| Retain Patient Characteristics | `RetainPatientCharacteristics` | `retain-patient-characteristics` | keeps 14 attributes; its 5 C rows become `CLEANED` |
+| Retain Longitudinal Temporal Information, Full Dates | `Dates: DatesFull` | `retain-dates` | keeps the 169 dates and times of its column |
+| Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified` | | `Anonymize` returns `ErrNoDateShifter`: no date shifter can be given yet |
+| Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes become `CLEANED`; its 9 sequences are kept and their items de-identified |
+| Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps and walks Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences; Text Value is emptied, other content item values follow their own rows |
+| Clean Graphics | `CleanGraphics` | `clean-graphics` | records the option (113103); its C rows take the Basic Profile's action |
+
+On the command line the options go in one list: `-profile
+retain-uids,retain-device-identity,retain-dates`.
+
+Which code wins, for each attribute:
+
+1. An action set with `SetCustomAction` or a template.
+2. The selected options' codes. Where Retain Device Identity keeps (K) and
+   Modified Dates cleans (C), C wins.
+3. `SetRetainPatientName` and `SetRetainPatientID`.
+4. The Basic Profile.
+5. An attribute the table does not list is kept.
+
+A sequence an option keeps or cleans keeps its items, and the attributes
+inside are de-identified with the same options. `Explain(tag)` reports the
+code applied, the column it came from and the action:
+
+```go
+d := a.Explain(tag.New(0x0018, 0x1000)) // Device Serial Number
+// d.Code "K", d.Column ColumnRetainDeviceIdentity, d.Action ActionKeep
+```
+
+The `Profile` constants and `NewAnonymizer` still work: a `Profile` is the
+Basic Profile with at most one option, and `NewAnonymizer(p)` is
+`New(Config{Options: p.Options()})`. The De-identification Method Code
+Sequence records the code of every option selected.
 
 > [!WARNING]
-> The options do less than their PS3.15 columns. `retain-dates` keeps Study
-> Date and Time only, not every date the Retain Longitudinal Temporal
-> Information with Full Dates column keeps, and `clean-graphics` does not
-> remove graphic annotation; each still records its option code. Where a
-> column matters, read it with `LookupProfileEntry` and set the actions
-> yourself with `SetCustomAction` or a template.
+> Clean (C) is not yet the cleaning PS3.15 E.3.5 describes. A text value
+> becomes `CLEANED`, which keeps nothing of its meaning, and a value that
+> cannot hold text takes the Basic Profile's action. Clean Graphics does not
+> remove graphic annotation from the pixels or overlays.
 
 ## Override attributes
 
@@ -358,9 +390,9 @@ What is **not** removed:
 
 Also:
 
-- **One profile per `Anonymizer`.** Options are not combined, and some do less
-  than their column in PS3.15 (see the warning above).
-- **Custom actions and templates win over the option**, so a template built
+- **Clean (C) writes `CLEANED`** for now, and Clean Graphics leaves graphic
+  annotation in place (see the warning above).
+- **Custom actions and templates win over the options**, so a template built
   from `BasicProfileTemplate()` given to a Retain UIDs anonymizer removes the
   UIDs again.
 - **Non-DICOM files and DICOMDIRs** are left out of an `anonymize` directory

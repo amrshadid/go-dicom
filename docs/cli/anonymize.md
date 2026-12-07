@@ -75,10 +75,14 @@ go-dicom anonymize -profile retain-dates -uid-map uids.json study/ clean-study/
 
 The new UIDs are random `2.25` UIDs, different on every run.
 
-`-profile` applies one Annex E option on top of the Basic Profile:
+`-profile` applies Annex E options on top of the Basic Profile, one or
+several separated by commas (`-profile retain-uids,retain-dates`):
 `clean-descriptors`, `clean-graphics`, `clean-structured-content`,
-`retain-dates`, `retain-patient-characteristics`, `retain-device-identity`,
-`retain-uids` or `retain-safe-private`.
+`retain-dates` (or `retain-dates-full`), `retain-patient-characteristics`,
+`retain-device-identity`, `retain-institution-identity`, `retain-uids` or
+`retain-safe-private`. Each applies its whole column of PS3.15 Table E.1-1;
+the [de-identification guide](../guides/deidentification.md#profiles-and-options)
+lists what each keeps and which wins where two disagree.
 
 > [!CAUTION]
 > The `-uid-map` file links the output back to the originals, and so to the

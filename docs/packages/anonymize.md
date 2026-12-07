@@ -34,10 +34,11 @@ new UIDs.
 
 | Name | What it is for |
 |---|---|
-| [`NewAnonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#NewAnonymizer), [`Anonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer) | One per study: the profile, overrides and UID map. |
+| [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#New), [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Options), [`Anonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer) | One per study: the options, overrides and UID map. |
+| [`Anonymizer.Explain`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.Explain) | The code, column and action decided for a tag. |
 | [`Anonymizer.Anonymize`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.Anonymize) | De-identify a data set in place and record the method in (0012,0062)–(0012,0064). |
 | [`Anonymizer.AnonymizeFileMeta`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.AnonymizeFileMeta) | Give the file meta the same remapped SOP Instance UID. |
-| [`Profile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Profile), [`BasicProfile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#BasicProfile) | The basic profile or one option on top of it. |
+| [`Profile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Profile), [`BasicProfile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#BasicProfile) | The basic profile or one option on top of it; `NewAnonymizer(p)` is `New` with `p.Options()`. |
 | [`Action`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Action), [`Anonymizer.SetCustomAction`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.SetCustomAction) | Remove, empty, replace, keep, clean, remap or dummy one tag. |
 | [`Template`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Template), [`RetainDatesTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RetainDatesTemplate), [`Anonymizer.ApplyTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.ApplyTemplate) | Actions and replacement values as data. |
 | [`Anonymizer.GetUIDMapping`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.GetUIDMapping), [`Anonymizer.RemapUID`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.RemapUID) | The map from old UIDs to new; one UID remapped by hand. |

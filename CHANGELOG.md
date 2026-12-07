@@ -174,6 +174,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `valuerep.CheckValue`, `sr.ReadCode`, `sr.SRCodeFrom` and `SRCode.Code`.
 - `multiframe.Options.MaxCopiedElements` bounds the elements `ToClassic`
   copies into its images; negative is no limit.
+- `anonymize.Options`, `DateOption`, `Config`, `New`, `Anonymizer.Explain`
+  and `Decision`: the options of PS3.15 Table E.1-1 combine, each applied
+  from its own column of the table, with a stated precedence (a custom
+  action, then the options, C over K where Retain Device Identity and Retain
+  Longitudinal Temporal Information with Modified Dates disagree, then
+  `SetRetainPatientName` / `SetRetainPatientID`, then the Basic Profile; an
+  attribute the table does not list is kept). `Explain` reports the code, the
+  column that decided it and the action for any tag. `Profile.Options`,
+  `Options.Columns` and `Options.MethodCodes` (the CID 7050 codes recorded in
+  De-identification Method Code Sequence, Basic first). The new profiles
+  `RetainInstitutionIdentityProfile` and `RetainLongModifiedDatesProfile` are
+  appended. `DatesModified` is accepted by `New` and `Explain`, and
+  `Anonymize` returns `ErrNoDateShifter` for it, without changing anything,
+  until a date shifter can be given.
+- `go-dicom anonymize -profile` takes several options separated by commas,
+  and `retain-institution-identity`; `retain-dates-full` is another name for
+  `retain-dates`.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -271,6 +288,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it allocates anything.
 - `go-dicom create` takes the file meta from the code the other commands
   use; its output is the same.
+- `anonymize`: each option applies its whole column of Table E.1-1, where
+  it applied a hand-picked part of it. Retain Device Identity keeps 48
+  attributes (it kept 3) and cleans its 11 AE rows; Retain Patient
+  Characteristics keeps 14 (it kept 4) and cleans 5; Retain Longitudinal
+  Temporal Information with Full Dates keeps all 169 dates and times (it kept
+  Study Date and Study Time); Clean Descriptors cleans 129 text attributes
+  (it cleaned 2) and keeps its 9 sequences; Retain UIDs keeps Affected SOP
+  Instance UID, Annotation Group UID and the referenced study, performed
+  procedure step and patient sequences, and replaces UID (0040,A124) and
+  Digital Signature UID, which its column does not list. A sequence an option
+  keeps or cleans keeps its items, and the attributes inside are
+  de-identified with the same options. Clean Structured Content keeps and
+  walks Acquisition Context, Specimen Preparation and Waveform Annotation
+  Sequences, and a content item's Person Name, Date, Time, DateTime and UID
+  follow their own rows (a dummy, or a new UID) where they were emptied.
+  `CleanDescriptorsTemplate`, `RetainDatesTemplate` and `RetainDeviceTemplate`
+  are built from the table and hold the whole column. The Basic Profile,
+  Clean Graphics and Retain Safe Private give the same output as before.
 
 ### Fixed
 - An empty item (length 0) that ends a defined-length sequence is read as an
