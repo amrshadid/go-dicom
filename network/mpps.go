@@ -359,7 +359,7 @@ func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
 // mppsStatusOf reads Performed Procedure Step Status, and whether it is
 // present with a value.
 func mppsStatusOf(ds *dataset.Dataset) (MPPSStatus, bool) {
-	value := upsStringValue(ds, tagPerformedProcedureStepStatus)
+	value := textValue(ds, tagPerformedProcedureStepStatus)
 	return MPPSStatus(value), value != ""
 }
 

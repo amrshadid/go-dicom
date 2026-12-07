@@ -139,7 +139,7 @@ func (h *UPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*N
 		return &NCreateResponse{Status: StatusMissingAttribute}, nil
 	}
 
-	state := UPSState(upsStringValue(req.DataSet, tagProcedureStepState))
+	state := UPSState(textValue(req.DataSet, tagProcedureStepState))
 	switch state {
 	case UPSScheduled, UPSInProgress:
 		// Both are allowed at creation: a step may be scheduled for someone else
@@ -165,7 +165,7 @@ func (h *UPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*N
 	// A step created IN PROGRESS is already claimed, so it must carry the
 	// Transaction UID that claims it.
 	if state == UPSInProgress {
-		step.TransactionUID = upsStringValue(req.DataSet, tagTransactionUID)
+		step.TransactionUID = textValue(req.DataSet, tagTransactionUID)
 		if step.TransactionUID == "" {
 			return &NCreateResponse{Status: StatusUPSTransactionUIDMissing}, nil
 		}
@@ -205,10 +205,10 @@ func (h *UPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetRes
 	if step.State != UPSInProgress {
 		return &NSetResponse{Status: StatusUPSNotInProgress}, nil
 	}
-	if upsStringValue(req.DataSet, tagProcedureStepState) != "" {
+	if textValue(req.DataSet, tagProcedureStepState) != "" {
 		return &NSetResponse{Status: StatusUPSMayOnlyBeScheduledByCreate}, nil
 	}
-	if got := upsStringValue(req.DataSet, tagTransactionUID); got != step.TransactionUID {
+	if got := textValue(req.DataSet, tagTransactionUID); got != step.TransactionUID {
 		return &NSetResponse{Status: StatusUPSTransactionUIDMissing}, nil
 	}
 
@@ -304,8 +304,8 @@ func (h *UPSHandler) changeState(ctx context.Context, req *NActionRequest) (*NAc
 		return &NActionResponse{Status: StatusMissingAttribute}, nil
 	}
 
-	requested := UPSState(upsStringValue(req.DataSet, tagProcedureStepState))
-	presented := upsStringValue(req.DataSet, tagTransactionUID)
+	requested := UPSState(textValue(req.DataSet, tagProcedureStepState))
+	presented := textValue(req.DataSet, tagTransactionUID)
 
 	status, allowed := upsTransition(step, requested, presented)
 	if !allowed {
@@ -424,8 +424,10 @@ func upsTransition(step *UPSStep, requested UPSState, presentedTransactionUID st
 	return StatusUnableToProcess, false
 }
 
-// upsStringValue reads a string value, without its padding or leading spaces, or "" when absent.
-func upsStringValue(ds *dataset.Dataset, t tag.Tag) string {
+// textValue reads a string value, without its padding or leading spaces, or
+// "" when absent. UPS, MPPS and Instance Availability Notification read
+// their attributes with it.
+func textValue(ds *dataset.Dataset, t tag.Tag) string {
 	if ds == nil {
 		return ""
 	}

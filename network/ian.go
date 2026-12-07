@@ -286,15 +286,6 @@ func sequenceItems(ds *dataset.Dataset, t tag.Tag) ([]*dataset.Dataset, error) {
 	return items, nil
 }
 
-// textValue is a text attribute's value without its padding, or "".
-func textValue(ds *dataset.Dataset, t tag.Tag) string {
-	v, err := ds.GetTextValue(t)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(strings.TrimLeft(v, " "), " \x00")
-}
-
 // NotifyInstanceAvailability sends an Instance Availability Notification:
 // an N-CREATE of the class, with an SOP Instance UID it makes (PS3.4 R.3.1).
 // The association needs a context for InstanceAvailabilityNotificationUID

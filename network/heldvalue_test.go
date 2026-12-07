@@ -48,7 +48,7 @@ func TestValuesHeldAsGoValuesAreReadAsBytesAre(t *testing.T) {
 		_ = ds.Add(dataelem.NewDataElement(tagProcedureStepState, dataelem.CS, []byte("SCHEDULED ")))
 		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0010, 0x0020), dataelem.LO, []byte("PID12345")))
 		held := heldvalue.AsGoValues(ds)
-		if want, got := upsStringValue(ds, tagProcedureStepState), upsStringValue(held, tagProcedureStepState); want != got {
+		if want, got := textValue(ds, tagProcedureStepState), textValue(held, tagProcedureStepState); want != got {
 			t.Errorf("Procedure Step State: %q held as bytes, %q held as a string", want, got)
 		}
 		count := func(keys *dataset.Dataset) int {
