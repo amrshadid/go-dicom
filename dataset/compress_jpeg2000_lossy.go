@@ -159,6 +159,11 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 		compressed += len(frames[f]) + len(frames[f])%2
 	}
 
+	encapsulated, err := encapsulateFrames(frames)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+
 	// Everything that can fail has; from here the data set changes.
 	if source != ds {
 		for _, t := range []tag.Tag{tag.New(0x0028, 0x0004), tag.New(0x0028, 0x0006)} {
@@ -169,7 +174,7 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 		}
 	}
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.SetValue(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)
