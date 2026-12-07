@@ -54,6 +54,11 @@ func convertValueByVR(vr VR, rawValue []byte, isLittleEndian bool) (interface{},
 		return emptyValueForVR(vr), 0, nil
 	}
 
+	// Binary data VRs (OB, OD, OF, OL, OV, OW, UN) - return raw bytes
+	if IsBinaryVR(vr) {
+		return rawValue, 1, nil
+	}
+
 	switch vr {
 	// Integer String - convert to int or []int
 	case IS:
@@ -91,8 +96,9 @@ func convertValueByVR(vr VR, rawValue []byte, isLittleEndian bool) (interface{},
 	case AE, AS, CS, LO, SH, UC, UI:
 		return convertTextVR(rawValue)
 
-	// Long text VRs - no backslash splitting
-	case LT, ST, UT:
+	// Long text VRs - no backslash splitting. A UR is text too (PS3.5 Table
+	// 6.2-1) and holds one value.
+	case LT, ST, UT, UR:
 		return string(rawValue), 1, nil
 
 	// Binary numeric VRs - convert based on type
@@ -113,10 +119,6 @@ func convertValueByVR(vr VR, rawValue []byte, isLittleEndian bool) (interface{},
 
 	case FD: // Double (float64)
 		return convertFD(rawValue, isLittleEndian)
-
-	// Binary data VRs - return raw bytes
-	case OB, OD, OF, OL, OW, UN, UR:
-		return rawValue, 1, nil
 
 	default:
 		// Unknown VR - return raw bytes

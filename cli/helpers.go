@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -363,12 +364,9 @@ func convertToJSON(elements []DicomElement) ([]byte, error) {
 
 		// Convert value to appropriate type
 		var val interface{}
-		switch elem.VR {
-		case "OB", "OW", "OF", "OD", "OL":
+		if vrfacts.IsBinary(elem.VR) { // OB, OD, OF, OL, OV, OW, UN: bytes
 			val = fmt.Sprintf("<%d bytes>", len(elem.Value))
-		case "US", "UL", "SL", "SS": // Numeric
-			val = formatValueRawIn(elem.VR, elem.Value, elem.Encodings)
-		default: // Text
+		} else { // numbers and text
 			val = formatValueRawIn(elem.VR, elem.Value, elem.Encodings)
 		}
 

@@ -22,7 +22,7 @@ import (
 //     "vr": "VR",
 //     "Value": [...]           // For most VRs
 //     // OR
-//     "InlineBinary": "base64" // For binary VRs (OB, OD, OF, OL, OW, UN)
+//     "InlineBinary": "base64" // For binary VRs (OB, OD, OF, OL, OV, OW, UN)
 //     // OR
 //     "BulkDataURI": "uri"     // For bulk data references
 //   }
@@ -54,14 +54,18 @@ func (de *DataElement) MarshalJSON() ([]byte, error) {
 		})
 	}
 
-	// Convert value based on VR
-	switch de.VR {
-	// Binary VRs - use InlineBinary (base64)
-	case OB, OD, OF, OL, OW, UN:
+	// Binary VRs (OB, OD, OF, OL, OV, OW, UN) - use InlineBinary (base64)
+	if IsBinaryVR(de.VR) {
 		if bytes, ok := de.Value.([]byte); ok {
 			jsonElem.InlineBinary = base64.StdEncoding.EncodeToString(bytes)
 		}
+		return json.Marshal(map[string]interface{}{
+			de.getTagString(): jsonElem,
+		})
+	}
 
+	// Convert value based on VR
+	switch de.VR {
 	// Sequence - special handling
 	case SQ:
 		if items, ok := de.Value.([]SequenceItem); ok {

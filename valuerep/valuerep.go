@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // VRMetadata contains metadata about a Value Representation type.
@@ -107,7 +108,18 @@ func ValidateType(vr string, value interface{}) (bool, string) {
 	return true, ""
 }
 
+// lengthInCharacters are the VRs whose maximum length PS3.5 Table 6.2-1 gives in
+// characters; the others are in bytes.
+var lengthInCharacters = map[string]bool{"LO": true, "LT": true, "PN": true, "SH": true, "ST": true}
+
 // ValidateVRLength checks if a value length is within the VR's constraints.
+//
+// PS3.5 Table 6.2-1 gives the maximum of LO, LT, PN, SH and ST in characters
+// and the others in bytes, and the maximum of a value, not of a multi-valued
+// element: "A\B" of two CS is two values of one byte each. A string is counted
+// in runes, and so are bytes that are UTF-8; bytes that are not (a value still
+// in the character set it was written in) can only be counted as bytes, which
+// over-counts a multibyte set. A PN's limit is of each of its component groups.
 func ValidateVRLength(vr string, value interface{}) (bool, string) {
 	metadata, exists := VRMetadataMap[vr]
 	if !exists {
@@ -118,21 +130,48 @@ func ValidateVRLength(vr string, value interface{}) (bool, string) {
 		return true, ""
 	}
 
-	var length int
+	var text string
 	switch v := value.(type) {
 	case string:
-		length = len(v)
+		text = v
 	case []byte:
-		length = len(v)
+		text = string(v)
 	default:
 		return true, ""
 	}
 
-	if length > metadata.MaxLength {
-		return false, fmt.Sprintf("VR %s value length %d exceeds maximum %d", vr, length, metadata.MaxLength)
+	values := []string{text}
+	if splitsOnBackslash(metadata) {
+		values = strings.Split(text, `\`)
+	}
+	for _, v := range values {
+		parts := []string{v}
+		if vr == "PN" {
+			parts = strings.Split(v, "=")
+		}
+		for _, part := range parts {
+			length := len(part)
+			if lengthInCharacters[vr] && utf8.ValidString(part) {
+				length = utf8.RuneCountInString(part)
+			}
+			if length > metadata.MaxLength {
+				return false, fmt.Sprintf("VR %s value length %d exceeds maximum %d", vr, length, metadata.MaxLength)
+			}
+		}
 	}
 
 	return true, ""
+}
+
+// splitsOnBackslash reports whether a backslash separates the values of an
+// element of the VR: the character strings other than LT, ST, UT and UR, which
+// hold one value (PS3.5 6.4).
+func splitsOnBackslash(m VRMetadata) bool {
+	switch m.Code {
+	case "LT", "ST", "UT", "UR":
+		return false
+	}
+	return m.IsString
 }
 
 // ValidateRegex validates a value against the VR's regex pattern.
@@ -314,36 +353,32 @@ type Time struct {
 	Raw   string
 }
 
-// ParseTime parses a TM value in HHMMSS.ffffff format.
+// ParseTime parses a TM value, HH[MM[SS[.F]]] with a fraction of one to six
+// digits (PS3.5 Table 6.2-1), the form dataelem reads too. The value is
+// checked with the same pattern ValidateRegex uses. A leap second (SS of 60)
+// is a valid TM that a time.Time cannot hold, and is refused.
 func ParseTime(value string) (*Time, error) {
 	trimmed := strings.TrimSpace(value)
 
-	// Handle various time formats
-	var t time.Time
-	var err error
-
-	switch len(trimmed) {
-	case 2:
-		t, err = time.Parse("15", trimmed)
-	case 4:
-		t, err = time.Parse("1504", trimmed)
-	case 6:
-		t, err = time.Parse("150405", trimmed)
-	default:
-		// Try with fractional seconds
-		if strings.Contains(trimmed, ".") {
-			t, err = time.Parse("150405.000000", trimmed)
-		} else {
-			return nil, fmt.Errorf("invalid time format: %s", value)
+	if !reTM.MatchString(trimmed) {
+		return nil, fmt.Errorf("invalid time: %s", value)
+	}
+	whole, fraction, _ := strings.Cut(trimmed, ".")
+	var hour, minute, second, nanos int
+	for i, p := range []*int{&hour, &minute, &second} {
+		if len(whole) >= 2*i+2 {
+			*p, _ = strconv.Atoi(whole[2*i : 2*i+2])
 		}
 	}
-
-	if err != nil {
-		return nil, fmt.Errorf("invalid time: %s", value)
+	if second > 59 {
+		return nil, fmt.Errorf("invalid time: %s (a leap second cannot be held in a time.Time)", value)
+	}
+	if fraction != "" {
+		nanos, _ = strconv.Atoi((fraction + "000000000")[:9])
 	}
 
 	return &Time{
-		Value: t,
+		Value: time.Date(0, 1, 1, hour, minute, second, nanos, time.UTC),
 		Raw:   trimmed,
 	}, nil
 }

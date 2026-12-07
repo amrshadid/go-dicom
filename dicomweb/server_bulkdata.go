@@ -13,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -100,11 +101,7 @@ func (p bulkPath) find(elements []*filereader.DataElementValue) *filereader.Data
 // isBulkVR reports whether a VR is one whose value is bytes, which is what
 // bulk data is. A value nobody gave a VR may be either.
 func isBulkVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "UN", "", "OB or OW":
-		return true
-	}
-	return false
+	return vrfacts.IsBinary(vr) || vr == "" || vr == "OB or OW"
 }
 
 // bulkdata answers a request for one bulk value of an instance.

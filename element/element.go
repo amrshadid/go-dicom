@@ -210,24 +210,16 @@ func NewValuePadder() *ValuePadder {
 	return &ValuePadder{}
 }
 
-// GetPadByte returns the padding byte for a VR.
+// GetPadByte returns the padding byte for a VR: a space for the character
+// strings, and a NUL for a UID and for every other VR (PS3.5 Table 6.2-1,
+// 6.2 and 9.1). It answers from dataelem.GetVRInfo, the table the file writer
+// pads with, so the two cannot disagree; a VR that is not standard is padded
+// with NUL.
 func (vp *ValuePadder) GetPadByte(vr dataelem.VR) byte {
-	switch vr {
-	case dataelem.AE, dataelem.AS, dataelem.CS, dataelem.DA, dataelem.DS:
-		return 0x20 // Space
-	case dataelem.DT, dataelem.FD, dataelem.FL, dataelem.IS, dataelem.LO:
-		return 0x20 // Space
-	case dataelem.LT, dataelem.OB, dataelem.OD, dataelem.OF, dataelem.OL:
-		return 0x00 // Null
-	case dataelem.OW, dataelem.PN, dataelem.SH, dataelem.SL, dataelem.SQ:
-		return 0x20 // Space
-	case dataelem.SS, dataelem.ST, dataelem.TM, dataelem.UC, dataelem.UI:
-		return 0x20 // Space
-	case dataelem.UL, dataelem.UN, dataelem.UR, dataelem.UT:
-		return 0x20 // Space
-	default:
-		return 0x00 // Null for unknown
+	if info := dataelem.GetVRInfo(vr); info != nil {
+		return info.PadValue
 	}
+	return 0x00
 }
 
 // Pad pads a value to even length.

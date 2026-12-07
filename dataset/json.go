@@ -82,6 +82,14 @@ func (ds *Dataset) elementToJSON(t tag.Tag, elem *dataelem.DataElement) JSONElem
 		Name:    t.GetName(),
 	}
 
+	// Binary data (OB, OD, OF, OL, OV, OW, UN) - encode as base64
+	if dataelem.IsBinaryVR(vr) {
+		if b, ok := elem.Bytes(); ok {
+			jsonElem.Value = base64.StdEncoding.EncodeToString(b)
+		}
+		return jsonElem
+	}
+
 	// Convert value based on VR
 	switch vr {
 	case dataelem.SQ:
@@ -95,12 +103,6 @@ func (ds *Dataset) elementToJSON(t tag.Tag, elem *dataelem.DataElement) JSONElem
 				}
 			}
 			jsonElem.Value = jsonItems
-		}
-
-	case dataelem.OB, dataelem.OW, dataelem.OD, dataelem.OF, dataelem.OL:
-		// Binary data - encode as base64
-		if b, ok := elem.Bytes(); ok {
-			jsonElem.Value = base64.StdEncoding.EncodeToString(b)
 		}
 
 	case dataelem.US, dataelem.SS, dataelem.UL, dataelem.SL, dataelem.FL, dataelem.FD,
@@ -205,7 +207,7 @@ func (ds *Dataset) jsonToElement(t tag.Tag, jsonElem *JSONElement) (*dataelem.Da
 	}
 
 	// Handle binary data (base64 encoded)
-	if isBinaryVR(vr) {
+	if dataelem.IsBinaryVR(vr) {
 		if str, ok := jsonElem.Value.(string); ok {
 			decoded, err := base64.StdEncoding.DecodeString(str)
 			if err != nil {
@@ -306,16 +308,6 @@ func (ds *Dataset) SaveJSON(filepath string) error {
 func (ds *Dataset) LoadJSON(filepath string) error {
 	// Would use os.ReadFile here
 	return fmt.Errorf("LoadJSON not fully implemented - use FromJSONString() with manual file read")
-}
-
-// isBinaryVR checks if a VR represents binary data.
-func isBinaryVR(vr dataelem.VR) bool {
-	switch vr {
-	case dataelem.OB, dataelem.OW, dataelem.OD, dataelem.OF, dataelem.OL, dataelem.UN:
-		return true
-	default:
-		return false
-	}
 }
 
 // JSONExportOptions contains options for JSON export.

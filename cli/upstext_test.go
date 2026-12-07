@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -23,6 +24,20 @@ func TestUPSTextReadsAValueHeldAnyWay(t *testing.T) {
 		}
 		if got := upsText(ds, tagTransactionUID); got != uid {
 			t.Errorf("%s: upsText = %q, want %q", name, got, uid)
+		}
+	}
+}
+
+// OV is a binary VR (PS3.5 Table 6.2-1). convertToJSON listed OB, OW, OF, OD
+// and OL, so an OV value was written out as text.
+func TestConvertToJSONSummarisesEveryBinaryVR(t *testing.T) {
+	for _, vr := range []string{"OB", "OD", "OF", "OL", "OV", "OW", "UN"} {
+		out, err := convertToJSON([]DicomElement{{Tag: "0066,0040", Name: "X", VR: vr, Value: []byte{0, 1, 2, 3, 4, 5, 6, 7}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), `\u003c8 bytes\u003e`) {
+			t.Errorf("%s: %s", vr, out)
 		}
 	}
 }

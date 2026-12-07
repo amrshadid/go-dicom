@@ -19,6 +19,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/valuerep"
@@ -116,7 +117,7 @@ func createFromXML(path, syntax, bulkDir string) (*created, error) {
 	ds := dataset.NewDataset()
 	err = ds.FromDICOMXMLWithOptions(data, dataset.DICOMXMLReadOptions{
 		BulkData: func(ref dataset.DICOMXMLBulkData) ([]byte, error) {
-			if !bulkBinaryVRs[string(ref.VR)] {
+			if !vrfacts.IsBinary(string(ref.VR)) {
 				return nil, fmt.Errorf("a BulkData of VR %q; only a binary value (OB, OW, OF, OD, OL, OV, UN) is read from a file", ref.VR)
 			}
 			if ref.URI == "" {
@@ -162,12 +163,6 @@ func withSyntax(ds *dataset.Dataset, syntax, what string) (*created, error) {
 	return &created{ds: ds, syntax: syntax, what: what}, nil
 }
 
-// bulkBinaryVRs are the VRs a value may be read from a file for: the ones
-// DICOM JSON carries as InlineBinary, and so as bulk data (PS3.18 F.2.7).
-var bulkBinaryVRs = map[string]bool{
-	"OB": true, "OD": true, "OF": true, "OL": true, "OV": true, "OW": true, "UN": true,
-}
-
 // inlineBulkData replaces each element held by BulkDataURI, in v and in every
 // item under it, with the bytes of the local file the URI names, as
 // InlineBinary. It returns how many it replaced. at is the tag path, for the
@@ -178,7 +173,7 @@ func inlineBulkData(v any, at, bulkDir string) (int, error) {
 	case map[string]any:
 		if uri, ok := value["BulkDataURI"]; ok {
 			vr, _ := value["vr"].(string)
-			if !bulkBinaryVRs[vr] {
+			if !vrfacts.IsBinary(vr) {
 				return 0, fmt.Errorf("%s is a BulkDataURI of VR %q; only a binary value (OB, OW, OF, OD, OL, OV, UN) is read from a file", at, vr)
 			}
 			name, _ := uri.(string)

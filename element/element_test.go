@@ -301,14 +301,44 @@ func TestGetPadByte(t *testing.T) {
 	}{
 		{dataelem.AE, 0x20},
 		{dataelem.OB, 0x00},
-		{dataelem.OW, 0x20},
+		{dataelem.OW, 0x00},
 		{dataelem.PN, 0x20},
+		{dataelem.UI, 0x00},
+		{dataelem.LT, 0x20},
+		{dataelem.UT, 0x20},
+		{dataelem.UR, 0x20},
+		{dataelem.UC, 0x20},
+		{dataelem.UN, 0x00},
+		{dataelem.SQ, 0x00},
+		{dataelem.US, 0x00},
+		{dataelem.FD, 0x00},
+		{dataelem.OV, 0x00},
+		{dataelem.VR("XX"), 0x00},
 	}
 
 	padder := element.NewValuePadder()
 	for _, tt := range tests {
 		if padder.GetPadByte(tt.vr) != tt.expected {
 			t.Errorf("GetPadByte(%s) = 0x%02x, want 0x%02x", tt.vr, padder.GetPadByte(tt.vr), tt.expected)
+		}
+	}
+}
+
+// PS3.5 6.2: a character string is padded with a space, except a UI, which is
+// padded with NUL, and everything else is padded with NUL. UI was padded with
+// a space, and LT with NUL.
+func TestGetPadByteForEveryStandardVR(t *testing.T) {
+	padder := element.NewValuePadder()
+	for _, name := range []string{"AE", "AS", "AT", "CS", "DA", "DS", "DT", "FD", "FL", "IS", "LO", "LT", "OB",
+		"OD", "OF", "OL", "OV", "OW", "PN", "SH", "SL", "SQ", "SS", "ST", "SV", "TM", "UC", "UI", "UL", "UN",
+		"UR", "US", "UT", "UV"} {
+		vr := dataelem.VR(name)
+		want := byte(0x00)
+		if dataelem.IsTextVR(vr) && vr != dataelem.UI {
+			want = 0x20
+		}
+		if got := padder.GetPadByte(vr); got != want {
+			t.Errorf("GetPadByte(%s) = 0x%02x, want 0x%02x", vr, got, want)
 		}
 	}
 }
