@@ -142,7 +142,7 @@ func TestCleanGraphicsScrubsTheNameOutOfAnAnnotation(t *testing.T) {
 // Without the option the annotations take the Basic Profile's D, which
 // applies to the sequence and all of its contents (PS3.15 Table E.1-1a):
 // the annotation and its objects are kept, the text is the dummy, and the
-// geometry, a number with no dummy, is emptied.
+// geometry is a zero for each number it held.
 func TestBasicReplacesTheAnnotationsWithDummies(t *testing.T) {
 	ds := presentationState(t, "SMITH JOHN")
 	a := mustNew(t, anonymize.Options{})
@@ -156,8 +156,8 @@ func TestBasicReplacesTheAnnotationsWithDummies(t *testing.T) {
 	if text != "ANONYMIZED" {
 		t.Errorf("text object = %q, want the dummy", text)
 	}
-	if geometry != "" {
-		t.Errorf("geometry = %x, want no value", geometry)
+	if geometry != string(make([]byte, 16)) {
+		t.Errorf("geometry = %x, want four zeros", geometry)
 	}
 	if holds(ds, "SMITH") {
 		t.Error("the name survived in the annotation")

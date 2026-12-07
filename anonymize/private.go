@@ -68,7 +68,10 @@ func privateCreators(ds *dataset.Dataset) map[privateBlock]string {
 // A retained element of a text value representation is the place where the
 // text cleaner of Clean Descriptors (E.3.5) goes: after the decision to keep
 // it is made below, with the element's value as its input.
-func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, w *walk) error {
+//
+// ds is an item depth sequences down, for an action that walks into a
+// private sequence.
+func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, depth int, w *walk) error {
 	creators := privateCreators(ds)
 
 	safeOnly := a.opts.RetainSafePrivate
@@ -96,7 +99,7 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, w *walk) error {
 				ds.Remove(t)
 				continue
 			}
-			if err := a.applyPrivate(ds, t, action, w); err != nil {
+			if err := a.applyPrivate(ds, t, action, depth, w); err != nil {
 				return err
 			}
 			used[b] = true
@@ -127,18 +130,19 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, w *walk) error {
 	return nil
 }
 
-// applyPrivate applies an action set by creator to one element. A sequence
-// takes no value, so emptying one removes its items, as the walk does for a
-// standard sequence; the walk has already reached its items.
-func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action, w *walk) error {
+// applyPrivate applies an action set by creator to one element of ds, an
+// item depth sequences down. A sequence takes Z and D as a standard
+// sequence does (anonymizeSequence): Z removes its items, D keeps them and
+// replaces every value in them. The walk has already reached its items,
+// which any other action leaves as the walk left them.
+func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action, depth int, w *walk) error {
 	if elem, ok := ds.Get(t); ok {
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
-			if action == ActionEmpty || action == ActionDummy {
-				for seq.Length() > 0 {
-					if err := seq.Remove(0); err != nil {
-						break
-					}
-				}
+			switch action {
+			case ActionEmpty:
+				emptySequence(seq)
+			case ActionDummy:
+				return a.dummySequence(t, seq, depth, w)
 			}
 			return nil
 		}

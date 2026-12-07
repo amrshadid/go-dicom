@@ -540,9 +540,9 @@ func errorKeys(t *testing.T, ds *dataset.Dataset) map[string]bool {
 // TestCorpusReportsStayValid: pydicom's Basic Text SR and Comprehensive SR
 // files, de-identified with Clean Structured Content, raise no validation
 // error that neither the file nor the Basic Profile alone raised, and keep
-// every CODE and CONTAINER item. The Basic Profile's own errors are those
-// of a content tree whose every value is a dummy (a Value Type of
-// "UNKNOWN"), which Clean Structured Content does not produce.
+// every CODE and CONTAINER item. The Basic Profile alone raises none in
+// these two files (TestCorpusContentTermsAreKept); any it raises in
+// another is logged and allowed here.
 func TestCorpusReportsStayValid(t *testing.T) {
 	dir := os.Getenv("GODICOM_PYDICOM_DATA")
 	if dir == "" {

@@ -44,9 +44,20 @@ func TestDummyValueIsValidForItsVR(t *testing.T) {
 			t.Errorf("%s: dummy %q, want %q", vr, got, want)
 		}
 	}
-	for _, vr := range []dataelem.VR{dataelem.UI, dataelem.SQ, dataelem.US, dataelem.FL, dataelem.AT} {
+	for _, vr := range []dataelem.VR{dataelem.UI, dataelem.SQ, dataelem.AT} {
 		if v := anonymize.DummyValue(vr); v != nil {
 			t.Errorf("%s: dummy %q, want none", vr, v)
+		}
+	}
+	// A number is one zero of its width, and so is a value of the "other"
+	// VRs of a fixed unit: D is a non-zero length value (Table E.1-1a).
+	for vr, width := range map[dataelem.VR]int{
+		dataelem.US: 2, dataelem.SS: 2, dataelem.UL: 4, dataelem.SL: 4, dataelem.FL: 4,
+		dataelem.UV: 8, dataelem.SV: 8, dataelem.FD: 8,
+		dataelem.OW: 2, dataelem.OL: 4, dataelem.OF: 4, dataelem.OD: 8, dataelem.OV: 8,
+	} {
+		if v := anonymize.DummyValue(vr); !bytes.Equal(v, make([]byte, width)) {
+			t.Errorf("%s: dummy % X, want %d zero bytes", vr, v, width)
 		}
 	}
 }

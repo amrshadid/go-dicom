@@ -1,6 +1,7 @@
 package anonymize_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,8 +27,8 @@ var (
 
 // verifiedReport is a data set whose Verifying Observer Sequence item holds
 // a name, an organization, a date and time, a coded identifier, a UID the
-// data set also holds at the top, a number, an empty attribute, a Specific
-// Character Set and a private attribute.
+// data set also holds at the top, a number, an attribute tag, an empty
+// attribute, a Specific Character Set and a private attribute.
 func verifiedReport(t *testing.T) *dataset.Dataset {
 	t.Helper()
 	code := codeItem(t, "PID12345", "LOCAL", "Jane Doe badge")
@@ -40,6 +41,14 @@ func verifiedReport(t *testing.T) *dataset.Dataset {
 	withSequence(t, item, tagVerifyingObserverCode, code)
 	withValue(t, item, tagReferencedSOPInstance, dataelem.UI, "1.2.826.0.1.3680043.2.1125.77")
 	if err := item.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0010), dataelem.US, []byte{0x00, 0x02})); err != nil {
+		t.Fatal(err)
+	}
+	// Referenced Waveform Channels, VM 2-2n: channel 1, group 2.
+	if err := item.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA0B0), dataelem.US, []byte{0x01, 0x00, 0x02, 0x00})); err != nil {
+		t.Fatal(err)
+	}
+	// Frame Increment Pointer to Frame Time (0018,1063), little endian.
+	if err := item.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0009), dataelem.AT, []byte{0x18, 0x00, 0x63, 0x10})); err != nil {
 		t.Fatal(err)
 	}
 	withValue(t, item, tag.New(0x0032, 0x1032), dataelem.PN, "")
@@ -103,11 +112,23 @@ func TestDummySequenceReplacesItsContents(t *testing.T) {
 	if inner == "1.2.826.0.1.3680043.2.1125.77" || inner != top {
 		t.Errorf("Referenced SOP Instance UID is %q, SOP Instance UID %q: want the same new UID", inner, top)
 	}
-	// A number has no dummy, and is emptied.
+	// A number takes a zero: D is a non-zero length value.
 	if elem, ok := item.Get(tag.New(0x0028, 0x0010)); !ok {
 		t.Error("the number was removed")
-	} else if raw, _ := elem.Bytes(); len(raw) != 0 {
-		t.Errorf("the number holds % X, want no value", raw)
+	} else if raw, _ := elem.Bytes(); !bytes.Equal(raw, []byte{0, 0}) {
+		t.Errorf("the number holds % X, want 00 00", raw)
+	}
+	// Two numbers take two zeros: one would break the VM 2-2n.
+	if elem, ok := item.Get(tag.New(0x0040, 0xA0B0)); !ok {
+		t.Error("the numbers were removed")
+	} else if raw, _ := elem.Bytes(); !bytes.Equal(raw, make([]byte, 4)) {
+		t.Errorf("the numbers hold % X, want two zeros", raw)
+	}
+	// An attribute tag names a data element, and is kept.
+	if elem, ok := item.Get(tag.New(0x0028, 0x0009)); !ok {
+		t.Error("the attribute tag was removed")
+	} else if raw, _ := elem.Bytes(); !bytes.Equal(raw, []byte{0x18, 0x00, 0x63, 0x10}) {
+		t.Errorf("the attribute tag holds % X, want (0018,1063)", raw)
 	}
 	for _, at := range []tag.Tag{tag.New(0x0029, 0x0010), tag.New(0x0029, 0x1010)} {
 		if _, ok := item.Get(at); ok {
@@ -257,8 +278,13 @@ func TestCorpusContentSequenceHoldsOnlyDummies(t *testing.T) {
 		dummies[strings.TrimRight(string(anonymize.DummyValue(vr)), " \x00")] = true
 	}
 	var values []string
-	heldAt(original, func(_ tag.Tag, v string) {
+	heldAt(original, func(at tag.Tag, v string) {
 		v = strings.TrimRight(v, " \x00")
+		// A code string of listed terms is kept, which
+		// TestCorpusContentTermsAreKept checks.
+		if tag.GlobalDictionary().GetVR(at) == "CS" {
+			return
+		}
 		if !dummies[v] {
 			values = append(values, v)
 		}
@@ -286,5 +312,162 @@ func TestCorpusContentSequenceHoldsOnlyDummies(t *testing.T) {
 		if len(v) >= 6 && holds(out, v) {
 			t.Errorf("%q survived inside a value", v)
 		}
+	}
+}
+
+var (
+	tagRelationshipType = tag.New(0x0040, 0xA010)
+	tagValueType        = tag.New(0x0040, 0xA040)
+	tagContinuity       = tag.New(0x0040, 0xA050)
+)
+
+// TestDummySequenceKeepsListedTerms: inside a sequence D applies to, a code
+// string whose every value is a term PS3.3 lists for it at that place is
+// kept; D is "a non-zero length value that may be a dummy value" (PS3.15
+// Table E.1-1a), and a term of the standard names no one. A value outside
+// the list, or a data set whose SOP class is not known, takes the dummy.
+func TestDummySequenceKeepsListedTerms(t *testing.T) {
+	odd := contentItem(t, "99ODD", "99TEST", "CONTAINER")
+	odd.Remove(tagContinuity)
+	withValue(t, odd, tagContinuity, dataelem.CS, "SMITH")
+	build := func(sop string) *dataset.Dataset {
+		ds := srHolding(t, contentItem(t, "99BOX", "99TEST", "CONTAINER"))
+		items, _ := itemsOf(ds, tagContentSequence)
+		withSequence(t, items[1], tagContentSequence, odd.Clone())
+		if sop != "" {
+			withValue(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, sop)
+		}
+		return ds
+	}
+
+	ds := build("1.2.840.10008.5.1.4.1.1.88.11") // Basic Text SR
+	if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := itemsOf(ds, tagContentSequence)
+	if len(items) != 2 {
+		t.Fatalf("Content Sequence holds %d items, want 2", len(items))
+	}
+	box := items[1]
+	for at, want := range map[tag.Tag]string{tagRelationshipType: "CONTAINS", tagValueType: "CONTAINER", tagContinuity: "SEPARATE"} {
+		if got, _ := valueOf(box, at); got != want {
+			t.Errorf("%s is %q, want the listed term %q kept", at, got, want)
+		}
+	}
+	if got := conceptOf(box); got != "ANONYMIZED" {
+		t.Errorf("the concept's Code Value is %q, want the dummy", got)
+	}
+	nested, _ := itemsOf(box, tagContentSequence)
+	if len(nested) != 1 {
+		t.Fatalf("the nested Content Sequence holds %d items, want 1", len(nested))
+	}
+	if got, _ := valueOf(nested[0], tagContinuity); got != "UNKNOWN" {
+		t.Errorf("a Continuity Of Content outside the list is %q, want the dummy", got)
+	}
+	if got, _ := valueOf(nested[0], tagValueType); got != "CONTAINER" {
+		t.Errorf("the nested Value Type is %q, want it kept", got)
+	}
+
+	// Without a SOP class there is no list to look in.
+	ds = build("")
+	if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = itemsOf(ds, tagContentSequence)
+	if got, _ := valueOf(items[1], tagValueType); got != "UNKNOWN" {
+		t.Errorf("without a SOP class the Value Type is %q, want the dummy", got)
+	}
+}
+
+// contentTerms is the Relationship Type and Value Type of every item of a
+// Content Sequence, at any depth, by position.
+func contentTerms(ds *dataset.Dataset, prefix string, out map[string]string) {
+	items, _ := itemsOf(ds, tagContentSequence)
+	for i, item := range items {
+		at := fmt.Sprintf("%s[%d]", prefix, i+1)
+		for _, tg := range []tag.Tag{tagRelationshipType, tagValueType} {
+			if v, ok := valueOf(item, tg); ok {
+				out[at+" "+tg.String()] = v
+			}
+		}
+		contentTerms(item, at, out)
+	}
+}
+
+// TestCorpusContentTermsAreKept: pydicom's Basic Text SR and Comprehensive
+// SR files under the Basic Profile keep the Relationship Type and Value
+// Type of every content item, and validation raises no Enumerated Values
+// error in the content tree that the file did not. The other errors the
+// Basic Profile adds are logged.
+func TestCorpusContentTermsAreKept(t *testing.T) {
+	for _, name := range []string{"reportsi.dcm", "test-SR.dcm"} {
+		ds := pydicomFile(t, name)
+		before := map[string]string{}
+		contentTerms(ds, "", before)
+		if len(before) == 0 {
+			t.Fatalf("%s: no content items", name)
+		}
+		had := errorKeys(t, ds)
+		if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+		after := map[string]string{}
+		contentTerms(ds, "", after)
+		for k, v := range before {
+			if after[k] != v {
+				t.Errorf("%s: %s is %q, was %q", name, k, after[k], v)
+			}
+		}
+		for k := range errorKeys(t, ds) {
+			if had[k] {
+				continue
+			}
+			if strings.HasPrefix(k, "Enumerated Values (0040,A730)") {
+				t.Errorf("%s: new error: %s", name, k)
+				continue
+			}
+			t.Logf("%s: the Basic Profile adds %s", name, k)
+		}
+	}
+}
+
+// TestPrivateActionDummyOnASequence: D set by creator for a private
+// sequence is carried out as the Basic Profile's D on a standard one: the
+// items are kept and every value in them replaced. Z still empties it.
+func TestPrivateActionDummyOnASequence(t *testing.T) {
+	build := func() *dataset.Dataset {
+		item := dataset.NewDataset()
+		withValue(t, item, tagVerifyingObserverName, dataelem.PN, "Doe^Jane")
+		withValue(t, item, tagVerifyingOrganization, dataelem.LO, "St Marys Hospital")
+		ds := dataset.NewDataset()
+		withValue(t, ds, tag.New(0x0029, 0x0010), dataelem.LO, "ACME VENDOR")
+		withSequence(t, ds, tag.New(0x0029, 0x1001), item)
+		return ds
+	}
+	ds := build()
+	a := mustNew(t, anonymize.Options{})
+	a.SetPrivateAction(0x0029, "ACME VENDOR", 0x01, anonymize.ActionDummy)
+	if err := a.Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	items, ok := itemsOf(ds, tag.New(0x0029, 0x1001))
+	if !ok || len(items) != 1 {
+		t.Fatalf("the private sequence holds %d items (present %v), want 1", len(items), ok)
+	}
+	if got, _ := valueOf(items[0], tagVerifyingObserverName); got != "ANONYMOUS" {
+		t.Errorf("the name is %q, want the dummy", got)
+	}
+	if got, _ := valueOf(items[0], tagVerifyingOrganization); got != "ANONYMIZED" {
+		t.Errorf("the organization is %q, want the dummy", got)
+	}
+
+	ds = build()
+	a = mustNew(t, anonymize.Options{})
+	a.SetPrivateAction(0x0029, "ACME VENDOR", 0x01, anonymize.ActionEmpty)
+	if err := a.Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	if items, ok := itemsOf(ds, tag.New(0x0029, 0x1001)); !ok || len(items) != 0 {
+		t.Errorf("Z: the private sequence holds %d items (present %v), want none", len(items), ok)
 	}
 }
