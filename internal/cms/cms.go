@@ -101,8 +101,9 @@ var (
 )
 
 // ErrNoRecipient is what [Decrypt] returns when the message has key-transport
-// recipients and none is the certificate given: the message is for someone
-// else, which a caller holding several messages tells from a damaged one.
+// recipients and none is the certificate given, or has no key-transport
+// recipient at all: the message is for someone else, which a caller holding
+// several messages tells from a damaged one.
 var ErrNoRecipient = errors.New("cms: no recipient matches the certificate")
 
 // Encrypt encrypts content for every recipient and returns the DER encoding
@@ -467,7 +468,9 @@ func findRecipient(infos []asn1.RawValue, cert *x509.Certificate) (*recipient, e
 		cands = append(cands, r)
 	}
 	if len(cands) == 0 {
-		return nil, errors.New("cms: no key-transport recipient")
+		// Every recipient is of a kind this package does not open (key
+		// agreement, a KEK, a password): the message is for someone else.
+		return nil, fmt.Errorf("%w: the message has no key-transport recipient", ErrNoRecipient)
 	}
 	if cert == nil {
 		if len(cands) == 1 {

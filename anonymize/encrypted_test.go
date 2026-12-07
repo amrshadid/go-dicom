@@ -625,3 +625,101 @@ func TestReidentifyAfterAFileRoundTrip(t *testing.T) {
 		t.Fatalf("content lengths of one parity only (%v): the odd case was not tested", parity)
 	}
 }
+
+// twoPasses is the sentinel data set de-identified for r[0], then given a
+// Patient's Name of its own and de-identified again for r[1], with PKCS#1
+// v1.5 key transport: two Encrypted Attributes Sequence items, each for one
+// recipient. It returns the data set and the two names, the original and
+// the second pass's.
+func twoPasses(t *testing.T, r []recipientKey) (ds *dataset.Dataset, original, second string) {
+	t.Helper()
+	ds = sealedInput(t)
+	original, _ = ds.Text(tag.New(0x0010, 0x0010))
+	for i, k := range r {
+		a, err := anonymize.New(anonymize.Config{Recipients: []*x509.Certificate{k.cert}, KeyTransport: anonymize.KeyTransportPKCS1v15})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			if err := ds.SetValue(tag.New(0x0010, 0x0010), []byte("SECOND^PASS")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ds, original, "SECOND^PASS"
+}
+
+// TestReidentifyWithoutCertificateSkipsOtherItems: without a certificate
+// each item is tried with the key, and an item for another recipient does
+// not stop the others. Under PKCS#1 v1.5 the RSA decryption of another
+// recipient's key does not fail (implicit rejection gives a random key), so
+// the item fails later, at the padding or the decoding, and that failure
+// stopped Reidentify ("cms: bad padding"). Such an item is now skipped; only
+// when no item opens is it an error, ErrNoEncryptedAttributes saying why
+// each failed.
+func TestReidentifyWithoutCertificateSkipsOtherItems(t *testing.T) {
+	r := testRecipients(t)
+	ds, original, second := twoPasses(t, r)
+	name := func(ds *dataset.Dataset) string {
+		v, _ := ds.Text(tag.New(0x0010, 0x0010))
+		return strings.TrimSpace(v)
+	}
+	for range 4 {
+		got := ds.Clone()
+		if err := anonymize.Reidentify(got, r[1].key, nil); err != nil {
+			t.Fatalf("the second recipient without a certificate: %v", err)
+		}
+		if name(got) != second {
+			t.Fatalf("the second recipient restored %q, want %q", name(got), second)
+		}
+		got = ds.Clone()
+		if err := anonymize.Reidentify(got, r[0].key, nil); err != nil {
+			t.Fatalf("the first recipient without a certificate: %v", err)
+		}
+		if name(got) != strings.TrimSpace(original) {
+			t.Fatalf("the first recipient restored %q, want %q", name(got), original)
+		}
+	}
+	stranger, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ds.Clone()
+	err = anonymize.Reidentify(got, stranger, nil)
+	if !errors.Is(err, anonymize.ErrNoEncryptedAttributes) || !strings.Contains(err.Error(), "item 1") || !strings.Contains(err.Error(), "item 2") {
+		t.Fatalf("a key no item is for: err = %v, want ErrNoEncryptedAttributes naming each item", err)
+	}
+	if name(got) != name(ds) {
+		t.Error("a failed Reidentify changed the data set")
+	}
+}
+
+// TestReidentifyWithCertificates: of several certificates, those that
+// belong to the key are each tried on every item, so a PEM file holding
+// other recipients' certificates beside the key's own opens what is for it.
+func TestReidentifyWithCertificates(t *testing.T) {
+	r := testRecipients(t)
+	ds, original, second := twoPasses(t, r)
+	for i, c := range []struct {
+		key   *rsa.PrivateKey
+		certs []*x509.Certificate
+		want  string
+	}{
+		{r[0].key, []*x509.Certificate{r[1].cert, r[0].cert}, original},
+		{r[1].key, []*x509.Certificate{r[0].cert, r[1].cert}, second},
+	} {
+		got := ds.Clone()
+		if err := anonymize.ReidentifyWithCertificates(got, c.key, c.certs...); err != nil {
+			t.Fatalf("case %d: %v", i, err)
+		}
+		if v, _ := got.Text(tag.New(0x0010, 0x0010)); strings.TrimSpace(v) != strings.TrimSpace(c.want) {
+			t.Errorf("case %d: Patient's Name %q, want %q", i, v, c.want)
+		}
+	}
+	if err := anonymize.ReidentifyWithCertificates(ds.Clone(), r[0].key, r[1].cert); !errors.Is(err, anonymize.ErrNoEncryptedAttributes) {
+		t.Errorf("no certificate of the key: err = %v, want ErrNoEncryptedAttributes", err)
+	}
+}

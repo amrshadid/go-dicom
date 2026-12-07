@@ -182,6 +182,59 @@ func TestEncryptForManyRecipients(t *testing.T) {
 	}
 }
 
+// TestReidentifyFileOfTwoPasses: a file anonymized for alice and its output
+// anonymized again for bob holds an item for each. Without -cert, bob's key
+// tried on alice's item gives a random content key (PKCS#1 v1.5 implicit
+// rejection) and the item fails at its padding; that stopped reidentify
+// ("cms: bad padding") though the other item was bob's. It is passed over
+// now. And -cert with a file holding bob's certificate before alice's uses
+// each: alice's key opens her item.
+func TestReidentifyFileOfTwoPasses(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.22")
+	alice, bob := newRecipient(t, dir, "alice", 0o600), newRecipient(t, dir, "bob", 0o600)
+	first, second := filepath.Join(dir, "first.dcm"), filepath.Join(dir, "second.dcm")
+	if err := runAnonymize("-encrypt-for", alice.certPath, in, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAnonymize("-encrypt-for", bob.certPath, first, second); err != nil {
+		t.Fatal(err)
+	}
+	_, ds := readAnonymized(t, first)
+	firstUID := text(ds, tagSOPInstanceUID)
+
+	for range 3 {
+		back := filepath.Join(dir, "bob.dcm")
+		if err := (&ReidentifyCommand{}).Execute([]string{"-key", bob.keyPath, second, back}); err != nil {
+			t.Fatalf("bob without -cert: %v", err)
+		}
+		if _, ds := readAnonymized(t, back); text(ds, tagSOPInstanceUID) != firstUID {
+			t.Fatalf("bob restored SOP Instance UID %q, want the first pass's %q", text(ds, tagSOPInstanceUID), firstUID)
+		}
+	}
+
+	both := filepath.Join(dir, "bob-then-alice.pem")
+	var pems []byte
+	for _, r := range []recipient{bob, alice} {
+		b, err := os.ReadFile(r.certPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pems = append(pems, b...)
+	}
+	if err := os.WriteFile(both, pems, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	back := filepath.Join(dir, "alice.dcm")
+	if err := (&ReidentifyCommand{}).Execute([]string{"-key", alice.keyPath, "-cert", both, second, back}); err != nil {
+		t.Fatalf("alice with both certificates: %v", err)
+	}
+	if _, ds := readAnonymized(t, back); text(ds, tagPatientName) != "Doe^John" {
+		t.Errorf("alice restored Patient's Name %q", text(ds, tagPatientName))
+	}
+}
+
 func TestEncryptForRefusals(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "in.dcm")
