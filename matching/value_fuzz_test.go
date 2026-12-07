@@ -3,7 +3,6 @@ package matching_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/matching"
@@ -43,19 +42,17 @@ func FuzzMatchValue(f *testing.F) {
 
 // TestWildcardMatchingIsNotQuadratic: a long pattern of wildcards against a
 // long value is the shape that makes a backtracking matcher take minutes, and
-// a query comes from the network.
+// a query comes from the network. The answer has to be right; that it is
+// reached in a number of steps in proportion to the value is asserted by
+// attrmatch's TestWildcardMatchingIsBoundedBySteps, which counts steps and so
+// does not depend on the speed of the machine it runs on.
 func TestWildcardMatchingIsNotQuadratic(t *testing.T) {
 	pattern := strings.Repeat("*a", 5<<10) // 10 KB
 	value := strings.Repeat("a", 64<<10)
-	start := time.Now()
-	done := make(chan bool, 1)
-	go func() { done <- matching.MatchValue(dataelem.LO, pattern, value) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Skip("slow: a 10 KB pattern of \"*a\" against 64 KB of \"a\" had not finished after 10 s")
+	if !matching.MatchValue(dataelem.LO, pattern, value) {
+		t.Error("a pattern of \"*a\" did not match a value of \"a\"")
 	}
-	if elapsed := time.Since(start); elapsed >= time.Second {
-		t.Skipf("slow: a 10 KB pattern of \"*a\" against 64 KB of \"a\" took %v", elapsed)
+	if matching.MatchValue(dataelem.LO, pattern+"b", value) {
+		t.Error("a pattern ending in \"b\" matched a value of \"a\"")
 	}
 }
