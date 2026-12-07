@@ -595,9 +595,19 @@ func classify(out *dataset.Dataset, t tag.Tag, sentinel string, isSeq bool) orac
 		}
 		return oracleKept
 	}
+	// Trailing spaces and NULs pad text, but a NUL in OB, OW or UN is data
+	// (PS3.5 6.2): a binary value is empty only when it has no bytes.
+	if dataelem.IsBinaryVR(elem.GetVR()) {
+		if raw, _ := elem.Bytes(); len(raw) == 0 {
+			return oracleEmptied
+		}
+	}
 	text := valueText(elem.GetValue())
 	switch text {
 	case "":
+		if dataelem.IsBinaryVR(elem.GetVR()) {
+			return oracleChanged
+		}
 		return oracleEmptied
 	case sentinel:
 		return oracleKept
