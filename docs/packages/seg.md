@@ -20,6 +20,7 @@ each lies on, or where they lie.
 
 | Name | What it is for |
 |---|---|
+| `ReadSurfaces`, `SurfaceSegmentation`, `Surface` | A Surface Segmentation (PS3.3 A.57) read: the segments as `Segment`, which surfaces make up each (`Links`), and every surface's points, normals, triangles, edges, vertices, strips, fans, lines and facets. Primitive indices are made zero-based. Read-only; points equal pydicom's raw arrays. |
 | [`Read`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Read) | The metadata of a segmentation: type, segments with their property codes, frames with the source each names and its place, findings. No pixel is decoded. |
 | [`Segmentation.Pixels`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segmentation.Pixels) | Decodes the pixel data (native, Deflated Image Frame Compression, RLE, JPEG-LS, JPEG 2000) once; `Labels`, `Frame` and `Fractions` cut one frame out. |
 | [`Pixels.Mask`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Pixels.Mask), [`Segmentation.FramesFor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segmentation.FramesFor) | The plane of one segment on one source frame, all zero when the object leaves the plane out because it is empty. |
