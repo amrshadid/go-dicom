@@ -175,13 +175,20 @@ func (s *SCP) sendOneMoveSubOperation(ctx context.Context, dest *SCU,
 		return
 	}
 
-	if err := dest.Store(ctx, inst); err != nil {
+	// A warning stored the instance with a deviation, and is counted as one
+	// (Number of Warning Sub-operations, PS3.4 C.4.2.1.6): Store returns nil
+	// for it, so the status is read from the response.
+	resp, err := dest.StoreWithResponse(ctx, inst)
+	if err != nil {
 		s.log().Error("C-MOVE sub-operation failed: %v", err)
 		_, uid, _ := instanceUIDs(inst)
 		counts.fail(uid)
 		return
 	}
-
+	if IsWarning(resp.Status) {
+		counts.warning++
+		return
+	}
 	counts.completed++
 }
 

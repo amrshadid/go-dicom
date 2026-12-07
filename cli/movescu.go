@@ -129,7 +129,10 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 			fmt.Printf("C-MOVE ended: %d instance(s) moved, %d failed, %d with a warning\n",
 				completed, failed, warning)
 		}
-		// The error Move returned for every status but success.
+		// The command fails for every final status but success, B000
+		// included: a move that left instances behind is not done, and this
+		// is the exit status movescu has always had, though SCU.Move
+		// returns nil for B000 since the warning rule was made one.
 		return fmt.Errorf("C-MOVE failed: %w", network.NewDIMSEError("MOVE_FAILED",
 			fmt.Sprintf("C-MOVE failed with status 0x%04X", result.Status), result.Status))
 	}

@@ -42,6 +42,24 @@ Results: 2 sent, 0 failed
 `-aec` is the peer's AE title, `-aet` yours (default `STORESCU`). The
 peer often admits only calling titles it knows.
 
+### When the peer stores with a warning
+
+A peer that keeps an instance but changed or doubted something answers a
+warning (PS3.4 B.2.3): `B000` coercion of data elements, `B006` elements
+discarded, `B007` data set does not match the SOP class. The instance was
+stored, so it counts as sent, and the warning is named:
+
+```
+Sending: study/ct.dcm
+  Stored with a warning: 0xB000 (Warning)
+  The peer said: PatientName coerced
+
+Results: 1 sent, 0 failed
+```
+
+The second line appears only when the peer sent an Error Comment. Before
+1.13 a warning was reported as `C-STORE failed` and counted as failed.
+
 ### When the peer refuses your calling title
 
 ```bash

@@ -193,12 +193,22 @@ func (c *StoreSCUCommand) sendBatch(ctx context.Context, address string, batch s
 		if c.target != nil && sf.syntax != c.target.uid {
 			ds = c.target.convertForPeer(scu, ds, sf)
 		}
-		if err := scu.Store(ctx, ds); err != nil {
+		resp, err := scu.StoreWithResponse(ctx, ds)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "C-STORE failed for %s: %v\n", sf.path, err)
 			failed++
 			continue
 		}
 		sent++
+		if network.IsWarning(resp.Status) {
+			// A warning stored the instance with a deviation the peer names
+			// (PS3.4 B.2.3): counted as sent, and said.
+			fmt.Printf("  Stored with a warning: %s\n", network.FormatStatus(resp.Status))
+			if resp.Detail.ErrorComment != "" {
+				fmt.Printf("  The peer said: %s\n", resp.Detail.ErrorComment)
+			}
+			continue
+		}
 		fmt.Printf("  Stored successfully\n")
 	}
 	return sent, failed

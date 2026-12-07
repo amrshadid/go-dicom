@@ -105,7 +105,8 @@ if err := scu.Store(ctx, ds); err != nil {
 goes, so a large instance costs two PDUs of memory. It uses only a context
 for the file's SOP class in exactly the file's transfer syntax (unless
 `StoreStreamRequest.Transcode` is set), and returns the peer's status
-whatever it is:
+whatever it is, with the error every store call gives (see
+[Statuses and errors](#statuses-and-errors)):
 
 ```go
 f, err := os.Open("study/mr.dcm")
@@ -123,10 +124,10 @@ if err != nil {
 }
 status, err := scu.StoreStream(ctx, req)
 if err != nil {
-	return err // no status was obtained
+	return err // a *DIMSEError with the refusal's status, or no status at all
 }
-if !network.IsSuccess(status) && !network.IsWarning(status) {
-	return fmt.Errorf("refused: %s", network.FormatStatus(status))
+if network.IsWarning(status) {
+	fmt.Printf("stored with a warning: %s\n", network.FormatStatus(status))
 }
 ```
 
@@ -328,8 +329,9 @@ fmt.Printf("moved %d, failed %d %v\n", result.Completed, result.Failed, result.F
 level down to it (here `StudyInstanceUID`), built as the query above.
 [`RetrieveResult`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#RetrieveResult)
 holds the final status, the four sub-operation counts and the Failed SOP
-Instance UID List. `Move` is the older form: it returns only an error, a
-`*DIMSEError` for any final status but `0000` and `0001`, `B000` included.
+Instance UID List. `Move` is the older form: it returns only an error, nil
+for success and for a warning such as `B000`, and a `*DIMSEError` for a
+failure or a cancel.
 
 ```mermaid
 sequenceDiagram
@@ -403,16 +405,27 @@ address.
 
 ## Statuses and errors
 
+Store, StoreStream, Move and Get follow one rule: **the error is nil exactly
+when the status is Success or a Warning** (PS3.7 Annex C: `0001`, `Bxxx`,
+`0107`, `0116`), since a warning means the operation was performed (PS3.4
+B.2.3 for a C-STORE; C.4.2.1.5 and C.4.3.1.4 for `B000` on a retrieve). A
+Failure or Cancel status is a `*DIMSEError` carrying it. Any other error
+means no status was obtained, which `network.IsTransportError(err)` reports.
+
 | Call | Success | Warning | Failure or cancel | No status at all |
 |---|---|---|---|---|
 | `Echo` | `nil` | | error | error |
-| `Store` | `nil` | `nil` for `0001` only; `B000`, `B006`, `B007` are a `*DIMSEError` | `*DIMSEError` | error |
-| `StoreStream` | status, `nil` | status, `nil` | status, `nil` | error |
+| `Store` | `nil` | `nil` | `*DIMSEError` | error |
+| `StoreWithResponse` | `StoreResponse`, `nil` | `StoreResponse`, `nil` | `StoreResponse`, `*DIMSEError` | zero response, error |
+| `StoreStream`, `StoreStreamWithResponse` | status, `nil` | status, `nil` | status, `*DIMSEError` | `0`, error |
 | `Find` channel | closes | | `CFindResult.Err` | `CFindResult.Err` |
 | `FindEach` | `FindResult`, `nil` | | `FindResult.Err()` is a `*DIMSEError` | error (the context's, the callback's, the association's) |
-| `Move` | `nil` | `nil` for `0001`; `B000` is a `*DIMSEError` | `*DIMSEError` | error |
-| `Get` | `nil` | `nil` for `0001` and `B000` | `*DIMSEError` | error |
-| `MoveWithSOPClass`, `GetWithSOPClass` | `RetrieveResult`, `Err()` nil | `B000`: `Err()` nil, see `Failed` | `Err()` is a `*DIMSEError` | error |
+| `Move`, `Get` | `nil` | `nil`, `B000` included | `*DIMSEError` | error |
+| `MoveWithSOPClass`, `GetWithSOPClass` | `RetrieveResult`, `Err()` nil | `Err()` nil; `B000`: see `Failed` | `Err()` is a `*DIMSEError` | error |
+
+`StoreResponse` carries the status, the Error Comment and Offending Element
+the peer sent beside it (`Detail`), and the transfer syntax the data set
+went out in.
 
 - **Typed errors.** `*AssociationError` (negotiation, rejection, no context),
   `*DIMSEError` (a status, in `Status`), `*TimeoutError`, `*CommunicationError`
@@ -438,11 +451,12 @@ do not wait their turn.
 - **The default contexts cover nine storage classes.** Storing a PET, NM, RT
   or SR instance needs a context for its class; `storescu` builds them from
   the files.
-- **`Store` treats `B000`, `B006` and `B007` as failures.** The peer kept the
-  instance with a warning; use `StoreStream`, which returns the status, when
-  that difference matters. `Move` does the same with a final `B000` (some
-  sub-operations failed), where `Get` returns `nil`; `MoveWithSOPClass` and
-  `GetWithSOPClass` treat both alike and give the counts.
+- **A warning is not an error.** `Store` returns nil for `B000`, `B006` and
+  `B007`, and `Move` and `Get` for a final `B000`: the peer kept the instance,
+  or sent what it could. `StoreWithResponse`, `StoreStream` and the
+  `*WithSOPClass` calls give the status and the counts when the warning
+  matters. Before 1.13 `Store` and `Move` returned a `*DIMSEError` for these,
+  and `StoreStream` returned a nil error for every status.
 - **`getscu` proposes no role selection.** It associates with the default
   contexts; an archive that holds to PS3.7 D.3.3.4 may then send nothing.
   The Go code above proposes it.

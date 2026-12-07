@@ -145,11 +145,10 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
 		Admit:            c.allow.admission(printRefusal),
-		// The archive's own matching: empty value and multiple value matching
-		// are agreed to when asked; relational queries are refused by it,
-		// so they are not.
+		// What the archive's matching and retrieval do, agreed to when
+		// asked: see dcmstore.QueryNegotiation and RetrieveNegotiation.
 		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
-			network.RetrieveExtendedNegotiation{}),
+			dcmstore.RetrieveNegotiation()),
 		MaxOperationsPerformed: c.maxOps,
 	})
 

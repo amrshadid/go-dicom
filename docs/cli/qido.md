@@ -56,7 +56,7 @@ Found 2 result(s)
 `-match` takes a keyword or an eight-digit tag and a value, repeated for
 more keys; the value may be a wildcard or a range. `-limit` and `-offset`
 page through a long answer. `-fuzzy` asks the server for fuzzy name
-matching, which it may not offer.
+matching, which it may not offer (`qrscp -web` does).
 
 ### A date range, and an attribute returned as well
 

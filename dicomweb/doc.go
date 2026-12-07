@@ -139,8 +139,11 @@
 // …/bulkdata of a study, a series or an instance sends every such value, a
 // part each whose Content-Location is the BulkDataURI metadata gives it.
 //
-// The server matches literally: a request for fuzzy matching is answered
-// with a warning that says so. It does not authenticate, and it serves
+// The fuzzymatching, emptyvaluematching and multiplevaluematching
+// parameters (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6) are applied by a backend that
+// is a MatchingBackend, as *dcmstore.Store is; with any other, the search is
+// made without them and the response carries the Warning each section
+// prescribes. It does not authenticate, and it serves
 // whatever the archive holds to whoever reaches it, so a deployment wraps it
 // in a handler that decides who may.
 //

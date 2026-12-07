@@ -35,6 +35,8 @@ const (
 	PatientRoot Model = iota + 1
 	// StudyRoot has Study, Series and Image (PS3.4 C.6.2).
 	StudyRoot
+	// PatientStudyOnly has Patient and Study (PS3.4 C.6.3, retired).
+	PatientStudyOnly
 )
 
 // Operation says which service an identifier is for, since they ask different
@@ -135,6 +137,12 @@ type Hierarchy struct {
 	// universal and allowed by HierarchyOptions.Lenient. Empty when not
 	// lenient.
 	UniversalLevels []Level
+	// ChildKeys are the keys of levels below Level that relational queries
+	// allowed (Plan with QueryModel.Relational), in tag order. A candidate
+	// at Level matches one when any entity below it does; what to answer
+	// for it is the SCP's choice. Empty otherwise: CheckHierarchyWith refuses
+	// them.
+	ChildKeys []tag.Tag
 }
 
 func relational(t tag.Tag, format string, args ...any) error {
@@ -151,10 +159,36 @@ var (
 
 // levelsOf are the levels of a model, outermost first.
 func levelsOf(model Model) []Level {
-	if model == StudyRoot {
+	switch model {
+	case StudyRoot:
 		return []Level{LevelStudy, LevelSeries, LevelImage}
+	case PatientStudyOnly:
+		return []Level{LevelPatient, LevelStudy}
 	}
 	return []Level{LevelPatient, LevelStudy, LevelSeries, LevelImage}
+}
+
+// String names the model as PS3.4 C.6 does.
+func (m Model) String() string {
+	switch m {
+	case PatientRoot:
+		return "Patient Root"
+	case StudyRoot:
+		return "Study Root"
+	case PatientStudyOnly:
+		return "Patient/Study Only"
+	}
+	return fmt.Sprintf("Model(%d)", int(m))
+}
+
+// levelNames is the levels of a model, for a message.
+func levelNames(model Model) string {
+	levels := levelsOf(model)
+	names := make([]string, len(levels))
+	for i, l := range levels {
+		names[i] = string(l)
+	}
+	return strings.Join(names, ", ")
 }
 
 // uniqueKeyOf is the unique key of a level.
@@ -283,11 +317,11 @@ func CheckHierarchyWith(identifier *dataset.Dataset, model Model, operation Oper
 		}
 	}
 	if depth < 0 {
-		const format = "the level %s is not one of the Study Root model, which is STUDY, SERIES or IMAGE"
+		const format = "the level %s is not one of the %s model, which has %s"
 		if lenient {
-			return h, relational(hierQueryRetrieveLevel, format, level)
+			return h, relational(hierQueryRetrieveLevel, format, level, model, levelNames(model))
 		}
-		return h, refuse(hierQueryRetrieveLevel, format, level)
+		return h, refuse(hierQueryRetrieveLevel, format, level, model, levelNames(model))
 	}
 
 	for _, l := range levels[:depth] {

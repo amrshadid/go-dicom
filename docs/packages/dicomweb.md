@@ -134,8 +134,10 @@ instance's metadata.
 - The client reads a response up to `DefaultMaxResponseBytes` unless
   `WithMaxResponseBytes` says otherwise; the server reads a STOW-RS request up
   to `DefaultMaxStoreBytes` unless `WithMaxStoreBytes` says otherwise.
-- The server matches literally; a request for fuzzy matching is answered with
-  a warning.
+- `fuzzymatching`, `emptyvaluematching` and `multiplevaluematching`
+  reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
+  Warning; any other backend matches as before and the response carries the
+  Warning each parameter's section prescribes.
 - Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).

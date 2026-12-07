@@ -51,13 +51,51 @@
 //     of VR AE, CS, DA, DT, LO, LT, PN, SH, ST, TM, UC, UR or UT matches a
 //     candidate where the attribute is empty or absent.
 //   - Multiple values (C.2.2.2.8): a key of more than one value matches a
-//     candidate that matches any one of them. A candidate of more than one
-//     value matches when any one of its values does: a query for AXIAL
-//     matches an Image Type of ORIGINAL\PRIMARY\AXIAL.
+//     candidate that matches any one of them, the meaning archives give it
+//     where the standard leaves it undefined; under negotiated multiple value
+//     matching ([Options.MultipleValueMatching]), one that matches every one.
+//     A candidate of more than one value matches when any one of its values
+//     does: a query for AXIAL matches an Image Type of ORIGINAL\PRIMARY\AXIAL.
 //
 // The last two are applied to every query. A query that does not use them is
 // answered as it would be without them; before them, "" was compared as two
 // characters and CT\MR as one value, and neither ever matched.
+//
+// # Under Extended Negotiation
+//
+// The options a C-FIND SCP and SCU may agree at association (PS3.4
+// C.5.1.1.1) each have a field of [Options]; network's
+// QueryExtendedNegotiation.MatchingOptions makes them from what was agreed.
+//
+//   - Combined datetime ([Options.CombinedDateTime], C.2.2.2.5.4): a date
+//     range and a time range of the same form are one period.
+//   - Timezone query adjustment ([Options.TimezoneAdjustment], C.2.2.2.1.3):
+//     the query's Timezone Offset From UTC (0008,0201) is not matched, and
+//     says in which zone its dates and times are. A DT is read in the offset
+//     it ends with, or else in the zone of its data set's (0008,0201), or
+//     else in the query's, and compared in UTC, a single value as the period
+//     it names. A pair matched as one period moves as one and may change
+//     date. A date or a time matched alone is compared as written.
+//   - Fuzzy semantic matching of person names ([Options.FuzzyNames],
+//     C.2.2.2.1.1). The standard leaves the method to the SCP and asks its
+//     conformance statement to say what it is; this is it. A query name
+//     matches a stored name when, after both have been case folded and had
+//     their accents taken off (Unicode NFD without combining marks: Jérôme is
+//     jerome, while Ł, which does not decompose, stays Ł):
+//     any query component group (alphabetic, ideographic, phonetic) matches
+//     any stored group, so Wang^XiaoDong finds Wang^XiaoDong=王^小東 and so
+//     does 王^小東; the family and given names may be swapped, so
+//     Pierre^Jerome finds Jérôme^Pierre; and each query component begins the
+//     stored one, or matches it with "*" and "?", an empty component
+//     matching any, so Jer^Pi finds it too. With [Options.Phonetic] two
+//     components also match when the encoder codes them alike: [Soundex]
+//     (NARA's American Soundex) or [ColognePhonetic] (the Kölner Phonetik,
+//     for German names). A name that matches without fuzzy matching matches
+//     with it.
+//
+// None of them is applied unless the caller sets it: each changes what a
+// query means, and a peer that did not ask for it is owed the meaning it
+// did not change.
 //
 // A candidate without the attribute a key asks about has no value for it: it
 // matches universal matching, "*" and empty value matching, and nothing else.
