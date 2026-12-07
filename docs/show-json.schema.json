@@ -113,6 +113,9 @@
           "minimum": 0,
           "description": "Where the two VR bytes are; null in an implicit VR data set."
         },
+        "privateCreator": { "type": "string", "description": "The private creator of the block a private data element is in (PS3.5 7.8.1). Absent for any other element." },
+        "privateName": { "type": "string", "description": "The private dictionary's name for a private data element, found by its creator. Absent when the dictionary does not know it." },
+        "vrSource": { "type": "string", "enum": ["implicit-unknown"], "description": "Why vr is empty: the file states no VR and no dictionary has one. Absent when vr is not empty." },
         "lengthOffset": { "$ref": "#/$defs/offset" },
         "lengthSize": { "type": "integer", "enum": [2, 4], "description": "How many bytes the length field takes." },
         "valueOffset": { "$ref": "#/$defs/offset" },

@@ -60,6 +60,9 @@ the offset of the first byte after the thing it ends.
 | `vr` | string | The VR the element is read as. In an implicit VR data set it is the dictionary's; it is empty when nothing gives one. |
 | `vm` | integer | How many values the element holds. 0 for an empty value, 1 for a sequence, for encapsulated pixel data and for a bulk value. |
 | `value` | string, optional | The value as text, with a backslash between values. Numbers are written in decimal, an `AT` as a tag, text is decoded with the data set's character set. **Absent** for a sequence, for bulk binary (`OB`, `OW`, `OF`, `OD`, `OL`, `OV`, `UN`) and for a number VR whose length is not a whole number of values: those are given by their position alone. |
+| `privateCreator` | string, optional | The private creator of the block a private data element is in (PS3.5 7.8.1). Absent for any other element. |
+| `privateName` | string, optional | The private dictionary's name for a private data element, found by its creator. Absent when the dictionary does not know it. |
+| `vrSource` | string, optional | Why `vr` is empty: `implicit-unknown` when the file states no VR and no dictionary has one. Absent when `vr` is not empty. |
 | `tagOffset` | integer | Where the 4 tag bytes start. |
 | `vrOffset` | integer or null | Where the 2 VR bytes start. `null` when the element has no VR in the file (implicit VR). |
 | `lengthOffset`, `lengthSize` | integer | Where the length field starts and how many bytes it takes (2 or 4). |
