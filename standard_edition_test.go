@@ -133,7 +133,7 @@ func TestGeneratedTablesShareOneEdition(t *testing.T) {
 	files := generatedFiles(t)
 	for _, want := range []string{
 		"tag/gen_dictionary.go", "tag/gen_private_dictionary.go", "uid/gen_registry.go",
-		"validate/tables.go", "anonymize/ps315_table.go", "anonymize/safe_private_table.go", "charset/gen_terms.go",
+		"validate/tables.go", "anonymize/ps315_table.go", "anonymize/ps315_content_table.go", "anonymize/safe_private_table.go", "charset/gen_terms.go",
 		"waveforms/gen_iods.go", "codes/gen_cids.go",
 	} {
 		if _, ok := files[want]; !ok {
@@ -145,14 +145,15 @@ func TestGeneratedTablesShareOneEdition(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, got := range map[string]string{
-		"tag.Edition":                   tag.Edition,
-		"uid.Edition":                   uid.Edition,
-		"anonymize.Edition":             anonymize.Edition,
-		"anonymize.ProfileTableEdition": anonymize.ProfileTableEdition,
-		"anonymize.SafePrivateEdition":  anonymize.SafePrivateEdition,
-		"validate.Edition()":            validate.Edition(),
-		"charset.Edition":               charset.Edition,
-		"codes.Edition()":               codes.Edition(),
+		"tag.Edition":                       tag.Edition,
+		"uid.Edition":                       uid.Edition,
+		"anonymize.Edition":                 anonymize.Edition,
+		"anonymize.ProfileTableEdition":     anonymize.ProfileTableEdition,
+		"anonymize.ContentItemTableEdition": anonymize.ContentItemTableEdition,
+		"anonymize.SafePrivateEdition":      anonymize.SafePrivateEdition,
+		"validate.Edition()":                validate.Edition(),
+		"charset.Edition":                   charset.Edition,
+		"codes.Edition()":                   codes.Edition(),
 	} {
 		if got != edition {
 			t.Errorf("%s is %q; the generated files say %q", name, got, edition)
