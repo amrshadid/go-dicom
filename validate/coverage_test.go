@@ -12,9 +12,10 @@ import (
 func TestConditionCoverage(t *testing.T) {
 	got := validate.Coverage()
 	want := validate.ConditionCoverage{
-		Attributes: 1891, AttributesEvaluated: 681,
-		Modules: 323, ModulesEvaluated: 25,
-		FunctionalGroups: 171, FunctionalGroupsEvaluated: 48,
+		Attributes: 1891, AttributesEvaluated: 1254,
+		Modules: 323, ModulesEvaluated: 232,
+		FunctionalGroups: 171, FunctionalGroupsEvaluated: 107,
+		AttributesRecordedOnlyHere: 95, ModulesRecordedOnlyHere: 188, FunctionalGroupsRecordedOnlyHere: 32,
 	}
 	if got != want {
 		t.Errorf("Coverage() = %+v; want %+v", got, want)

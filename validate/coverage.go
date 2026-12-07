@@ -5,41 +5,50 @@ package validate
 // each Type 1C and 2C row of an attribute table once, each Conditional row
 // of an IOD module table, and each Conditional row of a Functional Group
 // Macros table. A condition is evaluated when it is read as data (a
-// Condition); the rest are reported as not checked.
+// Condition), by the generator or by validate/conditions_manual.go; the rest
+// are reported as not checked.
+//
+// The ...RecordedOnlyHere counts are the part of the evaluated ones that are
+// RecordedOnlyHere: about a fact the data set records only in what the
+// condition is for, which is then neither required nor forbidden.
 type ConditionCoverage struct {
 	Attributes, AttributesEvaluated             int
 	Modules, ModulesEvaluated                   int
 	FunctionalGroups, FunctionalGroupsEvaluated int
+
+	AttributesRecordedOnlyHere       int
+	ModulesRecordedOnlyHere          int
+	FunctionalGroupsRecordedOnlyHere int
 }
 
 // Coverage counts the conditions the checker evaluates.
 func Coverage() ConditionCoverage {
 	var c ConditionCoverage
+	count := func(when *Condition, total, evaluated, only *int) {
+		*total++
+		if when != nil {
+			*evaluated++
+			if when.Test == RecordedOnlyHere {
+				*only++
+			}
+		}
+	}
 	for _, t := range tables {
 		for _, r := range t.Rows {
 			if r.Include == "" && (r.Type == Type1C || r.Type == Type2C) {
-				c.Attributes++
-				if r.When != nil {
-					c.AttributesEvaluated++
-				}
+				count(r.When, &c.Attributes, &c.AttributesEvaluated, &c.AttributesRecordedOnlyHere)
 			}
 		}
 	}
 	for _, iod := range iods {
 		for _, m := range iod.Modules {
 			if m.Usage == Conditional {
-				c.Modules++
-				if m.When != nil {
-					c.ModulesEvaluated++
-				}
+				count(m.When, &c.Modules, &c.ModulesEvaluated, &c.ModulesRecordedOnlyHere)
 			}
 		}
 		for _, fg := range iod.FunctionalGroups {
 			if fg.Usage == Conditional {
-				c.FunctionalGroups++
-				if fg.When != nil {
-					c.FunctionalGroupsEvaluated++
-				}
+				count(fg.When, &c.FunctionalGroups, &c.FunctionalGroupsEvaluated, &c.FunctionalGroupsRecordedOnlyHere)
 			}
 		}
 	}

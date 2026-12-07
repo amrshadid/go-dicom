@@ -70,7 +70,7 @@ func TestValidateReportsEachDefect(t *testing.T) {
 		"error       (0028,0030) Pixel Spacing: Type 1: absent",
 		`error       (0028,0101) Bits Stored: Enumerated Values: the value is "99"; the Enumerated Values are 12, 13, 14, 15, 16`,
 		"error       (0028,1053) Rescale Slope: Type 1: absent",
-		"not checked Synchronization: Usage C",
+		"not checked Single-Frame CT Series: Usage C",
 		"error       (0028,0101) Bits Stored: Consistency: Bits Stored is 99, more than Bits Allocated (0028,0100), 16",
 		"error       (0028,0102) High Bit: Consistency: High Bit is 15 and Bits Stored (0028,0101) 99; High Bit is one less than Bits Stored",
 		"10 error(s), 0 warning(s),",

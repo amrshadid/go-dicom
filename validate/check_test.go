@@ -148,8 +148,11 @@ func TestEachKindOfRule(t *testing.T) {
 }
 
 // What PS3.3 states in prose is reported as not checked, never passed: a
-// Conditional module's condition whether the module is there or not, and an
-// absent Type 1C attribute's.
+// Conditional module's condition, and an absent Type 1C attribute's. A
+// condition about what only its module records, as Synchronization's "if
+// time synchronization was applied" and Contrast/Bolus's "if contrast media
+// was used in this image", is decided by the module's presence, and said
+// nothing of.
 func TestProseIsReportedAsNotChecked(t *testing.T) {
 	r := check(t, corpusFile(t, "CT_small.dcm"))
 	var said []string
@@ -160,12 +163,16 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 	}
 	all := strings.Join(said, "\n")
 	for _, want := range []string{
-		"Synchronization||Usage C|absent; whether it is required was not checked: Required if time synchronization was applied.",
-		"Contrast/Bolus||Usage C|present, and checked; whether it is required was not checked",
+		"Single-Frame CT Series||Usage C|absent; whether it is required was not checked: Required if the SOP Class UID of this instance",
 		"CT Image|(0028,1054)|Type 1C|absent; whether it is required was not checked: Required if the Rescale Type is not HU",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("not said: %q", want)
+		}
+	}
+	for _, f := range r.Findings {
+		if f.Module == "Synchronization" || f.Module == "Contrast/Bolus" && f.Rule == "Usage C" {
+			t.Errorf("said: %s %s: %s", f.Severity, f.Module, f.Message)
 		}
 	}
 }
@@ -394,21 +401,21 @@ func TestAConditionInAnItemIsEvaluatedInTheItem(t *testing.T) {
 }
 
 // A condition the generator did not read as data stays prose, reported as
-// not checked with its text: a sentence that matches a form only in part
-// (Planar Configuration's "has a Value greater than 1"), one that joins two
-// tests one of which is prose ("is a non-human organism and if ... is not
+// not checked with its text: a sentence about the world rather than the
+// data set (Query/Retrieve View's "has ever been converted"), one that joins
+// two tests one of which is prose ("is a non-human organism and if ... is not
 // present"), and one whose name and tag disagree are each left with no
 // Condition.
 func TestAConditionThatIsNotOfARecognizedFormStaysProse(t *testing.T) {
 	r := check(t, corpusFile(t, "CT_small.dcm"))
-	expect(t, r, "(0028,0006)",
-		"not checked Type 1C absent; whether it is required was not checked: Required if Samples per Pixel (0028,0002) has a Value greater than 1.",
-		"Planar Configuration")
+	expect(t, r, "(0008,0053)",
+		"not checked Type 1C absent; whether it is required was not checked: Required if the Instance has ever been converted",
+		"Query/Retrieve View")
 	expect(t, r, "(0010,2201)", "not checked Type 1C absent; whether it is required was not checked: Required if the Patient is a non-human organism",
 		"Patient Species Description")
 
 	for _, c := range []struct{ table, name string }{
-		{"C.7-11c", "Planar Configuration"},               // "has a Value greater than 1"
+		{"C.12-1", "Query/Retrieve View"},                 // about the world, not the data set
 		{"C.7-1", "Patient Species Description"},          // two tests joined
 		{"C.8-38", "Reported Values Origin"},              // "Value 3 of Image Type": not the form "Image Type Value 3"
 		{"C.21.2-1", "Fiducial Identifier Code Sequence"}, // names Identifier (0070,0310), which the tables call another name

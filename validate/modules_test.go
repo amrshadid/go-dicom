@@ -26,3 +26,21 @@ func TestAUserModuleIsNotPresentThroughAMandatoryModulesAttributes(t *testing.T)
 		}
 	}
 }
+
+// Modality is Type 1 in General Series, and Type 3 in SC Equipment, whose
+// "type definition shall override the definition in the General Series
+// Module" (PS3.3 C.8.6.1): a secondary capture image without it is not
+// reported, and a CT image without it is.
+func TestATypeOverriddenByAnotherModuleIsNotRequired(t *testing.T) {
+	for class, want := range map[string]bool{"1.2.840.10008.5.1.4.1.1.7": false, "1.2.840.10008.5.1.4.1.1.2": true} {
+		ds := dataset.NewDataset()
+		put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte(class))
+		reported := false
+		for _, f := range check(t, ds).Findings {
+			reported = reported || f.Tag == "(0008,0060)" && f.Rule == "Type 1"
+		}
+		if reported != want {
+			t.Errorf("%s: Modality reported %v; want %v", class, reported, want)
+		}
+	}
+}

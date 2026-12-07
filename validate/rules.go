@@ -120,6 +120,50 @@ const (
 	// is present with a Value of TILED_FULL." Evaluated as HasValue; kept
 	// apart because PS3.3 words it so.
 	IsPresentWithValue
+	// IsNotValue: "... is not TILED_FULL." An attribute that is absent, or
+	// empty, is not the value, and the condition holds.
+	IsNotValue
+	// HasValueOtherThan: "... equals other than NONE.", "... has a Value
+	// other than ...". The attribute has a value, and it is none of Values.
+	HasValueOtherThan
+	// IsGreaterThan: "... is greater than 1.", "... is present and has a
+	// non-zero value." The attribute's value is a number greater than
+	// Values[0]. An attribute that is absent is not.
+	IsGreaterThan
+	// IsNotEmpty: "... has a Value.", "... is present and has a Value."
+	IsNotEmpty
+	// IncludesValue: one of the attribute's values is one of Values: "a
+	// Value of Image Type (0008,0008) is ...", or for an AT, "Frame
+	// Increment Pointer (0028,0009) points to Frame Time (0018,1063)",
+	// with the tag written as PS3.3 lists one, "00181063".
+	IncludesValue
+	// ContainsCode: "... contains an Item with the value (392012008, SCT,
+	// "Optical Coherence Tomography Scanner")". An item of the code
+	// sequence has Code Value Values[0] in the scheme Values[1].
+	ContainsCode
+	// IsFirstItem: "Required for first Item of Control Point Sequence, or
+	// if Gantry Angle changes during Beam." Holds in the first item of the
+	// sequence the attribute is in. In a later one the attribute is there
+	// when it changes, which nothing else says, so the condition comes with
+	// Otherwise set. It names no attribute.
+	IsFirstItem
+	// IsPairedStructure: "the body part examined is a paired structure".
+	// Body Part Examined (0018,0015) is read as the SNOMED CT concept
+	// PS3.16 Table L-1 gives it, or else the code of Anatomic Region
+	// Sequence (0008,2218) is taken, and Table L-5 says whether it is
+	// paired. Not decided when neither is there or the table does not say.
+	// It names no attribute.
+	IsPairedStructure
+	// RecordedOnlyHere: a condition about something that the data set
+	// records only in what the condition is for: "Required if cardiac
+	// synchronization was applied" of the Cardiac Synchronization module,
+	// "Required if present and consistent in the contributing SOP
+	// Instances" of an attribute of a legacy converted image. It holds when
+	// the module, macro or attribute is there, so its absence is never
+	// reported and neither is its presence; validate/conditions_manual.go
+	// lists the conditions read so, each with the section that states it.
+	// For an attribute, Tag is the attribute's own.
+	RecordedOnlyHere
 )
 
 // String is the test as PS3.3 words it.
@@ -133,6 +177,24 @@ func (t ConditionTest) String() string {
 		return "has a value of"
 	case IsPresentWithValue:
 		return "is present and has a value of"
+	case IsNotValue:
+		return "is not"
+	case HasValueOtherThan:
+		return "has a value other than"
+	case IsGreaterThan:
+		return "is greater than"
+	case IsNotEmpty:
+		return "has a value"
+	case IncludesValue:
+		return "includes"
+	case ContainsCode:
+		return "contains the code"
+	case IsFirstItem:
+		return "is in the first item"
+	case IsPairedStructure:
+		return "the body part is a paired structure"
+	case RecordedOnlyHere:
+		return "is recorded only here"
 	}
 	return "?"
 }
@@ -148,6 +210,11 @@ func (t ConditionTest) String() string {
 type Condition struct {
 	Test ConditionTest
 	Tag  uint32
+	// InFrame is set for a condition on an attribute "of this Frame": the
+	// attribute is looked for in the frame's functional groups (its item of
+	// the Per-Frame Functional Groups Sequence, then the shared item), and
+	// then at the top level of the data set.
+	InFrame bool
 	// Value is the value tested, counted from 1, for a condition on one
 	// value of several ("Value 3 is VOLUME"); 0 for the attribute's value.
 	Value int
@@ -164,6 +231,12 @@ type Condition struct {
 	// YES and De-identification Method Code Sequence (0012,0064) is not
 	// present." Their Otherwise is unused.
 	And []Condition
+	// Or are further clauses PS3.3 joins to this one with "or", any one of
+	// which holding is enough: "Required if Referenced Image Sequence
+	// (0008,1140) is present or Referenced Instance Sequence (0008,114A) is
+	// present." A condition has And or Or, not both. Their Otherwise is
+	// unused.
+	Or []Condition
 }
 
 // Table is a module or macro attribute table of PS3.3.
@@ -217,6 +290,13 @@ type Row struct {
 	// are suggested.
 	ContextGroup        int
 	ContextGroupDefined bool
+
+	// OverridesType is set when the description says "This type definition
+	// shall override the definition in the" module that names the attribute
+	// too: SC Equipment's Modality, Type 3, over General Series's Type 1
+	// (PS3.3 C.8.6.1). In an IOD with this row in a Mandatory module, the
+	// other module's Type does not apply.
+	OverridesType bool
 }
 
 // ValueList is a list of Enumerated Values (the only values allowed) or

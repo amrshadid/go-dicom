@@ -302,7 +302,7 @@ def context_group(cell):
 
 
 def condition_sentence(desc):
-    m = re.search(r"((?:Required|Shall be present) (?:if|only if|when)[^.]*(?:\.\d[^.]*)*\.?)", desc)
+    m = re.search(r"((?:Required|Shall be present) (?:if|only if|when|for images where)[^.]*(?:\.\d[^.]*)*\.?)", desc)
     if not m:
         return ""
     s = m.group(1)
@@ -329,6 +329,7 @@ def own_paragraphs(cell):
 
 tables = {}
 context_groups = {}  # (table id, row index) -> (CID number, defined)
+type_overrides = set()  # (table id, row index) of rows whose Type overrides another module's
 pending = list(wanted_tables)
 while pending:
     tid = pending.pop()
@@ -399,6 +400,10 @@ while pending:
         cond = condition_sentence(desc) if conditional else ""
         rows.append(("attr", depth, m.group(1).upper() + m.group(2).upper(), name, t.group(1),
                      cond, lists, source, items, own_paragraphs(tds[3]) if conditional else None))
+        # "This type definition shall override the definition in the General
+        # Series Module" (SC Equipment's Modality, PS3.3 C.8.6.1).
+        if re.search(r"[Tt]ype definition shall override the definition in the", desc):
+            type_overrides.add((tid, len(rows) - 1))
     tables[tid] = (tab.get("label"), text(tab.find(D + "caption")), label_of(section_of(tab)), rows)
 
 # ---------------------------------------------------------------- conditions
@@ -412,27 +417,72 @@ while pending:
 # Names each tag has in the tables generated, for refusing a condition whose
 # name and tag do not agree.
 names_by_tag = {}
+tags_by_name = {}
 for _label, _caption, _section, _rows in tables.values():
     for r in _rows:
         if r[0] == "attr":
             names_by_tag.setdefault(r[2], set()).add(r[3].lower())
+            if "X" not in r[2]:
+                tags_by_name.setdefault(r[3].lower(), set()).add(r[2])
 
 SENTENCE_END = re.compile(r"(?<=\.)\s+(?=[A-Z\"])")
 # A sentence other than the condition that says anything about presence
 # makes the description prose: it may qualify the condition.
 ABOUT_PRESENCE = re.compile(r"\b(required|present|absent|otherwise|included if|shall not be|only if)\b", re.I)
 OTHERWISE = "May be present otherwise."
-VALUE = r'(?:"[^"]+"|[A-Z0-9][A-Z0-9_]*(?: [A-Z0-9][A-Z0-9_]*)*)'
+FIRST_ITEM = re.compile(r"Required for (?:the )?(?:first Item of|first Item in|Control Point 0 of) (?:the )?[A-Z][A-Za-z -]*Sequence"
+                        r"(?: \([0-9A-F]{4},[0-9A-F]{4}\))?,? (?:or )?(?:if|when) (?:the )?[A-Za-z0-9 ()-]+? "
+                        r"(?:changes?|is changed) (?:during|within) (?:the )?(?:Beam|[Ss]etup|Segment)\.?")
+# What PS3.5 7.4 says of an unsatisfied condition anyway.
+DEFAULT = re.compile(r"(?:It )?[Ss]hall not be present otherwise\.?$|Otherwise not used\.?$")
+# Allowed under a further condition.
+ALLOWED_IF = re.compile(r"(?:Otherwise may be present if|May be present otherwise (?:only )?if|May (?:also )?be present if|"
+                        r"May be present for other) ")
+# About the values or the items, not about whether the attribute is there.
+NOT_PRESENCE = re.compile(r"(?:Only a single (?:Value|Item)|One or more Items|The same number of|Shall have the same number|"
+                          r"Shall be consistent|When present,|Once this Attribute|For each point)")
+VALUE = r'(?:"[^"]+"(?: \([A-Za-z0-9 -]+\))?|[A-Z0-9][A-Z0-9_]*(?: [A-Z0-9][A-Z0-9_]*)*)'
 VALUES = rf"(?:either )?(?P<values>{VALUE}(?:, {VALUE})*(?:,? or {VALUE})?)"
-SUBJECT = r"(?:the Value of |the value of )?(?P<name>[A-Z][^()]*?)(?: \((?P<tag>[0-9A-F]{4}),(?P<elem>[0-9A-F]{4})\))?"
+# "is not A and not B": none of them.
+NOT_VALUES = rf"(?P<values>{VALUE}(?:,? (?:and not|or|nor) {VALUE}|, {VALUE})*)"
+SUBJECT = r"(?:the Value of |the value of |the )?(?P<name>[A-Z][^()]*?)(?: \((?P<tag>[0-9A-F]{4}),(?P<elem>[0-9A-F]{4})\))?"
+# A code: (392012008, SCT, "Optical Coherence Tomography Scanner").
+CODE = r'\((?P<code>[^,()]+), (?P<scheme>[A-Z0-9_.-]+), "[^"]*"\)'
+
+NUMBER = r"(?P<number>\d+)"
+# Another attribute a condition names as a value: "points to Frame Time
+# (0018,1063)", "includes the Tag for Frame Time Vector".
+POINTEE = r"(?P<pointee>[A-Z][^()]*?)(?: \((?P<ptag>[0-9A-F]{4}),(?P<pelem>[0-9A-F]{4})\))?"
 FORMS = [
     ("PresentWithValue", re.compile(
-        rf"Required if {SUBJECT} is present (?:and has a [Vv]alue of|with a [Vv]alue of|with [Vv]alue) {VALUES}\.?")),
+        rf"Required if {SUBJECT} is present (?:and has a [Vv]alue of|with a [Vv]alue of|with [Vv]alue|"
+        rf"and has the [Vv]alue|and the [Vv]alue is|and equals|and is) {VALUES}\.?")),
+    ("NotEmpty", re.compile(rf"Required if {SUBJECT} (?:is present and )?has a [Vv]alue\.?")),
+    ("GreaterThan", re.compile(
+        rf"Required if {SUBJECT} (?:is present and )?(?:is|has a [Vv]alue) greater than {NUMBER}\.?")),
+    ("NonZero", re.compile(
+        rf"Required if {SUBJECT} (?:is present and )?(?:is non-zero|has a non-zero [Vv]alue|is greater than zero)\.?")),
     ("Present", re.compile(rf"Required if {SUBJECT} is present\.?")),
     ("Absent", re.compile(rf"Required if {SUBJECT} is (?:absent|not present)\.?")),
+    # "is not X" holds of an attribute that is absent; "equals other than
+    # X" says it has a value, which is not X.
+    ("NotValue", re.compile(
+        rf"Required if {SUBJECT}(?: Value (?P<n>[1-9]))? (?:is not|does not equal|does not have a [Vv]alue of) {NOT_VALUES}\.?")),
+    ("ContainsCode", re.compile(
+        rf"Required if {SUBJECT} (?:contains an Item (?:with the value|of Coded Entry Value)|is) {CODE}\.?")),
+    ("OtherValue", re.compile(
+        rf"Required if {SUBJECT}(?: Value (?P<n>[1-9]))? (?:equals other than|has a [Vv]alue other than|"
+        rf"is other than|is present and is not|is present and does not equal) {VALUES}\.?")),
+    ("Includes", re.compile(rf"Required if a [Vv]alue of {SUBJECT} (?:is|equals) {VALUES}\.?")),
+    ("PointsTo", re.compile(
+        rf"Required if {SUBJECT} (?:points to|includes the Tag for|includes the tag of|contains the Tag of) {POINTEE}\.?")),
     ("HasValue", re.compile(
-        rf"Required if {SUBJECT}(?: Value (?P<n>[1-9]))? (?:has a [Vv]alue of|has the [Vv]alue|equals|is equal to|is) {VALUES}\.?")),
+        rf"Required if {SUBJECT}(?: Value (?P<n>[1-9]))? (?:has a [Vv]alue of|has the [Vv]alue|equals|is equal to|is|=) {VALUES}\.?")),
 ]
+
+# "A and B are not present", "A, B and C are absent": each is absent.
+ALL_ABSENT = re.compile(r"Required (?:only )?if (?P<list>.+?) (?:are|is) (?:both )?(?:absent|not present)\.?")
+LISTED = re.compile(r"(?:the )?(?P<name>[A-Z][^()]*?) \((?P<tag>[0-9A-F]{4}),(?P<elem>[0-9A-F]{4})\)")
 
 
 def sentences(paragraphs):
@@ -441,7 +491,7 @@ def sentences(paragraphs):
         p = re.sub(r"\.\.+", ".", p.strip())
         # "Required if ..., may be present otherwise." says what the two
         # sentences say; written so in many Functional Group Macro tables.
-        p = re.sub(r", may be present otherwise(?:\.|$)", ". " + OTHERWISE, p)
+        p = re.sub(r"[,;] may be present otherwise(?:\.|$)", ". " + OTHERWISE, p)
         out += [s.strip() for s in SENTENCE_END.split(p) if s.strip()]
     return out
 
@@ -451,7 +501,18 @@ def parse_condition(paragraphs, siblings):
     None). siblings are the names and tags of the rows of the table at the
     attribute's own depth, for a condition that names an attribute without
     its tag."""
-    said = sentences(paragraphs)
+    said = [normalized(x) for x in sentences(paragraphs)]
+    # "Required for first Item of Control Point Sequence, or if Gantry Angle
+    # changes during Beam": in the first item, and in a later one only when
+    # it changes, which the attribute's presence there says. Read as
+    # required in the first item and allowed in the others.
+    first = [x for x in said if FIRST_ITEM.fullmatch(x)]
+    if len(first) == 1 and not any(x.startswith("Required if ") for x in said):
+        for x in said:
+            if x is not first[0] and x != OTHERWISE and not DEFAULT.match(x) and not NOT_PRESENCE.match(x) \
+                    and ABOUT_PRESENCE.search(x):
+                return "another sentence about presence", None
+        return "FirstItem", {"test": "FirstItem", "tag": "00000000", "value": 0, "values": [], "otherwise": True}
     required = [s for s in said if s.startswith("Required if ")]
     if len(required) != 1:
         return ("no condition sentence" if not required else "two condition sentences"), None
@@ -459,8 +520,10 @@ def parse_condition(paragraphs, siblings):
     for s in said:
         if s is required[0]:
             continue
-        if s == OTHERWISE:
+        if s == OTHERWISE or ALLOWED_IF.match(s):
             otherwise = True
+        elif DEFAULT.match(s) or NOT_PRESENCE.match(s):
+            continue
         elif ABOUT_PRESENCE.search(s):
             return "another sentence about presence", None
     form, cond = parse_clause(required[0], siblings)
@@ -471,25 +534,91 @@ def parse_condition(paragraphs, siblings):
     # clauses of the forms above joined by "and", every one of which must
     # hold. Split only before a clause that names an attribute by its tag and
     # then tests it, so "is present and has a Value of" stays one clause.
-    clauses = AND_CLAUSE.split(required[0][len("Required if "):])
-    if len(clauses) > 1:
+    m = ALL_ABSENT.fullmatch(required[0])
+    if m:
+        listed = LISTED.findall(m.group("list"))
+        rest = LISTED.sub("", m.group("list"))
+        if len(listed) > 1 and re.fullmatch(r"(?:\s*(?:,|and|or|nor|neither|either|both)\s*)*", rest):
+            conds = []
+            for name, g, e in listed:
+                if name.lower() not in names_by_tag.get(g + e, set()):
+                    return "the name and the tag do not agree", None
+                conds.append({"test": "Absent", "tag": g + e, "value": 0, "values": [], "otherwise": False})
+            first = conds[0]
+            first["and"] = conds[1:]
+            first["otherwise"] = otherwise
+            return "AllAbsent", first
+    body = required[0][len("Required if "):]
+    for joined, splitter in (("and", AND_CLAUSE), ("or", OR_CLAUSE)):
+        clauses = splitter.split(body)
+        if len(clauses) < 2:
+            continue
+        if joined == "or" and any(AND_CLAUSE.search(c) for c in clauses):
+            return "no form matches a clause", None  # "A and B or C": how it groups is not said
         parsed = [parse_clause("Required if " + c, siblings) for c in clauses]
         if all(c for _, c in parsed):
             first = parsed[0][1]
-            first["and"] = [c for _, c in parsed[1:]]
+            first[joined] = [c for _, c in parsed[1:]]
             first["otherwise"] = otherwise
-            return "And", first
+            return joined.capitalize(), first
         return "no form matches a clause", None
     return form, None
 
 
+def normalized(sentence):
+    """A condition sentence in the words of the forms: "Required only if" is
+    "Required if", "and if" is "and", "Name (gggg,eeee), Value 1 is" drops
+    the comma, and "; may be present otherwise" is its own sentence."""
+    s = re.sub(r"^Required (?:only if|for images where) ", "Required if ", sentence)
+    # "... and whose SOP Class UID (0008,0016) is one of the following: "1.2..." (CT Image Storage), ..."
+    s = re.sub(r" and whose (?=[A-Z])", " and ", s)
+    s = re.sub(r" is one of the following: ", " is ", s)
+    s = re.sub(r"\band if (?=(?:the [Vv]alue of )?[A-Z])", "and ", s)
+    s = re.sub(r"\), Value ([1-9]) ", r") Value \1 ", s)
+    # "Name (gggg,eeee) Value is X": the attribute's value.
+    s = re.sub(r"\) Value is ", ") is ", s)
+    s = re.sub(r"\bthe value for ", "the Value of ", s)
+    # "A is absent, or is present and has the Value NO": two clauses on A.
+    m = re.fullmatch(r"Required if (?P<a>.+? \([0-9A-F]{4},[0-9A-F]{4}\)) is (?:absent|not present),? or "
+                     r"(?:is present and )?(?P<rest>has (?:the|a) [Vv]alue(?: of)? .+)", s)
+    if m:
+        s = f"Required if {m.group('a')} is absent or {m.group('a')} {m.group('rest')}"
+    # "A or B is present", "either A or B is present": each a clause.
+    m = re.fullmatch(r"Required if (?:either )?(?P<a>[A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)) or "
+                     r"(?P<b>[A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)) (?:is|are) present\.?", s)
+    if m:
+        s = f"Required if {m.group('a')} is present or {m.group('b')} is present."
+    return s
+
+
 # Splits a condition before " and <Name> (gggg,eeee) is|has|equals ...".
 AND_CLAUSE = re.compile(r",? and (?=(?:the [Vv]alue of )?[A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)(?: Value [1-9])? (?:is|has|equals)\b)")
+# The same before " or <Name> (gggg,eeee) is|has|equals ...", for clauses of
+# which any one holding is enough: "Required if A (gggg,eeee) is present or
+# B (gggg,eeee) is present."
+OR_CLAUSE = re.compile(r",? or (?=(?:the [Vv]alue of )?[A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)(?: Value [1-9])? (?:is|has|equals)\b)")
+
+
+def tag_by_name(name, siblings):
+    """The tag of an attribute a condition names without it: the row of
+    that name beside the attribute, or else the one attribute of that name
+    in all the tables generated; "" when there is none or more than one."""
+    matches = {t for n, t in siblings if n == name}
+    if not matches:
+        matches = tags_by_name.get(name.lower(), set())
+    return next(iter(matches)) if len(matches) == 1 else ""
 
 
 def parse_clause(sentence, siblings):
     """(form, condition) for one "Required if" clause of a form above, or
     (reason, None)."""
+    form, cond = parse_one(sentence.replace(" of this Frame ", " "), siblings)
+    if cond and " of this Frame " in sentence:
+        cond["frame"] = True
+    return form, cond
+
+
+def parse_one(sentence, siblings):
     for form, rx in FORMS:
         m = rx.fullmatch(sentence)
         if not m:
@@ -500,16 +629,36 @@ def parse_clause(sentence, siblings):
             if name.lower() not in names_by_tag.get(tg, set()):
                 return "the name and the tag do not agree", None
         else:
-            matches = [t for n, t in siblings if n == name]
-            if len(matches) != 1:
+            tg = tag_by_name(name, siblings)
+            if not tg:
                 return "names an attribute without its tag", None
-            tg = matches[0]
         values = []
         if "values" in m.groupdict() and m.group("values"):
             v = re.sub(r"^either ", "", m.group("values"))
-            values = [x.strip().strip('"') for x in re.split(r",? or |, ", v)]
+            v = re.sub(r'(?<=") \([A-Za-z0-9 -]+\)', "", v)  # the name beside a UID
+            values = [x.strip().strip('"') for x in re.split(r",? (?:or|and not|nor) |, ", v)]
+            values = [re.sub(r" \([A-Za-z0-9 -]+\)$", "", x) for x in values]  # a name inside the quotes
+        if m.groupdict().get("code"):
+            values = [m.group("code").strip(), m.group("scheme")]
+        if m.groupdict().get("number"):
+            values = [m.group("number")]
+        test = "Includes" if form == "PointsTo" else form
+        if form == "NonZero":
+            test, values = "GreaterThan", ["0"]
+        if m.groupdict().get("pointee"):
+            # A tag as an AT value is written as PS3.3 lists one: 00181063.
+            pointee = m.group("pointee")
+            if m.group("ptag"):
+                ptg = m.group("ptag") + m.group("pelem")
+                if pointee.lower() not in names_by_tag.get(ptg, set()):
+                    return "the name and the tag do not agree", None
+            else:
+                ptg = tag_by_name(pointee, siblings)
+                if not ptg:
+                    return "names an attribute without its tag", None
+            values = [ptg]
         n = int(m.groupdict().get("n") or 0)
-        return form, {"test": form, "tag": tg, "value": n, "values": values, "otherwise": False}
+        return form, {"test": test, "tag": tg, "value": n, "values": values, "otherwise": False}
     return "no form matches", None
 
 
@@ -583,13 +732,19 @@ def tag_code(t):
 
 PLACEMENT_NAMES = {"Either": "SharedOrPerFrame", "SharedOnly": "SharedOnly", "PerFrameOnly": "PerFrameOnly"}
 TEST_NAMES = {"Present": "IsPresent", "Absent": "IsAbsent", "HasValue": "HasValue",
-              "PresentWithValue": "IsPresentWithValue"}
+              "PresentWithValue": "IsPresentWithValue", "NotValue": "IsNotValue", "OtherValue": "HasValueOtherThan",
+              "GreaterThan": "IsGreaterThan", "NotEmpty": "IsNotEmpty", "Includes": "IncludesValue",
+              "ContainsCode": "ContainsCode", "FirstItem": "IsFirstItem"}
 
 
 def condition_code(c, inner=False):
     if not c:
         return "nil"
-    fields = [f"Test: {TEST_NAMES[c['test']]}", f"Tag: 0x{int(c['tag'], 16):08X}"]
+    fields = [f"Test: {TEST_NAMES[c['test']]}"]
+    if c["test"] != "FirstItem":
+        fields.append(f"Tag: 0x{int(c['tag'], 16):08X}")
+    if c.get("frame"):
+        fields.append("InFrame: true")
     if c["value"]:
         fields.append(f"Value: {c['value']}")
     if c["values"]:
@@ -598,6 +753,8 @@ def condition_code(c, inner=False):
         fields.append("Otherwise: true")
     if c.get("and"):
         fields.append("And: []Condition{" + ", ".join(condition_code(a, True) for a in c["and"]) + "}")
+    if c.get("or"):
+        fields.append("Or: []Condition{" + ", ".join(condition_code(a, True) for a in c["or"]) + "}")
     return ("{" if inner else "&Condition{") + ", ".join(fields) + "}"
 
 
@@ -676,6 +833,8 @@ for tid in sorted(tables, key=lambda k: tables[k][0] or ""):
             fields.append(f"Items: &ItemCount{{Min: {items[0]}, Max: {items[1]}}}")
         if when:
             fields.append(f"When: {condition_code(when)}")
+        if (tid, k) in type_overrides:
+            fields.append("OverridesType: true")
         if (tid, k) in context_groups:
             n, defined = context_groups[(tid, k)]
             fields.append(f"ContextGroup: {n}")

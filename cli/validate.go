@@ -198,12 +198,15 @@ func printCoverage() {
 	c := validate.Coverage()
 	pct := func(n, of int) float64 { return 100 * float64(n) / float64(max(of, 1)) }
 	fmt.Printf("Conditions of PS3.3 %s evaluated:\n", validate.Edition())
-	fmt.Printf("  Type 1C and 2C attributes     %4d of %4d (%.0f%%)\n", c.AttributesEvaluated, c.Attributes,
-		pct(c.AttributesEvaluated, c.Attributes))
-	fmt.Printf("  Conditional modules           %4d of %4d (%.0f%%)\n", c.ModulesEvaluated, c.Modules,
-		pct(c.ModulesEvaluated, c.Modules))
-	fmt.Printf("  Conditional functional groups %4d of %4d (%.0f%%)\n", c.FunctionalGroupsEvaluated, c.FunctionalGroups,
-		pct(c.FunctionalGroupsEvaluated, c.FunctionalGroups))
+	line := func(what string, evaluated, of, only int) {
+		fmt.Printf("  %-29s %4d of %4d (%.0f%%), %d of them by its own presence\n", what, evaluated, of,
+			pct(evaluated, of), only)
+	}
+	line("Type 1C and 2C attributes", c.AttributesEvaluated, c.Attributes, c.AttributesRecordedOnlyHere)
+	line("Conditional modules", c.ModulesEvaluated, c.Modules, c.ModulesRecordedOnlyHere)
+	line("Conditional functional groups", c.FunctionalGroupsEvaluated, c.FunctionalGroups, c.FunctionalGroupsRecordedOnlyHere)
+	fmt.Println("A condition decided by its own presence asks about something only the module, macro or attribute")
+	fmt.Println("records (\"Required if cardiac synchronization was applied\"): it is neither required nor forbidden.")
 }
 
 func (vc *ValidateCommand) showHelp() {
