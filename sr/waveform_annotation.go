@@ -223,7 +223,7 @@ func waveformSource(item *ContentItem) (annotationSource, bool) {
 		s.class, s.instance = item.Reference.SOPClassUID, item.Reference.SOPInstanceUID
 	}
 	s.coordinates = readCoordinates(item.Dataset)
-	if ref := firstItem(item.Dataset, tagReferencedSOPSeq); ref != nil {
+	if ref := item.Dataset.FirstItem(tagReferencedSOPSeq); ref != nil {
 		if in := readCoordinates(ref); len(in.ReferencedChannels) > 0 {
 			s.coordinates.ReferencedChannels = in.ReferencedChannels
 		}

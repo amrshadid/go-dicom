@@ -211,7 +211,7 @@ func readContentItem(ds *dataset.Dataset, depth int) (*ContentItem, error) {
 	}
 
 	item := readItemFields(ds)
-	for _, child := range items(ds, tagContentSequence) {
+	for _, child := range ds.Items(tagContentSequence) {
 		read, err := readContentItem(child, depth+1)
 		if err != nil {
 			return nil, err
@@ -248,14 +248,14 @@ func readItemFields(ds *dataset.Dataset) *ContentItem {
 
 	// A NUM item holds its value one level down, in Measured Value Sequence,
 	// together with the units that make the number mean anything.
-	if measured := firstItem(ds, tagMeasuredValueSeq); measured != nil {
+	if measured := ds.FirstItem(tagMeasuredValueSeq); measured != nil {
 		item.Measurement = &Measurement{
 			Value: srString(measured, tagNumericValue),
 			Units: readCode(measured, tagMeasurementUnitsSeq),
 		}
 	}
 
-	if ref := firstItem(ds, tagReferencedSOPSeq); ref != nil {
+	if ref := ds.FirstItem(tagReferencedSOPSeq); ref != nil {
 		item.Reference = &Reference{
 			SOPClassUID:    srString(ref, tagReferencedSOPClass),
 			SOPInstanceUID: srString(ref, tagReferencedSOPInst),
@@ -413,7 +413,7 @@ func ReadCode(ds *dataset.Dataset, t tag.Tag) *Code { return readCode(ds, t) }
 
 // readCode reads a coded concept from a sequence that holds one item.
 func readCode(ds *dataset.Dataset, t tag.Tag) *Code {
-	item := firstItem(ds, t)
+	item := ds.FirstItem(t)
 	if item == nil {
 		return nil
 	}
@@ -462,39 +462,6 @@ func addString(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
 		}
 	}
 	_ = ds.Add(dataelem.NewDataElement(t, vr, []byte(value)))
-}
-
-// items returns the data sets of a sequence, or nil if there is none.
-func items(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return nil
-	}
-	seq, ok := elem.GetValue().(*sequence.Sequence)
-	if !ok {
-		return nil
-	}
-	out := make([]*dataset.Dataset, 0, seq.Length())
-	for i := 0; i < seq.Length(); i++ {
-		item, err := seq.Get(i)
-		if err != nil {
-			continue
-		}
-		if inner, ok := item.(*dataset.Dataset); ok {
-			out = append(out, inner)
-		}
-	}
-	return out
-}
-
-// firstItem returns the first data set of a sequence, which is all that the
-// single-item sequences of an SR ever hold.
-func firstItem(ds *dataset.Dataset, t tag.Tag) *dataset.Dataset {
-	all := items(ds, t)
-	if len(all) == 0 {
-		return nil
-	}
-	return all[0]
 }
 
 // readOrdinals reads a Referenced Content Item Identifier.
@@ -644,7 +611,7 @@ func moveWaveformChannels(ds *dataset.Dataset) error {
 	if !ok {
 		return nil
 	}
-	ref := firstItem(ds, tagReferencedSOPSeq)
+	ref := ds.FirstItem(tagReferencedSOPSeq)
 	if ref == nil {
 		return nil
 	}
