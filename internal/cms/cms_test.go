@@ -239,8 +239,13 @@ func TestBadPaddingAndLengths(t *testing.T) {
 		"wrong key size":  func(o *asn1.ObjectIdentifier, _ *[]byte, _ *[]byte) { *o = oidAES256CBC },
 		"corrupt padding": func(_ *asn1.ObjectIdentifier, _ *[]byte, e *[]byte) { (*e)[len(*e)-1] ^= 0x55 },
 	}
+	// Garbled by chance into valid padding (about 1 in 256), these two may
+	// decrypt to other bytes, but never to the plaintext: a flipped last
+	// byte garbles the final block, and a key of the wrong length makes
+	// PKCS#1 v1.5 implicit rejection return a random key.
+	garbled := map[string]bool{"corrupt padding": true, "wrong key size": true}
 	for name, f := range cases {
-		_, err := Decrypt(mutate(f), k.key, k.cert)
+		plain, err := Decrypt(mutate(f), k.key, k.cert)
 		if name == "identity" {
 			if err != nil {
 				t.Errorf("identity rebuild failed: %v", err)
@@ -248,9 +253,7 @@ func TestBadPaddingAndLengths(t *testing.T) {
 			continue
 		}
 		if err == nil {
-			// A flipped last ciphertext byte garbles the final block;
-			// valid padding by chance is 1 in 256 and not a test target.
-			if name == "corrupt padding" {
+			if garbled[name] && string(plain) != "0123456789abcdef0123" {
 				continue
 			}
 			t.Errorf("%s: accepted", name)
