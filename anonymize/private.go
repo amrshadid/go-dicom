@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -65,9 +66,9 @@ func privateCreators(ds *dataset.Dataset) map[privateBlock]string {
 // creator; otherwise it is removed. The block itself is the file's choice
 // (PS3.5 7.8.1), so the table is looked up by creator and element.
 //
-// A retained element of a text value representation is the place where the
-// text cleaner of Clean Descriptors (E.3.5) goes: after the decision to keep
-// it is made below, with the element's value as its input.
+// Under Clean Descriptors (E.3.5) an element Retain Safe Private keeps is
+// cleaned as a descriptor when its value is text (cleanSafePrivate): the
+// table says the attribute is safe to keep, not what a site wrote in it.
 //
 // ds is an item depth sequences down, for an action that walks into a
 // private sequence.
@@ -111,8 +112,13 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, depth int, w *walk) error
 			}
 			used[b] = true
 		default:
-			if _, safe := LookupSafePrivate(t.Group(), creator, element); safeOnly && creator != "" && safe {
+			if tableVR, safe := LookupSafePrivate(t.Group(), creator, element); safeOnly && creator != "" && safe {
 				used[b] = true
+				if a.opts.CleanDescriptors {
+					if err := a.cleanSafePrivate(ds, t, tableVR, w); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			ds.Remove(t)
@@ -128,6 +134,96 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, depth int, w *walk) error
 		ds.Remove(t)
 	}
 	return nil
+}
+
+// safePrivateTextVR is the text VR the value of a safe private element is
+// cleaned as: its own, or for a value of unknown VR (UN, which an implicit
+// VR file gives an element its reader has no dictionary entry for) the VR
+// Table E.3.10-1 gives the attribute. ok is false for a value that is not
+// text, which Clean Descriptors keeps.
+func safePrivateTextVR(own, table dataelem.VR) (dataelem.VR, bool) {
+	if textCleanVRs[own] {
+		return own, true
+	}
+	if own == dataelem.UN && textCleanVRs[table] {
+		return table, true
+	}
+	return "", false
+}
+
+// cleanSafePrivate passes the value of a safe private element of ds to the
+// TextCleaner when it is text, read as safePrivateTextVR says; the element
+// keeps its own VR.
+func (a *Anonymizer) cleanSafePrivate(ds *dataset.Dataset, t tag.Tag, tableVR dataelem.VR, w *walk) error {
+	elem, ok := ds.Get(t)
+	if !ok {
+		return nil
+	}
+	vr, text := safePrivateTextVR(elem.GetVR(), tableVR)
+	if !text {
+		return nil
+	}
+	if vr != elem.GetVR() {
+		elem = elem.Clone()
+		elem.SetVR(vr)
+	}
+	return a.cleanText(ds, t, elem, w)
+}
+
+// explainPrivate is what sweepPrivate does to the private element t of ds,
+// d being what Explain says of the tag alone. An element is decided by the
+// action set for it by creator, then by tag, then by Retain Safe Private; a
+// private creator is kept when an element of its block is.
+func (a *Anonymizer) explainPrivate(ds *dataset.Dataset, t tag.Tag, d Decision) Decision {
+	removed := Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
+	creators := privateCreators(ds)
+	if t.Element() < 0x1000 {
+		if t.Element() < 0x0010 {
+			return removed
+		}
+		block := t.Element()
+		for _, inner := range ds.Tags() {
+			if inner.Group() == t.Group() && inner.Element() >= 0x1000 && inner.Element()>>8 == block {
+				if a.explainPrivateElement(ds, inner, a.Explain(inner), creators).Action != ActionRemove {
+					return Decision{Code: d.Code, Column: d.Column, Action: ActionKeep, Custom: d.Custom}
+				}
+			}
+		}
+		return removed
+	}
+	return a.explainPrivateElement(ds, t, d, creators)
+}
+
+// explainPrivateElement is explainPrivate for an element of a private block.
+func (a *Anonymizer) explainPrivateElement(ds *dataset.Dataset, t tag.Tag, d Decision, creators map[privateBlock]string) Decision {
+	creator := creators[privateBlock{t.Group(), t.Element() >> 8}]
+	a.mu.RLock()
+	action, named := a.privateActions[safePrivateKey{group: t.Group(), creator: creator, element: byte(t.Element())}]
+	a.mu.RUnlock()
+	switch {
+	case named && creator != "":
+		if d.Custom && d.Action == ActionRemove {
+			return d
+		}
+		return Decision{Code: actionCode(action), Column: ColumnBasic, Action: action, Custom: true}
+	case d.Custom:
+		return d
+	}
+	tableVR, safe := LookupSafePrivate(t.Group(), creator, byte(t.Element()))
+	if !a.opts.RetainSafePrivate || creator == "" || !safe {
+		return Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
+	}
+	keep := Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionKeep}
+	if a.opts.CleanDescriptors {
+		if elem, ok := ds.Get(t); ok {
+			if _, isSeq := elem.GetValue().(*sequence.Sequence); !isSeq {
+				if _, text := safePrivateTextVR(elem.GetVR(), tableVR); text {
+					keep.Action = ActionClean
+				}
+			}
+		}
+	}
+	return keep
 }
 
 // applyPrivate applies an action set by creator to one element of ds, an

@@ -370,9 +370,13 @@ type Decision struct {
 // the manner of modification).
 //
 // A private tag is removed (the table's row for odd groups, X), unless a
-// custom action names it, or Retain Safe Private is selected: then it is kept when Table E.3.10-1
-// lists it under its creator, which the tag alone does not say, and the
-// decision is C with [ActionClean].
+// custom action names it, or Retain Safe Private is selected: then it is
+// kept when Table E.3.10-1 lists it under its creator, which the tag alone
+// does not say, and the decision is C from that column. Its action is
+// [ActionKeep], or under Clean Descriptors [ActionClean], since a text value
+// is then cleaned as a descriptor (E.3.5); a private creator is kept with
+// its block. [Anonymizer.ExplainIn] reads the creator and the value, and
+// says which.
 func (a *Anonymizer) Explain(t tag.Tag) Decision {
 	if t.IsPrivate() {
 		a.mu.RLock()
@@ -384,7 +388,10 @@ func (a *Anonymizer) Explain(t tag.Tag) Decision {
 		if !a.opts.RetainSafePrivate {
 			return Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
 		}
-		return Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionClean}
+		if a.opts.CleanDescriptors && t.Element() >= 0x1000 {
+			return Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionClean}
+		}
+		return Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionKeep}
 	}
 	return a.decide(t)
 }
