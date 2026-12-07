@@ -17,11 +17,18 @@
 // reading the result is the only way to know the encoder is right rather than
 // merely self-consistent.
 //
-// Usage: roundtrip-check [-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R]
+// With -preserve the data set is written as it was read
+// (filewriter.WriteOptions.Preserve), and each file is compared with its
+// source byte for byte: the count of identical files is printed, and each
+// one that differs with the offset of its first difference. The meta is the
+// source's either way (filewriter.MetaFromFile).
+//
+// Usage: roundtrip-check [-preserve|-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R]
 // <source dir> <output dir>
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,6 +48,8 @@ func main() {
 	target := ""
 	if len(args) > 0 {
 		switch args[0] {
+		case "-preserve":
+			preserve, args = true, args[1:]
 		case "-rle":
 			target, args = network.RLELosslessUID, args[1:]
 		case "-jpeg2000":
@@ -67,7 +76,7 @@ func main() {
 		}
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: roundtrip-check [-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R] "+
+		fmt.Fprintln(os.Stderr, "usage: roundtrip-check [-preserve|-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R] "+
 			"<source dir> <output dir>")
 		os.Exit(2)
 	}
@@ -75,7 +84,7 @@ func main() {
 	files, _ := filepath.Glob(filepath.Join(corpus, "*.dcm"))
 	sort.Strings(files)
 
-	var written, failed int
+	var written, failed, identical int
 	for _, path := range files {
 		name := filepath.Base(path)
 		if err := roundTrip(path, filepath.Join(out, name), target); err != nil {
@@ -84,8 +93,34 @@ func main() {
 			continue
 		}
 		written++
+		if preserve {
+			if at, same := compareFiles(path, filepath.Join(out, name)); same {
+				identical++
+			} else {
+				fmt.Printf("DIFFERS %s: first at byte %d\n", name, at)
+			}
+		}
 	}
 	fmt.Printf("wrote %d, skipped %d\n", written, failed)
+	if preserve {
+		fmt.Printf("byte-identical %d of %d\n", identical, len(files))
+	}
+}
+
+// compareFiles reports whether two files hold the same bytes, and where they
+// first differ when they do not.
+func compareFiles(a, b string) (int, bool) {
+	x, errX := os.ReadFile(a)
+	y, errY := os.ReadFile(b)
+	if errX != nil || errY != nil {
+		return 0, false
+	}
+	for i := range min(len(x), len(y)) {
+		if x[i] != y[i] {
+			return i, false
+		}
+	}
+	return min(len(x), len(y)), len(x) == len(y)
 }
 
 // near is the allowed error for -jpegls-near, quality the JPEG quality for
@@ -95,6 +130,9 @@ var (
 	quality int
 	ratio   float64
 )
+
+// preserve is -preserve.
+var preserve bool
 
 func roundTrip(in, out, target string) (err error) {
 	defer func() {
@@ -114,10 +152,8 @@ func roundTrip(in, out, target string) (err error) {
 		return fmt.Errorf("read: %w", err)
 	}
 
-	ts := df.FileMetaInfo.TransferSyntaxUID
-	if ts == "" {
-		ts = "1.2.840.10008.1.2.1"
-	}
+	meta := filewriter.MetaFromFile(df)
+	ts := meta.TransferSyntaxUID
 
 	ds := df.GetDataset()
 	if target == network.JPEGLSNearLosslessUID {
@@ -172,23 +208,12 @@ func roundTrip(in, out, target string) (err error) {
 	}
 	defer func() { _ = dst.Close() }()
 
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(dst))
-	// The source's implementation is kept, so the meta is as long as it was. A
-	// DICOMDIR's record offsets count from the start of the file, and a meta
-	// of another length moves every record away from them.
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    df.FileMetaInfo.MediaStorageSOPClassUID,
-		MediaStorageSOPInstanceUID: df.FileMetaInfo.MediaStorageSOPInstanceUID,
-		TransferSyntaxUID:          ts,
-		ImplementationClassUID:     df.FileMetaInfo.ImplementationClassUID,
-		ImplementationVersionName:  df.FileMetaInfo.ImplementationVersionName,
-	})
-	for _, e := range filewriter.ElementsFromDataset(ds) {
-		if err := w.AddDataElement(e); err != nil {
-			return fmt.Errorf("add %s: %w", e.Tag, err)
-		}
-	}
-	if err := w.Write(); err != nil {
+	// The source's meta is kept, its implementation included, so the meta is
+	// as long as it was. A DICOMDIR's record offsets count from the start of
+	// the file, and a meta of another length moves every record away from
+	// them.
+	meta.TransferSyntaxUID = ts
+	if err := filewriter.Write(context.Background(), dst, meta, ds, filewriter.WriteOptions{Preserve: preserve}); err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
 	return nil
