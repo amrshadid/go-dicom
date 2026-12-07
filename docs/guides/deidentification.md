@@ -91,10 +91,36 @@ file of a study; a new one per file breaks the links. The file meta group is
 not part of the data set: `AnonymizeFileMeta` gives it the same new SOP
 Instance UID, and `RemapUID` does the same for a meta built by hand.
 
+An attribute holding several UIDs keeps them all, each replaced as it would
+be alone.
+
+Where the new UIDs come from is the `UIDMapper` in `Config.UIDs`:
+
+- **A `UIDMap`** (the default, a new one per `Anonymizer`): a random `2.25`
+  UID for each original, kept in memory. Share one `UIDMap` between
+  `Anonymizer`s to keep their UIDs consistent, `Seed` it or `Load` a map an
+  earlier run `Save`d (the file `go-dicom anonymize -uid-map` writes) to
+  continue that run's UIDs.
+- **`NewKeyedUIDs(key)`**: the UID is derived from the original with
+  HMAC-SHA256 under a key of at least 16 bytes, as a version 8 UUID under
+  `2.25`. The same key gives the same UIDs in any process and any run, with
+  no map to keep; without the key the originals cannot be found from them.
+
+```go
+key, _ := os.ReadFile("uid.key")
+uids, err := anonymize.NewKeyedUIDs(key)
+if err != nil {
+	return err
+}
+a, err := anonymize.New(anonymize.Config{UIDs: uids})
+```
+
 > [!CAUTION]
-> `GetUIDMapping()` returns every original UID with its replacement. It links
-> the output back to the patient. Keep it apart from the de-identified data,
-> or do not keep it. `ResetUIDMapping()` clears it between unrelated batches.
+> `GetUIDMapping()` and a saved `UIDMap` hold every original UID with its
+> replacement, and a key re-links every output to any original UID known to
+> whoever holds it. Each links the output back to the patient: keep it apart
+> from the de-identified data, or do not keep it. A new key gives new UIDs.
+> `ResetUIDMapping()` clears the default map between unrelated batches.
 
 ## Profiles and options
 

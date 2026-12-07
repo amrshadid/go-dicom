@@ -82,7 +82,25 @@ A `Profile` is the Basic Profile with at most one option, and
 | `ActionKeep` | Keep unchanged |
 | `ActionClean` | Clean (context-dependent) |
 | `ActionUID` | Replace UID with remapped UID |
-| `ActionDummy` | Replace with default value for VR |
+| `ActionDummy` | Replace with a non-empty value of the VR (`DummyValue`); a UID gets its new UID |
+
+## UIDs
+
+UIDs are replaced consistently within one Anonymizer, each value of a
+multi-valued attribute on its own. `Config.UIDs` takes the `UIDMapper`:
+a `UIDMap` (the default: random `2.25` UIDs kept in memory, which can be
+shared between Anonymizers, seeded, loaded and saved as JSON) or
+`NewKeyedUIDs(key)`, which derives each UID from the original with
+HMAC-SHA256 under a key of at least 16 bytes, the same in every process.
+The map, and the key, link the output back to the originals.
+
+## Private attributes
+
+Every private element is removed unless Retain Safe Private keeps it (PS3.15
+Table E.3.10-1, looked up by creator) or the caller keeps it:
+`SetPrivateAction(group, creator, element, action)` names it by creator, in
+whichever block the file put it; `SetCustomAction` on a private tag names one
+block.
 
 ## Templates
 

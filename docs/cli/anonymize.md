@@ -73,7 +73,26 @@ go-dicom anonymize -profile retain-dates -uid-map uids.json study/ clean-study/
   …
 ```
 
-The new UIDs are random `2.25` UIDs, different on every run.
+The new UIDs are random `2.25` UIDs, different on every run. To continue
+a run's UIDs in a later one, give its map back with `-seed-uid-map` (it may
+be the same file as `-uid-map`, which is then written back with the new
+UIDs added):
+
+```bash
+go-dicom anonymize -seed-uid-map uids.json -uid-map uids.json more/ clean-more/
+```
+
+### The same UIDs from every run, with a key
+
+```bash
+go-dicom anonymize -uids keyed -key-file uid.key study/ clean-study/
+```
+
+With `-uids keyed`, each new UID is derived from the original with
+HMAC-SHA256 under the key in `-key-file` (at least 16 bytes, raw or written
+as hex), so every run and every machine with the same key gives the same
+UIDs and no map is kept. The key file is refused when its group or others
+can read it. `-uid-map` and `-seed-uid-map` do not go with `-uids keyed`.
 
 `-profile` applies Annex E options on top of the Basic Profile, one or
 several separated by commas (`-profile retain-uids,retain-dates`):
@@ -86,7 +105,8 @@ lists what each keeps and which wins where two disagree.
 
 > [!CAUTION]
 > The `-uid-map` file links the output back to the originals, and so to the
-> patient. Keep it apart from the output, or do not write it.
+> patient; so does the key of `-uids keyed`, for any original UID its holder
+> knows. Keep them apart from the output, or do not write the map.
 
 ### An ultrasound image with text in the picture
 

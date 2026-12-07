@@ -195,9 +195,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Dataset.PrivateCreators` returns a data set's private creators by the tag
   of their creator elements; `Dataset.ClearPixelBits` sets bits of native
   Pixel Data to zero, also for pixels left in the file.
+- `anonymize.UIDMapper` and `Config.UIDs` choose where new UIDs come from:
+  `UIDMap` (the default random map, with `Seed`, `Load` and `Save`, which
+  can be shared between Anonymizers) or `NewKeyedUIDs(key)`, which derives
+  each UID from the original with HMAC-SHA256 as a version 8 UUID under
+  2.25, the same in every process. `Anonymizer.SeedUIDMapping`.
+  `uid.FromHash` is the encoding `uid.Derive` uses, for a hash of the
+  caller's own.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
-  `retain-dates`.
+  `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
+  key; `-seed-uid-map` starts from a map an earlier `-uid-map` wrote.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -335,6 +343,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `anonymize`: an action set with `SetCustomAction` on a private tag is
   honored under every option; every private element was removed regardless,
   so a private attribute the caller kept was lost.
+- `anonymize`: a UID attribute holding several values keeps them all, each
+  replaced with the UID it maps to alone; the whole list became one UID, so
+  an attribute of VM 2 came out with VM 1 and references through it broke.
+  `RemapUID` returns "" when a caller's `UIDMapper` fails. `GetUIDMapping`
+  is empty, and `ResetUIDMapping` does nothing, for a mapper that keeps no
+  map.
 - `Dataset.PrivateBlock` finds a creator written with or without padding,
   and writes a new creator padded to an even length.
 
