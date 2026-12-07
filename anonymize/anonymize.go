@@ -89,6 +89,7 @@ type Anonymizer struct {
 	uids              UIDMapper                 // fixed when built
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
 	dates             DateShifter               // fixed when built; nil unless Modified Dates
+	text              TextCleaner               // fixed when built; never nil
 	mu                sync.RWMutex
 }
 
@@ -161,6 +162,9 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 			return err
 		}
 	}
+	// So are the identifiers a cleaned text is cleaned of: the attributes
+	// they are collected from are about to go.
+	w := a.newWalk(ds, days)
 	// Before the attributes, so that a refusal leaves the data set as it was.
 	a.mu.RLock()
 	removeText := a.removeJPEGText
@@ -173,7 +177,7 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if err := a.clearEmbeddedOverlays(ds); err != nil {
 		return err
 	}
-	if err := a.anonymizeDataset(ds, 0, days); err != nil {
+	if err := a.anonymizeDataset(ds, 0, w); err != nil {
 		return err
 	}
 	return a.recordMethod(ds)
@@ -194,9 +198,11 @@ const maxAnonymizeDepth = 64
 // Attributes Sequence and Referenced Image Sequence in ordinary files, and were
 // left untouched.
 //
-// days is the date shift of the Modified Dates Option, the same for every
-// item, so that a date inside a sequence keeps its interval to the others.
-func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth, days int) error {
+// w carries the date shift of the Modified Dates Option, the same for every
+// item, so that a date inside a sequence keeps its interval to the others,
+// and the identifiers a cleaned text is cleaned of, collected from the
+// whole data set before it changed.
+func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) error {
 	if depth > maxAnonymizeDepth {
 		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
 	}
@@ -252,14 +258,14 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth, days int) erro
 					if !isDS {
 						continue
 					}
-					if err := a.anonymizeDataset(inner, depth+1, days); err != nil {
+					if err := a.anonymizeDataset(inner, depth+1, w.inside(inner)); err != nil {
 						return err
 					}
 				}
 			}
 			continue
 		}
-		if err := a.anonymizeElement(ds, t, days); err != nil {
+		if err := a.anonymizeElement(ds, t, w); err != nil {
 			return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
 		}
 	}
@@ -269,7 +275,7 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth, days int) erro
 	// PS3.15 Table E.3.10-1 lists; keeping every one, as it did, kept a vendor
 	// field holding the patient's name and ID (#212). An action the caller set
 	// for a private attribute is honored over both (see sweepPrivate).
-	if err := a.sweepPrivate(ds); err != nil {
+	if err := a.sweepPrivate(ds, w); err != nil {
 		return err
 	}
 
@@ -288,29 +294,39 @@ func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
+	if a.opts.Dates == DatesModified && a.dates == nil {
+		return ErrNoDateShifter
+	}
+	d := a.decide(t)
+	days := 0
 	if a.opts.Dates == DatesModified {
-		if a.dates == nil {
-			return ErrNoDateShifter
-		}
-		if isDateShift(a.decide(t)) {
-			days, err := a.dateShift(ds)
-			if err != nil {
+		switch {
+		case isDateShift(d):
+			var err error
+			if days, err = a.dateShift(ds); err != nil {
 				return err
 			}
-			return a.shiftElement(ds, t, days)
+		case d.Action == ActionClean:
+			// A text's dates are shifted with the attributes' when the
+			// shift can be taken, and removed when it cannot.
+			days, _ = a.dateShift(ds)
 		}
 	}
-	return a.applyAction(ds, t, a.getDefaultAction(t))
+	w := &walk{days: days, cs: ds.GetCharacterSet()}
+	if d.Action == ActionClean {
+		w = a.newWalk(ds, days)
+	}
+	return a.anonymizeElement(ds, t, w)
 }
 
 // anonymizeElement is AnonymizeElement within a walk that has taken the
-// date shift, days, already.
-func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, days int) error {
+// date shift and the known identifiers already.
+func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, w *walk) error {
 	d := a.decide(t)
 	if isDateShift(d) {
-		return a.shiftElement(ds, t, days)
+		return a.shiftElement(ds, t, w)
 	}
-	return a.applyAction(ds, t, d.Action)
+	return a.applyAction(ds, t, d.Action, w)
 }
 
 // getDefaultAction is the action the walk applies to a tag: see
@@ -319,8 +335,9 @@ func (a *Anonymizer) getDefaultAction(t tag.Tag) Action {
 	return a.decide(t).Action
 }
 
-// applyAction applies a single de-identification action to an element in the dataset.
-func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) error {
+// applyAction applies a single de-identification action to an element in the
+// dataset. w is the walk it is part of, which C reads.
+func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action, w *walk) error {
 	if done, err := a.applyPseudonym(ds, t, action); done || err != nil {
 		return err
 	}
@@ -338,10 +355,7 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		// No action needed
 
 	case ActionClean:
-		// Clean by replacing with a generic description
-		if err := ds.SetValue(t, []byte("CLEANED")); err != nil {
-			return fmt.Errorf("cleaning value for %s: %w", t.String(), err)
-		}
+		return a.applyClean(ds, t, w)
 
 	case ActionUID:
 		elem, exists := ds.Get(t)
@@ -370,7 +384,7 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		}
 
 	case ActionDummy:
-		return a.applyDummy(ds, t)
+		return a.applyDummy(ds, t, w)
 
 	default:
 		return fmt.Errorf("unknown action %d for tag %s", action, t.String())
@@ -398,7 +412,7 @@ func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string 
 // to, as the U code gives. An element with no value stays empty: the file had
 // none to hide, and a value would be one it never held. The VR is the
 // element's own, which a tag the dictionary gives two VRs (US or SS) resolves.
-func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag) error {
+func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
 	elem, exists := ds.Get(t)
 	if !exists {
 		return a.setEmpty(ds, t)
@@ -409,7 +423,7 @@ func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag) error {
 	}
 	vr := elem.GetVR()
 	if vr == dataelem.UI {
-		return a.applyAction(ds, t, ActionUID)
+		return a.applyAction(ds, t, ActionUID, w)
 	}
 	value := DummyValue(vr)
 	if value == nil {

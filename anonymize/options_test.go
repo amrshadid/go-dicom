@@ -144,13 +144,13 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 	}
 }
 
-// TestCleanIsReplacedTextOrTheBasicAction pins what C does in this version:
-// a text value is replaced with "CLEANED" under the options that clean text,
-// a value representation that cannot hold that text takes the Basic
-// Profile's action, and Clean Graphics takes the Basic Profile's action
-// everywhere. None of them keeps the original.
-func TestCleanIsReplacedTextOrTheBasicAction(t *testing.T) {
-	text := map[string]bool{"AE": true, "LO": true, "SH": true, "ST": true, "LT": true, "UT": true, "UC": true}
+// TestCleanIsDispatchedByVR pins what C does in this version: under the
+// options that clean, every value is cleaned by its VR (a UID is replaced as
+// U replaces it), never removed; with the default TextCleaner a text value
+// is replaced with "CLEANED" and an AE title, without a pseudonym key, with
+// the AE dummy. Clean Graphics takes the Basic Profile's action everywhere.
+// None of them keeps the original.
+func TestCleanIsDispatchedByVR(t *testing.T) {
 	for _, oc := range singleOptions {
 		if oc.options.Dates == anonymize.DatesModified {
 			continue
@@ -164,8 +164,11 @@ func TestCleanIsReplacedTextOrTheBasicAction(t *testing.T) {
 			vr := e.Tag.GetVR()
 			got := a.Explain(e.Tag).Action
 			want := basic.Explain(e.Tag).Action
-			if oc.column != anonymize.ColumnCleanGraphics && (text[vr] || vr == "SQ") {
+			if oc.column != anonymize.ColumnCleanGraphics {
 				want = anonymize.ActionClean
+				if vr == "UI" {
+					want = anonymize.ActionUID
+				}
 			}
 			if got != want {
 				t.Errorf("%s, %s %s (%s): action %d, want %d", oc.name, e.Tag, e.Name, vr, got, want)
@@ -184,9 +187,13 @@ func TestCleanIsReplacedTextOrTheBasicAction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, tg := range []tag.Tag{tag.New(0x0008, 0x1030), tag.New(0x0010, 0x2110), tag.New(0x0008, 0x0055)} {
-		if got := textValue(ds, tg); got != "CLEANED" {
-			t.Errorf("%s is %q, want CLEANED", tg, got)
+	for tg, want := range map[tag.Tag]string{
+		tag.New(0x0008, 0x1030): "CLEANED",
+		tag.New(0x0010, 0x2110): "CLEANED",
+		tag.New(0x0008, 0x0055): "DEIDENTIFIED",
+	} {
+		if got := textValue(ds, tg); got != want {
+			t.Errorf("%s is %q, want %s", tg, got, want)
 		}
 	}
 }

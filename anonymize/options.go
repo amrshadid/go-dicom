@@ -192,6 +192,13 @@ type Config struct {
 	// is [DatesModified], and refused with any other date option, where it
 	// would do nothing.
 	Dates DateShifter
+	// TextCleaner cleans the text an option marks C: the descriptors of
+	// Clean Descriptors and the text of Retain Patient Characteristics. Nil
+	// is ReplaceText("CLEANED"), which replaces the whole text, as the
+	// package always has; [ScrubKnownIdentifiers] keeps the text and
+	// removes from it the names, IDs, dates and places the data set carries
+	// in attributes the profile removes or replaces.
+	TextCleaner TextCleaner
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -225,7 +232,12 @@ func New(cfg Config) (*Anonymizer, error) {
 		return nil, errors.New("anonymize: a date shifter is given, but the Modified Dates Option (DatesModified) is not selected")
 	}
 	uids, uidMap := cfg.uidMapper()
+	text := cfg.TextCleaner
+	if text == nil {
+		text = defaultTextCleaner
+	}
 	return &Anonymizer{
+		text:          text,
 		pseudonyms:    pseudonyms,
 		opts:          cfg.Options,
 		customActions: make(map[tag.Tag]Action),
@@ -289,9 +301,14 @@ type Decision struct {
 //
 // C is carried out as follows in this version. Under Retain Device
 // Identity, Retain Patient Characteristics and Clean Descriptors, a text
-// value (AE, LO, SH, ST, LT, UT, UC) is replaced with "CLEANED" and a
-// sequence is kept and walked; another value representation takes the
-// Basic Profile's action. Under Clean Structured Content the four
+// value (LO, SH, ST, LT, UT, UC, PN) is cleaned by the [TextCleaner] of
+// [Config.TextCleaner], which replaces it with "CLEANED" unless another is
+// given; an AE title is written as its keyed pseudonym when
+// [Pseudonyms.Key] is given, and as the AE dummy "DEIDENTIFIED" otherwise;
+// a UID is replaced as U replaces it; a sequence is kept and walked; any
+// other value takes the D dummy of [DummyValue]. None is removed or
+// emptied. The same is done for a custom [ActionClean]. Under Clean
+// Structured Content the four
 // sequences are kept and walked, and the Text Value of their content items,
 // which the table does not list, is emptied; the content item attributes
 // the table lists follow their rows. Under Clean Graphics the Basic
@@ -416,8 +433,8 @@ func (o Options) optionCode(row *ps315Row) (code string, col ProfileColumn, ok b
 
 // cleanAction is what C is in this version, for the column that gave it and
 // the attribute's value representation. basic is the Basic Profile's action
-// for the attribute, taken wherever cleaning it is not yet possible: never
-// weaker than the profile without the option.
+// for the attribute, taken by Clean Graphics, which E.3.3 lets remove what it
+// would clean.
 func cleanAction(col ProfileColumn, t tag.Tag, basic Action) Action {
 	switch col {
 	case ColumnRetainLongitudinalModifiedDates:
@@ -430,15 +447,17 @@ func cleanAction(col ProfileColumn, t tag.Tag, basic Action) Action {
 		// the Basic Profile says, which E.3.3 permits.
 		return basic
 	}
-	switch t.GetVR() {
-	case "SQ":
-		// Kept, and its items de-identified by the same rules: the walk
-		// enters a sequence whose action is ActionClean.
-		return ActionClean
-	case "AE", "LO", "SH", "ST", "LT", "UT", "UC":
-		return ActionClean
+	if t.GetVR() == "UI" {
+		// A UID is cleaned of what it identifies by replacing it, as U does.
+		return ActionUID
 	}
-	return basic
+	// A sequence is kept, and its items de-identified by the same rules:
+	// the walk enters a sequence whose action is ActionClean. Any other
+	// value is cleaned by its own VR (applyClean): a text by the
+	// TextCleaner, an AE title by a pseudonym or the AE dummy, and the rest,
+	// such as the OB of Maker Note, by the D dummy. None is removed or
+	// emptied, which C does not allow.
+	return ActionClean
 }
 
 // basicAction is the Basic Profile's action for a listed attribute: its

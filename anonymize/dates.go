@@ -210,7 +210,8 @@ func isDateShift(d Decision) bool {
 // its dates moved by days, or, when they cannot be, the Basic Profile's
 // action. An element with no value is left as it is: there is no date in
 // it to hide.
-func (a *Anonymizer) shiftElement(ds *dataset.Dataset, t tag.Tag, days int) error {
+func (a *Anonymizer) shiftElement(ds *dataset.Dataset, t tag.Tag, w *walk) error {
+	days := w.days
 	elem, ok := ds.Get(t)
 	if !ok {
 		return nil
@@ -221,7 +222,7 @@ func (a *Anonymizer) shiftElement(ds *dataset.Dataset, t tag.Tag, days int) erro
 	}
 	raw, ok := elem.Bytes()
 	if !ok {
-		return a.applyAction(ds, t, basic)
+		return a.applyAction(ds, t, basic, w)
 	}
 	vr := elem.GetVR()
 	if vr == dataelem.OB || vr == dataelem.UN || vr == dataelem.OW {
@@ -235,7 +236,7 @@ func (a *Anonymizer) shiftElement(ds *dataset.Dataset, t tag.Tag, days int) erro
 		}
 		// Certified Timestamp, a binary value read as UN, and a timestamp
 		// that is not ten bytes.
-		return a.applyAction(ds, t, basic)
+		return a.applyAction(ds, t, basic, w)
 	}
 	value := strings.TrimRight(string(raw), " \x00")
 	if strings.TrimSpace(value) == "" {
@@ -243,7 +244,7 @@ func (a *Anonymizer) shiftElement(ds *dataset.Dataset, t tag.Tag, days int) erro
 	}
 	shifted, ok := shiftValue(vr, value, days)
 	if !ok {
-		return a.applyAction(ds, t, basic)
+		return a.applyAction(ds, t, basic, w)
 	}
 	if shifted == value {
 		return nil
