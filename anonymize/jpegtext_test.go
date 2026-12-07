@@ -58,8 +58,8 @@ func writeDICOM(t *testing.T, ds *dataset.Dataset, path string) {
 	}
 	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
 	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    textOf(ds, tag.New(0x0008, 0x0016)),
-		MediaStorageSOPInstanceUID: textOf(ds, tag.New(0x0008, 0x0018)),
+		MediaStorageSOPClassUID:    ds.TextOrEmpty(tag.New(0x0008, 0x0016)),
+		MediaStorageSOPInstanceUID: ds.TextOrEmpty(tag.New(0x0008, 0x0018)),
 		TransferSyntaxUID:          ds.TransferSyntaxUID(),
 	})
 	err = w.AddDataElements(filewriter.ElementsFromDataset(ds))

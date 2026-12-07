@@ -47,7 +47,7 @@ func annotationFiles(t testing.TB, dir string) (waveformPath, srPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance := datasetText(wf, tag.New(0x0008, 0x0018))
+	instance := wf.TextOrEmpty(tag.New(0x0008, 0x0018))
 	class := waveforms.GeneralECG.UID()
 
 	u16 := func(v ...int) []byte {
@@ -102,7 +102,7 @@ func annotationFiles(t testing.TB, dir string) (waveformPath, srPath string) {
 			Children:    []*sr.ContentItem{group}}}}
 
 	report := sr.NewStructuredReport("1.2.826.0.1.3680043.8.498.78", "1.2.840.10008.5.1.4.1.1.88.77")
-	report.StudyInstanceUID = datasetText(wf, tag.New(0x0020, 0x000D))
+	report.StudyInstanceUID = wf.TextOrEmpty(tag.New(0x0020, 0x000D))
 	report.SeriesInstanceUID = "1.2.826.0.1.3680043.8.498.79"
 	sds, err := report.ToDataset()
 	if err != nil {
@@ -116,8 +116,8 @@ func annotationFiles(t testing.TB, dir string) (waveformPath, srPath string) {
 	srPath = filepath.Join(dir, "annotations.dcm")
 	for path, ds := range map[string]*dataset.Dataset{waveformPath: wf, srPath: sds} {
 		meta := &filewriter.FileMetaInfo{
-			MediaStorageSOPClassUID:    datasetText(ds, tag.New(0x0008, 0x0016)),
-			MediaStorageSOPInstanceUID: datasetText(ds, tag.New(0x0008, 0x0018)),
+			MediaStorageSOPClassUID:    ds.TextOrEmpty(tag.New(0x0008, 0x0016)),
+			MediaStorageSOPInstanceUID: ds.TextOrEmpty(tag.New(0x0008, 0x0018)),
 			TransferSyntaxUID:          "1.2.840.10008.1.2.1",
 		}
 		if err := writeDICOMInstance(path, meta, ds, filewriter.WriteOptions{}); err != nil {

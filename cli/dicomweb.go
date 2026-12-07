@@ -365,7 +365,7 @@ func (c *WadoCommand) Execute(args []string) error {
 		count++
 		// The file is named by the server's word for it. Only a UID is
 		// taken as a name: anything else could name a path.
-		name := datasetText(ds, tag.New(0x0008, 0x0018))
+		name := ds.TextOrEmpty(tag.New(0x0008, 0x0018))
 		if !isUID(name) {
 			name = fmt.Sprintf("instance-%04d", count)
 		}

@@ -100,7 +100,7 @@ func (wc *WaveformCommand) Execute(args []string) error {
 		}
 		return writeWaveformCSV(out, groups[index], wc.raw)
 	}
-	doc := newWaveformDocument(path, datasetText(ds, sopClassUIDTag), groups)
+	doc := newWaveformDocument(path, ds.TextOrEmpty(sopClassUIDTag), groups)
 	if wc.annotations != "" {
 		_, reportDS, err := readForRewrite("waveform", wc.annotations)
 		if err != nil {

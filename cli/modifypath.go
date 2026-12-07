@@ -379,7 +379,7 @@ func characterSetOf(ds *dataset.Dataset, enclosing []*dataset.Dataset) []string 
 		if d == nil {
 			continue
 		}
-		if value := datasetText(d, specificCharacterSet); value != "" || d.Contains(specificCharacterSet) {
+		if value := d.TextOrEmpty(specificCharacterSet); value != "" || d.Contains(specificCharacterSet) {
 			return strings.Split(value, "\\")
 		}
 	}

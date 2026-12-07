@@ -163,7 +163,7 @@ func checkFileWith(path string, skipBulk bool, opts validate.Options) (*validate
 			MediaStorageSOPInstanceUID: m.MediaStorageSOPInstanceUID, TransferSyntaxUID: m.TransferSyntaxUID,
 			Elements: fileMetaElements(df)}
 	}
-	if datasetText(ds, tag.New(0x0008, 0x0016)) == "" && df.FileMetaInfo != nil && df.FileMetaInfo.MediaStorageSOPClassUID != "" {
+	if ds.TextOrEmpty(tag.New(0x0008, 0x0016)) == "" && df.FileMetaInfo != nil && df.FileMetaInfo.MediaStorageSOPClassUID != "" {
 		return validate.DatasetWithOptions(ds, df.FileMetaInfo.MediaStorageSOPClassUID, opts)
 	}
 	return validate.DatasetWithOptions(ds, "", opts)

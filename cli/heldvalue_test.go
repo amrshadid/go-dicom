@@ -51,7 +51,7 @@ func TestCommandsReadAValueHeldAsAGoValueAsTheFile(t *testing.T) {
 				"niftiString":       {niftiString(file, tg), niftiString(held, tg)},
 				"niftiUint16Value":  {niftiUint16Value(file, tg), niftiUint16Value(held, tg)},
 				"dsString (sr)":     {dsString(file, tg), dsString(held, tg)},
-				"datasetText":       {datasetText(file, tg), datasetText(held, tg)},
+				"TextOrEmpty":       {file.TextOrEmpty(tg), held.TextOrEmpty(tg)},
 				"rawBytes (create)": {string(rawBytes(file, tg)), string(rawBytes(held, tg))},
 				"webValue":          {webValue(elem), webValue(heldElem)},
 			} {

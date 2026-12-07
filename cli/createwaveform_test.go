@@ -208,13 +208,13 @@ func TestCreateWaveformIsAnInstanceOfItsIOD(t *testing.T) {
 	}
 	meta, ds := readAnonymized(t, out)
 	if meta.MediaStorageSOPClassUID != string(waveforms.GeneralECG) || meta.TransferSyntaxUID != explicitLittleEndian ||
-		meta.MediaStorageSOPInstanceUID != datasetText(ds, sopInstanceUIDTag) || meta.MediaStorageSOPInstanceUID == "" {
+		meta.MediaStorageSOPInstanceUID != ds.TextOrEmpty(sopInstanceUIDTag) || meta.MediaStorageSOPInstanceUID == "" {
 		t.Errorf("meta %+v", meta)
 	}
-	if id := strings.TrimSpace(datasetText(ds, tag.New(0x0010, 0x0020))); id != "W1" {
+	if id := strings.TrimSpace(ds.TextOrEmpty(tag.New(0x0010, 0x0020))); id != "W1" {
 		t.Errorf("patient id %q", id)
 	}
-	if m := strings.TrimSpace(datasetText(ds, tag.New(0x0008, 0x0060))); m != "ECG" {
+	if m := strings.TrimSpace(ds.TextOrEmpty(tag.New(0x0008, 0x0060))); m != "ECG" {
 		t.Errorf("modality %q", m)
 	}
 }

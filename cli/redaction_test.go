@@ -172,10 +172,10 @@ func TestAnonymizeRedactAuto(t *testing.T) {
 	if picture != 90 {
 		t.Errorf("the picture below the caption is %d, was 90", picture)
 	}
-	if method := datasetText(ds, tag.New(0x0012, 0x0063)); !strings.Contains(method, anonymize.AutomaticRedactionNote) {
+	if method := ds.TextOrEmpty(tag.New(0x0012, 0x0063)); !strings.Contains(method, anonymize.AutomaticRedactionNote) {
 		t.Errorf("De-identification Method is %q", method)
 	}
-	if got := datasetText(ds, tag.New(0x0028, 0x0301)); got == "NO" {
+	if got := ds.TextOrEmpty(tag.New(0x0028, 0x0301)); got == "NO" {
 		t.Error("Burned In Annotation is NO after a redaction nobody verified")
 	}
 }

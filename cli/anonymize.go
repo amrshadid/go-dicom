@@ -311,11 +311,11 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 	// A file with no preamble is read as a bare data set, and so is anything
 	// else that happens to parse. Without a SOP Class and Instance UID it is
 	// not an instance.
-	sopClass := datasetText(ds, tag.New(0x0008, 0x0016))
+	sopClass := ds.TextOrEmpty(tag.New(0x0008, 0x0016))
 	if sopClass == "" && df.FileMetaInfo != nil {
 		sopClass = df.FileMetaInfo.MediaStorageSOPClassUID
 	}
-	if sopClass == "" || datasetText(ds, tag.New(0x0008, 0x0018)) == "" {
+	if sopClass == "" || ds.TextOrEmpty(tag.New(0x0008, 0x0018)) == "" {
 		if sopClass == mediaStorageDirectory {
 			return errDICOMDIR
 		}
@@ -369,7 +369,7 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 
 	// The data set's new UID, not the meta's old one remapped: the two differ
 	// in some source files, and the file meta has to name the instance it holds.
-	instance := datasetText(ds, tag.New(0x0008, 0x0018))
+	instance := ds.TextOrEmpty(tag.New(0x0008, 0x0018))
 
 	// The syntax the file was read in. Encapsulated pixel data must keep it,
 	// and nothing else needs to change, unless redacting decompressed the
@@ -415,19 +415,6 @@ func readForAnonymizing(in *os.File, read anonymizeRead) (*filereader.DICOMFile,
 		return nil, nil, nil, err
 	}
 	return df, df.GetDataset(), nil, nil
-}
-
-// datasetText reads a text value without its padding.
-func datasetText(ds *dataset.Dataset, t tag.Tag) string {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return ""
-	}
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.TrimRight(string(raw), " \x00")
 }
 
 // sameFile reports whether two paths name one file, existing or not.

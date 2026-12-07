@@ -152,7 +152,7 @@ func (a *Anonymizer) redactDetected(ds *dataset.Dataset, regions []dataset.Pixel
 // hasAutomaticNote reports whether ds says its text was redacted
 // automatically.
 func hasAutomaticNote(ds *dataset.Dataset) bool {
-	for _, value := range strings.Split(textOf(ds, tagMethod), `\`) {
+	for _, value := range strings.Split(ds.TextOrEmpty(tagMethod), `\`) {
 		if strings.TrimSpace(value) == AutomaticRedactionNote {
 			return true
 		}
@@ -167,7 +167,7 @@ func noteAutomaticRedaction(ds *dataset.Dataset) error {
 		return nil
 	}
 	value := AutomaticRedactionNote
-	if existing := textOf(ds, tagMethod); existing != "" {
+	if existing := ds.TextOrEmpty(tagMethod); existing != "" {
 		value = existing + `\` + value
 	}
 	ds.Remove(tagMethod)
@@ -191,9 +191,9 @@ func recordedMethodCodes(ds *dataset.Dataset) []MethodCode {
 	for _, item := range seq.Items() {
 		if recorded, ok := item.(*dataset.Dataset); ok {
 			codes = append(codes, MethodCode{
-				Value:   textOf(recorded, tag.New(0x0008, 0x0100)),
-				Scheme:  textOf(recorded, tag.New(0x0008, 0x0102)),
-				Meaning: textOf(recorded, tag.New(0x0008, 0x0104)),
+				Value:   recorded.TextOrEmpty(tag.New(0x0008, 0x0100)),
+				Scheme:  recorded.TextOrEmpty(tag.New(0x0008, 0x0102)),
+				Meaning: recorded.TextOrEmpty(tag.New(0x0008, 0x0104)),
 			})
 		}
 	}
@@ -290,12 +290,12 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
 		return false, BurnedInNone
 	}
-	declared := strings.ToUpper(textOf(ds, tagBurnedInAnnotation))
+	declared := strings.ToUpper(ds.TextOrEmpty(tagBurnedInAnnotation))
 	if declared == "YES" {
 		return true, BurnedInDeclared
 	}
 
-	sopClass := textOf(ds, tag.New(0x0008, 0x0016))
+	sopClass := ds.TextOrEmpty(tag.New(0x0008, 0x0016))
 	if sopClass == wholeSlideClass {
 		// Burned In Annotation is Type 1 in a whole slide image, so it is
 		// always there and "NO" always an answer; but a label says NO and
@@ -305,13 +305,13 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 		// Burned In Annotation says. The pyramid of a slide is the specimen,
 		// whatever the modality says; only its label and overview are
 		// photographs of the glass.
-		for _, value := range strings.Split(textOf(ds, tag.New(0x0008, 0x0008)), `\`) {
+		for _, value := range strings.Split(ds.TextOrEmpty(tag.New(0x0008, 0x0008)), `\`) {
 			switch strings.ToUpper(strings.TrimSpace(value)) {
 			case "LABEL", "OVERVIEW":
 				return true, BurnedInSlideLabel
 			}
 		}
-		if strings.ToUpper(textOf(ds, tag.New(0x0048, 0x0010))) == "YES" {
+		if strings.ToUpper(ds.TextOrEmpty(tag.New(0x0048, 0x0010))) == "YES" {
 			return true, BurnedInSlideLabel
 		}
 		return false, BurnedInNone
@@ -323,7 +323,7 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if sopClass == secondaryCaptureClasses || strings.HasPrefix(sopClass, secondaryCaptureClasses+".") {
 		return true, BurnedInSecondaryCapture
 	}
-	if _, ok := drawnOnModalities[strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))]; ok {
+	if _, ok := drawnOnModalities[strings.ToUpper(ds.TextOrEmpty(tag.New(0x0008, 0x0060)))]; ok {
 		return true, BurnedInModality
 	}
 	if _, ok := drawnOnClasses[sopClass]; ok {
@@ -352,10 +352,10 @@ func BurnedInRisk(ds *dataset.Dataset) (risk bool, reason string) {
 	case BurnedInSecondaryCapture:
 		return true, "it is a secondary capture, " + unsaid
 	case BurnedInSOPClass:
-		return true, fmt.Sprintf("its SOP class is %s, %s", drawnOnClasses[textOf(ds, tag.New(0x0008, 0x0016))], unsaid)
+		return true, fmt.Sprintf("its SOP class is %s, %s", drawnOnClasses[ds.TextOrEmpty(tag.New(0x0008, 0x0016))], unsaid)
 	case BurnedInSlideLabel:
 		return true, "it is a whole slide LABEL or OVERVIEW image, which photographs the slide's label, " + unsaid
 	}
-	modality := strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))
+	modality := strings.ToUpper(ds.TextOrEmpty(tag.New(0x0008, 0x0060)))
 	return true, fmt.Sprintf("its modality is %s (%s), %s", modality, drawnOnModalities[modality], unsaid)
 }

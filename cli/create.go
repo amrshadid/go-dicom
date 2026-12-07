@@ -263,7 +263,7 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 		}
 		fmt.Printf("  %sthe source has no SOP Instance UID; it is given %s\n", label, u)
 	}
-	if datasetText(ds, sopClassUIDTag) == "" {
+	if ds.TextOrEmpty(sopClassUIDTag) == "" {
 		return nil, fmt.Errorf("%s%s has no SOP Class UID, so it is no kind of instance", label, source)
 	}
 	declareUTF8IfNeeded(ds, needUTF8)
@@ -440,7 +440,7 @@ func setText(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
 // and nothing says so already. The flags' text, held as Go text, is left to
 // the writer and -unencodable.
 func declareUTF8IfNeeded(ds *dataset.Dataset, nonASCII bool) {
-	if datasetText(ds, tag.New(0x0008, 0x0005)) != "" || !nonASCII {
+	if ds.TextOrEmpty(tag.New(0x0008, 0x0005)) != "" || !nonASCII {
 		return
 	}
 	setText(ds, tag.New(0x0008, 0x0005), dataelem.CS, "ISO_IR 192")

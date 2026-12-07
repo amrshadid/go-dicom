@@ -43,7 +43,7 @@ func brokenCT(t *testing.T) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "broken_ct.dcm")
-	if err := writeDICOMFile(path, "1.2.840.10008.5.1.4.1.1.2", datasetText(ds, tag.New(0x0008, 0x0018)), ds); err != nil {
+	if err := writeDICOMFile(path, "1.2.840.10008.5.1.4.1.1.2", ds.TextOrEmpty(tag.New(0x0008, 0x0018)), ds); err != nil {
 		t.Fatal(err)
 	}
 	return path

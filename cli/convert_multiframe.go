@@ -90,7 +90,7 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 			enc.TransferSyntaxUID = explicitVRLittleEndian
 		}
 		if haveEncoding {
-			encodings[datasetText(ds, sopInstanceUIDTag)] = enc
+			encodings[ds.TextOrEmpty(sopInstanceUIDTag)] = enc
 		}
 		set = append(set, ds)
 	}
@@ -117,12 +117,12 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 	}
 	written := 0
 	for _, ds := range res.Instances {
-		u := datasetText(ds, sopInstanceUIDTag)
+		u := ds.TextOrEmpty(sopInstanceUIDTag)
 		if !results[u] {
 			continue
 		}
 		meta := &filewriter.FileMetaInfo{
-			MediaStorageSOPClassUID:    datasetText(ds, sopClassUIDTag),
+			MediaStorageSOPClassUID:    ds.TextOrEmpty(sopClassUIDTag),
 			MediaStorageSOPInstanceUID: u,
 			TransferSyntaxUID:          explicitVRLittleEndian,
 		}

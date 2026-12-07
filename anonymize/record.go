@@ -267,24 +267,11 @@ func hasMethodCode(ds *dataset.Dataset, code MethodCode) bool {
 		return false
 	}
 	for _, item := range seq.Items() {
-		if recorded, ok := item.(*dataset.Dataset); ok && textOf(recorded, tag.New(0x0008, 0x0100)) == code.Value {
+		if recorded, ok := item.(*dataset.Dataset); ok && recorded.TextOrEmpty(tag.New(0x0008, 0x0100)) == code.Value {
 			return true
 		}
 	}
 	return false
-}
-
-// textOf reads a text value without its padding.
-func textOf(ds *dataset.Dataset, t tag.Tag) string {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return ""
-	}
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.TrimRight(string(raw), " \x00")
 }
 
 // RemapUID returns the UID that Anonymize put, or would put, in place of

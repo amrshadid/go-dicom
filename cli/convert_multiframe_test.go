@@ -95,7 +95,7 @@ func TestConvertMultiframeBothWays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := datasetText(df.GetDataset(), sopClassUIDTag); got != "1.2.840.10008.5.1.4.1.1.2.2" {
+	if got := df.GetDataset().TextOrEmpty(sopClassUIDTag); got != "1.2.840.10008.5.1.4.1.1.2.2" {
 		t.Errorf("SOP Class UID %s", got)
 	}
 	if err := runConvertMultiframe("-to", "classic", enh, classic); err != nil {
@@ -112,10 +112,10 @@ func TestConvertMultiframeBothWays(t *testing.T) {
 			t.Fatal(err)
 		}
 		ds := d.GetDataset()
-		if datasetText(ds, sopClassUIDTag) != "1.2.840.10008.5.1.4.1.1.2" {
-			t.Errorf("%s: SOP Class %s", f, datasetText(ds, sopClassUIDTag))
+		if ds.TextOrEmpty(sopClassUIDTag) != "1.2.840.10008.5.1.4.1.1.2" {
+			t.Errorf("%s: SOP Class %s", f, ds.TextOrEmpty(sopClassUIDTag))
 		}
-		seen[datasetText(ds, tag.New(0x0020, 0x0032))] = true
+		seen[ds.TextOrEmpty(tag.New(0x0020, 0x0032))] = true
 	}
 	if !seen[`0\0\3`] || !seen[`0\0\6`] {
 		t.Errorf("positions %v", seen)

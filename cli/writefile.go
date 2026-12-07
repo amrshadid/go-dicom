@@ -61,10 +61,10 @@ func readForRewrite(command, input string) (*filereader.DICOMFile, *dataset.Data
 func instanceMeta(df *filereader.DICOMFile, ds *dataset.Dataset) *filewriter.FileMetaInfo {
 	meta := filewriter.MetaFromFile(df)
 	meta.ImplementationClassUID, meta.ImplementationVersionName = "", ""
-	if v := datasetText(ds, sopClassUIDTag); v != "" {
+	if v := ds.TextOrEmpty(sopClassUIDTag); v != "" {
 		meta.MediaStorageSOPClassUID = v
 	}
-	if v := datasetText(ds, sopInstanceUIDTag); v != "" {
+	if v := ds.TextOrEmpty(sopInstanceUIDTag); v != "" {
 		meta.MediaStorageSOPInstanceUID = v
 	}
 	return meta

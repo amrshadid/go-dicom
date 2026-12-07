@@ -92,10 +92,10 @@ func TestRedactDetectedTextBlacksOutWhatItFinds(t *testing.T) {
 		t.Error("the middle of the picture was filled as well")
 	}
 
-	if got := textOf(ds, tagMethod); got != AutomaticRedactionNote {
+	if got := ds.TextOrEmpty(tagMethod); got != AutomaticRedactionNote {
 		t.Errorf("De-identification Method is %q", got)
 	}
-	if got := textOf(ds, tagBurnedInAnnotation); got != "YES" {
+	if got := ds.TextOrEmpty(tagBurnedInAnnotation); got != "YES" {
 		t.Errorf("Burned In Annotation is %q: a detector cannot say there is none", got)
 	}
 	if hasMethodCode(ds, cleanPixelDataCode) {
@@ -115,7 +115,7 @@ func TestAutomaticNoteSurvivesAnonymize(t *testing.T) {
 	if err := anonymizer.Anonymize(ds); err != nil {
 		t.Fatalf("Anonymize: %v", err)
 	}
-	method := textOf(ds, tagMethod)
+	method := ds.TextOrEmpty(tagMethod)
 	if !strings.Contains(method, AutomaticRedactionNote) || !strings.Contains(method, MethodBasicProfile.Meaning()) {
 		t.Errorf("De-identification Method is %q", method)
 	}
@@ -123,7 +123,7 @@ func TestAutomaticNoteSurvivesAnonymize(t *testing.T) {
 	if _, err := anonymizer.RedactDetectedText(ds, nil); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(textOf(ds, tagMethod), AutomaticRedactionNote) > 1 {
+	if strings.Count(ds.TextOrEmpty(tagMethod), AutomaticRedactionNote) > 1 {
 		t.Error("the note is recorded twice")
 	}
 }
