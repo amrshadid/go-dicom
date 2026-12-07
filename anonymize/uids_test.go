@@ -209,7 +209,8 @@ for line in sys.stdin.read().splitlines():
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	// Python on Windows ends its lines with CRLF.
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n")
 	if len(lines) != len(originals) {
 		t.Fatalf("python3 answered %q", out)
 	}
