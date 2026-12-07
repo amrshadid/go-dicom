@@ -12,6 +12,7 @@ import (
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
+	"github.com/amrshadid/go-dicom/valuerep"
 )
 
 var (
@@ -248,7 +249,8 @@ var (
 // fileMetaElements checks the elements of the File Meta Information against
 // PS3.10 Table 7.1-1: the Type 1 elements are there with a value, Private
 // Information is there with Private Information Creator UID, each element
-// has the VR PS3.6 gives it, the Transfer Syntax UID is one PS3.6 lists,
+// has the VR PS3.6 gives it and a value in its form (valuerep.CheckValue, as
+// for the data set), the Transfer Syntax UID is one PS3.6 lists,
 // and File Meta Information Group Length is the length of the elements
 // after it (PS3.10 7.1).
 func (c *checker) fileMetaElements(m *FileMeta) {
@@ -265,8 +267,15 @@ func (c *checker) fileMetaElements(m *FileMeta) {
 	for _, e := range m.Elements {
 		t := tag.Tag(e.Tag)
 		byTag[t] = e
-		if want := t.GetVR(); want != "" && e.VR != "" && e.VR != want {
-			c.add(meta(t, RuleVR, "written as %s; PS3.6 gives it the VR %s", e.VR, want))
+		vr, want := e.VR, t.GetVR()
+		if want != "" && vr != "" && vr != want {
+			c.add(meta(t, RuleVR, "written as %s; PS3.6 gives it the VR %s", vr, want))
+		}
+		if want != "" {
+			vr = want
+		}
+		for _, v := range valuerep.CheckValue(vr, e.Value) {
+			c.add(meta(t, RuleVR, "VR %s: %s", vr, v))
 		}
 		if t != tagMetaGroupLength {
 			// PS3.5 7.1.2: a tag, a VR, a 2-byte length; or for the VRs

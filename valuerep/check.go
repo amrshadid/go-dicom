@@ -32,8 +32,8 @@ func (v Violation) String() string {
 // in the VR's form (by ValidateRegex), holding a control character the VR
 // does not take, an IS outside the range of a signed 32-bit integer, a PN of
 // more than three component groups or five components, or a UI under a root
-// that is not an arc of ISO/IEC 9834-1 (0, 1 or 2, and below 0 or 1 an arc
-// up to 39).
+// that is not an arc of ISO/IEC 9834-1 (0, 1 or 2, below 0 a second arc of 0 to
+// 5 or 9, and below 1 one of 0 to 3).
 //
 // Characters beyond the default repertoire are not judged: whether they are
 // allowed depends on the Specific Character Set (0008,0005), which the
@@ -107,8 +107,8 @@ func checkOne(vr, v string) string {
 		}
 	case "UI":
 		if !rootIsAnArc(v) {
-			return fmt.Sprintf("%q is not under a root of ISO/IEC 9834-1: the first arc is 0, 1 or 2, and below 0 or 1 "+
-				"the second is at most 39 (PS3.5 9.1)", v)
+			return fmt.Sprintf("%q is not under a root of ISO/IEC 9834-1: the first arc is 0, 1 or 2, below 0 the second is "+
+				"0 to 5 or 9, and below 1 it is 0 to 3 (PS3.5 9.1, ITU-T X.660 Annex A)", v)
 		}
 	}
 	return ""
@@ -136,10 +136,20 @@ func badControl(vr, v string) (byte, bool) {
 	return 0, false
 }
 
-// rootIsAnArc reports whether a UID's first two arcs can begin an OID: the
-// first is 0 (itu-t), 1 (iso) or 2 (joint-iso-itu-t), and below the first two
-// the second is at most 39 (ISO/IEC 9834-1, ITU-T X.660 A.3). A UID that is
-// not in UID form at all is ValidateRegex's to report.
+// rootIsAnArc reports whether a UID's first two arcs can begin an OID. The
+// first is 0 (itu-t), 1 (iso) or 2 (joint-iso-itu-t); below itu-t the second
+// is 0 to 5 (recommendation, question, administration, network-operator,
+// identified-organization, r-recommendation) or 9 (data), and below iso it is
+// 0 to 3 (standard, registration-authority, member-body,
+// identified-organization), the arcs ITU-T X.660 | ISO/IEC 9834-1 assigns in
+// Annex A (A.2 and A.3). Below joint-iso-itu-t the second arc is allocated one
+// number at a time by the joint registration authority (A.4), so only the form
+// is held to: that needs the OID registry, which changes, and a UID is
+// not refused for a number the registry has not got.
+//
+// A UID that is not in UID form at all is ValidateRegex's to report. Only
+// CheckValue calls this, and only validate reports with that: a UID under an
+// arc that does not exist is still read and written as it is.
 func rootIsAnArc(uid string) bool {
 	arcs := strings.SplitN(uid, ".", 3)
 	switch arcs[0] {
@@ -148,7 +158,13 @@ func rootIsAnArc(uid string) bool {
 			return true
 		}
 		n, err := strconv.Atoi(arcs[1])
-		return err != nil || n <= 39
+		if err != nil {
+			return true
+		}
+		if arcs[0] == "1" {
+			return n <= 3
+		}
+		return n <= 5 || n == 9
 	case "2":
 		return true
 	}

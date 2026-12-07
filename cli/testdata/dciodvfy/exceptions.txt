@@ -28,7 +28,6 @@ repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	
 # UIDs.
 pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3.5 9.1 (a component is "0" or does not start with "0"); dciodvfy rejects a UID of zero components only, and validate checks the syntax
 pydicom/rtdose_rle*.dcm	(0020,0052)	vr	error	theirs	policy	2.22 is under joint-iso-itu-t, whose arcs the joint registration authority allocates one by one (ITU-T X.660 A.4; PS3.5 9.1 asks only that a root be registered): whether one is allocated needs the OID registry, which changes, and validate does not hold it
-pydicom/rt*.dcm	*	vr	error	theirs	not-modeled	1.9 and 1.22 are not arcs: under iso the second arc is 0 to 3 (standard, registration-authority, member-body, identified-organization; ISO/IEC 9834-1, ITU-T X.660 A.3), a fixed list that valuerep's root check could hold but does not yet (it allows any arc up to 39)
 
 # Private data elements.
 pydicom/waveform_ecg.dcm	(7001,*)	private	error	ours	policy	"Private Creator Data Element (gggg,0011) is required in order to identify Data Elements (gggg,1100-11FF) if present" (PS3.5 7.8.1), so a private element without it is an error; dciodvfy warns of it

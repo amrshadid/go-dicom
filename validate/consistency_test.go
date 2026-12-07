@@ -205,6 +205,12 @@ func TestTheFileMetaElementsAreChecked(t *testing.T) {
 		{"Transfer Syntax UID written as LO", func(m *validate.FileMeta) {
 			m.Elements[4].VR = "LO"
 		}, []string{"(0002,0010) Value Representation"}},
+		{"an Implementation Class UID under an arc of iso that does not exist", func(m *validate.FileMeta) {
+			m.Elements[5].Value = []byte("1.9.3.9\x00")
+		}, []string{"(0002,0012) Value Representation"}},
+		{"an Implementation Class UID with a letter", func(m *validate.FileMeta) {
+			m.Elements[5].Value = []byte("1.2.3.x\x00")
+		}, []string{"(0002,0012) Value Representation"}},
 		{"a group length of 4", func(m *validate.FileMeta) {
 			m.Elements[0].Value = binary.LittleEndian.AppendUint32(nil, 4)
 		}, []string{"(0002,0000) Consistency"}},
