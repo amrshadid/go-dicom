@@ -30,9 +30,20 @@ func Derive(namespace string, parts ...string) string {
 	for _, p := range parts {
 		write(p)
 	}
-	sum := h.Sum(nil)
+	return FromHash(h.Sum(nil))
+}
+
+// FromHash returns the UID of the RFC 9562 version 8 UUID made from the
+// first 16 bytes of sum, a hash at least that long: those bytes with the
+// version nibble set to 8 and the variant bits to the RFC's, as the decimal
+// integer under the UUID-derived arc (PS3.5 B.2, X.667). The result is at
+// most 44 characters.
+//
+// It is the encoding [Derive] uses, for a caller whose hash is its own, such
+// as a keyed one. A shorter sum is padded with zero bytes.
+func FromHash(sum []byte) string {
 	var b [16]byte
-	copy(b[:], sum[:16])
+	copy(b[:], sum)
 	b[6] = b[6]&0x0f | 0x80 // version 8: custom, name-based
 	b[8] = b[8]&0x3f | 0x80 // variant: RFC 9562
 	return UUIDDerivedRoot + "." + new(big.Int).SetBytes(b[:]).String()

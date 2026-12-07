@@ -156,6 +156,24 @@
 // the anonymized data, or discard it. [Anonymizer.ResetUIDMapping] clears it
 // when starting an unrelated batch.
 //
+// A value of several UIDs has each replaced on its own, so a list keeps its
+// values and each is the UID the instance it names was given.
+//
+// The replacements come from the [UIDMapper] in [Config.UIDs]. By default it
+// is a [UIDMap] of random UIDs, as above; a map can be shared by several
+// Anonymizers, seeded with an earlier run's pairs ([UIDMap.Seed],
+// [UIDMap.Load], [Anonymizer.SeedUIDMapping]) and saved ([UIDMap.Save]).
+// [NewKeyedUIDs] instead derives each UID from a secret key and the
+// original, and keeps nothing: the parts of a study de-identified by
+// different processes, or on different days, get the same UIDs with no map
+// passed between them.
+//
+//	uids, err := anonymize.NewKeyedUIDs(key) // at least 16 secret bytes
+//	if err != nil {
+//		return err
+//	}
+//	a, err := anonymize.New(anonymize.Config{UIDs: uids})
+//
 // # Templates
 //
 // A [Template] is a named set of per-tag actions, kept to reuse a
