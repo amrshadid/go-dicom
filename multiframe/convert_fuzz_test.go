@@ -5,11 +5,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/multiframe"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // fuzzFile writes ds as a Part 10 file, for a seed.
@@ -96,5 +98,51 @@ func FuzzToEnhanced(f *testing.F) {
 			frames = append(frames, two)
 		}
 		_, _ = multiframe.ToEnhanced(frames, multiframe.Options{})
+	})
+}
+
+// FuzzExtractFrames fuzzes frame extraction (PS3.4 Y.3.3) from a data set
+// read from bytes, with a Frame Range Key of the kind chosen made of the
+// key bytes: kind 0 is Simple Frame List, 1 Calculated Frame List, 2 Time
+// Range. Number of Frames, the functional groups and the pixel data are the
+// file's and need not agree; extraction may refuse them, and must never
+// panic or allocate for frames the pixel data does not hold.
+//
+//	go test ./multiframe/ -run='^$' -fuzz='^FuzzExtractFrames$' -fuzztime=60s
+func FuzzExtractFrames(f *testing.F) {
+	var series []*dataset.Dataset
+	for i := 1; i <= 3; i++ {
+		series = append(series, ctImage(f, i, float64(i)*2.5))
+	}
+	enhanced, err := multiframe.ToEnhanced(series, multiframe.Options{})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(fuzzFile(f, enhanced), byte(0), ul(1, 3))
+	f.Add(fuzzFile(f, enhanced), byte(1), ul(1, 0xFFFFFFFF, 2))
+	f.Add(fuzzFile(f, enhanced), byte(2), fd(0, 1))
+	f.Add([]byte{}, byte(0), []byte{})
+
+	f.Fuzz(func(t *testing.T, data []byte, kind byte, key []byte) {
+		ds, ok := fuzzDataset(data)
+		if !ok {
+			return
+		}
+		keyTag := [...]tag.Tag{tag.New(0x0008, 0x1161), tag.New(0x0008, 0x1162), tag.New(0x0008, 0x1163)}[kind%3]
+		vr := dataelem.UL
+		if kind%3 == 2 {
+			vr = dataelem.FD
+		}
+		id := dataset.NewDataset()
+		_ = id.Add(dataelem.NewDataElement(keyTag, vr, key))
+		r, err := multiframe.FrameRangeOf(id)
+		if err != nil {
+			return
+		}
+		out, err := multiframe.ExtractFrames(ds, r, multiframe.Options{SOPInstanceUID: "1.2.3"})
+		if err != nil {
+			return
+		}
+		_, _ = out.GetPixelDataInfo()
 	})
 }

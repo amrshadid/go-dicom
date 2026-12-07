@@ -13,21 +13,27 @@ import (
 // copy of the sequence in the new Composite Instance"). The purpose is the
 // code (109103, DCM, "Modifying Equipment") of CID 7005.
 func appendEquipment(ds *dataset.Dataset, opts Options) error {
+	return appendEquipmentFor(ds, opts, "109103", "Modifying Equipment", "Enhanced multi-frame image conversion")
+}
+
+// appendEquipmentFor is appendEquipment with the purpose of reference, a DCM
+// code and its meaning, and the Contribution Description.
+func appendEquipmentFor(ds *dataset.Dataset, opts Options, code, meaning, description string) error {
 	eq := opts.Equipment
 	if eq == nil {
 		return nil
 	}
-	code := dataset.NewDataset()
+	purposeItem := dataset.NewDataset()
 	for _, e := range []*dataelem.DataElement{
-		text(tag.New(0x0008, 0x0100), dataelem.SH, "109103"),
+		text(tag.New(0x0008, 0x0100), dataelem.SH, code),
 		text(tag.New(0x0008, 0x0102), dataelem.SH, "DCM"),
-		text(tag.New(0x0008, 0x0104), dataelem.LO, "Modifying Equipment"),
+		text(tag.New(0x0008, 0x0104), dataelem.LO, meaning),
 	} {
-		if err := add(code, e); err != nil {
+		if err := add(purposeItem, e); err != nil {
 			return err
 		}
 	}
-	purpose, err := seq(tag.New(0x0040, 0xA170), code)
+	purpose, err := seq(tag.New(0x0040, 0xA170), purposeItem)
 	if err != nil {
 		return err
 	}
@@ -42,7 +48,7 @@ func appendEquipment(ds *dataset.Dataset, opts Options) error {
 	if !opts.ContributionTime.IsZero() {
 		elements = append(elements, text(tag.New(0x0018, 0xA002), dataelem.DT, opts.ContributionTime.Format("20060102150405")))
 	}
-	elements = append(elements, text(tag.New(0x0018, 0xA003), dataelem.ST, "Enhanced multi-frame image conversion"))
+	elements = append(elements, text(tag.New(0x0018, 0xA003), dataelem.ST, description))
 	for _, e := range elements {
 		if err := add(item, e); err != nil {
 			return err
