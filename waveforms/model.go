@@ -167,8 +167,9 @@ type Annotation struct {
 	NumericValues []float64
 	Units         *Code
 	// ReferencedChannels are pairs of multiplex group number (counted from 1)
-	// and channel number (from 1) as (0040,A0B0) holds them; a pair of zero
-	// zero means every channel of every group.
+	// and channel number (from 1) as (0040,A0B0) holds them; channel number 0
+	// means every channel of the group (PS3.3 C.10.10.1.1), and the pair 0,0,
+	// which the standard does not define, every channel of every group.
 	ReferencedChannels [][2]int
 	GroupNumber        *int   // (0040,A180) Annotation Group Number
 	TemporalRange      string // (0040,A130) Temporal Range Type

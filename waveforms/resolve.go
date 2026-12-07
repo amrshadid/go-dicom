@@ -37,8 +37,9 @@ type ResolvedAnnotation struct {
 
 // ResolveAnnotations looks up where each annotation applies in the groups of
 // one waveform instance: the channel by its pair of multiplex group number
-// and channel number, which are counted from 1, with the pair 0,0 meaning
-// every channel of every group; and the instants by sample position or time
+// and channel number, which are counted from 1, with channel number 0 meaning
+// every channel of the group (PS3.3 C.10.10.1.1) and the pair 0,0, which the
+// standard does not define, every channel of every group; and the instants by sample position or time
 // offset, whichever the annotation gives, converted to the other with the
 // sampling frequency of the channel's own group. Position 1 is the first
 // sample (PS3.3 C.10.10, C.18.7) and a time offset is in seconds after the
@@ -66,6 +67,14 @@ func ResolveAnnotations(groups []*MultiplexGroup, annotations []Annotation) ([]R
 				continue
 			}
 			gi, ci := ref[0], ref[1]
+			// "If the specified channel number is 0, the annotation applies
+			// to all channels in the multiplex group" (C.10.10.1.1).
+			if ci == 0 && gi >= 1 && gi <= len(groups) {
+				for c := range groups[gi-1].Channels {
+					resolved.Channels = append(resolved.Channels, resolveChannel(groups[gi-1], gi, c+1, a))
+				}
+				continue
+			}
 			if gi < 1 || gi > len(groups) || ci < 1 || ci > len(groups[gi-1].Channels) {
 				return nil, fmt.Errorf("%w: annotation %d names group %d channel %d, and the waveform has %d group(s)",
 					ErrAnnotationReference, i+1, gi, ci, len(groups))

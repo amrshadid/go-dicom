@@ -69,8 +69,8 @@ func TestResolveAnnotationsGivesChannelAndTime(t *testing.T) {
 	}
 }
 
-// TestResolveAnnotationsEveryChannel: the pair 0,0 stands for every channel
-// of every group (C.10.10.1.1), and an annotation with no temporal extent
+// TestResolveAnnotationsEveryChannel: the pair 0,0, which C.10.10.1.1 does
+// not define, stands for every channel of every group, and an annotation with no temporal extent
 // covers the whole recording, so it has no sample positions.
 func TestResolveAnnotationsEveryChannel(t *testing.T) {
 	got, err := waveforms.ResolveAnnotations(resolveGroups(), []waveforms.Annotation{
@@ -86,6 +86,35 @@ func TestResolveAnnotationsEveryChannel(t *testing.T) {
 		if c.Samples != nil || c.Seconds != nil {
 			t.Errorf("channel %+v has a temporal extent, the annotation has none", c)
 		}
+	}
+}
+
+// TestResolveAnnotationsChannelZero: PS3.3 C.10.10.1.1, "If the specified
+// channel number is 0, the annotation applies to all channels in the
+// multiplex group." The pair M,0 resolves to every channel of group M, in
+// order, beside a channel of another group named on its own; a group the
+// waveform does not have is still an error.
+func TestResolveAnnotationsChannelZero(t *testing.T) {
+	got, err := waveforms.ResolveAnnotations(resolveGroups(), []waveforms.Annotation{
+		{Text: "first group and Resp", ReferencedChannels: [][2]int{{1, 0}, {2, 1}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Channels) != 3 {
+		t.Fatalf("%+v, want one annotation over three channels", got)
+	}
+	want := []waveforms.ResolvedChannel{{Group: 1, Channel: 1, Label: "Lead I"}, {Group: 1, Channel: 2, Label: "Lead II"}, {Group: 2, Channel: 1, Label: "Resp"}}
+	for i, c := range got[0].Channels {
+		if c.Group != want[i].Group || c.Channel != want[i].Channel || c.Label != want[i].Label {
+			t.Errorf("channel %d is %+v, want %+v", i, c, want[i])
+		}
+	}
+	_, err = waveforms.ResolveAnnotations(resolveGroups(), []waveforms.Annotation{
+		{ReferencedChannels: [][2]int{{3, 0}}},
+	})
+	if !errors.Is(err, waveforms.ErrAnnotationReference) {
+		t.Errorf("group 3 channel 0: error %v, want ErrAnnotationReference", err)
 	}
 }
 
