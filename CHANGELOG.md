@@ -247,6 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Anonymizer.ExplainIn(ds, tag)`. `validate.LookupAttributeType(sopClass,
   path)` gives the Type of an attribute at a path in an IOD. A program
   using `anonymize` now links the IOD tables.
+  `validate.LookupAttributeTerms(sopClass, path)` gives the Enumerated
+  Values and Defined Terms listed for it there, as `validate.AttributeTerms`.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
@@ -269,6 +271,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
+- D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
+  is applicable to the Sequence and all of its contents", and D is "a
+  non-zero length value"). Under the Basic Profile, Institution Code,
+  Operator Identification, Referenced Performed Procedure Step, Flow
+  Identifier, Person Identification Code, Verifying Observer, Content,
+  Waveform Annotation and Graphic Annotation Sequences were emptied; they
+  now keep every item, and each value in them, at any depth, takes its
+  dummy: `ANONYMOUS` for a name, `ANONYMIZED` for a text, the date and time
+  dummies, `UNKNOWN` for a code string unless every value is a term PS3.3
+  lists for it there (an SR's Value Type, Relationship Type and Continuity
+  Of Content are kept), a zero for each number it held, and for a UID the
+  new UID it gets elsewhere in the file. Attribute tags and Specific
+  Character Set are kept; private attributes go unless Retain Safe Private
+  keeps them. An SR's Verifying Observer Sequence keeps its item, which a
+  Type 1C rule requires. A custom `ActionDummy` on a sequence, and
+  `SetPrivateAction(..., ActionDummy)` on a private one, do the same. Z
+  still empties a sequence.
+- `anonymize.DummyValue` gives numbers a value: binary zeros of the width
+  for US, SS, UL, SL, UV, SV, FL and FD, and one zero unit for OW, OL, OF,
+  OD and OV, where it returned nil. A D on a binary value that holds only
+  zero bytes writes the dummy instead of emptying it.
 - Clean Structured Content decides each content item of Content,
   Acquisition Context, Specimen Preparation and Waveform Annotation
   Sequences, at any depth, by its concept name and value type from PS3.15

@@ -49,7 +49,10 @@ What `Anonymize` does, in order:
    ([below](#text-inside-the-jpeg-stream)).
 2. **Walks every element of the data set**, into every sequence item to a
    depth of 64, and applies the action Table E.1-1 gives it. A sequence marked
-   for removal is removed; one marked to be emptied loses its items.
+   for removal is removed; one marked to be emptied loses its items. One
+   marked D keeps its items, and every value in them takes the dummy of its
+   VR; a code string of terms PS3.3 lists for it there, an attribute tag
+   and Specific Character Set are kept, and private attributes go.
 3. **Curve and overlay data**, which the table names by a range of groups, are
    removed: every element of a curve group (50xx), and every element of an
    overlay group (6000 to 601E) whose Overlay Data goes. An overlay embedded
@@ -70,7 +73,7 @@ The actions, with the PS3.15 code each corresponds to:
 |---|---|---|
 | `ActionRemove` | X | Removes the element |
 | `ActionEmpty` | Z | Keeps the element with an empty value |
-| `ActionDummy` | D | A non-empty value of the VR from `DummyValue`: `ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and `19000101000000` for dates and times, `DEIDENTIFIED` for AE, `UNKNOWN` for CS, `0` for DS and IS, two zero bytes for OB, OW and UN; a UID gets the new UID its original maps to. An element with no value stays empty |
+| `ActionDummy` | D | A non-empty value of the VR from `DummyValue`: `ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and `19000101000000` for dates and times, `DEIDENTIFIED` for AE, `UNKNOWN` for CS, `0` for DS and IS, two zero bytes for OB, OW and UN, a zero of the VR for a binary number and for OL, OF, OD and OV; a number takes as many zeros as it held values; a UID gets the new UID its original maps to; an attribute tag is kept. An element with no value stays empty. On a sequence: keeps the items and gives every value in them its D |
 | `ActionReplace` | | `ANONYMOUS` for Patient's Name, a random 12-character ID for Patient ID, `ANONYMIZED` otherwise |
 | `ActionClean` | C | Text goes to the text cleaner (`CLEANED` by default); an AE title becomes `DEIDENTIFIED` or a keyed pseudonym; a UID is replaced; any other value gets the dummy; a sequence is kept and walked |
 | `ActionUID` | U | A new `2.25.` UID, the same for the same original within one `Anonymizer` |
@@ -145,7 +148,7 @@ a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
 | Retain Longitudinal Temporal Information, Full Dates | `Dates: DatesFull` | `retain-dates` | keeps the 169 dates and times of its column |
 | Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified`, with `Config.Dates` | `retain-dates-modified` | moves the dates of its column by one shift per patient (see [Shifted dates](#shifted-dates)) |
 | Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes go to the text cleaner, other C rows get the dummy; its 9 sequences are kept and their items de-identified |
-| Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences and decides each content item, at any depth, by its concept name and value type from Table E.3.4-1 (X removes the item and what is under it, D a dummy, K keeps, C cleans text or shifts dates); concepts the table does not list: CODE, NUM, CONTAINER and coordinates kept, TEXT through the text cleaner, PNAME a dummy, dates by the date option, UIDREF and references replaced |
+| Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences and decides each content item, at any depth, by its concept name and value type from Table E.3.4-1 (X removes the item and what is under it, D a dummy, K keeps, C cleans text or shifts dates); concepts the table does not list: CODE, NUM, CONTAINER and coordinates kept, TEXT through the text cleaner, PNAME a dummy, dates by the date option, UIDREF and references replaced. Without the option, Content Sequence keeps its tree with dummy values (Value and Relationship Types kept) |
 | Clean Graphics | `CleanGraphics` | `clean-graphics` | keeps Graphic Annotation Sequence with its text through the text cleaner and its geometry as it was; keeps an overlay you cleaned with `CleanOverlay` or a detector looked at, removes the others; removes curves (see [Graphics and overlays](#graphics-and-overlays)) |
 
 On the command line the options go in one list: `-profile
