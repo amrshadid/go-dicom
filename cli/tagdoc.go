@@ -3,11 +3,14 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -233,13 +236,17 @@ func (tc *TagDocCommand) generateTagDocumentation() error {
 	// run and could not be diffed or tested.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].tag < entries[j].tag })
 
-	out := os.Stdout
+	out := io.Writer(os.Stdout)
+	var file *atomicfile.File
 	if tc.output != "" {
-		file, err := os.Create(tc.output)
+		// Renamed onto the output once the listing is complete, so a listing
+		// that fails part way leaves the file that was there.
+		var err error
+		file, err = atomicfile.Create(tc.output, "."+filepath.Base(tc.output)+".*.tmp", atomicfile.Mode(tc.output, 0o644))
 		if err != nil {
 			return fmt.Errorf("tag-doc: creating %q: %w", tc.output, err)
 		}
-		defer func() { _ = file.Close() }()
+		defer file.Abort()
 		out = file
 	}
 
@@ -293,7 +300,10 @@ func (tc *TagDocCommand) generateTagDocumentation() error {
 		}
 	}
 
-	if tc.output != "" {
+	if file != nil {
+		if err := file.Commit(); err != nil {
+			return fmt.Errorf("tag-doc: writing %q: %w", tc.output, err)
+		}
 		fmt.Printf("wrote %d tags to %s\n", limit, tc.output)
 	}
 	return nil

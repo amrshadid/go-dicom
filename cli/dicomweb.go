@@ -23,6 +23,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dicomweb"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -370,7 +371,7 @@ func (c *WadoCommand) Execute(args []string) error {
 		}
 		path := filepath.Join(output, name+".dcm")
 		// As the server sent it, byte for byte.
-		if err := os.WriteFile(path, part.Data, 0o644); err != nil {
+		if err := atomicfile.WriteFile(path, part.Data, 0o644); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "  %s\n", path)

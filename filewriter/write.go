@@ -77,10 +77,7 @@ func WriteFile(ctx context.Context, path string, meta *FileMetaInfo, ds *dataset
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
+	mode := atomicfile.Mode(path, 0o644)
 	return atomicfile.Write(ctx, path, "."+filepath.Base(path)+".*.tmp", mode, func(f *os.File) error {
 		return Write(ctx, f, meta, ds, opts)
 	})

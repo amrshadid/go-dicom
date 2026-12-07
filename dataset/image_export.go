@@ -7,6 +7,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 )
 
 // GetImage renders a single-frame image for display, as RenderFrame does:
@@ -40,26 +42,21 @@ func windowOf(center, width int32) *RenderOptions {
 }
 
 // writeImage encodes img to path as PNG, or as JPEG when quality is not 0.
-func writeImage(path string, img image.Image, quality int) (err error) {
-	file, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("failed to create file: %w", err)
-	}
-	defer func() {
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
+// The file is replaced whole (internal/atomicfile): a failed encode leaves the
+// file that was there.
+func writeImage(path string, img image.Image, quality int) error {
+	return atomicfile.Replace(path, 0o644, func(file *os.File) error {
+		if quality == 0 {
+			if err := png.Encode(file, img); err != nil {
+				return fmt.Errorf("failed to encode PNG: %w", err)
+			}
+			return nil
 		}
-	}()
-	if quality == 0 {
-		if err := png.Encode(file, img); err != nil {
-			return fmt.Errorf("failed to encode PNG: %w", err)
+		if err := jpeg.Encode(file, img, &jpeg.Options{Quality: quality}); err != nil {
+			return fmt.Errorf("failed to encode JPEG: %w", err)
 		}
 		return nil
-	}
-	if err := jpeg.Encode(file, img, &jpeg.Options{Quality: quality}); err != nil {
-		return fmt.Errorf("failed to encode JPEG: %w", err)
-	}
-	return nil
+	})
 }
 
 // SaveAsPNG writes the image GetImage renders to a PNG file.

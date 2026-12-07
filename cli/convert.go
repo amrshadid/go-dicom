@@ -12,6 +12,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -187,7 +188,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 	}
 
 	fmt.Printf("Writing output: %s\n", cc.outputFile)
-	if err := os.WriteFile(cc.outputFile, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(cc.outputFile, data, 0o644); err != nil {
 		return fmt.Errorf("convert: failed to write output file: %v", err)
 	}
 
@@ -261,7 +262,7 @@ func convertToDICOMJSON(input, output string) error {
 	if err != nil {
 		return fmt.Errorf("convert: %w", err)
 	}
-	if err := os.WriteFile(output, append(data, '\n'), 0o644); err != nil {
+	if err := atomicfile.WriteFile(output, append(data, '\n'), 0o644); err != nil {
 		return fmt.Errorf("convert: %w", err)
 	}
 	fmt.Printf("Wrote %s: DICOM JSON, %d top-level elements\n", output, len(m))
@@ -279,16 +280,12 @@ func convertToDICOMXML(input, output string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Create(output)
+	// Replaced whole: a failure part way leaves the file that was there, not
+	// a truncated one.
+	err = atomicfile.Replace(output, 0o644, func(f *os.File) error {
+		return ds.WriteDICOMXML(f, dataset.DICOMXMLOptions{})
+	})
 	if err != nil {
-		return fmt.Errorf("convert: %w", err)
-	}
-	if err := ds.WriteDICOMXML(f, dataset.DICOMXMLOptions{}); err != nil {
-		_ = f.Close()
-		_ = os.Remove(output)
-		return fmt.Errorf("convert: %w", err)
-	}
-	if err := f.Close(); err != nil {
 		return fmt.Errorf("convert: %w", err)
 	}
 	fmt.Printf("Wrote %s: Native DICOM Model XML, %d top-level elements\n", output, ds.Length())

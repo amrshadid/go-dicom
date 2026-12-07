@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -88,7 +89,7 @@ func (cc *CodifyCommand) Execute(args []string) error {
 	code := cc.generateCode(elements)
 
 	if cc.outputFile != "" {
-		if err := os.WriteFile(cc.outputFile, []byte(code), 0644); err != nil {
+		if err := atomicfile.WriteFile(cc.outputFile, []byte(code), 0o644); err != nil {
 			return fmt.Errorf("codify: failed to write output file: %v", err)
 		}
 		fmt.Printf("Code written to: %s\n", cc.outputFile)

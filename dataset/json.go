@@ -4,9 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -298,7 +298,7 @@ func (ds *Dataset) SaveJSON(filepath string) error {
 	if err != nil {
 		return fmt.Errorf("dataset: marshaling DICOM JSON: %w", err)
 	}
-	if err := os.WriteFile(filepath, append(data, '\n'), 0o644); err != nil {
+	if err := atomicfile.WriteFile(filepath, append(data, '\n'), 0o644); err != nil {
 		return fmt.Errorf("dataset: %w", err)
 	}
 	return nil

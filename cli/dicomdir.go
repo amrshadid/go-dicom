@@ -292,17 +292,22 @@ func copyFile(src, dest string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	// Nothing is overwritten: the copy is into an empty directory, and two
+	// files given one name would be one of them lost.
+	if _, err := os.Lstat(dest); err == nil {
+		return fmt.Errorf("%s: %w", dest, os.ErrExist)
+	}
+	// Renamed onto dest once whole, so a copy that fails part way is not
+	// left in the file set to be indexed as a file that is there.
+	out, err := atomicfile.Create(dest, "."+filepath.Base(dest)+".*.tmp", 0o644)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := out.Close(); err == nil {
-			err = cerr
-		}
-	}()
-	_, err = io.Copy(out, in)
-	return err
+	defer out.Abort()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Commit()
 }
 
 // parseDICOMDIRBytes reads a DICOMDIR that has been written.

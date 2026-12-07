@@ -15,6 +15,32 @@ import (
 	"path/filepath"
 )
 
+// Mode is the permission a file replacing the one at path is given: the
+// one already there keeps its own, as os.WriteFile leaves it, and a new file
+// gets def.
+func Mode(path string, def os.FileMode) os.FileMode {
+	if info, err := os.Stat(path); err == nil {
+		return info.Mode().Perm()
+	}
+	return def
+}
+
+// Replace replaces the file at path with what write writes, as Write does,
+// for a command that writes a result file: the temporary file is named
+// after path and ends in ".tmp", and the file's permission is Mode(path,
+// perm). A failure leaves path as it was and no temporary file.
+func Replace(path string, perm os.FileMode, write func(*os.File) error) error {
+	return Write(context.Background(), path, "."+filepath.Base(path)+".*.tmp", Mode(path, perm), write)
+}
+
+// WriteFile is os.WriteFile that replaces the file whole, as Replace does.
+func WriteFile(path string, data []byte, perm os.FileMode) error {
+	return Replace(path, perm, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	})
+}
+
 // File is a temporary file beside the path it will replace. Write to its
 // *os.File, then Commit it, or Close it and Rename it later, as a batch of
 // files that must appear together does. Abort removes it, and does nothing

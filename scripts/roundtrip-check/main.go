@@ -202,18 +202,14 @@ func roundTrip(in, out, target string) (err error) {
 			ts = target
 		}
 	}
-	dst, err := os.Create(out)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dst.Close() }()
-
 	// The source's meta is kept, its implementation included, so the meta is
 	// as long as it was. A DICOMDIR's record offsets count from the start of
 	// the file, and a meta of another length moves every record away from
 	// them.
 	meta.TransferSyntaxUID = ts
-	if err := filewriter.Write(context.Background(), dst, meta, ds, filewriter.WriteOptions{Preserve: preserve}); err != nil {
+	// Replaced whole, as every command's output is: a file that is part
+	// written would pass for a round trip that failed.
+	if err := filewriter.WriteFile(context.Background(), out, meta, ds, filewriter.WriteOptions{Preserve: preserve}); err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
 	return nil
