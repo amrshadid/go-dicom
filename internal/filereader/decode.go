@@ -56,14 +56,21 @@ func DecodeItem(ctx context.Context, elements []*DataElementValue, inherited []s
 	// in tag order, before the values it describes.
 	decoded := make([]DecodedElement, 0, len(elements)+1)
 	guessed, allUTF8 := false, true
-	for _, elem := range elements {
+	// A damaged file may repeat a tag, and a data set keeps the last element
+	// of it. Text in one it does not keep is not the data set's, and declaring
+	// a character set for it declares one over text that is not there.
+	last := make(map[tag.Tag]int, len(elements))
+	for i, elem := range elements {
+		last[elem.Tag] = i
+	}
+	for i, elem := range elements {
 		if elem.isSequence() || elem.Tag == SpecificCharacterSetTag {
 			decoded = append(decoded, DecodedElement{elem, elem.Tag, elem.VR, elem.Value})
 			continue
 		}
 		value := DecodeTextValue(ctx, elem.VR, elem.Value, encodings)
 		if vr.IsText(elem.VR) {
-			if fellBack && !isASCII(elem.Value) {
+			if fellBack && !isASCII(elem.Value) && last[elem.Tag] == i {
 				// Latin-1 is a guess: the file did not say, or named something
 				// this build does not know, and another single-byte set is
 				// possible. The caller is told rather than left to notice.
