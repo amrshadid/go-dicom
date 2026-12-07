@@ -58,7 +58,12 @@ func RetrieveNegotiation() network.RetrieveExtendedNegotiation {
 //
 // The streaming interfaces are implemented as well as the slice-returning ones,
 // so a C-FIND, C-GET or C-MOVE against this store stops when the requestor sends
-// C-CANCEL instead of running to completion with its results discarded.
+// C-CANCEL instead of running to completion with its results discarded. A
+// C-STORE is taken as the bytes sent (HandleCStoreStream), and a C-GET or
+// C-MOVE sends the bytes stored (PlanCGet, SendCGet, PlanCMove, SendCMove),
+// which the SCP prefers to the decoding paths; HandleCStore, HandleCGet,
+// HandleCMove, StreamCGet and StreamCMove remain for a caller that uses them
+// directly.
 type Handler struct {
 	network.BaseHandler
 
@@ -68,6 +73,14 @@ type Handler struct {
 	// forward, index elsewhere, or log; returning an error does not fail the
 	// C-STORE, since the instance is already stored.
 	OnStored func(ctx context.Context, inst *Instance) error
+
+	// SendAsStored keeps a C-GET or C-MOVE to the bytes stored: an instance
+	// goes in the transfer syntax its file holds, or fails, counted, when
+	// the peer accepts no context of that syntax. By default such an
+	// instance is re-encoded in a syntax the peer accepted, as the decoding
+	// retrieval always did (network.RetrievePlan.Transcode); one in a syntax
+	// this library cannot decode fails either way.
+	SendAsStored bool
 }
 
 // NewHandler returns a Handler serving store.
@@ -384,8 +397,9 @@ func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *d
 }
 
 // SupportedSOPClasses returns the abstract syntaxes a store-backed SCP should
-// accept: verification, every storage class, the query/retrieve models, and the
-// Storage Commitment Push Model, which Handler answers from the store.
+// accept: verification, every storage class (current and retired), the
+// query/retrieve models, and the Storage Commitment Push Model, which Handler
+// answers from the store.
 //
 // Provided because an archive that accepts a C-STORE for one SOP class and
 // refuses another is a configuration mistake more often than a decision, and the
@@ -394,6 +408,7 @@ func SupportedSOPClasses() []string {
 	classes := make([]string, 0, 300)
 	classes = append(classes, network.VerificationSOPClassUID)
 	classes = append(classes, network.AllStorageSOPClassUIDs()...)
+	classes = append(classes, network.RetiredStorageSOPClassUIDs()...)
 	classes = append(classes, network.AllQueryRetrieveSOPClassUIDs()...)
 	// A modality commits what it stored so it can delete its own copy. Without
 	// this the context was refused before the handler was reached, and

@@ -29,7 +29,7 @@ The command line's `qrscp` is this package behind `network`.
 | [`Store.Load`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Load), [`Store.Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Open) | Read an instance back as a data set or as its file. |
 | [`Store.Locate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Locate) | The SOP Instance UIDs under a study, series or instance. |
 | [`Store.Remove`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Remove), [`Store.Rebuild`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Rebuild) | Delete one instance; rebuild the index from the files. |
-| [`NewHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#NewHandler), [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Handler) | A `network.Handler` over a store; `OnStored` is called after each instance is written. |
+| [`NewHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#NewHandler), [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Handler) | A `network.Handler` over a store; `OnStored` is called after each instance is written. It takes each C-STORE as the bytes sent (`HandleCStoreStream`) and answers C-GET and C-MOVE with the bytes stored (`PlanCGet`, `SendCGet`, `PlanCMove`, `SendCMove`); `SendAsStored` keeps a retrieval to those bytes. |
 | [`SupportedSOPClasses`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedSOPClasses), [`SupportedTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedTransferSyntaxes) | What to give the SCP to accept. |
 | [`QueryNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryNegotiation) | The extended negotiation the handler supports and applies for C-FIND: relational queries, combined date and time, fuzzy names, timezone adjustment, empty value and multiple value matching. |
 | [`RetrieveNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#RetrieveNegotiation) | The extended negotiation the handler supports for C-MOVE and C-GET: relational retrieval. |
@@ -118,6 +118,20 @@ if err := scp.ListenAndServe(ctx); err != nil {
 
 ## Notes
 
+- Over the network an instance is kept as the bytes it arrived as, in the
+  transfer syntax it was sent in, after File Meta Information made from the
+  C-STORE command, and indexed from its header; `Instance.TransferSyntaxUID`
+  records the syntax. A data set whose own SOP Class or Instance UID is not
+  its command's is refused with A900. One the library cannot read, in a
+  private syntax, is kept and indexed by its command's UIDs alone, so it is
+  retrieved by its SOP Instance UID and found by no other key.
+- A C-GET or C-MOVE sends each instance's stored bytes in its own syntax
+  when the peer accepts it, and re-encodes it otherwise, as the decoding
+  retrieval did; with `Handler.SendAsStored` such an instance fails,
+  counted, instead. One in a syntax this library cannot decode is sent only
+  in its own.
+- `Store.Store`, given a decoded data set, writes uncompressed instances as
+  Explicit VR Little Endian and compressed ones in their own syntax.
 - Files sit under `<study>/<series>/<instance>.dcm`. Every UID is checked
   before it becomes part of a path; see [fileutil](fileutil.md).
 - `index.json` holds the indexed attributes and `index.log` the changes since.
