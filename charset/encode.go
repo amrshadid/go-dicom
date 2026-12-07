@@ -248,7 +248,7 @@ func encodeStringParts(ctx context.Context, value string, encodings []string, va
 			// (ESC ( B), as pydicom writes it: ASCII is in G0, which no other
 			// set changed.
 			back := usedEncoding == encodings[0] && (ir13 ||
-				prevJIS && bytes.HasSuffix(result, GetReturnToASCIIEscape()) && isASCIIBytes(encoded))
+				prevJIS && bytes.HasSuffix(result, GetReturnToASCIIEscape()) && IsASCII(encoded))
 			if !jis && !back {
 				result = append(result, GetEscapeSequenceForEncoding(usedEncoding, encoded)...)
 			}
@@ -282,10 +282,14 @@ func endsInJIS(b []byte) bool {
 	return i >= 0 && i+1 < len(b) && b[i+1] == '$' && (i+2 >= len(b) || b[i+2] != ')')
 }
 
-// isASCIIBytes reports whether every byte of b is below 0x80.
-func isASCIIBytes(b []byte) bool {
-	for _, c := range b {
-		if c >= utf8.RuneSelf {
+// IsASCII reports whether every byte of s is below 0x80, the range of the
+// default repertoire (PS3.5 6.1.2.3): text that the library reads and
+// writes as it is whatever character set a data set declares, and that
+// needs no declaration of its own. It is the one such check in the module;
+// the writer, the reader, the matcher and the command line ask it.
+func IsASCII[T ~string | ~[]byte](s T) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
 			return false
 		}
 	}

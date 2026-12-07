@@ -4,6 +4,7 @@ import (
 	"context"
 	"unicode/utf8"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -70,7 +71,7 @@ func DecodeItem(ctx context.Context, elements []*DataElementValue, inherited []s
 		}
 		value := DecodeTextValue(ctx, elem.VR, elem.Value, encodings)
 		if vr.IsText(elem.VR) {
-			if fellBack && !isASCII(elem.Value) && last[elem.Tag] == i {
+			if fellBack && !charset.IsASCII(elem.Value) && last[elem.Tag] == i {
 				// Latin-1 is a guess: the file did not say, or named something
 				// this build does not know, and another single-byte set is
 				// possible. The caller is told rather than left to notice.
@@ -142,17 +143,6 @@ func ValueExtent(e *DataElementValue) (offset, length int64) {
 		end = e.Position.End
 	}
 	return e.Position.ValueOffset, end - e.Position.ValueOffset
-}
-
-// isASCII reports whether every byte is in the default repertoire, which needs
-// no decoding whatever the declaration says.
-func isASCII(value []byte) bool {
-	for _, b := range value {
-		if b > 0x7F {
-			return false
-		}
-	}
-	return true
 }
 
 // hasSpecificCharacterSet reports whether (0008,0005) is present at all.

@@ -478,7 +478,7 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 		}
 	}
 	out := []byte(text)
-	if dataelem.IsCharacterSetVR(vr) && !isASCII(text) {
+	if dataelem.IsCharacterSetVR(vr) && !charset.IsASCII(text) {
 		// No Specific Character Set is the default repertoire, which is
 		// ASCII (PS3.5 6.1.2.2). The charset package reads it as Latin-1, as
 		// pydicom does for a file that breaks the rule, and writing by that
@@ -503,7 +503,7 @@ func encodeValue(t tag.Tag, vr dataelem.VR, text string, characterSet []string) 
 				err: fmt.Errorf("%q cannot be written in the file's character set (%s); set SpecificCharacterSet to ISO_IR 192 first",
 					text, describeCharacterSet(characterSet))}
 		}
-	} else if !isASCII(text) {
+	} else if !charset.IsASCII(text) {
 		return nil, fmt.Errorf("%q: VR %s holds the default repertoire only", text, vr)
 	}
 	// PS3.5 7.1.1: every value has an even length, a UID padded with a NUL
@@ -545,15 +545,6 @@ func describeCharacterSet(values []string) string {
 		return defaultRepertoire
 	}
 	return strings.Join(values, "\\")
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] > 0x7F {
-			return false
-		}
-	}
-	return true
 }
 
 // checkMultiplicity holds the number of values to the dictionary's VM (PS3.6),

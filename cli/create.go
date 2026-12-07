@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
@@ -352,7 +353,7 @@ func (cc *CreateCommand) patientAndStudy() (*dataset.Dataset, error) {
 		if f.flag == "sex" && value != "M" && value != "F" && value != "O" {
 			return nil, fmt.Errorf("-sex %q: M, F or O (PS3.3 C.7.1.1)", value)
 		}
-		if dataelem.IsCharacterSetVR(f.vr) && !isASCII(value) {
+		if dataelem.IsCharacterSetVR(f.vr) && !charset.IsASCII(value) {
 			// Unicode, for the writer to encode in the declared set or to
 			// handle as -unencodable says.
 			out.Remove(f.tag)
