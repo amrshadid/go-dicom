@@ -295,7 +295,10 @@ func TestProgressionChangesCannotStallTheDecoder(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "progression order changes") {
 		t.Fatalf("read the tile with error %v, want the progression bound", err)
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	// The error above is the check; the clock only catches a stall. It is
+	// about 0.3 s here and was 5.4 s on a loaded CI runner under -race,
+	// while the unbounded walk of a megabyte of POCs takes hours.
+	if took := time.Since(start); took > 60*time.Second {
 		t.Errorf("took %v to refuse", took)
 	}
 }
