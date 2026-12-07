@@ -178,12 +178,48 @@ func Dcmqi(t testing.TB, program string) string {
 }
 
 // Dcmtk returns the path of one DCMTK program (dsrdump, dcm2pdf, dcmpschk,
-// ...), from DCMTK_BIN or PATH, and skips the test when it is not there.
+// movescu, ...), from DCMTK_BIN or PATH, and skips the test when it is not
+// there. pynetdicom installs console scripts with DCMTK's names (echoscu,
+// findscu, movescu, storescp, ...), so a program found on PATH must say it is
+// DCMTK's in its --version output; one that does not counts as absent.
 func Dcmtk(t testing.TB, program string) string {
 	t.Helper()
-	p, ok := find(os.Getenv("DCMTK_BIN"), program)
+	dir := os.Getenv("DCMTK_BIN")
+	p, ok := find(dir, program)
+	if ok && dir == "" {
+		out, _ := exec.Command(p, "--version").CombinedOutput()
+		ok = strings.Contains(strings.ToLower(string(out)), "dcmtk")
+	}
 	if !ok {
 		missing(t, "DCMTK's %s is not installed, and DCMTK_BIN does not hold it", program)
 	}
 	return p
+}
+
+// PythonWith returns the python3 on PATH when it can import every one of
+// modules, and skips the test otherwise (fails it where RequireVar is set).
+// It is the finder for the checks against pynetdicom, pydicom or jellyfish
+// that need no more than a plain interpreter; Python is the one for
+// highdicom.
+func PythonWith(t testing.TB, modules ...string) string {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		missing(t, "python3 is not installed: %v", err)
+		return ""
+	}
+	if len(modules) > 0 {
+		if out, err := exec.Command(python, "-I", "-c", "import "+strings.Join(modules, ", ")).CombinedOutput(); err != nil {
+			missing(t, "%s cannot import %s: %v: %s", python, strings.Join(modules, ", "), err, bytes.TrimSpace(out))
+			return ""
+		}
+	}
+	return python
+}
+
+// Pynetdicom is PythonWith(t, "pynetdicom"): the interpreter the network
+// interoperability checks run pynetdicom scripts with.
+func Pynetdicom(t testing.TB) string {
+	t.Helper()
+	return PythonWith(t, "pynetdicom")
 }

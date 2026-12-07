@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -47,8 +48,8 @@ func (h *startedWriter) HandleCStoreStream(ctx context.Context, req *network.CSt
 // place, failed the store (#464).
 func TestDcmtkStoreFinishesWhileTheServerShutsDown(t *testing.T) {
 	dir := corpusDir(t)
-	storescu := dcmtkTool(t, "storescu")
-	requirePynetdicom(t)
+	storescu := outsidetools.Dcmtk(t, "storescu")
+	outsidetools.Pynetdicom(t)
 
 	large := filepath.Join(t.TempDir(), "large.dcm")
 	if out, err := exec.Command("python3", "-c", largeCTScript, filepath.Join(dir, "CT_small.dcm"), large).CombinedOutput(); err != nil {
@@ -161,7 +162,7 @@ func (r *blockedReader) Read(p []byte) (int, error) {
 // as PS3.8 Table 9-21 numbers them. It was refused at the TCP level. The store
 // finishes, Shutdown returns nil, and the listener is then closed.
 func TestPynetdicomIsRefusedTransientlyDuringShutdown(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	writer := &startedWriter{fileWriter: &fileWriter{dir: t.TempDir()}, started: make(chan struct{}, 1)}
 	server, err := network.StartServer(context.Background(), network.SCPConfig{
 		AETitle: "ARCHIVE", Port: 0, BindAddress: "127.0.0.1",

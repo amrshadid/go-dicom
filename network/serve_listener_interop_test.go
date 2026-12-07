@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -36,8 +37,8 @@ assoc.release()
 // each verify a server running on a listener bound here, on 127.0.0.1 and on
 // 0.0.0.0, and Stop closes it.
 func TestServerOnACallersListenerAnswersDcmtkAndPynetdicom(t *testing.T) {
-	echoscu := dcmtkTool(t, "echoscu")
-	requirePynetdicom(t)
+	echoscu := outsidetools.Dcmtk(t, "echoscu")
+	outsidetools.Pynetdicom(t)
 	for _, c := range []struct{ name, network, bind string }{
 		{"IPv4", "tcp4", "127.0.0.1:0"},
 		{"IPv4 wildcard", "tcp4", "0.0.0.0:0"},

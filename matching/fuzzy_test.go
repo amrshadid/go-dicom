@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -155,18 +156,13 @@ func TestColognePhonetic(t *testing.T) {
 // soundex over names of several origins, when python3 and jellyfish are
 // installed.
 func TestSoundexAgreesWithJellyfish(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed")
-	}
-	if err := exec.Command("python3", "-I", "-c", "import jellyfish").Run(); err != nil {
-		t.Skip("jellyfish is not installed")
-	}
+	python := outsidetools.PythonWith(t, "jellyfish")
 	names := []string{"Robert", "Rupert", "Rubin", "Ashcraft", "Tymczak", "Pfister", "Honeyman",
 		"Lee", "Washington", "Jackson", "Schmidt", "Lloyd", "Tchaikovsky", "Swain", "Swayne",
 		"Gutierrez", "Nguyen", "Okafor", "Yamamoto", "Kowalczyk", "Bhattacharya", "Hwang", "Aaberg",
 		"Sczepanski", "Burroughs", "Burrows", "Heim", "Hhmmw"}
 	args := append([]string{"-I", "-c", "import sys, jellyfish\nfor n in sys.argv[1:]: print(jellyfish.soundex(n))"}, names...)
-	out, err := exec.Command("python3", args...).Output()
+	out, err := exec.Command(python, args...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

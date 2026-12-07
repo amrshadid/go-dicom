@@ -9,22 +9,9 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/dcmstore"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
-
-// requirePynetdicom skips a test without python3 and pynetdicom, and fails it
-// when GODICOM_REQUIRE_INTEROP says the machine is meant to have them.
-func requirePynetdicom(t *testing.T) {
-	t.Helper()
-	err := exec.Command("python3", "-c", "import pynetdicom").Run()
-	if err == nil {
-		return
-	}
-	if os.Getenv("GODICOM_REQUIRE_INTEROP") != "" {
-		t.Fatalf("GODICOM_REQUIRE_INTEROP is set but pynetdicom is not importable: %v", err)
-	}
-	t.Skipf("pynetdicom not available (%v)", err)
-}
 
 // TestNegotiatedMatchingWithPynetdicom: pynetdicom proposes combined
 // datetime, fuzzy names and timezone adjustment (bytes 1 to 3 of PS3.4 Table
@@ -33,7 +20,7 @@ func requirePynetdicom(t *testing.T) {
 // July 6 by the combined period July 5 10:00 to July 7 18:00 in its own
 // zone. On an association that proposed nothing, none of those is found.
 func TestNegotiatedMatchingWithPynetdicom(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	store := negotiatedStore(t)

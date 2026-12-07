@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // TestTimezoneAdjustmentAgreesWithPython compares TimezoneAdjustment with
@@ -16,9 +17,7 @@ import (
 // by their own offset, each placed in or out of the range by the hours
 // between the zones. Run when python3 is installed.
 func TestTimezoneAdjustmentAgreesWithPython(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed")
-	}
+	python := outsidetools.PythonWith(t)
 	const queryRange = "20240310080000-20240310120000"
 	type sample struct{ value, zone string }
 	var samples []sample
@@ -44,7 +43,7 @@ for v in sys.argv[1:]:
 	for _, s := range samples {
 		args = append(args, s.value+s.zone)
 	}
-	out, err := exec.Command("python3", args...).Output()
+	out, err := exec.Command(python, args...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

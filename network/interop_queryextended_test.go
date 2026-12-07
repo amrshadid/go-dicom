@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -54,7 +55,7 @@ while True:
 // value and multiple value matching, the archive's matching agrees to the
 // last two.
 func TestQueryNegotiationWithPynetdicomSCU(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	server, err := network.StartServer(ctx, network.SCPConfig{AETitle: "GO_NEG_SCP", Port: 0, BindAddress: "127.0.0.1",

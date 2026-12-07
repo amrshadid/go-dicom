@@ -6,39 +6,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/amrshadid/go-dicom/dcmstore"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
-
-// dcmtkTool returns the path of a dcmtk program, from DCMTK_BIN or PATH,
-// checked to be dcmtk's and not pynetdicom's script of the same name. Absent,
-// the test is skipped, or fails where GODICOM_REQUIRE_INTEROP is set.
-func dcmtkTool(t *testing.T, name string) string {
-	t.Helper()
-	path := name
-	if dir := os.Getenv("DCMTK_BIN"); dir != "" {
-		path = filepath.Join(dir, name)
-	}
-	resolved, err := exec.LookPath(path)
-	if err == nil {
-		if out, _ := exec.Command(resolved, "--version").CombinedOutput(); !strings.Contains(string(out), "dcmtk") {
-			err = &exec.Error{Name: resolved, Err: exec.ErrNotFound}
-		}
-	}
-	if err == nil {
-		return resolved
-	}
-	if os.Getenv("GODICOM_REQUIRE_INTEROP") != "" {
-		t.Fatalf("GODICOM_REQUIRE_INTEROP is set but dcmtk's %s is not available: %v", name, err)
-	}
-	t.Skipf("dcmtk's %s not available (%v)", name, err)
-	return ""
-}
 
 // archive starts an SCP over a Store that agrees to what the store does, as
 // qrscp does, with the move destinations given.
@@ -60,7 +35,7 @@ func archive(t *testing.T, ctx context.Context, store *dcmstore.Store, moves map
 // in one byte, and a SERIES query with only PatientName=DOE* returns every
 // series of DOE's study.
 func TestRelationalQueryWithPynetdicom(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	server := archive(t, ctx, negotiatedStore(t), nil)
@@ -110,7 +85,7 @@ assoc.release()
 // extended negotiation, asks for one instance by SOP Instance UID alone at
 // IMAGE level, with no study or series; exactly that instance arrives.
 func TestRelationalRetrievalWithMovescu(t *testing.T) {
-	movescu := dcmtkTool(t, "movescu")
+	movescu := outsidetools.Dcmtk(t, "movescu")
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
