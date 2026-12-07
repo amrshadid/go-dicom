@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,39 +172,61 @@ func TestWriteMatchesTheWriterItWraps(t *testing.T) {
 	}
 }
 
+// cancelingSource is a pattern ValueSource whose reader cancels a context
+// once cancelAt bytes have been read, and counts what is read.
+type cancelingSource struct {
+	patternSource
+	cancel   context.CancelFunc
+	cancelAt int64
+	read     *atomic.Int64
+}
+
+func (s cancelingSource) Open() (io.ReadCloser, error) {
+	return io.NopCloser(&cancelingReader{s: s, patternReader: patternReader{left: s.n}}), nil
+}
+
+type cancelingReader struct {
+	patternReader
+	s cancelingSource
+}
+
+func (r *cancelingReader) Read(b []byte) (int, error) {
+	n, err := r.patternReader.Read(b)
+	if r.s.read.Add(int64(n)) >= r.s.cancelAt {
+		r.s.cancel()
+	}
+	return n, err
+}
+
 // TestWriteFileStopsWhenCanceled writes a Pixel Data of 2 GB from a
-// ValueSource and cancels 20 ms in. The writer copies a value a megabyte at
-// a time and looks at the context between pieces, so WriteFile returns
-// context.Canceled within 100 ms of the cancel, and leaves nothing behind:
-// not the file, which was never renamed into place, and not the temporary
-// file it was being written to.
+// ValueSource that cancels the write once 8 MB have been read from it. The
+// writer copies a value a megabyte at a time and looks at the context
+// between pieces, so WriteFile returns context.Canceled having read a few
+// megabytes past the cancel, not the rest of the 2 GB, and leaves nothing
+// behind: not the file, which was never renamed into place, and not the
+// temporary file it was being written to.
+//
+// The test measures bytes, not time: the cancel comes from inside the source
+// at a known point, so how fast the machine is, or how loaded under -race,
+// changes nothing. The 16 MB allowed past the cancel is sixteen of the
+// writer's pieces, where a writer that ignored the context would read 2 GB.
 func TestWriteFileStopsWhenCanceled(t *testing.T) {
+	const (
+		cancelAt = 8 << 20
+		slack    = 16 << 20
+	)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.dcm")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	type result struct {
-		err error
-		at  time.Time
+	var read atomic.Int64
+	source := cancelingSource{patternSource: patternSource{2 << 30}, cancel: cancel, cancelAt: cancelAt, read: &read}
+	err := filewriter.WriteFile(ctx, path, meta(explicitLittle), imageDataset(t, source), filewriter.WriteOptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
 	}
-	done := make(chan result, 1)
-	go func() {
-		err := filewriter.WriteFile(ctx, path, meta(explicitLittle), imageDataset(t, patternSource{2 << 30}), filewriter.WriteOptions{})
-		done <- result{err, time.Now()}
-	}()
-	time.Sleep(20 * time.Millisecond)
-	canceled := time.Now()
-	cancel()
-	select {
-	case r := <-done:
-		if !errors.Is(r.err, context.Canceled) {
-			t.Fatalf("got %v, want context.Canceled", r.err)
-		}
-		if took := r.at.Sub(canceled); took > 100*time.Millisecond {
-			t.Errorf("WriteFile returned %v after the cancel, want within 100ms", took)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("WriteFile did not return within 10s of the cancel")
+	if got := read.Load(); got < cancelAt || got > cancelAt+slack {
+		t.Errorf("%d bytes were read from the source: the write should stop within %d of the cancel at %d", got, slack, cancelAt)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
