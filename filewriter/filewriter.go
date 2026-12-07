@@ -1061,44 +1061,105 @@ func appendItemHeader(out []byte, t tag.Tag, length uint32, littleEndian bool) [
 // encodes them in Implicit VR Little Endian whatever the writer's syntax.
 func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitVR, implicitLE bool) ([]byte, error) {
 	buf := &seekBuffer{}
-	inner := filebase.NewFileWriter(buf)
 	littleEndian, explicitVR := dfw.littleEndian, dfw.explicitVR
 	if implicitLE {
 		littleEndian, explicitVR, forceExplicitVR = true, false, false
 	}
+	nested := dfw.nested(buf, explicitVR, littleEndian)
+	if err := nested.writeElements(elements, forceExplicitVR); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// nested is a writer onto sink that writes as dfw does, with its hooks,
+// value source and context, in the encoding given: the writer of a
+// sequence's items, measured before they are written, and of a deflated
+// data set.
+func (dfw *DCMFileWriter) nested(sink io.WriteSeeker, explicitVR, littleEndian bool) *DCMFileWriter {
+	inner := filebase.NewFileWriter(sink)
 	if littleEndian {
 		inner.SetByteOrder(filebase.LittleEndian)
 	} else {
 		inner.SetByteOrder(filebase.BigEndian)
 	}
-
 	nested := NewDCMFileWriter(inner)
 	nested.hookChain = dfw.hookChain
 	nested.explicitVR = explicitVR
 	nested.littleEndian = littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
 	nested.check = dfw.check
+	return nested
+}
 
+// writeElements writes the elements of one data set, or of one item, in
+// order, each group length among them first set to what follows it.
+func (dfw *DCMFileWriter) writeElements(elements []*DataElement, forceExplicitVR bool) error {
+	elements, err := dfw.withGroupLengths(elements, forceExplicitVR)
+	if err != nil {
+		return err
+	}
 	for _, e := range elements {
 		if e == nil {
 			continue
 		}
-		if err := nested.WriteDataElement(e, forceExplicitVR); err != nil {
-			return nil, err
-		}
-	}
-
-	return buf.Bytes(), nil
-}
-
-// WriteDataElements writes multiple data elements.
-func (dfw *DCMFileWriter) WriteDataElements(elements []*DataElement) error {
-	for _, elem := range elements {
-		if err := dfw.WriteDataElement(elem, false); err != nil {
+		if err := dfw.WriteDataElement(e, forceExplicitVR); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// withGroupLengths returns elements with the value of each group length
+// (gggg,0000) outside the file meta set to the number of bytes the
+// elements of its group after it take as this writer writes them, which
+// is what PS3.5 7.2 has it say. The value read was written as it was,
+// and after an edit to its group, or a write in another encoding, it
+// described a group that was no longer there. elements is not changed.
+func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplicitVR bool) ([]*DataElement, error) {
+	var out []*DataElement
+	for i, e := range elements {
+		if e == nil || e.Tag.Element() != 0x0000 || e.Tag.Group() == 0x0002 || e.Tag.Group() == 0xFFFE ||
+			e.Items != nil || e.InFile != nil || e.Stream != nil || e.Source != nil || len(e.Value) != 4 {
+			continue
+		}
+		// Measured with a writer that writes nowhere, and runs no hooks:
+		// they run once, when the elements are written.
+		counter := &streamSink{w: io.Discard}
+		measure := dfw.nested(counter, dfw.explicitVR, dfw.littleEndian)
+		measure.hookChain = nil
+		for _, member := range elements[i+1:] {
+			if member == nil {
+				continue
+			}
+			if member.Tag.Group() != e.Tag.Group() {
+				break
+			}
+			if err := measure.writeDataElement(member, forceExplicitVR); err != nil {
+				return nil, err
+			}
+		}
+		if counter.n > int64(^uint32(0)) {
+			continue
+		}
+		if out == nil {
+			out = append([]*DataElement(nil), elements...)
+		}
+		value := binary.LittleEndian.AppendUint32(nil, uint32(counter.n))
+		out[i] = &DataElement{Tag: e.Tag, VR: e.VR, Value: value, Length: 4}
+	}
+	if out == nil {
+		return elements, nil
+	}
+	return out, nil
+}
+
+// WriteDataElements writes multiple data elements.
+//
+// A group length (gggg,0000) among them is written with the length of the
+// elements of its group that follow it, whatever value it holds (PS3.5 7.2).
+func (dfw *DCMFileWriter) WriteDataElements(elements []*DataElement) error {
+	return dfw.writeElements(elements, false)
 }
 
 // GetPosition returns the current position in the file.
@@ -1332,20 +1393,10 @@ func (dfw *DICOMFileWriter) writeDeflatedDataSet() error {
 		return fmt.Errorf("failed to start the deflate stream: %w", err)
 	}
 
-	nested := NewDCMFileWriter(filebase.NewFileWriter(&streamSink{w: zw}))
-	nested.hookChain = dfw.writer.hookChain
-	nested.explicitVR = dfw.writer.explicitVR
-	nested.littleEndian = dfw.writer.littleEndian
-	nested.source, nested.sourceLittleEndian = dfw.writer.source, dfw.writer.sourceLittleEndian
-	nested.check = dfw.writer.check
-	for _, e := range dfw.dataElements {
-		if e == nil {
-			continue
-		}
-		if err := nested.WriteDataElement(e, false); err != nil {
-			_ = zw.Close()
-			return fmt.Errorf("failed to encode data set for deflating: %w", err)
-		}
+	nested := dfw.writer.nested(&streamSink{w: zw}, dfw.writer.explicitVR, dfw.writer.littleEndian)
+	if err := nested.writeElements(dfw.dataElements, false); err != nil {
+		_ = zw.Close()
+		return fmt.Errorf("failed to encode data set for deflating: %w", err)
 	}
 
 	// Close flushes the final block; a stream left unclosed decompresses short.

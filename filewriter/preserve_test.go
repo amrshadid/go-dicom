@@ -323,5 +323,6 @@ var preserveDiffers = map[string]string{
 	"MR_truncated.dcm":         "truncated: the element cut short is dropped (CONFORMANCE §8.4)",
 	"rtplan_truncated.dcm":     "truncated: the element cut short is dropped (CONFORMANCE §8.4)",
 	"SC_rgb_jpeg.dcm":          "elements written implicitly in an explicit VR data set, rewritten explicit",
+	"693_J2KI.dcm":             "(0008,0000) states 328 bytes where its group holds 602: written recounted (PS3.5 7.2), as dcmodify recounts it",
 	"image_dfl.dcm":            "deflated: the meta and the inflated data set are as read; the DEFLATE stream is this compressor's",
 }
