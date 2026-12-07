@@ -118,9 +118,10 @@ func reidentifyFile(key crypto.Decrypter, cert *x509.Certificate, input, output 
 		return err
 	}
 	defer in.Close()
-	// Every value but Pixel Data is read: an Encrypted Content, and the
-	// originals it restores, may be longer than what anonymize leaves in the
-	// file, and a value left there could not be decrypted.
+	// Every value but the top-level Pixel Data is read: an Encrypted
+	// Content, and the originals it restores, may be longer than what
+	// anonymize leaves in the file, and a value left there could not be
+	// decrypted.
 	df, ds, source, err := readForAnonymizing(in, anonymizeRead{threshold: math.MaxUint32})
 	if err != nil {
 		return errNotDICOM

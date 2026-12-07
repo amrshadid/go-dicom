@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,11 +18,13 @@ import (
 
 	"github.com/amrshadid/go-dicom/anonymize"
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -366,7 +369,11 @@ const mediaStorageDirectory = "1.2.840.10008.1.3.10"
 const leftInFileAbove = 1 << 20
 
 // anonymizeRead is how anonymizeFile reads its input: whole, or with the
-// pixels and the binary values longer than threshold left in the file.
+// pixels and the binary values longer than threshold left in the file. A
+// threshold of math.MaxUint32 asks for every value but the top-level Pixel
+// Data, which is what encrypting the originals and reidentify need: the
+// reader leaves Pixel Data in the file wherever it is, so readNestedValues
+// reads what it left inside a sequence (an Icon Image Sequence's).
 type anonymizeRead struct {
 	whole     bool
 	threshold uint32
@@ -549,6 +556,11 @@ func readForAnonymizing(in *os.File, read anonymizeRead) (*filereader.DICOMFile,
 			filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: read.threshold})
 		if err == nil {
 			if ds, source, err := df.GetDatasetWithValuesIn(in); err == nil {
+				if read.threshold == math.MaxUint32 {
+					if err := readNestedValues(ds, source, df.IsLittleEndian); err != nil {
+						return nil, nil, nil, err
+					}
+				}
 				return df, ds, source, nil
 			}
 		}
@@ -561,6 +573,56 @@ func readForAnonymizing(in *os.File, read anonymizeRead) (*filereader.DICOMFile,
 		return nil, nil, nil, err
 	}
 	return df, df.GetDataset(), nil, nil
+}
+
+// readNestedValues reads into memory every value the reader left in the file
+// inside a sequence of ds, at any depth, from source. The reader leaves Pixel
+// Data in the file wherever it is, and an Icon Image Sequence item has its
+// own (PS3.3 F.7): left there, encrypting the originals, which encodes them,
+// refused the file. Values are held in little endian, as a data set holds
+// them, so a big endian file's are reversed as the reader reverses them.
+func readNestedValues(ds *dataset.Dataset, source io.ReaderAt, littleEndian bool) error {
+	for _, elem := range ds.ElementsInTagOrder() {
+		seq, ok := elem.GetValue().(*sequence.Sequence)
+		if !ok {
+			continue
+		}
+		for _, it := range seq.Items() {
+			item, ok := it.(*dataset.Dataset)
+			if !ok {
+				continue
+			}
+			if err := readValuesIn(item, source, littleEndian); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// readValuesIn reads into memory the values of item left in the file, and
+// those of the sequences in it.
+func readValuesIn(item *dataset.Dataset, source io.ReaderAt, littleEndian bool) error {
+	for _, elem := range item.ElementsInTagOrder() {
+		ref, ok := elem.GetValue().(dataelem.ValueInFile)
+		if !ok {
+			continue
+		}
+		value := make([]byte, ref.Length)
+		if _, err := source.ReadAt(value, ref.Offset); err != nil {
+			return fmt.Errorf("reading %s inside a sequence: %w", ref, err)
+		}
+		if !littleEndian {
+			if t, _ := elem.Tag(); t.IsPixelData() {
+				bits, _ := item.Uint(tag.New(0x0028, 0x0100))
+				dataelem.SwapBytes(value, dataelem.PixelDataSwapWidth(elem.GetVR(), int(bits)))
+			} else {
+				dataelem.SwapByteOrder(elem.GetVR(), value)
+			}
+		}
+		elem.SetValue(value)
+	}
+	return readNestedValues(item, source, littleEndian)
 }
 
 // sameFile reports whether two paths name one file, existing or not.
@@ -890,7 +952,9 @@ OPTIONS:
                      a key can restore them with go-dicom reidentify; nobody
                      else can read them. The output then holds the original
                      data in a form its recipients can open: send it only
-                     to them. Values of any size are read into memory.
+                     to them. Every value but the image's own Pixel Data is
+                     read into memory, whatever its size, the Pixel Data of
+                     an icon inside a sequence included.
   -key-transport pkcs1
                      With -encrypt-for: wrap the content key with
                      RSAES-PKCS1-v1_5, as the standard says (the default).
