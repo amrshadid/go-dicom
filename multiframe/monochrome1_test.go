@@ -1,6 +1,8 @@
 package multiframe_test
 
 import (
+	"math"
+	"strconv"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -29,7 +31,33 @@ func stored16(t *testing.T, enh *dataset.Dataset, g, e uint16) (uint16, bool) {
 	return 0, false
 }
 
-// TestMonochrome1Inverts32BitSamples: a MONOCHROME1 image of 32 bits
+// TestMonochrome1WindowKeepsItsPrecision: the inverted Window Center is
+// written as a Decimal String of at most 16 characters (PS3.5 Table 6.2-1)
+// with as many significant digits as fit, the rendering dataelem gives DS,
+// so 65535 - 1.2345678901234 + 1 is not cut to ten digits.
+func TestMonochrome1WindowKeepsItsPrecision(t *testing.T) {
+	var frames []*dataset.Dataset
+	for i := 1; i <= 2; i++ {
+		frames = append(frames, synth(t, image{class: multiframe.MR.ClassicSOPClass(), modality: "MR", photometric: "MONOCHROME1",
+			z: float64(i), number: i, stored: 16, window: `1.2345678901234\500`, samples: []uint16{0, 1, 2, 3, 4, uint16(i)}}))
+	}
+	enh, err := multiframe.ToEnhanced(frames, multiframe.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	voi := items(t, items(t, enh, 0x5200, 0x9229)[0], 0x0028, 0x9132)
+	if len(voi) != 1 {
+		t.Fatalf("Frame VOI LUT %v", voi)
+	}
+	got := get(voi[0], 0x0028, 0x1050)
+	f, err := strconv.ParseFloat(got, 64)
+	want := 65535 - 1.2345678901234 + 1
+	if err != nil || len(got) > 16 || math.Abs(f-want) > 1e-10 {
+		t.Errorf("Window Center %q, want %v in at most 16 characters", got, want)
+	}
+}
+
+// TestMonochrome1Inverts32BitSamples:a MONOCHROME1 image of 32 bits
 // allocated is inverted sample by sample, each of four bytes, and not as
 // pairs of 16-bit halves.
 func TestMonochrome1Inverts32BitSamples(t *testing.T) {

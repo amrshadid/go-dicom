@@ -482,9 +482,14 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 			if c.signed {
 				center = 0
 			}
-			for _, e := range []*dataelem.DataElement{
-				text(tagWindowCenter, dataelem.DS, formatDS(center)), text(tagWindowWidth, dataelem.DS, formatDS(width)),
-			} {
+			for _, w := range []struct {
+				t tag.Tag
+				v float64
+			}{{tagWindowCenter, center}, {tagWindowWidth, width}} {
+				e, err := decimal(w.t, w.v)
+				if err != nil {
+					return nil, err
+				}
 				if err := add(inner, e); err != nil {
 					return nil, err
 				}
@@ -571,15 +576,6 @@ func (c *enhancer) rescaleType(f int) string {
 	return rescaleTypeUnspecified
 }
 
-// formatDS writes a number as a Decimal String of at most 16 characters.
-func formatDS(v float64) string {
-	s := strconv.FormatFloat(v, 'f', -1, 64)
-	if len(s) > 16 {
-		s = strconv.FormatFloat(v, 'g', 10, 64)
-	}
-	return s
-}
-
 // valueIs reports whether the number at t of the data set is v (or absent and
 // v is the default the attribute would take).
 func valueIs(ds *dataset.Dataset, t tag.Tag, v float64) bool {
@@ -608,7 +604,7 @@ func (c *enhancer) invertWindow(item *dataset.Dataset) error {
 	if fn := strings.TrimSpace(item.TextOrEmpty(tagVOILUTFunction)); fn != "" && fn != "LINEAR" {
 		linear = false
 	}
-	out := make([]string, len(vals))
+	out := make([]float64, len(vals))
 	for i, v := range vals {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -618,9 +614,13 @@ func (c *enhancer) invertWindow(item *dataset.Dataset) error {
 		if linear {
 			f++
 		}
-		out[i] = formatDS(f)
+		out[i] = f
 	}
-	return add(item, text(tagWindowCenter, dataelem.DS, out...))
+	e, err := decimal(tagWindowCenter, out...)
+	if err != nil {
+		return err
+	}
+	return add(item, e)
 }
 
 // topLevel writes the attributes at the top level of the enhanced image: its

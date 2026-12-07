@@ -70,6 +70,17 @@ func text(t tag.Tag, vr dataelem.VR, values ...string) *dataelem.DataElement {
 	return dataelem.NewDataElement(t, vr, strings.Join(values, `\`))
 }
 
+// decimal builds a DS element of the numbers, rendered by dataelem.ValueBytes,
+// the one Decimal String formatter: at most 16 characters each (PS3.5 Table
+// 6.2-1), with as many significant digits as fit.
+func decimal(t tag.Tag, values ...float64) (*dataelem.DataElement, error) {
+	b, err := dataelem.ValueBytes(dataelem.DS, values)
+	if err != nil {
+		return nil, fmt.Errorf("multiframe: %s %s: %w", t, t.GetName(), err)
+	}
+	return dataelem.NewDataElement(t, dataelem.DS, b), nil
+}
+
 // us builds a US element.
 func us(t tag.Tag, v uint16) *dataelem.DataElement {
 	return dataelem.NewDataElement(t, dataelem.US, []byte{byte(v), byte(v >> 8)})
