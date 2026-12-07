@@ -15,10 +15,10 @@ import (
 
 	"github.com/amrshadid/go-dicom/capture"
 	"github.com/amrshadid/go-dicom/compress"
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/derive"
+	"github.com/amrshadid/go-dicom/encapdoc"
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/valuerep"
 )
@@ -26,7 +26,7 @@ import (
 // SOP classes create writes, and the syntaxes it writes them in.
 const (
 	secondaryCaptureClass = capture.SecondaryCaptureImage
-	encapsulatedPDFClass  = "1.2.840.10008.5.1.4.1.1.104.1"
+	encapsulatedPDFClass  = encapdoc.EncapsulatedPDFStorage
 	explicitLittleEndian  = compress.ExplicitVRLittleEndian
 	jpegBaselineSyntax    = compress.JPEGBaseline
 )
@@ -322,17 +322,12 @@ func createFromPicture(path string, patient *dataset.Dataset) (*created, error) 
 	return nil, errors.New("neither a PNG nor a JPEG")
 }
 
-// createFromPDF makes an Encapsulated PDF (PS3.3 A.45.1, C.24.2).
-func createFromPDF(path, title, burnedIn string) (*created, error) {
+// createFromDocument makes an encapsulated document (PS3.3 A.45, A.85) of a
+// PDF, a CDA, an STL, an OBJ or an MTL, with the encapdoc package.
+func createFromDocument(kind encapdoc.Kind, path, title, burnedIn, frameOfReference, version string, patient *dataset.Dataset) (*created, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
-	}
-	if !bytes.HasPrefix(data, []byte("%PDF-")) {
-		return nil, errors.New("not a PDF: it does not begin with %PDF-")
-	}
-	if uint64(len(data)) >= 0xFFFFFFFE {
-		return nil, fmt.Errorf("%d bytes is more than an element holds", len(data))
 	}
 	burnedIn = strings.ToUpper(strings.TrimSpace(burnedIn))
 	if burnedIn != "YES" && burnedIn != "NO" {
@@ -344,21 +339,33 @@ func createFromPDF(path, title, burnedIn string) (*created, error) {
 	if err := valuerep.ValidateValue("ST", title); err != nil {
 		return nil, fmt.Errorf("-title: %v", err)
 	}
-	ds := dataset.NewDataset()
-	setText(ds, sopClassUIDTag, dataelem.UI, encapsulatedPDFClass)
-	setText(ds, tag.New(0x0020, 0x0011), dataelem.IS, "1")                                    // Series Number, Type 1 here
-	setText(ds, tag.New(0x0020, 0x0013), dataelem.IS, "1")                                    // Instance Number, Type 1
-	setText(ds, tag.New(0x0028, 0x0301), dataelem.CS, burnedIn)                               // Burned In Annotation, Type 1
-	setText(ds, tag.New(0x0042, 0x0010), dataelem.ST, title)                                  // Document Title
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x002A), dataelem.DT, []byte{}))       // Acquisition DateTime, Type 2
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA043), dataelem.SQ, sequence.New())) // Concept Name Code Sequence, Type 2
-	setText(ds, tag.New(0x0042, 0x0012), dataelem.LO, "application/pdf")
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0042, 0x0011), dataelem.OB, compress.PadToEven(data)))
-	// The value is padded to an even length; the document's own length is
-	// what a reader cuts it back to (PS3.3 C.24.2).
-	length := make([]byte, 4)
-	binary.LittleEndian.PutUint32(length, uint32(len(data)))
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0042, 0x0015), dataelem.UL, length))
-	ds.SetTransferSyntaxUID(explicitLittleEndian)
-	return &created{ds: ds, syntax: explicitLittleEndian, modality: "DOC", what: "an Encapsulated PDF"}, nil
+	opts := encapdoc.Options{Patient: patient, Title: title, BurnedInAnnotation: burnedIn, FrameOfReferenceUID: frameOfReference}
+	if kind == encapdoc.STL || kind == encapdoc.OBJ || kind == encapdoc.MTL {
+		// Enhanced General Equipment is Type 1 in a 3D model's IOD.
+		opts.Equipment = derive.Equipment{Manufacturer: "go-dicom", ModelName: "go-dicom create", SoftwareVersions: orDefault(version, "go-dicom"), DeviceSerialNumber: "0"}
+	}
+	ds, err := encapdoc.New(kind, data, nil, opts)
+	if err != nil {
+		return nil, err
+	}
+	modality := "DOC"
+	if kind == encapdoc.STL || kind == encapdoc.OBJ || kind == encapdoc.MTL {
+		modality = "M3D"
+	}
+	return &created{ds: ds, syntax: explicitLittleEndian, modality: modality, what: documentName(kind), standalone: true}, nil
+}
+
+// documentName says what create made, for its report.
+func documentName(kind encapdoc.Kind) string {
+	switch kind {
+	case encapdoc.PDF:
+		return "an Encapsulated PDF"
+	case encapdoc.CDA:
+		return "an Encapsulated CDA"
+	case encapdoc.STL:
+		return "an Encapsulated STL"
+	case encapdoc.OBJ:
+		return "an Encapsulated OBJ"
+	}
+	return "an Encapsulated MTL"
 }
