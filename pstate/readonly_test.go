@@ -1,0 +1,150 @@
+package pstate_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
+	"github.com/amrshadid/go-dicom/pstate"
+)
+
+// readonlyScript builds with pydicom a Blending, an XA/XRF and a Variable
+// Modality LUT presentation state, to the three paths given.
+const readonlyScript = `
+import sys
+from pydicom.dataset import Dataset, FileMetaDataset
+from pydicom.sequence import Sequence
+from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+STUDY = "1.2.3.4"
+CT = "1.2.840.10008.5.1.4.1.1.2"
+PT = "1.2.840.10008.5.1.4.1.1.128"
+XA = "1.2.840.10008.5.1.4.1.1.12.1"
+REG = "1.2.840.10008.5.1.4.1.1.66.1"
+
+def img(cls, uid, frames=None):
+    d = Dataset(); d.ReferencedSOPClassUID = cls; d.ReferencedSOPInstanceUID = uid
+    if frames: d.ReferencedFrameNumber = frames
+    return d
+
+def series(uid, imgs):
+    d = Dataset(); d.SeriesInstanceUID = uid; d.ReferencedImageSequence = Sequence(imgs); return d
+
+def base(cls, path_label):
+    ds = Dataset()
+    ds.file_meta = FileMetaDataset()
+    ds.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    ds.file_meta.MediaStorageSOPClassUID = cls
+    ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    ds.SOPClassUID = cls
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID
+    ds.StudyInstanceUID = STUDY; ds.SeriesInstanceUID = generate_uid()
+    ds.Modality = "PR"; ds.PatientName = "A^B"; ds.PatientID = "1"
+    ds.ContentLabel = path_label; ds.ContentDescription = "d"; ds.ContentCreatorName = "C^D"
+    ds.InstanceNumber = 1
+    return ds
+
+# Blending: a CT underlying and a PET superimposed, a registration, opacity .4.
+ds = base("1.2.840.10008.5.1.4.1.1.11.4", "BLEND")
+ct = Dataset(); ct.StudyInstanceUID = STUDY; ct.BlendingPosition = "UNDERLYING"
+ct.ReferencedSeriesSequence = Sequence([series("1.9.1", [img(CT, "1.9.1.1")])])
+w = Dataset(); w.WindowCenter = "40"; w.WindowWidth = "400"; w.VOILUTFunction = "LINEAR"
+ct.SoftcopyVOILUTSequence = Sequence([w])
+pt = Dataset(); pt.StudyInstanceUID = STUDY; pt.BlendingPosition = "SUPERIMPOSED"
+pt.ReferencedSeriesSequence = Sequence([series("1.9.2", [img(PT, "1.9.2.1")])])
+ds.BlendingSequence = Sequence([ct, pt])
+ds.add_new(0x00700403, "FD", 0.4)
+ds.add_new(0x00700404, "SQ", [img(REG, "1.9.3.1")])
+ds.save_as(sys.argv[1], enforce_file_format=True)
+
+# XA/XRF: a frame shutter, a mask.
+ds = base("1.2.840.10008.5.1.4.1.1.11.5", "XAXRF")
+ds.ReferencedSeriesSequence = Sequence([series("1.8.1", [img(XA, "1.8.1.1")])])
+fs = Dataset(); fs.ReferencedImageSequence = Sequence([img(XA, "1.8.1.1", [2, 3])])
+fs.ShutterShape = "RECTANGULAR"
+fs.ShutterLeftVerticalEdge = 10; fs.ShutterRightVerticalEdge = 90
+fs.ShutterUpperHorizontalEdge = 5; fs.ShutterLowerHorizontalEdge = 80
+fs.ShutterPresentationValue = 0
+ds.add_new(0x00189472, "SQ", [fs])
+mk = Dataset(); mk.ReferencedImageSequence = Sequence([img(XA, "1.8.1.1")])
+mk.add_new(0x00286101, "CS", "AVG_SUB"); mk.add_new(0x00286102, "UL", [2, 10]); mk.add_new(0x00286110, "US", [1])
+ds.add_new(0x00286100, "SQ", [mk])
+ds.save_as(sys.argv[2], enforce_file_format=True)
+
+# Variable Modality LUT: a rescale for one image.
+ds = base("1.2.840.10008.5.1.4.1.1.11.12", "VARMOD")
+ds.ReferencedSeriesSequence = Sequence([series("1.7.1", [img(CT, "1.7.1.1"), img(CT, "1.7.1.2")])])
+v = Dataset(); v.ReferencedImageSequence = Sequence([img(CT, "1.7.1.2")])
+v.RescaleIntercept = "-1000"; v.RescaleSlope = "1"; v.RescaleType = "HU"
+ds.add_new(0x00283001, "SQ", [v])
+ds.save_as(sys.argv[3], enforce_file_format=True)
+`
+
+func readFile(t *testing.T, path string) *pstate.PresentationState {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	df, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pstate.Read(df.GetDataset())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestReadTheOtherKinds: a blending state, an XA/XRF state and a state with a
+// variable modality LUT, as pydicom writes them, are read.
+func TestReadTheOtherKinds(t *testing.T) {
+	python, _ := outsidetools.Python(t)
+	dir := t.TempDir()
+	a, b, c := filepath.Join(dir, "blend.dcm"), filepath.Join(dir, "xa.dcm"), filepath.Join(dir, "var.dcm")
+	outsidetools.RunPython(t, python, readonlyScript, a, b, c)
+
+	bl := readFile(t, a)
+	if bl.Kind != pstate.Blending || bl.Blending == nil || len(bl.Blending.Inputs) != 2 {
+		t.Fatalf("blending: %+v", bl)
+	}
+	if bl.Blending.RelativeOpacity != 0.4 || len(bl.Blending.Registrations) != 1 || bl.Blending.Registrations[0].SOPInstanceUID != "1.9.3.1" {
+		t.Errorf("blending details: %+v", bl.Blending)
+	}
+	under, over := bl.Blending.Inputs[0], bl.Blending.Inputs[1]
+	if under.Position != "UNDERLYING" || len(under.References) != 1 || under.References[0].SOPInstanceUID != "1.9.1.1" || under.References[0].SeriesUID != "1.9.1" {
+		t.Errorf("underlying input: %+v", under)
+	}
+	if len(under.VOIs) != 1 || under.VOIs[0].Window == nil || under.VOIs[0].Window.Center != 40 || under.VOIs[0].Window.Width != 400 {
+		t.Errorf("underlying VOI: %+v", under.VOIs)
+	}
+	if over.Position != "SUPERIMPOSED" || over.References[0].SOPInstanceUID != "1.9.2.1" {
+		t.Errorf("superimposed input: %+v", over)
+	}
+
+	xa := readFile(t, b)
+	if xa.Kind != pstate.XAXRF || len(xa.FrameShutters) != 1 || len(xa.Masks) != 1 {
+		t.Fatalf("xa/xrf: %+v", xa)
+	}
+	fs := xa.FrameShutters[0]
+	if fs.Shutter.Rect == nil || *fs.Shutter.Rect != [4]int{10, 90, 5, 80} || len(fs.Applies) != 1 || len(fs.Applies[0].Frames) != 2 || fs.Applies[0].Frames[0] != 2 {
+		t.Errorf("frame shutter: %+v", fs)
+	}
+	mk := xa.Masks[0]
+	if mk.Operation != "AVG_SUB" || len(mk.FrameRange) != 2 || mk.FrameRange[0] != 2 || mk.FrameRange[1] != 10 || len(mk.MaskFrames) != 1 || mk.MaskFrames[0] != 1 {
+		t.Errorf("mask: %+v", mk)
+	}
+
+	vm := readFile(t, c)
+	if len(vm.VariableModality) != 1 {
+		t.Fatalf("variable modality: %+v", vm)
+	}
+	if v := vm.VariableModality[0]; len(v.Applies) != 1 || v.Applies[0].SOPInstanceUID != "1.7.1.2" || v.ModalityLUT.Intercept != -1000 || v.ModalityLUT.Slope != 1 {
+		t.Errorf("variable modality item: %+v", v)
+	}
+}

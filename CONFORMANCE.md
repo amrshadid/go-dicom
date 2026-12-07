@@ -2066,6 +2066,90 @@ overlay group removed whole here, D on an empty value), or the check fails.
 
 ---
 
+### 8.11 Derived objects: segmentations, structure sets, parametric maps, reports and presentation states
+
+The packages `seg`, `rtstruct`, `pmap`, `sr/tid1500`, `pstate` and `volume`
+write objects that describe images, and are written so that another tool
+reads them and the images they refer to. Each writer is checked by tools that
+are not this library: `dciodvfy` for the IOD, and a second reader for the
+meaning. What each claims, and what it does not:
+
+- **Volumes (`volume`).** A series is one volume when its slices lie on one line
+  along the normal of the images, at equal or at unequal distances, a slice
+  missing included. `Volume.Regular` says whether the distances are equal;
+  `Volume.Intervals` gives them, `Grid.SliceAt` the slice at a position, and
+  `Resample` reads between the real positions. A series with slices off that
+  line (a gantry tilt, KindTilt), mixed orientations, or shapes is refused with
+  the reason; per-slice work needs no volume. `rtstruct export` and `seg export`
+  write NIfTI only for a regular volume, or with `-resample <mm>`.
+- **Segmentation (`seg`).** BINARY, FRACTIONAL and LABELMAP objects, every plane
+  naming the source image it lies on or the position where it lies. Read: all
+  of them, and Surface Segmentation (PS3.3 A.57) read-only, with the triangle
+  lists of its surfaces as stored (primitive indices counted from 0 in the
+  model, from 1 in the file). Checked: `dciodvfy` finds no error; highdicom
+  reads every mask bit for bit; `dcmqi` `segimage2itkimage` reads the objects
+  written. A surface segmentation is checked against objects pydicom builds
+  only: no public sample of the class was found.
+- **RT Structure Set (`rtstruct`).** Written from masks: a contour's corners are
+  the pixel corners of the mask, and filling the contours back gives the mask
+  exactly (the writer refuses to return a set that does not, unless
+  `Simplify` was asked for). Read: every ROI and every geometric type, against
+  28 sets from other tools, whose ROI, contour and point counts equal
+  pydicom's and dicompyler-core's. A voxel is in a contour when its center is;
+  other systems fill sub-voxels, so counts differ at the boundary (Dice 0.95
+  to 0.99, a count 1 to 5 % lower on planning-system sets). `dciodvfy`: no
+  error or warning.
+- **Parametric Map (`pmap`).** Float32, Float64, Unsigned and Signed 16-bit maps
+  with a Real World Value Mapping. Float maps are written only in Explicit VR
+  Little Endian: Float Pixel Data has no encapsulated form (PS3.5 8.2), so
+  every compressed syntax is refused for them. Non-finite values are refused
+  unless asked for. Checked: `dciodvfy` no error; pydicom and highdicom read the
+  pixels equal and the mapping equal. dcmqi 1.5.7 `paramap2itkimage` crashes on
+  every Parametric Map, highdicom's included, so that check skips itself.
+- **Imaging Measurement Report (`sr/tid1500`).** Planar, volumetric and
+  image-level groups, written as Enhanced SR, or Comprehensive 3D SR when a
+  region is 3D, with the Current Requested Procedure Evidence, the Image
+  Library and the Content Template Sequence. Read back from any TID 1500
+  report. Checked: `dciodvfy`, DCMTK `dsrdump` and `dsr2html`, highdicom's
+  `MeasurementReport`, dcmqi's `tid1500reader`. Not modelled: the TABLE value
+  type of PS3.3 C.17.3.2.
+- **Rendering a report (`sr.RenderText`, `sr.RenderHTML`).** A content tree as
+  text, or as a page of escaped HTML with a stylesheet of its own, by-reference
+  items resolved (the target is named, its children are not repeated, so a
+  loop cannot occur). Checked against `dsr2html` by the presence of every
+  value; `dsr2html` moves modifiers to footnotes and annexes, so the order is
+  the library's own and is tested against itself.
+- **Presentation states (`pstate`).** Grayscale, Color and Pseudo-Color states
+  are written and read; Blending, XA/XRF and Variable Modality LUT states are
+  read (the objects are kept in a typed model, the rest named in `Unmodeled`).
+  `Render` applies a state to one frame: the Modality, VOI and Presentation
+  LUTs, the shutter, the displayed area, rotation then flip, and graphic
+  annotations. Checked: `dciodvfy` and DCMTK `dcmpschk` accept the written
+  states; DCMTK `dcmp2pgm` and `Render` give the same picture, each pixel within
+  one level (DCMTK truncates a window to eight bits where `Render` rounds) for
+  windows, VOI and Presentation LUTs, inverse, rotation and flip. The displayed
+  area was compared with `dcmpsprt`'s output by hand (it cuts a native-resolution
+  area, corners inclusive, as `Render` does); the tests check the cut against
+  the image. DCMTK's `dcmp2pgm` and `dcmpsprt` do not apply shutters or
+  annotations, so those are tested against hand-worked geometry: a PIXEL coordinate of (c+1.5, r+1.5) is the center of the pixel at
+  column c, row r (counted from 0). Not done: scaling to a screen (SCALE TO
+  FIT, TRUE SIZE and MAGNIFY are stored and read, the caller scales),
+  MATRIX-unit annotations, curves, and the Advanced Blending, Volume Rendering
+  and Segmented Volume Rendering states, which are not read. When more than one
+  VOI item applies to an image, the one that names the image wins over a
+  general one (PS3.3 C.11.2.1.2); DCMTK takes the first in sequence order.
+- **Read-only objects (`registration`, `tractography`).** Spatial Registration,
+  Deformable Spatial Registration, Spatial Fiducials and Tractography Results
+  are read into typed models, with numbers as stored. Checked against objects
+  pydicom builds: arrays equal exactly, and a matrix applied to a point within
+  1e-9 of numpy's. No public sample of these classes was found, so a report
+  from another system is not among the checks.
+
+The checks run in continuous integration where the tool is installed and skip
+themselves, saying which, where it is not. Fuzzing covers the readers of every
+object above (`FuzzRead`, `FuzzReadSurfaces`, the registration and
+tractography readers, the content tree renderers).
+
 ## 9. How these claims are verified
 
 Interoperability is checked in continuous integration against **pynetdicom** and
