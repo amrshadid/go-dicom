@@ -121,7 +121,10 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
 - `Validate(sopClass)` applies the constraints of that IOD (Enhanced SR has no
   SCOORD3D and no by-reference relationship; Comprehensive 3D SR allows both);
   with no IOD it checks the typed values only. It reports and never changes
-  the tree.
+  the tree. The tables cover every SR storage class of the standard that has
+  a Relationship Content Constraints table, among them the Rendition Selection
+  Document of DICOM-RTV (PS3.3 A.35.21, class `1.2.840.10008.10.4`); only the
+  retired Trial Use classes have none (a test keeps this list honest).
 - **A Key Object Selection is written with its evidence built from the
   references**, so the two cannot disagree: every instance the content names,
   and the presentation state and value mappings of an image reference, is in

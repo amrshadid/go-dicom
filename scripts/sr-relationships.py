@@ -15,7 +15,7 @@ every value type the standard names, "(except CONTAINER)" leaves that one out,
 and "any type other than CONTAINS" in the relationship column is the other
 relationship types. A cell in a form this does not know stops the run.
 
-    python3 scripts/sr-relationships.py part03.xml part04.xml | gofmt > sr/gen_relationships.go
+    python3 scripts/sr-relationships.py part03.xml part04.xml part06.xml | gofmt > sr/gen_relationships.go
 
 scripts/standard.sh <edition> runs it with the other generators over one edition.
 """
@@ -67,9 +67,16 @@ def quoted(items):
     return "[]string{" + ", ".join('"%s"' % i for i in items) + "}"
 
 
+# SOP classes of an SR IOD that PS3.4 Table B.5-1 does not list. PS3.3 A.35.21
+# (Rendition Selection Document IOD) has a table of its own, and its SOP class is
+# the DICOM-RTV one of PS3.6 Table A-1, found there by name.
+OUTSIDE_B51 = {"Rendition Selection Document Real-Time Communication": 21}
+
+
 def main():
     r3 = ET.parse(sys.argv[1]).getroot()
     r4 = ET.parse(sys.argv[2]).getroot()
+    r6 = ET.parse(sys.argv[3]).getroot()
     edition = edition_of(r3)
     assert edition == edition_of(r4), "part03 and part04 are of different editions"
     ids3 = {e.get(XML_ID): e for e in r3.iter() if e.get(XML_ID)}
@@ -85,6 +92,16 @@ def main():
         m = re.fullmatch(r"sect_A\.35\.(\d+)", target)
         if m:
             classes.append((text(tds[1]), text(tds[0]), int(m.group(1))))
+
+    # PS3.6 Table A-1: the UID of each name, to find the classes outside B.5-1.
+    uids6 = {}
+    for tr in r6.iter(DB + "tr"):
+        tds = tr.findall(DB + "td")
+        if len(tds) >= 4:
+            uids6[text(tds[1])] = text(tds[0])
+    for name, n in OUTSIDE_B51.items():
+        assert name in uids6, ("PS3.6 has no SOP class named " + name)
+        classes.append((uids6[name], name, n))
 
     rows = []
     for uid, name, n in classes:

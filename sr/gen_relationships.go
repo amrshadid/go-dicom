@@ -5,7 +5,7 @@
 package sr
 
 // relationshipRules are the Relationship Content Constraints of each SR IOD, by
-// SOP class: 22 classes. A rule says which value types may be the
+// SOP class: 23 classes. A rule says which value types may be the
 // source of a relationship and which the target. ByValueOnly is true for an IOD
 // that forbids a relationship by-reference (Referenced Content Item
 // Identifier), and ValueTypes the Enumerated Values of the value types of the
@@ -214,5 +214,10 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"CODE", "NUM", "TEXT"}, Relationship: "HAS PROPERTIES", Targets: []string{"CODE", "TEXT", "NUM"}},
 		{Sources: []string{"CODE", "NUM", "TEXT"}, Relationship: "INFERRED FROM", Targets: []string{"WAVEFORM", "TCOORD"}},
 		{Sources: []string{"TCOORD"}, Relationship: "SELECTED FROM", Targets: []string{"WAVEFORM"}},
+	}},
+	"1.2.840.10008.10.4": {Name: "Rendition Selection Document Real-Time Communication", Section: "A.35.21", ByValueOnly: true, ValueTypes: []string{"TEXT", "CODE", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER"}, Rules: []relationshipRule{
+		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "IMAGE", "WAVEFORM", "COMPOSITE"}},
+		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "UIDREF", "PNAME", "CONTAINER"}},
+		{Sources: []string{"CONTAINER"}, Relationship: "HAS CONCEPT MOD", Targets: []string{"CODE"}},
 	}},
 }
