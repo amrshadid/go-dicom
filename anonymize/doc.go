@@ -156,6 +156,45 @@
 // name elsewhere. A cleaner that detects more is plugged in through the
 // [TextCleaner] interface.
 //
+// # Structured content
+//
+// The Basic Profile empties Content Sequence (0040,A730), and with it the
+// whole tree of a structured report, and empties or removes Acquisition
+// Context Sequence, Specimen Preparation Sequence and Waveform Annotation
+// Sequence. The Clean Structured Content Option (PS3.15 E.3.4) keeps the
+// four, and decides each content item in them, at any depth, by its concept
+// name (the Code Value, Long Code Value or URN Code Value and the Coding
+// Scheme Designator of Concept Name Code Sequence) and its value type, from
+// PS3.15 Table E.3.4-1 ([ContentItemTable]). The options in force override
+// the table's Basic Profile code as they do for an attribute, C over K
+// where two disagree; the Basic Profile's X/D is D, as its choices are
+// everywhere. The item's code is carried out as follows:
+//
+//   - X removes the content item and everything under it.
+//   - D replaces its value with a dummy of its value type: PNAME
+//     "ANONYMOUS", TEXT "ANONYMIZED", DATE, TIME and DATETIME the dummies
+//     of [DummyValue], and a UIDREF, IMAGE, COMPOSITE or WAVEFORM
+//     reference the UID the referenced instance is given, from the one map
+//     the instance UIDs use.
+//   - K keeps the value.
+//   - C cleans it: a text by the [TextCleaner], a date shifted by the
+//     Modified Dates Option.
+//
+// A concept the table does not list, such as one of a private template, is
+// decided by its value type: CODE, NUM, CONTAINER, SCOORD, SCOORD3D and
+// TCOORD are kept; TEXT is cleaned by the TextCleaner; PNAME takes the
+// dummy; DATE, TIME and DATETIME are kept under Full Dates, shifted under
+// Modified Dates and replaced by the dummy otherwise; a UIDREF and a
+// reference take the UID their instance is given, and keep it under Retain
+// UIDs. No UID is emptied. The rest of an item, its Observation DateTime
+// and the sequences in it, is de-identified by Table E.1-1 as any data set
+// is.
+//
+// What it cannot do: a removed item is not replaced, so a report whose
+// template (PS3.16) requires an item the table removes no longer conforms
+// to that template; and a text is only as clean as the TextCleaner makes
+// it (see Cleaned text).
+//
 // # Actions
 //
 // Each attribute is handled by one action, corresponding to the codes in the
