@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -29,10 +30,7 @@ func TestShowDcmdumpEqualsDcmdumpOnTheCorpus(t *testing.T) {
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
-	dcmdump, err := exec.LookPath("dcmdump")
-	if err != nil {
-		t.Skip("dcmdump is not installed")
-	}
+	dcmdump := requireDcmdump370(t)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +61,37 @@ func TestShowDcmdumpEqualsDcmdumpOnTheCorpus(t *testing.T) {
 		t.Fatal("dcmdump read no file of the corpus")
 	}
 	t.Logf("%d comparisons made", compared)
+}
+
+// requireDcmdump370 is the dcmdump to compare with: GODICOM_DCMDUMP, or the
+// one on the path. show -format dcmdump follows dcmdump 3.7.0, built without
+// DCMTK's private tag dictionary (its default), and an older dcmdump prints
+// other names (Ethnic Group not yet retired) and other value forms, so the
+// test skips for one; scripts/install-dcmtk.sh builds the 3.7.0 one.
+func requireDcmdump370(t *testing.T) string {
+	t.Helper()
+	dcmdump := os.Getenv("GODICOM_DCMDUMP")
+	if dcmdump == "" {
+		var err error
+		if dcmdump, err = exec.LookPath("dcmdump"); err != nil {
+			t.Skip("dcmdump is not installed")
+		}
+	}
+	out, err := exec.Command(dcmdump, "--version").Output()
+	if err != nil {
+		t.Fatalf("%s --version: %v", dcmdump, err)
+	}
+	var major, minor, patch int
+	first := strings.SplitN(string(out), "\n", 2)[0]
+	if i := strings.Index(first, " v"); i < 0 {
+		t.Skipf("cannot read the version of %s from %q", dcmdump, first)
+	} else if _, err := fmt.Sscanf(first[i+2:], "%d.%d.%d", &major, &minor, &patch); err != nil {
+		t.Skipf("cannot read the version of %s from %q", dcmdump, first)
+	}
+	if major*10000+minor*100+patch < 30700 {
+		t.Skipf("%s is dcmdump %d.%d.%d; show -format dcmdump follows 3.7.0 (scripts/install-dcmtk.sh builds it)", dcmdump, major, minor, patch)
+	}
+	return dcmdump
 }
 
 // firstDifference shows the first line two texts differ at.

@@ -2,9 +2,10 @@
 # Installs David Clunie's dicom3tools, which provides dciodvfy (the IOD
 # verifier) and dcdump, as the outside check for what this library writes.
 #
-# On Linux with apt, the distribution package is used when one exists.
-# Otherwise (macOS, or no package) the pinned source snapshot below is
-# downloaded, checked against its SHA-256 and built with imake.
+# The pinned source snapshot below is downloaded, checked against its SHA-256
+# and built with imake, everywhere. A distribution package is not used: the
+# dciodvfy comparison and its exceptions (cli/testdata/dciodvfy) are recorded
+# against this snapshot, and another version reports other things.
 #
 # Pinned: dicom3tools_1.00.snapshot.20261125045859.tar.bz2
 #   https://www.dclunie.com/dicom3tools/workinprogress/
@@ -26,19 +27,6 @@ prefix=$(cd "$prefix" && pwd)
 if [ -x "$prefix/bin/dciodvfy" ] && [ -x "$prefix/bin/dcdump" ]; then
   echo "dicom3tools already installed in $prefix/bin"
   exit 0
-fi
-
-# The distribution package, when there is one.
-if [ "$(uname -s)" = Linux ] && command -v apt-cache >/dev/null 2>&1; then
-  candidate=$(apt-cache policy dicom3tools 2>/dev/null | sed -n 's/^ *Candidate: *//p')
-  if [ -n "$candidate" ] && [ "$candidate" != "(none)" ]; then
-    sudo apt-get install -y dicom3tools
-    for t in dciodvfy dcdump; do
-      ln -sf "$(command -v "$t")" "$prefix/bin/$t"
-    done
-    echo "dicom3tools $candidate (apt) linked into $prefix/bin"
-    exit 0
-  fi
 fi
 
 if ! command -v imake >/dev/null 2>&1; then

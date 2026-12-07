@@ -1,6 +1,7 @@
 package jpeg2000
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -199,6 +200,15 @@ func TestSubsampledMatchesOpenJPEG(t *testing.T) {
 			out := filepath.Join(dir, "source.j2k")
 			args := append([]string{"-i", raw, "-F", s.format(), "-o", out}, o.args...)
 			if message, err := exec.Command("opj_compress", args...).CombinedOutput(); err != nil {
+				// A build of OpenJPEG with its assertions on aborts writing a
+				// 9/7 tile-component one sample wide (dwt.c "dn + sn > 1");
+				// the codestream it would write is what is under test, so
+				// there is nothing to compare, and the case is left out.
+				var exit *exec.ExitError
+				if errors.As(err, &exit) && !exit.Exited() {
+					t.Logf("%s: opj_compress did not finish (%v), so this case is left out:\n%s", label, err, message)
+					continue
+				}
 				t.Fatalf("%s: opj_compress: %v\n%s", label, err, message)
 			}
 			data, err := os.ReadFile(out)

@@ -402,8 +402,8 @@ jobs:
           grep -q "OpenJPEG returned the samples of .* HT codestreams" openjpeg-ht-encode.log
 
       # David Clunie's dicom3tools (dciodvfy, dcdump), the outside IOD
-      # verifier. The apt package is used when there is one, else a pinned
-      # source snapshot is built; the result is cached by the script's hash.
+      # verifier, built from the pinned source snapshot the dciodvfy
+      # comparison is recorded against; cached by the script's hash.
       - name: Cache dicom3tools
         uses: actions/cache@v4
         with:
@@ -411,13 +411,30 @@ jobs:
           key: dicom3tools-${{ runner.os }}-${{ hashFiles('scripts/install-dicom3tools.sh') }}
 
       - name: Install dicom3tools
-        run: bash scripts/install-dicom3tools.sh "$HOME/.tools/dicom3tools"
+        run: |
+          [ -x "$HOME/.tools/dicom3tools/bin/dciodvfy" ] || sudo apt-get install -y -qq xutils-dev
+          bash scripts/install-dicom3tools.sh "$HOME/.tools/dicom3tools"
 
       - name: Put dicom3tools on PATH
         run: echo "$HOME/.tools/dicom3tools/bin" >> "$GITHUB_PATH"
 
       - name: dciodvfy runs
         run: dciodvfy -help 2>&1 | head -1 || true
+
+      # dcmdump 3.7.0, which show -format dcmdump follows; the apt dcmtk above
+      # is older and has its own private dictionary. Built from the pinned
+      # source and cached by the script's hash; the test finds it through
+      # GODICOM_DCMDUMP.
+      - name: Cache dcmdump 3.7.0
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dcmtk
+          key: dcmtk-${{ runner.os }}-${{ hashFiles('scripts/install-dcmtk.sh') }}
+
+      - name: Install dcmdump 3.7.0
+        run: |
+          bash scripts/install-dcmtk.sh "$HOME/.tools/dcmtk"
+          echo "GODICOM_DCMDUMP=$HOME/.tools/dcmtk/bin/dcmdump" >> "$GITHUB_ENV"
 
       - name: Build CLI
         run: go build -o go-dicom .
@@ -478,6 +495,14 @@ jobs:
       # whole suite runs once with the corpus.
       - name: Run every corpus-gated test
         run: |
+          # The tests that compare with pydicom run python3. The venv's own
+          # bin is not put on PATH, because its pynetdicom scripts share names
+          # with dcmtk's; python3 alone is, through a wrapper.
+          mkdir -p "$HOME/pybin"
+          printf '#!/bin/sh\nexec "%s/dicomvenv/bin/python3" "$@"\n' "$HOME" > "$HOME/pybin/python3"
+          chmod +x "$HOME/pybin/python3"
+          export PATH="$HOME/pybin:$PATH"
+          python3 -c "import pydicom; print('python3 has pydicom', pydicom.__version__)"
           GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA

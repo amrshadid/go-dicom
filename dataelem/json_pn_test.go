@@ -106,6 +106,11 @@ json.dump(out, sys.stdout, ensure_ascii=False)
 // rendering the rest of the library uses (PS3.18 F.2.2).
 func TestPersonNameJSONAgainstPydicom(t *testing.T) {
 	corpus := pydicomCorpus(t)
+	// The corpus can be named without pydicom being the python3 on the path
+	// (a job that installs it elsewhere); the comparison needs pydicom.
+	if err := exec.Command("python3", "-c", "import pydicom").Run(); err != nil {
+		t.Skip("python3 cannot import pydicom, which this compares with")
+	}
 	dirs := []string{corpus}
 	if charsets := filepath.Join(filepath.Dir(corpus), "charset_files"); isDir(charsets) {
 		dirs = append(dirs, charsets)
