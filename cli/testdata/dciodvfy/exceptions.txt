@@ -22,9 +22,6 @@ pydicom/SC_ybr_full_422_uncompressed.dcm	(7FE0,0010)	consistency	error	theirs	th
 repo/dataset/testdata/lut/presentation_lut_inverse.dcm	(2050,0020)	enumerated	error	theirs	policy	Presentation LUT Shape is not in the IOD's modules, where validate does not check its values; dciodvfy holds it to the Enumerated Values of another module
 repo/dataset/testdata/lut/modality_and_voi_lut.dcm	(0028,3000)\[*\] (0028,3006)	consistency	error	theirs	theirs-wrong	the largest entry of a 16-bit Modality LUT is 0x1000, which dciodvfy wants at least 2^15; PS3.3 C.11.1.1.1 gives the output range as "0 to 2^n-1" and asks no entry to reach the top bit
 
-# References between attributes.
-repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	that a Referenced Series Sequence references instances (PS3.3 C.7.6.1) is not checked
-
 # UIDs.
 pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3.5 9.1 (a component is "0" or does not start with "0"); dciodvfy rejects a UID of zero components only, and validate checks the syntax
 pydicom/rtdose_rle*.dcm	(0020,0052)	vr	error	theirs	policy	2.22 is under joint-iso-itu-t, whose arcs the joint registration authority allocates one by one (ITU-T X.660 A.4; PS3.5 9.1 asks only that a root be registered): whether one is allocated needs the OID registry, which changes, and validate does not hold it

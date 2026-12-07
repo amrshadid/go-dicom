@@ -43,6 +43,7 @@ func (c *checker) consistency(ds *dataset.Dataset) {
 	c.srEvidence(ds)
 	c.lookupTables(ds)
 	c.referencedFrames(ds)
+	c.referencedSeries(ds)
 }
 
 // consistent is a Finding of the consistency rules, for an attribute of the

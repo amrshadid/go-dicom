@@ -226,8 +226,60 @@ func TestReferencedFrameNumberNeedsAMultiFrameClass(t *testing.T) {
 				got = append(got, f)
 			}
 		}
-		if want := "(0008,1140)[1] (0008,1160) PS3.3 Table 10-3, PS3.5 7.4.4"; c.want && strings.Join(got, "") != want || !c.want && len(got) != 0 {
+		if want := "(0008,1140)[1] (0008,1160) PS3.3 Table 10-3, PS3.5 7.4.2"; c.want && strings.Join(got, "") != want || !c.want && len(got) != 0 {
 			t.Errorf("%s: %v; want it reported: %v", c.class, got, c.want)
+		}
+	}
+}
+
+// Referenced Series Sequence (0008,1115) is Type 1C, "Required if this
+// Instance references Instances in this Study" (PS3.3 C.12.2), so one that
+// references no instance, none of its items holding a Referenced Instance
+// Sequence of an item with a Referenced SOP Instance UID, is reported. A
+// class whose IOD has no Common Instance Reference module is not judged.
+func TestReferencedSeriesSequenceReferencesAnInstance(t *testing.T) {
+	series := func(instances ...*dataset.Dataset) *dataset.Dataset {
+		s := dataset.NewDataset()
+		put(t, s, tag.New(0x0020, 0x000E), dataelem.UI, []byte("1.2.5\x00"))
+		if len(instances) > 0 {
+			putSequence(t, s, tag.New(0x0008, 0x114A), items(t, instances...))
+		}
+		return s
+	}
+	instance := func(uid string) *dataset.Dataset {
+		i := dataset.NewDataset()
+		put(t, i, tag.New(0x0008, 0x1150), dataelem.UI, []byte(ctImage))
+		if uid != "" {
+			put(t, i, tag.New(0x0008, 0x1155), dataelem.UI, []byte(uid))
+		}
+		return i
+	}
+	cases := []struct {
+		name   string
+		class  string
+		series []*dataset.Dataset
+		want   bool
+	}{
+		{"an item with only a series", ctImage, []*dataset.Dataset{series()}, true},
+		{"two items with only a series", ctImage, []*dataset.Dataset{series(), series()}, true},
+		{"an instance without its UID", ctImage, []*dataset.Dataset{series(instance(""))}, true},
+		{"no item", ctImage, nil, true},
+		{"an instance", ctImage, []*dataset.Dataset{series(instance("1.2.3.9\x00"))}, false},
+		{"an instance in the second series", ctImage, []*dataset.Dataset{series(), series(instance("1.2.3.9\x00"))}, false},
+		{"a class without the module", "1.2.840.10008.5.1.4.1.1.11.1", []*dataset.Dataset{series()}, false},
+	}
+	for _, c := range cases {
+		ds := image(t)
+		put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte(c.class+"\x00"))
+		putSequence(t, ds, tag.New(0x0008, 0x1115), items(t, c.series...))
+		var said []string
+		for _, f := range findingsOf(t, ds, validate.RuleConsistency, validate.Options{}) {
+			if strings.HasPrefix(f, "(0008,1115) ") {
+				said = append(said, f)
+			}
+		}
+		if c.want && strings.Join(said, "") != "(0008,1115) PS3.3 C.12.2, PS3.5 7.4.2" || !c.want && len(said) != 0 {
+			t.Errorf("%s: %v; want it reported: %v", c.name, said, c.want)
 		}
 	}
 }
