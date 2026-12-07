@@ -22,8 +22,10 @@
 //
 // # Writing
 //
-// New writes a BINARY Segmentation from planes that name the source image each
-// lies on. The mapping is always explicit: the order the source files are given
+// New writes a BINARY, FRACTIONAL or LABELMAP Segmentation from planes that name
+// the source image (or the frame of an enhanced one) each lies on, or that give
+// a geometry of their own; FromVolume does so for masks laid out on the stack of
+// a [volume.Volume]. The mapping is always explicit: the order the source files are given
 // in is never used, frames are written sorted by segment and then by position
 // along the stack, and the object says which source frame each came from. New
 // refuses what it would otherwise have to guess, with a [*MappingError]: a

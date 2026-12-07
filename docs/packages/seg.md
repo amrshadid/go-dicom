@@ -1,8 +1,9 @@
 # seg
 
 Segmentation objects: the masks that mark a structure, a lesion or an organ on
-the images of a series. It reads every kind the standard allows and writes a
-BINARY one from planes that say which source image each lies on.
+the images of a series. It reads every kind the standard allows and writes
+BINARY, FRACTIONAL and LABELMAP ones from planes that say which source image
+each lies on, or where they lie.
 
 `import "github.com/amrshadid/go-dicom/seg"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg)
 
@@ -23,7 +24,8 @@ BINARY one from planes that say which source image each lies on.
 | [`Segmentation.Pixels`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segmentation.Pixels) | Decodes the pixel data (native, Deflated Image Frame Compression, RLE, JPEG-LS, JPEG 2000) once; `Labels`, `Frame` and `Fractions` cut one frame out. |
 | [`Pixels.Mask`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Pixels.Mask), [`Segmentation.FramesFor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segmentation.FramesFor) | The plane of one segment on one source frame, all zero when the object leaves the plane out because it is empty. |
 | [`Segmentation.MapToSources`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segmentation.MapToSources), [`Mapping`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Mapping) | Matches each frame to a source by its plane position and orientation, and settles that against the Derivation Image reference: by reference, by geometry, by both, or in conflict. |
-| [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#New), [`WriteOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#WriteOptions), [`Plane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Plane), [`SegmentPlanes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#SegmentPlanes) | Writes a BINARY segmentation of the planes given, sources named explicitly. |
+| [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#New), [`WriteOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#WriteOptions), [`Plane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Plane), [`SegmentPlanes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#SegmentPlanes) | Writes a BINARY, FRACTIONAL (probability or occupancy, maximum 1 to 255) or LABELMAP (8 or 16 bits) segmentation of the planes given. A plane names its source frame (a single image, or a frame of an enhanced one) or has a `Geometry` of its own. |
+| [`FromVolume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#FromVolume), [`MaskVolume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#MaskVolume), [`MaskArray`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#MaskArray), [`FractionVolume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#FractionVolume), [`FractionArray`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#FractionArray) | A mask laid out on the stack of a [volume](volume.md) (`volume.Assemble` order, tilted CT included) becomes a segmentation, and [`Pixels.Volume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Pixels.Volume) gives one back. |
 | [`MappingError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#MappingError) | What the writer refuses, with a kind and the plane it is about. |
 | [`Segment`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Segment), [`Algorithm`](https://pkg.go.dev/github.com/amrshadid/go-dicom/seg#Algorithm) | A segment's description: number, label, property category and type codes, modifiers, anatomic region, tracking, algorithm, display color. |
 
@@ -82,15 +84,32 @@ err = filewriter.WriteFile(ctx, "seg.dcm", nil, ds, filewriter.WriteOptions{})
   one run of bits across frames, PS3.5 8.1.1), and Deflated Image Frame
   Compression, the syntax made for these frames. Reading takes any syntax the
   decoders take.
-- **Not yet written by `New`:** FRACTIONAL, LABELMAP, enhanced multi-frame
-  sources and planes with no source image; `Read` takes all of them.
+- **FRACTIONAL** stores `round(value * MaxFractional)` for fractions from 0 to
+  1, and a value outside that is refused, not clipped. **LABELMAP** puts every
+  segment of a position in one frame, written as the segment's number (8 bits,
+  16 when a number exceeds 255), with the SOP class of a label map; two segments
+  with a pixel set at one pixel are refused, and the error names the pixel and
+  the segments.
+- **A source with several frames** (Enhanced MR or CT, Legacy Converted) is
+  referenced by the frame each plane lies on, in the Referenced Frame Number of
+  its Derivation Image; a plane that names no frame of such a source is refused.
+  **Planes with no source image** give their own `Geometry` (position,
+  orientation, pixel spacing, size and slice thickness); the sources given to
+  `New` then only supply the patient, the study and the Frame of Reference, and
+  the object references no image.
 - A source whose pixel spacing or size differs from the others' is refused; a
   source whose orientation differs gives each frame a Plane Orientation of its
   own.
-- Checked against highdicom (reads the mask of every source bit for bit),
-  dcmqi `segimage2itkimage`, a script that places the mark in patient space from
-  the object alone (centroid and the end of the L's foot within 0.01 mm), and
-  dciodvfy.
+- Checked against highdicom (reads the mask of every source bit for bit; the
+  stored values of a fractional object are `round(v*max)` and the rescaled ones
+  are within `0.5/max`; its combined label array is the label array given; a
+  Legacy Converted Enhanced MR written by highdicom is a source whose frames the
+  object names), dcmqi `segimage2itkimage`, a script that places the mark in
+  patient space from the object alone (centroid and the end of the L's foot
+  within 0.01 mm), and dciodvfy, which finds no error in any kind, from single
+  or enhanced sources or by geometry, in either transfer syntax.
+- The command line is [seg](../cli/seg.md): `seg info`, `seg export` and
+  `seg create`, which makes a segmentation from a NIfTI mask.
 
 ## See also
 

@@ -82,6 +82,10 @@ func Orthogonal(origin [3]float64, orientation [6]float64, pixelSpacing [2]float
 	return v, nil
 }
 
+// Inverse is the matrix that takes a patient position to the (column, row,
+// slice) of the grid, which need not be whole.
+func (g Grid) Inverse() ([4][4]float64, error) { return invert(g.Affine) }
+
 // Method is how Resample reads a value between voxels.
 type Method int
 
