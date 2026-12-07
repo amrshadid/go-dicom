@@ -551,8 +551,8 @@ func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string 
 
 // applyDummy writes the D code (PS3.15 E.1.1): a non-zero length value of the
 // element's VR from [DummyValue], and for a UID the new UID its original maps
-// to, as the U code gives. A number takes as many zeros as it held values,
-// and an attribute tag is kept. An element with no value stays empty: the file had
+// to, as the U code gives. A number, binary or DS and IS, takes as many
+// zeros as it held values, and an attribute tag is kept. An element with no value stays empty: the file had
 // none to hide, and a value would be one it never held. The VR is the
 // element's own, which a tag the dictionary gives two VRs (US or SS) resolves.
 func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
@@ -589,6 +589,12 @@ func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
 		// VM 2-2n, such as Referenced Waveform Channels (0040,A0B0), is
 		// not valid with one, and a count of zeros says nothing.
 		value = make([]byte, len(raw)/len(value)*len(value))
+	}
+	if vr == dataelem.DS || vr == dataelem.IS {
+		// The same for a number held as text: Pixel Spacing, VM 2, takes 0\0.
+		if n := strings.Count(string(raw), `\`) + 1; n > 1 {
+			value = dataelem.PadToEven(vr, []byte(strings.TrimSuffix(strings.Repeat(`0\`, n), `\`)))
+		}
 	}
 	if err := ds.SetValue(t, value); err != nil {
 		return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)

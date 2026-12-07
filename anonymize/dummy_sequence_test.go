@@ -471,3 +471,32 @@ func TestPrivateActionDummyOnASequence(t *testing.T) {
 		t.Errorf("Z: the private sequence holds %d items (present %v), want none", len(items), ok)
 	}
 }
+
+// TestDummySequenceKeepsTheCountOfDecimalStrings: a DS or IS of several
+// values, inside a sequence D applies to, takes as many zeros as it held,
+// as a binary number does. One zero broke the VM of an attribute such as
+// Pixel Spacing (0028,0030), VM 2, and a count of zeros says nothing.
+func TestDummySequenceKeepsTheCountOfDecimalStrings(t *testing.T) {
+	ds := verifiedReport(t)
+	items, _ := itemsOf(ds, tagVerifyingObserverSeq)
+	withValue(t, items[0], tag.New(0x0028, 0x0030), dataelem.DS, `0.5\0.25`)
+	withValue(t, items[0], tag.New(0x0018, 0x1063), dataelem.DS, "33.3")
+	withValue(t, items[0], tag.New(0x0028, 0x0034), dataelem.IS, `4\3`)
+	a := mustNew(t, anonymize.Options{})
+	if err := a.Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = itemsOf(ds, tagVerifyingObserverSeq)
+	for _, c := range []struct {
+		t    tag.Tag
+		want string
+	}{
+		{tag.New(0x0028, 0x0030), `0\0`},
+		{tag.New(0x0018, 0x1063), "0"},
+		{tag.New(0x0028, 0x0034), `0\0`},
+	} {
+		if got, _ := valueOf(items[0], c.t); strings.TrimRight(got, " ") != c.want {
+			t.Errorf("%s is %q, want %q", c.t, got, c.want)
+		}
+	}
+}
