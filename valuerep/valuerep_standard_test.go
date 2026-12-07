@@ -100,3 +100,50 @@ func TestTimeAndDateTimeFormsAreValidated(t *testing.T) {
 		}
 	}
 }
+
+// A US, SS, UL, SL, FL, FD, AT, SV or UV value is a whole number of fixed-size
+// values, and an element may hold several (PS3.5 Table 6.2-1, 6.4). A length of
+// 4 or 6 for a US is two or three values, and a length of 3 is not a US at all.
+func TestBinaryNumericVRLengthIsWholeValues(t *testing.T) {
+	for _, c := range []struct {
+		vr   string
+		size int
+	}{{"US", 2}, {"SS", 2}, {"UL", 4}, {"SL", 4}, {"FL", 4}, {"AT", 4}, {"FD", 8}, {"SV", 8}, {"UV", 8}} {
+		for n := 0; n <= 3*c.size; n++ {
+			want := n%c.size == 0
+			if ok, msg := valuerep.ValidateVRLength(c.vr, make([]byte, n)); ok != want {
+				t.Errorf("%s of %d bytes: valid %v, want %v (%s)", c.vr, n, ok, want, msg)
+			}
+		}
+	}
+	// A VR with no fixed size has no such rule.
+	if ok, msg := valuerep.ValidateVRLength("OB", make([]byte, 3)); !ok {
+		t.Errorf("OB of 3 bytes: %s", msg)
+	}
+}
+
+// PS3.5 Table 6.2-1: a DA is a valid date, so month 00 and 13 to 99 and day 00
+// are not one, and neither is the 31st of a month with 30 days. The same holds
+// for the date part of a DT, and an offset from UTC is -1200 to +1400.
+func TestDateAndDateTimeAreValidDates(t *testing.T) {
+	for _, in := range []string{"20200101", "20201231", "20200229", "19000101", "20240430"} {
+		if err := valuerep.ValidateValue("DA", in); err != nil {
+			t.Errorf("DA %q: %v", in, err)
+		}
+	}
+	for _, in := range []string{"20200100", "20200001", "20201301", "20209901", "20200132", "20200230", "20190229", "20240431", "20200431"} {
+		if err := valuerep.ValidateValue("DA", in); err == nil {
+			t.Errorf("DA %q was accepted", in)
+		}
+	}
+	for _, in := range []string{"202002", "20200229", "20200229120000", "20200101+1400", "20200101-1200", "20200101120000.5+0000"} {
+		if err := valuerep.ValidateValue("DT", in); err != nil {
+			t.Errorf("DT %q: %v", in, err)
+		}
+	}
+	for _, in := range []string{"20200100", "202000", "20200230", "20190229120000", "20200431", "20200101+1500", "20200101+0160", "20200101-1300"} {
+		if err := valuerep.ValidateValue("DT", in); err == nil {
+			t.Errorf("DT %q was accepted", in)
+		}
+	}
+}

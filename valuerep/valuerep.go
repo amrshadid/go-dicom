@@ -66,13 +66,16 @@ var (
 	reCS = regexp.MustCompile(`^[A-Z0-9 _]*$`)
 	reDS = regexp.MustCompile(`^ *[+\-]?(\d+|\d+\.\d*|\.\d+)([eE][+\-]?\d+)? *$`)
 	reIS = regexp.MustCompile(`^ *[+\-]?\d+ *$`)
-	reDA = regexp.MustCompile(`^\d{4}(0[1-9]|1[0-2])([0-2]\d|3[01])$`)
+	// DA is YYYYMMDD of a date that exists; the pattern holds the ranges and
+	// calendarDateExists the days of the month (PS3.5 Table 6.2-1).
+	reDA = regexp.MustCompile(`^\d{4}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$`)
 	// TM is HH[MM[SS[.F{1,6}]]], the seconds up to 60 for a leap second
 	// (PS3.5 Table 6.2-1). A fraction needs the seconds before it.
 	reTM = regexp.MustCompile(`^([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?$`)
 	// DT is YYYY[MM[DD[HH[MM[SS[.F{1,6}]]]]]][&ZZXX], each part only after the
-	// one before it, and an offset from UTC of sign, hours and minutes.
-	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])(([0-2]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?([+-]\d{4})?$`)
+	// one before it, and an offset from UTC of sign, hours and minutes, which
+	// is -1200 to +1400 (PS3.5 Table 6.2-1).
+	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])((0[1-9]|[12]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?(\+(0\d|1[0-4])[0-5]\d|-(0\d|1[0-2])[0-5]\d)?$`)
 	reUI = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*$`)
 	reUR = regexp.MustCompile(`^[A-Za-z_\d:/?#\[\]@!$&'()*+,;=%\-.~]* *$`)
 )
@@ -127,6 +130,25 @@ func ValidateVRLength(vr string, value interface{}) (bool, string) {
 	}
 
 	if metadata.MaxLength == 0 {
+		return true, ""
+	}
+
+	if metadata.IsBinary {
+		// US, SS, UL, SL, FL, FD, AT, SV and UV: MaxLength is the size of one
+		// value, and an element holds a whole number of them (PS3.5 Table
+		// 6.2-1, 6.4).
+		n := 0
+		switch v := value.(type) {
+		case string:
+			n = len(v)
+		case []byte:
+			n = len(v)
+		default:
+			return true, ""
+		}
+		if n%metadata.MaxLength != 0 {
+			return false, fmt.Sprintf("VR %s value length %d is not a multiple of %d", vr, n, metadata.MaxLength)
+		}
 		return true, ""
 	}
 
@@ -212,11 +234,37 @@ func ValidateRegex(vr string, value interface{}) (bool, string) {
 		return true, ""
 	}
 
-	if !re.MatchString(strValue) {
+	if !re.MatchString(strValue) || ((vr == "DA" || vr == "DT") && !calendarDateExists(strValue)) {
 		return false, fmt.Sprintf("VR %s value '%s' does not match expected format", vr, strValue)
 	}
 
 	return true, ""
+}
+
+// calendarDateExists reports whether the YYYY, MM and DD a DA or DT starts
+// with name a day that exists: the pattern holds the ranges, and this the
+// length of each month, leap years included. A value with no day (a DT of a
+// year or a month) passes.
+func calendarDateExists(s string) bool {
+	if len(s) < 8 || !allNumerals(s[:8]) {
+		return true
+	}
+	year, err1 := strconv.Atoi(s[0:4])
+	month, err2 := strconv.Atoi(s[4:6])
+	day, err3 := strconv.Atoi(s[6:8])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return true
+	}
+	return day <= time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+func allNumerals(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateValue performs complete validation (type + length + regex).
