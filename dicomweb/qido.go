@@ -90,7 +90,7 @@ func (c *Client) search(ctx context.Context, q Query, segments ...string) ([]*da
 	if err != nil {
 		return nil, err
 	}
-	return c.jsonDatasets(response)
+	return c.datasets(response)
 }
 
 // searchResponse sends a search and returns the response to read.
@@ -115,7 +115,7 @@ func (c *Client) searchResponse(ctx context.Context, q Query, segments ...string
 	u.RawQuery = query
 
 	// No match is 204 with no body (PS3.18 10.6.3).
-	return c.do(ctx, http.MethodGet, u, jsonMedia, "", nil, http.StatusOK, http.StatusNoContent,
+	return c.do(ctx, http.MethodGet, u, c.metadataAccept(), "", nil, http.StatusOK, http.StatusNoContent,
 		http.StatusPartialContent)
 }
 
@@ -217,7 +217,8 @@ func (b *matchBudget) Read(p []byte) (int, error) {
 // level, studyUID and seriesUID name the resource as SearchForStudies,
 // SearchForSeries and SearchForInstances do.
 //
-// maxMatchBytes bounds the DICOM JSON of each match. A match longer than it
+// maxMatchBytes bounds the DICOM JSON of each match, or its XML document
+// when the answer is the Native DICOM Model. A match longer than it
 // ends the search with a *MatchTooLargeError, which errors.Is(err,
 // ErrMatchTooLarge) matches; the whole response is then not bounded. Zero
 // or less bounds the whole response instead, as the SearchFor methods do
@@ -242,6 +243,15 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 	var body io.Reader = response.Body
 	if maxMatchBytes <= 0 {
 		body = c.limited(body)
+	}
+	if boundary, isXML := xmlParts(response); isXML {
+		return eachXMLPart(body, boundary, maxMatchBytes, func(index int, data []byte) error {
+			ds, err := xmlDataset(index, data)
+			if err != nil {
+				return err
+			}
+			return fn(ds)
+		})
 	}
 	budget := &matchBudget{r: body, bounded: maxMatchBytes > 0}
 	reset := func() { budget.left = maxMatchBytes + searchReadChunk }

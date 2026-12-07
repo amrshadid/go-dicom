@@ -10,9 +10,10 @@ import (
 	"testing"
 )
 
-// FuzzClientMediaParts fuzzes the client's reader of a multipart/related
-// response (PS3.18 8.7.3, 8.7.4): a Content-Type and a body from a server
-// the client does not control. The response may be refused; the client must
+// FuzzClientMediaParts fuzzes the client's readers of a multipart/related
+// response (PS3.18 8.7.3, 8.7.4) and of an answer of data sets in DICOM JSON
+// or the Native DICOM Model: a Content-Type and a body from a server the
+// client does not control. The response may be refused; the client must
 // never panic, and the parts it returns hold no more bytes than the body did.
 //
 //	go test ./dicomweb/ -run='^$' -fuzz='^FuzzClientMediaParts$' -fuzztime=60s
@@ -25,6 +26,12 @@ func FuzzClientMediaParts(f *testing.F) {
 	f.Add(`application/octet-stream`, []byte("not multipart"))
 	f.Add(`multipart/related`, []byte("--b"))
 	f.Add(``, []byte{})
+	f.Add(`multipart/related; type="application/dicom+xml"; boundary=b`, []byte("--b\r\nContent-Type: application/dicom+xml\r\n\r\n"+
+		`<NativeDicomModel xmlns="http://dicom.nema.org/PS3.19/models/NativeDICOM"><DicomAttribute tag="00100010" vr="PN">`+
+		`<PersonName number="1"><Alphabetic><FamilyName>Doe</FamilyName></Alphabetic></PersonName></DicomAttribute>`+
+		"</NativeDicomModel>\r\n--b--\r\n"))
+	f.Add(`application/dicom+xml`, []byte(`<NativeDicomModel xmlns="http://dicom.nema.org/PS3.19/models/NativeDICOM"/>`))
+	f.Add(`application/dicom+json`, []byte(`[{"00100010":{"vr":"PN","Value":[{"Alphabetic":"Doe"}]}}]`))
 
 	client, err := NewClient("http://dicom.invalid/dicomweb")
 	if err != nil {
@@ -34,12 +41,15 @@ func FuzzClientMediaParts(f *testing.F) {
 		if len(data) > 1<<20 || len(contentType) > 1<<12 {
 			return
 		}
-		response := &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": {contentType}, "Content-Location": {contentType}},
-			Body:       io.NopCloser(bytes.NewReader(data)),
+		response := func() *http.Response {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {contentType}, "Content-Location": {contentType}},
+				Body:       io.NopCloser(bytes.NewReader(data)),
+			}
 		}
-		parts, err := client.mediaParts(response)
+		_, _ = client.datasets(response())
+		parts, err := client.mediaParts(response())
 		if err != nil {
 			return
 		}
@@ -80,8 +90,10 @@ func FuzzAcceptHeader(f *testing.F) {
 			URL:    &url.URL{Path: "/studies", RawQuery: url.Values{"accept": {queryAccept}}.Encode()},
 		}
 		_, _ = frameWantsOf(r)
-		_, _ = wantedOf(r)
-		_, _ = jsonContentType(r)
+		_, _ = wantsOf(r)
+		_ = acceptList(r)
+		_, _, _ = npiMediaOf(r)
+		_, _ = metadataMedia(r, "search results")
 		_, _ = renderTargetOf(r, false)
 		_, _ = renderTargetOf(r, true)
 		for _, syntax := range stored {

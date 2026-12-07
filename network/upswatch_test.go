@@ -79,10 +79,10 @@ var (
 )
 
 // watchHandler builds a UPS handler with one SCHEDULED step in it.
-func watchHandler(t *testing.T, notifier network.UPSEventNotifier) (*network.UPSHandler, *memoryUPSStore) {
+func watchHandler(t *testing.T, notifier network.UPSEventNotifier) (*network.UPSHandler, *network.UPSMemoryStore) {
 	t.Helper()
 
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	_ = store.CreateUPS(context.Background(), &network.UPSStep{
 		SOPInstanceUID: "1.2.3.4",
 		State:          network.UPSScheduled,
@@ -133,7 +133,7 @@ func changeStepState(t *testing.T, h *network.UPSHandler, uid string, state, txU
 // available — the subscriber has no way to tell the difference between "nothing
 // has happened yet" and "nothing will ever be reported to you".
 func TestSubscriptionActionsAreRefusedWithoutAStore(t *testing.T) {
-	h := &network.UPSHandler{Store: newMemoryUPSStore()}
+	h := &network.UPSHandler{Store: network.NewUPSMemoryStore()}
 
 	for _, action := range []uint16{
 		network.UPSActionSubscribe,
@@ -470,7 +470,7 @@ func TestUPSEventReachesASubscriberOverTheWire(t *testing.T) {
 	watcher.SetSupportedAbstractSyntaxes([]string{network.UnifiedProcedureStepEventUID})
 
 	// The archive: a UPS SCP that knows how to reach the watcher.
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	_ = store.CreateUPS(ctx, &network.UPSStep{
 		SOPInstanceUID: "1.2.3.4",
 		State:          network.UPSScheduled,

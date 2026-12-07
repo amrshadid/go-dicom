@@ -26,7 +26,7 @@ import (
 // Tags used throughout. Declared here rather than inline so that a query key and
 // the attribute it matches cannot drift apart.
 var (
-	tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
+	tagQueryRetrieveLevel = matching.QueryRetrieveLevel
 
 	tagSOPClassUID    = tag.New(0x0008, 0x0016)
 	tagSOPInstanceUID = tag.New(0x0008, 0x0018)

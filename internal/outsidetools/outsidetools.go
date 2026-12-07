@@ -22,6 +22,8 @@
 //	                         (scripts/install-dcmqi.sh)
 //	DCMTK_BIN                a directory holding DCMTK's programs
 //	(PATH only)              OpenJPEG's opj_compress, opj_decompress, opj_dump
+//	GODICOM_DCM4CHE_BIN      the bin directory of a dcm4che release
+//	                         (dcm4che-5.x-bin.zip), whose scripts need java
 package outsidetools
 
 import (
@@ -211,6 +213,31 @@ func Dcmtk(t testing.TB, program string) string {
 	}
 	if !ok {
 		missing(t, "DCMTK's %s is not installed, and DCMTK_BIN does not hold it", program)
+	}
+	return p
+}
+
+// Dcm4che returns the path of one dcm4che tool's script (stowrs, xml2dcm,
+// findscu, ...), from GODICOM_DCM4CHE_BIN or PATH, and skips the test when
+// it is not there or there is no java to run it with. DCMTK has programs of
+// the same names (xml2dcm, findscu, storescu), and dcm4che's version line
+// does not name it, so a script counts as dcm4che's only when the lib
+// directory beside its bin holds dcm4che's core jar, which it runs.
+func Dcm4che(t testing.TB, program string) string {
+	t.Helper()
+	p, ok := find(os.Getenv("GODICOM_DCM4CHE_BIN"), program)
+	if ok {
+		resolved, err := filepath.EvalSymlinks(p)
+		jars, _ := filepath.Glob(filepath.Join(filepath.Dir(resolved), "..", "lib", "dcm4che-core-*.jar"))
+		ok = err == nil && len(jars) > 0
+	}
+	if !ok {
+		missing(t, "dcm4che's %s is not installed, and GODICOM_DCM4CHE_BIN does not hold it", program)
+		return ""
+	}
+	if out, err := exec.Command("java", "-version").CombinedOutput(); err != nil {
+		missing(t, "dcm4che's %s needs java, which does not run: %v: %s", program, err, bytes.TrimSpace(out))
+		return ""
 	}
 	return p
 }

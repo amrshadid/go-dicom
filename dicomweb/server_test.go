@@ -285,7 +285,6 @@ func TestSearchRefusals(t *testing.T) {
 		{"a negative offset", "GET", "/studies?offset=-1", nil, http.StatusBadRequest},
 		{"fuzzy matching that is neither", "GET", "/studies?fuzzymatching=maybe", nil, http.StatusBadRequest},
 		{"an unknown field to include", "GET", "/studies?includefield=Nothing", nil, http.StatusBadRequest},
-		{"XML", "GET", "/studies", []string{"Accept", `multipart/related; type="application/dicom+xml"`}, http.StatusNotAcceptable},
 		{"JSON refused", "GET", "/studies", []string{"Accept", "application/dicom+json;q=0, text/html"}, http.StatusNotAcceptable},
 		{"another character set", "GET", "/studies?charset=iso-8859-1", nil, http.StatusNotAcceptable},
 		{"a query string that is not one", "GET", "/studies?PatientName=%zz", nil, http.StatusBadRequest},
@@ -420,7 +419,8 @@ func TestSearchPaging(t *testing.T) {
 }
 
 // TestSearchMediaType checks the type of the answer against what the
-// request accepts: DICOM JSON unless plain JSON is all it takes.
+// request accepts, by rank: DICOM JSON unless plain JSON is ranked higher or
+// is all it takes.
 func TestSearchMediaType(t *testing.T) {
 	answers := []*dataset.Dataset{study("1.1", "A")}
 	cases := []struct {
@@ -430,7 +430,8 @@ func TestSearchMediaType(t *testing.T) {
 		{"anything", "/studies", "*/*", "application/dicom+json"},
 		{"DICOM JSON", "/studies", "application/dicom+json", "application/dicom+json"},
 		{"plain JSON only", "/studies", "application/json", "application/json"},
-		{"both", "/studies", "application/json, application/dicom+json;q=0.5", "application/dicom+json"},
+		{"plain JSON ranked higher", "/studies", "application/json, application/dicom+json;q=0.5", "application/json"},
+		{"DICOM JSON ranked higher", "/studies", "application/json;q=0.5, application/dicom+json", "application/dicom+json"},
 		{"a browser", "/studies", "text/html,application/xhtml+xml,*/*;q=0.8", "application/dicom+json"},
 		{"the accept parameter", "/studies?accept=application/json", "text/html", "application/json"},
 	}

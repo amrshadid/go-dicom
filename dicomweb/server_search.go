@@ -2,7 +2,6 @@ package dicomweb
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"sort"
@@ -24,7 +23,7 @@ import (
 // matches over DIMSE is what matches over HTTP.
 
 var (
-	tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
+	tagQueryRetrieveLevel = matching.QueryRetrieveLevel
 	tagStudyInstanceUID   = tag.New(0x0020, 0x000D)
 	tagSeriesInstanceUID  = tag.New(0x0020, 0x000E)
 )
@@ -120,6 +119,9 @@ func searchTargetOf(path string) (searchTarget, *requestError) {
 // those of its level, and those of each level above that the path does not
 // already name (PS3.18 10.6.3.3).
 func (t searchTarget) returned() []tag.Tag {
+	if t.level == levelNonPatient {
+		return nonPatientAttributes
+	}
 	var tags []tag.Tag
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, studyAttributes...)
@@ -138,6 +140,9 @@ func (t searchTarget) returned() []tag.Tag {
 // allStudyAttributes, allSeriesAttributes and allInstanceAttributes.
 func (t searchTarget) all() []tag.Tag {
 	tags := t.returned()
+	if t.level == levelNonPatient {
+		return tags
+	}
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, allStudyAttributes...)
 	}
@@ -247,7 +252,9 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, s
 	var page paging
 	var asked searchMatching
 	identifier := dataset.NewDataset()
-	_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	if t.level != levelNonPatient {
+		_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	}
 
 	// What the path names is matched, and may not be asked for again with
 	// another value.
@@ -310,7 +317,7 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, s
 				asked.multipleValue = on
 			}
 		case parameterAccept:
-			// Read with the Accept header, by jsonContentType.
+			// Read with the Accept header, by metadataMedia.
 		case parameterCharset:
 			if !strings.EqualFold(value[len(value)-1], "utf-8") {
 				return nil, page, asked, refuse(http.StatusNotAcceptable,
@@ -480,7 +487,7 @@ func setAttribute(identifier *dataset.Dataset, path []tag.Tag, value string) {
 
 // search answers a search request.
 func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTarget) {
-	contentType, refused := jsonContentType(r)
+	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -523,26 +530,6 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		matches = matches[:page.limit]
 	}
 
-	root := serviceRoot(r)
-	results := make([]map[string]dataset.DICOMJSONElement, 0, len(matches))
-	for _, match := range matches {
-		found := searchResult(match)
-		if url := retrieveURL(root, found, target.level); url != "" {
-			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
-		}
-		result, err := found.ToDICOMJSON()
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		results = append(results, result)
-	}
-	body, err := json.Marshal(results)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-
 	if !applies {
 		// PS3.18 8.3.4.2, 8.3.4.5 and 8.3.4.6: a server without the matching
 		// asked for searches without it and says so.
@@ -559,15 +546,19 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 				` "The multiplevaluematching parameter is not supported. Multiple Value Matching has not been performed."`)
 		}
 	}
-	if len(results) == 0 {
+	if len(matches) == 0 {
 		// No match is a success with nothing in it (PS3.18 10.6.3.2).
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	root := serviceRoot(r)
+	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+		found := searchResult(matches[i])
+		if url := retrieveURL(root, found, target.level); url != "" {
+			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
+		}
+		return found, nil
+	})
 }
 
 // warningAgent names this server in a Warning header (RFC 7234 5.5): the

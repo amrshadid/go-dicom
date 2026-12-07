@@ -20,7 +20,7 @@ import (
 // July 6 by the combined period July 5 10:00 to July 7 18:00 in its own
 // zone. On an association that proposed nothing, none of those is found.
 func TestNegotiatedMatchingWithPynetdicom(t *testing.T) {
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	store := negotiatedStore(t)
@@ -77,7 +77,7 @@ assoc.release()
 		t.Fatal(err)
 	}
 	run := func(mode string) map[string]string {
-		out, err := exec.CommandContext(ctx, "python3", script, server.Addr(), mode).CombinedOutput()
+		out, err := exec.CommandContext(ctx, python, script, server.Addr(), mode).CombinedOutput()
 		if err != nil {
 			t.Fatalf("pynetdicom: %v\n%s", err, out)
 		}

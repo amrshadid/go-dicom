@@ -275,17 +275,20 @@ func (h *Handler) SendCMove(ctx context.Context, req *network.CMoveRequest, out 
 
 // planStored plans the retrieval of what a query names.
 func (h *Handler) planStored(ctx context.Context, sopClass string, query *dataset.Dataset) (*network.RetrievePlan, error) {
-	matched, err := h.retrieval(ctx, sopClass, query)
+	set, err := h.retrieve(ctx, sopClass, query)
 	if err != nil {
 		return nil, err
 	}
-	plan := &network.RetrievePlan{Count: len(matched), Transcode: !h.SendAsStored}
+	plan := &network.RetrievePlan{Count: len(set.instances), Transcode: !h.SendAsStored}
 	seen := map[network.RetrieveContext]bool{}
-	for _, inst := range matched {
+	for _, inst := range set.instances {
 		syntax, err := h.store.syntaxOf(inst)
 		if err != nil {
 			// Sent, it fails alone, and is counted.
 			continue
+		}
+		if set.derive != nil {
+			syntax = set.syntax(syntax)
 		}
 		c := network.RetrieveContext{SOPClassUID: inst.SOPClassUID, TransferSyntaxUID: syntax}
 		if !seen[c] {
@@ -300,16 +303,24 @@ func (h *Handler) planStored(ctx context.Context, sopClass string, query *datase
 // about to be sent.
 func (h *Handler) sendStored(ctx context.Context, sopClass string, query *dataset.Dataset,
 	out chan<- network.RetrieveItem) error {
-	matched, err := h.retrieval(ctx, sopClass, query)
+	set, err := h.retrieve(ctx, sopClass, query)
 	if err != nil {
 		return err
 	}
-	for _, inst := range matched {
+	for _, inst := range set.instances {
 		syntax, err := h.store.syntaxOf(inst)
 		if err != nil {
 			storeLogger.Warn("dcmstore: %s in a retrieval: %v", inst.SOPInstanceUID, err)
 		}
 		inst := inst
+		if set.derive != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case out <- h.derivedItem(set, inst, syntax):
+			}
+			continue
+		}
 		item := network.RetrieveItem{
 			Request: network.StoreStreamRequest{
 				SOPClassUID:       inst.SOPClassUID,

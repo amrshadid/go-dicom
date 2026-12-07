@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
@@ -314,11 +315,26 @@ func (c *Client) retrieve(ctx context.Context, studyUID, seriesUID, instanceUID 
 // back empty, each with the BulkDataURI the server gave it in its
 // element's BulkDataURI field.
 func (c *Client) RetrieveMetadata(ctx context.Context, studyUID, seriesUID, instanceUID string) ([]*dataset.Dataset, error) {
-	objects, err := c.RetrieveMetadataJSON(ctx, studyUID, seriesUID, instanceUID)
+	response, _, err := c.metadataResponse(ctx, studyUID, seriesUID, instanceUID, c.metadataAccept())
 	if err != nil {
 		return nil, err
 	}
-	return jsonToDatasets(objects)
+	return c.datasets(response)
+}
+
+// metadataResponse asks for the metadata of a study, a series or an
+// instance, and returns the response to read and the URL it came from.
+func (c *Client) metadataResponse(ctx context.Context, studyUID, seriesUID, instanceUID, accept string) (*http.Response, *url.URL, error) {
+	segments, err := instancePath(studyUID, seriesUID, instanceUID)
+	if err != nil {
+		return nil, nil, err
+	}
+	u := c.resource(append(segments, "metadata")...)
+	response, err := c.do(ctx, http.MethodGet, u, accept, "", nil, http.StatusOK, http.StatusNoContent)
+	if err != nil {
+		return nil, nil, err
+	}
+	return response, u, nil
 }
 
 // RetrieveMetadataJSON is RetrieveMetadata without the parsing: one DICOM
@@ -326,12 +342,7 @@ func (c *Client) RetrieveMetadata(ctx context.Context, studyUID, seriesUID, inst
 // stores the metadata has the server's document, not this library's
 // rendering of it.
 func (c *Client) RetrieveMetadataJSON(ctx context.Context, studyUID, seriesUID, instanceUID string) ([]json.RawMessage, error) {
-	segments, err := instancePath(studyUID, seriesUID, instanceUID)
-	if err != nil {
-		return nil, err
-	}
-	response, err := c.do(ctx, http.MethodGet, c.resource(append(segments, "metadata")...), jsonMedia, "", nil,
-		http.StatusOK, http.StatusNoContent)
+	response, _, err := c.metadataResponse(ctx, studyUID, seriesUID, instanceUID, jsonMedia)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,6 +37,8 @@ type Client struct {
 	header      http.Header
 	maxResponse int64
 	transfer    string
+	// xml asks for the Native DICOM Model where DICOM JSON is the default.
+	xml bool
 }
 
 // Option configures a Client.
@@ -86,6 +90,30 @@ func WithRetrieveTransferSyntax(uid string) Option {
 			client.transfer = uid
 		}
 	}
+}
+
+// MetadataEncoding is the form a Client asks for data sets in: search
+// results, metadata, and the account of a store.
+type MetadataEncoding int
+
+const (
+	// EncodingJSON is the DICOM JSON Model (PS3.18 Annex F), the default.
+	EncodingJSON MetadataEncoding = iota
+	// EncodingXML is the Native DICOM Model (PS3.19 Annex A), which every
+	// origin server is required to offer: a search or metadata comes as
+	// multipart/related; type="application/dicom+xml", a part a data set,
+	// and a store's account as one application/dicom+xml document.
+	EncodingXML
+)
+
+// WithMetadataEncoding chooses the form searches (SearchFor*, SearchEach),
+// metadata (RetrieveMetadata, RetrieveMetadataWithBulkData) and stores
+// (Store*) ask for their data sets in. DICOM JSON is still accepted beside
+// XML, ranked lower, and an answer is read in whichever form it comes, so
+// the results are the same data sets either way. RetrieveMetadataJSON asks
+// for JSON whatever this says.
+func WithMetadataEncoding(encoding MetadataEncoding) Option {
+	return func(client *Client) { client.xml = encoding == EncodingXML }
 }
 
 // NewClient returns a client for the DICOMweb service at baseURL, such as
@@ -260,6 +288,108 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
 	b.left -= int64(n)
 	return n, err
+}
+
+// metadataAccept is the Accept of a request for data sets in many parts:
+// a search or metadata.
+func (c *Client) metadataAccept() string {
+	if c.xml {
+		return `multipart/related; type="` + mediaDICOMXML + `", ` + mediaDICOMJSON + ";q=0.5"
+	}
+	return jsonMedia
+}
+
+// storeAccept is the Accept of a store, whose account is one data set.
+func (c *Client) storeAccept() string {
+	if c.xml {
+		return mediaDICOMXML + ", " + mediaDICOMJSON + ";q=0.5"
+	}
+	return jsonMedia
+}
+
+// xmlParts reports whether a response is multipart/related; type=
+// "application/dicom+xml", and its boundary.
+func xmlParts(response *http.Response) (string, bool) {
+	media, params, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || media != "multipart/related" || !strings.EqualFold(params["type"], mediaDICOMXML) {
+		return "", false
+	}
+	return params["boundary"], params["boundary"] != ""
+}
+
+// eachXMLPart reads a multipart/related body part by part, each whole,
+// and hands each to fn with its index. maxPart, when positive, bounds each
+// part: one longer is a *MatchTooLargeError.
+func eachXMLPart(body io.Reader, boundary string, maxPart int64, fn func(index int, data []byte) error) error {
+	reader := multipart.NewReader(body, boundary)
+	for index := 0; ; index++ {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("dicomweb: reading the response: %w", err)
+		}
+		var source io.Reader = part
+		if maxPart > 0 {
+			source = io.LimitReader(part, maxPart+1)
+		}
+		data, err := io.ReadAll(source)
+		if err != nil {
+			if errors.Is(err, ErrResponseTooLarge) {
+				return err
+			}
+			return fmt.Errorf("dicomweb: reading the response: %w", err)
+		}
+		if maxPart > 0 && int64(len(data)) > maxPart {
+			return &MatchTooLargeError{Index: index, Limit: maxPart}
+		}
+		if err := fn(index, data); err != nil {
+			return err
+		}
+	}
+}
+
+// xmlDataset parses one Native DICOM Model document, the indexth result.
+func xmlDataset(index int, data []byte) (*dataset.Dataset, error) {
+	ds := dataset.NewDataset()
+	if err := ds.FromDICOMXML(data); err != nil {
+		return nil, fmt.Errorf("dicomweb: result %d: %w", index, err)
+	}
+	return ds, nil
+}
+
+// datasets reads an answer of data sets in whichever form the server sent
+// it, DICOM JSON or the Native DICOM Model, and closes it.
+func (c *Client) datasets(response *http.Response) ([]*dataset.Dataset, error) {
+	boundary, isXML := xmlParts(response)
+	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	switch {
+	case response.StatusCode == http.StatusNoContent:
+	case isXML:
+		defer func() { _ = response.Body.Close() }()
+		var out []*dataset.Dataset
+		err := eachXMLPart(c.limited(response.Body), boundary, 0, func(index int, data []byte) error {
+			ds, err := xmlDataset(index, data)
+			if err == nil {
+				out = append(out, ds)
+			}
+			return err
+		})
+		return out, err
+	case media == mediaDICOMXML:
+		defer func() { _ = response.Body.Close() }()
+		data, err := io.ReadAll(c.limited(response.Body))
+		if err != nil {
+			return nil, fmt.Errorf("dicomweb: reading the response: %w", err)
+		}
+		ds, err := xmlDataset(0, data)
+		if err != nil {
+			return nil, err
+		}
+		return []*dataset.Dataset{ds}, nil
+	}
+	return c.jsonDatasets(response)
 }
 
 // jsonDatasets reads a DICOM JSON response: an array of data sets, or a

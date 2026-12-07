@@ -80,16 +80,25 @@ goroutines when its `Backend` is. Every response carries
 
 | Method and path | Service | Answers |
 |---|---|---|
-| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON; 204 when nothing matches |
+| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON, or [XML](#json-and-xml); 204 when nothing matches |
 | `GET /studies/{study}/series`, `.../series/{series}/instances`, `/studies/{study}/instances` | QIDO-RS | the same, within a study or series |
 | `GET /studies/{study}[/series/{series}[/instances/{instance}]]` | WADO-RS | `multipart/related; type="application/dicom"` |
-| `GET` any of those with `/metadata` | WADO-RS | DICOM JSON, with a BulkDataURI for each value left out |
+| `GET` any of those with `/metadata` | WADO-RS | DICOM JSON or [XML](#json-and-xml), with a BulkDataURI for each value left out |
 | `GET .../instances/{instance}/frames/{list}` | WADO-RS | one part per frame |
 | `GET .../instances/{instance}/bulkdata/{tag}` | WADO-RS | one value, `application/octet-stream` |
 | `GET` a study, series or instance with `/bulkdata` | WADO-RS | every bulk value, one part each |
 | `GET` an instance or its frames with `/rendered` or `/thumbnail` | WADO-RS | `image/jpeg` (default) or `image/png` |
 | `GET /studies/{study}/thumbnail`, `.../series/{series}/thumbnail` | WADO-RS | the first image's first frame |
 | `POST /studies`, `POST /studies/{study}` | STOW-RS | 200 all kept, 202 some, 409 none |
+| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
+| `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), XML, or the file as `application/dicom`; 404 for an instance of another category |
+| `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
+
+`{npi-name}` is `color-palettes`, `defined-procedure-protocols`,
+`hanging-protocols`, `implant-templates`, `inventories` or
+`protocol-approvals` (PS3.18 Table 12.1.1-1). Search and retrieve need a
+backend that is a `NonPatientBackend` (`*dcmstore.Store` is); another
+answers them with 404.
 
 These are real answers from `qrscp -web`, using `curl` on one instance's
 resources:
@@ -125,8 +134,22 @@ its `accept` parameter:
 | a lossy syntax it is not already in | refused, 406 |
 
 A lossy copy is a new instance, which needs a new SOP Instance UID. A
-retrieve does not assign one. A study request leaves out each instance that
-cannot be sent: 206 if some are sent, 406 if none are.
+retrieve does not assign one.
+
+Every media type the request lists is tried, highest `q` first and the more
+specific first among equal `q` (RFC 9110 12.5.1), and each instance is sent
+in the first it can be given in. So with
+
+```text
+Accept: multipart/related; type="application/dicom"; transfer-syntax=1.2.840.10008.1.2.4.50;q=0.9,
+        multipart/related; type="application/dicom"; transfer-syntax=1.2.840.10008.1.2.1;q=0.5
+```
+
+a study of one JPEG Baseline image and one uncompressed image comes back
+whole: the first as stored, the second in Explicit VR Little Endian, each
+part with its own `transfer-syntax`. An instance that fits no entry is left
+out: 206 if others are sent, 406 if none are. The same ranking chooses
+between DICOM JSON and plain JSON, and among the forms of frames.
 
 > [!NOTE]
 > Frames work differently. A frame asked for in a lossy type, such as
@@ -157,6 +180,24 @@ if errors.As(err, &refused) {
 ```
 
 `ParseRender` and `Render.Picture` do the same for rendered pictures.
+
+## JSON and XML
+
+Search results, metadata and the account of a store are DICOM JSON unless
+the request ranks something else higher:
+
+| The request accepts | The answer is |
+|---|---|
+| nothing said, `*/*`, `application/*` or `application/dicom+json` | DICOM JSON |
+| `application/json` ranked above DICOM JSON | the same JSON, labeled `application/json` |
+| `multipart/related; type="application/dicom+xml"`, or `application/dicom+xml` | the Native DICOM Model (PS3.19 Annex A) |
+
+In XML a search or metadata is `multipart/related; type="application/dicom+xml"`,
+one document a data set (PS3.18 10.4.3, 10.6.3), and the account of a store
+is one `application/dicom+xml` document, as dcm4che's `stowrs` asks for it.
+A value metadata leaves out is a `BulkData uri` in XML where it is a
+`BulkDataURI` in JSON, at the same address. Each document is made whole
+before it is sent, so metadata holds one instance in memory at a time.
 
 ## Writing a Backend
 
@@ -288,8 +329,8 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 
 ## Limits and gotchas
 
-- **No XML, no UPS-RS, no capabilities service.** STOW with metadata and
-  separate bulk data gets 415.
+- **No UPS-RS, no capabilities service.** STOW with metadata and separate
+  bulk data gets 415.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with

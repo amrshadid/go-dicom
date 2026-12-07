@@ -95,7 +95,7 @@ func TestDcmtkSeesTheChosenRefusal(t *testing.T) {
 // with the result, source and reason the admission function chose, names each
 // as the standard does, and establishes no association.
 func TestPynetdicomSeesTheChosenRefusal(t *testing.T) {
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "associate.py")
 	if err := os.WriteFile(script, []byte(`
 import sys
@@ -117,7 +117,7 @@ rj = seen[0]
 # came of it. Its own is_rejected flag is not: on a loaded machine pynetdicom
 # 2.1 was seen to hold the A-ASSOCIATE-RJ and leave that flag False for good,
 # about once in sixty runs, which is between its DUL and ACSE threads and
-# nothing this SCP sends decides (#430).
+# nothing this SCP sends decides (#430; pynetdicom #1104, fixed after 3.0.4).
 print("established=%s result=%d source=%d reason=%d" % (assoc.is_established, rj.result, rj.source, rj.reason_diagnostic))
 print("%s|%s|%s" % (rj.result_str, rj.source_str, rj.reason_str))
 `), 0o600); err != nil {
@@ -126,7 +126,7 @@ print("%s|%s|%s" % (rj.result_str, rj.source_str, rj.reason_str))
 
 	for _, c := range refusalsForPeers {
 		host, port := refusingServer(t, c.rejection)
-		out, err := exec.Command("python3", script, host, port).CombinedOutput()
+		out, err := exec.Command(python, script, host, port).CombinedOutput()
 		if err != nil {
 			t.Fatalf("pynetdicom: %v\n%s", err, out)
 		}

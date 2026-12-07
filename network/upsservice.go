@@ -100,8 +100,12 @@ func (s *UPSService) onEventReportError() func(context.Context, *UPSSubscription
 	return s.OnEventReportError
 }
 
-// Create creates the step uid with attrs, which carry its Procedure Step
-// State (SCHEDULED, or IN PROGRESS with the Transaction UID that claims it).
+// Create creates the step uid with attrs, whose Procedure Step State must be
+// SCHEDULED: any other state fails with StatusUPSStateWasNotScheduled (C309),
+// as PS3.4 CC.2.5.3 and Table CC.2.5-4 require. A step to be claimed at once
+// is created and then claimed with ChangeState. An SCP that creates a step of
+// its own in another state (CC.2.5.3 allows it to create steps from its own
+// logic) writes it to its UPSStore directly.
 func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Dataset) (uint16, error) {
 	if s.store() == nil {
 		return StatusProcessingFailure, nil
@@ -110,15 +114,11 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 		return StatusMissingAttribute, nil
 	}
 
-	state := UPSState(textValue(attrs, tagProcedureStepState))
-	switch state {
-	case UPSScheduled, UPSInProgress:
-		// Both are allowed at creation: a step may be scheduled for someone else
-		// or claimed immediately by its creator.
+	switch UPSState(textValue(attrs, tagProcedureStepState)) {
+	case UPSScheduled:
 	case "":
 		return StatusMissingAttribute, nil
 	default:
-		// A step cannot be created already finished.
 		return StatusUPSStateWasNotScheduled, nil
 	}
 
@@ -130,18 +130,9 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 
 	step := &UPSStep{
 		SOPInstanceUID: uid,
-		State:          state,
+		State:          UPSScheduled,
 		Attributes:     attrs,
 	}
-	// A step created IN PROGRESS is already claimed, so it must carry the
-	// Transaction UID that claims it.
-	if state == UPSInProgress {
-		step.TransactionUID = textValue(attrs, tagTransactionUID)
-		if step.TransactionUID == "" {
-			return StatusUPSTransactionUIDMissing, nil
-		}
-	}
-
 	if err := s.store().CreateUPS(ctx, step); err != nil {
 		return 0, err
 	}
@@ -167,7 +158,7 @@ func (s *UPSService) Get(ctx context.Context, uid string, tags []tag.Tag) (*data
 	}
 	if _, ok := selected.Get(tagTransactionUID); ok {
 		// The SCP shall not return the Transaction UID, the lock (PS3.4
-		// CC.2.7.3). A step created IN PROGRESS has it among its attributes;
+		// CC.2.7.3). A creator may have sent one among the attributes;
 		// the store's copy is left as it is.
 		selected = selected.Clone()
 		selected.Remove(tagTransactionUID)
@@ -175,13 +166,15 @@ func (s *UPSService) Get(ctx context.Context, uid string, tags []tag.Tag) (*data
 	return selected, StatusSuccess, nil
 }
 
-// Update sets attrs on step uid.
+// Update sets attrs on step uid (PS3.4 CC.2.6.3).
 //
-// Only while it is IN PROGRESS, and only for whoever holds its Transaction
-// UID, txUID. The state itself is not settable here: that is what
-// ChangeState is for, and allowing both would leave two ways to make the
-// same transition with different rules attached. A Transaction UID in attrs
-// is not stored.
+// A SCHEDULED step is set with no Transaction UID (CC.2.6.2); one given
+// anyway is not refused, and is not looked at. An IN PROGRESS step is set
+// only by whoever holds its Transaction UID, txUID. A COMPLETED or CANCELED
+// step is not set at all. The state itself is not settable here: that is
+// what ChangeState is for, and allowing both would leave two ways to make
+// the same transition with different rules attached. A Transaction UID in
+// attrs is not stored.
 func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *dataset.Dataset) (uint16, error) {
 	if s.store() == nil {
 		return StatusProcessingFailure, nil
@@ -201,13 +194,10 @@ func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *datas
 	if step.State.IsFinal() {
 		return StatusUPSNotUpdatable, nil
 	}
-	if step.State != UPSInProgress {
-		return StatusUPSNotInProgress, nil
-	}
 	if textValue(attrs, tagProcedureStepState) != "" {
 		return StatusUPSMayOnlyBeScheduledByCreate, nil
 	}
-	if txUID != step.TransactionUID {
+	if step.State == UPSInProgress && txUID != step.TransactionUID {
 		return StatusUPSTransactionUIDMissing, nil
 	}
 

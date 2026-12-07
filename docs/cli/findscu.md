@@ -120,8 +120,20 @@ go-dicom findscu -aec QRSCP -sop-class 1.2.840.10008.5.1.4.1.2.1.1 pacs:11112
 
 By default the command uses whichever of Patient Root, Study Root,
 Patient/Study Only or Modality Worklist the peer accepts. `-sop-class` names
-one, and is the only way to reach a model outside that set, such as Hanging
-Protocol.
+one by UID, and `-model` by name:
+
+```bash
+go-dicom findscu -aec QRSCP -model hanging-protocol -key 0072,0002=CHEST* -key 0008,0018 pacs:11112
+```
+
+`-model` takes `patient`, `study`, `patient-study-only`, `worklist`,
+`ups-pull`, `ups-watch`, `ups-query`, `hanging-protocol`, `color-palette`,
+`generic-implant-template`, `implant-assembly-template`,
+`implant-template-group`, `defined-procedure-protocol` and
+`protocol-approval`. The non-patient and UPS models have no Query/Retrieve
+Level and none of the patient keys, so name what to match and return with
+`-key`. `composite-instance-root` and `without-bulk-data` have no C-FIND:
+they are retrieval models, for [getscu](getscu.md) and [movescu](movescu.md).
 
 ## Notes
 

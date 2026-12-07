@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -75,6 +73,16 @@ type Backend interface {
 //
 //	POST /studies
 //	POST /studies/{study}
+//
+// and, over a NonPatientBackend, the Non-Patient Instance service (PS3.18
+// 12): search, retrieve and store of hanging protocols, color palettes,
+// implant templates, defined procedure protocols, protocol approvals and
+// inventories:
+//
+//	GET /{npi-name}
+//	GET /{npi-name}/{uid}
+//	POST /{npi-name}
+//	POST /{npi-name}/{uid}
 //
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
@@ -146,6 +154,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.nonPatient(w, r, category, instance)
+		return
+	}
 	retrieved, isRetrieve, err := retrieveTargetOf(r.URL.Path)
 	var searched searchTarget
 	if !isRetrieve {
@@ -161,7 +177,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(isRetrieve && retrieved.series == "" && !retrieved.metadata && retrieved.render == "" && !retrieved.allBulk)
 	switch {
 	case r.Method == http.MethodPost && storesTo:
-		s.store(w, r, retrieved.study)
+		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
 		allow := http.MethodGet
 		if storesTo {
@@ -248,41 +264,3 @@ const (
 	mediaDICOMJSON = "application/dicom+json"
 	mediaJSON      = "application/json"
 )
-
-// jsonContentType chooses the media type of a JSON answer from what the
-// request accepts: DICOM JSON, or plain JSON when that is all it takes.
-// A request with no Accept takes anything (RFC 9110 12.5.1). The accept
-// query parameter stands in for the header where a client cannot set one
-// (PS3.18 8.3.3.1).
-func jsonContentType(r *http.Request) (string, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
-	if strings.TrimSpace(accept) == "" {
-		return mediaDICOMJSON, nil
-	}
-
-	plain := false
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		// q=0 names a type the client will not take.
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		switch media {
-		case mediaDICOMJSON, "application/*", "*/*":
-			return mediaDICOMJSON, nil
-		case mediaJSON:
-			plain = true
-		}
-	}
-	if plain {
-		return mediaJSON, nil
-	}
-	return "", refuse(http.StatusNotAcceptable,
-		"search results are %s; the request accepts %q", mediaDICOMJSON, accept)
-}

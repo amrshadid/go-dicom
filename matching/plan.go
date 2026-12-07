@@ -49,7 +49,7 @@ func Plan(identifier *dataset.Dataset, m QueryModel, op Operation) (Hierarchy, e
 		}
 	}
 	if depth < 0 {
-		return h, refuse(hierQueryRetrieveLevel, "the level %s is not one of the %s model, which has %s",
+		return h, refuse(QueryRetrieveLevel, "the level %s is not one of the %s model, which has %s",
 			level, m.Model, levelNames(m.Model))
 	}
 	if !m.Relational {

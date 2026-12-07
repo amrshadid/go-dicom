@@ -149,12 +149,15 @@ func relational(t tag.Tag, format string, args ...any) error {
 	return &RelationalQueryError{Message: fmt.Sprintf(format, args...), Tag: t}
 }
 
+// QueryRetrieveLevel is the tag of Query/Retrieve Level (0008,0052), which
+// names the level of a query in the models that have levels.
+const QueryRetrieveLevel tag.Tag = 0x00080052
+
 var (
-	hierQueryRetrieveLevel = tag.New(0x0008, 0x0052)
-	hierPatientID          = tag.New(0x0010, 0x0020)
-	hierStudyInstanceUID   = tag.New(0x0020, 0x000D)
-	hierSeriesInstanceUID  = tag.New(0x0020, 0x000E)
-	hierSOPInstanceUID     = tag.New(0x0008, 0x0018)
+	hierPatientID         = tag.New(0x0010, 0x0020)
+	hierStudyInstanceUID  = tag.New(0x0020, 0x000D)
+	hierSeriesInstanceUID = tag.New(0x0020, 0x000E)
+	hierSOPInstanceUID    = tag.New(0x0008, 0x0018)
 )
 
 // levelsOf are the levels of a model, outermost first.
@@ -253,9 +256,9 @@ var levelAttributeOrder = func() []tag.Tag {
 // (0008,0052): one of PATIENT, STUDY, SERIES or IMAGE, as any model has it.
 // An identifier with none, or with another, is an error.
 func QueryLevel(query *dataset.Dataset) (Level, error) {
-	value := strings.ToUpper(strings.TrimSpace(textOf(query, hierQueryRetrieveLevel)))
+	value := strings.ToUpper(strings.TrimSpace(textOf(query, QueryRetrieveLevel)))
 	if value == "" {
-		return "", refuse(hierQueryRetrieveLevel, "the query has no QueryRetrieveLevel (0008,0052), "+
+		return "", refuse(QueryRetrieveLevel, "the query has no QueryRetrieveLevel (0008,0052), "+
 			"so there is no way to tell what it is asking for")
 	}
 	level := Level(value)
@@ -264,7 +267,7 @@ func QueryLevel(query *dataset.Dataset) (Level, error) {
 			return level, nil
 		}
 	}
-	return "", refuse(hierQueryRetrieveLevel, "QueryRetrieveLevel %q is not one of PATIENT, STUDY, SERIES or IMAGE", value)
+	return "", refuse(QueryRetrieveLevel, "QueryRetrieveLevel %q is not one of PATIENT, STUDY, SERIES or IMAGE", value)
 }
 
 // CheckHierarchy reads the level of an identifier and checks it against the
@@ -319,9 +322,9 @@ func CheckHierarchyWith(identifier *dataset.Dataset, model Model, operation Oper
 	if depth < 0 {
 		const format = "the level %s is not one of the %s model, which has %s"
 		if lenient {
-			return h, relational(hierQueryRetrieveLevel, format, level, model, levelNames(model))
+			return h, relational(QueryRetrieveLevel, format, level, model, levelNames(model))
 		}
-		return h, refuse(hierQueryRetrieveLevel, format, level, model, levelNames(model))
+		return h, refuse(QueryRetrieveLevel, format, level, model, levelNames(model))
 	}
 
 	for _, l := range levels[:depth] {

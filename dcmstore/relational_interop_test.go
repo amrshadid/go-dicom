@@ -35,7 +35,7 @@ func archive(t *testing.T, ctx context.Context, store *dcmstore.Store, moves map
 // in one byte, and a SERIES query with only PatientName=DOE* returns every
 // series of DOE's study.
 func TestRelationalQueryWithPynetdicom(t *testing.T) {
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	server := archive(t, ctx, negotiatedStore(t), nil)
@@ -72,7 +72,7 @@ assoc.release()
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(ctx, "python3", script, server.Addr()).CombinedOutput()
+	out, err := exec.CommandContext(ctx, python, script, server.Addr()).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pynetdicom: %v\n%s", err, out)
 	}

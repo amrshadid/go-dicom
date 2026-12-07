@@ -27,6 +27,7 @@ type FindSCUCommand struct {
 	patientID   string
 	patientName string
 	sopClass    string
+	model       string
 	keys        queryKeys
 
 	// worklist queries Modality Worklist with its own keys; modality, date
@@ -70,6 +71,8 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 			"Patient/Study Only or Modality Worklist the peer accepted). Naming one is the "+
 			"only way to reach a model outside that set, such as Hanging Protocol or "+
 			"Relevant Patient Information")
+	fs.StringVar(&c.model, "model", "", "Information model to query, by name, in place of -sop-class: "+
+		modelNames(findClass)+". Composite Instance Root and Without Bulk Data have no C-FIND (movescu, getscu)")
 	fs.Var(&c.keys, "key",
 		"Additional query key as GGGG,EEEE[=value], repeatable. An empty value requests the "+
 			"attribute without matching on it")
@@ -105,6 +108,17 @@ func (c *FindSCUCommand) Execute(args []string) error {
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: findscu [options] host:port")
+	}
+
+	if c.model != "" {
+		if c.sopClass != "" {
+			return fmt.Errorf("-model and -sop-class both name the model; pass one")
+		}
+		m, err := lookupModel(c.model, findClass, "C-FIND")
+		if err != nil {
+			return err
+		}
+		c.sopClass = m.find
 	}
 
 	// Naming Modality Worklist by its UID is a worklist query too. It used to

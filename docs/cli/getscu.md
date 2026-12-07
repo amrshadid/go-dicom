@@ -54,6 +54,28 @@ go-dicom getscu -aec QRSCP -level SERIES -study 1.3.6.1.4.1.5962.1.2.4.200408261
 
 At `SERIES` level give both `-study` and `-series`.
 
+### Another model, or some frames
+
+```bash
+go-dicom getscu -aec QRSCP -model hanging-protocol -instance 1.2.3.4 -output retrieved pacs:11112
+go-dicom getscu -aec QRSCP -model composite-instance-root -instance 1.2.3.5 -frames 2,5 -output retrieved pacs:11112
+go-dicom getscu -aec QRSCP -model without-bulk-data -instance 1.2.3.6 -output retrieved pacs:11112
+```
+
+`-model` retrieves on a model by name, in place of the first of Patient
+Root, Study Root and Patient/Study Only the peer accepts: those three
+(`patient`, `study`, `patient-study-only`, with `-level`, `-study` and
+`-series` as usual), the non-patient models (`hanging-protocol`,
+`color-palette`, `generic-implant-template`, `implant-assembly-template`,
+`implant-template-group`, `defined-procedure-protocol`,
+`protocol-approval`), `composite-instance-root` and `without-bulk-data`.
+All but the first three name instances by SOP Instance UID: `-instance`,
+several separated by commas. With `composite-instance-root`, `-frames`
+asks for those frames of one multi-frame image, and the archive sends a new
+instance holding them (PS3.4 Annex Y), with a new SOP Instance UID.
+`without-bulk-data` gets the instances without their Pixel Data and other
+bulk data (Annex Z).
+
 ### Nothing matched
 
 ```bash

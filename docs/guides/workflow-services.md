@@ -125,12 +125,14 @@ JSON object added on top; `-complete` takes `-series`, `-protocol` and
 ## Unified Procedure Step
 
 A UPS is a work item any performer can claim. Claiming it takes a lock, the
-Transaction UID, which every later change must present.
+Transaction UID, which every later change must present. A step is created
+SCHEDULED; an N-CREATE in any other state fails with C309 (PS3.4 CC.2.5.3).
+A SCHEDULED step may be updated by N-SET with no Transaction UID (one sent
+anyway is not refused); an IN PROGRESS step only with its own.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Scheduled: N-CREATE
-    [*] --> InProgress: N-CREATE (with a Transaction UID)
     Scheduled --> InProgress: N-ACTION change state (Transaction UID)
     InProgress --> Completed: N-ACTION (same Transaction UID)
     InProgress --> Canceled: N-ACTION (same Transaction UID)

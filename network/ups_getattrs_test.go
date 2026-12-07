@@ -53,14 +53,14 @@ func TestUPSGetReturnsOnlyTheAttributesAsked(t *testing.T) {
 
 // TestUPSGetNeverReturnsTheTransactionUID: the SCP shall not return the
 // Transaction UID (PS3.4 CC.2.7.3), neither in an N-GET of every attribute
-// of a step created IN PROGRESS with one, nor when it is asked for; and the
-// stored step keeps it.
+// of a step whose creator sent one (Table CC.2.5-3 says it is to be empty),
+// nor when it is asked for; and the stored step is left as it was.
 func TestUPSGetNeverReturnsTheTransactionUID(t *testing.T) {
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	h := &network.UPSHandler{Store: store}
 	ctx := context.Background()
 	txTag := tag.New(0x0008, 0x1195)
-	created := jsonDataset(t, `{"00741000": {"vr": "CS", "Value": ["IN PROGRESS"]},
+	created := jsonDataset(t, `{"00741000": {"vr": "CS", "Value": ["SCHEDULED"]},
 		"00081195": {"vr": "UI", "Value": ["`+upsTx+`"]}, "00080060": {"vr": "CS", "Value": ["CT"]}}`)
 	if rsp, err := h.HandleNCreate(ctx, &network.NCreateRequest{AffectedSOPInstance: upsInstance, DataSet: created}); err != nil || rsp.Status != network.StatusSuccess {
 		t.Fatalf("N-CREATE: %+v, %v", rsp, err)
@@ -78,9 +78,6 @@ func TestUPSGetNeverReturnsTheTransactionUID(t *testing.T) {
 		}
 	}
 	step, _, _ := store.FindUPS(ctx, upsInstance)
-	if step.TransactionUID != upsTx {
-		t.Errorf("the stored step's Transaction UID is %q", step.TransactionUID)
-	}
 	if _, ok := step.Attributes.Get(txTag); !ok {
 		t.Error("answering the N-GET changed the stored step")
 	}
