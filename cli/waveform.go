@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/sr"
 	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
@@ -25,7 +26,9 @@ type WaveformCommand struct {
 	asJSON bool
 	csv    string
 	raw    bool
-	help   bool
+	// annotations is a Waveform Annotation SR to list against the file.
+	annotations string
+	help        bool
 	// out is where the listing goes; nil means standard output.
 	out io.Writer
 }
@@ -45,6 +48,7 @@ func (wc *WaveformCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&wc.asJSON, "json", false, "Print the groups and channels as JSON")
 	fs.StringVar(&wc.csv, "csv", "", "Write the samples of this multiplex group (its index, counted from 0) as CSV")
 	fs.BoolVar(&wc.raw, "raw", false, "With -csv: the values as stored, not in physical units")
+	fs.StringVar(&wc.annotations, "annotations", "", "List the annotations of this Waveform Annotation SR file that refer to the waveform")
 }
 
 // Execute runs the waveform command.
@@ -71,6 +75,9 @@ func (wc *WaveformCommand) Execute(args []string) error {
 	if wc.asJSON && csvGiven {
 		return fmt.Errorf("waveform: -json and -csv are two outputs; give one")
 	}
+	if wc.annotations != "" && csvGiven {
+		return fmt.Errorf("waveform: -annotations is for the listing, not for -csv")
+	}
 
 	path := positional[0]
 	df, _, err := readForRewrite("waveform", path)
@@ -94,6 +101,18 @@ func (wc *WaveformCommand) Execute(args []string) error {
 		return writeWaveformCSV(out, groups[index], wc.raw)
 	}
 	doc := newWaveformDocument(path, datasetText(ds, sopClassUIDTag), groups)
+	if wc.annotations != "" {
+		_, reportDS, err := readForRewrite("waveform", wc.annotations)
+		if err != nil {
+			return err
+		}
+		resolved, err := sr.ResolveWaveformAnnotations(reportDS, ds)
+		if err != nil {
+			return fmt.Errorf("waveform: %s: %w", wc.annotations, err)
+		}
+		doc.Annotations = newWaveformAnnotations(resolved)
+		doc.annotationFile = wc.annotations
+	}
 	if wc.asJSON {
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
@@ -111,6 +130,63 @@ type waveformDocument struct {
 	SOPClassUID   string          `json:"sopClassUID,omitempty"`
 	SOPClassName  string          `json:"sopClassName,omitempty"`
 	Groups        []waveformGroup `json:"groups"`
+	// Annotations are those of the SR given with -annotations that refer to
+	// this instance, resolved to channel and time; absent without the flag.
+	Annotations    []waveformAnnotation `json:"annotations,omitempty"`
+	annotationFile string
+}
+
+// waveformAnnotation is one annotation of a Waveform Annotation SR, resolved
+// against the waveform's groups (sr.ResolveWaveformAnnotations).
+type waveformAnnotation struct {
+	// Group is the Waveform Annotation Group Number the SR gives.
+	Group *int `json:"group,omitempty"`
+	// Concept is what is annotated (the item's concept name), Value its coded
+	// value, Text a note, Numeric a measurement and Units its unit.
+	Concept       *srCode  `json:"concept,omitempty"`
+	Value         *srCode  `json:"value,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	Numeric       *float64 `json:"numeric,omitempty"`
+	Units         *srCode  `json:"units,omitempty"`
+	TemporalRange string   `json:"temporalRange,omitempty"`
+	// DateTimes are the instants given as absolute date and time, which are
+	// not resolved to samples.
+	DateTimes []string                    `json:"dateTimes,omitempty"`
+	Channels  []waveformAnnotationChannel `json:"channels"`
+}
+
+// waveformAnnotationChannel is a channel an annotation applies to. Group and
+// Channel count from 1, as the SR does; Samples (from 1) and Seconds (after
+// the start of the group's data) are absent for an annotation of the whole
+// channel.
+type waveformAnnotationChannel struct {
+	Group   int       `json:"group"`
+	Channel int       `json:"channel"`
+	Label   string    `json:"label,omitempty"`
+	Samples []int     `json:"samples,omitempty"`
+	Seconds []float64 `json:"seconds,omitempty"`
+}
+
+// newWaveformAnnotations is the JSON form of resolved annotations.
+func newWaveformAnnotations(resolved []waveforms.ResolvedAnnotation) []waveformAnnotation {
+	out := make([]waveformAnnotation, 0, len(resolved))
+	for _, r := range resolved {
+		a := r.Annotation
+		wa := waveformAnnotation{
+			Group: a.GroupNumber, Text: a.Text, Numeric: a.Numeric, TemporalRange: a.TemporalRange,
+			DateTimes: a.DateTimes, Channels: []waveformAnnotationChannel{},
+		}
+		wa.Concept = convertSRCode(a.ConceptName)
+		wa.Value = convertSRCode(a.Concept)
+		wa.Units = convertSRCode(a.Units)
+		for _, c := range r.Channels {
+			wa.Channels = append(wa.Channels, waveformAnnotationChannel{
+				Group: c.Group, Channel: c.Channel, Label: c.Label, Samples: c.Samples, Seconds: c.Seconds,
+			})
+		}
+		out = append(out, wa)
+	}
+	return out
 }
 
 // waveformGroup is one multiplex group.
@@ -233,6 +309,59 @@ func (d *waveformDocument) writeText(out io.Writer) {
 			_, _ = fmt.Fprintf(out, "  Channel %d: %s\n", i, waveformChannelLine(c))
 		}
 	}
+	if d.annotationFile != "" {
+		_, _ = fmt.Fprintf(out, "\n%d annotation(s) in %s that refer to this waveform\n", len(d.Annotations), d.annotationFile)
+		for i, a := range d.Annotations {
+			_, _ = fmt.Fprintf(out, "  %d. %s\n", i+1, waveformAnnotationLine(a))
+			for _, c := range a.Channels {
+				_, _ = fmt.Fprintf(out, "     %s\n", waveformAnnotationChannelLine(c))
+			}
+		}
+	}
+}
+
+// waveformAnnotationLine is what an annotation says on one line: its concept,
+// then its value (a code, a number with its unit, or a note), then its group.
+func waveformAnnotationLine(a waveformAnnotation) string {
+	line := "-"
+	if a.Concept != nil {
+		line = orDash(a.Concept.Meaning)
+	}
+	switch {
+	case a.Value != nil:
+		line += ": " + codeText(a.Value)
+	case a.Numeric != nil:
+		line += ": value " + formatFloat(*a.Numeric)
+		if a.Units != nil && a.Units.Value != "1" {
+			line += " " + a.Units.Value
+		}
+	case a.Text != "":
+		line += ": " + a.Text
+	}
+	if a.Group != nil {
+		line += fmt.Sprintf(" (group %d)", *a.Group)
+	}
+	return line
+}
+
+// waveformAnnotationChannelLine is a channel an annotation applies to and the
+// instants it marks there: two instants as a range, others as a list.
+func waveformAnnotationChannelLine(c waveformAnnotationChannel) string {
+	line := fmt.Sprintf("%s (group %d channel %d): ", orDash(c.Label), c.Group, c.Channel)
+	if len(c.Samples) == 0 {
+		return line + "whole recording"
+	}
+	samples, times := make([]string, len(c.Samples)), make([]string, len(c.Seconds))
+	for i, v := range c.Samples {
+		samples[i] = strconv.Itoa(v)
+	}
+	for i, v := range c.Seconds {
+		times[i] = formatFloat(v)
+	}
+	if len(samples) == 2 {
+		return line + fmt.Sprintf("samples %s to %s, %s s to %s s", samples[0], samples[1], times[0], times[1])
+	}
+	return line + fmt.Sprintf("samples %s, %s s", strings.Join(samples, ", "), strings.Join(times, ", "))
 }
 
 // waveformChannelLine is one channel on one line: the label, what it
@@ -374,10 +503,17 @@ OPTIONS:
                  the Waveform Padding Value is an empty cell.
   -raw           With -csv: the values as stored. A mu-law or A-law sample is
                  the linear value its code stands for.
+  -annotations <sr file>
+                 Also list the annotations of a Waveform Annotation SR (PS3.3
+                 A.35.23) that refer to this waveform: each with its concept
+                 and value, the channels it applies to by label, and the
+                 samples and seconds it marks. With -json they are the
+                 "annotations" field.
   -h, -help      Show this help message
 
 EXAMPLES:
   go-dicom waveform ecg.dcm
+  go-dicom waveform -annotations review.dcm ecg.dcm
   go-dicom waveform -json ecg.dcm
   go-dicom waveform -csv 0 ecg.dcm > lead-group.csv
   go-dicom waveform -csv 1 -raw ecg.dcm > stored.csv
