@@ -66,71 +66,6 @@ var singleOptions = []optionCase{
 	{"Clean Graphics", anonymize.ColumnCleanGraphics, anonymize.Options{CleanGraphics: true}},
 }
 
-// sentinelVR is the value representation a sentinel of the attribute is
-// written with: the dictionary's, or its first where it gives several.
-func sentinelVR(t tag.Tag) dataelem.VR {
-	vr := t.GetVR()
-	if i := strings.Index(vr, " "); i >= 0 {
-		vr = vr[:i]
-	}
-	return dataelem.VR(vr)
-}
-
-// sentinel is a value of the VR that an output can be checked for.
-func sentinel(vr dataelem.VR) []byte {
-	switch vr {
-	case "DA":
-		return []byte("20200102")
-	case "TM":
-		return []byte("101112")
-	case "DT":
-		return []byte("20200102101112")
-	case "UI":
-		return []byte("1.2.826.0.1.3680043.10.511.77")
-	case "AS":
-		return []byte("045Y")
-	case "DS":
-		return []byte("1.5 ")
-	case "IS":
-		return []byte("7 ")
-	case "US", "SS":
-		return []byte{7, 0}
-	case "UL", "SL", "FL":
-		return []byte{7, 0, 0, 0}
-	case "FD":
-		return []byte{0, 0, 0, 0, 0, 0, 0x1C, 0x40}
-	case "PN":
-		return []byte("SENTINEL^NAME")
-	case "OB", "OW", "UN":
-		return []byte("SENTINEL")
-	}
-	return []byte("SENTINEL")
-}
-
-// everyListedAttribute is a data set holding every attribute Table E.1-1
-// names by one tag, each with a sentinel value; a sequence holds one item
-// with a Code Value, which the table does not list.
-func everyListedAttribute(t *testing.T) *dataset.Dataset {
-	t.Helper()
-	ds := dataset.NewDataset()
-	for e := range anonymize.ProfileEntries() {
-		if e.Pattern != "" {
-			continue
-		}
-		vr := sentinelVR(e.Tag)
-		if vr == dataelem.SQ {
-			item := dataset.NewDataset()
-			withValue(t, item, tag.New(0x0008, 0x0100), dataelem.SH, "SENTINEL")
-			withSequence(t, ds, e.Tag, item)
-			continue
-		}
-		if err := ds.Add(dataelem.NewDataElement(e.Tag, vr, sentinel(vr))); err != nil {
-			t.Fatalf("adding %s: %v", e.Tag, err)
-		}
-	}
-	return ds
-}
-
 // TestEachOptionAppliesItsWholeColumn proves that each option, on its own,
 // decides every attribute its column of Table E.1-1 names, with the
 // column's code, and leaves every other attribute to the Basic Profile; and
@@ -165,7 +100,10 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 				return // Anonymize refuses it; TestModifiedDatesRefusesWithoutAShifter
 			}
 
-			ds := everyListedAttribute(t)
+			ds, err := sentinelDataset()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := a.Anonymize(ds); err != nil {
 				t.Fatal(err)
 			}
@@ -174,8 +112,11 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 				if e.Pattern != "" || (code != "K" && code != "C") {
 					continue
 				}
-				vr := sentinelVR(e.Tag)
-				if vr == dataelem.SQ {
+				vr, err := sentinelVR(e.Tag)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if vr == "SQ" {
 					items, ok := itemsOf(ds, e.Tag)
 					wantKept := code == "K" || a.Explain(e.Tag).Action == anonymize.ActionClean
 					if wantKept && (!ok || len(items) != 1) {
@@ -190,11 +131,11 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 				}
 				switch code {
 				case "K":
-					if string(got) != string(sentinel(vr)) {
+					if string(got) != string(sentinelBytes(e.Tag, vr)) {
 						t.Errorf("%s %s (K): holds %q, want the original kept", e.Tag, e.Name, got)
 					}
 				case "C":
-					if present && string(got) == string(sentinel(vr)) {
+					if present && string(got) == string(sentinelBytes(e.Tag, vr)) {
 						t.Errorf("%s %s (C): kept its original value", e.Tag, e.Name)
 					}
 				}
