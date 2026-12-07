@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
+	"github.com/amrshadid/go-dicom/sr"
 	"github.com/amrshadid/go-dicom/sr/tid1500"
 )
 
@@ -192,4 +193,41 @@ func sameNumber(printed, written string) bool {
 	a, errA := strconv.ParseFloat(printed, 64)
 	b, errB := strconv.ParseFloat(written, 64)
 	return errA == nil && errB == nil && math.Abs(a-b) <= 1e-12*math.Max(1, math.Abs(b))
+}
+
+// TestDsr2htmlShowsTheReport: DCMTK's dsr2html page of the report shows the
+// values and tracking identifiers that RenderText and RenderHTML show of it.
+func TestDsr2htmlShowsTheReport(t *testing.T) {
+	dsr2html := outsidetools.Dcmtk(t, "dsr2html")
+	f := newFixture(t)
+	ds, err := f.report.Build(f.series, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeTo(t, t.TempDir(), "report.dcm", ds)
+	page, err := exec.Command(dsr2html, path).Output()
+	if err != nil {
+		t.Fatalf("dsr2html: %v", err)
+	}
+	root, err := sr.ReadContentTree(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text, ours strings.Builder
+	if err := sr.RenderText(&text, root, sr.RenderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sr.RenderHTML(&ours, root, sr.RenderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"lesion 1", "lesion 2", "lesion 3", "12.5", "3.14159265358979", "Doe^Jane"} {
+		for name, out := range map[string]string{"RenderText": text.String(), "RenderHTML": ours.String()} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s lacks %q", name, want)
+			}
+		}
+		if want != "Doe^Jane" && !strings.Contains(string(page), want) {
+			t.Errorf("dsr2html lacks %q", want)
+		}
+	}
 }

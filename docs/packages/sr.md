@@ -43,6 +43,9 @@ lists a Waveform Annotation SR against the waveform it refers to.
 | [`ErrNotKeyObjectSelection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ErrNotKeyObjectSelection) | The document is not a KOS. |
 | [`ReadWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadWaveformAnnotations), [`WaveformAnnotation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#WaveformAnnotation) | The annotations of a Waveform Annotation SR, in document order: each CODE, NUM or TEXT item of an annotation group as a [waveforms](waveforms.md) `Annotation`, with the waveform instance it refers to. |
 | [`ResolveWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ResolveWaveformAnnotations) | The annotations that refer to one waveform instance, looked up in its multiplex groups: the channels by label and the samples and seconds they mark (`waveforms.ResolveAnnotations`). |
+| [`RenderText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderText), [`RenderHTML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderHTML), [`RenderOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderOptions) | A content tree as indented text or as HTML, for a person to read: every item with its relationship, concept name and value of any type, the children nested, by-reference items resolved to the item they name. HTML is escaped; the stylesheet (`DefaultStylesheet`) is minimal and replaceable. No HTTP code: the caller writes to any `io.Writer`. |
+| [`SetEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetEvidence), [`ReadEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadEvidence), [`SetContentTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetContentTemplate) | The Current Requested Procedure Evidence Sequence arranged by study and series from a list of instances, read back, and the Content Template Sequence of a document. |
+| [`sr/tid1500`](tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
 
 ## Example
 
@@ -135,6 +138,12 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
   the title, modifiers, procedure codes, description, references and identical
   documents of the original, and an `Evidence` that is those references
   arranged.
+- **Rendering.** `RenderText` and `RenderHTML` show every value type. A text
+  value that holds markup reaches the page escaped; DCMTK's `dsr2html` and
+  `dsrdump` show the same values for pydicom's `test-SR.dcm` and for a TID 1500
+  report (a test compares them), though `dsr2html` moves modifiers to footnotes
+  where these keep the tree's order. Long point lists are cut at
+  `RenderOptions.MaxPoints` (16 unless set).
 - The writer holds a Key Object Selection to TID 2010: a title, at least one
   reference, exactly one reason for Rejected for Quality Reasons and Quality
   Issue, exactly one scope for Best In Set, and frames only on an image.
