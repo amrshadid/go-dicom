@@ -24,7 +24,6 @@ repo/dataset/testdata/lut/modality_and_voi_lut.dcm	(0028,3000)\[*\] (0028,3006)	
 
 # References between attributes.
 repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	that a Referenced Series Sequence references instances (PS3.3 C.7.6.1) is not checked
-*	(0040,A730)\[*\] (0008,1199)\[*\] (0008,1160)	consistency	error	theirs	not-modeled	Referenced Frame Number for a SOP Class that is not multi-frame (PS3.3 C.17.2.1) is not checked: it needs the multi-frame classes of PS3.4
 
 # UIDs.
 pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3.5 9.1 (a component is "0" or does not start with "0"); dciodvfy rejects a UID of zero components only, and validate checks the syntax

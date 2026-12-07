@@ -41,6 +41,7 @@ func (c *checker) consistency(ds *dataset.Dataset) {
 	c.distinctUIDs(ds)
 	c.srEvidence(ds)
 	c.lookupTables(ds)
+	c.referencedFrames(ds)
 }
 
 // consistent is a Finding of the consistency rules, for an attribute of the

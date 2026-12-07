@@ -196,17 +196,20 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 // wrong, and nothing more: a UID of test-SR.dcm under the root 9, which is
 // no arc (dciodvfy: "Illegal root for UID"), the five instances its content
 // tree references that neither evidence sequence lists (PS3.3 C.17.2.3;
-// dciodvfy reports the same five), the retired attributes of
+// dciodvfy reports the same five), the frames it names of a CT image,
+// which has none (PS3.3 Table 10-3; dciodvfy too), the retired attributes of
 // rtplan.dcm and examples_ybr_color.dcm, and the private Coding Scheme
 // Designator 99_OFFIS_DCMTK of test-SR.dcm, whose underscore is not
 // alphanumeric (PS3.16 8), at each of its codes, as dciodvfy warns too.
 func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
-	tablesOnly := validate.Options{SkipVR: true, SkipContextGroups: true, SkipConsistency: true, SkipRetired: true}
+	tablesOnly := validate.Options{SkipVR: true, SkipContextGroups: true, SkipConsistency: true, SkipRetired: true,
+		SkipPrivate: true}
 	beyond := map[string][]string{
 		"test-SR.dcm": {
 			"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Consistency",
 			"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Value Representation",
 			"error (0040,A730)[5] (0008,1199)[1] (0008,1155) Consistency",
+			"error (0040,A730)[5] (0008,1199)[1] (0008,1160) Consistency",
 			"error (0040,A730)[5] (0008,1199)[1] (0008,1199)[1] (0008,1155) Consistency",
 			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[1] (0008,1199)[1] (0008,1155) Consistency",
 			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[2] (0008,1199)[1] (0008,1155) Consistency",

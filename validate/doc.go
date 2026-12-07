@@ -112,7 +112,8 @@
 // 7.1) and each of its elements against PS3.10 Table 7.1-1, one UID for two
 // things (PS3.5 9), the evidence of an SR document (PS3.3 C.17.2.3), the
 // LUT Data of each Modality, VOI and Presentation LUT against its LUT
-// Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1)),
+// Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1), a Referenced Frame
+// Number of an instance whose IOD is not multi-frame (PS3.3 Table 10-3)),
 // retired attributes (RuleRetired), and private data elements and their
 // Private Creators (RulePrivate, PS3.5 7.8.1). Attributes no
 // module of the IOD names are reported when Options.NotInIOD asks

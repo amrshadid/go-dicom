@@ -198,3 +198,36 @@ func TestAPresentationStateVOILUTMayHaveTwelveBits(t *testing.T) {
 		}
 	}
 }
+
+// Referenced Frame Number is reported in a reference to an instance whose
+// IOD has no frames (PS3.3 Table 10-3, Type 1C), not in one to a
+// multi-frame class or a class validate does not know.
+func TestReferencedFrameNumberNeedsAMultiFrameClass(t *testing.T) {
+	cases := []struct {
+		class string
+		want  bool
+	}{
+		{"1.2.840.10008.5.1.4.1.1.2", true},     // CT Image
+		{"1.2.840.10008.5.1.4.1.1.2.1", false},  // Enhanced CT Image
+		{"1.2.840.10008.5.1.4.1.1.20", false},   // NM Image, with the Multi-frame module
+		{"1.2.840.10008.5.1.4.1.1.12.1", false}, // X-Ray Angiographic, Multi-frame Conditional
+		{"1.2.3.4", false},
+	}
+	for _, c := range cases {
+		ds := image(t)
+		ref := dataset.NewDataset()
+		put(t, ref, tag.New(0x0008, 0x1150), dataelem.UI, []byte(c.class))
+		put(t, ref, tag.New(0x0008, 0x1155), dataelem.UI, []byte("1.2.3.9\x00"))
+		put(t, ref, tag.New(0x0008, 0x1160), dataelem.IS, []byte("2 "))
+		putSequence(t, ds, tag.New(0x0008, 0x1140), items(t, ref))
+		var got []string
+		for _, f := range findingsOf(t, ds, validate.RuleConsistency, validate.Options{}) {
+			if strings.Contains(f, "(0008,1160)") {
+				got = append(got, f)
+			}
+		}
+		if want := "(0008,1140)[1] (0008,1160) PS3.3 Table 10-3, PS3.5 7.4.4"; c.want && strings.Join(got, "") != want || !c.want && len(got) != 0 {
+			t.Errorf("%s: %v; want it reported: %v", c.class, got, c.want)
+		}
+	}
+}
