@@ -32,6 +32,10 @@ type DicomElement struct {
 	// len(Value) for a bulk value listed for display, of which Value is
 	// only the start.
 	Length int
+	// Creator is the private creator of a private data element's block
+	// (PS3.5 7.8.1) and PrivateName the private dictionary's name for it, as
+	// show --json gives them; empty for any other element.
+	Creator, PrivateName string
 }
 
 // DicomInfo contains extracted key DICOM metadata.
@@ -148,6 +152,10 @@ func appendElements(out []DicomElement, elems []*filereader.DataElementValue, de
 			Encodings: scope.encodings,
 			Length:    valueBytes(e),
 		})
+		if creator, ok := scope.creator(e.Tag); ok {
+			last := &out[len(out)-1]
+			last.Creator, last.PrivateName = creator, scope.privateName(e.Tag)
+		}
 
 		// Sequence items nest one level deeper than the sequence itself.
 		for _, item := range e.Items {
