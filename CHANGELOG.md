@@ -251,6 +251,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
   `J2K` and `Box`.
+- `go-dicom anonymize` takes every option of the engine: `-clean-text
+  replace|scrub`, `-choices keep|iod`, `-explain` (what is done to each
+  attribute, writing nothing), `-encrypt-for cert.pem` with `-key-transport
+  pkcs1|oaep` and `-cipher aes128|aes256`, and `-overlay-redact
+  group:x,y,w,h` or `-overlay-redact auto` with `clean-graphics`.
+  `-key-file` also keys the AE titles `retain-device-identity` cleans. The
+  new command `go-dicom reidentify -key key.pem [-cert cert.pem]` restores
+  what `-encrypt-for` kept, for a file or a directory.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
   `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
