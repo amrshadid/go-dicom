@@ -165,7 +165,7 @@ func (cc *CreateCommand) Execute(args []string) error {
 		all = []*created{made}
 	case "picture":
 		var made *created
-		made, err = createFromPicture(source)
+		made, err = createFromPicture(source, patient)
 		all = []*created{made}
 	case "pdf":
 		var made *created
@@ -249,12 +249,14 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	// UTF-8 as this library read it, and is declared so. The flags' text is
 	// held as Go text for the writer to encode as -unencodable says, so it
 	// is not counted here.
-	needUTF8 := nonASCIIText(ds, false) || nonASCIIText(patient, true)
+	// A standalone data set already holds the patient's text, as Go text.
+	needUTF8 := nonASCIIText(ds, made.standalone) || nonASCIIText(patient, true)
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
 	}
-	if !isDataSetModel(kind) && kind != "waveform" {
-		// A waveform instance is made whole by dataset.NewWaveformInstance.
+	if !isDataSetModel(kind) && kind != "waveform" && !made.standalone {
+		// A waveform instance is made whole by dataset.NewWaveformInstance,
+		// and a picture by the capture package.
 		fillNewInstance(ds, made.modality)
 	}
 	if !ds.Contains(sopInstanceUIDTag) {
@@ -283,6 +285,9 @@ type created struct {
 	syntax   string
 	modality string
 	what     string
+	// standalone says the library made the identity of the instance
+	// (derive.NewStandalone), so finishInstance does not.
+	standalone bool
 }
 
 // sourceKind is -from, or the source's extension.

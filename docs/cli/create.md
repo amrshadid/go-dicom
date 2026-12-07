@@ -190,6 +190,7 @@ Wrote rhythm.dcm: 12-lead ECG Waveform Storage, 12 channel(s), 10000 samples at 
   `-referring-physician`, `-series-description`, `-modality`) replace what
   the template or the JSON gives. What nothing gives is present and empty,
   as Type 2 asks.
+- A picture is made by the [capture](../packages/capture.md) package, and writes an empty Laterality (0020,0060), which General Series makes Type 2C.
 - A picture, a PDF or a waveform gets new Series and SOP Instance UIDs (`2.25` UUID UIDs),
   and a new Study Instance UID unless `-template` or `-study-uid` gives one.
 - A JSON `BulkDataURI` is read only for a binary VR, only as a `file:` URI or

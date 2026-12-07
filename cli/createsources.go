@@ -7,15 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/capture"
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -27,7 +25,7 @@ import (
 
 // SOP classes create writes, and the syntaxes it writes them in.
 const (
-	secondaryCaptureClass = "1.2.840.10008.5.1.4.1.1.7"
+	secondaryCaptureClass = capture.SecondaryCaptureImage
 	encapsulatedPDFClass  = "1.2.840.10008.5.1.4.1.1.104.1"
 	explicitLittleEndian  = compress.ExplicitVRLittleEndian
 	jpegBaselineSyntax    = compress.JPEGBaseline
@@ -297,218 +295,31 @@ func rawBytes(ds *dataset.Dataset, t tag.Tag) []byte {
 	return b
 }
 
-// createFromPicture makes a Secondary Capture image (PS3.3 A.8.1).
-func createFromPicture(path string) (*created, error) {
+// createFromPicture makes a Secondary Capture image (PS3.3 A.8.1) of a PNG
+// or a JPEG, with the capture package. patient is the Patient and Study
+// attributes the flags and the template gave.
+func createFromPicture(path string, patient *dataset.Dataset) (*created, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	ds := dataset.NewDataset()
-	setText(ds, sopClassUIDTag, dataelem.UI, secondaryCaptureClass)
-	setText(ds, tag.New(0x0008, 0x0008), dataelem.CS, `DERIVED\SECONDARY`)
-	setText(ds, tag.New(0x0020, 0x0011), dataelem.IS, "1") // Series Number
-	setText(ds, tag.New(0x0020, 0x0013), dataelem.IS, "1") // Instance Number
-	// General Image, Patient Orientation, Type 2C: a picture has none to
-	// give, and an empty value says so (PS3.3 C.7.6.1).
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0020, 0x0020), dataelem.CS, []byte{}))
-
+	opts := capture.Options{Patient: patient}
+	opts.Modality = "OT"
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8}):
-		return pictureFromJPEG(ds, data)
+		ds, err := capture.FromJPEG([][]byte{data}, nil, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &created{ds: ds, syntax: jpegBaselineSyntax, modality: "OT", what: "a Secondary Capture image from a JPEG", standalone: true}, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		return pictureFromPNG(ds, data)
+		ds, err := capture.FromPNG(data, nil, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &created{ds: ds, syntax: explicitLittleEndian, modality: "OT", what: "a Secondary Capture image from a PNG", standalone: true}, nil
 	}
 	return nil, errors.New("neither a PNG nor a JPEG")
-}
-
-// pictureFromPNG decodes the PNG and stores its samples native.
-func pictureFromPNG(ds *dataset.Dataset, data []byte) (*created, error) {
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
-		return nil, errors.New("it has transparent pixels, and DICOM has no transparency; flatten it first")
-	}
-	bounds := img.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	if width < 1 || height < 1 || width > 0xFFFF || height > 0xFFFF {
-		return nil, fmt.Errorf("a picture of %dx%d does not fit Rows and Columns", width, height)
-	}
-
-	samples, bits := 3, 8
-	switch img.(type) {
-	case *image.Gray:
-		samples = 1
-	case *image.Gray16:
-		samples, bits = 1, 16
-	case *image.RGBA64, *image.NRGBA64:
-		bits = 16
-	}
-	pixels := make([]byte, 0, width*height*samples*bits/8)
-	put := func(v uint32) { // v is 16-bit, as color.Color gives it
-		if bits == 8 {
-			pixels = append(pixels, byte(v>>8))
-		} else {
-			pixels = binary.LittleEndian.AppendUint16(pixels, uint16(v))
-		}
-	}
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			if samples == 1 {
-				g := color.Gray16Model.Convert(img.At(x, y)).(color.Gray16)
-				put(uint32(g.Y))
-				continue
-			}
-			// Opaque, so premultiplied and straight are the same.
-			r, g, b, _ := img.At(x, y).RGBA()
-			put(r)
-			put(g)
-			put(b)
-		}
-	}
-	photometric := "MONOCHROME2"
-	if samples == 3 {
-		photometric = "RGB"
-	}
-	describeImage(ds, width, height, samples, bits, photometric)
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x7FE0, 0x0010), pixelVR(bits), compress.PadToEven(pixels)))
-	ds.SetTransferSyntaxUID(explicitLittleEndian)
-	return &created{ds: ds, syntax: explicitLittleEndian, modality: "OT", what: "a Secondary Capture image from a PNG"}, nil
-}
-
-func pixelVR(bits int) dataelem.VR {
-	if bits > 8 {
-		return dataelem.OW
-	}
-	return dataelem.OB
-}
-
-// pictureFromJPEG puts the JPEG in the file as it is. A JPEG Baseline file is
-// a baseline JPEG bitstream in a fragment, so the picture needs no decoding
-// and loses nothing more; dcmtk's img2dcm does the same.
-func pictureFromJPEG(ds *dataset.Dataset, data []byte) (*created, error) {
-	frame, err := scanJPEG(data)
-	if err != nil {
-		return nil, err
-	}
-	describeImage(ds, frame.width, frame.height, frame.components, 8, frame.photometric)
-	encapsulated, err := compress.EncapsulateFrames([][]byte{data}, 1, true)
-	if err != nil {
-		return nil, err
-	}
-	_ = ds.Add(dataelem.NewDataElement(tag.New(0x7FE0, 0x0010), dataelem.OB, encapsulated))
-	// A JPEG picture was lossily compressed before it got here, and once an
-	// image has been it says so (PS3.3 C.7.6.1.1.5).
-	setText(ds, tag.New(0x0028, 0x2110), dataelem.CS, "01")
-	setText(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
-	ds.SetTransferSyntaxUID(jpegBaselineSyntax)
-	return &created{ds: ds, syntax: jpegBaselineSyntax, modality: "OT", what: "a Secondary Capture image from a JPEG"}, nil
-}
-
-// describeImage writes the Image Pixel module (PS3.3 C.7.6.3).
-func describeImage(ds *dataset.Dataset, width, height, samples, bits int, photometric string) {
-	us := func(element uint16, v int) {
-		b := make([]byte, 2)
-		binary.LittleEndian.PutUint16(b, uint16(v))
-		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, element), dataelem.US, b))
-	}
-	us(0x0002, samples)
-	setText(ds, tag.New(0x0028, 0x0004), dataelem.CS, photometric)
-	if samples > 1 {
-		us(0x0006, 0) // Planar Configuration: by pixel
-	}
-	us(0x0010, height)
-	us(0x0011, width)
-	us(0x0100, bits)
-	us(0x0101, bits)
-	us(0x0102, bits-1)
-	us(0x0103, 0)
-}
-
-// jpegFrame is what a JPEG's frame header and markers say about the image.
-type jpegFrame struct {
-	width, height, components int
-	photometric               string
-}
-
-// scanJPEG reads the markers before the first scan: the frame header, and
-// the Adobe segment that says whether three components are RGB.
-func scanJPEG(data []byte) (jpegFrame, error) {
-	var frame jpegFrame
-	adobeTransform := -1
-	sampling := []byte{}
-	ids := []byte{}
-	for at := 2; at+4 <= len(data); {
-		if data[at] != 0xFF {
-			return frame, fmt.Errorf("not a JPEG marker at byte %d", at)
-		}
-		marker := data[at+1]
-		if marker == 0xFF { // fill byte
-			at++
-			continue
-		}
-		length := int(binary.BigEndian.Uint16(data[at+2:]))
-		if length < 2 || at+2+length > len(data) {
-			return frame, fmt.Errorf("a marker segment at byte %d runs past the end", at)
-		}
-		segment := data[at+4 : at+2+length]
-		switch {
-		case marker == 0xEE && len(segment) >= 12 && string(segment[:5]) == "Adobe":
-			adobeTransform = int(segment[11])
-		case marker == 0xC0:
-			if len(segment) < 6 || segment[0] != 8 {
-				return frame, errors.New("a baseline JPEG has 8-bit samples, and this one does not")
-			}
-			frame.height = int(binary.BigEndian.Uint16(segment[1:]))
-			frame.width = int(binary.BigEndian.Uint16(segment[3:]))
-			frame.components = int(segment[5])
-			for c := 0; c < frame.components && 6+3*c+2 < len(segment); c++ {
-				ids = append(ids, segment[6+3*c])
-				sampling = append(sampling, segment[6+3*c+1])
-			}
-		case marker >= 0xC1 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC:
-			kind := map[byte]string{0xC1: "extended sequential", 0xC2: "progressive", 0xC3: "lossless"}[marker]
-			if kind == "" {
-				kind = "arithmetic or hierarchical"
-			}
-			return frame, fmt.Errorf("a %s JPEG (SOF%d); JPEG Baseline holds a baseline JPEG, so save it as one or as a PNG", kind, marker-0xC0)
-		case marker == 0xDA:
-			if frame.components == 0 {
-				return frame, errors.New("the JPEG has no frame header before its scan")
-			}
-			if frame.width == 0 || frame.height == 0 {
-				return frame, errors.New("the JPEG gives its height in a DNL marker, which is not read here")
-			}
-			switch frame.components {
-			case 1:
-				frame.photometric = "MONOCHROME2"
-			case 3:
-				frame.photometric = jpegColor(adobeTransform, ids, sampling)
-			default:
-				return frame, fmt.Errorf("a JPEG of %d components; a picture is gray or three-component color", frame.components)
-			}
-			return frame, nil
-		}
-		at += 2 + length
-	}
-	return frame, errors.New("the JPEG has no scan")
-}
-
-// jpegColor names three components as PS3.5 8.2.1 has JPEG Baseline describe
-// them: RGB when the Adobe segment says no transform was applied, or the
-// components are named R, G and B; otherwise YCbCr, which is YBR_FULL_422
-// when the chroma is subsampled and YBR_FULL when it is not.
-func jpegColor(adobeTransform int, ids, sampling []byte) string {
-	if adobeTransform == 0 || string(ids) == "RGB" {
-		return "RGB"
-	}
-	for _, hv := range sampling {
-		if hv != sampling[0] {
-			return "YBR_FULL_422"
-		}
-	}
-	return "YBR_FULL"
 }
 
 // createFromPDF makes an Encapsulated PDF (PS3.3 A.45.1, C.24.2).
