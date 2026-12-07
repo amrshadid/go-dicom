@@ -121,14 +121,17 @@ func TestExplainSaysXForTheRestOfAnOverlayGroup(t *testing.T) {
 		t.Errorf("an odd group is private and removed, got %+v", d)
 	}
 
-	// Under Clean Graphics the overlay rows are C and remove, so the rest of
-	// the group is taken with them, under that column.
+	// Under Clean Graphics Overlay Data is C and the group stays with a
+	// cleaned overlay (graphics_test.go); its Description is cleaned as text.
 	g, err := anonymize.New(anonymize.Config{Options: anonymize.Options{CleanGraphics: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := g.Explain(tag.New(0x6000, 0x0010)); d.Column != anonymize.ColumnCleanGraphics || d.Action != anonymize.ActionRemove {
+	if d := g.Explain(tag.New(0x6000, 0x0010)); d.Action != anonymize.ActionKeep {
 		t.Errorf("Clean Graphics: Explain(6000,0010) = %+v", d)
+	}
+	if d := g.Explain(tag.New(0x6000, 0x0022)); d.Column != anonymize.ColumnCleanGraphics || d.Action != anonymize.ActionClean {
+		t.Errorf("Clean Graphics: Explain(6000,0022) = %+v", d)
 	}
 
 	// A caller who keeps the Overlay Data of a group keeps its group.

@@ -59,9 +59,10 @@ type Options struct {
 	// CleanStructuredContent keeps the content tree of a structured report,
 	// cleaned, where the Basic Profile empties it (E.3.4).
 	CleanStructuredContent bool
-	// CleanGraphics is the Clean Graphics Option (E.3.3). It is recorded in
-	// the method; the attributes it would clean are still removed as the
-	// Basic Profile says, which the option permits.
+	// CleanGraphics is the Clean Graphics Option (E.3.3). The text of graphic
+	// annotations and of overlays is cleaned, an overlay is kept only when
+	// the caller cleaned it ([Anonymizer.CleanOverlay]) or
+	// [Config.OverlayDetector] looked at it, and curves are removed.
 	CleanGraphics bool
 }
 
@@ -212,6 +213,19 @@ type Config struct {
 	// Cipher is the content encryption; the zero value is [CipherAES128CBC].
 	// KeyTransport and Cipher do nothing without Recipients.
 	Cipher ContentCipher
+	// OverlayDetector looks at each overlay under the Clean Graphics Option
+	// that the caller has not cleaned with [Anonymizer.CleanOverlay]: the
+	// overlay is drawn as a one bit picture, the regions the detector finds
+	// lettering in are filled with zero bits, and the overlay is kept. It is
+	// the rule for pixels ([Anonymizer.RedactDetectedText]): the result is
+	// automatic and unverified, which De-identification Method says in words,
+	// and the Clean Graphics code is not recorded for a data set that keeps
+	// such an overlay. Regions that cover more of the overlay than text does
+	// (see [CheckDetectedShare]) remove the overlay instead. Nil, the zero
+	// value, looks at none: an overlay not cleaned by the caller is removed.
+	// It does nothing without CleanGraphics. [NewTextDetector] is the
+	// detector this package has.
+	OverlayDetector TextDetector
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -254,14 +268,15 @@ func New(cfg Config) (*Anonymizer, error) {
 		text = defaultTextCleaner
 	}
 	return &Anonymizer{
-		text:          text,
-		encrypt:       encrypt,
-		pseudonyms:    pseudonyms,
-		opts:          cfg.Options,
-		customActions: make(map[tag.Tag]Action),
-		uids:          uids,
-		uidMap:        uidMap,
-		dates:         cfg.Dates,
+		text:            text,
+		overlayDetector: cfg.OverlayDetector,
+		encrypt:         encrypt,
+		pseudonyms:      pseudonyms,
+		opts:            cfg.Options,
+		customActions:   make(map[tag.Tag]Action),
+		uids:            uids,
+		uidMap:          uidMap,
+		dates:           cfg.Dates,
 	}, nil
 }
 
@@ -329,8 +344,13 @@ type Decision struct {
 // Structured Content the four
 // sequences are kept and walked, and the Text Value of their content items,
 // which the table does not list, is emptied; the content item attributes
-// the table lists follow their rows. Under Clean Graphics the Basic
-// Profile's action is taken: the option allows removal. Under Modified
+// the table lists follow their rows. Under Clean Graphics the
+// Graphic Annotation Sequence is kept and walked, with the Unformatted Text
+// Value of its text objects cleaned as a text and its geometry kept; the
+// comments, description and label of an overlay are cleaned as a text, and
+// its data and group are kept only for an overlay the caller cleaned with
+// [Anonymizer.CleanOverlay] or that [Config.OverlayDetector] looked at, and
+// removed as the Basic Profile says otherwise; Curve Data is removed. Under Modified
 // Dates the dates are shifted by the [DateShifter]'s days, times and UTC
 // offsets are kept, and a value that cannot be shifted takes the Basic
 // Profile's action (see [KeyedDateShift] and the package documentation for
@@ -461,9 +481,14 @@ func cleanAction(col ProfileColumn, t tag.Tag, basic Action) Action {
 		// value that holds no date it can shift.
 		return ActionClean
 	case ColumnCleanGraphics:
-		// Graphic annotation, curves and overlays are removed or emptied as
-		// the Basic Profile says, which E.3.3 permits.
-		return basic
+		// A curve is removed as the Basic Profile says, which E.3.3 permits.
+		// The annotation sequence is kept and walked, and the overlay's
+		// comments are cleaned as a text; its data is settled before the
+		// walk and by it (graphics.go).
+		if inRepeatingGroup(t.Group(), 0x5000) {
+			return basic
+		}
+		return ActionClean
 	}
 	if t.GetVR() == "UI" {
 		// A UID is cleaned of what it identifies by replacing it, as U does.
