@@ -37,6 +37,28 @@ func TestSniffDataSetEncoding(t *testing.T) {
 			explicitVR: false, littleEndian: true, ok: true,
 		},
 		{
+			// (0000,0000) UL with no value reads the same both ways; the
+			// (0008,0005) after it is big endian.
+			name: "a symmetric first element leaves it to the next, big endian",
+			head: []byte{0, 0, 0, 0, 'U', 'L', 0, 0,
+				0x00, 0x08, 0x00, 0x05, 'C', 'S', 0x00, 0x0A},
+			explicitVR: true, littleEndian: false, ok: true,
+		},
+		{
+			name: "a symmetric first element leaves it to the next, little endian",
+			head: []byte{0, 0, 0, 0, 'U', 'L', 0, 0,
+				0x08, 0x00, 0x05, 0x00, 'C', 'S', 0x0A, 0x00},
+			explicitVR: true, littleEndian: true, ok: true,
+		},
+		{
+			// UL length 4 read big endian is 1024 read little endian, which
+			// runs past the head: only big endian finds a next element.
+			name: "the length that finds the next element decides",
+			head: []byte{0, 0, 0, 0, 'U', 'L', 0x00, 0x04, 0, 0, 0, 0,
+				0x00, 0x00, 0x00, 0x00, 'U', 'L', 0x00, 0x00},
+			explicitVR: true, littleEndian: false, ok: true,
+		},
+		{
 			name: "too short to tell",
 			head: []byte{0x08, 0x00, 0x05},
 			ok:   false, littleEndian: true,

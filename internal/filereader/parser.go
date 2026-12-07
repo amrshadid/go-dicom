@@ -2437,6 +2437,12 @@ func (dfr *Reader) tryReadMetaGroupLength() (uint32, bool, error) {
 // defines no implicit big-endian syntax — so only the explicit case has a
 // choice to make.
 //
+// A group that reads the same both ways, (0000,0000) say, tells nothing, so the
+// element is stepped over and the next one decides; each byte order measures
+// the element with its own reading of the length, and an order whose next
+// element has no VR is not the one. The head holds as many bytes as there are
+// to look at; past its end the explicit answer stays, little endian.
+//
 // Returns false if the head is too short to tell, leaving the default in place.
 func sniffDataSetEncoding(head []byte) (explicitVR, littleEndian, ok bool) {
 	if len(head) < 8 {
@@ -2448,10 +2454,61 @@ func sniffDataSetEncoding(head []byte) (explicitVR, littleEndian, ok bool) {
 		// exists only in little endian.
 		return false, true, true
 	}
+	return true, sniffByteOrder(head), true
+}
 
-	groupLE := uint16(head[0]) | uint16(head[1])<<8
-	groupBE := uint16(head[0])<<8 | uint16(head[1])
-	return true, groupLE <= groupBE, true
+// sniffByteOrder reports whether the explicit VR element at the start of head,
+// and the ones after it while their group reads the same both ways, are little
+// endian.
+func sniffByteOrder(head []byte) bool {
+	for len(head) >= 8 {
+		groupLE := uint16(head[0]) | uint16(head[1])<<8
+		groupBE := uint16(head[0])<<8 | uint16(head[1])
+		if groupLE != groupBE {
+			return groupLE < groupBE
+		}
+		nextLE, okLE := nextExplicitElement(head, true)
+		nextBE, okBE := nextExplicitElement(head, false)
+		switch {
+		case okLE && okBE && nextLE == nextBE:
+			head = head[nextLE:] // the length reads the same as well
+		case okLE && !okBE:
+			return true
+		case okBE && !okLE:
+			return false
+		default:
+			return true // both or neither lead to an element: no telling
+		}
+	}
+	return true
+}
+
+// nextExplicitElement measures the explicit VR element at the start of head in
+// one byte order and reports where the next element starts, if one with a VR
+// starts there inside head.
+func nextExplicitElement(head []byte, little bool) (int, bool) {
+	name := string(head[4:6])
+	header, length := 8, uint64(0)
+	if vr.HasLongLength(name) {
+		if len(head) < 12 {
+			return 0, false
+		}
+		header = 12
+		if little {
+			length = uint64(binary.LittleEndian.Uint32(head[8:12]))
+		} else {
+			length = uint64(binary.BigEndian.Uint32(head[8:12]))
+		}
+	} else if little {
+		length = uint64(binary.LittleEndian.Uint16(head[6:8]))
+	} else {
+		length = uint64(binary.BigEndian.Uint16(head[6:8]))
+	}
+	next := uint64(header) + length
+	if next+8 > uint64(len(head)) || !vr.IsValid(string(head[next+4:next+6])) {
+		return 0, false
+	}
+	return int(next), true
 }
 
 // sniffDataSetHead peeks at the first element and reports how it is encoded,
@@ -2461,16 +2518,18 @@ func (dfr *Reader) sniffDataSetHead() (explicitVR, littleEndian, ok bool) {
 	if err != nil {
 		return false, true, false // not seekable: cannot look without consuming
 	}
-	head := make([]byte, 8)
-	readErr := dfr.reader.ReadBytes(head)
+	// Enough for a few short elements, in case the first ones read the same
+	// in both byte orders; a shorter data set is looked at whole.
+	head := make([]byte, 256)
+	n, readErr := io.ReadFull(dfr.reader, head)
 	if _, seekErr := dfr.reader.Seek(start, io.SeekStart); seekErr != nil {
 		return false, true, false
 	}
 	dfr.position = start
-	if readErr != nil {
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		return false, true, false
 	}
-	return sniffDataSetEncoding(head)
+	return sniffDataSetEncoding(head[:n])
 }
 
 // describeEncoding names an encoding for a warning message.

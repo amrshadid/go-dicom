@@ -112,6 +112,14 @@ func repaired(d dataset.Difference) bool {
 			}
 		}
 	}
+	if d.Kind == dataset.DiffRemoved && d.Tag == tag.New(0x0008, 0x0005) {
+		// The declaration the first read added over a guess (it was not
+		// in the file, so it has no record of bytes read), gone when the
+		// only text the guess was for was a group length the writer
+		// counts again (PS3.5 7.2).
+		_, _, _, read := d.A.Original()
+		return !read
+	}
 	return d.Kind == dataset.DiffAdded && d.Tag == tag.New(0x0008, 0x0005)
 }
 
