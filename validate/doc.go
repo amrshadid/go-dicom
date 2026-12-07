@@ -73,10 +73,10 @@
 // synchronization was applied"), which hold when that is there
 // (RecordedOnlyHere).
 //
-// Of the 1891 Type 1C and 2C attributes in the tables of PS3.3 2026d, 1254
-// have a Condition, 95 of them RecordedOnlyHere; of the 323 Conditional
-// modules of the IODs, 232 do, 188 of them RecordedOnlyHere; of the 171
-// Conditional Functional Group Macros, 107 do, 32 of them RecordedOnlyHere.
+// Of the 1891 Type 1C and 2C attributes in the tables of PS3.3 2026d, 1426
+// have a Condition, 160 of them RecordedOnlyHere; of the 323 Conditional
+// modules of the IODs, 233 do, 188 of them RecordedOnlyHere; of the 171
+// Conditional Functional Group Macros, 108 do, 32 of them RecordedOnlyHere.
 // ConditionCoverage gives these numbers. Such a condition is evaluated:
 //
 //   - a Type 1C or 2C attribute, or a Conditional module, whose condition
@@ -113,7 +113,8 @@
 // things (PS3.5 9), the evidence of an SR document (PS3.3 C.17.2.3), the
 // LUT Data of each Modality, VOI and Presentation LUT against its LUT
 // Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1), a Referenced Frame
-// Number of an instance whose IOD is not multi-frame (PS3.3 Table 10-3)),
+// Number of an instance whose IOD is not multi-frame (PS3.3 Table 10-3), a
+// Referenced Series Sequence that references no instance (PS3.3 C.12.2)),
 // retired attributes (RuleRetired), and private data elements and their
 // Private Creators (RulePrivate, PS3.5 7.8.1). Attributes no
 // module of the IOD names are reported when Options.NotInIOD asks
@@ -143,5 +144,7 @@
 // Group Macros table is not its own (Enhanced MR Color Image), and items of
 // an SR content tree nested deeper than twelve levels of one table. Not
 // checked, and not reported per instance: the instances a reference names,
-// and whether a UID's root is an allocated arc.
+// and whether the second arc of a UID under joint-iso-itu-t is allocated
+// (that needs the OID registry; under iso and itu-t a UID is held to the
+// arcs ITU-T X.660 Annex A assigns).
 package validate
