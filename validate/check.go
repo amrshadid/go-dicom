@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -1432,11 +1433,10 @@ func valuesOf(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement) []stri
 		return nil
 	}
 	vr := ds.ResolveVR(t, elem)
-	switch vr {
-	case dataelem.LT, dataelem.ST, dataelem.UT, dataelem.UR:
+	switch {
+	case vrfacts.IsSingleValued(string(vr)):
 		return []string{strings.TrimRight(string(raw), " \x00")}
-	case dataelem.US, dataelem.SS, dataelem.UL, dataelem.SL, dataelem.FL, dataelem.FD,
-		dataelem.UV, dataelem.SV, dataelem.AT:
+	case vrfacts.IsBinaryNumber(string(vr)) || vr == dataelem.AT:
 		return binaryValues(vr, raw)
 	}
 	if !dataelem.IsTextVR(vr) {
@@ -1451,8 +1451,7 @@ func valuesOf(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement) []stri
 
 // binaryValues renders the numbers of a binary VR as decimal text.
 func binaryValues(vr dataelem.VR, raw []byte) []string {
-	size := map[dataelem.VR]int{dataelem.US: 2, dataelem.SS: 2, dataelem.UL: 4, dataelem.SL: 4,
-		dataelem.FL: 4, dataelem.FD: 8, dataelem.UV: 8, dataelem.SV: 8, dataelem.AT: 4}[vr]
+	size := vrfacts.ValueSize(string(vr))
 	if size == 0 || len(raw)%size != 0 {
 		return nil
 	}
