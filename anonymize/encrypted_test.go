@@ -443,9 +443,16 @@ func TestOpenSSLOpensTheEncryptedContent(t *testing.T) {
 			if err := os.WriteFile(in, der, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command(ossl, "cms", "-decrypt", "-inform", "DER", "-in", in, "-inkey", keyPath).CombinedOutput()
+			// -binary: without it openssl translates line ends in what it
+			// decrypts, which on Windows corrupts a binary data set; and the
+			// result goes to a file, apart from what openssl says.
+			plain := filepath.Join(dir, "content.dcm")
+			if msg, err := exec.Command(ossl, "cms", "-decrypt", "-binary", "-inform", "DER", "-in", in, "-inkey", keyPath, "-out", plain).CombinedOutput(); err != nil {
+				t.Fatalf("kt %d cipher %d: openssl: %v\n%s", kt, c, err, msg)
+			}
+			out, err := os.ReadFile(plain)
 			if err != nil {
-				t.Fatalf("kt %d cipher %d: openssl: %v\n%s", kt, c, err, out)
+				t.Fatal(err)
 			}
 			set, err := dscodec.Decode(context.Background(), out, syntax)
 			if err != nil {
