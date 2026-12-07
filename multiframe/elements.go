@@ -62,56 +62,6 @@ var (
 	tagRefSOPInstance     = tag.New(0x0008, 0x1155)
 )
 
-// textOf is an element's value as text with its padding removed, "" when the
-// data set has none.
-func textOf(ds *dataset.Dataset, t tag.Tag) string {
-	e, ok := ds.Get(t)
-	if !ok {
-		return ""
-	}
-	s, _ := e.Text()
-	return s
-}
-
-// valuesOf is the values of a text element.
-func valuesOf(ds *dataset.Dataset, t tag.Tag) []string {
-	s := textOf(ds, t)
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, `\`)
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return parts
-}
-
-// uintOf is an unsigned number, from a US or UL value or the text of an IS.
-func uintOf(ds *dataset.Dataset, t tag.Tag) (uint32, bool) {
-	e, ok := ds.Get(t)
-	if !ok {
-		return 0, false
-	}
-	b, ok := e.Bytes()
-	if !ok {
-		return 0, false
-	}
-	switch e.GetVR() {
-	case dataelem.US:
-		if len(b) >= 2 {
-			return uint32(b[0]) | uint32(b[1])<<8, true
-		}
-		return 0, false
-	case dataelem.UL:
-		if len(b) >= 4 {
-			return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24, true
-		}
-		return 0, false
-	}
-	n, err := strconv.ParseUint(strings.TrimSpace(strings.TrimRight(string(b), " \x00")), 10, 32)
-	return uint32(n), err == nil
-}
-
 // text builds a text element of the VR from its values.
 func text(t tag.Tag, vr dataelem.VR, values ...string) *dataelem.DataElement {
 	return dataelem.NewDataElement(t, vr, strings.Join(values, `\`))
@@ -131,30 +81,6 @@ func seq(t tag.Tag, items ...*dataset.Dataset) (*dataelem.DataElement, error) {
 		}
 	}
 	return dataelem.NewDataElement(t, dataelem.SQ, s), nil
-}
-
-// itemsOf is the items of the sequence at t; nil when the data set has no such
-// sequence.
-func itemsOf(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
-	e, ok := ds.Get(t)
-	if !ok {
-		return nil
-	}
-	s, ok := e.GetValue().(*sequence.Sequence)
-	if !ok {
-		return nil
-	}
-	var out []*dataset.Dataset
-	for i := 0; i < s.Length(); i++ {
-		it, err := s.Get(i)
-		if err != nil {
-			return nil
-		}
-		if d, ok := it.(*dataset.Dataset); ok {
-			out = append(out, d)
-		}
-	}
-	return out
 }
 
 // copyElement is a copy of an element that shares no sequence items with it.
@@ -211,7 +137,7 @@ func carry(e *dataelem.DataElement, to tag.Tag) (*dataelem.DataElement, error) {
 		if err := tmp.Add(e); err != nil {
 			return nil, err
 		}
-		n, _ := uintOf(tmp, e.MustTag())
+		n, _ := tmp.Uint(e.MustTag())
 		return text(to, want, strconv.FormatUint(uint64(n), 10)), nil
 	}
 	return copyAs(e, to, want)
@@ -266,16 +192,12 @@ func isEmpty(e *dataelem.DataElement) bool {
 	if !ok {
 		return false
 	}
-	if isBinary(e.GetVR()) {
+	// A value that is not text (SQ, AT and the numeric VRs as well as OB and OW)
+	// has no padding: a NUL in it is data, so only no bytes is empty.
+	if !dataelem.IsTextVR(e.GetVR()) {
 		return len(b) == 0
 	}
 	return len(strings.TrimRight(string(b), " \x00")) == 0
-}
-
-// isBinary reports whether a VR's value is not text, so that a NUL in it is data.
-func isBinary(vr dataelem.VR) bool {
-	info := dataelem.GetVRInfo(vr)
-	return info == nil || !info.IsText
 }
 
 // sameItem reports whether two data sets hold the same elements.

@@ -112,20 +112,20 @@ func ApplyView(instances []*dataset.Dataset, view View, opts Options) (*ViewResu
 			if ds == nil {
 				return nil, fmt.Errorf("multiframe: a nil instance in the set")
 			}
-			if _, ok := EnhancedKind(textOf(ds, tagSOPClassUID)); !ok {
+			if _, ok := EnhancedKind(ds.TextOrEmpty(tagSOPClassUID)); !ok {
 				res.Instances = append(res.Instances, ds)
 				continue
 			}
 			c, err := ToClassic(ds, opts)
 			if err != nil {
 				res.Instances = append(res.Instances, ds)
-				res.Unconverted = append(res.Unconverted, Unconverted{[]string{textOf(ds, tagSOPInstanceUID)}, err})
+				res.Unconverted = append(res.Unconverted, Unconverted{[]string{ds.TextOrEmpty(tagSOPInstanceUID)}, err})
 				continue
 			}
 			res.Instances = append(res.Instances, c.Instances...)
-			conv := Conversion{Sources: []string{textOf(ds, tagSOPInstanceUID)}}
+			conv := Conversion{Sources: []string{ds.TextOrEmpty(tagSOPInstanceUID)}}
 			for _, r := range c.Instances {
-				conv.Results = append(conv.Results, textOf(r, tagSOPInstanceUID))
+				conv.Results = append(conv.Results, r.TextOrEmpty(tagSOPInstanceUID))
 			}
 			res.Conversions = append(res.Conversions, conv)
 		}
@@ -146,11 +146,11 @@ func applyEnhanced(instances []*dataset.Dataset, opts Options) (*ViewResult, err
 		if ds == nil {
 			return nil, fmt.Errorf("multiframe: a nil instance in the set")
 		}
-		class := textOf(ds, tagSOPClassUID)
+		class := ds.TextOrEmpty(tagSOPClassUID)
 		if _, ok := ClassicKind(class); !ok {
 			continue
 		}
-		k := key{class, textOf(ds, tagSeriesInstanceUID)}
+		k := key{class, ds.TextOrEmpty(tagSeriesInstanceUID)}
 		if _, seen := groups[k]; !seen {
 			order = append(order, k)
 		}
@@ -166,12 +166,12 @@ func applyEnhanced(instances []*dataset.Dataset, opts Options) (*ViewResult, err
 			if ia != ib {
 				return ia < ib
 			}
-			return textOf(instances[members[a]], tagSOPInstanceUID) < textOf(instances[members[b]], tagSOPInstanceUID)
+			return instances[members[a]].TextOrEmpty(tagSOPInstanceUID) < instances[members[b]].TextOrEmpty(tagSOPInstanceUID)
 		})
 		set := make([]*dataset.Dataset, len(members))
 		uids := make([]string, len(members))
 		for j, i := range members {
-			set[j], uids[j] = instances[i], textOf(instances[i], tagSOPInstanceUID)
+			set[j], uids[j] = instances[i], instances[i].TextOrEmpty(tagSOPInstanceUID)
 		}
 		out, err := ToEnhanced(set, opts)
 		if err != nil {
@@ -186,7 +186,7 @@ func applyEnhanced(instances []*dataset.Dataset, opts Options) (*ViewResult, err
 			removed[i] = true
 		}
 		replaced[first] = out
-		res.Conversions = append(res.Conversions, Conversion{Sources: uids, Results: []string{textOf(out, tagSOPInstanceUID)}})
+		res.Conversions = append(res.Conversions, Conversion{Sources: uids, Results: []string{out.TextOrEmpty(tagSOPInstanceUID)}})
 	}
 	for i, ds := range instances {
 		if out, ok := replaced[i]; ok {
@@ -202,7 +202,7 @@ func applyEnhanced(instances []*dataset.Dataset, opts Options) (*ViewResult, err
 // instanceNumber is an image's Instance Number, as a number; an image without
 // one sorts first.
 func instanceNumber(ds *dataset.Dataset) int {
-	n, err := strconv.Atoi(strings.TrimSpace(textOf(ds, tagInstanceNumber)))
+	n, err := strconv.Atoi(strings.TrimSpace(ds.TextOrEmpty(tagInstanceNumber)))
 	if err != nil {
 		return -1 << 31
 	}

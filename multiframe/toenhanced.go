@@ -145,7 +145,7 @@ func newEnhancer(frames []*dataset.Dataset, opts Options) (*enhancer, error) {
 			return nil, fmt.Errorf("multiframe: image %d is nil", i+1)
 		}
 	}
-	class := textOf(frames[0], tagSOPClassUID)
+	class := frames[0].TextOrEmpty(tagSOPClassUID)
 	kind, ok := ClassicKind(class)
 	if !ok {
 		return nil, fmt.Errorf("multiframe: SOP Class %q is not a Classic CT, MR or PET image", class)
@@ -156,7 +156,7 @@ func newEnhancer(frames []*dataset.Dataset, opts Options) (*enhancer, error) {
 	}
 	c := &enhancer{opts: opts, kind: kind, rt: rt, n: len(frames), src: frames}
 	for i, f := range frames {
-		if v, ok := uintOf(f, tagNumberOfFrames); ok && v != 1 {
+		if v, ok := f.Uint(tagNumberOfFrames); ok && v != 1 {
 			return nil, fmt.Errorf("multiframe: image %d has %d frames; only single-frame images are converted", i+1, v)
 		}
 		for _, t := range consistentAttributes {
@@ -167,22 +167,22 @@ func newEnhancer(frames []*dataset.Dataset, opts Options) (*enhancer, error) {
 		clone := f.Clone()
 		c.res = append(c.res, clone)
 	}
-	if textOf(frames[0], tagFrameOfReference) == "" {
+	if frames[0].TextOrEmpty(tagFrameOfReference) == "" {
 		return nil, fmt.Errorf("multiframe: the images have no Frame of Reference UID (0020,0052), which the Legacy Converted Enhanced IODs require (PS3.3 A.70.3)")
 	}
-	if v, _ := uintOf(frames[0], tagSamplesPerPixel); v != 1 {
+	if v, _ := frames[0].Uint(tagSamplesPerPixel); v != 1 {
 		return nil, fmt.Errorf("multiframe: Samples per Pixel is %d; the images are not monochrome", v)
 	}
-	switch strings.TrimSpace(textOf(frames[0], tagPhotometric)) {
+	switch strings.TrimSpace(frames[0].TextOrEmpty(tagPhotometric)) {
 	case "MONOCHROME2":
 	case "MONOCHROME1":
 		c.invert = true
 	default:
-		return nil, fmt.Errorf("multiframe: Photometric Interpretation %q is not monochrome", textOf(frames[0], tagPhotometric))
+		return nil, fmt.Errorf("multiframe: Photometric Interpretation %q is not monochrome", frames[0].TextOrEmpty(tagPhotometric))
 	}
-	b, _ := uintOf(frames[0], tagBitsStored)
+	b, _ := frames[0].Uint(tagBitsStored)
 	c.bits = int(b)
-	rep, _ := uintOf(frames[0], tagPixelRepresent)
+	rep, _ := frames[0].Uint(tagPixelRepresent)
 	c.signed = rep == 1
 	return c, nil
 }
@@ -227,7 +227,7 @@ func (c *enhancer) convert() (*dataset.Dataset, error) {
 // (0008,0008): its Values 1 and 3, a Value 2 of PRIMARY and a Value 4 of NONE
 // for an ORIGINAL image (PS3.3 C.8.16.1).
 func (c *enhancer) frameType(i int) []string {
-	it := valuesOf(c.src[i], tagImageType)
+	it := c.src[i].Values(tagImageType)
 	v1, v3 := "ORIGINAL", frameTypeFlavorDefault
 	if len(it) > 0 && it[0] != "" {
 		v1 = it[0]
@@ -478,7 +478,7 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 	case "Frame Anatomy":
 		region := inner.Contains(tagAnatomicRegionSeq)
 		if !region {
-			code, ok := bodyPartAnatomicRegions[strings.TrimSpace(textOf(res, tagBodyPartExamined))]
+			code, ok := bodyPartAnatomicRegions[strings.TrimSpace(res.TextOrEmpty(tagBodyPartExamined))]
 			if !ok {
 				break
 			}
@@ -499,7 +499,7 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 				return nil, err
 			}
 		}
-		lat := strings.TrimSpace(textOf(res, tagLaterality))
+		lat := strings.TrimSpace(res.TextOrEmpty(tagLaterality))
 		if lat != "R" && lat != "L" {
 			lat = lateralityUnpaired
 		}
@@ -540,7 +540,7 @@ func formatDS(v float64) string {
 // valueIs reports whether the number at t of the data set is v (or absent and
 // v is the default the attribute would take).
 func valueIs(ds *dataset.Dataset, t tag.Tag, v float64) bool {
-	s := strings.TrimSpace(textOf(ds, t))
+	s := strings.TrimSpace(ds.TextOrEmpty(t))
 	if s == "" {
 		return true
 	}
@@ -557,12 +557,12 @@ func (c *enhancer) invertWindow(item *dataset.Dataset) error {
 	if c.signed {
 		offset = -1
 	}
-	vals := valuesOf(item, tagWindowCenter)
+	vals := item.Values(tagWindowCenter)
 	if len(vals) == 0 {
 		return nil
 	}
 	linear := true
-	if fn := strings.TrimSpace(textOf(item, tagVOILUTFunction)); fn != "" && fn != "LINEAR" {
+	if fn := strings.TrimSpace(item.TextOrEmpty(tagVOILUTFunction)); fn != "" && fn != "LINEAR" {
 		linear = false
 	}
 	out := make([]string, len(vals))
@@ -590,13 +590,13 @@ func (c *enhancer) topLevel() error {
 	if sop == "" {
 		parts := []string{kindName(c.kind)}
 		for _, s := range c.src {
-			parts = append(parts, textOf(s, tagSOPInstanceUID))
+			parts = append(parts, s.TextOrEmpty(tagSOPInstanceUID))
 		}
 		sop = uid.Derive("go-dicom converted enhanced instance", parts...)
 	}
 	series := c.opts.SeriesInstanceUID
 	if series == "" {
-		series = uid.Derive("go-dicom converted enhanced series", textOf(first, tagSeriesInstanceUID), kindName(c.kind))
+		series = uid.Derive("go-dicom converted enhanced series", first.TextOrEmpty(tagSeriesInstanceUID), kindName(c.kind))
 	}
 	for _, e := range []*dataelem.DataElement{
 		dataelem.NewDataElement(tagSOPClassUID, dataelem.UI, uidValue(c.kind.LegacyConvertedSOPClass())),
@@ -751,7 +751,7 @@ func mostCommon(values []string) string {
 func (c *enhancer) contentDateTime() error {
 	best, bestDate, bestTime := "", "", ""
 	for _, s := range c.src {
-		d, tm := strings.TrimSpace(textOf(s, tagContentDate)), strings.TrimSpace(textOf(s, tagContentTime))
+		d, tm := strings.TrimSpace(s.TextOrEmpty(tagContentDate)), strings.TrimSpace(s.TextOrEmpty(tagContentTime))
 		if d == "" {
 			continue
 		}
@@ -760,7 +760,7 @@ func (c *enhancer) contentDateTime() error {
 		}
 	}
 	if best == "" {
-		bestDate, bestTime = strings.TrimSpace(textOf(c.src[0], tagStudyDate)), strings.TrimSpace(textOf(c.src[0], tagStudyTime))
+		bestDate, bestTime = strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyDate)), strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyTime))
 	}
 	if bestDate == "" {
 		return fmt.Errorf("multiframe: the images have no Content Date (0008,0023) or Study Date (0008,0020), which Content Date of the Multi-frame Functional Groups Module requires")
@@ -779,9 +779,9 @@ func (c *enhancer) contentDateTime() error {
 			continue
 		}
 		same := true
-		want := strings.TrimSpace(textOf(c.out, t))
+		want := strings.TrimSpace(c.out.TextOrEmpty(t))
 		for _, r := range c.res {
-			same = same && strings.TrimSpace(textOf(r, t)) == want
+			same = same && strings.TrimSpace(r.TextOrEmpty(t)) == want
 		}
 		if same {
 			for _, r := range c.res {
@@ -892,8 +892,8 @@ func (c *enhancer) conversionSource() error {
 	for f, s := range c.src {
 		item := dataset.NewDataset()
 		for _, e := range []*dataelem.DataElement{
-			dataelem.NewDataElement(tagRefSOPClass, dataelem.UI, uidValue(textOf(s, tagSOPClassUID))),
-			dataelem.NewDataElement(tagRefSOPInstance, dataelem.UI, uidValue(textOf(s, tagSOPInstanceUID))),
+			dataelem.NewDataElement(tagRefSOPClass, dataelem.UI, uidValue(s.TextOrEmpty(tagSOPClassUID))),
+			dataelem.NewDataElement(tagRefSOPInstance, dataelem.UI, uidValue(s.TextOrEmpty(tagSOPInstanceUID))),
 		} {
 			if err := add(item, e); err != nil {
 				return err

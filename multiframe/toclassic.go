@@ -84,7 +84,7 @@ func newClassicConverter(src *dataset.Dataset, opts Options) (*classicConverter,
 	if src == nil {
 		return nil, fmt.Errorf("multiframe: no instance to convert")
 	}
-	class := textOf(src, tagSOPClassUID)
+	class := src.TextOrEmpty(tagSOPClassUID)
 	kind, ok := EnhancedKind(class)
 	if !ok {
 		return nil, fmt.Errorf("multiframe: SOP Class %q is not an Enhanced or Legacy Converted Enhanced CT, MR or PET image", class)
@@ -99,15 +99,15 @@ func newClassicConverter(src *dataset.Dataset, opts Options) (*classicConverter,
 	}
 	c := &classicConverter{src: src, opts: opts, kind: kind, legacy: class == kind.LegacyConvertedSOPClass(), rt: rt, cr: cr,
 		dropped: map[tag.Tag]bool{}}
-	n, ok := uintOf(src, tagNumberOfFrames)
+	n, ok := src.Uint(tagNumberOfFrames)
 	if !ok || n == 0 {
 		n = 1
 	}
 	c.n = int(n)
-	if g := itemsOf(src, tagSharedGroups); len(g) > 0 {
+	if g := src.Items(tagSharedGroups); len(g) > 0 {
 		c.shared = g[0]
 	}
-	c.per = itemsOf(src, tagPerFrameGroups)
+	c.per = src.Items(tagPerFrameGroups)
 	if len(c.per) != 0 && len(c.per) != c.n {
 		return nil, fmt.Errorf("multiframe: Per-Frame Functional Groups Sequence has %d items for %d frames", len(c.per), c.n)
 	}
@@ -203,9 +203,9 @@ func (c *classicConverter) frame(f int) (*dataset.Dataset, error) {
 			m := c.rt.macroByWrapper(t)
 			switch {
 			case t == tagUnassignedShared || t == tagUnassignedPerFrame:
-				unassigned = append(unassigned, itemsOf(item, t)...)
+				unassigned = append(unassigned, item.Items(t)...)
 			case t == tagConversionSource:
-				if it := itemsOf(item, t); len(it) > 0 {
+				if it := item.Items(t); len(it) > 0 {
 					source = it[0]
 				}
 			case m == nil || m.passThrough:
@@ -213,7 +213,7 @@ func (c *classicConverter) frame(f int) (*dataset.Dataset, error) {
 					return nil, err
 				}
 			default:
-				for _, inner := range itemsOf(item, t) {
+				for _, inner := range item.Items(t) {
 					ft, err := c.flatten(out, m, inner)
 					if err != nil {
 						return nil, err
@@ -269,10 +269,10 @@ func (c *classicConverter) flatten(out *dataset.Dataset, m *macro, inner *datase
 		t := e.MustTag()
 		switch {
 		case t == tagFrameType:
-			frameType = textOf(inner, t)
+			frameType = inner.TextOrEmpty(t)
 			continue
 		case t == tag.New(0x0020, 0x9072): // Frame Laterality
-			if v := strings.TrimSpace(textOf(inner, t)); v == "R" || v == "L" {
+			if v := strings.TrimSpace(inner.TextOrEmpty(t)); v == "R" || v == "L" {
 				if err := add(out, text(tagLaterality, dataelem.CS, v)); err != nil {
 					return "", err
 				}
@@ -318,7 +318,7 @@ func (c *classicConverter) flatten(out *dataset.Dataset, m *macro, inner *datase
 // ToEnhanced writes when a Classic image has the Body Part Examined and no
 // Anatomic Region.
 func (c *classicConverter) fromBodyPart(out *dataset.Dataset, e *dataelem.DataElement) bool {
-	code, ok := bodyPartAnatomicRegions[strings.TrimSpace(textOf(out, tagBodyPartExamined))]
+	code, ok := bodyPartAnatomicRegions[strings.TrimSpace(out.TextOrEmpty(tagBodyPartExamined))]
 	if !ok {
 		return false
 	}
@@ -326,12 +326,12 @@ func (c *classicConverter) fromBodyPart(out *dataset.Dataset, e *dataelem.DataEl
 	if err := tmp.Add(e); err != nil {
 		return false
 	}
-	items := itemsOf(tmp, tagAnatomicRegionSeq)
+	items := tmp.Items(tagAnatomicRegionSeq)
 	if len(items) != 1 {
 		return false
 	}
-	return strings.TrimSpace(textOf(items[0], tag.New(0x0008, 0x0100))) == code.value &&
-		strings.TrimSpace(textOf(items[0], tag.New(0x0008, 0x0102))) == code.scheme
+	return strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0100))) == code.value &&
+		strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0102))) == code.scheme
 }
 
 // imageTypeOf is Image Type of a Classic image from Frame Type: its first three
@@ -353,18 +353,18 @@ func imageTypeOf(frameType string) []string {
 // identify gives the Classic image its SOP Class and Instance UID, its Series
 // Instance UID and its Instance Number.
 func (c *classicConverter) identify(out *dataset.Dataset, f int, source *dataset.Dataset) error {
-	sop := uid.Derive("go-dicom converted classic instance", textOf(c.src, tagSOPInstanceUID), fmt.Sprint(f+1))
+	sop := uid.Derive("go-dicom converted classic instance", c.src.TextOrEmpty(tagSOPInstanceUID), fmt.Sprint(f+1))
 	if c.opts.ReuseSourceUIDs && source != nil {
-		if u := strings.TrimSpace(textOf(source, tagRefSOPInstance)); u != "" {
+		if u := strings.TrimSpace(source.TextOrEmpty(tagRefSOPInstance)); u != "" {
 			sop = u
 		}
 	}
 	series := c.opts.SeriesInstanceUID
 	if series == "" {
-		if c.opts.ReuseSourceUIDs && out.Contains(tagSeriesInstanceUID) && textOf(out, tagSeriesInstanceUID) != textOf(c.src, tagSeriesInstanceUID) {
-			series = textOf(out, tagSeriesInstanceUID)
+		if c.opts.ReuseSourceUIDs && out.Contains(tagSeriesInstanceUID) && out.TextOrEmpty(tagSeriesInstanceUID) != c.src.TextOrEmpty(tagSeriesInstanceUID) {
+			series = out.TextOrEmpty(tagSeriesInstanceUID)
 		} else {
-			series = uid.Derive("go-dicom converted classic series", textOf(c.src, tagSeriesInstanceUID))
+			series = uid.Derive("go-dicom converted classic series", c.src.TextOrEmpty(tagSeriesInstanceUID))
 		}
 	}
 	for _, e := range []*dataelem.DataElement{

@@ -32,7 +32,6 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -326,12 +325,12 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 
 // slicesOf reads the geometry of the images of one data set.
 func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
-	rows, okRows := uintOf(ds, tag.New(0x0028, 0x0010))
-	columns, okColumns := uintOf(ds, tag.New(0x0028, 0x0011))
+	rows, okRows := ds.Uint(tag.New(0x0028, 0x0010))
+	columns, okColumns := ds.Uint(tag.New(0x0028, 0x0011))
 	if !okRows || !okColumns || rows == 0 || columns == 0 {
 		return nil, refuse(KindMissingGeometry, source, "Rows (0028,0010) or Columns (0028,0011) is missing")
 	}
-	perFrame := sequenceOf(ds, tag.New(0x5200, 0x9230))
+	perFrame := ds.Items(tag.New(0x5200, 0x9230))
 	if perFrame == nil {
 		s := slice{source: source, rows: int(rows), columns: int(columns)}
 		if err := fillGeometry(&s, ds, ds, ds, source); err != nil {
@@ -341,13 +340,13 @@ func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
 		return []slice{s}, nil
 	}
 
-	shared := firstItem(ds, tag.New(0x5200, 0x9229))
+	shared := ds.FirstItem(tag.New(0x5200, 0x9229))
 	out := make([]slice, 0, len(perFrame))
 	for i, item := range perFrame {
 		s := slice{source: source, frame: i, rows: int(rows), columns: int(columns)}
-		position := groupOf(item, shared, tag.New(0x0020, 0x9113))
-		orientation := groupOf(item, shared, tag.New(0x0020, 0x9116))
-		measures := groupOf(item, shared, tag.New(0x0028, 0x9110))
+		position := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9113))
+		orientation := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9116))
+		measures := dataset.FrameGroup(item, shared, tag.New(0x0028, 0x9110))
 		if position == nil {
 			return nil, refuse(KindMissingGeometry, source, "frame %d has no Plane Position (Patient) in its own or the shared functional groups", i)
 		}
@@ -360,7 +359,7 @@ func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
 		if err := fillGeometry(&s, position, orientation, measures, source); err != nil {
 			return nil, err
 		}
-		if details := groupOf(item, shared, tag.New(0x0018, 0x9301)); details != nil {
+		if details := dataset.FrameGroup(item, shared, tag.New(0x0018, 0x9301)); details != nil {
 			s.tilt, _ = numbersOf(details, tag.New(0x0018, 0x1120))
 		} else if top, ok := numbersOf(ds, tag.New(0x0018, 0x1120)); ok {
 			s.tilt = top
@@ -403,7 +402,7 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 			continue
 		}
 		signed := false
-		if r, ok := uintOf(ds, tag.New(0x0028, 0x0103)); ok {
+		if r, ok := ds.Uint(tag.New(0x0028, 0x0103)); ok {
 			signed = r == 1
 		}
 		p := &PixelPadding{Value: binaryOf(elem, signed)}
@@ -438,69 +437,10 @@ func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
 	return int64(u)
 }
 
-// groupOf finds the item of the sequence at t in a frame's functional group
-// item, or else in the shared one.
-func groupOf(frame, shared *dataset.Dataset, t tag.Tag) *dataset.Dataset {
-	if item := firstItem(frame, t); item != nil {
-		return item
-	}
-	if shared != nil {
-		return firstItem(shared, t)
-	}
-	return nil
-}
-
-// firstItem is the first item of the sequence at t.
-func firstItem(ds *dataset.Dataset, t tag.Tag) *dataset.Dataset {
-	items := sequenceOf(ds, t)
-	if len(items) == 0 {
-		return nil
-	}
-	return items[0]
-}
-
-// sequenceOf is the items of the sequence at t, nil when there is none.
-func sequenceOf(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return nil
-	}
-	seq, ok := elem.GetValue().(*sequence.Sequence)
-	if !ok {
-		return nil
-	}
-	var out []*dataset.Dataset
-	for i := 0; i < seq.Length(); i++ {
-		item, err := seq.Get(i)
-		if err != nil {
-			return nil
-		}
-		inner, _ := item.(*dataset.Dataset)
-		if inner == nil {
-			return nil
-		}
-		out = append(out, inner)
-	}
-	if out == nil {
-		out = []*dataset.Dataset{}
-	}
-	return out
-}
-
-// textOf is a text value, or the text of a number, through
-// dataelem.DataElement.Text.
-func textOf(ds *dataset.Dataset, t tag.Tag) (string, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return "", false
-	}
-	return elem.Text()
-}
-
 // listOf is the numbers of a decimal string value, nil when it is absent or
 // any of them is not a number.
 func listOf(ds *dataset.Dataset, t tag.Tag) []float64 {
-	text, ok := textOf(ds, t)
+	text, ok := ds.Text(t)
 	if !ok || strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -523,32 +463,6 @@ func numbersOf(ds *dataset.Dataset, t tag.Tag) (float64, bool) {
 		return 0, false
 	}
 	return list[0], true
-}
-
-// uintOf is an unsigned value of two bytes, or the number a string gives.
-func uintOf(ds *dataset.Dataset, t tag.Tag) (uint32, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return 0, false
-	}
-	b, ok := elem.Bytes()
-	if !ok {
-		return 0, false
-	}
-	switch elem.VR {
-	case dataelem.US:
-		if len(b) >= 2 {
-			return uint32(b[0]) | uint32(b[1])<<8, true
-		}
-	case dataelem.UL:
-		if len(b) >= 4 {
-			return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24, true
-		}
-	default:
-		n, err := strconv.ParseUint(strings.TrimSpace(strings.TrimRight(string(b), " \x00")), 10, 32)
-		return uint32(n), err == nil
-	}
-	return 0, false
 }
 
 func near(a, b []float64, tolerance float64) bool {
