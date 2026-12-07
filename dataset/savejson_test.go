@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -124,9 +125,7 @@ func TestSaveJSONAgainstPydicom(t *testing.T) {
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
-	if err := exec.Command("python3", "-c", "import pydicom").Run(); err != nil {
-		t.Skip("pydicom is not installed")
-	}
+	python := outsidetools.PythonWith(t, "pydicom")
 	for _, name := range []string{
 		"CT_small.dcm",
 		"MR_small.dcm",
@@ -165,7 +164,7 @@ func TestSaveJSONAgainstPydicom(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := exec.Command("python3", "-c", pydicomToJSON, path).Output()
+			want, err := exec.Command(python, "-c", pydicomToJSON, path).Output()
 			if err != nil {
 				t.Fatalf("pydicom: %v", err)
 			}

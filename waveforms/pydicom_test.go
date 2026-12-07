@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
 
@@ -64,10 +65,7 @@ func readInstance(t testing.TB, path string) *dataset.Dataset {
 // python runs a script with pydicom on files and returns what it prints.
 func python(t testing.TB, script string, args ...string) []byte {
 	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH")
-	}
+	py := outsidetools.PythonWith(t, "pydicom")
 	cmd := exec.Command(py, append([]string{"-I", "-c", script}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

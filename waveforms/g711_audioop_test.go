@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // TestG711MatchesAudioop compares all 256 codes of both laws with Python's
@@ -12,10 +14,7 @@ import (
 // vectors in TestG711Vectors agree with. audioop is in the standard library up
 // to Python 3.12; the test is skipped without it.
 func TestG711MatchesAudioop(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH")
-	}
+	python := outsidetools.PythonWith(t, "audioop")
 	script := `
 import audioop, sys
 b = bytes(range(256))

@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -108,15 +109,13 @@ func TestPersonNameJSONAgainstPydicom(t *testing.T) {
 	corpus := pydicomCorpus(t)
 	// The corpus can be named without pydicom being the python3 on the path
 	// (a job that installs it elsewhere); the comparison needs pydicom.
-	if err := exec.Command("python3", "-c", "import pydicom").Run(); err != nil {
-		t.Skip("python3 cannot import pydicom, which this compares with")
-	}
+	python := outsidetools.PythonWith(t, "pydicom")
 	dirs := []string{corpus}
 	if charsets := filepath.Join(filepath.Dir(corpus), "charset_files"); isDir(charsets) {
 		dirs = append(dirs, charsets)
 	}
 
-	out, err := exec.Command("python3", append([]string{"-c", pnCorpusScript}, dirs...)...).Output()
+	out, err := exec.Command(python, append([]string{"-c", pnCorpusScript}, dirs...)...).Output()
 	if err != nil {
 		t.Fatalf("pydicom: %v", err)
 	}
@@ -252,7 +251,7 @@ func pydicomCorpus(t *testing.T) string {
 	if dir := os.Getenv("GODICOM_PYDICOM_DATA"); dir != "" {
 		return dir
 	}
-	out, err := exec.Command("python3", "-c",
+	out, err := exec.Command(outsidetools.PythonWith(t, "pydicom"), "-c",
 		"import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))").Output()
 	if err != nil {
 		t.Skip("set GODICOM_PYDICOM_DATA, or install pydicom, to run this")

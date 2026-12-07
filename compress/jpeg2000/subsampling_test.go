@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // subsampledFixtures are codestreams opj_compress wrote from raw planar
@@ -37,8 +39,7 @@ var subsampledFixtures = []struct {
 // returns; where opj_decompress is on PATH, component by component, and
 // otherwise by the digest recorded from it.
 func TestDecodeSubsampledFixtures(t *testing.T) {
-	_, err := exec.LookPath("opj_decompress")
-	haveOpenJPEG := err == nil
+	_, haveOpenJPEG := outsidetools.FindOpenJPEG("opj_decompress")
 	for _, f := range subsampledFixtures {
 		data, err := os.ReadFile(filepath.Join("testdata", f.file))
 		if err != nil {

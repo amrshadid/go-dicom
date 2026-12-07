@@ -13,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -239,13 +240,7 @@ func TestRetainSafePrivateWithEachOption(t *testing.T) {
 // TestPydicomFindsAKeptPrivateBlock writes an output with a kept private
 // block and asks pydicom to find the creator and read the element.
 func TestPydicomFindsAKeptPrivateBlock(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH")
-	}
-	if err := exec.Command(python, "-I", "-c", "import pydicom").Run(); err != nil {
-		t.Skip("pydicom is not installed")
-	}
+	python := outsidetools.PythonWith(t, "pydicom")
 	ds := twoBlocks(t)
 	withValue(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, "1.2.840.10008.5.1.4.1.1.7")
 	withValue(t, ds, tag.New(0x0008, 0x0018), dataelem.UI, "1.2.3.4")
