@@ -142,6 +142,28 @@
 // WaveformGroup, below, is the int16 view that earlier releases offered; it is
 // made from MultiplexGroup.
 //
+// # Memory
+//
+// Reading a group costs one copy of the Waveform Data more than the data set
+// holds: MultiplexGroup.Data is one decoded copy of the Waveform Data,
+// at the width the sample format has (no wider than the stored bytes), while
+// MultiplexGroup.Raw is not a copy but the data set's own bytes, and so is the
+// Waveform Data element of MultiplexGroup.Item. Measured on 12 channels of
+// 1,000,000 16-bit samples (24.0 MB of Waveform Data), read from a file: the
+// data set holds 24.1 MB, ReadWaveforms adds 24.1 MB (the one copy in Data),
+// so 48.2 MB in all, and if the data set is dropped but the groups kept, still
+// 48.2 MB, since Raw and Item keep the bytes. Physical makes a []float64, 8
+// bytes a sample whatever the format, so 8.0 MB for one such channel; it is
+// made on request for the channel asked for, and is not held by the group.
+//
+// Decoding is not lazy, and Data is not an accessor, because Data is an
+// exported field that callers range over and write to; making it lazy would
+// change what reading it means, which this API does not do. A program that
+// keeps only samples can set Raw and Item to nil once it has read them, which
+// lets the Waveform Data go with the data set; the group is then written from
+// Data alone, and the attributes of Item that the model has no field for are
+// not written back with it.
+//
 // # DICOM Compliance
 //
 // WaveformGroup fields correspond to DICOM attributes from the Waveform Module
