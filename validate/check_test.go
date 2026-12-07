@@ -181,11 +181,30 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 //     module allows by adding SITTING to the General Series terms.
 //   - examples_ybr_color.dcm has Frame Increment Pointer (0018,1063), an
 //     AT value, which PS3.3 lists as 00181063.
+//
+// The checks beyond the module tables find what the files do hold that is
+// wrong, and nothing more: a UID of test-SR.dcm under the root 9, which is
+// no arc (dciodvfy: "Illegal root for UID"), and the retired attributes of
+// rtplan.dcm and examples_ybr_color.dcm.
 func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
+	tablesOnly := validate.Options{SkipVR: true, SkipContextGroups: true, SkipConsistency: true, SkipRetired: true}
+	beyond := map[string][]string{
+		"test-SR.dcm":            {"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Value Representation"},
+		"rtplan.dcm":             {"warning (300A,0070)[1] (300C,0004)[1] (300A,0082) Retired"},
+		"examples_ybr_color.dcm": {"warning (0010,1000) Retired", "warning (0010,2160) Retired"},
+	}
 	for _, name := range []string{"CT_small.dcm", "MR_small.dcm", "SC_rgb_rle.dcm", "test-SR.dcm",
 		"rtplan.dcm", "examples_ybr_color.dcm"} {
-		if got := errorsAndWarnings(check(t, corpusFile(t, name))); len(got) > 0 {
-			t.Errorf("%s: %v", name, got)
+		r, err := validate.DatasetWithOptions(corpusFile(t, name), "", tablesOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := errorsAndWarnings(r); len(got) > 0 {
+			t.Errorf("%s, the module tables: %v", name, got)
+		}
+		if got, want := strings.Join(errorsAndWarnings(check(t, corpusFile(t, name))), "; "),
+			strings.Join(beyond[name], "; "); got != want {
+			t.Errorf("%s, every check:\n got %s\nwant %s", name, got, want)
 		}
 	}
 }

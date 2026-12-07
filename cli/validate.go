@@ -16,6 +16,10 @@ import (
 type ValidateCommand struct {
 	json bool
 	help bool
+	// The checks beyond the module tables: each on unless turned off, and
+	// notInIOD off unless turned on (validate.Options).
+	vr, cid, consistency, retired, notInIOD bool
+	coverage                                bool
 }
 
 // Name returns the command name.
@@ -31,6 +35,18 @@ func (vc *ValidateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&vc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&vc.help, "help", false, "Show help for this command")
 	fs.BoolVar(&vc.json, "json", false, "Print the findings as JSON")
+	fs.BoolVar(&vc.vr, "vr", true, "Check the form of every value against its VR (PS3.5 6.2)")
+	fs.BoolVar(&vc.cid, "cid", true, "Check coded values against the context groups PS3.3 names (PS3.16)")
+	fs.BoolVar(&vc.consistency, "consistency", true, "Check the rules that tie one attribute to another")
+	fs.BoolVar(&vc.retired, "retired", true, "Warn of retired attributes (PS3.6)")
+	fs.BoolVar(&vc.notInIOD, "not-in-iod", false, "Warn of standard attributes the IOD does not name")
+	fs.BoolVar(&vc.coverage, "coverage", false, "Print how many of PS3.3's conditions are evaluated, and exit")
+}
+
+// options are the validate.Options the flags ask for.
+func (vc *ValidateCommand) options() validate.Options {
+	return validate.Options{SkipVR: !vc.vr, SkipContextGroups: !vc.cid, SkipConsistency: !vc.consistency,
+		SkipRetired: !vc.retired, NotInIOD: vc.notInIOD}
 }
 
 // Exit statuses of validate, by the worst finding. 1 is any command that
@@ -52,12 +68,16 @@ func (vc *ValidateCommand) Execute(args []string) error {
 		vc.showHelp()
 		return nil
 	}
+	if vc.coverage {
+		printCoverage()
+		return nil
+	}
 	if len(positional) != 1 {
 		return fmt.Errorf("validate: expected one file\nRun 'go-dicom validate -h' for usage")
 	}
 	path := positional[0]
 
-	report, err := validateFile(path)
+	report, err := checkFileWith(path, true, vc.options())
 	if err != nil {
 		return fmt.Errorf("validate: %s: %w", path, err)
 	}
@@ -169,11 +189,26 @@ func printReport(path string, r *validate.Report) {
 		r.Count(validate.Error), r.Count(validate.Warning), r.Count(validate.NotChecked))
 }
 
+// printCoverage prints how many of PS3.3's conditions the checker evaluates.
+func printCoverage() {
+	c := validate.Coverage()
+	pct := func(n, of int) float64 { return 100 * float64(n) / float64(max(of, 1)) }
+	fmt.Printf("Conditions of PS3.3 %s evaluated:\n", validate.Edition())
+	fmt.Printf("  Type 1C and 2C attributes     %4d of %4d (%.0f%%)\n", c.AttributesEvaluated, c.Attributes,
+		pct(c.AttributesEvaluated, c.Attributes))
+	fmt.Printf("  Conditional modules           %4d of %4d (%.0f%%)\n", c.ModulesEvaluated, c.Modules,
+		pct(c.ModulesEvaluated, c.Modules))
+	fmt.Printf("  Conditional functional groups %4d of %4d (%.0f%%)\n", c.FunctionalGroupsEvaluated, c.FunctionalGroups,
+		pct(c.FunctionalGroupsEvaluated, c.FunctionalGroups))
+}
+
 func (vc *ValidateCommand) showHelp() {
 	printHelp(`Check a file against what its SOP class requires
 
 USAGE:
-  go-dicom validate [--json] <file>
+  go-dicom validate [--json] [-vr=false] [-cid=false] [-consistency=false]
+                    [-retired=false] [-not-in-iod] <file>
+  go-dicom validate -coverage
 
   The file's SOP Class UID names its IOD (PS3.4 Table B.5-1), and the IOD
   its modules (PS3.3 Annex A). Each module that is Mandatory, or that is
@@ -206,14 +241,34 @@ USAGE:
   is one present where it does not, unless PS3.3 says "May be present
   otherwise".
 
+  Beyond the module tables, and each on unless turned off:
+
+    Value Representation  the form of every value, wherever it is: its
+      characters, length, date, time, number and UID syntax, PN groups and
+      components, padding (PS3.5 6.2); an error
+    Context Group  a code not in the context group PS3.3 names for the
+      attribute (PS3.16): an error for a non-extensible group the attribute
+      is defined by, a warning otherwise
+    Consistency  rules that tie one attribute to another: Bits Stored and
+      High Bit, Pixel Data's length, the file meta's UIDs
+    Retired  a warning for each retired attribute (PS3.6)
+
+  and, when asked, Not in IOD: a warning for each standard attribute no
+  module of the IOD names.
+
 NOT CHECKED:
   A condition PS3.3 states in prose is reported as "not checked", never
-  passed. Also not checked: context groups (PS3.16), rules that tie one
-  attribute to another, and attributes the IOD does not name.
+  passed. -coverage prints how many are evaluated.
 
 OPTIONS:
-  --json       Print the findings as JSON
-  -h, -help    Show this help message
+  --json             Print the findings as JSON
+  -vr=false          Leave out the value representation checks
+  -cid=false         Leave out the context group checks
+  -consistency=false Leave out the rules between attributes
+  -retired=false     Leave out the warnings for retired attributes
+  -not-in-iod        Warn of standard attributes the IOD does not name
+  -coverage          Print how many conditions are evaluated, and exit
+  -h, -help          Show this help message
 
 EXIT STATUS:
   0  no error or warning     2  warnings, no error

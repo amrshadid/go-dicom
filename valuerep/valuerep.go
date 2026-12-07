@@ -234,11 +234,37 @@ func ValidateRegex(vr string, value interface{}) (bool, string) {
 		return true, ""
 	}
 
-	if !re.MatchString(strValue) || ((vr == "DA" || vr == "DT") && !calendarDateExists(strValue)) {
-		return false, fmt.Sprintf("VR %s value '%s' does not match expected format", vr, strValue)
+	// The pattern is of one value. A field holds several separated by
+	// backslashes (PS3.5 6.4), and is padded to even length at its end, with
+	// a NUL for a UI and a space for the others (PS3.5 6.2); the padding is
+	// not part of the last value.
+	strValue = trimPadding(vr, strValue)
+	values := []string{strValue}
+	if splitsOnBackslash(VRMetadataMap[vr]) {
+		values = strings.Split(strValue, `\`)
+	}
+	for _, v := range values {
+		// An empty value is no value, which any VR may hold: a Type 2
+		// attribute that is unknown, or one value of several left empty.
+		if v == "" {
+			continue
+		}
+		if !re.MatchString(v) || ((vr == "DA" || vr == "DT") && !calendarDateExists(v)) {
+			return false, fmt.Sprintf("VR %s value '%s' does not match expected format", vr, v)
+		}
 	}
 
 	return true, ""
+}
+
+// trimPadding removes the padding at the end of a value field: the NULs of a
+// UI, and the spaces (and the NULs some equipment pads with) of the other
+// character strings.
+func trimPadding(vr, s string) string {
+	if vr == "UI" {
+		return strings.TrimRight(s, "\x00")
+	}
+	return strings.TrimRight(s, " \x00")
 }
 
 // calendarDateExists reports whether the YYYY, MM and DD a DA or DT starts

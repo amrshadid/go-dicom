@@ -153,7 +153,10 @@ func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, kno
 		m := dvLine.FindStringSubmatch(sc.Text())
 		if m == nil {
 			if strings.HasPrefix(sc.Text(), "Assertion failed") {
-				keys[parityKey{"", "read", "error"}] = sc.Text()
+				// dciodvfy stopped before checking anything; there is
+				// nothing to compare with.
+				t.Logf("%s: dciodvfy failed: %s", file, sc.Text())
+				return nil, false
 			}
 			continue
 		}
@@ -262,7 +265,7 @@ var parityVerdicts = map[string]bool{
 	"ours-wrong":   true, // our checker is wrong; the reason says what is left to do
 	"theirs-wrong": true, // dciodvfy is wrong; the reason cites the standard
 	"policy":       true, // both are defensible; the reason says how they differ
-	"not-modelled": true, // a rule validate does not check yet
+	"not-modeled": true, // a rule validate does not check yet
 }
 
 // loadParityExceptions reads exceptions.txt: tab-separated fields, file
@@ -287,7 +290,7 @@ func loadParityExceptions(t *testing.T) []*parityException {
 		e := &parityException{line: i + 1, file: f[0], path: f[1], class: f[2], severity: f[3], side: f[4],
 			verdict: f[5], why: f[6]}
 		if !parityVerdicts[e.verdict] {
-			t.Fatalf("exceptions.txt:%d: verdict %q is not one of ours-wrong, theirs-wrong, policy, not-modelled", i+1, e.verdict)
+			t.Fatalf("exceptions.txt:%d: verdict %q is not one of ours-wrong, theirs-wrong, policy, not-modeled", i+1, e.verdict)
 		}
 		if e.side != "ours" && e.side != "theirs" {
 			t.Fatalf("exceptions.txt:%d: side %q is neither ours nor theirs", i+1, e.side)
@@ -334,6 +337,9 @@ func TestValidateAgreesWithDciodvfy(t *testing.T) {
 	}
 	bin := dciodvfyBinary(t)
 	files, full := parityCorpus(t)
+	if full {
+		files = append(files, parityFile{"made/vr-violations.dcm", vrViolations(t)})
+	}
 	exceptions := loadParityExceptions(t)
 
 	type count struct{ agree, ours, theirs int }

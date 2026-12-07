@@ -259,6 +259,11 @@ type node struct {
 	// deeper marks where the expansion stopped: Include names the table
 	// that would have been included again.
 	deeper bool
+	// peers are the rows of the same table level with this one's tag,
+	// itself included: an attribute several conditional inclusions name,
+	// such as Referenced SOP Sequence in the content items of an SR, whose
+	// items may hold what any of them says.
+	peers []*node
 }
 
 // expand flattens a table, its includes resolved, into rows at absolute
@@ -643,6 +648,14 @@ func (c *checker) attributes(ds *dataset.Dataset, nodes []*node, path, module st
 	// data set (the top level, an enclosing item), and which one is not
 	// said; it is not evaluated. At the top level the whole data set is in
 	// reach.
+	byTag := map[uint32][]*node{}
+	for _, n := range nodes {
+		byTag[n.row.Tag] = append(byTag[n.row.Tag], n)
+	}
+	for _, n := range nodes {
+		n.peers = byTag[n.row.Tag]
+	}
+
 	var siblings map[uint32]bool
 	if path != "" {
 		siblings = map[uint32]bool{}
@@ -921,12 +934,36 @@ func (c *checker) items(seq *sequence.Sequence, n *node, where, module, ref stri
 				Message: fmt.Sprintf("%d item(s); the sequence holds %s", count, itemRange(ic))})
 		}
 	}
+	// What an item may hold is the sequence's table, unless that table was
+	// cut short where it includes itself again.
+	var named map[uint32]bool
+	if c.opts.NotInIOD {
+		named = map[uint32]bool{}
+		peers := n.peers
+		if len(peers) == 0 {
+			peers = []*node{n}
+		}
+	all:
+		for _, p := range peers {
+			for _, child := range p.children {
+				if child.deeper {
+					named = nil
+					break all
+				}
+				named[child.row.Tag] = true
+			}
+		}
+	}
 	for i, raw := range seq.Items() {
 		item, ok := raw.(*dataset.Dataset)
 		if !ok {
 			continue
 		}
-		c.attributes(item, n.children, fmt.Sprintf("%s[%d] ", where, i+1), module, moduleTable)
+		path := fmt.Sprintf("%s[%d] ", where, i+1)
+		c.attributes(item, n.children, path, module, moduleTable)
+		if named != nil && len(n.children) > 0 {
+			c.notInIOD(item, path, func(t tag.Tag) bool { return named[uint32(t)] })
+		}
 	}
 }
 
