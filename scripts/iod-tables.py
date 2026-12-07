@@ -683,8 +683,32 @@ for tid in sorted(tables, key=lambda k: tables[k][0] or ""):
                 fields.append("ContextGroupDefined: true")
         out.append("\t\t{" + ", ".join(f for f in fields if f) + "},")
     out.append("\t}},")
+out.append("}\n")
+
+# The Samples per Pixel each Photometric Interpretation may be used with, from
+# the sentence PS3.3 C.7.6.3.1.2 gives each term: "may be used only when
+# Samples per Pixel (0028,0002) has a Value of 3", or for YBR_FULL_422 "hence
+# Samples per Pixel (0028,0002) has a Value of 3". A term without that
+# sentence (a retired one, XYB) is left out.
+photometric_samples = []
+pi_section = ids3.get("sect_C.7.6.3.1.2")
+if pi_section is not None:
+    for entry in pi_section.iter(D + "varlistentry"):
+        term, body = entry.find(D + "term"), entry.find(D + "listitem")
+        if term is None or body is None:
+            continue
+        m = re.search(r"(?:only when|hence) Samples per Pixel \(0028,0002\) has a Value of (\d+)", text(body))
+        if m:
+            photometric_samples.append((text(term), int(m.group(1))))
+out.append("// photometricSamples is the Samples per Pixel (0028,0002) each Photometric")
+out.append("// Interpretation may be used with (PS3.3 C.7.6.3.1.2): "
+           f"{len(photometric_samples)} terms.")
+out.append("var photometricSamples = map[string]int{")
+for term, n in photometric_samples:
+    out.append(f"\t{q(term)}: {n},")
 out.append("}")
 print("\n".join(out))
+print(f"photometric interpretations with their Samples per Pixel: {len(photometric_samples)}", file=sys.stderr)
 print(f"PS3.3 {edition3}: {len(sop_classes)} SOP classes, {len(iods)} IODs, {len(tables)} tables",
       file=sys.stderr)
 print(f"code sequences with a context group: {len(context_groups)}, "

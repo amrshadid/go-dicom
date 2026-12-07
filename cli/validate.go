@@ -153,9 +153,13 @@ func checkFileWith(path string, skipBulk bool, opts validate.Options) (*validate
 			return nil, err
 		}
 		defer f.Close()
-		if ds, _, err = df.GetDatasetWithValuesIn(f); err != nil {
+		if ds, opts.Values, err = df.GetDatasetWithValuesIn(f); err != nil {
 			return nil, err
 		}
+	}
+	if m := df.FileMetaInfo; m != nil && opts.FileMeta == nil {
+		opts.FileMeta = &validate.FileMeta{MediaStorageSOPClassUID: m.MediaStorageSOPClassUID,
+			MediaStorageSOPInstanceUID: m.MediaStorageSOPInstanceUID, TransferSyntaxUID: m.TransferSyntaxUID}
 	}
 	if datasetText(ds, tag.New(0x0008, 0x0016)) == "" && df.FileMetaInfo != nil && df.FileMetaInfo.MediaStorageSOPClassUID != "" {
 		return validate.DatasetWithOptions(ds, df.FileMetaInfo.MediaStorageSOPClassUID, opts)

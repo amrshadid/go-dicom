@@ -61,7 +61,8 @@ func check(t *testing.T, ds *dataset.Dataset) *validate.Report {
 // UIDs, Image Position (Patient), Pixel Spacing and Rescale Slope deleted,
 // and Bits Stored set to 99. Each change is one finding, with the rule PS3.3
 // states for it, and nothing else is an error: the same file unbroken has
-// none.
+// none. Bits Stored 99 breaks PS3.5 8.1.1 twice besides, more than Bits
+// Allocated and not one more than High Bit: those are the consistency rules'.
 func TestTheBrokenCTIsReportedForEachChange(t *testing.T) {
 	if r := check(t, corpusFile(t, "CT_small.dcm")); len(errorsAndWarnings(r)) != 0 {
 		t.Fatalf("CT_small.dcm as it is: %v", errorsAndWarnings(r))
@@ -86,14 +87,16 @@ func TestTheBrokenCTIsReportedForEachChange(t *testing.T) {
 		"error (0020,000E) Type 1",
 		"error (0020,0032) Type 1",
 		"error (0028,0030) Type 1",
+		"error (0028,0101) Consistency",
 		"error (0028,0101) Enumerated Values",
+		"error (0028,0102) Consistency",
 		"error (0028,1053) Type 1",
 	}
 	if got := errorsAndWarnings(r); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	for _, f := range r.Findings {
-		if f.Tag == "(0028,0101)" && f.Reference != "PS3.3 C.8.2.1.1.5" {
+		if f.Tag == "(0028,0101)" && f.Rule == "Enumerated Values" && f.Reference != "PS3.3 C.8.2.1.1.5" {
 			t.Errorf("Bits Stored's rule is cited as %q; the CT Image Module states it in C.8.2.1.1.5", f.Reference)
 		}
 	}
@@ -184,14 +187,23 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 //
 // The checks beyond the module tables find what the files do hold that is
 // wrong, and nothing more: a UID of test-SR.dcm under the root 9, which is
-// no arc (dciodvfy: "Illegal root for UID"), the retired attributes of
+// no arc (dciodvfy: "Illegal root for UID"), the five instances its content
+// tree references that neither evidence sequence lists (PS3.3 C.17.2.3;
+// dciodvfy reports the same five), the retired attributes of
 // rtplan.dcm and examples_ybr_color.dcm, and the private Coding Scheme
 // Designator 99_OFFIS_DCMTK of test-SR.dcm, whose underscore is not
 // alphanumeric (PS3.16 8), at each of its codes, as dciodvfy warns too.
 func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
 	tablesOnly := validate.Options{SkipVR: true, SkipContextGroups: true, SkipConsistency: true, SkipRetired: true}
 	beyond := map[string][]string{
-		"test-SR.dcm":            {"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Value Representation"},
+		"test-SR.dcm": {
+			"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Consistency",
+			"error (0040,A730)[4] (0008,1199)[1] (0008,1155) Value Representation",
+			"error (0040,A730)[5] (0008,1199)[1] (0008,1155) Consistency",
+			"error (0040,A730)[5] (0008,1199)[1] (0008,1199)[1] (0008,1155) Consistency",
+			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[1] (0008,1199)[1] (0008,1155) Consistency",
+			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[2] (0008,1199)[1] (0008,1155) Consistency",
+		},
 		"rtplan.dcm":             {"warning (300A,0070)[1] (300C,0004)[1] (300A,0082) Retired"},
 		"examples_ybr_color.dcm": {"warning (0010,1000) Retired", "warning (0010,2160) Retired"},
 	}

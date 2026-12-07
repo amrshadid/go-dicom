@@ -136,7 +136,8 @@ var dciodvfyClasses = []struct {
 	{"dicomdir", regexp.MustCompile(`needed to build DICOMDIR`)},
 	{"vr-dictionary", regexp.MustCompile(`Explicit value representation doesn't match data dictionary`)},
 	{"vr", regexp.MustCompile(`for this VR|exceeds maximum length|Illegal root for UID|UID .* too long|Value length .* not even|[Ii]nvalid .* VR`)},
-	{"consistency", regexp.MustCompile(`MediaStorageSOP|has same value as|incorrect value length|does not match NumberOfFrames|Shall not be present|BasicOffsetTable|encapsulated compressed PixelData|not listed in CurrentRequestedProcedureEvidenceSequence|FileMetaInformationVersion|SOC marker|Bits ?Stored|High ?Bit|Bits ?Allocated`)},
+	{"consistency", regexp.MustCompile(`MediaStorageSOP|has same value as|incorrect value length|Shall not be present|BasicOffsetTable|encapsulated compressed PixelData|not listed in CurrentRequestedProcedureEvidenceSequence|FileMetaInformationVersion|SOC marker|Bits ?Stored|High ?Bit|Bits ?Allocated`)},
+	{"items", regexp.MustCompile(`does not match NumberOfFrames`)},
 	{"value", regexp.MustCompile(`^Value is zero|^A value is required|only permitted to be empty`)},
 }
 

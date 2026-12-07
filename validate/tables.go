@@ -13915,3 +13915,17 @@ var tables = map[string]*Table{
 		{Tag: 0x60000051, Mask: 0xFF00FFFF, Name: "Image Frame Origin", Type: Type1C, Condition: "Required if the starting Image Frame number to which this Multi-frame Overlay corresponds is not 1."},
 	}},
 }
+
+// photometricSamples is the Samples per Pixel (0028,0002) each Photometric
+// Interpretation may be used with (PS3.3 C.7.6.3.1.2): 9 terms.
+var photometricSamples = map[string]int{
+	"MONOCHROME1":     1,
+	"MONOCHROME2":     1,
+	"PALETTE COLOR":   1,
+	"RGB":             3,
+	"YBR_FULL":        3,
+	"YBR_FULL_422":    3,
+	"YBR_PARTIAL_420": 3,
+	"YBR_ICT":         3,
+	"YBR_RCT":         3,
+}

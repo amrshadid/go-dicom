@@ -1,5 +1,7 @@
 package validate
 
+import "io"
+
 // The Rule names of the checks beyond the module tables. Each Finding of
 // one of these classes carries its name in Finding.Rule.
 const (
@@ -16,8 +18,9 @@ const (
 	RuleContextGroup = "Context Group"
 	// RuleConsistency is a rule between two attributes: Bits Stored
 	// greater than Bits Allocated, a Media Storage SOP Instance UID that is
-	// not the SOP Instance UID, Pixel Data shorter than the image it
-	// describes.
+	// not the SOP Instance UID, Pixel Data of another length than the image
+	// it describes, one UID for two things. An Error: each is a "shall" of
+	// the standard.
 	RuleConsistency = "Consistency"
 	// RuleRetired is an attribute PS3.6 lists as retired, in an instance:
 	// a Warning, as PS3.5 7.1 keeps a retired attribute's meaning but a new
@@ -49,4 +52,24 @@ type Options struct {
 	// NotInIOD reports each standard attribute at the top level of the
 	// data set that no module of the IOD names (RuleNotInIOD).
 	NotInIOD bool
+
+	// FileMeta is the File Meta Information of the file the data set was
+	// read from, for the rules between it and the data set (PS3.10 7.1).
+	// Nil for a data set that did not come from a file: those rules are
+	// then not checked.
+	FileMeta *FileMeta
+	// Values is where the values a reader left in the file are
+	// (dataelem.ValueInFile): the file, or for a deflated file its inflated
+	// bytes, as filereader's DICOMFile.GetDatasetWithValuesIn returns it.
+	// The consistency rules read the Basic Offset Table of encapsulated
+	// Pixel Data from it; nil leaves a value in the file unread.
+	Values io.ReaderAt
+}
+
+// FileMeta is what the consistency rules compare in the File Meta
+// Information (PS3.10 7.1).
+type FileMeta struct {
+	MediaStorageSOPClassUID    string // (0002,0002)
+	MediaStorageSOPInstanceUID string // (0002,0003)
+	TransferSyntaxUID          string // (0002,0010)
 }

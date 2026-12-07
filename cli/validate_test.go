@@ -50,7 +50,8 @@ func brokenCT(t *testing.T) string {
 }
 
 // TestValidateReportsEachDefect: the text names each of the eight changes
-// with its tag and rule, counts them, and the run ends with exit status 3,
+// with its tag and rule, and the two rules Bits Stored 99 breaks besides
+// (PS3.5 8.1.1), counts them, and the run ends with exit status 3,
 // for errors. The file unbroken ends with none.
 func TestValidateReportsEachDefect(t *testing.T) {
 	path := brokenCT(t)
@@ -70,7 +71,9 @@ func TestValidateReportsEachDefect(t *testing.T) {
 		`error       (0028,0101) Bits Stored: Enumerated Values: the value is "99"; the Enumerated Values are 12, 13, 14, 15, 16`,
 		"error       (0028,1053) Rescale Slope: Type 1: absent",
 		"not checked Synchronization: Usage C",
-		"8 error(s), 0 warning(s),",
+		"error       (0028,0101) Bits Stored: Consistency: Bits Stored is 99, more than Bits Allocated (0028,0100), 16",
+		"error       (0028,0102) High Bit: Consistency: High Bit is 15 and Bits Stored (0028,0101) 99; High Bit is one less than Bits Stored",
+		"10 error(s), 0 warning(s),",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
@@ -103,7 +106,7 @@ func TestValidateJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, out)
 	}
-	if got.File != path || got.IOD != "CT Image" || got.Edition == "" || got.Counts["error"] != 8 {
+	if got.File != path || got.IOD != "CT Image" || got.Edition == "" || got.Counts["error"] != 10 {
 		t.Errorf("file %q, IOD %q, edition %q, counts %v", got.File, got.IOD, got.Edition, got.Counts)
 	}
 	found := false
