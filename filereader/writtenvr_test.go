@@ -56,3 +56,33 @@ func TestWrittenVRIsWhatTheFileSaid(t *testing.T) {
 		t.Errorf("an implicit element has WrittenVR %q; the file wrote none", got)
 	}
 }
+
+// TestAnUndefinedVRIsReadAsUN: an explicit VR that PS3.5 6.2 does not define
+// ("AA") is read with the short length its two letters are written with, and
+// the element is UN, the VR of an element whose VR is not known, as a writer
+// writes it; the file's "AA" is kept as WrittenVR. Kept as "AA", the element
+// read back from what the writer wrote was another VR, and FuzzPreserveWrite
+// found the file.
+func TestAnUndefinedVRIsReadAsUN(t *testing.T) {
+	var ds bytes.Buffer
+	ds.Write(explicitElement(0x0009, 0x0010, "LO", []byte("ACME 1.0")))
+	ds.Write(explicitElement(0x0009, 0x1001, "AA", []byte("abcd")))
+	ds.Write(explicitElement(0x0010, 0x0010, "PN", []byte("Doe^John")))
+	df := readFile(t, buildFile("1.2.840.10008.1.2.1", ds.Bytes(), false))
+	elem, ok := df.GetDataset().Get(tag.New(0x0009, 0x1001))
+	if !ok {
+		t.Fatal("the element was lost")
+	}
+	if elem.GetVR() != "UN" {
+		t.Errorf("VR %q, want UN", elem.GetVR())
+	}
+	if b, _ := elem.Bytes(); string(b) != "abcd" {
+		t.Errorf("value %q, want abcd", b)
+	}
+	if _, written, _, ok := elem.Original(); !ok || written != "AA" {
+		t.Errorf("written VR %q (%v), want AA", written, ok)
+	}
+	if _, ok := df.GetDataset().Get(tag.New(0x0010, 0x0010)); !ok {
+		t.Error("the element after it was lost")
+	}
+}

@@ -183,7 +183,7 @@ func (c *textConverter) plan(ds *dataset.Dataset, parent *textScope) {
 			continue
 		}
 		text, ok := scope.textOf(elem.GetVR(), elem.GetValue())
-		if !ok || isASCII(text) {
+		if !ok || charset.IsASCII(text) {
 			continue
 		}
 		if fits, _ := charset.CanEncode(text, scope.terms); !fits {
@@ -260,15 +260,6 @@ func goText(vr dataelem.VR, value any) (string, bool) {
 	return string(b), true
 }
 
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
 // text returns the bytes a text element of ds is written with, given the
 // bytes ValueBytes rendered: Go text encoded in the scope's set (or UTF-8
 // when the scope is re-declared), and bytes held in the old set re-encoded
@@ -287,7 +278,7 @@ func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, ren
 		return rendered
 	}
 	if text, ok := scope.textOf(vr, value); ok {
-		if isASCII(text) || scope.upgrade {
+		if charset.IsASCII(text) || scope.upgrade {
 			return []byte(text)
 		}
 		text = strings.TrimRight(text, " ")
@@ -303,7 +294,7 @@ func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, ren
 	}
 	// ASCII bytes are the same in UTF-8, unless an escape sequence makes
 	// them something else: JIS X 0208 under ISO 2022 IR 87 is 7-bit.
-	if !scope.upgrade || isASCII(string(rendered)) && !strings.ContainsRune(string(rendered), rune(charset.ESC)) {
+	if !scope.upgrade || charset.IsASCII(rendered) && !strings.ContainsRune(string(rendered), rune(charset.ESC)) {
 		return rendered
 	}
 	delimiters := charset.DefaultTextDelimiters

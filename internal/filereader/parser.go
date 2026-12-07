@@ -906,6 +906,14 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			if dfr.position-start == 8 {
 				element.Position.LengthSize = 2
 			}
+			// Two letters that are not a VR PS3.5 6.2 defines ("AA") were
+			// read with the short length they are written with. The element
+			// is UN, the VR of an element whose VR is not known, which is
+			// what a writer writes it as; held as "AA", it read back from
+			// that as another VR. WrittenVR keeps what the file said.
+			if !vr.IsValid(element.VR) {
+				element.VR = "UN"
+			}
 
 			// An intermediary that does not know a tag re-encodes it as UN.
 			// PS3.5 6.2.2 Note 2 lets a receiver that does know it read the

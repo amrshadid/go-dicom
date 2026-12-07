@@ -56,6 +56,10 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	buffered := bufio.NewWriterSize(w, 64<<10)
 	dfw := NewDICOMFileWriter(filebase.NewFileWriter(&streamSink{w: buffered}))
 	dfw.SetFileMetaInfo(meta)
+	if explicitVR, littleEndian, ok := encodingReadUnder(ds, meta.TransferSyntaxUID); ok {
+		dfw.writer.SetExplicitVR(explicitVR)
+		dfw.writer.SetLittleEndian(littleEndian)
+	}
 	if plainPixelDataUnderUnknownSyntax(elements, meta.TransferSyntaxUID) {
 		dfw.writer.SetEncapsulated(false)
 	}
@@ -66,6 +70,9 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 		return err
 	}
 	if err := dfw.WriteContext(ctx); err != nil {
+		// What was written so far is left in w, as the doc says: the buffer
+		// holds up to 64 KiB of it, which a return without a flush lost.
+		_ = buffered.Flush()
 		return err
 	}
 	return buffered.Flush()
@@ -88,6 +95,26 @@ func WriteFile(ctx context.Context, path string, meta *FileMetaInfo, ds *dataset
 	})
 }
 
+// encodingReadUnder is the encoding ds was read in, when syntax is one PS3.6
+// does not define and ds was read under it: a private syntax, or a Transfer
+// Syntax UID that is not a UID. The writer cannot know what such a syntax
+// encodes, and the reader found the data set's encoding from its first
+// element; written in another, a reader that also looks finds that one,
+// under elements kept as they were read in the first, and loses the file.
+// A data set built in memory, or read under another syntax, has none, and
+// the writer falls back as it does for any syntax it does not know.
+func encodingReadUnder(ds *dataset.Dataset, syntax string) (explicitVR, littleEndian, ok bool) {
+	if ds == nil || syntax == "" || uid.IsTransferSyntax(syntax) {
+		return false, false, false
+	}
+	read, ok := ds.SourceEncoding()
+	if !ok || read.TransferSyntaxUID != syntax || !uid.IsTransferSyntax(read.Encoding) {
+		return false, false, false
+	}
+	explicitVR, littleEndian = determineTransferSyntax(read.Encoding)
+	return explicitVR, littleEndian, true
+}
+
 // plainPixelDataUnderUnknownSyntax says elements hold Pixel Data that is a
 // plain value, in a file that names a transfer syntax PS3.6 does not define.
 //
@@ -104,14 +131,17 @@ func plainPixelDataUnderUnknownSyntax(elements []*DataElement, syntax string) bo
 	for _, e := range elements {
 		if e != nil && e.Tag == pixelDataTag {
 			return e.Items == nil && e.InFile == nil && e.Stream == nil && e.Source == nil &&
-				e.Length != undefinedLength && len(e.Value) > 0 && !bytes.HasPrefix(e.Value, itemTagLE)
+				e.Length != undefinedLength && len(e.Value) > 0 && !beginsWithItem(e.Value)
 		}
 	}
 	return false
 }
 
-// itemTagLE is the Item tag (FFFE,E000) as Pixel Data's fragments begin.
-var itemTagLE = []byte{0xFE, 0xFF, 0x00, 0xE0}
+// beginsWithItem reports whether value begins with the Item tag (FFFE,E000),
+// little endian, as Pixel Data's fragments do (PS3.5 A.4).
+func beginsWithItem(value []byte) bool {
+	return bytes.HasPrefix(value, tag.ItemTag.ToBytes(true))
+}
 
 // metaFor is the File Meta Information for ds when none is given: in the
 // syntax ds was read in when it is to be preserved.

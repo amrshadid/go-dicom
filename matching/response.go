@@ -101,7 +101,7 @@ func encodeText(ctx context.Context, ds *dataset.Dataset, encodings, characterSe
 		}
 		vr := keyVR(elem, t)
 		text, isText := elem.GetValue().(string)
-		if !isText || !dataelem.IsCharacterSetVR(vr) || isASCII(text) {
+		if !isText || !dataelem.IsCharacterSetVR(vr) || charset.IsASCII(text) {
 			continue
 		}
 		encoded, err := charset.EncodeStringWithContext(ctx, text, encodings)
@@ -113,15 +113,6 @@ func encodeText(ctx context.Context, ds *dataset.Dataset, encodings, characterSe
 		}
 	}
 	return nil
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 // respond answers one level: the query or a sequence key's item, against the

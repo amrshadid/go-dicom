@@ -1,8 +1,12 @@
 package dataset
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 func TestClearBitsAcrossChunksKeepsTheSampleAlignment(t *testing.T) {
@@ -36,5 +40,37 @@ func TestOrBytesIsANewSliceWithBothMasks(t *testing.T) {
 func TestClearPixelBitsRefusesWhatCannotBeCleared(t *testing.T) {
 	if err := NewDataset().ClearPixelBits(); err == nil {
 		t.Error("no bit given was accepted")
+	}
+}
+
+// A sample whose Bits Allocated is not a whole number of bytes (1, 12) has no
+// byte mask to clear it with: ClearPixelBits says so with an error instead of
+// indexing past the mask, and the Pixel Data is as it was.
+func TestClearPixelBitsRefusesSamplesNotAWholeNumberOfBytes(t *testing.T) {
+	for _, c := range []struct{ allocated, stored, bit int }{{1, 1, 0}, {12, 8, 11}, {12, 8, 10}} {
+		ds := NewDataset()
+		ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
+		for element, v := range map[uint16]uint16{
+			0x0002: 1, 0x0010: 2, 0x0011: 8, 0x0100: uint16(c.allocated), 0x0101: uint16(c.stored),
+			0x0102: uint16(c.stored - 1), 0x0103: 0,
+		} {
+			if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, element), dataelem.US, binary.LittleEndian.AppendUint16(nil, v))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2")); err != nil {
+			t.Fatal(err)
+		}
+		pixels := bytes.Repeat([]byte{0xFF}, 24)
+		if err := ds.Add(dataelem.NewDataElement(pixelDataTag, dataelem.OW, append([]byte(nil), pixels...))); err != nil {
+			t.Fatal(err)
+		}
+		if err := ds.ClearPixelBits(c.bit); err == nil {
+			t.Errorf("Bits Allocated %d, bit %d: no error", c.allocated, c.bit)
+		}
+		elem, _ := ds.Get(pixelDataTag)
+		if got, _ := elem.Bytes(); !bytes.Equal(got, pixels) {
+			t.Errorf("Bits Allocated %d: Pixel Data changed to % x", c.allocated, got)
+		}
 	}
 }

@@ -6,6 +6,22 @@ import (
 	"github.com/amrshadid/go-dicom/codes"
 )
 
+// ContextGroup returns a group of the caller's own: changing its fields or
+// its Codes does not change what the next caller is given. It returned the
+// one group it had cached, so one caller's edit was every caller's.
+func TestContextGroupIsTheCallersOwn(t *testing.T) {
+	g, _ := codes.ContextGroup(7050)
+	g.Codes[0].Meaning = "changed"
+	g.Codes = g.Codes[:1]
+	g.Name = "changed"
+	again, _ := codes.ContextGroup(7050)
+	if again.Name != "De-identification Method" || len(again.Codes) != 13 ||
+		again.Codes[0].Meaning != "Basic Application Confidentiality Profile" {
+		t.Fatalf("a caller's edit reached the next caller: %s, %d codes, first %q",
+			again.Name, len(again.Codes), again.Codes[0].Meaning)
+	}
+}
+
 // CID 7050 as PS3.16 2026d gives it: extensible, thirteen DCM codes, the
 // first the Basic Application Confidentiality Profile.
 func TestContextGroup7050(t *testing.T) {

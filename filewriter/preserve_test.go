@@ -179,6 +179,28 @@ func TestPreserveChangesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// TestPreserveWritesACloneFromItsOwnBytes edits the source's value bytes in
+// place after a Clone: the clone still holds the value it was copied with,
+// and a preserved write of the clone writes that value, not the edit.
+func TestPreserveWritesACloneFromItsOwnBytes(t *testing.T) {
+	source := anyIODFile(t)
+	df := readPart10(t, source)
+	ds := df.GetDataset()
+	clone := ds.Clone()
+	uid, _ := ds.Get(tag.New(0x0008, 0x0018))
+	b, ok := uid.GetValue().([]byte)
+	if !ok || len(b) == 0 {
+		t.Fatalf("SOP Instance UID is %T", uid.GetValue())
+	}
+	b[0] = '9'
+
+	got := writePreserved(t, df, clone, filewriter.WriteOptions{})
+	if !bytes.Equal(got, source) {
+		t.Fatalf("the clone wrote %d bytes that differ from the %d read, first at %d",
+			len(got), len(source), firstDifference(got, source))
+	}
+}
+
 // TestPreserveUpgradesOnlyTheScopeThatCannotHoldAnEdit shows the fallback:
 // text the declared set cannot hold re-declares that scope ISO_IR 192, as a
 // normalized write does, and the rest of the file is still as read.

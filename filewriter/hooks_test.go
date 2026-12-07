@@ -2,7 +2,9 @@ package filewriter_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -93,6 +95,111 @@ func TestWriterRunsItsHooks(t *testing.T) {
 	_ = refusing.RegisterHook(hooks.PreSerialization, hooks.ValidatingHookFunc(func(*dataelem.DataElement) error { return boom }))
 	if err := refusing.WriteDataElements(hookElements()); !errors.Is(err, boom) {
 		t.Errorf("a refusing hook: %v, want its error", err)
+	}
+}
+
+// TestGroupLengthCountsTheGroupAsTheHooksWriteIt: a group length is the
+// length of its group as written (PS3.5 7.2), so it is measured after the
+// PreSerialization hooks: an element a hook drops is not counted, one it
+// changes is counted at its new length, in sequence items too. Each hook
+// still runs once per element.
+func TestGroupLengthCountsTheGroupAsTheHooksWriteIt(t *testing.T) {
+	w, buf := hookedWriter()
+	longer := hooks.TransformingHookFunc(func(e *dataelem.DataElement) (*dataelem.DataElement, error) {
+		if elementTag(e) == tag.New(0x0010, 0x0010) {
+			return dataelem.NewDataElement(uint32(0x00100010), dataelem.PN, []byte("DOE^JANE^MARIE^")), nil
+		}
+		return e, nil
+	})
+	noAge := hooks.FilteringHookFunc(func(e *dataelem.DataElement) bool {
+		return elementTag(e) != tag.New(0x0010, 0x1010)
+	})
+	calls := map[tag.Tag]int{}
+	count := hooks.ValidatingHookFunc(func(e *dataelem.DataElement) error {
+		calls[elementTag(e)]++
+		return nil
+	})
+	for _, f := range []hooks.AdvancedHookFunc{count, longer, noAge} {
+		if err := w.RegisterHook(hooks.PreSerialization, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elements := []*filewriter.DataElement{
+		{Tag: tag.New(0x0010, 0x0000), VR: "UL", Value: []byte{0, 0, 0, 0}, Length: 4},
+		{Tag: tag.New(0x0010, 0x0010), VR: "PN", Value: []byte("Doe^Jane"), Length: 8},
+		{Tag: tag.New(0x0010, 0x1002), VR: "SQ", Items: []*filewriter.SequenceItem{{Elements: []*filewriter.DataElement{
+			{Tag: tag.New(0x0010, 0x1010), VR: "AS", Value: []byte("041Y"), Length: 4},
+			{Tag: tag.New(0x0010, 0x0020), VR: "LO", Value: []byte("ID01"), Length: 4},
+		}}}},
+		{Tag: tag.New(0x0010, 0x1010), VR: "AS", Value: []byte("042Y"), Length: 4},
+	}
+	if err := w.WriteDataElements(elements); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	out := buf.Bytes()
+	if len(out) < 12 {
+		t.Fatalf("wrote %d bytes", len(out))
+	}
+	// The group length element is 12 bytes whether the VR is explicit or
+	// not, and every element after it is in group 0010.
+	if got, want := binary.LittleEndian.Uint32(out[8:12]), uint32(len(out)-12); got != want {
+		t.Errorf("group length is %d, the group as written is %d bytes", got, want)
+	}
+	for _, tg := range []tag.Tag{tag.New(0x0010, 0x0010), tag.New(0x0010, 0x0020), tag.New(0x0010, 0x1002)} {
+		if calls[tg] != 1 {
+			t.Errorf("the hook ran %d times for %s, want once", calls[tg], tg)
+		}
+	}
+	if calls[tag.New(0x0010, 0x1010)] != 2 {
+		t.Errorf("the hook ran %d times for the two Patient's Age, want twice", calls[tag.New(0x0010, 0x1010)])
+	}
+}
+
+// onceSource is a value that can be opened once, as a pipe can be read once.
+type onceSource struct {
+	value  []byte
+	opened int
+}
+
+func (s *onceSource) Len() int64 { return int64(len(s.value)) }
+
+func (s *onceSource) Open() (io.ReadCloser, error) {
+	s.opened++
+	if s.opened > 1 {
+		return nil, errors.New("opened again")
+	}
+	return io.NopCloser(bytes.NewReader(s.value)), nil
+}
+
+// TestGroupLengthReadsNoValueToMeasureIt: a value read as it is written (a
+// ValueSource) or made as it is written (a StreamedValue), in a group with a
+// group length, is counted from its length and read or made once, when it
+// is written. A 4 GB Pixel Data is not read twice, and a source that can be
+// read only once is still written.
+func TestGroupLengthReadsNoValueToMeasureIt(t *testing.T) {
+	w, buf := hookedWriter()
+	source := &onceSource{value: []byte("odd")}
+	made := 0
+	stream := &dataelem.StreamedValue{Length: 5, WriteValue: func(_ io.ReaderAt, _ bool, out io.Writer) error {
+		made++
+		_, err := out.Write([]byte("abcde"))
+		return err
+	}}
+	elements := []*filewriter.DataElement{
+		{Tag: tag.New(0x0009, 0x0000), VR: "UL", Value: []byte{0, 0, 0, 0}, Length: 4},
+		{Tag: tag.New(0x0009, 0x0010), VR: "LO", Value: []byte("ACME"), Length: 4},
+		{Tag: tag.New(0x0009, 0x1001), VR: "OB", Source: source},
+		{Tag: tag.New(0x0009, 0x1002), VR: "OB", Stream: stream},
+	}
+	if err := w.WriteDataElements(elements); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if source.opened != 1 || made != 1 {
+		t.Errorf("the source was opened %d times and the stream made %d times, want once each", source.opened, made)
+	}
+	out := buf.Bytes()
+	if got, want := binary.LittleEndian.Uint32(out[8:12]), uint32(len(out)-12); got != want {
+		t.Errorf("group length is %d, the group as written is %d bytes", got, want)
 	}
 }
 

@@ -103,7 +103,14 @@ func (c *textConverter) kept(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, ele
 	case dataelem.ValueInFile:
 		return &DataElement{Tag: t, VR: written, InFile: &value}, true, false
 	case []byte:
-		return &DataElement{Tag: t, VR: written, Value: read.Raw, Length: uint32(len(read.Raw))}, true, false
+		length := uint32(len(read.Raw))
+		// Fragments the file closed with a delimiter (PS3.5 A.4) are kept so,
+		// in an item as at the top level, whether or not the syntax says it
+		// encapsulates.
+		if read.UndefinedLength {
+			length = undefinedLength
+		}
+		return &DataElement{Tag: t, VR: written, Value: read.Raw, Length: length}, true, false
 	}
 	return nil, false, false
 }

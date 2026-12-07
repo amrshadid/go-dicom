@@ -2,7 +2,9 @@
 // temporary file in the destination's directory, which is renamed onto the
 // destination only once it is complete. A reader of the destination sees the
 // file that was there or the new one, never part of one, and a write that
-// fails leaves the destination as it was and removes the temporary file.
+// fails leaves the destination as it was and removes the temporary file. A
+// destination that is a symbolic link stays one: the file it points to is
+// the one replaced, as os.WriteFile writes through a link.
 //
 // It is the one implementation of that pattern in the module: filewriter's
 // WriteFile, the command line's file writers and dcmstore's instances and
@@ -70,6 +72,7 @@ type File struct {
 // it is given mode exactly when it is closed, the umask not applied: a
 // caller that wants the file's own permission passes Mode(path, perm).
 func Create(path, pattern string, mode os.FileMode) (*File, error) {
+	path = throughLinks(path)
 	_, err := os.Stat(path)
 	exact := err == nil
 	prefix, suffix := pattern, ""
@@ -87,6 +90,33 @@ func Create(path, pattern string, mode os.FileMode) (*File, error) {
 		}
 		return &File{File: f, path: path, mode: mode, exact: exact}, nil
 	}
+}
+
+// throughLinks is the file path names: path itself, or when path is a
+// symbolic link, the file at the end of its links, which need not exist
+// yet. The temporary file is made beside that file and renamed onto it, so
+// the link stays and the file it points to is the one replaced, as
+// os.WriteFile writes through a link. Renamed onto the link itself, the
+// file took the link's place and left the file it pointed to as it was.
+// filepath.EvalSymlinks is not enough: it fails for a link to a file not
+// made yet, which os.WriteFile makes.
+func throughLinks(path string) string {
+	// The limit the kernel puts on a chain of links, so a loop ends.
+	for range 40 {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return path
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
 }
 
 // Close closes the temporary file and, if it replaces a file, gives it its

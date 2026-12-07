@@ -14,6 +14,14 @@ type SourceEncoding struct {
 	// its file meta named, or for a file without one the encoding the
 	// reader found.
 	TransferSyntaxUID string
+	// Encoding is the uncompressed transfer syntax whose encoding the
+	// reader read the data set in: Implicit VR Little Endian, Explicit VR
+	// Little Endian or Explicit VR Big Endian. For a syntax PS3.6 defines
+	// it is the encoding that syntax names; for one it does not, such as a
+	// private syntax or a Transfer Syntax UID that is not a UID, it is the
+	// encoding the reader found the data set in, which a writer that does
+	// not know the syntax writes it in again. Empty when not known.
+	Encoding string
 	// CharacterSet is the Specific Character Set (0008,0005) the data set
 	// declared, its values as written and trimmed of padding, nil when it
 	// declared none. The reader decodes text to UTF-8 and the data set

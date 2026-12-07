@@ -198,6 +198,44 @@ func (r *cancelingReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// openCancelingSource is a ValueSource that cancels the write when it is
+// opened, before any of its bytes are written.
+type openCancelingSource struct {
+	patternSource
+	cancel context.CancelFunc
+}
+
+func (s openCancelingSource) Open() (io.ReadCloser, error) {
+	s.cancel()
+	return s.patternSource.Open()
+}
+
+// TestWriteLeavesWhatItWroteWhenCanceled: Write, once its context is done,
+// returns the context's error with what was written so far left in w, as
+// its doc says. It returned without flushing its 64 KiB buffer, so a write
+// canceled before 64 KiB left nothing in w at all.
+func TestWriteLeavesWhatItWroteWhenCanceled(t *testing.T) {
+	var full bytes.Buffer
+	if err := filewriter.Write(context.Background(), &full, meta(explicitLittle), imageDataset(t, patternSource{2 << 20}), filewriter.WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out bytes.Buffer
+	err := filewriter.Write(ctx, &out, meta(explicitLittle), imageDataset(t, openCancelingSource{patternSource{2 << 20}, cancel}), filewriter.WriteOptions{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	// Everything up to the Pixel Data's value was written: its header ends
+	// the output, 2 MiB from the end of the whole file.
+	if want := full.Len() - 2<<20; out.Len() != want {
+		t.Fatalf("w holds %d bytes, want the %d written before the value", out.Len(), want)
+	}
+	if !bytes.Equal(out.Bytes(), full.Bytes()[:out.Len()]) {
+		t.Error("what was left in w is not the start of the file")
+	}
+}
+
 // TestWriteFileStopsWhenCanceled writes a Pixel Data of 2 GB from a
 // ValueSource that cancels the write once 8 MB have been read from it. The
 // writer copies a value a megabyte at a time and looks at the context
