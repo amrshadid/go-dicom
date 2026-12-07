@@ -20,7 +20,7 @@ const undefinedLength uint32 = 0xFFFFFFFF
 // data set may expand to: 256 MiB, far above any legitimate data set while
 // keeping a decompression bomb cheap to reject. The limit is scaled further
 // to the size of what the peer sent.
-const MaxInflatedDatasetSize = dscodec.MaxInflatedDatasetSize
+const MaxInflatedDatasetSize int64 = dscodec.MaxInflatedDatasetSize
 
 // encodingForTransferSyntax maps a transfer syntax UID onto its wire
 // encoding.
