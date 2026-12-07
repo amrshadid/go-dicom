@@ -203,9 +203,7 @@ func (c *classicConverter) frame(f int) (*dataset.Dataset, error) {
 			m := c.rt.macroByWrapper(t)
 			switch {
 			case t == tagUnassignedShared || t == tagUnassignedPerFrame:
-				for _, it := range itemsOf(item, t) {
-					unassigned = append(unassigned, it)
-				}
+				unassigned = append(unassigned, itemsOf(item, t)...)
 			case t == tagConversionSource:
 				if it := itemsOf(item, t); len(it) > 0 {
 					source = it[0]
@@ -303,7 +301,7 @@ func (c *classicConverter) flatten(out *dataset.Dataset, m *macro, inner *datase
 			continue // made from Body Part Examined, not the Classic image's
 		}
 		if !keep {
-			if !(c.legacy && synthesizedTop[t]) {
+			if !c.legacy || !synthesizedTop[t] {
 				c.dropped[t] = true
 			}
 			continue

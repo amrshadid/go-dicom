@@ -456,7 +456,7 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 		if !haveRescale && m.Usage != validate.Mandatory {
 			break
 		}
-		if c.invert && (valueIs(inner, tagRescaleIntercept, 0) == false || valueIs(inner, tagRescaleSlope, 1) == false) {
+		if c.invert && (!valueIs(inner, tagRescaleIntercept, 0) || !valueIs(inner, tagRescaleSlope, 1)) {
 			return nil, fmt.Errorf("multiframe: image %d is MONOCHROME1 with a Rescale Intercept or Slope that is not 0 and 1; "+
 				"it cannot be converted to the MONOCHROME2 the Legacy Converted Enhanced IODs require (PS3.3 A.70.3.1)", f+1)
 		}

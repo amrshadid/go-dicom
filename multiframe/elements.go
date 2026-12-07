@@ -34,7 +34,6 @@ var (
 	tagBitsStored         = tag.New(0x0028, 0x0101)
 	tagHighBit            = tag.New(0x0028, 0x0102)
 	tagPixelRepresent     = tag.New(0x0028, 0x0103)
-	tagPlanarConfig       = tag.New(0x0028, 0x0006)
 	tagSmallestPixel      = tag.New(0x0028, 0x0106)
 	tagLargestPixel       = tag.New(0x0028, 0x0107)
 	tagPixelPadding       = tag.New(0x0028, 0x0120)
