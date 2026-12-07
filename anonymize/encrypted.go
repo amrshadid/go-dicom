@@ -15,9 +15,10 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/cms"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/internal/dscodec"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // The Encrypted Attributes Data Set of PS3.15 E.1.1 and PS3.3 C.12.1.1.4.
@@ -45,6 +46,10 @@ var (
 	tagEncryptedContent            = tag.New(0x0400, 0x0520)
 	tagModifiedAttributesSequence  = tag.New(0x0400, 0x0550)
 	tagSpecificCharacterSet        = tag.New(0x0008, 0x0005)
+
+	// explicitVRLittleEndian is the transfer syntax the Encrypted Attributes
+	// Data Set is encoded in, from the registry.
+	explicitVRLittleEndian = uid.ExplicitVRLittleEndian().String()
 )
 
 // KeyTransport is how the content-encryption key of an Encrypted Attributes
@@ -184,7 +189,7 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 	}
 	enc := dataset.NewDataset()
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContentSyntaxUID, dataelem.UI,
-		[]byte(padUID(network.ExplicitVRLittleEndianUID)))); err != nil {
+		[]byte(padUID(explicitVRLittleEndian)))); err != nil {
 		return err
 	}
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der)); err != nil {
@@ -195,13 +200,13 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 
 // encodeModified encodes the Encrypted Attributes Data Set that holds item as
 // the one item of its Modified Attributes Sequence, in Explicit VR Little
-// Endian (the codec the network package uses for every data set).
+// Endian (internal/dscodec, the codec of every data set that is not in a file).
 func encodeModified(item *dataset.Dataset) ([]byte, error) {
 	set := dataset.NewDataset()
 	if err := set.AddSequenceWithContext(quiet, tagModifiedAttributesSequence, sequence.NewFromItems(item)); err != nil {
 		return nil, err
 	}
-	return network.EncodeDataset(set, network.ExplicitVRLittleEndianUID)
+	return dscodec.Encode(set, explicitVRLittleEndian)
 }
 
 // appendEncryptedItem adds item to the Encrypted Attributes Sequence of ds,
@@ -248,7 +253,7 @@ func encodeOne(e *dataelem.DataElement) ([]byte, error) {
 	if err := set.AddWithContext(quiet, e.Clone()); err != nil {
 		return nil, err
 	}
-	return network.EncodeDataset(set, network.ExplicitVRLittleEndianUID)
+	return dscodec.Encode(set, explicitVRLittleEndian)
 }
 
 // ErrNoEncryptedAttributes is returned by [Reidentify] when no item of the
@@ -324,7 +329,7 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 	if !ok {
 		return nil, false, nil
 	}
-	syntax := network.ExplicitVRLittleEndianUID
+	syntax := explicitVRLittleEndian
 	if u, ok := item.Get(tagEncryptedContentSyntaxUID); ok {
 		if b, ok := u.Bytes(); ok {
 			syntax = string(bytes.TrimRight(b, " \x00"))
@@ -337,7 +342,7 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 		}
 		return nil, false, err
 	}
-	set, err := network.DecodeDataset(plain, syntax)
+	set, err := dscodec.Decode(quiet, plain, syntax)
 	if err != nil {
 		return nil, false, err
 	}

@@ -23,16 +23,18 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/internal/dscodec"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 var (
-	tagEncryptedSeq     = tag.New(0x0400, 0x0500)
-	tagEncryptedSyntax  = tag.New(0x0400, 0x0510)
-	tagEncryptedContent = tag.New(0x0400, 0x0520)
-	tagModifiedSeq      = tag.New(0x0400, 0x0550)
+	explicitVRLittleEndian = uid.ExplicitVRLittleEndian().String()
+	tagEncryptedSeq        = tag.New(0x0400, 0x0500)
+	tagEncryptedSyntax     = tag.New(0x0400, 0x0510)
+	tagEncryptedContent    = tag.New(0x0400, 0x0520)
+	tagModifiedSeq         = tag.New(0x0400, 0x0550)
 )
 
 type recipientKey struct {
@@ -92,7 +94,7 @@ func encodedElement(t *testing.T, ds *dataset.Dataset, tg tag.Tag) []byte {
 	if err := one.Add(e.Clone()); err != nil {
 		t.Fatal(err)
 	}
-	b, err := network.EncodeDataset(one, network.ExplicitVRLittleEndianUID)
+	b, err := dscodec.Encode(one, explicitVRLittleEndian)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +436,7 @@ func TestOpenSSLOpensTheEncryptedContent(t *testing.T) {
 				t.Fatal(err)
 			}
 			der, syntax := encryptedContent(t, ds, 0)
-			if syntax != network.ExplicitVRLittleEndianUID {
+			if syntax != explicitVRLittleEndian {
 				t.Fatalf("Encrypted Content Transfer Syntax UID = %q", syntax)
 			}
 			in := filepath.Join(dir, "content.der")
@@ -445,7 +447,7 @@ func TestOpenSSLOpensTheEncryptedContent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kt %d cipher %d: openssl: %v\n%s", kt, c, err, out)
 			}
-			set, err := network.DecodeDataset(out, syntax)
+			set, err := dscodec.Decode(context.Background(), out, syntax)
 			if err != nil {
 				t.Fatalf("kt %d cipher %d: what openssl decrypted is not a data set: %v", kt, c, err)
 			}
@@ -472,7 +474,7 @@ func TestReidentifyOpensOpenSSLs(t *testing.T) {
 	if err := set.AddSequence(tagModifiedSeq, sequence.NewFromItems(item)); err != nil {
 		t.Fatal(err)
 	}
-	plain, err := network.EncodeDataset(set, network.ExplicitVRLittleEndianUID)
+	plain, err := dscodec.Encode(set, explicitVRLittleEndian)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +494,7 @@ func TestReidentifyOpensOpenSSLs(t *testing.T) {
 			}
 			ds := dataset.NewDataset()
 			content := dataset.NewDataset()
-			_ = content.Add(dataelem.NewDataElement(tagEncryptedSyntax, dataelem.UI, []byte(network.ExplicitVRLittleEndianUID+"\x00")))
+			_ = content.Add(dataelem.NewDataElement(tagEncryptedSyntax, dataelem.UI, []byte(explicitVRLittleEndian+"\x00")))
 			_ = content.Add(dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der))
 			if err := ds.AddSequence(tagEncryptedSeq, sequence.NewFromItems(content)); err != nil {
 				t.Fatal(err)
@@ -545,7 +547,7 @@ func TestPydicomSeesTheEncryptedAttributes(t *testing.T) {
 		t.Fatalf("pydicom: %v\n%s", err, out)
 	}
 	fields := strings.Fields(string(out))
-	if len(fields) != 3 || fields[0] != "1" || fields[1] != network.ExplicitVRLittleEndianUID || fields[2] != strconv.Itoa(len(der)) {
-		t.Fatalf("pydicom saw %q; want 1 item, %s, %d bytes", out, network.ExplicitVRLittleEndianUID, len(der))
+	if len(fields) != 3 || fields[0] != "1" || fields[1] != explicitVRLittleEndian || fields[2] != strconv.Itoa(len(der)) {
+		t.Fatalf("pydicom saw %q; want 1 item, %s, %d bytes", out, explicitVRLittleEndian, len(der))
 	}
 }
