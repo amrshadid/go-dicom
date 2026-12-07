@@ -177,6 +177,36 @@ func (v *Volume) ReadFrame(read func(source, frame int) ([]byte, error), i int) 
 	return read(v.Frames[i].Source, v.Frames[i].Index)
 }
 
+// Plane is the geometry of one image or frame, as its data set gives it.
+type Plane struct {
+	// Position is Image Position (Patient), Orientation Image Orientation
+	// (Patient) and PixelSpacing Pixel Spacing, as in Frame and Volume.
+	Position      [3]float64
+	Orientation   [6]float64
+	PixelSpacing  [2]float64
+	Rows, Columns int
+}
+
+// PlaneOf reads the geometry of one image, or of one frame (counted from 0) of
+// an Enhanced or Legacy Converted multi-frame image, by the reading Assemble
+// uses: from the data set itself, or from the frame's functional groups. It is
+// for code that places one plane of its own, such as a segmentation frame made
+// from a source image, without assembling the stack.
+func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
+	if ds == nil {
+		return Plane{}, refuse(KindMissingGeometry, 0, "the data set is nil")
+	}
+	slices, err := slicesOf(ds, 0)
+	if err != nil {
+		return Plane{}, err
+	}
+	if frame < 0 || frame >= len(slices) {
+		return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist; the data set has %d", frame, len(slices))
+	}
+	s := slices[frame]
+	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns}, nil
+}
+
 // slice is the geometry of one image, as read.
 type slice struct {
 	source, frame int
