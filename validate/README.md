@@ -33,10 +33,16 @@ From the command line:
 $ go-dicom validate broken_ct.dcm
 broken_ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026d)
   error       (0008,0060) Modality: Type 1: absent; a Type 1 attribute is required [General Series; PS3.3 C.7.3.1 (General Series Module Attributes)]
-  error       (0028,0101) Bits Stored: Enumerated Values: the value is "99"; the Enumerated Values are 12, 13, 14, 15, 16 [CT Image; PS3.3 C.8.2.1.1.5]
+  error       (0010,0020) Patient ID: Type 2: absent; a Type 2 attribute is required [Patient; PS3.3 C.7.1.1 (Patient Module Attributes)]
   ...
-  not checked Synchronization: Usage C: absent; whether it is required was not checked: Required if time synchronization was applied. [...]
-8 error(s), 0 warning(s), 36 not checked
+  error       (0028,0101) Bits Stored: Enumerated Values: the value is "99"; the Enumerated Values are 12, 13, 14, 15, 16 [CT Image; PS3.3 C.8.2.1.1.5]
+  error       (0028,0101) Bits Stored: Consistency: Bits Stored is 99, more than Bits Allocated (0028,0100), 16 [Consistency; PS3.5 8.1.1]
+  error       (0028,0102) High Bit: Consistency: High Bit is 15 and Bits Stored (0028,0101) 99; High Bit is one less than Bits Stored [Consistency; PS3.5 8.1.1]
+  error       (0028,1053) Rescale Slope: Type 1: absent; a Type 1 attribute is required [CT Image; PS3.3 C.8.2.1 (CT Image Module Attributes)]
+  not checked Single-Frame CT Series: Usage C: absent; whether it is required was not checked: Required if the SOP Class UID of this instance is 1.2.840.10008.5.1.4.1.1.2.3 (CT Image Storage - For Processing). May be present otherwise. [...]
+  not checked (0008,0053) Query/Retrieve View: Type 1C: absent; whether it is required was not checked: Required if the Instance has ever been converted from its source form as the result of a C-MOVE operation with a specific view. [...]
+  ...
+10 error(s), 0 warning(s), 24 not checked
 ```
 
 ## Conditions
@@ -77,9 +83,9 @@ reported as not checked. The numbers, from PS3.3 2026d
 
 | | Conditions | Read as data | of them `RecordedOnlyHere` | Prose |
 |---|---|---|---|---|
-| Type 1C and 2C attributes | 1891 | 1254 (66%) | 95 | 637 |
+| Type 1C and 2C attributes | 1891 | 1423 (75%) | 160 | 468 |
 | Conditional modules | 323 | 232 (72%) | 188 | 91 |
-| Conditional Functional Group Macros | 171 | 107 (63%) | 32 | 64 |
+| Conditional Functional Group Macros | 171 | 108 (63%) | 32 | 63 |
 
 `scripts/iod-tables.py` prints them by form on standard error, with why each
 prose condition was not read.
@@ -97,7 +103,11 @@ representations (PS3.5 6.2), codes against the context group PS3.3 names
 (PS3.16), rules between attributes (Bits Allocated, Bits Stored and High
 Bit; Samples per Pixel for the Photometric Interpretation; the length of
 native Pixel Data; the Basic Offset Table; the File Meta Information against
-the data set; one UID for two things; SR evidence), and retired attributes.
+the data set, and each of its elements against PS3.10 Table 7.1-1 when
+`FileMeta.Elements` holds them; one UID for two things; SR evidence; LUT
+Data against its LUT Descriptor, PS3.3 C.11; a Referenced Frame Number of an
+instance whose IOD has no frames), retired attributes, and private data
+elements and their Private Creators (`RulePrivate`, PS3.5 7.8.1).
 `Options.NotInIOD` reports attributes no module of the IOD names.
 
 ## API Reference
@@ -121,6 +131,20 @@ type Finding struct {
     Message                  string
 }
 
+// The checks beyond the module tables.
+func DatasetWithOptions(ds *dataset.Dataset, sopClassUID string, opts Options) (*Report, error)
+type Options struct {
+    SkipVR, SkipContextGroups, SkipConsistency, SkipRetired, SkipPrivate, NotInIOD bool
+    FileMeta *FileMeta
+    Values   io.ReaderAt
+}
+type FileMeta struct {
+    MediaStorageSOPClassUID, MediaStorageSOPInstanceUID, TransferSyntaxUID string
+    Elements []FileMetaElement // group 0002 as the file holds it; nil leaves it unchecked
+}
+type FileMetaElement struct { Tag uint32; VR string; Value []byte }
+const RuleVR, RuleContextGroup, RuleConsistency, RuleRetired, RuleNotInIOD, RulePrivate
+
 // The rules themselves.
 func Edition() string
 func IODForSOPClass(sopClassUID string) (*IOD, bool)
@@ -141,9 +165,8 @@ a condition, are each reported as `NotChecked`, with the condition, never
 passed. So is a condition in a sequence item that names an attribute outside
 the item. Also reported as not checked: the functional groups of Enhanced MR
 Color Image, whose Functional Group Macros table is another IOD's, and SR
-content nested deeper than twelve levels. Not checked at all: Private
-Creator elements, LUT Data against its descriptor, the instances a reference
-names, the root of a UID, and the File Meta Information beyond its UIDs.
+content nested deeper than twelve levels. Not checked at all: the instances
+a reference names, and whether the root of a UID is an allocated arc.
 
 ## Functional groups
 
