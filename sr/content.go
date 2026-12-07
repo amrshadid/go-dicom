@@ -33,29 +33,30 @@ import (
 
 // Content item tags, PS3.3 Table C.17-5.
 var (
-	tagRelationshipType     = tag.New(0x0040, 0xA010)
-	tagValueType            = tag.New(0x0040, 0xA040)
-	tagConceptNameCodeSeq   = tag.New(0x0040, 0xA043)
-	tagContinuityOfContent  = tag.New(0x0040, 0xA050)
-	tagTextValue            = tag.New(0x0040, 0xA160)
-	tagPersonName           = tag.New(0x0040, 0xA123)
-	tagUIDValue             = tag.New(0x0040, 0xA124)
-	tagDateValue            = tag.New(0x0040, 0xA121)
-	tagTimeValue            = tag.New(0x0040, 0xA122)
-	tagDateTimeValue        = tag.New(0x0040, 0xA120)
-	tagConceptCodeSeq       = tag.New(0x0040, 0xA168)
-	tagMeasuredValueSeq     = tag.New(0x0040, 0xA300)
-	tagNumericValue         = tag.New(0x0040, 0xA30A)
-	tagMeasurementUnitsSeq  = tag.New(0x0040, 0x08EA)
-	tagReferencedSOPSeq     = tag.New(0x0008, 0x1199)
-	tagReferencedSOPClass   = tag.New(0x0008, 0x1150)
-	tagReferencedSOPInst    = tag.New(0x0008, 0x1155)
-	tagContentSequence      = tag.New(0x0040, 0xA730)
-	tagReferencedContentID  = tag.New(0x0040, 0xDB73)
-	tagCodeValue            = tag.New(0x0008, 0x0100)
-	tagCodingSchemeDesignat = tag.New(0x0008, 0x0102)
-	tagCodingSchemeVersion  = tag.New(0x0008, 0x0103)
-	tagCodeMeaning          = tag.New(0x0008, 0x0104)
+	tagRelationshipType           = tag.New(0x0040, 0xA010)
+	tagValueType                  = tag.New(0x0040, 0xA040)
+	tagConceptNameCodeSeq         = tag.New(0x0040, 0xA043)
+	tagContinuityOfContent        = tag.New(0x0040, 0xA050)
+	tagTextValue                  = tag.New(0x0040, 0xA160)
+	tagPersonName                 = tag.New(0x0040, 0xA123)
+	tagUIDValue                   = tag.New(0x0040, 0xA124)
+	tagDateValue                  = tag.New(0x0040, 0xA121)
+	tagTimeValue                  = tag.New(0x0040, 0xA122)
+	tagDateTimeValue              = tag.New(0x0040, 0xA120)
+	tagConceptCodeSeq             = tag.New(0x0040, 0xA168)
+	tagMeasuredValueSeq           = tag.New(0x0040, 0xA300)
+	tagNumericValue               = tag.New(0x0040, 0xA30A)
+	tagMeasurementUnitsSeq        = tag.New(0x0040, 0x08EA)
+	tagReferencedSOPSeq           = tag.New(0x0008, 0x1199)
+	tagReferencedWaveformChannels = tag.New(0x0040, 0xA0B0)
+	tagReferencedSOPClass         = tag.New(0x0008, 0x1150)
+	tagReferencedSOPInst          = tag.New(0x0008, 0x1155)
+	tagContentSequence            = tag.New(0x0040, 0xA730)
+	tagReferencedContentID        = tag.New(0x0040, 0xDB73)
+	tagCodeValue                  = tag.New(0x0008, 0x0100)
+	tagCodingSchemeDesignat       = tag.New(0x0008, 0x0102)
+	tagCodingSchemeVersion        = tag.New(0x0008, 0x0103)
+	tagCodeMeaning                = tag.New(0x0008, 0x0104)
 )
 
 // The value types of PS3.3 Table C.17.3-7.
@@ -380,6 +381,11 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 
 	if item.Dataset != nil {
 		keepWhatWasRead(ds, item, depth == 0)
+		if item.ValueType == ValueTypeWaveform {
+			if err := moveWaveformChannels(ds); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if len(item.Children) > 0 {
@@ -622,6 +628,36 @@ func keepWhatWasRead(ds *dataset.Dataset, item *ContentItem, root bool) {
 		}
 		_ = ds.Add(original)
 	}
+}
+
+// moveWaveformChannels puts Referenced Waveform Channels (0040,A0B0) of a
+// WAVEFORM item where the Waveform Reference Macro has it: in the item of the
+// Referenced SOP Sequence (0008,1199), one level below the content item
+// (PS3.3 Table C.18.5-1, which includes the Composite Object Reference Macro
+// of C.18.3). Earlier builds of this package wrote it in the content item,
+// so an item read from such a document carries it there. A sequence item
+// that already names its channels keeps them; one with no reference has
+// nowhere to put them, and the attribute stays as it is. The sequence item
+// is a new data set, so the one the item was read with is not changed.
+func moveWaveformChannels(ds *dataset.Dataset) error {
+	channels, ok := ds.Get(tagReferencedWaveformChannels)
+	if !ok {
+		return nil
+	}
+	ref := firstItem(ds, tagReferencedSOPSeq)
+	if ref == nil {
+		return nil
+	}
+	ds.Remove(tagReferencedWaveformChannels)
+	if ref.Contains(tagReferencedWaveformChannels) {
+		return nil
+	}
+	moved := dataset.NewDataset()
+	for _, e := range ref.GetAll() {
+		_ = moved.Add(e)
+	}
+	_ = moved.Add(channels)
+	return addSequence(ds, tagReferencedSOPSeq, moved)
 }
 
 func sameCode(a, b *Code) bool {

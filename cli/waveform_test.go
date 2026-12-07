@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/waveforms"
 )
 
 // pydicomECGFile is pydicom's waveform_ecg.dcm, from the directory
@@ -202,5 +204,68 @@ func TestWaveformRefusals(t *testing.T) {
 		if err := (&WaveformCommand{out: &bytes.Buffer{}}).Execute(args); err == nil {
 			t.Errorf("waveform %v was not refused", args)
 		}
+	}
+}
+
+// TestWaveformCSVOfAGroupWithNoChannels: a group whose Number of Waveform
+// Channels (003A,0005) is 0 has no column to export, and says so instead of
+// failing on the first channel's length.
+func TestWaveformCSVOfAGroupWithNoChannels(t *testing.T) {
+	g := &waveforms.MultiplexGroup{SamplingFrequency: 500, NumberOfSamples: 4,
+		Format: waveforms.SampleFormat{BitsAllocated: 16, Interpretation: "SS"}, Data: []waveforms.Samples{}}
+	for _, raw := range []bool{false, true} {
+		var out bytes.Buffer
+		err := writeWaveformCSV(&out, g, raw)
+		if err == nil || !strings.Contains(err.Error(), "no channels") {
+			t.Errorf("raw %v: error %v, want one saying the group has no channels", raw, err)
+		}
+	}
+}
+
+// csvOf is the CSV writeWaveformCSV writes for a group, one string per row.
+func csvOf(t *testing.T, g *waveforms.MultiplexGroup, raw bool) []string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := writeWaveformCSV(&out, g, raw); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(&out).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, len(rows))
+	for i, r := range rows {
+		lines[i] = strings.Join(r, ",")
+	}
+	return lines
+}
+
+// TestWaveformCSVTimeWithoutAFrequency: with Sampling Frequency (003A,001A)
+// absent, 0 or not a number a sample has no time, and its time cell is empty
+// rather than NaN or +Inf; the samples are still written.
+func TestWaveformCSVTimeWithoutAFrequency(t *testing.T) {
+	for _, freq := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		g := &waveforms.MultiplexGroup{SamplingFrequency: freq, NumberOfSamples: 2,
+			Format:   waveforms.SampleFormat{BitsAllocated: 16, Interpretation: "SS"},
+			Channels: []waveforms.Channel{{Label: "a"}},
+			Data:     []waveforms.Samples{waveforms.Int16Samples{3, -4}}}
+		got := strings.Join(csvOf(t, g, true), "|")
+		if want := "time_s,a|,3|,-4"; got != want {
+			t.Errorf("frequency %v: %q, want %q", freq, got, want)
+		}
+	}
+}
+
+// TestWaveformCSVRawUnsigned64: -raw writes the values as stored, so a 64-bit
+// unsigned (UV) sample above the largest int64 stays the unsigned number it
+// is rather than wrapping to a negative one.
+func TestWaveformCSVRawUnsigned64(t *testing.T) {
+	g := &waveforms.MultiplexGroup{SamplingFrequency: 1, NumberOfSamples: 3,
+		Format:   waveforms.SampleFormat{BitsAllocated: 64, Interpretation: "UV"},
+		Channels: []waveforms.Channel{{Label: "a"}},
+		Data:     []waveforms.Samples{waveforms.Uint64Samples{0, math.MaxInt64 + 1, math.MaxUint64}}}
+	got := strings.Join(csvOf(t, g, true), "|")
+	if want := "time_s,a|0,0|1,9223372036854775808|2,18446744073709551615"; got != want {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

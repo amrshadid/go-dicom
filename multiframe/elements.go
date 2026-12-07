@@ -37,6 +37,7 @@ var (
 	tagSmallestPixel      = tag.New(0x0028, 0x0106)
 	tagLargestPixel       = tag.New(0x0028, 0x0107)
 	tagPixelPadding       = tag.New(0x0028, 0x0120)
+	tagPixelPaddingLimit  = tag.New(0x0028, 0x0121)
 	tagWindowCenter       = tag.New(0x0028, 0x1050)
 	tagWindowWidth        = tag.New(0x0028, 0x1051)
 	tagVOILUTFunction     = tag.New(0x0028, 0x1056)
@@ -54,6 +55,8 @@ var (
 	tagPatientName        = tag.New(0x0010, 0x0010)
 	tagStudyDate          = tag.New(0x0008, 0x0020)
 	tagStudyTime          = tag.New(0x0008, 0x0030)
+	tagSeriesTime         = tag.New(0x0008, 0x0031)
+	tagAcquisitionTime    = tag.New(0x0008, 0x0032)
 	tagContributingEquip  = tag.New(0x0018, 0xA001)
 	tagUnassignedShared   = tag.New(0x0020, 0x9170)
 	tagUnassignedPerFrame = tag.New(0x0020, 0x9171)
@@ -65,6 +68,17 @@ var (
 // text builds a text element of the VR from its values.
 func text(t tag.Tag, vr dataelem.VR, values ...string) *dataelem.DataElement {
 	return dataelem.NewDataElement(t, vr, strings.Join(values, `\`))
+}
+
+// decimal builds a DS element of the numbers, rendered by dataelem.ValueBytes,
+// the one Decimal String formatter: at most 16 characters each (PS3.5 Table
+// 6.2-1), with as many significant digits as fit.
+func decimal(t tag.Tag, values ...float64) (*dataelem.DataElement, error) {
+	b, err := dataelem.ValueBytes(dataelem.DS, values)
+	if err != nil {
+		return nil, fmt.Errorf("multiframe: %s %s: %w", t, t.GetName(), err)
+	}
+	return dataelem.NewDataElement(t, dataelem.DS, b), nil
 }
 
 // us builds a US element.

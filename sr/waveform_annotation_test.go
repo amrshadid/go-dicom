@@ -92,8 +92,22 @@ func le32(v ...int) []byte {
 
 // waveformItem is a WAVEFORM content item (PS3.3 C.17.3.2.4, the Waveform
 // Reference Macro of C.18.5) with the channels it names, as (group, channel)
-// pairs.
+// pairs. Referenced Waveform Channels (0040,A0B0) is in the item of the
+// Referenced SOP Sequence (0008,1199), where Table C.18.5-1 places it.
 func waveformItem(rel, class, instance string, channels ...int) *sr.ContentItem {
+	ds := dataset.NewDataset()
+	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA040), dataelem.CS, "WAVEFORM"))
+	ref := sopRef(class, instance)
+	_ = ref.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA0B0), dataelem.US, le16(channels...)))
+	addSeq(ds, tag.New(0x0008, 0x1199), ref)
+	return &sr.ContentItem{ValueType: sr.ValueTypeWaveform, RelationshipType: rel,
+		Reference: &sr.Reference{SOPClassUID: class, SOPInstanceUID: instance}, Dataset: ds}
+}
+
+// oldWaveformItem is a WAVEFORM content item as earlier builds wrote it, with
+// Referenced Waveform Channels in the content item instead of the Referenced
+// SOP Sequence item.
+func oldWaveformItem(rel, class, instance string, channels ...int) *sr.ContentItem {
 	ds := dataset.NewDataset()
 	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA040), dataelem.CS, "WAVEFORM"))
 	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA0B0), dataelem.US, le16(channels...)))
@@ -331,6 +345,86 @@ func TestWaveformAnnotationsResolveToChannelAndTime(t *testing.T) {
 	none, err := sr.ResolveWaveformAnnotations(fx.report, other)
 	if err != nil || len(none) != 0 {
 		t.Errorf("an SR about another instance resolved to %d annotations, error %v", len(none), err)
+	}
+}
+
+// TestWaveformChannelsAreInTheReferencedSOPItem: the Waveform Reference Macro
+// (PS3.3 Table C.18.5-1) includes the Composite Object Reference Macro and
+// puts Referenced Waveform Channels (0040,A0B0) one level down, in the item
+// of the Referenced SOP Sequence (0008,1199). The written document has it
+// there and not in the content item, and the reader takes the channels from
+// there, so an annotation does not fall back to every channel.
+func TestWaveformChannelsAreInTheReferencedSOPItem(t *testing.T) {
+	fx := newAnnotationFixture(t)
+	back, err := sr.ReadContentTree(fx.report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	back.Walk(func(item *sr.ContentItem) bool {
+		if item.ValueType != sr.ValueTypeWaveform {
+			return true
+		}
+		n++
+		if _, ok := item.Dataset.Get(tag.New(0x0040, 0xA0B0)); ok {
+			t.Errorf("a WAVEFORM item has Referenced Waveform Channels in the content item")
+		}
+		ref := item.Dataset.FirstItem(tag.New(0x0008, 0x1199))
+		if ref == nil {
+			t.Fatal("a WAVEFORM item has no Referenced SOP Sequence")
+		}
+		if _, ok := ref.Get(tag.New(0x0040, 0xA0B0)); !ok {
+			t.Errorf("the Referenced SOP Sequence item has no Referenced Waveform Channels")
+		}
+		return true
+	})
+	if n != 3 {
+		t.Errorf("%d WAVEFORM items, want 3", n)
+	}
+}
+
+// TestWaveformChannelsInTheOldPlace: a document written by an earlier build,
+// with Referenced Waveform Channels in the WAVEFORM content item, is still
+// read with its channels, and written again with them in the Referenced SOP
+// Sequence item (PS3.3 Table C.18.5-1).
+func TestWaveformChannelsInTheOldPlace(t *testing.T) {
+	note := groupCode(t, 3047, "130860")
+	class := waveforms.GeneralECG.UID()
+	root := container("", groupCode(t, 3048, "130867"),
+		container(sr.RelationshipContains, annotationsConcept,
+			container(sr.RelationshipContains, groupConcept,
+				codeValueItem(sr.RelationshipContains, note, firstOf(t, 3038),
+					oldWaveformItem(sr.RelationshipInferredFrom, class, "1.2.3.4", 1, 2)))))
+	ds := dataset.NewDataset()
+	if err := sr.WriteContentTree(ds, root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sr.ReadWaveformAnnotations(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].ReferencedChannels) != 1 || got[0].ReferencedChannels[0] != [2]int{1, 2} {
+		t.Fatalf("annotations %+v, want one on channel (1,2)", got)
+	}
+
+	back, err := sr.ReadContentTree(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wave := back.Children[0].Children[0].Children[0].Children[0]
+	if _, ok := wave.Dataset.Get(tag.New(0x0040, 0xA0B0)); ok {
+		t.Error("written again, Referenced Waveform Channels is still in the content item")
+	}
+	ref := wave.Dataset.FirstItem(tag.New(0x0008, 0x1199))
+	if ref == nil {
+		t.Fatal("no Referenced SOP Sequence")
+	}
+	if _, ok := ref.Get(tag.New(0x0040, 0xA0B0)); !ok {
+		t.Error("written again, the Referenced SOP Sequence item has no Referenced Waveform Channels")
+	}
+	// The data set the item was read with is not changed by writing.
+	if _, ok := root.Children[0].Children[0].Children[0].Children[0].Dataset.Get(tag.New(0x0040, 0xA0B0)); !ok {
+		t.Error("writing changed the item's Dataset")
 	}
 }
 

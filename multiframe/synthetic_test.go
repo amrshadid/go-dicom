@@ -26,6 +26,8 @@ type image struct {
 	window          string // "center\\width"; empty for none
 	series          string
 	samples         []uint16
+	allocated       int      // Bits Allocated; 16 when 0
+	padding         []uint16 // Pixel Padding Value and, if given, Pixel Padding Range Limit, as stored
 }
 
 // synth builds a Classic 3 by 2 image of a series from the attributes the
@@ -81,7 +83,10 @@ func synth(t testing.TB, im image) *dataset.Dataset {
 	set(0x0028, 0x0004, dataelem.CS, im.photometric)
 	us(0x0028, 0x0010, 2)
 	us(0x0028, 0x0011, 3)
-	us(0x0028, 0x0100, 16)
+	if im.allocated == 0 {
+		im.allocated = 16
+	}
+	us(0x0028, 0x0100, uint16(im.allocated))
 	us(0x0028, 0x0101, uint16(im.stored))
 	us(0x0028, 0x0102, uint16(im.stored-1))
 	rep := uint16(0)
@@ -98,9 +103,22 @@ func synth(t testing.TB, im image) *dataset.Dataset {
 		set(0x0028, 0x1050, dataelem.DS, parts[0])
 		set(0x0028, 0x1051, dataelem.DS, parts[1])
 	}
+	if len(im.padding) > 0 {
+		vr := dataelem.US
+		if im.signed {
+			vr = dataelem.SS
+		}
+		set(0x0028, 0x0120, vr, []byte{byte(im.padding[0]), byte(im.padding[0] >> 8)})
+		if len(im.padding) > 1 {
+			set(0x0028, 0x0121, vr, []byte{byte(im.padding[1]), byte(im.padding[1] >> 8)})
+		}
+	}
 	var px []byte
 	for _, v := range im.samples {
 		px = append(px, byte(v), byte(v>>8))
+		if im.allocated == 32 {
+			px = append(px, 0, 0)
+		}
 	}
 	set(0x7FE0, 0x0010, dataelem.OW, px)
 	ds.SetTransferSyntaxUID(uid.ExplicitVRLittleEndian().String())

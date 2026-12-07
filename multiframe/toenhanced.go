@@ -1,6 +1,7 @@
 package multiframe
 
 import (
+	"encoding/binary"
 	"fmt"
 	"sort"
 	"strconv"
@@ -194,7 +195,39 @@ func newEnhancer(frames []*dataset.Dataset, opts Options) (*enhancer, error) {
 	c.bits = int(b)
 	rep, _ := frames[0].Uint(tagPixelRepresent)
 	c.signed = rep == 1
+	if c.invert {
+		for i, r := range c.res {
+			if err := c.invertPadding(r); err != nil {
+				return nil, fmt.Errorf("multiframe: image %d: %w", i+1, err)
+			}
+		}
+	}
 	return c, nil
+}
+
+// invertPadding inverts Pixel Padding Value (0028,0120) and Pixel Padding
+// Range Limit (0028,0121) of an image whose samples are inverted from
+// MONOCHROME1: they are values of the stored samples (PS3.3 C.7.5.1.1.2), and
+// left as they were they would mark other samples than the padded ones.
+// Inverting both keeps each in its role, the Value the greater of the two for
+// MONOCHROME1 and the lesser for MONOCHROME2, as that section asks.
+func (c *enhancer) invertPadding(image *dataset.Dataset) error {
+	mask := uint32(1)<<uint(c.bits) - 1
+	for _, t := range []tag.Tag{tagPixelPadding, tagPixelPaddingLimit} {
+		e, ok := image.Get(t)
+		if !ok {
+			continue
+		}
+		b, ok := e.Bytes()
+		if !ok || len(b) != 2 {
+			return fmt.Errorf("%s %s holds %d bytes, not one 16-bit value", t, t.GetName(), len(b))
+		}
+		v := invertValue(uint32(b[0])|uint32(b[1])<<8, mask, c.signed)
+		if err := add(image, dataelem.NewDataElement(t, e.GetVR(), []byte{byte(v), byte(v >> 8)})); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *enhancer) convert() (*dataset.Dataset, error) {
@@ -449,9 +482,14 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 			if c.signed {
 				center = 0
 			}
-			for _, e := range []*dataelem.DataElement{
-				text(tagWindowCenter, dataelem.DS, formatDS(center)), text(tagWindowWidth, dataelem.DS, formatDS(width)),
-			} {
+			for _, w := range []struct {
+				t tag.Tag
+				v float64
+			}{{tagWindowCenter, center}, {tagWindowWidth, width}} {
+				e, err := decimal(w.t, w.v)
+				if err != nil {
+					return nil, err
+				}
 				if err := add(inner, e); err != nil {
 					return nil, err
 				}
@@ -538,15 +576,6 @@ func (c *enhancer) rescaleType(f int) string {
 	return rescaleTypeUnspecified
 }
 
-// formatDS writes a number as a Decimal String of at most 16 characters.
-func formatDS(v float64) string {
-	s := strconv.FormatFloat(v, 'f', -1, 64)
-	if len(s) > 16 {
-		s = strconv.FormatFloat(v, 'g', 10, 64)
-	}
-	return s
-}
-
 // valueIs reports whether the number at t of the data set is v (or absent and
 // v is the default the attribute would take).
 func valueIs(ds *dataset.Dataset, t tag.Tag, v float64) bool {
@@ -575,7 +604,7 @@ func (c *enhancer) invertWindow(item *dataset.Dataset) error {
 	if fn := strings.TrimSpace(item.TextOrEmpty(tagVOILUTFunction)); fn != "" && fn != "LINEAR" {
 		linear = false
 	}
-	out := make([]string, len(vals))
+	out := make([]float64, len(vals))
 	for i, v := range vals {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -585,9 +614,13 @@ func (c *enhancer) invertWindow(item *dataset.Dataset) error {
 		if linear {
 			f++
 		}
-		out[i] = formatDS(f)
+		out[i] = f
 	}
-	return add(item, text(tagWindowCenter, dataelem.DS, out...))
+	e, err := decimal(tagWindowCenter, out...)
+	if err != nil {
+		return err
+	}
+	return add(item, e)
 }
 
 // topLevel writes the attributes at the top level of the enhanced image: its
@@ -758,22 +791,40 @@ func mostCommon(values []string) string {
 // C.7.6.16-1): the earliest of the images', or the study's when the images
 // have none. The images' own, where one differs from it, are kept in the
 // Unassigned Converted Attributes.
+//
+// A Type 1 attribute is never written empty. The earliest image with a
+// Content Date but no Content Time gives its Acquisition Time (0008,0032),
+// then its Series Time (0008,0031), then its Study Time (0008,0030); the
+// study's date gives the Study Time, then the Series Time, then the
+// Acquisition Time, so the time stays as near to the date as the images say.
+// With no time at all the conversion is refused.
 func (c *enhancer) contentDateTime() error {
-	best, bestDate, bestTime := "", "", ""
+	best, bestDate, bestTime, from := "", "", "", c.src[0]
 	for _, s := range c.src {
 		d, tm := strings.TrimSpace(s.TextOrEmpty(tagContentDate)), strings.TrimSpace(s.TextOrEmpty(tagContentTime))
 		if d == "" {
 			continue
 		}
 		if key := d + tm; best == "" || key < best {
-			best, bestDate, bestTime = key, d, tm
+			best, bestDate, bestTime, from = key, d, tm, s
 		}
 	}
+	times := []tag.Tag{tagAcquisitionTime, tagSeriesTime, tagStudyTime}
 	if best == "" {
-		bestDate, bestTime = strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyDate)), strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyTime))
+		bestDate = strings.TrimSpace(from.TextOrEmpty(tagStudyDate))
+		times = []tag.Tag{tagStudyTime, tagSeriesTime, tagAcquisitionTime}
 	}
 	if bestDate == "" {
 		return fmt.Errorf("multiframe: the images have no Content Date (0008,0023) or Study Date (0008,0020), which Content Date of the Multi-frame Functional Groups Module requires")
+	}
+	for _, t := range times {
+		if bestTime != "" {
+			break
+		}
+		bestTime = strings.TrimSpace(from.TextOrEmpty(t))
+	}
+	if bestTime == "" {
+		return fmt.Errorf("multiframe: the images have no Content Time (0008,0033), Acquisition Time (0008,0032), Series Time (0008,0031) or Study Time (0008,0030), which Content Time of the Multi-frame Functional Groups Module requires")
 	}
 	if err := add(c.out, text(tagContentDate, dataelem.DA, bestDate)); err != nil {
 		return err
@@ -954,7 +1005,9 @@ func (c *enhancer) pixels() error {
 		}
 		b = b[:info.BytesPerFrame]
 		if c.invert {
-			b = invertSamples(b, info.BitsAllocated, c.bits, c.signed)
+			if b, err = invertSamples(b, info.BitsAllocated, c.bits, c.signed); err != nil {
+				return fmt.Errorf("multiframe: image %d: %w", i+1, err)
+			}
 		}
 		all = append(all, b...)
 	}
@@ -970,8 +1023,10 @@ func (c *enhancer) pixels() error {
 
 // invertSamples turns MONOCHROME1 samples into MONOCHROME2 ones: the stored
 // value v becomes (2^bitsStored - 1) - v, or -1 - v for two's complement samples,
-// as lossless as PS3.3 A.70.3.1 asks.
-func invertSamples(b []byte, allocated, stored int, signed bool) []byte {
+// as lossless as PS3.3 A.70.3.1 asks. A sample is one, two or four bytes, as
+// Bits Allocated says; any other allocation is refused rather than inverted
+// in pieces that are not samples.
+func invertSamples(b []byte, allocated, stored int, signed bool) ([]byte, error) {
 	out := make([]byte, len(b))
 	mask := uint32(1)<<uint(stored) - 1
 	switch allocated {
@@ -979,14 +1034,19 @@ func invertSamples(b []byte, allocated, stored int, signed bool) []byte {
 		for i, v := range b {
 			out[i] = byte(invertValue(uint32(v), mask, signed))
 		}
-	default:
+	case 16:
 		for i := 0; i+1 < len(b); i += 2 {
-			v := uint32(b[i]) | uint32(b[i+1])<<8
-			v = invertValue(v, mask, signed)
-			out[i], out[i+1] = byte(v), byte(v>>8)
+			v := binary.LittleEndian.Uint16(b[i:])
+			binary.LittleEndian.PutUint16(out[i:], uint16(invertValue(uint32(v), mask, signed)))
 		}
+	case 32:
+		for i := 0; i+3 < len(b); i += 4 {
+			binary.LittleEndian.PutUint32(out[i:], invertValue(binary.LittleEndian.Uint32(b[i:]), mask, signed))
+		}
+	default:
+		return nil, fmt.Errorf("MONOCHROME1 samples of %d bits allocated cannot be inverted; 8, 16 and 32 can", allocated)
 	}
-	return out
+	return out, nil
 }
 
 func invertValue(v, mask uint32, signed bool) uint32 {

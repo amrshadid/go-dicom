@@ -426,8 +426,19 @@ func orDash(s string) string {
 // formatFloat is a number in its shortest exact decimal form.
 func formatFloat(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
-// writeWaveformCSV writes the samples of a group: a time column in seconds
-// from the first sample, then a column for each channel, named by its label.
+// rawSample is sample i as stored, in decimal. Int64 wraps a 64-bit unsigned
+// (UV) value above the largest int64 to a negative number (Uint64Samples), so
+// those are written from the unsigned value.
+func rawSample(s waveforms.Samples, i int) string {
+	if u, ok := s.(waveforms.Uint64Samples); ok {
+		return strconv.FormatUint(u[i], 10)
+	}
+	return strconv.FormatInt(s.Int64(i), 10)
+}
+
+// writeWaveformCSV writes the samples of a group:a time column in seconds
+// from the first sample (empty when the group has no sampling frequency),
+// then a column for each channel, named by its label.
 // The values are physical (MultiplexGroup.Physical), a sample that is the
 // Waveform Padding Value an empty cell; with raw they are as stored, for G.711
 // the linear value the code stands for.
@@ -437,6 +448,11 @@ func writeWaveformCSV(out io.Writer, g *waveforms.MultiplexGroup, raw bool) erro
 			return fmt.Errorf("waveform: the group's samples were not read: %w", g.Err)
 		}
 		return fmt.Errorf("waveform: the group holds no samples")
+	}
+	// Number of Waveform Channels (003A,0005) of 0 leaves no column to write,
+	// and no channel to count the rows by (the Waveform Module, PS3.3 C.10.9).
+	if len(g.Data) == 0 {
+		return fmt.Errorf("waveform: the group has no channels")
 	}
 	w := csv.NewWriter(out)
 	header := []string{"time_s"}
@@ -459,14 +475,20 @@ func writeWaveformCSV(out io.Writer, g *waveforms.MultiplexGroup, raw bool) erro
 			}
 		}
 	}
+	// A sample has a time only at a known, finite Sampling Frequency
+	// (003A,001A); without one the time cell is empty, not NaN or +Inf.
+	timed := g.SamplingFrequency > 0 && !math.IsInf(g.SamplingFrequency, 1)
 	n := g.Data[0].Len()
 	row := make([]string, 1+len(g.Data))
 	for i := 0; i < n; i++ {
-		row[0] = formatFloat(float64(i) / g.SamplingFrequency)
+		row[0] = ""
+		if timed {
+			row[0] = formatFloat(float64(i) / g.SamplingFrequency)
+		}
 		for ch, s := range g.Data {
 			switch {
 			case raw:
-				row[1+ch] = strconv.FormatInt(s.Int64(i), 10)
+				row[1+ch] = rawSample(s, i)
 			case math.IsNaN(columns[ch][i]):
 				row[1+ch] = ""
 			default:
