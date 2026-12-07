@@ -110,7 +110,9 @@
 // (PS3.3 C.7.6.3.1.2), the length of native Pixel Data, the Basic Offset
 // Table (PS3.5 A.4), the File Meta Information against the data set (PS3.10
 // 7.1) and each of its elements against PS3.10 Table 7.1-1, one UID for two
-// things (PS3.5 9), the evidence of an SR document (PS3.3 C.17.2.3)),
+// things (PS3.5 9), the evidence of an SR document (PS3.3 C.17.2.3), the
+// LUT Data of each Modality, VOI and Presentation LUT against its LUT
+// Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1)),
 // retired attributes (RuleRetired), and private data elements and their
 // Private Creators (RulePrivate, PS3.5 7.8.1). Attributes no
 // module of the IOD names are reported when Options.NotInIOD asks
@@ -139,7 +141,6 @@
 // not checked: the functional groups of an enhanced IOD whose Functional
 // Group Macros table is not its own (Enhanced MR Color Image), and items of
 // an SR content tree nested deeper than twelve levels of one table. Not
-// checked, and not reported per instance: LUT Data against its LUT
-// Descriptor (PS3.3 C.11), the instances a reference names, and whether a
-// UID's root is an allocated arc.
+// checked, and not reported per instance: the instances a reference names,
+// and whether a UID's root is an allocated arc.
 package validate

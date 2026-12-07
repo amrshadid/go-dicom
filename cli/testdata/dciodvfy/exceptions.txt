@@ -20,9 +20,7 @@ pydicom/SC_*.dcm	(0028,0004)	enumerated	error	theirs	theirs-wrong	Photometric In
 pydicom/SC_rgb_*2frame.dcm	(0028,0008)	enumerated	error	theirs	policy	Number of Frames is not an attribute of the SC Image IOD (PS3.3 A.8.1), which validate reports as not in the IOD; dciodvfy checks it against an Enumerated Value of its own
 pydicom/SC_ybr_full_422_uncompressed.dcm	(7FE0,0010)	consistency	error	theirs	theirs-wrong	native YBR_FULL_422 holds two of every three samples (PS3.3 C.7.6.3.1.2): 100 x 100 x 2 = 20000 bytes is the right length, not 30000
 repo/dataset/testdata/lut/presentation_lut_inverse.dcm	(2050,0020)	enumerated	error	theirs	policy	Presentation LUT Shape is not in the IOD's modules, where validate does not check its values; dciodvfy holds it to the Enumerated Values of another module
-repo/dataset/testdata/lut/voi_lut_signed.dcm	(0028,3010)\[*\] (0028,3002)	enumerated	error	theirs	not-modeled	the third value of LUT Descriptor "shall be 8 or 16 bits" in an image IOD (PS3.3 C.11.2.1.1): prose, not an Enumerated Values list
-repo/dataset/testdata/lut/*.dcm	(0028,3010)\[*\] (0028,3006)	other	error	theirs	not-modeled	LUT Data length against LUT Descriptor (PS3.3 C.11.2.1.1) is not checked
-repo/dataset/testdata/lut/*.dcm	(0028,3000)\[*\] (0028,3006)	other	error	theirs	not-modeled	LUT Data values against the bits of LUT Descriptor (PS3.3 C.11.1.1) are not checked
+repo/dataset/testdata/lut/modality_and_voi_lut.dcm	(0028,3000)\[*\] (0028,3006)	consistency	error	theirs	theirs-wrong	the largest entry of a 16-bit Modality LUT is 0x1000, which dciodvfy wants at least 2^15; PS3.3 C.11.1.1.1 gives the output range as "0 to 2^n-1" and asks no entry to reach the top bit
 
 # References between attributes.
 repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	that a Referenced Series Sequence references instances (PS3.3 C.7.6.1) is not checked

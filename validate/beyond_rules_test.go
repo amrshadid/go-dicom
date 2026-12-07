@@ -1,6 +1,7 @@
 package validate_test
 
 import (
+	"encoding/binary"
 	"sort"
 	"strings"
 	"testing"
@@ -101,6 +102,99 @@ func TestPrivateDataElementsAreChecked(t *testing.T) {
 		}
 		if got := findingsOf(t, ds, validate.RulePrivate, validate.Options{SkipPrivate: true}); len(got) != 0 {
 			t.Errorf("%s, with SkipPrivate: %v", c.name, got)
+		}
+	}
+}
+
+// lutItem is an item of a sequence of lookup tables: a LUT Descriptor of
+// entries, 0 as the first value mapped and bits, and the LUT Data given.
+func lutItem(t *testing.T, entries, bits uint16, data []byte) *dataset.Dataset {
+	t.Helper()
+	item := dataset.NewDataset()
+	d := binary.LittleEndian.AppendUint16(nil, entries)
+	d = binary.LittleEndian.AppendUint16(d, 0)
+	d = binary.LittleEndian.AppendUint16(d, bits)
+	put(t, item, tag.New(0x0028, 0x3002), dataelem.US, d)
+	put(t, item, tag.New(0x0028, 0x3006), dataelem.OW, data)
+	return item
+}
+
+// words are 16-bit LUT entries.
+func words(values ...uint16) []byte {
+	var b []byte
+	for _, v := range values {
+		b = binary.LittleEndian.AppendUint16(b, v)
+	}
+	return b
+}
+
+// The LUT Data of a Modality or VOI LUT is checked against its LUT
+// Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1): its length for the number of
+// entries and their bits, and its entries within the bits.
+func TestLUTDataIsCheckedAgainstItsDescriptor(t *testing.T) {
+	modality := tag.New(0x0028, 0x3000)
+	voi := tag.New(0x0028, 0x3010)
+	cases := []struct {
+		name string
+		seq  tag.Tag
+		item func() *dataset.Dataset
+		want []string // Consistency, then Enumerated Values
+	}{
+		{"four 16-bit entries", modality, func() *dataset.Dataset {
+			return lutItem(t, 4, 16, words(0, 100, 4096, 65535))
+		}, nil},
+		{"three 8-bit entries and a byte of padding", voi, func() *dataset.Dataset {
+			return lutItem(t, 3, 8, []byte{0, 128, 255, 0})
+		}, nil},
+		{"four 8-bit entries each in a 16-bit word", voi, func() *dataset.Dataset {
+			return lutItem(t, 4, 8, words(0, 1, 2, 255))
+		}, []string{"(0028,3010)[1] (0028,3006) PS3.3 C.11.2.1.1"}},
+		{"four 16-bit entries in six bytes", modality, func() *dataset.Dataset {
+			return lutItem(t, 4, 16, words(0, 1, 2))
+		}, []string{"(0028,3000)[1] (0028,3006) PS3.3 C.11.1.1.1"}},
+		{"a Modality LUT of 12-bit entries", modality, func() *dataset.Dataset {
+			return lutItem(t, 2, 12, words(0, 4095))
+		}, []string{"enumerated (0028,3000)[1] (0028,3002) PS3.3 C.11.1.1.1"}},
+	}
+	for _, c := range cases {
+		ds := image(t)
+		putSequence(t, ds, c.seq, items(t, c.item()))
+		got := findingsOf(t, ds, validate.RuleConsistency, validate.Options{})
+		r, err := validate.DatasetWithOptions(ds, "", validate.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Findings {
+			if f.Rule == "Enumerated Values" && strings.HasSuffix(f.Path, "(0028,3002)") {
+				got = append(got, "enumerated "+f.Path+" "+f.Reference)
+			}
+		}
+		if strings.Join(got, "; ") != strings.Join(c.want, "; ") {
+			t.Errorf("%s: %v; want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A VOI LUT of 12-bit entries is allowed in a presentation state (PS3.3
+// C.11.2.1.1), where an entry larger than 12 bits hold is reported.
+func TestAPresentationStateVOILUTMayHaveTwelveBits(t *testing.T) {
+	ds := dataset.NewDataset()
+	put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte("1.2.840.10008.5.1.4.1.1.11.1\x00"))
+	softcopy := dataset.NewDataset()
+	putSequence(t, softcopy, tag.New(0x0028, 0x3010), items(t, lutItem(t, 2, 12, words(0, 4096))))
+	putSequence(t, ds, tag.New(0x0028, 0x3110), items(t, softcopy))
+	got := findingsOf(t, ds, validate.RuleConsistency, validate.Options{})
+	want := "(0028,3110)[1] (0028,3010)[1] (0028,3006) PS3.3 C.11.2.1.1"
+	if strings.Join(got, "; ") != want {
+		t.Errorf("%v; want %s", got, want)
+	}
+	r, err := validate.DatasetWithOptions(ds, "", validate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Findings {
+		if strings.HasSuffix(f.Path, "(0028,3002)") && f.Rule == "Enumerated Values" {
+			t.Errorf("12 bits in a presentation state: %s", f.Message)
 		}
 	}
 }
