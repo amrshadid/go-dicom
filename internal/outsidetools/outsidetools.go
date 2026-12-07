@@ -165,6 +165,24 @@ func RunPython(t testing.TB, python, script string, args ...string) string {
 	return string(out)
 }
 
+// PydicomDataVar names the directory of pydicom's test_files.
+const PydicomDataVar = "GODICOM_PYDICOM_DATA"
+
+// PydicomDataDir returns pydicom's test_files directory from GODICOM_PYDICOM_DATA,
+// "" when it is not set, for a test that goes on over what else it has.
+func PydicomDataDir() string { return os.Getenv(PydicomDataVar) }
+
+// PydicomData is PydicomDataDir for a test that is about the corpus: it skips
+// the test when the directory is not set, and fails it where RequireVar is set.
+func PydicomData(t testing.TB) string {
+	t.Helper()
+	dir := PydicomDataDir()
+	if dir == "" {
+		missing(t, "%s is not set (pydicom's test_files directory)", PydicomDataVar)
+	}
+	return dir
+}
+
 // Dcmqi returns the path of one dcmqi program (segimage2itkimage,
 // itkimage2segimage, tid1500reader, ...), from GODICOM_DCMQI_BIN or PATH, and
 // skips the test when it is not there (scripts/install-dcmqi.sh).

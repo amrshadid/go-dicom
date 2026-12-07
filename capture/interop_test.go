@@ -252,10 +252,7 @@ func rgbBytes(c *image.RGBA) []byte {
 // pydicom's test files, the frame count and the Frame Increment Pointer of
 // Read are pydicom's.
 func TestReadMatchesPydicomOnTheCorpus(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
-	if dir == "" {
-		t.Skip("GODICOM_PYDICOM_DATA is not set")
-	}
+	dir := outsidetools.PydicomData(t)
 	python, _ := outsidetools.Python(t)
 	files, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))
 	sort.Strings(files)

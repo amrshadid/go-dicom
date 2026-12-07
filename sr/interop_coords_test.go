@@ -270,7 +270,7 @@ func TestTypedValuesEqualPydicom(t *testing.T) {
 	made := filepath.Join(dir, "highdicom.dcm")
 	outsidetools.RunPython(t, python, highdicomReport, made)
 	files := map[string]string{"highdicom": made}
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		for _, name := range []string{"test-SR.dcm", "reportsi.dcm", "reportsi_with_empty_number_tags.dcm"} {
 			if _, err := os.Stat(filepath.Join(corpus, name)); err == nil {
 				files[name] = filepath.Join(corpus, name)
