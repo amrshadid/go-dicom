@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
@@ -115,7 +116,7 @@ func createFromWaveformCSV(path string, opt waveformOptions) (*created, error) {
 			// Channel Source is Type 1, and a CSV names no coded source: the
 			// label is made one, in a private scheme (a designator that
 			// begins with 99), the one the sr package's local codes use.
-			Source:           waveforms.Code{Value: labels[ch], SchemeDesignator: "99GODICOM", Meaning: labels[ch]},
+			Source:           waveforms.Code{Value: labels[ch], SchemeDesignator: codes.LocalScheme, Meaning: labels[ch]},
 			Sensitivity:      &channelSens,
 			SensitivityUnits: &units,
 			Baseline:         &channelBase,

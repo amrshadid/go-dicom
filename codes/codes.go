@@ -36,6 +36,12 @@ func (c *Code) String() string {
 	return fmt.Sprintf("(%s, %s, %q)", c.Value, c.SchemeDesignator, c.Meaning)
 }
 
+// LocalScheme is the private Coding Scheme Designator go-dicom writes a code
+// in when no standard concept says what it means: a finding's identifier in
+// an SR report, the source of a waveform channel read from a CSV. PS3.16 8.2
+// reserves the prefix 99 for such schemes.
+const LocalScheme = "99GODICOM"
+
 // Edition is the edition of PS3.16 the context groups are generated from,
 // "2026d".
 func Edition() string { return standardEdition }
