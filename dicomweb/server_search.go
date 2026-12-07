@@ -24,7 +24,7 @@ import (
 // matches over DIMSE is what matches over HTTP.
 
 var (
-	tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
+	tagQueryRetrieveLevel = matching.QueryRetrieveLevel
 	tagStudyInstanceUID   = tag.New(0x0020, 0x000D)
 	tagSeriesInstanceUID  = tag.New(0x0020, 0x000E)
 )

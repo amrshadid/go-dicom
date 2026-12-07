@@ -42,14 +42,12 @@ type UPSMatcher interface {
 var upsSearchOptions = matching.Options{
 	Skip: func(parent tag.Tag, elem *dataelem.DataElement) bool {
 		t, _ := elem.Tag()
-		return parent == 0 && (t == tagTransactionUID || t == tagQueryRetrieveLevel)
+		return parent == 0 && (t == tagTransactionUID || t == matching.QueryRetrieveLevel)
 	},
 	Literal: func(parent, t tag.Tag) bool {
 		return parent == 0 && (t == tagProcedureStepState || t == tagSOPInstanceUID)
 	},
 }
-
-var tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
 
 // Search matches query against the steps of the store and calls fn with the
 // answer for each match: the query's keys with the step's values (PS3.4
