@@ -364,7 +364,7 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 			if err := addCode(measured, tagMeasurementUnitsSeq, item.Measurement.Units); err != nil {
 				return nil, err
 			}
-			if err := addSequence(ds, tagMeasuredValueSeq, measured); err != nil {
+			if err := ds.SetSequence(tagMeasuredValueSeq, measured); err != nil {
 				return nil, err
 			}
 		}
@@ -373,7 +373,7 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 			ref := dataset.NewDataset()
 			addString(ref, tagReferencedSOPClass, dataelem.UI, item.Reference.SOPClassUID)
 			addString(ref, tagReferencedSOPInst, dataelem.UI, item.Reference.SOPInstanceUID)
-			if err := addSequence(ds, tagReferencedSOPSeq, ref); err != nil {
+			if err := ds.SetSequence(tagReferencedSOPSeq, ref); err != nil {
 				return nil, err
 			}
 		}
@@ -430,23 +430,7 @@ func addCode(ds *dataset.Dataset, t tag.Tag, code *Code) error {
 	if code == nil {
 		return nil
 	}
-	item := dataset.NewDataset()
-	addString(item, tagCodeValue, dataelem.SH, code.Value)
-	addString(item, tagCodingSchemeDesignat, dataelem.SH, code.SchemeDesignator)
-	if code.SchemeVersion != "" {
-		addString(item, tagCodingSchemeVersion, dataelem.SH, code.SchemeVersion)
-	}
-	addString(item, tagCodeMeaning, dataelem.LO, code.Meaning)
-	return addSequence(ds, t, item)
-}
-
-// addSequence adds a sequence holding one item.
-func addSequence(ds *dataset.Dataset, t tag.Tag, item *dataset.Dataset) error {
-	seq := sequence.New()
-	if err := seq.Append(item); err != nil {
-		return fmt.Errorf("sr: building the sequence at %s: %w", t.String(), err)
-	}
-	return ds.Add(dataelem.NewDataElement(t, dataelem.SQ, seq))
+	return ds.SetSequence(t, dataset.CodeItem(*code))
 }
 
 // addString adds a text value, padded to an even length as PS3.5 7.1.1 requires.
@@ -624,7 +608,7 @@ func moveWaveformChannels(ds *dataset.Dataset) error {
 		_ = moved.Add(e)
 	}
 	_ = moved.Add(channels)
-	return addSequence(ds, tagReferencedSOPSeq, moved)
+	return ds.SetSequence(tagReferencedSOPSeq, moved)
 }
 
 func sameCode(a, b *Code) bool {

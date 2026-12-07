@@ -13,7 +13,6 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -233,17 +232,6 @@ func addAll(ds *dataset.Dataset, attributes []mppsAttribute) error {
 	return nil
 }
 
-// addSequence adds a sequence of the given items, none for an empty one.
-func addSequence(ds *dataset.Dataset, t tag.Tag, items ...*dataset.Dataset) error {
-	s := sequence.New()
-	for _, item := range items {
-		if err := s.Append(item); err != nil {
-			return err
-		}
-	}
-	return ds.AddSequence(t, s)
-}
-
 // createDataSet is the N-CREATE data set: every attribute PS3.4 Table
 // F.7.2-1 requires at creation, Type 1 with a value and Type 2 present,
 // empty when no flag gives it. An SCP may refuse a creation that lacks one
@@ -278,7 +266,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 		tag.New(0x0008, 0x1110), // Referenced Study Sequence
 		tag.New(0x0040, 0x0008), // Scheduled Protocol Code Sequence
 	} {
-		if err := addSequence(scheduled, empty); err != nil {
+		if err := scheduled.SetSequence(empty); err != nil {
 			return nil, err
 		}
 	}
@@ -305,7 +293,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 	}); err != nil {
 		return nil, err
 	}
-	if err := addSequence(ds, tag.New(0x0040, 0x0270), scheduled); err != nil { // Scheduled Step Attributes Sequence
+	if err := ds.SetSequence(tag.New(0x0040, 0x0270), scheduled); err != nil { // Scheduled Step Attributes Sequence
 		return nil, err
 	}
 	for _, empty := range []tag.Tag{
@@ -314,7 +302,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 		tag.New(0x0040, 0x0260), // Performed Protocol Code Sequence
 		tag.New(0x0040, 0x0340), // Performed Series Sequence
 	} {
-		if err := addSequence(ds, empty); err != nil {
+		if err := ds.SetSequence(empty); err != nil {
 			return nil, err
 		}
 	}
@@ -360,15 +348,15 @@ func (c *MPPSSCUCommand) endDataSet(status string, now time.Time) (*dataset.Data
 			}
 			images = append(images, image)
 		}
-		if err := addSequence(item, tag.New(0x0008, 0x1140), images...); err != nil { // Referenced Image Sequence
+		if err := item.SetSequence(tag.New(0x0008, 0x1140), images...); err != nil { // Referenced Image Sequence
 			return nil, err
 		}
-		if err := addSequence(item, tag.New(0x0040, 0x0220)); err != nil { // Referenced Non-Image Composite SOP Instance Sequence
+		if err := item.SetSequence(tag.New(0x0040, 0x0220)); err != nil { // Referenced Non-Image Composite SOP Instance Sequence
 			return nil, err
 		}
 		items = append(items, item)
 	}
-	if err := addSequence(ds, tag.New(0x0040, 0x0340), items...); err != nil { // Performed Series Sequence
+	if err := ds.SetSequence(tag.New(0x0040, 0x0340), items...); err != nil { // Performed Series Sequence
 		return nil, err
 	}
 	return ds, nil
