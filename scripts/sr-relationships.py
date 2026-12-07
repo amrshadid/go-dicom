@@ -35,7 +35,9 @@ RELATIONSHIPS = ["CONTAINS", "HAS OBS CONTEXT", "HAS CONCEPT MOD", "HAS PROPERTI
 
 
 def text(e):
-    return " ".join("".join(e.itertext()).split())
+    # The standard puts zero width spaces after the dots of a UID; drop them.
+    raw = "".join(e.itertext()).replace("​", "")
+    return " ".join(raw.split())
 
 
 def edition_of(root):

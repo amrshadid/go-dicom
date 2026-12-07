@@ -149,14 +149,14 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "TIME", "UIDREF", "PNAME", "SCOORD", "SCOORD3D", "TCOORD", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER", "TABLE"}, Relationship: "HAS CONCEPT MOD", Targets: []string{"TEXT", "CODE"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "IMAGE", "UIDREF", "COMPOSITE"}, Relationship: "HAS PROPERTIES", Targets: []string{"TEXT", "CODE", "NUM", "UIDREF", "IMAGE", "COMPOSITE"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​71": {Name: "Acquisition Context SR Storage", Section: "A.35.16", ByValueOnly: true, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "TIME", "UIDREF", "PNAME", "SCOORD3D", "CONTAINER"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.71": {Name: "Acquisition Context SR Storage", Section: "A.35.16", ByValueOnly: true, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "TIME", "UIDREF", "PNAME", "SCOORD3D", "CONTAINER"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"CODE", "CONTAINER", "DATETIME", "NUM", "PNAME", "TEXT", "TIME", "UIDREF"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"CODE", "DATE", "DATETIME", "NUM", "PNAME", "TEXT", "TIME", "UIDREF", "CONTAINER"}},
 		{Sources: []string{"CODE"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"CODE"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "TIME", "UIDREF", "PNAME", "SCOORD", "SCOORD3D", "TCOORD", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER", "TABLE"}, Relationship: "HAS CONCEPT MOD", Targets: []string{"CODE", "TEXT"}},
 		{Sources: []string{"CODE"}, Relationship: "HAS PROPERTIES", Targets: []string{"CODE", "DATETIME", "NUM", "SCOORD3D", "TEXT"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​72": {Name: "Simplified Adult Echo SR Storage", Section: "A.35.17", ByValueOnly: true, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "CONTAINER", "IMAGE", "SCOORD", "WAVEFORM", "TCOORD"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.72": {Name: "Simplified Adult Echo SR Storage", Section: "A.35.17", ByValueOnly: true, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "CONTAINER", "IMAGE", "SCOORD", "WAVEFORM", "TCOORD"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "CONTAINER"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "CONTAINER"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS ACQ CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "CONTAINER"}},
@@ -166,7 +166,7 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"SCOORD"}, Relationship: "SELECTED FROM", Targets: []string{"IMAGE"}},
 		{Sources: []string{"TCOORD"}, Relationship: "SELECTED FROM", Targets: []string{"WAVEFORM"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​73": {Name: "Patient Radiation Dose SR Storage", Section: "A.35.18", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "CONTAINER"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.73": {Name: "Patient Radiation Dose SR Storage", Section: "A.35.18", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "CONTAINER"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "IMAGE", "COMPOSITE", "CONTAINER"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"DATETIME", "CODE", "TEXT", "UIDREF", "PNAME", "CONTAINER"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "COMPOSITE"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE"}},
@@ -176,7 +176,7 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"PNAME"}, Relationship: "HAS PROPERTIES", Targets: []string{"TEXT", "CODE", "DATETIME", "UIDREF", "PNAME"}},
 		{Sources: []string{"TEXT", "CODE", "NUM"}, Relationship: "INFERRED FROM", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "IMAGE", "COMPOSITE", "CONTAINER"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​74": {Name: "Planned Imaging Agent Administration SR Storage", Section: "A.35.19", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "CONTAINER"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.74": {Name: "Planned Imaging Agent Administration SR Storage", Section: "A.35.19", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "CONTAINER"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "CONTAINER"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"CONTAINER"}},
@@ -186,7 +186,7 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"PNAME"}, Relationship: "HAS PROPERTIES", Targets: []string{"TEXT", "CODE", "DATETIME", "DATE", "UIDREF", "PNAME"}},
 		{Sources: []string{"TEXT", "CODE", "NUM"}, Relationship: "INFERRED FROM", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "CONTAINER"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​75": {Name: "Performed Imaging Agent Administration SR Storage", Section: "A.35.20", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.75": {Name: "Performed Imaging Agent Administration SR Storage", Section: "A.35.20", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "WAVEFORM", "CONTAINER"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "COMPOSITE"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"CONTAINER"}},
@@ -196,7 +196,7 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"PNAME"}, Relationship: "HAS PROPERTIES", Targets: []string{"TEXT", "CODE", "DATETIME", "DATE", "UIDREF", "PNAME"}},
 		{Sources: []string{"TEXT", "CODE", "NUM"}, Relationship: "INFERRED FROM", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "DATE", "UIDREF", "PNAME", "IMAGE", "WAVEFORM", "COMPOSITE", "CONTAINER"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​76": {Name: "Enhanced X-Ray Radiation Dose SR Storage", Section: "A.35.22", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "CONTAINER", "SCOORD3D", "TABLE"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.76": {Name: "Enhanced X-Ray Radiation Dose SR Storage", Section: "A.35.22", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE", "IMAGE", "CONTAINER", "SCOORD3D", "TABLE"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "IMAGE", "COMPOSITE", "CONTAINER", "SCOORD3D", "TABLE"}},
 		{Sources: []string{"CONTAINER"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"DATETIME", "CODE", "TEXT", "UIDREF", "PNAME", "CONTAINER"}},
 		{Sources: []string{"TEXT", "CODE", "NUM", "COMPOSITE"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "PNAME", "COMPOSITE"}},
@@ -206,7 +206,7 @@ var relationshipRules = map[string]srIODRules{
 		{Sources: []string{"PNAME"}, Relationship: "HAS PROPERTIES", Targets: []string{"TEXT", "CODE", "DATETIME", "UIDREF", "PNAME"}},
 		{Sources: []string{"TEXT", "CODE", "NUM"}, Relationship: "INFERRED FROM", Targets: []string{"TEXT", "CODE", "NUM", "DATETIME", "UIDREF", "IMAGE", "COMPOSITE", "CONTAINER"}},
 	}},
-	"1.2.840.10008.5.​1.​4.​1.​1.​88.​77": {Name: "Waveform Annotation SR Storage", Section: "A.35.23", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "TCOORD", "WAVEFORM", "CONTAINER", "DATE", "TIME", "UIDREF", "PNAME", "DATETIME"}, Rules: []relationshipRule{
+	"1.2.840.10008.5.1.4.1.1.88.77": {Name: "Waveform Annotation SR Storage", Section: "A.35.23", ByValueOnly: false, ValueTypes: []string{"TEXT", "CODE", "NUM", "TCOORD", "WAVEFORM", "CONTAINER", "DATE", "TIME", "UIDREF", "PNAME", "DATETIME"}, Rules: []relationshipRule{
 		{Sources: []string{"CONTAINER"}, Relationship: "CONTAINS", Targets: []string{"TEXT", "CODE", "NUM", "TCOORD", "WAVEFORM", "CONTAINER"}},
 		{Sources: []string{"CONTAINER", "CODE", "NUM", "TEXT"}, Relationship: "HAS OBS CONTEXT", Targets: []string{"CODE", "PNAME", "TEXT", "UIDREF", "DATE", "NUM", "CONTAINER"}},
 		{Sources: []string{"CONTAINER", "WAVEFORM"}, Relationship: "HAS ACQ CONTEXT", Targets: []string{"CODE", "DATE", "TIME", "DATETIME", "NUM", "UIDREF"}},
