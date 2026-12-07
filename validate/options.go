@@ -1,0 +1,52 @@
+package validate
+
+// The Rule names of the checks beyond the module tables. Each Finding of
+// one of these classes carries its name in Finding.Rule.
+const (
+	// RuleVR is a value that breaks its Value Representation: a character
+	// the VR does not allow, a value longer than its maximum, a date, time,
+	// age, number or UID not in the form PS3.5 Table 6.2-1 gives it, a
+	// padding character the VR does not take. An Error.
+	RuleVR = "Value Representation"
+	// RuleContextGroup is a code of a Code Sequence that is not in the
+	// context group PS3.3 names for the attribute (PS3.16 Annex B): an
+	// Error for a non-extensible group the attribute is defined by (DCID),
+	// a Warning for a group that is only a baseline (BCID) or that may be
+	// extended.
+	RuleContextGroup = "Context Group"
+	// RuleConsistency is a rule between two attributes: Bits Stored
+	// greater than Bits Allocated, a Media Storage SOP Instance UID that is
+	// not the SOP Instance UID, Pixel Data shorter than the image it
+	// describes.
+	RuleConsistency = "Consistency"
+	// RuleRetired is an attribute PS3.6 lists as retired, in an instance:
+	// a Warning, as PS3.5 7.1 keeps a retired attribute's meaning but a new
+	// IOD does not use it.
+	RuleRetired = "Retired"
+	// RuleNotInIOD is a standard attribute none of the IOD's modules names.
+	// A Warning, reported only when Options.NotInIOD asks: an attribute a
+	// module does not name is allowed (PS3.3 A.1.3, Standard Extended SOP
+	// Classes in PS3.4 B.1.3), but often a mistake.
+	RuleNotInIOD = "Not in IOD"
+)
+
+// Options choose the checks DatasetWithOptions makes beyond the module
+// tables. The zero value makes every check that is on by default: value
+// representation, context groups, consistency between attributes and
+// retired attributes. Not-in-IOD is off unless asked for.
+type Options struct {
+	// SkipVR leaves out the value representation checks (RuleVR).
+	SkipVR bool
+	// SkipContextGroups leaves out the context group checks
+	// (RuleContextGroup).
+	SkipContextGroups bool
+	// SkipConsistency leaves out the rules between attributes
+	// (RuleConsistency).
+	SkipConsistency bool
+	// SkipRetired leaves out the warning for a retired attribute
+	// (RuleRetired).
+	SkipRetired bool
+	// NotInIOD reports each standard attribute at the top level of the
+	// data set that no module of the IOD names (RuleNotInIOD).
+	NotInIOD bool
+}

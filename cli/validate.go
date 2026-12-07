@@ -116,6 +116,12 @@ func validateFile(path string) (*validate.Report, error) {
 // A deflated file is read the same way: its values are in the inflated bytes
 // (PS3.5 A.5), which the read counts without holding.
 func checkFile(path string, skipBulk bool) (*validate.Report, error) {
+	return checkFileWith(path, skipBulk, validate.Options{})
+}
+
+// checkFileWith is checkFile with the checks beyond the module tables chosen
+// by opts.
+func checkFileWith(path string, skipBulk bool, opts validate.Options) (*validate.Report, error) {
 	df, err := readForValidation(path, skipBulk)
 	if err != nil {
 		return nil, err
@@ -132,9 +138,9 @@ func checkFile(path string, skipBulk bool) (*validate.Report, error) {
 		}
 	}
 	if datasetText(ds, tag.New(0x0008, 0x0016)) == "" && df.FileMetaInfo != nil && df.FileMetaInfo.MediaStorageSOPClassUID != "" {
-		return validate.DatasetAs(ds, df.FileMetaInfo.MediaStorageSOPClassUID)
+		return validate.DatasetWithOptions(ds, df.FileMetaInfo.MediaStorageSOPClassUID, opts)
 	}
-	return validate.Dataset(ds)
+	return validate.DatasetWithOptions(ds, "", opts)
 }
 
 // readForValidation reads a file, with its bulk values left in it or not.

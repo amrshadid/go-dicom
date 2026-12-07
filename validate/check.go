@@ -107,7 +107,10 @@ var (
 // every module the IOD uses, and in each module every attribute's Type,
 // value multiplicity (from the dictionary), Enumerated Values and Defined
 // Terms, and the number of items of a sequence where PS3.3 states it, into
-// sequences at any depth.
+// sequences at any depth. It is DatasetWithOptions with the zero Options, so
+// the form of every value (its value representation), the context groups of
+// coded attributes, the rules between attributes and retired attributes are
+// checked too.
 //
 // A module is checked when it is Mandatory, and when it is Conditional or a
 // User Option and one of its attributes is present. Whatever PS3.3 states in
@@ -118,27 +121,7 @@ var (
 // It is an error when the data set has no SOP Class UID, or one whose IOD this
 // package has no rules for.
 func Dataset(ds *dataset.Dataset) (*Report, error) {
-	if ds == nil {
-		return nil, fmt.Errorf("validate: no data set")
-	}
-	raw := text(ds, tagSOPClassUID)
-	// A UI may not begin with a space (PS3.5 Table 6.2-1). It is reported, and
-	// the IOD is still chosen by the value without it, so one stray character
-	// does not cost every check of the data set.
-	sopClass := strings.TrimLeft(raw, " ")
-	if sopClass == "" {
-		return nil, fmt.Errorf("validate: the data set has no SOP Class UID (0008,0016), so its IOD is not known")
-	}
-	report, err := DatasetAs(ds, sopClass)
-	if err != nil || sopClass == raw {
-		return report, err
-	}
-	report.Findings = append(report.Findings, Finding{Severity: Error, Tag: tagSOPClassUID.String(),
-		Path: tagSOPClassUID.String(), Name: "SOP Class UID", Module: "SOP Common", Reference: "PS3.5 Table 6.2-1",
-		Rule: "Value Representation", Message: "a UI value has a leading space, which PS3.5 6.2 does not allow; " +
-			"the IOD was chosen by the value without it"})
-	report.Sort()
-	return report, nil
+	return DatasetWithOptions(ds, "", Options{})
 }
 
 // DatasetAs is Dataset for the IOD of the SOP class given, for a data set
@@ -149,13 +132,48 @@ func DatasetAs(ds *dataset.Dataset, sopClass string) (*Report, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("validate: no data set")
 	}
+	return check(ds, sopClass, Options{}, false)
+}
+
+// DatasetWithOptions is Dataset with the checks beyond the module tables
+// chosen by opts, or, when sopClass is not empty, DatasetAs.
+func DatasetWithOptions(ds *dataset.Dataset, sopClass string, opts Options) (*Report, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("validate: no data set")
+	}
+	if sopClass != "" {
+		return check(ds, sopClass, opts, false)
+	}
+	raw := text(ds, tagSOPClassUID)
+	// A UI may not begin with a space (PS3.5 Table 6.2-1). It is reported, and
+	// the IOD is still chosen by the value without it, so one stray character
+	// does not cost every check of the data set.
+	sopClass = strings.TrimLeft(raw, " ")
+	if sopClass == "" {
+		return nil, fmt.Errorf("validate: the data set has no SOP Class UID (0008,0016), so its IOD is not known")
+	}
+	report, err := check(ds, sopClass, opts, sopClass != raw)
+	if err != nil || sopClass == raw {
+		return report, err
+	}
+	report.Findings = append(report.Findings, Finding{Severity: Error, Tag: tagSOPClassUID.String(),
+		Path: tagSOPClassUID.String(), Name: "SOP Class UID", Module: "SOP Common", Reference: "PS3.5 Table 6.2-1",
+		Rule: RuleVR, Message: "a UI value has a leading space, which PS3.5 6.2 does not allow; " +
+			"the IOD was chosen by the value without it"})
+	report.Sort()
+	return report, nil
+}
+
+// check checks a data set against the IOD of a SOP class. spacedClass is
+// set when the SOP Class UID has a leading space, which the caller reports.
+func check(ds *dataset.Dataset, sopClass string, opts Options, spacedClass bool) (*Report, error) {
 	iod, ok := IODForSOPClass(sopClass)
 	if !ok {
 		return nil, fmt.Errorf("validate: no IOD rules for SOP class %s: it is not a Storage SOP class of PS3.4 "+
 			"Table B.5-1 whose IOD this package was generated with (PS3.3 %s)", sopClass, standardEdition)
 	}
 
-	c := &checker{findings: map[string]bool{}}
+	c := &checker{findings: map[string]bool{}, opts: opts, spacedClass: spacedClass}
 	c.report = &Report{SOPClassUID: sopClass, IOD: iod.Name, IODSection: iod.Section, Edition: standardEdition}
 
 	// Each module's table, and how many modules of the IOD name each tag at
@@ -184,12 +202,17 @@ func DatasetAs(ds *dataset.Dataset, sopClass string) (*Report, error) {
 		}
 		c.module(ds, iod, use, roots[i], others)
 	}
+	c.beyondTables(ds, named)
 	return c.report, nil
 }
 
 type checker struct {
 	report   *Report
 	findings map[string]bool // reported already, so a rule in two modules is said once
+	opts     Options
+	// spacedClass is set when the SOP Class UID has a leading space, which
+	// Dataset reports in its own words: the IOD was chosen without it.
+	spacedClass bool
 }
 
 // add records a finding unless the same one is already there. What was not
