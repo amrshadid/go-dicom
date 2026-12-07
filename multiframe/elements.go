@@ -55,6 +55,8 @@ var (
 	tagPatientName        = tag.New(0x0010, 0x0010)
 	tagStudyDate          = tag.New(0x0008, 0x0020)
 	tagStudyTime          = tag.New(0x0008, 0x0030)
+	tagSeriesTime         = tag.New(0x0008, 0x0031)
+	tagAcquisitionTime    = tag.New(0x0008, 0x0032)
 	tagContributingEquip  = tag.New(0x0018, 0xA001)
 	tagUnassignedShared   = tag.New(0x0020, 0x9170)
 	tagUnassignedPerFrame = tag.New(0x0020, 0x9171)

@@ -791,22 +791,40 @@ func mostCommon(values []string) string {
 // C.7.6.16-1): the earliest of the images', or the study's when the images
 // have none. The images' own, where one differs from it, are kept in the
 // Unassigned Converted Attributes.
+//
+// A Type 1 attribute is never written empty. The earliest image with a
+// Content Date but no Content Time gives its Acquisition Time (0008,0032),
+// then its Series Time (0008,0031), then its Study Time (0008,0030); the
+// study's date gives the Study Time, then the Series Time, then the
+// Acquisition Time, so the time stays as near to the date as the images say.
+// With no time at all the conversion is refused.
 func (c *enhancer) contentDateTime() error {
-	best, bestDate, bestTime := "", "", ""
+	best, bestDate, bestTime, from := "", "", "", c.src[0]
 	for _, s := range c.src {
 		d, tm := strings.TrimSpace(s.TextOrEmpty(tagContentDate)), strings.TrimSpace(s.TextOrEmpty(tagContentTime))
 		if d == "" {
 			continue
 		}
 		if key := d + tm; best == "" || key < best {
-			best, bestDate, bestTime = key, d, tm
+			best, bestDate, bestTime, from = key, d, tm, s
 		}
 	}
+	times := []tag.Tag{tagAcquisitionTime, tagSeriesTime, tagStudyTime}
 	if best == "" {
-		bestDate, bestTime = strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyDate)), strings.TrimSpace(c.src[0].TextOrEmpty(tagStudyTime))
+		bestDate = strings.TrimSpace(from.TextOrEmpty(tagStudyDate))
+		times = []tag.Tag{tagStudyTime, tagSeriesTime, tagAcquisitionTime}
 	}
 	if bestDate == "" {
 		return fmt.Errorf("multiframe: the images have no Content Date (0008,0023) or Study Date (0008,0020), which Content Date of the Multi-frame Functional Groups Module requires")
+	}
+	for _, t := range times {
+		if bestTime != "" {
+			break
+		}
+		bestTime = strings.TrimSpace(from.TextOrEmpty(t))
+	}
+	if bestTime == "" {
+		return fmt.Errorf("multiframe: the images have no Content Time (0008,0033), Acquisition Time (0008,0032), Series Time (0008,0031) or Study Time (0008,0030), which Content Time of the Multi-frame Functional Groups Module requires")
 	}
 	if err := add(c.out, text(tagContentDate, dataelem.DA, bestDate)); err != nil {
 		return err
