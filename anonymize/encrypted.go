@@ -341,7 +341,9 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 	}
 	content, ok := contentElem.Bytes()
 	if !ok {
-		return nil, false, nil
+		// Left in the file when it was read: not something to skip as
+		// meant for another certificate.
+		return nil, false, errors.New("anonymize: the Encrypted Content (0400,0520) was left in the file when it was read; read it into memory to re-identify")
 	}
 	syntax := explicitVRLittleEndian
 	if u, ok := item.Get(tagEncryptedContentSyntaxUID); ok {

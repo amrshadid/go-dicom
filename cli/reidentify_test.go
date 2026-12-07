@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -262,5 +263,42 @@ func TestReidentifyRefusals(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err == nil {
 		t.Error("a refused run wrote an output")
+	}
+}
+
+// TestReidentifyRestoresAValueOverAMegabyte encrypts the original of a
+// private OB value of 2 MiB, which the profile removes, and restores it. The
+// Encrypted Content is then longer than anything anonymize leaves in the
+// file, so reidentify has to read it whole.
+func TestReidentifyRestoresAValueOverAMegabyte(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	big := make([]byte, 2<<20)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	private := tag.New(0x0009, 0x1001)
+	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.9",
+		extra{tag.New(0x0009, 0x0010), dataelem.LO, "SITE NOTES"},
+		extra{private, dataelem.OB, big})
+	alice := newRecipient(t, dir, "alice", 0o600)
+	anon := filepath.Join(dir, "anon.dcm")
+	if err := runAnonymize("-encrypt-for", alice.certPath, in, anon); err != nil {
+		t.Fatal(err)
+	}
+	if _, ds := readAnonymized(t, anon); ds.Contains(private) {
+		t.Fatal("the private value is still in the output")
+	}
+	back := filepath.Join(dir, "back.dcm")
+	if err := (&ReidentifyCommand{}).Execute([]string{"-key", alice.keyPath, "-cert", alice.certPath, anon, back}); err != nil {
+		t.Fatal(err)
+	}
+	_, ds := readAnonymized(t, back)
+	elem, ok := ds.Get(private)
+	if !ok {
+		t.Fatal("the private value was not restored")
+	}
+	if got, _ := elem.Bytes(); !bytes.Equal(got, big) {
+		t.Fatalf("restored %d bytes, not the original %d", len(got), len(big))
 	}
 }

@@ -3,16 +3,15 @@ package cli
 import (
 	"crypto"
 	"crypto/x509"
-	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
 	"github.com/amrshadid/go-dicom/anonymize"
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -119,11 +118,13 @@ func reidentifyFile(key crypto.Decrypter, cert *x509.Certificate, input, output 
 		return err
 	}
 	defer in.Close()
-	df, ds, source, err := readForAnonymizing(in, anonymizeRead{threshold: leftInFileAbove})
+	// Every value but Pixel Data is read: an Encrypted Content, and the
+	// originals it restores, may be longer than what anonymize leaves in the
+	// file, and a value left there could not be decrypted.
+	df, ds, source, err := readForAnonymizing(in, anonymizeRead{threshold: math.MaxUint32})
 	if err != nil {
 		return errNotDICOM
 	}
-	trimEncryptedContentPadding(ds)
 	if err := anonymize.Reidentify(ds, key, cert); err != nil {
 		if errors.Is(err, anonymize.ErrNoEncryptedAttributes) {
 			return skipError(err.Error())
@@ -135,41 +136,6 @@ func reidentifyFile(key crypto.Decrypter, cert *x509.Certificate, input, output 
 		sopClass = df.FileMetaInfo.MediaStorageSOPClassUID
 	}
 	return writeLikeInput(output, df, ds, source, sopClass)
-}
-
-// trimEncryptedContentPadding takes the padding byte off each Encrypted
-// Content (0400,0520) of ds. The value is a DER message, which is of odd
-// length half the time, and an OB value in a file is padded with one 0x00 to
-// an even length (PS3.5 6.2); the reader keeps the pad, and
-// anonymize.Reidentify gives the value to a CMS reader that refuses data
-// after the message. The message says where it ends, so one zero byte after
-// it is cut off and nothing else is touched.
-//
-// This belongs in anonymize.Reidentify, which should accept the padding; it
-// is here until it does, and harmless after.
-func trimEncryptedContentPadding(ds *dataset.Dataset) {
-	seq, err := ds.GetSequence(tag.New(0x0400, 0x0500))
-	if err != nil {
-		return
-	}
-	for _, it := range seq.Items() {
-		item, ok := it.(*dataset.Dataset)
-		if !ok {
-			continue
-		}
-		elem, ok := item.Get(tag.New(0x0400, 0x0520))
-		if !ok {
-			continue
-		}
-		content, ok := elem.Bytes()
-		if !ok {
-			continue
-		}
-		var message asn1.RawValue
-		if rest, err := asn1.Unmarshal(content, &message); err == nil && len(rest) == 1 && rest[0] == 0 {
-			_ = item.SetValue(tag.New(0x0400, 0x0520), content[:len(content)-1])
-		}
-	}
 }
 
 // readPrivateKey reads an RSA private key from a PEM file, as PKCS#8 or
