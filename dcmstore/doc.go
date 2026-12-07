@@ -161,6 +161,31 @@
 // syntax for is re-encoded in one it accepted, unless [Handler.SendAsStored] is
 // set; one in a syntax this library cannot decode fails, counted.
 //
+// # Other models
+//
+// [Handler] answers the non-patient models as well (network.NonPatientStorageSOPClasses):
+// Hanging Protocol, Color Palette, Generic Implant Template, Implant Assembly
+// Template, Implant Template Group, Defined Procedure Protocol and Protocol
+// Approval (PS3.4 Annexes U, X, BB, HH and II). A C-FIND on one reads each
+// stored instance of the model's storage classes and matches it whole, so
+// any attribute of the model's tables is a key, sequences included; a C-MOVE
+// or C-GET names instances by SOP Instance UID, one or a list, and sends only
+// those of the model's classes. The models have no Query/Retrieve Level, and
+// one sent anyway is not a key.
+//
+// Composite Instance Root Retrieve (Annex Y) sends at IMAGE level the
+// instances an identifier names by SOP Instance UID, of any class, and at
+// FRAME level a new instance of the frames its Frame Range Key names
+// (multiframe.ExtractFrames), with a new SOP Instance UID and the Frame
+// Extraction Sequence. A Frame Range Key that names frames the instance does
+// not have fails that sub-operation, counted; an identifier with no Frame
+// Range Key, or more than one SOP Instance UID, is A900, as is any level but
+// IMAGE and FRAME. Composite Instance Retrieve Without Bulk Data (Annex Z)
+// sends instances without the attributes of Table Z.1-1
+// (network.WithoutBulkData), in their own transfer syntax, or Explicit VR
+// Little Endian when that one encapsulated the pixel data they no longer
+// have. What these two make is made when it is about to be sent.
+//
 // # What this is not
 //
 // It is files and an index, with no external dependency, and it is not a

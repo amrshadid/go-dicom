@@ -131,6 +131,15 @@ if err := scp.ListenAndServe(ctx); err != nil {
   retrieval did; with `Handler.SendAsStored` such an instance fails,
   counted, instead. One in a syntax this library cannot decode is sent only
   in its own.
+- Besides Patient Root and Study Root, the handler answers the non-patient
+  models (Hanging Protocol, Color Palette, the three Implant Template models,
+  Defined Procedure Protocol and Protocol Approval: C-FIND by any attribute,
+  C-MOVE and C-GET by SOP Instance UID), Composite Instance Root Retrieve
+  (IMAGE level by SOP Instance UID, FRAME level as a new instance of the
+  frames asked for, `multiframe.ExtractFrames`) and Composite Instance
+  Retrieve Without Bulk Data (`network.WithoutBulkData`). A non-patient
+  C-FIND reads each stored instance of the model's classes rather than the
+  index. See the [query/retrieve guide](../guides/query-retrieve.md#non-patient-models-and-retrieval-by-instance).
 - `Store.Store`, given a decoded data set, writes uncompressed instances as
   Explicit VR Little Endian and compressed ones in their own syntax.
 - Files sit under `<study>/<series>/<instance>.dcm`. Every UID is checked

@@ -3,7 +3,9 @@
 // becomes one Legacy Converted Enhanced image (PS3.3 A.70, A.71, A.72), and an
 // enhanced or legacy-converted multi-frame instance becomes one Classic image
 // per frame. It also presents a stored set in either form, as the Query/Retrieve
-// View of PS3.4 C.4.1.2.2.2 asks of an archive.
+// View of PS3.4 C.4.1.2.2.2 asks of an archive, and makes the new instance of
+// some of the frames of a multi-frame image that a FRAME level Composite
+// Instance Root Retrieve sends (PS3.4 Y.3.2, Y.3.3: ExtractFrames).
 //
 // Where an attribute goes is not decided here. The IOD module tables and the
 // Functional Group Macro tables of PS3.3 are in package validate, generated

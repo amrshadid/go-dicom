@@ -195,8 +195,21 @@ func (h *Handler) commitment(ref network.SOPInstanceReference) (uint16, bool) {
 // HandleCFind matches a query against the store.
 //
 // The matching the association agreed by Extended Negotiation, which arrives
-// in req.ExtendedNegotiation, is applied: see QueryNegotiation.
+// in req.ExtendedNegotiation, is applied: see QueryNegotiation. A query on a
+// non-patient model (network.NonPatientStorageSOPClasses) matches the
+// stored instances of the model's storage classes.
 func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([]*network.CFindResponse, error) {
+	if storage, ok := network.NonPatientStorageSOPClasses(req.AffectedSOPClass); ok {
+		var responses []*network.CFindResponse
+		err := h.findNonPatient(ctx, req.DataSet, storage, func(match *dataset.Dataset) error {
+			responses = append(responses, pending(req, match))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return responses, nil
+	}
 	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-FIND could not be answered: %v", err)
@@ -209,14 +222,19 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 
 	responses := make([]*network.CFindResponse, 0, len(matches))
 	for _, match := range matches {
-		responses = append(responses, &network.CFindResponse{
-			MessageIDRespondedTo: req.MessageID,
-			AffectedSOPClass:     req.AffectedSOPClass,
-			Status:               network.StatusPending,
-			DataSet:              match,
-		})
+		responses = append(responses, pending(req, match))
 	}
 	return responses, nil
+}
+
+// pending is the pending response of a C-FIND that carries one match.
+func pending(req *network.CFindRequest, match *dataset.Dataset) *network.CFindResponse {
+	return &network.CFindResponse{
+		MessageIDRespondedTo: req.MessageID,
+		AffectedSOPClass:     req.AffectedSOPClass,
+		Status:               network.StatusPending,
+		DataSet:              match,
+	}
 }
 
 // StreamCFind sends matches as they are found, stopping when ctx is canceled.
@@ -226,21 +244,24 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	out chan<- *network.CFindResponse) error {
 
+	send := func(match *dataset.Dataset) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case out <- pending(req, match):
+			return nil
+		}
+	}
+	if storage, ok := network.NonPatientStorageSOPClasses(req.AffectedSOPClass); ok {
+		return h.findNonPatient(ctx, req.DataSet, storage, send)
+	}
 	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
 	if err != nil {
 		return err
 	}
-
 	for _, match := range matches {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case out <- &network.CFindResponse{
-			MessageIDRespondedTo: req.MessageID,
-			AffectedSOPClass:     req.AffectedSOPClass,
-			Status:               network.StatusPending,
-			DataSet:              match,
-		}:
+		if err := send(match); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -275,11 +296,11 @@ func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*ne
 
 // CountCGetMatches reports how many instances a C-GET will transfer.
 func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest) (int, error) {
-	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
+	set, err := h.retrieve(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
-	return len(matched), nil
+	return len(set.instances), nil
 }
 
 // StreamCGet sends each matching instance as it is read off disk.
@@ -313,11 +334,11 @@ func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*
 
 // CountCMoveMatches reports how many instances a C-MOVE will transfer.
 func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveRequest) (int, error) {
-	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
+	set, err := h.retrieve(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
-	return len(matched), nil
+	return len(set.instances), nil
 }
 
 // StreamCMove sends each matching instance as it is read off disk.
@@ -347,14 +368,14 @@ func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset
 
 // loadMatching reads every instance a retrieval names.
 func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*dataset.Dataset, error) {
-	matched, err := h.retrieval(ctx, sopClass, query)
+	set, err := h.retrieve(ctx, sopClass, query)
 	if err != nil {
 		return nil, err
 	}
 
-	instances := make([]*dataset.Dataset, 0, len(matched))
-	for _, inst := range matched {
-		ds, err := h.store.Load(ctx, inst)
+	instances := make([]*dataset.Dataset, 0, len(set.instances))
+	for _, inst := range set.instances {
+		ds, err := h.load(ctx, set, inst)
 		if err != nil {
 			// One unreadable instance does not fail the retrieval. The sub-operation
 			// counts report it as a failure, which is what the requestor needs to
@@ -371,17 +392,17 @@ func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *data
 func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *dataset.Dataset,
 	out chan<- *dataset.Dataset) error {
 
-	matched, err := h.retrieval(ctx, sopClass, query)
+	set, err := h.retrieve(ctx, sopClass, query)
 	if err != nil {
 		return err
 	}
 
-	for _, inst := range matched {
+	for _, inst := range set.instances {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		ds, err := h.store.Load(ctx, inst)
+		ds, err := h.load(ctx, set, inst)
 		if err != nil {
 			storeLogger.Warn("dcmstore: skipping %s in a retrieval: %v", inst.SOPInstanceUID, err)
 			continue
@@ -398,8 +419,9 @@ func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *d
 
 // SupportedSOPClasses returns the abstract syntaxes a store-backed SCP should
 // accept: verification, every storage class (current and retired), the
-// query/retrieve models, and the Storage Commitment Push Model, which Handler
-// answers from the store.
+// query/retrieve models (Patient Root, Study Root, the non-patient models,
+// Composite Instance Root and Without Bulk Data), and the Storage Commitment
+// Push Model, which Handler answers from the store.
 //
 // Provided because an archive that accepts a C-STORE for one SOP class and
 // refuses another is a configuration mistake more often than a decision, and the
@@ -410,6 +432,15 @@ func SupportedSOPClasses() []string {
 	classes = append(classes, network.AllStorageSOPClassUIDs()...)
 	classes = append(classes, network.RetiredStorageSOPClassUIDs()...)
 	classes = append(classes, network.AllQueryRetrieveSOPClassUIDs()...)
+	// The non-patient models and the retrievals rooted at the instance,
+	// which Handler answers too. The storage classes among the non-patient
+	// ones are in the lists above already.
+	for _, c := range network.AllNonPatientSOPClassUIDs() {
+		if _, ok := network.NonPatientStorageSOPClasses(c); ok {
+			classes = append(classes, c)
+		}
+	}
+	classes = append(classes, network.InstanceRetrieveSOPClassUIDs()...)
 	// A modality commits what it stored so it can delete its own copy. Without
 	// this the context was refused before the handler was reached, and
 	// commitscu, which ships in this repository, had no go-dicom peer (#113).

@@ -233,7 +233,32 @@ sends the stored bytes instead, byte for byte:
   re-encoded into a syntax the peer accepted, read whole into memory first.
 
 The SCP uses these in place of the streaming and slice interfaces when a
-handler implements them. `dcmstore.Handler` does not.
+handler implements them. `dcmstore.Handler` does.
+
+## Non-patient models and retrieval by instance
+
+Some query/retrieve models are not rooted at a patient. `dcmstore.Handler`
+answers all of them, and `dcmstore.SupportedSOPClasses` accepts them:
+
+| Model | Classes | What the handler does |
+|---|---|---|
+| Hanging Protocol, Color Palette, Generic Implant Template, Implant Assembly Template, Implant Template Group, Defined Procedure Protocol, Protocol Approval (PS3.4 Annexes U, X, BB, HH, II) | FIND, MOVE, GET of each | C-FIND matches the stored instances of the model's storage classes (`network.NonPatientStorageSOPClasses`) by any attribute; C-MOVE and C-GET name them by SOP Instance UID, one or a list. No Query/Retrieve Level. |
+| Composite Instance Root Retrieve (Annex Y) | MOVE `1.2.840.10008.5.1.4.1.2.4.2`, GET `.4.3` | IMAGE level: the instances named by SOP Instance UID. FRAME level: one SOP Instance UID and a Frame Range Key (Simple Frame List, Calculated Frame List or Time Range); a new instance of those frames is sent (`multiframe.ExtractFrames`). |
+| Composite Instance Retrieve Without Bulk Data (Annex Z) | GET `1.2.840.10008.5.1.4.1.2.5.3` | IMAGE level: the instances named, without Pixel Data and the other attributes of Table Z.1-1 (`network.WithoutBulkData`). |
+
+```go
+// Frames 2 and 5 of a multi-frame image, as a new instance.
+id := dataset.NewDataset()
+_ = id.AddByKeyword("QueryRetrieveLevel", dataelem.CS, "FRAME")
+_ = id.AddByKeyword("SOPInstanceUID", dataelem.UI, sourceUID)
+_ = id.AddByKeyword("SimpleFrameList", dataelem.UL, []byte{2, 0, 0, 0, 5, 0, 0, 0}) // UL, little endian
+result, err := scu.GetWithSOPClass(ctx, network.CompositeInstanceRootRetrieveGetUID, id, network.RetrieveOptions{})
+```
+
+A FRAME level sub-operation fails, counted, when the key names frames the
+instance does not have, when its transfer syntax is a video one, or when its
+Pixel Data does not hold its Number of Frames. An identifier with no Frame
+Range Key, or more than one SOP Instance UID, is refused with A900.
 
 ## Modality Worklist
 

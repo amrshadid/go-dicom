@@ -33,6 +33,8 @@ neither goes to the Unassigned Converted Attributes (PS3.3 C.7.6.16.2.25).
 | [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#Options) | The UIDs of what is made (derived from the sources when empty), `ReuseSourceUIDs` to give the Classic images back their original UIDs, `Equipment` and `ContributionTime` for Contributing Equipment Sequence, and `MaxCopiedElements`, the bound on what `ToClassic` copies. |
 | [`View`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#View), [`ParseView`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#ParseView) | `DefaultView`, `ClassicView`, `EnhancedView`, from the value of (0008,0053). |
 | [`ApplyView`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#ApplyView), [`ViewResult`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#ViewResult) | A set of instances as a view presents it: the instances, the `Conversions` made (which UIDs replace which) and what could not be converted (`Unconverted`, with the reason). |
+| [`ExtractFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#ExtractFrames) | The new instance of some of the frames of a multi-frame image, as a FRAME level Composite Instance Root Retrieve sends it (PS3.4 Y.3.3): a new SOP Instance UID, the Frame Extraction Sequence naming the source and the key, Number of Frames, the per-frame items, frame vectors and timing of the frames kept. Encapsulated frames are copied without decoding. |
+| [`FrameRangeOf`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#FrameRangeOf), [`FrameRange`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#FrameRange), [`FrameRangeError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#FrameRangeError) | The Frame Range Key of an identifier (Simple Frame List, Calculated Frame List or Time Range, PS3.4 Y.3.2), and the frames it names in an instance (`Frames`). |
 | [`Kind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#Kind), [`ClassicKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#ClassicKind), [`EnhancedKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/multiframe#EnhancedKind) | CT, MR or PET, from a SOP Class UID, with the Classic, Enhanced and Legacy Converted SOP classes of each. |
 
 ## Example
@@ -124,6 +126,12 @@ The UID of the converted instance is derived from the sources' UIDs
 - `ApplyView` does not rewrite references to the converted instances in
   other instances, such as a presentation state or a report; `Conversions`
   says which UIDs replace which, for the caller to do so.
+- `ExtractFrames` refuses a video transfer syntax (PS3.4 Y.3.3 leaves it to
+  the SCP), drops private attributes, the concatenation attributes and the
+  Extended Offset Table, and checks that the Pixel Data holds Number of
+  Frames before it trusts it. An attribute that refers to frames by number
+  outside the per-frame items and the Frame Increment Pointer vectors is
+  copied as it is.
 - The network receivers (`qrscp`, `dcmstore`) do not apply the view yet;
   [CONFORMANCE §8.8](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#88-multi-frame-conversion-and-the-enhanced-view) lists what is done and what is not.
 
