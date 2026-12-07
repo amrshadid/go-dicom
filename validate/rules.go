@@ -208,6 +208,15 @@ type Row struct {
 	// Items is how many items a sequence may hold, when its description
 	// says.
 	Items *ItemCount
+
+	// ContextGroup is, for a code sequence, the context group of PS3.16 its
+	// items' codes are taken from, as PS3.3 names it beside the Code
+	// Sequence Macro the sequence includes; 0 when it names none.
+	// ContextGroupDefined is set for a defined group ("DCID"), whose codes
+	// are the ones to use, and unset for a baseline ("BCID"), whose codes
+	// are suggested.
+	ContextGroup        int
+	ContextGroupDefined bool
 }
 
 // ValueList is a list of Enumerated Values (the only values allowed) or

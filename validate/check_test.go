@@ -184,8 +184,10 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 //
 // The checks beyond the module tables find what the files do hold that is
 // wrong, and nothing more: a UID of test-SR.dcm under the root 9, which is
-// no arc (dciodvfy: "Illegal root for UID"), and the retired attributes of
-// rtplan.dcm and examples_ybr_color.dcm.
+// no arc (dciodvfy: "Illegal root for UID"), the retired attributes of
+// rtplan.dcm and examples_ybr_color.dcm, and the private Coding Scheme
+// Designator 99_OFFIS_DCMTK of test-SR.dcm, whose underscore is not
+// alphanumeric (PS3.16 8), at each of its codes, as dciodvfy warns too.
 func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
 	tablesOnly := validate.Options{SkipVR: true, SkipContextGroups: true, SkipConsistency: true, SkipRetired: true}
 	beyond := map[string][]string{
@@ -202,9 +204,19 @@ func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
 		if got := errorsAndWarnings(r); len(got) > 0 {
 			t.Errorf("%s, the module tables: %v", name, got)
 		}
-		if got, want := strings.Join(errorsAndWarnings(check(t, corpusFile(t, name))), "; "),
-			strings.Join(beyond[name], "; "); got != want {
+		var all, designators []string
+		for _, f := range errorsAndWarnings(check(t, corpusFile(t, name))) {
+			if strings.HasSuffix(f, " (0008,0102) Context Group") {
+				designators = append(designators, f)
+				continue
+			}
+			all = append(all, f)
+		}
+		if got, want := strings.Join(all, "; "), strings.Join(beyond[name], "; "); got != want {
 			t.Errorf("%s, every check:\n got %s\nwant %s", name, got, want)
+		}
+		if want := name == "test-SR.dcm"; (len(designators) > 0) != want {
+			t.Errorf("%s: designator warnings %v", name, designators)
 		}
 	}
 }

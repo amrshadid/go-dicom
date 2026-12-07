@@ -35,6 +35,11 @@ for one value) is left out.
 An enhanced multi-frame IOD's Functional Group Macros table is read too: each
 macro with its table, its usage and condition, and where it may be ("May not
 be used as a Shared Functional Group"), when the usage says.
+
+The context group PS3.3 names beside the Code Sequence Macro a code sequence
+includes ("DCID 4031", "BCID 7030") is kept on the sequence's row, with whether
+it is defined (D) or a baseline (B); a defined group the macro invocation may
+replace is kept as a baseline.
 """
 import re
 import sys
@@ -258,6 +263,44 @@ def specialization(cell, name):
     return {}, ""
 
 
+CID_REF = re.compile(r"(?<![A-Za-z])([BD])CID(\d+)")
+
+
+def rendered(cell):
+    """A cell's text with each link to a context group of PS3.16 written as
+    CID<number>, as the published text names it ("BCID 4031 ...")."""
+    out = []
+
+    def walk(x):
+        if x.tag == D + "olink":
+            m = re.match(r"sect_CID_(\d+)$", x.get("targetptr") or "")
+            out.append(f"CID{m.group(1)}" if m else "")
+        else:
+            out.append(x.text or "")
+            for c in x:
+                walk(c)
+        out.append(x.tail or "")
+    out.append(cell.text or "")
+    for c in cell:
+        walk(c)
+    return " ".join("".join(out).translate(INVISIBLE).split())
+
+
+def context_group(cell):
+    """(number, defined) of the one context group a cell names for a code
+    sequence: "DCID 4031" (defined: the codes are of it) or "BCID 4031" (a
+    baseline: others may be used). A defined group the macro invocation may
+    replace ("unless otherwise defined in the Macro invocation") is taken as
+    a baseline. None when the cell names none, or more than one."""
+    said = rendered(cell)
+    refs = CID_REF.findall(said)
+    if len(set(n for _, n in refs)) != 1 or len(re.findall(r"CID\d+", said)) != 1:
+        return None
+    kind, n = refs[0]
+    defined = kind == "D" and "unless otherwise" not in said.lower()
+    return int(n), defined
+
+
 def condition_sentence(desc):
     m = re.search(r"((?:Required|Shall be present) (?:if|only if|when)[^.]*(?:\.\d[^.]*)*\.?)", desc)
     if not m:
@@ -285,6 +328,7 @@ def own_paragraphs(cell):
 
 
 tables = {}
+context_groups = {}  # (table id, row index) -> (CID number, defined)
 pending = list(wanted_tables)
 while pending:
     tid = pending.pop()
@@ -318,6 +362,22 @@ while pending:
                         break
                 rows.append(("include", depth, target, cond[:300]))
                 pending.append(target)
+                # "Include Code Sequence Macro ... DCID 4031": the context
+                # group of the codes of the sequence the inclusion is in,
+                # the nearest row above one level up.
+                # Only the Code Sequence Macro: another macro included with a
+                # context group beside it names the group of one of its own
+                # code sequences, which the macro states again.
+                macro = ids3.get(target)
+                code_macro = macro is not None and "Code Sequence Macro" in text(macro.find(D + "caption"))
+                cid = context_group(tds[-1]) if len(tds) > 1 and code_macro else None
+                if cid:
+                    for k in range(len(rows) - 2, -1, -1):
+                        if rows[k][0] == "attr" and rows[k][1] == depth - 1:
+                            context_groups[(tid, k)] = cid
+                            break
+                        if rows[k][1] < depth - 1:
+                            break
             continue
         if len(tds) < 4:
             continue
@@ -590,7 +650,7 @@ for tid in sorted(tables, key=lambda k: tables[k][0] or ""):
     if not label:
         continue
     out.append(f"\t{q(label)}: {{Name: {q(caption)}, Section: {q(section)}, Rows: []Row{{")
-    for r in rows:
+    for k, r in enumerate(rows):
         if r[0] == "include":
             _, depth, target, cond = r
             tl = tables.get(target, (None,))[0]
@@ -616,12 +676,19 @@ for tid in sorted(tables, key=lambda k: tables[k][0] or ""):
             fields.append(f"Items: &ItemCount{{Min: {items[0]}, Max: {items[1]}}}")
         if when:
             fields.append(f"When: {condition_code(when)}")
+        if (tid, k) in context_groups:
+            n, defined = context_groups[(tid, k)]
+            fields.append(f"ContextGroup: {n}")
+            if defined:
+                fields.append("ContextGroupDefined: true")
         out.append("\t\t{" + ", ".join(f for f in fields if f) + "},")
     out.append("\t}},")
 out.append("}")
 print("\n".join(out))
 print(f"PS3.3 {edition3}: {len(sop_classes)} SOP classes, {len(iods)} IODs, {len(tables)} tables",
       file=sys.stderr)
+print(f"code sequences with a context group: {len(context_groups)}, "
+      f"{sum(1 for _, d in context_groups.values() if d)} of them defined (DCID)", file=sys.stderr)
 for kind in ("attribute", "module", "functional group"):
     forms = condition_forms.get(kind, {})
     print(f"{kind} conditions: {sum(forms.values())}", file=sys.stderr)

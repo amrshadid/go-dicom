@@ -934,6 +934,14 @@ func (c *checker) items(seq *sequence.Sequence, n *node, where, module, ref stri
 				Message: fmt.Sprintf("%d item(s); the sequence holds %s", count, itemRange(ic))})
 		}
 	}
+	if n.row.ContextGroup != 0 && !c.opts.SkipContextGroups {
+		items := make([]any, 0, seq.Length())
+		for _, it := range seq.Items() {
+			items = append(items, it)
+		}
+		c.contextGroup(items, n, where, module)
+	}
+
 	// What an item may hold is the sequence's table, unless that table was
 	// cut short where it includes itself again.
 	var named map[uint32]bool

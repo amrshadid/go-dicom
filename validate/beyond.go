@@ -15,6 +15,9 @@ func (c *checker) beyondTables(ds *dataset.Dataset, named map[uint32]int) {
 	if !c.opts.SkipVR {
 		c.valueRepresentations(ds)
 	}
+	if !c.opts.SkipContextGroups {
+		c.codingSchemes(ds)
+	}
 	if !c.opts.SkipRetired {
 		c.retired(ds)
 	}
