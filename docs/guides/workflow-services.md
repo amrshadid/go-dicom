@@ -352,7 +352,9 @@ result, err := c.CommitAndWait(waitCtx, &network.StorageCommitmentRequest{
 
 A result that arrives before anyone waits for it is kept for ten minutes,
 and at most 1024 of them. `AwaitStorageCommitmentResult` is the waiting half,
-for a request already sent.
+for a request already sent. A request that fails or is refused leaves
+nothing expected on the waiter; if you call `Expect` yourself before
+`RequestStorageCommitment`, call `Unexpect` when the request fails.
 
 `qrscp` commits an instance when it holds it under the SOP class named and
 its file is on disk, and reports on the same association:
