@@ -1,6 +1,7 @@
 package uid
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -54,7 +55,21 @@ type TransferSyntaxFacts struct {
 	// A.4.5 to A.4.10), fragmented with no regard to where a frame ends, so
 	// no frame can be read on its own.
 	Video bool
+	// ImplicitVR is true when the data set is encoded with Implicit VR
+	// (PS3.5 A.1): Implicit VR Little Endian and the retired Papyrus 3
+	// Implicit VR Little Endian. Every other syntax is Explicit VR.
+	ImplicitVR bool
+	// BigEndian is true when the data set is encoded Big Endian (PS3.5 A.3):
+	// the retired Explicit VR Big Endian. Every other syntax is Little Endian.
+	BigEndian bool
 }
+
+// implicitVRKeywords and bigEndianKeywords are the syntaxes whose data set
+// is not Explicit VR Little Endian, by registry keyword (PS3.5 A.1, A.3).
+var (
+	implicitVRKeywords = []string{"ImplicitVRLittleEndian", "Papyrus3ImplicitVRLittleEndian"}
+	bigEndianKeywords  = []string{"ExplicitVRBigEndian"}
+)
 
 // videoKeywords are the registry's keywords of the video syntaxes, each with
 // its fragmentable variant where the standard defines one (PS3.5 A.4.5 to
@@ -181,7 +196,9 @@ var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
 				UID: info.UID, Keyword: keyword, Retired: info.IsRetired,
 				Encapsulated: g.encapsulated, Compressed: g.compressed,
 				Lossless: g.lossless, MultiFrame: g.multiFrame,
-				Video: isVideoKeyword(keyword),
+				Video:      isVideoKeyword(keyword),
+				ImplicitVR: slices.Contains(implicitVRKeywords, keyword),
+				BigEndian:  slices.Contains(bigEndianKeywords, keyword),
 			}
 		}
 	}
@@ -194,6 +211,23 @@ var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
 func GetTransferSyntaxFacts(uid string) (TransferSyntaxFacts, bool) {
 	f, ok := transferSyntaxFacts[uid]
 	return f, ok
+}
+
+// TransferSyntaxEncoding says how a data set in the transfer syntax ts is
+// encoded: whether its VRs are explicit, and whether it is little endian. A
+// syntax of PS3.6 Table A-1 answers from its facts; any other valid UID is
+// taken as Explicit VR Little Endian, which every syntax a later edition
+// adds has been; a value that is not a UID as Implicit VR Little Endian,
+// the default of PS3.5 10.1. The file reader and writer both ask here, so
+// they agree.
+func TransferSyntaxEncoding(ts string) (explicitVR, littleEndian bool) {
+	if f, ok := transferSyntaxFacts[ts]; ok {
+		return !f.ImplicitVR, !f.BigEndian
+	}
+	if !New(ts).IsValid() {
+		return false, true
+	}
+	return true, true
 }
 
 // AllTransferSyntaxFacts returns the facts of every transfer syntax of PS3.6

@@ -2217,35 +2217,7 @@ func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, err
 // - ExplicitVRBigEndian: (true, false)
 // - Compressed formats (JPEG, RLE, etc.): (true, true)
 func determineTransferSyntax(ts string) (bool, bool) {
-	explicitVR := false
-	littleEndian := true
-
-	u := uid.New(ts)
-	if !u.IsValid() {
-		return explicitVR, littleEndian
-	}
-
-	if ts == uid.BigEndianTransferSyntax().String() {
-		return true, false
-	}
-
-	if ts == uid.ImplicitVRLittleEndian().String() {
-		return false, true
-	}
-
-	if ts == uid.ExplicitVRLittleEndian().String() {
-		return true, true
-	}
-
-	if !uid.IsCompressed(u) {
-		return true, true
-	}
-
-	if uid.IsCompressed(u) {
-		return true, true
-	}
-
-	return explicitVR, littleEndian
+	return uid.TransferSyntaxEncoding(ts)
 }
 
 // validateDataElement validates a data element against the DICOM dictionary.
