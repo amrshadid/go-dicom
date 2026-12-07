@@ -438,6 +438,11 @@ func writeWaveformCSV(out io.Writer, g *waveforms.MultiplexGroup, raw bool) erro
 		}
 		return fmt.Errorf("waveform: the group holds no samples")
 	}
+	// Number of Waveform Channels (003A,0005) of 0 leaves no column to write,
+	// and no channel to count the rows by (the Waveform Module, PS3.3 C.10.9).
+	if len(g.Data) == 0 {
+		return fmt.Errorf("waveform: the group has no channels")
+	}
 	w := csv.NewWriter(out)
 	header := []string{"time_s"}
 	for i, c := range g.Channels {

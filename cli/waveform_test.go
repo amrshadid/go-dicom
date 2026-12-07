@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/waveforms"
 )
 
 // pydicomECGFile is pydicom's waveform_ecg.dcm, from the directory
@@ -201,6 +203,21 @@ func TestWaveformRefusals(t *testing.T) {
 	} {
 		if err := (&WaveformCommand{out: &bytes.Buffer{}}).Execute(args); err == nil {
 			t.Errorf("waveform %v was not refused", args)
+		}
+	}
+}
+
+// TestWaveformCSVOfAGroupWithNoChannels: a group whose Number of Waveform
+// Channels (003A,0005) is 0 has no column to export, and says so instead of
+// failing on the first channel's length.
+func TestWaveformCSVOfAGroupWithNoChannels(t *testing.T) {
+	g := &waveforms.MultiplexGroup{SamplingFrequency: 500, NumberOfSamples: 4,
+		Format: waveforms.SampleFormat{BitsAllocated: 16, Interpretation: "SS"}, Data: []waveforms.Samples{}}
+	for _, raw := range []bool{false, true} {
+		var out bytes.Buffer
+		err := writeWaveformCSV(&out, g, raw)
+		if err == nil || !strings.Contains(err.Error(), "no channels") {
+			t.Errorf("raw %v: error %v, want one saying the group has no channels", raw, err)
 		}
 	}
 }
