@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/fileutil"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/network"
@@ -124,34 +123,20 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	return nil
 }
 
-// writeDICOMFile writes a dataset to a DICOM Part 10 file.
+// writeDICOMFile writes a data set received from a peer to a DICOM Part 10
+// file, through filewriter.WriteFile: whole or not at all, so a reader of
+// the output directory never meets half an instance. What the data set
+// was received as is kept where it can be (WriteOptions.Preserve).
 func writeDICOMFile(filename, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-	f, err := os.Create(filename)
-	if err != nil {
-		return fmt.Errorf("create file: %w", err)
-	}
-	defer f.Close()
-
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(f))
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
+	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClassUID,
 		MediaStorageSOPInstanceUID: sopInstanceUID,
 		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
 		ImplementationClassUID:     network.DefaultImplementationClassUID,
 		ImplementationVersionName:  network.DefaultImplementationVersionName,
-	})
-
-	for _, elem := range filewriter.ElementsFromDataset(ds) {
-		if err := w.AddDataElement(elem); err != nil {
-			return fmt.Errorf("add element %s: %w", elem.Tag, err)
-		}
 	}
-
-	if err := w.Write(); err != nil {
+	if err := filewriter.WriteFile(fileContext(), filename, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
 		return fmt.Errorf("write DICOM: %w", err)
 	}
-	return w.Close()
+	return nil
 }
-
-// toWriterElements converts a dataset into writer elements, descending into
-// sequences so nested items are preserved. Reading elem.Value alone would drop

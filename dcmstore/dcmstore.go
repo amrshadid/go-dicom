@@ -582,24 +582,16 @@ func writeInstance(path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset
 const instanceFileMode os.FileMode = 0o600
 
 // writePart10 writes the Part 10 file into file, which path names in an
-// error.
+// error, through filewriter.Write. What a data set read from a file did
+// not change is kept as it was read (WriteOptions.Preserve) when the
+// syntax it is stored in is the one it was read in.
 func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(file))
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
+	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClassUID,
 		MediaStorageSOPInstanceUID: sopInstanceUID,
 		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
-	})
-
-	// ElementsFromDataset descends into sequences. Copying Value and ignoring
-	// Items writes a file that looks complete with every nested item missing.
-	for _, elem := range filewriter.ElementsFromDataset(ds) {
-		if err := w.AddDataElement(elem); err != nil {
-			return fmt.Errorf("adding %s: %w", elem.Tag, err)
-		}
 	}
-
-	if err := w.Write(); err != nil {
+	if err := filewriter.Write(context.Background(), file, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
 		return fmt.Errorf("writing %q: %w", path, err)
 	}
 	return nil

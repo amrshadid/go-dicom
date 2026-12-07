@@ -1,6 +1,7 @@
 package sr
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -77,32 +78,18 @@ func WriteSRFile(filename string, report *StructuredReport) error {
 		return fmt.Errorf("failed to convert report to dataset: %w", err)
 	}
 
-	file, err := os.Create(filename)
-	if err != nil {
-		return fmt.Errorf("failed to create output file '%s': %w", filename, err)
-	}
-	defer file.Close()
-
-	baseWriter := filebase.NewFileWriter(file)
-	defer baseWriter.Close()
-	writer := filewriter.NewDICOMFileWriter(baseWriter)
-
 	// The library's own Implementation Class UID, which the writer supplies.
 	// The one written here was under a root this project does not own.
-	writer.SetFileMetaInfo(&filewriter.FileMetaInfo{
+	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    report.SOPClassUID,
 		MediaStorageSOPInstanceUID: report.SOPInstanceUID,
 		TransferSyntaxUID:          uid.ExplicitVRLittleEndian().String(),
-	})
-
-	// ElementsFromDataset writes sequences with their items and every value
-	// of a list; the conversion this replaced kept the first value and wrote
-	// sequences empty (#216).
-	if err := writer.AddDataElements(filewriter.ElementsFromDataset(ds)); err != nil {
-		return fmt.Errorf("failed to add data elements: %w", err)
 	}
-	if err := writer.Write(); err != nil {
-		return fmt.Errorf("failed to write DICOM file: %w", err)
+	// filewriter.WriteFile writes sequences with their items and every value
+	// of a list (the conversion it replaced kept the first value and wrote
+	// sequences empty, #216), and replaces the file whole or not at all.
+	if err := filewriter.WriteFile(context.Background(), filename, meta, ds, filewriter.WriteOptions{}); err != nil {
+		return fmt.Errorf("failed to write DICOM file '%s': %w", filename, err)
 	}
 	return nil
 }

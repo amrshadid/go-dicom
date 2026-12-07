@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -376,52 +375,14 @@ func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
 	if sopClass == "" || sopInstance == "" {
 		return nil, fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
 	}
-	out := &memoryFile{}
-	writer := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-	writer.SetFileMetaInfo(&filewriter.FileMetaInfo{
+	var out bytes.Buffer
+	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: sopInstance,
 		TransferSyntaxUID:          syntax,
-	})
-	if err := writer.AddDataElements(filewriter.ElementsFromDataset(ds)); err != nil {
+	}
+	if err := filewriter.Write(context.Background(), &out, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return nil, err
 	}
-	if err := writer.Write(); err != nil {
-		return nil, err
-	}
-	return out.data, nil
-}
-
-// memoryFile is an in-memory io.WriteSeeker, which the file writer needs to
-// go back and fill in the group length it could not know up front.
-type memoryFile struct {
-	data []byte
-	pos  int64
-}
-
-func (m *memoryFile) Write(p []byte) (int, error) {
-	end := m.pos + int64(len(p))
-	if end > int64(len(m.data)) {
-		grown := make([]byte, end)
-		copy(grown, m.data)
-		m.data = grown
-	}
-	copy(m.data[m.pos:], p)
-	m.pos = end
-	return len(p), nil
-}
-
-func (m *memoryFile) Seek(offset int64, whence int) (int64, error) {
-	next := offset
-	switch whence {
-	case io.SeekCurrent:
-		next = m.pos + offset
-	case io.SeekEnd:
-		next = int64(len(m.data)) + offset
-	}
-	if next < 0 {
-		return 0, fmt.Errorf("seek to %d, before the start", next)
-	}
-	m.pos = next
-	return next, nil
+	return out.Bytes(), nil
 }
