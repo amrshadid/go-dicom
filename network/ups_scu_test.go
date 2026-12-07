@@ -13,9 +13,9 @@ var tagPriority = tag.New(0x0074, 0x1200)
 
 // upsServer starts a UPS SCP with Watch enabled and one SCHEDULED step, and
 // returns an SCU associated with it on every UPS class.
-func upsServer(t *testing.T, ctx context.Context) (*network.SCU, *memoryUPSStore, *network.UPSMemorySubscriptions) {
+func upsServer(t *testing.T, ctx context.Context) (*network.SCU, *network.UPSMemoryStore, *network.UPSMemorySubscriptions) {
 	t.Helper()
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	_ = store.CreateUPS(ctx, &network.UPSStep{
 		SOPInstanceUID: upsInstance,
 		State:          network.UPSScheduled,

@@ -466,7 +466,7 @@ func runPynetdicomSCU(t *testing.T, source string) {
 // required, and a disagreement produces success responses on both sides rather
 // than an error.
 func TestUPSAgainstPynetdicom(t *testing.T) {
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "GO_UPS_SCP", Port: freePort(t), BindAddress: "127.0.0.1",
 	})

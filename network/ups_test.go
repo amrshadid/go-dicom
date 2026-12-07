@@ -2,7 +2,6 @@ package network_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -18,37 +17,6 @@ import (
 // Getting it wrong produces no protocol error. Both peers get success responses
 // and both believe they own the step, which is why the transition table is
 // tested case by case rather than through a happy path.
-
-// memoryUPSStore is a UPSStore over a map.
-type memoryUPSStore struct {
-	mu    sync.Mutex
-	steps map[string]*network.UPSStep
-}
-
-func newMemoryUPSStore() *memoryUPSStore {
-	return &memoryUPSStore{steps: map[string]*network.UPSStep{}}
-}
-
-func (s *memoryUPSStore) FindUPS(_ context.Context, uid string) (*network.UPSStep, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	step, ok := s.steps[uid]
-	return step, ok, nil
-}
-
-func (s *memoryUPSStore) CreateUPS(_ context.Context, step *network.UPSStep) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.steps[step.SOPInstanceUID] = step
-	return nil
-}
-
-func (s *memoryUPSStore) UpdateUPS(_ context.Context, step *network.UPSStep) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.steps[step.SOPInstanceUID] = step
-	return nil
-}
 
 const (
 	upsInstance = "1.2.826.0.1.3680043.10.511.4.1"
@@ -77,10 +45,10 @@ func upsDataSet(state network.UPSState, transactionUID string) *dataset.Dataset 
 }
 
 // newScheduledStep creates a step and returns the handler serving it.
-func newScheduledStep(t *testing.T) (*network.UPSHandler, *memoryUPSStore) {
+func newScheduledStep(t *testing.T) (*network.UPSHandler, *network.UPSMemoryStore) {
 	t.Helper()
 
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	h := &network.UPSHandler{Store: store}
 
 	create := upsDataSet(network.UPSScheduled, "")
@@ -166,12 +134,14 @@ func TestUPSTransitions(t *testing.T) {
 		{"back to scheduled", network.UPSInProgress, upsTxn, network.UPSScheduled, upsTxn, network.StatusUPSMayOnlyBeScheduledByCreate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newMemoryUPSStore()
-			store.steps[upsInstance] = &network.UPSStep{
+			store := network.NewUPSMemoryStore()
+			if err := store.CreateUPS(context.Background(), &network.UPSStep{
 				SOPInstanceUID: upsInstance,
 				State:          tc.start,
 				TransactionUID: tc.startTxn,
 				Attributes:     upsDataSet(tc.start, ""),
+			}); err != nil {
+				t.Fatal(err)
 			}
 			h := &network.UPSHandler{Store: store}
 
@@ -396,7 +366,7 @@ func trimUPS(s string) string {
 // state and fails any other with C309 (PS3.4 CC.2.5.3, Table CC.2.5-4); a
 // step claimed at once is created SCHEDULED and then claimed by N-ACTION.
 func TestUPSCreateOnlyScheduled(t *testing.T) {
-	h := &network.UPSHandler{Store: newMemoryUPSStore()}
+	h := &network.UPSHandler{Store: network.NewUPSMemoryStore()}
 	for _, state := range []network.UPSState{network.UPSInProgress, network.UPSCompleted, network.UPSCanceled, "PENDING"} {
 		resp, err := h.HandleNCreate(context.Background(), &network.NCreateRequest{
 			AffectedSOPInstance: upsInstance, DataSet: upsDataSet(state, upsTxn)})

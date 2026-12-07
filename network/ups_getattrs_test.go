@@ -56,7 +56,7 @@ func TestUPSGetReturnsOnlyTheAttributesAsked(t *testing.T) {
 // of a step whose creator sent one (Table CC.2.5-3 says it is to be empty),
 // nor when it is asked for; and the stored step is left as it was.
 func TestUPSGetNeverReturnsTheTransactionUID(t *testing.T) {
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	h := &network.UPSHandler{Store: store}
 	ctx := context.Background()
 	txTag := tag.New(0x0008, 0x1195)
