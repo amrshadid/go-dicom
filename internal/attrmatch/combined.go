@@ -73,28 +73,9 @@ func CombinedRanges(dateQuery, timeQuery string) bool {
 // form, as CombinedRanges says. A stored date or time that cannot be placed
 // does not match, as in a range of either alone.
 func MatchCombinedDateTime(dateQuery, timeQuery, storedDate, storedTime string) bool {
-	_, dateLower, dateUpper := ClassifyValue(dataelem.DA, dateQuery)
-	_, timeLower, timeUpper := ClassifyValue(dataelem.TM, timeQuery)
-
 	// First stored value of each, a stored date or time of several values being
 	// matched by any one in a range alone and by none here.
-	stored, ok := joinTemporal(TrimPadding(storedDate), TrimPadding(storedTime), false)
-	if !ok {
-		return false
-	}
-	if dateLower != "" {
-		bound, ok := joinTemporal(dateLower, timeLower, false)
-		if !ok || stored < bound {
-			return false
-		}
-	}
-	if dateUpper != "" {
-		bound, ok := joinTemporal(dateUpper, timeUpper, true)
-		if !ok || stored > bound {
-			return false
-		}
-	}
-	return true
+	return MatchCombinedDateTimeInZone(dateQuery, timeQuery, storedDate, storedTime, 0, 0)
 }
 
 // joinTemporal is a date and a time as the one fixed-width string they make as
