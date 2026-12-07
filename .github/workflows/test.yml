@@ -509,6 +509,21 @@ jobs:
           echo "corpus: $GODICOM_PYDICOM_DATA"
           go test ./... -count=1
 
+      # The Modified Dates shift is compared with pydicom deid's JITTER on the
+      # corpus: the same shift must give the same dates. deid has a venv of
+      # its own, pinned, so the pydicom it pins cannot change the others'.
+      - name: Compare shifted dates with pydicom deid
+        run: |
+          python -m venv "$HOME/deidvenv"
+          "$HOME/deidvenv/bin/pip" install --quiet deid==0.4.13 pydicom==3.0.2
+          GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          export GODICOM_DEID_PYTHON="$HOME/deidvenv/bin/python"
+          go test ./anonymize/ -count=1 -v -run TestModifiedDatesAgainstPydicomDeid | tee deid.log
+          # A skip would pass silently; the comparison must have run.
+          grep -q "^--- PASS: TestModifiedDatesAgainstPydicomDeid" deid.log
+
       # Decoding is checked against pydicom's own reading of the same files,
       # not against this library's writer. Unit tests build their fixtures with
       # this library's encoder, so they cannot catch the two halves agreeing on
