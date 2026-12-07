@@ -368,11 +368,7 @@ func (cc *CreateCommand) patientAndStudy() (*dataset.Dataset, error) {
 // cloneElement copies an element, items and all, so the template's data set
 // is not shared with the new one.
 func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
-	t, _ := elem.Tag()
-	holder := dataset.NewDataset()
-	_ = holder.Add(elem)
-	copied, _ := holder.Clone().Get(t)
-	return copied
+	return dataset.CloneElement(elem)
 }
 
 // fillNewInstance gives a picture or a PDF what its IOD requires that the

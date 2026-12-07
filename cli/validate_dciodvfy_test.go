@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/validate"
 )
 
@@ -335,7 +336,7 @@ func TestValidateAgreesWithDciodvfy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("dicom3tools is not built on Windows")
 	}
-	bin := dciodvfyPath(t)
+	bin := outsidetools.Dciodvfy(t)
 	files, full := parityCorpus(t)
 	if full {
 		files = append(files, parityFile{"made/vr-violations.dcm", vrViolations(t)})

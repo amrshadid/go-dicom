@@ -3,29 +3,16 @@ package waveforms_test
 import (
 	"bytes"
 	"math/rand"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/validate"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
-
-// dciodvfy finds David Clunie's IOD verifier: GODICOM_DCIODVFY, or PATH.
-func dciodvfy(t testing.TB) string {
-	t.Helper()
-	if p := os.Getenv("GODICOM_DCIODVFY"); p != "" {
-		return p
-	}
-	p, err := exec.LookPath("dciodvfy")
-	if err != nil {
-		t.Skip("dciodvfy is not installed (scripts/install-dicom3tools.sh), and GODICOM_DCIODVFY is not set")
-	}
-	return p
-}
 
 // iodCase is a typical instance of one waveform IOD: what the standard's
 // description of it (PS3.3 A.34) and common practice give.
@@ -61,7 +48,7 @@ var iodCases = []iodCase{
 // against the standard, reports no Error. The channel sources are a local
 // code scheme, so dciodvfy's defined-term Warning for it is expected.
 func TestEveryWaveformIODIsWritten(t *testing.T) {
-	verifier := dciodvfy(t)
+	verifier := outsidetools.Dciodvfy(t)
 	dir := t.TempDir()
 	rng := rand.New(rand.NewSource(3))
 	type want struct {

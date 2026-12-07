@@ -27,6 +27,7 @@ and SOP class constants for negotiation.
 | Name | What it is for |
 |---|---|
 | [`Generate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#Generate) | A new UID under `2.25`, from 128 random bits. |
+| [`GenerateUnder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#GenerateUnder) | A new UID under a root you own, as long as the 64 characters allow, up to 39 digits; an error for a root that is not a UID or leaves no room. |
 | [`Derive`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#Derive) | A UID under `2.25` that is a function of a namespace and parts (a name-based UUID, RFC 9562 version 8): the same inputs give the same UID, as PS3.4 C.3.5 asks of an archive's converted instances. |
 | [`UID`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#UID), [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#New) | A UID value, with `Info`, `IsValid`, `String`. |
 | [`GetUIDInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#GetUIDInfo), [`UIDInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/uid#UIDInfo) | Name, keyword, type and retirement of a registered UID; nil when unknown. |

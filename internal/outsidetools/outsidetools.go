@@ -1,0 +1,189 @@
+// Package outsidetools finds the outside implementations that the authoring
+// tests check this library against, and runs them. It is for tests only.
+//
+// Every serious defect found in the writers so far was code that agreed with
+// itself (CONFORMANCE.md section 9), so each object written is read back by a
+// tool that is not this library: dciodvfy (dicom3tools), highdicom and pydicom
+// (Python), dcmqi, and DCMTK. The tools are test oracles; they are never
+// linked and never required to build or use the library.
+//
+// A tool that is absent skips the test that needs it, so a laptop without it
+// still passes. In CI the interop job installs every tool and sets
+// GODICOM_REQUIRE_INTEROP, which turns a missing tool into a failure, so a
+// skipped check cannot pass for a verified one.
+//
+// The tools are found through these environment variables, then PATH:
+//
+//	GODICOM_DCIODVFY         the dciodvfy binary
+//	GODICOM_HIGHDICOM_PYTHON a Python with highdicom, pydicom and numpy
+//	                         (and scipy and matplotlib for the checks that
+//	                         use them); scripts/ and the interop job build it
+//	GODICOM_DCMQI_BIN        the bin directory of a dcmqi release
+//	                         (scripts/install-dcmqi.sh)
+//	DCMTK_BIN                a directory holding DCMTK's programs
+package outsidetools
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// RequireVar is the environment variable that turns a missing tool into a
+// test failure instead of a skip.
+const RequireVar = "GODICOM_REQUIRE_INTEROP"
+
+// missing skips the test, or fails it where the interop job requires every
+// tool.
+func missing(t testing.TB, format string, args ...any) {
+	t.Helper()
+	if os.Getenv(RequireVar) != "" {
+		t.Fatalf(RequireVar+" is set but "+format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// find returns the program name from dir when dir is set, else from PATH.
+func find(dir, name string) (string, bool) {
+	if dir != "" {
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, true
+		}
+		return "", false
+	}
+	p, err := exec.LookPath(name)
+	return p, err == nil
+}
+
+// FindDciodvfy returns the path of David Clunie's IOD verifier, from
+// GODICOM_DCIODVFY or PATH, and false when there is none
+// (scripts/install-dicom3tools.sh builds it). A test that has more to check
+// than dciodvfy uses it, to go on without it.
+func FindDciodvfy() (string, bool) {
+	if p := os.Getenv("GODICOM_DCIODVFY"); p != "" {
+		return p, true
+	}
+	p, err := exec.LookPath("dciodvfy")
+	return p, err == nil
+}
+
+// Dciodvfy is FindDciodvfy for a test that is about nothing else: it skips
+// the test when there is no verifier, and fails it where RequireVar is set.
+func Dciodvfy(t testing.TB) string {
+	t.Helper()
+	p, ok := FindDciodvfy()
+	if !ok {
+		missing(t, "dciodvfy is not installed (scripts/install-dicom3tools.sh), and GODICOM_DCIODVFY is not set")
+	}
+	return p
+}
+
+// DciodvfyResult is what dciodvfy reported for one file.
+type DciodvfyResult struct {
+	// Errors holds every line that starts with "Error", except the one for
+	// an IOD the installed snapshot has no definition of.
+	Errors []string
+	// Warnings holds every line that starts with "Warning".
+	Warnings []string
+	// Known is false when dciodvfy has no definition of the file's IOD. It
+	// then still checks the modules it can, and Errors holds only those.
+	Known bool
+	// Output is dciodvfy's whole output, for a failure message.
+	Output string
+}
+
+// Verify runs dciodvfy on a file and sorts what it prints. It exits non-zero
+// for any error found, so the exit status is not looked at; a crash by a
+// signal is an error of the harness and fails the test, because what was
+// printed before it is not the whole check.
+func Verify(t testing.TB, path string) DciodvfyResult {
+	t.Helper()
+	out, err := exec.Command(Dciodvfy(t), path).CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && !exit.Exited() {
+		t.Fatalf("dciodvfy stopped by a signal on %s (%v): %s", path, exit, out)
+	}
+	return parseDciodvfy(out)
+}
+
+func parseDciodvfy(out []byte) DciodvfyResult {
+	r := DciodvfyResult{Known: true, Output: string(out)}
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "Error"):
+			if strings.Contains(line, "Information Object Not found") {
+				r.Known = false
+				continue
+			}
+			r.Errors = append(r.Errors, line)
+		case strings.HasPrefix(line, "Warning"):
+			r.Warnings = append(r.Warnings, line)
+		}
+	}
+	if bytes.Contains(out, []byte("Information Object Not found")) {
+		r.Known = false
+	}
+	return r
+}
+
+// Python returns the interpreter that has highdicom, pydicom and numpy, from
+// GODICOM_HIGHDICOM_PYTHON, and skips the test when there is none. The
+// version of highdicom it imports is returned too, for the record a report
+// keeps.
+func Python(t testing.TB) (python, highdicomVersion string) {
+	t.Helper()
+	python = os.Getenv("GODICOM_HIGHDICOM_PYTHON")
+	if python == "" {
+		missing(t, "GODICOM_HIGHDICOM_PYTHON is not set (a Python with highdicom, pydicom and numpy)")
+	}
+	out, err := exec.Command(python, "-I", "-c",
+		"import highdicom, pydicom, numpy; print(highdicom.__version__)").CombinedOutput()
+	if err != nil {
+		missing(t, "%s cannot import highdicom, pydicom and numpy: %v: %s", python, err, out)
+	}
+	return python, strings.TrimSpace(string(out))
+}
+
+// RunPython runs a script with the interpreter of Python, in isolated mode so
+// nothing next to the script or in the working directory is imported, and
+// returns what it printed on standard output. A failure ends the test with
+// the script's standard error.
+func RunPython(t testing.TB, python, script string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(python, append([]string{"-I", "-c", script}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python failed: %v\n%s", err, stderr.String())
+	}
+	return string(out)
+}
+
+// Dcmqi returns the path of one dcmqi program (segimage2itkimage,
+// itkimage2segimage, tid1500reader, ...), from GODICOM_DCMQI_BIN or PATH, and
+// skips the test when it is not there (scripts/install-dcmqi.sh).
+func Dcmqi(t testing.TB, program string) string {
+	t.Helper()
+	p, ok := find(os.Getenv("GODICOM_DCMQI_BIN"), program)
+	if !ok {
+		missing(t, "dcmqi's %s is not installed (scripts/install-dcmqi.sh), and GODICOM_DCMQI_BIN does not hold it", program)
+	}
+	return p
+}
+
+// Dcmtk returns the path of one DCMTK program (dsrdump, dcm2pdf, dcmpschk,
+// ...), from DCMTK_BIN or PATH, and skips the test when it is not there.
+func Dcmtk(t testing.TB, program string) string {
+	t.Helper()
+	p, ok := find(os.Getenv("DCMTK_BIN"), program)
+	if !ok {
+		missing(t, "DCMTK's %s is not installed, and DCMTK_BIN does not hold it", program)
+	}
+	return p
+}

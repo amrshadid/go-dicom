@@ -88,10 +88,6 @@ func nativeFrame(samples []byte, f, frameBits int) []byte {
 		return samples[f*frameBits/8 : (f+1)*frameBits/8]
 	}
 	out := make([]byte, (frameBits+7)/8)
-	first := f * frameBits
-	for i := 0; i < frameBits; i++ {
-		bit := first + i
-		out[i/8] |= (samples[bit/8] >> (bit % 8) & 1) << (i % 8)
-	}
+	copyBits(out, 0, samples, f*frameBits, frameBits)
 	return out
 }

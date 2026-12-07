@@ -436,6 +436,45 @@ jobs:
           bash scripts/install-dcmtk.sh "$HOME/.tools/dcmtk"
           echo "GODICOM_DCMDUMP=$HOME/.tools/dcmtk/bin/dcmdump" >> "$GITHUB_ENV"
 
+      # The outside readers of what the authoring packages write (SEG,
+      # parametric maps, RT structure sets, SR, presentation states):
+      # highdicom, with scipy for the resampling comparison and matplotlib for
+      # the independent rasterizer. A venv of its own, pinned, so what the
+      # others pin cannot change under it. Tests find it through
+      # GODICOM_HIGHDICOM_PYTHON.
+      - name: Install highdicom, scipy and matplotlib
+        run: |
+          python -m venv "$HOME/authvenv"
+          "$HOME/authvenv/bin/pip" install --quiet --upgrade pip
+          "$HOME/authvenv/bin/pip" install --quiet highdicom==0.29.1 pydicom==3.0.2 numpy scipy matplotlib
+          "$HOME/authvenv/bin/python" -c "import highdicom, pydicom, scipy, matplotlib; print('highdicom', highdicom.__version__, '/ pydicom', pydicom.__version__, '/ scipy', scipy.__version__, '/ matplotlib', matplotlib.__version__)"
+          echo "GODICOM_HIGHDICOM_PYTHON=$HOME/authvenv/bin/python" >> "$GITHUB_ENV"
+
+      # dcmqi's converters (segimage2itkimage, paramap2itkimage,
+      # tid1500reader, ...): the release binary, checked against its pinned
+      # SHA-256 by the script and cached by the script's hash.
+      - name: Cache dcmqi
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dcmqi
+          key: dcmqi-${{ runner.os }}-${{ hashFiles('scripts/install-dcmqi.sh') }}
+
+      - name: Install dcmqi
+        run: |
+          bash scripts/install-dcmqi.sh "$HOME/.tools/dcmqi"
+          echo "GODICOM_DCMQI_BIN=$HOME/.tools/dcmqi/bin" >> "$GITHUB_ENV"
+
+      # Every authoring test that needs one of these tools skips without it,
+      # so here a skip is a failure: the tools must all start, and the corpus
+      # files other tools wrote (testdata/interop, plus the large public files
+      # the network variable fetches) must match their pinned hashes.
+      - name: Verify the outside tools for the authoring tests
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+          GODICOM_INTEROP_NETWORK: "1"
+        run: |
+          go test ./internal/outsidetools -race -count=1 -v -run 'TestTheOutsideToolsRun|TestTheCommittedManifestParses'
+
       - name: Build CLI
         run: go build -o go-dicom .
 
