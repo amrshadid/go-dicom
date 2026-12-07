@@ -107,6 +107,43 @@ func TestItemHeaderAtTheSequenceEndIsNotAnItem(t *testing.T) {
 	}
 }
 
+// TestEmptyItemEndingItsSequenceIsAnItem: a header of length 0 that ends a
+// defined-length sequence is an empty item (PS3.5 7.5), which DCMTK and
+// pydicom read. A Legacy Converted image whose Frame Content attributes are
+// all at the top level has one in each frame's Frame Content Sequence, a
+// Type 1 sequence: read as no item, the file looked as if it broke PS3.3,
+// and writing it back lost the item.
+func TestEmptyItemEndingItsSequenceIsAnItem(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		var items []byte
+		for range n {
+			items = append(items, sequenceItem(nil, 0)...)
+		}
+		var seq bytes.Buffer
+		_ = binary.Write(&seq, binary.LittleEndian, uint16(0x0020))
+		_ = binary.Write(&seq, binary.LittleEndian, uint16(0x9111)) // Frame Content Sequence
+		seq.WriteString("SQ")
+		seq.Write([]byte{0x00, 0x00})
+		_ = binary.Write(&seq, binary.LittleEndian, uint32(len(items)))
+		seq.Write(items)
+
+		var ds bytes.Buffer
+		ds.Write(seq.Bytes())
+		ds.Write(explicitElement(0x0028, 0x0010, "US", []byte{16, 0}))
+
+		df := readFile(t, buildFile("1.2.840.10008.1.2.1", ds.Bytes(), false))
+		if len(df.DataElements) != 2 {
+			t.Fatalf("%d empty items: read %d top-level elements, want 2", n, len(df.DataElements))
+		}
+		if got := len(df.DataElements[0].Items); got != n {
+			t.Errorf("%d empty items: the sequence has %d items", n, got)
+		}
+		if len(df.Warnings) != 0 {
+			t.Errorf("%d empty items: warned of a conformant sequence: %v", n, df.Warnings)
+		}
+	}
+}
+
 // TestDICOMDIRNoOffsetKeepsEveryRecord is the corpus case: pydicom's
 // DICOMDIR-nooffset must read the same instances as DICOMDIR, which is what
 // pydicom's own test asserts.

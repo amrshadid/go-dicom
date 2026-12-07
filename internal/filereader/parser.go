@@ -1363,7 +1363,12 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			length := marker.length
 			if !undefined && length != UndefinedLength {
 				remaining := int64(declaredLength) - (dfr.position - start)
-				if remaining <= 0 {
+				// A header of length 0 that ends the sequence exactly is an
+				// empty item, which PS3.5 7.5 allows and DCMTK and pydicom
+				// read: a Type 1 functional group macro whose attributes are
+				// all optional is written so. Only a header that claims bytes
+				// with none left is not an item.
+				if remaining <= 0 && !(remaining == 0 && length == 0) {
 					// A body declared with no room left goes on past the
 					// sequence, read at the level above: an overrun, as below.
 					if length > 0 {

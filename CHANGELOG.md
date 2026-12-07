@@ -273,6 +273,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use; its output is the same.
 
 ### Fixed
+- An empty item (length 0) that ends a defined-length sequence is read as an
+  item, as DCMTK and pydicom read it; it was dropped with a warning, so a
+  Legacy Converted image's empty Frame Content items read as a Type 1
+  sequence with no item, and preserve mode wrote the sequence without them.
 - The repeating groups (50xx), (60xx) and (7Fxx) are even groups from xx00
   to xx1E (PS3.5 7.6). They also matched odd groups, so the private creator
   (7FE1,0010) was named "Variable Pixel Data" and, in an Implicit VR file,
