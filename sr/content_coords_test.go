@@ -32,14 +32,14 @@ func rawUS(v ...uint16) []byte {
 	return b
 }
 
-func put(t *testing.T, ds *dataset.Dataset, at tag.Tag, vr dataelem.VR, value any) {
+func put(t testing.TB, ds *dataset.Dataset, at tag.Tag, vr dataelem.VR, value any) {
 	t.Helper()
 	if err := ds.Add(dataelem.NewDataElement(at, vr, value)); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func putSeq(t *testing.T, ds *dataset.Dataset, at tag.Tag, items ...*dataset.Dataset) {
+func putSeq(t testing.TB, ds *dataset.Dataset, at tag.Tag, items ...*dataset.Dataset) {
 	t.Helper()
 	s := sequence.New()
 	for _, i := range items {
@@ -60,7 +60,7 @@ func padded(s string) []byte {
 }
 
 // itemDS is a content item as a file holds it, with a concept name.
-func itemDS(t *testing.T, rel, valueType string) *dataset.Dataset {
+func itemDS(t testing.TB, rel, valueType string) *dataset.Dataset {
 	t.Helper()
 	ds := dataset.NewDataset()
 	if rel != "" {
@@ -77,7 +77,7 @@ func itemDS(t *testing.T, rel, valueType string) *dataset.Dataset {
 
 // coordsReport is a report whose items are one of each kind of coordinates
 // and reference.
-func coordsReport(t *testing.T) *dataset.Dataset {
+func coordsReport(t testing.TB) *dataset.Dataset {
 	t.Helper()
 	root := itemDS(t, "", "CONTAINER")
 	put(t, root, tag.New(0x0040, 0xA050), dataelem.CS, padded("SEPARATE"))
