@@ -9,6 +9,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -30,6 +31,12 @@ type Dataset struct {
 	// Empty means unknown, which is the case for a Dataset assembled by hand.
 	// Pixel access falls back to inspecting the data when it is empty.
 	transferSyntaxUID string
+
+	// source is how the data set was encoded in the file it was read from,
+	// and sourceTags the tags it held then, in ascending order; nil for a
+	// data set that was not read. See SourceEncoding and IsModified.
+	source     *SourceEncoding
+	sourceTags []uint32
 }
 
 // NewDataset creates a new empty DICOM dataset.
@@ -222,6 +229,15 @@ func (ds *Dataset) Clone() *Dataset {
 	// pixel data could no longer be decoded from its own metadata, so pixel
 	// access fell back to guessing the codec from structure.
 	cloned.transferSyntaxUID = ds.transferSyntaxUID
+	// How it was read, too: a copy is as unchanged as what it copies, and a
+	// writer keeping the file as it was keeps the copy's unchanged elements
+	// as it would the original's.
+	if ds.source != nil {
+		source := *ds.source
+		source.CharacterSet = append([]string(nil), source.CharacterSet...)
+		cloned.source = &source
+		cloned.sourceTags = ds.sourceTags
+	}
 
 	for _, tagVal := range ds.order {
 		origElem := ds.elements[tagVal]
@@ -229,6 +245,7 @@ func (ds *Dataset) Clone() *Dataset {
 		clonedElem := dataelem.NewDataElement(
 			origElem.GetTag(), origElem.GetVR(), cloneValue(origElem.GetValue()))
 		clonedElem.BulkDataURI = origElem.BulkDataURI
+		original.Carry(origElem, clonedElem)
 		cloned.elements[tagVal] = clonedElem
 		cloned.order = append(cloned.order, tagVal)
 	}

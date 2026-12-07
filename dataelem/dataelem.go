@@ -67,6 +67,10 @@ type DataElement struct {
 	// follow it and writes the element empty, with a warning.
 	BulkDataURI string
 
+	// orig is how the element was encoded in the file it was read from,
+	// nil for one that was not read; see Original.
+	orig *originalRecord
+
 	mu sync.RWMutex
 }
 
@@ -324,6 +328,8 @@ func (de *DataElement) Clone() *DataElement {
 		VM:          de.VM,
 		Description: de.Description,
 		BulkDataURI: de.BulkDataURI,
+		// The copy holds the same value, so it is as unchanged as de is.
+		orig: de.orig,
 	}
 }
 

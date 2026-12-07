@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -260,6 +261,9 @@ func (ds *Dataset) CloneWithSequences() *Dataset {
 
 		// Replace sequence in cloned dataset
 		elem := dataelem.NewDataElement(t, dataelem.SQ, clonedSeq)
+		if from, ok := ds.Get(t); ok {
+			original.Carry(from, elem)
+		}
 		cloned.mu.Lock()
 		cloned.elements[uint32(t)] = elem
 		cloned.mu.Unlock()

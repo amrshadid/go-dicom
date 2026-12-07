@@ -1817,6 +1817,12 @@ func DecodeTextValue(ctx context.Context, vrName string, value []byte, encodings
 		// know, and the caller can still reach the bytes through the file.
 		return value
 	}
+	// Text that decodes to itself, ASCII above all, is the bytes read: the
+	// data set holds them and not a copy, and a writer keeping the file as
+	// it was sees the value is the one read.
+	if decoded == string(value) {
+		return value
+	}
 	return []byte(decoded)
 }
 

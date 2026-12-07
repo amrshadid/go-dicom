@@ -14,8 +14,10 @@ import (
 	"github.com/amrshadid/go-dicom/hooks"
 	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
 	"github.com/amrshadid/go-dicom/internal/inflate"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // The parser itself is internal/filereader, which imports nothing that
@@ -546,7 +548,75 @@ func (df *DICOMFile) dataset(inFile bool) *dataset.Dataset {
 	if df.FileMetaInfo != nil {
 		ds.SetTransferSyntaxUID(df.FileMetaInfo.TransferSyntaxUID)
 	}
+	// How it was encoded goes with it, item by item, for a writer that keeps
+	// the file as it was (filewriter.WriteOptions.Preserve).
+	recordSource(ds, df.DataElements, df.DataSetTransferSyntax(), false)
 	return ds
+}
+
+// DataSetTransferSyntax is the transfer syntax the data set was read in: the
+// one the file meta names, or for a file with no meta, or a meta without
+// (0002,0010), the encoding the reader found its data set in.
+func (df *DICOMFile) DataSetTransferSyntax() string {
+	if df.FileMetaInfo != nil && df.FileMetaInfo.TransferSyntaxUID != "" {
+		return df.FileMetaInfo.TransferSyntaxUID
+	}
+	switch {
+	case !df.IsLittleEndian:
+		return uid.BigEndianTransferSyntax().String()
+	case df.ExplicitVR:
+		return uid.ExplicitVRLittleEndian().String()
+	default:
+		return uid.ImplicitVRLittleEndian().String()
+	}
+}
+
+// recordSource records on ds, built from elements, how it was encoded, and
+// on each item below it: the syntax, the character set it declared, and for
+// an item whether it was delimited. The elements' own encodings were
+// recorded as each was built (attachOriginal).
+func recordSource(ds *dataset.Dataset, elements []*DataElementValue, syntax string, undefinedLength bool) {
+	ds.SetSourceEncoding(dataset.SourceEncoding{
+		TransferSyntaxUID: syntax,
+		CharacterSet:      (&fileparse.File{DataElements: elements}).DeclaredCharacterSet(),
+		UndefinedLength:   undefinedLength,
+	})
+	for _, e := range elements {
+		if e.Items == nil {
+			continue
+		}
+		elem, ok := ds.Get(e.Tag)
+		if !ok {
+			continue
+		}
+		seq, ok := elem.GetValue().(*sequence.Sequence)
+		if !ok || seq.Length() != len(e.Items) {
+			continue
+		}
+		for i, item := range e.Items {
+			child, err := seq.Get(i)
+			if err != nil {
+				continue
+			}
+			if childDS, ok := child.(*dataset.Dataset); ok {
+				recordSource(childDS, item.Elements, syntax, item.DeclaredLength == UndefinedLength)
+			}
+		}
+	}
+}
+
+// attachOriginal records on elem, built from the element read as source, how
+// the file encoded it. source is nil for an element the reader added.
+func attachOriginal(elem *dataelem.DataElement, source *DataElementValue) {
+	if source == nil {
+		original.Attach(elem, original.Element{Added: true})
+		return
+	}
+	original.Attach(elem, original.Element{
+		Raw:             source.Value,
+		VR:              source.WrittenVR,
+		UndefinedLength: source.UndefinedLength,
+	})
 }
 
 // elementsToDataset builds a Dataset from parsed elements, descending into
@@ -571,15 +641,20 @@ func elementsToDataset(ctx context.Context, elements []*DataElementValue, inheri
 				_ = seq.Append(elementsToDataset(ctx, child.Elements, item.Encodings, inFile, warn))
 			}
 			_ = ds.AddSequenceWithContext(ctx, d.Tag, seq)
+			if elem, ok := ds.Get(d.Tag); ok {
+				attachOriginal(elem, d.Source)
+			}
 			continue
 		}
 
+		var elem *dataelem.DataElement
 		if inFile && d.Source != nil && d.Source.ValueSkipped {
-			_ = ds.AddWithContext(ctx, dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), valueInFile(d.Source)))
-			continue
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), valueInFile(d.Source))
+		} else {
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), d.Value)
 		}
-
-		_ = ds.AddWithContext(ctx, dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), d.Value))
+		attachOriginal(elem, d.Source)
+		_ = ds.AddWithContext(ctx, elem)
 	}
 	return ds
 }
