@@ -69,7 +69,7 @@ func item(undefined bool, elements ...[]byte) []byte {
 
 // part10 is a file whose meta this library's writer made, carrying a
 // Source AE Title and Private Information, then dataSet as given.
-func part10(t *testing.T, syntax string, dataSet []byte) []byte {
+func part10(t testing.TB, syntax string, dataSet []byte) []byte {
 	t.Helper()
 	header, err := filewriter.EncodeFileHeader(&filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:      "1.3.6.1.4.1.99999.1.1",
@@ -94,7 +94,7 @@ func part10(t *testing.T, syntax string, dataSet []byte) []byte {
 // attribute, an undefined-length sequence and item, a private block whose
 // sequence is UN of undefined length holding implicit VR items, and a
 // creator-less private element.
-func anyIODFile(t *testing.T) []byte {
+func anyIODFile(t testing.TB) []byte {
 	private := item(true, element(0x0009, 0x0010, "", []byte("ACME 1.0")), element(0x0009, 0x1001, "", []byte("inner text")))
 	ds := bytes.Join([][]byte{
 		element(0x0008, 0x0005, "CS", []byte("ISO_IR 100")),

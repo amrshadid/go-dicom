@@ -1,0 +1,52 @@
+package sr_test
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/fuzzseed"
+	"github.com/amrshadid/go-dicom/sr"
+)
+
+// FuzzReadContentTree fuzzes the reader of an SR document's content tree
+// (PS3.3 C.17.3) on bytes read as a file.
+//
+// The Content Sequences nest to any depth, an item may name any Value Type
+// whatever its value attributes hold, and a Referenced Content Item
+// Identifier may point anywhere. The reader may refuse the document; what it
+// must never do is panic or fail to return, and a tree it returns must be
+// one that can be walked, counted and written back as a data set.
+//
+//	go test ./sr/ -run='^$' -fuzz='^FuzzReadContentTree$' -fuzztime=60s
+func FuzzReadContentTree(f *testing.F) {
+	for _, data := range fuzzseed.Files(64<<10, "testdata/*.dcm") {
+		f.Add(data)
+	}
+	f.Add(encode(f, buildManifest(codeItem("113000", "DCM", "Of Interest"), 3)))
+	f.Add([]byte{})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			return
+		}
+		df, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
+		if err != nil || df == nil {
+			return
+		}
+		ds := df.GetDataset()
+		root, err := sr.ReadContentTree(ds)
+		if err == nil && root != nil {
+			_ = root.Count()
+			root.Walk(func(*sr.ContentItem) bool { return true })
+		}
+		if report, err := sr.FromDataset(ds); err == nil && report != nil {
+			var back *dataset.Dataset
+			if back, err = report.ToDataset(); err == nil && back == nil {
+				t.Fatal("ToDataset returned nil with no error")
+			}
+		}
+	})
+}

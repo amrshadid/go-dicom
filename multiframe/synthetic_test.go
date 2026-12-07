@@ -30,7 +30,7 @@ type image struct {
 
 // synth builds a Classic 3 by 2 image of a series from the attributes the
 // Classic CT, MR and PET IODs require of one, with its samples.
-func synth(t *testing.T, im image) *dataset.Dataset {
+func synth(t testing.TB, im image) *dataset.Dataset {
 	t.Helper()
 	ds := dataset.NewDataset()
 	set := func(g, e uint16, vr dataelem.VR, v any) {
@@ -107,7 +107,7 @@ func synth(t *testing.T, im image) *dataset.Dataset {
 	return ds
 }
 
-func ctImage(t *testing.T, n int, z float64) *dataset.Dataset {
+func ctImage(t testing.TB, n int, z float64) *dataset.Dataset {
 	return synth(t, image{class: multiframe.CT.ClassicSOPClass(), modality: "CT", photometric: "MONOCHROME2", z: z, number: n,
 		stored: 12, slope: "1", window: `40\400`, samples: []uint16{1, 2, 3, 4, 5, uint16(n)}})
 }
