@@ -181,6 +181,12 @@ De-identified 1 file(s)
 
 ## Notes
 
+- The text a compressed frame carries outside its pixels (JPEG comment and
+  application segments, JPEG 2000 and HTJ2K COM segments, JPEG XL metadata
+  boxes) is cut out by default, without decoding, so the samples are the
+  same; `-keep-jpeg-text` leaves it in. A frame in a syntax that is not
+  searched (video) is named on the standard error and written as it is;
+  `-require-text-clean` skips that file instead.
 - Unless `-redact` is given the pixels are never read into memory; they are
   copied as the output is written. A redacted compressed image is written
   uncompressed, so nothing is encoded again and no quality is lost.

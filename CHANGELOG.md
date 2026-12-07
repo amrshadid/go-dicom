@@ -219,6 +219,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offsets are kept, and a value that cannot be moved takes the Basic
   Profile's action. Longitudinal Temporal Information Modified (0028,0303)
   is recorded, `MODIFIED` or, under Full Dates, `UNMODIFIED`.
+- `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
+  whether it has a length index (`LengthIndex`), `InJP2` and `End`;
+  `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
+  `J2K` and `Box`.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
   `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
@@ -229,6 +233,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
+- `go-dicom anonymize` removes the text of compressed frames by default:
+  JPEG comment and application segments, JPEG 2000 and HTJ2K COM segments
+  and JPEG XL metadata boxes, without decoding, so the samples are the same
+  and the Pixel Data bytes differ from the input. `-keep-jpeg-text` gives
+  the old output; a syntax not searched (video) is named on the standard
+  error, or skipped with `-require-text-clean`.
+- `JPEGSegmentText`, `RemoveJPEGText` and `SetRemoveJPEGText` search JPEG
+  2000, HTJ2K and JPEG XL (container boxes; a `.111` frame loses its JPEG
+  reconstruction box) and pass deflated frames, where they returned
+  `ErrJPEGSegmentsNotSearched`; it remains for video and a JP2 container.
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
   when it fits in 32 bits, so `NewDataElement(0x00100010, …)` makes an
   element with a tag. Before, such an element had none. `IsWaveformSequence`

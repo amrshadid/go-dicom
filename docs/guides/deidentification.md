@@ -405,16 +405,18 @@ When the regions found cover more than a quarter of the picture
 
 ### Text inside the JPEG stream
 
-A JPEG frame can carry comment and application segments (Exif, XMP, notes) that
-are neither attributes nor pixels. `JPEGSegmentText(ds)` lists them for JPEG
-Baseline, Extended, Lossless and JPEG-LS data; `RemoveJPEGText(ds)` removes
-them without decoding the image, so the samples are unchanged.
+A compressed frame can carry text that is neither an attribute nor a pixel:
+the comment and application segments of JPEG (Exif, XMP, notes), the COM
+segments of JPEG 2000 and HTJ2K, and the metadata boxes of a JPEG XL
+container. `JPEGSegmentText(ds)` lists them for JPEG Baseline, Extended,
+Lossless, JPEG-LS, JPEG 2000, HTJ2K and JPEG XL data; `RemoveJPEGText(ds)`
+removes them without decoding the image, so the samples are unchanged.
 `Anonymizer.SetRemoveJPEGText(true)` does it inside `Anonymize`:
 
 ```go
 segments, err := anonymize.JPEGSegmentText(ds)
 if err != nil {
-	return err // ErrJPEGSegmentsNotSearched for JPEG 2000 and other syntaxes
+	return err // ErrJPEGSegmentsNotSearched for video and a JP2 container
 }
 for _, s := range segments {
 	fmt.Printf("frame %d %s: %q\n", s.Frame, s.Name(), s.Text) // frame 0 APP0: "JFIF"
@@ -422,8 +424,18 @@ for _, s := range segments {
 ```
 
 The JFIF and Adobe headers and the JPEG-LS `mrfx` segment are kept, because
-they decide how the samples are read; a JFIF thumbnail is dropped. JPEG 2000 is
-not searched.
+they decide how the samples are read; a JFIF thumbnail is dropped.
+
+A JPEG 2000 COM is cut out and the tile-part's Psot rewritten; when the
+codestream has a TLM, PLM or PLT marker, which index lengths, the COM stays
+at its length with its bytes zeroed. A JPEG XL container keeps its
+signature, `ftyp`, `jxll`, `jxli` and codestream boxes and loses the rest
+(`Exif`, `xml `, `jumb`, `brob`, `jbrd`, unknown boxes). `jbrd` holds the
+original JPEG's own segments, so a JPEG Recompression (`.111`) frame keeps
+its samples but can no longer be turned back into the original JPEG file
+bit for bit. Run-length and deflated frames have no place for text. Video
+(MPEG-2, H.264, HEVC) and a JPEG 2000 codestream inside a JP2 container are
+not searched: `ErrJPEGSegmentsNotSearched`.
 
 ## On the command line
 
