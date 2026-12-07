@@ -112,7 +112,17 @@ func TestDcmtkPresentsAUserAndPassword(t *testing.T) {
 
 // TestPynetdicomPresentsAJWT: pynetdicom sends a JSON Web Token PyJWT signed
 // with RS256 to an SCP with JWTVerifier, and the handler sees the token's
-// subject; an expired token is refused.
+// subject; an expired token is refused with an A-ASSOCIATE-RJ, rejected
+// permanent by the service-user with no reason.
+//
+// The refusal is the A-ASSOCIATE-RJ pynetdicom received, as the admission
+// tests read it, not assoc.is_rejected. pynetdicom up to 3.0.4 closes its
+// socket as it queues the rejection (AE-4), and its requesting thread, when
+// it comes to check the socket only after that, aborts and never reads the
+// rejection waiting for it: on a loaded machine the association is reported
+// aborted though the A-ASSOCIATE-RJ was received (pynetdicom #1104, fixed
+// after 3.0.4). This SCP sends the PDU and then waits for the caller's close
+// (Sta13), so what is asserted is what it owes the caller.
 func TestPynetdicomPresentsAJWT(t *testing.T) {
 	python := outsidetools.PythonWith(t, "pynetdicom", "jwt", "cryptography")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -137,7 +147,8 @@ func TestPynetdicomPresentsAJWT(t *testing.T) {
 	script := filepath.Join(dir, "jwt.py")
 	if err := os.WriteFile(script, []byte(`
 import sys, time, jwt
-from pynetdicom import AE
+from pynetdicom import AE, evt
+from pynetdicom.pdu import A_ASSOCIATE_RJ
 from pynetdicom.pdu_primitives import UserIdentityNegotiation
 from pynetdicom.sop_class import Verification
 
@@ -152,12 +163,18 @@ for name, exp in (("valid", time.time() + 3600), ("expired", time.time() - 3600)
     item.positive_response_requested = True
     ae = AE(ae_title="SCANNER")
     ae.add_requested_context(Verification)
-    assoc = ae.associate(host, port, ae_title="ARCHIVE", ext_neg=[item])
+    seen = []
+    def on_pdu(event):
+        if isinstance(event.pdu, A_ASSOCIATE_RJ):
+            seen.append(event.pdu)
+    assoc = ae.associate(host, port, ae_title="ARCHIVE", ext_neg=[item],
+                         evt_handlers=[(evt.EVT_PDU_RECV, on_pdu)])
     established, status = assoc.is_established, None
     if established:
         status = assoc.send_c_echo().Status
         assoc.release()
-    print("%s established=%s rejected=%s echo=%s" % (name, established, assoc.is_rejected, status))
+    rj = "%d/%d/%d" % (seen[0].result, seen[0].source, seen[0].reason_diagnostic) if seen else "none"
+    print("%s established=%s rj=%s echo=%s" % (name, established, rj, status), flush=True)
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +183,9 @@ for name, exp in (("valid", time.time() + 3600), ("expired", time.time() - 3600)
 		t.Fatalf("pynetdicom: %v\n%s", err, out)
 	}
 	text := string(out)
-	if !strings.Contains(text, "valid established=True rejected=False echo=0") ||
-		!strings.Contains(text, "expired established=False rejected=True") {
+	// Rejected permanent (1), by the service-user (1), with no reason (1).
+	if !strings.Contains(text, "valid established=True rj=none echo=0") ||
+		!strings.Contains(text, "expired established=False rj=1/1/1 echo=None") {
 		t.Errorf("pynetdicom printed:\n%s", text)
 	}
 	if got := seen(); len(got) != 1 || got[0] != "alice" {

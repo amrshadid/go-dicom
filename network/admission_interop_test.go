@@ -117,7 +117,7 @@ rj = seen[0]
 # came of it. Its own is_rejected flag is not: on a loaded machine pynetdicom
 # 2.1 was seen to hold the A-ASSOCIATE-RJ and leave that flag False for good,
 # about once in sixty runs, which is between its DUL and ACSE threads and
-# nothing this SCP sends decides (#430).
+# nothing this SCP sends decides (#430; pynetdicom #1104, fixed after 3.0.4).
 print("established=%s result=%d source=%d reason=%d" % (assoc.is_established, rj.result, rj.source, rj.reason_diagnostic))
 print("%s|%s|%s" % (rj.result_str, rj.source_str, rj.reason_str))
 `), 0o600); err != nil {
