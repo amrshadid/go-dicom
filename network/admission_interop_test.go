@@ -95,7 +95,7 @@ func TestDcmtkSeesTheChosenRefusal(t *testing.T) {
 // with the result, source and reason the admission function chose, names each
 // as the standard does, and establishes no association.
 func TestPynetdicomSeesTheChosenRefusal(t *testing.T) {
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "associate.py")
 	if err := os.WriteFile(script, []byte(`
 import sys
@@ -126,7 +126,7 @@ print("%s|%s|%s" % (rj.result_str, rj.source_str, rj.reason_str))
 
 	for _, c := range refusalsForPeers {
 		host, port := refusingServer(t, c.rejection)
-		out, err := exec.Command("python3", script, host, port).CombinedOutput()
+		out, err := exec.Command(python, script, host, port).CombinedOutput()
 		if err != nil {
 			t.Fatalf("pynetdicom: %v\n%s", err, out)
 		}

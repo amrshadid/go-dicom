@@ -140,11 +140,12 @@ func checkWritten(t *testing.T, original string, writer *fileWriter) {
 	}
 	t.Logf("dcmdump:\n%s", strings.TrimSpace(string(out)))
 
+	python := outsidetools.PythonWith(t, "pydicom")
 	script := filepath.Join(t.TempDir(), "compare.py")
 	if err := os.WriteFile(script, []byte(compareScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err = exec.Command("python3", script, original, written[0]).CombinedOutput()
+	out, err = exec.Command(python, script, original, written[0]).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pydicom: %v\n%s", err, out)
 	}
@@ -248,7 +249,7 @@ assoc.release()
 // written is what it sent.
 func TestPynetdicomStoresAStreamedFile(t *testing.T) {
 	dir := corpusDir(t)
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "send.py")
 	if err := os.WriteFile(script, []byte(sendScript), 0o600); err != nil {
 		t.Fatal(err)
@@ -257,7 +258,7 @@ func TestPynetdicomStoresAStreamedFile(t *testing.T) {
 		t.Run(c.file, func(t *testing.T) {
 			host, port, writer := streamingArchive(t)
 			original := filepath.Join(dir, c.file)
-			out, err := exec.Command("python3", script, host, port, original).CombinedOutput()
+			out, err := exec.Command(python, script, host, port, original).CombinedOutput()
 			if err != nil {
 				t.Fatalf("pynetdicom: %v\n%s", err, out)
 			}

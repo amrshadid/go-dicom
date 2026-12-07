@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // No STOW-RS server of another project is available here: dcmtk has none and
@@ -67,13 +69,7 @@ asyncio.run(main())
 // parts sent, with the content type of each, and pydicom reads each as the
 // instance it was; the result is the account aiohttp gave.
 func TestStoreStreamAgainstAiohttp(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
-	if exec.Command(python, "-c", "import aiohttp, pydicom").Run() != nil {
-		t.Skip("aiohttp and pydicom are not importable; skipping the check against another implementation")
-	}
+	python := outsidetools.PythonWith(t, "aiohttp", "pydicom")
 	script := filepath.Join(t.TempDir(), "stow.py")
 	if err := os.WriteFile(script, []byte(stowReceiver), 0o600); err != nil {
 		t.Fatal(err)

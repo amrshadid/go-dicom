@@ -55,7 +55,7 @@ while True:
 // value and multiple value matching, the archive's matching agrees to the
 // last two.
 func TestQueryNegotiationWithPynetdicomSCU(t *testing.T) {
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	server, err := network.StartServer(ctx, network.SCPConfig{AETitle: "GO_NEG_SCP", Port: 0, BindAddress: "127.0.0.1",
@@ -88,7 +88,7 @@ assoc.release()
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(ctx, "python3", script, server.Addr()).CombinedOutput()
+	out, err := exec.CommandContext(ctx, python, script, server.Addr()).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pynetdicom SCU: %v\n%s", err, out)
 	}

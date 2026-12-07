@@ -35,14 +35,14 @@ import (
 // "PORT <n>" so tests never collide on a fixed port.
 func startPynetdicomSCP(t *testing.T, source string) string {
 	t.Helper()
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 
 	script := t.TempDir() + "/scp.py"
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
 
-	cmd := exec.Command("python3", script)
+	cmd := exec.Command(python, script)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -446,13 +446,13 @@ func freePort(t *testing.T) int {
 // it exits non-zero, so an association pynetdicom rejected cannot pass silently.
 func runPynetdicomSCU(t *testing.T, source string) {
 	t.Helper()
-	outsidetools.Pynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 
 	script := t.TempDir() + "/scu.py"
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
-	out, err := exec.Command("python3", script).CombinedOutput()
+	out, err := exec.Command(python, script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pynetdicom SCU failed: %v\n%s", err, out)
 	}
