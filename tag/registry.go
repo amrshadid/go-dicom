@@ -319,6 +319,10 @@ func checkPrivateEntry(e PrivateEntry) error {
 }
 
 // dictionaryVRs are the value representations of PS3.5 Table 6.2-1.
+//
+// It copies the set internal/vr holds (vr.IsValid) because of an import cycle:
+// internal/vr imports this package, so this package cannot import it.
+// TestDictionaryVRsAreInternalVRs holds the two equal.
 var dictionaryVRs = map[string]bool{
 	"AE": true, "AS": true, "AT": true, "CS": true, "DA": true, "DS": true, "DT": true,
 	"FD": true, "FL": true, "IS": true, "LO": true, "LT": true, "OB": true, "OD": true,

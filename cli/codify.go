@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -208,14 +209,6 @@ func (cc *CodifyCommand) generateElementCode(elem DicomElement) string {
 	return code.String()
 }
 
-// textVRs are the value representations whose bytes are text. Everything else is
-// binary, however short, and must not be rendered as a Go string.
-var textVRs = map[string]bool{
-	"AE": true, "AS": true, "CS": true, "DA": true, "DS": true, "DT": true,
-	"IS": true, "LO": true, "LT": true, "PN": true, "SH": true, "ST": true,
-	"TM": true, "UC": true, "UI": true, "UR": true, "UT": true,
-}
-
 // formatValue renders a value as Go source.
 //
 // The previous version produced source that would not compile, and dropped data:
@@ -235,14 +228,14 @@ var textVRs = map[string]bool{
 //     text. Where that did not break the source it produced a string where the
 //     reader expects a number.
 //
-// Now: text VRs go through strconv.Quote, which escapes everything and always emits
+// Now: text VRs (dataelem.IsTextVR, the one list of them) go through strconv.Quote, which escapes everything and always emits
 // valid UTF-8 source. Everything else is emitted as the bytes it is, so the generated
 // data set actually matches the file rather than carrying a placeholder comment where
 // a value should be.
 func (cc *CodifyCommand) formatValue(vr string, value []byte) string {
 	vr = strings.TrimSpace(vr)
 
-	if textVRs[vr] {
+	if dataelem.IsTextVR(dataelem.VR(vr)) {
 		text := strings.TrimRight(string(value), "\x00")
 
 		// Invalid UTF-8 in a text VR means the value is not what its VR claims —
