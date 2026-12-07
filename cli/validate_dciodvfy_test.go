@@ -265,7 +265,7 @@ var parityVerdicts = map[string]bool{
 	"ours-wrong":   true, // our checker is wrong; the reason says what is left to do
 	"theirs-wrong": true, // dciodvfy is wrong; the reason cites the standard
 	"policy":       true, // both are defensible; the reason says how they differ
-	"not-modeled": true, // a rule validate does not check yet
+	"not-modeled":  true, // a rule validate does not check yet
 }
 
 // loadParityExceptions reads exceptions.txt: tab-separated fields, file

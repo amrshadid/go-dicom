@@ -4,18 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/amrshadid/go-dicom/codes"
 )
 
 // Code is a coded entry (PS3.3 Table 8.8-1): the four attributes of every
-// Code Sequence item. It has the four fields, with the names, of sr.Code. It
-// is a second type only because sr imports dataelem, which imports this
-// package, so sr.Code cannot be used here.
-type Code struct {
-	Value            string // (0008,0100) Code Value
-	SchemeDesignator string // (0008,0102) Coding Scheme Designator
-	SchemeVersion    string // (0008,0103) Coding Scheme Version
-	Meaning          string // (0008,0104) Code Meaning
-}
+// Code Sequence item. It is codes.Code, as sr.Code is: codes imports nothing,
+// so this package can use it although sr, which imports dataelem and through
+// it this package, cannot be imported here.
+type Code = codes.Code
 
 // Channel is one Channel Definition Sequence item (PS3.3 C.10.9.1.4): what a
 // channel measures and how its samples become physical values.

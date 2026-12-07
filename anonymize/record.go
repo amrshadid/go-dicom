@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -17,8 +18,7 @@ const MethodCodingScheme = "DCM"
 
 // MethodCodeValue is the code value of an entry of PS3.16 CID 7050,
 // De-identification Method: the profile or option that was applied. The
-// values and meanings were checked against the code table in pydicom's
-// source and against the standard.
+// values are the standard's, and their meanings are read from it.
 type MethodCodeValue string
 
 // The code values of CID 7050. Each is in the DCM scheme; [MethodCodeValue.Meaning]
@@ -56,26 +56,21 @@ const (
 	MethodRetainInstitutionIdentity MethodCodeValue = "113112"
 )
 
-// methodMeanings are the code meanings of CID 7050.
-var methodMeanings = map[MethodCodeValue]string{
-	MethodBasicProfile:                    "Basic Application Confidentiality Profile",
-	MethodCleanPixelData:                  "Clean Pixel Data Option",
-	MethodCleanRecognizableVisualFeatures: "Clean Recognizable Visual Features Option",
-	MethodCleanGraphics:                   "Clean Graphics Option",
-	MethodCleanStructuredContent:          "Clean Structured Content Option",
-	MethodCleanDescriptors:                "Clean Descriptors Option",
-	MethodRetainLongitudinalFullDates:     "Retain Longitudinal Temporal Information Full Dates Option",
-	MethodRetainLongitudinalModifiedDates: "Retain Longitudinal Temporal Information Modified Dates Option",
-	MethodRetainPatientCharacteristics:    "Retain Patient Characteristics Option",
-	MethodRetainDeviceIdentity:            "Retain Device Identity Option",
-	MethodRetainUIDs:                      "Retain UIDs Option",
-	MethodRetainSafePrivate:               "Retain Safe Private Option",
-	MethodRetainInstitutionIdentity:       "Retain Institution Identity Option",
-}
-
 // Meaning returns the code meaning CID 7050 gives the value, or an empty
-// string for a value the context group does not hold.
-func (v MethodCodeValue) Meaning() string { return methodMeanings[v] }
+// string for a value the context group does not hold. The meanings are
+// PS3.16's own, read from the generated context groups of package codes.
+func (v MethodCodeValue) Meaning() string {
+	g, ok := codes.ContextGroup(7050)
+	if !ok {
+		return ""
+	}
+	for _, c := range g.Codes {
+		if c.SchemeDesignator == MethodCodingScheme && c.Value == string(v) {
+			return c.Meaning
+		}
+	}
+	return ""
+}
 
 // Code returns the value as a code of the DCM scheme with its meaning, ready
 // for [RecordDeidentificationMethod].

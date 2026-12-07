@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -87,21 +88,11 @@ const (
 	RelationshipSelectedFrom  = "SELECTED FROM"
 )
 
-// Code is a coded concept: a value in a scheme, and what it means.
-type Code struct {
-	Value            string // (0008,0100)
-	SchemeDesignator string // (0008,0102)
-	SchemeVersion    string // (0008,0103)
-	Meaning          string // (0008,0104)
-}
-
-// String renders the code the way reports usually quote it.
-func (c *Code) String() string {
-	if c == nil {
-		return ""
-	}
-	return fmt.Sprintf("(%s, %s, %q)", c.Value, c.SchemeDesignator, c.Meaning)
-}
+// Code is a coded concept: a value in a scheme, and what it means. It is
+// codes.Code, the one type of the library for a Code Sequence item, so a code
+// read here can be looked up in a context group (codes.ContextGroup) as it
+// is.
+type Code = codes.Code
 
 // Measurement is a NUM content item's value: a number and its units.
 type Measurement struct {
