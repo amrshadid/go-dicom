@@ -292,6 +292,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one another and for a slice that leaves the line the others lie on;
   `AngleTolerance` now bounds the difference between slices' tilts, not the
   tilt itself. `Offset` and `Spacing` are still distances along the normal.
+  A caller that assumes perpendicular axes checks `Volume.Sheared`, or puts
+  the volume on perpendicular axes with `volume.Resample`, before using
+  `Spacing` as the distance between slices.
 - D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
   is applicable to the Sequence and all of its contents", and D is "a
   non-zero length value"). Under the Basic Profile, Institution Code,
