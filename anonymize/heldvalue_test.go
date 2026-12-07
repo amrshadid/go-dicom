@@ -80,19 +80,12 @@ func outcome(ds *dataset.Dataset, original map[string][]byte, path string, lines
 // originalValues records the value bytes of every element, keyed as outcome
 // keys them.
 func originalValues(ds *dataset.Dataset, path string, into map[string][]byte) {
-	for _, elem := range ds.GetAll() {
-		tg, _ := elem.Tag()
-		at := path + tg.String()
-		if seq, ok := elem.GetValue().(*sequence.Sequence); ok {
-			for i, item := range seq.Items() {
-				if inner, isDS := item.(*dataset.Dataset); isDS {
-					originalValues(inner, fmt.Sprintf("%s[%d].", at, i), into)
-				}
-			}
-			continue
+	all := map[string]held{}
+	holdings(ds, path, all)
+	for at, h := range all {
+		if h.items < 0 {
+			into[at] = h.value
 		}
-		raw, _ := elem.Bytes()
-		into[at] = raw
 	}
 }
 
