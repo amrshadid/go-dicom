@@ -33,6 +33,10 @@ type pendingRedaction struct {
 
 	// fills are the regions to fill, as asked in turn.
 	fills []*regionFill
+
+	// clear holds, for each byte of a sample, little endian, the bits to
+	// set to zero in every sample, or is nil: see Dataset.ClearPixelBits.
+	clear []byte
 }
 
 // pendingOf returns the redaction an element's value is, or nil.
@@ -58,6 +62,14 @@ func (p *pendingRedaction) withFill(fill *regionFill) *pendingRedaction {
 	return &next
 }
 
+// withClearedBits is p that also sets the bits in mask to zero, as
+// withFill is p with a fill: a copy.
+func (p *pendingRedaction) withClearedBits(mask []byte) *pendingRedaction {
+	next := *p
+	next.clear = orBytes(p.clear, mask)
+	return &next
+}
+
 // size is how many bytes of Pixel Data are written.
 func (p *pendingRedaction) size() int64 {
 	if p.compressed {
@@ -72,6 +84,7 @@ func (p *pendingRedaction) apply(buf []byte, start int64) {
 	for _, fill := range p.fills {
 		fill.apply(buf, start)
 	}
+	clearBits(buf, start, p.clear)
 }
 
 // stream is the value that writes the Pixel Data, filled.

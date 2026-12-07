@@ -158,6 +158,9 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 			return err
 		}
 	}
+	if err := a.clearEmbeddedOverlays(ds); err != nil {
+		return err
+	}
 	if err := a.anonymizeDataset(ds, 0); err != nil {
 		return err
 	}

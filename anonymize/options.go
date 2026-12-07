@@ -299,6 +299,12 @@ func (a *Anonymizer) decide(t tag.Tag) Decision {
 			return d
 		}
 	}
+	// The rest of an overlay group goes with its Overlay Data (overlay.go).
+	if !listed {
+		if d, ok := a.overlayGroupDecision(t); ok {
+			return d
+		}
+	}
 	// The free content item values the table does not list, which Clean
 	// Structured Content cleans inside whichever of its sequences they are
 	// found.
