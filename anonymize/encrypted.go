@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
@@ -320,6 +321,19 @@ func Reidentify(ds *dataset.Dataset, key crypto.Decrypter, cert *x509.Certificat
 // and returns the item of its Modified Attributes Sequence. opened is false
 // when the item is not for cert, or holds no Encrypted Content; an error is
 // a message that is for cert and cannot be read.
+// withoutOBPad returns an Encrypted Content value without the zero byte that
+// pads an OB value of odd length to even (PS3.5 7.1.1): a CMS message of odd
+// length is written with it, and the message ends where its DER says. Any
+// other byte after the message is left for cms.Decrypt to refuse.
+func withoutOBPad(content []byte) []byte {
+	var rv asn1.RawValue
+	rest, err := asn1.Unmarshal(content, &rv)
+	if err == nil && len(rest) == 1 && rest[0] == 0 {
+		return content[:len(content)-1]
+	}
+	return content
+}
+
 func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.Certificate) (*dataset.Dataset, bool, error) {
 	contentElem, ok := item.Get(tagEncryptedContent)
 	if !ok {
@@ -335,7 +349,7 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 			syntax = string(bytes.TrimRight(b, " \x00"))
 		}
 	}
-	plain, err := cms.Decrypt(content, key, cert)
+	plain, err := cms.Decrypt(withoutOBPad(content), key, cert)
 	if err != nil {
 		if errors.Is(err, cms.ErrNoRecipient) {
 			return nil, false, nil

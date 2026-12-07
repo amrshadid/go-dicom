@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"os/exec"
@@ -556,5 +557,71 @@ func TestPydicomSeesTheEncryptedAttributes(t *testing.T) {
 	fields := strings.Fields(string(out))
 	if len(fields) != 3 || fields[0] != "1" || fields[1] != explicitVRLittleEndian || fields[2] != strconv.Itoa(len(der)) {
 		t.Fatalf("pydicom saw %q; want 1 item, %s, %d bytes", out, explicitVRLittleEndian, len(der))
+	}
+}
+
+// TestReidentifyAfterAFileRoundTrip writes the output to a file and reads it
+// back before Reidentify. An Encrypted Content of odd length is written with
+// the zero byte that makes an OB value even (PS3.5 7.1.1), which an in-memory
+// round trip never has. The ciphertext is a whole number of AES blocks, so
+// the parity of the message comes from its envelope: every recipient, key
+// transport and cipher is tried, and the test checks that both parities were.
+func TestReidentifyAfterAFileRoundTrip(t *testing.T) {
+	r := testRecipients(t)
+	// The same key under a certificate whose serial number is a byte longer:
+	// the recipient info names it, so the message is a byte longer too.
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(300),
+		Subject:      pkix.Name{CommonName: "research A"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &r[0].key.PublicKey, r[0].key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longer, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patientName := tag.New(0x0010, 0x0010)
+	parity := map[int]bool{}
+	dir := t.TempDir()
+	n := 0
+	for _, k := range append(r, recipientKey{r[0].key, longer}) {
+		for _, kt := range []anonymize.KeyTransport{anonymize.KeyTransportPKCS1v15, anonymize.KeyTransportOAEP} {
+			for _, c := range []anonymize.ContentCipher{anonymize.CipherAES128CBC, anonymize.CipherAES256CBC} {
+				n++
+				a, err := anonymize.New(anonymize.Config{Recipients: []*x509.Certificate{k.cert}, KeyTransport: kt, Cipher: c})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ds := sealedInput(t)
+				want, _ := ds.Text(patientName)
+				if err := a.Anonymize(ds); err != nil {
+					t.Fatal(err)
+				}
+				der, _ := encryptedContent(t, ds, 0)
+				parity[len(der)%2] = true
+				path := filepath.Join(dir, fmt.Sprintf("out%d.dcm", n))
+				if err := filewriter.WriteFile(context.Background(), path, nil, ds, filewriter.WriteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				back, err := readDataset(t, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := anonymize.Reidentify(back, k.key, k.cert); err != nil {
+					t.Fatalf("transport %d, cipher %d, content of %d bytes: %v", kt, c, len(der), err)
+				}
+				if got, _ := back.Text(patientName); strings.TrimSpace(got) != strings.TrimSpace(want) {
+					t.Fatalf("transport %d, cipher %d: Patient's Name restored as %q, want %q", kt, c, got, want)
+				}
+			}
+		}
+	}
+	if !parity[0] || !parity[1] {
+		t.Fatalf("content lengths of one parity only (%v): the odd case was not tested", parity)
 	}
 }
