@@ -47,10 +47,10 @@
 //     without a shifter it is refused with [ErrNoDateShifter].
 //   - CleanDescriptors, CleanStructuredContent and CleanGraphics keep
 //     descriptive text, the content tree of a structured report, and
-//     graphics, cleaned. In this version descriptive text is replaced with
-//     "CLEANED", and graphics are removed as the Basic Profile says, which
-//     the option permits; remove burned-in text with
-//     [Anonymizer.CleanPixelData].
+//     graphics, cleaned. Descriptive text is cleaned by the [TextCleaner]
+//     of [Config.TextCleaner] (see Cleaned text below), and graphics are
+//     removed as the Basic Profile says, which the option permits; remove
+//     burned-in text with [Anonymizer.CleanPixelData].
 //
 // Where an option's code differs from the Basic Profile's, the option wins,
 // and a custom action wins over both. [Anonymizer.Explain] says what is
@@ -106,11 +106,55 @@
 //     may be free text, and is never kept.
 //
 // Nothing is shifted by less than a day: a lone time moved across midnight
-// would change its date against the others (E.3.6 Note 4). Dates inside
-// free text, in private attributes and in the pixels are not shifted; the
+// would change its date against the others (E.3.6 Note 4). A date inside a
+// cleaned text is shifted by [ScrubKnownIdentifiers] when an attribute the
+// profile removes or shifts held it (see Cleaned text below); other dates
+// inside free text, in private attributes and in the pixels are not; the
 // day of the week changes unless [PreserveWeekday] is given, and the season
 // moves with the shift. The data set records MODIFIED in Longitudinal
 // Temporal Information Modified (0028,0303); under Full Dates, UNMODIFIED.
+//
+// # Cleaned text
+//
+// An option's C (PS3.15 Table E.1-1) is carried out by the value
+// representation of the attribute. A text (LO, SH, ST, LT, UT, UC, PN) is
+// given to the [TextCleaner] of [Config.TextCleaner]. An AE title, which
+// Retain Device Identity cleans, is written as its keyed pseudonym when
+// [Pseudonyms.Key] is given, so one device keeps one title, and as
+// "DEIDENTIFIED" otherwise. A UID is replaced as U replaces it. A sequence
+// is kept and its items de-identified by the same rules, so a code sequence
+// keeps its codes. Any other value, such as the OB of Maker Note, takes the
+// D dummy of [DummyValue]. No C is carried out by removing or emptying.
+//
+// The default cleaner replaces the text with "CLEANED" ([ReplaceText]),
+// which keeps nothing of it. [ScrubKnownIdentifiers] keeps the text and
+// removes from it what E.3.5 asks: "any information ... corresponding to
+// attributes the profile removes". The manner of cleaning, which E.3.5 asks
+// a Conformance Statement to describe:
+//
+//   - Before anything changes, the values of the attributes whose decision
+//     removes or replaces them are collected from the whole data set, at
+//     every depth ([KnownIdentifiers]): the family, given and middle name
+//     words of every PN, of two letters or more, in all three component
+//     groups; identifiers (Patient ID, Other Patient IDs, Accession Number,
+//     Study ID, issuers and the other attributes whose keyword names an ID,
+//     a number or an identifier); full dates of DA and DT; institution
+//     names, addresses, departments, residences and locations.
+//   - In the cleaned text each one found as whole words, in any case and
+//     with any separators between the words of an ID or place, is replaced
+//     with "*". A date is found as YYYYMMDD, YYYY-MM-DD, DD/MM/YYYY,
+//     MM/DD/YYYY and DD.MM.YYYY, a day or month with or without its
+//     leading zero; under Modified Dates it is replaced with the shifted
+//     date, written the same way.
+//   - Text is matched as it decodes from the Specific Character Set, and
+//     written back in it.
+//
+// What it cannot find, it keeps: a name misspelled, abbreviated to an
+// initial, a nickname, a transliteration or the same name in another
+// script, a name in a script written without spaces between words, a
+// two-digit year, and identifying text about anyone the data set does not
+// name elsewhere. A cleaner that detects more is plugged in through the
+// [TextCleaner] interface.
 //
 // # Actions
 //
@@ -121,7 +165,7 @@
 //   - [ActionEmpty] — keep the attribute, replace the value with zero length
 //   - [ActionReplace] — replace with a non-identifying value of the same type
 //   - [ActionKeep] — leave unchanged
-//   - [ActionClean] — replace while retaining meaning where possible
+//   - [ActionClean] — clean by the value representation (see Cleaned text)
 //   - [ActionUID] — replace with a consistently remapped UID
 //   - [ActionDummy] — replace with a fixed dummy value
 //

@@ -68,7 +68,7 @@ func privateCreators(ds *dataset.Dataset) map[privateBlock]string {
 // A retained element of a text value representation is the place where the
 // text cleaner of Clean Descriptors (E.3.5) goes: after the decision to keep
 // it is made below, with the element's value as its input.
-func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset) error {
+func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, w *walk) error {
 	creators := privateCreators(ds)
 
 	safeOnly := a.opts.RetainSafePrivate
@@ -96,7 +96,7 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset) error {
 				ds.Remove(t)
 				continue
 			}
-			if err := a.applyPrivate(ds, t, action); err != nil {
+			if err := a.applyPrivate(ds, t, action, w); err != nil {
 				return err
 			}
 			used[b] = true
@@ -130,7 +130,7 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset) error {
 // applyPrivate applies an action set by creator to one element. A sequence
 // takes no value, so emptying one removes its items, as the walk does for a
 // standard sequence; the walk has already reached its items.
-func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action) error {
+func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action, w *walk) error {
 	if elem, ok := ds.Get(t); ok {
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
 			if action == ActionEmpty || action == ActionDummy {
@@ -143,7 +143,7 @@ func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action)
 			return nil
 		}
 	}
-	if err := a.applyAction(ds, t, action); err != nil {
+	if err := a.applyAction(ds, t, action, w); err != nil {
 		return fmt.Errorf("anonymizing private tag %s: %w", t.String(), err)
 	}
 	return nil

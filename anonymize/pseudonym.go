@@ -53,7 +53,11 @@ var (
 // An empty original stays empty.
 type Pseudonyms struct {
 	// Key is the secret key, at least 16 bytes. It is copied by [New], and
-	// required when any field is selected.
+	// required when any field is selected. Given, it also writes each AE
+	// title an option marks C (the Retain Device Identity Option's Station
+	// AE Title, Retrieve AE Title and the others) as its pseudonym under
+	// the domain "go-dicom/pseudonym/ae", 16 characters as an AE allows,
+	// so that one device keeps one title across files.
 	Key []byte
 	// PatientID writes Patient ID (0010,0020) as the pseudonym of the
 	// original ID and the Issuer of Patient ID (0010,0021) in the same data
@@ -75,9 +79,10 @@ func (p Pseudonyms) any() bool {
 	return p.PatientID || p.PatientName || p.AccessionNumber || p.StudyID
 }
 
-// check refuses a selection without a usable key.
+// check refuses a selection without a usable key, and a key too short to
+// use, which the AE titles of C are written with when it is given.
 func (p Pseudonyms) check() error {
-	if p.any() && len(p.Key) < minUIDKeyLength {
+	if (p.any() || len(p.Key) > 0) && len(p.Key) < minUIDKeyLength {
 		return fmt.Errorf("anonymize: pseudonyms need a key of at least %d bytes, not %d", minUIDKeyLength, len(p.Key))
 	}
 	return nil
