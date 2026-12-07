@@ -208,7 +208,12 @@ func annotationSources(root, item *ContentItem) []annotationSource {
 }
 
 // waveformSource reads a WAVEFORM item: the instance and the channels it
-// names (Referenced Waveform Channels, C.18.5).
+// names. The Waveform Reference Macro (PS3.3 Table C.18.5-1) includes the
+// Composite Object Reference Macro and puts Referenced Waveform Channels
+// (0040,A0B0) in the item of its Referenced SOP Sequence (0008,1199), so the
+// channels are read from there. Earlier builds of this package wrote them in
+// the content item itself; they are read from there when the sequence item
+// has none, so those documents keep their channels.
 func waveformSource(item *ContentItem) (annotationSource, bool) {
 	if item.Dataset == nil {
 		return annotationSource{}, false
@@ -217,7 +222,12 @@ func waveformSource(item *ContentItem) (annotationSource, bool) {
 	if item.Reference != nil {
 		s.class, s.instance = item.Reference.SOPClassUID, item.Reference.SOPInstanceUID
 	}
-	s.coordinates = readCoordinates(item)
+	s.coordinates = readCoordinates(item.Dataset)
+	if ref := firstItem(item.Dataset, tagReferencedSOPSeq); ref != nil {
+		if in := readCoordinates(ref); len(in.ReferencedChannels) > 0 {
+			s.coordinates.ReferencedChannels = in.ReferencedChannels
+		}
+	}
 	return s, true
 }
 
@@ -225,7 +235,7 @@ func waveformSource(item *ContentItem) (annotationSource, bool) {
 // Coordinates Macro, C.18.7), and the instance and channels of the WAVEFORM
 // items it is SELECTED FROM.
 func temporalSource(root, item *ContentItem) annotationSource {
-	s := annotationSource{coordinates: readCoordinates(item)}
+	s := annotationSource{coordinates: readCoordinates(item.Dataset)}
 	for _, c := range item.Children {
 		if !isRelationship(c, RelationshipSelectedFrom) {
 			continue
@@ -246,11 +256,14 @@ func temporalSource(root, item *ContentItem) annotationSource {
 	return s
 }
 
-// readCoordinates reads the channel and temporal attributes of a WAVEFORM or
-// TCOORD item with the reader of the Waveform Annotation Module, which has
-// the same attributes.
-func readCoordinates(item *ContentItem) waveforms.Annotation {
-	a, err := dataelem.ReadWaveformAnnotation(item.Dataset)
+// readCoordinates reads the channel and temporal attributes of a TCOORD
+// item, or of the Referenced SOP Sequence item of a WAVEFORM item, with the
+// reader of the Waveform Annotation Module, which has the same attributes.
+func readCoordinates(ds *dataset.Dataset) waveforms.Annotation {
+	if ds == nil {
+		return waveforms.Annotation{}
+	}
+	a, err := dataelem.ReadWaveformAnnotation(ds)
 	if err != nil {
 		return waveforms.Annotation{}
 	}

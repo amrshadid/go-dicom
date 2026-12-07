@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/sr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/waveforms"
@@ -67,7 +68,15 @@ func annotationFiles(t testing.TB, dir string) (waveformPath, srPath string) {
 	waveformItem := func(rel string, channels ...int) *sr.ContentItem {
 		ds := dataset.NewDataset()
 		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA040), dataelem.CS, "WAVEFORM"))
-		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA0B0), dataelem.US, u16(channels...)))
+		// Referenced Waveform Channels is in the Referenced SOP Sequence
+		// item (PS3.3 Table C.18.5-1).
+		ref := dataset.NewDataset()
+		_ = ref.Add(dataelem.NewDataElement(tag.New(0x0008, 0x1150), dataelem.UI, class))
+		_ = ref.Add(dataelem.NewDataElement(tag.New(0x0008, 0x1155), dataelem.UI, instance))
+		_ = ref.Add(dataelem.NewDataElement(tag.New(0x0040, 0xA0B0), dataelem.US, u16(channels...)))
+		refs := sequence.New()
+		_ = refs.Append(ref)
+		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x1199), dataelem.SQ, refs))
 		return &sr.ContentItem{ValueType: sr.ValueTypeWaveform, RelationshipType: rel,
 			Reference: &sr.Reference{SOPClassUID: class, SOPInstanceUID: instance}, Dataset: ds}
 	}
