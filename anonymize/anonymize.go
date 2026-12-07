@@ -79,6 +79,11 @@ type Anonymizer struct {
 	retainPatientID   bool
 	removeJPEGText    bool
 	customActions     map[tag.Tag]Action
+	replaceFuncs      map[tag.Tag]func([]byte, *dataset.Dataset) ([]byte, error) // see SetReplaceFunc
+	pseudonyms        Pseudonyms                                                 // fixed when built
+	issuers           sync.Map                                                   // *dataset.Dataset -> original issuer, during a walk, see noteIssuer
+	idMu              sync.Mutex
+	randomIDs         map[string]string         // original Patient ID -> random ID, see randomPatientID
 	privateActions    map[safePrivateKey]Action // by creator, see SetPrivateAction
 	uids              UIDMapper                 // fixed when built
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
@@ -185,6 +190,8 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
 	}
 
+	defer a.noteIssuer(ds)()
+
 	// Collected first: applying an action may remove an element, and mutating
 	// the data set while ranging over its tags is not safe.
 	tags := ds.Tags()
@@ -280,6 +287,9 @@ func (a *Anonymizer) getDefaultAction(t tag.Tag) Action {
 
 // applyAction applies a single de-identification action to an element in the dataset.
 func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) error {
+	if done, err := a.applyPseudonym(ds, t, action); done || err != nil {
+		return err
+	}
 	switch action {
 	case ActionRemove:
 		ds.Remove(t)
@@ -288,10 +298,7 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		return a.setEmpty(ds, t)
 
 	case ActionReplace:
-		replacement := a.getReplacementValue(t)
-		if err := ds.SetValue(t, []byte(replacement)); err != nil {
-			return fmt.Errorf("replacing value for %s: %w", t.String(), err)
-		}
+		return a.applyReplace(ds, t)
 
 	case ActionKeep:
 		// No action needed
@@ -338,13 +345,15 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 	return nil
 }
 
-// getReplacementValue returns an appropriate replacement value for a tag.
-func (a *Anonymizer) getReplacementValue(t tag.Tag) string {
+// getReplacementValue returns an appropriate replacement value for a tag. A
+// Patient ID is a random one, drawn once for each original in the Anonymizer.
+func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string {
 	switch t {
 	case tag.New(0x0010, 0x0010): // PatientName
 		return "ANONYMOUS"
 	case tag.New(0x0010, 0x0020): // PatientID
-		return generateAnonymousID()
+		original, _ := textOf(ds, t)
+		return a.randomPatientID(original)
 	default:
 		return "ANONYMIZED"
 	}

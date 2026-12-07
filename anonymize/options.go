@@ -180,6 +180,11 @@ type Config struct {
 	// [Anonymizer.GetUIDMapping], [Anonymizer.ResetUIDMapping] and
 	// [Anonymizer.SeedUIDMapping] work on.
 	UIDs UIDMapper
+	// Pseudonyms selects the fields written as keyed pseudonyms: one patient
+	// then has one Patient ID in every file and every run that uses the key.
+	// The zero value selects none. A selected field needs a key of at least
+	// 16 bytes, or [New] refuses.
+	Pseudonyms Pseudonyms
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
@@ -202,8 +207,14 @@ func New(cfg Config) (*Anonymizer, error) {
 	default:
 		return nil, fmt.Errorf("anonymize: date option %d is not DatesBasic, DatesFull or DatesModified", cfg.Options.Dates)
 	}
+	if err := cfg.Pseudonyms.check(); err != nil {
+		return nil, err
+	}
+	pseudonyms := cfg.Pseudonyms
+	pseudonyms.Key = append([]byte(nil), pseudonyms.Key...)
 	uids, uidMap := cfg.uidMapper()
 	return &Anonymizer{
+		pseudonyms:    pseudonyms,
 		opts:          cfg.Options,
 		customActions: make(map[tag.Tag]Action),
 		uids:          uids,
