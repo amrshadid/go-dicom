@@ -64,7 +64,7 @@ var tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
 // error is then a *StatusError, Unable to process (C000), with a comment
 // that says so. Any other error is the store's.
 func (s *UPSService) Search(ctx context.Context, query *dataset.Dataset, fn func(*dataset.Dataset) bool) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
 	if query == nil {
@@ -92,7 +92,7 @@ func (s *UPSService) Search(ctx context.Context, query *dataset.Dataset, fn func
 		return fn(identifier)
 	}
 
-	switch store := s.Store.(type) {
+	switch store := s.store().(type) {
 	case UPSMatcher:
 		err = store.MatchUPS(ctx, id, func(step *UPSStep) bool { return answer(step, true) })
 	case UPSQueryStore:

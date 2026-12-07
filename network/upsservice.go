@@ -52,12 +52,58 @@ type UPSService struct {
 	// unreachable would be worse), so without this hook the failure is
 	// invisible.
 	OnEventReportError func(ctx context.Context, sub *UPSSubscription, event *UPSEvent, err error)
+
+	// handler, when set, is the UPSHandler whose fields stand in for the
+	// ones above, each read when it is used.
+	handler *UPSHandler
+}
+
+func (s *UPSService) store() UPSStore {
+	if s.handler != nil {
+		return s.handler.Store
+	}
+	return s.Store
+}
+
+func (s *UPSService) subscriptions() UPSSubscriptionStore {
+	if s.handler != nil {
+		return s.handler.Subscriptions
+	}
+	return s.Subscriptions
+}
+
+func (s *UPSService) notifier() UPSEventNotifier {
+	if s.handler != nil {
+		return s.handler.Notifier
+	}
+	return s.Notifier
+}
+
+func (s *UPSService) onStateChange() func(context.Context, *UPSStep, UPSState, UPSState) {
+	if s.handler != nil {
+		return s.handler.OnStateChange
+	}
+	return s.OnStateChange
+}
+
+func (s *UPSService) onCancelRequested() func(context.Context, *UPSStep) uint16 {
+	if s.handler != nil {
+		return s.handler.OnCancelRequested
+	}
+	return s.OnCancelRequested
+}
+
+func (s *UPSService) onEventReportError() func(context.Context, *UPSSubscription, *UPSEvent, error) {
+	if s.handler != nil {
+		return s.handler.OnEventReportError
+	}
+	return s.OnEventReportError
 }
 
 // Create creates the step uid with attrs, which carry its Procedure Step
 // State (SCHEDULED, or IN PROGRESS with the Transaction UID that claims it).
 func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Dataset) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
 	if attrs == nil {
@@ -76,7 +122,7 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 		return StatusUPSStateWasNotScheduled, nil
 	}
 
-	if _, found, err := s.Store.FindUPS(ctx, uid); err != nil {
+	if _, found, err := s.store().FindUPS(ctx, uid); err != nil {
 		return 0, err
 	} else if found {
 		return StatusDuplicateSOPInstance, nil
@@ -96,7 +142,7 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 		}
 	}
 
-	if err := s.Store.CreateUPS(ctx, step); err != nil {
+	if err := s.store().CreateUPS(ctx, step); err != nil {
 		return 0, err
 	}
 	return StatusSuccess, nil
@@ -105,10 +151,10 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 // Get returns the attributes of step uid that tags names, or every one when
 // it names none.
 func (s *UPSService) Get(ctx context.Context, uid string, tags []tag.Tag) (*dataset.Dataset, uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return nil, StatusProcessingFailure, nil
 	}
-	step, found, err := s.Store.FindUPS(ctx, uid)
+	step, found, err := s.store().FindUPS(ctx, uid)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -137,11 +183,11 @@ func (s *UPSService) Get(ctx context.Context, uid string, tags []tag.Tag) (*data
 // same transition with different rules attached. A Transaction UID in attrs
 // is not stored.
 func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *dataset.Dataset) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
 
-	step, found, err := s.Store.FindUPS(ctx, uid)
+	step, found, err := s.store().FindUPS(ctx, uid)
 	if err != nil {
 		return 0, err
 	}
@@ -178,7 +224,7 @@ func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *datas
 		}
 	}
 
-	if err := s.Store.UpdateUPS(ctx, step); err != nil {
+	if err := s.store().UpdateUPS(ctx, step); err != nil {
 		return 0, err
 	}
 	return StatusSuccess, nil
@@ -195,10 +241,10 @@ func (s *UPSService) ChangeState(ctx context.Context, uid, txUID string, to UPSS
 // changeState is ChangeState for an N-ACTION, whose data set may be absent:
 // haveData false answers a step that exists with StatusMissingAttribute.
 func (s *UPSService) changeState(ctx context.Context, uid string, requested UPSState, presented string, haveData bool) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
-	step, found, err := s.Store.FindUPS(ctx, uid)
+	step, found, err := s.store().FindUPS(ctx, uid)
 	if err != nil {
 		return 0, err
 	}
@@ -226,11 +272,11 @@ func (s *UPSService) changeState(ctx context.Context, uid string, requested UPSS
 	}
 	setUPSState(step.Attributes, requested)
 
-	if err := s.Store.UpdateUPS(ctx, step); err != nil {
+	if err := s.store().UpdateUPS(ctx, step); err != nil {
 		return 0, err
 	}
-	if s.OnStateChange != nil {
-		s.OnStateChange(ctx, step, from, requested)
+	if s.onStateChange() != nil {
+		s.onStateChange()(ctx, step, from, requested)
 	}
 	s.notifySubscribers(ctx, step, upsStateReportEvent(step))
 	return status, nil
@@ -244,10 +290,10 @@ func (s *UPSService) changeState(ctx context.Context, uid string, requested UPSS
 // whether to stop. Success means the request was delivered, to the
 // performer's subscription, not that the step was canceled.
 func (s *UPSService) RequestCancel(ctx context.Context, uid string, reason *dataset.Dataset) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
-	step, found, err := s.Store.FindUPS(ctx, uid)
+	step, found, err := s.store().FindUPS(ctx, uid)
 	if err != nil {
 		return 0, err
 	}
@@ -262,8 +308,8 @@ func (s *UPSService) RequestCancel(ctx context.Context, uid string, reason *data
 		return StatusUPSAlreadyCompleted, nil
 	}
 
-	if s.OnCancelRequested != nil {
-		if status := s.OnCancelRequested(ctx, step); status != 0 {
+	if s.onCancelRequested() != nil {
+		if status := s.onCancelRequested()(ctx, step); status != 0 {
 			return status, nil
 		}
 	}
@@ -278,17 +324,17 @@ func (s *UPSService) RequestCancel(ctx context.Context, uid string, reason *data
 // instance, or the Filtered Global Subscription instance with the matching
 // keys filter (ignored for the other two). lock asks for the Deletion Lock.
 func (s *UPSService) Subscribe(ctx context.Context, aet, uid string, lock bool, filter *dataset.Dataset) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
-	if s.Subscriptions == nil {
+	if s.subscriptions() == nil {
 		return StatusUPSEventReportsNotSupported, nil
 	}
 	// Subscribing to a step means that step has to exist. Subscribing to a
 	// global instance does not: it covers steps not yet created, which is
 	// the reason the well-known instances exist.
 	if !isUPSGlobalInstance(uid) {
-		if _, found, err := s.Store.FindUPS(ctx, uid); err != nil {
+		if _, found, err := s.store().FindUPS(ctx, uid); err != nil {
 			return 0, err
 		} else if !found {
 			return StatusUPSNoSuchProcedureStep, nil
@@ -299,7 +345,7 @@ func (s *UPSService) Subscribe(ctx context.Context, aet, uid string, lock bool, 
 	if uid == UPSFilteredGlobalSubscriptionInstanceUID {
 		sub.MatchKeys = filter
 	}
-	if err := s.Subscriptions.SubscribeUPS(ctx, sub); err != nil {
+	if err := s.subscriptions().SubscribeUPS(ctx, sub); err != nil {
 		return 0, err
 	}
 	return StatusSuccess, nil
@@ -308,13 +354,13 @@ func (s *UPSService) Subscribe(ctx context.Context, aet, uid string, lock bool, 
 // Unsubscribe removes aet's interest in uid. Removing one that is not there
 // is a success: the end state is what was asked for.
 func (s *UPSService) Unsubscribe(ctx context.Context, aet, uid string) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
-	if s.Subscriptions == nil {
+	if s.subscriptions() == nil {
 		return StatusUPSEventReportsNotSupported, nil
 	}
-	if err := s.Subscriptions.UnsubscribeUPS(ctx, aet, uid); err != nil {
+	if err := s.subscriptions().UnsubscribeUPS(ctx, aet, uid); err != nil {
 		return 0, err
 	}
 	return StatusSuccess, nil
@@ -323,13 +369,13 @@ func (s *UPSService) Unsubscribe(ctx context.Context, aet, uid string) (uint16, 
 // SuspendGlobal ends aet's global subscriptions and keeps those it holds on
 // single steps (PS3.4 CC.2.3.3).
 func (s *UPSService) SuspendGlobal(ctx context.Context, aet string) (uint16, error) {
-	if s.Store == nil {
+	if s.store() == nil {
 		return StatusProcessingFailure, nil
 	}
-	if s.Subscriptions == nil {
+	if s.subscriptions() == nil {
 		return StatusUPSEventReportsNotSupported, nil
 	}
-	if err := s.Subscriptions.SuspendGlobalUPS(ctx, aet); err != nil {
+	if err := s.subscriptions().SuspendGlobalUPS(ctx, aet); err != nil {
 		return 0, err
 	}
 	return StatusSuccess, nil
@@ -349,20 +395,20 @@ func isUPSGlobalInstance(uid string) bool {
 // SCP and the performer disagreeing about the step, which is worse than a
 // missed notification.
 func (s *UPSService) notifySubscribers(ctx context.Context, step *UPSStep, event *UPSEvent) {
-	if s.Subscriptions == nil || s.Notifier == nil || event == nil {
+	if s.subscriptions() == nil || s.notifier() == nil || event == nil {
 		return
 	}
-	subs, err := s.Subscriptions.SubscribersOfUPS(ctx, step)
+	subs, err := s.subscriptions().SubscribersOfUPS(ctx, step)
 	if err != nil {
-		if s.OnEventReportError != nil {
-			s.OnEventReportError(ctx, nil, event, err)
+		if s.onEventReportError() != nil {
+			s.onEventReportError()(ctx, nil, event, err)
 		}
 		return
 	}
 	for _, sub := range subs {
-		if err := s.Notifier.ReportUPSEvent(ctx, sub.ReceivingAE, event); err != nil &&
-			s.OnEventReportError != nil {
-			s.OnEventReportError(ctx, sub, event, err)
+		if err := s.notifier().ReportUPSEvent(ctx, sub.ReceivingAE, event); err != nil &&
+			s.onEventReportError() != nil {
+			s.onEventReportError()(ctx, sub, event, err)
 		}
 	}
 }

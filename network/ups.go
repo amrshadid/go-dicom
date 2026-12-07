@@ -137,20 +137,16 @@ type UPSHandler struct {
 	OnEventReportError func(ctx context.Context, sub *UPSSubscription, event *UPSEvent, err error)
 }
 
-// service returns the service the handler serves: Service, or one built from
-// the handler's fields as they are now.
+// service returns the service the handler serves: Service, or one over the
+// handler's own fields.
 func (h *UPSHandler) service() *UPSService {
 	if h.Service != nil {
 		return h.Service
 	}
-	return &UPSService{
-		Store:              h.Store,
-		OnStateChange:      h.OnStateChange,
-		OnCancelRequested:  h.OnCancelRequested,
-		Subscriptions:      h.Subscriptions,
-		Notifier:           h.Notifier,
-		OnEventReportError: h.OnEventReportError,
-	}
+	// The fields are read when they are used, as they were before the
+	// service existed: a Notifier set after the server has started (it is
+	// often the server itself) is not read by every request.
+	return &UPSService{handler: h}
 }
 
 // HandleNCreate creates a procedure step.
@@ -207,7 +203,7 @@ func selectAttributes(ds *dataset.Dataset, list []tag.Tag) *dataset.Dataset {
 // subscribes, unsubscribes and suspends global subscriptions.
 func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*NActionResponse, error) {
 	svc := h.service()
-	if svc.Store == nil {
+	if svc.store() == nil {
 		return &NActionResponse{Status: StatusProcessingFailure}, nil
 	}
 
@@ -221,7 +217,7 @@ func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*N
 	case UPSActionRequestCancel:
 		status, err = svc.RequestCancel(ctx, req.RequestedSOPInstance, req.DataSet)
 	case UPSActionSubscribe, UPSActionUnsubscribe, UPSActionSuspendGlobal:
-		if svc.Subscriptions == nil {
+		if svc.subscriptions() == nil {
 			// Answered rather than accepted: a subscription this SCP never keeps
 			// would leave the requestor waiting for reports that cannot arrive.
 			return &NActionResponse{Status: StatusUPSEventReportsNotSupported}, nil
