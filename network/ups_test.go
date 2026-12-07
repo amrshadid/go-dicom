@@ -182,7 +182,10 @@ func TestUPSTransitions(t *testing.T) {
 	}
 }
 
-// TestUPSSetRequiresInProgressAndTheUID covers N-SET's two preconditions.
+// TestUPSSetRequiresInProgressAndTheUID covers N-SET's preconditions (PS3.4
+// CC.2.6.2, CC.2.6.3): a SCHEDULED step is set with no Transaction UID, and
+// one sent anyway is not refused; an IN PROGRESS step only with its own; a
+// COMPLETED or CANCELED step not at all.
 func TestUPSSetRequiresInProgressAndTheUID(t *testing.T) {
 	h, _ := newScheduledStep(t)
 	ctx := context.Background()
@@ -200,9 +203,12 @@ func TestUPSSetRequiresInProgressAndTheUID(t *testing.T) {
 		return resp.Status
 	}
 
-	// While SCHEDULED there is nothing to update yet.
-	if got := update(upsTxn); got != network.StatusUPSNotInProgress {
-		t.Errorf("N-SET on a scheduled step gave 0x%04X, want 0xC310", got)
+	// While SCHEDULED, without a Transaction UID, and leniently with one.
+	if got := update(""); got != network.StatusSuccess {
+		t.Errorf("N-SET on a scheduled step gave 0x%04X, want success", got)
+	}
+	if got := update(upsOtherTxn); got != network.StatusSuccess {
+		t.Errorf("N-SET on a scheduled step with a Transaction UID gave 0x%04X, want success", got)
 	}
 
 	if got := changeState(t, h, network.UPSInProgress, upsTxn); got != network.StatusSuccess {
@@ -384,4 +390,21 @@ func trimUPS(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// TestUPSCreateOnlyScheduled: the SCP accepts creation only in the SCHEDULED
+// state and fails any other with C309 (PS3.4 CC.2.5.3, Table CC.2.5-4); a
+// step claimed at once is created SCHEDULED and then claimed by N-ACTION.
+func TestUPSCreateOnlyScheduled(t *testing.T) {
+	h := &network.UPSHandler{Store: newMemoryUPSStore()}
+	for _, state := range []network.UPSState{network.UPSInProgress, network.UPSCompleted, network.UPSCanceled, "PENDING"} {
+		resp, err := h.HandleNCreate(context.Background(), &network.NCreateRequest{
+			AffectedSOPInstance: upsInstance, DataSet: upsDataSet(state, upsTxn)})
+		if err != nil || resp.Status != network.StatusUPSStateWasNotScheduled {
+			t.Errorf("created %s: %+v, %v; want 0xC309", state, resp, err)
+		}
+	}
+	if step, found, _ := h.Store.FindUPS(context.Background(), upsInstance); found {
+		t.Errorf("a refused creation stored %+v", step)
+	}
 }
