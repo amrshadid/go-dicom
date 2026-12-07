@@ -37,6 +37,7 @@ var (
 	tagSmallestPixel      = tag.New(0x0028, 0x0106)
 	tagLargestPixel       = tag.New(0x0028, 0x0107)
 	tagPixelPadding       = tag.New(0x0028, 0x0120)
+	tagPixelPaddingLimit  = tag.New(0x0028, 0x0121)
 	tagWindowCenter       = tag.New(0x0028, 0x1050)
 	tagWindowWidth        = tag.New(0x0028, 0x1051)
 	tagVOILUTFunction     = tag.New(0x0028, 0x1056)

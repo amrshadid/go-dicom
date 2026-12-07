@@ -194,7 +194,39 @@ func newEnhancer(frames []*dataset.Dataset, opts Options) (*enhancer, error) {
 	c.bits = int(b)
 	rep, _ := frames[0].Uint(tagPixelRepresent)
 	c.signed = rep == 1
+	if c.invert {
+		for i, r := range c.res {
+			if err := c.invertPadding(r); err != nil {
+				return nil, fmt.Errorf("multiframe: image %d: %w", i+1, err)
+			}
+		}
+	}
 	return c, nil
+}
+
+// invertPadding inverts Pixel Padding Value (0028,0120) and Pixel Padding
+// Range Limit (0028,0121) of an image whose samples are inverted from
+// MONOCHROME1: they are values of the stored samples (PS3.3 C.7.5.1.1.2), and
+// left as they were they would mark other samples than the padded ones.
+// Inverting both keeps each in its role, the Value the greater of the two for
+// MONOCHROME1 and the lesser for MONOCHROME2, as that section asks.
+func (c *enhancer) invertPadding(image *dataset.Dataset) error {
+	mask := uint32(1)<<uint(c.bits) - 1
+	for _, t := range []tag.Tag{tagPixelPadding, tagPixelPaddingLimit} {
+		e, ok := image.Get(t)
+		if !ok {
+			continue
+		}
+		b, ok := e.Bytes()
+		if !ok || len(b) != 2 {
+			return fmt.Errorf("%s %s holds %d bytes, not one 16-bit value", t, t.GetName(), len(b))
+		}
+		v := invertValue(uint32(b[0])|uint32(b[1])<<8, mask, c.signed)
+		if err := add(image, dataelem.NewDataElement(t, e.GetVR(), []byte{byte(v), byte(v >> 8)})); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *enhancer) convert() (*dataset.Dataset, error) {
