@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/waveforms"
 )
@@ -42,19 +43,6 @@ func signalRows(n int, rate float64) [][]string {
 		})
 	}
 	return rows
-}
-
-// dciodvfyPath finds David Clunie's verifier: GODICOM_DCIODVFY, or PATH.
-func dciodvfyPath(t testing.TB) string {
-	t.Helper()
-	if p := os.Getenv("GODICOM_DCIODVFY"); p != "" {
-		return p
-	}
-	p, err := exec.LookPath("dciodvfy")
-	if err != nil {
-		t.Skip("dciodvfy is not installed, and GODICOM_DCIODVFY is not set")
-	}
-	return p
 }
 
 // TestCreateWaveformReadBackByPydicom: an ECG and an audio instance made from
@@ -106,7 +94,7 @@ func TestCreateWaveformReadBackByPydicom(t *testing.T) {
 					}
 				}
 			}
-			text, _ := exec.Command(dciodvfyPath(t), out).CombinedOutput()
+			text, _ := exec.Command(outsidetools.Dciodvfy(t), out).CombinedOutput()
 			if strings.Contains(string(text), "Information Object Not found") {
 				// The dicom3tools snapshot has no definition of this IOD.
 				t.Logf("dciodvfy has no definition of %s", tc.iod)
