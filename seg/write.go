@@ -2,17 +2,16 @@ package seg
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/compress"
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
-	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/internal/planemap"
 	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/volume"
 )
@@ -28,19 +27,32 @@ var (
 	PurposeSourceImage = codes.Code{Value: "121322", SchemeDesignator: "DCM", Meaning: "Source image for image processing operation"}
 )
 
-// Plane is one plane of a mask: Rows*Columns values, row by row, for one frame
-// of one source image.
+// Plane is one plane of a mask: Rows*Columns values, row by row, lying on one
+// frame of a source image, or at a place given by Geometry.
 type Plane struct {
 	// Source is the data set the plane lies on, one of the sources given to
-	// New (found by its SOP Instance UID).
+	// New (found by its SOP Instance UID). Nil for a plane given by Geometry.
 	Source *dataset.Dataset
 	// Frame is the frame of Source the plane lies on, counted from 1; 0 is the
-	// only frame of an image of its own.
+	// only frame of an image of its own, and is refused for a source with
+	// several frames.
 	Frame int
-	// Mask is Rows*Columns bytes: 0 or 1 for a BINARY segmentation. Any other
-	// value is refused, not rounded, so that a mask of 0 and 255 is not taken
-	// for one of 0 and 1.
+	// Geometry places a plane that lies on no source image: its Image Position
+	// (Patient), Image Orientation (Patient), Pixel Spacing and size. It is
+	// used when Source is nil, and then every plane of the object has one, and
+	// the sources given to New are only the objects that give the patient, the
+	// study and the Frame of Reference the geometry is in. Such an object
+	// references no image.
+	Geometry *volume.Plane
+	// Mask is Rows*Columns bytes: 0 or 1 for a BINARY segmentation, and for
+	// the segment of a LABELMAP one, which is written as the segment's number.
+	// Any other value is refused, not rounded, so that a mask of 0 and 255 is
+	// not taken for one of 0 and 1. Nil for a FRACTIONAL segmentation.
 	Mask []byte
+	// Fractions is Rows*Columns values from 0 to 1 for a FRACTIONAL
+	// segmentation; each is written as round(value * MaxFractional). Nil for
+	// the other types.
+	Fractions []float64
 }
 
 // SegmentPlanes are the planes of one segment.
@@ -55,9 +67,13 @@ type SegmentPlanes struct {
 // SOPClassUID and Modality, and asks for the Frame of Reference of the sources.
 type WriteOptions struct {
 	derive.Options
-	// Type is what a pixel holds. Binary is the only type New writes in this
-	// version.
+	// Type is what a pixel holds: Binary, Fractional or LabelMap.
 	Type Type
+	// FractionalType is Probability or Occupancy; required for Fractional.
+	FractionalType FractionalType
+	// MaxFractional is Maximum Fractional Value (0062,000E), 1 to 255, for
+	// Fractional; 255 when zero.
+	MaxFractional int
 	// Segments describe the segments, in the order they are written. Every
 	// plane's Segment must be one of them.
 	Segments []Segment
@@ -84,29 +100,49 @@ var codeString = regexp.MustCompile(`^[A-Z0-9_ ]{1,16}$`)
 type entry struct {
 	given    int // index of the plane in the order the caller gave them
 	segment  *Segment
-	source   int // index in sources
+	source   int // index in sources; -1 for a plane given by its geometry
 	frame    int // counted from 0
 	mask     []byte
+	labels   []uint16 // a label map frame: the segment number of each pixel
 	geometry volume.Plane
 	distance float64 // along the normal
 	position int     // 1-based rank of the position among the frames' positions
 }
 
-// New writes a BINARY Segmentation of the planes given, each on a frame of a
-// source image: the objects the planes lie on are the sources, and the new
-// object joins their patient, study and frame of reference (see [derive.New]).
+// set tells whether any pixel of the frame is not zero.
+func (e *entry) set() bool {
+	if e.labels != nil {
+		for _, v := range e.labels {
+			if v != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	return anySet(e.mask)
+}
+
+// New writes a Segmentation of the planes given, each on a frame of a source
+// image, or at a place given by its geometry: the objects the planes lie on are
+// the sources, and the new object joins their patient, study and frame of
+// reference (see [derive.New]). Type says what a pixel holds.
 //
 // The mapping is explicit. A plane says which source frame it lies on, and the
 // order of the sources is not used for anything: the frames are written sorted
 // by segment, and within a segment by position along the stack (the normal of
-// the sources' orientation), whatever order the planes and sources came in. New
+// the sources' orientation), whatever order the planes and sources came in. A
+// LABELMAP has one frame for each position, with every segment in it. New
 // refuses, with a [*MappingError], what it would otherwise have to guess:
 //
 //   - no plane with a pixel set, unless KeepEmptyFrames;
 //   - a mask whose length is not Rows*Columns of its source, or that holds a
-//     value other than 0 and 1;
+//     value other than 0 and 1 (a fraction outside 0 to 1);
 //   - two planes for one source frame and segment;
-//   - a plane of a source that was not given, or of a frame it does not have;
+//   - in a LABELMAP, two segments with a pixel set at one pixel, which the
+//     error names;
+//   - a plane of a source that was not given, or of a frame it does not have,
+//     or no frame for a source with several;
+//   - planes some of which have a source and some a geometry;
 //   - sources of different patients, studies or frames of reference, of
 //     different sizes or pixel spacings, or one without Image Position
 //     (Patient), Image Orientation (Patient) or Pixel Spacing;
@@ -114,10 +150,20 @@ type entry struct {
 //     a segment that is not described.
 //
 // Sources whose orientations differ give a Plane Orientation (Patient) to each
-// frame instead of one to all.
+// frame instead of one to all. A source with several frames (an enhanced
+// image) is referenced by the frame the plane lies on.
 func New(sources []*dataset.Dataset, planes []SegmentPlanes, opts WriteOptions) (*dataset.Dataset, error) {
-	if opts.Type != Binary {
-		return nil, refuse(MapUnsupported, -1, "%s is not written by this version; only BINARY is", opts.Type)
+	switch opts.Type {
+	case Binary, LabelMap:
+	case Fractional:
+		if opts.FractionalType != Probability && opts.FractionalType != Occupancy {
+			return nil, refuse(MapBadValue, -1, "a FRACTIONAL segmentation needs a FractionalType, Probability or Occupancy")
+		}
+		if opts.MaxFractional < 0 || opts.MaxFractional > 255 {
+			return nil, refuse(MapBadValue, -1, "MaxFractional %d is not between 1 and 255", opts.MaxFractional)
+		}
+	default:
+		return nil, refuse(MapUnsupported, -1, "the segmentation type %s is not known", opts.Type)
 	}
 	switch opts.TransferSyntax {
 	case "", uid.ExplicitVRLittleEndian().String(), compress.DeflatedImageFrameCompression:
@@ -135,7 +181,7 @@ func New(sources []*dataset.Dataset, planes []SegmentPlanes, opts WriteOptions) 
 		return nil, err
 	}
 	if len(sources) == 0 {
-		return nil, refuse(MapUnknownSource, -1, "no source image: a plane lies on a source frame")
+		return nil, refuse(MapUnknownSource, -1, "no source: the patient, the study and the frame of reference come from the sources")
 	}
 	byUID := map[string]int{}
 	for i, src := range sources {
@@ -152,19 +198,36 @@ func New(sources []*dataset.Dataset, planes []SegmentPlanes, opts WriteOptions) 
 		byUID[u] = i
 	}
 
-	entries, err := collect(sources, byUID, segments, planes)
+	max := 0
+	if opts.Type == Fractional {
+		max = opts.MaxFractional
+		if max == 0 {
+			max = 255
+		}
+	}
+	entries, err := collect(sources, byUID, segments, planes, opts.Type, max)
 	if err != nil {
 		return nil, err
 	}
-	rows, columns := entries[0].geometry.Rows, entries[0].geometry.Columns
-	perFrameOrientation, err := sortEntries(entries, sources)
-	if err != nil {
+	explicit := entries[0].source < 0
+	for _, e := range entries {
+		if (e.source < 0) != explicit {
+			return nil, refuse(MapMixedSources, e.given, "some planes lie on a source and some are given by their geometry; an object has one kind")
+		}
+	}
+	if opts.Type == LabelMap {
+		entries, err = combineLabels(entries)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := arrange(entries); err != nil {
 		return nil, err
 	}
 	if !opts.KeepEmptyFrames {
 		kept := entries[:0]
 		for _, e := range entries {
-			if anySet(e.mask) {
+			if e.set() {
 				kept = append(kept, e)
 			}
 		}
@@ -173,10 +236,21 @@ func New(sources []*dataset.Dataset, planes []SegmentPlanes, opts WriteOptions) 
 	if len(entries) == 0 {
 		return nil, refuse(MapNoPlanes, -1, "no plane has a pixel set; an object with no frame is not valid (set KeepEmptyFrames to write the empty planes)")
 	}
-	rankPositions(entries)
+	perFrameOrientation, err := arrange(entries)
+	if err != nil {
+		return nil, err
+	}
+	if explicit {
+		if err := checkExplicitDuplicates(entries); err != nil {
+			return nil, err
+		}
+	}
 
 	o := opts.Options
 	o.SOPClassUID = SegmentationStorage
+	if opts.Type == LabelMap {
+		o.SOPClassUID = LabelMapSegmentationStorage
+	}
 	o.Modality = "SEG"
 	o.CopyFrameOfReference = true
 	ds, err := derive.New(sources, o)
@@ -187,14 +261,17 @@ func New(sources []*dataset.Dataset, planes []SegmentPlanes, opts WriteOptions) 
 		}
 		return nil, err
 	}
-	refs, err := derive.RefsOf(sources)
-	if err != nil {
-		return nil, err
+	if !explicit {
+		refs, err := derive.RefsOf(sources)
+		if err != nil {
+			return nil, err
+		}
+		if err := derive.AddCommonInstanceReference(ds, refs); err != nil {
+			return nil, err
+		}
 	}
-	if err := derive.AddCommonInstanceReference(ds, refs); err != nil {
-		return nil, err
-	}
-	b := &builder{ds: ds, sources: sources, opts: opts, rows: rows, columns: columns, entries: entries, segments: segments}
+	rows, columns := entries[0].geometry.Rows, entries[0].geometry.Columns
+	b := &builder{ds: ds, sources: sources, opts: opts, rows: rows, columns: columns, entries: entries, segments: segments, max: max, explicit: explicit}
 	if err := b.build(perFrameOrientation); err != nil {
 		return nil, err
 	}
@@ -244,8 +321,10 @@ func checkSegments(list []Segment) (map[int]*Segment, error) {
 	return byNumber, nil
 }
 
-// collect flattens the planes into entries and checks each against its source.
-func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]*Segment, planes []SegmentPlanes) ([]entry, error) {
+// collect flattens the planes into entries and checks each against its source
+// (or its own geometry) and the type. For a FRACTIONAL object the entries hold
+// the stored values, round(fraction * max).
+func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]*Segment, planes []SegmentPlanes, typ Type, max int) ([]entry, error) {
 	type key struct {
 		segment, source, frame int
 	}
@@ -260,40 +339,82 @@ func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]
 		for _, p := range sp.Planes {
 			idx := given
 			given++
-			if p.Source == nil {
-				return nil, refuse(MapUnknownSource, idx, "the plane names no source")
-			}
-			u := p.Source.TextOrEmpty(tagSOPInstance)
-			si, ok := byUID[u]
-			if !ok {
-				return nil, refuse(MapUnknownSource, idx, "the plane lies on %q, which is not among the sources", u)
-			}
-			frame := p.Frame
-			if frame == 0 {
-				frame = 1
-			}
-			plane, err := volume.PlaneOf(sources[si], frame-1)
-			if err != nil {
-				var e *volume.Error
-				if errors.As(err, &e) && strings.Contains(e.Detail, "does not exist") {
-					return nil, refuse(MapUnknownSource, idx, "source %s has no frame %d", u, frame)
+			var geometry volume.Plane
+			si, frame := -1, 1
+			what := "the plane's geometry"
+			switch {
+			case p.Source != nil && p.Geometry != nil:
+				return nil, refuse(MapBadValue, idx, "the plane has a source and a geometry; it has one or the other")
+			case p.Source != nil:
+				u := p.Source.TextOrEmpty(tagSOPInstance)
+				var ok bool
+				si, ok = byUID[u]
+				if !ok {
+					return nil, refuse(MapUnknownSource, idx, "the plane lies on %q, which is not among the sources", u)
 				}
-				return nil, refuse(MapMissingGeometry, idx, "source %s: %v", u, err)
-			}
-			if len(p.Mask) != plane.Rows*plane.Columns {
-				return nil, refuse(MapPlaneSize, idx, "the mask has %d values; source %s is %d by %d, which is %d", len(p.Mask), u, plane.Rows, plane.Columns, plane.Rows*plane.Columns)
-			}
-			for k, v := range p.Mask {
-				if v > 1 {
-					return nil, refuse(MapBadValue, idx, "the mask of a BINARY segmentation holds 0 and 1, and value %d is at pixel %d (row %d, column %d)", v, k, k/plane.Columns, k%plane.Columns)
+				frame = p.Frame
+				if frame == 0 {
+					if n := sources[si].Ints(tagNumberOfFrames); len(n) == 1 && n[0] > 1 {
+						return nil, refuse(MapUnknownSource, idx, "source %s has %d frames and the plane names none: set Frame", u, n[0])
+					}
+					frame = 1
 				}
+				var err error
+				geometry, err = volume.PlaneOf(sources[si], frame-1)
+				if err != nil {
+					var e *volume.Error
+					if errors.As(err, &e) && strings.Contains(e.Detail, "does not exist") {
+						return nil, refuse(MapUnknownSource, idx, "source %s has no frame %d", u, frame)
+					}
+					return nil, refuse(MapMissingGeometry, idx, "source %s: %v", u, err)
+				}
+				what = "source " + u
+			case p.Geometry != nil:
+				geometry = *p.Geometry
+				if err := checkGeometry(geometry); err != nil {
+					return nil, refuse(MapMissingGeometry, idx, "%v", err)
+				}
+			default:
+				return nil, refuse(MapUnknownSource, idx, "the plane names no source and has no geometry")
 			}
-			k := key{sp.Segment, si, frame}
-			if first, dup := seen[k]; dup {
-				return nil, refuse(MapDuplicate, idx, "segment %d already has plane %d on frame %d of %s", sp.Segment, first, frame, u)
+			cells := geometry.Rows * geometry.Columns
+			e := entry{given: idx, segment: seg, source: si, frame: frame - 1, geometry: geometry}
+			if typ == Fractional {
+				if p.Mask != nil {
+					return nil, refuse(MapBadValue, idx, "a FRACTIONAL segmentation takes Fractions, not a Mask")
+				}
+				if len(p.Fractions) != cells {
+					return nil, refuse(MapPlaneSize, idx, "the fractions are %d values; %s is %d by %d, which is %d", len(p.Fractions), what, geometry.Rows, geometry.Columns, cells)
+				}
+				e.mask = make([]byte, cells)
+				for k, v := range p.Fractions {
+					if !(v >= 0 && v <= 1) {
+						return nil, refuse(MapBadValue, idx, "fraction %v at pixel %d (row %d, column %d) is not between 0 and 1", v, k, k/geometry.Columns, k%geometry.Columns)
+					}
+					e.mask[k] = byte(math.Round(v * float64(max)))
+				}
+			} else {
+				if p.Fractions != nil {
+					return nil, refuse(MapBadValue, idx, "a %s segmentation takes a Mask, not Fractions", typ)
+				}
+				if len(p.Mask) != cells {
+					return nil, refuse(MapPlaneSize, idx, "the mask has %d values; %s is %d by %d, which is %d", len(p.Mask), what, geometry.Rows, geometry.Columns, cells)
+				}
+				for k, v := range p.Mask {
+					if v > 1 {
+						return nil, refuse(MapBadValue, idx, "the mask of a %s segmentation holds 0 and 1, and value %d is at pixel %d (row %d, column %d)", typ, v, k, k/geometry.Columns, k%geometry.Columns)
+					}
+				}
+				e.mask = p.Mask
 			}
-			seen[k] = idx
-			out = append(out, entry{given: idx, segment: seg, source: si, frame: frame - 1, mask: p.Mask, geometry: plane})
+			if si >= 0 {
+				k := key{sp.Segment, si, frame}
+				if first, dup := seen[k]; dup {
+					return nil, refuse(MapDuplicate, idx, "segment %d already has plane %d on frame %d of %s", sp.Segment, first, frame, what)
+				}
+				seen[k] = idx
+			}
+			out = append(out, e)
 		}
 	}
 	if len(out) == 0 {
@@ -302,63 +423,130 @@ func collect(sources []*dataset.Dataset, byUID map[string]int, segments map[int]
 	return out, nil
 }
 
-// sortEntries checks that the planes agree in size and spacing, puts them in
-// segment order and then position order along the normal, and says whether
-// their orientations differ, so that each frame has its own.
-func sortEntries(entries []entry, sources []*dataset.Dataset) (perFrame bool, err error) {
-	first := entries[0].geometry
-	for _, e := range entries[1:] {
-		g := e.geometry
-		if g.Rows != first.Rows || g.Columns != first.Columns {
-			return false, refuse(MapMixedSources, e.given, "the plane is %d by %d where plane %d is %d by %d", g.Rows, g.Columns, entries[0].given, first.Rows, first.Columns)
-		}
-		for k := range g.PixelSpacing {
-			if math.Abs(g.PixelSpacing[k]-first.PixelSpacing[k]) > 1e-6*first.PixelSpacing[k] {
-				return false, refuse(MapMixedSources, e.given, "Pixel Spacing %v where plane %d has %v", g.PixelSpacing, entries[0].given, first.PixelSpacing)
-			}
-		}
-		for k := range g.Orientation {
-			if math.Abs(g.Orientation[k]-first.Orientation[k]) > 1e-4 {
-				perFrame = true
-			}
+// checkGeometry checks a plane given by its geometry.
+func checkGeometry(g volume.Plane) error {
+	if g.Rows < 1 || g.Rows > 65535 || g.Columns < 1 || g.Columns > 65535 {
+		return fmt.Errorf("the geometry is %d by %d pixels; Rows and Columns are 1 to 65535", g.Rows, g.Columns)
+	}
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	for _, v := range g.Position {
+		if !finite(v) {
+			return errors.New("Image Position (Patient) is not finite")
 		}
 	}
-	row := [3]float64{first.Orientation[0], first.Orientation[1], first.Orientation[2]}
-	col := [3]float64{first.Orientation[3], first.Orientation[4], first.Orientation[5]}
-	normal := [3]float64{row[1]*col[2] - row[2]*col[1], row[2]*col[0] - row[0]*col[2], row[0]*col[1] - row[1]*col[0]}
-	if l := math.Sqrt(normal[0]*normal[0] + normal[1]*normal[1] + normal[2]*normal[2]); l < 0.5 {
-		return false, refuse(MapMissingGeometry, entries[0].given, "Image Orientation (Patient) %v is not two perpendicular directions", first.Orientation)
-	}
-	for i := range entries {
-		p := entries[i].geometry.Position
-		entries[i].distance = p[0]*normal[0] + p[1]*normal[1] + p[2]*normal[2]
-	}
-	sort.SliceStable(entries, func(a, b int) bool {
-		if entries[a].segment.Number != entries[b].segment.Number {
-			return entries[a].segment.Number < entries[b].segment.Number
+	for _, v := range g.Orientation {
+		if !finite(v) {
+			return errors.New("Image Orientation (Patient) is not finite")
 		}
-		return entries[a].distance < entries[b].distance
-	})
-	return perFrame, nil
+	}
+	if !(g.PixelSpacing[0] > 0 && g.PixelSpacing[1] > 0 && finite(g.PixelSpacing[0]) && finite(g.PixelSpacing[1])) {
+		return errors.New("Pixel Spacing must be positive")
+	}
+	return nil
 }
 
-// rankPositions numbers the positions the frames lie at, from 1, by distance
-// along the normal: two within a hundredth of a millimeter are one position.
-func rankPositions(entries []entry) {
-	var distances []float64
-	for _, e := range entries {
-		distances = append(distances, e.distance)
+// combineLabels makes the frames of a label map: the planes of all segments at
+// one place become one frame holding the number of the segment in each pixel.
+// Two segments with a pixel set at one pixel are refused, naming the pixel.
+func combineLabels(entries []entry) ([]entry, error) {
+	type key struct{ source, frame int }
+	index := map[key]int{}
+	var out []entry
+	find := func(e entry) int {
+		if e.source >= 0 {
+			if i, ok := index[key{e.source, e.frame}]; ok {
+				return i
+			}
+			return -1
+		}
+		for i := range out {
+			if out[i].source < 0 && planemap.Fits(e.geometry.Position, e.geometry.Orientation, out[i].geometry, 0, 0) {
+				return i
+			}
+		}
+		return -1
 	}
-	sort.Float64s(distances)
-	var unique []float64
-	for _, d := range distances {
-		if len(unique) == 0 || d-unique[len(unique)-1] > 0.01 {
-			unique = append(unique, d)
+	for _, e := range entries {
+		i := find(e)
+		if i < 0 {
+			i = len(out)
+			out = append(out, entry{given: e.given, source: e.source, frame: e.frame, geometry: e.geometry, labels: make([]uint16, len(e.mask))})
+			if e.source >= 0 {
+				index[key{e.source, e.frame}] = i
+			}
+		}
+		c := &out[i]
+		if len(c.labels) != len(e.mask) {
+			return nil, refuse(MapPlaneSize, e.given, "the plane has %d pixels where the plane at the same place has %d", len(e.mask), len(c.labels))
+		}
+		for k, v := range e.mask {
+			if v == 0 {
+				continue
+			}
+			if c.labels[k] != 0 {
+				cols := c.geometry.Columns
+				return nil, refuse(MapBadValue, e.given, "segments %d and %d both have pixel %d (row %d, column %d) set in plane %d; a label map holds one segment in a pixel", c.labels[k], e.segment.Number, k, k/cols, k%cols, c.given)
+			}
+			c.labels[k] = uint16(e.segment.Number)
 		}
 	}
-	for i := range entries {
-		entries[i].position = sort.Search(len(unique), func(k int) bool { return unique[k] >= entries[i].distance-0.01 }) + 1
+	return out, nil
+}
+
+// arrange puts the entries in segment order and then position order along the
+// normal and numbers the positions, by [planemap.Arrange], and says whether the
+// orientations differ, so that each frame has its own.
+func arrange(entries []entry) (perFrame bool, err error) {
+	items := make([]planemap.Item, len(entries))
+	for i, e := range entries {
+		group := 0
+		if e.segment != nil {
+			group = e.segment.Number
+		}
+		items[i] = planemap.Item{Group: group, Geometry: e.geometry}
 	}
+	layout, err := planemap.Arrange(items)
+	if err != nil {
+		var pe *planemap.Error
+		if errors.As(err, &pe) {
+			switch {
+			case pe.Item < 0:
+				return false, refuse(MapNoPlanes, -1, "%s", pe.Detail)
+			case pe.Item == 0:
+				return false, refuse(MapMissingGeometry, entries[0].given, "%s", pe.Detail)
+			}
+			return false, refuse(MapMixedSources, entries[pe.Item].given, "%s", pe.Detail)
+		}
+		return false, err
+	}
+	sorted := make([]entry, len(entries))
+	for i, at := range layout.Order {
+		e := entries[at]
+		e.distance = layout.Distance[at]
+		e.position = layout.Position[at]
+		sorted[i] = e
+	}
+	copy(entries, sorted)
+	return layout.PerFrameOrientation, nil
+}
+
+// checkExplicitDuplicates refuses two planes of one segment at one place: planes
+// given by their geometry have no source frame to tell them apart by.
+func checkExplicitDuplicates(entries []entry) error {
+	type key struct{ segment, position int }
+	seen := map[key]int{}
+	for _, e := range entries {
+		n := 0
+		if e.segment != nil {
+			n = e.segment.Number
+		}
+		k := key{n, e.position}
+		if first, dup := seen[k]; dup {
+			return refuse(MapDuplicate, e.given, "segment %d already has plane %d at this position", n, first)
+		}
+		seen[k] = e.given
+	}
+	return nil
 }
 
 func anySet(mask []byte) bool {
@@ -368,319 +556,4 @@ func anySet(mask []byte) bool {
 		}
 	}
 	return false
-}
-
-// builder makes the attributes of the Segmentation modules.
-type builder struct {
-	ds       *dataset.Dataset
-	sources  []*dataset.Dataset
-	opts     WriteOptions
-	rows     int
-	columns  int
-	entries  []entry
-	segments map[int]*Segment
-}
-
-func (b *builder) set(t tag.Tag, vr dataelem.VR, v any) error {
-	b.ds.Remove(t)
-	return b.ds.Add(dataelem.NewDataElement(t, vr, v))
-}
-
-func (b *builder) build(perFrameOrientation bool) error {
-	var err error
-	step := func(e error) {
-		if err == nil {
-			err = e
-		}
-	}
-	step(b.set(tag.New(0x0008, 0x0008), dataelem.CS, []string{"DERIVED", "PRIMARY"}))
-	n := b.opts.InstanceNumber
-	if n == 0 {
-		n = 1
-	}
-	step(b.set(tag.New(0x0020, 0x0013), dataelem.IS, n))
-	step(b.set(tag.New(0x0070, 0x0080), dataelem.CS, b.opts.ContentLabel))
-	step(b.set(tag.New(0x0070, 0x0081), dataelem.LO, b.opts.ContentDescription))
-	step(b.set(tag.New(0x0070, 0x0084), dataelem.PN, b.opts.ContentCreatorName))
-	step(b.set(tag.New(0x0028, 0x0002), dataelem.US, uint16(1)))
-	step(b.set(tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2"))
-	step(b.set(tag.New(0x0028, 0x0100), dataelem.US, uint16(1)))
-	step(b.set(tag.New(0x0028, 0x0101), dataelem.US, uint16(1)))
-	step(b.set(tag.New(0x0028, 0x0102), dataelem.US, uint16(0)))
-	step(b.set(tag.New(0x0028, 0x0103), dataelem.US, uint16(0)))
-	step(b.set(tag.New(0x0028, 0x2110), dataelem.CS, "00"))
-	step(b.set(tag.New(0x0028, 0x0010), dataelem.US, uint16(b.rows)))
-	step(b.set(tag.New(0x0028, 0x0011), dataelem.US, uint16(b.columns)))
-	step(b.set(tag.New(0x0028, 0x0008), dataelem.IS, len(b.entries)))
-	step(b.set(tagSegmentationType, dataelem.CS, Binary.String()))
-	step(b.set(tagSegmentsOverlap, dataelem.CS, b.overlap()))
-	if err != nil {
-		return err
-	}
-	items := make([]*dataset.Dataset, 0, len(b.opts.Segments))
-	for i := range b.opts.Segments {
-		item, e := segmentItem(&b.opts.Segments[i])
-		if e != nil {
-			return e
-		}
-		items = append(items, item)
-	}
-	step(b.ds.SetSequence(tagSegmentSequence, items...))
-
-	orgUID := b.newUID()
-	step(b.setDimensions(orgUID))
-	step(b.setGroups(perFrameOrientation))
-
-	planes := make([][]uint8, len(b.entries))
-	for i, e := range b.entries {
-		planes[i] = e.mask
-	}
-	packed := dataset.PackBits(planes, b.rows, b.columns)
-	if packed == nil {
-		return refuse(MapPlaneSize, -1, "the planes could not be packed as %d by %d frames", b.rows, b.columns)
-	}
-	if len(packed)%2 == 1 {
-		packed = append(packed, 0)
-	}
-	step(b.set(tag.New(0x7FE0, 0x0010), dataelem.OB, packed))
-	return err
-}
-
-func (b *builder) newUID() string {
-	if b.opts.UIDRoot == "" {
-		return uid.Generate()
-	}
-	u, err := uid.GenerateUnder(b.opts.UIDRoot)
-	if err != nil {
-		return uid.Generate()
-	}
-	return u
-}
-
-// overlap is Segments Overlap: YES when two segments have a pixel set on the
-// same source frame, NO when none do. It is computed from the masks, not
-// assumed.
-func (b *builder) overlap() string {
-	type key struct{ source, frame int }
-	bySource := map[key][]*entry{}
-	for i := range b.entries {
-		e := &b.entries[i]
-		k := key{e.source, e.frame}
-		bySource[k] = append(bySource[k], e)
-	}
-	for _, list := range bySource {
-		for i := 0; i < len(list); i++ {
-			for j := i + 1; j < len(list); j++ {
-				if list[i].segment.Number == list[j].segment.Number {
-					continue
-				}
-				for k := range list[i].mask {
-					if list[i].mask[k] != 0 && list[j].mask[k] != 0 {
-						return "YES"
-					}
-				}
-			}
-		}
-	}
-	return "NO"
-}
-
-// segmentItem is an item of the Segment Sequence (PS3.3 C.8.20.2, C.8.20.4).
-func segmentItem(s *Segment) (*dataset.Dataset, error) {
-	item := dataset.NewDataset()
-	add := func(t tag.Tag, vr dataelem.VR, v any) error { return item.Add(dataelem.NewDataElement(t, vr, v)) }
-	algorithm := s.Algorithm
-	if algorithm == "" {
-		algorithm = Manual
-	}
-	var err error
-	step := func(e error) {
-		if err == nil {
-			err = e
-		}
-	}
-	step(add(tagSegmentNumber, dataelem.US, uint16(s.Number)))
-	step(add(tagSegmentLabel, dataelem.LO, s.Label))
-	if s.Description != "" {
-		step(add(tagSegmentDescription, dataelem.ST, s.Description))
-	}
-	step(add(tagAlgorithmType, dataelem.CS, string(algorithm)))
-	if algorithm != Manual {
-		step(add(tagAlgorithmName, dataelem.LO, s.AlgorithmName))
-	}
-	step(item.SetSequence(tagSegmentCategory, dataset.CodeItem(s.Category)))
-	step(item.SetSequence(tagSegmentType, dataset.CodeItem(s.PropertyType)))
-	if len(s.Modifiers) > 0 {
-		step(item.SetSequence(tagTypeModifier, codeItems(s.Modifiers)...))
-	}
-	if s.AnatomicRegion != nil {
-		step(item.SetSequence(tagAnatomicRegion, dataset.CodeItem(*s.AnatomicRegion)))
-		if len(s.AnatomicModifiers) > 0 {
-			step(item.SetSequence(tagAnatomicModifier, codeItems(s.AnatomicModifiers)...))
-		}
-	}
-	if s.TrackingID != "" {
-		step(add(tagTrackingID, dataelem.UT, s.TrackingID))
-		step(add(tagTrackingUID, dataelem.UI, s.TrackingUID))
-	}
-	if s.AlgorithmID != nil {
-		a := dataset.NewDataset()
-		step(a.SetSequence(tagAlgorithmFamily, dataset.CodeItem(s.AlgorithmID.Family)))
-		step(a.Add(dataelem.NewDataElement(tagAlgorithmNameOf, dataelem.LO, s.AlgorithmID.Name)))
-		step(a.Add(dataelem.NewDataElement(tagAlgorithmVersion, dataelem.LO, s.AlgorithmID.Version)))
-		if s.AlgorithmID.Parameters != "" {
-			step(a.Add(dataelem.NewDataElement(tagAlgorithmParams, dataelem.LT, s.AlgorithmID.Parameters)))
-		}
-		if s.AlgorithmID.Source != "" {
-			step(a.Add(dataelem.NewDataElement(tagAlgorithmSource, dataelem.LO, s.AlgorithmID.Source)))
-		}
-		step(item.SetSequence(tagAlgorithmIDSequence, a))
-	}
-	if s.CIELab != nil {
-		step(add(tagCIELab, dataelem.US, s.CIELab[:]))
-	}
-	return item, err
-}
-
-func codeItems(list []codes.Code) []*dataset.Dataset {
-	out := make([]*dataset.Dataset, len(list))
-	for i, c := range list {
-		out[i] = dataset.CodeItem(c)
-	}
-	return out
-}
-
-// setDimensions writes the Multi-frame Dimension Module (PS3.3 C.7.6.17): the
-// organization, and two dimensions, the segment and the position.
-func (b *builder) setDimensions(orgUID string) error {
-	org := dataset.NewDataset()
-	if err := org.Add(dataelem.NewDataElement(tag.New(0x0020, 0x9164), dataelem.UI, orgUID)); err != nil {
-		return err
-	}
-	if err := b.ds.SetSequence(tag.New(0x0020, 0x9221), org); err != nil {
-		return err
-	}
-	if err := b.set(tagDimensionOrg, dataelem.CS, "3D"); err != nil {
-		return err
-	}
-	index := func(pointer, group tag.Tag, label string) (*dataset.Dataset, error) {
-		it := dataset.NewDataset()
-		for _, e := range []*dataelem.DataElement{
-			dataelem.NewDataElement(tag.New(0x0020, 0x9165), dataelem.AT, pointer),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9167), dataelem.AT, group),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9164), dataelem.UI, orgUID),
-			dataelem.NewDataElement(tag.New(0x0020, 0x9421), dataelem.LO, label),
-		} {
-			if err := it.Add(e); err != nil {
-				return nil, err
-			}
-		}
-		return it, nil
-	}
-	segment, err := index(tagReferencedSegment, tagSegmentIDSequence, "Segment Number")
-	if err != nil {
-		return err
-	}
-	position, err := index(tagImagePosition, tagPlanePosition, "Image Position (Patient)")
-	if err != nil {
-		return err
-	}
-	return b.ds.SetSequence(tag.New(0x0020, 0x9222), segment, position)
-}
-
-// setGroups writes the Shared and Per-Frame Functional Groups (PS3.3 C.7.6.16):
-// the Pixel Measures and, when every frame has one, the Plane Orientation in the
-// shared groups; the Frame Content, Plane Position, Derivation Image and Segment
-// Identification of each frame in its own.
-func (b *builder) setGroups(perFrameOrientation bool) error {
-	first := b.entries[0].geometry
-	measures := dataset.NewDataset()
-	if err := measures.Add(dataelem.NewDataElement(tagPixelSpacing, dataelem.DS, first.PixelSpacing[:])); err != nil {
-		return err
-	}
-	if thickness, ok := b.sources[b.entries[0].source].Text(tag.New(0x0018, 0x0050)); ok && thickness != "" {
-		if err := measures.Add(dataelem.NewDataElement(tag.New(0x0018, 0x0050), dataelem.DS, thickness)); err != nil {
-			return err
-		}
-	}
-	orientation := func(o [6]float64) (*dataset.Dataset, error) {
-		it := dataset.NewDataset()
-		return it, it.Add(dataelem.NewDataElement(tagImageOrient, dataelem.DS, o[:]))
-	}
-	sharedItem := dataset.NewDataset()
-	if err := sharedItem.Add(sequenceElement(tagPixelMeasures, measures)); err != nil {
-		return err
-	}
-	if !perFrameOrientation {
-		o, _ := orientation(first.Orientation)
-		if err := sharedItem.Add(sequenceElement(tagPlaneOrient, o)); err != nil {
-			return err
-		}
-	}
-	if err := b.ds.SetSequence(tagSharedGroups, sharedItem); err != nil {
-		return err
-	}
-
-	items := make([]*dataset.Dataset, len(b.entries))
-	for i, e := range b.entries {
-		item := dataset.NewDataset()
-		content := dataset.NewDataset()
-		if err := content.Add(dataelem.NewDataElement(tagDimensionIndex, dataelem.UL, []uint32{uint32(e.segment.Number), uint32(e.position)})); err != nil {
-			return err
-		}
-		position := dataset.NewDataset()
-		if err := position.Add(dataelem.NewDataElement(tagImagePosition, dataelem.DS, e.geometry.Position[:])); err != nil {
-			return err
-		}
-		src := b.sources[e.source]
-		ref := derive.InstanceRef{SOPClassUID: src.TextOrEmpty(tagSOPClass), SOPInstanceUID: src.TextOrEmpty(tagSOPInstance)}
-		if len(src.Items(tagPerFrameGroups)) > 0 {
-			ref.Frames = []int{e.frame + 1}
-		}
-		derivation := dataset.NewDataset()
-		sourceItem := derive.SourceImageItem(ref, PurposeSourceImage)
-		// The frame lies on the source's plane, pixel for pixel (PS3.3
-		// C.7.6.16.2.6): readers index by source frame only when this says so.
-		if err := sourceItem.Add(dataelem.NewDataElement(tagSpatialLocations, dataelem.CS, "YES")); err != nil {
-			return err
-		}
-		if err := derivation.SetSequence(tagSourceImages, sourceItem); err != nil {
-			return err
-		}
-		if err := derivation.SetSequence(tag.New(0x0008, 0x9215), dataset.CodeItem(DerivationSegmentation)); err != nil {
-			return err
-		}
-		id := dataset.NewDataset()
-		if err := id.Add(dataelem.NewDataElement(tagReferencedSegment, dataelem.US, uint16(e.segment.Number))); err != nil {
-			return err
-		}
-		for _, add := range []struct {
-			t    tag.Tag
-			item *dataset.Dataset
-		}{{tagFrameContent, content}, {tagPlanePosition, position}, {tagDerivation, derivation}, {tagSegmentIDSequence, id}} {
-			if err := item.Add(sequenceElement(add.t, add.item)); err != nil {
-				return err
-			}
-		}
-		if perFrameOrientation {
-			o, err := orientation(e.geometry.Orientation)
-			if err != nil {
-				return err
-			}
-			if err := item.Add(sequenceElement(tagPlaneOrient, o)); err != nil {
-				return err
-			}
-		}
-		items[i] = item
-	}
-	return b.ds.SetSequence(tagPerFrameGroups, items...)
-}
-
-// sequenceElement is a sequence element of one item, to add to the item of a
-// functional group sequence.
-func sequenceElement(t tag.Tag, item *dataset.Dataset) *dataelem.DataElement {
-	holder := dataset.NewDataset()
-	_ = holder.SetSequence(t, item)
-	e, _ := holder.Get(t)
-	return e
 }

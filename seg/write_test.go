@@ -216,7 +216,8 @@ func TestNewRefusesWhatItWouldHaveToGuess(t *testing.T) {
 		"no segment description":       {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Segments = nil }, seg.MapBadSegment},
 		"a segment with no type code":  {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Segments[0].PropertyType.Value = "" }, seg.MapBadSegment},
 		"an automatic segment unnamed": {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Segments[0].Algorithm = seg.Automatic }, seg.MapBadSegment},
-		"a type this writer does not":  {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Type = seg.Fractional }, seg.MapUnsupported},
+		"a type that is not known":     {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Type = seg.Type(9) }, seg.MapUnsupported},
+		"fractional without its type":  {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Type = seg.Fractional }, seg.MapBadValue},
 		"no content label":             {sources, one(plane(4)), func(o *seg.WriteOptions) { o.ContentLabel = "lower case" }, seg.MapBadValue},
 		"no series number":             {sources, one(plane(4)), func(o *seg.WriteOptions) { o.Series.Number = 0 }, seg.MapBadValue},
 	} {
