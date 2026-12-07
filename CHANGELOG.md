@@ -306,6 +306,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CleanDescriptorsTemplate`, `RetainDatesTemplate` and `RetainDeviceTemplate`
   are built from the table and hold the whole column. The Basic Profile,
   Clean Graphics and Retain Safe Private give the same output as before.
+- `anonymize`: the D code writes a non-empty value of the attribute's VR,
+  as PS3.15 E.1.1 asks, where it wrote an empty one for every VR but DA, TM,
+  DT and PN: 58 attributes of the Basic Profile (Institution Name, Structure
+  Set Label, RT Plan Label, the clinical trial identifiers, ...) now hold
+  `ANONYMIZED` or the VR's dummy, and a UID with D gets the new UID its
+  original maps to. `DummyValue(vr)` gives the value. An element that had no
+  value stays empty. Patient ID (Z/D, resolved to D) is `ANONYMIZED` in every
+  output, where it was empty in every output: either way, outputs of
+  different patients share one Patient ID.
 
 ### Fixed
 - An empty item (length 0) that ends a defined-length sequence is read as an

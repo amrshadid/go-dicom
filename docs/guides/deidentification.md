@@ -67,15 +67,15 @@ The actions, with the PS3.15 code each corresponds to:
 |---|---|---|
 | `ActionRemove` | X | Removes the element |
 | `ActionEmpty` | Z | Keeps the element with an empty value |
-| `ActionDummy` | D | A fixed value by VR: `19000101` for DA, `000000` for TM, `19000101000000` for DT, `ANONYMOUS` for PN, empty otherwise |
+| `ActionDummy` | D | A non-empty value of the VR from `DummyValue`: `ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and `19000101000000` for dates and times, `DEIDENTIFIED` for AE, `UNKNOWN` for CS, `0` for DS and IS, two zero bytes for OB, OW and UN; a UID gets the new UID its original maps to. An element with no value stays empty |
 | `ActionReplace` | | `ANONYMOUS` for Patient's Name, a random 12-character ID for Patient ID, `ANONYMIZED` otherwise |
 | `ActionClean` | C | Replaces the value with `CLEANED` |
 | `ActionUID` | U | A new `2.25.` UID, the same for the same original within one `Anonymizer` |
 | `ActionKeep` | K | Leaves it |
 
-On `CT_small.dcm`, for instance, Patient's Name, Patient ID, Patient's Sex,
-Study Date and Institution Name are emptied, Series and Content Date become
-`19000101`, Study Description and every private element are removed, and every
+On `CT_small.dcm`, for instance, Patient's Name, Patient's Sex and Study Date
+are emptied, Patient ID and Institution Name become `ANONYMIZED`, Series and
+Content Date become `19000101`, Study Description and every private element are removed, and every
 UID is replaced. Where the table gives a choice (`X/Z/D` and the like), the
 library resolves it; `BasicProfileTemplate()` shows the action chosen for each
 attribute.
