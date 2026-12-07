@@ -1,7 +1,6 @@
 package derive
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -79,30 +78,7 @@ func (c *copier) text(src *dataset.Dataset, e *dataelem.DataElement) (string, er
 		b, _ := e.Bytes()
 		return strings.TrimRight(string(b), " \x00"), nil
 	}
-	return decodeElement(c.ctx, e, src.GetCharacterSet())
-}
-
-// decodeElement is the text of a character string element under cs. A value
-// held as Go text is text already, and is not decoded again.
-func decodeElement(ctx context.Context, e *dataelem.DataElement, cs *charset.CharacterSet) (string, error) {
-	raw, ok := e.GetValue().([]byte)
-	if !ok {
-		s, _ := e.Text()
-		return strings.TrimRight(s, " \x00"), nil
-	}
-	encodings := []string{charset.DefaultEncoding}
-	if cs != nil {
-		encodings = cs.Encodings
-	}
-	delimiters := charset.DefaultTextDelimiters
-	if e.GetVR() == dataelem.PN {
-		delimiters = charset.PersonNameDelimiters
-	}
-	s, err := charset.DecodeBytesWithContext(ctx, raw, encodings, delimiters)
-	if err != nil {
-		return "", fmt.Errorf("the text cannot be decoded: %w", err)
-	}
-	return strings.TrimRight(s, " \x00"), nil
+	return e.DecodedText(c.ctx, src.GetCharacterSet())
 }
 
 // element copies an element of a source for the new object: as it is, or,
@@ -159,7 +135,7 @@ func (c *copier) transcode(cs *charset.CharacterSet, e *dataelem.DataElement) (*
 	if !dataelem.IsCharacterSetVR(e.GetVR()) {
 		return dataset.CloneElement(e), nil
 	}
-	s, err := decodeElement(c.ctx, e, cs)
+	s, err := e.DecodedText(c.ctx, cs)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", t, err)
 	}

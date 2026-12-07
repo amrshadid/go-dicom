@@ -1,6 +1,7 @@
 package anonymize
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -383,19 +384,8 @@ func encodings(cs *charset.CharacterSet) []string {
 // decodedText is the element's value decoded from cs, padding removed, and
 // whether it could be.
 func decodedText(elem *dataelem.DataElement, cs *charset.CharacterSet) (string, bool) {
-	raw, ok := elem.Bytes()
-	if !ok {
-		return "", false
-	}
-	delimiters := charset.DefaultTextDelimiters
-	if elem.GetVR() == dataelem.PN {
-		delimiters = charset.PersonNameDelimiters
-	}
-	s, err := charset.DecodeBytes(raw, encodings(cs), delimiters)
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(s, " \x00"), true
+	s, err := elem.DecodedText(context.Background(), cs)
+	return s, err == nil
 }
 
 // collected gathers known identifiers without repeats.
