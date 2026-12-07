@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -282,40 +281,15 @@ func storeFilesUnder(dir string) ([]storeFile, error) {
 	return files, err
 }
 
-// scanForStore reads a file's SOP class and transfer syntax. The meta header is
-// enough, and reading only that keeps a directory of large images cheap to plan;
-// a file without one is read whole, as the reader would to send it.
+// scanForStore reads a file's SOP class and transfer syntax, as
+// network.ContextOfFile reads them: from the meta header, or from the data
+// set of a file without one.
 func scanForStore(path string) (storeFile, error) {
-	f, err := os.Open(path)
+	c, err := network.ContextOfFile(path)
 	if err != nil {
 		return storeFile{}, err
 	}
-	r := filereader.NewDCMFileReader(filebase.NewFileReader(f))
-	if r.ReadPreamble() == nil && r.ReadDICMPrefix() == nil {
-		if meta, err := r.ReadFileMetaInfo(); err == nil &&
-			meta.MediaStorageSOPClassUID != "" && meta.TransferSyntaxUID != "" {
-			_ = f.Close()
-			return storeFile{path, meta.MediaStorageSOPClassUID, meta.TransferSyntaxUID}, nil
-		}
-	}
-	_ = f.Close()
-
-	f, err = os.Open(path)
-	if err != nil {
-		return storeFile{}, err
-	}
-	defer func() { _ = f.Close() }()
-	df, err := filereader.ReadDICOMFile(filebase.NewFileReader(f))
-	if err != nil {
-		return storeFile{}, err
-	}
-	ds := df.GetDataset()
-	class, _ := ds.GetTextValue(tag.New(0x0008, 0x0016))
-	class = strings.TrimRight(class, " \x00")
-	if class == "" {
-		return storeFile{}, fmt.Errorf("no SOP Class UID (0008,0016), so there is nothing to propose it as")
-	}
-	return storeFile{path, class, ds.TransferSyntaxUID()}, nil
+	return storeFile{path, c.SOPClassUID, c.TransferSyntaxUID}, nil
 }
 
 // maxContexts is how many presentation contexts one association can carry: IDs
@@ -340,9 +314,10 @@ type storeBatch struct {
 //
 // One context per SOP class and syntax, offering the file's own syntax and the
 // two uncompressed Little Endian ones, so an SCP that will not take the
-// compressed form can still take the instance decoded. A class held in two
-// syntaxes gets two contexts, and SCU.Store sends each file on the one matching
-// it. More than 128 contexts are split over several associations.
+// compressed form can still take the instance decoded: the contexts of
+// network.ContextsForFiles. A class held in two syntaxes gets two contexts, and
+// SCU.Store sends each file on the one matching it. More than 128 contexts are
+// split over several associations, with a warning.
 //
 // With jpeg, each class held uncompressed also gets a context offering JPEG
 // Baseline alone, so that whether the peer takes it is known before a file
@@ -376,9 +351,31 @@ func planStoreOffer(files []storeFile, offer string, offerFor func(storeFile) bo
 	}
 
 	var batches []storeBatch
+	if len(keys) > maxContexts {
+		fmt.Fprintf(os.Stderr, "Warning: the files need %d presentation contexts and an association carries %d; "+
+			"sending them over %d associations\n", len(keys), maxContexts, (len(keys)+maxContexts-1)/maxContexts)
+	}
 	for start := 0; start < len(keys); start += maxContexts {
 		end := min(start+maxContexts, len(keys))
 		var batch storeBatch
+		for _, k := range keys[start:end] {
+			batch.files = append(batch.files, byKey[k]...)
+		}
+		if offer == "" {
+			// Exactly what the files hold, as the library proposes it.
+			paths := make([]string, len(batch.files))
+			for i, f := range batch.files {
+				paths[i] = f.path
+			}
+			contexts, err := network.ContextsForFiles(paths, network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID)
+			if err == nil {
+				batch.contexts = contexts
+				batches = append(batches, batch)
+				continue
+			}
+			// A file changed since it was read: proposed from what was read.
+		}
+		batch.contexts = nil
 		for i, k := range keys[start:end] {
 			syntaxes := []string{k.syntax}
 			// A context with no file of its own is the offer, alone.
@@ -392,7 +389,6 @@ func planStoreOffer(files []storeFile, offer string, offerFor func(storeFile) bo
 				AbstractSyntax:   k.class,
 				TransferSyntaxes: syntaxes,
 			})
-			batch.files = append(batch.files, byKey[k]...)
 		}
 		batches = append(batches, batch)
 	}

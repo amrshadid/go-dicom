@@ -131,10 +131,26 @@ if network.IsWarning(status) {
 }
 ```
 
-On the command line, `storescu` reads each file's SOP class and transfer
-syntax first and proposes a context for each pair, in the file's own syntax
-and uncompressed, so a compressed file is sent as it is when the peer
-accepts that and decoded when it does not:
+In code, `network.ContextsForFiles` proposes exactly what a set of files
+needs: it reads each file's SOP class and transfer syntax from its meta
+header (`network.ContextOfFile`) and makes one context for each pair, in the
+file's own syntax and then the extra syntaxes given, so a private class, a
+retired one and a private syntax are proposed as the files hold them. More
+than 128 pairs is an error wrapping `network.ErrTooManyContexts`:
+
+```go
+contexts, err := network.ContextsForFiles(paths, network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID)
+if err != nil {
+	return err
+}
+if err := scu.Associate(ctx, contexts); err != nil {
+	return err
+}
+```
+
+On the command line, `storescu` does the same, in the file's own syntax and
+uncompressed, so a compressed file is sent as it is when the peer accepts
+that and decoded when it does not:
 
 ```console
 $ go-dicom storescu -aec STORESCP 127.0.0.1:41002 study/ct.dcm study/mr.dcm
