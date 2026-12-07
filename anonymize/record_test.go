@@ -142,17 +142,14 @@ func TestFileMetaGetsTheRemappedUID(t *testing.T) {
 // TestEveryCombinationRecordsItsOptions: PS3.15 E.1.1 records the profile and
 // every option applied, by their PS3.16 CID 7050 codes, and E.3.6 has
 // Longitudinal Temporal Information Modified (0028,0303) say what was done to
-// the dates: UNMODIFIED under Full Dates. The codes here are written out from
-// CID 7050, not taken from the engine.
+// the dates: UNMODIFIED under Full Dates, MODIFIED under Modified Dates. The
+// codes here are written out from CID 7050, not taken from the engine.
 func TestEveryCombinationRecordsItsOptions(t *testing.T) {
 	for _, o := range allOracleOptions() {
-		if o.dates == datesModified {
-			continue // refused until a date shifter can be given
-		}
 		want := map[string]bool{"113100": true}
 		for code, on := range map[string]bool{
 			"113103": o.cleanGraphics, "113104": o.cleanStructured, "113105": o.cleanDescriptors,
-			"113106": o.dates == datesFull, "113108": o.patientChars, "113109": o.device,
+			"113106": o.dates == datesFull, "113107": o.dates == datesModified, "113108": o.patientChars, "113109": o.device,
 			"113110": o.uids, "113111": o.safePrivate, "113112": o.institution,
 		} {
 			if on {
@@ -162,7 +159,7 @@ func TestEveryCombinationRecordsItsOptions(t *testing.T) {
 
 		ds := dataset.NewDataset()
 		withValue(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "Doe^John")
-		a, err := anonymize.New(anonymize.Config{Options: o.engineOptions()})
+		a, err := anonymize.New(o.engineConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,6 +196,9 @@ func TestEveryCombinationRecordsItsOptions(t *testing.T) {
 		ltim := stringValue(t, ds, tag.New(0x0028, 0x0303))
 		if o.dates == datesFull && ltim != "UNMODIFIED" {
 			t.Errorf("%v: Longitudinal Temporal Information Modified %q, want UNMODIFIED", o, ltim)
+		}
+		if o.dates == datesModified && ltim != "MODIFIED" {
+			t.Errorf("%v: Longitudinal Temporal Information Modified %q, want MODIFIED", o, ltim)
 		}
 		if o.dates == datesNone {
 			if _, ok := ds.Get(tag.New(0x0028, 0x0303)); ok {

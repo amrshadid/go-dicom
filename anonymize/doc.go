@@ -42,8 +42,9 @@
 //     institution, and the patient's characteristics (sex, age, size,
 //     weight and the rest of the column).
 //   - Dates selects Full Dates, which keeps every date and time of its
-//     column, or Modified Dates, which needs a date shifter this version
-//     has not, and is refused with [ErrNoDateShifter].
+//     column, or Modified Dates, which moves every date of its column by a
+//     number of days that [Config.Dates] gives (see Modified Dates below);
+//     without a shifter it is refused with [ErrNoDateShifter].
 //   - CleanDescriptors, CleanStructuredContent and CleanGraphics keep
 //     descriptive text, the content tree of a structured report, and
 //     graphics, cleaned. In this version descriptive text is replaced with
@@ -62,6 +63,54 @@
 // [RetainLongModifiedDatesProfile], [RetainPatientCharsProfile],
 // [RetainDeviceIdentProfile], [RetainInstitutionIdentityProfile],
 // [RetainUIDsProfile] and [RetainSafePrivateProfile].
+//
+// # Modified Dates
+//
+// The Retain Longitudinal Temporal Information with Modified Dates Option
+// (PS3.15 E.3.6) keeps the dates of its column of Table E.1-1, modified so
+// that "gross longitudinal temporal relationships" and "fine temporal
+// relationships" hold and the real dates are gone:
+//
+//	shifter, err := anonymize.KeyedDateShift(key, -3650, -365)
+//	...
+//	a, err := anonymize.New(anonymize.Config{
+//		Options: anonymize.Options{Dates: anonymize.DatesModified},
+//		Dates:   shifter,
+//	})
+//
+// The manner of modification, which E.3.6 asks a Conformance Statement to
+// describe:
+//
+//   - One shift per data set, a whole number of days that is never zero,
+//     given by a [DateShifter] from the original data set before anything
+//     in it is changed. [KeyedDateShift] gives every data set of a patient
+//     the same shift, in every run and process, from a secret key, and
+//     with [PreserveWeekday] only multiples of seven; [FixedDateShift]
+//     gives every data set the same one.
+//   - DA: the date is moved with the calendar, leap days counted. A value
+//     of a year or of a year and month (YYYY, YYYYMM) is moved from its
+//     first day and written back at its own precision. A range (A-B, -B,
+//     A-) has each end moved, and each value of several (VM > 1) is moved.
+//     A date in the ACR-NEMA form YYYY.MM.DD is moved and written YYYYMMDD.
+//   - DT: its date part is moved as a DA; the time, the fraction and the
+//     UTC offset (&ZZXX) are kept as they are.
+//   - TM, and Timezone Offset From UTC (0008,0201): kept. A whole-day shift
+//     moves no time of day, so every interval between two times, and a
+//     date and time pair that spans midnight (E.3.6 Note 3), is unchanged.
+//   - Frame Origin Timestamp (0034,0007), ten bytes of IEEE 1588 seconds
+//     and nanoseconds (PS3.3 C.7.6.27.1): moved by the shift's seconds.
+//   - Certified Timestamp (0400,0310): a signed token, which cannot be
+//     changed and signed again, takes the Basic Profile's action (removed).
+//   - A value that is not one of these forms, or that the shift would move
+//     out of the years 0000 to 9999, takes the Basic Profile's action: it
+//     may be free text, and is never kept.
+//
+// Nothing is shifted by less than a day: a lone time moved across midnight
+// would change its date against the others (E.3.6 Note 4). Dates inside
+// free text, in private attributes and in the pixels are not shifted; the
+// day of the week changes unless [PreserveWeekday] is given, and the season
+// moves with the shift. The data set records MODIFIED in Longitudinal
+// Temporal Information Modified (0028,0303); under Full Dates, UNMODIFIED.
 //
 // # Actions
 //

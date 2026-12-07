@@ -13,7 +13,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		a, err := anonymize.New(anonymize.Config{Options: o.engineOptions()})
+		a, err := anonymize.New(o.engineConfig())
 		if err != nil {
 			return nil, err
 		}
@@ -22,6 +22,16 @@ func init() {
 		}
 		return ds, nil
 	}
+}
+
+// engineConfig is the selection as the engine's Config. Modified Dates is
+// given a fixed shift, which moves every date the oracle's sentinel holds.
+func (o oracleOptions) engineConfig() anonymize.Config {
+	cfg := anonymize.Config{Options: o.engineOptions()}
+	if o.dates == datesModified {
+		cfg.Dates = anonymize.FixedDateShift(-400)
+	}
+	return cfg
 }
 
 // engineOptions is the selection as the engine's Options.

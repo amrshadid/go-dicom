@@ -316,9 +316,9 @@ func NormalizeTemporal(vr dataelem.VR, value string, toUpper bool) (string, bool
 
 	switch vr {
 	case dataelem.DA:
-		return padTemporal(stripDateSeparators(value), daFields, toUpper)
+		return padTemporal(StripDateSeparators(value), daFields, toUpper)
 	case dataelem.TM:
-		return padTemporal(stripTimeSeparators(value), tmFields, toUpper)
+		return padTemporal(StripTimeSeparators(value), tmFields, toUpper)
 	case dataelem.DT:
 		// A DT may carry a &ZZXX offset. It is dropped rather than applied: doing
 		// otherwise would make the comparison depend on a timezone the query did
@@ -327,7 +327,7 @@ func NormalizeTemporal(vr dataelem.VR, value string, toUpper bool) (string, bool
 		if i := strings.IndexAny(value, "+-"); i > 0 {
 			value = value[:i]
 		}
-		return padTemporal(stripTimeSeparators(value), dtFields, toUpper)
+		return padTemporal(StripTimeSeparators(value), dtFields, toUpper)
 	default:
 		return value, false
 	}
@@ -418,26 +418,29 @@ func padTemporal(value string, fields []temporalField, toUpper bool) (string, bo
 	return out.String(), true
 }
 
-// stripDateSeparators reads a date written YYYY.MM.DD, the form of ACR-NEMA
+// StripDateSeparators reads a date written YYYY.MM.DD, the form of ACR-NEMA
 // 300, as the YYYYMMDD that replaced it.
 //
 // PS3.5 Table 6.2-1 forbids writing the old form and notes that it may still
 // be read, and older equipment wrote it: such a study matched no date range
 // at all (#300). Only that exact shape is taken for it, so anything else with
 // a dot in it is still not a date.
-func stripDateSeparators(value string) string {
+//
+// Package anonymize reads the dates it shifts through it too.
+func StripDateSeparators(value string) string {
 	if len(value) != 10 || value[4] != '.' || value[7] != '.' {
 		return value
 	}
 	return value[:4] + value[5:7] + value[8:]
 }
 
-// stripTimeSeparators removes the colons a TM or DT may carry.
+// StripTimeSeparators removes the colons a TM or DT may carry.
 //
 // They are permitted by the ACR-NEMA versions of these VRs and still appear in
 // files from older equipment, so a stored "09:30:00" has to compare equal to a
-// queried "093000".
-func stripTimeSeparators(value string) string {
+// queried "093000". Package anonymize reads the times it keeps through it
+// too.
+func StripTimeSeparators(value string) string {
 	if !strings.Contains(value, ":") {
 		return value
 	}
