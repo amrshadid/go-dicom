@@ -128,14 +128,17 @@ func plainPixelDataUnderUnknownSyntax(elements []*DataElement, syntax string) bo
 	for _, e := range elements {
 		if e != nil && e.Tag == pixelDataTag {
 			return e.Items == nil && e.InFile == nil && e.Stream == nil && e.Source == nil &&
-				e.Length != undefinedLength && len(e.Value) > 0 && !bytes.HasPrefix(e.Value, itemTagLE)
+				e.Length != undefinedLength && len(e.Value) > 0 && !beginsWithItem(e.Value)
 		}
 	}
 	return false
 }
 
-// itemTagLE is the Item tag (FFFE,E000) as Pixel Data's fragments begin.
-var itemTagLE = []byte{0xFE, 0xFF, 0x00, 0xE0}
+// beginsWithItem reports whether value begins with the Item tag (FFFE,E000),
+// little endian, as Pixel Data's fragments do (PS3.5 A.4).
+func beginsWithItem(value []byte) bool {
+	return bytes.HasPrefix(value, tag.ItemTag.ToBytes(true))
+}
 
 // metaFor is the File Meta Information for ds when none is given: in the
 // syntax ds was read in when it is to be preserved.

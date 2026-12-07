@@ -582,7 +582,7 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	// An element given undefined length is delimited whatever it holds.
 	delimited := elem.Length == undefinedLength
 	if dfw.encapsulated && elem.Tag == pixelDataTag && !delimited &&
-		(!dfw.item || bytes.HasPrefix(elem.Value, itemTagLE)) {
+		(!dfw.item || beginsWithItem(elem.Value)) {
 		elem = &DataElement{
 			Tag:    elem.Tag,
 			VR:     elem.VR,
