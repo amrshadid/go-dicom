@@ -1868,7 +1868,12 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 		DataSet:             ds,
 	}
 
-	resp, err := handler.HandleNCreate(ctx, req)
+	// An Instance Availability Notification goes to a receiver parsed.
+	resp, typed := instanceAvailability(ctx, handler, req)
+	var err error
+	if !typed {
+		resp, err = handler.HandleNCreate(ctx, req)
+	}
 	status := StatusSuccess
 	var attrs *dataset.Dataset
 	var detail StatusDetail
@@ -1959,17 +1964,28 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 
 // servedByHandler adds to the default abstract syntaxes the SOP classes a
 // ready-made handler serves beyond them: Modality Performed Procedure Step
-// for an MPPSHandler, or a handler that embeds one. Only the defaults grow;
-// classes named in SCPConfig.AbstractSyntaxes are the caller's choice.
+// for an MPPSHandler, or a handler that embeds one, and Instance
+// Availability Notification for an InstanceAvailabilityReceiver. Only the
+// defaults grow; classes named in SCPConfig.AbstractSyntaxes are the
+// caller's choice.
 func servedByHandler(supported map[string]bool, handler Handler) map[string]bool {
-	if _, ok := handler.(interface{ servesMPPS() }); !ok || supported[ModalityPerformedProcedureStepUID] {
+	var served []string
+	if _, ok := handler.(interface{ servesMPPS() }); ok && !supported[ModalityPerformedProcedureStepUID] {
+		served = append(served, ModalityPerformedProcedureStepUID)
+	}
+	if _, ok := handler.(InstanceAvailabilityReceiver); ok && !supported[InstanceAvailabilityNotificationUID] {
+		served = append(served, InstanceAvailabilityNotificationUID)
+	}
+	if len(served) == 0 {
 		return supported
 	}
-	grown := make(map[string]bool, len(supported)+1)
+	grown := make(map[string]bool, len(supported)+len(served))
 	for syntax, ok := range supported {
 		grown[syntax] = ok
 	}
-	grown[ModalityPerformedProcedureStepUID] = true
+	for _, syntax := range served {
+		grown[syntax] = true
+	}
 	return grown
 }
 

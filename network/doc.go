@@ -125,7 +125,10 @@
 // ([RetiredStorageSOPClassUIDs]). SCPConfig.AcceptAbstractSyntax and
 // SCPConfig.AcceptTransferSyntax accept, for C-STORE alone, a class or a
 // syntax the lists do not hold, a private one included; [AcceptStorageLike]
-// is the ready-made rule for classes.
+// is the ready-made rule for classes. The defaults grow by Modality Performed
+// Procedure Step for an [MPPSHandler], and by Instance Availability
+// Notification for an [InstanceAvailabilityReceiver], which is given each
+// notification parsed; [SCU.NotifyInstanceAvailability] sends one.
 //
 // A [Server] from [StartServer] stops in one of two ways. [Server.Stop] cancels
 // the context every handler was given, cutting what is in flight.

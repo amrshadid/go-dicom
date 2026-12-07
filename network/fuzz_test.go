@@ -239,3 +239,34 @@ func FuzzRedactUserIdentity(f *testing.F) {
 		}
 	})
 }
+
+// FuzzParseInstanceAvailability exercises the reader of an Instance
+// Availability Notification, a data set a peer sends: whatever it accepts
+// is a notification BuildInstanceAvailability accepts, and builds back to
+// one that parses the same.
+func FuzzParseInstanceAvailability(f *testing.F) {
+	if ds, err := BuildInstanceAvailability(sampleAvailability()); err == nil {
+		if encoded, err := EncodeDataset(ds, ExplicitVRLittleEndianUID); err == nil {
+			f.Add(encoded)
+		}
+	}
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		ds, err := DecodeDataset(data, ExplicitVRLittleEndianUID)
+		if err != nil {
+			return
+		}
+		n, err := ParseInstanceAvailability(ds)
+		if err != nil {
+			return
+		}
+		built, err := BuildInstanceAvailability(n)
+		if err != nil {
+			t.Fatalf("parsed %+v, which does not build: %v", n, err)
+		}
+		again, err := ParseInstanceAvailability(built)
+		if err != nil || len(again.Series) != len(n.Series) || again.StudyInstanceUID != n.StudyInstanceUID {
+			t.Fatalf("%+v built and parsed is %+v, %v", n, again, err)
+		}
+	})
+}
