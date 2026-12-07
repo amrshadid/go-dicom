@@ -33,6 +33,7 @@ The command line's [`validate`](../cli/validate.md) is built on it.
 | [`Edition`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#Edition) | The edition of PS3.3 the tables come from. |
 | [`IODForSOPClass`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#IODForSOPClass), [`IOD`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#IOD) | The modules and their usage for a SOP class. |
 | [`LookupTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#LookupTable), [`Table`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#Table), [`Row`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#Row) | A module or macro table by label. |
+| [`ModuleAttributes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#ModuleAttributes), [`ModuleAttribute`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#ModuleAttribute) | The attributes a module table names at the top level, macros expanded, with their Types: what [derive](derive.md) carries between objects. |
 | [`AttributeType`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#AttributeType), [`Usage`](https://pkg.go.dev/github.com/amrshadid/go-dicom/validate#Usage) | Type 1, 1C, 2, 2C, 3; Mandatory, Conditional, User Option. |
 
 ## Example
