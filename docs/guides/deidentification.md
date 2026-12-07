@@ -160,6 +160,19 @@ Which code wins, for each attribute:
 4. The Basic Profile.
 5. An attribute the table does not list is kept.
 
+Where the table gives a choice (X/Z, X/D, X/Z/D, Z/D, X/Z/U*), the default
+takes the part that keeps the attribute, so the output stays valid for any
+IOD. `Config.Choices: anonymize.ChoicesByIOD` takes the first part the
+instance's IOD allows instead (PS3.15 E.1.1): an attribute the IOD does not
+have, or has as Type 3, is removed; Type 2 is emptied; Type 1 gets a dummy
+or a new UID. The Type comes from the same PS3.3 tables `validate` uses
+(`validate.LookupAttributeType`), the strictest where several modules name
+the attribute, and an unknown SOP class or an attribute inside a sequence
+the tables do not describe falls back to the default. On pydicom's test
+files it removes about one attribute in ten more, with no new validation
+error. `Explain` reports the default; `ExplainIn(ds, tag)` reports what
+the data set would get.
+
 A sequence an option keeps or cleans keeps its items, and the attributes
 inside are de-identified with the same options. `Explain(tag)` reports the
 code applied, the column it came from and the action:

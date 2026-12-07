@@ -240,6 +240,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   regions...)` fills regions of an overlay and keeps it;
   `Config.OverlayDetector` searches the overlays no one cleaned;
   `ErrNoOverlay`.
+- `anonymize.Config.Choices` with `ChoicesByIOD` resolves the choice codes
+  of Table E.1-1 by the Type of the attribute in the instance's IOD (PS3.15
+  E.1.1): not in the IOD or Type 3 removed, Type 2 emptied, Type 1 a dummy
+  or new UID; `ChoicesKeepAttribute`, the zero value, is the old output.
+  `Anonymizer.ExplainIn(ds, tag)`. `validate.LookupAttributeType(sopClass,
+  path)` gives the Type of an attribute at a path in an IOD. A program
+  using `anonymize` now links the IOD tables.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
