@@ -497,7 +497,7 @@ func (ds *Dataset) GetPixelStatisticsSampled(sampleRate float64) (*pixels.Statis
 func parsePixelData1Bit(data []byte, info *PixelDataInfo) ([][][]uint8, error) {
 	perFrame := info.Rows * info.Columns * info.SamplesPerPixel
 	total := perFrame * info.NumberOfFrames
-	need := (total + 7) / 8
+	need := total/8 + min(total%8, 1) // (total + 7) / 8 wraps when total is near MaxInt
 	if len(data) < need {
 		return nil, fmt.Errorf("pixel data holds %d bytes, need %d for %d frames of %dx%d single-bit samples",
 			len(data), need, info.NumberOfFrames, info.Rows, info.Columns)
