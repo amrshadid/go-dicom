@@ -188,6 +188,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   appended. `DatesModified` is accepted by `New` and `Explain`, and
   `Anonymize` returns `ErrNoDateShifter` for it, without changing anything,
   until a date shifter can be given.
+- `Anonymizer.SetPrivateAction(group, creator, element, action)` keeps,
+  removes or changes a private attribute named by its creator, in whichever
+  block the file reserved for it (PS3.5 7.8.1); a kept element keeps its
+  Private Creator element.
+- `Dataset.PrivateCreators` returns a data set's private creators by the tag
+  of their creator elements; `Dataset.ClearPixelBits` sets bits of native
+  Pixel Data to zero, also for pixels left in the file.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
   `retain-dates`.
@@ -319,6 +326,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Dates, `Anonymize` writes Longitudinal Temporal Information Modified
   (0028,0303) as UNMODIFIED (PS3.15 E.3.6); without a date option it writes
   nothing there, as before.
+- `anonymize`: when Overlay Data of an overlay group (6000 to 601E) is
+  removed, the whole group goes with it, where the rest of the Overlay Plane
+  module was kept and the file failed validation for its missing Type 1
+  attributes. An overlay embedded in unused high bits of native Pixel Data
+  has its bit set to zero. `Explain` reports such an attribute with its
+  group's Overlay Data row.
+- `anonymize`: an action set with `SetCustomAction` on a private tag is
+  honored under every option; every private element was removed regardless,
+  so a private attribute the caller kept was lost.
+- `Dataset.PrivateBlock` finds a creator written with or without padding,
+  and writes a new creator padded to an even length.
 
 ### Fixed
 - An empty item (length 0) that ends a defined-length sequence is read as an

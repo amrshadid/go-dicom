@@ -51,10 +51,13 @@ What `Anonymize` does, in order:
    depth of 64, and applies the action Table E.1-1 gives it. A sequence marked
    for removal is removed; one marked to be emptied loses its items.
 3. **Curve and overlay data**, which the table names by a range of groups, are
-   removed: every element of a curve group (50xx), and Overlay Data and
-   Overlay Comments (60xx,3000 and 60xx,4000).
-4. **Removes every private element**, except under the Retain Safe Private
-   option.
+   removed: every element of a curve group (50xx), and every element of an
+   overlay group (6000 to 601E) whose Overlay Data goes. An overlay embedded
+   in the high bits of native Pixel Data (Overlay Bit Position at or above
+   Bits Stored, no Overlay Data) has that bit set to zero in every sample,
+   also when the pixels are left in the file.
+4. **Removes every private element**, except those Retain Safe Private keeps
+   and those you keep with `SetPrivateAction` or `SetCustomAction`.
 5. **Records the method**: Patient Identity Removed (0012,0062) YES,
    De-identification Method (0012,0063) and its code sequence (0012,0064).
 
@@ -167,6 +170,18 @@ if err := a.Anonymize(ds); err != nil {
 ```
 
 A custom action applies to the tag wherever it is, in sequence items too.
+
+A private attribute's tag depends on the block its creator reserved in that
+file (PS3.5 7.8.1), so `SetCustomAction` on a private tag names one block.
+`SetPrivateAction` names the attribute as Table E.3.10-1 does, by group,
+creator and element, and applies in whichever block the creator sits:
+
+```go
+a.SetPrivateAction(0x0029, "SIEMENS CSA HEADER", 0x08, anonymize.ActionKeep)
+```
+
+A kept private element keeps its Private Creator element. A removal set
+this way removes an attribute even when Retain Safe Private would keep it.
 
 ### Templates
 
@@ -382,9 +397,10 @@ What is **not** removed:
 - **Attributes Table E.1-1 does not name**, which are kept.
 - **File names**. `anonymize` keeps them, so a name that identifies the
   patient still does.
-- **Overlay Data is removed, not inspected**, and the other attributes of an
-  overlay group are kept. An encapsulated image's JPEG segments stay unless
-  you remove them.
+- **Overlay Data is removed, not inspected**, with the rest of its group.
+  Overlay bits a file does not declare, and overlays in compressed Pixel
+  Data, are not found. An encapsulated image's JPEG segments stay unless you
+  remove them.
 - **The SOP Instance UID in a file meta group you build yourself**: call
   `AnonymizeFileMeta` or `RemapUID`.
 
