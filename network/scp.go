@@ -521,6 +521,13 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
 		return
 	}
+	// Who the caller is, once it is admitted and before what it may
+	// negotiate is narrowed, so that narrowing can go by the user.
+	identity, r := s.verifyIdentity(ctx, transport, rq)
+	if r != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
+		return
+	}
 
 	s.mu.RLock()
 	supportedAS := s.supportedAbstractSyntaxes
@@ -540,7 +547,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	// Which classes this caller may negotiate, when that is decided per
 	// caller. What is not allowed is rejected context by context below.
-	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, supportedAS)
+	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, identity, supportedAS)
 	if rejection != nil {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
@@ -558,6 +565,8 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
 	assoc.storageOnly = storageOnly
 	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
+	assoc.userIdentity = identity
+	assoc.userIdentityAnswer = identityResponse(rq, identity)
 	assoc.mu.Unlock()
 
 	// Accept association
@@ -587,6 +596,7 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		AcceptedContexts:           assoc.AcceptedContexts(),
 		PeerImplementationClassUID: rq.UserInformation.ImplementationClassUID,
 		PeerImplementationVersion:  rq.UserInformation.ImplementationVersion,
+		Identity:                   assoc.verifiedIdentity(),
 	}
 	ctx = ContextWithAssociationInfo(ctx, info)
 	// A storage commitment report still unanswered is not answered now.

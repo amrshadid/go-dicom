@@ -48,6 +48,7 @@ what you serve, use a ready-made handler, or route services to several with
 |---|---|
 | [`NewSCU`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewSCU), [`SCUConfig`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCUConfig) | A client: AE titles, address, timeouts, TLS, what it accepts for C-GET. |
 | [`SCU.Associate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.Associate), [`SCU.Release`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.Release) | Open and close an association; nil contexts proposes the defaults. |
+| [`UsernameIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UsernameIdentity), [`PasswordIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#PasswordIdentity), [`JWTIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#JWTIdentity), [`Association.UserIdentityResponse`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#Association.UserIdentityResponse) | Present a user identity and read the peer's confirmation. |
 | [`ContextsForFiles`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#ContextsForFiles), [`ContextOfFile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#ContextOfFile) | Propose exactly the contexts a set of files needs, private and retired classes included. |
 | [`SCU.Echo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.Echo), [`SCU.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.Store), [`SCU.StoreWithResponse`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.StoreWithResponse), [`SCU.StoreStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCU.StoreStream) | Verification and storage, from a data set or a stream. A warning status is not an error; a failure is a `*DIMSEError` with the status. |
 | [`IsTransportError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#IsTransportError), [`CategorizeStatus`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#CategorizeStatus) | Tell a peer's refusal from no answer at all; the status class of PS3.7 Annex C. |
@@ -57,6 +58,7 @@ what you serve, use a ready-made handler, or route services to several with
 | [`NewSCP`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewSCP), [`SCP`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCP) | The same, blocking in `ListenAndServe`. |
 | [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#Handler), [`BaseHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#BaseHandler) | One method per DIMSE service; the base answers C-ECHO and refuses the rest. |
 | [`StorageHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#StorageHandler), [`EchoHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#EchoHandler) | C-STORE and C-ECHO from a function. |
+| [`SCPConfig.VerifyIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCPConfig), [`UsernamePasswordVerifier`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UsernamePasswordVerifier), [`JWTVerifier`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#JWTVerifier), [`VerifiedIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#VerifiedIdentity) | Verify the caller's user identity; handlers see it in `AssociationInfo.Identity`. |
 | [`SCPConfig.AcceptAbstractSyntax`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#SCPConfig), [`AcceptStorageLike`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#AcceptStorageLike), [`RetiredStorageSOPClassUIDs`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#RetiredStorageSOPClassUIDs) | Accept, for C-STORE alone, a class or transfer syntax the SCP does not list; the retired storage classes, accepted by default. |
 | [`QueryRetrieveHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#QueryRetrieveHandler), [`WorklistHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#WorklistHandler) | C-FIND, C-MOVE, C-GET, and Modality Worklist. |
 | [`CompositeHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#CompositeHandler) | Route each service to its own handler. |
@@ -156,7 +158,8 @@ prints `C-ECHO ok`, the SCP's line and `C-STORE ok`.
 > [!CAUTION]
 > DICOM over TCP is unauthenticated and unencrypted. A called AE title is a
 > name, not a password. On a reachable network use TLS with client
-> certificates or `SCPConfig.Admit`, and set `SCPConfig.MaxAssociations`.
+> certificates, `SCPConfig.Admit` or `SCPConfig.VerifyIdentity`, and set
+> `SCPConfig.MaxAssociations`.
 
 ## See also
 

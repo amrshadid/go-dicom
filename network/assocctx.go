@@ -41,6 +41,12 @@ type AssociationInfo struct {
 	// PeerImplementationVersion is the implementation version name reported
 	// by the remote peer in the A-ASSOCIATE-RQ.
 	PeerImplementationVersion string
+
+	// Identity is who SCPConfig.VerifyIdentity found the caller to be, from
+	// its User Identity item (PS3.7 D.3.3.7); nil when the SCP verifies no
+	// identity or let the caller in without one. It is per association, as
+	// DICOM defines it, not per message.
+	Identity *VerifiedIdentity
 }
 
 type assocCtxKey struct{}

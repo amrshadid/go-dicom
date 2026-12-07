@@ -221,6 +221,21 @@
 // checking the called AE title itself unless SCPConfig.AcceptAnyCalledAE is
 // set.
 //
+// SCPConfig.VerifyIdentity verifies the caller's User Identity item (PS3.7
+// D.3.3.7) once Admit has admitted it: UsernamePasswordVerifier checks a user
+// name and password, JWTVerifier a JSON Web Token signed with HS256, RS256 or
+// ES256, and a function of your own a Kerberos ticket or a SAML assertion. An
+// identity refused is an A-ASSOCIATE-RJ, permanent, service user, no reason
+// given; one verified reaches NarrowAbstractSyntaxes and every handler, in
+// AssociationInfo.Identity, and is confirmed to a caller that asked for a
+// positive response. SCPConfig.RequireIdentity refuses a caller without one.
+// An SCU presents one with UsernameIdentity, PasswordIdentity, JWTIdentity,
+// SAMLIdentity or KerberosIdentity in SCUConfig.ExtendedNegotiation, warns
+// once when it goes over a connection without TLS, and reads the peer's
+// confirmation with Association.UserIdentityResponse. Events carry the item
+// with its fields zeroed, in the PDU's bytes and decoded, so neither a log of
+// events nor the command line's -events holds the credential.
+//
 // A panic in a handler ends the association it happened on, with an A-ABORT
 // and its stack in the log, and nothing else: the server and its other
 // associations go on. A panic in an event handler is logged and passed over.

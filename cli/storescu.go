@@ -18,9 +18,11 @@ import (
 
 // StoreSCUCommand implements the storescu CLI command.
 type StoreSCUCommand struct {
-	tls       tlsFlags
-	events    eventsFlag
-	tlsConfig *network.TLSConfig
+	tls          tlsFlags
+	identity     identityFlags
+	events       eventsFlag
+	tlsConfig    *network.TLSConfig
+	userIdentity *network.UserIdentityNegotiation
 	// eventLog is where each association reports, nil with no -events.
 	eventLog  *network.EventManager
 	callingAE string
@@ -46,6 +48,7 @@ func (c *StoreSCUCommand) Description() string { return "DICOM Store SCU (send f
 
 func (c *StoreSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "STORESCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -71,6 +74,9 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 	}
 	tlsCfg, err := c.tls.config()
 	if err != nil {
+		return err
+	}
+	if c.userIdentity, err = c.identity.negotiation(); err != nil {
 		return err
 	}
 	events, closeEvents, err := c.events.open()
@@ -148,11 +154,12 @@ func (c *StoreSCUCommand) Execute(args []string) error {
 // sendBatch sends one batch of files over its own association.
 func (c *StoreSCUCommand) sendBatch(ctx context.Context, address string, batch storeBatch) (sent, failed int) {
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       c.tlsConfig,
-		Events:    c.eventLog,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: extendedNegotiation(c.userIdentity),
+		TLS:                 c.tlsConfig,
+		Events:              c.eventLog,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -160,6 +167,11 @@ func (c *StoreSCUCommand) sendBatch(ctx context.Context, address string, batch s
 
 	fmt.Printf("Requesting Association with %s (AE: %s)\n", address, c.calledAE)
 	if err := scu.Associate(ctx, batch.contexts); err != nil {
+		fmt.Fprintf(os.Stderr, "Association failed: %v\n", err)
+		return 0, len(batch.files)
+	}
+	if err := checkIdentityResponse(c.userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
 		fmt.Fprintf(os.Stderr, "Association failed: %v\n", err)
 		return 0, len(batch.files)
 	}

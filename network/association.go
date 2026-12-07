@@ -97,6 +97,11 @@ type Association struct {
 	// (AcceptAsStorage); any other request on their contexts is answered
 	// 0211H.
 	storageOnly map[string]bool
+	// userIdentity is who SCPConfig.VerifyIdentity found the caller to be,
+	// and userIdentityAnswer the User Identity sub-item the A-ASSOCIATE-AC
+	// carries for it; both nil on an SCU and for a caller let in without one.
+	userIdentity       *VerifiedIdentity
+	userIdentityAnswer *UserIdentityResponse
 	// agreedExtended is the service-class application information agreed
 	// for each SOP class: answered by this acceptor, or by the acceptor to a
 	// sub-item this requestor proposed.
@@ -528,6 +533,7 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	// Negotiate presentation contexts
 	a.mu.RLock()
 	acceptSyntax := a.acceptSyntax
+	identityAnswer := a.userIdentityAnswer
 	a.mu.RUnlock()
 	results := negotiateContexts(rq.PresentationContexts, supportedAbstractSyntaxes, supportedTransferSyntaxes, acceptSyntax)
 	reportRefusedContexts(rq, results, a.logger.orDefault())
@@ -544,6 +550,7 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		MaxPDULength:           maxPDUSize,
 		ImplementationClassUID: classUID,
 		ImplementationVersion:  version,
+		UserIdentityResponse:   identityAnswer,
 	}
 
 	// Acknowledge extended negotiation the peer proposed. Role selection must be
@@ -1127,4 +1134,12 @@ func wholeMessage(ctx context.Context) context.Context {
 	ctx = context.WithoutCancel(ctx)
 	ctx = context.WithValue(ctx, idleInterruptKey{}, nil)
 	return context.WithValue(ctx, noReadTimeoutKey{}, nil)
+}
+
+// verifiedIdentity is who SCPConfig.VerifyIdentity found the caller of an
+// accepted association to be, or nil.
+func (a *Association) verifiedIdentity() *VerifiedIdentity {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.userIdentity
 }

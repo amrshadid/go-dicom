@@ -140,6 +140,8 @@ resolution.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Exit status is 0 when every file was stored, 1 when any failed
   (`Error: 1 file(s) failed to send`). A file that cannot be read counts as
   failed; a directory given as an argument is one of them.

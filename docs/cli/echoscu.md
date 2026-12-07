@@ -74,6 +74,20 @@ than the host.
 > `-tls-insecure` skips verifying the server's certificate, so anyone on the
 > path can pose as the peer. Use it only for testing.
 
+### As a user
+
+```bash
+go-dicom echoscu -aec ARCHIVE -tls -tls-ca ca.crt -user alice -password "$PW" -pos-response pacs:2762
+```
+
+`-user` and `-password` present a user name and password (User Identity
+Negotiation, PS3.7 D.3.3.7), `-jwt` a JSON Web Token instead.
+`-pos-response` asks the peer to confirm the identity and fails the
+association when it does not. A wrong password is refused with
+`result=1, source=1, reason=1`. Without `-tls` the password crosses the
+network in clear, and a warning says so. Every command that associates takes
+these four options.
+
 ### Record the association
 
 ```bash

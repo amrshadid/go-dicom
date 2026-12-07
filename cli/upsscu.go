@@ -30,6 +30,7 @@ import (
 // them, and with -port on associations the SCP opens to it as well.
 type UPSSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -68,6 +69,7 @@ func (c *UPSSCUCommand) Description() string {
 
 func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "UPSSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -177,6 +179,10 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
+	userIdentity, err := c.identity.negotiation()
+	if err != nil {
+		return err
+	}
 	if fs.NArg() < 1 {
 		return errors.New("usage: upsscu [options] -create|-query|-get UID|-claim UID|-set UID|-complete UID|-cancel UID|-request-cancel UID|-watch UID|global host:port")
 	}
@@ -196,7 +202,8 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 	defer closeEvents()
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
-		TLS: tlsCfg, Events: events, CallingAE: c.callingAE, CalledAE: c.calledAE, Address: address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg, Events: events, CallingAE: c.callingAE, CalledAE: c.calledAE, Address: address,
 		Network:    network.NetworkConfig{NetworkTimeout: time.Duration(c.timeout) * time.Second},
 		OnUPSEvent: c.printEvent,
 	})
@@ -222,6 +229,10 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 		ID: 1, AbstractSyntax: sopClass, TransferSyntaxes: network.DefaultTransferSyntaxes(),
 	}}); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 	if c.verbose && ds != nil {

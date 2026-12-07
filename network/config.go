@@ -376,6 +376,32 @@ type SCPConfig struct {
 	// associations and must be safe for concurrent use.
 	AnswerSOPClassExtended func(sopClassUID string, proposed []byte) (agreed []byte, ok bool)
 
+	// VerifyIdentity, when set, verifies the User Identity item of a request
+	// Admit has admitted (PS3.7 D.3.3.7), before NarrowAbstractSyntaxes, so
+	// that narrowing can go by the user. It is asked only for a request that
+	// carries the item. The identity it returns reaches NarrowAbstractSyntaxes
+	// in AssociationRequest.Identity and every handler in
+	// AssociationInfo.Identity, and when the caller asked for a positive
+	// response the A-ASSOCIATE-AC carries one: empty for a user name, with or
+	// without a password, and its ServerResponse for the other types. An
+	// error refuses the association, permanent, service user, no reason
+	// given (PS3.7 D.3.3.7.2), and is logged as the verifier wrote it, so it
+	// must not hold the credential. A nil identity with a nil error lets the
+	// caller in as though it had sent none. It runs under the bounds Admit
+	// runs under: a panic refuses as an error does, and a verifier that has
+	// not answered within ARTIM refuses as Admit's would. It is called
+	// concurrently for different connections and must be safe for concurrent
+	// use. UsernamePasswordVerifier and JWTVerifier are two; a Kerberos
+	// ticket or a SAML assertion is the caller's to verify, from the raw
+	// bytes in AssociationRequest.UserIdentity.
+	VerifyIdentity func(ctx context.Context, req *AssociationRequest) (*VerifiedIdentity, error)
+
+	// RequireIdentity refuses, permanent, service user, no reason given, a
+	// caller with no verified identity: one that sent no User Identity item,
+	// or whose item VerifyIdentity let in without an identity. Without
+	// VerifyIdentity it refuses every caller.
+	RequireIdentity bool
+
 	// Events, when set, is told what happens on each association the SCP
 	// accepts, and on those it opens itself: C-MOVE sub-operations, storage
 	// commitment results and UPS event reports. A Server started with it

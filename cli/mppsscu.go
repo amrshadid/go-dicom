@@ -22,6 +22,7 @@ import (
 // or DISCONTINUED, which are final (F.7.2.1.2).
 type MPPSSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -49,6 +50,7 @@ func (c *MPPSSCUCommand) Description() string {
 
 func (c *MPPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "MPPSSCU", "Calling AE title, and the Performed Station AE Title unless -station-aet")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -89,6 +91,10 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -146,11 +152,12 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 	defer closeEvents()
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -166,6 +173,10 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 	}}
 	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 

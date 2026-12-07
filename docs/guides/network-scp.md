@@ -222,6 +222,63 @@ Printed: `refused: result 1 source 1 reason 3`. On the command line,
 `storescp`, `qrscp` and `wlmscp` take `-allow` and `-allow-file`; see
 [TLS and security](tls-and-security.md#admitting-callers).
 
+### Who the user is
+
+`SCPConfig.VerifyIdentity` verifies the caller's User Identity item (PS3.7
+D.3.3.7) after `Admit` and before `NarrowAbstractSyntaxes`, under the same
+bounds. It returns a
+[`VerifiedIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#VerifiedIdentity)
+that every handler finds in `AssociationInfo.Identity`, or an error, which
+refuses the caller with result 1, source 1, reason 1. Two come with the
+package:
+
+```go
+server, err := network.StartServer(ctx, network.SCPConfig{
+	AETitle: "ARCHIVE",
+	Port:    11112,
+	// A user name and password, compared in constant time.
+	VerifyIdentity: network.UsernamePasswordVerifier(network.StaticPasswords(map[string]string{
+		"alice": os.Getenv("ALICE_PASSWORD"),
+	})),
+	RequireIdentity: true, // no identity, no association
+}, handler)
+```
+
+```go
+// A JSON Web Token: HS256, RS256 or ES256, with exp, nbf, aud and iss checked.
+VerifyIdentity: network.JWTVerifier(network.JWTOptions{
+	Key: func(kid, alg string) (any, error) {
+		return issuerKeys[kid], nil // *rsa.PublicKey, *ecdsa.PublicKey or []byte
+	},
+	Audience: "ARCHIVE",
+	Issuer:   "https://login.example.org",
+	Leeway:   time.Minute,
+}),
+```
+
+A handler reads who called:
+
+```go
+func (h *archive) HandleCStore(ctx context.Context, req *network.CStoreRequest) (*network.CStoreResponse, error) {
+	if id := network.AssociationInfoFromContext(ctx).Identity; id != nil {
+		log.Printf("%s stores %s", id.Subject, req.AffectedSOPInstance)
+	}
+	...
+}
+```
+
+- **A caller that asked for a positive response gets one** in the
+  A-ASSOCIATE-AC: empty for a user name or password, as PS3.7 D.3.3.7.2 says,
+  and `VerifiedIdentity.ServerResponse` for a token, ticket or assertion.
+- **A caller with no User Identity item** is let in without an identity, and
+  the verifier is not asked, unless `RequireIdentity` is set.
+- **A Kerberos ticket or a SAML assertion** is yours to verify, from the raw
+  bytes in `AssociationRequest.UserIdentity`: the library ships no Kerberos or
+  XML signature stack.
+- **The credential is never logged.** Events carry the item with its fields
+  zeroed, and a refusal is logged with the verifier's error, which the two
+  verifiers here keep free of it.
+
 ## What it accepts
 
 `AbstractSyntaxes` and `TransferSyntaxes` are read before the listener opens.

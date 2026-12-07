@@ -61,6 +61,28 @@ if err := scu.Echo(ctx); err != nil {
 - **`TLS`, `DialFunc`, `Events` and `Logger`** in the config put the
   connection on TLS, make it yourself, report what happens, and log to a
   `*slog.Logger` of its own. See [TLS and security](tls-and-security.md).
+- **A user identity** goes in `ExtendedNegotiation`: `UsernameIdentity`,
+  `PasswordIdentity`, `JWTIdentity`, `SAMLIdentity` or `KerberosIdentity`.
+  Set `PositiveResponseRequested` to have the peer confirm it, and read the
+  confirmation with `scu.Association().UserIdentityResponse()`. Over a
+  connection without TLS the SCU warns once, since the password crosses it in
+  clear:
+
+```go
+identity := network.PasswordIdentity("alice", password)
+identity.PositiveResponseRequested = true
+scu := network.NewSCU(network.SCUConfig{
+	CallingAE: "MY_APP", CalledAE: "ARCHIVE", Address: "pacs:2762",
+	TLS:                 &network.TLSConfig{CAFile: "ca.crt"},
+	ExtendedNegotiation: &network.ExtendedNegotiation{UserIdentity: identity},
+})
+if err := scu.Associate(ctx, nil); err != nil {
+	return err // a wrong password: result 1, source 1, reason 1
+}
+if _, confirmed := scu.Association().UserIdentityResponse(); !confirmed {
+	return errors.New("the peer did not confirm the user")
+}
+```
 
 ```console
 $ go-dicom echoscu -aec ECHOSCP 127.0.0.1:41001

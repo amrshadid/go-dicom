@@ -14,6 +14,7 @@ import (
 // storage responsibility for instances already sent to it (PS3.4 Annex J).
 type CommitSCUCommand struct {
 	tls            tlsFlags
+	identity       identityFlags
 	events         eventsFlag
 	callingAE      string
 	calledAE       string
@@ -50,6 +51,7 @@ func (c *CommitSCUCommand) Description() string {
 
 func (c *CommitSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "COMMITSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -67,6 +69,10 @@ func (c *CommitSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -90,11 +96,12 @@ func (c *CommitSCUCommand) Execute(args []string) error {
 
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -106,6 +113,10 @@ func (c *CommitSCUCommand) Execute(args []string) error {
 	fmt.Printf("Requesting Association with %s (AE: %s)\n", address, c.calledAE)
 	if err := scu.Associate(ctx, network.StorageCommitmentPresentationContexts()); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 

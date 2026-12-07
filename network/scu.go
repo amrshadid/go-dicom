@@ -74,6 +74,10 @@ type SCU struct {
 	// association while nothing else does — so allowing another operation alongside
 	// them would have two readers competing for messages neither can attribute.
 	gate sync.RWMutex
+
+	// plainIdentityWarning warns once that a user identity goes over a
+	// connection without TLS.
+	plainIdentityWarning sync.Once
 }
 
 // sendMessage writes one command and its optional data set as a unit.
@@ -198,6 +202,7 @@ func (s *SCU) Associate(ctx context.Context, contexts []PresentationContextItem)
 	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
 	transport.setCloseWait(s.config.Network.ARTIMTimeout)
 	transport.observe(s.config.Events, s.ownLog)
+	s.warnPlainIdentity(transport)
 	s.association = NewAssociation(transport)
 	s.association.logger = s.ownLog
 	s.association.setIdentity(s.config.Network.ImplementationClassUID, s.config.Network.ImplementationVersionName)
