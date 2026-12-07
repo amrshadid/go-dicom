@@ -213,7 +213,7 @@ func TestBadPaddingAndLengths(t *testing.T) {
 		alg, _ := parseAlgorithm(eci[1])
 		var iv []byte
 		_, _ = asn1.Unmarshal(alg.Parameters.FullBytes, &iv)
-		enc := eci[2].Bytes
+		enc := append([]byte{}, eci[2].Bytes...) // a copy: cases edit it in place
 		oid := alg.Algorithm
 		f(&oid, &iv, &enc)
 		ivDER, _ := asn1.Marshal(iv)
