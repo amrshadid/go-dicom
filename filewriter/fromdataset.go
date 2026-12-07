@@ -61,11 +61,13 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 		}
 
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
-			out = append(out, &DataElement{
+			written := &DataElement{
 				Tag:   t,
 				VR:    "SQ",
 				Items: sequenceItems(seq, append([]*dataset.Dataset{ds}, enclosing...), text),
-			})
+			}
+			text.keepSequenceForm(elem, written)
+			out = append(out, written)
 			continue
 		}
 
@@ -73,6 +75,15 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 		// bytes, text, or Go numbers, which were dropped here until #119. The
 		// network encoder uses the same function, so the two cannot disagree.
 		vr := ds.ResolveVR(t, elem, enclosing...)
+
+		// An element unchanged since it was read is written as it was read,
+		// when the writer keeps the file (WriteOptions.Preserve).
+		if kept, keep, drop := text.kept(ds, t, vr, elem); drop {
+			continue
+		} else if keep {
+			out = append(out, kept)
+			continue
+		}
 
 		// A value left in the file the data set was read from is copied
 		// from there when written (SetValueSource), under the VR a value in
@@ -156,7 +167,10 @@ func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset, text *t
 			// as an item, and guessing would corrupt the sequence.
 			continue
 		}
-		items = append(items, &SequenceItem{Elements: elementsFromDataset(child, enclosing, text)})
+		items = append(items, &SequenceItem{
+			Elements:        elementsFromDataset(child, enclosing, text),
+			UndefinedLength: text.itemUndefined(child),
+		})
 	}
 	return items
 }

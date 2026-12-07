@@ -16,6 +16,11 @@ type File struct {
 	// which is parsed as implicit VR little endian.
 	HasPreamble bool
 
+	// Preamble is the 128 bytes before DICM, as the file holds them: zeros,
+	// or what an Application Profile or implementation put there (PS3.10
+	// 7.1), a TIFF header for one. Nil for a file with no preamble.
+	Preamble []byte
+
 	// MetaElements holds the group-0002 file meta elements as they appeared in
 	// the file, including any without a corresponding FileMetaInfo field.
 	// FileMetaInfo carries the recognized ones in typed form.

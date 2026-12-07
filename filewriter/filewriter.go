@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/config"
@@ -33,6 +34,24 @@ type FileMetaInfo struct {
 	// FileMetaInformationVersion is (0002,0001). Defaults to {0x00, 0x01} when
 	// empty, which is the only value defined by PS3.10.
 	FileMetaInformationVersion []byte
+
+	// OtherElements are group 0002 elements written as given, among the
+	// others in tag order: those PS3.10 Table 7.1-1 defines and this type
+	// has no field for, such as Private Information Creator UID (0002,0100)
+	// and Private Information (0002,0102), and any a later edition adds.
+	// One whose tag a field above sets is written only when that field is
+	// empty, so a file's empty Media Storage SOP Class UID can be kept as
+	// it was. MetaFromFile fills it from a file read.
+	OtherElements []*DataElement
+
+	// Preamble is the 128 bytes written before DICM. Nil, or anything not
+	// 128 bytes long, writes zeros, as PS3.10 7.1 asks of a preamble no
+	// Application Profile uses. MetaFromFile gives the file's own: a TIFF
+	// header in a file that is a TIFF image too, for one. No DICOM reader
+	// looks at a preamble, and it can make a file something else as well,
+	// an executable even, so a program passing on files it does not trust
+	// may clear it.
+	Preamble []byte
 }
 
 // isEncapsulatedSyntax reports whether a transfer syntax carries pixel data as
@@ -105,7 +124,17 @@ type DataElement struct {
 
 	// Items holds the nested items of a Sequence (SQ) element. When set, Value
 	// and Length are ignored and the sequence is serialized from these items.
+	// With VR UN the element is written as UN and its items in Implicit VR
+	// Little Endian, whatever the transfer syntax, which is how a sequence
+	// whose VR the sender did not know is encoded (PS3.5 6.2.2 Note 2).
 	Items []*SequenceItem
+
+	// UndefinedLength, for a sequence, writes it with length 0xFFFFFFFF and
+	// a Sequence Delimitation Item after its items (PS3.5 7.5.1) rather than
+	// with the length of its items. A sequence the reader of an Implicit VR
+	// file could not otherwise tell for one has undefined length whatever
+	// this says.
+	UndefinedLength bool
 
 	// InFile, when set, says the value is not in Value but in the writer's
 	// value source (SetValueSource), at this offset and length, in the
@@ -133,6 +162,11 @@ type DataElement struct {
 // SequenceItem is one item within a Sequence (SQ) element.
 type SequenceItem struct {
 	Elements []*DataElement
+
+	// UndefinedLength writes the item with length 0xFFFFFFFF and an Item
+	// Delimitation Item after its elements (PS3.5 7.5.2) rather than with
+	// their length.
+	UndefinedLength bool
 }
 
 // DCMFileWriter writes DICOM files.
@@ -211,9 +245,17 @@ func (dfw *DCMFileWriter) SetLittleEndian(littleEndian bool) {
 	}
 }
 
-// WritePreamble writes the 128-byte DICOM preamble.
+// WritePreamble writes the 128-byte DICOM preamble, all zeros.
 func (dfw *DCMFileWriter) WritePreamble() error {
-	preamble := make([]byte, 128)
+	return dfw.writePreamble(nil)
+}
+
+// writePreamble writes preamble as the 128-byte preamble when it is 128
+// bytes long, and zeros otherwise.
+func (dfw *DCMFileWriter) writePreamble(preamble []byte) error {
+	if len(preamble) != 128 {
+		preamble = make([]byte, 128)
+	}
 	if err := dfw.writer.WriteBytes(preamble); err != nil {
 		return fmt.Errorf("failed to write preamble: %w", err)
 	}
@@ -292,6 +334,13 @@ func (dfw *DCMFileWriter) WriteFileMetaInfo(metaInfo *FileMetaInfo) error {
 	if metaInfo.ReceivingApplicationEntityTitle != "" {
 		addMeta(0x0018, "AE", metaInfo.ReceivingApplicationEntityTitle)
 	}
+	others, err := otherMetaElements(metaInfo.OtherElements, elements)
+	if err != nil {
+		return err
+	}
+	elements = append(elements, others...)
+	// In tag order (PS3.5 7.1), the given ones among those from the fields.
+	sort.SliceStable(elements, func(i, j int) bool { return elements[i].Tag < elements[j].Tag })
 
 	// Checked before anything is written: a value too long for its 16-bit
 	// length field was written with its length truncated while the group
@@ -880,7 +929,11 @@ func (s *seekBuffer) Bytes() []byte { return s.buf.Bytes() }
 func EncodeFileHeader(meta *FileMetaInfo) ([]byte, error) {
 	buf := &seekBuffer{}
 	w := NewDCMFileWriter(filebase.NewFileWriter(buf))
-	if err := w.WritePreamble(); err != nil {
+	var preamble []byte
+	if meta != nil {
+		preamble = meta.Preamble
+	}
+	if err := w.writePreamble(preamble); err != nil {
 		return nil, err
 	}
 	if err := w.WriteDICMPrefix(); err != nil {
@@ -908,16 +961,25 @@ func EncodeFileHeader(meta *FileMetaInfo) ([]byte, error) {
 // this library's own reader: a vendor's private sequence did not survive one
 // pass through anonymize or modify as a sequence. The items inside may keep
 // their lengths; both readers parse them once they know they are items.
+//
+// A sequence given VR UN is written as UN with its items in Implicit VR
+// Little Endian (PS3.5 6.2.2 Note 2): the form a sequence takes from a
+// sender that did not know its tag, kept as it was received.
 func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool) error {
+	explicitVR := dfw.explicitVR || forceExplicitVR
+	vr, implicitItems := "SQ", false
+	if elem.VR == "UN" && explicitVR {
+		vr, implicitItems = "UN", true
+	}
+
 	// Serialize the items first so the sequence length is known up front.
-	itemBytes, err := dfw.encodeSequenceItems(elem.Items, forceExplicitVR)
+	itemBytes, err := dfw.encodeSequenceItems(elem.Items, forceExplicitVR, implicitItems)
 	if err != nil {
 		return err
 	}
 
-	explicitVR := dfw.explicitVR || forceExplicitVR
 	length := uint32(len(itemBytes))
-	if elem.Tag.SequenceNeedsUndefinedLength(explicitVR) {
+	if elem.UndefinedLength || elem.Tag.SequenceNeedsUndefinedLength(explicitVR) {
 		length = undefinedLength
 	}
 
@@ -926,7 +988,7 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 	}
 
 	if explicitVR {
-		if err := dfw.writer.WriteBytes([]byte("SQ")); err != nil {
+		if err := dfw.writer.WriteBytes([]byte(vr)); err != nil {
 			return fmt.Errorf("failed to write SQ VR: %w", err)
 		}
 		if err := dfw.writer.WriteBytes([]byte{0x00, 0x00}); err != nil {
@@ -954,48 +1016,57 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 }
 
 // encodeSequenceItems serializes sequence items into a buffer so the enclosing
-// sequence can state its length.
-func (dfw *DCMFileWriter) encodeSequenceItems(items []*SequenceItem, forceExplicitVR bool) ([]byte, error) {
+// sequence can state its length. implicitLE encodes them in Implicit VR
+// Little Endian, as the items of a UN sequence are.
+func (dfw *DCMFileWriter) encodeSequenceItems(items []*SequenceItem, forceExplicitVR, implicitLE bool) ([]byte, error) {
 	var out []byte
+	littleEndian := dfw.littleEndian || implicitLE
 
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
 
-		body, err := dfw.encodeElements(item.Elements, forceExplicitVR)
+		body, err := dfw.encodeElements(item.Elements, forceExplicitVR, implicitLE)
 		if err != nil {
 			return nil, err
 		}
 
 		// Item header: (FFFE,E000) then a 4-byte length, no VR.
-		header := make([]byte, 8)
-		copy(header[0:4], tag.ItemTag.ToBytes(dfw.littleEndian))
-		if dfw.littleEndian {
-			header[4] = byte(len(body))
-			header[5] = byte(len(body) >> 8)
-			header[6] = byte(len(body) >> 16)
-			header[7] = byte(len(body) >> 24)
-		} else {
-			header[4] = byte(len(body) >> 24)
-			header[5] = byte(len(body) >> 16)
-			header[6] = byte(len(body) >> 8)
-			header[7] = byte(len(body))
+		length := uint32(len(body))
+		if item.UndefinedLength {
+			length = undefinedLength
 		}
-
-		out = append(out, header...)
+		out = appendItemHeader(out, tag.ItemTag, length, littleEndian)
 		out = append(out, body...)
+		if item.UndefinedLength {
+			out = appendItemHeader(out, tag.ItemDelimiterTag, 0, littleEndian)
+		}
 	}
 
 	return out, nil
 }
 
+// appendItemHeader appends an item tag and its 4-byte length (PS3.5 7.5).
+func appendItemHeader(out []byte, t tag.Tag, length uint32, littleEndian bool) []byte {
+	out = append(out, t.ToBytes(littleEndian)...)
+	if littleEndian {
+		return binary.LittleEndian.AppendUint32(out, length)
+	}
+	return binary.BigEndian.AppendUint32(out, length)
+}
+
 // encodeElements serializes a list of elements to bytes using a scratch
-// writer, so nested content can be sized before being written.
-func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitVR bool) ([]byte, error) {
+// writer, so nested content can be sized before being written. implicitLE
+// encodes them in Implicit VR Little Endian whatever the writer's syntax.
+func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitVR, implicitLE bool) ([]byte, error) {
 	buf := &seekBuffer{}
 	inner := filebase.NewFileWriter(buf)
-	if dfw.littleEndian {
+	littleEndian, explicitVR := dfw.littleEndian, dfw.explicitVR
+	if implicitLE {
+		littleEndian, explicitVR, forceExplicitVR = true, false, false
+	}
+	if littleEndian {
 		inner.SetByteOrder(filebase.LittleEndian)
 	} else {
 		inner.SetByteOrder(filebase.BigEndian)
@@ -1003,8 +1074,8 @@ func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitV
 
 	nested := NewDCMFileWriter(inner)
 	nested.hookChain = dfw.hookChain
-	nested.explicitVR = dfw.explicitVR
-	nested.littleEndian = dfw.littleEndian
+	nested.explicitVR = explicitVR
+	nested.littleEndian = littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
 	nested.check = dfw.check
 
@@ -1193,7 +1264,11 @@ func (dfw *DICOMFileWriter) WriteContext(ctx context.Context) error {
 // write is Write, under the check WriteContext set.
 func (dfw *DICOMFileWriter) write() error {
 	// Write preamble
-	if err := dfw.writer.WritePreamble(); err != nil {
+	var preamble []byte
+	if dfw.metaInfo != nil {
+		preamble = dfw.metaInfo.Preamble
+	}
+	if err := dfw.writer.writePreamble(preamble); err != nil {
 		return fmt.Errorf("failed to write preamble: %w", err)
 	}
 

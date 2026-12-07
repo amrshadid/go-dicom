@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -63,6 +64,33 @@ type WriteOptions struct {
 	// SourceBigEndian says the data set of Source is big endian (Explicit
 	// VR Big Endian); the zero value is little endian, every other syntax.
 	SourceBigEndian bool
+
+	// Preserve writes a data set read from a file as the file had it,
+	// except where it was changed: an element unchanged since it was read
+	// (dataelem.DataElement.Original) is written from the bytes read, under
+	// the VR the file wrote (a UN stays UN, PS3.5 6.2.2), and each sequence
+	// and item keeps the length form it had (PS3.5 7.5), its length counted
+	// again when something inside changed. Text keeps the character set
+	// the file declared: an unchanged value is its bytes, and a changed one
+	// is encoded in that set, unless it cannot hold it, when the scope is
+	// written as without Preserve, under UnencodableText. An element the
+	// reader added, the ISO_IR 192 declaration over text it decoded from a
+	// guess, is left out. Nothing changed, the data set is written byte for
+	// byte as it was read, and an edit changes only what it edits, as an
+	// archive operator expects of dcmodify.
+	//
+	// Bytes cannot be kept across transfer syntaxes: Write and WriteFile
+	// keep them only when the meta names the syntax the data set was read
+	// in (dataset.Dataset.SourceEncoding), and write any other syntax as
+	// without Preserve. A data set built in memory has nothing to keep and
+	// is written as without it. ElementsFromDatasetWithOptions, which knows
+	// no syntax, keeps them whenever asked.
+	//
+	// Elements are still written in ascending tag order, and a structure
+	// the reader had to repair (an element written implicitly in an
+	// explicit VR data set, an element cut short, a repeated tag) is written
+	// conformant.
+	Preserve bool
 }
 
 // ElementsFromDatasetWithOptions is ElementsFromDataset with the choices in
@@ -102,6 +130,16 @@ type textScope struct {
 	misfit    bool     // some Go text does not fit
 	first     tag.Tag  // the first attribute that does not
 	upgrade   bool     // re-declared ISO_IR 192
+
+	// For Preserve. preserved is set while the scope keeps the character
+	// set its file declared: terms are then that declaration, its
+	// unchanged text is written as read, and memoryTerms are what the data
+	// set declares in memory, ISO_IR 192 when the reader decoded the text.
+	// memoryUTF8 says the bytes the data set holds are UTF-8 where the
+	// file's set is not, so changed text held as bytes is text to encode.
+	preserved   bool
+	memoryTerms []string
+	memoryUTF8  bool
 }
 
 // textConverter carries the scopes of one data set from plan to write.
@@ -122,11 +160,10 @@ func (c *textConverter) plan(ds *dataset.Dataset, parent *textScope) {
 			raw, _ := elem.Bytes()
 			scope.terms = characterSetTerms(raw)
 		}
-		encodings, err := charset.ConvertEncodings(scope.terms)
-		if err != nil || len(encodings) == 0 {
-			encodings = []string{charset.DefaultEncoding}
+		if c.opts.Preserve {
+			scope.preserve(elem, ok)
 		}
-		scope.encodings = encodings
+		scope.encodings = encodingsFor(scope.terms)
 		c.order = append(c.order, scope)
 	}
 	c.scopes[ds] = scope
@@ -142,7 +179,10 @@ func (c *textConverter) plan(ds *dataset.Dataset, parent *textScope) {
 		if scope.misfit || !dataelem.IsCharacterSetVR(elem.GetVR()) {
 			continue
 		}
-		text, ok := goText(elem.GetVR(), elem.GetValue())
+		if _, unchanged := original.Of(elem); unchanged && scope.preserved {
+			continue
+		}
+		text, ok := scope.textOf(elem.GetVR(), elem.GetValue())
 		if !ok || isASCII(text) {
 			continue
 		}
@@ -169,6 +209,16 @@ func (c *textConverter) decide() error {
 				scope.first, declared)
 		case Replace:
 		default:
+			if scope.preserved {
+				// The file's set cannot hold the change, so the scope is
+				// written as it would be without Preserve: in what the data
+				// set declares in memory, which for decoded text is ISO_IR
+				// 192 and holds anything. Any other is re-declared, as here.
+				scope.unpreserve()
+				if len(scope.terms) == 1 && scope.terms[0] == utf8Term {
+					continue
+				}
+			}
 			scope.upgrade = true
 			// The message names the attribute and never repeats its text,
 			// which is the patient's.
@@ -236,7 +286,7 @@ func (c *textConverter) text(ds *dataset.Dataset, vr dataelem.VR, value any, ren
 	if scope == nil {
 		return rendered
 	}
-	if text, ok := goText(vr, value); ok {
+	if text, ok := scope.textOf(vr, value); ok {
 		if isASCII(text) || scope.upgrade {
 			return []byte(text)
 		}

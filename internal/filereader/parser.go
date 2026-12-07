@@ -44,6 +44,7 @@ type Reader struct {
 	fileMetaInfo *FileMetaInfo
 	position     int64
 	metaWarnings []string // Non-fatal issues found while reading the meta header
+	preamble     []byte   // the 128 bytes before DICM, as read
 
 	// implicitElements counts the elements found written without a VR in a
 	// data set that declares explicit VR, and firstImplicit is the first.
@@ -375,6 +376,7 @@ func (dfr *Reader) ReadPreamble() error {
 	if err := dfr.reader.ReadBytes(preamble); err != nil {
 		return fmt.Errorf("failed to read preamble: %w", err)
 	}
+	dfr.preamble = preamble
 
 	dfr.position += 128
 	return nil
@@ -426,6 +428,7 @@ func (dfr *Reader) detectPreamble() (bool, error) {
 
 	if string(header[128:132]) == "DICM" {
 		dfr.position = start + 132
+		dfr.preamble = header[:128]
 		return true, nil
 	}
 
@@ -1879,6 +1882,9 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 		return nil, kindErr(ReadErrorBadPreamble, err)
 	}
 	dicomFile.HasPreamble = hasPreamble
+	if hasPreamble {
+		dicomFile.Preamble = dfr.preamble
+	}
 
 	var metaInfo *FileMetaInfo
 	if hasPreamble {

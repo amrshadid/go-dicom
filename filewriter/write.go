@@ -27,8 +27,9 @@ import (
 // so a Pixel Data larger than memory is written in a few megabytes.
 //
 // A nil meta is made from ds: its SOP Class and SOP Instance UIDs, and the
-// syntax StorageTransferSyntax gives. Values ds left in its file are copied
-// from opts.Source.
+// syntax StorageTransferSyntax gives, or with opts.Preserve the syntax ds
+// was read in. Values ds left in its file are copied from opts.Source. To
+// write a file read back with its meta, give MetaFromFile's.
 func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dataset, opts WriteOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -36,12 +37,17 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if meta == nil {
+		meta = metaFor(ds, opts.Preserve)
+	}
+	// Bytes are kept only in the syntax they were read in.
+	if opts.Preserve && ds != nil {
+		read, ok := ds.SourceEncoding()
+		opts.Preserve = ok && read.TransferSyntaxUID == meta.TransferSyntaxUID
+	}
 	elements, err := ElementsFromDatasetWithOptions(ds, opts)
 	if err != nil {
 		return err
-	}
-	if meta == nil {
-		meta = metaFor(ds)
 	}
 	// The writer writes a tag, a VR and a length as writes of their own;
 	// buffered, they are not a system call each.
@@ -80,8 +86,9 @@ func WriteFile(ctx context.Context, path string, meta *FileMetaInfo, ds *dataset
 	})
 }
 
-// metaFor is the File Meta Information for ds when none is given.
-func metaFor(ds *dataset.Dataset) *FileMetaInfo {
+// metaFor is the File Meta Information for ds when none is given: in the
+// syntax ds was read in when it is to be preserved.
+func metaFor(ds *dataset.Dataset, preserve bool) *FileMetaInfo {
 	text := func(t tag.Tag) string {
 		if ds == nil {
 			return ""
@@ -93,9 +100,15 @@ func metaFor(ds *dataset.Dataset) *FileMetaInfo {
 		b, _ := elem.Bytes()
 		return strings.TrimRight(string(b), " \x00")
 	}
+	syntax := StorageTransferSyntax(ds)
+	if preserve && ds != nil {
+		if read, ok := ds.SourceEncoding(); ok && read.TransferSyntaxUID != "" {
+			syntax = read.TransferSyntaxUID
+		}
+	}
 	return &FileMetaInfo{
 		MediaStorageSOPClassUID:    text(tag.New(0x0008, 0x0016)),
 		MediaStorageSOPInstanceUID: text(tag.New(0x0008, 0x0018)),
-		TransferSyntaxUID:          StorageTransferSyntax(ds),
+		TransferSyntaxUID:          syntax,
 	}
 }
