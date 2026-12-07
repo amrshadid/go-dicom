@@ -245,7 +245,10 @@ type Decision struct {
 //     [Anonymizer.SetRetainPatientID];
 //  4. otherwise the Basic Profile's code, a choice resolved toward keeping
 //     the attribute as the package resolves it everywhere;
-//  5. an attribute the table does not list is kept.
+//  5. an attribute the table does not list is kept, except one of an overlay
+//     group (6000 to 601E) whose Overlay Data is removed: it takes the
+//     decision of that Overlay Data row, because a plane without its data is
+//     not one.
 //
 // K or C on a sequence keeps the sequence, and its items are de-identified
 // by the same rules, so an identifier inside a kept sequence of references
@@ -262,8 +265,8 @@ type Decision struct {
 // Profile's action is taken: the option allows removal. Modified Dates
 // refuses, with [ErrNoDateShifter].
 //
-// A private tag is removed (the table's row for odd groups, X), unless
-// Retain Safe Private is selected: then it is kept when Table E.3.10-1
+// A private tag is removed (the table's row for odd groups, X), unless a
+// custom action names it, or Retain Safe Private is selected: then it is kept when Table E.3.10-1
 // lists it under its creator, which the tag alone does not say, and the
 // decision is C with [ActionClean].
 func (a *Anonymizer) Explain(t tag.Tag) Decision {
