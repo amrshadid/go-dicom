@@ -31,7 +31,8 @@ The command line's `qrscp` is this package behind `network`.
 | [`Store.Remove`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Remove), [`Store.Rebuild`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Rebuild) | Delete one instance; rebuild the index from the files. |
 | [`NewHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#NewHandler), [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Handler) | A `network.Handler` over a store; `OnStored` is called after each instance is written. |
 | [`SupportedSOPClasses`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedSOPClasses), [`SupportedTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedTransferSyntaxes) | What to give the SCP to accept. |
-| [`QueryNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryNegotiation) | The extended negotiation the handler supports and applies for C-FIND: combined date and time, fuzzy names, timezone adjustment, empty value and multiple value matching. |
+| [`QueryNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryNegotiation) | The extended negotiation the handler supports and applies for C-FIND: relational queries, combined date and time, fuzzy names, timezone adjustment, empty value and multiple value matching. |
+| [`RetrieveNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#RetrieveNegotiation) | The extended negotiation the handler supports for C-MOVE and C-GET: relational retrieval. |
 | [`QueryLevel`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryLevel), [`Level`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Level) | Read Query/Retrieve Level from a query. |
 
 ## Example

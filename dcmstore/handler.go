@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -18,14 +19,25 @@ var storeLogger = network.DefaultLogger
 
 // QueryNegotiation returns what a Store's matching does of the C-FIND behaviors
 // SOP Class Extended Negotiation names (PS3.4 C.5.1.1.1), for an SCP to agree
-// to with network.AnswerQueryRetrieveNegotiation: combined datetime matching,
-// fuzzy semantic matching of person names, timezone query adjustment, empty
-// value matching and multiple value matching. The Handler applies what was
-// agreed on each association to its queries (Store.QueryWith). Relational
-// queries and the enhanced multi-frame view are not agreed to.
+// to with network.AnswerQueryRetrieveNegotiation: relational queries,
+// combined datetime matching, fuzzy semantic matching of person names,
+// timezone query adjustment, empty value matching and multiple value
+// matching. The Handler applies what was agreed on each association to its
+// queries (Store.QueryWith). The enhanced multi-frame view is not agreed to.
 func QueryNegotiation() network.QueryExtendedNegotiation {
-	return network.QueryExtendedNegotiation{CombinedDateTime: true, FuzzyNames: true, TimezoneAdjustment: true,
-		EmptyValueMatching: true, MultipleValueMatching: true}
+	return network.QueryExtendedNegotiation{RelationalQueries: true, CombinedDateTime: true, FuzzyNames: true,
+		TimezoneAdjustment: true, EmptyValueMatching: true, MultipleValueMatching: true}
+}
+
+// RetrieveNegotiation returns what a Store does of the C-MOVE and C-GET
+// behaviors SOP Class Extended Negotiation names (PS3.4 C.5.3.1), for an SCP
+// to agree to with network.AnswerQueryRetrieveNegotiation: relational
+// retrieval, a retrieval by the unique key of its level alone, such as SOP
+// Instance UID at IMAGE level with no study or series (C.4.2.2.2.1,
+// C.4.3.2.2.1). A Store retrieves so whether or not it was agreed. The
+// enhanced multi-frame view is not agreed to.
+func RetrieveNegotiation() network.RetrieveExtendedNegotiation {
+	return network.RetrieveExtendedNegotiation{RelationalRetrieval: true}
 }
 
 // Handler serves Verification, Storage and Query/Retrieve over a Store.
@@ -221,9 +233,11 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	return nil
 }
 
-// findOptions are the options of a C-FIND: what its association agreed.
+// findOptions are the options of a C-FIND: the model of its SOP class, and
+// what its association agreed.
 func findOptions(req *network.CFindRequest) QueryOptions {
-	return QueryOptions{Negotiated: network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)}
+	model, _ := matching.ModelOf(req.AffectedSOPClass)
+	return QueryOptions{Model: model, Negotiated: network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)}
 }
 
 // HandleCGet resolves a retrieval to the instances to send back.

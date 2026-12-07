@@ -106,6 +106,13 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 - Matching follows PS3.4 C.2.2; where the standard leaves a choice (case
   of names, accents, character sets), see
   [CONFORMANCE.md, Matching in the archive](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive).
+- A peer that proposes extended negotiation gets relational queries and
+  retrieval, combined date and time, fuzzy names, timezone adjustment, empty
+  value and multiple value matching agreed, and each applied on that
+  association. A query at a level its model lacks (PATIENT on Study Root) is
+  answered A900; under relational queries a key below the query level comes
+  back with no value. The DICOMweb side applies `fuzzymatching`,
+  `emptyvaluematching` and `multiplevaluematching`.
 - Storage Commitment is answered on the same association; an instance is
   committed only if the store holds it under the SOP class named and its
   file is on disk. See [Storage commitment](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment).

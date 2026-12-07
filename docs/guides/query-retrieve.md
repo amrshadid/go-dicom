@@ -109,7 +109,7 @@ server, err := network.StartServer(ctx, network.SCPConfig{
 	TransferSyntaxes: dcmstore.SupportedTransferSyntaxes(),
 	MoveDestinations: map[string]string{"STORESCP": "127.0.0.1:41002"},
 	AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(
-		dcmstore.QueryNegotiation(), network.RetrieveExtendedNegotiation{}),
+		dcmstore.QueryNegotiation(), dcmstore.RetrieveNegotiation()),
 }, handler)
 if err != nil {
 	return err
@@ -123,10 +123,14 @@ defer server.Stop()
   TLS, timeouts). An unknown title is answered A801. The destination must
   answer to that title: the SCP calls it by it.
 - **`AnswerQueryRetrieveNegotiation`** agrees to the extended negotiation
-  behaviors the store supports: combined date and time, fuzzy names,
-  timezone adjustment, empty value and multiple value matching. The handler
-  applies what each association agreed (`Store.QueryWith`); the fuzzy name
-  rules are in the [matching](../packages/matching.md) package documentation.
+  behaviors the store supports: relational queries and retrieval, combined
+  date and time, fuzzy names, timezone adjustment, empty value and multiple
+  value matching. The handler applies what each association agreed
+  (`Store.QueryWith`); the fuzzy name rules are in the
+  [matching](../packages/matching.md) package documentation. A query at a
+  level its model lacks, such as PATIENT on Study Root, is answered A900.
+  Under relational queries a key of a level below the query level is matched
+  and returned with no value.
 - **`store.Query`** answers an identifier directly, without the network:
 
 ```go
@@ -315,8 +319,6 @@ queries with `FindWithSOPClass(ctx, network.ModalityWorklistInformationModelFind
 
 ## Limits and gotchas
 
-- **Relational queries are not offered** by the archive; extended
-  negotiation for them is refused.
 - **A retrieval returns instances at any level**: a C-GET at STUDY level
   sends every instance of the matching studies.
 - **`qrscp` accepts Modality Worklist contexts but does not serve a

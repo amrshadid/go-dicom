@@ -201,12 +201,49 @@ type QueryOptions struct {
 	// multiple value matching are applied as agreed, by package matching's
 	// rules (QueryExtendedNegotiation.MatchingOptions). Under multiple value
 	// matching, Modalities in Study CT\PT finds the studies holding both.
+	//
+	// Under relational queries, a key of a level below the query level, such
+	// as Modality in a STUDY query, is matched (a study matches when any of
+	// its instances does) and answered with no value, since the entities
+	// below one study hold many. Without them it is matched the same way and
+	// answered from one instance of the entity, as before.
 	Negotiated network.QueryExtendedNegotiation
+
+	// Model is the Information Model of the query's SOP class
+	// (matching.ModelOf). A query at a level the model does not have, such
+	// as PATIENT in Study Root, is refused with a *matching.HierarchyError,
+	// A900. Nothing else of the hierarchy is enforced: a query without a
+	// unique key above its level is answered whether or not relational
+	// queries were agreed, as viewers expect. The zero value checks nothing,
+	// which is how Query reads a query.
+	Model matching.Model
 }
 
-// QueryWith is Query, with what the association agreed applied.
+// QueryWith is Query, with the model checked and what the association
+// agreed applied.
 func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts QueryOptions) ([]*dataset.Dataset, error) {
-	return s.QueryMatching(ctx, query, opts.Negotiated.MatchingOptions())
+	if opts.Model == 0 {
+		return s.QueryMatching(ctx, query, opts.Negotiated.MatchingOptions())
+	}
+	// Read relationally whatever was agreed: it checks only the level, and
+	// lists the keys below it.
+	plan, err := matching.Plan(query, matching.QueryModel{Model: opts.Model, Relational: true}, matching.OperationFind)
+	if err != nil {
+		return nil, err
+	}
+	var below map[tag.Tag]bool
+	if len(plan.ChildKeys) > 0 {
+		if opts.Negotiated.RelationalQueries {
+			below = make(map[tag.Tag]bool, len(plan.ChildKeys))
+			for _, t := range plan.ChildKeys {
+				below[t] = true
+			}
+		} else {
+			storeLogger.Debug("dcmstore: a %s query holds keys of a level below it, %v, without relational "+
+				"queries; they are matched and answered from one instance", plan.Level, plan.ChildKeys)
+		}
+	}
+	return s.query(ctx, query, opts.Negotiated.MatchingOptions(), below)
 }
 
 // QueryMatching is Query with the matching options given: those a DICOMweb
@@ -215,6 +252,14 @@ func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts Quer
 // and is replaced.
 func (s *Store) QueryMatching(ctx context.Context, query *dataset.Dataset,
 	opts matching.Options) ([]*dataset.Dataset, error) {
+
+	return s.query(ctx, query, opts, nil)
+}
+
+// query matches and answers a query; the keys in below are answered with no
+// value.
+func (s *Store) query(ctx context.Context, query *dataset.Dataset, opts matching.Options,
+	below map[tag.Tag]bool) ([]*dataset.Dataset, error) {
 
 	level, err := QueryLevel(query)
 	if err != nil {
@@ -226,7 +271,7 @@ func (s *Store) QueryMatching(ctx context.Context, query *dataset.Dataset,
 		return nil, err
 	}
 
-	return s.buildResponses(query, level, matched, id), nil
+	return s.buildResponses(query, level, matched, id, below), nil
 }
 
 // MatchingInstances answers a C-GET or C-MOVE: the instances to transfer, rather
@@ -441,7 +486,7 @@ func padNumeric(value string) string {
 // buildResponses groups matched instances by the level's unique key and builds one
 // response data set for each.
 func (s *Store) buildResponses(query *dataset.Dataset, level Level, matched []*Instance,
-	identifier *matching.Identifier) []*dataset.Dataset {
+	identifier *matching.Identifier, below map[tag.Tag]bool) []*dataset.Dataset {
 	unique := uniqueKey[level]
 
 	// Group, preserving the order matched arrived in so responses stay stable.
@@ -457,7 +502,7 @@ func (s *Store) buildResponses(query *dataset.Dataset, level Level, matched []*I
 
 	responses := make([]*dataset.Dataset, 0, len(order))
 	for _, id := range order {
-		response := s.buildResponse(query, level, groups[id], identifier)
+		response := s.buildResponse(query, level, groups[id], identifier, below)
 		declareCharacterSet(response)
 		responses = append(responses, response)
 	}
@@ -475,8 +520,11 @@ func (s *Store) buildResponses(query *dataset.Dataset, level Level, matched []*I
 // is written, and the answer's own is declareCharacterSet's to give. Treated
 // as a key it came back empty, which tells a peer there is a character set to
 // apply and does not name it.
+//
+// A key in below, of a level below this one under relational queries, is
+// answered with no value.
 func (s *Store) buildResponse(query *dataset.Dataset, level Level, group []*Instance,
-	matched *matching.Identifier) *dataset.Dataset {
+	matched *matching.Identifier, below map[tag.Tag]bool) *dataset.Dataset {
 	response := dataset.NewDataset()
 	representative := group[0]
 
@@ -499,6 +547,15 @@ func (s *Store) buildResponse(query *dataset.Dataset, level Level, group []*Inst
 	for _, elem := range query.GetAll() {
 		t, ok := elem.Tag()
 		if !ok || t == tagQueryRetrieveLevel || t == tagSpecificCharacterSet || response.Contains(t) {
+			continue
+		}
+
+		if below[t] {
+			vr := elem.GetVR()
+			if vr == "" || !dataelem.IsValidVR(vr) {
+				vr = dataelem.UN
+			}
+			_ = response.Add(dataelem.NewDataElement(t, vr, ""))
 			continue
 		}
 

@@ -118,9 +118,12 @@ func findStudies(t *testing.T, store *dcmstore.Store, agreed network.QueryExtend
 
 func TestQueryNegotiationAgreesToWhatTheStoreApplies(t *testing.T) {
 	q := dcmstore.QueryNegotiation()
-	if !q.CombinedDateTime || !q.FuzzyNames || !q.TimezoneAdjustment || !q.EmptyValueMatching ||
-		!q.MultipleValueMatching {
+	if !q.RelationalQueries || !q.CombinedDateTime || !q.FuzzyNames || !q.TimezoneAdjustment ||
+		!q.EmptyValueMatching || !q.MultipleValueMatching {
 		t.Errorf("QueryNegotiation = %+v", q)
+	}
+	if r := dcmstore.RetrieveNegotiation(); !r.RelationalRetrieval || r.EnhancedConversion {
+		t.Errorf("RetrieveNegotiation = %+v", r)
 	}
 	if q.EnhancedConversion {
 		t.Error("the store agrees to an enhanced view it does not give")
