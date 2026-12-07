@@ -229,8 +229,17 @@ func (s *Segmentation) Segment(number int) (*Segment, bool) {
 	return nil, false
 }
 
+// maxFindings bounds the findings kept, so that an object with a million frames
+// that all lack a segment does not make a million of them.
+const maxFindings = 1000
+
 func (s *Segmentation) find(frame int, format string, args ...any) {
-	s.Findings = append(s.Findings, Finding{Frame: frame, Message: fmt.Sprintf(format, args...)})
+	switch {
+	case len(s.Findings) < maxFindings:
+		s.Findings = append(s.Findings, Finding{Frame: frame, Message: fmt.Sprintf(format, args...)})
+	case len(s.Findings) == maxFindings:
+		s.Findings = append(s.Findings, Finding{Message: fmt.Sprintf("more than %d findings; the rest are not kept", maxFindings)})
+	}
 }
 
 // MappingErrorKind is why the writer refused a mapping.

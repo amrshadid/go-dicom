@@ -51,24 +51,25 @@ var (
 	tagAlgorithmParams  = tag.New(0x0066, 0x0032)
 	tagAlgorithmSource  = tag.New(0x0066, 0x0033)
 
-	tagSharedGroups   = tag.New(0x5200, 0x9229)
-	tagPerFrameGroups = tag.New(0x5200, 0x9230)
-	tagFrameContent   = tag.New(0x0020, 0x9111)
-	tagDimensionIndex = tag.New(0x0020, 0x9157)
-	tagPlanePosition  = tag.New(0x0020, 0x9113)
-	tagPlaneOrient    = tag.New(0x0020, 0x9116)
-	tagPixelMeasures  = tag.New(0x0028, 0x9110)
-	tagImagePosition  = tag.New(0x0020, 0x0032)
-	tagImageOrient    = tag.New(0x0020, 0x0037)
-	tagPixelSpacing   = tag.New(0x0028, 0x0030)
-	tagDerivation     = tag.New(0x0008, 0x9124)
-	tagSourceImages   = tag.New(0x0008, 0x2112)
-	tagRefSOPClass    = tag.New(0x0008, 0x1150)
-	tagRefSOPInstance = tag.New(0x0008, 0x1155)
-	tagRefFrame       = tag.New(0x0008, 0x1160)
-	tagPlaneSlide     = tag.New(0x0048, 0x021A)
-	tagTileColumn     = tag.New(0x0048, 0x021E)
-	tagTileRow        = tag.New(0x0048, 0x021F)
+	tagSharedGroups     = tag.New(0x5200, 0x9229)
+	tagPerFrameGroups   = tag.New(0x5200, 0x9230)
+	tagFrameContent     = tag.New(0x0020, 0x9111)
+	tagDimensionIndex   = tag.New(0x0020, 0x9157)
+	tagPlanePosition    = tag.New(0x0020, 0x9113)
+	tagPlaneOrient      = tag.New(0x0020, 0x9116)
+	tagPixelMeasures    = tag.New(0x0028, 0x9110)
+	tagImagePosition    = tag.New(0x0020, 0x0032)
+	tagImageOrient      = tag.New(0x0020, 0x0037)
+	tagPixelSpacing     = tag.New(0x0028, 0x0030)
+	tagDerivation       = tag.New(0x0008, 0x9124)
+	tagSourceImages     = tag.New(0x0008, 0x2112)
+	tagRefSOPClass      = tag.New(0x0008, 0x1150)
+	tagRefSOPInstance   = tag.New(0x0008, 0x1155)
+	tagRefFrame         = tag.New(0x0008, 0x1160)
+	tagSpatialLocations = tag.New(0x0028, 0x135A)
+	tagPlaneSlide       = tag.New(0x0048, 0x021A)
+	tagTileColumn       = tag.New(0x0048, 0x021E)
+	tagTileRow          = tag.New(0x0048, 0x021F)
 
 	tagReferencedSeries    = tag.New(0x0008, 0x1115)
 	tagReferencedInstances = tag.New(0x0008, 0x114A)
@@ -239,6 +240,12 @@ func (s *Segmentation) readFrames(ds *dataset.Dataset) {
 		s.find(0, "Number of Frames is missing; %d frames are taken from the Per-Frame Functional Groups Sequence", max(n, 1))
 		n = max(n, 1)
 	}
+	// A Number of Frames the Pixel Data cannot hold is not believed: the
+	// frames are the ones the data has, and the rest is a finding.
+	if limit, known := s.framesHeld(ds); known && n > limit && n > len(perFrame) {
+		s.find(0, "Number of Frames is %d and the Pixel Data holds at most %d; %d are read", n, limit, max(limit, len(perFrame)))
+		n = max(limit, len(perFrame))
+	}
 	for i := 0; i < n; i++ {
 		var item *dataset.Dataset
 		if i < len(perFrame) {
@@ -293,6 +300,22 @@ func (s *Segmentation) readFrames(ds *dataset.Dataset) {
 		}
 		s.Frames = append(s.Frames, f)
 	}
+}
+
+// framesHeld is the most frames the Pixel Data of ds can hold, from its length:
+// by the bits of a frame when it is native, and by the 8 bytes of an item and
+// one of data at least when it is encapsulated. It is false when ds has no
+// Pixel Data in hand (a read that left it in its file) or no frame size.
+func (s *Segmentation) framesHeld(ds *dataset.Dataset) (int, bool) {
+	raw, err := ds.RawPixelData()
+	if err != nil || s.Rows <= 0 || s.Columns <= 0 {
+		return 0, false
+	}
+	if len(raw) >= 4 && raw[0] == 0xFE && raw[1] == 0xFF && raw[2] == 0x00 && raw[3] == 0xE0 {
+		return len(raw) / 9, true
+	}
+	bits := s.Rows * s.Columns * max(s.BitsAllocated, 1)
+	return len(raw) * 8 / bits, true
 }
 
 // sourcesOf reads the source frames of a Derivation Image item: the Source

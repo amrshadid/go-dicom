@@ -638,7 +638,13 @@ func (b *builder) setGroups(perFrameOrientation bool) error {
 			ref.Frames = []int{e.frame + 1}
 		}
 		derivation := dataset.NewDataset()
-		if err := derivation.SetSequence(tagSourceImages, derive.SourceImageItem(ref, PurposeSourceImage)); err != nil {
+		sourceItem := derive.SourceImageItem(ref, PurposeSourceImage)
+		// The frame lies on the source's plane, pixel for pixel (PS3.3
+		// C.7.6.16.2.6): readers index by source frame only when this says so.
+		if err := sourceItem.Add(dataelem.NewDataElement(tagSpatialLocations, dataelem.CS, "YES")); err != nil {
+			return err
+		}
+		if err := derivation.SetSequence(tagSourceImages, sourceItem); err != nil {
 			return err
 		}
 		if err := derivation.SetSequence(tag.New(0x0008, 0x9215), dataset.CodeItem(DerivationSegmentation)); err != nil {

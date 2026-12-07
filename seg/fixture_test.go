@@ -30,7 +30,20 @@ const (
 	mrAngle   = 15 * math.Pi / 180
 )
 
-func set(t testing.TB, ds *dataset.Dataset, tg tag.Tag, vr dataelem.VR, value any) {
+// fataler is what the fixtures need of a test, so that an example and a fuzz
+// seed, which have no *testing.T, can build them.
+type fataler interface {
+	Helper()
+	Fatal(args ...any)
+}
+
+// panicT is a fataler for code that runs outside a test.
+type panicT struct{}
+
+func (panicT) Helper()        {}
+func (panicT) Fatal(a ...any) { panic(fmt.Sprint(a...)) }
+
+func set(t fataler, ds *dataset.Dataset, tg tag.Tag, vr dataelem.VR, value any) {
 	t.Helper()
 	ds.Remove(tg)
 	if err := ds.Add(dataelem.NewDataElement(tg, vr, value)); err != nil {
@@ -67,7 +80,7 @@ func voxel(k, row, col int) [3]float64 {
 
 // mrSeries is a series of MR slices in file order 0..n-1, lying where
 // slicePosition says, each with a SOP Instance UID of its own.
-func mrSeries(t testing.TB) []*dataset.Dataset {
+func mrSeries(t fataler) []*dataset.Dataset {
 	t.Helper()
 	var out []*dataset.Dataset
 	for k := 0; k < mrSlices; k++ {
