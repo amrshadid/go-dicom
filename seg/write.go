@@ -431,19 +431,19 @@ func checkGeometry(g volume.Plane) error {
 	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 	for _, v := range g.Position {
 		if !finite(v) {
-			return errors.New("Image Position (Patient) is not finite")
+			return errors.New("the Image Position (Patient) is not finite")
 		}
 	}
 	for _, v := range g.Orientation {
 		if !finite(v) {
-			return errors.New("Image Orientation (Patient) is not finite")
+			return errors.New("the Image Orientation (Patient) is not finite")
 		}
 	}
 	if !(g.SliceThickness > 0) || math.IsInf(g.SliceThickness, 0) {
 		return errors.New("SliceThickness is required and must be positive: Slice Thickness is Type 1C in the Pixel Measures of a segmentation, and a plane with no source has nowhere to take it from")
 	}
 	if !(g.PixelSpacing[0] > 0 && g.PixelSpacing[1] > 0 && finite(g.PixelSpacing[0]) && finite(g.PixelSpacing[1])) {
-		return errors.New("Pixel Spacing must be positive")
+		return errors.New("the Pixel Spacing must be positive")
 	}
 	return nil
 }

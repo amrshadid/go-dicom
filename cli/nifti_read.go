@@ -283,7 +283,7 @@ func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uin
 			a = 0.25 * (rot[1][0] - rot[0][1]) / d
 		}
 		if a < 0 {
-			a, b, c, d = -a, -b, -c, -d
+			b, c, d = -b, -c, -d
 		}
 	}
 	put16(252, 1) // qform_code: scanner anatomical

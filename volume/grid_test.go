@@ -326,14 +326,15 @@ func TestResampleKeepsASphereWhereItWas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	centre := [3]float64{3.3, -1.7, 31.1}
+	center := [3]float64{3.3, -1.7, 31.1}
 	g := src.Grid()
 	mask := make([]uint8, g.Slices*g.Rows*g.Columns)
 	for k := 0; k < g.Slices; k++ {
 		for i := 0; i < g.Rows; i++ {
 			for j := 0; j < g.Columns; j++ {
 				p := [3]float64{-30 + float64(j), -25 + float64(i), 5 + float64(k)}
-				d := math.Sqrt(math.Pow(p[0]-centre[0], 2) + math.Pow(p[1]-centre[1], 2) + math.Pow(p[2]-centre[2], 2))
+				dx, dy, dz := p[0]-center[0], p[1]-center[1], p[2]-center[2]
+				d := math.Sqrt(dx*dx + dy*dy + dz*dz)
 				if d <= 20 {
 					mask[(k*g.Rows+i)*g.Columns+j] = 1
 				}
