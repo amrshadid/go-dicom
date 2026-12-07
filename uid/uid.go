@@ -219,62 +219,48 @@ func ExplicitVRLittleEndian() UID {
 	return New("1.2.840.10008.1.2.1")
 }
 
-// CompressedTransferSyntaxes returns all compressed transfer syntax UIDs.
+// CompressedTransferSyntaxes returns every transfer syntax that compresses
+// something, sorted: the JPEG, JPEG-LS, JPEG 2000 (Part 1 and Part 2), HTJ2K,
+// JPEG XL, RLE, video and JPIP syntaxes, the deflated frame syntax and
+// Deflated Explicit VR Little Endian, retired ones included. It reads
+// TransferSyntaxFacts, as IsCompressed does.
+//
+// Up to 1.12 it listed ten syntaxes and left out most of these.
 func CompressedTransferSyntaxes() []UID {
-	return []UID{
-		New("1.2.840.10008.1.2.4.50"), // JPEG Baseline
-		New("1.2.840.10008.1.2.4.51"), // JPEG Extended
-		New("1.2.840.10008.1.2.4.57"), // JPEG Lossless (Process 14)
-		New("1.2.840.10008.1.2.4.70"), // JPEG Lossless (Process 14 SV1)
-		New("1.2.840.10008.1.2.4.80"), // JPEG-LS Lossless
-		New("1.2.840.10008.1.2.4.81"), // JPEG-LS Lossy
-		New("1.2.840.10008.1.2.4.90"), // JPEG 2000 Lossless
-		New("1.2.840.10008.1.2.4.91"), // JPEG 2000 Lossy
-		New("1.2.840.10008.1.2.5"),    // RLE Lossless
-		New("1.2.840.10008.1.2.8.1"),  // Deflated Image Frame Compression
+	var out []UID
+	for _, f := range AllTransferSyntaxFacts() {
+		if f.Compressed {
+			out = append(out, New(f.UID))
+		}
 	}
+	return out
 }
 
-// IsCompressed checks if a UID represents a compressed transfer syntax.
+// IsCompressed checks if a UID represents a transfer syntax that compresses
+// the pixel data or the data set. A UID that is not a transfer syntax is not.
+// Whether Pixel Data is fragments is a different question, which
+// compress.IsEncapsulated answers from the same facts.
 func IsCompressed(uid UID) bool {
-	compressed := CompressedTransferSyntaxes()
-	for _, c := range compressed {
-		if c.Equals(uid) {
-			return true
-		}
-	}
-	return false
+	f, ok := GetTransferSyntaxFacts(uid.String())
+	return ok && f.Compressed
 }
 
-// IsLossless checks if a UID represents a lossless transfer syntax.
+// IsLossless checks if a UID represents a transfer syntax that cannot lose
+// information: the native and uncompressed syntaxes and the lossless ones. A
+// syntax that may be lossy (JPEG 2000 .91, HTJ2K .203, JPEG XL .112) is not,
+// and a UID that is not a transfer syntax is not. See TransferSyntaxFacts.
 func IsLossless(uid UID) bool {
-	lossless := []string{
-		"1.2.840.10008.1.2",      // Implicit VR Little Endian
-		"1.2.840.10008.1.2.1",    // Explicit VR Little Endian
-		"1.2.840.10008.1.2.2",    // Explicit VR Big Endian
-		"1.2.840.10008.1.2.4.57", // JPEG Lossless (Process 14)
-		"1.2.840.10008.1.2.4.70", // JPEG Lossless (Process 14 SV1)
-		"1.2.840.10008.1.2.4.80", // JPEG-LS Lossless
-		"1.2.840.10008.1.2.4.90", // JPEG 2000 Lossless
-		"1.2.840.10008.1.2.4.92", // JPEG 2000 Part 2 Multicomponent Lossless
-		"1.2.840.10008.1.2.5",    // RLE Lossless
-		"1.2.840.10008.1.2.8.1",  // Deflated Image Frame Compression
-	}
-	for _, l := range lossless {
-		if uid.String() == l {
-			return true
-		}
-	}
-	return false
+	f, ok := GetTransferSyntaxFacts(uid.String())
+	return ok && f.Lossless
 }
 
-// SupportsMultipleFrames checks if a UID supports multiple frames.
+// SupportsMultipleFrames checks if a UID represents a transfer syntax that
+// carries a multi-frame Pixel Data in the data set. The JPIP syntaxes, the
+// DICOM-RTV flows and the document encodings do not, and a UID that is not a
+// transfer syntax does not. See TransferSyntaxFacts.
 func SupportsMultipleFrames(uid UID) bool {
-	info := uid.Info()
-	if info == nil {
-		return false
-	}
-	return info.Type == "TransferSyntax"
+	f, ok := GetTransferSyntaxFacts(uid.String())
+	return ok && f.MultiFrame
 }
 
 // VerificationSOPClass returns the Verification SOP class UID.

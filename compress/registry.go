@@ -5,6 +5,8 @@ package compress
 
 import (
 	"fmt"
+
+	suid "github.com/amrshadid/go-dicom/uid"
 )
 
 // ========================================================================
@@ -115,25 +117,28 @@ func TransferSyntaxToCompressionType(uid string) (CompressionType, error) {
 // native bytes described as fragments would be caught by any round trip, while
 // fragments described as native would not. An empty syntax is not encapsulated:
 // nothing says it is.
+//
+// A transfer syntax of PS3.6 Table A-1 is answered from uid.TransferSyntaxFacts,
+// the one table of what PS3.5 Annex A says. A UID that is not in it is
+// encapsulated, for the reason above.
 func IsEncapsulated(uid string) bool {
-	switch uid {
-	case "", ImplicitVRLittleEndian, ExplicitVRLittleEndian, ExplicitVRBigEndian,
-		DeflatedExplicitVRLittleEnd:
-		return false
+	if f, ok := suid.GetTransferSyntaxFacts(uid); ok {
+		return f.Encapsulated
 	}
-	return true
+	return uid != ""
 }
 
 // IsCompressed reports whether a transfer syntax compresses anything, the
 // data set (Deflated) or the pixel data. Whether Pixel Data is fragments is
 // IsEncapsulated.
+//
+// A transfer syntax of PS3.6 Table A-1 is answered from uid.TransferSyntaxFacts.
+// A UID that is not in it is taken to be compressed: nothing says it is native.
 func IsCompressed(uid string) bool {
-	switch uid {
-	case ImplicitVRLittleEndian, ExplicitVRLittleEndian, ExplicitVRBigEndian:
-		return false
-	default:
-		return true
+	if f, ok := suid.GetTransferSyntaxFacts(uid); ok {
+		return f.Compressed
 	}
+	return true
 }
 
 // GetCompressionType returns the compression type for the given transfer syntax

@@ -1,0 +1,160 @@
+package uid
+
+import "sort"
+
+// TransferSyntaxFacts is what the standard says about one transfer syntax, in
+// one place. IsCompressed, IsLossless and SupportsMultipleFrames answer from it,
+// and so do compress.IsEncapsulated and compress.IsCompressed, so the library
+// has one answer to each question.
+//
+// The UID, the keyword and whether the syntax is retired are the registry's
+// (PS3.6 Table A-1, gen_registry.go). The rest is PS3.5, which has no
+// machine-readable table: it is written once below, each group citing the
+// section it comes from, and keyed by the registry's keyword so that no UID is
+// typed here. TestEveryTransferSyntaxHasItsFacts fails when an edition adds a
+// syntax this table does not classify.
+type TransferSyntaxFacts struct {
+	// UID and Keyword are the registry's.
+	UID     string
+	Keyword string
+	// Retired is the registry's: the syntax is retired in PS3.6 Table A-1.
+	Retired bool
+	// Encapsulated is true when Pixel Data is not native sample bytes: it is
+	// fragments (PS3.5 A.4), or, for the JPIP syntaxes (A.6, A.7, A.11, A.12)
+	// and the syntaxes of a DICOM-RTV metadata flow (A.8 to A.10), it is not in
+	// the data set at all. Everything the standard does not name as native is
+	// treated this way, which is the safe direction: see compress.IsEncapsulated.
+	Encapsulated bool
+	// Compressed is true when the syntax compresses something: the whole data
+	// set (Deflated, A.5), or the pixel data (the JPEG, JPEG-LS, JPEG 2000,
+	// HTJ2K, JPEG XL, RLE, deflated frame and video syntaxes, and what JPIP
+	// refers to). Encapsulated Uncompressed (A.4.11) is encapsulated and not
+	// compressed.
+	Compressed bool
+	// Lossless is true when the coding cannot lose information: native and
+	// uncompressed syntaxes, the lossless processes of JPEG, JPEG-LS, JPEG 2000,
+	// HTJ2K and JPEG XL, RLE and the deflates. A syntax that may be lossy (JPEG
+	// 2000 .91, HTJ2K .203, JPEG XL .112) is not, and neither is JPEG XL JPEG
+	// Recompression (.111), which preserves the bits of a JPEG that may itself
+	// be lossy. It is false for a syntax that holds no image.
+	Lossless bool
+	// MultiFrame is true when the standard defines the syntax as carrying a
+	// multi-frame Pixel Data in the data set: native (A.1 to A.3), each frame
+	// encoded separately (A.4.1 to A.4.4, A.4.11 to A.4.13, A.5) or a video
+	// stream of frames (A.4.5 to A.4.10). It is false for the syntaxes of a
+	// data set with no Pixel Data in it (the JPIP syntaxes, A.4: "shall only be
+	// used when Pixel Data is present"; the RTV flows) and for the document
+	// encodings.
+	MultiFrame bool
+}
+
+// transferSyntaxGroups are the facts, by registry keyword.
+var transferSyntaxGroups = []struct {
+	// section is where PS3.5 gives the facts of the group.
+	section string
+	// keywords are the registry's keywords of the syntaxes in it.
+	keywords                                       []string
+	encapsulated, compressed, lossless, multiFrame bool
+}{
+	{"A.1, A.2, A.3: native Pixel Data", []string{
+		"ImplicitVRLittleEndian", "ExplicitVRLittleEndian", "ExplicitVRBigEndian",
+		"Papyrus3ImplicitVRLittleEndian"},
+		false, false, true, true},
+	{"A.5: the data set deflated, Pixel Data native within it", []string{
+		"DeflatedExplicitVRLittleEndian"},
+		false, true, true, true},
+	{"A.4.11: frames uncompressed, one fragment each", []string{
+		"EncapsulatedUncompressedExplicitVRLittleEndian"},
+		true, false, true, true},
+	{"A.4.1: JPEG, lossy processes", []string{
+		"JPEGBaseline8Bit", "JPEGExtended12Bit", "JPEGExtended35",
+		"JPEGSpectralSelectionNonHierarchical68", "JPEGSpectralSelectionNonHierarchical79",
+		"JPEGFullProgressionNonHierarchical1012", "JPEGFullProgressionNonHierarchical1113",
+		"JPEGExtendedHierarchical1618", "JPEGExtendedHierarchical1719",
+		"JPEGSpectralSelectionHierarchical2022", "JPEGSpectralSelectionHierarchical2123",
+		"JPEGFullProgressionHierarchical2426", "JPEGFullProgressionHierarchical2527"},
+		true, true, false, true},
+	{"A.4.1: JPEG, lossless processes (8.2.1)", []string{
+		"JPEGLossless", "JPEGLosslessNonHierarchical15", "JPEGLosslessHierarchical28",
+		"JPEGLosslessHierarchical29", "JPEGLosslessSV1"},
+		true, true, true, true},
+	{"A.4.2: RLE, lossless", []string{"RLELossless"},
+		true, true, true, true},
+	{"A.4.3: JPEG-LS lossless", []string{"JPEGLSLossless"},
+		true, true, true, true},
+	{"A.4.3: JPEG-LS near-lossless", []string{"JPEGLSNearLossless"},
+		true, true, false, true},
+	{"A.4.4: JPEG 2000 and HTJ2K, lossless only (8.2.4, 8.2.14)", []string{
+		"JPEG2000Lossless", "JPEG2000MCLossless", "HTJ2KLossless", "HTJ2KLosslessRPCL"},
+		true, true, true, true},
+	{"A.4.4: JPEG 2000 and HTJ2K, lossless or lossy", []string{
+		"JPEG2000", "JPEG2000MC", "HTJ2K"},
+		true, true, false, true},
+	{"A.4.12: JPEG XL lossless (8.2.15)", []string{"JPEGXLLossless"},
+		true, true, true, true},
+	{"A.4.12: JPEG XL recompression of a JPEG, and any JPEG XL coding", []string{
+		"JPEGXLJPEGRecompression", "JPEGXL"},
+		true, true, false, true},
+	{"A.4.13: each frame deflated, lossless", []string{"DeflatedImageFrameCompression"},
+		true, true, true, true},
+	{"A.4.5 to A.4.10: MPEG2, MPEG-4 AVC/H.264 and HEVC/H.265 video, lossy", []string{
+		"MPEG2MPML", "MPEG2MPMLF", "MPEG2MPHL", "MPEG2MPHLF",
+		"MPEG4HP41", "MPEG4HP41F", "MPEG4HP41BD", "MPEG4HP41BDF",
+		"MPEG4HP422D", "MPEG4HP422DF", "MPEG4HP423D", "MPEG4HP423DF",
+		"MPEG4HP42STEREO", "MPEG4HP42STEREOF", "HEVCMP51", "HEVCM10P51"},
+		true, true, false, true},
+	{"A.6, A.7, A.11, A.12: JPIP, Pixel Data at a URL, not in the data set", []string{
+		"JPIPReferenced", "JPIPReferencedDeflate", "JPIPHTJ2KReferenced", "JPIPHTJ2KReferencedDeflate"},
+		true, true, false, false},
+	{"A.8, A.9, A.10: DICOM-RTV metadata flows, uncompressed, no Pixel Data", []string{
+		"SMPTEST211020UncompressedProgressiveActiveVideo", "SMPTEST211020UncompressedInterlacedActiveVideo",
+		"SMPTEST211030PCMDigitalAudio"},
+		true, false, true, false},
+	{"retired document encodings: no image", []string{"RFC2557MIMEEncapsulation", "XMLEncoding"},
+		true, false, false, false},
+}
+
+// transferSyntaxFacts is transferSyntaxGroups resolved to UIDs through the
+// registry.
+var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
+	byKeyword := map[string]*UIDInfo{}
+	for _, info := range generatedUIDs {
+		if info.Type == "TransferSyntax" {
+			byKeyword[info.Keyword] = info
+		}
+	}
+	facts := map[string]TransferSyntaxFacts{}
+	for _, g := range transferSyntaxGroups {
+		for _, keyword := range g.keywords {
+			info, ok := byKeyword[keyword]
+			if !ok {
+				continue // TestEveryTransferSyntaxHasItsFacts names it
+			}
+			facts[info.UID] = TransferSyntaxFacts{
+				UID: info.UID, Keyword: keyword, Retired: info.IsRetired,
+				Encapsulated: g.encapsulated, Compressed: g.compressed,
+				Lossless: g.lossless, MultiFrame: g.multiFrame,
+			}
+		}
+	}
+	return facts
+}()
+
+// GetTransferSyntaxFacts returns what the standard says about the transfer
+// syntax with the UID, and false for a UID that is not a transfer syntax of
+// PS3.6 Table A-1.
+func GetTransferSyntaxFacts(uid string) (TransferSyntaxFacts, bool) {
+	f, ok := transferSyntaxFacts[uid]
+	return f, ok
+}
+
+// AllTransferSyntaxFacts returns the facts of every transfer syntax of PS3.6
+// Table A-1, sorted by UID.
+func AllTransferSyntaxFacts() []TransferSyntaxFacts {
+	out := make([]TransferSyntaxFacts, 0, len(transferSyntaxFacts))
+	for _, f := range transferSyntaxFacts {
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UID < out[j].UID })
+	return out
+}
