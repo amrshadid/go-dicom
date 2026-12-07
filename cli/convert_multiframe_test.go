@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,12 @@ func writeClassicCT(t *testing.T, dir string, n int) {
 	set(0x0008, 0x0060, dataelem.CS, "CT")
 	set(0x0008, 0x0008, dataelem.CS, `ORIGINAL\PRIMARY\AXIAL`)
 	set(0x0010, 0x0020, dataelem.LO, "P1")
+	// A Latin-1 series: the name is the bytes of ISO_IR 100.
+	set(0x0008, 0x0005, dataelem.CS, "ISO_IR 100")
+	set(0x0010, 0x0010, dataelem.PN, latin1Name)
+	// An attribute that differs between the images, so that it moves into an
+	// item of the Unassigned Per-Frame Converted Attributes.
+	set(0x0018, 0x1160, dataelem.SH, []byte(fmt.Sprintf("F\xfclter%d ", n)))
 	set(0x0008, 0x0023, dataelem.DA, "20240102")
 	set(0x0008, 0x0033, dataelem.TM, "120000")
 	set(0x0020, 0x0013, dataelem.IS, fmt.Sprint(n))
@@ -138,4 +145,51 @@ func TestConvertMultiframeRefusals(t *testing.T) {
 	if _, err := os.Stat(out); err == nil {
 		t.Errorf("a refused conversion wrote %s", out)
 	}
+}
+
+// latin1Name is Patient's Name as ISO_IR 100 writes it.
+var latin1Name = []byte("M\xfcller^J\xf6rg")
+
+// TestConvertMultiframeKeepsTheSourceCharacterSet: a Latin-1 series converts to
+// enhanced and back with ISO_IR 100 still declared and the bytes of the name
+// as they were, not as ISO_IR 192 text.
+func TestConvertMultiframeKeepsTheSourceCharacterSet(t *testing.T) {
+	root := t.TempDir()
+	in, enh, classic := filepath.Join(root, "in"), filepath.Join(root, "enh"), filepath.Join(root, "classic")
+	if err := os.MkdirAll(in, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeClassicCT(t, in, 1)
+	writeClassicCT(t, in, 2)
+	check := func(dir string, want int) {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))
+		if len(files) != want {
+			t.Fatalf("%s: %d files, want %d", dir, len(files), want)
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(b, latin1Name) {
+				t.Errorf("%s: the name is not the Latin-1 bytes", f)
+			}
+			if !bytes.Contains(b, []byte("F\xfclter")) || bytes.Contains(b, []byte("\xc3\xbc")) {
+				t.Errorf("%s: text inside the items is not the Latin-1 bytes", f)
+			}
+			if !bytes.Contains(b, []byte("ISO_IR 100")) || bytes.Contains(b, []byte("ISO_IR 192")) {
+				t.Errorf("%s: Specific Character Set is not ISO_IR 100", f)
+			}
+		}
+	}
+	check(in, 2)
+	if err := runConvertMultiframe("-to", "enhanced", in, enh); err != nil {
+		t.Fatal(err)
+	}
+	check(enh, 1)
+	if err := runConvertMultiframe("-to", "classic", enh, classic); err != nil {
+		t.Fatal(err)
+	}
+	check(classic, 2)
 }

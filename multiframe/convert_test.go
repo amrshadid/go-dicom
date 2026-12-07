@@ -262,7 +262,8 @@ func checkValid(t *testing.T, ds *dataset.Dataset) {
 		// Manufacturer, Model Name and Software Versions are those of General
 		// Equipment under the same tags, so that validate takes a CT image that has
 		// them (and no Device Serial Number, Type 3 of General Equipment) to hold the
-		// module. That is validate's, not the conversion's.
+		// module. That is validate's, not the conversion's: the C5 fix to package
+		// validate removes the need for this filter.
 		if f.Severity == validate.Error && f.Module != "Enhanced General Equipment" {
 			t.Errorf("validate: %s %s %s: %s", f.Path, f.Name, f.Module, f.Message)
 		}

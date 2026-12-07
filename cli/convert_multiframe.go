@@ -15,6 +15,12 @@ import (
 	"github.com/amrshadid/go-dicom/multiframe"
 )
 
+// The two native little endian syntaxes.
+const (
+	implicitVRLittleEndian = "1.2.840.10008.1.2"
+	explicitVRLittleEndian = "1.2.840.10008.1.2.1"
+)
+
 // ConvertMultiframeCommand converts CT, MR and PET images between the Classic
 // single-frame form and the enhanced multi-frame form (PS3.4 C.3.5).
 type ConvertMultiframeCommand struct {
@@ -68,15 +74,23 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 		return err
 	}
 	var set []*dataset.Dataset
+	// How each source was encoded, by SOP Instance UID, so that a result is
+	// written in the character set (and the syntax) of what it was made from.
+	encodings := map[string]dataset.SourceEncoding{}
 	for _, p := range paths {
 		df, ds, err := readForRewrite("convert-multiframe", p)
 		if err != nil {
 			return err
 		}
+		enc, haveEncoding := ds.SourceEncoding()
 		if ts := instanceMeta(df, ds).TransferSyntaxUID; compress.IsEncapsulated(ts) {
 			if err := ds.DecompressInPlace(); err != nil {
 				return fmt.Errorf("convert-multiframe: %s: %s", p, withoutPrefix(err))
 			}
+			enc.TransferSyntaxUID = explicitVRLittleEndian
+		}
+		if haveEncoding {
+			encodings[datasetText(ds, sopInstanceUIDTag)] = enc
 		}
 		set = append(set, ds)
 	}
@@ -94,9 +108,11 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 		}[c.to])
 	}
 	results := map[string]bool{}
+	from := map[string]string{} // result UID -> the first source's
 	for _, cv := range res.Conversions {
 		for _, r := range cv.Results {
 			results[r] = true
+			from[r] = cv.Sources[0]
 		}
 	}
 	written := 0
@@ -108,10 +124,23 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 		meta := &filewriter.FileMetaInfo{
 			MediaStorageSOPClassUID:    datasetText(ds, sopClassUIDTag),
 			MediaStorageSOPInstanceUID: u,
-			TransferSyntaxUID:          "1.2.840.10008.1.2.1",
+			TransferSyntaxUID:          explicitVRLittleEndian,
+		}
+		// Written as its source was: its Specific Character Set declared as
+		// the source declared it, and text unchanged since it was read as the
+		// bytes read, so that a Latin-1 series stays Latin-1 instead of
+		// becoming ISO_IR 192 (WriteOptions.Preserve). Preserve keeps bytes
+		// only in the syntax they were read in, so the result takes the
+		// source's when it is Implicit or Explicit VR Little Endian, the two
+		// whose pixel data this command reads and writes as it is.
+		if enc, ok := encodings[from[u]]; ok {
+			ds.SetSourceEncoding(enc)
+			if enc.TransferSyntaxUID == implicitVRLittleEndian || enc.TransferSyntaxUID == explicitVRLittleEndian {
+				meta.TransferSyntaxUID = enc.TransferSyntaxUID
+			}
 		}
 		out := filepath.Join(outDir, u+".dcm")
-		if err := writeDICOMInstance(out, meta, ds, filewriter.WriteOptions{}); err != nil {
+		if err := writeDICOMInstance(out, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
 			return fmt.Errorf("convert-multiframe: %w", err)
 		}
 		written++
@@ -180,7 +209,9 @@ WHAT CHANGES:
   UIDs (PS3.4 C.3.5), and a Contributing Equipment Sequence item naming this
   tool. A MONOCHROME1 image is written MONOCHROME2, as the enhanced IODs
   require, with its samples inverted. Compressed input is decoded; the
-  output is Explicit VR Little Endian.
+  output is Explicit VR Little Endian, or the syntax of the source when that
+  is Implicit VR Little Endian. The Specific Character Set of the source is
+  kept, and text it held is written as the bytes it had.
 
 EXAMPLES:
   go-dicom convert-multiframe -to enhanced ct-series/ enhanced/
