@@ -199,21 +199,25 @@ func check(ds *dataset.Dataset, sopClass string, opts Options, spacedClass bool)
 			}
 		}
 	}
+	others := make([]map[uint32]int, len(iod.Modules))
+	for i := range iod.Modules {
+		others[i] = map[uint32]int{}
+		own := topLevelTags(roots[i])
+		for t, n := range named {
+			if own[t] {
+				n--
+			}
+			others[i][t] = n
+		}
+	}
+	c.required = c.requiredByIOD(ds, iod, roots, others, mandatory)
 	for i, use := range iod.Modules {
 		if _, ok := tables[use.Table]; !ok {
 			c.add(Finding{Severity: NotChecked, Module: use.Module, Reference: "PS3.3 " + iod.Section + " Table " + iod.Table,
 				Rule: "Usage " + use.Usage.String(), Message: "the module's attribute table was not generated, so it was not checked"})
 			continue
 		}
-		others := map[uint32]int{}
-		own := topLevelTags(roots[i])
-		for t, n := range named {
-			if own[t] {
-				n--
-			}
-			others[t] = n
-		}
-		c.module(ds, iod, use, roots[i], others, mandatory)
+		c.module(ds, iod, use, roots[i], others[i], mandatory)
 	}
 	c.beyondTables(ds, named)
 	return c.report, nil
@@ -239,6 +243,10 @@ type checker struct {
 	// overridden are the top-level attributes whose Type a row of a
 	// Mandatory module of the IOD overrides (Row.OverridesType).
 	overridden map[uint32]bool
+
+	// required are the attributes the IOD requires of this instance
+	// (requiredByIOD), for NotRequiredByIOD.
+	required map[uint32]bool
 }
 
 // add records a finding unless the same one is already there. What was not
@@ -376,29 +384,7 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 	// Legacy Converted Enhanced IODs, names only what General Equipment
 	// (C.7.5.1, Mandatory) names, and taking its Manufacturer for it required
 	// a Device Serial Number of every such instance.
-	present, anyPresent, own, unaccounted := false, false, 0, false
-	for _, n := range roots {
-		if n.deeper {
-			continue
-		}
-		_, ok := find(ds, n.row)
-		shared := n.row.Mask == 0 && others[n.row.Tag] > 0
-		if !shared {
-			own++
-		}
-		if ok {
-			anyPresent = true
-			if !shared {
-				present = true
-			}
-			if n.row.Mask != 0 || !mandatory[n.row.Tag] {
-				unaccounted = true
-			}
-		}
-	}
-	if own == 0 {
-		present = unaccounted
-	}
+	present, anyPresent := modulePresent(ds, roots, others, mandatory)
 
 	switch use.Usage {
 	case UserOption:
@@ -454,6 +440,97 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 		}
 		c.functionalGroups(ds, iod)
 	}
+}
+
+// modulePresent says whether a module that need not be there is (present),
+// and whether any attribute its table names is (anyPresent), as module
+// explains.
+func modulePresent(ds *dataset.Dataset, roots []*node, others map[uint32]int, mandatory map[uint32]bool) (present,
+	anyPresent bool) {
+	own, unaccounted := 0, false
+	for _, n := range roots {
+		if n.deeper {
+			continue
+		}
+		_, ok := find(ds, n.row)
+		shared := n.row.Mask == 0 && others[n.row.Tag] > 0
+		if !shared {
+			own++
+		}
+		if ok {
+			anyPresent = true
+			if !shared {
+				present = true
+			}
+			if n.row.Mask != 0 || !mandatory[n.row.Tag] {
+				unaccounted = true
+			}
+		}
+	}
+	if own == 0 {
+		present = unaccounted
+	}
+	return present, anyPresent
+}
+
+// requiredByIOD are the attributes the IOD requires of this instance, for
+// NotRequiredByIOD: those named, at any depth and as Type 1, 1C, 2 or 2C, by
+// a module the instance uses (Mandatory, or Conditional or a User Option and
+// there or, for a Conditional one, with its condition known to hold) or by a
+// Functional Group Macro it uses (Mandatory, or there in the shared item or
+// a per-frame item, or Conditional with its condition known to hold).
+func (c *checker) requiredByIOD(ds *dataset.Dataset, iod *IOD, roots [][]*node, others []map[uint32]int,
+	mandatory map[uint32]bool) map[uint32]bool {
+	required := map[uint32]bool{}
+	var collect func([]*node)
+	collect = func(nodes []*node) {
+		for _, n := range nodes {
+			if !n.deeper && n.row.Mask == 0 && n.row.Type != Type3 {
+				required[n.row.Tag] = true
+			}
+			collect(n.children)
+		}
+	}
+	holds := func(when *Condition) bool {
+		h, known, _ := c.evaluate(ds, when, nil)
+		return known && h
+	}
+	for i, use := range iod.Modules {
+		used := use.Usage == Mandatory
+		if !used {
+			present, _ := modulePresent(ds, roots[i], others[i], mandatory)
+			used = present || use.Usage == Conditional && use.When != nil && use.When.Test != RecordedOnlyHere && holds(use.When)
+		}
+		if used {
+			collect(roots[i])
+		}
+	}
+	var items []*dataset.Dataset
+	for _, t := range []tag.Tag{tagSharedGroups, tagPerFrameGroups} {
+		if seq := sequenceOf(ds, t); seq != nil {
+			for _, raw := range seq.Items() {
+				if item, ok := raw.(*dataset.Dataset); ok {
+					items = append(items, item)
+				}
+			}
+		}
+	}
+	for _, fg := range iod.FunctionalGroups {
+		fgRoots := tree(fg.Table)
+		used := fg.Usage == Mandatory ||
+			fg.Usage == Conditional && fg.When != nil && fg.When.Test != RecordedOnlyHere && holds(fg.When)
+		for t := range topLevelTags(fgRoots) {
+			for _, item := range items {
+				if _, ok := item.Get(tag.Tag(t)); ok {
+					used = true
+				}
+			}
+		}
+		if used {
+			collect(fgRoots)
+		}
+	}
+	return required
 }
 
 var (
@@ -598,7 +675,7 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 // missing one attribute in each is one finding, not a thousand.
 func (c *checker) perFrame(frames []*dataset.Dataset, with []int, shared *dataset.Dataset, roots []*node, module string,
 	table *Table) {
-	sub := &checker{report: &Report{}, findings: map[string]bool{}, shared: shared, top: c.top}
+	sub := &checker{report: &Report{}, findings: map[string]bool{}, shared: shared, top: c.top, required: c.required}
 	for _, i := range with {
 		sub.frame = frames[i-1]
 		sub.attributes(frames[i-1], roots, fmt.Sprintf("%s[%d] ", tagPerFrameGroups, i), module, table)
@@ -952,6 +1029,12 @@ func (c *checker) evaluateClause(ds *dataset.Dataset, cond *Condition, siblings 
 	}
 	if cond.Test == RecordedOnlyHere && cond.Tag == 0 {
 		return false, false, ""
+	}
+	if cond.Test == NotRequiredByIOD {
+		if c.required == nil {
+			return false, false, " (the IOD of the instance is not known here)"
+		}
+		return !c.required[cond.Tag], true, ""
 	}
 	t := tag.Tag(cond.Tag)
 	if cond.InFrame {

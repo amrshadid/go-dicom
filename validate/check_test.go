@@ -575,3 +575,28 @@ func TestAConditionOfClausesJoinedByAndIsEvaluated(t *testing.T) {
 	expect(t, r, method, "", "NO")
 	expect(t, r, codes, "", "NO")
 }
+
+// Patient Orientation (General Image, PS3.3 C.7.6.1) is required of an image
+// whose IOD does not require Image Orientation (Patient) and Image Position
+// (Patient): not of a CT, whose Image Plane module requires both, and of the
+// same data set as a secondary capture, whose IOD has the Image Plane module
+// as a User Option only, while the module is there and once it is not.
+// Present where it is not required, it is allowed.
+func TestPatientOrientationIsRequiredOfAnImageWithoutImagePlane(t *testing.T) {
+	orientation := "(0020,0020)"
+	ds := corpusFile(t, "CT_small.dcm")
+	ds.Remove(tag.New(0x0020, 0x0020))
+	expect(t, check(t, ds), orientation, "", "a CT without it")
+
+	put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte("1.2.840.10008.5.1.4.1.1.7"))
+	expect(t, check(t, ds), orientation, "", "a secondary capture with an Image Plane module")
+	plane, _ := validate.LookupTable("C.7-10") // the Image Plane module
+	for _, r := range plane.Rows {
+		ds.Remove(tag.Tag(r.Tag))
+	}
+	expect(t, check(t, ds), orientation, "error Type 2C absent; the condition holds", "a secondary capture without it")
+
+	put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte("1.2.840.10008.5.1.4.1.1.2"))
+	put(t, ds, tag.New(0x0020, 0x0020), dataelem.CS, []byte(`L\P `))
+	expect(t, check(t, ds), orientation, "", "a CT with it")
+}

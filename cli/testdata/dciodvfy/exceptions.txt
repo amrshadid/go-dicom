@@ -8,7 +8,6 @@
 
 # Conditions.
 *	(0020,0060)	type	error	theirs	policy	Laterality is required "if the body part examined is a paired structure" (PS3.3 C.7.3.1); with neither Body Part Examined nor Anatomic Region Sequence there is no body part to look up in PS3.16 Table L-5, so validate neither requires nor forbids it, where dciodvfy requires it, or forbids it when present and empty
-*	(0020,0020)	type	error	theirs	not-modeled	Patient Orientation is required "if image does not require Image Orientation (Patient) and Image Position (Patient)" (PS3.3 C.7.6.1): prose that depends on the IOD, not read as data
 pydicom/waveform_ecg.dcm	(5400,0100)\[*\] (0018,1068)	type	error	theirs	theirs-wrong	Multiplex Group Time Offset is "Required if Acquisition Time Synchronized (0018,1800) Value is Y; may be present otherwise" (PS3.3 C.10.9.1): present when the condition does not hold is allowed
 pydicom/dicomdirtests/77654033/CR*/*	(0028,0034)	consistency	error	theirs	not-modeled	Pixel Aspect Ratio "shall not be present" with Imager Pixel Spacing: a compound prose condition of Image Pixel (PS3.3 C.7.6.3) not read as data
 pydicom/dicomdirtests/77654033/CR*/*	(0018,0010)	type	error	ours	policy	Contrast/Bolus is present through its Type 3 attributes (0018,1041) and (0018,1044), so its Type 2 Contrast/Bolus Agent is required (PS3.3 C.7.6.4); dciodvfy takes the module as absent

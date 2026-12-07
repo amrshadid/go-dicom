@@ -164,6 +164,12 @@ const (
 	// lists the conditions read so, each with the section that states it.
 	// For an attribute, Tag is the attribute's own.
 	RecordedOnlyHere
+	// NotRequiredByIOD: "Required if image does not require Image
+	// Orientation (Patient) (0020,0037)". Holds when no module or
+	// Functional Group Macro the instance uses names the attribute Tag as
+	// Type 1, 1C, 2 or 2C, at any depth: the IOD, as this instance uses it,
+	// does not ask for it. Read by hand (validate/conditions_manual.go).
+	NotRequiredByIOD
 )
 
 // String is the test as PS3.3 words it.
@@ -195,6 +201,8 @@ func (t ConditionTest) String() string {
 		return "the body part is a paired structure"
 	case RecordedOnlyHere:
 		return "is recorded only here"
+	case NotRequiredByIOD:
+		return "the IOD does not require"
 	}
 	return "?"
 }

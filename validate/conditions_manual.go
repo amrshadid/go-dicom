@@ -149,6 +149,20 @@ var manualConditions = map[string]*Condition{
 	"Required if the body part examined is a paired structure and Image Laterality (0020,0062) or Frame " +
 		"Laterality (0020,9072) or Measurement Laterality (0024,0113) are not present.": {Test: IsPairedStructure,
 		And: []Condition{{Test: IsAbsent, Tag: 0x00200062}, {Test: IsAbsent, Tag: 0x00209072}, {Test: IsAbsent, Tag: 0x00240113}}},
+
+	// PS3.3 C.7.6.1 (General Image Module): Patient Orientation. Read as
+	// the earlier wording of the sentence said it, and as dciodvfy reads
+	// it: required unless the image requires Image Orientation (Patient)
+	// and Image Position (Patient), or requires Image Orientation (Slide).
+	// Read word for word, the second "does not require" would hold of
+	// almost every image, a CT among them, which the first clause shows is
+	// not meant. It is not taken as forbidding the attribute where it is
+	// not required: images that need none often carry it (a CT's "L\P"),
+	// and dciodvfy allows it there too.
+	"Required if image does not require Image Orientation (Patient) (0020,0037) and Image Position (Patient) " +
+		"(0020,0032) or if image does not require Image Orientation (Slide) (0048,0102).": {Test: NotRequiredByIOD,
+		Tag: 0x00480102, Otherwise: true, And: []Condition{{Test: NotRequiredByIOD, Tag: 0x00200037,
+			Or: []Condition{{Test: NotRequiredByIOD, Tag: 0x00200032}}}}},
 }
 
 // holdsForAnInstance are the beginnings of conditions on an inclusion that
