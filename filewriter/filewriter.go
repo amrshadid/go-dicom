@@ -636,6 +636,13 @@ func (dfw *DCMFileWriter) writeValue(value []byte) error {
 
 // writeHeader writes an element's tag, its VR when explicit, and its length.
 func (dfw *DCMFileWriter) writeHeader(t tag.Tag, vr string, length uint32, explicitVR bool) error {
+	// Group FFFE holds the item and delimitation tags, which have a 4-byte
+	// length and no VR in every transfer syntax (PS3.5 7.5), and a reader
+	// reads any tag of the group so. An element of that group a damaged
+	// file held, written with a VR, read back as a length of "UN\0\0".
+	if t.Group() == 0xFFFE {
+		explicitVR = false
+	}
 	// A short VR states its length in 16 bits when the VR is explicit, and a
 	// longer value cannot be stated in it. Writing the low 16 bits of the
 	// length put every element after it in the wrong place. Refused before
