@@ -6,9 +6,6 @@
 (0002,0013) Implementation Version Name
 - SH DCTOOL100
 + SH GO-DICOM-1.12.1
-(0008,0005) Specific Character Set
-- CS ISO_IR 100
-+ CS ISO_IR 192
 (0008,0060) Modality
 - CS CT
 (0008,1030) Study Description

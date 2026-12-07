@@ -134,7 +134,7 @@ func (mc *ModifyCommand) Execute(args []string) error {
 	}
 
 	meta := instanceMeta(df, ds)
-	if err := writeDICOMInstance(output, meta, ds, filewriter.WriteOptions{UnencodableText: mc.unencodable}); err != nil {
+	if err := writeDICOMInstance(output, meta, ds, filewriter.WriteOptions{UnencodableText: mc.unencodable, Preserve: true}); err != nil {
 		return fmt.Errorf("modify: %w", err)
 	}
 	fmt.Printf("Wrote %s: %d change(s), transfer syntax %s\n", output, changed, meta.TransferSyntaxUID)

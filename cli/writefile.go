@@ -49,38 +49,18 @@ func readForRewrite(command, input string) (*filereader.DICOMFile, *dataset.Data
 
 // instanceMeta is the file meta for a data set read from df and changed.
 //
-// The transfer syntax is the file's own, so pixel data is written back as it
-// was read: encapsulated fragments untouched, native pixels in the byte order
-// the syntax says. A command that changes the syntax sets it after. The SOP
-// class and instance are taken from the data set, since PS3.10 7.1 has the
-// meta name the instance the file holds, and an edit or a new UID may have
-// changed it.
-//
-// What else the source meta said about where the file came from is carried
-// across. The implementation that wrote the file is this one, so the writer
-// names itself in (0002,0012) and (0002,0013).
+// It is the file's own meta (filewriter.MetaFromFile): the transfer syntax,
+// so pixel data is written back as it was read, encapsulated fragments
+// untouched and native pixels in the byte order the syntax says (a command
+// that changes the syntax sets it after); what the meta said about where
+// the file came from, AE titles and Private Information; and the preamble.
+// The SOP class and instance are taken from the data set, since PS3.10 7.1
+// has the meta name the instance the file holds, and an edit or a new UID
+// may have changed it. The implementation that wrote the file is this one,
+// so the writer names itself in (0002,0012) and (0002,0013).
 func instanceMeta(df *filereader.DICOMFile, ds *dataset.Dataset) *filewriter.FileMetaInfo {
-	meta := &filewriter.FileMetaInfo{}
-	if read := df.FileMetaInfo; read != nil {
-		meta.TransferSyntaxUID = read.TransferSyntaxUID
-		meta.MediaStorageSOPClassUID = read.MediaStorageSOPClassUID
-		meta.MediaStorageSOPInstanceUID = read.MediaStorageSOPInstanceUID
-		meta.SourceApplicationEntityTitle = read.SourceApplicationEntityTitle
-		meta.SendingApplicationEntityTitle = read.SendingApplicationEntityTitle
-		meta.ReceivingApplicationEntityTitle = read.ReceivingApplicationEntityTitle
-	}
-	if meta.TransferSyntaxUID == "" {
-		// A file with no meta, or a meta without (0002,0010), is written in
-		// the encoding the reader found its data set in.
-		switch {
-		case !df.IsLittleEndian:
-			meta.TransferSyntaxUID = uid.BigEndianTransferSyntax().String()
-		case df.ExplicitVR:
-			meta.TransferSyntaxUID = uid.ExplicitVRLittleEndian().String()
-		default:
-			meta.TransferSyntaxUID = uid.ImplicitVRLittleEndian().String()
-		}
-	}
+	meta := filewriter.MetaFromFile(df)
+	meta.ImplementationClassUID, meta.ImplementationVersionName = "", ""
 	if v := datasetText(ds, sopClassUIDTag); v != "" {
 		meta.MediaStorageSOPClassUID = v
 	}

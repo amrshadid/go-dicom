@@ -340,7 +340,7 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: instance,
 		TransferSyntaxUID:          syntax,
-	}, ds, filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian})
+	}, ds, filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian, Preserve: true})
 }
 
 // readForAnonymizing reads the input as read asks. It returns the source the

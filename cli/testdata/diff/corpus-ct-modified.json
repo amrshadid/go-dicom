@@ -52,26 +52,6 @@
       }
     },
     {
-      "path": "(0008,0005)",
-      "tag": "(0008,0005)",
-      "keyword": "SpecificCharacterSet",
-      "name": "Specific Character Set",
-      "kind": "changed",
-      "differs": [
-        "value"
-      ],
-      "a": {
-        "vr": "CS",
-        "value": "ISO_IR 100",
-        "length": 10
-      },
-      "b": {
-        "vr": "CS",
-        "value": "ISO_IR 192",
-        "length": 10
-      }
-    },
-    {
       "path": "(0008,0060)",
       "tag": "(0008,0060)",
       "keyword": "Modality",
