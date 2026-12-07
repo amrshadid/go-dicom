@@ -159,12 +159,32 @@ func checkFileWith(path string, skipBulk bool, opts validate.Options) (*validate
 	}
 	if m := df.FileMetaInfo; m != nil && opts.FileMeta == nil {
 		opts.FileMeta = &validate.FileMeta{MediaStorageSOPClassUID: m.MediaStorageSOPClassUID,
-			MediaStorageSOPInstanceUID: m.MediaStorageSOPInstanceUID, TransferSyntaxUID: m.TransferSyntaxUID}
+			MediaStorageSOPInstanceUID: m.MediaStorageSOPInstanceUID, TransferSyntaxUID: m.TransferSyntaxUID,
+			Elements: fileMetaElements(df)}
 	}
 	if datasetText(ds, tag.New(0x0008, 0x0016)) == "" && df.FileMetaInfo != nil && df.FileMetaInfo.MediaStorageSOPClassUID != "" {
 		return validate.DatasetWithOptions(ds, df.FileMetaInfo.MediaStorageSOPClassUID, opts)
 	}
 	return validate.DatasetWithOptions(ds, "", opts)
+}
+
+// fileMetaElements are the elements of a file's group 0002 as it holds them,
+// for validate's checks of PS3.10 Table 7.1-1: the VR written for each, and
+// the group length first when there is one.
+func fileMetaElements(df *filereader.DICOMFile) []validate.FileMetaElement {
+	out := []validate.FileMetaElement{}
+	elems := df.MetaElements
+	if df.MetaGroupLength != nil {
+		elems = append([]*filereader.DataElementValue{df.MetaGroupLength}, elems...)
+	}
+	for _, e := range elems {
+		vr := e.WrittenVR
+		if vr == "" {
+			vr = e.VR
+		}
+		out = append(out, validate.FileMetaElement{Tag: uint32(e.Tag), VR: vr, Value: e.Value})
+	}
+	return out
 }
 
 // readForValidation reads a file, with its bulk values left in it or not.

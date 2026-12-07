@@ -31,7 +31,6 @@ repo/cli/testdata/diff/repeats/*.dcm	(0008,1115)	other	error	theirs	not-modeled	
 # UIDs.
 pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3.5 9.1 (a component is "0" or does not start with "0"); dciodvfy rejects a UID of zero components only, and validate checks the syntax
 pydicom/rt*.dcm	*	vr	error	theirs	not-modeled	that a UID's root is an allocated ISO or Joint ISO/ITU-T arc needs the OID registry, which validate does not hold
-repo/cli/testdata/diff/repeats/*.dcm	(0002,0012)	type	error	theirs	not-modeled	the File Meta Information of PS3.10 Table 7.1-1 is checked for its UIDs (PS3.10 7.1), not yet for every Type 1 element
 
 # Private data elements.
 pydicom/dicomdirtests/77654033/CT2/*	(3109,*)	private	error	theirs	not-modeled	Private Creator elements (PS3.5 7.8.1) are not checked

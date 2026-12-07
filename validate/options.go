@@ -72,4 +72,21 @@ type FileMeta struct {
 	MediaStorageSOPClassUID    string // (0002,0002)
 	MediaStorageSOPInstanceUID string // (0002,0003)
 	TransferSyntaxUID          string // (0002,0010)
+
+	// Elements are the elements of group 0002 as the file holds them,
+	// File Meta Information Group Length (0002,0000) among them when the
+	// file has it, for the checks of PS3.10 Table 7.1-1: each Type 1
+	// element present with a value, each with the VR PS3.6 gives it, and
+	// the group length the length of the rest. Nil leaves them unchecked,
+	// for a FileMeta made from the three UIDs alone.
+	Elements []FileMetaElement
+}
+
+// FileMetaElement is one element of the File Meta Information as a file
+// holds it: its tag, the VR written for it (the File Meta Information is
+// always explicit VR, PS3.10 7.1) and its value.
+type FileMetaElement struct {
+	Tag   uint32
+	VR    string
+	Value []byte
 }

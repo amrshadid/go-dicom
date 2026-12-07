@@ -147,3 +147,99 @@ func TestTheBasicOffsetTableIsReadFromTheFile(t *testing.T) {
 		t.Errorf("without it: %v", got)
 	}
 }
+
+// metaElement is an element of the File Meta Information as a file holds it.
+func metaElement(g, e uint16, vr string, value []byte) validate.FileMetaElement {
+	return validate.FileMetaElement{Tag: uint32(tag.New(g, e)), VR: vr, Value: value}
+}
+
+// metaElements are the File Meta Information of image(), in order, the
+// group length first and right.
+func metaElements(extra ...validate.FileMetaElement) []validate.FileMetaElement {
+	elems := append([]validate.FileMetaElement{
+		metaElement(0x0002, 0x0001, "OB", []byte{0, 1}),
+		metaElement(0x0002, 0x0002, "UI", []byte(ctImage)),
+		metaElement(0x0002, 0x0003, "UI", []byte("1.2.3.4\x00")),
+		metaElement(0x0002, 0x0010, "UI", []byte(explicitLittle)),
+		metaElement(0x0002, 0x0012, "UI", []byte("1.2.3.9\x00")),
+	}, extra...)
+	n := 0
+	for _, e := range elems {
+		n += 8 + len(e.Value)
+		if e.VR == "OB" {
+			n += 4
+		}
+	}
+	group := metaElement(0x0002, 0x0000, "UL", binary.LittleEndian.AppendUint32(nil, uint32(n)))
+	return append([]validate.FileMetaElement{group}, elems...)
+}
+
+// The elements of the File Meta Information are checked against PS3.10
+// Table 7.1-1: each Type 1 element is there with a value, each has the VR
+// PS3.6 gives it, the group length is the length of the rest, and the
+// Transfer Syntax is one PS3.6 lists. A FileMeta without Elements has only
+// its UIDs checked.
+func TestTheFileMetaElementsAreChecked(t *testing.T) {
+	drop := func(elems []validate.FileMetaElement, e uint16) []validate.FileMetaElement {
+		var out []validate.FileMetaElement
+		for _, x := range elems {
+			if x.Tag != uint32(tag.New(0x0002, e)) {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	cases := []struct {
+		name   string
+		change func(m *validate.FileMeta)
+		want   []string
+	}{
+		{"a complete File Meta Information", func(*validate.FileMeta) {}, nil},
+		{"no Elements", func(m *validate.FileMeta) { m.Elements = nil }, nil},
+		{"no Implementation Class UID", func(m *validate.FileMeta) {
+			m.Elements = drop(m.Elements, 0x0012)
+		}, []string{"(0002,0000) Consistency", "(0002,0012) Type 1"}},
+		{"an empty Implementation Class UID", func(m *validate.FileMeta) {
+			m.Elements[5].Value = []byte{0, 0}
+		}, []string{"(0002,0000) Consistency", "(0002,0012) Type 1"}},
+		{"Transfer Syntax UID written as LO", func(m *validate.FileMeta) {
+			m.Elements[4].VR = "LO"
+		}, []string{"(0002,0010) Value Representation"}},
+		{"a group length of 4", func(m *validate.FileMeta) {
+			m.Elements[0].Value = binary.LittleEndian.AppendUint32(nil, 4)
+		}, []string{"(0002,0000) Consistency"}},
+		{"Private Information Creator UID without Private Information", func(m *validate.FileMeta) {
+			m.Elements = metaElements(metaElement(0x0002, 0x0100, "UI", []byte("1.2.3.8\x00")))
+		}, []string{"(0002,0102) Type 1"}},
+		{"Private Information with its creator", func(m *validate.FileMeta) {
+			m.Elements = metaElements(metaElement(0x0002, 0x0100, "UI", []byte("1.2.3.8\x00")),
+				metaElement(0x0002, 0x0102, "OB", []byte{1, 2}))
+		}, nil},
+		{"a Transfer Syntax UID PS3.6 does not list", func(m *validate.FileMeta) {
+			m.TransferSyntaxUID = "1.2.3.7"
+		}, []string{"(0002,0010) Consistency"}},
+	}
+	for _, c := range cases {
+		m := validate.FileMeta{MediaStorageSOPClassUID: ctImage, MediaStorageSOPInstanceUID: "1.2.3.4",
+			TransferSyntaxUID: explicitLittle, Elements: metaElements()}
+		c.change(&m)
+		r, err := validate.DatasetWithOptions(image(t), "", validate.Options{FileMeta: &m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range r.Findings {
+			if f.Module != "File Meta Information" {
+				continue
+			}
+			if f.Reference != "PS3.10 Table 7.1-1" || f.Severity != validate.Error {
+				t.Errorf("%s: %s is %s, citing %s", c.name, f.Path, f.Severity, f.Reference)
+			}
+			got = append(got, f.Path+" "+f.Rule)
+		}
+		sort.Strings(got)
+		if strings.Join(got, "; ") != strings.Join(c.want, "; ") {
+			t.Errorf("%s: %v; want %v", c.name, got, c.want)
+		}
+	}
+}

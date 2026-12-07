@@ -9,6 +9,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/pixelsize"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -221,6 +222,81 @@ func (c *checker) fileMeta(ds *dataset.Dataset) {
 			f.Message = fmt.Sprintf("%s, and the data set has no %s %s", meta, tagName(p.own), p.own)
 		}
 		c.add(f)
+	}
+	c.fileMetaElements(m)
+}
+
+// fileMetaType1 are the elements PS3.10 Table 7.1-1 gives Type 1: File Meta
+// Information Group Length and Version, Media Storage SOP Class and
+// Instance UIDs, Transfer Syntax UID and Implementation Class UID. The
+// others are Type 3, but for Private Information (0002,0102), which is 1C
+// on Private Information Creator UID (0002,0100).
+var fileMetaType1 = []tag.Tag{
+	tag.New(0x0002, 0x0000), tag.New(0x0002, 0x0001), tag.New(0x0002, 0x0002),
+	tag.New(0x0002, 0x0003), tag.New(0x0002, 0x0010), tag.New(0x0002, 0x0012),
+}
+
+var (
+	tagMetaGroupLength       = tag.New(0x0002, 0x0000)
+	tagTransferSyntaxUID     = tag.New(0x0002, 0x0010)
+	tagPrivateInfoCreatorUID = tag.New(0x0002, 0x0100)
+	tagPrivateInfo           = tag.New(0x0002, 0x0102)
+)
+
+// fileMetaElements checks the elements of the File Meta Information against
+// PS3.10 Table 7.1-1: the Type 1 elements are there with a value, Private
+// Information is there with Private Information Creator UID, each element
+// has the VR PS3.6 gives it, the Transfer Syntax UID is one PS3.6 lists,
+// and File Meta Information Group Length is the length of the elements
+// after it (PS3.10 7.1).
+func (c *checker) fileMetaElements(m *FileMeta) {
+	if m.Elements == nil {
+		return
+	}
+	const ref = "PS3.10 Table 7.1-1"
+	meta := func(t tag.Tag, rule, format string, args ...any) Finding {
+		return Finding{Severity: Error, Tag: t.String(), Path: t.String(), Name: tagName(t),
+			Module: "File Meta Information", Reference: ref, Rule: rule, Message: fmt.Sprintf(format, args...)}
+	}
+	byTag := map[tag.Tag]FileMetaElement{}
+	length := 0
+	for _, e := range m.Elements {
+		t := tag.Tag(e.Tag)
+		byTag[t] = e
+		if want := t.GetVR(); want != "" && e.VR != "" && e.VR != want {
+			c.add(meta(t, RuleVR, "written as %s; PS3.6 gives it the VR %s", e.VR, want))
+		}
+		if t != tagMetaGroupLength {
+			// PS3.5 7.1.2: a tag, a VR, a 2-byte length; or for the VRs
+			// with a 4-byte length, 2 reserved bytes and the length.
+			header := 8
+			if vrfacts.HasLongLength(e.VR) {
+				header = 12
+			}
+			length += header + len(e.Value)
+		}
+	}
+	required := append([]tag.Tag(nil), fileMetaType1...)
+	if _, ok := byTag[tagPrivateInfoCreatorUID]; ok {
+		required = append(required, tagPrivateInfo)
+	}
+	for _, t := range required {
+		e, ok := byTag[t]
+		switch {
+		case !ok:
+			c.add(meta(t, "Type 1", "absent; a Type 1 element of the File Meta Information is required"))
+		case len(strings.TrimRight(string(e.Value), "\x00 ")) == 0:
+			c.add(meta(t, "Type 1", "present and empty; a Type 1 element of the File Meta Information has a value"))
+		}
+	}
+	if e, ok := byTag[tagMetaGroupLength]; ok && len(e.Value) == 4 {
+		if got := binary.LittleEndian.Uint32(e.Value); int(got) != length {
+			c.add(meta(tagMetaGroupLength, RuleConsistency,
+				"%d; the elements of the File Meta Information after it are %d bytes long (PS3.10 7.1)", got, length))
+		}
+	}
+	if ts := strings.TrimRight(m.TransferSyntaxUID, "\x00 "); ts != "" && !uid.IsTransferSyntax(ts) {
+		c.add(meta(tagTransferSyntaxUID, RuleConsistency, "%s is not a Transfer Syntax PS3.6 lists", ts))
 	}
 }
 
