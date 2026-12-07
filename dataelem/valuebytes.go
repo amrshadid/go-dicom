@@ -119,6 +119,30 @@ func (de *DataElement) Bytes() ([]byte, bool) {
 	return b, true
 }
 
+// Text returns the element's value as text, read through Bytes, with the
+// padding at its end removed: the spaces PS3.5 6.2 pads a character string
+// with, and the NUL a UID is padded with (and some equipment pads other
+// strings with). The values of a multi-valued element keep the backslash
+// between them. It is false when Bytes is.
+//
+// Only trailing padding goes. A leading space is part of the value for
+// the VRs that do not declare it insignificant (PS3.5 Table 6.2-1: LT, ST
+// and UT say leading spaces are significant, and a UID, a date or a UR may
+// not have one), and in a UID or a date it is an error a validator must be
+// able to see. A caller whose VR says leading spaces are not significant
+// (AE, CS, DS, IS, LO, SH) trims them itself.
+//
+// This is the one way to read a text attribute: code that asserted
+// GetValue().([]byte), or switched on []byte and string, read a value held
+// as a []string, or built from a number, as absent.
+func (de *DataElement) Text() (string, bool) {
+	b, ok := de.Bytes()
+	if !ok {
+		return "", false
+	}
+	return strings.TrimRight(string(b), " \x00"), true
+}
+
 // number is one Go numeric value, kept in whichever form holds it exactly.
 type number struct {
 	isFloat bool

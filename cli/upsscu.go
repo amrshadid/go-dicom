@@ -437,12 +437,13 @@ func (c *UPSSCUCommand) dataSet(act upsAction, now time.Time) (*dataset.Dataset,
 // holds on a step IN PROGRESS.
 var tagTransactionUID = tag.New(0x0008, 0x1195)
 
-// upsText is the text of a top-level attribute, without its padding.
+// upsText is the text of a top-level attribute, without its padding, through
+// dataelem.DataElement.Text.
 func upsText(ds *dataset.Dataset, t tag.Tag) string {
 	element, ok := ds.Get(t)
 	if !ok {
 		return ""
 	}
-	value, _ := element.GetValue().([]byte)
-	return strings.TrimRight(string(value), " \x00")
+	text, _ := element.Text()
+	return text
 }

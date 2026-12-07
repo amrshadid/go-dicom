@@ -423,32 +423,19 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 	return found, nil
 }
 
-// binaryOf reads a US or SS value, as signed when the pixel data is.
+// binaryOf reads a US or SS value, as signed when the pixel data is. The value
+// is read through dataelem.DataElement.Bytes, so it is the same whether it is
+// held as the bytes of a file or as a Go number of any type.
 func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
-	switch v := elem.GetValue().(type) {
-	case []byte:
-		if len(v) >= 2 {
-			u := uint16(v[0]) | uint16(v[1])<<8
-			if signed {
-				return int64(int16(u))
-			}
-			return int64(u)
-		}
-	case uint16:
-		if signed {
-			return int64(int16(v))
-		}
-		return int64(v)
-	case int16:
-		return int64(v)
-	case int:
-		return int64(v)
-	case int64:
-		return v
-	case uint32:
-		return int64(v)
+	b, ok := elem.Bytes()
+	if !ok || len(b) < 2 {
+		return 0
 	}
-	return 0
+	u := uint16(b[0]) | uint16(b[1])<<8
+	if signed {
+		return int64(int16(u))
+	}
+	return int64(u)
 }
 
 // groupOf finds the item of the sequence at t in a frame's functional group
@@ -500,31 +487,14 @@ func sequenceOf(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
 	return out
 }
 
-// textOf is a text value, or the text of a number.
+// textOf is a text value, or the text of a number, through
+// dataelem.DataElement.Text.
 func textOf(ds *dataset.Dataset, t tag.Tag) (string, bool) {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return "", false
 	}
-	switch v := elem.GetValue().(type) {
-	case []byte:
-		return strings.TrimRight(string(v), " \x00"), true
-	case string:
-		return strings.TrimRight(v, " \x00"), true
-	case []string:
-		return strings.Join(v, `\`), true
-	case float64:
-		return strconv.FormatFloat(v, 'g', -1, 64), true
-	case []float64:
-		parts := make([]string, len(v))
-		for i, f := range v {
-			parts[i] = strconv.FormatFloat(f, 'g', -1, 64)
-		}
-		return strings.Join(parts, `\`), true
-	case int:
-		return strconv.Itoa(v), true
-	}
-	return "", false
+	return elem.Text()
 }
 
 // listOf is the numbers of a decimal string value, nil when it is absent or
@@ -561,31 +531,21 @@ func uintOf(ds *dataset.Dataset, t tag.Tag) (uint32, bool) {
 	if !ok {
 		return 0, false
 	}
-	switch v := elem.GetValue().(type) {
-	case []byte:
-		switch elem.VR {
-		case dataelem.US:
-			if len(v) >= 2 {
-				return uint32(v[0]) | uint32(v[1])<<8, true
-			}
-		case dataelem.UL:
-			if len(v) >= 4 {
-				return uint32(v[0]) | uint32(v[1])<<8 | uint32(v[2])<<16 | uint32(v[3])<<24, true
-			}
-		default:
-			n, err := strconv.ParseUint(strings.TrimSpace(strings.TrimRight(string(v), " \x00")), 10, 32)
-			return uint32(n), err == nil
+	b, ok := elem.Bytes()
+	if !ok {
+		return 0, false
+	}
+	switch elem.VR {
+	case dataelem.US:
+		if len(b) >= 2 {
+			return uint32(b[0]) | uint32(b[1])<<8, true
 		}
-	case uint16:
-		return uint32(v), true
-	case uint32:
-		return v, true
-	case int:
-		if v >= 0 {
-			return uint32(v), true
+	case dataelem.UL:
+		if len(b) >= 4 {
+			return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24, true
 		}
-	case string:
-		n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32)
+	default:
+		n, err := strconv.ParseUint(strings.TrimSpace(strings.TrimRight(string(b), " \x00")), 10, 32)
 		return uint32(n), err == nil
 	}
 	return 0, false

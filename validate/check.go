@@ -121,11 +121,24 @@ func Dataset(ds *dataset.Dataset) (*Report, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("validate: no data set")
 	}
-	sopClass := text(ds, tagSOPClassUID)
+	raw := text(ds, tagSOPClassUID)
+	// A UI may not begin with a space (PS3.5 Table 6.2-1). It is reported, and
+	// the IOD is still chosen by the value without it, so one stray character
+	// does not cost every check of the data set.
+	sopClass := strings.TrimLeft(raw, " ")
 	if sopClass == "" {
 		return nil, fmt.Errorf("validate: the data set has no SOP Class UID (0008,0016), so its IOD is not known")
 	}
-	return DatasetAs(ds, sopClass)
+	report, err := DatasetAs(ds, sopClass)
+	if err != nil || sopClass == raw {
+		return report, err
+	}
+	report.Findings = append(report.Findings, Finding{Severity: Error, Tag: tagSOPClassUID.String(),
+		Path: tagSOPClassUID.String(), Name: "SOP Class UID", Module: "SOP Common", Reference: "PS3.5 Table 6.2-1",
+		Rule: "Value Representation", Message: "a UI value has a leading space, which PS3.5 6.2 does not allow; " +
+			"the IOD was chosen by the value without it"})
+	report.Sort()
+	return report, nil
 }
 
 // DatasetAs is Dataset for the IOD of the SOP class given, for a data set
@@ -405,7 +418,8 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 
 	// "The number of Items shall be the same as the number of Frames in the
 	// Multi-frame Image" (Table C.7.6.16-1).
-	if n, err := strconv.Atoi(text(ds, tagNumberOfFrames)); err == nil && frames != nil && len(frames) != n {
+	// Number of Frames is an IS: PS3.5 Table 6.2-1 allows leading spaces.
+	if n, err := strconv.Atoi(strings.TrimSpace(text(ds, tagNumberOfFrames))); err == nil && frames != nil && len(frames) != n {
 		c.add(Finding{Severity: Error, Tag: tagPerFrameGroups.String(), Path: tagPerFrameGroups.String(),
 			Name: "Per-Frame Functional Groups Sequence", Module: multiFrameFunctionalGroups, Reference: moduleRef,
 			Rule: "Items", Message: fmt.Sprintf("%d item(s); the sequence holds one for each frame, and Number of "+
@@ -1119,17 +1133,17 @@ func binaryValues(vr dataelem.VR, raw []byte) []string {
 	return out
 }
 
-// text reads a text value without its padding.
+// text reads a text value without the padding at its end, through
+// dataelem.DataElement.Text. A leading space stays: PS3.5 Table 6.2-1 makes it
+// content for most VRs and an error in a UID (PS3.5 9.1), and trimming it hid
+// that. A caller of a VR that allows leading spaces (an IS) trims them.
 func text(ds *dataset.Dataset, t tag.Tag) string {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return ""
 	}
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.Trim(string(raw), " \x00")
+	s, _ := elem.Text()
+	return s
 }
 
 // Sort orders the findings: errors first, then warnings, then what was not

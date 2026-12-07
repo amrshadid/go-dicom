@@ -457,3 +457,32 @@ func TestOffsetsAreAlongAUnitNormal(t *testing.T) {
 		t.Errorf("spacing %g, last offset %g; want 2.5 and 10", v.Spacing, v.Frames[4].Offset)
 	}
 }
+
+// TestAssembleReadsValuesHeldAsAnyGoType: a slice built in memory holds its
+// numbers as Go numbers, whatever type the program reached for. Rows and
+// Pixel Padding Value read only a few of those types, and a position, an
+// orientation or a spacing held as float32 or int read as absent, so the same
+// series was refused or assembled by how it was built (dataelem.Bytes is the
+// one reader of a held value).
+func TestAssembleReadsValuesHeldAsAnyGoType(t *testing.T) {
+	s := series(t, 0, 2, 4)
+	for i, ds := range s {
+		add(t, ds, 0x0028, 0x0010, dataelem.US, int64(4))
+		add(t, ds, 0x0028, 0x0011, dataelem.US, uint8(5))
+		add(t, ds, 0x0020, 0x0037, dataelem.DS, []float32{1, 0, 0, 0, 1, 0})
+		add(t, ds, 0x0028, 0x0030, dataelem.DS, []float64{0.5, 0.5})
+		add(t, ds, 0x0020, 0x0032, dataelem.DS, []int{0, 0, 2 * i})
+		add(t, ds, 0x0028, 0x0103, dataelem.US, uint64(1))
+		add(t, ds, 0x0028, 0x0120, dataelem.SS, int32(-2048))
+	}
+	v, err := volume.Assemble(s, volume.Options{})
+	if err != nil {
+		t.Fatalf("a series held as Go numbers is refused: %v", err)
+	}
+	if v.Padding == nil || v.Padding.Value != -2048 {
+		t.Errorf("padding: %+v", v.Padding)
+	}
+	if got := sources(v); !equal(got, []int{0, 1, 2}) {
+		t.Errorf("order %v", got)
+	}
+}
