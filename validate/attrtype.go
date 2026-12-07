@@ -40,9 +40,51 @@ func cachedTree(label string) []*node {
 // A caller that must tell an attribute the IOD leaves out from a SOP class
 // it does not know asks [IODForSOPClass] first.
 func LookupAttributeType(sopClass string, path []tag.Tag) (AttributeType, bool) {
+	found := rowsFor(sopClass, path)
+	if len(found) == 0 {
+		return 0, false
+	}
+	strictest := found[0].Type
+	for _, r := range found[1:] {
+		strictest = min(strictest, r.Type)
+	}
+	return strictest, true
+}
+
+// AttributeTerms are the Enumerated Values and Defined Terms PS3.3 lists for
+// an attribute at one place in an IOD.
+type AttributeTerms []string
+
+// Contains reports whether v is one of the terms, compared as the checker
+// compares a value with its list: the same text, or the same number.
+func (t AttributeTerms) Contains(v string) bool { return matchesTerm(v, t) }
+
+// LookupAttributeTerms is the Enumerated Values and Defined Terms PS3.3 lists
+// for an attribute in the IOD of a SOP class, at path as
+// [LookupAttributeType] takes it, and whether it lists any. Every row that
+// names the attribute there gives its terms, for every value: a value one of
+// them lists is a term of the standard, not a value of the instance's own.
+//
+// The result is false where [LookupAttributeType]'s is, and when no row that
+// names the attribute lists a term.
+func LookupAttributeTerms(sopClass string, path []tag.Tag) (AttributeTerms, bool) {
+	var terms AttributeTerms
+	for _, r := range rowsFor(sopClass, path) {
+		for _, list := range r.Values {
+			terms = append(terms, list.Terms...)
+		}
+	}
+	return terms, len(terms) > 0
+}
+
+// rowsFor returns the rows that name the attribute at path in the IOD of a
+// SOP class, as [LookupAttributeType] describes: a Mandatory module's
+// overriding row alone where there is one, and the Functional Group Macros
+// inside the functional groups sequences.
+func rowsFor(sopClass string, path []tag.Tag) []Row {
 	iod, ok := IODForSOPClass(sopClass)
 	if !ok || len(path) == 0 {
-		return 0, false
+		return nil
 	}
 	var found, overriding []Row
 	for _, use := range iod.Modules {
@@ -61,14 +103,7 @@ func LookupAttributeType(sopClass string, path []tag.Tag) (AttributeType, bool) 
 			found = append(found, rowsAt(cachedTree(fg.Table), path[1:])...)
 		}
 	}
-	if len(found) == 0 {
-		return 0, false
-	}
-	strictest := found[0].Type
-	for _, r := range found[1:] {
-		strictest = min(strictest, r.Type)
-	}
-	return strictest, true
+	return found
 }
 
 // rowsAt returns the rows that name the attribute at path below roots.
