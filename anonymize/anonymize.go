@@ -80,7 +80,8 @@ type Anonymizer struct {
 	retainPatientID   bool
 	removeJPEGText    bool
 	customActions     map[tag.Tag]Action
-	uidMap            map[string]string // maps original UIDs to replacement UIDs
+	privateActions    map[safePrivateKey]Action // by creator, see SetPrivateAction
+	uidMap            map[string]string         // maps original UIDs to replacement UIDs
 	mu                sync.RWMutex
 }
 
@@ -246,15 +247,10 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 	// Private tags carry whatever their vendor put there, which the profile
 	// cannot describe and cannot vouch for. Retain Safe Private keeps only those
 	// PS3.15 Table E.3.10-1 lists; keeping every one, as it did, kept a vendor
-	// field holding the patient's name and ID (#212).
-	if a.opts.RetainSafePrivate {
-		removeUnsafePrivate(ds)
-	} else {
-		for _, t := range ds.Tags() {
-			if t.IsPrivate() {
-				ds.Remove(t)
-			}
-		}
+	// field holding the patient's name and ID (#212). An action the caller set
+	// for a private attribute is honored over both (see sweepPrivate).
+	if err := a.sweepPrivate(ds); err != nil {
+		return err
 	}
 
 	return nil

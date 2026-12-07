@@ -268,14 +268,14 @@ type Decision struct {
 // decision is C with [ActionClean].
 func (a *Anonymizer) Explain(t tag.Tag) Decision {
 	if t.IsPrivate() {
-		if !a.opts.RetainSafePrivate {
-			return Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
-		}
 		a.mu.RLock()
 		action, custom := a.customActions[t]
 		a.mu.RUnlock()
 		if custom {
 			return Decision{Code: actionCode(action), Column: ColumnBasic, Action: action, Custom: true}
+		}
+		if !a.opts.RetainSafePrivate {
+			return Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
 		}
 		return Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionClean}
 	}

@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -102,49 +101,4 @@ func SafePrivateEntries() iter.Seq[SafePrivateEntry] {
 // follow them: a dummy name, the date options, a replaced UID.
 var contentFreeValues = map[tag.Tag]bool{
 	tag.New(0x0040, 0xA160): true, // Text Value
-}
-
-// removeUnsafePrivate removes every private element that Table E.3.10-1 does
-// not list, and every private creator left with nothing to own. An attribute
-// is looked up by its creator and its element within the block, because the
-// block itself is the file's choice (PS3.5 7.8.1).
-func removeUnsafePrivate(ds *dataset.Dataset) {
-	type block struct {
-		group uint16
-		block uint16
-	}
-	creators := map[block]string{}
-	for _, t := range ds.Tags() {
-		if t.IsPrivate() && t.Element() >= 0x0010 && t.Element() <= 0x00FF {
-			if elem, ok := ds.Get(t); ok {
-				// Bytes, not a []byte assertion: a creator held as a string
-				// read as none, and the safe attributes it owns were dropped.
-				if raw, ok := elem.Bytes(); ok {
-					creators[block{t.Group(), t.Element()}] = strings.TrimRight(string(raw), " \x00")
-				}
-			}
-		}
-	}
-
-	used := map[block]bool{}
-	for _, t := range ds.Tags() {
-		if !t.IsPrivate() || t.Element() < 0x1000 {
-			continue
-		}
-		b := block{t.Group(), t.Element() >> 8}
-		if _, safe := LookupSafePrivate(t.Group(), creators[b], byte(t.Element())); creators[b] != "" && safe {
-			used[b] = true
-			continue
-		}
-		ds.Remove(t)
-	}
-	for _, t := range ds.Tags() {
-		if !t.IsPrivate() || t.Element() >= 0x1000 {
-			continue
-		}
-		if t.Element() >= 0x0010 && used[block{t.Group(), t.Element()}] {
-			continue
-		}
-		ds.Remove(t)
-	}
 }
