@@ -139,6 +139,7 @@ func registeredCommands(version string) []Command {
 		&CodifyCommand{},
 		&CompressCommand{},
 		&DecompressCommand{},
+		&ConvertMultiframeCommand{},
 		&CreateCommand{},
 		&AnonymizeCommand{},
 		&DICOMDIRCommand{},
@@ -325,7 +326,7 @@ func (c *CLI) ShowHelp() {
 
 	// Display commands in a specific order
 	fmt.Printf("  FILE COMMANDS:\n")
-	fileCommands := []string{"show", "info", "convert", "anonymize", "share", "diff", "dicomdir", "sr", "validate", "modify", "compress", "decompress", "create", "tag-doc", "codify"}
+	fileCommands := []string{"show", "info", "convert", "anonymize", "share", "diff", "dicomdir", "sr", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "tag-doc", "codify"}
 	fileDescriptions := map[string]string{
 		"show":      "Display DICOM file contents",
 		"info":      "Show DICOM file metadata and information",
@@ -340,9 +341,10 @@ func (c *CLI) ShowHelp() {
 		"tag-doc":   "Generate documentation for DICOM tags",
 		"codify":    "Read a DICOM file and produce Go code to create it",
 
-		"compress":   "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame",
-		"decompress": "Write a file's pixel data uncompressed",
-		"create":     "Make a DICOM file from DICOM JSON, a picture or a PDF",
+		"compress":           "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame",
+		"decompress":         "Write a file's pixel data uncompressed",
+		"convert-multiframe": "Convert CT, MR and PET between Classic single-frame and enhanced multi-frame",
+		"create":             "Make a DICOM file from DICOM JSON, a picture or a PDF",
 	}
 	for _, cmdName := range fileCommands {
 		if desc, ok := fileDescriptions[cmdName]; ok {
