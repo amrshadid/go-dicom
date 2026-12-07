@@ -177,10 +177,11 @@ OPTIONS:
   -ignore-missing         Skip a -set or -delete whose attribute is not in
                           the file, saying so, instead of failing.
   -unencodable upgrade|replace|fail
-                          Text outside ASCII in a file that declares no
-                          Specific Character Set: upgrade (the default)
-                          declares ISO_IR 192 and writes it in UTF-8,
-                          replace writes ? for each character, fail refuses.
+                          Text the file's Specific Character Set cannot
+                          hold (any text outside ASCII when it declares
+                          none): upgrade (the default) re-declares the file
+                          ISO_IR 192 and writes its text in UTF-8, replace
+                          writes ? for each such character, fail refuses.
   -h, -help               Show this help message
 
   Each edit flag may be given many times. -set-all and -delete-all take one
@@ -223,11 +224,16 @@ VALUES:
   give -new-uid, and the meta follows.
 
 WHAT IS KEPT:
-  The transfer syntax. Pixel data is copied as it was read, compressed or
-  not, and nothing is decoded or encoded again. Text is read into UTF-8,
-  so a file that declared another character set is written declaring
-  ISO_IR 192, with the same characters, as anonymize writes it; for the
-  same reason SpecificCharacterSet may only be set to ISO_IR 192.
+  Everything not edited, as it was read (filewriter preserve mode): the
+  transfer syntax, each element's bytes and VR, each sequence's length
+  form, the file's meta (Source Application Entity Title, Private
+  Information) and preamble. Pixel data is copied as it was read,
+  compressed or not, and nothing is decoded or encoded again. A file that
+  declares a character set keeps the declaration and its bytes when the
+  edits fit that set; it is re-declared ISO_IR 192 only for text the set
+  cannot hold (-unencodable). SpecificCharacterSet may only be set to
+  ISO_IR 192, which writes all the file's text in UTF-8: another set might
+  not hold the text, and none would leave text outside ASCII undeclared.
 
 EXAMPLES:
   go-dicom modify -set PatientName='Doe^Jane' in.dcm out.dcm

@@ -235,7 +235,7 @@ func (vc *ValidateCommand) showHelp() {
 
 USAGE:
   go-dicom validate [--json] [-vr=false] [-cid=false] [-consistency=false]
-                    [-retired=false] [-not-in-iod] <file>
+                    [-retired=false] [-private=false] [-not-in-iod] <file>
   go-dicom validate -coverage
 
   The file's SOP Class UID names its IOD (PS3.4 Table B.5-1), and the IOD
@@ -280,6 +280,9 @@ USAGE:
     Consistency  rules that tie one attribute to another: Bits Stored and
       High Bit, Pixel Data's length, the file meta's UIDs
     Retired  a warning for each retired attribute (PS3.6)
+    Private  a private data element without the Private Creator of its
+      block, and a Private Creator that is empty, not LO, repeated in its
+      group or outside the default repertoire (PS3.5 7.8.1); an error
 
   and, when asked, Not in IOD: a warning for each standard attribute no
   module of the IOD names.
@@ -294,6 +297,8 @@ OPTIONS:
   -cid=false         Leave out the context group checks
   -consistency=false Leave out the rules between attributes
   -retired=false     Leave out the warnings for retired attributes
+  -private=false     Leave out the checks of private data elements and
+                     their creators (PS3.5 7.8.1)
   -not-in-iod        Warn of standard attributes the IOD does not name
   -coverage          Print how many conditions are evaluated, and exit
   -h, -help          Show this help message

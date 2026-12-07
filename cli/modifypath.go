@@ -85,12 +85,14 @@ func parseEdit(kind editKind, arg string) (edit, error) {
 			return e, err
 		}
 	}
-	// The reader holds every text value as UTF-8 and declares ISO_IR 192 for
-	// it, so that is what the file is written in. Another declaration, or
-	// none, would describe the text as something it is not.
+	// Setting ISO_IR 192 makes the writer write all the text in UTF-8, which
+	// holds every character. Another declaration might not hold the file's
+	// text, and none would leave text outside ASCII undeclared, so either
+	// would describe the text as something it is not.
 	if last.Tag == specificCharacterSet && last.Creator == "" &&
 		(kind == editDelete || strings.TrimSpace(e.value) != utf8Term) {
-		return e, fmt.Errorf("text is read into UTF-8 and written as %s; SpecificCharacterSet may only be set to that", utf8Term)
+		return e, fmt.Errorf("SpecificCharacterSet may only be set to %s, which writes all the text in UTF-8; "+
+			"another set might not hold the file's text", utf8Term)
 	}
 	e.path = path
 	return e, nil

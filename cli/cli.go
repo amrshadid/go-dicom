@@ -350,25 +350,25 @@ func (c *CLI) ShowHelp() {
 	}
 	for _, cmdName := range fileCommands {
 		if desc, ok := fileDescriptions[cmdName]; ok {
-			fmt.Printf("    %-12s %s\n", cmdName, desc)
+			fmt.Printf("    %-19s %s\n", cmdName, desc)
 		}
 	}
 
 	fmt.Printf("\n  NETWORK COMMANDS:\n")
 	for _, cmdName := range netCommands {
 		if desc, ok := netDescriptions[cmdName]; ok {
-			fmt.Printf("    %-12s %s\n", cmdName, desc)
+			fmt.Printf("    %-19s %s\n", cmdName, desc)
 		}
 	}
 
 	fmt.Printf("\n  WEB COMMANDS:\n")
 	for _, cmdName := range webCommands {
-		fmt.Printf("    %-12s %s\n", cmdName, webDescriptions[cmdName])
+		fmt.Printf("    %-19s %s\n", cmdName, webDescriptions[cmdName])
 	}
 
 	fmt.Printf("\n  OTHER:\n")
-	fmt.Printf("    %-12s %s\n", "help", "Display help for commands")
-	fmt.Printf("    %-12s %s\n", "version", "Display version information")
+	fmt.Printf("    %-19s %s\n", "help", "Display help for commands")
+	fmt.Printf("    %-19s %s\n", "version", "Display version information")
 
 	fmt.Printf("\nGLOBAL OPTIONS:\n")
 	fmt.Printf("  -h, --help      Show help message\n")

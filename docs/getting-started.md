@@ -303,9 +303,6 @@ Wrote ct-changed.dcm: 2 change(s), transfer syntax 1.2.840.10008.1.2.1
 $ go-dicom diff ct.dcm ct-changed.dcm --ignore-meta
 --- ct.dcm
 +++ ct-changed.dcm
-(0008,0005) Specific Character Set
-- CS ISO_IR 100
-+ CS ISO_IR 192
 (0010,0010) Patient's Name
 - PN CompressedSamples^CT1
 + PN Roe^Richard
@@ -313,9 +310,10 @@ $ go-dicom diff ct.dcm ct-changed.dcm --ignore-meta
 - DA
 ```
 
-The Specific Character Set changes because text is read into UTF-8 and
-written back as UTF-8; [Character sets](guides/character-sets.md) explains
-why.
+Only the edited attributes differ: `modify` writes everything else as it was
+read, the file's `ISO_IR 100` declaration included, because the new name fits
+that set. [Character sets](guides/character-sets.md) explains what happens to
+text a file's set cannot hold.
 
 ## Limits and gotchas
 

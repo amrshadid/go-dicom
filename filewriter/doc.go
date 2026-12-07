@@ -139,6 +139,23 @@
 // an element holds items (PS3.5 6.2.2 Note 5, 7.5.1); dcmtk and pydicom read
 // it with its byte count as one opaque value.
 //
+// # Writing a File Back As It Was Read
+//
+// WriteOptions.Preserve writes a data set read from a file as the file had
+// it, except where it was changed: an unchanged element from the bytes read,
+// under the VR the file wrote; each sequence and item in its length form;
+// text in the character set the file declared. A data set read and written
+// with nothing changed gives the same bytes. MetaFromFile gives the File Meta
+// Information to write it with, the file's preamble and the elements the
+// meta has no field for included. Bytes are kept only in the transfer syntax
+// the data set was read in; see WriteOptions.Preserve.
+//
+//	df, err := filereader.ReadFile(ctx, in, filereader.ReadOptions{})
+//	ds := df.GetDataset()
+//	// ... change the attributes of ds ...
+//	meta := filewriter.MetaFromFile(df)
+//	err := filewriter.WriteFile(ctx, out, meta, ds, filewriter.WriteOptions{Preserve: true})
+//
 // # Values Copied From the Source File
 //
 // A data set read with filereader.ReadOptions.SkipBulkData and built with

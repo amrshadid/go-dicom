@@ -81,6 +81,11 @@ func main() {
 		os.Exit(2)
 	}
 	corpus, out := args[0], args[1]
+	// The output directory is made if it is not there, as each file in it is.
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "roundtrip-check:", err)
+		os.Exit(1)
+	}
 	files, _ := filepath.Glob(filepath.Join(corpus, "*.dcm"))
 	sort.Strings(files)
 

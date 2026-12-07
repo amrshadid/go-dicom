@@ -373,7 +373,7 @@ $ go-dicom modify -set PatientName='Müller^Jörg' mr.dcm mr2.dcm
 modify: (0010,0010): the text is not ASCII and the file declares no Specific Character Set; the file is re-declared ISO_IR 192 and its text written in UTF-8 (-unencodable upgrade)
 Wrote mr2.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
 $ go-dicom modify -set SpecificCharacterSet='ISO_IR 100' chrRuss.dcm out.dcm
-Error: modify: invalid value "SpecificCharacterSet=ISO_IR 100" for flag -set: text is read into UTF-8 and written as ISO_IR 192; SpecificCharacterSet may only be set to that
+Error: modify: invalid value "SpecificCharacterSet=ISO_IR 100" for flag -set: SpecificCharacterSet may only be set to ISO_IR 192, which writes all the text in UTF-8; another set might not hold the file's text
 ```
 
 `chrRuss.dcm` declares `ISO_IR 144` (Cyrillic), which holds "Ivanov" but not
