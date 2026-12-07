@@ -69,6 +69,17 @@ C-MOVE completed: 1 instance(s) moved to DEST
 
 At `SERIES` level give both `-study` and `-series`.
 
+### Another model
+
+```bash
+go-dicom movescu -aec QRSCP -dest DEST -model hanging-protocol -instance 1.2.3.4 pacs:11112
+go-dicom movescu -aec QRSCP -dest DEST -model composite-instance-root -instance 1.2.3.5 -frames 2,5 pacs:11112
+```
+
+`-model`, `-instance` and `-frames` are those of
+[getscu](getscu.md#another-model-or-some-frames), for the models with a
+C-MOVE: all of getscu's but `without-bulk-data`, which has C-GET alone.
+
 ### A query that matches nothing
 
 ```

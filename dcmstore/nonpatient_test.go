@@ -278,7 +278,8 @@ func TestNonPatientModelsAreSupported(t *testing.T) {
 	for _, c := range dcmstore.SupportedSOPClasses() {
 		supported[c] = true
 	}
-	for _, c := range []string{network.HangingProtocolInformationModelFindUID, network.ColorPaletteInformationModelMoveUID,
+	for _, c := range []string{network.HangingProtocolStorageUID, network.ColorPaletteStorageUID,
+		network.ProtocolApprovalStorageUID, network.HangingProtocolInformationModelFindUID, network.ColorPaletteInformationModelMoveUID,
 		network.ProtocolApprovalInformationModelGetUID, network.CompositeInstanceRootRetrieveGetUID,
 		network.CompositeInstanceRootRetrieveMoveUID, network.CompositeInstanceRetrieveWithoutBulkDataUID} {
 		if !supported[c] {

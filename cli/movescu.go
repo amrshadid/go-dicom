@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 // MoveSCUCommand implements the movescu CLI command.
@@ -24,6 +21,7 @@ type MoveSCUCommand struct {
 	studyUID  string
 	seriesUID string
 	level     string
+	models    retrieveModelFlags
 }
 
 func (c *MoveSCUCommand) Name() string        { return "movescu" }
@@ -41,6 +39,7 @@ func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.studyUID, "study", "", "Study Instance UID")
 	fs.StringVar(&c.seriesUID, "series", "", "Series Instance UID")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level")
+	c.models.add(fs, moveClass)
 }
 
 func (c *MoveSCUCommand) Execute(args []string) error {
@@ -88,7 +87,21 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
 
-	if err := scu.Associate(ctx, nil); err != nil {
+	var named qrModel
+	var contexts []network.PresentationContextItem
+	if c.models.model != "" {
+		if named, err = lookupModel(c.models.model, moveClass, "C-MOVE"); err != nil {
+			return err
+		}
+		contexts = []network.PresentationContextItem{{ID: 1, AbstractSyntax: named.move,
+			TransferSyntaxes: network.DefaultTransferSyntaxes()}}
+	}
+	queryDS, err := c.models.identifier(named, c.level, c.studyUID, c.seriesUID)
+	if err != nil {
+		return err
+	}
+
+	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
 	}
 	if err := checkIdentityResponse(userIdentity, scu); err != nil {
@@ -97,23 +110,19 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 	}
 	defer func() { _ = scu.Release(ctx) }()
 
-	// Build query dataset
-	queryDS := dataset.NewDataset()
-	_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0052), dataelem.CS, []byte(c.level)))
-
-	if c.studyUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000D), dataelem.UI, []byte(c.studyUID)))
+	if named.move != "" {
+		fmt.Printf("Moving from %s to %s (model: %s)\n", address, c.moveDest, named.name)
+	} else {
+		fmt.Printf("Moving from %s to %s (level: %s)\n", address, c.moveDest, c.level)
 	}
-	if c.seriesUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000E), dataelem.UI, []byte(c.seriesUID)))
-	}
-
-	fmt.Printf("Moving from %s to %s (level: %s)\n", address, c.moveDest, c.level)
 
 	// The model Move would pick, so that the final response, and the counts
 	// it carries, can be read: "completed successfully" said the same of a
 	// move that matched nothing as of one that moved a study.
-	model, ok := moveModel(scu.Association())
+	model, ok := named.move, named.move != ""
+	if !ok {
+		model, ok = moveModel(scu.Association())
+	}
 	if !ok {
 		// Move explains which models the peer did not accept.
 		if err := scu.Move(ctx, queryDS, c.moveDest); err != nil {
