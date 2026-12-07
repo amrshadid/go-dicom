@@ -34,7 +34,13 @@ func checkDiffGolden(t *testing.T, name string, dirs map[string]string, args ...
 		}
 		out, code := runDiff(t, full...)
 		for dir, label := range dirs {
+			// JSON writes a Windows path with each backslash escaped, so its
+			// escaped form is replaced first; then the separator after the
+			// label is written as the goldens have it.
+			out = strings.ReplaceAll(out, strings.ReplaceAll(dir, `\`, `\\`), label)
 			out = strings.ReplaceAll(out, dir, label)
+			out = strings.ReplaceAll(out, label+`\\`, label+"/")
+			out = strings.ReplaceAll(out, label+`\`, label+"/")
 		}
 		got := out + "exit " + strconv.Itoa(code) + "\n"
 		path := filepath.Join("testdata", "diff", name+"."+form.ext)

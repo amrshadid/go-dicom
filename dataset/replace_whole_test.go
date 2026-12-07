@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -20,16 +21,25 @@ func replacedWhole(t *testing.T, path string, write func() error) {
 	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	held, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
+	// Holding the old file open shows it was replaced, not written in place.
+	// Windows refuses to rename over a file another handle holds open, so
+	// there the check is that the file is replaced whole when nobody holds it.
+	var held *os.File
+	if runtime.GOOS != "windows" {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		held = f
 	}
-	defer held.Close()
 	if err := write(); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := io.ReadAll(held); string(got) != old {
-		t.Errorf("a reader that had the file open reads %q: it was written in place", got)
+	if held != nil {
+		if got, _ := io.ReadAll(held); string(got) != old {
+			t.Errorf("a reader that had the file open reads %q: it was written in place", got)
+		}
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) == old || len(got) == 0 {
 		t.Errorf("the file was not replaced: %q, %v", got, err)
