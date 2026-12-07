@@ -10,14 +10,13 @@
 package heldvalue
 
 import (
-	"encoding/binary"
-	"math"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // AsGoValues returns a copy of ds with each value held as the Go type a
@@ -72,37 +71,47 @@ func goValue(own, resolved dataelem.VR, raw []byte) any {
 	if size == 0 || len(raw) == 0 || len(raw)%size != 0 {
 		return raw
 	}
-	n := len(raw) / size
+	// The numbers are values.DecodeNumbers', the one decoder; an AT is the
+	// unsigned words of its group and element.
+	vrName := string(own)
+	if own == dataelem.AT {
+		vrName = "US"
+	}
+	n, err := values.DecodeNumbers(vrName, raw, true)
+	if err != nil {
+		return raw
+	}
 	switch own {
 	case dataelem.US:
-		return numbers(n, raw, func(b []byte) uint16 { return binary.LittleEndian.Uint16(b) })
+		return held(n.Unsigned, func(v uint64) uint16 { return uint16(v) })
 	case dataelem.SS:
-		return numbers(n, raw, func(b []byte) int16 { return int16(binary.LittleEndian.Uint16(b)) })
+		return held(n.Signed, func(v int64) int16 { return int16(v) })
 	case dataelem.UL:
-		return numbers(n, raw, func(b []byte) uint32 { return binary.LittleEndian.Uint32(b) })
+		return held(n.Unsigned, func(v uint64) uint32 { return uint32(v) })
 	case dataelem.SL:
-		return numbers(n, raw, func(b []byte) int32 { return int32(binary.LittleEndian.Uint32(b)) })
+		return held(n.Signed, func(v int64) int32 { return int32(v) })
 	case dataelem.FL:
-		return numbers(n, raw, func(b []byte) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(b)) })
+		return held(n.Float, func(v float64) float32 { return float32(v) })
 	case dataelem.FD:
-		return numbers(n, raw, func(b []byte) float64 { return math.Float64frombits(binary.LittleEndian.Uint64(b)) })
+		return held(n.Float, func(v float64) float64 { return v })
 	case dataelem.AT:
-		return numbers(n, raw, func(b []byte) tag.Tag {
-			return tag.New(binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint16(b[2:]))
-		})
+		tags := make([]tag.Tag, len(n.Unsigned)/2)
+		for i := range tags {
+			tags[i] = tag.New(uint16(n.Unsigned[2*i]), uint16(n.Unsigned[2*i+1]))
+		}
+		return held(tags, func(t tag.Tag) tag.Tag { return t })
 	}
 	return raw
 }
 
-// numbers decodes n values of one size, as a single value when n is 1.
-func numbers[T any](n int, raw []byte, decode func([]byte) T) any {
-	size := len(raw) / n
-	if n == 1 {
-		return decode(raw)
+// held is the numbers as a single value when there is one, else as a slice.
+func held[S, T any](in []S, convert func(S) T) any {
+	if len(in) == 1 {
+		return convert(in[0])
 	}
-	out := make([]T, n)
-	for i := range out {
-		out[i] = decode(raw[i*size:])
+	out := make([]T, len(in))
+	for i, v := range in {
+		out[i] = convert(v)
 	}
 	return out
 }

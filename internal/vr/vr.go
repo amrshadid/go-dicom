@@ -87,6 +87,28 @@ func IsBinaryNumber(vr string) bool {
 // FD (PS3.5 Table 6.2-1).
 func IsFloatingPoint(vr string) bool { return vr == "FL" || vr == "FD" }
 
+// IsSigned reports whether vr holds signed integers: SS, SL and SV.
+func IsSigned(vr string) bool { return vr == "SS" || vr == "SL" || vr == "SV" }
+
+// HasNumberType reports whether the value of vr is a sequence of fixed-width
+// numbers of a type the VR itself gives: the binary numbers (IsBinaryNumber)
+// and the words OF and OD (floating point) and OL and OV (unsigned). OW is not
+// one: its words are signed or unsigned by the image that holds them (Pixel
+// Representation), and OB and UN are bytes.
+func HasNumberType(vr string) bool {
+	switch vr {
+	case "OF", "OD", "OL", "OV":
+		return true
+	}
+	return IsBinaryNumber(vr)
+}
+
+// IsFloatingValue reports whether a value of vr is a sequence of IEEE floating
+// point numbers: FL and FD, and the words OF and OD.
+func IsFloatingValue(vr string) bool {
+	return vr == "FL" || vr == "FD" || vr == "OF" || vr == "OD"
+}
+
 // IsSingleValued reports whether an element of vr holds one value whatever
 // it contains, so that a backslash in it is a character and not a separator:
 // LT, ST, UT and UR (PS3.5 6.2, Table 6.2-1 and 6.4).

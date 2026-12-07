@@ -36,6 +36,13 @@ func TestFloatsAndIntsReadAnyNumericVR(t *testing.T) {
 		{dataelem.UL, []uint32{70000}, []float64{70000}},
 		{dataelem.SS, []int16{-5, 6}, []float64{-5, 6}},
 		{dataelem.SL, []int32{-70000}, []float64{-70000}},
+		{dataelem.SV, []int64{-9, 10}, []float64{-9, 10}},
+		{dataelem.UV, []uint64{11}, []float64{11}},
+		{dataelem.OF, []float32{0.5, -1}, []float64{0.5, -1}},
+		{dataelem.OD, []float64{0.125}, []float64{0.125}},
+		{dataelem.OL, []uint32{5, 6}, []float64{5, 6}},
+		{dataelem.OV, []uint64{7}, []float64{7}},
+		{dataelem.LO, []byte(`1.5\2`), []float64{1.5, 2}}, // decimals held under a string VR
 	} {
 		got := numberSet(t, c.vr, c.value).Floats(at)
 		if len(got) != len(c.want) {
@@ -57,6 +64,12 @@ func TestFloatsAndIntsReadAnyNumericVR(t *testing.T) {
 	}
 	if got := numberSet(t, dataelem.SL, []int32{-9}).Ints(at); len(got) != 1 || got[0] != -9 {
 		t.Errorf("Ints of SL: %v", got)
+	}
+	if got := numberSet(t, dataelem.SV, []int64{1 << 60}).Ints(at); len(got) != 1 || got[0] != 1<<60 {
+		t.Errorf("Ints of a 64-bit value: %v", got)
+	}
+	if got := numberSet(t, dataelem.UV, []uint64{1 << 63}).Ints(at); got != nil {
+		t.Errorf("Ints of a value that does not fit an int: %v", got)
 	}
 	for _, vr := range []dataelem.VR{dataelem.DS, dataelem.IS} {
 		if numberSet(t, vr, []byte(`1\x`)).Floats(at) != nil {

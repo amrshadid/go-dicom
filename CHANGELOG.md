@@ -283,6 +283,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in.
 
 ### Changed
+- `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose
+  slices are stacked along the table, not along their normal (Gantry/Detector
+  Tilt, or a sheared position sequence), was refused with `KindTilt`; it is
+  now a regular stack with its true geometry in the new `Volume.Step`,
+  `Tilt`, `Sheared` and `Affine`, and `volume.Resample` puts it on
+  perpendicular axes. `KindTilt` remains for slices whose tilt differs from
+  one another and for a slice that leaves the line the others lie on;
+  `AngleTolerance` now bounds the difference between slices' tilts, not the
+  tilt itself. `Offset` and `Spacing` are still distances along the normal.
 - D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
   is applicable to the Sequence and all of its contents", and D is "a
   non-zero length value"). Under the Basic Profile, Institution Code,

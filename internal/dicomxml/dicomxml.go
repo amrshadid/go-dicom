@@ -43,6 +43,7 @@ import (
 	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Namespace is the namespace of the Native DICOM Model (PS3.19 A.1.6).
@@ -343,29 +344,23 @@ func binaryNumbers(vrName string, raw []byte) ([]string, error) {
 		return nil, fmt.Errorf("a %s value of %d bytes is not a whole number of %d-byte values",
 			vrName, len(raw), width)
 	}
-	out := make([]string, 0, len(raw)/width)
-	for i := 0; i+width <= len(raw); i += width {
-		b := raw[i : i+width]
-		var s string
-		switch vrName {
-		case "US":
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
-		case "SS":
-			s = strconv.FormatInt(int64(int16(binary.LittleEndian.Uint16(b))), 10)
-		case "UL":
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b)), 10)
-		case "SL":
-			s = strconv.FormatInt(int64(int32(binary.LittleEndian.Uint32(b))), 10)
-		case "UV":
-			s = strconv.FormatUint(binary.LittleEndian.Uint64(b), 10)
-		case "SV":
-			s = strconv.FormatInt(int64(binary.LittleEndian.Uint64(b)), 10)
-		case "FL":
-			s = formatFloat(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), 32)
-		case "FD":
-			s = formatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 64)
+	n, err := values.DecodeNumbers(vrName, raw, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, n.Len())
+	for _, v := range n.Float {
+		bits := 64
+		if vrName == "FL" {
+			bits = 32
 		}
-		out = append(out, s)
+		out = append(out, formatFloat(v, bits))
+	}
+	for _, v := range n.Signed {
+		out = append(out, strconv.FormatInt(v, 10))
+	}
+	for _, v := range n.Unsigned {
+		out = append(out, strconv.FormatUint(v, 10))
 	}
 	return out, nil
 }

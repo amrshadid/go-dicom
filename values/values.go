@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -64,62 +63,30 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 	}
 }
 
-// binaryNumbers reads the binary numbers of an FD, FL, SL, SS, UL or US value:
-// the one value as a scalar, or all of them as a slice when there are more.
+// binaryNumbers reads the binary numbers of an FD, FL, SL, SS, UL or US value
+// by DecodeNumbers: the one value as a scalar, or all of them as a slice when
+// there are more.
 func binaryNumbers(vr string, rawValue []byte, isLittleEndian bool) (interface{}, error) {
-	size := vrfacts.ValueSize(vr)
-	if len(rawValue) < size {
-		return nil, fmt.Errorf("%s value too short: %d bytes", vr, len(rawValue))
+	n, err := DecodeNumbers(vr, rawValue, isLittleEndian)
+	if err != nil {
+		return nil, err
 	}
-	var order binary.ByteOrder = binary.BigEndian
-	if isLittleEndian {
-		order = binary.LittleEndian
+	switch {
+	case n.Float != nil:
+		if len(n.Float) == 1 {
+			return n.Float[0], nil
+		}
+		return n.Float, nil
+	case n.Signed != nil:
+		if len(n.Signed) == 1 {
+			return n.Signed[0], nil
+		}
+		return n.Signed, nil
 	}
-	n := len(rawValue) / size
-	switch vr {
-	case "FD", "FL":
-		out := make([]float64, n)
-		for i := range out {
-			b := rawValue[i*size:]
-			if vr == "FD" {
-				out[i] = math.Float64frombits(order.Uint64(b))
-			} else {
-				out[i] = float64(math.Float32frombits(order.Uint32(b)))
-			}
-		}
-		if n == 1 {
-			return out[0], nil
-		}
-		return out, nil
-	case "SL", "SS":
-		out := make([]int64, n)
-		for i := range out {
-			b := rawValue[i*size:]
-			if vr == "SL" {
-				out[i] = int64(int32(order.Uint32(b)))
-			} else {
-				out[i] = int64(int16(order.Uint16(b)))
-			}
-		}
-		if n == 1 {
-			return out[0], nil
-		}
-		return out, nil
-	default: // UL, US
-		out := make([]uint64, n)
-		for i := range out {
-			b := rawValue[i*size:]
-			if vr == "UL" {
-				out[i] = uint64(order.Uint32(b))
-			} else {
-				out[i] = uint64(order.Uint16(b))
-			}
-		}
-		if n == 1 {
-			return out[0], nil
-		}
-		return out, nil
+	if len(n.Unsigned) == 1 {
+		return n.Unsigned[0], nil
 	}
+	return n.Unsigned, nil
 }
 
 // MultiString splits a multi-valued string separated by backslash.

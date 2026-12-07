@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // ValueEncoder encodes values to bytes according to DICOM standards.
@@ -87,59 +88,68 @@ func (ve *ValueEncoder) DecodeString(data []byte) string {
 	return string(bytes.TrimSpace(data))
 }
 
+// decodeNumber is the first number of data, read by values.DecodeNumbers as a
+// value of vr, which is the one decoder of a number. need is the bytes of one
+// number and name the type an error names.
+func (ve *ValueEncoder) decodeNumber(vr, name string, need int, data []byte) (values.Numbers, error) {
+	if len(data) < need {
+		return values.Numbers{}, fmt.Errorf("insufficient data for %s: got %d bytes", name, len(data))
+	}
+	return values.DecodeNumbers(vr, data[:need], ve.byteOrder == filebase.LittleEndian)
+}
+
 // DecodeUint16 decodes bytes to a uint16.
 func (ve *ValueEncoder) DecodeUint16(data []byte) (uint16, error) {
-	if len(data) < 2 {
-		return 0, fmt.Errorf("insufficient data for uint16: got %d bytes", len(data))
+	n, err := ve.decodeNumber("US", "uint16", 2, data)
+	if err != nil {
+		return 0, err
 	}
-	if ve.byteOrder == filebase.LittleEndian {
-		return binary.LittleEndian.Uint16(data), nil
-	}
-	return binary.BigEndian.Uint16(data), nil
+	return uint16(n.Unsigned[0]), nil
 }
 
 // DecodeUint32 decodes bytes to a uint32.
 func (ve *ValueEncoder) DecodeUint32(data []byte) (uint32, error) {
-	if len(data) < 4 {
-		return 0, fmt.Errorf("insufficient data for uint32: got %d bytes", len(data))
+	n, err := ve.decodeNumber("UL", "uint32", 4, data)
+	if err != nil {
+		return 0, err
 	}
-	if ve.byteOrder == filebase.LittleEndian {
-		return binary.LittleEndian.Uint32(data), nil
-	}
-	return binary.BigEndian.Uint32(data), nil
+	return uint32(n.Unsigned[0]), nil
 }
 
 // DecodeInt16 decodes bytes to an int16.
 func (ve *ValueEncoder) DecodeInt16(data []byte) (int16, error) {
-	v, err := ve.DecodeUint16(data)
-	return int16(v), err
+	n, err := ve.decodeNumber("SS", "uint16", 2, data)
+	if err != nil {
+		return 0, err
+	}
+	return int16(n.Signed[0]), nil
 }
 
 // DecodeInt32 decodes bytes to an int32.
 func (ve *ValueEncoder) DecodeInt32(data []byte) (int32, error) {
-	v, err := ve.DecodeUint32(data)
-	return int32(v), err
+	n, err := ve.decodeNumber("SL", "uint32", 4, data)
+	if err != nil {
+		return 0, err
+	}
+	return int32(n.Signed[0]), nil
 }
 
 // DecodeFloat32 decodes bytes to a float32.
 func (ve *ValueEncoder) DecodeFloat32(data []byte) (float32, error) {
-	v, err := ve.DecodeUint32(data)
-	return math.Float32frombits(v), err
+	n, err := ve.decodeNumber("FL", "uint32", 4, data)
+	if err != nil {
+		return 0, err
+	}
+	return float32(n.Float[0]), nil
 }
 
 // DecodeFloat64 decodes bytes to a float64.
 func (ve *ValueEncoder) DecodeFloat64(data []byte) (float64, error) {
-	if len(data) < 8 {
-		return 0, fmt.Errorf("insufficient data for float64: got %d bytes", len(data))
+	n, err := ve.decodeNumber("FD", "float64", 8, data)
+	if err != nil {
+		return 0, err
 	}
-
-	var v uint64
-	if ve.byteOrder == filebase.LittleEndian {
-		v = binary.LittleEndian.Uint64(data)
-	} else {
-		v = binary.BigEndian.Uint64(data)
-	}
-	return math.Float64frombits(v), nil
+	return n.Float[0], nil
 }
 
 // DecodeMultipleValues decodes bytes to multiple string values.

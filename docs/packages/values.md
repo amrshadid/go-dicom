@@ -21,6 +21,7 @@ For values of a read file, use `GetStringByKeyword` and the element's
 | [`ConvertValue`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#ConvertValue) | Bytes of a VR to a Go value: `uint64` for US and UL, `float64` for FD and a single DS, a string for text. |
 | [`EncodeValue`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#EncodeValue) | A Go value to the bytes of a VR. |
 | [`ConvertTag`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#ConvertTag) | Four bytes to group and element. |
+| [`DecodeNumbers`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#DecodeNumbers), [`Numbers`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#Numbers) | The numbers of a value of any numeric VR (DS, IS, SS, US, SL, UL, SV, UV, FL, FD, OF, OD, OL, OV) in the Go type that holds them exactly, in the byte order of the transfer syntax. The one decoder `ConvertValue`, `Dataset.Floats` and `Ints` use. |
 | [`MultiStringFloat`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#MultiStringFloat), [`MultiStringInt`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#MultiStringInt) | `0.5\0.25` as `[]float64`; IS values as `[]int64`. |
 | [`MultiString`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#MultiString) | Split on `\` with your own converter. |
 | [`PadString`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#PadString), [`SanitizeString`](https://pkg.go.dev/github.com/amrshadid/go-dicom/values#SanitizeString) | Pad to a length; strip control characters. |

@@ -15,6 +15,7 @@ import (
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // `show -format dcmdump` prints a file in the line format of DCMTK's dcmdump,
@@ -426,25 +427,34 @@ func (p *dcmdumpPrinter) hex(raw []byte, width int) string {
 
 // integers are the unsigned numbers of 4 or 8 bytes.
 func (p *dcmdumpPrinter) integers(raw []byte, size int) string {
-	return p.join(len(raw)/size, func(i int) string {
-		if size == 4 {
-			return strconv.FormatUint(uint64(binary.LittleEndian.Uint32(raw[4*i:])), 10)
-		}
-		return strconv.FormatUint(binary.LittleEndian.Uint64(raw[8*i:]), 10)
-	})
+	name := "OL"
+	if size == 8 {
+		name = "OV"
+	}
+	n, err := values.DecodeNumbers(name, raw, true)
+	if err != nil {
+		return ""
+	}
+	return p.join(len(n.Unsigned), func(i int) string { return strconv.FormatUint(n.Unsigned[i], 10) })
 }
 
 // floats are printed as C's %g does: with 9 significant digits for a 32-bit
 // float, and for a 64-bit one with 16, or 17 where 16 do not read back as the
 // same number.
 func (p *dcmdumpPrinter) floats(raw []byte, size int) string {
-	return p.join(len(raw)/size, func(i int) string {
-		var f float64
+	name := "OF"
+	if size == 8 {
+		name = "OD"
+	}
+	n, err := values.DecodeNumbers(name, raw, true)
+	if err != nil {
+		return ""
+	}
+	return p.join(len(n.Float), func(i int) string {
+		f := n.Float[i]
 		digits := 9
-		if size == 4 {
-			f = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:])))
-		} else {
-			f, digits = math.Float64frombits(binary.LittleEndian.Uint64(raw[8*i:])), 16
+		if size == 8 {
+			digits = 16
 			back, _ := strconv.ParseFloat(fmt.Sprintf("%.16g", f), 64)
 			if back != f || (f != 0 && math.Abs(f) < 2.2250738585072014e-308) {
 				digits = 17

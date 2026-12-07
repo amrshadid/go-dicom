@@ -36,6 +36,10 @@ func TestBinaryValuesRendersEveryBinaryNumberVR(t *testing.T) {
 		{dataelem.FD, le64(math.Float64bits(-0.25)), []string{"-0.25"}},
 		{dataelem.UV, le64(1 << 63), []string{"9223372036854775808"}},
 		{dataelem.SV, le64(math.MaxUint64), []string{"-1"}},
+		{dataelem.FL, le32(math.Float32bits(0.1)), []string{"0.1"}},
+		{dataelem.FL, append(le32(math.Float32bits(float32(math.Inf(1)))), le32(math.Float32bits(float32(math.NaN())))...), []string{"+Inf", "NaN"}},
+		{dataelem.FD, le64(math.Float64bits(math.Inf(-1))), []string{"-Inf"}},
+		{dataelem.AT, append(le16(0x0018, 0x1063), le16(0x7FE0, 0x0010)...), []string{"00181063", "7FE00010"}},
 		{dataelem.US, []byte{1, 2, 3}, nil},
 		{dataelem.OB, []byte{1, 2}, nil},
 	}
