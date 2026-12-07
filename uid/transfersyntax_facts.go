@@ -49,6 +49,21 @@ type TransferSyntaxFacts struct {
 	// used when Pixel Data is present"; the RTV flows) and for the document
 	// encodings.
 	MultiFrame bool
+	// Video is true when Pixel Data is one video bitstream for all frames
+	// (MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265, PS3.5 8.2.5 to 8.2.8 and
+	// A.4.5 to A.4.10), fragmented with no regard to where a frame ends, so
+	// no frame can be read on its own.
+	Video bool
+}
+
+// videoKeywords are the registry's keywords of the video syntaxes, each with
+// its fragmentable variant where the standard defines one (PS3.5 A.4.5 to
+// A.4.10); TransferSyntaxFacts.Video is membership in it.
+var videoKeywords = []string{
+	"MPEG2MPML", "MPEG2MPMLF", "MPEG2MPHL", "MPEG2MPHLF",
+	"MPEG4HP41", "MPEG4HP41F", "MPEG4HP41BD", "MPEG4HP41BDF",
+	"MPEG4HP422D", "MPEG4HP422DF", "MPEG4HP423D", "MPEG4HP423DF",
+	"MPEG4HP42STEREO", "MPEG4HP42STEREOF", "HEVCMP51", "HEVCM10P51",
 }
 
 // transferSyntaxGroups are the facts, by registry keyword.
@@ -100,11 +115,7 @@ var transferSyntaxGroups = []struct {
 		true, true, false, true},
 	{"A.4.13: each frame deflated, lossless", []string{"DeflatedImageFrameCompression"},
 		true, true, true, true},
-	{"A.4.5 to A.4.10: MPEG2, MPEG-4 AVC/H.264 and HEVC/H.265 video, lossy", []string{
-		"MPEG2MPML", "MPEG2MPMLF", "MPEG2MPHL", "MPEG2MPHLF",
-		"MPEG4HP41", "MPEG4HP41F", "MPEG4HP41BD", "MPEG4HP41BDF",
-		"MPEG4HP422D", "MPEG4HP422DF", "MPEG4HP423D", "MPEG4HP423DF",
-		"MPEG4HP42STEREO", "MPEG4HP42STEREOF", "HEVCMP51", "HEVCM10P51"},
+	{"A.4.5 to A.4.10: MPEG2, MPEG-4 AVC/H.264 and HEVC/H.265 video, lossy", videoKeywords,
 		true, true, false, true},
 	{"A.6, A.7, A.11, A.12: JPIP, Pixel Data at a URL, not in the data set", []string{
 		"JPIPReferenced", "JPIPReferencedDeflate", "JPIPHTJ2KReferenced", "JPIPHTJ2KReferencedDeflate"},
@@ -129,14 +140,15 @@ var transferSyntaxesByKeyword = func() map[string]*UIDInfo {
 	return byKeyword
 }()
 
-// TransferSyntaxUID returns the UID of the transfer syntax with the keyword
+// MustTransferSyntaxUID returns the UID of the transfer syntax with the keyword
 // PS3.6 Table A-1 gives it ("RLELossless", "JPEG2000", "ExplicitVRLittleEndian").
 // It is how code that names a syntax gets its UID without typing it: a UID
 // typed twice was once a UID mistyped (the Process 14 and deflated constants).
-// It panics on a keyword the registry does not have, which is a mistake in
-// the program and not in the data; use it for the package-level values of a
-// program, and TransferSyntaxByKeyword where the keyword comes from outside.
-func TransferSyntaxUID(keyword string) string {
+//
+// It is for keywords known at compile time, and panics on one the registry does
+// not have, which is a mistake in the program and not in the data. Where the
+// keyword comes from outside, use TransferSyntaxByKeyword and handle the miss.
+func MustTransferSyntaxUID(keyword string) string {
 	u, ok := TransferSyntaxByKeyword(keyword)
 	if !ok {
 		panic("uid: no transfer syntax with the keyword " + keyword)
@@ -169,6 +181,7 @@ var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
 				UID: info.UID, Keyword: keyword, Retired: info.IsRetired,
 				Encapsulated: g.encapsulated, Compressed: g.compressed,
 				Lossless: g.lossless, MultiFrame: g.multiFrame,
+				Video: isVideoKeyword(keyword),
 			}
 		}
 	}
@@ -202,4 +215,13 @@ func AllTransferSyntaxFacts() []TransferSyntaxFacts {
 func InTransferSyntaxRoot(u string) bool {
 	root := ImplicitVRLittleEndian().String()
 	return u == root || strings.HasPrefix(u, root+".")
+}
+
+func isVideoKeyword(keyword string) bool {
+	for _, k := range videoKeywords {
+		if k == keyword {
+			return true
+		}
+	}
+	return false
 }

@@ -121,7 +121,7 @@ func (h *RLEHandler) CanHandle(transferSyntax string) bool {
 		return false
 	}
 	// RLE Lossless is uncompressed native format with specific UID
-	rleUID := uid.New(uid.TransferSyntaxUID("RLELossless"))
+	rleUID := uid.New(uid.MustTransferSyntaxUID("RLELossless"))
 	return u.Equals(rleUID)
 }
 

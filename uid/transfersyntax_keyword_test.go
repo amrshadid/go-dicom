@@ -5,7 +5,7 @@ import "testing"
 func TestTransferSyntaxUIDByKeyword(t *testing.T) {
 	for _, f := range AllTransferSyntaxFacts() {
 		got, ok := TransferSyntaxByKeyword(f.Keyword)
-		if !ok || got != f.UID || TransferSyntaxUID(f.Keyword) != f.UID {
+		if !ok || got != f.UID || MustTransferSyntaxUID(f.Keyword) != f.UID {
 			t.Errorf("%s: got %q, %v; want %s", f.Keyword, got, ok, f.UID)
 		}
 	}
@@ -14,8 +14,8 @@ func TestTransferSyntaxUIDByKeyword(t *testing.T) {
 	}
 	defer func() {
 		if recover() == nil {
-			t.Error("TransferSyntaxUID of an unknown keyword did not panic")
+			t.Error("MustTransferSyntaxUID of an unknown keyword did not panic")
 		}
 	}()
-	TransferSyntaxUID("NoSuchSyntax")
+	MustTransferSyntaxUID("NoSuchSyntax")
 }

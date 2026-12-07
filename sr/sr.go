@@ -404,7 +404,13 @@ type SRCode struct {
 	PrivateScheme    bool
 }
 
-// SRCodeSchemes defines standard coding scheme designators.
+// SRCodeSchemes defines coding scheme designators for the builder API.
+//
+// SNOMED ("SCT"), DCM, LN, UCUM and SRT are designators of PS3.16 Table 8-1,
+// which package codes generates, and TestCodeSchemesAreCodesDesignators holds
+// them to it (SRT is the deprecated one). LOCAL, CLSI, USCB and ISO639 are not
+// in that table or in a context group; they are this API's own strings, kept
+// as they were.
 type SRCodeSchemes struct {
 	SNOMED string
 	DCM    string

@@ -67,7 +67,7 @@ var dcmdumpTransferSyntaxKeywords = map[string]struct{ uid, used string }{
 var dcmdumpTransferSyntaxNames = func() map[string]struct{ uid, used string } {
 	byUID := make(map[string]struct{ uid, used string }, len(dcmdumpTransferSyntaxKeywords))
 	for keyword, names := range dcmdumpTransferSyntaxKeywords {
-		byUID[uid.TransferSyntaxUID(keyword)] = names
+		byUID[uid.MustTransferSyntaxUID(keyword)] = names
 	}
 	return byUID
 }()

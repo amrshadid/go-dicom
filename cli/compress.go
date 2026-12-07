@@ -134,7 +134,7 @@ var compressKeywords = map[string]string{
 var compressNames = func() map[string]string {
 	names := make(map[string]string, len(compressKeywords))
 	for name, keyword := range compressKeywords {
-		names[name] = uid.TransferSyntaxUID(keyword)
+		names[name] = uid.MustTransferSyntaxUID(keyword)
 	}
 	return names
 }()
