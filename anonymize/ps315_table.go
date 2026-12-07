@@ -7,7 +7,7 @@ package anonymize
 import "github.com/amrshadid/go-dicom/tag"
 
 // Edition is the edition of the DICOM Standard (PS3.15) the package's tables,
-// E.1-1 and E.3.10-1, are generated from.
+// E.1-1, E.3.4-1 and E.3.10-1, are generated from.
 const Edition = "2026d"
 
 // ProfileTableEdition is the edition of the DICOM Standard that Table E.1-1

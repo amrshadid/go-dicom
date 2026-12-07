@@ -219,6 +219,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offsets are kept, and a value that cannot be moved takes the Basic
   Profile's action. Longitudinal Temporal Information Modified (0028,0303)
   is recorded, `MODIFIED` or, under Full Dates, `UNMODIFIED`.
+- PS3.15 Table E.3.4-1, the content items of Clean Structured Content, as
+  data: `ContentItemTable`, `ContentItemEntries`, `LookupContentItem(code,
+  scheme, valueType)`, `ContentItemEntry` (with `Code(column)` and
+  `Basic()`) and `ContentItemTableEdition`, generated with the other tables.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
