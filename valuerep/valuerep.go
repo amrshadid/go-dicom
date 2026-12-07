@@ -24,6 +24,11 @@ type VRMetadata struct {
 }
 
 // VRMetadataMap contains metadata for all standard DICOM Value Representations.
+//
+// The sizes of the numeric VRs (MaxLength of US, SS, UL, SL, FL, FD, SV, UV and
+// AT) are written out, because the text of this declaration is the exported
+// API that scripts/api-diff.sh compares; internal/vr.ValueSize is the one fact
+// of them, and TestVRMetadataMapAgreesWithInternalVR holds the two equal.
 var VRMetadataMap = map[string]VRMetadata{
 	"AE": {Code: "AE", Name: "Application Entity", MaxLength: 16, Padding: " ", IsString: true},
 	"AS": {Code: "AS", Name: "Age String", MaxLength: 4, Padding: " ", IsString: true},
@@ -48,15 +53,15 @@ var VRMetadataMap = map[string]VRMetadata{
 	"OL": {Code: "OL", Name: "Other Long", MaxLength: 0, IsBinary: true},
 	"OV": {Code: "OV", Name: "Other 64-bit Very Long", MaxLength: 0, IsBinary: true},
 	"OW": {Code: "OW", Name: "Other Word", MaxLength: 0, IsBinary: true},
-	"FD": {Code: "FD", Name: "Floating Point Double", MaxLength: vrfacts.ValueSize("FD"), IsNumeric: true, IsBinary: true},
-	"FL": {Code: "FL", Name: "Floating Point Single", MaxLength: vrfacts.ValueSize("FL"), IsNumeric: true, IsBinary: true},
-	"SL": {Code: "SL", Name: "Signed Long", MaxLength: vrfacts.ValueSize("SL"), IsNumeric: true, IsBinary: true},
-	"SS": {Code: "SS", Name: "Signed Short", MaxLength: vrfacts.ValueSize("SS"), IsNumeric: true, IsBinary: true},
-	"SV": {Code: "SV", Name: "Signed 64-bit Very Long", MaxLength: vrfacts.ValueSize("SV"), IsNumeric: true, IsBinary: true},
-	"UL": {Code: "UL", Name: "Unsigned Long", MaxLength: vrfacts.ValueSize("UL"), IsNumeric: true, IsBinary: true},
-	"US": {Code: "US", Name: "Unsigned Short", MaxLength: vrfacts.ValueSize("US"), IsNumeric: true, IsBinary: true},
-	"UV": {Code: "UV", Name: "Unsigned 64-bit Very Long", MaxLength: vrfacts.ValueSize("UV"), IsNumeric: true, IsBinary: true},
-	"AT": {Code: "AT", Name: "Attribute Tag", MaxLength: vrfacts.ValueSize("AT"), IsBinary: true},
+	"FD": {Code: "FD", Name: "Floating Point Double", MaxLength: 8, IsNumeric: true, IsBinary: true},
+	"FL": {Code: "FL", Name: "Floating Point Single", MaxLength: 4, IsNumeric: true, IsBinary: true},
+	"SL": {Code: "SL", Name: "Signed Long", MaxLength: 4, IsNumeric: true, IsBinary: true},
+	"SS": {Code: "SS", Name: "Signed Short", MaxLength: 2, IsNumeric: true, IsBinary: true},
+	"SV": {Code: "SV", Name: "Signed 64-bit Very Long", MaxLength: 8, IsNumeric: true, IsBinary: true},
+	"UL": {Code: "UL", Name: "Unsigned Long", MaxLength: 4, IsNumeric: true, IsBinary: true},
+	"US": {Code: "US", Name: "Unsigned Short", MaxLength: 2, IsNumeric: true, IsBinary: true},
+	"UV": {Code: "UV", Name: "Unsigned 64-bit Very Long", MaxLength: 8, IsNumeric: true, IsBinary: true},
+	"AT": {Code: "AT", Name: "Attribute Tag", MaxLength: 4, IsBinary: true},
 	"SQ": {Code: "SQ", Name: "Sequence of Items", MaxLength: 0, IsBinary: true},
 	"UN": {Code: "UN", Name: "Unknown", MaxLength: 0, IsBinary: true},
 }

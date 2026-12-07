@@ -109,6 +109,17 @@ func LengthInCharacters(vr string) bool {
 	return false
 }
 
+// BinaryUnit gives the unit the length of a binary VR's value is a multiple of
+// (PS3.5 Table 6.2-1, 6.4), and 0 for a VR that is not binary: the width of
+// one number for US, SS, UL, SL, FL, FD, SV and UV, 4 for AT, and the width of
+// one number of OW, OF, OL, OD and OV, whose elements hold any number of them.
+func BinaryUnit(vr string) int {
+	if vr == "AT" {
+		return 4
+	}
+	return Widths[vr]
+}
+
 // ValueSize gives the number of bytes of one value of a VR whose values all
 // have one length, and 0 for the others (PS3.5 Table 6.2-1): the binary numbers
 // by their width, AT, AS and DA by the length of the value. It differs from

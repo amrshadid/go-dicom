@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 )
 
 // Violation is one way a value field breaks its Value Representation.
@@ -22,13 +24,6 @@ func (v Violation) String() string {
 	return fmt.Sprintf("value %d: %s", v.Value, v.Message)
 }
 
-// binaryUnit is the size of one value of a binary VR, or of the unit its
-// length is a multiple of (PS3.5 Table 6.2-1).
-var binaryUnit = map[string]int{
-	"US": 2, "SS": 2, "UL": 4, "SL": 4, "FL": 4, "FD": 8, "AT": 4, "SV": 8, "UV": 8,
-	"OW": 2, "OF": 4, "OL": 4, "OD": 8, "OV": 8,
-}
-
 // CheckValue reports every way a value field, as it is in a file, breaks
 // its VR (PS3.5 Table 6.2-1 and 6.4): a binary value whose length is not a
 // whole number of its values; a character string padded with the wrong
@@ -45,7 +40,7 @@ var binaryUnit = map[string]int{
 // caller has. Lengths in characters are counted as ValidateVRLength counts
 // them. A VR of no rule here, such as SQ, OB or UN, has no violation.
 func CheckValue(vr string, raw []byte) []Violation {
-	if unit, ok := binaryUnit[vr]; ok {
+	if unit := vrfacts.BinaryUnit(vr); unit != 0 {
 		if len(raw)%unit != 0 {
 			return []Violation{{0, fmt.Sprintf("%d bytes, not a multiple of %d, the size of a value of VR %s (PS3.5 Table 6.2-1)",
 				len(raw), unit, vr)}}
