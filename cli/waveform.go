@@ -436,7 +436,7 @@ func rawSample(s waveforms.Samples, i int) string {
 	return strconv.FormatInt(s.Int64(i), 10)
 }
 
-// writeWaveformCSV writes the samples of a group:a time column in seconds
+// writeWaveformCSV writes the samples of a group: a time column in seconds
 // from the first sample (empty when the group has no sampling frequency),
 // then a column for each channel, named by its label.
 // The values are physical (MultiplexGroup.Physical), a sample that is the
