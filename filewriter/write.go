@@ -70,6 +70,9 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 		return err
 	}
 	if err := dfw.WriteContext(ctx); err != nil {
+		// What was written so far is left in w, as the doc says: the buffer
+		// holds up to 64 KiB of it, which a return without a flush lost.
+		_ = buffered.Flush()
 		return err
 	}
 	return buffered.Flush()
