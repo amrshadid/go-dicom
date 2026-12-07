@@ -38,7 +38,7 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Codes and context groups** — the context groups and coding schemes of PS3.16, generated from the standard (`codes`)
 - **30+ international character encodings** (Japanese, Chinese, Korean, Arabic, etc.), read and written in the set a file declares; text the set cannot hold is re-declared `ISO_IR 192` by default (`filewriter.WriteOptions`, `-unencodable`)
 - **TLS support** for encrypted DICOM communication (HIPAA compliance)
-- **CLI tools** — 32 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
+- **CLI tools** — 33 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
 
 ## Quick Start
 
@@ -322,6 +322,9 @@ go build -o go-dicom .
 ./go-dicom share -redact 0,0,640,40 us.dcm us.png   # A picture with no attributes, burned-in text blacked out
 ./go-dicom share -preview us.dcm check.png          # Outline the text a detector finds, to look at
 ./go-dicom anonymize -redact auto us.dcm clean.dcm  # Black out what it finds; it can miss, so look
+./go-dicom anonymize -explain -profile clean-descriptors ct.dcm  # What is done to each attribute, and why; writes nothing
+./go-dicom anonymize -encrypt-for lab.pem study/ clean/          # Keep the originals, encrypted for a certificate (PS3.15 E.1.1)
+./go-dicom reidentify -key lab.key -cert lab.pem clean/ restored/ # ...and restore them with the private key
 ./go-dicom diff a.dcm b.dcm           # What differs, element by element; exit 0 equal, 1 different, 2 error
 ./go-dicom dicomdir study/            # Write study/DICOMDIR (File IDs must be PS3.10 names; --copy-to renames copies)
 ./go-dicom dicomdir --list study/     # List a DICOMDIR as a tree (--json for a document)

@@ -142,6 +142,7 @@ func registeredCommands(version string) []Command {
 		&ConvertMultiframeCommand{},
 		&CreateCommand{},
 		&AnonymizeCommand{},
+		&ReidentifyCommand{},
 		&DICOMDIRCommand{},
 		&ModifyCommand{},
 		&ShareCommand{},
@@ -327,21 +328,22 @@ func (c *CLI) ShowHelp() {
 
 	// Display commands in a specific order
 	fmt.Printf("  FILE COMMANDS:\n")
-	fileCommands := []string{"show", "info", "convert", "anonymize", "share", "diff", "dicomdir", "sr", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "tag-doc", "codify"}
+	fileCommands := []string{"show", "info", "convert", "anonymize", "reidentify", "share", "diff", "dicomdir", "sr", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "tag-doc", "codify"}
 	fileDescriptions := map[string]string{
-		"show":      "Display DICOM file contents",
-		"info":      "Show DICOM file metadata and information",
-		"validate":  "Check a file against what its SOP class requires (PS3.3)",
-		"convert":   "Convert DICOM files to other formats (JSON, CSV, NIfTI, PNG, JPEG)",
-		"modify":    "Set, insert or delete attributes of a DICOM file",
-		"anonymize": "De-identify a DICOM file or directory (PS3.15 Annex E)",
-		"share":     "Render an image as a PNG or JPEG that is safe to hand on",
-		"diff":      "Compare two DICOM files element by element",
-		"dicomdir":  "Write the DICOMDIR of a directory, or list one",
-		"sr":        "Print the content tree of a structured report",
-		"waveform":  "List the waveform groups and channels of a file, or export one as CSV",
-		"tag-doc":   "Generate documentation for DICOM tags",
-		"codify":    "Read a DICOM file and produce Go code to create it",
+		"show":       "Display DICOM file contents",
+		"info":       "Show DICOM file metadata and information",
+		"validate":   "Check a file against what its SOP class requires (PS3.3)",
+		"convert":    "Convert DICOM files to other formats (JSON, CSV, NIfTI, PNG, JPEG)",
+		"modify":     "Set, insert or delete attributes of a DICOM file",
+		"anonymize":  "De-identify a DICOM file or directory (PS3.15 Annex E)",
+		"reidentify": "Restore what anonymize -encrypt-for kept for a certificate",
+		"share":      "Render an image as a PNG or JPEG that is safe to hand on",
+		"diff":       "Compare two DICOM files element by element",
+		"dicomdir":   "Write the DICOMDIR of a directory, or list one",
+		"sr":         "Print the content tree of a structured report",
+		"waveform":   "List the waveform groups and channels of a file, or export one as CSV",
+		"tag-doc":    "Generate documentation for DICOM tags",
+		"codify":     "Read a DICOM file and produce Go code to create it",
 
 		"compress":           "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame",
 		"decompress":         "Write a file's pixel data uncompressed",
