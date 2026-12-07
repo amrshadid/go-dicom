@@ -14,28 +14,41 @@ import (
 	"github.com/amrshadid/go-dicom/uid"
 )
 
-// Profile represents a DICOM de-identification profile as defined in PS3.15 Annex E.
+// Profile names the Basic Application Level Confidentiality Profile of DICOM
+// PS3.15 Annex E, alone or with one of its options. [Profile.Options] gives
+// the [Options] each stands for; options are combined with [New].
 type Profile int
 
 const (
-	// BasicProfile is the default de-identification profile per DICOM PS3.15 Table E.1-1.
+	// BasicProfile is the Basic Application Level Confidentiality Profile,
+	// PS3.15 Table E.1-1, with no option.
 	BasicProfile Profile = iota
-	// CleanDescriptorsProfile removes or cleans description fields that may contain PHI.
+	// CleanDescriptorsProfile adds the Clean Descriptors Option.
 	CleanDescriptorsProfile
-	// CleanGraphicsProfile removes graphical data that may contain burned-in PHI.
+	// CleanGraphicsProfile adds the Clean Graphics Option.
 	CleanGraphicsProfile
-	// CleanStructuredContentProfile cleans structured content that may contain PHI.
+	// CleanStructuredContentProfile adds the Clean Structured Content Option.
 	CleanStructuredContentProfile
-	// RetainLongFullDatesProfile retains full dates (not just year) in the output.
+	// RetainLongFullDatesProfile adds the Retain Longitudinal Temporal
+	// Information with Full Dates Option.
 	RetainLongFullDatesProfile
-	// RetainPatientCharsProfile retains patient characteristic attributes (age, sex, size, weight).
+	// RetainPatientCharsProfile adds the Retain Patient Characteristics
+	// Option.
 	RetainPatientCharsProfile
-	// RetainDeviceIdentProfile retains device identity attributes.
+	// RetainDeviceIdentProfile adds the Retain Device Identity Option.
 	RetainDeviceIdentProfile
-	// RetainUIDsProfile retains original UIDs without remapping.
+	// RetainUIDsProfile adds the Retain UIDs Option.
 	RetainUIDsProfile
-	// RetainSafePrivateProfile retains private attributes known to be safe.
+	// RetainSafePrivateProfile adds the Retain Safe Private Option.
 	RetainSafePrivateProfile
+	// RetainInstitutionIdentityProfile adds the Retain Institution Identity
+	// Option.
+	RetainInstitutionIdentityProfile
+	// RetainLongModifiedDatesProfile adds the Retain Longitudinal Temporal
+	// Information with Modified Dates Option. It needs a date shifter, which
+	// this version has not: an Anonymizer built with it returns
+	// [ErrNoDateShifter] from Anonymize.
+	RetainLongModifiedDatesProfile
 )
 
 // Action represents a de-identification action to apply to a DICOM data element.
@@ -59,9 +72,9 @@ const (
 )
 
 // Anonymizer performs DICOM de-identification on datasets according to a
-// configured profile and optional per-tag action overrides.
+// configured set of options and optional per-tag action overrides.
 type Anonymizer struct {
-	profile           Profile
+	opts              Options // fixed when built; read without the lock
 	retainPatientName bool
 	retainPatientID   bool
 	removeJPEGText    bool
@@ -70,13 +83,14 @@ type Anonymizer struct {
 	mu                sync.RWMutex
 }
 
-// NewAnonymizer creates a new Anonymizer with the specified de-identification profile.
+// NewAnonymizer creates a new Anonymizer with the specified de-identification
+// profile. It is New(Config{Options: profile.Options()}): the profile's one
+// option, if any, applied on top of the Basic Profile, and UIDs replaced by
+// random ones kept in a map.
 func NewAnonymizer(profile Profile) *Anonymizer {
-	return &Anonymizer{
-		profile:       profile,
-		customActions: make(map[tag.Tag]Action),
-		uidMap:        make(map[string]string),
-	}
+	// Profile.Options names only DateOption constants, which New accepts.
+	a, _ := New(Config{Options: profile.Options()})
+	return a
 }
 
 // SetRetainPatientName controls whether the patient name is retained (true)
@@ -129,6 +143,9 @@ func (a *Anonymizer) ResetUIDMapping() {
 func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
+	}
+	if a.opts.Dates == DatesModified {
+		return ErrNoDateShifter
 	}
 	// Before the attributes, so that a refusal leaves the data set as it was.
 	a.mu.RLock()
@@ -186,9 +203,11 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 			// D on a sequence replaces what it holds with nothing identifying,
 			// which for a sequence is no items. Walking into it instead, as
 			// into any other, kept the free text of an SR Content Sequence in
-			// every profile (#212). Clean Structured Content cleans that one
-			// rather than emptying it: the column says C, not D.
-			if action == ActionDummy && (t != contentSequence || a.profile != CleanStructuredContentProfile) {
+			// every profile (#212). K and C keep the sequence, and the walk
+			// below de-identifies its items: Clean Structured Content's C on
+			// Content Sequence, and Retain UIDs' K on Referenced Patient
+			// Sequence, whose items still carry a Patient ID.
+			if action == ActionDummy {
 				action = ActionEmpty
 			}
 			switch action {
@@ -227,7 +246,7 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 	// cannot describe and cannot vouch for. Retain Safe Private keeps only those
 	// PS3.15 Table E.3.10-1 lists; keeping every one, as it did, kept a vendor
 	// field holding the patient's name and ID (#212).
-	if a.profile == RetainSafePrivateProfile {
+	if a.opts.RetainSafePrivate {
 		removeUnsafePrivate(ds)
 	} else {
 		for _, t := range ds.Tags() {
@@ -246,100 +265,18 @@ func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
+	if a.opts.Dates == DatesModified {
+		return ErrNoDateShifter
+	}
 
 	action := a.getDefaultAction(t)
 	return a.applyAction(ds, t, action)
 }
 
-// getDefaultAction determines the action for a tag based on the current profile,
-// custom overrides, and the basic profile actions table.
+// getDefaultAction is the action the walk applies to a tag: see
+// [Anonymizer.Explain] for the rule.
 func (a *Anonymizer) getDefaultAction(t tag.Tag) Action {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	// Custom actions take highest priority
-	if action, ok := a.customActions[t]; ok {
-		return action
-	}
-
-	// Profile-specific overrides
-	switch a.profile {
-	case RetainUIDsProfile:
-		// Every attribute the Basic Profile remaps, not the four the old
-		// table named: a reference remapped while the instance it points at
-		// is kept no longer resolves (#213).
-		if ps315BasicProfile[t] == ActionUID {
-			return ActionKeep
-		}
-	case RetainPatientCharsProfile:
-		// Keep patient characteristic attributes
-		switch t {
-		case tag.New(0x0010, 0x0040), // PatientSex
-			tag.New(0x0010, 0x1010), // PatientAge
-			tag.New(0x0010, 0x1020), // PatientSize
-			tag.New(0x0010, 0x1030): // PatientWeight
-			return ActionKeep
-		}
-	case RetainDeviceIdentProfile:
-		// Keep device identification attributes
-		switch t {
-		case tag.New(0x0008, 0x0070), // Manufacturer
-			tag.New(0x0008, 0x1090), // ManufacturerModelName
-			tag.New(0x0018, 0x1000), // DeviceSerialNumber
-			tag.New(0x0018, 0x1020), // SoftwareVersions
-			tag.New(0x0008, 0x1010): // StationName
-			return ActionKeep
-		}
-	case CleanStructuredContentProfile:
-		// The content item attributes that carry free values rather than
-		// codes: what Clean Structured Content cleans (PS3.15 E.3.6).
-		if contentFreeValues[t] {
-			return ActionEmpty
-		}
-	case CleanDescriptorsProfile:
-		// Clean description fields instead of removing them
-		switch t {
-		case tag.New(0x0008, 0x1030), // StudyDescription
-			tag.New(0x0008, 0x103E): // SeriesDescription
-			return ActionClean
-		}
-	case RetainLongFullDatesProfile:
-		// Keep full date/time values
-		switch t {
-		case tag.New(0x0008, 0x0020), // StudyDate
-			tag.New(0x0008, 0x0030): // StudyTime
-			return ActionKeep
-		}
-	}
-
-	// Handle retain flags
-	if a.retainPatientName && t == tag.New(0x0010, 0x0010) {
-		return ActionKeep
-	}
-	if a.retainPatientID && t == tag.New(0x0010, 0x0020) {
-		return ActionKeep
-	}
-
-	// The standard first. The hand-written table this used to consult held
-	// thirty-eight attributes, and four of them said to keep Patient's Sex,
-	// Age, Size and Weight — which is what RetainPatientCharsProfile is for,
-	// and which the Basic Profile is precisely not. Consulted first, those four
-	// entries kept the attributes in every profile, including the one whose
-	// whole purpose is to remove them.
-	if action, ok := ps315BasicProfile[t]; ok {
-		return action
-	}
-	// Curve and overlay data are named by a range of groups rather than by one
-	// tag, so they cannot be looked up.
-	for _, rule := range ps315RepeatingGroups {
-		if rule.matches(t) {
-			return rule.action
-		}
-	}
-
-	// An attribute the profile does not name is left alone. The profile is a
-	// floor, and discarding data it did not ask about is its own kind of wrong.
-	return ActionKeep
+	return a.decide(t).Action
 }
 
 // applyAction applies a single de-identification action to an element in the dataset.
@@ -532,42 +469,45 @@ func (tmpl *Template) Clone() *Template {
 // template kept Patient's Sex, Age, Size and Weight, and every other
 // attribute the 39 did not name, that the profile removes or empties.
 func BasicProfileTemplate() *Template {
-	tmpl := NewTemplate("Basic Profile", "DICOM PS3.15 Annex E Basic Application Level Confidentiality Profile")
-	for t, action := range ps315BasicProfile {
-		tmpl.Actions[t] = action
-	}
-	return tmpl
+	return optionsTemplate("Basic Profile", "DICOM PS3.15 Annex E Basic Application Level Confidentiality Profile", Options{})
 }
 
-// CleanDescriptorsTemplate returns a template that cleans description
-// fields instead of removing them.
+// CleanDescriptorsTemplate returns a template holding what an [Anonymizer]
+// with the Clean Descriptors Option applies for each attribute Table E.1-1
+// names by one tag: the Basic Profile's action, overlaid with the option's
+// column, so every attribute the column marks C is cleaned (see
+// [Anonymizer.Explain] for what C does) instead of removed.
+//
+// It held the Basic Profile with two attributes cleaned, Study Description
+// and Series Description, of the 141 the column names.
 func CleanDescriptorsTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Clean Descriptors"
-	tmpl.Description = "Basic profile with description fields cleaned instead of removed"
-	tmpl.Actions[tag.New(0x0008, 0x1030)] = ActionClean // StudyDescription
-	tmpl.Actions[tag.New(0x0008, 0x103E)] = ActionClean // SeriesDescription
-	return tmpl
+	return optionsTemplate("Clean Descriptors", "Basic profile with the Clean Descriptors Option of PS3.15 Table E.1-1",
+		Options{CleanDescriptors: true})
 }
 
-// RetainDatesTemplate returns a template that retains full date/time values.
+// RetainDatesTemplate returns a template holding what an [Anonymizer] with
+// the Retain Longitudinal Temporal Information with Full Dates Option
+// applies for each attribute Table E.1-1 names by one tag: the Basic
+// Profile's action, with every date and time the option's column marks K
+// kept.
+//
+// It held the Basic Profile with Study Date and Study Time kept, of the 169
+// dates and times the column names.
 func RetainDatesTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Retain Dates"
-	tmpl.Description = "Basic profile with full dates retained for longitudinal studies"
-	tmpl.Actions[tag.New(0x0008, 0x0020)] = ActionKeep // StudyDate
-	tmpl.Actions[tag.New(0x0008, 0x0030)] = ActionKeep // StudyTime
-	return tmpl
+	return optionsTemplate("Retain Dates", "Basic profile with the Retain Longitudinal Temporal Information with Full Dates Option of PS3.15 Table E.1-1",
+		Options{Dates: DatesFull})
 }
 
-// RetainDeviceTemplate returns a template that retains device identity attributes.
+// RetainDeviceTemplate returns a template holding what an [Anonymizer] with
+// the Retain Device Identity Option applies for each attribute Table E.1-1
+// names by one tag: the Basic Profile's action, with every attribute the
+// option's column marks K kept and every one it marks C cleaned.
+//
+// It held the Basic Profile with Device Serial Number and Station Name
+// kept, of the 59 attributes the column names.
 func RetainDeviceTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Retain Device Identity"
-	tmpl.Description = "Basic profile with device identification retained"
-	tmpl.Actions[tag.New(0x0018, 0x1000)] = ActionKeep // DeviceSerialNumber
-	tmpl.Actions[tag.New(0x0008, 0x1010)] = ActionKeep // StationName
-	return tmpl
+	return optionsTemplate("Retain Device Identity", "Basic profile with the Retain Device Identity Option of PS3.15 Table E.1-1",
+		Options{RetainDeviceIdentity: true})
 }
 
 // SetTemplate configures the anonymizer to use a custom template.

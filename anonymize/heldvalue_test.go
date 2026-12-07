@@ -30,6 +30,7 @@ var everyProfile = map[string]anonymize.Profile{
 	"RetainDeviceIdent":      anonymize.RetainDeviceIdentProfile,
 	"RetainUIDs":             anonymize.RetainUIDsProfile,
 	"RetainSafePrivate":      anonymize.RetainSafePrivateProfile,
+	"RetainInstitution":      anonymize.RetainInstitutionIdentityProfile,
 }
 
 // readDataset reads the data set of a DICOM file.

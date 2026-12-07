@@ -91,29 +91,12 @@ type MethodCode struct {
 	Meaning string
 }
 
-var basicProfileCode = MethodBasicProfile.Code()
-
-// optionCodes are the CID 7050 codes of the options a profile applies on top
-// of the Basic Profile.
-var optionCodes = map[Profile]MethodCode{
-	CleanDescriptorsProfile:       MethodCleanDescriptors.Code(),
-	CleanGraphicsProfile:          MethodCleanGraphics.Code(),
-	CleanStructuredContentProfile: MethodCleanStructuredContent.Code(),
-	RetainLongFullDatesProfile:    MethodRetainLongitudinalFullDates.Code(),
-	RetainPatientCharsProfile:     MethodRetainPatientCharacteristics.Code(),
-	RetainDeviceIdentProfile:      MethodRetainDeviceIdentity.Code(),
-	RetainUIDsProfile:             MethodRetainUIDs.Code(),
-	RetainSafePrivateProfile:      MethodRetainSafePrivate.Code(),
-}
-
 // recordMethod adds Patient Identity Removed and the method used, which PS3.15
 // E.1.1 requires of a de-identified data set: without them a downstream system
-// cannot tell it was de-identified at all (#213).
+// cannot tell it was de-identified at all (#213). Every option in force is
+// recorded, the Basic Profile first.
 func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
-	codes := []MethodCode{basicProfileCode}
-	if option, ok := optionCodes[a.profile]; ok {
-		codes = append(codes, option)
-	}
+	codes := a.opts.MethodCodes()
 	// Cleaning the pixels is recorded by CleanPixelData, which may have run
 	// first; the profile is added to it, not written over it.
 	if hasMethodCode(ds, cleanPixelDataCode) {
@@ -296,11 +279,11 @@ func textOf(ds *dataset.Dataset, t tag.Tag) string {
 }
 
 // RemapUID returns the UID that Anonymize put, or would put, in place of
-// original, and original itself under RetainUIDsProfile. It is for UIDs
-// outside the data set, such as a file meta header written by hand.
+// original, and original itself under the Retain UIDs Option. It is for
+// UIDs outside the data set, such as a file meta header written by hand.
 func (a *Anonymizer) RemapUID(original string) string {
 	original = strings.TrimRight(original, "\x00 ")
-	if original == "" || a.profile == RetainUIDsProfile {
+	if original == "" || a.opts.RetainUIDs {
 		return original
 	}
 	return a.generateNewUID(original)

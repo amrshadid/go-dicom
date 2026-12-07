@@ -182,15 +182,26 @@ var profileIndex = sync.OnceValue(func() map[tag.Tag]int {
 // whether the table names it. A tag in curve data or overlay data and
 // comments is matched by the range of groups the standard gives.
 func LookupProfileEntry(t tag.Tag) (ProfileEntry, bool) {
-	if i, ok := profileIndex()[t]; ok {
-		return entryOf(ps315Rows[i]), true
-	}
-	for _, r := range ps315Rows {
-		if r.pattern != "" && patternMatches(r, t) {
-			return entryOf(r), true
-		}
+	if r, ok := lookupRow(t); ok {
+		return entryOf(*r), true
 	}
 	return ProfileEntry{}, false
+}
+
+// lookupRow returns the library's own row of Table E.1-1 for a tag: the row
+// naming it by one tag, or else the row whose range of groups covers it. The
+// Anonymizer decides every attribute through it, so the exported lookup and
+// what is applied cannot disagree.
+func lookupRow(t tag.Tag) (*ps315Row, bool) {
+	if i, ok := profileIndex()[t]; ok {
+		return &ps315Rows[i], true
+	}
+	for i := range ps315Rows {
+		if r := &ps315Rows[i]; r.pattern != "" && patternMatches(*r, t) {
+			return r, true
+		}
+	}
+	return nil, false
 }
 
 // patternMatches reports whether t falls in the range of groups a pattern row
@@ -209,28 +220,4 @@ func patternMatches(r ps315Row, t tag.Tag) bool {
 // element and not Overlay Data, whatever its element number says.
 func inRepeatingGroup(group, base uint16) bool {
 	return group&0xFF00 == base && group&0x0001 == 0 && group&0x00FF <= 0x1E
-}
-
-// repeatingGroupRule matches a family of tags that differ only in part of the
-// group or element number.
-type repeatingGroupRule struct {
-	group, element         uint16
-	groupMask, elementMask uint16
-	action                 Action
-}
-
-// matches reports whether the rule covers a tag.
-func (r repeatingGroupRule) matches(t tag.Tag) bool {
-	return inRepeatingGroup(t.Group(), r.group&r.groupMask) &&
-		t.Element()&r.elementMask == r.element&r.elementMask
-}
-
-// ps315RepeatingGroups covers the attributes the profile names by a range of
-// groups rather than by one tag: curve data at 50xx and overlay data and
-// comments at 60xx. Overlay planes are where a burned-in name most often
-// survives an otherwise careful de-identification.
-var ps315RepeatingGroups = []repeatingGroupRule{
-	{group: 0x5000, element: 0x0000, groupMask: 0xFF00, elementMask: 0x0000, action: ActionRemove}, // X
-	{group: 0x6000, element: 0x3000, groupMask: 0xFF00, elementMask: 0xFFFF, action: ActionRemove}, // X
-	{group: 0x6000, element: 0x4000, groupMask: 0xFF00, elementMask: 0xFFFF, action: ActionRemove}, // X
 }

@@ -94,20 +94,14 @@ func SafePrivateEntries() iter.Seq[SafePrivateEntry] {
 	}
 }
 
-// contentSequence is Content Sequence (0040,A730), the tree of an SR document.
-var contentSequence = tag.New(0x0040, 0xA730)
-
 // contentFreeValues are the content item attributes whose values are free,
-// not coded, and so can name a patient: Text Value, Person Name, and the
-// date, time, datetime and UID values (PS3.3 C.17.3). Cleaning structured
-// content empties them and keeps the coded tree around them.
+// not coded, and so can name a patient, and that Table E.1-1 does not list:
+// Text Value (PS3.3 C.17.3). Cleaning structured content empties them and
+// keeps the coded tree around them. The other free values, Person Name and
+// the date, time, datetime and UID values, have rows of their own, and
+// follow them: a dummy name, the date options, a replaced UID.
 var contentFreeValues = map[tag.Tag]bool{
 	tag.New(0x0040, 0xA160): true, // Text Value
-	tag.New(0x0040, 0xA123): true, // Person Name
-	tag.New(0x0040, 0xA120): true, // DateTime
-	tag.New(0x0040, 0xA121): true, // Date
-	tag.New(0x0040, 0xA122): true, // Time
-	tag.New(0x0040, 0xA124): true, // UID
 }
 
 // removeUnsafePrivate removes every private element that Table E.3.10-1 does

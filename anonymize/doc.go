@@ -19,30 +19,49 @@
 // records the profile in (0012,0063) and (0012,0064), as PS3.15 E.1.1
 // requires.
 //
-// # Profiles
+// # Options
 //
-// The profile selects which PS3.15 option applies on top of the basic profile:
+// The Basic Profile removes or replaces every attribute PS3.15 Table E.1-1
+// names. Each option is a column of that table, applied row by row on top
+// of it, and [Options] selects any combination of them:
 //
-//   - [BasicProfile] — the Basic Application Level Confidentiality Profile.
-//     Removes or replaces every attribute in PS3.15 Table E.1-1.
-//   - [CleanDescriptorsProfile] — also cleans free-text description fields,
-//     which carry identity in practice even though their definition does not
-//     require it.
-//   - [CleanGraphicsProfile] — records the Clean Graphics Option (113103) in
-//     the de-identification method; it changes no attribute itself. Remove
-//     graphic annotation that may carry identity (Graphic Annotation Sequence,
-//     overlays) with [Anonymizer.SetCustomAction], and burned-in text with
+//	a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
+//		RetainDeviceIdentity:      true,
+//		RetainInstitutionIdentity: true,
+//		Dates:                     anonymize.DatesFull,
+//	}})
+//
+// The options are:
+//
+//   - RetainSafePrivate keeps the private attributes Table E.3.10-1 lists as
+//     safe.
+//   - RetainUIDs keeps the UIDs, and the sequences of references holding
+//     them, instead of remapping them.
+//   - RetainDeviceIdentity, RetainInstitutionIdentity and
+//     RetainPatientCharacteristics keep what identifies the equipment, the
+//     institution, and the patient's characteristics (sex, age, size,
+//     weight and the rest of the column).
+//   - Dates selects Full Dates, which keeps every date and time of its
+//     column, or Modified Dates, which needs a date shifter this version
+//     has not, and is refused with [ErrNoDateShifter].
+//   - CleanDescriptors, CleanStructuredContent and CleanGraphics keep
+//     descriptive text, the content tree of a structured report, and
+//     graphics, cleaned. In this version descriptive text is replaced with
+//     "CLEANED", and graphics are removed as the Basic Profile says, which
+//     the option permits; remove burned-in text with
 //     [Anonymizer.CleanPixelData].
-//   - [CleanStructuredContentProfile] — also cleans structured report content.
-//   - [RetainLongFullDatesProfile] — keeps Study Date and Study Time as they
-//     are, where the interval between studies matters; every other date and
-//     time follows the Basic Profile. Keep more with [Anonymizer.SetCustomAction].
-//   - [RetainPatientCharsProfile] — keeps age, sex, size, and weight, often
-//     needed for dosimetry or normalization.
-//   - [RetainDeviceIdentProfile] — keeps device identity, for studies analyzing
-//     scanner behavior.
-//   - [RetainUIDsProfile] — keeps the original UIDs instead of remapping them.
-//   - [RetainSafePrivateProfile] — keeps private attributes known to be safe.
+//
+// Where an option's code differs from the Basic Profile's, the option wins,
+// and a custom action wins over both. [Anonymizer.Explain] says what is
+// done to any one attribute and which column decided it.
+//
+// A [Profile] names the Basic Profile alone or with one option, and
+// [NewAnonymizer] with it is New with [Profile.Options]:
+// [BasicProfile], [CleanDescriptorsProfile], [CleanGraphicsProfile],
+// [CleanStructuredContentProfile], [RetainLongFullDatesProfile],
+// [RetainLongModifiedDatesProfile], [RetainPatientCharsProfile],
+// [RetainDeviceIdentProfile], [RetainInstitutionIdentityProfile],
+// [RetainUIDsProfile] and [RetainSafePrivateProfile].
 //
 // # Actions
 //

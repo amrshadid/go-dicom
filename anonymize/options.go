@@ -1,0 +1,467 @@
+package anonymize
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/amrshadid/go-dicom/tag"
+)
+
+// DateOption selects one of the two Retain Longitudinal Temporal Information
+// options, or neither. PS3.15 E.3.6 makes them mutually exclusive, so they
+// are one value rather than two flags that could both be set.
+type DateOption int
+
+const (
+	// DatesBasic selects neither option: dates and times follow the Basic
+	// Profile.
+	DatesBasic DateOption = iota
+	// DatesFull is the Retain Longitudinal Temporal Information with Full
+	// Dates Option: every date and time Table E.1-1 lists in its column is
+	// kept as it is.
+	DatesFull
+	// DatesModified is the Retain Longitudinal Temporal Information with
+	// Modified Dates Option: the dates are kept, changed so that their
+	// intervals hold. It needs a way to shift them, which this version has
+	// not; [Anonymizer.Anonymize] refuses with [ErrNoDateShifter].
+	DatesModified
+)
+
+// Options is the set of PS3.15 Annex E options applied on top of the Basic
+// Application Level Confidentiality Profile. The zero value is the Basic
+// Profile alone. Any combination may be selected: each option's column of
+// Table E.1-1 is applied row by row, and the rule that settles a row two
+// options disagree on is described at [Anonymizer.Explain].
+type Options struct {
+	// RetainSafePrivate keeps the private attributes PS3.15 Table E.3.10-1
+	// lists as safe, and removes every other one (E.3.10).
+	RetainSafePrivate bool
+	// RetainUIDs keeps the UIDs, and the sequences of references holding
+	// them, that Table E.1-1 marks K in its Retain UIDs column (E.3.9).
+	RetainUIDs bool
+	// RetainDeviceIdentity keeps the attributes that identify the equipment
+	// (E.3.8).
+	RetainDeviceIdentity bool
+	// RetainInstitutionIdentity keeps the attributes that identify the
+	// institution (E.3.11).
+	RetainInstitutionIdentity bool
+	// RetainPatientCharacteristics keeps the patient's characteristics, such
+	// as sex, age, size and weight (E.3.7).
+	RetainPatientCharacteristics bool
+	// Dates selects one of the two Retain Longitudinal Temporal Information
+	// options (E.3.6).
+	Dates DateOption
+	// CleanDescriptors keeps descriptive text the Basic Profile removes,
+	// cleaned of identifying content (E.3.5).
+	CleanDescriptors bool
+	// CleanStructuredContent keeps the content tree of a structured report,
+	// cleaned, where the Basic Profile empties it (E.3.4).
+	CleanStructuredContent bool
+	// CleanGraphics is the Clean Graphics Option (E.3.3). It is recorded in
+	// the method; the attributes it would clean are still removed as the
+	// Basic Profile says, which the option permits.
+	CleanGraphics bool
+}
+
+// selected reports whether the options select column c. ColumnBasic is
+// always selected.
+func (o Options) selected(c ProfileColumn) bool {
+	switch c {
+	case ColumnBasic:
+		return true
+	case ColumnRetainSafePrivate:
+		return o.RetainSafePrivate
+	case ColumnRetainUIDs:
+		return o.RetainUIDs
+	case ColumnRetainDeviceIdentity:
+		return o.RetainDeviceIdentity
+	case ColumnRetainInstitutionIdentity:
+		return o.RetainInstitutionIdentity
+	case ColumnRetainPatientCharacteristics:
+		return o.RetainPatientCharacteristics
+	case ColumnRetainLongitudinalFullDates:
+		return o.Dates == DatesFull
+	case ColumnRetainLongitudinalModifiedDates:
+		return o.Dates == DatesModified
+	case ColumnCleanDescriptors:
+		return o.CleanDescriptors
+	case ColumnCleanStructuredContent:
+		return o.CleanStructuredContent
+	case ColumnCleanGraphics:
+		return o.CleanGraphics
+	}
+	return false
+}
+
+// Columns returns the columns of Table E.1-1 the options put in force:
+// [ColumnBasic] first, then each selected option's column in the table's
+// order.
+func (o Options) Columns() []ProfileColumn {
+	out := []ProfileColumn{ColumnBasic}
+	for c := ColumnBasic + 1; int(c) < numColumns; c++ {
+		if o.selected(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// columnMethods are the PS3.16 CID 7050 codes of the columns, in column
+// order.
+var columnMethods = [numColumns]MethodCodeValue{
+	ColumnBasic:                           MethodBasicProfile,
+	ColumnRetainSafePrivate:               MethodRetainSafePrivate,
+	ColumnRetainUIDs:                      MethodRetainUIDs,
+	ColumnRetainDeviceIdentity:            MethodRetainDeviceIdentity,
+	ColumnRetainInstitutionIdentity:       MethodRetainInstitutionIdentity,
+	ColumnRetainPatientCharacteristics:    MethodRetainPatientCharacteristics,
+	ColumnRetainLongitudinalFullDates:     MethodRetainLongitudinalFullDates,
+	ColumnRetainLongitudinalModifiedDates: MethodRetainLongitudinalModifiedDates,
+	ColumnCleanDescriptors:                MethodCleanDescriptors,
+	ColumnCleanStructuredContent:          MethodCleanStructuredContent,
+	ColumnCleanGraphics:                   MethodCleanGraphics,
+}
+
+// MethodCodes returns the PS3.16 CID 7050 codes of the profile and options
+// in force, which PS3.15 E.1.1 asks a de-identified data set to record: the
+// Basic Profile first, then one code per selected option in the order of
+// [Options.Columns].
+func (o Options) MethodCodes() []MethodCode {
+	cols := o.Columns()
+	out := make([]MethodCode, len(cols))
+	for i, c := range cols {
+		out[i] = columnMethods[c].Code()
+	}
+	return out
+}
+
+// Options returns the options a profile stands for. Each profile other than
+// [BasicProfile] selects one option; [RetainLongFullDatesProfile] and
+// [RetainLongModifiedDatesProfile] select the matching [DateOption]. A value
+// that is not one of the constants is the Basic Profile, as
+// [NewAnonymizer] has always treated it.
+func (p Profile) Options() Options {
+	switch p {
+	case CleanDescriptorsProfile:
+		return Options{CleanDescriptors: true}
+	case CleanGraphicsProfile:
+		return Options{CleanGraphics: true}
+	case CleanStructuredContentProfile:
+		return Options{CleanStructuredContent: true}
+	case RetainLongFullDatesProfile:
+		return Options{Dates: DatesFull}
+	case RetainPatientCharsProfile:
+		return Options{RetainPatientCharacteristics: true}
+	case RetainDeviceIdentProfile:
+		return Options{RetainDeviceIdentity: true}
+	case RetainUIDsProfile:
+		return Options{RetainUIDs: true}
+	case RetainSafePrivateProfile:
+		return Options{RetainSafePrivate: true}
+	case RetainInstitutionIdentityProfile:
+		return Options{RetainInstitutionIdentity: true}
+	case RetainLongModifiedDatesProfile:
+		return Options{Dates: DatesModified}
+	}
+	return Options{}
+}
+
+// Config is everything an [Anonymizer] is built from. The zero Config is the
+// Basic Profile with UIDs replaced by random ones kept in a map, which is
+// what [NewAnonymizer] has always built.
+type Config struct {
+	// Options are the PS3.15 Annex E options applied on top of the Basic
+	// Profile.
+	Options Options
+}
+
+// ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
+// [Anonymizer.AnonymizeElement] when the Retain Longitudinal Temporal
+// Information with Modified Dates Option is selected: the option keeps
+// dates only once they are shifted, and this version has no way to shift
+// them. Nothing is changed. Keeping them unshifted would keep real dates,
+// and removing them would not be the option.
+var ErrNoDateShifter = errors.New("anonymize: the Retain Longitudinal Temporal Information with Modified Dates Option needs a date shifter, which is not available")
+
+// New returns an Anonymizer built from cfg. It is an error for cfg to name
+// a [DateOption] that is not one of the constants.
+//
+// An Anonymizer whose options select [DatesModified] is built, so that
+// [Anonymizer.Explain] can say what it would do, but its Anonymize returns
+// [ErrNoDateShifter].
+func New(cfg Config) (*Anonymizer, error) {
+	switch cfg.Options.Dates {
+	case DatesBasic, DatesFull, DatesModified:
+	default:
+		return nil, fmt.Errorf("anonymize: date option %d is not DatesBasic, DatesFull or DatesModified", cfg.Options.Dates)
+	}
+	return &Anonymizer{
+		opts:          cfg.Options,
+		customActions: make(map[tag.Tag]Action),
+		uidMap:        make(map[string]string),
+	}, nil
+}
+
+// Options returns the options the Anonymizer applies.
+func (a *Anonymizer) Options() Options {
+	return a.opts
+}
+
+// Decision says what an [Anonymizer] does with one attribute and why.
+type Decision struct {
+	// Code is the code applied, as Table E.1-1 writes it: "X", "Z", "D",
+	// "U", "K", "C", or a choice such as "X/Z/D" that [Action] resolves. It
+	// is empty for an attribute the table does not list, which is kept. For
+	// a custom action it is the code of that action ("D" for
+	// [ActionReplace]).
+	Code string
+	// Column is the column of Table E.1-1 the code was taken from:
+	// [ColumnBasic], or the option column that overrode it. It is
+	// [ColumnBasic] for a custom action.
+	Column ProfileColumn
+	// Action is what is done to the attribute.
+	Action Action
+	// Custom is true when the action was set by the caller, with
+	// [Anonymizer.SetCustomAction], a template, or
+	// [Anonymizer.SetRetainPatientName] and [Anonymizer.SetRetainPatientID].
+	Custom bool
+}
+
+// Explain says what the Anonymizer does with the attribute t, wherever it
+// appears, and why.
+//
+// The rule is the standard's (PS3.15 E.1.1: "A requirement for an Option,
+// when implemented, overrides any requirement for the underlying
+// Profile"), with the caller above both:
+//
+//  1. a custom action ([Anonymizer.SetCustomAction], a template) decides;
+//  2. otherwise the selected options' codes for the attribute decide. When
+//     they agree, the first column in table order is reported. The one pair
+//     of codes that differ in a row of the 2026d table is K against C
+//     (Retain Device Identity keeps eleven calibration and manufacture
+//     dates that Modified Dates changes); C wins, because E.3.6 says the
+//     dates "shall be modified" and a kept date is a real one;
+//  3. then [Anonymizer.SetRetainPatientName] and
+//     [Anonymizer.SetRetainPatientID];
+//  4. otherwise the Basic Profile's code, a choice resolved toward keeping
+//     the attribute as the package resolves it everywhere;
+//  5. an attribute the table does not list is kept.
+//
+// K or C on a sequence keeps the sequence, and its items are de-identified
+// by the same rules, so an identifier inside a kept sequence of references
+// still goes.
+//
+// C is carried out as follows in this version. Under Retain Device
+// Identity, Retain Patient Characteristics and Clean Descriptors, a text
+// value (AE, LO, SH, ST, LT, UT, UC) is replaced with "CLEANED" and a
+// sequence is kept and walked; another value representation takes the
+// Basic Profile's action. Under Clean Structured Content the four
+// sequences are kept and walked, and the Text Value of their content items,
+// which the table does not list, is emptied; the content item attributes
+// the table lists follow their rows. Under Clean Graphics the Basic
+// Profile's action is taken: the option allows removal. Modified Dates
+// refuses, with [ErrNoDateShifter].
+//
+// A private tag is removed (the table's row for odd groups, X), unless
+// Retain Safe Private is selected: then it is kept when Table E.3.10-1
+// lists it under its creator, which the tag alone does not say, and the
+// decision is C with [ActionClean].
+func (a *Anonymizer) Explain(t tag.Tag) Decision {
+	if t.IsPrivate() {
+		if !a.opts.RetainSafePrivate {
+			return Decision{Code: "X", Column: ColumnBasic, Action: ActionRemove}
+		}
+		a.mu.RLock()
+		action, custom := a.customActions[t]
+		a.mu.RUnlock()
+		if custom {
+			return Decision{Code: actionCode(action), Column: ColumnBasic, Action: action, Custom: true}
+		}
+		return Decision{Code: "C", Column: ColumnRetainSafePrivate, Action: ActionClean}
+	}
+	return a.decide(t)
+}
+
+// decide is the decision for one element as the walk applies it. A private
+// element is decided like any other here and removed or kept afterwards by
+// the private sweep, which needs the creators left in place to read.
+func (a *Anonymizer) decide(t tag.Tag) Decision {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	if action, ok := a.customActions[t]; ok {
+		return Decision{Code: actionCode(action), Column: ColumnBasic, Action: action, Custom: true}
+	}
+
+	row, listed := lookupRow(t)
+	if listed {
+		if d, ok := a.opts.optionDecision(t, row); ok {
+			return d
+		}
+	}
+	// The free content item values the table does not list, which Clean
+	// Structured Content cleans inside whichever of its sequences they are
+	// found.
+	if !listed && a.opts.CleanStructuredContent && contentFreeValues[t] {
+		return Decision{Code: "C", Column: ColumnCleanStructuredContent, Action: ActionEmpty}
+	}
+
+	if a.retainPatientName && t == tag.New(0x0010, 0x0010) {
+		return Decision{Code: "K", Column: ColumnBasic, Action: ActionKeep, Custom: true}
+	}
+	if a.retainPatientID && t == tag.New(0x0010, 0x0020) {
+		return Decision{Code: "K", Column: ColumnBasic, Action: ActionKeep, Custom: true}
+	}
+
+	if listed {
+		return Decision{Code: row.codes[ColumnBasic], Column: ColumnBasic, Action: basicAction(t, row)}
+	}
+	// An attribute the profile does not name is left alone. The profile is a
+	// floor, and discarding data it did not ask about is its own kind of wrong.
+	return Decision{Action: ActionKeep}
+}
+
+// optionDecision is the decision the selected options make for a row, and
+// whether they make one.
+func (o Options) optionDecision(t tag.Tag, row *ps315Row) (Decision, bool) {
+	code, col, ok := o.optionCode(row)
+	if !ok {
+		return Decision{}, false
+	}
+	var action Action
+	switch code {
+	case "K":
+		action = ActionKeep
+	case "C":
+		action = cleanAction(col, t, basicAction(t, row))
+	default:
+		// Every option code in the 2026d table is K or C; a code a later
+		// edition brings is applied as the standard writes it.
+		action = codeAction(code)
+	}
+	return Decision{Code: code, Column: col, Action: action}, true
+}
+
+// optionCode returns the code the selected options give a row and the
+// column it is taken from, or false when no selected option names the row.
+//
+// When the codes agree, the first column in table order is reported. K
+// against C is settled for C (see [Anonymizer.Explain]). Any other
+// disagreement is left to the Basic Profile; the 2026d table has none, and
+// a test fails if a later edition brings one, so that a person decides it.
+func (o Options) optionCode(row *ps315Row) (code string, col ProfileColumn, ok bool) {
+	for c := ColumnBasic + 1; int(c) < numColumns; c++ {
+		cc := row.codes[c]
+		if cc == "" || !o.selected(c) {
+			continue
+		}
+		switch {
+		case !ok:
+			code, col, ok = cc, c, true
+		case cc == code:
+		case code == "K" && cc == "C":
+			code, col = cc, c
+		case code == "C" && cc == "K":
+		default:
+			return "", 0, false
+		}
+	}
+	return code, col, ok
+}
+
+// cleanAction is what C is in this version, for the column that gave it and
+// the attribute's value representation. basic is the Basic Profile's action
+// for the attribute, taken wherever cleaning it is not yet possible: never
+// weaker than the profile without the option.
+func cleanAction(col ProfileColumn, t tag.Tag, basic Action) Action {
+	switch col {
+	case ColumnRetainLongitudinalModifiedDates:
+		// Not reached by Anonymize, which refuses the option without a date
+		// shifter (ErrNoDateShifter); Explain reports it as cleaning.
+		return ActionClean
+	case ColumnCleanGraphics:
+		// Graphic annotation, curves and overlays are removed or emptied as
+		// the Basic Profile says, which E.3.3 permits.
+		return basic
+	}
+	switch t.GetVR() {
+	case "SQ":
+		// Kept, and its items de-identified by the same rules: the walk
+		// enters a sequence whose action is ActionClean.
+		return ActionClean
+	case "AE", "LO", "SH", "ST", "LT", "UT", "UC":
+		return ActionClean
+	}
+	return basic
+}
+
+// basicAction is the Basic Profile's action for a listed attribute: its
+// code resolved toward keeping the attribute, as ps315BasicProfile holds it
+// for the attributes named by one tag. The rows named by a range of groups
+// carry one code.
+func basicAction(t tag.Tag, row *ps315Row) Action {
+	if action, ok := ps315BasicProfile[t]; ok {
+		return action
+	}
+	return codeAction(row.codes[ColumnBasic])
+}
+
+// codeAction is the action of one code. A choice is taken at its first
+// code, which the standard prefers unless the next is needed for
+// conformance (E.1.1).
+func codeAction(code string) Action {
+	if len(code) == 0 {
+		return ActionKeep
+	}
+	switch code[0] {
+	case 'X':
+		return ActionRemove
+	case 'Z':
+		return ActionEmpty
+	case 'D':
+		return ActionDummy
+	case 'U':
+		return ActionUID
+	case 'C':
+		return ActionClean
+	}
+	return ActionKeep
+}
+
+// actionCode is the code of Table E.1-1 an action carries out.
+func actionCode(action Action) string {
+	switch action {
+	case ActionRemove:
+		return "X"
+	case ActionEmpty:
+		return "Z"
+	case ActionReplace, ActionDummy:
+		return "D"
+	case ActionKeep:
+		return "K"
+	case ActionClean:
+		return "C"
+	case ActionUID:
+		return "U"
+	}
+	return ""
+}
+
+// optionsTemplate is a template holding, for every attribute Table E.1-1
+// names by one tag, the action an Anonymizer with options o and no custom
+// action applies.
+func optionsTemplate(name, description string, o Options) *Template {
+	tmpl := NewTemplate(name, description)
+	for i := range ps315Rows {
+		row := &ps315Rows[i]
+		if row.pattern != "" {
+			continue
+		}
+		action := basicAction(row.tag, row)
+		if d, ok := o.optionDecision(row.tag, row); ok {
+			action = d.Action
+		}
+		tmpl.Actions[row.tag] = action
+	}
+	return tmpl
+}
