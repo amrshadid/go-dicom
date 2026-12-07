@@ -18,12 +18,15 @@ Enhanced CT, Enhanced MR and Legacy Converted multi-frame images.
 |---|---|
 | [`Assemble`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Assemble) | Order a series' data sets into a stack, or refuse it. |
 | [`PlaneOf`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#PlaneOf), [`Plane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Plane) | The position, orientation, pixel spacing and size of one image or one frame of an enhanced image, read as `Assemble` reads them, for code that places one plane without assembling the stack. |
-| [`Volume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume) | Rows, columns, pixel spacing, orientation, normal, slice spacing, frames, padding. |
+| [`Volume`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume) | Rows, columns, pixel spacing, orientation, normal, slice spacing, frames, padding; `Step`, `Tilt` and `Sheared` for a stack stacked off its normal (a gantry-tilted CT). |
+| [`Volume.Affine`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume.Affine), [`Volume.Grid`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume.Grid), [`Grid`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Grid) | The true geometry: the 4 by 4 matrix from (column, row, slice) to the patient position of a voxel's center, a sheared one for a tilted stack. |
+| [`Orthogonal`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Orthogonal) | A volume of perpendicular axes you describe: the target of `Resample`. |
+| [`Resample`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Resample), [`Nearest`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Nearest), [`Trilinear`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Trilinear) | Put the values of one grid on another, voxel center to voxel center through both affines; outside the source is 0. Nearest for masks and labels, trilinear for fractions and images. Equal to `scipy.ndimage.map_coordinates` (bit for bit for nearest, within 1e-5 for trilinear). |
 | [`Frame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Frame) | One slice: which data set, which frame in it, position, offset along the normal. |
 | [`Volume.ReadFrame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Volume.ReadFrame) | A slice's pixels in stack order, through a read function you give. |
 | [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Options), [`DefaultSpacingTolerance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#DefaultSpacingTolerance) | Spacing and angle tolerances. |
 | [`Error`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#Error), [`ErrorKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#ErrorKind), [`IsKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#IsKind) | Why a series was refused. |
-| [`KindGap`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindGap), [`KindTilt`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindTilt), [`KindMixedGeometry`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindMixedGeometry) | Some of the reasons: a missing slice, a tilt, slices of different size. |
+| [`KindGap`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindGap), [`KindTilt`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindTilt), [`KindMixedGeometry`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#KindMixedGeometry) | Some of the reasons: a missing slice, a tilt that differs between slices or a slice off the line of the others, slices of different size. |
 | [`PixelPadding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/volume#PixelPadding) | The padding value and range, when the series declares one. |
 
 ## Example
@@ -83,10 +86,21 @@ with `KindMixedGeometry`.
 
 - A stack that assembles is one an array indexed by slice, row and column
   describes exactly. Anything else is refused rather than guessed: uneven
-  spacing, a gap, a tilt, two slices at one position, missing geometry.
+  spacing, a gap, a tilt that differs between slices, two slices at one
+  position, missing geometry.
+- A CT stacked along the table with a tilted gantry (Gantry/Detector Tilt
+  0018,1120) is a regular stack whose axes are not perpendicular. It is
+  accepted: `Sheared` is true, `Tilt` is the angle between the table and the
+  normal of the slices, `Step` is the vector from slice to slice, and `Affine`
+  places every voxel. `Offset` and `Spacing` stay distances along `Normal`.
+  Put such a stack on perpendicular axes with `Resample` and `Orthogonal`
+  before code that wants axis-aligned slices. Slices whose tilt differs, or
+  one that leaves the line the others lie on, are still `KindTilt`; uneven
+  spacing along the tilted line is `KindUnevenSpacing` or `KindGap`.
 - Read with `filereader.ReadOptions{SkipBulkData: true}`: geometry needs no
   pixels, and `ReadFrame` reads them later from the files.
-- `Spacing` is 0 for a single slice.
+- `Spacing` is 0 for a single slice, and `Step` is then the normal times the
+  slice thickness (1 mm without one).
 
 > [!TIP]
 > Test the reason with `errors.As(err, &refused)` and `refused.Kind`, or

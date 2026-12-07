@@ -194,7 +194,9 @@ Error: share: examples_rgb_color.dcm may hold text burned into the pixels: its m
 
 `volume.Assemble` puts the data sets of a series in stack order and checks that
 they form a regular stack: one slice after another along their normal, evenly
-spaced, the same size, no tilt. It reads geometry only, so the data sets need
+spaced, the same size. A gantry-tilted CT (slices stacked along the table, not
+along their normal) is accepted, with its sheared geometry in `Volume.Step`,
+`Tilt` and `Affine`. It reads geometry only, so the data sets need
 not hold Pixel Data. An Enhanced CT, Enhanced MR or Legacy Converted
 multi-frame image gives a slice for each frame.
 
@@ -253,7 +255,7 @@ files:
 | `KindDuplicatePosition` | Two slices at one position | |
 | `KindGap` | A slice or more missing | `gap (slice 1): 202.5 mm from the slice before it, where the usual is 1.25 mm` |
 | `KindUnevenSpacing` | Distances that differ, not by a whole number of slices | |
-| `KindTilt` | Gantry tilt, or slices stacked off their normal | |
+| `KindTilt` | A tilt that differs between slices, or a slice off the line the others are stacked along (a tilted gantry alone is not refused: see `Volume.Sheared`) | |
 
 `Options.SpacingTolerance` (millimeters, default 0.01) and `AngleTolerance`
 (degrees, default 0.1) set how strict it is. The package does not resample:

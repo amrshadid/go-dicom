@@ -152,9 +152,13 @@ func TestAssembleInOrderShuffledAndReversed(t *testing.T) {
 func TestAssembleRefusals(t *testing.T) {
 	tilted := axial()
 	tilted.tilt = "15"
-	skew := series(t, 0, 2, 4, 6)
-	for i, ds := range skew {
-		add(t, ds, 0x0020, 0x0032, dataelem.DS, padded(fmt.Sprintf(`%g\0\%g`, float64(i)*0.8, float64(i)*2)))
+	// Slices whose tilt differs from one another, and a slice that leaves the
+	// line the others are stacked along, are irregular; a stack of one tilt on
+	// one line is not (TestAssembleAcceptsAGantryTiltedStack).
+	wobble := series(t, 0, 2, 4, 6)
+	for i, ds := range wobble {
+		x := []float64{0, 0.8, 1.6, 1.9}[i]
+		add(t, ds, 0x0020, 0x0032, dataelem.DS, padded(fmt.Sprintf(`%g\0\%g`, x, float64(i)*2)))
 	}
 	mixedRows := series(t, 0, 2, 4)
 	add(t, mixedRows[1], 0x0028, 0x0010, dataelem.US, us(9))
@@ -181,8 +185,8 @@ func TestAssembleRefusals(t *testing.T) {
 	}{
 		{"a gap", series(t, 0, 2, 4, 8, 10), volume.KindGap},
 		{"uneven spacing", series(t, 0, 2, 4, 6.6, 8.6), volume.KindUnevenSpacing},
-		{"gantry tilt", []*dataset.Dataset{image(t, tilted.at(0)), image(t, tilted.at(2))}, volume.KindTilt},
-		{"a stack off its normal", skew, volume.KindTilt},
+		{"a tilt that differs between slices", []*dataset.Dataset{image(t, tilted.at(0)), image(t, axial().at(2))}, volume.KindTilt},
+		{"a slice off the line of the others", wobble, volume.KindTilt},
 		{"mixed rows", mixedRows, volume.KindMixedGeometry},
 		{"mixed pixel spacing", mixedSpacing, volume.KindMixedGeometry},
 		{"mixed orientation", mixedOrientation, volume.KindMixedGeometry},
@@ -226,11 +230,11 @@ func TestAssembleTolerance(t *testing.T) {
 	if _, err := volume.Assemble(series(t, 0, 2, 4, 6.6), volume.Options{SpacingTolerance: 1}); err != nil {
 		t.Errorf("a step of 2.6 mm among 2s under a tolerance of 1: %v", err)
 	}
-	// A tilt of one degree is refused by the default, and not by a tolerance
-	// of two.
+	// A tilt that differs by one degree between slices is refused by the
+	// default, and not by a tolerance of two.
 	tilted := axial()
 	tilted.tilt = "1"
-	two := []*dataset.Dataset{image(t, tilted.at(0)), image(t, tilted.at(2))}
+	two := []*dataset.Dataset{image(t, tilted.at(0)), image(t, axial().at(2))}
 	if !volume.IsKind(func() error { _, err := volume.Assemble(two, volume.Options{}); return err }(), volume.KindTilt) {
 		t.Error("a tilt of 1 degree was accepted")
 	}
@@ -384,8 +388,8 @@ func TestAssembleEnhancedMultiFrame(t *testing.T) {
 	if err := sharedItem.(*dataset.Dataset).Add(dataelem.NewDataElement(tag.New(0x0018, 0x9301), dataelem.SQ, sequence.NewFromItems(details))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := volume.Assemble([]*dataset.Dataset{tilted}, volume.Options{}); !volume.IsKind(err, volume.KindTilt) {
-		t.Errorf("a tilt in the shared groups: %v", err)
+	if v, err := volume.Assemble([]*dataset.Dataset{tilted}, volume.Options{}); err != nil || v.Sheared {
+		t.Errorf("a tilt in the shared groups, the frames stacked along their normal: %v, %v", v, err)
 	}
 }
 
