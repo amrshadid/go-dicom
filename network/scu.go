@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -1378,11 +1377,8 @@ func (s *SCU) IsAssociated() bool {
 // printed anything else with %v, so a SOP Instance UID held as a []string
 // went out as "[1.2.3]" (#420). A value that holds no bytes is no string.
 func extractStringValue(elem *dataelem.DataElement) string {
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.TrimRight(string(raw), "\x00 ")
+	text, _ := elem.Text()
+	return text
 }
 
 // nResponseRead is an N-service response as received: its status, what the command

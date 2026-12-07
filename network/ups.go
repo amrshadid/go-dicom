@@ -424,7 +424,7 @@ func upsTransition(step *UPSStep, requested UPSState, presentedTransactionUID st
 	return StatusUnableToProcess, false
 }
 
-// upsStringValue reads a trimmed string value, or "" when absent.
+// upsStringValue reads a string value, without its padding or leading spaces, or "" when absent.
 func upsStringValue(ds *dataset.Dataset, t tag.Tag) string {
 	if ds == nil {
 		return ""
@@ -433,11 +433,13 @@ func upsStringValue(ds *dataset.Dataset, t tag.Tag) string {
 	if !ok {
 		return ""
 	}
-	value, ok := elem.Bytes()
+	value, ok := elem.Text()
 	if !ok {
 		return ""
 	}
-	return strings.Trim(string(value), " \x00")
+	// Text keeps a leading space, which is not significant in the CS, UI, DA, TM,
+	// LO and SH values read here (PS3.5 Table 6.2-1), so it is dropped.
+	return strings.TrimLeft(value, " \x00")
 }
 
 // setUPSState writes the Procedure Step State so a later N-GET reports it.

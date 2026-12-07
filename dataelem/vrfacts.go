@@ -30,3 +30,22 @@ func IsBinaryVR(vr VR) bool {
 func IsCharacterSetVR(vr VR) bool {
 	return vrfacts.IsCharacterSet(string(vr))
 }
+
+// PadToEven returns value with the VR's padding byte appended when its length
+// is odd (PS3.5 7.1.1, Table 6.2-1): a space for the character strings, NUL for
+// a UID, the binary VRs and any VR that is not standard. An even value is
+// returned as it is. The result never shares spare capacity with value, which
+// may be an element's stored bytes and must not be written.
+func PadToEven(vr VR, value []byte) []byte {
+	if len(value)%2 == 0 {
+		return value
+	}
+	pad := byte(0x00)
+	if info := GetVRInfo(vr); info != nil {
+		pad = info.PadValue
+	}
+	padded := make([]byte, len(value)+1)
+	copy(padded, value)
+	padded[len(value)] = pad
+	return padded
+}

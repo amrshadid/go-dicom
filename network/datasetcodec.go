@@ -424,7 +424,7 @@ func writeElement(buf *bytes.Buffer, enc transferSyntaxEncoding, t tag.Tag, vr d
 	// DICOM requires every Data Element value to have an even length
 	// (PS3.5 Section 7.1.1). Pad with the VR's designated padding character:
 	// NUL for UI and the binary VRs, space for the text VRs.
-	data = padToEvenLength(vr, data)
+	data = dataelem.PadToEven(vr, data)
 
 	if err := binary.Write(buf, order, t.Group()); err != nil {
 		return err
@@ -732,26 +732,6 @@ func readItemHeader(r *bytes.Reader, order binary.ByteOrder) (tag.Tag, uint32, e
 		return 0, 0, err
 	}
 	return tag.New(group, element), length, nil
-}
-
-// padToEvenLength appends the VR's padding byte when a value has odd length.
-// Returns the input unchanged when it is already even.
-func padToEvenLength(vr dataelem.VR, data []byte) []byte {
-	if len(data)%2 == 0 {
-		return data
-	}
-
-	pad := byte(0x00)
-	if info := dataelem.GetVRInfo(vr); info != nil {
-		pad = info.PadValue
-	}
-
-	// Copy rather than append in place: the caller's slice may alias the
-	// element's stored value, which must not be mutated by encoding.
-	padded := make([]byte, len(data)+1)
-	copy(padded, data)
-	padded[len(data)] = pad
-	return padded
 }
 
 // isLongFormVR reports whether a VR uses the 12-byte explicit header
