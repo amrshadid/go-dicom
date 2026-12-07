@@ -11,7 +11,7 @@ and with `mppsscu`, `upsscu` and `commitscu`) and as an SCP. It assumes
 |---|---|---|---|---|
 | MPPS | `1.2.840.10008.3.1.2.3.3` | N-CREATE, N-SET | `SCU.CreateMPPS`, `SetMPPS`; `mppsscu` | `MPPSHandler` |
 | UPS Push, Pull, Watch, Event | `1.2.840.10008.5.1.4.34.6.{1,3,2,4}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler` |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`, `CommitAndWait`, `CommitmentWaiter`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
 
 The N-service calls return the response with its `Status` and `Detail`
 ([`StatusDetail`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#StatusDetail):
@@ -322,9 +322,35 @@ fmt.Printf("committed %d, failed %d\n", len(result.Successful), len(result.Faile
 ```
 
 `c` is an `SCU` associated with `network.StorageCommitmentPresentationContexts()`
-(or the defaults, which include it). To receive a report on a new
-association, run an SCP whose handler implements
-`StorageCommitmentResultReceiver`, or use `StorageCommitmentResultHandler`.
+(or the defaults, which include it). A wait canceled before the report
+arrives leaves the association usable, and a later wait still receives it.
+`SCUConfig.OnStorageCommitmentResult` chooses the status each report is
+answered with. To receive a report on a new association, run an SCP whose
+handler implements `StorageCommitmentResultReceiver`, or use
+`StorageCommitmentResultHandler`.
+
+When the archive may report on either association, a
+[`CommitmentWaiter`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#CommitmentWaiter)
+is the handler of your SCP, and `CommitAndWait` sends the N-ACTION and
+waits for the result by Transaction UID, whichever association brings it:
+
+```go
+waiter := network.NewCommitmentWaiter()
+receiver, err := network.StartServer(ctx, network.SCPConfig{AETitle: "MODALITY", Port: 11113}, waiter)
+if err != nil {
+	return err
+}
+defer receiver.Stop()
+
+result, err := c.CommitAndWait(waitCtx, &network.StorageCommitmentRequest{
+	TransactionUID: network.GenerateUID(),
+	Instances:      instances,
+}, waiter)
+```
+
+A result that arrives before anyone waits for it is kept for ten minutes,
+and at most 1024 of them. `AwaitStorageCommitmentResult` is the waiting half,
+for a request already sent.
 
 `qrscp` commits an instance when it holds it under the SOP class named and
 its file is on disk, and reports on the same association:

@@ -21,6 +21,7 @@ type CommitSCUCommand struct {
 	transactionUID string
 	instances      instanceList
 	wait           bool
+	port           int
 	timeout        int
 }
 
@@ -59,6 +60,8 @@ func (c *CommitSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.transactionUID, "transaction", "", "Transaction UID (generated if empty)")
 	fs.Var(&c.instances, "instance", "Instance to commit as sopClassUID:sopInstanceUID (repeatable)")
 	fs.BoolVar(&c.wait, "wait", false, "Wait for the N-EVENT-REPORT result on this association")
+	fs.IntVar(&c.port, "port", 0, "Also listen on this port, as the -aet title, for a result the peer reports "+
+		"on an association it opens back, and wait for it (implies -wait)")
 	fs.IntVar(&c.timeout, "timeout", 30, "Connection timeout in seconds")
 }
 
@@ -110,6 +113,27 @@ func (c *CommitSCUCommand) Execute(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
 
+	// The listener is up before the request goes, so a report sent back at
+	// once has somewhere to land.
+	var waiter *network.CommitmentWaiter
+	if c.port > 0 {
+		waiter = network.NewCommitmentWaiter()
+		listen := network.SCPConfig{AETitle: c.callingAE, Port: c.port, Events: events}
+		if tlsCfg != nil {
+			if tlsCfg.CertFile == "" || tlsCfg.KeyFile == "" {
+				return fmt.Errorf("-port with -tls needs -tls-cert and -tls-key, for the listener to present")
+			}
+			listen.TLS = tlsCfg
+		}
+		server, err := network.StartServer(ctx, listen, waiter)
+		if err != nil {
+			return fmt.Errorf("listening for the result: %w", err)
+		}
+		defer server.Stop()
+		fmt.Printf("Listening on %s as %s for the result\n", server.Addr(), c.callingAE)
+		c.wait = true
+	}
+
 	fmt.Printf("Requesting Association with %s (AE: %s)\n", address, c.calledAE)
 	if err := scu.Associate(ctx, network.StorageCommitmentPresentationContexts()); err != nil {
 		return fmt.Errorf("association failed: %w", err)
@@ -142,7 +166,7 @@ func (c *CommitSCUCommand) Execute(args []string) error {
 		return nil
 	}
 
-	result, err := scu.ReceiveStorageCommitmentResult(ctx)
+	result, err := scu.AwaitStorageCommitmentResult(ctx, transactionUID, waiter)
 	if err != nil {
 		return fmt.Errorf("waiting for the commitment result failed: %w", err)
 	}

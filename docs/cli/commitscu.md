@@ -11,9 +11,9 @@ copies: a C-STORE success says the peer received an instance, a commitment
 says it keeps it. Modalities do this before they clear their disks.
 
 It names instances by SOP Class UID and SOP Instance UID; it sends no files.
-It does not run a server, so it can receive the result only on its own
-association (`-wait`); a peer that reports on a second association it opens
-back needs an SCP that handles N-EVENT-REPORT at your AE title.
+With `-wait` it receives the result on its own association; with `-port` it
+also listens, as its `-aet` title, for a peer that reports on a second
+association it opens back, and takes the result from whichever comes first.
 
 dcmtk has no stand-alone storage commitment tool; pynetdicom does it in a
 script with `send_n_action`.
@@ -27,8 +27,10 @@ sequenceDiagram
     alt -wait, same association
         P->>C: N-EVENT-REPORT-RQ, committed and failed instances
         C-->>P: N-EVENT-REPORT-RSP
-    else later, second association
+    else -port, second association
         P->>C: opens an association back to the requestor's AE title
+        P->>C: N-EVENT-REPORT-RQ
+        C-->>P: N-EVENT-REPORT-RSP
     end
 ```
 
@@ -72,6 +74,28 @@ Exit status 1. The reason is a Failure Reason of PS3.3 C.14.1.1: 0112 no
 such object instance, 0119 class/instance conflict, 0110 processing failure.
 `-transaction` sets the Transaction UID; without it one is generated.
 
+### A peer that reports on an association of its own
+
+```bash
+go-dicom commitscu -aet MODALITY -aec ARCHIVE -port 11113 -instance 1.2.840.10008.5.1.4.1.1.2:1.3.6.1.4.1.5962.1.1.1.1.1.20040119072730.12322 pacs:11112
+```
+
+```
+Listening on [::]:11113 as MODALITY for the result
+Requesting Association with pacs:11112 (AE: ARCHIVE)
+Association accepted
+N-ACTION accepted (status 0x0000), transaction 2.25.31771276457412440185329316290637014217
+Requested commitment for 1 instance(s)
+
+Result for transaction 2.25.31771276457412440185329316290637014217
+  committed: 1.3.6.1.4.1.5962.1.1.1.1.1.20040119072730.12322
+```
+
+The peer must know `MODALITY` at this host and port. The listener takes
+only Storage Commitment reports, and only until the result for this
+transaction arrives or `-timeout` passes. With `-tls` it serves TLS too,
+which needs `-tls-cert` and `-tls-key`.
+
 ### Request only
 
 ```bash
@@ -92,6 +116,8 @@ or run a server to receive it on a separate association.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Exit status: 0 when every instance was committed (or, without `-wait`,
   when the request was accepted); 1 when any failed, the request was
   refused, or the association failed.

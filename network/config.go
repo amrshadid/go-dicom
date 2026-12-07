@@ -218,6 +218,14 @@ type SCUConfig struct {
 	// N-EVENT-REPORT-RSP. When nil, each report is acknowledged with
 	// StatusSuccess and only returned by ReceiveUPSEvent.
 	OnUPSEvent UPSEventFunc
+
+	// OnStorageCommitmentResult handles the storage commitment results the
+	// peer reports on this SCU's association, as
+	// ReceiveStorageCommitmentResult and CommitAndWait read them. The status
+	// it returns is sent in the N-EVENT-REPORT-RSP; a failure tells the
+	// archive the result was not taken. When nil, each report is
+	// acknowledged with StatusSuccess.
+	OnStorageCommitmentResult StorageCommitmentResultFunc
 }
 
 // CStoreSubOperationStreamFunc handles an instance pushed by a peer as a
