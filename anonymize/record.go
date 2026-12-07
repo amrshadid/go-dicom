@@ -302,9 +302,36 @@ func (a *Anonymizer) RemapUID(original string) string {
 // GetDataset leaves the meta out, so its Media Storage SOP Instance UID keeps
 // the original, and writing back the meta that was read keeps the link to the
 // source instance in the file (#213).
+//
+// The meta's UID is given what the data set's SOP Instance UID (0008,0018)
+// is given, by whatever decides it: Retain UIDs, or an action set for it
+// with [Anonymizer.SetCustomAction] or a template. The meta has to name the
+// instance the file holds (PS3.10 7.1), so the two always agree: kept, both
+// keep the original; replaced, both take the same new UID; removed or
+// emptied, the meta's is empty too. When the mapper fails it is empty, never
+// the original.
 func (a *Anonymizer) AnonymizeFileMeta(meta *filereader.FileMetaInfo) {
 	if meta == nil {
 		return
 	}
-	meta.MediaStorageSOPInstanceUID = a.RemapUID(meta.MediaStorageSOPInstanceUID)
+	meta.MediaStorageSOPInstanceUID = a.instanceUIDAs(meta.MediaStorageSOPInstanceUID)
+}
+
+// instanceUIDAs is original as Anonymize leaves a SOP Instance UID that
+// holds it: the decision for (0008,0018), applied to a data set of that one
+// attribute.
+func (a *Anonymizer) instanceUIDAs(original string) string {
+	original = strings.TrimRight(original, "\x00 ")
+	if original == "" {
+		return original
+	}
+	t := tag.New(0x0008, 0x0018)
+	one := dataset.NewDataset()
+	if err := one.AddWithContext(quiet, dataelem.NewDataElement(t, dataelem.UI, []byte(original))); err != nil {
+		return ""
+	}
+	if err := a.applyAction(one, t, a.decide(t).Action, nil); err != nil {
+		return ""
+	}
+	return strings.TrimRight(one.TextOrEmpty(t), "\x00 ")
 }

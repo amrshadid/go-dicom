@@ -139,6 +139,45 @@ func TestFileMetaGetsTheRemappedUID(t *testing.T) {
 	}
 }
 
+// TestFileMetaFollowsACustomActionOnTheInstanceUID: the meta's Media Storage
+// SOP Instance UID has to name the instance the file holds (PS3.10 7.1), so
+// AnonymizeFileMeta gives it what the data set's SOP Instance UID was given,
+// whatever decided it. It looked at Retain UIDs alone: with a custom keep on
+// (0008,0018) the data set kept its UID and the meta took a new one.
+func TestFileMetaFollowsACustomActionOnTheInstanceUID(t *testing.T) {
+	const original = "1.2.3.4.5.6"
+	sop := tag.New(0x0008, 0x0018)
+	for _, c := range []struct {
+		name   string
+		opts   anonymize.Options
+		action anonymize.Action
+		custom bool
+	}{
+		{"default", anonymize.Options{}, 0, false},
+		{"retain uids", anonymize.Options{RetainUIDs: true}, 0, false},
+		{"custom keep", anonymize.Options{}, anonymize.ActionKeep, true},
+		{"custom uid under retain uids", anonymize.Options{RetainUIDs: true}, anonymize.ActionUID, true},
+		{"custom remove", anonymize.Options{}, anonymize.ActionRemove, true},
+		{"custom empty", anonymize.Options{}, anonymize.ActionEmpty, true},
+	} {
+		a := mustNew(t, c.opts)
+		if c.custom {
+			a.SetCustomAction(sop, c.action)
+		}
+		ds := dataset.NewDataset()
+		withValue(t, ds, sop, dataelem.UI, original)
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		meta := &filereader.FileMetaInfo{MediaStorageSOPInstanceUID: original}
+		a.AnonymizeFileMeta(meta)
+		got, _ := ds.Text(sop)
+		if want := strings.TrimRight(got, "\x00 "); meta.MediaStorageSOPInstanceUID != want {
+			t.Errorf("%s: the meta has %q and the data set %q", c.name, meta.MediaStorageSOPInstanceUID, want)
+		}
+	}
+}
+
 // TestEveryCombinationRecordsItsOptions: PS3.15 E.1.1 records the profile and
 // every option applied, by their PS3.16 CID 7050 codes, and E.3.6 has
 // Longitudinal Temporal Information Modified (0028,0303) say what was done to
