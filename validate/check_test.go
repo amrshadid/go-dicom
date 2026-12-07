@@ -194,7 +194,8 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 //
 // The checks beyond the module tables find what the files do hold that is
 // wrong, and nothing more: a UID of test-SR.dcm under the root 9, which is
-// no arc (dciodvfy: "Illegal root for UID"), the five instances its content
+// no arc (dciodvfy: "Illegal root for UID"), the two UIDs of rtplan.dcm
+// under 1.22 and 1.9, which are no arcs of iso (dciodvfy too), the five instances its content
 // tree references that neither evidence sequence lists (PS3.3 C.17.2.3;
 // dciodvfy reports the same five), the frames it names of a CT image,
 // which has none (PS3.3 Table 10-3; dciodvfy too), the retired attributes of
@@ -214,7 +215,8 @@ func TestConformingCorpusFilesHaveNoFindings(t *testing.T) {
 			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[1] (0008,1199)[1] (0008,1155) Consistency",
 			"error (0040,A730)[5] (0040,A730)[2] (0040,A730)[2] (0008,1199)[1] (0008,1155) Consistency",
 		},
-		"rtplan.dcm":             {"warning (300A,0070)[1] (300C,0004)[1] (300A,0082) Retired"},
+		"rtplan.dcm": {"error (0020,000D) Value Representation", "error (300C,0002)[1] (0008,1155) Value Representation",
+			"warning (300A,0070)[1] (300C,0004)[1] (300A,0082) Retired"},
 		"examples_ybr_color.dcm": {"warning (0010,1000) Retired", "warning (0010,2160) Retired"},
 	}
 	for _, name := range []string{"CT_small.dcm", "MR_small.dcm", "SC_rgb_rle.dcm", "test-SR.dcm",
@@ -602,4 +604,44 @@ func TestPatientOrientationIsRequiredOfAnImageWithoutImagePlane(t *testing.T) {
 	put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte("1.2.840.10008.5.1.4.1.1.2"))
 	put(t, ds, tag.New(0x0020, 0x0020), dataelem.CS, []byte(`L\P `))
 	expect(t, check(t, ds), orientation, "", "a CT with it")
+}
+
+// Pixel Aspect Ratio (Image Pixel Description Macro, PS3.3 C.7.6.3) is
+// "Required if the aspect ratio values do not have a ratio of 1:1 and the
+// physical pixel spacing is not specified by Pixel Spacing (0028,0030), or
+// Imager Pixel Spacing (0018,1164) or Nominal Scanned Pixel Spacing
+// (0018,2010)", so one beside any of the three is present where its
+// condition does not hold. Beside none it is not judged, since whether the
+// ratio is 1:1 is not read; absent beside one it is not required, and
+// absent beside none it is not decided, which is said.
+func TestPixelAspectRatioIsNotPresentBesideAPixelSpacing(t *testing.T) {
+	ratio := "(0028,0034)"
+	const present = "error Type 1C present; the condition does not hold"
+	cases := []struct {
+		name    string
+		spacing tag.Tag
+		want    string
+	}{
+		{"no pixel spacing", 0, ""},
+		{"Pixel Spacing", tag.New(0x0028, 0x0030), present},
+		{"Imager Pixel Spacing", tag.New(0x0018, 0x1164), present},
+		{"Nominal Scanned Pixel Spacing", tag.New(0x0018, 0x2010), present},
+	}
+	for _, c := range cases {
+		ds := corpusFile(t, "CT_small.dcm")
+		for _, s := range []tag.Tag{tag.New(0x0028, 0x0030), tag.New(0x0018, 0x1164), tag.New(0x0018, 0x2010)} {
+			ds.Remove(s)
+		}
+		if c.spacing == 0 {
+			expect(t, check(t, ds), ratio, "not checked Type 1C absent", c.name+", no ratio")
+		} else {
+			put(t, ds, c.spacing, dataelem.DS, []byte(`0.5\0.5`))
+			expect(t, check(t, ds), ratio, "", c.name+", no ratio")
+		}
+		put(t, ds, tag.New(0x0028, 0x0034), dataelem.IS, []byte(`2\1`))
+		if c.spacing != 0 {
+			put(t, ds, c.spacing, dataelem.DS, []byte(`0.5\0.5`))
+		}
+		expect(t, check(t, ds), ratio, c.want, c.name)
+	}
 }

@@ -163,6 +163,25 @@ var manualConditions = map[string]*Condition{
 		"(0020,0032) or if image does not require Image Orientation (Slide) (0048,0102).": {Test: NotRequiredByIOD,
 		Tag: 0x00480102, Otherwise: true, And: []Condition{{Test: NotRequiredByIOD, Tag: 0x00200037,
 			Or: []Condition{{Test: NotRequiredByIOD, Tag: 0x00200032}}}}},
+
+	// PS3.3 C.7.6.3 (Image Pixel Description Macro, and the two floating
+	// point Image Pixel modules): Pixel Aspect Ratio "Required if the aspect
+	// ratio values do not have a ratio of 1:1 and the physical pixel spacing
+	// is not specified by Pixel Spacing, or Imager Pixel Spacing or Nominal
+	// Scanned Pixel Spacing, either for the entire Image or per-frame in a
+	// Functional Group Macro." Read as its second half, no physical pixel
+	// spacing at the top level, which is what dciodvfy reads of it ("Shall
+	// not be present when ImagerPixelSpacing is present"), so a Pixel Aspect
+	// Ratio beside a spacing is present where its condition does not hold
+	// (PS3.5 7.4.2). The first half, a ratio other than 1:1, is not read:
+	// it is left undecided (RecordedOnlyHere with no attribute), so a ratio
+	// with no spacing is not judged, and none is not required. A spacing in
+	// a functional group is not looked for, which only misses an error.
+	"Required if the aspect ratio values do not have a ratio of 1:1 and the physical pixel spacing is not " +
+		"specified by Pixel Spacing (0028,0030), or Imager Pixel Spacing (0018,1164) or Nominal Scanned Pixel " +
+		"Spacing (0018,2010), either for the entire Image or per-frame in a Functional Group Macro.": {Test: IsAbsent,
+		Tag: 0x00280030, And: []Condition{{Test: IsAbsent, Tag: 0x00181164}, {Test: IsAbsent, Tag: 0x00182010},
+			{Test: RecordedOnlyHere}}},
 }
 
 // holdsForAnInstance are the beginnings of conditions on an inclusion that

@@ -112,7 +112,7 @@ var dciodvfyClasses = []struct {
 	rx    *regexp.Regexp
 }{
 	{"read", regexp.MustCompile(`read failed|Tag read failed|Tags out of order|Information Object Not found|Metaheader present|Seek failed|Illegal zero bytes|Bad Explicit Value Length|Bad group length`)},
-	{"type", regexp.MustCompile(`^(Missing attribute for Type|Empty attribute \(no value\)|Attribute present when condition unsatisfied)`)},
+	{"type", regexp.MustCompile(`^(Missing attribute for Type|Empty attribute \(no value\)|Attribute present when condition unsatisfied|Shall not be present when)`)},
 	{"enumerated", regexp.MustCompile(`^Unrecognized enumerated value`)},
 	{"defined", regexp.MustCompile(`^Unrecognized defined term`)},
 	{"vm", regexp.MustCompile(`Value Multiplicity|Bad attribute VM|value multiplicity`)},
