@@ -454,26 +454,47 @@ func boundedItems(ds *dataset.Dataset, t tag.Tag, max int) ([]*dataset.Dataset, 
 	return out, nil
 }
 
-// readISList reads an IS value of one or more integers.
-func readISList(ds *dataset.Dataset, t tag.Tag) ([]int, error) {
+// parseISList reads an IS value of one or more integers, leniently: the
+// integers it holds, in order, and the pieces that are not one.
+func parseISList(ds *dataset.Dataset, t tag.Tag) (out []int, bad []string) {
 	text := srString(ds, t)
 	if text == "" {
 		return nil, nil
 	}
-	parts := strings.Split(text, "\\")
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
+	for _, p := range strings.Split(text, "\\") {
 		n, err := strconv.Atoi(strings.TrimSpace(p))
 		if err != nil {
-			return nil, fmt.Errorf("%s holds %q, which is not an integer", t, p)
+			bad = append(bad, p)
+			continue
 		}
 		out = append(out, n)
+	}
+	return out, bad
+}
+
+// readISList reads an IS value of one or more integers, and refuses one that is
+// not an integer.
+func readISList(ds *dataset.Dataset, t tag.Tag) ([]int, error) {
+	out, bad := parseISList(ds, t)
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("%s holds %q, which is not an integer", t, bad[0])
 	}
 	return out, nil
 }
 
+// parseUSList reads a US value of one or more 16-bit numbers, which Bytes
+// gives little-endian: the whole values it holds, and whether bytes were left
+// over after them.
+func parseUSList(ds *dataset.Dataset, t tag.Tag) (out []int, odd bool) {
+	raw := dsRaw(ds, t)
+	for i := 0; i+2 <= len(raw); i += 2 {
+		out = append(out, int(binary.LittleEndian.Uint16(raw[i:])))
+	}
+	return out, len(raw)%2 != 0
+}
+
 // readUSList reads a US value of one or more 16-bit numbers, which Bytes
-// gives little-endian.
+// gives little-endian, and refuses one that is not a whole number of them.
 func readUSList(ds *dataset.Dataset, t tag.Tag) ([]int, error) {
 	elem, ok := ds.Get(t)
 	if !ok {
@@ -486,9 +507,9 @@ func readUSList(ds *dataset.Dataset, t tag.Tag) ([]int, error) {
 	if len(raw)%2 != 0 {
 		return nil, fmt.Errorf("%s is %d bytes, not a whole number of US values", t, len(raw))
 	}
-	out := make([]int, 0, len(raw)/2)
-	for i := 0; i+2 <= len(raw); i += 2 {
-		out = append(out, int(binary.LittleEndian.Uint16(raw[i:])))
+	out, _ := parseUSList(ds, t)
+	if out == nil {
+		out = make([]int, 0)
 	}
 	return out, nil
 }
