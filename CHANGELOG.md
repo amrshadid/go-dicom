@@ -223,6 +223,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data: `ContentItemTable`, `ContentItemEntries`, `LookupContentItem(code,
   scheme, valueType)`, `ContentItemEntry` (with `Code(column)` and
   `Basic()`) and `ContentItemTableEdition`, generated with the other tables.
+- `anonymize.TextCleaner` and `Config.TextCleaner`: how C cleans text.
+  `ReplaceText(s)` (the default is `ReplaceText("CLEANED")`) or
+  `ScrubKnownIdentifiers`, which keeps the text and replaces with `*` the
+  names, IDs, dates and places the data set carries in attributes the
+  profile removes or replaces (`KnownIdentifiers`), shifting dates under
+  Modified Dates.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
@@ -237,6 +243,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
+- C is carried out by the attribute's VR and never removes or empties: an
+  AE title Retain Device Identity cleans is `DEIDENTIFIED` (was `CLEANED`),
+  or a keyed pseudonym when `Pseudonyms.Key` is set; under Clean
+  Descriptors, Maker Note and Device Setting Description get the OB dummy
+  instead of being removed; a custom or template `ActionClean` on a value
+  that is not text writes its VR's dummy, and a UID is replaced, where it
+  wrote `CLEANED`. Text is still `CLEANED` by default. `New` refuses a
+  `Pseudonyms.Key` shorter than 16 bytes even with no pseudonym selected.
 - `go-dicom anonymize` removes the text of compressed frames by default:
   JPEG comment and application segments, JPEG 2000 and HTJ2K COM segments
   and JPEG XL metadata boxes, without decoding, so the samples are the same

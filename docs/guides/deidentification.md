@@ -72,7 +72,7 @@ The actions, with the PS3.15 code each corresponds to:
 | `ActionEmpty` | Z | Keeps the element with an empty value |
 | `ActionDummy` | D | A non-empty value of the VR from `DummyValue`: `ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and `19000101000000` for dates and times, `DEIDENTIFIED` for AE, `UNKNOWN` for CS, `0` for DS and IS, two zero bytes for OB, OW and UN; a UID gets the new UID its original maps to. An element with no value stays empty |
 | `ActionReplace` | | `ANONYMOUS` for Patient's Name, a random 12-character ID for Patient ID, `ANONYMIZED` otherwise |
-| `ActionClean` | C | Replaces the value with `CLEANED` |
+| `ActionClean` | C | Text goes to the text cleaner (`CLEANED` by default); an AE title becomes `DEIDENTIFIED` or a keyed pseudonym; a UID is replaced; any other value gets the dummy; a sequence is kept and walked |
 | `ActionUID` | U | A new `2.25.` UID, the same for the same original within one `Anonymizer` |
 | `ActionKeep` | K | Leaves it |
 
@@ -139,12 +139,12 @@ a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
 |---|---|---|---|
 | Retain Safe Private | `RetainSafePrivate` | `retain-safe-private` | keeps the private attributes Table E.3.10-1 lists as safe, looked up by creator; removes the rest |
 | Retain UIDs | `RetainUIDs` | `retain-uids` | keeps the 60 attributes of its column, sequences with their items |
-| Retain Device Identity | `RetainDeviceIdentity` | `retain-device-identity` | keeps 48 attributes; its 11 AE rows (C) become `CLEANED` |
+| Retain Device Identity | `RetainDeviceIdentity` | `retain-device-identity` | keeps 48 attributes; its 11 AE rows (C) become `DEIDENTIFIED`, or a keyed pseudonym with `Pseudonyms.Key` |
 | Retain Institution Identity | `RetainInstitutionIdentity` | `retain-institution-identity` | keeps 10 attributes |
-| Retain Patient Characteristics | `RetainPatientCharacteristics` | `retain-patient-characteristics` | keeps 14 attributes; its 5 C rows become `CLEANED` |
+| Retain Patient Characteristics | `RetainPatientCharacteristics` | `retain-patient-characteristics` | keeps 14 attributes; its 5 C rows go to the text cleaner |
 | Retain Longitudinal Temporal Information, Full Dates | `Dates: DatesFull` | `retain-dates` | keeps the 169 dates and times of its column |
 | Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified`, with `Config.Dates` | `retain-dates-modified` | moves the dates of its column by one shift per patient (see [Shifted dates](#shifted-dates)) |
-| Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes become `CLEANED`; its 9 sequences are kept and their items de-identified |
+| Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes go to the text cleaner, other C rows get the dummy; its 9 sequences are kept and their items de-identified |
 | Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps and walks Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences; Text Value is emptied, other content item values follow their own rows |
 | Clean Graphics | `CleanGraphics` | `clean-graphics` | records the option (113103); its C rows take the Basic Profile's action |
 
@@ -174,11 +174,34 @@ Basic Profile with at most one option, and `NewAnonymizer(p)` is
 `New(Config{Options: p.Options()})`. The De-identification Method Code
 Sequence records the code of every option selected.
 
+### Cleaned text
+
+C never removes or empties an attribute. A text value goes to the
+`TextCleaner` of `Config.TextCleaner`. By default that is
+`ReplaceText("CLEANED")`, which keeps nothing of the text: safe whatever the
+text holds. `ScrubKnownIdentifiers` keeps the text and replaces with `*`
+every name, ID, date and place the same data set carries in an attribute
+the profile removes or replaces:
+
+```go
+a, err := anonymize.New(anonymize.Config{
+	Options:     anonymize.Options{CleanDescriptors: true},
+	TextCleaner: anonymize.ScrubKnownIdentifiers,
+})
+// Study Description "Pt SMITH JOHN 01/02/1960 ID 12345", with that name,
+// birth date and Patient ID in the file, becomes "Pt * * * ID *".
+```
+
+Under Modified Dates a date found in the text is shifted with the others.
+Words are matched whole and without regard to case; dates in the forms
+YYYYMMDD, YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY and DD.MM.YYYY.
+
 > [!WARNING]
-> Clean (C) is not yet the cleaning PS3.15 E.3.5 describes. A text value
-> becomes `CLEANED`, which keeps nothing of its meaning, and a value that
-> cannot hold text takes the Basic Profile's action. Clean Graphics does not
-> remove graphic annotation from the pixels or overlays.
+> `ScrubKnownIdentifiers` removes only what the data set names elsewhere.
+> It keeps a name misspelled, abbreviated to initials or written in another
+> script, a two-digit year, and anything about a person the file does not
+> otherwise name. Use it where the text is worth that risk, and look at
+> what it keeps. Clean Graphics does not yet remove graphic annotation.
 
 ## Shifted dates
 
@@ -511,8 +534,8 @@ What is **not** removed:
 
 Also:
 
-- **Clean (C) writes `CLEANED`** for now, and Clean Graphics leaves graphic
-  annotation in place (see the warning above).
+- **Clean Graphics leaves graphic annotation in place** for now (see
+  [Cleaned text](#cleaned-text)).
 - **Custom actions and templates win over the options**, so a template built
   from `BasicProfileTemplate()` given to a Retain UIDs anonymizer removes the
   UIDs again.

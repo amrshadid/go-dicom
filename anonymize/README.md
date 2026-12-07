@@ -80,7 +80,7 @@ A `Profile` is the Basic Profile with at most one option, and
 | `ActionEmpty` | Replace with zero-length value |
 | `ActionReplace` | Replace with dummy value |
 | `ActionKeep` | Keep unchanged |
-| `ActionClean` | Clean (context-dependent) |
+| `ActionClean` | Clean by the value's VR: text through the `TextCleaner`, AE to a dummy or pseudonym, UI replaced, other values a dummy |
 | `ActionUID` | Replace UID with remapped UID |
 | `ActionDummy` | Replace with a non-empty value of the VR (`DummyValue`); a UID gets its new UID |
 
