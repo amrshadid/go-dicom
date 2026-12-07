@@ -44,6 +44,20 @@ func isURNOrURL(v string) bool {
 	return true
 }
 
+// CodeOf is the code a Code Sequence item holds: the inverse of [CodeItem].
+// The zero Code is returned for a nil item.
+func CodeOf(item *Dataset) codes.Code {
+	if item == nil {
+		return codes.Code{}
+	}
+	return codes.Code{
+		Value:            CodeValueOf(item),
+		SchemeDesignator: item.TextOrEmpty(tagCodingSchemeDesignat),
+		SchemeVersion:    item.TextOrEmpty(tagCodingSchemeVersion),
+		Meaning:          item.TextOrEmpty(tagCodeMeaning),
+	}
+}
+
 // CodeValueOf is the code value of a Code Sequence item: the Code Value, or when
 // it is absent the Long Code Value or the URN Code Value (PS3.3 8.8), with
 // padding removed. It is empty when the item has none of them.

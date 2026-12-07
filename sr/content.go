@@ -416,12 +416,8 @@ func readCode(ds *dataset.Dataset, t tag.Tag) *Code {
 	if item == nil {
 		return nil
 	}
-	return &Code{
-		Value:            dataset.CodeValueOf(item),
-		SchemeDesignator: srString(item, tagCodingSchemeDesignat),
-		SchemeVersion:    srString(item, tagCodingSchemeVersion),
-		Meaning:          srString(item, tagCodeMeaning),
-	}
+	c := dataset.CodeOf(item)
+	return &c
 }
 
 // addCode writes a coded concept as a single-item sequence.

@@ -31,6 +31,23 @@ func TestCodeItemHoldsTheFourAttributes(t *testing.T) {
 	}
 }
 
+// TestCodeOfIsTheInverseOfCodeItem: the code an item holds, whichever of the
+// three attributes its value is in, with scheme, version and meaning.
+func TestCodeOfIsTheInverseOfCodeItem(t *testing.T) {
+	for _, c := range []codes.Code{
+		{Value: "113076", SchemeDesignator: "DCM", Meaning: "Segmentation"},
+		{Value: "12345678901234567", SchemeDesignator: "99X", SchemeVersion: "2", Meaning: "long"},
+		{Value: "urn:oid:1.2.3", Meaning: "a urn"},
+	} {
+		if got := CodeOf(CodeItem(c)); got != c {
+			t.Errorf("CodeOf(CodeItem(%+v)) = %+v", c, got)
+		}
+	}
+	if got := CodeOf(nil); got != (codes.Code{}) {
+		t.Errorf("CodeOf(nil) = %+v", got)
+	}
+}
+
 // TestSetSequenceReplacesAndRefusesNil: the items are those given, in order,
 // a second call replaces the first, no items is an empty sequence (a Type 2
 // sequence without a value), and a nil item is an error.
