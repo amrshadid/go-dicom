@@ -342,6 +342,9 @@ type walk struct {
 	days  int
 	known KnownIdentifiers
 	cs    *charset.CharacterSet
+	// graphics is true inside a Graphic Annotation Sequence under Clean
+	// Graphics (graphics.go).
+	graphics bool
 }
 
 // inside is the walk for the items of a sequence of ds: an item with its own

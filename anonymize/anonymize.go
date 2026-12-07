@@ -90,6 +90,8 @@ type Anonymizer struct {
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
 	dates             DateShifter               // fixed when built; nil unless Modified Dates
 	text              TextCleaner               // fixed when built; never nil
+	overlayDetector   TextDetector              // fixed when built; nil unless set, see Config.OverlayDetector
+	overlays          overlayLedger             // see CleanOverlay
 	mu                sync.RWMutex
 }
 
@@ -258,7 +260,7 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 					if !isDS {
 						continue
 					}
-					if err := a.anonymizeDataset(inner, depth+1, w.inside(inner)); err != nil {
+					if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner)); err != nil {
 						return err
 					}
 				}
@@ -322,6 +324,9 @@ func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 // anonymizeElement is AnonymizeElement within a walk that has taken the
 // date shift and the known identifiers already.
 func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, w *walk) error {
+	if done, err := a.cleanGraphicsElement(ds, t, w); done || err != nil {
+		return err
+	}
 	d := a.decide(t)
 	if isDateShift(d) {
 		return a.shiftElement(ds, t, w)

@@ -32,6 +32,8 @@ const (
 	overlayBitsAllocated = 0x0100
 	overlayBitPosition   = 0x0102
 	overlayData          = 0x3000
+	overlayDescription   = 0x0022
+	overlayLabel         = 0x1500
 )
 
 // isOverlayGroup reports whether g is one of the groups 6000 to 601E, even,
@@ -65,12 +67,30 @@ func (a *Anonymizer) overlayGroupDecision(t tag.Tag) (Decision, bool) {
 		d = Decision{Code: row.codes[ColumnBasic], Column: ColumnBasic, Action: basicAction(data, row)}
 	}
 	if d.Action != ActionRemove {
+		// Under Clean Graphics an overlay that is kept keeps its group, and
+		// the text of its Description and Label is cleaned, as its Comments
+		// are by their own row (graphics.go).
+		if e := t.Element(); (e == overlayDescription || e == overlayLabel) &&
+			d.Column == ColumnCleanGraphics && d.Action == ActionClean {
+			return d, true
+		}
 		return Decision{}, false
 	}
 	return d, true
 }
 
-// clearEmbeddedOverlays sets to zero, in native Pixel Data, the bit of every
+// clearEmbeddedOverlays clears the bits of the overlays embedded in the pixels
+// (clearEmbeddedBits), and then settles the overlay groups Clean Graphics
+// removes (graphicsOverlays).
+func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
+	if err := a.clearEmbeddedBits(ds); err != nil {
+		return err
+	}
+	a.graphicsOverlays(ds)
+	return nil
+}
+
+// clearEmbeddedBits sets to zero, in native Pixel Data, the bit of every
 // overlay that is embedded in it and whose group is about to be removed.
 // An overlay is embedded when its group has no Overlay Data, Overlay Bits
 // Allocated is above 1, and Overlay Bit Position is a bit the samples hold
@@ -81,7 +101,7 @@ func (a *Anonymizer) overlayGroupDecision(t tag.Tag) (Decision, bool) {
 // overlay in native Pixel Data only, and the bit of a compressed frame is not
 // one a codestream carries apart. A data set with no Pixel Data, or one that
 // does not describe an image, has nothing to clear.
-func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
+func (a *Anonymizer) clearEmbeddedBits(ds *dataset.Dataset) error {
 	if _, ok := ds.Get(tagPixelDataElement); !ok {
 		return nil
 	}
@@ -120,7 +140,9 @@ func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
 		a.mu.RLock()
 		_, removed := a.overlayGroupDecision(tag.New(g, 0x0010))
 		a.mu.RUnlock()
-		if removed {
+		// Clean Graphics keeps a plane of its own, never one in the pixels:
+		// there is no Overlay Data to have looked at.
+		if removed || a.opts.CleanGraphics {
 			bits = append(bits, int(position))
 		}
 	}

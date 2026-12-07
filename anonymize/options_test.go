@@ -148,7 +148,7 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 // options that clean, every value is cleaned by its VR (a UID is replaced as
 // U replaces it), never removed; with the default TextCleaner a text value
 // is replaced with "CLEANED" and an AE title, without a pseudonym key, with
-// the AE dummy. Clean Graphics takes the Basic Profile's action everywhere.
+// the AE dummy. Clean Graphics takes the Basic Profile's action for curves.
 // None of them keeps the original.
 func TestCleanIsDispatchedByVR(t *testing.T) {
 	for _, oc := range singleOptions {
@@ -164,7 +164,9 @@ func TestCleanIsDispatchedByVR(t *testing.T) {
 			vr := e.Tag.GetVR()
 			got := a.Explain(e.Tag).Action
 			want := basic.Explain(e.Tag).Action
-			if oc.column != anonymize.ColumnCleanGraphics {
+			// Clean Graphics removes a curve, as the Basic Profile does, and
+			// cleans the rest (graphics_test.go).
+			if oc.column != anonymize.ColumnCleanGraphics || e.Tag.Group() != 0x5000 {
 				want = anonymize.ActionClean
 				if vr == "UI" {
 					want = anonymize.ActionUID
@@ -413,8 +415,11 @@ func TestExplainOutsideTheTable(t *testing.T) {
 		t.Errorf("Overlay Data in group 6002: %+v", d)
 	}
 	graphics := mustNew(t, anonymize.Options{CleanGraphics: true})
-	if d := graphics.Explain(tag.New(0x6002, 0x3000)); d.Code != "C" || d.Column != anonymize.ColumnCleanGraphics || d.Action != anonymize.ActionRemove {
-		t.Errorf("Overlay Data under Clean Graphics: %+v, want C carried out as removal", d)
+	if d := graphics.Explain(tag.New(0x6002, 0x3000)); d.Code != "C" || d.Column != anonymize.ColumnCleanGraphics || d.Action != anonymize.ActionClean {
+		t.Errorf("Overlay Data under Clean Graphics: %+v, want C", d)
+	}
+	if d := graphics.Explain(tag.New(0x5002, 0x3000)); d.Code != "C" || d.Action != anonymize.ActionRemove {
+		t.Errorf("Curve Data under Clean Graphics: %+v, want C carried out as removal", d)
 	}
 	csc := mustNew(t, anonymize.Options{CleanStructuredContent: true})
 	if d := csc.Explain(tag.New(0x0040, 0xA160)); d.Column != anonymize.ColumnCleanStructuredContent || d.Action != anonymize.ActionEmpty {

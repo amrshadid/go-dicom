@@ -2,6 +2,7 @@ package anonymize
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/codes"
@@ -97,6 +98,11 @@ type MethodCode struct {
 // recorded, the Basic Profile first.
 func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
 	codes := a.opts.MethodCodes()
+	// An overlay only the detector looked at is not one Clean Graphics can
+	// claim (graphics.go).
+	if a.opts.CleanGraphics && a.overlayUnverified(ds) {
+		codes = slices.DeleteFunc(codes, func(c MethodCode) bool { return c.Value == string(MethodCleanGraphics) })
+	}
 	// Cleaning the pixels is recorded by CleanPixelData, which may have run
 	// first; the profile is added to it, not written over it.
 	if hasMethodCode(ds, cleanPixelDataCode) {
