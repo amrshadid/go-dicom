@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -206,7 +205,7 @@ func writeJSON(w http.ResponseWriter, s *Server, contentType string, status int,
 // found.
 func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, backend NonPatientBackend,
 	category *npiCategory, instance string) {
-	media, want, refused := npiMediaOf(r)
+	media, wants, refused := npiMediaOf(r)
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -223,7 +222,7 @@ func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, back
 		return
 	}
 	if media == mediaDICOM {
-		p, refused, err := s.open(r, instance, want)
+		p, refused, err := s.open(r, instance, wants)
 		switch {
 		case err != nil:
 			s.fail(w, err)
@@ -261,39 +260,25 @@ func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, back
 // in: application/dicom, with the transfer syntax asked for, or DICOM JSON,
 // or plain JSON when only that is accepted. No Accept is DICOM JSON, the
 // service's default.
-func npiMediaOf(r *http.Request) (string, wanted, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
+func npiMediaOf(r *http.Request) (string, []wanted, *requestError) {
+	accept := acceptText(r)
 	if strings.TrimSpace(accept) == "" {
-		return mediaDICOMJSON, wanted{}, nil
+		return mediaDICOMJSON, nil, nil
 	}
-	plain := false
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		switch media {
+	for _, entry := range acceptList(r) {
+		switch entry.media {
 		case mediaDICOM:
-			syntax := parameters["transfer-syntax"]
+			syntax := entry.params["transfer-syntax"]
 			if syntax == "" {
 				syntax = anyTransferSyntax
 			}
-			return mediaDICOM, wanted{transferSyntax: syntax, bare: true}, nil
+			return mediaDICOM, []wanted{{transferSyntax: syntax, bare: true}}, nil
 		case mediaDICOMJSON, "application/*", "*/*":
-			return mediaDICOMJSON, wanted{}, nil
+			return mediaDICOMJSON, nil, nil
 		case mediaJSON:
-			plain = true
+			return mediaJSON, nil, nil
 		}
 	}
-	if plain {
-		return mediaJSON, wanted{}, nil
-	}
-	return "", wanted{}, refuse(http.StatusNotAcceptable,
+	return "", nil, refuse(http.StatusNotAcceptable,
 		"a non-patient instance is retrieved as %s or %s; the request accepts %q", mediaDICOM, mediaDICOMJSON, accept)
 }

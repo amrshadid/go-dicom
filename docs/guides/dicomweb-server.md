@@ -134,8 +134,22 @@ its `accept` parameter:
 | a lossy syntax it is not already in | refused, 406 |
 
 A lossy copy is a new instance, which needs a new SOP Instance UID. A
-retrieve does not assign one. A study request leaves out each instance that
-cannot be sent: 206 if some are sent, 406 if none are.
+retrieve does not assign one.
+
+Every media type the request lists is tried, highest `q` first and the more
+specific first among equal `q` (RFC 9110 12.5.1), and each instance is sent
+in the first it can be given in. So with
+
+```text
+Accept: multipart/related; type="application/dicom"; transfer-syntax=1.2.840.10008.1.2.4.50;q=0.9,
+        multipart/related; type="application/dicom"; transfer-syntax=1.2.840.10008.1.2.1;q=0.5
+```
+
+a study of one JPEG Baseline image and one uncompressed image comes back
+whole: the first as stored, the second in Explicit VR Little Endian, each
+part with its own `transfer-syntax`. An instance that fits no entry is left
+out: 206 if others are sent, 406 if none are. The same ranking chooses
+between DICOM JSON and plain JSON, and among the forms of frames.
 
 > [!NOTE]
 > Frames work differently. A frame asked for in a lossy type, such as

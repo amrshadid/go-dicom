@@ -80,7 +80,9 @@ func FuzzAcceptHeader(f *testing.F) {
 			URL:    &url.URL{Path: "/studies", RawQuery: url.Values{"accept": {queryAccept}}.Encode()},
 		}
 		_, _ = frameWantsOf(r)
-		_, _ = wantedOf(r)
+		_, _ = wantsOf(r)
+		_ = acceptList(r)
+		_, _, _ = npiMediaOf(r)
 		_, _ = jsonContentType(r)
 		_, _ = renderTargetOf(r, false)
 		_, _ = renderTargetOf(r, true)

@@ -43,7 +43,9 @@ type InstanceForm struct {
 
 // ChooseInstances picks the form a request for instances is answered in, from
 // its Accept header or accept parameter, as this server reads them (PS3.18
-// 8.7.3.5), for an instance held in storedSyntax:
+// 8.7.3.5), for an instance held in storedSyntax: the form of the first
+// entry, by q and then specificity (RFC 9110 12.5.1), that the instance can
+// be given in, where
 //
 //   - transfer-syntax=*, or a request that accepts anything or says nothing,
 //     is given the instance as stored;
@@ -64,11 +66,18 @@ type InstanceForm struct {
 //
 // The refusal, when no form will do, is a *RequestError of status 406.
 func ChooseInstances(r *http.Request, storedSyntax string, lossy bool) (InstanceForm, error) {
-	want, refused := wantedOf(r)
+	wants, refused := wantsOf(r)
 	if refused != nil {
 		return InstanceForm{}, refused
 	}
-	return chooseInstance(want, storedSyntax, lossy)
+	var err error
+	for _, want := range wants {
+		var form InstanceForm
+		if form, err = chooseInstance(want, storedSyntax, lossy); err == nil {
+			return form, nil
+		}
+	}
+	return InstanceForm{}, err
 }
 
 // chooseInstance is ChooseInstances over what a request accepts, read.

@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -268,38 +266,21 @@ const (
 )
 
 // jsonContentType chooses the media type of a JSON answer from what the
-// request accepts: DICOM JSON, or plain JSON when that is all it takes.
-// A request with no Accept takes anything (RFC 9110 12.5.1). The accept
-// query parameter stands in for the header where a client cannot set one
-// (PS3.18 8.3.3.1).
+// request accepts, by rank (acceptList): DICOM JSON, or plain JSON when the
+// request ranks that higher or takes nothing else. A request with no Accept
+// takes anything (RFC 9110 12.5.1).
 func jsonContentType(r *http.Request) (string, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
+	accept := acceptText(r)
 	if strings.TrimSpace(accept) == "" {
 		return mediaDICOMJSON, nil
 	}
-
-	plain := false
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		// q=0 names a type the client will not take.
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		switch media {
+	for _, entry := range acceptList(r) {
+		switch entry.media {
 		case mediaDICOMJSON, "application/*", "*/*":
 			return mediaDICOMJSON, nil
 		case mediaJSON:
-			plain = true
+			return mediaJSON, nil
 		}
-	}
-	if plain {
-		return mediaJSON, nil
 	}
 	return "", refuse(http.StatusNotAcceptable,
 		"search results are %s; the request accepts %q", mediaDICOMJSON, accept)

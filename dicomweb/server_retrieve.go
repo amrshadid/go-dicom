@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,7 +112,8 @@ type wanted struct {
 	bare bool
 }
 
-// wantedOf reads what a retrieve request accepts (PS3.18 8.7.3.5).
+// wantsOf reads what a retrieve request accepts (PS3.18 8.7.3.5), in its
+// order of preference (acceptList).
 //
 // multipart/related; type="application/dicom" is the standard's form, with a
 // transfer-syntax parameter, or without one for Explicit VR Little Endian.
@@ -120,45 +121,34 @@ type wanted struct {
 // as it is stored: it did not ask for a syntax, and the stored file is the
 // answer that changes nothing. application/dicom on its own asks for the
 // file with no multipart around it.
-func wantedOf(r *http.Request) (wanted, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
+func wantsOf(r *http.Request) ([]wanted, *requestError) {
+	accept := acceptText(r)
 	if strings.TrimSpace(accept) == "" {
-		return wanted{transferSyntax: anyTransferSyntax}, nil
+		return []wanted{{transferSyntax: anyTransferSyntax}}, nil
 	}
-
-	var fallback *wanted
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		syntax := parameters["transfer-syntax"]
-		switch {
-		case media == "multipart/related" && strings.EqualFold(parameters["type"], mediaDICOM):
+	var wants []wanted
+	for _, entry := range acceptList(r) {
+		syntax := entry.params["transfer-syntax"]
+		switch media := entry.media; {
+		case media == "multipart/related" && strings.EqualFold(entry.params["type"], mediaDICOM):
 			if syntax == "" {
 				syntax = explicitVRLittleEndian
 			}
-			return wanted{transferSyntax: syntax}, nil
+			wants = append(wants, wanted{transferSyntax: syntax})
 		case media == mediaDICOM:
 			if syntax == "" {
 				syntax = anyTransferSyntax
 			}
-			return wanted{transferSyntax: syntax, bare: true}, nil
-		case media == "*/*" || media == "multipart/*" || (media == "multipart/related" && parameters["type"] == ""):
-			fallback = &wanted{transferSyntax: anyTransferSyntax}
+			wants = append(wants, wanted{transferSyntax: syntax, bare: true})
+		case media == "*/*" || media == "multipart/*" || (media == "multipart/related" && entry.params["type"] == ""):
+			wants = append(wants, wanted{transferSyntax: anyTransferSyntax})
 		}
 	}
-	if fallback != nil {
-		return *fallback, nil
+	if len(wants) == 0 {
+		return nil, refuse(http.StatusNotAcceptable,
+			`instances are retrieved as multipart/related; type="%s"; the request accepts %q`, mediaDICOM, accept)
 	}
-	return wanted{}, refuse(http.StatusNotAcceptable,
-		`instances are retrieved as multipart/related; type="%s"; the request accepts %q`, mediaDICOM, accept)
+	return wants, nil
 }
 
 // maxMetaHeader bounds the File Meta Information read to learn a file's
@@ -206,15 +196,17 @@ func storedSyntax(file io.ReadSeeker) (syntax string, err error) {
 // which are the stored file when it is sent as it is.
 type part struct {
 	syntax string
-	body   io.Reader
-	close  func()
+	// bare is set when the form chosen is the file alone, application/dicom.
+	bare  bool
+	body  io.Reader
+	close func()
 }
 
 // open prepares an instance for a request, in the form ChooseInstances
 // picks: the stored file, or the file transcoded losslessly. It reports
 // no part and the reason, a refusal of status 406, for an instance the
-// request does not accept: one that cannot be given in the syntax asked for.
-func (s *Server) open(r *http.Request, uid string, want wanted) (*part, *requestError, error) {
+// request does not accept: one that cannot be given in any form it asks for.
+func (s *Server) open(r *http.Request, uid string, wants []wanted) (*part, *requestError, error) {
 	file, err := s.backend.Open(r.Context(), uid)
 	if err != nil {
 		return nil, nil, err
@@ -224,43 +216,64 @@ func (s *Server) open(r *http.Request, uid string, want wanted) (*part, *request
 		_ = file.Close()
 		return nil, nil, fmt.Errorf("%s: %w", uid, err)
 	}
-	// Whether the pixels are lossy is known once the file is read, which is
-	// only done to transcode it; transcodeInstance asks again then.
-	form, err := chooseInstance(want, syntax, false)
-	if err != nil {
-		_ = file.Close()
-		var refused *requestError
-		if errors.As(err, &refused) {
-			return nil, refused, nil
+	// The first form the request ranks that this instance can be given in
+	// (PS3.18 8.7.3.5): parts of one response may differ in syntax, each
+	// saying its own. Whether the pixels are lossy is known once the file
+	// is read, which is only done to transcode it; transcodeInstance asks
+	// again then.
+	var why *requestError
+	var data []byte
+	for _, want := range wants {
+		form, err := chooseInstance(want, syntax, false)
+		if err != nil {
+			var refused *requestError
+			if !errors.As(err, &refused) {
+				_ = file.Close()
+				return nil, nil, err
+			}
+			why = refused
+			continue
 		}
-		return nil, nil, err
+		if !form.Transcode {
+			return &part{syntax: syntax, bare: form.Bare, body: file, close: func() { _ = file.Close() }}, nil, nil
+		}
+		if data == nil {
+			if data, err = io.ReadAll(file); err != nil {
+				_ = file.Close()
+				return nil, nil, fmt.Errorf("%s: %w", uid, err)
+			}
+		}
+		out, err := transcodeInstance(bytes.NewReader(data), form.Syntax)
+		var notThis errNotThisInstance
+		if errors.As(err, &notThis) {
+			why = notThis.requestError
+			continue
+		}
+		_ = file.Close()
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", uid, err)
+		}
+		return &part{syntax: form.Syntax, bare: form.Bare, body: bytes.NewReader(out), close: func() {}}, nil, nil
 	}
-	if !form.Transcode {
-		return &part{syntax: syntax, body: file, close: func() { _ = file.Close() }}, nil, nil
-	}
-	defer func() { _ = file.Close() }()
-	data, err := transcodeInstance(file, form.Syntax)
-	var notThis errNotThisInstance
-	if errors.As(err, &notThis) {
-		return nil, notThis.requestError, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", uid, err)
-	}
-	return &part{syntax: form.Syntax, body: bytes.NewReader(data), close: func() {}}, nil, nil
+	_ = file.Close()
+	return nil, why, nil
 }
 
 // retrieve answers a request for instances.
 func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
-	want, refused := wantedOf(r)
+	wants, refused := wantsOf(r)
 	if refused != nil {
 		s.fail(w, refused)
 		return
 	}
-	if want.bare && target.instance == "" {
-		s.fail(w, refuse(http.StatusNotAcceptable,
-			`several instances are retrieved as multipart/related; type="%s"`, mediaDICOM))
-		return
+	if target.instance == "" {
+		// The file alone is for one instance.
+		wants = slices.DeleteFunc(wants, func(w wanted) bool { return w.bare })
+		if len(wants) == 0 {
+			s.fail(w, refuse(http.StatusNotAcceptable,
+				`several instances are retrieved as multipart/related; type="%s"`, mediaDICOM))
+			return
+		}
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, target.instance)
 	if err != nil {
@@ -278,7 +291,7 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 	var first *part
 	var why *requestError
 	for first == nil && len(uids) > 0 {
-		prepared, refused, err := s.open(r, uids[0], want)
+		prepared, refused, err := s.open(r, uids[0], wants)
 		uids = uids[1:]
 		if err != nil {
 			s.fail(w, err)
@@ -297,11 +310,12 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 			return
 		}
 		s.fail(w, refuse(http.StatusNotAcceptable,
-			"none of the instances can be sent in transfer syntax %s; the last refused: %s", want.transferSyntax, why.message))
+			"none of the instances can be sent in a form the request accepts (%q); the last refused: %s",
+			acceptText(r), why.message))
 		return
 	}
 
-	if want.bare {
+	if first.bare {
 		defer first.close()
 		w.Header().Set("Content-Type", mediaDICOM+"; transfer-syntax="+first.syntax)
 		w.WriteHeader(http.StatusOK)
@@ -337,7 +351,7 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	send(first)
 	for _, uid := range uids {
-		prepared, refused, err := s.open(r, uid, want)
+		prepared, refused, err := s.open(r, uid, wants)
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
