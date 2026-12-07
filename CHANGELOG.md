@@ -236,6 +236,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PKCS#1 v1.5 by default or OAEP; `Cipher`: AES-128-CBC by default or
   AES-256-CBC) in Encrypted Attributes Sequence (0400,0500). `Reidentify`
   restores them; `ErrNoEncryptedAttributes`.
+- Clean Graphics (PS3.15 E.3.3): `Anonymizer.CleanOverlay(ds, group,
+  regions...)` fills regions of an overlay and keeps it;
+  `Config.OverlayDetector` searches the overlays no one cleaned;
+  `ErrNoOverlay`.
 - `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
   whether it has a length index (`LengthIndex`), `InJP2` and `End`;
   `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
@@ -250,6 +254,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
+- Clean Graphics keeps Graphic Annotation Sequence, with its Unformatted
+  Text Values cleaned (`CLEANED` by default) and its geometry kept, where
+  it was emptied; Curve Data is removed; an overlay is kept, with its
+  Comments cleaned, only after `CleanOverlay` or the overlay detector, and
+  removed otherwise, as before. `Explain` reports C with `ActionClean` for
+  Graphic Annotation Sequence, Overlay Data and Overlay Comments under it.
 - C is carried out by the attribute's VR and never removes or empties: an
   AE title Retain Device Identity cleans is `DEIDENTIFIED` (was `CLEANED`),
   or a keyed pseudonym when `Pseudonyms.Key` is set; under Clean

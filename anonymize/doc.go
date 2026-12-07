@@ -48,9 +48,11 @@
 //   - CleanDescriptors, CleanStructuredContent and CleanGraphics keep
 //     descriptive text, the content tree of a structured report, and
 //     graphics, cleaned. Descriptive text is cleaned by the [TextCleaner]
-//     of [Config.TextCleaner] (see Cleaned text below), and graphics are
-//     removed as the Basic Profile says, which the option permits; remove
-//     burned-in text with [Anonymizer.CleanPixelData].
+//     of [Config.TextCleaner] (see Cleaned text below). Graphic annotation
+//     keeps its geometry and has its text cleaned; an overlay is kept only
+//     once [Anonymizer.CleanOverlay] or [Config.OverlayDetector] has looked
+//     at it, and removed otherwise; curves are removed. Remove burned-in
+//     text with [Anonymizer.CleanPixelData].
 //
 // Where an option's code differs from the Basic Profile's, the option wins,
 // and a custom action wins over both. [Anonymizer.Explain] says what is

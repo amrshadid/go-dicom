@@ -957,7 +957,7 @@ The `anonymize` package supports multiple de-identification profiles per DICOM P
 
 - **Basic Profile** - Standard tag removal/replacement
 - **Clean Descriptors** - Remove text descriptions
-- **Clean Graphics** - Remove overlays and graphic annotations held as attributes
+- **Clean Graphics** - Clean annotation text, keep overlays you cleaned (or a detector searched), remove the rest
 - **Retain Long Full Dates** - Keep dates for longitudinal studies
 - **Retain Long Modified Dates** - Move each patient's dates by a keyed shift, keeping intervals
 - **Retain Patient Characteristics** - Keep age, sex, size, weight

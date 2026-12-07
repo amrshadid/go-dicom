@@ -146,7 +146,7 @@ a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
 | Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified`, with `Config.Dates` | `retain-dates-modified` | moves the dates of its column by one shift per patient (see [Shifted dates](#shifted-dates)) |
 | Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes go to the text cleaner, other C rows get the dummy; its 9 sequences are kept and their items de-identified |
 | Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps and walks Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences; Text Value is emptied, other content item values follow their own rows |
-| Clean Graphics | `CleanGraphics` | `clean-graphics` | records the option (113103); its C rows take the Basic Profile's action |
+| Clean Graphics | `CleanGraphics` | `clean-graphics` | keeps Graphic Annotation Sequence with its text through the text cleaner and its geometry as it was; keeps an overlay you cleaned with `CleanOverlay` or a detector looked at, removes the others; removes curves (see [Graphics and overlays](#graphics-and-overlays)) |
 
 On the command line the options go in one list: `-profile
 retain-uids,retain-device-identity,retain-dates`.
@@ -201,7 +201,30 @@ YYYYMMDD, YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY and DD.MM.YYYY.
 > It keeps a name misspelled, abbreviated to initials or written in another
 > script, a two-digit year, and anything about a person the file does not
 > otherwise name. Use it where the text is worth that risk, and look at
-> what it keeps. Clean Graphics does not yet remove graphic annotation.
+> what it keeps.
+
+### Graphics and overlays
+
+Under Clean Graphics the annotation of a presentation state stays: each
+Text Object's Unformatted Text Value goes to the text cleaner, and the
+graphic objects are kept as they are. An overlay is kept only once someone,
+or something, has looked at it:
+
+```go
+// Regions in the overlay's own rows and columns, filled with zero bits in
+// every frame; no regions says it holds nothing to remove.
+err := a.CleanOverlay(ds, 0x6000, dataset.PixelRegion{X: 0, Y: 0, Width: 200, Height: 40})
+err = a.Anonymize(ds)
+```
+
+With `Config.OverlayDetector` (such as `NewTextDetector()`), an overlay not
+cleaned by hand is searched for lettering and what is found filled; as with
+pixels, that is recorded as automatic and unverified, the Clean Graphics
+code is not recorded, and an overlay where the detector finds more than a
+quarter of the plane is removed. Every other overlay group is removed, an
+overlay held in the pixels' unused bits is cleared, and curves are removed.
+Overlay Comments, Description and Label of a kept overlay go to the text
+cleaner.
 
 ## Shifted dates
 
@@ -567,8 +590,10 @@ What is **not** removed:
 
 Also:
 
-- **Clean Graphics leaves graphic annotation in place** for now (see
-  [Cleaned text](#cleaned-text)).
+- **`CleanOverlay` runs before `Anonymize`**, on the same data set: the
+  mark it leaves does not follow a `Clone`. `Explain` cannot see the data
+  set, so it reports Overlay Data as C even where an overlay no one cleaned
+  will be removed.
 - **Custom actions and templates win over the options**, so a template built
   from `BasicProfileTemplate()` given to a Retain UIDs anonymizer removes the
   UIDs again.
