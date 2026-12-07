@@ -2,10 +2,10 @@ package fileset
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -443,15 +443,16 @@ func recordItemPositions(data []byte) ([]int64, error) {
 // together.
 const ExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
 
-// encodeDICOMDIR writes the file.
+// encodeDICOMDIR writes the file through filewriter.Write, as any data set is
+// written: the offsets are UL values already in the records, so the layout is
+// the writer's and nothing here encodes an element of its own. The records
+// are written as the items of the Directory Record Sequence, in tag order
+// (PS3.5 7.1), and the DICOMDIR's own elements are those of the File-set
+// (PS3.10 8.4, PS3.3 F.3.2.1).
 func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error) {
-	items := make([]*filewriter.SequenceItem, 0, len(flat))
+	items := make([]sequence.Item, 0, len(flat))
 	for _, rec := range flat {
-		item, err := recordToWriterItem(rec.Dataset)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
+		items = append(items, rec.Dataset)
 	}
 
 	var rootFirst, rootLast uint32
@@ -467,120 +468,40 @@ func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error)
 		}
 	}
 
-	out := &seekableBuffer{}
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-
 	sopInstance := opts.SOPInstanceUID
 	if sopInstance == "" {
 		sopInstance = generateDICOMDIRInstanceUID()
 	}
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    MediaStorageDirectoryStorageUID,
-		MediaStorageSOPInstanceUID: sopInstance,
-		TransferSyntaxUID:          ExplicitVRLittleEndianUID,
-	})
-
-	add := func(t tag.Tag, vr dataelem.VR, value []byte) error {
-		return w.AddDataElement(&filewriter.DataElement{
-			Tag: t, VR: string(vr), Value: value, Length: uint32(len(value)),
-		})
-	}
-
 	fileSetID := opts.FileSetID
 	if len(fileSetID) > 16 {
 		fileSetID = fileSetID[:16] // CS, 16 characters at most
 	}
-	if err := add(tagFileSetID, dataelem.CS, []byte(evenLength(fileSetID))); err != nil {
-		return nil, err
+
+	ds := dataset.NewDataset()
+	for _, e := range []*dataelem.DataElement{
+		dataelem.NewDataElement(tagFileSetID, dataelem.CS, []byte(evenLength(fileSetID))),
+		dataelem.NewDataElement(tagRootFirstRecordOffset, dataelem.UL, uint32Bytes(rootFirst)),
+		dataelem.NewDataElement(tagRootLastRecordOffset, dataelem.UL, uint32Bytes(rootLast)),
+		// File-set Consistency Flag: 0 means no known inconsistency.
+		dataelem.NewDataElement(tag.New(0x0004, 0x1212), dataelem.US, []byte{0x00, 0x00}),
+		dataelem.NewDataElement(tagDirectoryRecordSequence, dataelem.SQ, sequence.NewFromItems(items...)),
+	} {
+		if err := ds.Add(e); err != nil {
+			return nil, err
+		}
 	}
-	if err := add(tagRootFirstRecordOffset, dataelem.UL, uint32Bytes(rootFirst)); err != nil {
-		return nil, err
+
+	var out bytes.Buffer
+	meta := &filewriter.FileMetaInfo{
+		MediaStorageSOPClassUID:    MediaStorageDirectoryStorageUID,
+		MediaStorageSOPInstanceUID: sopInstance,
+		TransferSyntaxUID:          ExplicitVRLittleEndianUID,
 	}
-	if err := add(tagRootLastRecordOffset, dataelem.UL, uint32Bytes(rootLast)); err != nil {
-		return nil, err
-	}
-	// File-set Consistency Flag: 0 means no known inconsistency.
-	if err := add(tag.New(0x0004, 0x1212), dataelem.US, []byte{0x00, 0x00}); err != nil {
-		return nil, err
-	}
-	if err := w.AddDataElement(&filewriter.DataElement{
-		Tag: tagDirectoryRecordSequence, VR: string(dataelem.SQ), Items: items,
-	}); err != nil {
-		return nil, err
-	}
-	if err := w.Write(); err != nil {
+	if err := filewriter.Write(context.Background(), &out, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return nil, fmt.Errorf("fileset: writing the DICOMDIR: %w", err)
 	}
 	return out.Bytes(), nil
 }
-
-// recordToWriterItem converts a record's data set into the writer's form,
-// keeping the elements in ascending tag order as PS3.5 7.1 requires.
-func recordToWriterItem(ds *dataset.Dataset) (*filewriter.SequenceItem, error) {
-	elems := ds.GetAll()
-	converted := make([]*filewriter.DataElement, 0, len(elems))
-	for _, elem := range elems {
-		t, ok := elem.Tag()
-		if !ok {
-			return nil, fmt.Errorf("fileset: a directory record element has an unreadable tag (%T)", elem)
-		}
-		if _, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
-			// A key such as Concept Name Code Sequence holds items, not bytes.
-			one := dataset.NewDataset()
-			_ = one.Add(elem)
-			converted = append(converted, filewriter.ElementsFromDataset(one)...)
-			continue
-		}
-		raw, _ := elem.Bytes()
-		converted = append(converted, &filewriter.DataElement{
-			Tag: t, VR: string(elem.GetVR()), Value: raw, Length: uint32(len(raw)),
-		})
-	}
-	sort.SliceStable(converted, func(i, j int) bool {
-		return uint32(converted[i].Tag) < uint32(converted[j].Tag)
-	})
-	return &filewriter.SequenceItem{Elements: converted}, nil
-}
-
-// seekableBuffer is an in-memory io.WriteSeeker, which the file writer needs so
-// it can go back and fill in the group lengths it could not know up front.
-type seekableBuffer struct {
-	data []byte
-	pos  int64
-}
-
-func (b *seekableBuffer) Write(p []byte) (int, error) {
-	end := b.pos + int64(len(p))
-	if end > int64(len(b.data)) {
-		grown := make([]byte, end)
-		copy(grown, b.data)
-		b.data = grown
-	}
-	copy(b.data[b.pos:], p)
-	b.pos = end
-	return len(p), nil
-}
-
-func (b *seekableBuffer) Seek(offset int64, whence int) (int64, error) {
-	var next int64
-	switch whence {
-	case io.SeekStart:
-		next = offset
-	case io.SeekCurrent:
-		next = b.pos + offset
-	case io.SeekEnd:
-		next = int64(len(b.data)) + offset
-	default:
-		return 0, fmt.Errorf("fileset: unknown seek origin %d", whence)
-	}
-	if next < 0 {
-		return 0, fmt.Errorf("fileset: seek to %d, before the start", next)
-	}
-	b.pos = next
-	return next, nil
-}
-
-func (b *seekableBuffer) Bytes() []byte { return b.data }
 
 // generateDICOMDIRInstanceUID makes a SOP Instance UID for the index itself.
 //
