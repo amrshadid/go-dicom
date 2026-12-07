@@ -671,6 +671,11 @@ def normalized(sentence):
     # clause: a clause on each.
     s = re.sub(r"(?<=, and )([A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)) and ([A-Z][^()]*? \([0-9A-F]{4},[0-9A-F]{4}\)) "
                r"are (not present|absent)", r"\1 is \3 and \2 is \3", s)
+    # "the SOP Class UID of this instance is 1.2.840...": the attribute (PS3.3
+    # C.8.2.3, Single-Frame CT Series), with its tag, and the UID quoted as
+    # the other conditions on SOP Class UID have it.
+    s = re.sub(r"(?<=^Required if )the SOP Class UID of this instance is (\d+(?:\.\d+)+)(?=[ .,]|$)",
+               r'SOP Class UID (0008,0016) is "\1"', s)
     # "A is absent or not X": not X, which an absent attribute is not.
     s = re.sub(r"\) is absent or not (?=[A-Z0-9\"])", ") is not ", s)
     # "... and whose SOP Class UID (0008,0016) is one of the following: "1.2..." (CT Image Storage), ..."

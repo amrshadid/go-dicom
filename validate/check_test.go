@@ -147,8 +147,8 @@ func TestEachKindOfRule(t *testing.T) {
 	}
 }
 
-// What PS3.3 states in prose is reported as not checked, never passed: a
-// Conditional module's condition, and an absent Type 1C attribute's. A
+// What PS3.3 states in prose is reported as not checked, never passed: an
+// absent Type 1C or 2C attribute's condition, and a Conditional module's. A
 // condition about what only its module records, as Synchronization's "if
 // time synchronization was applied" and Contrast/Bolus's "if contrast media
 // was used in this image", is decided by the module's presence, and said
@@ -161,9 +161,15 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 			said = append(said, f.Module+"|"+f.Path+"|"+f.Rule+"|"+f.Message)
 		}
 	}
+	for _, f := range check(t, corpusFile(t, "rtplan.dcm")).Findings {
+		if f.Severity == validate.NotChecked {
+			said = append(said, f.Module+"|"+f.Path+"|"+f.Rule+"|"+f.Message)
+		}
+	}
 	all := strings.Join(said, "\n")
 	for _, want := range []string{
-		"Single-Frame CT Series||Usage C|absent; whether it is required was not checked: Required if the SOP Class UID of this instance",
+		"RT Brachy Application Setups||Usage C|absent; whether it is required was not checked: Required if exists and Number of Brachy",
+		"Patient|(0010,2293)|Type 2C|absent; whether it is required was not checked: Required if the Patient is a non-human organism",
 		"CT Image|(0028,1054)|Type 1C|absent; whether it is required was not checked: Required if the Rescale Type is not HU",
 	} {
 		if !strings.Contains(all, want) {
@@ -644,4 +650,22 @@ func TestPixelAspectRatioIsNotPresentBesideAPixelSpacing(t *testing.T) {
 		}
 		expect(t, check(t, ds), ratio, c.want, c.name)
 	}
+}
+
+// The Single-Frame CT Series module (PS3.3 C.8.2.3) is "Required if the SOP
+// Class UID of this instance is 1.2.840.10008.5.1.4.1.1.2.3 (CT Image
+// Storage - For Processing). May be present otherwise.", read as data, so
+// the module of a CT image is not reported as of a condition not checked.
+// Its Modality is also General Series', so the module is never absent; what
+// the condition adds for an image for processing is its own Type 1C
+// Presentation Intent Type, decided by the same class.
+func TestSingleFrameCTSeriesConditionIsRead(t *testing.T) {
+	module := "Single-Frame CT Series"
+	ds := corpusFile(t, "CT_small.dcm")
+	expect(t, check(t, ds), module, "", "a CT image")
+	expect(t, check(t, ds), "(0008,0068)", "", "a CT image, Presentation Intent Type")
+
+	put(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, []byte("1.2.840.10008.5.1.4.1.1.2.3"))
+	expect(t, check(t, ds), module, "", "a CT image for processing")
+	expect(t, check(t, ds), "(0008,0068)", "error Type 1C absent; the condition holds", "a CT image for processing")
 }

@@ -547,7 +547,7 @@ var iods = map[string]*IOD{
 		{"Clinical Trial Study", "C.7-4b", UserOption, "", nil},
 		{"General Series", "C.7-5a", Mandatory, "", nil},
 		{"Clinical Trial Series", "C.7-5b", UserOption, "", nil},
-		{"Single-Frame CT Series", "C.8.2.3-1", Conditional, "Required if the SOP Class UID of this instance is 1.2.840.10008.5.1.4.1.1.2.3 (CT Image Storage - For Processing). May be present otherwise.", nil},
+		{"Single-Frame CT Series", "C.8.2.3-1", Conditional, "Required if the SOP Class UID of this instance is 1.2.840.10008.5.1.4.1.1.2.3 (CT Image Storage - For Processing). May be present otherwise.", &Condition{Test: HasValue, Tag: 0x00080016, Values: []string{"1.2.840.10008.5.1.4.1.1.2.3"}, Otherwise: true}},
 		{"Frame of Reference", "C.7-6", Mandatory, "", nil},
 		{"Synchronization", "C.7-7", Conditional, "Required if time synchronization was applied.", nil},
 		{"General Equipment", "C.7-8", Mandatory, "", nil},
