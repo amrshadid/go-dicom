@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/hooks"
 	"github.com/amrshadid/go-dicom/internal/ctxcheck"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -89,24 +90,10 @@ func (dfw *DCMFileWriter) writeSequenceDelimiter() error {
 const undefinedLength uint32 = 0xFFFFFFFF
 
 // padValueForVR pads a value to even length using the VR's designated padding
-// character, as required by PS3.5 Section 7.1.1. Returns the input unchanged
-// when it is already even.
+// character, as required by PS3.5 Section 7.1.1. It is dataelem.PadToEven for a
+// VR held as a string, which is how the writer carries it.
 func padValueForVR(vr string, value []byte) []byte {
-	if len(value)%2 == 0 {
-		return value
-	}
-
-	pad := byte(0x00)
-	if info := dataelem.GetVRInfo(dataelem.VR(vr)); info != nil {
-		pad = info.PadValue
-	}
-
-	// Copy rather than append in place: the input may alias a caller's buffer,
-	// which must not be mutated by writing.
-	padded := make([]byte, len(value)+1)
-	copy(padded, value)
-	padded[len(value)] = pad
-	return padded
+	return dataelem.PadToEven(dataelem.VR(vr), value)
 }
 
 // padMetaValue pads a file meta value to even length as DICOM requires:
@@ -1235,14 +1222,9 @@ func ConvertDataElementToRaw(elem *DataElement) (*hooks.RawDataElement, error) {
 	return raw, nil
 }
 
-func isShortVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
-		return false
-	default:
-		return true
-	}
-}
+// isShortVR reports whether an explicit VR has a 2-byte length (PS3.5 7.1.2);
+// internal/vr holds the list of those that have the long form.
+func isShortVR(v string) bool { return !vrfacts.HasLongLength(v) }
 
 // WriteDICOMFile writes a complete DICOM file.
 type DICOMFileWriter struct {

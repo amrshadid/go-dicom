@@ -32,17 +32,14 @@ func DetectFromTransferSyntax(ts uid.UID) (filebase.ByteOrder, error) {
 		return filebase.LittleEndian, fmt.Errorf("unknown transfer syntax: %s", uidStr)
 	}
 
-	// Explicit VR Little Endian
-	if uidStr == "1.2.840.10008.1.2.1" {
-		return filebase.LittleEndian, nil
-	}
-
-	// Explicit VR Big Endian
-	if uidStr == "1.2.840.10008.1.2.2" {
+	// Explicit VR Big Endian (retired, PS3.5 A.3) is the one transfer syntax
+	// with the other byte order.
+	if ts == uid.BigEndianTransferSyntax() {
 		return filebase.BigEndian, nil
 	}
 
-	// All others (implicit, compressed) use little-endian
+	// All others (implicit, explicit little endian, compressed) use
+	// little-endian
 	return filebase.LittleEndian, nil
 }
 

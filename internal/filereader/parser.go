@@ -1047,10 +1047,6 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 // be read when bulk data is skipped. Such a value is often a line of text.
 const UnknownVRBulkLength = 1024
 
-// binaryVRs are the VRs whose values are bytes, words and floats in bulk,
-// never text or a few numbers.
-var binaryVRs = map[string]bool{"OB": true, "OD": true, "OF": true, "OL": true, "OV": true, "OW": true, "UN": true}
-
 // isBulk reports whether an element's value is left unread under the options
 // the file is being read with.
 func (dfr *Reader) isBulk(element *DataElementValue) bool {
@@ -1069,8 +1065,8 @@ func (dfr *Reader) isBulk(element *DataElementValue) bool {
 	// An implicit VR file has the dictionary's VR, which may offer a choice,
 	// "OB or OW". It is bulk when every choice is binary: "US or OW" may
 	// yet be a short list of numbers.
-	for _, vr := range vr.Choices(element.VR) {
-		if !binaryVRs[vr] {
+	for _, choice := range vr.Choices(element.VR) {
+		if !vr.IsBinary(choice) {
 			return false
 		}
 	}
@@ -1661,17 +1657,10 @@ func (dfr *Reader) GetFileMetaInfo() *FileMetaInfo {
 	return dfr.fileMetaInfo
 }
 
-// isShortVR checks if a VR uses short format (2-byte length instead of 4-byte).
-// Short format VRs have a 2-byte reserved field and 2-byte length.
-// Long format VRs (OB, OD, OF, OL, OW, SQ, UC, UN, UR, UT) have 2-byte reserved and 4-byte length.
-func isShortVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
-		return false
-	default:
-		return true
-	}
-}
+// isShortVR checks if a VR uses short format (2-byte length instead of 4-byte
+// after the VR). The long format (reserved field and 4-byte length) is
+// vr.HasLongLength's list, PS3.5 7.1.2.
+func isShortVR(v string) bool { return !vr.HasLongLength(v) }
 
 // storeMetaValue stores a parsed meta information value into the appropriate FileMetaInfo field.
 // It handles the standard DICOM file meta information tags (Group 0002).
