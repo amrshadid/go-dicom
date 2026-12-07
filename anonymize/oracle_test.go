@@ -419,6 +419,14 @@ func sentinelVR(t tag.Tag) (string, error) {
 // the item can be checked.
 var innerPatientID = tag.New(0x0010, 0x0020)
 
+// cleanMayRemove names the rows whose C the check lets removal carry out.
+// Certified Timestamp (0400,0310) is C under the Retain Longitudinal
+// Temporal Information with Modified Dates Option, but it is a signed RFC
+// 3161 token over the data set as it was: a shifted token no longer
+// verifies, and the de-identifier cannot sign a new one. Removing it, the
+// Basic Profile's X, is the only safe way to clean it.
+var cleanMayRemove = map[tag.Tag]bool{tagCertifiedStamp: true}
+
 const innerPatientIDSentinel = "SENTINEL-INNER-ID"
 
 // sentinelBytes is the value the builder gives a tag of a VR. String values
@@ -433,6 +441,11 @@ func sentinelBytes(t tag.Tag, vr string) []byte {
 		return b
 	}
 	text := func(s string) []byte { return pad(s, ' ') }
+	if t == tagTimezoneOffset {
+		// An SH like the others, but its value must be an offset (PS3.3
+		// C.12.1.1.8) for a date option to have something to read.
+		return text("+0100")
+	}
 	switch vr {
 	case "AE":
 		return text("S" + id)
@@ -699,7 +712,7 @@ func checkSentinelOutput(out *dataset.Dataset, o oracleOptions) ([]rowMismatch, 
 			sentinel = valueText(sentinelBytes(e.Tag, vr))
 		}
 		got := classify(out, e.Tag, sentinel, isSeq)
-		if !acceptable(code, isSeq)[got] {
+		if !acceptable(code, isSeq)[got] && !(got == oracleRemoved && code == "C" && cleanMayRemove[e.Tag]) {
 			bad = append(bad, rowMismatch{e.Tag, e.Name, code, got, ""})
 			continue
 		}
@@ -858,15 +871,7 @@ func TestEveryCombinationAgainstTheEngine(t *testing.T) {
 	if !oracleStrict() {
 		t.Skip("set GODICOM_DEID_ORACLE_STRICT to check the engine against the oracle")
 	}
-	// Modified Dates needs a date shifter (D6); until then the engine refuses
-	// those combinations, and they are checked when it has one.
-	var combos []oracleOptions
-	for _, o := range allOracleOptions() {
-		if o.dates != datesModified {
-			combos = append(combos, o)
-		}
-	}
-	checkAllCombinations(t, engineUnderTest, combos)
+	checkAllCombinations(t, engineUnderTest, allOracleOptions())
 }
 
 // engineUnderTest runs the combinable engine for a set of options on a new

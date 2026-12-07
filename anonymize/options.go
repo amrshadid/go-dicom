@@ -21,9 +21,10 @@ const (
 	// kept as it is.
 	DatesFull
 	// DatesModified is the Retain Longitudinal Temporal Information with
-	// Modified Dates Option: the dates are kept, changed so that their
-	// intervals hold. It needs a way to shift them, which this version has
-	// not; [Anonymizer.Anonymize] refuses with [ErrNoDateShifter].
+	// Modified Dates Option: the dates are kept, every one of a data set
+	// moved by the same whole number of days, so that their intervals hold.
+	// The days come from the [DateShifter] in [Config.Dates]; without one
+	// [Anonymizer.Anonymize] refuses with [ErrNoDateShifter].
 	DatesModified
 )
 
@@ -185,22 +186,30 @@ type Config struct {
 	// The zero value selects none. A selected field needs a key of at least
 	// 16 bytes, or [New] refuses.
 	Pseudonyms Pseudonyms
+	// Dates gives the days the Retain Longitudinal Temporal Information
+	// with Modified Dates Option moves each data set's dates by:
+	// [KeyedDateShift] or [FixedDateShift]. It is needed when Options.Dates
+	// is [DatesModified], and refused with any other date option, where it
+	// would do nothing.
+	Dates DateShifter
 }
 
 // ErrNoDateShifter is returned by [Anonymizer.Anonymize] and
 // [Anonymizer.AnonymizeElement] when the Retain Longitudinal Temporal
-// Information with Modified Dates Option is selected: the option keeps
-// dates only once they are shifted, and this version has no way to shift
-// them. Nothing is changed. Keeping them unshifted would keep real dates,
-// and removing them would not be the option.
-var ErrNoDateShifter = errors.New("anonymize: the Retain Longitudinal Temporal Information with Modified Dates Option needs a date shifter, which is not available")
+// Information with Modified Dates Option is selected and no [DateShifter]
+// was given in [Config.Dates], as with [NewAnonymizer] and
+// [RetainLongModifiedDatesProfile]: the option keeps dates only once they
+// are shifted. Nothing is changed. Keeping them unshifted would keep real
+// dates, and removing them would not be the option.
+var ErrNoDateShifter = errors.New("anonymize: the Retain Longitudinal Temporal Information with Modified Dates Option needs a date shifter (Config.Dates)")
 
 // New returns an Anonymizer built from cfg. It is an error for cfg to name
-// a [DateOption] that is not one of the constants.
+// a [DateOption] that is not one of the constants, and to give a
+// [DateShifter] without [DatesModified], which would not use it.
 //
-// An Anonymizer whose options select [DatesModified] is built, so that
-// [Anonymizer.Explain] can say what it would do, but its Anonymize returns
-// [ErrNoDateShifter].
+// An Anonymizer whose options select [DatesModified] without a shifter is
+// built, so that [Anonymizer.Explain] can say what it would do, but its
+// Anonymize returns [ErrNoDateShifter].
 func New(cfg Config) (*Anonymizer, error) {
 	switch cfg.Options.Dates {
 	case DatesBasic, DatesFull, DatesModified:
@@ -212,6 +221,9 @@ func New(cfg Config) (*Anonymizer, error) {
 	}
 	pseudonyms := cfg.Pseudonyms
 	pseudonyms.Key = append([]byte(nil), pseudonyms.Key...)
+	if cfg.Dates != nil && cfg.Options.Dates != DatesModified {
+		return nil, errors.New("anonymize: a date shifter is given, but the Modified Dates Option (DatesModified) is not selected")
+	}
 	uids, uidMap := cfg.uidMapper()
 	return &Anonymizer{
 		pseudonyms:    pseudonyms,
@@ -219,6 +231,7 @@ func New(cfg Config) (*Anonymizer, error) {
 		customActions: make(map[tag.Tag]Action),
 		uids:          uids,
 		uidMap:        uidMap,
+		dates:         cfg.Dates,
 	}, nil
 }
 
@@ -282,8 +295,11 @@ type Decision struct {
 // sequences are kept and walked, and the Text Value of their content items,
 // which the table does not list, is emptied; the content item attributes
 // the table lists follow their rows. Under Clean Graphics the Basic
-// Profile's action is taken: the option allows removal. Modified Dates
-// refuses, with [ErrNoDateShifter].
+// Profile's action is taken: the option allows removal. Under Modified
+// Dates the dates are shifted by the [DateShifter]'s days, times and UTC
+// offsets are kept, and a value that cannot be shifted takes the Basic
+// Profile's action (see [KeyedDateShift] and the package documentation for
+// the manner of modification).
 //
 // A private tag is removed (the table's row for odd groups, X), unless a
 // custom action names it, or Retain Safe Private is selected: then it is kept when Table E.3.10-1
@@ -405,8 +421,9 @@ func (o Options) optionCode(row *ps315Row) (code string, col ProfileColumn, ok b
 func cleanAction(col ProfileColumn, t tag.Tag, basic Action) Action {
 	switch col {
 	case ColumnRetainLongitudinalModifiedDates:
-		// Not reached by Anonymize, which refuses the option without a date
-		// shifter (ErrNoDateShifter); Explain reports it as cleaning.
+		// The walk carries this C out by shifting the element's dates
+		// (isDateShift, shiftElement), which falls back on basic for a
+		// value that holds no date it can shift.
 		return ActionClean
 	case ColumnCleanGraphics:
 		// Graphic annotation, curves and overlays are removed or emptied as

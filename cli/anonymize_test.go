@@ -174,7 +174,12 @@ func TestAnonymizeProfile(t *testing.T) {
 		t.Errorf("an unknown profile gave %v, want an error listing the profiles", err)
 	}
 	for name := range anonymizeProfiles {
-		if err := runAnonymize("-profile", name, in, filepath.Join(dir, name+".dcm")); err != nil {
+		args := []string{"-profile", name}
+		if name == "retain-dates-modified" {
+			// The one option that needs more: a shift for the dates.
+			args = append(args, "-date-shift-fixed", "-7")
+		}
+		if err := runAnonymize(append(args, in, filepath.Join(dir, name+".dcm"))...); err != nil {
 			t.Errorf("-profile %s: %v", name, err)
 		}
 	}

@@ -45,9 +45,10 @@ const (
 	// Option.
 	RetainInstitutionIdentityProfile
 	// RetainLongModifiedDatesProfile adds the Retain Longitudinal Temporal
-	// Information with Modified Dates Option. It needs a date shifter, which
-	// this version has not: an Anonymizer built with it returns
-	// [ErrNoDateShifter] from Anonymize.
+	// Information with Modified Dates Option. It needs a [DateShifter], which
+	// a Profile cannot carry: an Anonymizer built with it by [NewAnonymizer]
+	// returns [ErrNoDateShifter] from Anonymize. Build one with [New] and
+	// [Config.Dates].
 	RetainLongModifiedDatesProfile
 )
 
@@ -87,6 +88,7 @@ type Anonymizer struct {
 	privateActions    map[safePrivateKey]Action // by creator, see SetPrivateAction
 	uids              UIDMapper                 // fixed when built
 	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
+	dates             DateShifter               // fixed when built; nil unless Modified Dates
 	mu                sync.RWMutex
 }
 
@@ -150,8 +152,14 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
+	// The shift is taken from the data set as it was given, before anything
+	// in it changes: the Patient ID it is keyed on is about to be emptied.
+	days := 0
 	if a.opts.Dates == DatesModified {
-		return ErrNoDateShifter
+		var err error
+		if days, err = a.dateShift(ds); err != nil {
+			return err
+		}
 	}
 	// Before the attributes, so that a refusal leaves the data set as it was.
 	a.mu.RLock()
@@ -165,7 +173,7 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if err := a.clearEmbeddedOverlays(ds); err != nil {
 		return err
 	}
-	if err := a.anonymizeDataset(ds, 0); err != nil {
+	if err := a.anonymizeDataset(ds, 0, days); err != nil {
 		return err
 	}
 	return a.recordMethod(ds)
@@ -185,7 +193,10 @@ const maxAnonymizeDepth = 64
 // attribute inside a sequence. Patient identifiers appear inside Request
 // Attributes Sequence and Referenced Image Sequence in ordinary files, and were
 // left untouched.
-func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
+//
+// days is the date shift of the Modified Dates Option, the same for every
+// item, so that a date inside a sequence keeps its interval to the others.
+func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth, days int) error {
 	if depth > maxAnonymizeDepth {
 		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
 	}
@@ -241,14 +252,14 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 					if !isDS {
 						continue
 					}
-					if err := a.anonymizeDataset(inner, depth+1); err != nil {
+					if err := a.anonymizeDataset(inner, depth+1, days); err != nil {
 						return err
 					}
 				}
 			}
 			continue
 		}
-		if err := a.AnonymizeElement(ds, t); err != nil {
+		if err := a.anonymizeElement(ds, t, days); err != nil {
 			return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
 		}
 	}
@@ -267,16 +278,39 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 
 // AnonymizeElement applies the appropriate de-identification action to a
 // single element identified by tag within the dataset.
+//
+// Under the Modified Dates Option it returns [ErrNoDateShifter] when no
+// [DateShifter] was given. A date it shifts is moved by the days the
+// shifter takes from ds as it is at the call; a keyed shift is keyed on
+// the Patient ID, so ds must still hold the original one. [Anonymizer.Anonymize]
+// takes the shift once, before it changes anything.
 func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
 	if a.opts.Dates == DatesModified {
-		return ErrNoDateShifter
+		if a.dates == nil {
+			return ErrNoDateShifter
+		}
+		if isDateShift(a.decide(t)) {
+			days, err := a.dateShift(ds)
+			if err != nil {
+				return err
+			}
+			return a.shiftElement(ds, t, days)
+		}
 	}
+	return a.applyAction(ds, t, a.getDefaultAction(t))
+}
 
-	action := a.getDefaultAction(t)
-	return a.applyAction(ds, t, action)
+// anonymizeElement is AnonymizeElement within a walk that has taken the
+// date shift, days, already.
+func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, days int) error {
+	d := a.decide(t)
+	if isDateShift(d) {
+		return a.shiftElement(ds, t, days)
+	}
+	return a.applyAction(ds, t, d.Action)
 }
 
 // getDefaultAction is the action the walk applies to a tag: see
