@@ -29,7 +29,33 @@ func stored16(t *testing.T, enh *dataset.Dataset, g, e uint16) (uint16, bool) {
 	return 0, false
 }
 
-// TestMonochrome1InvertsPixelPadding: Pixel Padding Value (0028,0120) and
+// TestMonochrome1Inverts32BitSamples: a MONOCHROME1 image of 32 bits
+// allocated is inverted sample by sample, each of four bytes, and not as
+// pairs of 16-bit halves.
+func TestMonochrome1Inverts32BitSamples(t *testing.T) {
+	var frames []*dataset.Dataset
+	for i := 1; i <= 2; i++ {
+		frames = append(frames, synth(t, image{class: multiframe.MR.ClassicSOPClass(), modality: "MR", photometric: "MONOCHROME1",
+			z: float64(i), number: i, stored: 20, allocated: 32, samples: []uint16{0, 1, 100, 4095, 65535, uint16(i)}}))
+	}
+	enh, err := multiframe.ToEnhanced(frames, multiframe.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := pixels(t, enh)
+	const top = 1<<20 - 1
+	want := []uint32{top, top - 1, top - 100, top - 4095, top - 65535, top - 1, top, top - 1, top - 100, top - 4095, top - 65535, top - 2}
+	if len(px) != 4*len(want) {
+		t.Fatalf("%d bytes of pixel data, want %d", len(px), 4*len(want))
+	}
+	for i, w := range want {
+		if got := uint32(px[4*i]) | uint32(px[4*i+1])<<8 | uint32(px[4*i+2])<<16 | uint32(px[4*i+3])<<24; got != w {
+			t.Errorf("sample %d is %d, want %d", i, got, w)
+		}
+	}
+}
+
+// TestMonochrome1InvertsPixelPadding:Pixel Padding Value (0028,0120) and
 // Pixel Padding Range Limit (0028,0121) are values of the stored samples
 // (PS3.3 C.7.5.1.1.2), so when MONOCHROME1 samples are inverted they are
 // inverted with them, and still mark the padded samples. Each keeps its

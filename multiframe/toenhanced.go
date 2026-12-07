@@ -1,6 +1,7 @@
 package multiframe
 
 import (
+	"encoding/binary"
 	"fmt"
 	"sort"
 	"strconv"
@@ -986,7 +987,9 @@ func (c *enhancer) pixels() error {
 		}
 		b = b[:info.BytesPerFrame]
 		if c.invert {
-			b = invertSamples(b, info.BitsAllocated, c.bits, c.signed)
+			if b, err = invertSamples(b, info.BitsAllocated, c.bits, c.signed); err != nil {
+				return fmt.Errorf("multiframe: image %d: %w", i+1, err)
+			}
 		}
 		all = append(all, b...)
 	}
@@ -1002,8 +1005,10 @@ func (c *enhancer) pixels() error {
 
 // invertSamples turns MONOCHROME1 samples into MONOCHROME2 ones: the stored
 // value v becomes (2^bitsStored - 1) - v, or -1 - v for two's complement samples,
-// as lossless as PS3.3 A.70.3.1 asks.
-func invertSamples(b []byte, allocated, stored int, signed bool) []byte {
+// as lossless as PS3.3 A.70.3.1 asks. A sample is one, two or four bytes, as
+// Bits Allocated says; any other allocation is refused rather than inverted
+// in pieces that are not samples.
+func invertSamples(b []byte, allocated, stored int, signed bool) ([]byte, error) {
 	out := make([]byte, len(b))
 	mask := uint32(1)<<uint(stored) - 1
 	switch allocated {
@@ -1011,14 +1016,19 @@ func invertSamples(b []byte, allocated, stored int, signed bool) []byte {
 		for i, v := range b {
 			out[i] = byte(invertValue(uint32(v), mask, signed))
 		}
-	default:
+	case 16:
 		for i := 0; i+1 < len(b); i += 2 {
-			v := uint32(b[i]) | uint32(b[i+1])<<8
-			v = invertValue(v, mask, signed)
-			out[i], out[i+1] = byte(v), byte(v>>8)
+			v := binary.LittleEndian.Uint16(b[i:])
+			binary.LittleEndian.PutUint16(out[i:], uint16(invertValue(uint32(v), mask, signed)))
 		}
+	case 32:
+		for i := 0; i+3 < len(b); i += 4 {
+			binary.LittleEndian.PutUint32(out[i:], invertValue(binary.LittleEndian.Uint32(b[i:]), mask, signed))
+		}
+	default:
+		return nil, fmt.Errorf("MONOCHROME1 samples of %d bits allocated cannot be inverted; 8, 16 and 32 can", allocated)
 	}
-	return out
+	return out, nil
 }
 
 func invertValue(v, mask uint32, signed bool) uint32 {
