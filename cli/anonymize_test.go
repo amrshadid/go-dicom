@@ -180,6 +180,53 @@ func TestAnonymizeProfile(t *testing.T) {
 	}
 }
 
+// TestAnonymizeProfileList proves -profile takes several options separated
+// by commas and applies all of them: Retain UIDs keeps the Study Instance
+// UID and Retain Institution Identity the Institution Name, while the
+// patient's name still goes. A list with an unknown name is refused.
+func TestAnonymizeProfileList(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.dcm")
+	writePatientInstance(t, in, "1.2.826.0.1.3680043.10.511.9.1")
+	// Add an Institution Name to the instance.
+	_, ds := readAnonymized(t, in)
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0080), dataelem.LO, "St Mary's Hospital")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDICOMFile(in, "1.2.840.10008.5.1.4.1.1.2", "1.2.826.0.1.3680043.10.511.9.1", ds); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		profile         string
+		keepStudy, keep bool
+	}{
+		{"retain-uids, retain-institution-identity", true, true},
+		{"retain-institution-identity", false, true},
+		{"basic", false, false},
+	} {
+		out := filepath.Join(dir, strings.NewReplacer(",", "_", " ", "").Replace(c.profile)+".dcm")
+		if err := runAnonymize("-profile", c.profile, in, out); err != nil {
+			t.Fatalf("-profile %q: %v", c.profile, err)
+		}
+		_, got := readAnonymized(t, out)
+		if (text(got, tagStudyUID) == testStudyUID) != c.keepStudy {
+			t.Errorf("-profile %q: Study Instance UID %q, kept should be %v", c.profile, text(got, tagStudyUID), c.keepStudy)
+		}
+		if (text(got, tag.New(0x0008, 0x0080)) == "St Mary's Hospital") != c.keep {
+			t.Errorf("-profile %q: Institution Name %q, kept should be %v", c.profile, text(got, tag.New(0x0008, 0x0080)), c.keep)
+		}
+		if name := text(got, tagPatientName); name != "" {
+			t.Errorf("-profile %q kept Patient's Name %q", c.profile, name)
+		}
+	}
+
+	err := runAnonymize("-profile", "retain-uids,everything", in, filepath.Join(dir, "other.dcm"))
+	if err == nil || !strings.Contains(err.Error(), `"everything"`) {
+		t.Errorf("a list with an unknown name gave %v, want it refused by name", err)
+	}
+}
+
 // TestAnonymizeUIDMap: the mapping is the link back to the patient, so it is
 // written only when asked for.
 func TestAnonymizeUIDMap(t *testing.T) {

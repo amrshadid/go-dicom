@@ -44,6 +44,34 @@ var anonymizeProfiles = map[string]anonymize.Profile{
 	"retain-device-identity":         anonymize.RetainDeviceIdentProfile,
 	"retain-uids":                    anonymize.RetainUIDsProfile,
 	"retain-safe-private":            anonymize.RetainSafePrivateProfile,
+	"retain-institution-identity":    anonymize.RetainInstitutionIdentityProfile,
+	"retain-dates-full":              anonymize.RetainLongFullDatesProfile,
+}
+
+// anonymizeOptions reads -profile: one name, or several separated by commas,
+// each adding its option to those of the others.
+func anonymizeOptions(list string) (anonymize.Options, error) {
+	var o anonymize.Options
+	for _, name := range strings.Split(list, ",") {
+		name = strings.TrimSpace(name)
+		p, ok := anonymizeProfiles[name]
+		if !ok {
+			return o, fmt.Errorf("unknown profile %q; the profiles are %s", name, profileNames())
+		}
+		one := p.Options()
+		if one.Dates != anonymize.DatesBasic {
+			o.Dates = one.Dates
+		}
+		o.RetainSafePrivate = o.RetainSafePrivate || one.RetainSafePrivate
+		o.RetainUIDs = o.RetainUIDs || one.RetainUIDs
+		o.RetainDeviceIdentity = o.RetainDeviceIdentity || one.RetainDeviceIdentity
+		o.RetainInstitutionIdentity = o.RetainInstitutionIdentity || one.RetainInstitutionIdentity
+		o.RetainPatientCharacteristics = o.RetainPatientCharacteristics || one.RetainPatientCharacteristics
+		o.CleanDescriptors = o.CleanDescriptors || one.CleanDescriptors
+		o.CleanStructuredContent = o.CleanStructuredContent || one.CleanStructuredContent
+		o.CleanGraphics = o.CleanGraphics || one.CleanGraphics
+	}
+	return o, nil
 }
 
 func profileNames() string {
@@ -100,9 +128,9 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 	if len(positional) != 2 {
 		return fmt.Errorf("anonymize: expected an input and an output\nRun 'go-dicom anonymize -h' for usage")
 	}
-	profile, ok := anonymizeProfiles[ac.profile]
-	if !ok {
-		return fmt.Errorf("anonymize: unknown profile %q; the profiles are %s", ac.profile, profileNames())
+	options, err := anonymizeOptions(ac.profile)
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
 	}
 
 	input, output := positional[0], positional[1]
@@ -113,7 +141,10 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 
 	// One Anonymizer for the whole run: its UID mapping is what keeps the
 	// instances of a study in one study once their UIDs are replaced.
-	anonymizer := anonymize.NewAnonymizer(profile)
+	anonymizer, err := anonymize.New(anonymize.Config{Options: options})
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
 
 	var done, skipped, failed int
 	if info.IsDir() {
@@ -416,12 +447,15 @@ USAGE:
   changed.
 
 OPTIONS:
-  -profile <name>    The PS3.15 Annex E option applied on top of the Basic
-                     Profile (default: basic):
+  -profile <names>   The PS3.15 Annex E options applied on top of the Basic
+                     Profile, one name or several separated by commas
+                     (default: basic):
                        basic, clean-descriptors, clean-graphics,
-                       clean-structured-content, retain-dates,
-                       retain-patient-characteristics, retain-device-identity,
+                       clean-structured-content, retain-dates (or
+                       retain-dates-full), retain-patient-characteristics,
+                       retain-device-identity, retain-institution-identity,
                        retain-uids, retain-safe-private
+                     Each option applies its whole column of Table E.1-1.
   -uid-map <file>    Write the original-to-new UID mapping as JSON. It links
                      the output back to the patient: keep it apart from the
                      output, or do not write it.
