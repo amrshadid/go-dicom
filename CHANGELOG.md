@@ -235,7 +235,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encrypted as CMS EnvelopedData for each certificate (`KeyTransport`:
   PKCS#1 v1.5 by default or OAEP; `Cipher`: AES-128-CBC by default or
   AES-256-CBC) in Encrypted Attributes Sequence (0400,0500). `Reidentify`
-  restores them; `ErrNoEncryptedAttributes`.
+  restores them, and `ReidentifyWithCertificates` for a key with several
+  certificates; `ErrNoEncryptedAttributes`. An element of group 0000, 0001
+  or 0002 in an item is never restored, and the data set keeps its own
+  Specific Character Set.
 - Clean Graphics (PS3.15 E.3.3): `Anonymizer.CleanOverlay(ds, group,
   regions...)` fills regions of an overlay and keeps it;
   `Config.OverlayDetector` searches the overlays no one cleaned;
@@ -269,6 +272,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-profile retain-dates-modified` shifts dates by a keyed shift from
   `-key-file` (`-date-shift min:max`, default `-3650:-365`;
   `-preserve-weekday`) or by `-date-shift-fixed N` days.
+
+- `tag.IsRepeatingGroup(group)`: whether a group is one a repeating-group
+  pattern such as (60xx,3000) stands for, xx00 to xx1E, even only (PS3.5
+  7.6); the dictionary, the anonymizer and the module checks ask it.
+- `uid.TransferSyntaxEncoding(ts)` gives a syntax's VR form and byte order,
+  from the new `ImplicitVR` and `BigEndian` of `uid.TransferSyntaxFacts`;
+  the file reader and writer both ask it. `dataset.SourceEncoding` has
+  `Encoding`, the uncompressed syntax whose encoding the data set was read
+  in.
 
 ### Changed
 - D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
@@ -472,6 +484,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Dataset.PrivateBlock` finds a creator written with or without padding,
   and writes a new creator padded to an even length.
 
+- A file whose meta names a transfer syntax PS3.6 does not define, a private
+  UID or one that is not a UID, is written in the encoding it was read in
+  (the reader finds it from the first element). The writer wrote Implicit VR
+  for what is not a UID and Explicit VR for an unknown UID, whatever the
+  data set was, with the elements Preserve keeps as read in the other
+  encoding.
+- An explicit VR element whose two VR bytes are letters but not a VR PS3.5
+  6.2 defines ("AA") is held as UN, as the writer writes it; `WrittenVR`
+  and `Original` keep the letters read. A known tag then takes its
+  dictionary VR as any UN does.
+- `filewriter` runs every PreSerialization hook of a group before it
+  writes the group, so that a group length is measured from what the hooks
+  return; each hook still runs once per element, and each PostSerialization
+  hook after its element is written.
+- `anonymize.Explain` of a private tag under Retain Safe Private says
+  `ActionKeep`, and `ActionClean` only under Clean Descriptors, where a text
+  value is now cleaned (see Fixed). `ExplainIn` reads the element's creator
+  and value and says which applies to it.
+
 ### Fixed
 - `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
   WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
@@ -569,6 +600,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Latin-1 file was written as "Hôpital" and two spaces in UTF-8.
 - `matching.MatchWildcard`'s documentation gives its worst case, O(pattern x
   value) steps.
+- Encapsulated Pixel Data inside an item, an Icon Image Sequence (0088,0200)
+  of a JPEG file above all, is written encapsulated; since 1.12.1 it was
+  written as a defined-length OB holding the fragments' bytes.
+- A group length is the length of the group as written: a PreSerialization
+  hook that dropped or changed an element left a group length describing
+  the group as given. Measuring it no longer reads a value that is not in
+  memory twice.
+- An element of group FFFE inside an item is written as the reader reads it,
+  a tag and a 4-byte length with no VR; read back, the VR written was taken
+  for its length.
+- An element read with undefined length whose value holds no items is
+  written with the length of what it holds; only a value of items is
+  written with undefined length (PS3.5 7.1.2, 7.5).
+- Papyrus 3 Implicit VR Little Endian (1.2.840.10008.1.20) is implicit: the
+  writer wrote such a file explicit under a meta naming an implicit syntax.
+- A data set whose encoding has to be sniffed, and whose first element reads
+  the same in both byte orders, such as (0000,0000), is read in the byte
+  order the next element shows; a big-endian file was read as little
+  endian.
+- The ISO_IR 192 declaration the reader adds for text it had to guess is
+  added only for text the data set keeps, not for an element a repeated tag
+  replaced.
+- A DT offset from UTC is valid from -1200 to +1400 (PS3.5 Table 6.2-1);
+  +1459 and -1259 passed.
+- `anonymize` under Clean Structured Content (PS3.15 E.3.4) decides every
+  value attribute a content item holds: a Text Value in an item with no
+  Value Type, or in a NUM, CODE, CONTAINER or PNAME item, was kept, a name
+  written there included. One the Value Type does not name is decided by
+  its own kind, as the value of an unlisted content item.
+- `anonymize` under Retain Safe Private with Clean Descriptors (PS3.15
+  E.3.10, E.3.5) passes a kept private text through the TextCleaner, as
+  `Explain` said it did; it was kept as it was.
+- `Anonymizer.AnonymizeFileMeta` gives Media Storage SOP Instance UID what
+  the decision for SOP Instance UID (0008,0018) makes of it, a custom
+  action or template included, so the two agree (PS3.10 7.1); it looked at
+  Retain UIDs alone.
 
 ## [1.12.1] - 2026-12-04
 

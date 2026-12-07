@@ -67,7 +67,7 @@ Re-identified 2 file(s), skipped 2
 | Flag | Meaning |
 |---|---|
 | `-key <file>` | The private key, a PEM file, as PKCS#8 (`PRIVATE KEY`) or PKCS#1 (`RSA PRIVATE KEY`), without a passphrase. |
-| `-cert <file>` | The certificate the key belongs to. Only the items encrypted for it are opened; without it each item is tried with the key. |
+| `-cert <file>` | The certificate the key belongs to. Only the items encrypted for it are opened. The file may hold several certificates; each that holds the key's public key is used and the others are left out. Without it each item is tried with the key, and one that does not open is passed over; an item encrypted for several recipients then needs `-cert`. |
 | `-h`, `-help` | Show the help. |
 
 The key file must be readable by its owner alone: on a system with Unix
@@ -80,7 +80,10 @@ permissions a file the group or others can read is refused, as
   more than once), the last is applied first and the first last, so that the
   attributes as they were before any de-identification win.
 - An item that is for the certificate and cannot be read is an error, and the
-  file is not written. Writing over the input is refused.
+  file is not written. Without `-cert`, a file where no item opens is skipped
+  with why each item did not. Writing over the input is refused.
+- Every value but the image's own Pixel Data is read into memory, the Pixel
+  Data of an icon inside a sequence included.
 - A file is written in the transfer syntax it was read in, and the values it
   holds that were not restored are written as the file had them.
 - Exit status is 0 when every file was written or skipped and 1 on any error.

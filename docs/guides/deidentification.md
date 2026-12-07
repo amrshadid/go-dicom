@@ -60,7 +60,10 @@ What `Anonymize` does, in order:
    Bits Stored, no Overlay Data) has that bit set to zero in every sample,
    also when the pixels are left in the file.
 4. **Removes every private element**, except those Retain Safe Private keeps
-   and those you keep with `SetPrivateAction` or `SetCustomAction`.
+   and those you keep with `SetPrivateAction` or `SetCustomAction`. Under
+   Clean Descriptors a text value Retain Safe Private keeps goes through the
+   text cleaner: the table says the attribute is safe to keep, not what a
+   site wrote in it.
 5. **Records the method**: Patient Identity Removed (0012,0062) YES,
    De-identification Method (0012,0063) and its code sequence (0012,0064).
 
@@ -148,7 +151,7 @@ a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
 | Retain Longitudinal Temporal Information, Full Dates | `Dates: DatesFull` | `retain-dates` | keeps the 169 dates and times of its column |
 | Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified`, with `Config.Dates` | `retain-dates-modified` | moves the dates of its column by one shift per patient (see [Shifted dates](#shifted-dates)) |
 | Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes go to the text cleaner, other C rows get the dummy; its 9 sequences are kept and their items de-identified |
-| Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences and decides each content item, at any depth, by its concept name and value type from Table E.3.4-1 (X removes the item and what is under it, D a dummy, K keeps, C cleans text or shifts dates); concepts the table does not list: CODE, NUM, CONTAINER and coordinates kept, TEXT through the text cleaner, PNAME a dummy, dates by the date option, UIDREF and references replaced. Without the option, Content Sequence keeps its tree with dummy values (Value and Relationship Types kept) |
+| Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences and decides each content item, at any depth, by its concept name and value type from Table E.3.4-1 (X removes the item and what is under it, D a dummy, K keeps, C cleans text or shifts dates); concepts the table does not list: CODE, NUM, CONTAINER and coordinates kept, TEXT through the text cleaner, PNAME a dummy, dates by the date option, UIDREF and references replaced. A value the item's Value Type does not name, a Text Value in a NUM or CODE item or in one with no Value Type, is decided by its own kind as an unlisted concept's would be. Without the option, Content Sequence keeps its tree with dummy values (Value and Relationship Types kept) |
 | Clean Graphics | `CleanGraphics` | `clean-graphics` | keeps Graphic Annotation Sequence with its text through the text cleaner and its geometry as it was; keeps an overlay you cleaned with `CleanOverlay` or a detector looked at, removes the others; removes curves (see [Graphics and overlays](#graphics-and-overlays)) |
 
 On the command line the options go in one list: `-profile
@@ -240,7 +243,9 @@ code is not recorded, and an overlay where the detector finds more than a
 quarter of the plane is removed. Every other overlay group is removed, an
 overlay held in the pixels' unused bits is cleared, and curves are removed.
 Overlay Comments, Description and Label of a kept overlay go to the text
-cleaner.
+cleaner. A kept overlay holds Overlay Rows x Overlay Columns x Number of
+Frames in Overlay bits; bytes of Overlay Data past them belong to no frame,
+nobody has looked at them, and they are dropped.
 
 ## Shifted dates
 
@@ -341,6 +346,19 @@ changed one, and leaves the Encrypted Attributes Sequence and the
 de-identification record in place. `ErrNoEncryptedAttributes` says the data
 set holds nothing for that certificate. Anyone with the key re-identifies
 every file made for it: keep it as you would the patient list.
+
+Without a certificate (`nil`), each item is tried with the key and one that
+does not open is passed over, so a file de-identified for two recipients in
+turn opens for either; an item encrypted for several recipients at once
+needs the certificate to pick the key's own. `ReidentifyWithCertificates`
+takes every certificate of the key, as a PEM file can hold several, and
+leaves out one whose public key is not the key's.
+
+What an item holds is not authenticated: whoever has a recipient's
+certificate can write one. `Reidentify` never restores an element of group
+0000, 0001 or 0002 from it, which is a command or file meta element and not
+an attribute of the data set, and the data set keeps its own Specific
+Character Set; the restored text is written in it where it can be.
 
 ## Override attributes
 

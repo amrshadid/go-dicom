@@ -269,8 +269,9 @@ redacted. `-key-transport pkcs1|oaep` (default `pkcs1`, as the standard says;
 > [!WARNING]
 > The output then holds the original data, in a form its recipients can open.
 > It is de-identified for everyone else, and for them it is not: send it to
-> the recipients only. Values of any size are read into memory (Pixel Data
-> still is not).
+> the recipients only. Values of any size are read into memory: every value
+> but the image's own Pixel Data, the Pixel Data of an icon inside a sequence
+> included.
 
 ### Overlays
 

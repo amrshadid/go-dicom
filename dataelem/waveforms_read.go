@@ -279,11 +279,12 @@ func parseAnnotations(top wfItem) []waveforms.Annotation {
 
 // ReadWaveformAnnotation reads the attributes one Waveform Annotation
 // Sequence item has (PS3.3 C.10.10) from a data set or a map of elements by
-// tag. A content item of an SR document that refers to a waveform (a WAVEFORM
-// item, the Waveform Reference Macro of C.18.5, or a TCOORD item, the Temporal
-// Coordinates Macro of C.18.7) holds the same channel and temporal attributes
-// under the same tags, so the Waveform Annotation SR is read by this function
-// too.
+// tag. A content item of an SR document that refers to a waveform holds the
+// same attributes under the same tags: a TCOORD item (the Temporal
+// Coordinates Macro of C.18.7) its temporal ones, and a WAVEFORM item (the
+// Waveform Reference Macro of C.18.5) Referenced Waveform Channels in the item
+// of its Referenced SOP Sequence (Table C.18.5-1), which the caller reads
+// from there; so the Waveform Annotation SR is read by this function too.
 func ReadWaveformAnnotation(item sequence.Item) (waveforms.Annotation, error) {
 	it, ok := waveformItem(item)
 	if !ok {
