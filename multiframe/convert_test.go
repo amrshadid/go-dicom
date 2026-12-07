@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -258,13 +259,12 @@ func checkValid(t *testing.T, ds *dataset.Dataset) {
 		t.Fatal(err)
 	}
 	for _, f := range rep.Findings {
-		// Enhanced General Equipment is a user option of the IOD whose
-		// Manufacturer, Model Name and Software Versions are those of General
-		// Equipment under the same tags, so that validate takes a CT image that has
-		// them (and no Device Serial Number, Type 3 of General Equipment) to hold the
-		// module. That is validate's, not the conversion's: the C5 fix to package
-		// validate removes the need for this filter.
-		if f.Severity == validate.Error && f.Module != "Enhanced General Equipment" {
+		// The MR700 images of pydicom's test files give their Study Instance
+		// UID as the Frame of Reference UID too, which dciodvfy reports as
+		// well; the conversion keeps both, as it must.
+		inherited := f.Rule == validate.RuleConsistency && f.Tag == "(0020,000D)" &&
+			strings.Contains(f.Message, "Frame of Reference UID")
+		if f.Severity == validate.Error && !inherited {
 			t.Errorf("validate: %s %s %s: %s", f.Path, f.Name, f.Module, f.Message)
 		}
 	}
