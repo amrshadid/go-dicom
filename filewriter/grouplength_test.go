@@ -38,3 +38,26 @@ func TestGroupLengthCountsTheGroupAsWritten(t *testing.T) {
 		}
 	}
 }
+
+// TestGroupLengthCountsTheSequenceDelimiterOfEncapsulatedPixelData: the
+// group length of (7FE0,xxxx) in a compressed file counts the sequence
+// delimiter that closes the fragments (PS3.5 A.4), which the writer adds
+// to Pixel Data and was left out of the count. 693_J2KI.dcm came back with
+// (7FE0,0000) eight bytes short.
+func TestGroupLengthCountsTheSequenceDelimiterOfEncapsulatedPixelData(t *testing.T) {
+	pixels := delimited(0x7FE0, 0x0010, "OB", append(item(false), item(false, []byte{0xFF, 0xD8, 0xFF, 0xD9})...))
+	length := binary.LittleEndian.AppendUint32(nil, uint32(len(pixels)))
+	source := part10(t, "1.2.840.10008.1.2.4.50", append(element(0x7FE0, 0x0000, "UL", length), pixels...))
+
+	for _, preserve := range []bool{true, false} {
+		df := readPart10(t, source)
+		var out bytes.Buffer
+		if err := filewriter.Write(context.Background(), &out, filewriter.MetaFromFile(df), df.GetDataset(), filewriter.WriteOptions{Preserve: preserve}); err != nil {
+			t.Fatal(err)
+		}
+		back := readPart10(t, out.Bytes()).GetDataset()
+		if got := binary.LittleEndian.Uint32(back.GetValue(tag.New(0x7FE0, 0x0000))); got != uint32(len(pixels)) {
+			t.Errorf("preserve %v: (7FE0,0000) = %d, want %d", preserve, got, len(pixels))
+		}
+	}
+}

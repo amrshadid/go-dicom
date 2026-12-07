@@ -1128,6 +1128,9 @@ func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplici
 		counter := &streamSink{w: io.Discard}
 		measure := dfw.nested(counter, dfw.explicitVR, dfw.littleEndian)
 		measure.hookChain = nil
+		// Pixel Data of this data set is written with the delimiter that
+		// closes its fragments, and that is counted too.
+		measure.encapsulated = dfw.encapsulated
 		for _, member := range elements[i+1:] {
 			if member == nil {
 				continue
