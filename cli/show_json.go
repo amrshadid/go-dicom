@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strings"
 	"unicode"
@@ -15,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // showSchemaVersion is the version of the document `show --json` prints. It
@@ -321,27 +320,12 @@ func displayValue(vr string, raw []byte, encodings []string) (text string, vm in
 // One function for both forms of show: the table printed a number only when
 // there was exactly one, and `<6 bytes>` for three (#282).
 func formatNumbers(vr string, raw []byte) (text string, count int, ok bool) {
-	le := binary.LittleEndian
-	var format func([]byte) string
+	name := vr
 	switch vr {
-	case "US":
-		format = func(b []byte) string { return fmt.Sprint(le.Uint16(b)) }
-	case "SS":
-		format = func(b []byte) string { return fmt.Sprint(int16(le.Uint16(b))) }
-	case "UL":
-		format = func(b []byte) string { return fmt.Sprint(le.Uint32(b)) }
-	case "SL":
-		format = func(b []byte) string { return fmt.Sprint(int32(le.Uint32(b))) }
-	case "UV":
-		format = func(b []byte) string { return fmt.Sprint(le.Uint64(b)) }
-	case "SV":
-		format = func(b []byte) string { return fmt.Sprint(int64(le.Uint64(b))) }
-	case "FL":
-		format = func(b []byte) string { return fmt.Sprint(math.Float32frombits(le.Uint32(b))) }
-	case "FD":
-		format = func(b []byte) string { return fmt.Sprint(math.Float64frombits(le.Uint64(b))) }
+	case "US", "SS", "UL", "SL", "UV", "SV", "FL", "FD":
 	case "AT":
-		format = func(b []byte) string { return tag.New(le.Uint16(b), le.Uint16(b[2:])).String() }
+		// A tag is the two unsigned words of its group and element.
+		name = "US"
 	default:
 		return "", 0, false
 	}
@@ -349,9 +333,33 @@ func formatNumbers(vr string, raw []byte) (text string, count int, ok bool) {
 	if len(raw) == 0 || len(raw)%size != 0 {
 		return "", 0, false
 	}
-	values := make([]string, 0, len(raw)/size)
-	for i := 0; i < len(raw); i += size {
-		values = append(values, format(raw[i:i+size]))
+	// values.DecodeNumbers is the one decoder of a number.
+	n, err := values.DecodeNumbers(name, raw, true)
+	if err != nil {
+		return "", 0, false
 	}
-	return strings.Join(values, `\`), len(values), true
+	var texts []string
+	switch {
+	case vr == "AT":
+		for i := 0; i+1 < len(n.Unsigned); i += 2 {
+			texts = append(texts, tag.New(uint16(n.Unsigned[i]), uint16(n.Unsigned[i+1])).String())
+		}
+	case vr == "FL":
+		for _, v := range n.Float {
+			texts = append(texts, fmt.Sprint(float32(v)))
+		}
+	case vr == "FD":
+		for _, v := range n.Float {
+			texts = append(texts, fmt.Sprint(v))
+		}
+	case n.Signed != nil:
+		for _, v := range n.Signed {
+			texts = append(texts, fmt.Sprint(v))
+		}
+	default:
+		for _, v := range n.Unsigned {
+			texts = append(texts, fmt.Sprint(v))
+		}
+	}
+	return strings.Join(texts, `\`), len(texts), true
 }
