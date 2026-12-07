@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/codes"
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -57,5 +58,46 @@ func TestSetSequenceReplacesAndRefusesNil(t *testing.T) {
 	}
 	if err := ds.SetSequence(seq, a, nil); err == nil {
 		t.Error("a nil item was accepted")
+	}
+}
+
+// TestCodeItemPutsTheValueWhereTable881aSaysAndReadsBack: a value of at most 16
+// characters that is not a URN or URL is the Code Value; a longer one is the
+// Long Code Value (UC); a URN or URL is the URN Code Value (UR). Coding Scheme
+// Designator goes with the first two, and with a URN only when the code has one
+// (PS3.3 8.8, Table 8.8-1a).
+func TestCodeItemPutsTheValueWhereTable881aSaysAndReadsBack(t *testing.T) {
+	codeValue, long, urnTag, scheme := tag.New(0x0008, 0x0100), tag.New(0x0008, 0x0119), tag.New(0x0008, 0x0120), tag.New(0x0008, 0x0102)
+	sixteen, seventeen := "1234567890123456", "12345678901234567"
+	for _, c := range []struct {
+		value, designator string
+		in                tag.Tag
+		vr                dataelem.VR
+		hasScheme         bool
+	}{
+		{"113076", "DCM", codeValue, dataelem.SH, true},
+		{sixteen, "99X", codeValue, dataelem.SH, true},
+		{seventeen, "99X", long, dataelem.UC, true},
+		{"urn:oid:1.2.3", "", urnTag, dataelem.UR, false},
+		{"http://example.org/c", "", urnTag, dataelem.UR, false},
+		{"https://e.org/1", "99X", urnTag, dataelem.UR, true},
+		{"URN:x:y", "", urnTag, dataelem.UR, false},
+	} {
+		item := CodeItem(codes.Code{Value: c.value, SchemeDesignator: c.designator, Meaning: "m"})
+		for _, tg := range []tag.Tag{codeValue, long, urnTag} {
+			if has := item.Contains(tg); has != (tg == c.in) {
+				t.Errorf("%q: %s present is %v", c.value, tg, has)
+			}
+		}
+		elem, ok := item.Get(c.in)
+		if !ok || elem.GetVR() != c.vr || item.TextOrEmpty(c.in) != c.value {
+			t.Errorf("%q: element %v %v", c.value, ok, elem)
+		}
+		if item.Contains(scheme) != c.hasScheme {
+			t.Errorf("%q: Coding Scheme Designator present is %v", c.value, item.Contains(scheme))
+		}
+		if got := CodeValueOf(item); got != c.value {
+			t.Errorf("%q: CodeValueOf reads %q", c.value, got)
+		}
 	}
 }
