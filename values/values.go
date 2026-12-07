@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 )
 
 // ConvertValue converts raw bytes to appropriate Go type based on VR.
@@ -21,9 +23,6 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 	}
 
 	switch vr {
-	case "AE", "AS", "CS", "LO", "LT", "SH", "ST", "UC", "UR", "UT", "DA", "DT", "TM", "UI":
-		return string(bytes.TrimSpace(rawValue)), nil
-
 	case "PN":
 		return string(rawValue), nil
 
@@ -46,9 +45,6 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 	case "FD", "FL", "SL", "SS", "UL", "US":
 		return binaryNumbers(vr, rawValue, isLittleEndian)
 
-	case "OB", "OD", "OF", "OL", "OW", "UN":
-		return rawValue, nil
-
 	case "AT":
 		if len(rawValue) >= 4 {
 			return rawValue, nil
@@ -59,6 +55,11 @@ func ConvertValue(vr string, rawValue []byte, isLittleEndian bool) (interface{},
 		return rawValue, nil
 
 	default:
+		// The other character strings are trimmed; the binary VRs (OB, OD,
+		// OF, OL, OV, OW, UN) and any VR not known are the bytes as they are.
+		if vrfacts.IsText(vr) {
+			return string(bytes.TrimSpace(rawValue)), nil
+		}
 		return rawValue, nil
 	}
 }
@@ -208,14 +209,25 @@ func ConvertTag(rawTag []byte, isLittleEndian bool) (uint16, uint16, error) {
 }
 
 // EncodeValue converts a Go value to bytes for a given VR.
+//
+// The character strings take a string, the binary VRs (OB, OD, OF, OL, OV, OW,
+// UN), AT and SQ take bytes, and the numbers take a number; DS and IS take
+// either a number or a string.
 func EncodeValue(vr string, value interface{}, isLittleEndian bool) ([]byte, error) {
-	switch vr {
-	case "AE", "AS", "CS", "DA", "DT", "LO", "LT", "SH", "ST", "TM", "UI", "UC", "UR", "UT", "PN":
+	if vrfacts.IsText(vr) && vr != "DS" && vr != "IS" {
 		if str, ok := value.(string); ok {
 			return []byte(str), nil
 		}
 		return nil, fmt.Errorf("expected string for VR %s, got %T", vr, value)
+	}
+	if vrfacts.IsBinary(vr) || vr == "AT" || vr == "SQ" {
+		if bytes, ok := value.([]byte); ok {
+			return bytes, nil
+		}
+		return nil, fmt.Errorf("expected []byte for VR %s, got %T", vr, value)
+	}
 
+	switch vr {
 	case "DS":
 		if f, ok := value.(float64); ok {
 			return []byte(fmt.Sprintf("%.6f", f)), nil
@@ -330,12 +342,6 @@ func EncodeValue(vr string, value interface{}, isLittleEndian bool) ([]byte, err
 			return buf.Bytes(), nil
 		}
 		return nil, fmt.Errorf("expected uint64 for VR US, got %T", value)
-
-	case "OB", "OD", "OF", "OL", "OW", "UN", "AT", "SQ":
-		if bytes, ok := value.([]byte); ok {
-			return bytes, nil
-		}
-		return nil, fmt.Errorf("expected []byte for VR %s, got %T", vr, value)
 
 	default:
 		return nil, fmt.Errorf("unsupported VR: %s", vr)

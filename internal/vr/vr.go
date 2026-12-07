@@ -34,6 +34,20 @@ func IsValid(vr string) bool { return all[vr] }
 // IsText reports whether a value of vr is a character string.
 func IsText(vr string) bool { return text[vr] }
 
+// HasLongLength reports whether an explicit VR data element carries the VR,
+// two reserved bytes and a 4-byte length, rather than the VR and a 2-byte
+// length (PS3.5 7.1.2, Table 7.1-1): OB, OD, OF, OL, OV, OW, SQ, SV, UC, UN,
+// UR, UT and UV. It is the one list of them: the reader and the writer both
+// use it. A VR that is not standard has the short form, which is what a reader
+// that meets one has to assume.
+func HasLongLength(vr string) bool {
+	switch vr {
+	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
+		return true
+	}
+	return false
+}
+
 // IsCharacterSet reports whether Specific Character Set (0008,0005) applies
 // to values of vr: SH, LO, UC, ST, LT, UT and PN (PS3.5 6.1.2.3, Table
 // 6.2-1). The other text VRs are in the default repertoire whatever it says.
