@@ -58,15 +58,16 @@ func sameNumbers(a, b *dataelem.DataElement) bool {
 func checkSame(t *testing.T, form string, written, read *dataset.Dataset) {
 	t.Helper()
 	for _, d := range dataset.Diff(written, read, dataset.DiffOptions{}) {
-		// The readers keep a VR the standard does not define, with a warning,
-		// and the writers say an empty element of one as UN: a document that
-		// names such a VR is not one whose VR is to come back.
+		// The readers keep an element whose VR the standard does not define
+		// as UN, with a warning, and the writers give a UN element of a tag
+		// the dictionary knows that tag's VR: the bytes are to come back, the
+		// VR UN is not.
+		if d.A != nil && d.A.GetVR() == dataelem.UN && d.VRChanged && !d.ValueChanged {
+			continue
+		}
 		// The writers declare ISO_IR 192 over text that is not ASCII, and the
 		// document the reader read need not have.
 		if d.Tag == tag.New(0x0008, 0x0005) && d.Kind == dataset.DiffAdded {
-			continue
-		}
-		if d.A != nil && !dataelem.IsValidVR(d.A.GetVR()) {
 			continue
 		}
 		// A JSON number, and so a Decimal String or Integer String read from

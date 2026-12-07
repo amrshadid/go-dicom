@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
@@ -316,7 +317,7 @@ func parseDICOMJSONKey(key string) (tag.Tag, error) {
 
 // setFromDICOMJSON writes one element back into the data set.
 func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJSONElement) error {
-	vr := dataelem.VR(elem.VR)
+	vr := definedVR(config.LoggerFromContext(ctx), t, elem.VR)
 
 	if elem.InlineBinary != "" {
 		raw, err := base64.StdEncoding.DecodeString(elem.InlineBinary)
@@ -380,6 +381,21 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 		return fmt.Errorf("dataset: %s %s: %w", dicomJSONKey(t), vr, err)
 	}
 	return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, raw))
+}
+
+// definedVR is the VR an element read from DICOM JSON or Native DICOM XML is
+// kept under: the one it names when PS3.5 defines it (Table 6.2-1), else UN,
+// the VR of a value of unknown representation (PS3.5 6.2.2), with a warning
+// that names the tag and the VR it was given. The value's bytes are kept; only
+// their label changes. Left as "ZZ", an element was written as it was when it
+// had a value, and no reader can parse a VR nobody defined.
+func definedVR(log *slog.Logger, t tag.Tag, name string) dataelem.VR {
+	if vr.IsValid(name) {
+		return dataelem.VR(name)
+	}
+	log.Warn("dataset: keeping an element whose VR is not defined as UN",
+		"tag", dicomJSONKey(t), "vr", name)
+	return dataelem.UN
 }
 
 // binaryNumberVRs hold numbers in binary, with no way to write an empty one.

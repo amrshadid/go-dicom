@@ -351,6 +351,7 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 			vrName = dataelem.UN
 		}
 	}
+	vrName = definedVR(config.GetLogger(), t, string(vrName))
 	key := dicomJSONKey(t)
 
 	switch {

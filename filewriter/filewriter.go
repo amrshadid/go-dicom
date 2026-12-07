@@ -498,13 +498,14 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 		dfw.bitsAllocated = int(binary.LittleEndian.Uint16(elem.Value))
 	}
 
-	// The VR field is exactly two bytes (PS3.5 6.2), and this writes elem.VR into
-	// it as given. A VR of any other length — a dictionary's "OB or OW", or none
-	// at all — shifts every byte after it, and the file reads as corrupt from
-	// that element on. ElementsFromDataset resolves the VR first; this is for a
+	// The VR field holds one of the VRs PS3.5 6.2 defines, and this writes elem.VR
+	// into it as given. A VR of any other length — a dictionary's "OB or OW", or
+	// none at all — shifts every byte after it, and one of two characters that is
+	// not defined ("ZZ") is a name no reader can parse; the file reads as corrupt
+	// from that element on. ElementsFromDataset resolves the VR first; this is for a
 	// DataElement built by hand, which should produce a readable file whatever it
 	// holds. UN is what the standard says an element of unknown VR is.
-	if len(elem.VR) != 2 {
+	if !vrfacts.IsValid(elem.VR) {
 		elem = &DataElement{Tag: elem.Tag, VR: "UN", Value: elem.Value, Length: elem.Length}
 	}
 
@@ -684,9 +685,10 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 }
 
 // elementVR is the VR an element is written under: its own, or UN for one
-// that is not two characters, which the VR field could not hold (PS3.5 6.2).
+// that PS3.5 6.2 does not define, whatever its length: "ZZ" fits the VR field,
+// and no reader can parse it.
 func elementVR(elem *DataElement) string {
-	if len(elem.VR) != 2 {
+	if !vrfacts.IsValid(elem.VR) {
 		return "UN"
 	}
 	return elem.VR
