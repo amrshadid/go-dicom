@@ -152,10 +152,14 @@
 // # Retrieval
 //
 // A retrieval returns instances whatever level it names: a C-GET at STUDY level
-// transfers every instance in the matching studies. [Handler] implements the
-// streaming interfaces as well as the slice-returning ones, so a retrieval reads
-// one instance off disk at a time — a thousand-instance study is not held in
-// memory before the first is sent — and stops when the requestor sends C-CANCEL.
+// transfers every instance in the matching studies. [Handler] answers C-GET and
+// C-MOVE with the bytes stored (network.CGetStoredSender and
+// network.CMoveStoredSender): each instance goes in the transfer syntax its file
+// holds, opened when it is about to be sent, so a thousand-instance study is not
+// held in memory before the first is sent, and the retrieval stops when the
+// requestor sends C-CANCEL. An instance the peer accepts no context of its own
+// syntax for is re-encoded in one it accepted, unless [Handler.SendAsStored] is
+// set; one in a syntax this library cannot decode fails, counted.
 //
 // # What this is not
 //
@@ -165,8 +169,23 @@
 // The interfaces [Handler] satisfies are the network package's own, so replacing
 // this with a database-backed store is a matter of implementing them.
 //
-// Uncompressed instances are written as Explicit VR Little Endian whatever they
-// arrived as. Compressed ones are written in the syntax they arrived in, which is
-// the only record of their codec, and their pixel data is never decoded or
+// # As received
+//
+// Over the network [Handler] takes each C-STORE as the bytes the peer sent
+// (network.CStoreStreamer) and writes them untouched, after File Meta
+// Information made from the command, in the transfer syntax they arrived in:
+// a private class, a private or unknown transfer syntax and an encoding this
+// library would have written otherwise are all kept as sent. The data set is
+// spooled to the store's directory as it arrives, synced, and renamed into
+// place once its header, read with bulk values left in the file, says where it
+// belongs. A data set whose own SOP Class or Instance UID is not its command's
+// is refused with A900, Data Set does not match SOP Class. One this library
+// cannot read, in a private syntax, is kept and indexed by its command's SOP
+// Class and Instance UIDs alone: a retrieval by its SOP Instance UID finds it,
+// a query by anything else does not.
+//
+// [Store.Store], given a decoded data set, writes an uncompressed instance as
+// Explicit VR Little Endian and a compressed one in the syntax it arrived in,
+// which is the only record of its codec; its pixel data is never decoded or
 // recompressed.
 package dcmstore

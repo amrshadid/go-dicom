@@ -106,6 +106,55 @@ func TestDcmqiIsFoundInItsDirectory(t *testing.T) {
 	}
 }
 
+// TestDcmtkOnPathMustBeDcmtks: a program on PATH with a DCMTK name that does
+// not say it is DCMTK's, as pynetdicom's console scripts do not, counts as
+// absent; one in DCMTK_BIN is taken as it is.
+func TestDcmtkOnPathMustBeDcmtks(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, version string) {
+		script := "#!/bin/sh\necho '" + version + "'\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("movescu", "pynetdicom movescu 2.1.0")
+	write("findscu", "$dcmtk: findscu v3.7.0 $")
+	t.Setenv("DCMTK_BIN", "")
+	t.Setenv("PATH", dir)
+	t.Setenv(RequireVar, "")
+	if r := run(func(tb testing.TB) { Dcmtk(tb, "movescu") }); !r.skipped {
+		t.Error("pynetdicom's movescu was taken for DCMTK's")
+	}
+	var got string
+	if r := run(func(tb testing.TB) { got = Dcmtk(tb, "findscu") }); r.skipped || r.failed || got == "" {
+		t.Errorf("DCMTK's findscu on PATH was not found: %+v", r)
+	}
+	t.Setenv("DCMTK_BIN", dir)
+	if r := run(func(tb testing.TB) { got = Dcmtk(tb, "movescu") }); r.skipped || got != filepath.Join(dir, "movescu") {
+		t.Errorf("a program in DCMTK_BIN was not taken as it is: %q, %+v", got, r)
+	}
+}
+
+// TestPythonWithSkipsForAModuleItCannotImport: an interpreter that cannot
+// import a module asked for skips the test, or fails it where required.
+func TestPythonWithSkipsForAModuleItCannotImport(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	t.Setenv(RequireVar, "")
+	if r := run(func(tb testing.TB) { PythonWith(tb, "no_such_module_for_go_dicom") }); !r.skipped {
+		t.Error("a module python3 cannot import did not skip")
+	}
+	t.Setenv(RequireVar, "1")
+	if r := run(func(tb testing.TB) { PythonWith(tb, "no_such_module_for_go_dicom") }); !r.failed {
+		t.Error("a module python3 cannot import did not fail where it is required")
+	}
+	var got string
+	if r := run(func(tb testing.TB) { got = PythonWith(tb, "json") }); r.failed || r.skipped || got == "" {
+		t.Errorf("python3 with json: %q, %+v", got, r)
+	}
+}
+
 // TestManifestRefusesMalformedLines pins what a manifest line must hold.
 func TestManifestRefusesMalformedLines(t *testing.T) {
 	good := strings.Repeat("a", 64)

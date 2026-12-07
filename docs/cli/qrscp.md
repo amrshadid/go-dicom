@@ -12,9 +12,11 @@ a local archive for a study set; or as the DICOMweb server behind
 configuration file: point `-output` at a directory, name the C-MOVE
 destinations with `-move-dest`, and it runs.
 
-It is one process with one store on disk. It keeps instances as they
-arrive (it transcodes only when a DICOMweb client asks for another transfer
-syntax), does not route, has no web viewer, and does not serve Modality
+It is one process with one store on disk. It keeps instances as the bytes
+they arrived as, in the transfer syntax they were sent in, sends those bytes
+back for a C-GET or C-MOVE (it re-encodes only for a peer that accepts none
+of an instance's own syntax, or a DICOMweb client that asks for another),
+does not route, has no web viewer, and does not serve Modality
 Worklist (use [wlmscp](wlmscp.md)), MPPS or UPS.
 
 The closest tools are dcmtk's `dcmqrscp` (which needs `dcmqrscp.cfg`) and
@@ -109,10 +111,22 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 - A peer that proposes extended negotiation gets relational queries and
   retrieval, combined date and time, fuzzy names, timezone adjustment, empty
   value and multiple value matching agreed, and each applied on that
-  association. A query at a level its model lacks (PATIENT on Study Root) is
-  answered A900; under relational queries a key below the query level comes
-  back with no value. The DICOMweb side applies `fuzzymatching`,
+  association. A query or retrieval at a level its model lacks (PATIENT on
+  Study Root) is answered A900; under relational queries a key below the
+  query level comes back with no value. The DICOMweb side applies `fuzzymatching`,
   `emptyvaluematching` and `multiplevaluematching`.
+- Every storage class is accepted, the retired ones (Ultrasound Image
+  Storage (Retired) and the like) included. `-accept-unknown-classes` also
+  accepts, for C-STORE only, a private class or one of a later edition, and
+  `-accept-unknown-syntaxes` a transfer syntax qrscp does not list, a
+  private one included (see [storescp](storescp.md#keep-classes-and-syntaxes-it-does-not-know)).
+  Any other request on such a context is answered 0211H. An instance whose
+  data set qrscp cannot read, in a private syntax, is kept and indexed by
+  the SOP Class and Instance UIDs of its C-STORE alone: a C-GET or C-MOVE
+  by its SOP Instance UID retrieves it, a query by anything else does not
+  find it, and it is sent only to a peer that accepts its own syntax.
+- A data set whose own SOP Class or Instance UID is not the one its C-STORE
+  names is refused with A900, as dcmtk's `storescp` refuses it.
 - Storage Commitment is answered on the same association; an instance is
   committed only if the store holds it under the SOP class named and its
   file is on disk. See [Storage commitment](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment).

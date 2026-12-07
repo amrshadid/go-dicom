@@ -58,7 +58,12 @@ func RetrieveNegotiation() network.RetrieveExtendedNegotiation {
 //
 // The streaming interfaces are implemented as well as the slice-returning ones,
 // so a C-FIND, C-GET or C-MOVE against this store stops when the requestor sends
-// C-CANCEL instead of running to completion with its results discarded.
+// C-CANCEL instead of running to completion with its results discarded. A
+// C-STORE is taken as the bytes sent (HandleCStoreStream), and a C-GET or
+// C-MOVE sends the bytes stored (PlanCGet, SendCGet, PlanCMove, SendCMove),
+// which the SCP prefers to the decoding paths; HandleCStore, HandleCGet,
+// HandleCMove, StreamCGet and StreamCMove remain for a caller that uses them
+// directly.
 type Handler struct {
 	network.BaseHandler
 
@@ -68,6 +73,14 @@ type Handler struct {
 	// forward, index elsewhere, or log; returning an error does not fail the
 	// C-STORE, since the instance is already stored.
 	OnStored func(ctx context.Context, inst *Instance) error
+
+	// SendAsStored keeps a C-GET or C-MOVE to the bytes stored: an instance
+	// goes in the transfer syntax its file holds, or fails, counted, when
+	// the peer accepts no context of that syntax. By default such an
+	// instance is re-encoded in a syntax the peer accepted, as the decoding
+	// retrieval always did (network.RetrievePlan.Transcode); one in a syntax
+	// this library cannot decode fails either way.
+	SendAsStored bool
 }
 
 // NewHandler returns a Handler serving store.
@@ -242,7 +255,7 @@ func findOptions(req *network.CFindRequest) QueryOptions {
 
 // HandleCGet resolves a retrieval to the instances to send back.
 func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*network.CGetResponse, error) {
-	instances, err := h.loadMatching(ctx, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-GET could not be answered: %v", err)
 		return &network.CGetResponse{
@@ -262,7 +275,7 @@ func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*ne
 
 // CountCGetMatches reports how many instances a C-GET will transfer.
 func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest) (int, error) {
-	matched, err := h.store.MatchingInstances(ctx, req.DataSet)
+	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
@@ -275,12 +288,12 @@ func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest
 // otherwise be held in memory in full before the first was sent.
 func (h *Handler) StreamCGet(ctx context.Context, req *network.CGetRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
 }
 
 // HandleCMove resolves a move to the instances to send to the destination.
 func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*network.CMoveResponse, error) {
-	instances, err := h.loadMatching(ctx, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-MOVE could not be answered: %v", err)
 		return &network.CMoveResponse{
@@ -300,7 +313,7 @@ func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*
 
 // CountCMoveMatches reports how many instances a C-MOVE will transfer.
 func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveRequest) (int, error) {
-	matched, err := h.store.MatchingInstances(ctx, req.DataSet)
+	matched, err := h.retrieval(ctx, req.AffectedSOPClass, req.DataSet)
 	if err != nil {
 		return 0, err
 	}
@@ -310,12 +323,31 @@ func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveReque
 // StreamCMove sends each matching instance as it is read off disk.
 func (h *Handler) StreamCMove(ctx context.Context, req *network.CMoveRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
 }
 
-// loadMatching reads every instance a query matches.
-func (h *Handler) loadMatching(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
-	matched, err := h.store.MatchingInstances(ctx, query)
+// retrieval returns the instances a C-MOVE or C-GET of a SOP class names.
+//
+// A level the model of the class does not have, such as PATIENT in Study
+// Root, is refused with a *matching.HierarchyError, which is A900, as a
+// C-FIND is. Nothing else of the hierarchy is enforced: a retrieval by the
+// unique key of its level alone is relational retrieval (RetrieveNegotiation),
+// and one with other keys is matched as it always was. A class whose model
+// ModelOf does not know is not checked.
+func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*Instance, error) {
+	if model, ok := matching.ModelOf(sopClass); ok && query != nil {
+		// Read as a relational query: that checks the level and nothing else.
+		if _, err := matching.Plan(query, matching.QueryModel{Model: model, Relational: true},
+			matching.OperationFind); err != nil {
+			return nil, err
+		}
+	}
+	return h.store.MatchingInstances(ctx, query)
+}
+
+// loadMatching reads every instance a retrieval names.
+func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*dataset.Dataset, error) {
+	matched, err := h.retrieval(ctx, sopClass, query)
 	if err != nil {
 		return nil, err
 	}
@@ -336,10 +368,10 @@ func (h *Handler) loadMatching(ctx context.Context, query *dataset.Dataset) ([]*
 }
 
 // streamInstances reads and sends matching instances one at a time.
-func (h *Handler) streamInstances(ctx context.Context, query *dataset.Dataset,
+func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *dataset.Dataset,
 	out chan<- *dataset.Dataset) error {
 
-	matched, err := h.store.MatchingInstances(ctx, query)
+	matched, err := h.retrieval(ctx, sopClass, query)
 	if err != nil {
 		return err
 	}
@@ -365,8 +397,9 @@ func (h *Handler) streamInstances(ctx context.Context, query *dataset.Dataset,
 }
 
 // SupportedSOPClasses returns the abstract syntaxes a store-backed SCP should
-// accept: verification, every storage class, the query/retrieve models, and the
-// Storage Commitment Push Model, which Handler answers from the store.
+// accept: verification, every storage class (current and retired), the
+// query/retrieve models, and the Storage Commitment Push Model, which Handler
+// answers from the store.
 //
 // Provided because an archive that accepts a C-STORE for one SOP class and
 // refuses another is a configuration mistake more often than a decision, and the
@@ -375,6 +408,7 @@ func SupportedSOPClasses() []string {
 	classes := make([]string, 0, 300)
 	classes = append(classes, network.VerificationSOPClassUID)
 	classes = append(classes, network.AllStorageSOPClassUIDs()...)
+	classes = append(classes, network.RetiredStorageSOPClassUIDs()...)
 	classes = append(classes, network.AllQueryRetrieveSOPClassUIDs()...)
 	// A modality commits what it stored so it can delete its own copy. Without
 	// this the context was refused before the handler was reached, and

@@ -61,6 +61,28 @@ if err := scu.Echo(ctx); err != nil {
 - **`TLS`, `DialFunc`, `Events` and `Logger`** in the config put the
   connection on TLS, make it yourself, report what happens, and log to a
   `*slog.Logger` of its own. See [TLS and security](tls-and-security.md).
+- **A user identity** goes in `ExtendedNegotiation`: `UsernameIdentity`,
+  `PasswordIdentity`, `JWTIdentity`, `SAMLIdentity` or `KerberosIdentity`.
+  Set `PositiveResponseRequested` to have the peer confirm it, and read the
+  confirmation with `scu.Association().UserIdentityResponse()`. Over a
+  connection without TLS the SCU warns once, since the password crosses it in
+  clear:
+
+```go
+identity := network.PasswordIdentity("alice", password)
+identity.PositiveResponseRequested = true
+scu := network.NewSCU(network.SCUConfig{
+	CallingAE: "MY_APP", CalledAE: "ARCHIVE", Address: "pacs:2762",
+	TLS:                 &network.TLSConfig{CAFile: "ca.crt"},
+	ExtendedNegotiation: &network.ExtendedNegotiation{UserIdentity: identity},
+})
+if err := scu.Associate(ctx, nil); err != nil {
+	return err // a wrong password: result 1, source 1, reason 1
+}
+if _, confirmed := scu.Association().UserIdentityResponse(); !confirmed {
+	return errors.New("the peer did not confirm the user")
+}
+```
 
 ```console
 $ go-dicom echoscu -aec ECHOSCP 127.0.0.1:41001
@@ -131,10 +153,26 @@ if network.IsWarning(status) {
 }
 ```
 
-On the command line, `storescu` reads each file's SOP class and transfer
-syntax first and proposes a context for each pair, in the file's own syntax
-and uncompressed, so a compressed file is sent as it is when the peer
-accepts that and decoded when it does not:
+In code, `network.ContextsForFiles` proposes exactly what a set of files
+needs: it reads each file's SOP class and transfer syntax from its meta
+header (`network.ContextOfFile`) and makes one context for each pair, in the
+file's own syntax and then the extra syntaxes given, so a private class, a
+retired one and a private syntax are proposed as the files hold them. More
+than 128 pairs is an error wrapping `network.ErrTooManyContexts`:
+
+```go
+contexts, err := network.ContextsForFiles(paths, network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID)
+if err != nil {
+	return err
+}
+if err := scu.Associate(ctx, contexts); err != nil {
+	return err
+}
+```
+
+On the command line, `storescu` does the same, in the file's own syntax and
+uncompressed, so a compressed file is sent as it is when the peer accepts
+that and decoded when it does not:
 
 ```console
 $ go-dicom storescu -aec STORESCP 127.0.0.1:41002 study/ct.dcm study/mr.dcm

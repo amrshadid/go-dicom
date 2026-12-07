@@ -125,6 +125,8 @@ Protocol.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Exit status is 0 when the query completed (whatever it found), 1 when the
   association or the query failed.
 - Values are printed as the peer sent them, padding included.

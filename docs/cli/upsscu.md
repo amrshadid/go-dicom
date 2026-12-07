@@ -132,6 +132,8 @@ title, which the SCP must map to this machine's address. Without
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - `-query` sends a C-FIND with `-patient-id`, `-state` and `-json` as keys;
   it needs an SCP that serves the UPS Query SOP class (the test peer used
   for these examples did not, so no example is shown).

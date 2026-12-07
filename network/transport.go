@@ -393,6 +393,12 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
+			// The context's deadline is the socket's too, and the socket's
+			// can pass a moment before the context's own timer marks it
+			// done: that is the context ending, not the peer being silent.
+			if ctxDeadline, ok := ctx.Deadline(); ok && !time.Now().Before(ctxDeadline) {
+				return nil, context.DeadlineExceeded
+			}
 			if timeout > 0 {
 				return nil, NewTimeoutError("read", fmt.Sprintf("no PDU from the peer within %v", timeout))
 			}

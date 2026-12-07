@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -165,7 +166,7 @@ func (*refuseSecond) HandleCStore(_ context.Context, req *network.CStoreRequest)
 // TestMoveAndGetWarningFromPynetdicom: Move and Get return nil for B000, and
 // MoveWithSOPClass and GetWithSOPClass report 1 failed and 1 completed.
 func TestMoveAndGetWarningFromPynetdicom(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dest, err := network.StartServer(ctx, network.SCPConfig{AETitle: "GODEST", Port: 0, BindAddress: "127.0.0.1"},

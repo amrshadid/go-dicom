@@ -148,7 +148,7 @@ func TestUPSEventsOnTheSubscriptionAssociation(t *testing.T) {
 			if event.EventTypeID != want || event.SOPInstanceUID != "1.2.3.4" {
 				t.Errorf("event %d: type %d on %q, want %d on 1.2.3.4", i, event.EventTypeID, event.SOPInstanceUID, want)
 			}
-			if state := upsStringValue(event.Attributes, tagProcedureStepState); state != "COMPLETED" {
+			if state := textValue(event.Attributes, tagProcedureStepState); state != "COMPLETED" {
 				t.Errorf("event %d reports state %q, want COMPLETED", i, state)
 			}
 		case <-ctx.Done():

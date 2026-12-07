@@ -221,14 +221,14 @@ func upsMatchesFilter(step *UPSStep, keys *dataset.Dataset) bool {
 		if !ok {
 			continue
 		}
-		want := upsStringValue(keys, t)
+		want := textValue(keys, t)
 		if want == "" {
 			continue // universal matching: present but empty matches anything
 		}
 		if step.Attributes == nil {
 			return false
 		}
-		if upsStringValue(step.Attributes, t) != want {
+		if textValue(step.Attributes, t) != want {
 			return false
 		}
 	}
@@ -269,7 +269,7 @@ func upsStateReportEvent(step *UPSStep) *UPSEvent {
 	attrs := dataset.NewDataset()
 	setUPSState(attrs, step.State)
 	if step.State == UPSScheduled && step.Attributes != nil {
-		if v := upsStringValue(step.Attributes, tagInputReadinessState); v != "" {
+		if v := textValue(step.Attributes, tagInputReadinessState); v != "" {
 			_ = attrs.SetValue(tagInputReadinessState, []byte(padUPSValue(v)))
 		}
 	}
@@ -311,7 +311,7 @@ func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest
 	// absent — but an AE may name a third party, so a supplied value wins.
 	receiving := ""
 	if req.DataSet != nil {
-		receiving = upsStringValue(req.DataSet, tagReceivingAE)
+		receiving = textValue(req.DataSet, tagReceivingAE)
 	}
 	if receiving == "" {
 		if info := AssociationInfoFromContext(ctx); info != nil {
@@ -358,7 +358,7 @@ func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest
 
 		sub := &UPSSubscription{ReceivingAE: receiving, SOPInstanceUID: target}
 		if req.DataSet != nil {
-			sub.DeletionLock = upsStringValue(req.DataSet, tagDeletionLock) == "TRUE"
+			sub.DeletionLock = textValue(req.DataSet, tagDeletionLock) == "TRUE"
 			if target == UPSFilteredGlobalSubscriptionInstanceUID {
 				sub.MatchKeys = upsFilterKeys(req.DataSet)
 			}

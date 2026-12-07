@@ -94,6 +94,8 @@ A801 is "Move Destination unknown" (PS3.4 C.4.2.1.5).
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - `-dest` is required (`Error: -dest (move destination AE title) is required`).
 - Exit status is 0 when the SCP reports Success, 1 on a failure status or a
   failed association. A study UID that matches nothing also ends in

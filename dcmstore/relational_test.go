@@ -2,6 +2,7 @@ package dcmstore_test
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
+	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -142,5 +144,45 @@ func TestRelationalRetrieval(t *testing.T) {
 	}
 	if len(matched) != 1 || matched[0].SOPInstanceUID != "1.9.2.2.1" {
 		t.Errorf("matched %v, want the one instance", matched)
+	}
+}
+
+// TestARetrievalAtALevelTheModelLacksIsRefused: a C-MOVE or C-GET at a level
+// the model of its SOP class does not have, PATIENT on Study Root, is A900,
+// on every path a handler is called by; on Patient Root it retrieves.
+func TestARetrievalAtALevelTheModelLacksIsRefused(t *testing.T) {
+	store := negotiatedStore(t)
+	h := dcmstore.NewHandler(store)
+	ctx := context.Background()
+	patient := identifierOf("PATIENT", key(tag.New(0x0010, 0x0020), dataelem.LO, "ID-1.9.2"))
+	isA900 := func(err error) bool {
+		var he *matching.HierarchyError
+		return errors.As(err, &he)
+	}
+
+	get := &network.CGetRequest{AffectedSOPClass: network.StudyRootQueryRetrieveGet, DataSet: patient}
+	if r, err := h.HandleCGet(ctx, get); err != nil || r.Status != network.StatusQRIdentifierNotMatch {
+		t.Errorf("HandleCGet: %+v, %v; want A900", r, err)
+	}
+	if _, err := h.CountCGetMatches(ctx, get); !isA900(err) {
+		t.Errorf("CountCGetMatches: %v, want A900", err)
+	}
+	if err := h.StreamCGet(ctx, get, make(chan *dataset.Dataset, 8)); !isA900(err) {
+		t.Errorf("StreamCGet: %v, want A900", err)
+	}
+	move := &network.CMoveRequest{AffectedSOPClass: network.StudyRootQueryRetrieveMove, DataSet: patient}
+	if r, err := h.HandleCMove(ctx, move); err != nil || r.Status != network.StatusQRIdentifierNotMatch {
+		t.Errorf("HandleCMove: %+v, %v; want A900", r, err)
+	}
+	if _, err := h.CountCMoveMatches(ctx, move); !isA900(err) {
+		t.Errorf("CountCMoveMatches: %v, want A900", err)
+	}
+	if err := h.StreamCMove(ctx, move, make(chan *dataset.Dataset, 8)); !isA900(err) {
+		t.Errorf("StreamCMove: %v, want A900", err)
+	}
+
+	move.AffectedSOPClass = network.PatientRootQueryRetrieveMove
+	if n, err := h.CountCMoveMatches(ctx, move); err != nil || n != 2 {
+		t.Errorf("a PATIENT move on Patient Root: %d, %v; want DOE's 2 instances", n, err)
 	}
 }

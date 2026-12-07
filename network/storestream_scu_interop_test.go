@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -77,7 +78,7 @@ func sendStream(ctx context.Context, t *testing.T, addr, calledAE string, req ne
 // that is not DICOM.
 func TestStoreStreamRequestFromFile(t *testing.T) {
 	dir := corpusDir(t)
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "offset.py")
 	const offsetScript = `
 import sys
@@ -151,8 +152,8 @@ print("%s: %d data set bytes identical" % (sys.argv[1].rsplit("/", 1)[-1], len(a
 // received it, stores the bytes of each corpus file's data set unchanged.
 func TestStoreStreamToDcmtk(t *testing.T) {
 	dir := corpusDir(t)
-	storescp := dcmtkTool(t, "storescp")
-	requirePynetdicom(t)
+	storescp := outsidetools.Dcmtk(t, "storescp")
+	outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "compare.py")
 	if err := os.WriteFile(script, []byte(compareStoredScript), 0o600); err != nil {
 		t.Fatal(err)

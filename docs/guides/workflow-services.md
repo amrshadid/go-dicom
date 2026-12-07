@@ -1,8 +1,9 @@
-# Workflow services: MPPS, UPS and storage commitment
+# Workflow services: MPPS, UPS, storage commitment and IAN
 
 The services built on the N-DIMSE messages: Modality Performed Procedure
-Step, Unified Procedure Step and Storage Commitment, each as an SCU (in Go
-and with `mppsscu`, `upsscu` and `commitscu`) and as an SCP. It assumes
+Step, Unified Procedure Step, Storage Commitment and Instance Availability
+Notification, each as an SCU (in Go and with `mppsscu`, `upsscu`,
+`commitscu` and `ianscu`) and as an SCP. It assumes
 [Writing an SCU](network-scu.md) and [Building an SCP](network-scp.md).
 
 ## Overview
@@ -11,7 +12,8 @@ and with `mppsscu`, `upsscu` and `commitscu`) and as an SCP. It assumes
 |---|---|---|---|---|
 | MPPS | `1.2.840.10008.3.1.2.3.3` | N-CREATE, N-SET | `SCU.CreateMPPS`, `SetMPPS`; `mppsscu` | `MPPSHandler` |
 | UPS Push, Pull, Watch, Event | `1.2.840.10008.5.1.4.34.6.{1,3,2,4}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler` |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
+| Instance Availability Notification | `1.2.840.10008.5.1.4.33` | N-CREATE | `SCU.NotifyInstanceAvailability`; `ianscu` | `InstanceAvailabilityReceiver` |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`, `CommitAndWait`, `CommitmentWaiter`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
 
 The N-service calls return the response with its `Status` and `Detail`
 ([`StatusDetail`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#StatusDetail):
@@ -322,9 +324,35 @@ fmt.Printf("committed %d, failed %d\n", len(result.Successful), len(result.Faile
 ```
 
 `c` is an `SCU` associated with `network.StorageCommitmentPresentationContexts()`
-(or the defaults, which include it). To receive a report on a new
-association, run an SCP whose handler implements
-`StorageCommitmentResultReceiver`, or use `StorageCommitmentResultHandler`.
+(or the defaults, which include it). A wait canceled before the report
+arrives leaves the association usable, and a later wait still receives it.
+`SCUConfig.OnStorageCommitmentResult` chooses the status each report is
+answered with. To receive a report on a new association, run an SCP whose
+handler implements `StorageCommitmentResultReceiver`, or use
+`StorageCommitmentResultHandler`.
+
+When the archive may report on either association, a
+[`CommitmentWaiter`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#CommitmentWaiter)
+is the handler of your SCP, and `CommitAndWait` sends the N-ACTION and
+waits for the result by Transaction UID, whichever association brings it:
+
+```go
+waiter := network.NewCommitmentWaiter()
+receiver, err := network.StartServer(ctx, network.SCPConfig{AETitle: "MODALITY", Port: 11113}, waiter)
+if err != nil {
+	return err
+}
+defer receiver.Stop()
+
+result, err := c.CommitAndWait(waitCtx, &network.StorageCommitmentRequest{
+	TransactionUID: network.GenerateUID(),
+	Instances:      instances,
+}, waiter)
+```
+
+A result that arrives before anyone waits for it is kept for ten minutes,
+and at most 1024 of them. `AwaitStorageCommitmentResult` is the waiting half,
+for a request already sent.
 
 `qrscp` commits an instance when it holds it under the SOP class named and
 its file is on disk, and reports on the same association:
@@ -344,6 +372,50 @@ Error: 1 instance(s) were not committed
 
 0112 is "no such object instance". Without `-wait`, `commitscu` sends the
 request and exits; the result then needs a server of your own to arrive on.
+
+## Instance Availability Notification
+
+An archive tells a RIS or a viewer which instances of a study it can now
+retrieve, and from where (PS3.4 Annex R). The SCU sends an
+[`InstanceAvailability`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#InstanceAvailability),
+and makes the notification's SOP Instance UID itself:
+
+```go
+n, err := store.InstanceAvailability(studyUID, "ARCHIVE") // every instance, ONLINE at ARCHIVE
+if err != nil {
+	return err
+}
+rsp, err := c.NotifyInstanceAvailability(ctx, n) // c associated with InstanceAvailabilityPresentationContexts()
+if err != nil {
+	return err
+}
+fmt.Println(network.FormatStatus(rsp.Status))
+```
+
+Each instance has an `Availability` (`AvailabilityOnline`, `Nearline`,
+`Offline`, `Unavailable`) and somewhere to retrieve it from: retrieve AE
+titles, a Retrieve Location UID, or the storage media it is on.
+`BuildInstanceAvailability` refuses a notification without them.
+
+A handler that implements
+[`InstanceAvailabilityReceiver`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#InstanceAvailabilityReceiver)
+receives them parsed; the SCP accepts the class by default only then:
+
+```go
+type ris struct{ network.BaseHandler }
+
+func (ris) HandleInstanceAvailability(ctx context.Context, uid string, n *network.InstanceAvailability) uint16 {
+	for _, s := range n.Series {
+		log.Printf("study %s series %s: %d instances", n.StudyInstanceUID, s.SeriesInstanceUID, len(s.Instances))
+	}
+	return network.StatusSuccess
+}
+```
+
+A notification that lacks a Type 1 attribute is answered 0120H (0106H for an
+availability that is none of the four) without the handler being asked.
+`ianscu` sends one for each study among a set of files; see
+[ianscu](../cli/ianscu.md).
 
 ## Limits and gotchas
 

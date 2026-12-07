@@ -53,11 +53,16 @@ type AssociationRequest struct {
 	VerifiedChains [][]*x509.Certificate
 
 	// UserIdentity is the User Identity Negotiation item of the request
-	// (PS3.7 D.3.3.7), nil when the caller sent none. The SCP does not check
-	// it: a user name, a password, a Kerberos ticket, a SAML assertion or a
-	// JSON Web Token is the function's to verify. SecondaryField holds the
-	// password in clear, so neither field belongs in a log.
+	// (PS3.7 D.3.3.7), nil when the caller sent none, as the caller sent it:
+	// SCPConfig.VerifyIdentity verifies it, after Admit. SecondaryField
+	// holds the password in clear, so neither field belongs in a log.
 	UserIdentity *UserIdentityNegotiation
+
+	// Identity is who SCPConfig.VerifyIdentity found the caller to be. It is
+	// set for NarrowAbstractSyntaxes, which runs after the verifier, and nil
+	// for Admit and VerifyIdentity, which run before it, and for a caller let
+	// in without one.
+	Identity *VerifiedIdentity
 }
 
 // AssociationRejection is the A-ASSOCIATE-RJ an SCP sends to refuse an
@@ -237,27 +242,54 @@ func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *Ass
 	return nil
 }
 
-// admit asks the configured function whether to admit a caller, and returns
-// the refusal to send, or nil to go on.
-//
-// The function runs on a goroutine of its own so that one which blocks cannot
-// hold the connection, and its association slot, past the ARTIM timer: the
-// A-ASSOCIATE-RQ has to be answered within it (PS3.8 9.1.5), as the request
-// had to arrive within it. Its context is canceled then; a function that
-// ignores that holds only its own goroutine, until it returns. A panic in it
-// is recovered there, so it refuses the association and does not take the
-// server down.
 // testHookBeforeAdmitDecision, when set by a test, runs before the admission
 // answer and the end of the context are waited for, and is given whether the
 // answer is already in. A test uses it to have both ready at once, the order
 // in which a loaded machine can deliver them.
 var testHookBeforeAdmitDecision func(answered func() bool)
 
+// admit asks the configured function whether to admit a caller, under the
+// bounds of bounded, and returns the refusal to send, or nil to go on.
 func (s *SCP) admit(parent context.Context, transport *Transport, req *AssociationRequest) *AssociationRejection {
 	decide := s.config.Admit
 	if decide == nil {
 		return nil
 	}
+	rejection, r := bounded(s, parent, transport, req, "admission function", testHookBeforeAdmitDecision,
+		func(ctx context.Context) *AssociationRejection { return decide(ctx, req) })
+	if r != nil {
+		return r
+	}
+	if rejection == nil {
+		return nil
+	}
+	answer := *rejection
+	if !answer.valid() {
+		// Reserved values are not to be sent (PS3.8 9.3.4), and a peer
+		// may read one as a malformed PDU rather than as a refusal.
+		s.log().Warn("admission function chose result %d, source %d, reason %d, which PS3.8 "+
+			"Table 9-21 does not define; refusing with %s instead", answer.Result, answer.Source, answer.Reason, rejectNoReason)
+		answer = rejectNoReason
+	}
+	s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: %s", req.CallingAE, req.CalledAE, req.RemoteAddr, answer)
+	return &answer
+}
+
+// bounded runs f, a function the SCP was configured with that decides about
+// a caller (Admit, VerifyIdentity, NarrowAbstractSyntaxes), and returns its
+// answer, or the refusal to send when it gave none.
+//
+// f runs on a goroutine of its own so that one which blocks cannot hold the
+// connection, and its association slot, past the ARTIM timer: the
+// A-ASSOCIATE-RQ has to be answered within it (PS3.8 9.1.5), as the request
+// had to arrive within it. Its context is canceled then; a function that
+// ignores that holds only its own goroutine, until it returns. A panic in it
+// is recovered there, so it refuses the association, permanently, and does
+// not take the server down. A server stopping while f decides refuses,
+// whatever f answers. what names f in the log. hook, when not nil, is
+// testHookBeforeAdmitDecision.
+func bounded[T any](s *SCP, parent context.Context, transport *Transport, req *AssociationRequest, what string,
+	hook func(answered func() bool), f func(ctx context.Context) T) (T, *AssociationRejection) {
 
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -269,8 +301,8 @@ func (s *SCP) admit(parent context.Context, transport *Transport, req *Associati
 	defer cancel()
 
 	type answer struct {
-		rejection *AssociationRejection
-		panicked  any
+		value    T
+		panicked any
 	}
 	answers := make(chan answer, 1) // buffered: a late answer is dropped, not blocked on
 	go func() {
@@ -279,11 +311,17 @@ func (s *SCP) admit(parent context.Context, transport *Transport, req *Associati
 				answers <- answer{panicked: p}
 			}
 		}()
-		answers <- answer{rejection: decide(ctx, req)}
+		answers <- answer{value: f(ctx)}
 	}()
 
-	if testHookBeforeAdmitDecision != nil {
-		testHookBeforeAdmitDecision(func() bool { return len(answers) > 0 })
+	if hook != nil {
+		hook(func() bool { return len(answers) > 0 })
+	}
+	var none T
+	stopping := func() (T, *AssociationRejection) {
+		r := rejectAfterTimeout
+		s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
+		return none, &r
 	}
 	select {
 	case a := <-answers:
@@ -293,41 +331,26 @@ func (s *SCP) admit(parent context.Context, transport *Transport, req *Associati
 			// either: a function that returns once its context ends, as one
 			// should, then had a caller admitted to a server that is
 			// stopping. Stopping wins, whatever the answer.
-			r := rejectAfterTimeout
-			s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
-			return &r
+			return stopping()
 		}
 		if a.panicked != nil {
-			s.refusing(transport, LogLevelError, "refusing %q from %s: the admission function panicked: %v",
-				req.CallingAE, req.RemoteAddr, a.panicked)
+			s.refusing(transport, LogLevelError, "refusing %q from %s: the %s panicked: %v",
+				req.CallingAE, req.RemoteAddr, what, a.panicked)
 			r := rejectNoReason
-			return &r
+			return none, &r
 		}
-		if a.rejection == nil {
-			return nil
-		}
-		r := *a.rejection
-		if !r.valid() {
-			// Reserved values are not to be sent (PS3.8 9.3.4), and a peer
-			// may read one as a malformed PDU rather than as a refusal.
-			s.log().Warn("admission function chose result %d, source %d, reason %d, which PS3.8 "+
-				"Table 9-21 does not define; refusing with %s instead", r.Result, r.Source, r.Reason, rejectNoReason)
-			r = rejectNoReason
-		}
-		s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: %s", req.CallingAE, req.CalledAE, req.RemoteAddr, r)
-		return &r
+		return a.value, nil
 	case <-ctx.Done():
-		r := rejectAfterTimeout
 		if parent.Err() != nil {
 			// The server is stopping, which is not the function being slow:
 			// it was logged as "did not answer within 30s" a moment after
 			// the request arrived.
-			s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
-			return &r
+			return stopping()
 		}
-		s.refusing(transport, LogLevelWarn, "refusing %q from %s: the admission function did not answer within %v",
-			req.CallingAE, req.RemoteAddr, s.config.Network.ARTIMTimeout)
-		return &r
+		r := rejectAfterTimeout
+		s.refusing(transport, LogLevelWarn, "refusing %q from %s: the %s did not answer within %v",
+			req.CallingAE, req.RemoteAddr, what, s.config.Network.ARTIMTimeout)
+		return none, &r
 	}
 }
 
@@ -350,72 +373,42 @@ func (s *SCP) refusing(transport *Transport, level LogLevel, format string, args
 // refusal is for a function that panicked or did not answer in time, which has
 // decided nothing; the caller is then refused as Admit would have refused it.
 func (s *SCP) narrowedAbstractSyntaxes(parent context.Context, transport *Transport, rq *AssociateRQ,
-	supported map[string]bool) (map[string]bool, *AssociationRejection) {
+	identity *VerifiedIdentity, supported map[string]bool) (map[string]bool, *AssociationRejection) {
 
 	decide := s.config.NarrowAbstractSyntaxes
 	if decide == nil {
 		return supported, nil
 	}
+	req := cleanedRequest(transport, rq)
+	req.Identity = identity
+	allowed, r := bounded(s, parent, transport, req, "function narrowing abstract syntaxes", nil,
+		func(ctx context.Context) []string { return decide(ctx, req) })
+	if r != nil {
+		return nil, r
+	}
+	if allowed == nil {
+		return supported, nil
+	}
+	narrowed := make(map[string]bool, len(allowed))
+	for _, syntax := range allowed {
+		if supported[syntax] {
+			narrowed[syntax] = true
+		}
+	}
+	return narrowed, nil
+}
+
+// cleanedRequest describes the caller of a connection Admit, when there is
+// one, has admitted: its AE titles without their padding. Admission has
+// already required titles that are well formed; without it they are what
+// the caller sent.
+func cleanedRequest(transport *Transport, rq *AssociateRQ) *AssociationRequest {
 	req := associationRequest(transport, rq)
-	// Admission, when there is one, has already required titles that are well
-	// formed; without it they are what the caller sent.
 	if calling, ok := cleanAETitle(rq.CallingAE); ok {
 		req.CallingAE = calling
 	}
 	if called, ok := cleanAETitle(rq.CalledAE); ok {
 		req.CalledAE = called
 	}
-
-	var ctx context.Context
-	var cancel context.CancelFunc
-	if timeout := s.config.Network.ARTIMTimeout; timeout > 0 {
-		ctx, cancel = context.WithTimeout(parent, timeout)
-	} else {
-		ctx, cancel = context.WithCancel(parent)
-	}
-	defer cancel()
-
-	type answer struct {
-		allowed  []string
-		panicked any
-	}
-	answers := make(chan answer, 1)
-	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				answers <- answer{panicked: p}
-			}
-		}()
-		answers <- answer{allowed: decide(ctx, req)}
-	}()
-
-	select {
-	case a := <-answers:
-		if parent.Err() != nil {
-			r := rejectAfterTimeout
-			s.refusing(transport, LogLevelDebug, "refusing %q from %s: the server is stopping", req.CallingAE, req.RemoteAddr)
-			return nil, &r
-		}
-		if a.panicked != nil {
-			s.refusing(transport, LogLevelError, "refusing %q from %s: the function narrowing abstract syntaxes panicked: %v",
-				req.CallingAE, req.RemoteAddr, a.panicked)
-			r := rejectNoReason
-			return nil, &r
-		}
-		if a.allowed == nil {
-			return supported, nil
-		}
-		narrowed := make(map[string]bool, len(a.allowed))
-		for _, syntax := range a.allowed {
-			if supported[syntax] {
-				narrowed[syntax] = true
-			}
-		}
-		return narrowed, nil
-	case <-ctx.Done():
-		r := rejectAfterTimeout
-		s.refusing(transport, LogLevelWarn, "refusing %q from %s: the function narrowing abstract syntaxes did not answer within %v",
-			req.CallingAE, req.RemoteAddr, s.config.Network.ARTIMTimeout)
-		return nil, &r
-	}
+	return req
 }

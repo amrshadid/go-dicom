@@ -15,6 +15,7 @@ import (
 // MoveSCUCommand implements the movescu CLI command.
 type MoveSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -30,6 +31,7 @@ func (c *MoveSCUCommand) Description() string { return "DICOM Move SCU (retrieve
 
 func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "MOVESCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -51,6 +53,10 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
+	userIdentity, err := c.identity.negotiation()
+	if err != nil {
+		return err
+	}
 	events, closeEvents, err := c.events.open()
 	if err != nil {
 		return err
@@ -68,11 +74,12 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 	address := fs.Arg(0)
 
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -83,6 +90,10 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 
 	if err := scu.Associate(ctx, nil); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 

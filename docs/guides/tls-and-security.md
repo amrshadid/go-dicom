@@ -215,10 +215,28 @@ Refused "STORESCU" from 127.0.0.1:61234: the calling AE title is not on -allow
 The refused `storescu` saw `association rejected: result=1, source=1,
 reason=3`.
 
+## User identity
+
+`SCPConfig.VerifyIdentity` verifies the User Identity item after `Admit`:
+`UsernamePasswordVerifier` (with `StaticPasswords`, or a check of your own)
+for a user name and password, `JWTVerifier` for a JSON Web Token signed
+with HS256, RS256 or ES256, and a function of your own for a Kerberos
+ticket or a SAML assertion. A refused identity is result 1, source 1,
+reason 1, and `RequireIdentity` refuses a caller that sent none. See
+[Building an SCP](network-scp.md#who-the-user-is).
+
+Every command that associates takes `-user`, `-password`, `-jwt` and
+`-pos-response`, as DCMTK's do:
+
+```console
+$ go-dicom echoscu -aec ARCHIVE -tls -tls-ca ca.crt -user alice -password "$PW" -pos-response pacs:2762
+```
+
 > [!WARNING]
-> `UserIdentity` is not checked by the SCP. A user name, password, Kerberos
-> ticket, SAML assertion or JSON Web Token is for `Admit` to verify.
-> `SecondaryField` holds a password in clear, so do not log either field.
+> A password crosses the connection in clear unless the association is on
+> TLS (PS3.15 Annex B), and on the command line it is visible to other users
+> of the machine. The SCU warns once when it sends an identity without TLS.
+> Events, and `-events`, carry the item with its fields zeroed.
 
 ## DICOMweb over HTTPS
 
@@ -278,9 +296,9 @@ Stored 1 instance(s)
   event's `Check` is the stable form to act on.
 - **`TLSConfig.Config` replaces every other field**, `ServerName` and
   `MinVersion` included.
-- **There is no authentication beyond TLS client certificates, `Admit`, and
-  whatever wraps a DICOMweb handler.** The SCP neither checks user identity
-  nor treats AE titles as identity.
+- **Authentication is TLS client certificates, `Admit`, `VerifyIdentity`,
+  and whatever wraps a DICOMweb handler.** AE titles are not identity. No
+  Kerberos or SAML verifier is built in.
 - **Set `MaxAssociations`, `MaxDataSetSize` and `MaxNonStoreDataSetSize` on an
   exposed SCP.** See [Building an SCP](network-scp.md).
 - [CONFORMANCE.md §7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits)

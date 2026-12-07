@@ -9,8 +9,10 @@ when the peer accepts it.
 Use `storescu` to push files to a PACS, a router, a viewer or a test
 server: a study after [anonymize](anonymize.md), files made with
 [create](create.md), or a backlog after an outage. It proposes a
-presentation context for each SOP class among the files and sends every
-file in turn.
+presentation context for each SOP class and transfer syntax among the files,
+a private or retired class and a private syntax included, and sends every
+file in turn. Files that need more than the 128 contexts an association
+carries are sent over several associations, with a warning.
 
 It sends the files you name, and every DICOM file under a directory you
 name (subdirectories included; files that are not DICOM, and DICOMDIR, are
@@ -138,6 +140,8 @@ resolution.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Exit status is 0 when every file was stored, 1 when any failed
   (`Error: 1 file(s) failed to send`). A file that cannot be read counts as
   failed; a directory given as an argument is one of them.

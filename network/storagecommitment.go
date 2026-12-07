@@ -394,68 +394,88 @@ func storageCommitmentSummary(result *StorageCommitmentResult) string {
 // exchanges: the standard permits the result to arrive much later, and on a
 // different association. Call this when the result is expected on the current
 // one; to receive it on a new association, run an SCP with a handler that
-// implements the N-EVENT-REPORT side.
+// implements the N-EVENT-REPORT side, such as a CommitmentWaiter.
+// CommitAndWait does both.
 //
-// The context bounds the wait, so a peer that never reports does not block
-// forever.
+// The wait is bounded by ctx alone, not by the network timeout. Canceling
+// ctx while nothing is arriving leaves the association usable, so the SCU
+// can go on to other operations and wait again later. Requests other than a
+// Storage Commitment N-EVENT-REPORT are refused with 0122H and the wait goes
+// on. The report is answered with the status SCUConfig.OnStorageCommitmentResult
+// returns for it, StatusSuccess when that is nil, and 0110H for a report
+// that cannot be read, which is then the error returned.
+//
+// It must not run alongside a C-MOVE or C-GET on the same SCU, which waits
+// for it, and must have returned before Release or Abort is called. Other
+// operations may run alongside it.
 func (s *SCU) ReceiveStorageCommitmentResult(ctx context.Context) (*StorageCommitmentResult, error) {
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+
 	assoc := s.getAssociation()
 	if assoc == nil {
 		return nil, NewAssociationError("NOT_ASSOCIATED", "not associated")
 	}
+	for {
+		msg, err := receivePeerRequest(ctx, assoc)
+		if err != nil {
+			return nil, err
+		}
+		// The request is in: it is answered whatever ctx does now, so the
+		// peer is not left waiting on a response that never comes.
+		answering := wholeMessage(ctx)
+		cmdDS, err := decodeCommandDataset(assoc.logContext(ctx), msg.command)
+		if err != nil {
+			return nil, fmt.Errorf("decoding a request from the peer: %w", err)
+		}
+		sopClass, _ := GetAffectedSOPClassUID(cmdDS)
+		if msg.commandField != CommandNEventReportRQ || sopClass != StorageCommitmentPushModelUID {
+			if rsp := offContextResponse(msg.commandField, msg.messageID, sopClass, cmdDS, StatusRefusedSOPClassNotSupported); rsp != nil {
+				if encoded, err := EncodeCommandDataset(rsp); err == nil {
+					if err := s.sendMessage(answering, assoc, msg.contextID, encoded, nil, false); err != nil {
+						return nil, err
+					}
+				}
+			}
+			continue
+		}
 
-	ctxID, cmdData, isCmd, err := assoc.ReceivePData(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !isCmd {
-		return nil, NewPDUError("STORAGE_COMMITMENT",
-			"expected an N-EVENT-REPORT command, got a data set")
-	}
+		eventTypeID, _ := getUSValue(cmdDS, tagEventTypeID)
+		var result *StorageCommitmentResult
+		if !msg.hasDataSet {
+			err = NewPDUError("STORAGE_COMMITMENT",
+				"the commitment report carries no data set, so it names no instances")
+		} else {
+			var ds *dataset.Dataset
+			ds, err = decodeDataset(assoc.logContext(ctx), msg.dataSet, assoc.TransferSyntaxFor(msg.contextID))
+			if err == nil {
+				result, err = ParseStorageCommitmentResult(ds)
+			}
+		}
 
-	cmdDS, err := decodeCommandDataset(assoc.logContext(ctx), cmdData)
-	if err != nil {
-		return nil, err
+		// Acknowledge either way. Leaving the report unanswered strands the
+		// peer, which is waiting on the response before it continues.
+		status := StatusSuccess
+		switch {
+		case err != nil:
+			status = StatusUnableToProcess
+		case s.config.OnStorageCommitmentResult != nil:
+			status = s.config.OnStorageCommitmentResult(ctx, result)
+		}
+		rsp := BuildNEventReportRSP(msg.messageID, StorageCommitmentPushModelUID,
+			StorageCommitmentSOPInstanceUID, eventTypeID, status)
+		encoded, encErr := EncodeCommandDataset(rsp)
+		if encErr != nil {
+			return nil, encErr
+		}
+		if sendErr := s.sendMessage(answering, assoc, msg.contextID, encoded, nil, false); sendErr != nil {
+			return nil, sendErr
+		}
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
-	commandField, messageID, _, _ := ParseCommandDataset(cmdDS)
-	if commandField != CommandNEventReportRQ {
-		return nil, NewPDUErrorf("STORAGE_COMMITMENT",
-			"expected N-EVENT-REPORT-RQ (0x%04X), got 0x%04X", CommandNEventReportRQ, commandField)
-	}
-
-	if !HasDataSet(cmdDS) {
-		return nil, NewPDUError("STORAGE_COMMITMENT",
-			"the commitment report carries no data set, so it names no instances")
-	}
-
-	dsCtxID, dsData, _, err := assoc.ReceivePData(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ds, err := decodeDataset(assoc.logContext(ctx), dsData, assoc.TransferSyntaxFor(dsCtxID))
-	if err != nil {
-		return nil, err
-	}
-
-	result, err := ParseStorageCommitmentResult(ds)
-
-	// Acknowledge either way. Leaving the report unanswered strands the peer,
-	// which is waiting on the response before it continues.
-	status := StatusSuccess
-	if err != nil {
-		status = StatusUnableToProcess
-	}
-	eventTypeID, _ := getUSValue(cmdDS, tagEventTypeID)
-	rspDS := BuildNEventReportRSP(messageID, StorageCommitmentPushModelUID,
-		StorageCommitmentSOPInstanceUID, eventTypeID, status)
-	if rspBytes, encErr := EncodeCommandDataset(rspDS); encErr == nil {
-		_ = assoc.SendPData(ctx, ctxID, rspBytes, true)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 // ReportStorageCommitment sends a commitment result on a new association it

@@ -69,6 +69,8 @@ Exit status 0: the count is the answer.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - `getscu` proposes the storage SOP classes of common images (CT, enhanced
   CT, MR, enhanced MR, ultrasound, secondary capture, CR, DX, XA). An
   instance of another class, a structured report for example, cannot be

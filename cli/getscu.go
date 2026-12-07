@@ -18,6 +18,7 @@ import (
 // GetSCUCommand implements the getscu CLI command.
 type GetSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -33,6 +34,7 @@ func (c *GetSCUCommand) Description() string { return "DICOM Get SCU (retrieve o
 
 func (c *GetSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "GETSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -51,6 +53,10 @@ func (c *GetSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -83,6 +89,7 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	scu := network.NewSCU(network.SCUConfig{
 		ExtendedNegotiation: &network.ExtendedNegotiation{
 			RoleSelections: roles,
+			UserIdentity:   userIdentity,
 		},
 		TLS:       tlsCfg,
 		Events:    events,
@@ -119,6 +126,10 @@ func (c *GetSCUCommand) Execute(args []string) error {
 
 	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 

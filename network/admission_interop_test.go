@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -51,9 +52,9 @@ var refusalsForPeers = []struct {
 // TestDcmtkSeesTheChosenRefusal: echoscu and storescu each print the result,
 // source and reason the admission function chose.
 func TestDcmtkSeesTheChosenRefusal(t *testing.T) {
-	echoscu := dcmtkTool(t, "echoscu")
-	storescu := dcmtkTool(t, "storescu")
-	dump2dcm := dcmtkTool(t, "dump2dcm")
+	echoscu := outsidetools.Dcmtk(t, "echoscu")
+	storescu := outsidetools.Dcmtk(t, "storescu")
+	dump2dcm := outsidetools.Dcmtk(t, "dump2dcm")
 
 	// A file for storescu to offer, written by dcmtk itself. It is never
 	// sent: the association is refused first.
@@ -94,7 +95,7 @@ func TestDcmtkSeesTheChosenRefusal(t *testing.T) {
 // with the result, source and reason the admission function chose, names each
 // as the standard does, and establishes no association.
 func TestPynetdicomSeesTheChosenRefusal(t *testing.T) {
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "associate.py")
 	if err := os.WriteFile(script, []byte(`
 import sys
@@ -149,7 +150,7 @@ func itoa(b byte) string { return strconv.Itoa(int(b)) }
 // it is told the called AE title is not recognized, and with
 // AcceptAnyCalledAE it is admitted under that title too.
 func TestDcmtkIsRefusedAnotherCalledAE(t *testing.T) {
-	echoscu := dcmtkTool(t, "echoscu")
+	echoscu := outsidetools.Dcmtk(t, "echoscu")
 	admitAll := func(context.Context, *network.AssociationRequest) *network.AssociationRejection { return nil }
 	for _, c := range []struct {
 		anyCalled bool

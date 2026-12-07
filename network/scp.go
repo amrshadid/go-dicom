@@ -521,6 +521,13 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
 		return
 	}
+	// Who the caller is, once it is admitted and before what it may
+	// negotiate is narrowed, so that narrowing can go by the user.
+	identity, r := s.verifyIdentity(ctx, transport, rq)
+	if r != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
+		return
+	}
 
 	s.mu.RLock()
 	supportedAS := s.supportedAbstractSyntaxes
@@ -533,10 +540,14 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	if defaults {
 		supportedAS = servedByHandler(supportedAS, handler)
 	}
+	// Classes the SCP does not hold are put to AcceptAbstractSyntax, and
+	// those it accepts are for C-STORE alone. Narrowing below applies to
+	// them as to the rest.
+	supportedAS, storageOnly := s.acceptedAsStorage(rq, supportedAS)
 
 	// Which classes this caller may negotiate, when that is decided per
 	// caller. What is not allowed is rejected context by context below.
-	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, supportedAS)
+	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, identity, supportedAS)
 	if rejection != nil {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
@@ -552,6 +563,10 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
+	assoc.storageOnly = storageOnly
+	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
+	assoc.userIdentity = identity
+	assoc.userIdentityAnswer = identityResponse(rq, identity)
 	assoc.mu.Unlock()
 
 	// Accept association
@@ -581,6 +596,7 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		AcceptedContexts:           assoc.AcceptedContexts(),
 		PeerImplementationClassUID: rq.UserInformation.ImplementationClassUID,
 		PeerImplementationVersion:  rq.UserInformation.ImplementationVersion,
+		Identity:                   assoc.verifiedIdentity(),
 	}
 	ctx = ContextWithAssociationInfo(ctx, info)
 	// A storage commitment report still unanswered is not answered now.
@@ -1852,7 +1868,12 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 		DataSet:             ds,
 	}
 
-	resp, err := handler.HandleNCreate(ctx, req)
+	// An Instance Availability Notification goes to a receiver parsed.
+	resp, typed := instanceAvailability(ctx, handler, req)
+	var err error
+	if !typed {
+		resp, err = handler.HandleNCreate(ctx, req)
+	}
 	status := StatusSuccess
 	var attrs *dataset.Dataset
 	var detail StatusDetail
@@ -1943,23 +1964,35 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 
 // servedByHandler adds to the default abstract syntaxes the SOP classes a
 // ready-made handler serves beyond them: Modality Performed Procedure Step
-// for an MPPSHandler, or a handler that embeds one. Only the defaults grow;
-// classes named in SCPConfig.AbstractSyntaxes are the caller's choice.
+// for an MPPSHandler, or a handler that embeds one, and Instance
+// Availability Notification for an InstanceAvailabilityReceiver. Only the
+// defaults grow; classes named in SCPConfig.AbstractSyntaxes are the
+// caller's choice.
 func servedByHandler(supported map[string]bool, handler Handler) map[string]bool {
-	if _, ok := handler.(interface{ servesMPPS() }); !ok || supported[ModalityPerformedProcedureStepUID] {
+	var served []string
+	if _, ok := handler.(interface{ servesMPPS() }); ok && !supported[ModalityPerformedProcedureStepUID] {
+		served = append(served, ModalityPerformedProcedureStepUID)
+	}
+	if _, ok := handler.(InstanceAvailabilityReceiver); ok && !supported[InstanceAvailabilityNotificationUID] {
+		served = append(served, InstanceAvailabilityNotificationUID)
+	}
+	if len(served) == 0 {
 		return supported
 	}
-	grown := make(map[string]bool, len(supported)+1)
+	grown := make(map[string]bool, len(supported)+len(served))
 	for syntax, ok := range supported {
 		grown[syntax] = ok
 	}
-	grown[ModalityPerformedProcedureStepUID] = true
+	for _, syntax := range served {
+		grown[syntax] = true
+	}
 	return grown
 }
 
 // defaultSupportedAbstractSyntaxes is what an SCP accepts when its
 // configuration names nothing: verification, every storage class, query and
-// retrieve, and storage commitment.
+// retrieve, and storage commitment. The storage classes are the current
+// ones and the retired ones (RetiredStorageSOPClassUIDs).
 //
 // Storage was CT, MR, US, CR, DX and Secondary Capture alone, so a default
 // archive refused PET, NM, mammography, XA, RT, structured reports, PDFs and
@@ -1986,6 +2019,12 @@ func defaultSupportedAbstractSyntaxes() map[string]bool {
 		StorageCommitmentPushModelUID: true,
 	}
 	for _, class := range AllStorageSOPClassUIDs() {
+		supported[class] = true
+	}
+	// Old modalities still send the retired classes (Ultrasound Image
+	// Storage (Retired) and its kin). Accepting one changes nothing a
+	// handler is asked to do: it is a C-STORE like any other.
+	for _, class := range retiredStorage() {
 		supported[class] = true
 	}
 	return supported

@@ -121,6 +121,14 @@
 // listens. Nil keeps the defaults, which include query and retrieve; a non-nil
 // list is used exactly as given, so an empty one accepts nothing.
 // [StorageAndVerificationSyntaxes] is the list for a storage-only archive.
+// The default storage classes are the current ones and the retired ones
+// ([RetiredStorageSOPClassUIDs]). SCPConfig.AcceptAbstractSyntax and
+// SCPConfig.AcceptTransferSyntax accept, for C-STORE alone, a class or a
+// syntax the lists do not hold, a private one included; [AcceptStorageLike]
+// is the ready-made rule for classes. The defaults grow by Modality Performed
+// Procedure Step for an [MPPSHandler], and by Instance Availability
+// Notification for an [InstanceAvailabilityReceiver], which is given each
+// notification parsed; [SCU.NotifyInstanceAvailability] sends one.
 //
 // A [Server] from [StartServer] stops in one of two ways. [Server.Stop] cancels
 // the context every handler was given, cutting what is in flight.
@@ -215,6 +223,21 @@
 // supports. It is asked only about well-formed AE titles, and the SCP goes on
 // checking the called AE title itself unless SCPConfig.AcceptAnyCalledAE is
 // set.
+//
+// SCPConfig.VerifyIdentity verifies the caller's User Identity item (PS3.7
+// D.3.3.7) once Admit has admitted it: UsernamePasswordVerifier checks a user
+// name and password, JWTVerifier a JSON Web Token signed with HS256, RS256 or
+// ES256, and a function of your own a Kerberos ticket or a SAML assertion. An
+// identity refused is an A-ASSOCIATE-RJ, permanent, service user, no reason
+// given; one verified reaches NarrowAbstractSyntaxes and every handler, in
+// AssociationInfo.Identity, and is confirmed to a caller that asked for a
+// positive response. SCPConfig.RequireIdentity refuses a caller without one.
+// An SCU presents one with UsernameIdentity, PasswordIdentity, JWTIdentity,
+// SAMLIdentity or KerberosIdentity in SCUConfig.ExtendedNegotiation, warns
+// once when it goes over a connection without TLS, and reads the peer's
+// confirmation with Association.UserIdentityResponse. Events carry the item
+// with its fields zeroed, in the PDU's bytes and decoded, so neither a log of
+// events nor the command line's -events holds the credential.
 //
 // A panic in a handler ends the association it happened on, with an A-ABORT
 // and its stack in the log, and nothing else: the server and its other
