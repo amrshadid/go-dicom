@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/fuzzseed"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -36,9 +37,34 @@ func paddedToEven(d dataset.Difference) bool {
 // second read decodes as it was not; an implicit element in an explicit VR
 // data set whose dictionary entry offers a choice ("US or SS"), which the
 // first read holds as the entry and the writer states as the one VR the data
-// set settles it to (dataset.ResolveVR, PS3.5 6.2), with the same bytes; and
+// set settles it to (dataset.ResolveVR, PS3.5 6.2), with the same bytes or
+// those padded to even length; and
 // the ISO_IR 192 declaration the reader adds over text it decoded from a
 // guess.
+// samePadded reports whether b is a as the writer writes it: the same bytes,
+// or padded to even length (PS3.5 7.1.1), the pad zero or a space; for a VR
+// of units w bytes wide (w > 1), an odd length is not a whole number of
+// units, and in a big endian data set the pad is swapped into the last,
+// partial unit (7.3), so all but the last 8 bytes at most are the same.
+func samePadded(a, b []byte, w int) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	if len(a)%2 == 0 || len(b) != len(a)+1 {
+		return false
+	}
+	if bytes.Equal(a, b[:len(a)]) && (b[len(a)] == 0 || b[len(a)] == ' ') {
+		return true
+	}
+	if w > 1 {
+		// The unit swapped can be wider than the VR's: Pixel Data is
+		// swapped by its Bits Allocated (PS3.5 8.2), up to 8 bytes.
+		whole := len(a) - len(a)%8
+		return bytes.Equal(a[:whole], b[:whole])
+	}
+	return false
+}
+
 func repaired(d dataset.Difference) bool {
 	if d.A != nil && d.A.GetVR() == "" {
 		return true
@@ -47,7 +73,44 @@ func repaired(d dataset.Difference) bool {
 		slices.Contains(dataelem.VRChoices(string(d.A.GetVR())), string(d.B.GetVR())) {
 		a, okA := d.A.Bytes()
 		b, okB := d.B.Bytes()
-		return okA && okB && bytes.Equal(a, b)
+		return okA && okB && samePadded(a, b, vrfacts.Widths[string(d.B.GetVR())])
+	}
+	if d.A != nil && d.B != nil && !d.VRChanged {
+		// Text the first read decoded from a guess at its character set
+		// (a non-ASCII byte under no declaration) and the second read
+		// holds as it is: what Preserve wrote is the bytes the first read
+		// read.
+		raw, _, _, ok := d.A.Original()
+		b, okB := d.B.Bytes()
+		if ok && okB && bytes.Equal(raw, b) {
+			return true
+		}
+	}
+	if d.A != nil && d.B != nil && !d.VRChanged {
+		// A value of a VR of 2-, 4- or 8-byte units whose length is not a
+		// whole number of units (PS3.5 6.2 does not allow it), written
+		// padded to even length (7.1.1). In a big endian data set the
+		// bytes are swapped unit by unit (7.3), and the pad lands in the
+		// last, partial unit, so that unit reads back in another order:
+		// every whole unit is the same.
+		a, okA := d.A.Bytes()
+		b, okB := d.B.Bytes()
+		if okA && okB && len(b) == len(a)+1 && samePadded(a, b, vrfacts.Widths[string(d.A.GetVR())]) {
+			return true
+		}
+	}
+	if d.A != nil && d.B != nil && d.VRChanged {
+		// An element written with an explicit VR inside an item that is
+		// Implicit VR, such as one of a UN sequence of undefined length
+		// (PS3.5 6.2.2): the writer writes the item implicit, as the
+		// standard has it, and the second read takes the dictionary's VR.
+		if info := tag.GlobalDictionary().Get(d.Tag); info != nil && info.VR == string(d.B.GetVR()) {
+			a, okA := d.A.Bytes()
+			b, okB := d.B.Bytes()
+			if okA && okB && samePadded(a, b, vrfacts.Widths[info.VR]) {
+				return true
+			}
+		}
 	}
 	return d.Kind == dataset.DiffAdded && d.Tag == tag.New(0x0008, 0x0005)
 }
