@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -151,6 +152,54 @@ func TestGroupLengthCountsTheGroupAsTheHooksWriteIt(t *testing.T) {
 	}
 	if calls[tag.New(0x0010, 0x1010)] != 2 {
 		t.Errorf("the hook ran %d times for the two Patient's Age, want twice", calls[tag.New(0x0010, 0x1010)])
+	}
+}
+
+// onceSource is a value that can be opened once, as a pipe can be read once.
+type onceSource struct {
+	value  []byte
+	opened int
+}
+
+func (s *onceSource) Len() int64 { return int64(len(s.value)) }
+
+func (s *onceSource) Open() (io.ReadCloser, error) {
+	s.opened++
+	if s.opened > 1 {
+		return nil, errors.New("opened again")
+	}
+	return io.NopCloser(bytes.NewReader(s.value)), nil
+}
+
+// TestGroupLengthReadsNoValueToMeasureIt: a value read as it is written (a
+// ValueSource) or made as it is written (a StreamedValue), in a group with a
+// group length, is counted from its length and read or made once, when it
+// is written. A 4 GB Pixel Data is not read twice, and a source that can be
+// read only once is still written.
+func TestGroupLengthReadsNoValueToMeasureIt(t *testing.T) {
+	w, buf := hookedWriter()
+	source := &onceSource{value: []byte("odd")}
+	made := 0
+	stream := &dataelem.StreamedValue{Length: 5, WriteValue: func(_ io.ReaderAt, _ bool, out io.Writer) error {
+		made++
+		_, err := out.Write([]byte("abcde"))
+		return err
+	}}
+	elements := []*filewriter.DataElement{
+		{Tag: tag.New(0x0009, 0x0000), VR: "UL", Value: []byte{0, 0, 0, 0}, Length: 4},
+		{Tag: tag.New(0x0009, 0x0010), VR: "LO", Value: []byte("ACME"), Length: 4},
+		{Tag: tag.New(0x0009, 0x1001), VR: "OB", Source: source},
+		{Tag: tag.New(0x0009, 0x1002), VR: "OB", Stream: stream},
+	}
+	if err := w.WriteDataElements(elements); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if source.opened != 1 || made != 1 {
+		t.Errorf("the source was opened %d times and the stream made %d times, want once each", source.opened, made)
+	}
+	out := buf.Bytes()
+	if got, want := binary.LittleEndian.Uint32(out[8:12]), uint32(len(out)-12); got != want {
+		t.Errorf("group length is %d, the group as written is %d bytes", got, want)
 	}
 }
 

@@ -772,6 +772,12 @@ func (dfw *DCMFileWriter) copyValue(elem *DataElement, forceExplicitVR bool, siz
 		return err
 	}
 
+	if dfw.measuring {
+		// Counted, not read: the value is read once, when it is written.
+		dfw.skipped += size
+		dfw.position += size
+		size = 0
+	}
 	buf := make([]byte, min(int64(copyChunk), size))
 	for done := int64(0); done < size; {
 		chunk := buf[:min(int64(len(buf)), size-done)]
@@ -871,6 +877,12 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 		return err
 	}
 
+	if dfw.measuring {
+		// Counted, not made: the value is made once, when it is written.
+		dfw.skipped += int64(length)
+		dfw.position += int64(length)
+		return nil
+	}
 	out := &streamWriter{dfw: dfw, swap: swapWidth}
 	if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, out); err != nil {
 		if out.err != nil {
@@ -904,6 +916,9 @@ func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bo
 	size := elem.Source.Len()
 	if size < 0 || size >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: a value of %d bytes cannot be written as one value", elem.Tag.String(), size)
+	}
+	if dfw.measuring {
+		return dfw.copyValue(elem, forceExplicitVR, size, true, nil)
 	}
 	// Opened before the header is written, so a source that cannot be
 	// opened leaves nothing of the element behind.
