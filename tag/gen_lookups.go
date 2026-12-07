@@ -135,7 +135,7 @@ func (d *DicomDictionary) matchRepeater(tag Tag) string {
 		if uint32(tag)&r.mask != r.value {
 			continue
 		}
-		if r.repeatingGroup && !isRepeatingGroup(tag.Group()) {
+		if r.repeatingGroup && !IsRepeatingGroup(tag.Group()) {
 			continue
 		}
 		return r.pattern
@@ -143,8 +143,11 @@ func (d *DicomDictionary) matchRepeater(tag Tag) string {
 	return ""
 }
 
-// isRepeatingGroup reports whether a group is one of those a repeating-group
-// pattern stands for: PS3.5 7.6 numbers them xx00 to xx1E, even only.
+// IsRepeatingGroup reports whether a group is one of those a repeating-group
+// pattern such as (60xx,3000) stands for: PS3.5 7.6 numbers them xx00 to
+// xx1E, even only. It says nothing of the high byte, which the pattern
+// fixes. This is the one statement of the rule; the anonymizer and the
+// module checks ask it too.
 //
 // The pattern alone covers all 256 groups, half of them odd, and an odd group
 // is private (PS3.5 7.8). Matching it named the private creator (7FE1,0010)
@@ -152,7 +155,7 @@ func (d *DicomDictionary) matchRepeater(tag Tag) string {
 // showed eight bytes where dcmdump shows the vendor's name; (6001,0010) was
 // "Overlay Rows". DCMTK's dicom.dic also takes even groups only, but over the
 // whole of 6000-60FF; the standard's range, which ends at xx1E, is used here.
-func isRepeatingGroup(group uint16) bool {
+func IsRepeatingGroup(group uint16) bool {
 	low := group & 0x00FF
 	return low%2 == 0 && low <= 0x1E
 }

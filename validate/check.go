@@ -879,11 +879,11 @@ func repeatingGroupsOf(ds *dataset.Dataset, r Row) []uint16 {
 }
 
 // inRepeatingGroup reports whether a tag is in one of the groups a repeating
-// row's pattern stands for (see repeatingGroupsOf).
+// row's pattern stands for (see repeatingGroupsOf): the row's fixed part of
+// the group, and a repeating group of PS3.5 7.6 (tag.IsRepeatingGroup).
 func inRepeatingGroup(r Row, t tag.Tag) bool {
 	groupMask := r.Mask >> 16
-	free := uint32(t.Group()) &^ groupMask
-	return uint32(t.Group())&groupMask == (r.Tag>>16)&groupMask && free%2 == 0 && free <= 0x1E
+	return uint32(t.Group())&groupMask == (r.Tag>>16)&groupMask && tag.IsRepeatingGroup(t.Group())
 }
 
 // inGroup is a repeating row's tag in group g: (60xx,0010) in 6002 is

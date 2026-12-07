@@ -35,7 +35,7 @@ import (
 
 var (
 	tagGraphicAnnotationSequence = tag.New(0x0070, 0x0001)
-	tagUnformattedTextValue      = tag.New(0x0070, 0x0006)
+	tagUnformattedTextValue      = tag.New(0x0070, 0x0006) // also the text of a waveform annotation, PS3.3 C.10.10.1.2
 )
 
 // Elements of an overlay group (PS3.3 C.9.2, Table C.9-1), besides those

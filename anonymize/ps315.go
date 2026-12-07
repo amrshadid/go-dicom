@@ -215,9 +215,9 @@ func patternMatches(r ps315Row, t tag.Tag) bool {
 }
 
 // inRepeatingGroup reports whether group is one of the repeating groups that
-// base (0x5000 or 0x6000) stands for: PS3.5 7.6 numbers them xx00 to xx1E,
-// even only. An odd group is private (PS3.5 7.8), so (6001,3000) is a private
-// element and not Overlay Data, whatever its element number says.
+// base (0x5000 or 0x6000) stands for (tag.IsRepeatingGroup, PS3.5 7.6). An
+// odd group is private (PS3.5 7.8), so (6001,3000) is a private element and
+// not Overlay Data, whatever its element number says.
 func inRepeatingGroup(group, base uint16) bool {
-	return group&0xFF00 == base && group&0x0001 == 0 && group&0x00FF <= 0x1E
+	return group&0xFF00 == base && tag.IsRepeatingGroup(group)
 }

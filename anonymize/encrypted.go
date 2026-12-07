@@ -48,7 +48,6 @@ var (
 	tagEncryptedContentSyntaxUID   = tag.New(0x0400, 0x0510)
 	tagEncryptedContent            = tag.New(0x0400, 0x0520)
 	tagModifiedAttributesSequence  = tag.New(0x0400, 0x0550)
-	tagSpecificCharacterSet        = tag.New(0x0008, 0x0005)
 
 	// explicitVRLittleEndian is the transfer syntax the Encrypted Attributes
 	// Data Set is encoded in, from the registry.
@@ -177,7 +176,7 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 	}
 	// Text in the item is in the character set of the data set it came
 	// from, which the item does not otherwise say (PS3.5 6.1.2.3).
-	if cs, ok := before.Get(tagSpecificCharacterSet); ok && !item.Contains(tagSpecificCharacterSet) {
+	if cs, ok := before.Get(dataset.SpecificCharacterSetTag); ok && !item.Contains(dataset.SpecificCharacterSetTag) {
 		if err := item.AddWithContext(quiet, cs); err != nil {
 			return err
 		}
@@ -192,7 +191,7 @@ func (a *Anonymizer) sealModified(ds, before *dataset.Dataset) error {
 	}
 	enc := dataset.NewDataset()
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContentSyntaxUID, dataelem.UI,
-		[]byte(padUID(explicitVRLittleEndian)))); err != nil {
+		dataelem.PadToEven(dataelem.UI, []byte(explicitVRLittleEndian)))); err != nil {
 		return err
 	}
 	if err := enc.AddWithContext(quiet, dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der)); err != nil {
@@ -219,14 +218,6 @@ func appendEncryptedItem(ds, item *dataset.Dataset) error {
 		return seq.Append(item)
 	}
 	return ds.AddSequenceWithContext(quiet, tagEncryptedAttributesSequence, sequence.NewFromItems(item))
-}
-
-// padUID pads a UID to an even length with a NUL (PS3.5 9.1).
-func padUID(s string) string {
-	if len(s)%2 == 1 {
-		return s + "\x00"
-	}
-	return s
 }
 
 // sameElement says whether two elements hold the same attribute: the same VR

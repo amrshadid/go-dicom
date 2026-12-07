@@ -40,7 +40,6 @@ var (
 	tagConceptCodes     = tag.New(0x0040, 0xA168)
 	tagNumericValue     = tag.New(0x0040, 0xA30A)
 	tagTextValue        = tag.New(0x0040, 0xA160)
-	tagUnformattedText  = tag.New(0x0070, 0x0006) // the text of a waveform annotation, PS3.3 C.10.10.1.2
 	tagCodeValue        = tag.New(0x0008, 0x0100)
 	tagCodingScheme     = tag.New(0x0008, 0x0102)
 	tagLongCodeValue    = tag.New(0x0008, 0x0119)
@@ -160,19 +159,14 @@ func contentValueType(item *dataset.Dataset) string {
 		}
 	}
 	switch {
-	case has(item, tagUnformattedText):
+	case item.Contains(tagUnformattedTextValue):
 		return "TEXT"
-	case has(item, tagConceptCodes):
+	case item.Contains(tagConceptCodes):
 		return "CODE"
-	case has(item, tagNumericValue):
+	case item.Contains(tagNumericValue):
 		return "NUM"
 	}
 	return ""
-}
-
-func has(ds *dataset.Dataset, t tag.Tag) bool {
-	_, ok := ds.Get(t)
-	return ok
 }
 
 // conceptName returns the code value and coding scheme designator of a
@@ -256,8 +250,8 @@ func (a *Anonymizer) cleanContentItem(item *dataset.Dataset, depth int, w *walk)
 		return true, nil
 	}
 	valueTag, single := contentValueTags[valueType]
-	if valueType == "TEXT" && !has(item, tagTextValue) && has(item, tagUnformattedText) {
-		valueTag = tagUnformattedText
+	if valueType == "TEXT" && !item.Contains(tagTextValue) && item.Contains(tagUnformattedTextValue) {
+		valueTag = tagUnformattedTextValue
 	}
 	if d.action == ActionDummy && !single && !isReferenceValueType(valueType) {
 		// A code, number, container or coordinates has no dummy; Table
