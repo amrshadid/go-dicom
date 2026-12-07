@@ -171,6 +171,9 @@ type DCMFileWriter struct {
 	// as fragments, which PS3.5 A.4 requires be written with undefined length.
 	encapsulated bool
 
+	// item marks the writer of a sequence item's elements.
+	item bool
+
 	// bitsAllocated is (0028,0100) as written, for the Pixel Data byte-order
 	// swap when the target syntax is big endian.
 	bitsAllocated int
@@ -572,13 +575,23 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	// this wrote held the right bytes behind a length field that made it
 	// unreadable to a strict parser. pydicom accepted them, which is why it went
 	// unnoticed.
-	if dfw.encapsulated && elem.Tag == pixelDataTag && elem.Length != undefinedLength {
+	//
+	// In a sequence item, an icon's above all (PS3.3 F.7), the Pixel Data is
+	// fragments only when it holds them: a value that does not begin with an
+	// Item tag is native samples, which a delimiter would make unreadable.
+	// An element given undefined length is delimited whatever it holds.
+	delimited := elem.Length == undefinedLength
+	if dfw.encapsulated && elem.Tag == pixelDataTag && !delimited &&
+		(!dfw.item || bytes.HasPrefix(elem.Value, itemTagLE)) {
 		elem = &DataElement{
 			Tag:    elem.Tag,
 			VR:     elem.VR,
 			Value:  elem.Value,
 			Length: undefinedLength,
 		}
+		delimited = true
+	}
+	if delimited {
 		defer func() {
 			if err == nil {
 				err = dfw.writeSequenceDelimiter()
@@ -603,11 +616,11 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	}
 
 	// Write value
-	if elem.Length > 0 {
+	if len(elem.Value) > 0 && elem.Length > 0 {
 		if err := dfw.writeValue(elem.Value); err != nil {
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
-		dfw.position += int64(elem.Length)
+		dfw.position += int64(len(elem.Value))
 	}
 
 	return nil
@@ -1122,6 +1135,7 @@ func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitV
 		littleEndian, explicitVR, forceExplicitVR = true, false, false
 	}
 	nested := dfw.nested(buf, explicitVR, littleEndian)
+	nested.item = true
 	if err := nested.writeElements(elements, forceExplicitVR); err != nil {
 		return nil, err
 	}
@@ -1145,6 +1159,11 @@ func (dfw *DCMFileWriter) nested(sink io.WriteSeeker, explicitVR, littleEndian b
 	nested.littleEndian = littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
 	nested.check = dfw.check
+	// The syntax is the file's, and so is whether it encapsulates Pixel
+	// Data: an icon's in a sequence item is fragments as the image's is.
+	// Left unset, it was written as a defined length OB of the fragments.
+	nested.encapsulated = dfw.encapsulated
+	nested.item = dfw.item
 	return nested
 }
 
@@ -1215,9 +1234,6 @@ func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplici
 			dfw.encodedItems = map[*DataElement][]byte{}
 		}
 		measure.encodedItems = dfw.encodedItems
-		// Pixel Data of this data set is written with the delimiter that
-		// closes its fragments, and that is counted too.
-		measure.encapsulated = dfw.encapsulated
 		for _, member := range elements[i+1:] {
 			if member == nil {
 				continue
