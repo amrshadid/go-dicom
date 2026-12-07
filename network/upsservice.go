@@ -115,7 +115,18 @@ func (s *UPSService) Get(ctx context.Context, uid string, tags []tag.Tag) (*data
 	if !found {
 		return nil, StatusUPSNoSuchProcedureStep, nil
 	}
-	return selectAttributes(step.Attributes, tags), StatusSuccess, nil
+	selected := selectAttributes(step.Attributes, tags)
+	if selected == nil {
+		return nil, StatusSuccess, nil
+	}
+	if _, ok := selected.Get(tagTransactionUID); ok {
+		// The SCP shall not return the Transaction UID, the lock (PS3.4
+		// CC.2.7.3). A step created IN PROGRESS has it among its attributes;
+		// the store's copy is left as it is.
+		selected = selected.Clone()
+		selected.Remove(tagTransactionUID)
+	}
+	return selected, StatusSuccess, nil
 }
 
 // Update sets attrs on step uid.
