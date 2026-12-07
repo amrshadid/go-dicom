@@ -1,0 +1,98 @@
+name: Fuzz weekly
+
+# Every fuzz target for ten minutes, on develop, once a week. The fuzz job of
+# the test workflow gives each target 30 s, which is shallow; this is the long
+# run that makes up for it. It is not a gate: "CI Passed" does not need it, and
+# a run that fails changes nothing about a pull request.
+#
+# On a crash the input is uploaded as an artifact of the run, and an issue is
+# opened with the target in its title. A scheduled workflow runs from the
+# default branch's copy of this file, and checks develop out.
+on:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz weekly - shard ${{ matrix.shard }} of 3
+    runs-on: ubuntu-latest
+    # About 16 targets of ten minutes in a shard. The limit is above that, and
+    # below the six hours GitHub allows, so a hung job is not left running.
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v7
+        with:
+          ref: develop
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      - name: List this shard's targets
+        run: scripts/fuzz-targets.sh ${{ matrix.shard }} 3 | tee "$RUNNER_TEMP/targets.txt"
+
+      # The memory and worker bounds are those of the fuzz job of the test
+      # workflow, for the same reason (#177): a shared runner reclaims memory
+      # from a job that grows toward its ceiling.
+      #
+      # A target that crashes does not stop the shard: the others are still
+      # fuzzed, and the crashes are named at the end. The bare "context deadline
+      # exceeded" that Go reports when a run spends its whole time is a pass,
+      # as in the test workflow (#177).
+      - name: Fuzz each target
+        env:
+          GOMEMLIMIT: 1GiB
+        run: |
+          log="$RUNNER_TEMP/fuzz.log"
+          : > "$RUNNER_TEMP/crashed.txt"
+          while read -r pkg target; do
+            echo "::group::$pkg $target"
+            if ! go test "$pkg" -run='^$' -fuzz="^${target}$" -fuzztime=10m -fuzzminimizetime=10s -parallel=2 </dev/null 2>&1 | tee "$log"; then
+              if grep -qx '    context deadline exceeded' "$log" && ! grep -q 'Failing input written' "$log"; then
+                echo "::warning::$target ran its full fuzz time; Go reported the expiry as a failure (#177)"
+              else
+                echo "$pkg $target" >> "$RUNNER_TEMP/crashed.txt"
+              fi
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/targets.txt"
+          if [ -s "$RUNNER_TEMP/crashed.txt" ]; then
+            echo "::error::crashed:"
+            cat "$RUNNER_TEMP/crashed.txt"
+            exit 1
+          fi
+
+      - name: Upload the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashers-shard-${{ matrix.shard }}
+          path: '**/testdata/fuzz/**'
+          if-no-files-found: ignore
+
+      # One issue for each target that crashed, with a title and no body. The
+      # title names the target and the run, whose artifact holds the input.
+      - name: Open an issue for each crash
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN: ${{ github.run_id }}
+        run: |
+          [ -s "$RUNNER_TEMP/crashed.txt" ] || exit 0
+          while read -r pkg target; do
+            title="Weekly fuzz run $RUN: crash in ${pkg#*/go-dicom/} $target"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body ""
+          done < "$RUNNER_TEMP/crashed.txt"
