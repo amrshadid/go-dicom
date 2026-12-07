@@ -1,0 +1,5 @@
+--- <repeats>/itemonly-a.dcm
++++ <repeats>/itemonly-b.dcm
+(0008,1115)[1]/(0020,000E) Series Instance UID
+- UI 1.2.6
+exit 1

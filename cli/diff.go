@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -222,38 +221,6 @@ type diffFile struct {
 	// scope is the root scope of its elements: where a value left in the
 	// file is read from.
 	scope *displayScope
-	// meta is the file meta group and data the data set, with the values
-	// left in the file where they are bulk. A Dataset holds one element per
-	// tag, so an element that a group repeats (PS3.5 7.1 allows each tag once;
-	// the reader keeps every one) is in a layer of its own: layer 0 has the
-	// first of each tag, layer 1 the second of those that have one, and so on.
-	meta, data []diffLayer
-}
-
-// diffLayer is the n-th occurrence of every tag of a group of elements, as
-// the elements the file was read into and as a Dataset.
-type diffLayer struct {
-	elems []*filereader.DataElementValue
-	ds    *dataset.Dataset
-}
-
-// occurrenceLayers splits the elements of a group into layers by occurrence
-// of the tag, in the order they are in the file.
-func occurrenceLayers(elems []*filereader.DataElementValue) [][]*filereader.DataElementValue {
-	seen := map[tag.Tag]int{}
-	var layers [][]*filereader.DataElementValue
-	for _, e := range elems {
-		n := seen[e.Tag]
-		seen[e.Tag]++
-		if n == len(layers) {
-			layers = append(layers, nil)
-		}
-		layers[n] = append(layers[n], e)
-	}
-	if len(layers) == 0 {
-		layers = [][]*filereader.DataElementValue{nil}
-	}
-	return layers
 }
 
 func (f *diffFile) close() { _ = f.f.Close() }
@@ -277,27 +244,32 @@ func openDiffFile(path string) (*diffFile, error) {
 		return nil, fmt.Errorf("%s does not look like a DICOM file: no data elements could be read from it", path)
 	}
 	root := &displayScope{deciding: dataset.NewDataset(), source: df.ValueSource(f), bigEndian: !df.IsLittleEndian && !df.Deflated}
-	out := &diffFile{f: f, df: df, scope: root}
-	for _, elems := range occurrenceLayers(df.MetaElements) {
-		out.meta = append(out.meta, diffLayer{elems: elems, ds: metaDataset(elems)})
+	return &diffFile{f: f, df: df, scope: root}, nil
+}
+
+// layer is the data set of a layer of the file, with the values left in it
+// where they are bulk.
+func (d *diffFile) layer(key layerKey) (layerTree, *dataset.Dataset, error) {
+	t := project(d.df.DataElements, key)
+	layer := *d.df
+	layer.DataElements = t.elems
+	ds, _, err := layer.GetDatasetWithValuesIn(d.f)
+	if err != nil {
+		return t, nil, fmt.Errorf("failed to read %s: %v", d.f.Name(), err)
 	}
-	for _, elems := range occurrenceLayers(df.DataElements) {
-		layer := *df
-		layer.DataElements = elems
-		ds, _, err := layer.GetDatasetWithValuesIn(f)
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("failed to read %s: %v", path, err)
-		}
-		restoreCharsetDeclarations(ds, elems)
-		// A file with no file meta group is read as Implicit VR Little
-		// Endian, which states no VR to compare.
-		if ds.TransferSyntaxUID() == "" && !df.ExplicitVR {
-			ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
-		}
-		out.data = append(out.data, diffLayer{elems: elems, ds: ds})
+	restoreCharsetDeclarations(ds, t.elems)
+	// A file with no file meta group is read as Implicit VR Little Endian,
+	// which states no VR to compare.
+	if ds.TransferSyntaxUID() == "" && !d.df.ExplicitVR {
+		ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
 	}
-	return out, nil
+	return t, ds, nil
+}
+
+// metaLayer is the file meta group of a layer of the file.
+func (d *diffFile) metaLayer(key layerKey) (layerTree, *dataset.Dataset) {
+	t := project(d.df.MetaElements, key)
+	return t, metaDataset(t.elems)
 }
 
 // diffDocument is what `diff --json` prints.
@@ -369,52 +341,63 @@ type diffValue struct {
 // compareFiles compares two opened files with dataset.Diff and describes
 // what it found as the entries the report prints: the file meta group first,
 // unless left out, then the data set. A group with repeated tags is compared
-// a layer at a time, and what is found is put in the order of the tags, each
-// tag's occurrences in the order of the file.
+// a layer at a time (diff_layers.go), and what is found is put in the order
+// of the file: by tag, each tag's occurrences in order, and an item's
+// elements after the sequence's tag.
 func compareFiles(a, b *diffFile, opts dataset.DiffOptions, ignoreMeta bool) ([]diffEntry, error) {
 	var entries []diffEntry
-	group := func(layersA, layersB []diffLayer) error {
+	o := opts
+	o.SourceA, o.SourceB = a.scope.source, b.scope.source
+	o.BigEndianA, o.BigEndianB = a.scope.bigEndian, b.scope.bigEndian
+	group := func(elemsA, elemsB []*filereader.DataElementValue, build func(d *diffFile, key layerKey) (layerTree, *dataset.Dataset, error)) error {
 		type found struct {
-			x      dataset.Difference
-			ea, eb []*filereader.DataElementValue
+			entry diffEntry
+			order [][3]int
 		}
 		var all []found
-		o := opts
-		o.SourceA, o.SourceB = a.scope.source, b.scope.source
-		o.BigEndianA, o.BigEndianB = a.scope.bigEndian, b.scope.bigEndian
-		for n := range max(len(layersA), len(layersB)) {
-			la, lb := layerAt(layersA, n), layerAt(layersB, n)
-			for _, x := range dataset.Diff(la.ds, lb.ds, o) {
+		for _, key := range layerKeys(elemsA, elemsB) {
+			ta, dsa, err := build(a, key)
+			if err != nil {
+				return err
+			}
+			tb, dsb, err := build(b, key)
+			if err != nil {
+				return err
+			}
+			for _, x := range dataset.Diff(dsa, dsb, o) {
 				if x.Err != nil {
 					return x.Err
 				}
-				all = append(all, found{x, la.elems, lb.elems})
+				// What is at or above the layer's path, or is context
+				// added to it, is the first layer's to report.
+				if len(x.Steps) <= len(key.path) {
+					continue
+				}
+				if len(x.Steps) == len(key.path)+1 && (ta.carried[x.Tag] || tb.carried[x.Tag]) {
+					continue
+				}
+				all = append(all, found{describeDifference(x, a, b, ta, tb), key.order(x.Steps)})
 			}
 		}
-		slices.SortStableFunc(all, func(p, q found) int { return cmp.Compare(p.x.Steps[0].Tag, q.x.Steps[0].Tag) })
+		slices.SortStableFunc(all, func(p, q found) int { return compareOrder(p.order, q.order) })
 		for _, f := range all {
-			entries = append(entries, describeDifference(f.x, a, b, f.ea, f.eb))
+			entries = append(entries, f.entry)
 		}
 		return nil
 	}
 	if !ignoreMeta {
-		if err := group(a.meta, b.meta); err != nil {
+		err := group(a.df.MetaElements, b.df.MetaElements, func(d *diffFile, key layerKey) (layerTree, *dataset.Dataset, error) {
+			t, ds := d.metaLayer(key)
+			return t, ds, nil
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
-	if err := group(a.data, b.data); err != nil {
+	if err := group(a.df.DataElements, b.df.DataElements, (*diffFile).layer); err != nil {
 		return nil, err
 	}
 	return entries, nil
-}
-
-// layerAt is layer n of a file, or an empty one where the file has no more
-// repeats of its tags.
-func layerAt(layers []diffLayer, n int) diffLayer {
-	if n < len(layers) {
-		return layers[n]
-	}
-	return diffLayer{ds: dataset.NewDataset()}
 }
 
 // restoreCharsetDeclarations puts back the Specific Character Set each data set
@@ -492,15 +475,15 @@ func locate(steps []dataset.PathStep, elems []*filereader.DataElementValue, root
 
 // describeDifference is a difference as the report states it, the elements
 // described as the files hold them.
-func describeDifference(x dataset.Difference, fa, fb *diffFile, elemsA, elemsB []*filereader.DataElementValue) diffEntry {
+func describeDifference(x dataset.Difference, fa, fb *diffFile, ta, tb layerTree) diffEntry {
 	entry := diffEntry{
 		Path: diffPath(x.Steps), Tag: x.Tag.String(), Keyword: x.Tag.GetKeyword(), Name: x.Tag.GetName(),
 	}
-	ea, scopeA, itemA := locate(x.Steps, elemsA, fa.scope)
-	eb, scopeB, itemB := locate(x.Steps, elemsB, fb.scope)
-	describe := func(e *filereader.DataElementValue, scope *displayScope, item *filereader.SequenceItemValue) *diffValue {
+	ea, scopeA, itemA := locate(x.Steps, ta.elems, fa.scope)
+	eb, scopeB, itemB := locate(x.Steps, tb.elems, fb.scope)
+	describe := func(e *filereader.DataElementValue, scope *displayScope, item *filereader.SequenceItemValue, t layerTree) *diffValue {
 		if x.Item != nil {
-			n := len(item.Elements)
+			n := t.size[item]
 			return &diffValue{VR: "SQ", Items: &n}
 		}
 		v := describeValue(e, scope)
@@ -510,11 +493,11 @@ func describeDifference(x dataset.Difference, fa, fb *diffFile, elemsA, elemsB [
 	case dataset.DiffRemoved:
 		entry.Kind = "onlyInA"
 		entry.Item = x.Item
-		entry.A = describe(ea, scopeA, itemA)
+		entry.A = describe(ea, scopeA, itemA, ta)
 	case dataset.DiffAdded:
 		entry.Kind = "onlyInB"
 		entry.Item = x.Item
-		entry.B = describe(eb, scopeB, itemB)
+		entry.B = describe(eb, scopeB, itemB, tb)
 	default:
 		entry.Kind = "changed"
 		if x.VRChanged {
@@ -524,7 +507,7 @@ func describeDifference(x dataset.Difference, fa, fb *diffFile, elemsA, elemsB [
 			entry.Differs = append(entry.Differs, "value")
 			entry.Detail = x.Detail
 		}
-		entry.A, entry.B = describe(ea, scopeA, nil), describe(eb, scopeB, nil)
+		entry.A, entry.B = describe(ea, scopeA, nil, ta), describe(eb, scopeB, nil, tb)
 		// Where a binary value first differs. A value that is shown as text
 		// was compared as text, and has no byte to point at.
 		if x.ValueChanged && x.FirstDifference >= 0 && (entry.A.Value == nil || entry.B.Value == nil) {

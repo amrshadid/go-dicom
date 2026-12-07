@@ -1,0 +1,9 @@
+--- <repeats>/charset-a.dcm
++++ <repeats>/charset-b.dcm
+(0010,0010) Patient's Name
+- PN Gérard^B
++ PN Gérard^C
+(0040,A730)[0]/(0010,0010) Patient's Name
+- PN Zoë^2
++ PN Zoë^3
+exit 1

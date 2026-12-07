@@ -167,7 +167,7 @@ func TestDiffGoldensOnCorpusPairs(t *testing.T) {
 // A file that repeats a tag (the reader keeps each) is compared occurrence
 // by occurrence, as it was before diff ran on data sets, which hold one
 // element per tag. The files are hand built: a Patient's Name once, twice,
-// twice with another second, and three times.
+// twice with another second, and three times; and repeats inside items.
 func TestDiffGoldensOnRepeatedElements(t *testing.T) {
 	dirs := map[string]string{filepath.Join("testdata", "diff", "repeats"): "<repeats>"}
 	file := func(name string) string { return filepath.Join("testdata", "diff", "repeats", name+".dcm") }
@@ -176,4 +176,9 @@ func TestDiffGoldensOnRepeatedElements(t *testing.T) {
 	checkDiffGolden(t, "repeat-changed", dirs, file("twice"), file("twice-other"))
 	checkDiffGolden(t, "repeat-extra", dirs, file("thrice"), file("twice"))
 	checkDiffGolden(t, "repeat-same", dirs, file("twice"), file("twice"))
+	// Inside items, at any depth, in one file only, and in text that is
+	// decoded by the Specific Character Set of its data set.
+	for _, name := range []string{"item", "deep", "itemonly", "charset"} {
+		checkDiffGolden(t, "repeat-"+name, dirs, file(name+"-a"), file(name+"-b"))
+	}
 }
