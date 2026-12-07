@@ -47,8 +47,10 @@ func withIcon(t *testing.T, in, out string, pixels []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
 	df, err := filereader.ReadDICOMFile(filebase.NewFileReader(f))
+	// Closed before out is written: in and out may be one file, and Windows
+	// refuses to replace a file that is open.
+	f.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
