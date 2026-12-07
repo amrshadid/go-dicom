@@ -185,9 +185,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Options.Columns` and `Options.MethodCodes` (the CID 7050 codes recorded in
   De-identification Method Code Sequence, Basic first). The new profiles
   `RetainInstitutionIdentityProfile` and `RetainLongModifiedDatesProfile` are
-  appended. `DatesModified` is accepted by `New` and `Explain`, and
-  `Anonymize` returns `ErrNoDateShifter` for it, without changing anything,
-  until a date shifter can be given.
+  appended. `DatesModified` takes a `DateShifter` in `Config.Dates`;
+  without one, `Anonymize` returns `ErrNoDateShifter` and changes nothing.
 - `Anonymizer.SetPrivateAction(group, creator, element, action)` keeps,
   removes or changes a private attribute named by its creator, in whichever
   block the file reserved for it (PS3.5 7.8.1); a kept element keeps its
@@ -209,11 +208,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the key. `Pseudonym(key, domain, value)` gives one: 16 base32
   characters of HMAC-SHA256. `Anonymizer.SetReplaceFunc` sets a function
   that writes the replacement for one tag, for a site's own rule.
+- The Retain Longitudinal Temporal Information with Modified Dates Option
+  (PS3.15 E.3.6): `KeyedDateShift(key, minDays, maxDays)` gives each
+  patient one shift, never zero, derived with HMAC-SHA256 from the key and
+  Issuer of Patient ID and Patient ID, the same in every run;
+  `PreserveWeekday()` keeps the day of the week; `FixedDateShift(days)`
+  moves every data set alike. Every DA and DT of the column is moved with
+  the calendar at its own precision (ranges, several values and
+  `YYYY.MM.DD` included), Frame Origin Timestamp is moved, times and UTC
+  offsets are kept, and a value that cannot be moved takes the Basic
+  Profile's action. Longitudinal Temporal Information Modified (0028,0303)
+  is recorded, `MODIFIED` or, under Full Dates, `UNMODIFIED`.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
   `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
   key; `-seed-uid-map` starts from a map an earlier `-uid-map` wrote.
   `-pseudonymize id,name,accession,study-id` writes keyed pseudonyms.
+  `-profile retain-dates-modified` shifts dates by a keyed shift from
+  `-key-file` (`-date-shift min:max`, default `-3650:-365`;
+  `-preserve-weekday`) or by `-date-shift-fixed N` days.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`

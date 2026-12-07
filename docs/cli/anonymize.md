@@ -102,10 +102,25 @@ and a code), `accession` and `study-id`:
 go-dicom anonymize -pseudonymize id,name -key-file uid.key study/ clean-study/
 ```
 
+### Shift the dates
+
+```bash
+go-dicom anonymize -profile retain-dates-modified -key-file uid.key study/ clean-study/
+```
+
+Every date of a patient moves by the same number of days, derived from the
+key and the patient, so intervals hold and the dates are gone; another run
+with the same key gives the same patient the same shift. `-date-shift
+min:max` sets the range (default `-3650:-365`, one to ten years earlier),
+`-preserve-weekday` shifts by whole weeks, and `-date-shift-fixed N`
+moves every file by N days with no key. Times are kept; a date that cannot
+be read as one is removed or emptied as the Basic Profile says.
+
 `-profile` applies Annex E options on top of the Basic Profile, one or
 several separated by commas (`-profile retain-uids,retain-dates`):
 `clean-descriptors`, `clean-graphics`, `clean-structured-content`,
-`retain-dates` (or `retain-dates-full`), `retain-patient-characteristics`,
+`retain-dates` (or `retain-dates-full`), `retain-dates-modified`,
+`retain-patient-characteristics`,
 `retain-device-identity`, `retain-institution-identity`, `retain-uids` or
 `retain-safe-private`. Each applies its whole column of PS3.15 Table E.1-1;
 the [de-identification guide](../guides/deidentification.md#profiles-and-options)

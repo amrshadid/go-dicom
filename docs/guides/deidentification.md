@@ -143,7 +143,7 @@ a, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
 | Retain Institution Identity | `RetainInstitutionIdentity` | `retain-institution-identity` | keeps 10 attributes |
 | Retain Patient Characteristics | `RetainPatientCharacteristics` | `retain-patient-characteristics` | keeps 14 attributes; its 5 C rows become `CLEANED` |
 | Retain Longitudinal Temporal Information, Full Dates | `Dates: DatesFull` | `retain-dates` | keeps the 169 dates and times of its column |
-| Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified` | | `Anonymize` returns `ErrNoDateShifter`: no date shifter can be given yet |
+| Retain Longitudinal Temporal Information, Modified Dates | `Dates: DatesModified`, with `Config.Dates` | `retain-dates-modified` | moves the dates of its column by one shift per patient (see [Shifted dates](#shifted-dates)) |
 | Clean Descriptors | `CleanDescriptors` | `clean-descriptors` | its text attributes become `CLEANED`; its 9 sequences are kept and their items de-identified |
 | Clean Structured Content | `CleanStructuredContent` | `clean-structured-content` | keeps and walks Content, Acquisition Context, Specimen Preparation and Waveform Annotation Sequences; Text Value is emptied, other content item values follow their own rows |
 | Clean Graphics | `CleanGraphics` | `clean-graphics` | records the option (113103); its C rows take the Basic Profile's action |
@@ -179,6 +179,41 @@ Sequence records the code of every option selected.
 > becomes `CLEANED`, which keeps nothing of its meaning, and a value that
 > cannot hold text takes the Basic Profile's action. Clean Graphics does not
 > remove graphic annotation from the pixels or overlays.
+
+## Shifted dates
+
+The Modified Dates option keeps the intervals between dates and drops the
+dates themselves: every date of a patient is moved by the same number of
+days. The shift comes from a `DateShifter` given in `Config.Dates`:
+
+```go
+shifter, err := anonymize.KeyedDateShift(key, -3650, -365) // one to ten years earlier
+a, err := anonymize.New(anonymize.Config{
+	Options: anonymize.Options{Dates: anonymize.DatesModified},
+	Dates:   shifter,
+})
+```
+
+`KeyedDateShift` derives each patient's shift from the key and Issuer of
+Patient ID and Patient ID, so studies of one patient de-identified in
+different runs keep their intervals with nothing stored between the runs.
+`PreserveWeekday()` shifts by whole weeks. `FixedDateShift(days)` moves
+every data set by the same days, which links every patient to one shift:
+use it only for data that stays with you.
+
+| Value | What happens |
+|---|---|
+| DA | moved with the calendar at its own precision: `YYYY`, `YYYYMM`, ranges, several values, `YYYY.MM.DD` (written `YYYYMMDD`) |
+| DT | its date moved; time, fraction and UTC offset kept |
+| TM, Timezone Offset From UTC | kept: a whole-day shift moves no time of day |
+| Frame Origin Timestamp | moved by the shift's seconds |
+| Certified Timestamp | removed: a signed token cannot be re-signed |
+| anything else | the Basic Profile's action: it may be free text |
+
+Without a shifter, `Anonymize` returns `ErrNoDateShifter` and changes
+nothing. Dates inside free text, private attributes and the pixels are not
+shifted. Anyone with the key and a Patient ID can work out that patient's
+shift: keep the key as you would a UID map.
 
 ## Pseudonyms
 
