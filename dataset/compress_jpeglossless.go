@@ -11,9 +11,9 @@ import (
 // The two lossless JPEG syntaxes, ITU-T T.81 Process 14 (PS3.5 A.4.1).
 const (
 	// jpegLosslessSyntax allows any predictor.
-	jpegLosslessSyntax = "1.2.840.10008.1.2.4.57"
+	jpegLosslessSyntax = compress.JPEGLosslessNonHierarch
 	// jpegLosslessSV1Syntax is fixed to predictor 1, the sample to the left.
-	jpegLosslessSV1Syntax = "1.2.840.10008.1.2.4.70"
+	jpegLosslessSV1Syntax = compress.JPEGLossless
 )
 
 // CompressJPEGLosslessInPlace replaces the Pixel Data with lossless JPEG

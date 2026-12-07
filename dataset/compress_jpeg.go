@@ -11,7 +11,7 @@ import (
 )
 
 // jpegBaselineSyntax is JPEG Baseline (Process 1).
-const jpegBaselineSyntax = "1.2.840.10008.1.2.4.50"
+const jpegBaselineSyntax = compress.JPEGBaseline
 
 // CompressJPEGBaselineInPlace replaces the Pixel Data with JPEG Baseline
 // frames and makes the data set describe them.

@@ -76,8 +76,8 @@ func (e lossyRefusal) Is(target error) bool { return target == ErrLossyNotAllowe
 // lossy (.112) or recompress a lossy JPEG (.111). The ones it writes are
 // known from their coders.
 var lossyReadSyntaxes = map[string]bool{
-	"1.2.840.10008.1.2.4.111": true,
-	"1.2.840.10008.1.2.4.112": true,
+	compress.JPEGXLJPEGRecompression: true,
+	compress.JPEGXL:                  true,
 }
 
 // isLossySyntax reports whether pixel data in syntax may have lost detail.

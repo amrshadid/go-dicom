@@ -118,7 +118,7 @@ type DiffOptions struct {
 // are compared.
 const diffChunk = 64 * 1024
 
-const implicitVRLittleEndianUID = "1.2.840.10008.1.2"
+const implicitVRLittleEndianUID = compress.ImplicitVRLittleEndian
 
 // Diff compares two data sets element by element, into sequences and their
 // items, and returns where they differ, in tag order and, inside a sequence,

@@ -44,20 +44,33 @@ const dcmdumpValueColumn = 40
 // it uses for the UID's value and for the "Used TransferSyntax" header. They
 // are DCMTK's own words and not the standard's names, so they are listed; a
 // transfer syntax that is not here is named by its keyword.
-var dcmdumpTransferSyntaxNames = map[string]struct{ uid, used string }{
-	"1.2.840.10008.1.2":      {"LittleEndianImplicit", "Little Endian Implicit"},
-	"1.2.840.10008.1.2.1":    {"LittleEndianExplicit", "Little Endian Explicit"},
-	"1.2.840.10008.1.2.1.99": {"DeflatedLittleEndianExplicit", "Deflated Explicit VR Little Endian"},
-	"1.2.840.10008.1.2.2":    {"BigEndianExplicit", "Big Endian Explicit"},
-	"1.2.840.10008.1.2.4.50": {"JPEGBaseline", "JPEG Baseline"},
-	"1.2.840.10008.1.2.4.51": {"JPEGExtended:Process2+4", "JPEG Extended, Process 2+4"},
-	"1.2.840.10008.1.2.4.70": {"JPEGLossless:Non-hierarchical-1stOrderPrediction", "JPEG Lossless, Non-hierarchical, 1st Order Prediction"},
-	"1.2.840.10008.1.2.4.80": {"JPEGLSLossless", "JPEG-LS Lossless"},
-	"1.2.840.10008.1.2.4.81": {"JPEGLSLossy", "JPEG-LS Lossy (Near-lossless)"},
-	"1.2.840.10008.1.2.4.90": {"JPEG2000LosslessOnly", "JPEG 2000 (Lossless only)"},
-	"1.2.840.10008.1.2.4.91": {"JPEG2000", "JPEG 2000 (Lossless or Lossy)"},
-	"1.2.840.10008.1.2.5":    {"RLELossless", "RLE Lossless"},
+//
+// The words are kept as DCMTK spells them, because the output is meant to
+// match dcmdump's. They are keyed by the registry's keyword, and
+// dcmdumpTransferSyntaxNames holds them by UID, resolved through uid.
+var dcmdumpTransferSyntaxKeywords = map[string]struct{ uid, used string }{
+	"ImplicitVRLittleEndian":         {"LittleEndianImplicit", "Little Endian Implicit"},
+	"ExplicitVRLittleEndian":         {"LittleEndianExplicit", "Little Endian Explicit"},
+	"DeflatedExplicitVRLittleEndian": {"DeflatedLittleEndianExplicit", "Deflated Explicit VR Little Endian"},
+	"ExplicitVRBigEndian":            {"BigEndianExplicit", "Big Endian Explicit"},
+	"JPEGBaseline8Bit":               {"JPEGBaseline", "JPEG Baseline"},
+	"JPEGExtended12Bit":              {"JPEGExtended:Process2+4", "JPEG Extended, Process 2+4"},
+	"JPEGLosslessSV1":                {"JPEGLossless:Non-hierarchical-1stOrderPrediction", "JPEG Lossless, Non-hierarchical, 1st Order Prediction"},
+	"JPEGLSLossless":                 {"JPEGLSLossless", "JPEG-LS Lossless"},
+	"JPEGLSNearLossless":             {"JPEGLSLossy", "JPEG-LS Lossy (Near-lossless)"},
+	"JPEG2000Lossless":               {"JPEG2000LosslessOnly", "JPEG 2000 (Lossless only)"},
+	"JPEG2000":                       {"JPEG2000", "JPEG 2000 (Lossless or Lossy)"},
+	"RLELossless":                    {"RLELossless", "RLE Lossless"},
 }
+
+// dcmdumpTransferSyntaxNames is dcmdumpTransferSyntaxKeywords by UID.
+var dcmdumpTransferSyntaxNames = func() map[string]struct{ uid, used string } {
+	byUID := make(map[string]struct{ uid, used string }, len(dcmdumpTransferSyntaxKeywords))
+	for keyword, names := range dcmdumpTransferSyntaxKeywords {
+		byUID[uid.TransferSyntaxUID(keyword)] = names
+	}
+	return byUID
+}()
 
 // dcmdumpUIDNames are the UIDs that DCMTK names otherwise than by the keyword
 // of the standard's registry.

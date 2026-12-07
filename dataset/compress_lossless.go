@@ -12,8 +12,8 @@ import (
 
 // The two lossless syntaxes written here besides JPEG 2000.
 const (
-	rleLosslessSyntax    = "1.2.840.10008.1.2.5"
-	jpeglsLosslessSyntax = "1.2.840.10008.1.2.4.80"
+	rleLosslessSyntax    = compress.RLELossless
+	jpeglsLosslessSyntax = compress.JPEGLSLossless
 )
 
 // CompressRLELosslessInPlace replaces the Pixel Data with RLE Lossless frames

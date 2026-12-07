@@ -9,7 +9,7 @@ import (
 )
 
 // jpeg2000LosslessSyntax is JPEG 2000 Image Compression (Lossless Only).
-const jpeg2000LosslessSyntax = "1.2.840.10008.1.2.4.90"
+const jpeg2000LosslessSyntax = compress.JPEG2000Lossless
 
 // CompressJPEG2000LosslessInPlace replaces the Pixel Data with lossless JPEG
 // 2000 frames and makes the data set describe them.

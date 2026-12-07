@@ -29,8 +29,8 @@ import (
 const (
 	secondaryCaptureClass = "1.2.840.10008.5.1.4.1.1.7"
 	encapsulatedPDFClass  = "1.2.840.10008.5.1.4.1.1.104.1"
-	explicitLittleEndian  = "1.2.840.10008.1.2.1"
-	jpegBaselineSyntax    = "1.2.840.10008.1.2.4.50"
+	explicitLittleEndian  = compress.ExplicitVRLittleEndian
+	jpegBaselineSyntax    = compress.JPEGBaseline
 )
 
 // createFromJSON reads DICOM JSON: one object, or an array of them, as a

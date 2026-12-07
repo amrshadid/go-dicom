@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/hooks"
 	"github.com/amrshadid/go-dicom/internal/ctxcheck"
+	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -1360,8 +1361,10 @@ func (dfw *DICOMFileWriter) write() error {
 }
 
 // DeflatedExplicitVRLittleEndianUID is the transfer syntax whose data set is
-// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5).
-const DeflatedExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1.99"
+// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5). It is
+// filereader's constant, which TestDeflatedUIDIsTheRegistrys holds to the uid
+// registry, so the reader and the writer cannot disagree.
+const DeflatedExplicitVRLittleEndianUID = fileparse.DeflatedExplicitVRLittleEndianUID
 
 // writeDeflatedDataSet serializes the elements through a DEFLATE stream onto
 // the file, after the meta header.

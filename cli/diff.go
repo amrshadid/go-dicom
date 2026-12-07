@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
@@ -261,7 +262,7 @@ func (d *diffFile) layer(key layerKey) (layerTree, *dataset.Dataset, error) {
 	// A file with no file meta group is read as Implicit VR Little Endian,
 	// which states no VR to compare.
 	if ds.TransferSyntaxUID() == "" && !d.df.ExplicitVR {
-		ds.SetTransferSyntaxUID("1.2.840.10008.1.2")
+		ds.SetTransferSyntaxUID(compress.ImplicitVRLittleEndian)
 	}
 	return t, ds, nil
 }

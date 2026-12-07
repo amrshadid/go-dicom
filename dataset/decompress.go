@@ -98,7 +98,7 @@ func (ds *Dataset) DecompressInPlaceContext(ctx context.Context) error {
 // changes. info is what ds described before.
 func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 	toRGB := decodesToRGB(ds.TransferSyntaxUID())
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
+	ds.SetTransferSyntaxUID(compress.ExplicitVRLittleEndian)
 
 	// The Extended Offset Table and its lengths locate frames inside
 	// encapsulated Pixel Data. Left beside native samples they point into
@@ -135,7 +135,7 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 // carries no such transform: its three samples come back as they were coded,
 // YCbCr when the data set says so.
 func decodesToRGB(syntax string) bool {
-	return syntax == "1.2.840.10008.1.2.4.111"
+	return syntax == compress.JPEGXLJPEGRecompression
 }
 
 // DecodeFrame decodes one compressed frame of this image into its samples:

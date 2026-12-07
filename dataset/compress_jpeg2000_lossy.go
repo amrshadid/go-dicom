@@ -10,7 +10,7 @@ import (
 )
 
 // jpeg2000Syntax is JPEG 2000 Image Compression, lossy or not (PS3.5 A.4.4).
-const jpeg2000Syntax = "1.2.840.10008.1.2.4.91"
+const jpeg2000Syntax = compress.JPEG2000Lossy
 
 // CompressJPEG2000InPlace replaces the Pixel Data with lossy JPEG 2000 frames
 // under 1.2.840.10008.1.2.4.91 and makes the data set describe them: the

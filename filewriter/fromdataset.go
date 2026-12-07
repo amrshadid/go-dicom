@@ -7,6 +7,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // ElementsFromDataset converts a Dataset into elements this package can write,
@@ -175,9 +176,6 @@ func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset, text *t
 	return items
 }
 
-// explicitVRLittleEndianUID is what an uncompressed data set is stored as.
-const explicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
-
 // StorageTransferSyntax returns the transfer syntax a data set should be written
 // in by something that keeps what it is sent: an archive, or a storage SCP.
 //
@@ -194,5 +192,5 @@ func StorageTransferSyntax(ds *dataset.Dataset) string {
 	if ds != nil && isEncapsulatedSyntax(ds.TransferSyntaxUID()) {
 		return ds.TransferSyntaxUID()
 	}
-	return explicitVRLittleEndianUID
+	return uid.ExplicitVRLittleEndian().String()
 }

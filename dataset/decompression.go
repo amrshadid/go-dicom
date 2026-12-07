@@ -91,9 +91,6 @@ func (h *UncompressedHandler) CanHandle(transferSyntax string) bool {
 		uid.ExplicitVRLittleEndian().String(),
 		uid.BigEndianTransferSyntax().String(),
 		uid.ImplicitVRLittleEndian().String(),
-		"1.2.840.10008.1.2",   // Implicit VR Little Endian
-		"1.2.840.10008.1.2.1", // Explicit VR Little Endian
-		"1.2.840.10008.1.2.2", // Explicit VR Big Endian
 	}
 
 	for _, syntax := range uncompressedSyntaxes {
@@ -124,7 +121,7 @@ func (h *RLEHandler) CanHandle(transferSyntax string) bool {
 		return false
 	}
 	// RLE Lossless is uncompressed native format with specific UID
-	rleUID := uid.New("1.2.840.10008.1.2.5")
+	rleUID := uid.New(uid.TransferSyntaxUID("RLELossless"))
 	return u.Equals(rleUID)
 }
 

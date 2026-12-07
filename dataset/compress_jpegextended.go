@@ -11,7 +11,7 @@ import (
 )
 
 // jpegExtendedSyntax is JPEG Extended (Process 2 and 4).
-const jpegExtendedSyntax = "1.2.840.10008.1.2.4.51"
+const jpegExtendedSyntax = compress.JPEGExtended
 
 // CompressJPEGExtendedInPlace replaces the Pixel Data with JPEG Extended
 // (ITU-T T.81 Processes 2 and 4) frames and makes the data set describe them:

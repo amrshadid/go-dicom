@@ -80,37 +80,58 @@ func (u UID) Info() *UIDInfo {
 }
 
 // descriptions are the notes the library has always given some UIDs, which
-// the standard's table has no column for. The registry's other fields are the
-// standard's, in gen_registry.go.
+// the standard's table has no column for, keyed by the registry's keyword (the
+// UID is looked up in the registry, not typed here; see uidOf). The registry's
+// other fields are the standard's, in gen_registry.go.
 var descriptions = map[string]string{
-	"1.2.840.10008.1.2":           "Default transfer syntax for DICOM files",
-	"1.2.840.10008.1.2.1":         "Standard explicit VR transfer syntax",
-	"1.2.840.10008.1.2.2":         "Big-endian explicit VR transfer syntax, retired",
-	"1.2.840.10008.1.2.4.50":      "JPEG lossy compression",
-	"1.2.840.10008.1.2.4.51":      "JPEG extended lossy compression",
-	"1.2.840.10008.1.2.4.57":      "JPEG lossless compression, any prediction selection value",
-	"1.2.840.10008.1.2.4.70":      "JPEG lossless compression fixed to selection value 1",
-	"1.2.840.10008.1.2.4.80":      "JPEG-LS lossless compression",
-	"1.2.840.10008.1.2.4.81":      "JPEG-LS near-lossless compression",
-	"1.2.840.10008.1.2.4.90":      "JPEG 2000 lossless compression",
-	"1.2.840.10008.1.2.4.91":      "JPEG 2000 compression, lossless or lossy",
-	"1.2.840.10008.1.2.4.92":      "JPEG 2000 Part 2 multicomponent lossless",
-	"1.2.840.10008.1.2.4.93":      "JPEG 2000 Part 2 multicomponent lossy",
-	"1.2.840.10008.1.2.4.110":     "JPEG XL lossless compression",
-	"1.2.840.10008.1.2.4.111":     "JPEG XL lossless recompression of a JPEG baseline image",
-	"1.2.840.10008.1.2.4.112":     "JPEG XL compression, lossless or lossy",
-	"1.2.840.10008.1.2.4.201":     "HTJ2K lossless compression",
-	"1.2.840.10008.1.2.4.202":     "HTJ2K lossless compression, RPCL progression order",
-	"1.2.840.10008.1.2.4.203":     "HTJ2K compression, lossless or lossy",
-	"1.2.840.10008.1.2.5":         "Run-Length Encoding lossless compression",
-	"1.2.840.10008.1.2.8.1":       "Each frame deflated by itself, lossless",
-	"1.2.840.10008.1.1":           "Used for verification of DICOM communication",
-	"1.2.840.10008.5.1.4.1.1.1":   "Computed Radiography image storage",
-	"1.2.840.10008.5.1.4.1.1.2":   "Computed Tomography image storage",
-	"1.2.840.10008.5.1.4.1.1.2.1": "Enhanced (multi-frame) Computed Tomography image storage",
-	"1.2.840.10008.5.1.4.1.1.4":   "Magnetic Resonance image storage",
-	"1.2.840.10008.5.1.4.1.1.6.1": "Ultrasound image storage",
+	"ImplicitVRLittleEndian":          "Default transfer syntax for DICOM files",
+	"ExplicitVRLittleEndian":          "Standard explicit VR transfer syntax",
+	"ExplicitVRBigEndian":             "Big-endian explicit VR transfer syntax, retired",
+	"JPEGBaseline8Bit":                "JPEG lossy compression",
+	"JPEGExtended12Bit":               "JPEG extended lossy compression",
+	"JPEGLossless":                    "JPEG lossless compression, any prediction selection value",
+	"JPEGLosslessSV1":                 "JPEG lossless compression fixed to selection value 1",
+	"JPEGLSLossless":                  "JPEG-LS lossless compression",
+	"JPEGLSNearLossless":              "JPEG-LS near-lossless compression",
+	"JPEG2000Lossless":                "JPEG 2000 lossless compression",
+	"JPEG2000":                        "JPEG 2000 compression, lossless or lossy",
+	"JPEG2000MCLossless":              "JPEG 2000 Part 2 multicomponent lossless",
+	"JPEG2000MC":                      "JPEG 2000 Part 2 multicomponent lossy",
+	"JPEGXLLossless":                  "JPEG XL lossless compression",
+	"JPEGXLJPEGRecompression":         "JPEG XL lossless recompression of a JPEG baseline image",
+	"JPEGXL":                          "JPEG XL compression, lossless or lossy",
+	"HTJ2KLossless":                   "HTJ2K lossless compression",
+	"HTJ2KLosslessRPCL":               "HTJ2K lossless compression, RPCL progression order",
+	"HTJ2K":                           "HTJ2K compression, lossless or lossy",
+	"RLELossless":                     "Run-Length Encoding lossless compression",
+	"DeflatedImageFrameCompression":   "Each frame deflated by itself, lossless",
+	"Verification":                    "Used for verification of DICOM communication",
+	"ComputedRadiographyImageStorage": "Computed Radiography image storage",
+	"CTImageStorage":                  "Computed Tomography image storage",
+	"EnhancedCTImageStorage":          "Enhanced (multi-frame) Computed Tomography image storage",
+	"MRImageStorage":                  "Magnetic Resonance image storage",
+	"UltrasoundImageStorage":          "Ultrasound image storage",
 }
+
+// uidOf returns the UID the registry gives a keyword, of a transfer syntax or
+// of a SOP class. It panics on a keyword the registry does not have: the
+// keywords of this package are fixed, and TestDescriptionsAreOfRegistryUIDs
+// holds them to the registry.
+func uidOf(keyword string) string {
+	if u, ok := uidByKeyword[keyword]; ok {
+		return u
+	}
+	panic("uid: no UID with the keyword " + keyword)
+}
+
+// uidByKeyword are the UIDs of the registry by keyword.
+var uidByKeyword = func() map[string]string {
+	m := make(map[string]string, len(generatedUIDs))
+	for _, info := range generatedUIDs {
+		m[info.Keyword] = info.UID
+	}
+	return m
+}()
 
 // uids is the global UID database: every UID of PS3.6 Annex A, Tables A-1 and
 // A-2 (see gen_registry.go), with the descriptions above.
@@ -118,10 +139,10 @@ var uids = func() map[string]*UIDInfo {
 	registry := make(map[string]*UIDInfo, len(generatedUIDs))
 	for uid, info := range generatedUIDs {
 		entry := *info
-		if description, ok := descriptions[uid]; ok {
-			entry.Description = description
-		}
 		registry[uid] = &entry
+	}
+	for keyword, description := range descriptions {
+		registry[uidOf(keyword)].Description = description
 	}
 	return registry
 }()
@@ -199,24 +220,24 @@ func GetByType(typeStr string) []UID {
 // LittleEndianTransferSyntaxes returns common little-endian transfer syntaxes.
 func LittleEndianTransferSyntaxes() []UID {
 	return []UID{
-		New("1.2.840.10008.1.2"),   // Implicit VR Little Endian
-		New("1.2.840.10008.1.2.1"), // Explicit VR Little Endian
+		ImplicitVRLittleEndian(),
+		ExplicitVRLittleEndian(),
 	}
 }
 
 // BigEndianTransferSyntax returns the big-endian explicit VR transfer syntax UID.
 func BigEndianTransferSyntax() UID {
-	return New("1.2.840.10008.1.2.2")
+	return New(uidOf("ExplicitVRBigEndian"))
 }
 
 // ImplicitVRLittleEndian returns the implicit VR little endian transfer syntax UID.
 func ImplicitVRLittleEndian() UID {
-	return New("1.2.840.10008.1.2")
+	return New(uidOf("ImplicitVRLittleEndian"))
 }
 
 // ExplicitVRLittleEndian returns the explicit VR little endian transfer syntax UID.
 func ExplicitVRLittleEndian() UID {
-	return New("1.2.840.10008.1.2.1")
+	return New(uidOf("ExplicitVRLittleEndian"))
 }
 
 // CompressedTransferSyntaxes returns every transfer syntax that compresses
@@ -265,7 +286,7 @@ func SupportsMultipleFrames(uid UID) bool {
 
 // VerificationSOPClass returns the Verification SOP class UID.
 func VerificationSOPClass() UID {
-	return New("1.2.840.10008.1.1")
+	return New(uidOf("Verification"))
 }
 
 // CTImageStorage returns the CT Image Storage SOP class UID.
@@ -273,15 +294,15 @@ func VerificationSOPClass() UID {
 // Up to 1.8.0 it returned Enhanced CT Image Storage, which is
 // EnhancedCTImageStorage (#264).
 func CTImageStorage() UID {
-	return New("1.2.840.10008.5.1.4.1.1.2")
+	return New(uidOf("CTImageStorage"))
 }
 
 // EnhancedCTImageStorage returns the Enhanced CT Image Storage SOP class UID.
 func EnhancedCTImageStorage() UID {
-	return New("1.2.840.10008.5.1.4.1.1.2.1")
+	return New(uidOf("EnhancedCTImageStorage"))
 }
 
 // MRImageStorage returns the MR Image Storage SOP class UID.
 func MRImageStorage() UID {
-	return New("1.2.840.10008.5.1.4.1.1.4")
+	return New(uidOf("MRImageStorage"))
 }

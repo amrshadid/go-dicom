@@ -10,7 +10,7 @@ import (
 )
 
 // jpeglsNearLosslessSyntax is JPEG-LS Lossless and Near-Lossless (PS3.5 A.4.4).
-const jpeglsNearLosslessSyntax = "1.2.840.10008.1.2.4.81"
+const jpeglsNearLosslessSyntax = compress.JPEGLSNearLossless
 
 // CompressJPEGLSNearLosslessInPlace replaces the Pixel Data with JPEG-LS
 // frames under 1.2.840.10008.1.2.4.81 in which every sample decodes to within

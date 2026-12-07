@@ -1,6 +1,9 @@
 package uid
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // TransferSyntaxFacts is what the standard says about one transfer syntax, in
 // one place. IsCompressed, IsLossless and SupportsMultipleFrames answer from it,
@@ -114,15 +117,47 @@ var transferSyntaxGroups = []struct {
 		true, false, false, false},
 }
 
-// transferSyntaxFacts is transferSyntaxGroups resolved to UIDs through the
-// registry.
-var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
+// transferSyntaxesByKeyword are the registry's transfer syntaxes by the keyword
+// PS3.6 Table A-1 gives them.
+var transferSyntaxesByKeyword = func() map[string]*UIDInfo {
 	byKeyword := map[string]*UIDInfo{}
 	for _, info := range generatedUIDs {
 		if info.Type == "TransferSyntax" {
 			byKeyword[info.Keyword] = info
 		}
 	}
+	return byKeyword
+}()
+
+// TransferSyntaxUID returns the UID of the transfer syntax with the keyword
+// PS3.6 Table A-1 gives it ("RLELossless", "JPEG2000", "ExplicitVRLittleEndian").
+// It is how code that names a syntax gets its UID without typing it: a UID
+// typed twice was once a UID mistyped (the Process 14 and deflated constants).
+// It panics on a keyword the registry does not have, which is a mistake in
+// the program and not in the data; use it for the package-level values of a
+// program, and TransferSyntaxByKeyword where the keyword comes from outside.
+func TransferSyntaxUID(keyword string) string {
+	u, ok := TransferSyntaxByKeyword(keyword)
+	if !ok {
+		panic("uid: no transfer syntax with the keyword " + keyword)
+	}
+	return u
+}
+
+// TransferSyntaxByKeyword returns the UID of the transfer syntax with the
+// keyword PS3.6 Table A-1 gives it, and false when there is none.
+func TransferSyntaxByKeyword(keyword string) (string, bool) {
+	info, ok := transferSyntaxesByKeyword[keyword]
+	if !ok {
+		return "", false
+	}
+	return info.UID, true
+}
+
+// transferSyntaxFacts is transferSyntaxGroups resolved to UIDs through the
+// registry.
+var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
+	byKeyword := transferSyntaxesByKeyword
 	facts := map[string]TransferSyntaxFacts{}
 	for _, g := range transferSyntaxGroups {
 		for _, keyword := range g.keywords {
@@ -157,4 +192,14 @@ func AllTransferSyntaxFacts() []TransferSyntaxFacts {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UID < out[j].UID })
 	return out
+}
+
+// InTransferSyntaxRoot reports whether a UID is in the part of the registry
+// PS3.6 Annex A keeps for transfer syntaxes: Implicit VR Little Endian's UID,
+// which is their root, and everything under it. A syntax a later edition adds
+// is there too, which a list of them would not know. It says nothing of
+// whether the UID is in the registry; see GetTransferSyntaxFacts for that.
+func InTransferSyntaxRoot(u string) bool {
+	root := ImplicitVRLittleEndian().String()
+	return u == root || strings.HasPrefix(u, root+".")
 }

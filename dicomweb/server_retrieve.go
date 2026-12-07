@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -38,7 +39,7 @@ const (
 	// anyTransferSyntax asks for each instance as it is stored.
 	anyTransferSyntax = "*"
 	// explicitVRLittleEndian is the default of a request that names none.
-	explicitVRLittleEndian = "1.2.840.10008.1.2.1"
+	explicitVRLittleEndian = compress.ExplicitVRLittleEndian
 )
 
 // retrieveTarget is what a retrieve resource names: a study, one of its

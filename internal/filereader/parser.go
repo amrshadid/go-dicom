@@ -1916,7 +1916,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 		unstated = "no file meta header; parsing as a raw data set in"
 	case ts == "":
 		unstated = "the file meta has no Transfer Syntax UID (0002,0010); reading the data set as"
-	case !isStandardTransferSyntax(ts):
+	case !uid.InTransferSyntaxRoot(ts):
 		unstated = "Transfer Syntax UID " + ts + " is not one the standard registers; reading the data set as"
 	}
 	if unstated != "" {
@@ -2153,7 +2153,9 @@ func (dfr *Reader) cancellable(reader filebase.Reader) filebase.Reader {
 }
 
 // DeflatedExplicitVRLittleEndianUID is the transfer syntax whose data set is
-// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5).
+// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5). It stays an
+// untyped constant, which a computed value could not be (a caller may switch on
+// it); TestDeflatedUIDIsTheRegistrys holds it to the uid registry.
 const DeflatedExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1.99"
 
 // MaxInflatedDatasetSize bounds how far a deflated data set may expand.
@@ -2191,15 +2193,6 @@ func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, err
 			compressedSize, limit))
 	}
 	return out, nil
-}
-
-// isStandardTransferSyntax reports whether a UID is in the part of the
-// registry the standard keeps for transfer syntaxes: 1.2.840.10008.1.2 and
-// everything under it (PS3.6 Annex A). One it adds later is there too, which
-// a list would not know.
-func isStandardTransferSyntax(ts string) bool {
-	const root = "1.2.840.10008.1.2"
-	return ts == root || strings.HasPrefix(ts, root+".")
 }
 
 // determineTransferSyntax determines the VR type and byte order from a transfer syntax UID.

@@ -17,8 +17,8 @@ import (
 
 // The two native little endian syntaxes.
 const (
-	implicitVRLittleEndian = "1.2.840.10008.1.2"
-	explicitVRLittleEndian = "1.2.840.10008.1.2.1"
+	implicitVRLittleEndian = compress.ImplicitVRLittleEndian
+	explicitVRLittleEndian = compress.ExplicitVRLittleEndian
 )
 
 // ConvertMultiframeCommand converts CT, MR and PET images between the Classic

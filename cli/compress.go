@@ -10,6 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/valuerep"
 )
 
@@ -90,40 +91,53 @@ func (t compressTarget) lossy(p compressParams) bool {
 	return t.encoder.Loses(p.encoderParams())
 }
 
-// compressNames maps what -syntax accepts to a target's UID.
-var compressNames = map[string]string{
-	"rle":                  "1.2.840.10008.1.2.5",
-	"jpeg-ls":              "1.2.840.10008.1.2.4.80",
-	"jpegls":               "1.2.840.10008.1.2.4.80",
-	"jls":                  "1.2.840.10008.1.2.4.80",
-	"jpeg-ls-near":         "1.2.840.10008.1.2.4.81",
-	"jls-near":             "1.2.840.10008.1.2.4.81",
-	"jpeg2000":             "1.2.840.10008.1.2.4.90",
-	"jpeg-2000":            "1.2.840.10008.1.2.4.90",
-	"j2k":                  "1.2.840.10008.1.2.4.90",
-	"jpeg2000-lossy":       "1.2.840.10008.1.2.4.91",
-	"j2k-lossy":            "1.2.840.10008.1.2.4.91",
-	"jpeg2000-part2":       "1.2.840.10008.1.2.4.92",
-	"j2k-part2":            "1.2.840.10008.1.2.4.92",
-	"jpeg2000-part2-lossy": "1.2.840.10008.1.2.4.93",
-	"j2k-part2-lossy":      "1.2.840.10008.1.2.4.93",
-	"htj2k":                "1.2.840.10008.1.2.4.201",
-	"htj2k-rpcl":           "1.2.840.10008.1.2.4.202",
-	"htj2k-lossy":          "1.2.840.10008.1.2.4.203",
-	"jpeg-lossless":        "1.2.840.10008.1.2.4.57",
-	"jpeg-lossless-sv1":    "1.2.840.10008.1.2.4.70",
-	"jpeg":                 "1.2.840.10008.1.2.4.50",
-	"jpeg-baseline":        "1.2.840.10008.1.2.4.50",
-	"jpeg-extended":        "1.2.840.10008.1.2.4.51",
-	"jpeg-12bit":           "1.2.840.10008.1.2.4.51",
-	"jpeg-xl":              "1.2.840.10008.1.2.4.110",
-	"jpegxl":               "1.2.840.10008.1.2.4.110",
-	"jxl":                  "1.2.840.10008.1.2.4.110",
+// compressKeywords maps what -syntax accepts to the registry keyword of a
+// target's transfer syntax (PS3.6 Table A-1); the UID is the registry's, not
+// typed here. The help text lists the UIDs too, and
+// TestCompressHelpListsTheRegistrysUIDs holds each to its name.
+var compressKeywords = map[string]string{
+	"rle":                  "RLELossless",
+	"jpeg-ls":              "JPEGLSLossless",
+	"jpegls":               "JPEGLSLossless",
+	"jls":                  "JPEGLSLossless",
+	"jpeg-ls-near":         "JPEGLSNearLossless",
+	"jls-near":             "JPEGLSNearLossless",
+	"jpeg2000":             "JPEG2000Lossless",
+	"jpeg-2000":            "JPEG2000Lossless",
+	"j2k":                  "JPEG2000Lossless",
+	"jpeg2000-lossy":       "JPEG2000",
+	"j2k-lossy":            "JPEG2000",
+	"jpeg2000-part2":       "JPEG2000MCLossless",
+	"j2k-part2":            "JPEG2000MCLossless",
+	"jpeg2000-part2-lossy": "JPEG2000MC",
+	"j2k-part2-lossy":      "JPEG2000MC",
+	"htj2k":                "HTJ2KLossless",
+	"htj2k-rpcl":           "HTJ2KLosslessRPCL",
+	"htj2k-lossy":          "HTJ2K",
+	"jpeg-lossless":        "JPEGLossless",
+	"jpeg-lossless-sv1":    "JPEGLosslessSV1",
+	"jpeg":                 "JPEGBaseline8Bit",
+	"jpeg-baseline":        "JPEGBaseline8Bit",
+	"jpeg-extended":        "JPEGExtended12Bit",
+	"jpeg-12bit":           "JPEGExtended12Bit",
+	"jpeg-xl":              "JPEGXLLossless",
+	"jpegxl":               "JPEGXLLossless",
+	"jxl":                  "JPEGXLLossless",
 	// Not "deflate": that reads as Deflated Explicit VR Little Endian, which
 	// deflates the data set and is no compressed pixel syntax.
-	"deflated-frame":       "1.2.840.10008.1.2.8.1",
-	"deflated-image-frame": "1.2.840.10008.1.2.8.1",
+	"deflated-frame":       "DeflatedImageFrameCompression",
+	"deflated-image-frame": "DeflatedImageFrameCompression",
 }
+
+// compressNames maps what -syntax accepts to a target's UID: compressKeywords
+// resolved through the uid registry.
+var compressNames = func() map[string]string {
+	names := make(map[string]string, len(compressKeywords))
+	for name, keyword := range compressKeywords {
+		names[name] = uid.TransferSyntaxUID(keyword)
+	}
+	return names
+}()
 
 // findTarget reads -syntax: a name or a UID.
 func findTarget(given string) (compressTarget, error) {
@@ -131,21 +145,21 @@ func findTarget(given string) (compressTarget, error) {
 	if key == "" {
 		return compressTarget{}, fmt.Errorf("give -syntax: %s", targetNames())
 	}
-	uid := key
+	syntax := key
 	if named, ok := compressNames[key]; ok {
-		uid = named
+		syntax = named
 	}
-	if e, ok := dataset.PixelEncoderFor(uid); ok {
+	if e, ok := dataset.PixelEncoderFor(syntax); ok {
 		return targetOf(e), nil
 	}
-	if valuerep.ValidateUID(uid) != nil {
+	if valuerep.ValidateUID(syntax) != nil {
 		return compressTarget{}, fmt.Errorf("%q is neither a syntax name nor a transfer syntax UID; the names are %s", given, targetNames())
 	}
-	if compress.IsEncapsulated(uid) {
-		return compressTarget{}, fmt.Errorf("%s is a compressed syntax this tool does not write; it writes %s", uid, targetNames())
+	if compress.IsEncapsulated(syntax) {
+		return compressTarget{}, fmt.Errorf("%s is a compressed syntax this tool does not write; it writes %s", syntax, targetNames())
 	}
-	if strings.HasPrefix(uid, "1.2.840.10008.1.2") {
-		return compressTarget{}, fmt.Errorf("%s is not a compressed syntax; decompress writes native pixel data", uid)
+	if uid.InTransferSyntaxRoot(syntax) {
+		return compressTarget{}, fmt.Errorf("%s is not a compressed syntax; decompress writes native pixel data", syntax)
 	}
 	return compressTarget{}, fmt.Errorf("%q is neither a syntax name nor a transfer syntax UID; the names are %s", given, targetNames())
 }
@@ -325,8 +339,10 @@ func (cc *CompressCommand) Execute(args []string) error {
 	return nil
 }
 
-func (cc *CompressCommand) showHelp() {
-	printHelp(`Write a file's pixel data in a compressed transfer syntax
+func (cc *CompressCommand) showHelp() { printHelp(compressHelp) }
+
+// compressHelp is the help of the compress command.
+const compressHelp = `Write a file's pixel data in a compressed transfer syntax
 
 USAGE:
   go-dicom compress -syntax <name|uid> [options] <input> <output>
@@ -408,8 +424,7 @@ EXAMPLES:
   go-dicom compress -syntax jpeg-extended -quality 90 cr.dcm cr-jpeg12.dcm
   go-dicom compress -syntax jpeg-ls-near -near 2 us.dcm us-jls.dcm
   go-dicom compress -syntax jpeg2000-lossy -ratio 10 mr.dcm mr-j2k.dcm
-`)
-}
+`
 
 // Name returns the command name.
 func (dc *DecompressCommand) Name() string { return "decompress" }
@@ -459,7 +474,7 @@ func (dc *DecompressCommand) Execute(args []string) error {
 	} else {
 		// No pixel data: nothing to decode, and the data set is written in
 		// the native syntax all the same.
-		meta.TransferSyntaxUID = "1.2.840.10008.1.2.1"
+		meta.TransferSyntaxUID = uid.ExplicitVRLittleEndian().String()
 	}
 	if err := writeDICOMInstance(output, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return fmt.Errorf("decompress: %w", err)

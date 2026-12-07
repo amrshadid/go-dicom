@@ -26,10 +26,10 @@ var mediaDefault = map[string]string{
 	"image/jpeg": compress.JPEGLossless,
 	"image/jls":  compress.JPEGLSLossless,
 	"image/jp2":  compress.JPEG2000Lossless,
-	"image/jpx":  "1.2.840.10008.1.2.4.92",
+	"image/jpx":  compress.JPEG2000Part2MCLossless,
 	"image/jphc": compress.HTJ2KLossless,
 	// JPEG XL Lossless is written by the Modular encoder in compress/jpegxl.
-	"image/jxl": "1.2.840.10008.1.2.4.110",
+	"image/jxl": compress.JPEGXLLossless,
 	mediaRLE:    compress.RLELossless,
 }
 
@@ -41,8 +41,8 @@ var mediaDefault = map[string]string{
 // (.111).
 var lossySyntaxes = func() map[string]bool {
 	lossy := map[string]bool{
-		"1.2.840.10008.1.2.4.111": true,
-		"1.2.840.10008.1.2.4.112": true,
+		compress.JPEGXLJPEGRecompression: true,
+		compress.JPEGXL:                  true,
 	}
 	for _, e := range dataset.PixelEncoders() {
 		if e.Lossy {
