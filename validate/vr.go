@@ -8,6 +8,7 @@ import (
 	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/valuerep"
@@ -93,15 +94,14 @@ func encodingsOf(ds *dataset.Dataset, enclosing []*dataset.Dataset) []string {
 }
 
 // decodedForLength gives a value of the character strings whose length is
-// counted in characters (LO, SH, PN, ST, LT, UC, UT), when it holds bytes
+// counted in characters, those Specific Character Set applies to
+// (vr.IsCharacterSet: LO, SH, PN, ST, LT, UC, UT), when it holds bytes
 // beyond ASCII in a character set other than UTF-8, decoded into UTF-8, so
 // that valuerep counts its characters and not its bytes: an LO of 64 Chinese
 // characters in GB18030 is 128 bytes long and within its limit. A value that
 // does not decode is left as it is.
 func decodedForLength(vr string, raw []byte, encodings []string) []byte {
-	switch vr {
-	case "LO", "SH", "PN", "ST", "LT", "UC", "UT":
-	default:
+	if !vrfacts.IsCharacterSet(vr) {
 		return raw
 	}
 	if utf8.Valid(raw) || len(encodings) == 0 || encodings[0] == charset.DefaultEncoding && len(encodings) == 1 {
