@@ -30,35 +30,55 @@ import (
 // holds answers any key of the model's tables, sequences included, with no
 // second index to keep in step with the files.
 
-// nonPatientOptions are how a non-patient C-FIND is read: the models have
-// no Query/Retrieve Level (PS3.4 U.4.1), and one sent anyway is not a key.
-var nonPatientOptions = matching.Options{
-	Skip: func(parent tag.Tag, elem *dataelem.DataElement) bool {
-		t, _ := elem.Tag()
-		return parent == 0 && t == tagQueryRetrieveLevel
-	},
+// skipLevel leaves Query/Retrieve Level out of the keys: the non-patient
+// models have none (PS3.4 U.4.1), and one sent anyway is not a key.
+func skipLevel(parent tag.Tag, elem *dataelem.DataElement) bool {
+	t, _ := elem.Tag()
+	return parent == 0 && t == tagQueryRetrieveLevel
 }
 
-// findNonPatient answers a C-FIND on a non-patient model whose instances
-// are of the storage classes given: each match is the query's keys with the
-// instance's values.
-func (h *Handler) findNonPatient(ctx context.Context, query *dataset.Dataset, storage []string,
-	fn func(*dataset.Dataset) error) error {
-	if query == nil {
+// QueryNonPatient answers a query on a non-patient model, by C-FIND (PS3.4
+// Annexes U, X, BB, HH, II) or by the Non-Patient Instance search of
+// DICOMweb (PS3.18 12.6): the stored instances of the SOP classes given
+// that identifier matches, each as the identifier's keys with the
+// instance's values. Each instance is read and matched whole, so any
+// attribute is a key, sequences included. A Query/Retrieve Level in the
+// identifier is not a key. opts are matching's; their Skip is called after
+// that rule. The order is the store's, by SOP Instance UID. An instance that
+// cannot be read is passed over.
+func (s *Store) QueryNonPatient(ctx context.Context, sopClasses []string, identifier *dataset.Dataset,
+	opts matching.Options) ([]*dataset.Dataset, error) {
+	var out []*dataset.Dataset
+	err := s.eachNonPatient(ctx, sopClasses, identifier, opts, func(match *dataset.Dataset) error {
+		out = append(out, match)
+		return nil
+	})
+	return out, err
+}
+
+// eachNonPatient is QueryNonPatient, calling fn with each match as it is
+// found.
+func (s *Store) eachNonPatient(ctx context.Context, sopClasses []string, identifier *dataset.Dataset,
+	opts matching.Options, fn func(*dataset.Dataset) error) error {
+	if identifier == nil {
 		return nil
 	}
-	id, err := matching.Compile(query, nonPatientOptions)
+	skip := opts.Skip
+	opts.Skip = func(parent tag.Tag, elem *dataelem.DataElement) bool {
+		return skipLevel(parent, elem) || (skip != nil && skip(parent, elem))
+	}
+	id, err := matching.Compile(identifier, opts)
 	if err != nil {
 		return &network.StatusError{Status: network.StatusQRIdentifierNotMatch, Comment: err.Error()}
 	}
-	for _, inst := range h.store.Instances() {
-		if !slices.Contains(storage, inst.SOPClassUID) {
+	for _, inst := range s.Instances() {
+		if !slices.Contains(sopClasses, inst.SOPClassUID) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ds, err := h.store.Load(ctx, inst)
+		ds, err := s.Load(ctx, inst)
 		if err != nil {
 			storeLogger.Warn("dcmstore: skipping %s in a query: %v", inst.SOPInstanceUID, err)
 			continue
@@ -66,7 +86,7 @@ func (h *Handler) findNonPatient(ctx context.Context, query *dataset.Dataset, st
 		if !id.MatchDataset(ds) {
 			continue
 		}
-		answer, err := matching.Response(query, ds, nonPatientOptions)
+		answer, err := matching.Response(identifier, ds, opts)
 		if err != nil {
 			return err
 		}
@@ -75,6 +95,13 @@ func (h *Handler) findNonPatient(ctx context.Context, query *dataset.Dataset, st
 		}
 	}
 	return nil
+}
+
+// findNonPatient answers a C-FIND on a non-patient model whose instances
+// are of the storage classes given.
+func (h *Handler) findNonPatient(ctx context.Context, query *dataset.Dataset, storage []string,
+	fn func(*dataset.Dataset) error) error {
+	return h.store.eachNonPatient(ctx, storage, query, matching.Options{}, fn)
 }
 
 // retrievalSet is what a C-MOVE or C-GET sends: stored instances, as stored

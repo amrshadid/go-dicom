@@ -90,6 +90,15 @@ goroutines when its `Backend` is. Every response carries
 | `GET` an instance or its frames with `/rendered` or `/thumbnail` | WADO-RS | `image/jpeg` (default) or `image/png` |
 | `GET /studies/{study}/thumbnail`, `.../series/{series}/thumbnail` | WADO-RS | the first image's first frame |
 | `POST /studies`, `POST /studies/{study}` | STOW-RS | 200 all kept, 202 some, 409 none |
+| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
+| `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), or the file as `application/dicom`; 404 for an instance of another category |
+| `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
+
+`{npi-name}` is `color-palettes`, `defined-procedure-protocols`,
+`hanging-protocols`, `implant-templates`, `inventories` or
+`protocol-approvals` (PS3.18 Table 12.1.1-1). Search and retrieve need a
+backend that is a `NonPatientBackend` (`*dcmstore.Store` is); another
+answers them with 404.
 
 These are real answers from `qrscp -web`, using `curl` on one instance's
 resources:

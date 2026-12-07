@@ -8,6 +8,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,9 +46,37 @@ type stored struct {
 	reason uint16
 }
 
-// store answers a store request: to the service, or into a study when the
-// path names one.
-func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
+// storeTarget is where a store request stores: the service, a study, or a
+// Non-Patient Instance category and perhaps one instance of it.
+type storeTarget struct {
+	study    string
+	category *npiCategory
+	instance string
+}
+
+// refuses reports whether an instance is not of the resource it was sent to.
+func (t storeTarget) refuses(outcome stored) bool {
+	if t.category != nil {
+		return !slices.Contains(t.category.classes, outcome.class) ||
+			(t.instance != "" && outcome.instance != t.instance)
+	}
+	return t.study != "" && outcome.study != t.study
+}
+
+// instanceURL is where an instance kept is retrieved from, or "".
+func (t storeTarget) instanceURL(root string, outcome stored) string {
+	if t.category != nil {
+		return root + "/" + t.category.name + "/" + outcome.instance
+	}
+	if validUID(outcome.study) && validUID(outcome.series) {
+		return root + "/studies/" + outcome.study + "/series/" + outcome.series + "/instances/" + outcome.instance
+	}
+	return ""
+}
+
+// store answers a store request: to the service, into a study when the
+// path names one, or into a Non-Patient Instance category.
+func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarget) {
 	contentType, refused := jsonContentType(r)
 	if refused != nil {
 		s.fail(w, refused)
@@ -91,7 +120,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
 			s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
 			return
 		}
-		outcome, ok := s.storeOne(r, study, data)
+		outcome, ok := s.storeOne(r, target, data)
 		if !ok {
 			unreadable++
 			continue
@@ -119,7 +148,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
 		status = http.StatusAccepted
 	}
 
-	answer, err := storeAnswer(serviceRoot(r), study, outcomes).ToDICOMJSON()
+	answer, err := storeAnswer(serviceRoot(r), target, outcomes).ToDICOMJSON()
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -138,7 +167,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
 // storeOne keeps one part. It reports false for a part that cannot be read
 // as an instance at all: there is then no SOP Instance UID to answer for,
 // so it is counted and not listed.
-func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, bool) {
+func (s *Server) storeOne(r *http.Request, target storeTarget, data []byte) (stored, bool) {
 	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
 	if err != nil {
 		return stored{}, false
@@ -154,7 +183,7 @@ func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, b
 		return stored{}, false
 	}
 	switch {
-	case study != "" && outcome.study != study:
+	case target.refuses(outcome):
 		outcome.reason = reasonDoesNotMatch
 	case s.backend.Put(r.Context(), ds) != nil:
 		// Why is the archive's to know, and may name its files.
@@ -166,7 +195,7 @@ func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, b
 // storeAnswer is the data set a store request is answered with (PS3.18
 // 10.5.3.2, PS3.3 C.4.19): the instances kept, each with where it is
 // retrieved from, and the ones refused, each with why.
-func storeAnswer(root, study string, outcomes []stored) *dataset.Dataset {
+func storeAnswer(root string, target storeTarget, outcomes []stored) *dataset.Dataset {
 	kept, refused := sequence.New(), sequence.New()
 	studies := map[string]bool{}
 	for _, outcome := range outcomes {
@@ -179,16 +208,16 @@ func storeAnswer(root, study string, outcomes []stored) *dataset.Dataset {
 			continue
 		}
 		studies[outcome.study] = true
-		if validUID(outcome.study) && validUID(outcome.series) {
-			_ = item.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR,
-				root+"/studies/"+outcome.study+"/series/"+outcome.series+"/instances/"+outcome.instance))
+		if url := target.instanceURL(root, outcome); url != "" {
+			_ = item.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
 		}
 		_ = kept.Append(item)
 	}
 
 	answer := dataset.NewDataset()
 	// One URL for the study, when what was kept is of one study.
-	if study == "" && len(studies) == 1 {
+	study := target.study
+	if target.category == nil && study == "" && len(studies) == 1 {
 		for only := range studies {
 			study = only
 		}

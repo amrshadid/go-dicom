@@ -76,6 +76,16 @@ type Backend interface {
 //	POST /studies
 //	POST /studies/{study}
 //
+// and, over a NonPatientBackend, the Non-Patient Instance service (PS3.18
+// 12): search, retrieve and store of hanging protocols, color palettes,
+// implant templates, defined procedure protocols, protocol approvals and
+// inventories:
+//
+//	GET /{npi-name}
+//	GET /{npi-name}/{uid}
+//	POST /{npi-name}
+//	POST /{npi-name}/{uid}
+//
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
 //
@@ -146,6 +156,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.nonPatient(w, r, category, instance)
+		return
+	}
 	retrieved, isRetrieve, err := retrieveTargetOf(r.URL.Path)
 	var searched searchTarget
 	if !isRetrieve {
@@ -161,7 +179,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(isRetrieve && retrieved.series == "" && !retrieved.metadata && retrieved.render == "" && !retrieved.allBulk)
 	switch {
 	case r.Method == http.MethodPost && storesTo:
-		s.store(w, r, retrieved.study)
+		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
 		allow := http.MethodGet
 		if storesTo {

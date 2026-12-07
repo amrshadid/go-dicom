@@ -138,6 +138,10 @@ instance's metadata.
   reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
   Warning; any other backend matches as before and the response carries the
   Warning each parameter's section prescribes.
+- The Non-Patient Instance service (PS3.18 12: hanging protocols, color
+  palettes, implant templates, defined procedure protocols, protocol
+  approvals, inventories) is served at `/{npi-name}` over a backend that is a
+  `NonPatientBackend`; see the [server guide](../guides/dicomweb-server.md#routes).
 - Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).

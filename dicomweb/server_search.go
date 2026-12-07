@@ -120,6 +120,9 @@ func searchTargetOf(path string) (searchTarget, *requestError) {
 // those of its level, and those of each level above that the path does not
 // already name (PS3.18 10.6.3.3).
 func (t searchTarget) returned() []tag.Tag {
+	if t.level == levelNonPatient {
+		return nonPatientAttributes
+	}
 	var tags []tag.Tag
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, studyAttributes...)
@@ -138,6 +141,9 @@ func (t searchTarget) returned() []tag.Tag {
 // allStudyAttributes, allSeriesAttributes and allInstanceAttributes.
 func (t searchTarget) all() []tag.Tag {
 	tags := t.returned()
+	if t.level == levelNonPatient {
+		return tags
+	}
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, allStudyAttributes...)
 	}
@@ -247,7 +253,9 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, s
 	var page paging
 	var asked searchMatching
 	identifier := dataset.NewDataset()
-	_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	if t.level != levelNonPatient {
+		_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	}
 
 	// What the path names is matched, and may not be asked for again with
 	// another value.
