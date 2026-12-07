@@ -291,41 +291,16 @@ func (ds *Dataset) fromDICOMXML(attrs []xmlAttribute, opts DICOMXMLReadOptions) 
 		}
 	}
 	for _, p := range privates {
-		block, err := ds.privateBlock(p.group, p.creator)
+		pb, err := ds.PrivateBlock(p.group, p.creator)
 		if err != nil {
-			return err
+			return fmt.Errorf("dataset: private attribute %04X,xx%02X of creator %q: %w", p.group, p.element&0xFF, p.creator, err)
 		}
-		if err := ds.setFromDICOMXML(tag.New(p.group, block<<8|p.element&0xFF), p.attr, opts); err != nil {
+		if err := ds.setFromDICOMXML(tag.New(p.group, uint16(pb.block)<<8|p.element&0xFF), p.attr, opts); err != nil {
 			return err
 		}
 	}
 	ds.declareUTF8(context.Background(), false)
 	return nil
-}
-
-// privateBlock is the block of group that creator names in the data set,
-// claiming the first free one for it when none does (PS3.5 7.8.1).
-func (ds *Dataset) privateBlock(group uint16, creator string) (uint16, error) {
-	want := strings.TrimRight(creator, " \x00")
-	free := uint16(0)
-	for block := uint16(0x10); block <= 0xFF; block++ {
-		elem, ok := ds.Get(tag.New(group, block))
-		if !ok {
-			if free == 0 {
-				free = block
-			}
-			continue
-		}
-		raw, _ := elem.Bytes()
-		if strings.TrimRight(string(raw), " \x00") == want {
-			return block, nil
-		}
-	}
-	if free == 0 {
-		return 0, fmt.Errorf("dataset: group %04X has no private block left for the creator %q", group, creator)
-	}
-	err := ds.Add(dataelem.NewDataElement(tag.New(group, free), dataelem.LO, padText([]byte(creator), dataelem.LO)))
-	return free, err
 }
 
 // parseXMLTag reads the eight-hex-digit tag attribute.

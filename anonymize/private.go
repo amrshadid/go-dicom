@@ -26,7 +26,9 @@ import (
 // The creator is compared as written, without its padding. Actions set here
 // are not changed by [Anonymizer.ApplyTemplate], which replaces the actions
 // set by tag. An action set for a tag with [Anonymizer.SetCustomAction]
-// names one block; it is honored too, and this one takes precedence.
+// names one block; it is honored too. When both name one element, the tag's
+// action is applied first and this one after it, so a keep set here does not
+// undo a replacement set by tag; a removal by either removes the element.
 func (a *Anonymizer) SetPrivateAction(group uint16, creator string, element byte, action Action) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -45,18 +47,11 @@ type privateBlock struct {
 }
 
 // privateCreators maps each block of the data set's own private creators to
-// the creator, without padding. Bytes, not a []byte assertion: a creator held
-// as a string read as none, and the safe attributes it owned were dropped.
+// the creator, without padding.
 func privateCreators(ds *dataset.Dataset) map[privateBlock]string {
 	creators := map[privateBlock]string{}
-	for _, t := range ds.Tags() {
-		if t.IsPrivate() && t.Element() >= 0x0010 && t.Element() <= 0x00FF {
-			if elem, ok := ds.Get(t); ok {
-				if raw, ok := elem.Bytes(); ok {
-					creators[privateBlock{t.Group(), t.Element()}] = strings.TrimRight(string(raw), " \x00")
-				}
-			}
-		}
+	for t, creator := range ds.PrivateCreators() {
+		creators[privateBlock{t.Group(), t.Element()}] = creator
 	}
 	return creators
 }
