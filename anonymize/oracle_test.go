@@ -427,6 +427,11 @@ var innerPatientID = tag.New(0x0010, 0x0020)
 // Basic Profile's X, is the only safe way to clean it.
 var cleanMayRemove = map[tag.Tag]bool{tagCertifiedStamp: true}
 
+// removedByClean reports whether got is a C that cleanMayRemove lets remove.
+func removedByClean(t tag.Tag, code string, got oracleOutcome) bool {
+	return got == oracleRemoved && code == "C" && cleanMayRemove[t]
+}
+
 const innerPatientIDSentinel = "SENTINEL-INNER-ID"
 
 // sentinelBytes is the value the builder gives a tag of a VR. String values
@@ -712,7 +717,7 @@ func checkSentinelOutput(out *dataset.Dataset, o oracleOptions) ([]rowMismatch, 
 			sentinel = valueText(sentinelBytes(e.Tag, vr))
 		}
 		got := classify(out, e.Tag, sentinel, isSeq)
-		if !acceptable(code, isSeq)[got] && !(got == oracleRemoved && code == "C" && cleanMayRemove[e.Tag]) {
+		if !acceptable(code, isSeq)[got] && !removedByClean(e.Tag, code, got) {
 			bad = append(bad, rowMismatch{e.Tag, e.Name, code, got, ""})
 			continue
 		}
