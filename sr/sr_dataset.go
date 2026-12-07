@@ -2,6 +2,7 @@ package sr
 
 import (
 	"fmt"
+	"github.com/amrshadid/go-dicom/charset"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ func (sr *StructuredReport) ToDataset() (*dataset.Dataset, error) {
 	date, clock := created.Format("20060102"), created.Format("150405")
 
 	ds := dataset.NewDataset()
-	if !isASCII(sr.PatientName) || !reportIsASCII(sr.ReportContent) {
+	if !charset.IsASCII(sr.PatientName) || !reportIsASCII(sr.ReportContent) {
 		addString(ds, tag.New(0x0008, 0x0005), dataelem.CS, "ISO_IR 192")
 	}
 
@@ -81,15 +82,6 @@ func (sr *StructuredReport) ToDataset() (*dataset.Dataset, error) {
 	return ds, nil
 }
 
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
 func reportIsASCII(content *ReportContent) bool {
 	if content == nil {
 		return true
@@ -103,7 +95,7 @@ func reportIsASCII(content *ReportContent) bool {
 	}
 	text = append(text, content.Conclusions...)
 	for _, t := range text {
-		if !isASCII(t) {
+		if !charset.IsASCII(t) {
 			return false
 		}
 	}
