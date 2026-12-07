@@ -39,6 +39,15 @@ type Options struct {
 	// ContributionTime is the Contribution DateTime of that item; it is left
 	// out when zero, so that a conversion is repeatable.
 	ContributionTime time.Time
+
+	// MaxCopiedElements is for ToClassic: the most data elements it copies
+	// into the images it makes, the elements of one image times the number of
+	// images, since each image repeats the instance's attributes and a Number
+	// of Frames the file declares costs that much memory whatever the file
+	// holds. Zero is the default, the larger of a million and one for every 16
+	// bytes of Pixel Data present; negative is no limit, for a caller that
+	// knows its file is real.
+	MaxCopiedElements int
 }
 
 // Equipment describes the converting equipment for Contributing Equipment

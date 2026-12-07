@@ -488,10 +488,10 @@ func GetVRMetadata(vrCode string) (VRMetadata, error) {
 	return metadata, nil
 }
 
-// IsValidVR checks if a VR code is valid.
+// IsValidVR checks if a VR code is valid: one PS3.5 Table 6.2-1 defines. It
+// answers from internal/vr, the one list of them.
 func IsValidVR(vrCode string) bool {
-	_, exists := VRMetadataMap[vrCode]
-	return exists
+	return vrfacts.IsValid(vrCode)
 }
 
 // GetAllVRCodes returns all valid VR codes.

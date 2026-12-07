@@ -120,20 +120,44 @@ func newClassicConverter(src *dataset.Dataset, opts Options) (*classicConverter,
 	return c, nil
 }
 
-// maxConvertedElements is the most data elements ToClassic is to copy into the
-// images it makes, counted as the elements each image holds times the number
-// of images. Every image repeats the instance's top-level attributes and the
-// Functional Group Macros, so what the conversion costs grows with Number of
-// Frames, not with the size of the file: a 200 kB file of one-sample frames
-// declaring a hundred thousand of them took 3.4 GB, some 750 bytes for each
-// attribute copied. A million elements is under a gigabyte; a 5000 frame MR
-// of 200 attributes is that many.
-const maxConvertedElements = 1_000_000
+// minCopiedElements is the fewest data elements ToClassic is to be stopped at
+// (Options.MaxCopiedElements), counted as the elements each image holds times
+// the number of images. Every image repeats the instance's top-level
+// attributes and the Functional Group Macros, so what the conversion costs
+// grows with Number of Frames, not with the size of the file: a 200 kB file of
+// one-sample frames declaring a hundred thousand of them took 3.4 GB, some 750
+// bytes for each attribute copied. A million is under a gigabyte.
+const minCopiedElements = 1_000_000
+
+// pixelBytesPerCopiedElement is how much Pixel Data an instance must hold for
+// each attribute it may have copied above minCopiedElements. A real instance
+// has frames of at least a few kilobytes against the attributes of one image,
+// so one element for 16 bytes (8 kB of frame against some 400 attributes is 20) allows a real file and
+// stays proportionate to the file for a hostile one.
+const pixelBytesPerCopiedElement = 16
+
+// copiedLimit is the most attributes the conversion copies: the option when it
+// is set, else the larger of minCopiedElements and the Pixel Data present over
+// pixelBytesPerCopiedElement. Negative is no limit.
+func (c *classicConverter) copiedLimit() int64 {
+	if c.opts.MaxCopiedElements != 0 {
+		return int64(c.opts.MaxCopiedElements)
+	}
+	limit := int64(minCopiedElements)
+	if pixel, err := c.src.RawPixelData(); err == nil {
+		limit = max(limit, int64(len(pixel))/pixelBytesPerCopiedElement)
+	}
+	return limit
+}
 
 // checkWork refuses an instance whose images would repeat more attributes than
-// maxConvertedElements. The frames the Pixel Data cannot hold are refused by
+// copiedLimit. The frames the Pixel Data cannot hold are refused by
 // splitPixels.
 func (c *classicConverter) checkWork() error {
+	limit := c.copiedLimit()
+	if limit < 0 {
+		return nil
+	}
 	perImage := c.src.Length()
 	if c.shared != nil {
 		perImage += c.shared.Length()
@@ -141,9 +165,9 @@ func (c *classicConverter) checkWork() error {
 	if len(c.per) > 0 {
 		perImage += c.per[0].Length()
 	}
-	if perImage > 0 && c.n > maxConvertedElements/perImage {
-		return fmt.Errorf("multiframe: Number of Frames is %d, and %d attributes for each image is more than the %d attributes the conversion copies",
-			c.n, perImage, maxConvertedElements)
+	if copied := int64(c.n) * int64(perImage); copied > limit {
+		return fmt.Errorf("multiframe: Number of Frames is %d, and %d attributes for each image is %d attributes to copy, more than the %d allowed for the Pixel Data it holds; set Options.MaxCopiedElements to a larger number, or a negative one for no limit, if the instance is real",
+			c.n, perImage, copied, limit)
 	}
 	return nil
 }

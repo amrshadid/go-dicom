@@ -88,6 +88,44 @@ func TestToClassicWithAnEmptyPerFrameSequence(t *testing.T) {
 	}
 }
 
+// TestToClassicBoundFollowsThePixelData proves that the bound is what the file
+// holds and can be lifted: 3000 frames of 64 by 64 samples, with some 400
+// attributes for each image (1.2 million to copy, over the floor of a million),
+// convert because the Pixel Data present allows them; and the Number of
+// Frames of the attack file's smaller cousin, refused by default, converts
+// with a negative MaxCopiedElements.
+func TestToClassicBoundFollowsThePixelData(t *testing.T) {
+	if testing.Short() {
+		t.Skip("converts thousands of images")
+	}
+	add := func(t *testing.T, ds *dataset.Dataset, g, e uint16, vr dataelem.VR, v any) {
+		t.Helper()
+		if err := ds.Add(dataelem.NewDataElement(tag.New(g, e), vr, v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const frames = 3000
+	enh := claimFrames(t, frames, 64*64*2*frames)
+	add(t, enh, 0x0028, 0x0010, dataelem.US, []byte{64, 0})
+	add(t, enh, 0x0028, 0x0011, dataelem.US, []byte{64, 0})
+	for i := 0; i < 360; i++ {
+		add(t, enh, 0x0021, uint16(0x1000+i), dataelem.LO, "x")
+	}
+	if out, err := multiframe.ToClassic(enh, multiframe.Options{}); err != nil || len(out.Instances) != frames {
+		t.Fatalf("a real instance of %d frames: %v", frames, err)
+	}
+
+	cousin := claimFrames(t, 30000, 60000)
+	if _, err := multiframe.ToClassic(cousin, multiframe.Options{MaxCopiedElements: 100}); err == nil ||
+		!strings.Contains(err.Error(), "MaxCopiedElements") {
+		t.Fatalf("a limit of 100 elements: %v", err)
+	}
+	out, err := multiframe.ToClassic(cousin, multiframe.Options{MaxCopiedElements: -1})
+	if err != nil || len(out.Instances) != 30000 {
+		t.Fatalf("no limit: %v", err)
+	}
+}
+
 // TestToClassicConvertsAFewThousandFrames proves the bound is not met by an
 // image of a size that exists: 2000 frames still convert.
 func TestToClassicConvertsAFewThousandFrames(t *testing.T) {
