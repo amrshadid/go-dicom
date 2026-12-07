@@ -1934,6 +1934,130 @@ A reference to a group or channel the waveform does not have is an error
 (`waveforms.ErrAnnotationReference`). `go-dicom waveform -annotations <sr>`
 lists them.
 
+### 8.10 De-identification (PS3.15 Annex E)
+
+Package `anonymize` and `go-dicom anonymize` implement the Basic Application
+Level Confidentiality Profile and the ten options that are columns of PS3.15
+Table E.1-1, in any combination, and the Clean Pixel Data Option (E.3.1).
+Tables E.1-1, E.3.4-1 and E.3.10-1 are generated from the `2026d` edition
+(`anonymize.ProfileTableEdition`, `ContentItemTableEdition`,
+`SafePrivateEdition`). The Clean Recognizable Visual Features Option (E.3.2)
+is not implemented and is never recorded.
+
+**Which code applies.** For each attribute, at every depth of sequence items
+(up to 64): a caller's own action (`SetCustomAction`, a template,
+`SetPrivateAction`) first; then the selected options' codes, where C wins over
+K when two options disagree; then the Basic Profile; an attribute the table
+does not list is kept. Private attributes are removed unless Retain Safe
+Private keeps them (Table E.3.10-1, looked up by group, creator and element in
+whichever block the creator reserved, PS3.5 7.8.1) or the caller keeps them.
+A kept private element keeps its Private Creator.
+
+**Choices.** Where the table offers a choice (X/Z, X/D, X/Z/D, Z/D, X/Z/U\*),
+the default takes the part that keeps the attribute, X/D resolving to D, so
+the output stays valid for any IOD. With `ChoicesByIOD` the first part the
+instance's IOD allows is taken (E.1.1): an attribute the IOD does not have,
+or has as Type 3, is removed; Type 2 is emptied; Type 1 gets a dummy or a new
+UID. The Type comes from the PS3.3 tables of `validate`; conditions the
+standard states only in prose are not evaluated, and an unknown SOP class
+falls back to the default.
+
+**Dummies (D).** A non-empty value valid for the VR (`anonymize.DummyValue`):
+`ANONYMIZED` for text, `ANONYMOUS` for PN, `19000101`, `000000` and
+`19000101000000` for DA, TM and DT, `DEIDENTIFIED` for AE, `0` for numbers,
+zero bytes for OB, OW and UN; a UID gets the new UID its original maps to. A
+sequence whose code is D keeps its items, and every value in them gets its
+dummy (PS3.15 Table E.1-1a: for a sequence "the action is applicable to the
+Sequence and all of its contents").
+
+**UIDs (U).** Each UID of a value is replaced on its own by a `2.25` UID: from
+a random map held by the anonymizer (seedable, saved by `-uid-map`), or with
+`NewKeyedUIDs` derived from the original by HMAC-SHA256 under a secret key, so
+separate processes agree with nothing stored between them.
+`AnonymizeFileMeta`, which `go-dicom anonymize` calls, gives the file meta's
+Media Storage SOP Instance UID the same replacement.
+
+**Manner of date modification (E.3.6).** Under the Modified Dates Option every
+date of a data set moves by one whole number of days, never zero, given by a
+`DateShifter` from the original data set; `KeyedDateShift` gives every data
+set of a patient (Issuer of Patient ID and Patient ID) the same shift from a
+secret key, optionally a whole number of weeks. DA moves with the calendar at
+its own precision (YYYY, YYYYMM, ranges, several values); DT moves its date
+and keeps time, fraction and UTC offset; TM and Timezone Offset From UTC are
+kept, so no interval and no date and time pair across midnight changes (E.3.6
+Notes 3 and 4); Frame Origin Timestamp moves by the shift's seconds. Certified
+Timestamp, which cannot be signed again, and a value that is not a date of its
+VR, take the Basic Profile's action. Dates in free text are shifted only by
+`ScrubKnownIdentifiers`; dates in private attributes and in the pixels are not
+shifted. Longitudinal Temporal Information Modified (0028,0303) is MODIFIED,
+or UNMODIFIED under Full Dates.
+
+**Manner of cleaning (E.3.5).** C never removes or empties. A text (LO, SH,
+ST, LT, UT, UC, PN) goes to a `TextCleaner`: by default `ReplaceText`, which
+writes `CLEANED` and keeps nothing; `ScrubKnownIdentifiers` keeps the text and
+replaces with `*` each name word, identifier, full date and place that the
+same data set holds in an attribute the profile removes or replaces, matched
+as whole words without regard to case, dates in five common forms. It does
+not find a name misspelled, abbreviated to an initial, transliterated or in a
+script written without spaces, a two-digit year, or a person the data set does
+not name elsewhere; no natural-language detection is done. An AE becomes
+`DEIDENTIFIED`, or a keyed pseudonym with a key; a UID is replaced; another
+value gets its dummy; a sequence is kept and its items de-identified.
+
+**Structured content (E.3.4).** Under Clean Structured Content each content
+item of Content Sequence, Acquisition Context, Specimen Preparation and
+Waveform Annotation Sequence is decided, at any depth, by its concept name and
+value type from Table E.3.4-1: X removes the item and its subtree, D gives a
+dummy of the value type, K keeps, C cleans a text or shifts a date. A concept
+the table does not list is decided by its value type. A removed item is not
+replaced, so a report may no longer conform to its PS3.16 template.
+
+**Graphics, overlays and curves.** The Basic Profile removes every attribute
+of a curve group (50xx) and of an overlay group whose Overlay Data it removes,
+and clears an overlay held in unused bits of native Pixel Data in every frame.
+Under Clean Graphics, Graphic Annotation keeps its geometry and has its text
+cleaned; an overlay is kept only after the caller cleaned it (`CleanOverlay`)
+or a detector searched it, and is removed otherwise; curves are removed.
+
+**Pixels and compressed streams.** Clean Pixel Data fills regions the caller
+names and sets Burned In Annotation (0028,0301) to NO. A detector
+(`RedactDetectedText`) fills what it finds; that is recorded as unverified and
+Burned In Annotation is not changed. Text inside compressed frames is removed
+without decoding on request: JPEG COM and APPn segments (the JFIF, Adobe and
+JPEG-LS `mrfx` segments that decide decoding are kept), JPEG 2000 and HTJ2K
+COM markers (cut out, or zeroed in place when TLM, PLM or PLT index the
+lengths), and every JPEG XL container box but the signature, `ftyp`, `jxll`,
+`jxli` and the codestream. Removing `jbrd` means a JPEG Recompression frame
+keeps its samples but cannot be turned back into the original JPEG bit for
+bit. RLE and deflated frames hold no text. Video and JP2 containers are not
+searched (`ErrJPEGSegmentsNotSearched`).
+
+**Encrypted Attributes (E.1.1).** With recipient certificates, every top-level
+attribute removed or changed is copied, as it was, into Modified Attributes
+Sequence, encoded in Explicit VR Little Endian and encrypted as CMS
+EnvelopedData (RFC 5652) for each recipient: RSA key transport, PKCS#1 v1.5
+(RFC 2313, the standard's) by default or RSAES-OAEP; AES-128-CBC by default or
+AES-256-CBC. Pixel Data and the file meta are not copied. Triple-DES is
+decrypted for old data and never written. `Reidentify` and `go-dicom
+reidentify` restore the originals; OpenSSL's `cms -decrypt` opens what is
+written, and what OpenSSL encrypts is restored.
+
+**What is recorded.** Patient Identity Removed (0012,0062) YES;
+De-identification Method (0012,0063) and its Code Sequence (0012,0064) with
+the CID 7050 code of the profile and of each option used; Longitudinal
+Temporal Information Modified (0028,0303) under a date option; Burned In
+Annotation (0028,0301) as above.
+
+**Not done.** Identity outside attributes and the pixel regions named or
+detected (faces in a volume, text in a video, file names); attributes the
+table does not list, which are kept; and any guarantee under a regulation: the
+profiles reduce risk, and the output should be checked against a site's own
+policy.
+
+These claims are checked by an oracle written from the standard's own XML
+(PS3.15 Table E.1-1, read independently of the generated table) against every
+option combination, and by comparing shifted dates with pydicom `deid`.
+
 ---
 
 ## 9. How these claims are verified

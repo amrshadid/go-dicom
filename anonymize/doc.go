@@ -197,6 +197,46 @@
 // to that template; and a text is only as clean as the TextCleaner makes
 // it (see Cleaned text).
 //
+// # Choices
+//
+// Where Table E.1-1 offers a choice (X/Z, X/D, X/Z/D, Z/D, X/Z/U*),
+// [ChoicesKeepAttribute], the default, takes the part that keeps the
+// attribute, so the output is valid for any IOD. [Config.Choices] set to
+// [ChoicesByIOD] takes the first part the instance's IOD allows, as E.1.1
+// describes: removed where the IOD does not have the attribute or has it
+// as Type 3, emptied where Type 2, a dummy or a new UID where Type 1. The
+// Type comes from the PS3.3 tables of package validate. [Anonymizer.Explain]
+// reports the default; [Anonymizer.ExplainIn] what a given data set gets.
+//
+// # Pseudonyms
+//
+// [Config.Pseudonyms] writes Patient ID, Patient's Name, Accession Number
+// and Study ID as keyed pseudonyms ([Pseudonym]), so one patient keeps one
+// identifier in every file and every run that uses the key, and without
+// the key it leads back to no one. Each attribute has its own domain, so a
+// pseudonym of one cannot be matched to another.
+//
+// # Private attributes
+//
+// Every private attribute is removed unless Retain Safe Private keeps it
+// or an action names it. [Anonymizer.SetPrivateAction] names one as Table
+// E.3.10-1 does, by group, private creator and element, and applies in
+// whichever block the creator reserved (PS3.5 7.8.1); a kept element keeps
+// its Private Creator.
+//
+// # Re-identification
+//
+// With [Config.Recipients], Anonymize copies every top-level attribute it
+// removes or changes into Modified Attributes Sequence and stores it,
+// encrypted as CMS EnvelopedData for each recipient certificate, in
+// Encrypted Attributes Sequence (0400,0500), as PS3.15 E.1.1 describes:
+// RSA key transport ([KeyTransportPKCS1v15] by default, or
+// [KeyTransportOAEP]) and AES-CBC ([CipherAES128CBC] by default, or
+// [CipherAES256CBC]). Pixel Data and the file meta are not copied.
+// [Reidentify] decrypts it with a recipient's private key and puts the
+// originals back; OpenSSL's cms -decrypt opens it too. Whoever holds the
+// key can re-identify every file made for it.
+//
 // # Actions
 //
 // Each attribute is handled by one action, corresponding to the codes in the
@@ -360,13 +400,18 @@
 //   - Text in the JPEG stream itself. A comment (COM) or application (APPn)
 //     segment inside the fragments of encapsulated Pixel Data is neither an
 //     attribute nor a pixel, and it travels with the image. [JPEGSegmentText]
-//     reads those segments of every frame of Baseline, Extended, Lossless and
-//     JPEG-LS data and gives their text; [RemoveJPEGText], or
-//     [Anonymizer.SetRemoveJPEGText] for Anonymize, removes them without
-//     decoding or encoding the image, keeping the JFIF and Adobe headers and
-//     the JPEG-LS mrfx extension that decide how the samples are read. The
-//     frames decode to the same samples afterwards. JPEG 2000 is not
-//     searched, and says so with [ErrJPEGSegmentsNotSearched].
+//     reads those segments of every frame of Baseline, Extended, Lossless,
+//     JPEG-LS, JPEG 2000, HTJ2K and JPEG XL data and gives their text;
+//     [RemoveJPEGText], or [Anonymizer.SetRemoveJPEGText] for Anonymize,
+//     removes them without decoding or encoding the image, keeping the JFIF
+//     and Adobe headers and the JPEG-LS mrfx extension that decide how the
+//     samples are read. A JPEG 2000 COM marker is cut out, or zeroed in
+//     place when a TLM, PLM or PLT marker indexes the lengths; a JPEG XL
+//     container keeps only its signature, ftyp, jxll, jxli and codestream
+//     boxes, so a JPEG Recompression frame, whose jbrd box goes, can no
+//     longer be turned back into its original JPEG bit for bit. The frames
+//     decode to the same samples afterwards. Video and a JP2 container are
+//     not searched, and say so with [ErrJPEGSegmentsNotSearched].
 //
 //   - Private tags that were deliberately retained. The basic profile removes
 //     private attributes outside the safe list, but one kept on purpose may
