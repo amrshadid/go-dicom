@@ -209,7 +209,7 @@ func TestDummyStructureSetLabel(t *testing.T) {
 	label := tag.New(0x3006, 0x0002)
 	ds, err := readDataset(t, path)
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err) // the corpus was named, so a file missing from it is a failure
 	}
 	before, err := validate.Dataset(ds)
 	if err != nil {
