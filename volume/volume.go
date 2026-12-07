@@ -27,8 +27,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -175,6 +173,36 @@ func (v *Volume) ReadFrame(read func(source, frame int) ([]byte, error), i int) 
 		return nil, fmt.Errorf("volume: slice %d does not exist; the stack has %d", i, len(v.Frames))
 	}
 	return read(v.Frames[i].Source, v.Frames[i].Index)
+}
+
+// Plane is the geometry of one image or frame, as its data set gives it.
+type Plane struct {
+	// Position is Image Position (Patient), Orientation Image Orientation
+	// (Patient) and PixelSpacing Pixel Spacing, as in Frame and Volume.
+	Position      [3]float64
+	Orientation   [6]float64
+	PixelSpacing  [2]float64
+	Rows, Columns int
+}
+
+// PlaneOf reads the geometry of one image, or of one frame (counted from 0) of
+// an Enhanced or Legacy Converted multi-frame image, by the reading Assemble
+// uses: from the data set itself, or from the frame's functional groups. It is
+// for code that places one plane of its own, such as a segmentation frame made
+// from a source image, without assembling the stack.
+func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
+	if ds == nil {
+		return Plane{}, refuse(KindMissingGeometry, 0, "the data set is nil")
+	}
+	slices, err := slicesOf(ds, 0)
+	if err != nil {
+		return Plane{}, err
+	}
+	if frame < 0 || frame >= len(slices) {
+		return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist; the data set has %d", frame, len(slices))
+	}
+	s := slices[frame]
+	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns}, nil
 }
 
 // slice is the geometry of one image, as read.
@@ -439,22 +467,7 @@ func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
 
 // listOf is the numbers of a decimal string value, nil when it is absent or
 // any of them is not a number.
-func listOf(ds *dataset.Dataset, t tag.Tag) []float64 {
-	text, ok := ds.Text(t)
-	if !ok || strings.TrimSpace(text) == "" {
-		return nil
-	}
-	parts := strings.Split(text, `\`)
-	out := make([]float64, len(parts))
-	for i, part := range parts {
-		f, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil
-		}
-		out[i] = f
-	}
-	return out
-}
+func listOf(ds *dataset.Dataset, t tag.Tag) []float64 { return ds.Floats(t) }
 
 // numbersOf is the first number of a decimal string value.
 func numbersOf(ds *dataset.Dataset, t tag.Tag) (float64, bool) {

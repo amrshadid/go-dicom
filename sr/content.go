@@ -53,9 +53,6 @@ var (
 	tagReferencedSOPInst          = tag.New(0x0008, 0x1155)
 	tagContentSequence            = tag.New(0x0040, 0xA730)
 	tagReferencedContentID        = tag.New(0x0040, 0xDB73)
-	tagCodingSchemeDesignat       = tag.New(0x0008, 0x0102)
-	tagCodingSchemeVersion        = tag.New(0x0008, 0x0103)
-	tagCodeMeaning                = tag.New(0x0008, 0x0104)
 )
 
 // The value types of PS3.3 Table C.17.3-7.
@@ -416,12 +413,8 @@ func readCode(ds *dataset.Dataset, t tag.Tag) *Code {
 	if item == nil {
 		return nil
 	}
-	return &Code{
-		Value:            dataset.CodeValueOf(item),
-		SchemeDesignator: srString(item, tagCodingSchemeDesignat),
-		SchemeVersion:    srString(item, tagCodingSchemeVersion),
-		Meaning:          srString(item, tagCodeMeaning),
-	}
+	c := dataset.CodeOf(item)
+	return &c
 }
 
 // addCode writes a coded concept as a single-item sequence.

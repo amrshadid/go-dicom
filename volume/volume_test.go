@@ -486,3 +486,32 @@ func TestAssembleReadsValuesHeldAsAnyGoType(t *testing.T) {
 		t.Errorf("order %v", got)
 	}
 }
+
+// TestPlaneOfReadsOneImageOrFrame: the position, orientation, pixel spacing and
+// size of an image of its own, or of one frame of an enhanced image, by the same
+// reading Assemble uses.
+func TestPlaneOfReadsOneImageOrFrame(t *testing.T) {
+	g := axial().at(7.5)
+	p, err := volume.PlaneOf(image(t, g), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Position != [3]float64{0, 0, 7.5} || p.Orientation != [6]float64{1, 0, 0, 0, 1, 0} ||
+		p.PixelSpacing != [2]float64{0.5, 0.5} || p.Rows != 4 || p.Columns != 5 {
+		t.Errorf("plane %+v", p)
+	}
+	if _, err := volume.PlaneOf(image(t, g), 1); err == nil {
+		t.Error("frame 1 of an image of one frame was found")
+	}
+	e := enhanced(t, []float64{0, 2, 4}, true, true)
+	p, err = volume.PlaneOf(e, 2)
+	if err != nil || p.Position[2] != 4 {
+		t.Errorf("frame 2: %+v %v", p, err)
+	}
+	if _, err := volume.PlaneOf(e, 3); err == nil {
+		t.Error("frame 3 of 3 was found")
+	}
+	if _, err := volume.PlaneOf(dataset.NewDataset(), 0); !volume.IsKind(err, volume.KindMissingGeometry) {
+		t.Errorf("a data set with no geometry: %v", err)
+	}
+}
