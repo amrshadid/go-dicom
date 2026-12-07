@@ -1,21 +1,22 @@
 package dataset
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Float Pixel Data (7FE0,0008, VR OF) and Double Float Pixel Data (7FE0,0009,
 // VR OD) are the pixel data of a Parametric Map and of any other image whose
 // samples are IEEE 754 numbers (PS3.3 C.7.6.24 and C.7.6.25). This file is the
-// one place they are encoded and decoded: the writers of the library (the pmap
-// package) and the readers (Dataset.FloatFrame) call it, and rendering extends
-// it rather than reading the bytes a second time.
+// one place they are set and read: the writers of the library (the pmap
+// package) call SetFloatPixelData32 and 64, the readers FloatFrame, and rendering
+// extends it rather than reading the bytes a second time. The bytes are made and
+// read by dataelem.ValueBytes and values.DecodeNumbers, the one conversion of
+// numbers.
 //
 // PS3.5 8.2 holds them to Native format in every Standard Transfer Syntax, and
 // the transfer syntaxes of encapsulated pixel data, Deflated Image Frame
@@ -32,51 +33,6 @@ var (
 // nor Double Float Pixel Data.
 var ErrNoFloatPixelData = errors.New("dataset: no Float Pixel Data (7FE0,0008) or Double Float Pixel Data (7FE0,0009)")
 
-// EncodeFloat32s returns the values as the bytes of a Float Pixel Data value:
-// 4 bytes each, little endian.
-func EncodeFloat32s(values []float32) []byte {
-	out := make([]byte, 4*len(values))
-	for i, v := range values {
-		binary.LittleEndian.PutUint32(out[4*i:], math.Float32bits(v))
-	}
-	return out
-}
-
-// EncodeFloat64s returns the values as the bytes of a Double Float Pixel Data
-// value: 8 bytes each, little endian.
-func EncodeFloat64s(values []float64) []byte {
-	out := make([]byte, 8*len(values))
-	for i, v := range values {
-		binary.LittleEndian.PutUint64(out[8*i:], math.Float64bits(v))
-	}
-	return out
-}
-
-// DecodeFloat32s reads the values of a Float Pixel Data value. A length that
-// is not a whole number of values is an error.
-func DecodeFloat32s(b []byte) ([]float32, error) {
-	if len(b)%4 != 0 {
-		return nil, fmt.Errorf("dataset: Float Pixel Data is %d bytes, not a whole number of 4-byte values", len(b))
-	}
-	out := make([]float32, len(b)/4)
-	for i := range out {
-		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
-	}
-	return out, nil
-}
-
-// DecodeFloat64s reads the values of a Double Float Pixel Data value.
-func DecodeFloat64s(b []byte) ([]float64, error) {
-	if len(b)%8 != 0 {
-		return nil, fmt.Errorf("dataset: Double Float Pixel Data is %d bytes, not a whole number of 8-byte values", len(b))
-	}
-	out := make([]float64, len(b)/8)
-	for i := range out {
-		out[i] = math.Float64frombits(binary.LittleEndian.Uint64(b[8*i:]))
-	}
-	return out, nil
-}
-
 // FloatPixelBits says which pixel data the data set holds in floating point:
 // 32 for Float Pixel Data, 64 for Double Float Pixel Data, 0 for neither.
 func (ds *Dataset) FloatPixelBits() int {
@@ -92,19 +48,23 @@ func (ds *Dataset) FloatPixelBits() int {
 // SetFloatPixelData32 replaces the pixel data with Float Pixel Data holding the
 // frames, each Rows*Columns*Samples Per Pixel values of the data set's
 // description, and sets Bits Allocated to 32. Pixel Data (7FE0,0010) and Double
-// Float Pixel Data are removed: an image has one kind of pixel data. The data
-// set must already say Rows and Columns.
+// Float Pixel Data are removed: an image has one kind of pixel data. So are
+// Bits Stored, High Bit and Pixel Representation, which describe the integers of
+// Pixel Data and are required only when it is present (Parametric Map Image
+// Module, PS3.3 C.8.32.2, Table C.8.32-2: Bits Stored and High Bit are Type 1C,
+// required if Pixel Data is present). The data set must already
+// say Rows and Columns.
 func (ds *Dataset) SetFloatPixelData32(frames [][]float32) error {
 	per, err := ds.floatFrameValues(len(frames))
 	if err != nil {
 		return err
 	}
-	all := make([]byte, 0, 4*per*len(frames))
+	all := make([]float32, 0, per*len(frames))
 	for i, f := range frames {
 		if len(f) != per {
 			return fmt.Errorf("dataset: float frame %d has %d values; Rows*Columns*Samples Per Pixel is %d", i, len(f), per)
 		}
-		all = append(all, EncodeFloat32s(f)...)
+		all = append(all, f...)
 	}
 	return ds.setFloatPixelData(tagFloatPixelData, dataelem.OF, 32, all, len(frames))
 }
@@ -116,12 +76,12 @@ func (ds *Dataset) SetFloatPixelData64(frames [][]float64) error {
 	if err != nil {
 		return err
 	}
-	all := make([]byte, 0, 8*per*len(frames))
+	all := make([]float64, 0, per*len(frames))
 	for i, f := range frames {
 		if len(f) != per {
 			return fmt.Errorf("dataset: float frame %d has %d values; Rows*Columns*Samples Per Pixel is %d", i, len(f), per)
 		}
-		all = append(all, EncodeFloat64s(f)...)
+		all = append(all, f...)
 	}
 	return ds.setFloatPixelData(tagDoublePixelData, dataelem.OD, 64, all, len(frames))
 }
@@ -141,11 +101,18 @@ func (ds *Dataset) floatFrameValues(frames int) (int, error) {
 	return info.Rows * info.Columns * info.SamplesPerPixel, nil
 }
 
-func (ds *Dataset) setFloatPixelData(t tag.Tag, vr dataelem.VR, bits int, data []byte, frames int) error {
-	for _, other := range []tag.Tag{tag.New(0x7FE0, 0x0010), tagFloatPixelData, tagDoublePixelData} {
+func (ds *Dataset) setFloatPixelData(t tag.Tag, vr dataelem.VR, bits int, values any, frames int) error {
+	// The bytes are made by the one conversion every writer uses, and held as
+	// bytes so that FloatFrame reads them as a file's would be read.
+	raw, err := dataelem.ValueBytes(vr, values)
+	if err != nil {
+		return err
+	}
+	for _, other := range []tag.Tag{tag.New(0x7FE0, 0x0010), tagFloatPixelData, tagDoublePixelData,
+		tag.New(0x0028, 0x0101), tag.New(0x0028, 0x0102), tag.New(0x0028, 0x0103)} {
 		ds.Remove(other)
 	}
-	if err := ds.Add(dataelem.NewDataElement(t, vr, data)); err != nil {
+	if err := ds.Add(dataelem.NewDataElement(t, vr, raw)); err != nil {
 		return err
 	}
 	for _, e := range []*dataelem.DataElement{
@@ -191,16 +158,13 @@ func (ds *Dataset) FloatFrame(f int) ([]float64, error) {
 	if end > len(raw) {
 		return nil, fmt.Errorf("dataset: float pixel data holds %d bytes; frame %d needs bytes up to %d", len(raw), f+1, end)
 	}
-	if bits == 32 {
-		v, err := DecodeFloat32s(raw[start:end])
-		if err != nil {
-			return nil, err
-		}
-		out := make([]float64, len(v))
-		for i, x := range v {
-			out[i] = float64(x)
-		}
-		return out, nil
+	vr := "OF"
+	if bits == 64 {
+		vr = "OD"
 	}
-	return DecodeFloat64s(raw[start:end])
+	n, err := values.DecodeNumbers(vr, raw[start:end], true)
+	if err != nil {
+		return nil, err
+	}
+	return n.Float, nil
 }

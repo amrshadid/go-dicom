@@ -109,9 +109,6 @@ func TestFloatPixelDataRefusesWhatDoesNotFit(t *testing.T) {
 	if err := dataset.NewDataset().SetFloatPixelData32([][]float32{{1}}); err == nil {
 		t.Error("a data set that does not say Rows and Columns was accepted")
 	}
-	if _, err := dataset.DecodeFloat32s([]byte{1, 2, 3}); err == nil {
-		t.Error("3 bytes decoded as float32 values")
-	}
 }
 
 // TestRealWorldValueMappingApply: a linear mapping, a lookup table, and the
@@ -173,5 +170,32 @@ func TestMappingItemRoundTrips(t *testing.T) {
 	}
 	if _, err := (dataset.RealWorldValueMapping{First: 0, Last: 1, LUT: []float64{1, 2}}).MappingItem(false, false); err == nil {
 		t.Error("a lookup table for floating point pixels was accepted")
+	}
+}
+
+// TestSettingFloatPixelDataRemovesWhatDescribesPixelData: Bits Stored, High
+// Bit and Pixel Representation describe the integers of Pixel Data and are
+// required only when it is present (PS3.3 C.8.32.2); a data set that holds them
+// does not after, and FloatFrame needs none of them.
+func TestSettingFloatPixelDataRemovesWhatDescribesPixelData(t *testing.T) {
+	ds := floatImage(2, 3)
+	for _, e := range []struct {
+		t uint16
+		v uint16
+	}{{0x0101, 12}, {0x0102, 11}, {0x0103, 1}} {
+		if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, e.t), dataelem.US, e.v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ds.SetFloatPixelData32([][]float32{{1, 2, 3, 4, 5, 6}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []uint16{0x0101, 0x0102, 0x0103} {
+		if ds.Contains(tag.New(0x0028, e)) {
+			t.Errorf("(0028,%04X) is still there", e)
+		}
+	}
+	if got, err := ds.FloatFrame(0); err != nil || got[5] != 6 {
+		t.Errorf("FloatFrame without them: %v %v", got, err)
 	}
 }

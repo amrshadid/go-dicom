@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/pmap"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // kinds writes one map of each kind of pixel data, from the same series.
@@ -78,6 +80,46 @@ func TestEveryKindVerifiesWithDciodvfy(t *testing.T) {
 		for _, w := range result.Warnings {
 			t.Logf("%s: %s", name, w)
 		}
+	}
+}
+
+// TestSetFloatPixelDataLeavesNothingOfIntegerPixelData: a map that still holds
+// Bits Stored, High Bit and Pixel Representation (it was an integer map, or an
+// image) and gets float pixel data by SetFloatPixelData32 has none of them after,
+// and dciodvfy, which requires Bits Stored and High Bit only with Pixel Data
+// (PS3.3 C.8.32.2), accepts it.
+func TestSetFloatPixelDataLeavesNothingOfIntegerPixelData(t *testing.T) {
+	outsidetools.Dciodvfy(t)
+	ds := kinds(t)["float32"]
+	var frames [][]float32
+	for k := 0; k < slices; k++ {
+		f, err := ds.FloatFrame(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := make([]float32, len(f))
+		for i := range f {
+			v[i] = float32(f[i])
+		}
+		frames = append(frames, v)
+	}
+	set(t, ds, tag.New(0x0028, 0x0101), dataelem.US, uint16(16))
+	set(t, ds, tag.New(0x0028, 0x0102), dataelem.US, uint16(15))
+	set(t, ds, tag.New(0x0028, 0x0103), dataelem.US, uint16(0))
+	if err := ds.SetFloatPixelData32(frames); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []uint16{0x0101, 0x0102, 0x0103} {
+		if ds.Contains(tag.New(0x0028, e)) {
+			t.Errorf("(0028,%04X) is still there", e)
+		}
+	}
+	result := outsidetools.Verify(t, writeDCM(t, t.TempDir(), "again.dcm", ds))
+	for _, e := range result.Errors {
+		if strings.Contains(e, "Laterality") && strings.Contains(e, "Type 2C") {
+			continue
+		}
+		t.Errorf("dciodvfy: %s", e)
 	}
 }
 
