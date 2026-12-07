@@ -221,3 +221,37 @@ func TestWaveformCSVOfAGroupWithNoChannels(t *testing.T) {
 		}
 	}
 }
+
+// csvOf is the CSV writeWaveformCSV writes for a group, one string per row.
+func csvOf(t *testing.T, g *waveforms.MultiplexGroup, raw bool) []string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := writeWaveformCSV(&out, g, raw); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(&out).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, len(rows))
+	for i, r := range rows {
+		lines[i] = strings.Join(r, ",")
+	}
+	return lines
+}
+
+// TestWaveformCSVTimeWithoutAFrequency: with Sampling Frequency (003A,001A)
+// absent, 0 or not a number a sample has no time, and its time cell is empty
+// rather than NaN or +Inf; the samples are still written.
+func TestWaveformCSVTimeWithoutAFrequency(t *testing.T) {
+	for _, freq := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		g := &waveforms.MultiplexGroup{SamplingFrequency: freq, NumberOfSamples: 2,
+			Format:   waveforms.SampleFormat{BitsAllocated: 16, Interpretation: "SS"},
+			Channels: []waveforms.Channel{{Label: "a"}},
+			Data:     []waveforms.Samples{waveforms.Int16Samples{3, -4}}}
+		got := strings.Join(csvOf(t, g, true), "|")
+		if want := "time_s,a|,3|,-4"; got != want {
+			t.Errorf("frequency %v: %q, want %q", freq, got, want)
+		}
+	}
+}

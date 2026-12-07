@@ -427,7 +427,8 @@ func orDash(s string) string {
 func formatFloat(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
 // writeWaveformCSV writes the samples of a group: a time column in seconds
-// from the first sample, then a column for each channel, named by its label.
+// from the first sample (empty when the group has no sampling frequency),
+// then a column for each channel, named by its label.
 // The values are physical (MultiplexGroup.Physical), a sample that is the
 // Waveform Padding Value an empty cell; with raw they are as stored, for G.711
 // the linear value the code stands for.
@@ -464,10 +465,16 @@ func writeWaveformCSV(out io.Writer, g *waveforms.MultiplexGroup, raw bool) erro
 			}
 		}
 	}
+	// A sample has a time only at a known, finite Sampling Frequency
+	// (003A,001A); without one the time cell is empty, not NaN or +Inf.
+	timed := g.SamplingFrequency > 0 && !math.IsInf(g.SamplingFrequency, 1)
 	n := g.Data[0].Len()
 	row := make([]string, 1+len(g.Data))
 	for i := 0; i < n; i++ {
-		row[0] = formatFloat(float64(i) / g.SamplingFrequency)
+		row[0] = ""
+		if timed {
+			row[0] = formatFloat(float64(i) / g.SamplingFrequency)
+		}
 		for ch, s := range g.Data {
 			switch {
 			case raw:
