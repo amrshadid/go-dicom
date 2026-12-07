@@ -180,6 +180,38 @@ Sequence records the code of every option selected.
 > cannot hold text takes the Basic Profile's action. Clean Graphics does not
 > remove graphic annotation from the pixels or overlays.
 
+## Pseudonyms
+
+The Basic Profile empties Patient ID and Patient's Name, so files of
+different patients can no longer be told apart. With a key, they can be
+replaced by keyed pseudonyms instead: the same patient gets the same
+pseudonym in every file and every run with that key, and without the key it
+cannot be traced back.
+
+```go
+a, err := anonymize.New(anonymize.Config{Pseudonyms: anonymize.Pseudonyms{
+	Key:       key, // at least 16 bytes
+	PatientID: true, // from Issuer of Patient ID and Patient ID
+	AccessionNumber: true,
+}})
+```
+
+`PatientName` writes `ANON^` and a code, which is a value where the Basic
+Profile writes none: a choice of the site, not of the standard. Each
+pseudonym is 16 base32 characters (80 bits) of HMAC-SHA256 under the key,
+with a different domain for each attribute, so a Patient ID pseudonym cannot
+be matched to a name pseudonym or a UID. Pseudonyms made with one key link
+every release made with it; that is their purpose, and the key must be
+guarded like the originals.
+
+`SetReplaceFunc` writes a site's own replacement for one tag:
+
+```go
+a.SetReplaceFunc(tag.New(0x0010, 0x1010), func(original []byte, ds *dataset.Dataset) ([]byte, error) {
+	return capAge(original), nil // Patient's Age
+})
+```
+
 ## Override attributes
 
 `SetCustomAction` sets the action for one tag, ahead of the profile and its

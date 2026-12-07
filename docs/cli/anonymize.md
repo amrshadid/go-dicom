@@ -94,6 +94,14 @@ as hex), so every run and every machine with the same key gives the same
 UIDs and no map is kept. The key file is refused when its group or others
 can read it. `-uid-map` and `-seed-uid-map` do not go with `-uids keyed`.
 
+The same key gives keyed pseudonyms with `-pseudonymize`, a list of `id`
+(Patient ID, with its issuer), `name` (Patient's Name, written as `ANON^`
+and a code), `accession` and `study-id`:
+
+```bash
+go-dicom anonymize -pseudonymize id,name -key-file uid.key study/ clean-study/
+```
+
 `-profile` applies Annex E options on top of the Basic Profile, one or
 several separated by commas (`-profile retain-uids,retain-dates`):
 `clean-descriptors`, `clean-graphics`, `clean-structured-content`,

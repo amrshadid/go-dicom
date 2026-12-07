@@ -202,10 +202,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2.25, the same in every process. `Anonymizer.SeedUIDMapping`.
   `uid.FromHash` is the encoding `uid.Derive` uses, for a hash of the
   caller's own.
+- `anonymize.Pseudonyms` in `Config`: with a key of at least 16 bytes,
+  Patient ID (with its issuer), Patient's Name (`ANON^` and a code, in place
+  of the Basic Profile's empty value), Accession Number and Study ID are
+  each replaced with a keyed pseudonym, the same for one value in every run
+  with the key. `Pseudonym(key, domain, value)` gives one: 16 base32
+  characters of HMAC-SHA256. `Anonymizer.SetReplaceFunc` sets a function
+  that writes the replacement for one tag, for a site's own rule.
 - `go-dicom anonymize -profile` takes several options separated by commas,
   and `retain-institution-identity`; `retain-dates-full` is another name for
   `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
   key; `-seed-uid-map` starts from a map an earlier `-uid-map` wrote.
+  `-pseudonymize id,name,accession,study-id` writes keyed pseudonyms.
 
 ### Changed
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
@@ -349,6 +357,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RemapUID` returns "" when a caller's `UIDMapper` fails. `GetUIDMapping`
   is empty, and `ResetUIDMapping` does nothing, for a mapper that keeps no
   map.
+- `anonymize`: a Patient ID given `ActionReplace` gets one random ID per
+  original within an Anonymizer, so the files of one patient keep one ID;
+  each file got a new one.
 - `Dataset.PrivateBlock` finds a creator written with or without padding,
   and writes a new creator padded to an even length.
 
