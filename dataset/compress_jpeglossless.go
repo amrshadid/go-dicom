@@ -128,9 +128,14 @@ func (ds *Dataset) compressJPEGLossless(syntax string, predictor int) error {
 		}
 	}
 
+	encapsulated, err := encapsulateFrames(frames)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.SetValue(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)

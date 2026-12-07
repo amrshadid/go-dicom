@@ -21,6 +21,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -178,9 +179,7 @@ func TestKeyedUIDsRefuseAShortKey(t *testing.T) {
 // builds from the same HMAC, with its version and variant set, is the
 // integer under 2.25, and Python reads it as version 8 of the RFC variant.
 func TestKeyedUIDsAgainstPython(t *testing.T) {
-	if err := exec.Command("python3", "-I", "-c", "import uuid, hmac").Run(); err != nil {
-		t.Skip("python3 is not installed")
-	}
+	python := outsidetools.PythonWith(t, "uuid", "hmac")
 	const script = `
 import hmac, hashlib, sys, uuid
 key = bytes.fromhex(sys.argv[1])
@@ -203,7 +202,7 @@ for line in sys.stdin.read().splitlines():
 		}
 		fmt.Fprintf(&in, "%s %s\n", original, got)
 	}
-	cmd := exec.Command("python3", "-I", "-c", script, fmt.Sprintf("%x", testKey))
+	cmd := exec.Command(python, "-I", "-c", script, fmt.Sprintf("%x", testKey))
 	cmd.Stdin = strings.NewReader(in.String())
 	out, err := cmd.CombinedOutput()
 	if err != nil {

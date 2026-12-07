@@ -15,6 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/validate"
 )
@@ -216,10 +217,7 @@ func TestBasicLeavesNoOverlayInThePydicomCorpusFile(t *testing.T) {
 // every pixel is zero.
 func pydicomSeesNoOverlay(t *testing.T, path string, clearedBit int) {
 	t.Helper()
-	python := "/Users/amrshadid/anaconda3/bin/python3"
-	if !fileExists(python) {
-		t.Skip("python with pydicom is not installed")
-	}
+	python := outsidetools.PythonWith(t, "pydicom", "numpy")
 	script := `
 import sys, pydicom
 ds = pydicom.dcmread(sys.argv[1])

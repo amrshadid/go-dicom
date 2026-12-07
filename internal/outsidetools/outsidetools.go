@@ -21,6 +21,7 @@
 //	GODICOM_DCMQI_BIN        the bin directory of a dcmqi release
 //	                         (scripts/install-dcmqi.sh)
 //	DCMTK_BIN                a directory holding DCMTK's programs
+//	(PATH only)              OpenJPEG's opj_compress, opj_decompress, opj_dump
 package outsidetools
 
 import (
@@ -222,4 +223,25 @@ func PythonWith(t testing.TB, modules ...string) string {
 func Pynetdicom(t testing.TB) string {
 	t.Helper()
 	return PythonWith(t, "pynetdicom")
+}
+
+// FindOpenJPEG returns the path of one OpenJPEG program (opj_compress,
+// opj_decompress, opj_dump) from PATH, and false when it is not there: for a
+// test that checks against OpenJPEG where it is installed and against a
+// recorded digest where it is not.
+func FindOpenJPEG(program string) (string, bool) {
+	return find("", program)
+}
+
+// OpenJPEG is FindOpenJPEG for a test that needs the program: it skips the
+// test when the program is not on PATH (fails it where RequireVar is set).
+// Put /opt/homebrew/bin first on PATH on a Mac with Anaconda, whose old
+// OpenJPEG gets HTJ2K wrong.
+func OpenJPEG(t testing.TB, program string) string {
+	t.Helper()
+	p, ok := FindOpenJPEG(program)
+	if !ok {
+		missing(t, "OpenJPEG's %s is not on PATH", program)
+	}
+	return p
 }

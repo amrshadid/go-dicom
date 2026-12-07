@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress/jpeg2000"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -499,8 +499,8 @@ func firstFrame(t testing.TB, path string) []byte {
 // opjDumpAvailable reports whether OpenJPEG's dumper is on PATH, for tests that
 // want to check the expectations above are still what it says.
 func opjDumpAvailable() bool {
-	_, err := exec.LookPath("opj_dump")
-	return err == nil
+	_, ok := outsidetools.FindOpenJPEG("opj_dump")
+	return ok
 }
 
 var _ = opjDumpAvailable

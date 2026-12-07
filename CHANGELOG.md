@@ -516,6 +516,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and value and says which applies to it.
 
 ### Fixed
+- Encapsulating Pixel Data no longer writes into the caller's memory:
+  `compress.FragmentFrame`, `compress.EncapsulateFrames` and
+  `compress.EncapsulateExtended` padded an odd-length frame by appending to
+  the caller's slice, which overwrote the byte after it when the slice had
+  spare capacity. `EncapsulateFrames` now splits each frame once and writes
+  the value in one allocation (output unchanged), and the compressing
+  encoders use it rather than a second copy of their own.
+- The PS3.15 Table E.1-1 view (`anonymize`) names 24 attributes without the
+  zero width spaces the standard's text carries ("GPS Latitude Ref", not
+  "GPS Latitude\u200b Ref"). No tag, action or column changed.
 - `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
   WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
   Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the
