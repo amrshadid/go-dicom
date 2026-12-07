@@ -78,6 +78,15 @@ type showElement struct {
 	UndefinedLength bool  `json:"undefinedLength"`
 	EndOffset       int64 `json:"endOffset"`
 
+	// PrivateCreator is the creator of a private data element's block
+	// (PS3.5 7.8.1), and PrivateName the private dictionary's name for it
+	// when the dictionary knows it; both are absent for other elements.
+	PrivateCreator string `json:"privateCreator,omitempty"`
+	PrivateName    string `json:"privateName,omitempty"`
+	// VRSource is "implicit-unknown" when vr is empty: the file states no
+	// VR and no dictionary has one.
+	VRSource string `json:"vrSource,omitempty"`
+
 	Items     []showItem     `json:"items,omitempty"`
 	Fragments []showFragment `json:"fragments,omitempty"`
 	Delimiter *showDelimiter `json:"delimiter,omitempty"`
@@ -202,6 +211,13 @@ func describeElement(e *filereader.DataElementValue, scope *displayScope) showEl
 	if p.ExplicitVR {
 		vr := p.Offset + 4
 		out.VROffset = &vr
+	}
+	if creator, ok := scope.creator(e.Tag); ok {
+		out.PrivateCreator = creator
+		out.PrivateName = scope.privateName(e.Tag)
+	}
+	if vr == "" {
+		out.VRSource = "implicit-unknown"
 	}
 	contentEnd := p.End
 	if p.DelimiterOffset != 0 {

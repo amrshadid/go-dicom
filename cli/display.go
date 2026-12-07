@@ -108,14 +108,37 @@ func (s *displayScope) vr(e *filereader.DataElementValue) string {
 // consulted: what show prints changes only for a dictionary the person
 // running it gave.
 func (s *displayScope) registered(t tag.Tag) (tag.PrivateEntry, bool) {
-	if len(s.creators) == 0 || !t.IsPrivate() || t.Element() < 0x1000 {
-		return tag.PrivateEntry{}, false
-	}
-	creator, ok := s.creators[tag.New(t.Group(), t.Element()>>8)]
-	if !ok || creator == "" {
+	creator, ok := s.creator(t)
+	if !ok {
 		return tag.PrivateEntry{}, false
 	}
 	return tag.RegisteredPrivate(creator, t.Group(), uint8(t.Element()))
+}
+
+// creator is the private creator of a private data element of this data
+// set: the value of (gggg,00xx) for an element (gggg,xxee) (PS3.5 7.8.1),
+// and false for any other element or one whose block has no creator.
+func (s *displayScope) creator(t tag.Tag) (string, bool) {
+	if len(s.creators) == 0 || !t.IsPrivate() || t.Element() < 0x1000 {
+		return "", false
+	}
+	creator, ok := s.creators[tag.New(t.Group(), t.Element()>>8)]
+	return creator, ok && creator != ""
+}
+
+// privateName is the private dictionary's name for a private data element
+// of this data set, a registered entry's or the built-in table's, found by
+// the creator of its block; empty when neither knows it.
+func (s *displayScope) privateName(t tag.Tag) string {
+	creator, ok := s.creator(t)
+	if !ok {
+		return ""
+	}
+	// The table is keyed with the element in block 0x10.
+	if info := tag.New(t.Group(), 0x1000|t.Element()&0x00FF).GetPrivateTagInfo(creator); info != nil {
+		return info.Name
+	}
+	return ""
 }
 
 // keyword and name are the dictionary's keyword and name for an element:
