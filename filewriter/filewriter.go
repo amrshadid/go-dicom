@@ -579,8 +579,15 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	// In a sequence item, an icon's above all (PS3.3 F.7), the Pixel Data is
 	// fragments only when it holds them: a value that does not begin with an
 	// Item tag is native samples, which a delimiter would make unreadable.
-	// An element given undefined length is delimited whatever it holds.
-	delimited := elem.Length == undefinedLength
+	// An element given undefined length is delimited when it holds items
+	// (fragments): only a value of items can be read to its delimiter (PS3.5
+	// 7.1.2, 7.5). Any other is written with the length of what it holds; a
+	// damaged file's element whose value ended with the stream was given
+	// undefined length, and written so it made the file unreadable.
+	delimited := elem.Length == undefinedLength && beginsWithItem(elem.Value)
+	if elem.Length == undefinedLength && !delimited {
+		elem = &DataElement{Tag: elem.Tag, VR: elem.VR, Value: elem.Value, Length: uint32(len(elem.Value))}
+	}
 	if dfw.encapsulated && elem.Tag == pixelDataTag && !delimited &&
 		(!dfw.item || beginsWithItem(elem.Value)) {
 		elem = &DataElement{
@@ -1533,43 +1540,5 @@ func (dfw *DICOMFileWriter) Close() error {
 // determineTransferSyntax determines if a transfer syntax uses explicit VR and little-endian.
 // Uses the uid module for transfer syntax classification.
 func determineTransferSyntax(ts string) (bool, bool) {
-	// Default: Implicit VR Little Endian
-	explicitVR := false
-	littleEndian := true
-
-	// Validate and classify transfer syntax using uid module
-	u := uid.New(ts)
-	if !u.IsValid() {
-		// Invalid UID, use default
-		return explicitVR, littleEndian
-	}
-
-	// Check for big-endian (explicit VR big endian)
-	if ts == uid.BigEndianTransferSyntax().String() {
-		return true, false
-	}
-
-	// Check for implicit VR little endian (default)
-	if ts == uid.ImplicitVRLittleEndian().String() {
-		return false, true
-	}
-
-	// Check for explicit VR little endian
-	if ts == uid.ExplicitVRLittleEndian().String() {
-		return true, true
-	}
-
-	// Check for any other uncompressed native format
-	if !uid.IsCompressed(u) {
-		// Any other uncompressed syntax is explicit VR little endian
-		return true, true
-	}
-
-	// All compressed transfer syntaxes are explicit VR, little endian
-	if uid.IsCompressed(u) {
-		return true, true
-	}
-
-	// Default fallback
-	return explicitVR, littleEndian
+	return uid.TransferSyntaxEncoding(ts)
 }
