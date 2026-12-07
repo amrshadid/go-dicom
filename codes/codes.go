@@ -15,6 +15,7 @@ package codes
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -112,8 +113,21 @@ func (g *CID) Contains(scheme, value string) bool {
 }
 
 // ContextGroup returns the context group of a number, and whether PS3.16 has
-// one.
+// one. The group is the caller's own: changing it, or its Codes, changes
+// nothing another caller is given.
 func ContextGroup(number int) (*CID, bool) {
+	g, ok := cachedGroup(number)
+	if !ok {
+		return nil, false
+	}
+	own := *g
+	own.Codes = slices.Clone(g.Codes)
+	return &own, true
+}
+
+// cachedGroup is the group of a number as built once and kept in built,
+// which nothing outside this package sees.
+func cachedGroup(number int) (*CID, bool) {
 	cached, ok := built.Load(number)
 	if ok {
 		return cached.(*CID), true
