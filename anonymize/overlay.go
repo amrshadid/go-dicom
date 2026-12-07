@@ -1,7 +1,6 @@
 package anonymize
 
 import (
-	"encoding/binary"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -110,19 +109,19 @@ func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
 		if _, plane := ds.Get(tag.New(g, overlayData)); plane {
 			continue
 		}
-		allocated, okA := uintOf(ds, tag.New(g, overlayBitsAllocated))
-		position, okP := uintOf(ds, tag.New(g, overlayBitPosition))
+		allocated, okA := ds.Uint(tag.New(g, overlayBitsAllocated))
+		position, okP := ds.Uint(tag.New(g, overlayBitPosition))
 		if !okA || !okP || allocated <= 1 {
 			continue
 		}
-		if position < info.BitsStored || position >= info.BitsAllocated {
+		if int(position) < info.BitsStored || int(position) >= info.BitsAllocated {
 			continue
 		}
 		a.mu.RLock()
 		_, removed := a.overlayGroupDecision(tag.New(g, 0x0010))
 		a.mu.RUnlock()
 		if removed {
-			bits = append(bits, position)
+			bits = append(bits, int(position))
 		}
 	}
 	if len(bits) == 0 {
@@ -132,17 +131,4 @@ func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
 		return fmt.Errorf("anonymize: clearing an embedded overlay: %w", err)
 	}
 	return nil
-}
-
-// uintOf is the value of an attribute of one US, and whether it has one.
-func uintOf(ds *dataset.Dataset, t tag.Tag) (int, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return 0, false
-	}
-	raw, ok := elem.Bytes()
-	if !ok || len(raw) < 2 {
-		return 0, false
-	}
-	return int(binary.LittleEndian.Uint16(raw)), true
 }
