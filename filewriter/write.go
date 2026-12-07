@@ -56,6 +56,10 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 	buffered := bufio.NewWriterSize(w, 64<<10)
 	dfw := NewDICOMFileWriter(filebase.NewFileWriter(&streamSink{w: buffered}))
 	dfw.SetFileMetaInfo(meta)
+	if explicitVR, littleEndian, ok := encodingReadUnder(ds, meta.TransferSyntaxUID); ok {
+		dfw.writer.SetExplicitVR(explicitVR)
+		dfw.writer.SetLittleEndian(littleEndian)
+	}
 	if plainPixelDataUnderUnknownSyntax(elements, meta.TransferSyntaxUID) {
 		dfw.writer.SetEncapsulated(false)
 	}
@@ -86,6 +90,26 @@ func WriteFile(ctx context.Context, path string, meta *FileMetaInfo, ds *dataset
 	return atomicfile.Write(ctx, path, "."+filepath.Base(path)+".*.tmp", mode, func(f *os.File) error {
 		return Write(ctx, f, meta, ds, opts)
 	})
+}
+
+// encodingReadUnder is the encoding ds was read in, when syntax is one PS3.6
+// does not define and ds was read under it: a private syntax, or a Transfer
+// Syntax UID that is not a UID. The writer cannot know what such a syntax
+// encodes, and the reader found the data set's encoding from its first
+// element; written in another, a reader that also looks finds that one,
+// under elements kept as they were read in the first, and loses the file.
+// A data set built in memory, or read under another syntax, has none, and
+// the writer falls back as it does for any syntax it does not know.
+func encodingReadUnder(ds *dataset.Dataset, syntax string) (explicitVR, littleEndian, ok bool) {
+	if ds == nil || syntax == "" || uid.IsTransferSyntax(syntax) {
+		return false, false, false
+	}
+	read, ok := ds.SourceEncoding()
+	if !ok || read.TransferSyntaxUID != syntax || !uid.IsTransferSyntax(read.Encoding) {
+		return false, false, false
+	}
+	explicitVR, littleEndian = determineTransferSyntax(read.Encoding)
+	return explicitVR, littleEndian, true
 }
 
 // plainPixelDataUnderUnknownSyntax says elements hold Pixel Data that is a

@@ -556,7 +556,7 @@ func (df *DICOMFile) dataset(inFile bool) *dataset.Dataset {
 	}
 	// How it was encoded goes with it, item by item, for a writer that keeps
 	// the file as it was (filewriter.WriteOptions.Preserve).
-	recordSource(ds, df.DataElements, df.DataSetTransferSyntax(), false)
+	recordSource(ds, df.DataElements, df.DataSetTransferSyntax(), df.foundEncoding(), false)
 	return ds
 }
 
@@ -567,6 +567,13 @@ func (df *DICOMFile) DataSetTransferSyntax() string {
 	if df.FileMetaInfo != nil && df.FileMetaInfo.TransferSyntaxUID != "" {
 		return df.FileMetaInfo.TransferSyntaxUID
 	}
+	return df.foundEncoding()
+}
+
+// foundEncoding is the uncompressed transfer syntax whose encoding the
+// reader read the data set in, whatever syntax the file meta names
+// (dataset.SourceEncoding.Encoding).
+func (df *DICOMFile) foundEncoding() string {
 	switch {
 	case !df.IsLittleEndian:
 		return uid.BigEndianTransferSyntax().String()
@@ -581,9 +588,10 @@ func (df *DICOMFile) DataSetTransferSyntax() string {
 // on each item below it: the syntax, the character set it declared, and for
 // an item whether it was delimited. The elements' own encodings were
 // recorded as each was built (attachOriginal).
-func recordSource(ds *dataset.Dataset, elements []*DataElementValue, syntax string, undefinedLength bool) {
+func recordSource(ds *dataset.Dataset, elements []*DataElementValue, syntax, encoding string, undefinedLength bool) {
 	ds.SetSourceEncoding(dataset.SourceEncoding{
 		TransferSyntaxUID: syntax,
+		Encoding:          encoding,
 		CharacterSet:      (&fileparse.File{DataElements: elements}).DeclaredCharacterSet(),
 		UndefinedLength:   undefinedLength,
 	})
@@ -605,7 +613,7 @@ func recordSource(ds *dataset.Dataset, elements []*DataElementValue, syntax stri
 				continue
 			}
 			if childDS, ok := child.(*dataset.Dataset); ok {
-				recordSource(childDS, item.Elements, syntax, item.DeclaredLength == UndefinedLength)
+				recordSource(childDS, item.Elements, syntax, encoding, item.DeclaredLength == UndefinedLength)
 			}
 		}
 	}
