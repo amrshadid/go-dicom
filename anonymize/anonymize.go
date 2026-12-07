@@ -352,7 +352,7 @@ func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string 
 	case tag.New(0x0010, 0x0010): // PatientName
 		return "ANONYMOUS"
 	case tag.New(0x0010, 0x0020): // PatientID
-		original, _ := textOf(ds, t)
+		original, _ := ds.Text(t)
 		return a.randomPatientID(original)
 	default:
 		return "ANONYMIZED"

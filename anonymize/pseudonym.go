@@ -159,17 +159,6 @@ func (a *Anonymizer) applyReplace(ds *dataset.Dataset, t tag.Tag) error {
 	return nil
 }
 
-// textOf is the text of an element's value without its padding, and whether
-// the element is there.
-func textOf(ds *dataset.Dataset, t tag.Tag) (string, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return "", false
-	}
-	raw, _ := elem.Bytes()
-	return strings.Trim(string(raw), "\x00 "), true
-}
-
 // issuerOf is the Issuer of Patient ID the data set held before the walk
 // replaced it (it sorts after Patient ID and before Other Patient IDs), as
 // noted by noteIssuer; for a data set outside a walk, what it holds now.
@@ -177,7 +166,7 @@ func (a *Anonymizer) issuerOf(ds *dataset.Dataset) string {
 	if v, ok := a.issuers.Load(ds); ok {
 		return v.(string)
 	}
-	issuer, _ := textOf(ds, tagIssuerOfID)
+	issuer, _ := ds.Text(tagIssuerOfID)
 	return issuer
 }
 
@@ -188,7 +177,7 @@ func (a *Anonymizer) noteIssuer(ds *dataset.Dataset) func() {
 	if !a.pseudonyms.PatientID {
 		return func() {}
 	}
-	issuer, _ := textOf(ds, tagIssuerOfID)
+	issuer, _ := ds.Text(tagIssuerOfID)
 	a.issuers.Store(ds, issuer)
 	return func() { a.issuers.Delete(ds) }
 }
@@ -260,7 +249,7 @@ func (a *Anonymizer) applyPseudonym(ds *dataset.Dataset, t tag.Tag, action Actio
 	if a.replaceFunc(t) != nil {
 		return false, nil
 	}
-	original, ok := textOf(ds, t)
+	original, ok := ds.Text(t)
 	if !ok {
 		return false, nil
 	}
@@ -295,7 +284,7 @@ func (a *Anonymizer) pseudonymizeOtherIDs(ds *dataset.Dataset) (bool, error) {
 	if !ok || custom != ActionKeep {
 		return false, nil
 	}
-	original, ok := textOf(ds, tagOtherPatientID)
+	original, ok := ds.Text(tagOtherPatientID)
 	if !ok || original == "" {
 		return false, nil
 	}
