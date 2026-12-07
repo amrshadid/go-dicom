@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	raster "image"
 	"image/color"
@@ -678,11 +679,10 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 		if len(data)%2 == 1 {
 			data = append(data, 0)
 		}
-		var encapsulated bytes.Buffer
-		encapsulated.Write([]byte{0xFE, 0xFF, 0x00, 0xE0, 0, 0, 0, 0, 0xFE, 0xFF, 0x00, 0xE0})
-		encapsulated.Write([]byte{byte(len(data)), byte(len(data) >> 8), byte(len(data) >> 16), byte(len(data) >> 24)})
-		encapsulated.Write(data)
-		value = encapsulated.Bytes()
+		item := tag.ItemTag.ToBytes(true)
+		encapsulated := binary.LittleEndian.AppendUint32(append([]byte(nil), item...), 0)
+		encapsulated = binary.LittleEndian.AppendUint32(append(encapsulated, item...), uint32(len(data)))
+		value = append(encapsulated, data...)
 	} else {
 		// read has put the samples in little endian.
 		syntax = explicitVRLittleEndian
