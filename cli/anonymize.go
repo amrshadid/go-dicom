@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/anonymize"
@@ -31,6 +32,9 @@ type AnonymizeCommand struct {
 	seedUIDMap    string
 	uids          string
 	keyFile       string
+	dateShift     string
+	dateFixed     string
+	weekday       bool
 	redact        redaction
 	detect        bool
 	allowBurnedIn bool
@@ -51,12 +55,17 @@ var anonymizeProfiles = map[string]anonymize.Profile{
 	"retain-safe-private":            anonymize.RetainSafePrivateProfile,
 	"retain-institution-identity":    anonymize.RetainInstitutionIdentityProfile,
 	"retain-dates-full":              anonymize.RetainLongFullDatesProfile,
+	"retain-dates-modified":          anonymize.RetainLongModifiedDatesProfile,
 }
 
 // anonymizeOptions reads -profile: one name, or several separated by commas,
-// each adding its option to those of the others.
+// each adding its option to those of the others. The two date options are
+// mutually exclusive (PS3.15 E.3.6), and a list naming both is refused:
+// letting the last one win would decide, unseen, whether the output keeps
+// the real dates.
 func anonymizeOptions(list string) (anonymize.Options, error) {
 	var o anonymize.Options
+	dateName := ""
 	for _, name := range strings.Split(list, ",") {
 		name = strings.TrimSpace(name)
 		p, ok := anonymizeProfiles[name]
@@ -65,7 +74,10 @@ func anonymizeOptions(list string) (anonymize.Options, error) {
 		}
 		one := p.Options()
 		if one.Dates != anonymize.DatesBasic {
-			o.Dates = one.Dates
+			if o.Dates != anonymize.DatesBasic && o.Dates != one.Dates {
+				return o, fmt.Errorf("-profile names two date options, %s and %s: they cannot be combined", dateName, name)
+			}
+			o.Dates, dateName = one.Dates, name
 		}
 		o.RetainSafePrivate = o.RetainSafePrivate || one.RetainSafePrivate
 		o.RetainUIDs = o.RetainUIDs || one.RetainUIDs
@@ -106,7 +118,10 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&ac.uidMap, "uid-map", "", "Write the original-to-new UID mapping to this file as JSON")
 	fs.StringVar(&ac.seedUIDMap, "seed-uid-map", "", "Start from the UID mapping in this file, as -uid-map writes it")
 	fs.StringVar(&ac.uids, "uids", "random", "New UIDs: random (kept in a map for the run) or keyed (derived from -key-file)")
-	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed: at least 16 bytes, raw or as hex")
+	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed and the date shift: at least 16 bytes, raw or as hex")
+	fs.StringVar(&ac.dateShift, "date-shift", "", "With retain-dates-modified and -key-file: the range of days, min:max, a patient's shift is taken from (default -3650:-365)")
+	fs.StringVar(&ac.dateFixed, "date-shift-fixed", "", "With retain-dates-modified: move every date by this many days, not by a keyed shift")
+	fs.BoolVar(&ac.weekday, "preserve-weekday", false, "With retain-dates-modified and -key-file: shift by whole weeks, keeping the day of the week")
 	fs.Var(&ac.redact, "redact", "Fill the rectangle x,y,width,height with black in every frame (repeatable), or auto for what a detector finds")
 	fs.BoolVar(&ac.detect, "detect", false, "Print the regions in which a detector finds text in one file, and write nothing")
 	fs.BoolVar(&ac.allowBurnedIn, "allow-burned-in", false, "Write images that may hold burned-in text without -redact")
@@ -150,14 +165,18 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 	// Before anything is written: a key or map that cannot be used stops the
 	// run, rather than leaving some files with UIDs the next run will not
 	// give again.
-	uids, uidMap, err := ac.uidMapper()
+	dates, err := ac.dateShifter(options)
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+	uids, uidMap, err := ac.uidMapper(ac.keyedDates(options))
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
 
 	// One Anonymizer for the whole run: its UID mapping is what keeps the
 	// instances of a study in one study once their UIDs are replaced.
-	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids})
+	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids, Dates: dates})
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
@@ -445,13 +464,13 @@ func writeUIDMap(path string, mapping *anonymize.UIDMap) error {
 // Keyed UIDs keep no map: the key gives every UID again, so there is none
 // to write with -uid-map or to start from with -seed-uid-map, and either
 // flag with -uids keyed is refused rather than ignored. A -key-file without
-// -uids keyed is refused too, so that nobody believes a run keyed that was
-// not.
-func (ac *AnonymizeCommand) uidMapper() (anonymize.UIDMapper, *anonymize.UIDMap, error) {
+// -uids keyed is refused too, unless keyDates says the date shift uses it,
+// so that nobody believes a run keyed that was not.
+func (ac *AnonymizeCommand) uidMapper(keyDates bool) (anonymize.UIDMapper, *anonymize.UIDMap, error) {
 	switch ac.uids {
 	case "random":
-		if ac.keyFile != "" {
-			return nil, nil, errors.New("-key-file is used by -uids keyed; add -uids keyed, or leave the key out")
+		if ac.keyFile != "" && !keyDates {
+			return nil, nil, errors.New("-key-file is used by -uids keyed and by the keyed date shift of retain-dates-modified; add one, or leave the key out")
 		}
 		m := anonymize.NewRandomUIDMap()
 		if ac.seedUIDMap != "" {
@@ -486,6 +505,80 @@ func (ac *AnonymizeCommand) uidMapper() (anonymize.UIDMapper, *anonymize.UIDMap,
 		return m, nil, nil
 	}
 	return nil, nil, fmt.Errorf("-uids %q: it is random or keyed", ac.uids)
+}
+
+// defaultDateShift is the range of days a keyed date shift is taken from when
+// -date-shift does not give one: one to ten years earlier. Earlier, so that
+// no shifted date lies in the future; at least a year, so that no shifted
+// date is the real one give or take a few days.
+const defaultDateShift = "-3650:-365"
+
+// keyedDates reports whether the run shifts dates by a keyed shift: the
+// Modified Dates option without -date-shift-fixed.
+func (ac *AnonymizeCommand) keyedDates(o anonymize.Options) bool {
+	return o.Dates == anonymize.DatesModified && ac.dateFixed == ""
+}
+
+// dateShifter returns the shift -date-shift, -date-shift-fixed,
+// -preserve-weekday and -key-file ask for, or nil without
+// retain-dates-modified. A date flag without that option, or one the
+// chosen shift would not use, is refused rather than ignored.
+func (ac *AnonymizeCommand) dateShifter(o anonymize.Options) (anonymize.DateShifter, error) {
+	if o.Dates != anonymize.DatesModified {
+		for _, f := range []struct {
+			name string
+			set  bool
+		}{{"-date-shift", ac.dateShift != ""}, {"-date-shift-fixed", ac.dateFixed != ""}, {"-preserve-weekday", ac.weekday}} {
+			if f.set {
+				return nil, fmt.Errorf("%s is for -profile retain-dates-modified, which is not selected", f.name)
+			}
+		}
+		return nil, nil
+	}
+	if ac.dateFixed != "" {
+		switch {
+		case ac.dateShift != "":
+			return nil, errors.New("-date-shift-fixed moves every date by one number of days: -date-shift cannot be used with it")
+		case ac.weekday:
+			return nil, errors.New("-preserve-weekday chooses a keyed shift: with -date-shift-fixed give a multiple of 7 instead")
+		case ac.keyFile != "" && ac.uids != "keyed":
+			return nil, errors.New("-date-shift-fixed uses no key: -key-file would be used by nothing; add -uids keyed, or leave the key out")
+		}
+		days, err := strconv.Atoi(ac.dateFixed)
+		if err != nil {
+			return nil, fmt.Errorf("-date-shift-fixed %q: it is a whole number of days", ac.dateFixed)
+		}
+		if days == 0 {
+			return nil, errors.New("-date-shift-fixed 0 would keep the real dates")
+		}
+		return anonymize.FixedDateShift(days), nil
+	}
+	if ac.keyFile == "" {
+		return nil, errors.New("retain-dates-modified moves each patient's dates by a shift derived from a secret key: give it with -key-file, or give -date-shift-fixed N")
+	}
+	span := ac.dateShift
+	if span == "" {
+		span = defaultDateShift
+	}
+	from, to, ok := strings.Cut(span, ":")
+	minDays, err1 := strconv.Atoi(from)
+	maxDays, err2 := strconv.Atoi(to)
+	if !ok || err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("-date-shift %q: it is min:max, two whole numbers of days, such as %s", span, defaultDateShift)
+	}
+	key, err := readKeyFile(ac.keyFile)
+	if err != nil {
+		return nil, err
+	}
+	var opts []anonymize.DateShiftOption
+	if ac.weekday {
+		opts = append(opts, anonymize.PreserveWeekday())
+	}
+	shifter, err := anonymize.KeyedDateShift(key, minDays, maxDays, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("-key-file %s, -date-shift %s: %w", ac.keyFile, span, err)
+	}
+	return shifter, nil
 }
 
 // readKeyFile reads a secret key: the file's bytes, or, when its content
@@ -529,10 +622,13 @@ OPTIONS:
                      (default: basic):
                        basic, clean-descriptors, clean-graphics,
                        clean-structured-content, retain-dates (or
-                       retain-dates-full), retain-patient-characteristics,
+                       retain-dates-full), retain-dates-modified,
+                       retain-patient-characteristics,
                        retain-device-identity, retain-institution-identity,
                        retain-uids, retain-safe-private
                      Each option applies its whole column of Table E.1-1.
+                     retain-dates and retain-dates-modified cannot both be
+                     named.
   -uids random       Give each original UID a new random one, kept in a map
                      for the run (the default).
   -uids keyed        Derive each new UID from the original and a secret key
@@ -540,11 +636,29 @@ OPTIONS:
                      key gives the same UIDs in every run and on every
                      machine, so a study de-identified in parts stays one
                      study, with no map to keep. Needs -key-file.
-  -key-file <file>   The key for -uids keyed: at least 16 bytes, as the
-                     file's raw bytes or as hexadecimal text. The file must
-                     be readable by its owner alone. Anyone with the key can
-                     link a known UID to its replacement: keep it as you
-                     would the map, apart from the output.
+  -key-file <file>   The key for -uids keyed and for the date shift of
+                     retain-dates-modified: at least 16 bytes, as the file's
+                     raw bytes or as hexadecimal text. The file must be
+                     readable by its owner alone. Anyone with the key can
+                     link a known UID to its replacement, and work out a
+                     known patient's real dates: keep it as you would the
+                     map, apart from the output.
+  -date-shift min:max
+                     With retain-dates-modified: each patient's dates are
+                     moved by one whole number of days in this range, never
+                     0, derived from -key-file and the patient (Issuer of
+                     Patient ID and Patient ID; the Study Instance UID when
+                     there is no Patient ID). The same key gives a patient
+                     the same shift in every run, so intervals hold across
+                     studies de-identified apart. Default -3650:-365.
+                     Times are not moved.
+  -date-shift-fixed N
+                     With retain-dates-modified: move every date of every
+                     file by N days instead. Anyone who learns one real date
+                     learns them all; prefer the keyed shift for data that
+                     leaves the site.
+  -preserve-weekday  With the keyed shift: whole weeks only, so each date
+                     keeps its day of the week.
   -uid-map <file>    Write the original-to-new UID mapping as JSON. It links
                      the output back to the patient: keep it apart from the
                      output, or do not write it. Not with -uids keyed.
@@ -600,6 +714,7 @@ EXAMPLES:
   go-dicom anonymize scan.dcm clean.dcm
   go-dicom anonymize study/ clean-study/
   go-dicom anonymize -profile retain-dates study/ clean-study/
+  go-dicom anonymize -profile retain-dates-modified -key-file site.key study/ clean-study/
   go-dicom anonymize -uids keyed -key-file site.key study/ clean-study/
   go-dicom anonymize -seed-uid-map uids.json -uid-map uids.json more/ clean-more/
   go-dicom anonymize -redact 0,0,640,40 ultrasound.dcm clean.dcm
