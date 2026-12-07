@@ -126,7 +126,7 @@ func TestTagFromEveryIntegerKind(t *testing.T) {
 		int64(-1),
 		int64(1 << 32),
 		uint64(1 << 32),
-		uint(1 << 40),
+		uint64(1 << 40),
 	} {
 		elem := dataelem.NewDataElement(value, dataelem.UN, nil)
 		if got, ok := elem.Tag(); ok {

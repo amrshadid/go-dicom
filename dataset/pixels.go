@@ -119,8 +119,15 @@ func (ds *Dataset) pixelDescription() (*PixelDataInfo, error) {
 	// NumberOfFrames (0028,0008) - optional, default 1
 	if framesElem, ok := ds.Get(tag.New(0x0028, 0x0008)); ok {
 		if val, err := extractStringValue(framesElem); err == nil {
-			if frames, err := strconv.Atoi(val); err == nil && frames > 0 {
+			frames, err := strconv.Atoi(strings.TrimSpace(val))
+			switch {
+			case err == nil && frames > 0:
 				info.NumberOfFrames = frames
+			case errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(strings.TrimSpace(val), "-"):
+				// More frames than an int holds is more than any data holds:
+				// the count is kept as the largest, for the check against the
+				// data to refuse, as it does on a 64-bit build.
+				info.NumberOfFrames = math.MaxInt
 			}
 		}
 	}

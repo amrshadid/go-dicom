@@ -2,6 +2,7 @@ package multiframe
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/codes"
@@ -104,7 +105,9 @@ func newClassicConverter(src *dataset.Dataset, opts Options) (*classicConverter,
 	if !ok || n == 0 {
 		n = 1
 	}
-	c.n = int(n)
+	// A count beyond what an int holds (on a 32-bit build) is kept as the
+	// largest, which checkWork refuses as more than the data holds.
+	c.n = int(min(uint64(n), uint64(math.MaxInt)))
 	if g := src.Items(tagSharedGroups); len(g) > 0 {
 		c.shared = g[0]
 	}

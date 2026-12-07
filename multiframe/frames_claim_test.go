@@ -15,7 +15,7 @@ import (
 
 // claimFrames returns an enhanced instance whose images are one sample each
 // and whose Number of Frames is frames, with the Pixel Data to hold that many.
-func claimFrames(t *testing.T, frames int, pixelBytes int) *dataset.Dataset {
+func claimFrames(t *testing.T, frames int64, pixelBytes int) *dataset.Dataset {
 	t.Helper()
 	var series []*dataset.Dataset
 	for i := 1; i <= 3; i++ {
@@ -30,7 +30,7 @@ func claimFrames(t *testing.T, frames int, pixelBytes int) *dataset.Dataset {
 			t.Fatal(err)
 		}
 	}
-	set(0x0028, 0x0008, dataelem.IS, strconv.Itoa(frames))
+	set(0x0028, 0x0008, dataelem.IS, strconv.FormatInt(frames, 10))
 	set(0x0028, 0x0010, dataelem.US, []byte{1, 0})
 	set(0x0028, 0x0011, dataelem.US, []byte{1, 0})
 	set(0x7FE0, 0x0010, dataelem.OW, make([]byte, pixelBytes))
@@ -45,8 +45,9 @@ func claimFrames(t *testing.T, frames int, pixelBytes int) *dataset.Dataset {
 // the Pixel Data holds, and one beyond what an int can hold, are refused too.
 func TestToClassicBoundsItsWorkByTheData(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		frames, bytes int
+		name   string
+		frames int64
+		bytes  int
 	}{
 		{"holds the frames but costs too much", 100000, 200000},
 		{"more than the pixel data holds", 100000, 2000},
