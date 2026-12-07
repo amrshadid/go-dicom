@@ -239,7 +239,7 @@ func (s *SCU) ReceiveUPSEvent(ctx context.Context) (*UPSEvent, error) {
 		}
 		sopClass, _ := GetAffectedSOPClassUID(cmdDS)
 		if msg.commandField != CommandNEventReportRQ || !upsClasses[sopClass] {
-			if rsp := offContextResponse(msg.commandField, msg.messageID, sopClass, cmdDS); rsp != nil {
+			if rsp := offContextResponse(msg.commandField, msg.messageID, sopClass, cmdDS, StatusRefusedSOPClassNotSupported); rsp != nil {
 				if encoded, err := EncodeCommandDataset(rsp); err == nil {
 					if err := s.sendMessage(ctx, assoc, msg.contextID, encoded, nil, false); err != nil {
 						return nil, err

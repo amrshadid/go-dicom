@@ -121,6 +121,11 @@
 // listens. Nil keeps the defaults, which include query and retrieve; a non-nil
 // list is used exactly as given, so an empty one accepts nothing.
 // [StorageAndVerificationSyntaxes] is the list for a storage-only archive.
+// The default storage classes are the current ones and the retired ones
+// ([RetiredStorageSOPClassUIDs]). SCPConfig.AcceptAbstractSyntax and
+// SCPConfig.AcceptTransferSyntax accept, for C-STORE alone, a class or a
+// syntax the lists do not hold, a private one included; [AcceptStorageLike]
+// is the ready-made rule for classes.
 //
 // A [Server] from [StartServer] stops in one of two ways. [Server.Stop] cancels
 // the context every handler was given, cutting what is in flight.

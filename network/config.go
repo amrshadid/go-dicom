@@ -337,6 +337,33 @@ type SCPConfig struct {
 	// different connections and must be safe for concurrent use.
 	NarrowAbstractSyntaxes func(ctx context.Context, req *AssociationRequest) []string
 
+	// AcceptAbstractSyntax, when set, is asked about each proposed abstract
+	// syntax the SCP's own set (AbstractSyntaxes, or the defaults) does not
+	// hold, once per association, before NarrowAbstractSyntaxes is. Returning
+	// AcceptAsStorage accepts the context for C-STORE only: any other
+	// request sent on it is answered 0211H, Unrecognized Operation, without
+	// reaching the handler. Refuse, or a panic, refuses the context with
+	// "abstract syntax not supported", as the SCP does today. AcceptStorageLike
+	// accepts every class that may be a storage class, private ones and those
+	// of a later edition included. Nil keeps today's behavior. It is called
+	// on the goroutine accepting the association, so it answers at once, and
+	// concurrently for different connections.
+	AcceptAbstractSyntax func(abstractSyntax string, role RoleProposal) AbstractSyntaxDecision
+
+	// AcceptTransferSyntax, when set, is asked about each proposed transfer
+	// syntax the SCP's set (TransferSyntaxes, or the defaults) does not hold,
+	// for a storage context: one whose abstract syntax is a storage class
+	// (current or retired) or was accepted with AcceptAsStorage. Returning
+	// true accepts the syntax, a private one such as GE's Implicit VR Big
+	// Endian included; a syntax the SCP holds is chosen before it when the
+	// requestor proposes both. It is asked only when the handler takes
+	// C-STOREs as a stream (CStoreStreamer), so the bytes are never decoded
+	// by the SCP and reach the handler as sent; for any other handler, and
+	// for every context that is not a storage one, the context is refused
+	// as today. Nil keeps today's behavior. It is called concurrently for
+	// different connections, and a panic in it refuses the syntax.
+	AcceptTransferSyntax func(abstractSyntax, transferSyntax string) bool
+
 	// AnswerSOPClassExtended answers a requestor's SOP Class Extended
 	// Negotiation sub-item (PS3.7 D.3.3.5) for a SOP class this SCP accepts:
 	// given the proposed service-class application information, it returns
@@ -364,8 +391,9 @@ type SCPConfig struct {
 	// Nil and empty are different. Nil keeps the defaults, which include
 	// query and retrieve (Patient Root, Study Root and Patient/Study Only
 	// FIND, MOVE and GET) as well as verification, every storage class
-	// (AllStorageSOPClassUIDs) and storage commitment. A non-nil list is used exactly as
-	// given, so an empty one accepts nothing. StorageAndVerificationSyntaxes
+	// (AllStorageSOPClassUIDs and RetiredStorageSOPClassUIDs) and storage
+	// commitment. A non-nil list is used exactly as given, so an empty one
+	// accepts nothing. StorageAndVerificationSyntaxes
 	// is the list for a storage-only archive.
 	AbstractSyntaxes []string
 

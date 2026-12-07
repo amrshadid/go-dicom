@@ -1,7 +1,6 @@
 package network
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/uid"
@@ -54,7 +53,7 @@ func TestEveryCurrentStorageClassIsListed(t *testing.T) {
 	current := 0
 	for _, u := range uid.AllUIDs() {
 		info := u.Info()
-		if info == nil || info.Type != "SOPClass" || info.IsRetired || !isStorageClassName(info.Name) {
+		if info == nil || info.Type != "SOPClass" || info.IsRetired || !storageClassName(info.Name) {
 			continue
 		}
 		current++
@@ -65,18 +64,6 @@ func TestEveryCurrentStorageClassIsListed(t *testing.T) {
 	if current < 190 {
 		t.Errorf("only %d current storage classes found in the registry", current)
 	}
-}
-
-// isStorageClassName reports whether a SOP class's PS3.6 name is that of a
-// storage class: "... Storage", or "... Storage - For Presentation" or
-// "- For Processing". Media Storage Directory Storage is the DICOMDIR's class,
-// not one sent by C-STORE.
-func isStorageClassName(name string) bool {
-	if name == "Media Storage Directory Storage" {
-		return false
-	}
-	name = strings.TrimSuffix(strings.TrimSuffix(name, " - For Presentation"), " - For Processing")
-	return strings.HasSuffix(name, " Storage")
 }
 
 // TestADefaultSCPAcceptsEveryStorageClass: with no AbstractSyntaxes, an SCP

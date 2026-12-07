@@ -228,7 +228,7 @@ Printed: `refused: result 1 source 1 reason 3`. On the command line,
 
 | Field | Nil | A list |
 |---|---|---|
-| `AbstractSyntaxes` | Verification, every storage class, Patient Root, Study Root and Patient/Study Only FIND, MOVE and GET, and Storage Commitment | used exactly; an empty list accepts nothing |
+| `AbstractSyntaxes` | Verification, every storage class (current and retired), Patient Root, Study Root and Patient/Study Only FIND, MOVE and GET, and Storage Commitment | used exactly; an empty list accepts nothing |
 | `TransferSyntaxes` | the four uncompressed syntaxes ([`DefaultTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#DefaultTransferSyntaxes)) | used exactly; [`AllTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#AllTransferSyntaxes) adds the 37 compressed ones |
 
 - **`StorageAndVerificationSyntaxes()`** is the list for a storage-only
@@ -242,6 +242,37 @@ Printed: `refused: result 1 source 1 reason 3`. On the command line,
   JPEG-LS or JPEG 2000 has every compressed context refused.
 - **`SetSupportedAbstractSyntaxes` and `SetSupportedTransferSyntaxes`** still
   work, for associations negotiated after the call.
+
+### Classes and syntaxes not listed
+
+An archive should keep what it is sent, even a class or syntax it has never
+heard of. Two hooks widen the lists for C-STORE alone:
+
+```go
+cfg := network.SCPConfig{
+	AETitle: "ARCHIVE",
+	// A private class, or a storage class of a later edition, is accepted
+	// for C-STORE; a class the registry knows as a service is refused.
+	AcceptAbstractSyntax: network.AcceptStorageLike,
+	// A private transfer syntax is accepted on a storage context, when the
+	// handler takes C-STOREs as a stream (CStoreStreamer).
+	AcceptTransferSyntax: func(abstractSyntax, transferSyntax string) bool { return true },
+}
+```
+
+- **`AcceptAbstractSyntax`** is asked about each proposed class the SCP does
+  not list. `AcceptAsStorage` accepts the context for C-STORE only; any other
+  request on it is answered 0211H, Unrecognized Operation. `AcceptStorageLike`
+  decides from the UID registry: a storage class, current or retired,
+  accepted; anything else the registry knows, refused; an unknown UID under
+  the storage arc `1.2.840.10008.5.1.4.1.1.`, accepted; under any other
+  standard arc, refused; outside `1.2.840.10008.`, accepted.
+- **`AcceptTransferSyntax`** is asked about each proposed syntax the SCP does
+  not list, for a storage context of a handler that implements
+  `CStoreStreamer`, so the SCP never decodes the bytes; a listed syntax is
+  chosen before it. For any other handler or context the syntax is refused.
+- `storescp` and `qrscp` set both with `-accept-unknown-classes` and
+  `-accept-unknown-syntaxes`.
 
 ## Several operations per association
 

@@ -533,6 +533,10 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	if defaults {
 		supportedAS = servedByHandler(supportedAS, handler)
 	}
+	// Classes the SCP does not hold are put to AcceptAbstractSyntax, and
+	// those it accepts are for C-STORE alone. Narrowing below applies to
+	// them as to the rest.
+	supportedAS, storageOnly := s.acceptedAsStorage(rq, supportedAS)
 
 	// Which classes this caller may negotiate, when that is decided per
 	// caller. What is not allowed is rejected context by context below.
@@ -552,6 +556,8 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
+	assoc.storageOnly = storageOnly
+	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
 	assoc.mu.Unlock()
 
 	// Accept association
@@ -1959,7 +1965,8 @@ func servedByHandler(supported map[string]bool, handler Handler) map[string]bool
 
 // defaultSupportedAbstractSyntaxes is what an SCP accepts when its
 // configuration names nothing: verification, every storage class, query and
-// retrieve, and storage commitment.
+// retrieve, and storage commitment. The storage classes are the current
+// ones and the retired ones (RetiredStorageSOPClassUIDs).
 //
 // Storage was CT, MR, US, CR, DX and Secondary Capture alone, so a default
 // archive refused PET, NM, mammography, XA, RT, structured reports, PDFs and
@@ -1986,6 +1993,12 @@ func defaultSupportedAbstractSyntaxes() map[string]bool {
 		StorageCommitmentPushModelUID: true,
 	}
 	for _, class := range AllStorageSOPClassUIDs() {
+		supported[class] = true
+	}
+	// Old modalities still send the retired classes (Ultrasound Image
+	// Storage (Retired) and its kin). Accepting one changes nothing a
+	// handler is asked to do: it is a C-STORE like any other.
+	for _, class := range retiredStorage() {
 		supported[class] = true
 	}
 	return supported

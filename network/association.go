@@ -88,6 +88,15 @@ type Association struct {
 	// answerExtended, set by an SCP before it accepts, answers a SOP Class
 	// Extended Negotiation sub-item (SCPConfig.AnswerSOPClassExtended).
 	answerExtended func(sopClassUID string, proposed []byte) ([]byte, bool)
+	// acceptSyntax, set by an SCP before it accepts, is asked about a
+	// proposed transfer syntax the SCP's set does not hold
+	// (SCPConfig.AcceptTransferSyntax, for a storage context of a streaming
+	// handler only).
+	acceptSyntax func(abstractSyntax, transferSyntax string) bool
+	// storageOnly holds the abstract syntaxes accepted for C-STORE alone
+	// (AcceptAsStorage); any other request on their contexts is answered
+	// 0211H.
+	storageOnly map[string]bool
 	// agreedExtended is the service-class application information agreed
 	// for each SOP class: answered by this acceptor, or by the acceptor to a
 	// sub-item this requestor proposed.
@@ -517,7 +526,10 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	a.mu.Unlock()
 
 	// Negotiate presentation contexts
-	results := NegotiatePresentationContexts(rq.PresentationContexts, supportedAbstractSyntaxes, supportedTransferSyntaxes)
+	a.mu.RLock()
+	acceptSyntax := a.acceptSyntax
+	a.mu.RUnlock()
+	results := negotiateContexts(rq.PresentationContexts, supportedAbstractSyntaxes, supportedTransferSyntaxes, acceptSyntax)
 	reportRefusedContexts(rq, results, a.logger.orDefault())
 
 	// Determine negotiated PDU size
