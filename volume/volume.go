@@ -27,8 +27,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -469,22 +467,7 @@ func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
 
 // listOf is the numbers of a decimal string value, nil when it is absent or
 // any of them is not a number.
-func listOf(ds *dataset.Dataset, t tag.Tag) []float64 {
-	text, ok := ds.Text(t)
-	if !ok || strings.TrimSpace(text) == "" {
-		return nil
-	}
-	parts := strings.Split(text, `\`)
-	out := make([]float64, len(parts))
-	for i, part := range parts {
-		f, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil
-		}
-		out[i] = f
-	}
-	return out
-}
+func listOf(ds *dataset.Dataset, t tag.Tag) []float64 { return ds.Floats(t) }
 
 // numbersOf is the first number of a decimal string value.
 func numbersOf(ds *dataset.Dataset, t tag.Tag) (float64, bool) {
