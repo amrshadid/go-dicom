@@ -76,6 +76,7 @@ const (
 	KOSConceptDocumentTitleModifier = "113011" // Document Title Modifier
 	KOSConceptKeyObjectDescription  = "113012" // Key Object Description
 	KOSConceptProcedureCode         = "121023" // Procedure Code
+	KOSConceptImageLibrary          = "111028" // Image Library
 )
 
 // IsRejection reports whether code is one of the four CID 7010 titles that
@@ -170,6 +171,12 @@ type KeyObjectSelection struct {
 	// flattened the same way: copies of this document stored elsewhere,
 	// which a rejection or its withdrawal must reach as well.
 	IdenticalDocuments []HierarchicalReference
+
+	// ImageLibrary is the Image Library container (TID 1600) of a Manifest
+	// with Description (TID 2010 row 11), read as the content tree it is, with
+	// the typed values of its items; nil when the document has none. It
+	// describes instances the references name, and ToDataset writes it back.
+	ImageLibrary *ContentItem
 }
 
 // KeyObjectReference is one IMAGE, WAVEFORM or COMPOSITE content item.
@@ -187,6 +194,14 @@ type KeyObjectReference struct {
 	// SegmentNumbers is Referenced Segment Number (0062,000B), for a
 	// segmentation.
 	SegmentNumbers []int
+
+	// PresentationState is the Referenced SOP Sequence item inside an IMAGE
+	// reference that names a presentation state to show the image with, and
+	// RealWorldValueMappings the Referenced Real World Value Mapping Instance
+	// Sequence (0008,114B) of the reference (PS3.3 C.18.3). Both are nil
+	// when the reference has none.
+	PresentationState      *Reference
+	RealWorldValueMappings []Reference
 }
 
 // HierarchicalReference is one instance of a Hierarchical SOP Instance
@@ -227,8 +242,8 @@ var (
 // error wraps ErrNotKeyObjectSelection. A list longer than the limit returns
 // an error wrapping ErrTooManyReferences, and a document without the shape
 // TID 2010 requires one wrapping ErrMalformedKeyObjectSelection. It reads the
-// root's own items only; TID 2010 puts nothing it models deeper, and the
-// Image Library of a Manifest with Description is left to ReadContentTree.
+// root's own items, and the Image Library of a Manifest with Description as a
+// content tree (ImageLibrary).
 func ReadKeyObjectSelection(ds *dataset.Dataset, opts ...KeyObjectSelectionOptions) (kos *KeyObjectSelection, err error) {
 	if ds == nil {
 		return nil, fmt.Errorf("%w: no data set", ErrMalformedKeyObjectSelection)
@@ -319,6 +334,15 @@ func (k *KeyObjectSelection) readContentItem(item *dataset.Dataset, ordinal, lim
 		if isDCM(KOSConceptKeyObjectDescription) && k.Description == "" {
 			k.Description = srString(item, tagTextValue)
 		}
+
+	case ValueTypeContainer:
+		if concept != nil && concept.SchemeDesignator == "DCM" && concept.Value == KOSConceptImageLibrary && k.ImageLibrary == nil {
+			library, err := readContentItem(item, 1)
+			if err != nil {
+				return fmt.Errorf("%w: the Image Library: %v", ErrMalformedKeyObjectSelection, err)
+			}
+			k.ImageLibrary = library
+		}
 	}
 	return nil
 }
@@ -342,6 +366,12 @@ func readKeyObjectReference(item *dataset.Dataset, valueType string, ordinal int
 	if out.SOPClassUID == "" || out.SOPInstanceUID == "" {
 		return KeyObjectReference{}, fmt.Errorf("%w: content item %d (%s) references no SOP Class "+
 			"or SOP Instance UID", ErrMalformedKeyObjectSelection, ordinal, valueType)
+	}
+	if valueType == ValueTypeImage {
+		var ignored []Issue
+		if d := readReferenceDetails(ref, valueType, &ignored); d != nil {
+			out.PresentationState, out.RealWorldValueMappings = d.PresentationState, d.RealWorldValueMappings
+		}
 	}
 	if out.FrameNumbers, err = readISList(ref, tagReferencedFrameNumber); err != nil {
 		return KeyObjectReference{}, fmt.Errorf("%w: content item %d: %v", ErrMalformedKeyObjectSelection, ordinal, err)
