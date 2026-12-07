@@ -1,0 +1,444 @@
+{
+  "schemaVersion": 1,
+  "file": "<file>",
+  "document": {
+    "sopClassUID": "1.2.840.10008.5.1.4.1.1.88.33",
+    "sopClassName": "Comprehensive SR",
+    "patientName": "Test^S R",
+    "completionFlag": "COMPLETE",
+    "verificationFlag": "VERIFIED",
+    "contentDate": "20010213",
+    "contentTime": "184746",
+    "contentItems": 29,
+    "verifyingObservers": [
+      {
+        "name": "Riesmeier^Jörg",
+        "organization": "OFFIS e.V.",
+        "dateTime": "20010213184746",
+        "identification": {
+          "value": "1705",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "JR"
+        }
+      },
+      {
+        "name": "Observer^Verifying",
+        "organization": "Organisation",
+        "dateTime": "20010213184746"
+      }
+    ],
+    "predecessorDocuments": [
+      {
+        "studyInstanceUID": "1.2.276.0.7230010.3.1.4.2139363186.7819.982086466.2",
+        "series": [
+          {
+            "seriesInstanceUID": "1.2.276.0.7230010.3.1.4.2139363186.7819.982086466.3",
+            "instances": [
+              {
+                "sopClassUID": "1.2.840.10008.5.1.4.1.1.88.33",
+                "sopClassName": "Comprehensive SR",
+                "sopInstanceUID": "1.2.276.0.7230010.3.1.4.2139363186.7819.982086466.1"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "content": {
+    "position": "1",
+    "valueType": "CONTAINER",
+    "conceptName": {
+      "value": "1111",
+      "scheme": "TEST",
+      "meaning": "Diagnosis"
+    },
+    "observationDateTime": "20010213184746",
+    "continuityOfContent": "SEPARATE",
+    "children": [
+      {
+        "position": "1.1",
+        "relationship": "HAS OBS CONTEXT",
+        "valueType": "UIDREF",
+        "conceptName": {
+          "value": "1234.0",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Some UID"
+        },
+        "uid": "1.2.3.4.5"
+      },
+      {
+        "position": "1.2",
+        "relationship": "CONTAINS",
+        "valueType": "CONTAINER",
+        "continuityOfContent": "CONTINUOUS",
+        "children": [
+          {
+            "position": "1.2.1",
+            "relationship": "CONTAINS",
+            "valueType": "TEXT",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Text Code"
+            },
+            "text": "A mass of",
+            "children": [
+              {
+                "position": "1.2.1.1",
+                "relationship": "HAS CONCEPT MOD",
+                "valueType": "CODE",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Code"
+                },
+                "code": {
+                  "value": "2222",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Sample Code 1"
+                }
+              },
+              {
+                "position": "1.2.1.2",
+                "relationship": "HAS CONCEPT MOD",
+                "valueType": "CODE",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Code"
+                },
+                "code": {
+                  "value": "2222",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Sample Code 2"
+                }
+              }
+            ]
+          },
+          {
+            "position": "1.2.2",
+            "relationship": "CONTAINS",
+            "valueType": "NUM",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Diameter"
+            },
+            "numeric": {
+              "value": "3",
+              "units": {
+                "value": "cm",
+                "scheme": "99_OFFIS_DCMTK",
+                "meaning": "Length Unit"
+              }
+            },
+            "children": [
+              {
+                "position": "1.2.2.1",
+                "relationship": "HAS CONCEPT MOD",
+                "valueType": "CODE",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Code"
+                },
+                "code": {
+                  "value": "2222",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Sample Code"
+                }
+              }
+            ]
+          },
+          {
+            "position": "1.2.3",
+            "relationship": "CONTAINS",
+            "valueType": "TEXT",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Text Code"
+            },
+            "text": "was detected."
+          },
+          {
+            "position": "1.2.4",
+            "relationship": "CONTAINS",
+            "valueType": "CONTAINER",
+            "continuityOfContent": "SEPARATE",
+            "children": [
+              {
+                "position": "1.2.4.1",
+                "relationship": "CONTAINS",
+                "valueType": "TEXT",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Text Code"
+                },
+                "text": "A mass of"
+              },
+              {
+                "position": "1.2.4.2",
+                "relationship": "CONTAINS",
+                "valueType": "NUM",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Diameter"
+                },
+                "numeric": {
+                  "value": "3",
+                  "units": {
+                    "value": "cm",
+                    "scheme": "99_OFFIS_DCMTK",
+                    "meaning": "Length Unit"
+                  }
+                }
+              },
+              {
+                "position": "1.2.4.3",
+                "relationship": "CONTAINS",
+                "valueType": "TEXT",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Text Code"
+                },
+                "text": "was detected."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "position": "1.3",
+        "relationship": "CONTAINS",
+        "valueType": "TEXT",
+        "conceptName": {
+          "value": "1234",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Code"
+        },
+        "text": "Sample Text\rA\nB\r\nC\n\r",
+        "children": [
+          {
+            "position": "1.3.1",
+            "relationship": "INFERRED FROM",
+            "valueType": "TEXT",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Code"
+            },
+            "text": "Inferred Sample Text\nNew line.\n\r&%$§\"!()<>{}/;"
+          },
+          {
+            "position": "1.3.2",
+            "relationship": "HAS PROPERTIES",
+            "valueType": "SCOORD",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "SCoord Code"
+            },
+            "spatialCoordinates": {
+              "graphicType": "CIRCLE",
+              "points": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  255,
+                  255
+                ]
+              ]
+            }
+          },
+          {
+            "position": "1.3.3",
+            "relationship": "HAS PROPERTIES",
+            "valueType": "TCOORD",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "TCoord Code"
+            },
+            "temporalCoordinates": {
+              "rangeType": "SEGMENT",
+              "timeOffsets": [
+                "1.000000",
+                "2.500000"
+              ]
+            },
+            "children": [
+              {
+                "position": "1.3.3.1",
+                "relationship": "SELECTED FROM",
+                "referencedPosition": "1.3.2"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "position": "1.4",
+        "relationship": "CONTAINS",
+        "valueType": "COMPOSITE",
+        "reference": {
+          "sopClassUID": "1.2.840.10008.5.1.4.1.1.88.11",
+          "sopClassName": "Basic Text SR",
+          "sopInstanceUID": "9.8.7.6"
+        },
+        "children": [
+          {
+            "position": "1.4.1",
+            "relationship": "HAS ACQ CONTEXT",
+            "valueType": "DATE",
+            "conceptName": {
+              "value": "1234.1",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Date"
+            },
+            "dateTime": "20001206"
+          },
+          {
+            "position": "1.4.2",
+            "relationship": "HAS ACQ CONTEXT",
+            "valueType": "TIME",
+            "conceptName": {
+              "value": "1234.2",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Time"
+            },
+            "dateTime": "120000"
+          },
+          {
+            "position": "1.4.3",
+            "relationship": "HAS ACQ CONTEXT",
+            "valueType": "DATETIME",
+            "conceptName": {
+              "value": "1234.3",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "DateTime"
+            },
+            "dateTime": "20001206120000"
+          }
+        ]
+      },
+      {
+        "position": "1.5",
+        "relationship": "CONTAINS",
+        "valueType": "IMAGE",
+        "observationDateTime": "20010213184746",
+        "reference": {
+          "sopClassUID": "1.2.840.10008.5.1.4.1.1.2",
+          "sopClassName": "CT Image",
+          "sopInstanceUID": "1.2.3.4.5.0",
+          "frames": [
+            5,
+            2
+          ],
+          "presentationState": {
+            "sopClassUID": "1.2.840.10008.5.1.4.1.1.11.1",
+            "sopClassName": "Grayscale Softcopy Presentation State",
+            "sopInstanceUID": "1.2.3.5.6.7"
+          }
+        },
+        "children": [
+          {
+            "position": "1.5.1",
+            "relationship": "HAS CONCEPT MOD",
+            "valueType": "CODE",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Code"
+            },
+            "code": {
+              "value": "2222",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Sample Code 3"
+            },
+            "children": [
+              {
+                "position": "1.5.1.1",
+                "relationship": "HAS CONCEPT MOD",
+                "valueType": "CODE",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Code"
+                },
+                "code": {
+                  "value": "2222",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Sample Code 2"
+                },
+                "children": [
+                  {
+                    "position": "1.5.1.1.1",
+                    "relationship": "INFERRED FROM",
+                    "referencedPosition": "1.2.2.1"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "position": "1.5.2",
+            "relationship": "HAS CONCEPT MOD",
+            "valueType": "TEXT",
+            "conceptName": {
+              "value": "1234",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Code"
+            },
+            "observationDateTime": "20010213184746",
+            "text": "Sample Text 2",
+            "children": [
+              {
+                "position": "1.5.2.1",
+                "relationship": "HAS PROPERTIES",
+                "valueType": "IMAGE",
+                "conceptName": {
+                  "value": "1234",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Key Image"
+                },
+                "reference": {
+                  "sopClassUID": "1.2.840.10008.5.1.4.1.1.4",
+                  "sopClassName": "MR Image",
+                  "sopInstanceUID": "1.2.3.4.0.1"
+                }
+              },
+              {
+                "position": "1.5.2.2",
+                "relationship": "HAS PROPERTIES",
+                "valueType": "WAVEFORM",
+                "reference": {
+                  "sopClassUID": "1.2.840.10008.5.1.4.1.1.9.2.1",
+                  "sopClassName": "Hemodynamic Waveform",
+                  "sopInstanceUID": "1.2.3.4.5",
+                  "channels": [
+                    [
+                      5,
+                      3
+                    ],
+                    [
+                      2,
+                      0
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "warnings": []
+}
