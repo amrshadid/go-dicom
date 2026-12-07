@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -132,7 +133,15 @@ var dciodvfyClasses = []struct {
 // whether it knew the file's IOD.
 func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, known bool) {
 	t.Helper()
-	out, _ := exec.Command(bin, "-new", file).CombinedOutput() // it exits non-zero for any error found
+	out, err := exec.Command(bin, "-new", file).CombinedOutput() // it exits non-zero for any error found
+	// A failed assertion aborts it part-way, and what it printed before is
+	// not the whole check. macOS words the message "Assertion failed: ...",
+	// glibc "...: Assertion `...' failed."; the signal is the same on both.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && !exit.Exited() {
+		t.Logf("%s: dciodvfy stopped by a signal (%v): %s", file, exit, lastLine(out))
+		return nil, false
+	}
 	keys = map[parityKey]string{}
 	known = true
 	sc := bufio.NewScanner(bytes.NewReader(out))
@@ -140,12 +149,6 @@ func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, kno
 	for sc.Scan() {
 		m := dvLine.FindStringSubmatch(sc.Text())
 		if m == nil {
-			if strings.HasPrefix(sc.Text(), "Assertion failed") {
-				// dciodvfy stopped before checking anything; there is
-				// nothing to compare with.
-				t.Logf("%s: dciodvfy failed: %s", file, sc.Text())
-				return nil, false
-			}
 			continue
 		}
 		msg := m[3]
@@ -165,6 +168,12 @@ func runDciodvfy(t *testing.T, bin, file string) (keys map[parityKey]string, kno
 		}
 	}
 	return keys, known
+}
+
+// lastLine is the last non-empty line of a program's output.
+func lastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return lines[len(lines)-1]
 }
 
 // parityPath turns "/ReferencedImageSequence(0008,1140)[1]/

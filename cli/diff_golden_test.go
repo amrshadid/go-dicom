@@ -57,7 +57,8 @@ func checkDiffGolden(t *testing.T, name string, dirs map[string]string, args ...
 		if err != nil {
 			t.Fatalf("%v (run with -update-diff-goldens to record it)", err)
 		}
-		if got != string(want) {
+		// A Windows checkout may turn the golden's line ends into CRLF.
+		if got != strings.ReplaceAll(string(want), "\r\n", "\n") {
 			t.Errorf("%s differs from the golden %s:\n--- got\n%s\n--- want\n%s", name, path, got, want)
 		}
 	}
