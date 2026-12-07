@@ -26,6 +26,7 @@ func FuzzReadContentTree(f *testing.F) {
 		f.Add(data)
 	}
 	f.Add(encode(f, buildManifest(codeItem("113000", "DCM", "Of Interest"), 3)))
+	f.Add(encode(f, coordsReport(f)))
 	f.Add([]byte{})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -41,6 +42,12 @@ func FuzzReadContentTree(f *testing.F) {
 		if err == nil && root != nil {
 			_ = root.Count()
 			root.Walk(func(*sr.ContentItem) bool { return true })
+			// The typed values, the rules of an IOD and the writer must hold
+			// for whatever the reader made of the bytes.
+			for _, class := range []string{"1.2.840.10008.5.1.4.1.1.88.22", "1.2.840.10008.5.1.4.1.1.88.34", ""} {
+				_ = root.Validate(class)
+			}
+			_ = sr.WriteContentTree(dataset.NewDataset(), root)
 		}
 		if report, err := sr.FromDataset(ds); err == nil && report != nil {
 			var back *dataset.Dataset

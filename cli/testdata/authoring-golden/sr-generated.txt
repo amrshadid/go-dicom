@@ -1,0 +1,17 @@
+Comprehensive SR
+Patient: Test^SR
+Completion: COMPLETE
+12 content item(s)
+
+CONTAINER  "Report" [C1, 99TEST] = SEPARATE
+  contains NUM  "Volume" [C1, 99TEST] = qualifier "Not a number" [114000, DCM]
+  contains NUM  "Diameter" [C1, 99TEST] = 12.5 mm "millimeter" [mm, UCUM]
+    inferred from -> 1.3
+  contains SCOORD3D  "Region" [C1, 99TEST] = POLYLINE 1/2/3.5 4/5/6 in frame of reference 1.2.3.4.5.6
+  contains TCOORD  "Range" [C1, 99TEST] = MULTIPOINT samples 100,200,300
+  contains IMAGE  "Illustration" [C1, 99TEST] = CT Image [1.2.840.10008.5.1.4.1.1.2] 1.2.3.9 frames 3,4,5 segments 1,2
+  contains WAVEFORM  "Source" [C1, 99TEST] = 12-lead ECG Waveform [1.2.840.10008.5.1.4.1.1.9.1.1] 1.2.3.10 channels 1/2,3/4
+  has obs context DATE  "DATE item" [C1, 99TEST] = 2020-02-29
+  has obs context TIME  "TIME item" [C1, 99TEST] = 09:30:15.25
+  has obs context DATETIME  "DATETIME item" [C1, 99TEST] = 2020-02-29 09:30:15+0100
+  has obs context TEXT  "TEXT item" [C1, 99TEST] = "line one\nline \"two\"\ttab"

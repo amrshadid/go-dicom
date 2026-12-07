@@ -43,6 +43,10 @@
 // De-identification while deriving is not done here: anonymize is the one
 // implementation of it.
 //
+// NewStandalone is New for an object with no source: the identity is the
+// caller's patient and study attributes, or a new study, and the rest is made
+// as New makes it.
+//
 // RefsOf, AddCommonInstanceReference and SourceImageItem build the references
 // from a derived object to its sources: the Referenced Series Sequence and
 // the Studies Containing Other Referenced Instances Sequence (PS3.3 C.12.2),

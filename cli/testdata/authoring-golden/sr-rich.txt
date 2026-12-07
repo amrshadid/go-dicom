@@ -1,0 +1,20 @@
+Comprehensive 3D SR
+Patient: Rich^SR
+Completion: COMPLETE
+15 content item(s)
+
+CONTAINER  "Rich report" [C1, 99TEST] = SEPARATE
+  inferred from SCOORD  "POINT region" [C1, 99TEST] = POINT 10.5/20.25
+  inferred from SCOORD  "MULTIPOINT region" [C1, 99TEST] = MULTIPOINT 1/2 3/4 5/6
+  inferred from SCOORD  "POLYLINE region" [C1, 99TEST] = POLYLINE 0/0 10/0 10/10 0/0
+  inferred from SCOORD  "CIRCLE region" [C1, 99TEST] = CIRCLE 50/50 50/70
+  inferred from SCOORD  "ELLIPSE region" [C1, 99TEST] = ELLIPSE 5/10 25/10 15/5 15/15
+  inferred from SCOORD3D  "POINT volume" [C1, 99TEST] = POINT -12.5/33.25/4 in frame of reference 1.2.3.4.5.6.7
+  inferred from SCOORD3D  "POLYGON volume" [C1, 99TEST] = POLYGON 0/0/0 10/0/0 10/10/0 0/10/0 in frame of reference 1.2.3.4.5.6.7
+  inferred from SCOORD3D  "ELLIPSOID volume" [C1, 99TEST] = ELLIPSOID -5/0/0 5/0/0 0/-3/0 0/3/0 0/0/-2 0/0/2 in frame of reference 1.2.3.4.5.6.7
+  inferred from TCOORD  "POINT time" [C1, 99TEST] = POINT samples 42
+  inferred from TCOORD  "SEGMENT time" [C1, 99TEST] = SEGMENT offsets 0.5,1.75
+  inferred from TCOORD  "MULTISEGMENT time" [C1, 99TEST] = MULTISEGMENT at 20240102030405.5,20240102030406
+  selected from IMAGE  "Illustration" [C1, 99TEST] = Enhanced MR Image [1.2.840.10008.5.1.4.1.1.4.1] 1.2.3.9.1 frames 2,7 segments 3 shown with Grayscale Softcopy Presentation State [1.2.840.10008.5.1.4.1.1.11.1] 1.2.3.9.2 mapped by Real World Value Mapping [1.2.840.10008.5.1.4.1.1.67] 1.2.3.9.3
+  contains IMAGE  "Plain image" [C1, 99TEST] = CT Image [1.2.840.10008.5.1.4.1.1.2] 1.2.3.9.4
+  contains COMPOSITE  "Composite" [C1, 99TEST] = RT Structure Set [1.2.840.10008.5.1.4.1.1.481.3] 1.2.3.9.5

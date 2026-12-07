@@ -234,7 +234,12 @@ func extractCreationTime(ds *dataset.Dataset) time.Time {
 	if dateStr != "" {
 		if timeStr != "" {
 			// Combine date and time
+			// A Time of less than six digits (HHMM, HH) is whole at its
+			// precision; the missing ones are zeros.
 			datetime := dateStr + timeStr
+			if len(datetime) < 14 {
+				datetime += strings.Repeat("0", 14-len(datetime))
+			}
 			if t, err := time.Parse("20060102150405", datetime[:14]); err == nil {
 				return t
 			}

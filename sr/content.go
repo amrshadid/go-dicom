@@ -151,6 +151,24 @@ type ContentItem struct {
 	// to have a value type does not merely miss them, it fails on them.
 	ReferencedContentItem []int
 
+	// SCoord carries SCOORD, SCoord3D carries SCOORD3D and TCoord carries
+	// TCOORD (PS3.3 C.18.6, C.18.9 and C.18.7). A nil one in an item that has
+	// a Dataset leaves the coordinates as that Dataset has them.
+	SCoord   *SpatialCoords
+	SCoord3D *SpatialCoords3D
+	TCoord   *TemporalCoords
+
+	// ReferenceDetails is what an IMAGE or WAVEFORM item's reference says beyond
+	// the instance: its frames, segments, channels, presentation state and
+	// value mappings (PS3.3 C.18.3). Reference stays two UIDs, so that it can
+	// still be compared with ==.
+	ReferenceDetails *ReferenceDetails
+
+	// Issues are what reading this item found that its type's rules do not
+	// allow. Reading is lenient: the item holds what could be read, and this
+	// says what it could not. Validate checks a tree against the rules again.
+	Issues []Issue
+
 	// Children are the items below this one, from its Content Sequence.
 	Children []*ContentItem
 
@@ -256,6 +274,16 @@ func readItemFields(ds *dataset.Dataset) *ContentItem {
 			SOPClassUID:    srString(ref, tagReferencedSOPClass),
 			SOPInstanceUID: srString(ref, tagReferencedSOPInst),
 		}
+		item.ReferenceDetails = readReferenceDetails(ref, item.ValueType, &item.Issues)
+	}
+
+	switch item.ValueType {
+	case ValueTypeSCoord:
+		item.SCoord = readSpatial(ds, &item.Issues)
+	case ValueTypeSCoord3D:
+		item.SCoord3D = readSpatial3D(ds, &item.Issues)
+	case ValueTypeTCoord:
+		item.TCoord = readTemporal(ds, &item.Issues)
 	}
 	return item
 }
@@ -328,6 +356,15 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 		return nil, err
 	}
 
+	// The typed values of an item read from a document are written from the
+	// fields only where they were changed; an unchanged one is the element it
+	// was read as (keepWhatWasRead), whatever the rules say of it, so that a
+	// malformed value read and left alone is not refused on its way back.
+	var read *ContentItem
+	if item.Dataset != nil {
+		read = readItemFields(item.Dataset)
+	}
+
 	switch item.ValueType {
 	case ValueTypeText:
 		addString(ds, tagTextValue, dataelem.UT, item.Text)
@@ -366,10 +403,35 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 		}
 	case ValueTypeImage, ValueTypeWaveform, ValueTypeComposite:
 		if item.Reference != nil {
-			ref := dataset.NewDataset()
-			addString(ref, tagReferencedSOPClass, dataelem.UI, item.Reference.SOPClassUID)
-			addString(ref, tagReferencedSOPInst, dataelem.UI, item.Reference.SOPInstanceUID)
+			withDetails := item
+			if read != nil && sameDetails(read.ReferenceDetails, item.ReferenceDetails) {
+				copied := *item
+				copied.ReferenceDetails = nil
+				withDetails = &copied
+			}
+			ref, err := referenceItem(withDetails)
+			if err != nil {
+				return nil, err
+			}
 			if err := ds.SetSequence(tagReferencedSOPSeq, ref); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeSCoord:
+		if item.SCoord != nil && (read == nil || !sameSpatial(read.SCoord, item.SCoord)) {
+			if err := writeSpatial(ds, item.SCoord); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeSCoord3D:
+		if item.SCoord3D != nil && (read == nil || !sameSpatial3D(read.SCoord3D, item.SCoord3D)) {
+			if err := writeSpatial3D(ds, item.SCoord3D); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeTCoord:
+		if item.TCoord != nil && (read == nil || !sameTemporal(read.TCoord, item.TCoord)) {
+			if err := writeTemporal(ds, item.TCoord); err != nil {
 				return nil, err
 			}
 		}
@@ -498,6 +560,10 @@ var modeledTags = map[tag.Tag]bool{
 	tagDateValue: true, tagTimeValue: true, tagDateTimeValue: true, tagConceptCodeSeq: true,
 	tagMeasuredValueSeq: true, tagReferencedSOPSeq: true, tagReferencedContentID: true,
 	tagContentSequence: true,
+	// The coordinates of SCOORD, SCOORD3D and TCOORD items.
+	tagGraphicType: true, tagGraphicData: true, tagPixelOriginInterp: true,
+	tagRefFrameOfReference: true, tagFiducialUID: true,
+	tagTemporalRangeType: true, tagRefSamplePositions: true, tagRefTimeOffsets: true, tagRefDateTime: true,
 }
 
 // rootContentTags are the attributes of the SR Document Content Module that
@@ -532,8 +598,28 @@ func keepWhatWasRead(ds *dataset.Dataset, item *ContentItem, root bool) {
 		tagDateTimeValue:       read.DateTime == item.DateTime,
 		tagConceptCodeSeq:      sameCode(read.Code, item.Code),
 		tagMeasuredValueSeq:    sameMeasurement(read.Measurement, item.Measurement),
-		tagReferencedSOPSeq:    sameReference(read.Reference, item.Reference),
+		tagReferencedSOPSeq: sameReference(read.Reference, item.Reference) &&
+			(item.ReferenceDetails == nil || sameDetails(read.ReferenceDetails, item.ReferenceDetails)),
 		tagReferencedContentID: sameOrdinals(read.ReferencedContentItem, item.ReferencedContentItem),
+	}
+	// The typed values win only when changed: one left nil, or equal to what
+	// the Dataset says, leaves the attributes as the Dataset has them, so an
+	// item built before these fields existed is written as it was.
+	changed := map[tag.Tag]bool{}
+	mark := func(isChanged bool, tags ...tag.Tag) {
+		for _, t := range tags {
+			changed[t] = changed[t] || isChanged
+			unchanged[t] = false
+		}
+	}
+	mark(item.SCoord != nil && !sameSpatial(read.SCoord, item.SCoord),
+		tagGraphicType, tagGraphicData, tagPixelOriginInterp, tagFiducialUID)
+	mark(item.SCoord3D != nil && !sameSpatial3D(read.SCoord3D, item.SCoord3D),
+		tagGraphicType, tagGraphicData, tagRefFrameOfReference, tagFiducialUID)
+	mark(item.TCoord != nil && !sameTemporal(read.TCoord, item.TCoord),
+		tagTemporalRangeType, tagRefSamplePositions, tagRefTimeOffsets, tagRefDateTime)
+	for t := range changed {
+		unchanged[t] = !changed[t]
 	}
 	sameType := unchanged[tagValueType]
 	for t, same := range unchanged {
