@@ -78,3 +78,13 @@ res, _ := s.ROIs[0].Rasterize(vol, rtstruct.RasterOptions{})
   gives bit-equal masks, and the same left-out contours, for the sets written
   here on a turned stack and for pydicom's own `rtstruct.dcm` on grids made for
   it.
+- **Read against other readers.** 28 RT Structure Sets (rt-utils and
+  dicompyler-core test data, pydicom's `rtstruct.dcm`, and public sets from the
+  Imaging Data Commons) give the same ROI numbers, names, contour counts and
+  point counts as pydicom and dicompyler-core. On the rt-utils test set the mask
+  equals rt-utils' voxel for voxel (1443 voxels). On real planning-system sets
+  (a pancreas ROI, and bones, skin and bowel of a pediatric CT) the Dice with
+  rt-utils is 0.95 to 0.99 and the count here is 1 to 5 % lower: `cv2.fillPoly`
+  fills the boundary pixels, a voxel here is in when its center is in the contour.
+  `export` asks for a regular stack; a series with unequal slice spacing is
+  refused with the gap named.
