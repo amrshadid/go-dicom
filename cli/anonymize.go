@@ -41,7 +41,17 @@ type AnonymizeCommand struct {
 	requireClean  bool
 	detect        bool
 	allowBurnedIn bool
+	cleanText     string
+	choices       string
+	explain       bool
+	encryptFor    stringList
+	keyTransport  string
+	cipher        string
+	overlay       overlayRedaction
 	help          bool
+
+	// stderr is where warnings go; nil is the standard error.
+	stderr io.Writer
 }
 
 // anonymizeProfiles names the option each -profile value applies on top of the
@@ -121,7 +131,7 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&ac.uidMap, "uid-map", "", "Write the original-to-new UID mapping to this file as JSON")
 	fs.StringVar(&ac.seedUIDMap, "seed-uid-map", "", "Start from the UID mapping in this file, as -uid-map writes it")
 	fs.StringVar(&ac.uids, "uids", "random", "New UIDs: random (kept in a map for the run) or keyed (derived from -key-file)")
-	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed, -pseudonymize and the date shift: at least 16 bytes, raw or as hex")
+	fs.StringVar(&ac.keyFile, "key-file", "", "The secret key for -uids keyed, -pseudonymize, the keyed date shift and the AE titles of retain-device-identity: at least 16 bytes, raw or as hex")
 	fs.StringVar(&ac.pseudonymize, "pseudonymize", "", "Write keyed pseudonyms for id, name, accession, study-id (a list; needs -key-file)")
 	fs.StringVar(&ac.dateShift, "date-shift", "", "With retain-dates-modified and -key-file: the range of days, min:max, a patient's shift is taken from (default -3650:-365)")
 	fs.StringVar(&ac.dateFixed, "date-shift-fixed", "", "With retain-dates-modified: move every date by this many days, not by a keyed shift")
@@ -131,6 +141,13 @@ func (ac *AnonymizeCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&ac.requireClean, "require-text-clean", false, "Skip a file whose pixel data is in a syntax searched for no text (video) instead of writing it with a warning")
 	fs.BoolVar(&ac.detect, "detect", false, "Print the regions in which a detector finds text in one file, and write nothing")
 	fs.BoolVar(&ac.allowBurnedIn, "allow-burned-in", false, "Write images that may hold burned-in text without -redact")
+	fs.StringVar(&ac.cleanText, "clean-text", "replace", "How text marked C is cleaned: replace (the whole text becomes CLEANED) or scrub (remove the identifiers the file itself names)")
+	fs.StringVar(&ac.choices, "choices", "keep", "How the choice codes (X/Z, X/D, X/Z/D, Z/D, X/Z/U*) are resolved: keep (keep the attribute) or iod (for each instance's SOP class)")
+	fs.BoolVar(&ac.explain, "explain", false, "Print what is done to each attribute of one file, and write nothing")
+	fs.Var(&ac.encryptFor, "encrypt-for", "Keep the original of every attribute changed, encrypted for the certificates in this PEM file (repeatable); go-dicom reidentify restores them")
+	fs.StringVar(&ac.keyTransport, "key-transport", "pkcs1", "With -encrypt-for: how the content key is wrapped for each recipient, pkcs1 or oaep")
+	fs.StringVar(&ac.cipher, "cipher", "aes128", "With -encrypt-for: the content encryption, aes128 or aes256")
+	fs.Var(&ac.overlay, "overlay-redact", "With clean-graphics: fill the rectangle in the overlay of a group, as group:x,y,width,height, group in hex (repeatable), or auto for what a detector finds")
 }
 
 // Execute runs the anonymize command.
@@ -154,7 +171,11 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 		}
 		return nil
 	}
-	if len(positional) != 2 {
+	if ac.explain {
+		if len(positional) != 1 {
+			return fmt.Errorf("anonymize: -explain takes one file, or a directory whose first DICOM file it reads, and writes nothing")
+		}
+	} else if len(positional) != 2 {
 		return fmt.Errorf("anonymize: expected an input and an output\nRun 'go-dicom anonymize -h' for usage")
 	}
 	if ac.keepJPEGText && ac.requireClean {
@@ -165,7 +186,7 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 		return fmt.Errorf("anonymize: %w", err)
 	}
 
-	input, output := positional[0], positional[1]
+	input := positional[0]
 	info, err := os.Stat(input)
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
@@ -174,11 +195,15 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 	// Before anything is written: a key or map that cannot be used stops the
 	// run, rather than leaving some files with UIDs the next run will not
 	// give again.
-	dates, err := ac.dateShifter(options)
-	if err != nil {
+	var dates anonymize.DateShifter
+	if ac.explain && options.Dates == anonymize.DatesModified && ac.keyFile == "" && ac.dateFixed == "" {
+		// What is done to each attribute does not depend on the shift, so
+		// -explain needs none given.
+		dates = anonymize.FixedDateShift(1)
+	} else if dates, err = ac.dateShifter(options); err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
-	uids, uidMap, err := ac.uidMapper(ac.keyedDates(options))
+	uids, uidMap, err := ac.uidMapper(ac.usesKey(options))
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
@@ -190,10 +215,39 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 
 	// One Anonymizer for the whole run: its UID mapping is what keeps the
 	// instances of a study in one study once their UIDs are replaced.
-	anonymizer, err := anonymize.New(anonymize.Config{Options: options, UIDs: uids, Pseudonyms: pseudonyms, Dates: dates})
+	cleaner, err := ac.textCleaner()
 	if err != nil {
 		return fmt.Errorf("anonymize: %w", err)
 	}
+	policy, err := ac.choicePolicy()
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+	certs, transport, cipher, err := ac.recipients()
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+	detector, err := ac.overlayDetector(options)
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+	anonymizer, err := anonymize.New(anonymize.Config{
+		Options: options, UIDs: uids, Pseudonyms: pseudonyms, Dates: dates,
+		TextCleaner: cleaner, Choices: policy,
+		Recipients: certs, KeyTransport: transport, Cipher: cipher,
+		OverlayDetector: detector,
+	})
+	if err != nil {
+		return fmt.Errorf("anonymize: %w", err)
+	}
+
+	if ac.explain {
+		if err := ac.explainFile(os.Stdout, anonymizer, input); err != nil {
+			return fmt.Errorf("anonymize: %w", err)
+		}
+		return nil
+	}
+	output := positional[1]
 
 	var done, skipped, failed int
 	if info.IsDir() {
@@ -235,18 +289,29 @@ func (ac *AnonymizeCommand) Execute(args []string) error {
 // anonymizeDirectory walks input and writes each DICOM file under output at
 // the same relative path.
 func (ac *AnonymizeCommand) anonymizeDirectory(anonymizer *anonymize.Anonymizer, input, output string) (done, skipped, failed int, err error) {
+	return walkDICOM("anonymize", input, output, func(in, out string) error {
+		return ac.anonymizeFile(anonymizer, in, out)
+	})
+}
+
+// walkDICOM walks input and gives each file under it to convert, with the
+// path it is to be written to under output, the same relative path. A
+// skipError from convert leaves the file out and is said; any other error
+// fails that file and the walk goes on. command names the command in
+// messages.
+func walkDICOM(command, input, output string, convert func(in, out string) error) (done, skipped, failed int, err error) {
 	inAbs, err := filepath.Abs(input)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("anonymize: %w", err)
+		return 0, 0, 0, fmt.Errorf("%s: %w", command, err)
 	}
 	outAbs, err := filepath.Abs(output)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("anonymize: %w", err)
+		return 0, 0, 0, fmt.Errorf("%s: %w", command, err)
 	}
 	// Inside the input, the output would be walked as input, and at the input
 	// it would replace the originals.
 	if rel, relErr := filepath.Rel(inAbs, outAbs); relErr == nil && !strings.HasPrefix(rel, "..") {
-		return 0, 0, 0, fmt.Errorf("anonymize: the output directory is the input or inside it")
+		return 0, 0, 0, fmt.Errorf("%s: the output directory is the input or inside it", command)
 	}
 
 	walkErr := filepath.WalkDir(inAbs, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -261,11 +326,11 @@ func (ac *AnonymizeCommand) anonymizeDirectory(anonymizer *anonymize.Anonymizer,
 			return err
 		}
 		var skip skipError
-		switch err := ac.anonymizeFile(anonymizer, path, filepath.Join(outAbs, rel)); {
+		switch err := convert(path, filepath.Join(outAbs, rel)); {
 		case err == nil:
 			done++
 		case errors.As(err, &skip):
-			// Not copied either: whatever it holds was not de-identified.
+			// Not copied either: whatever it holds was not processed.
 			fmt.Fprintf(os.Stderr, "skipped %s: %v\n", rel, err)
 			skipped++
 		default:
@@ -275,7 +340,7 @@ func (ac *AnonymizeCommand) anonymizeDirectory(anonymizer *anonymize.Anonymizer,
 		return nil
 	})
 	if walkErr != nil {
-		return done, skipped, failed, fmt.Errorf("anonymize: %w", walkErr)
+		return done, skipped, failed, fmt.Errorf("%s: %w", command, walkErr)
 	}
 	return done, skipped, failed, nil
 }
@@ -323,7 +388,7 @@ type anonymizeRead struct {
 // same way: memory is a frame, not the image.
 func (ac *AnonymizeCommand) anonymizeFile(anonymizer *anonymize.Anonymizer, input, output string) error {
 	return ac.anonymizeFileAs(anonymizer, input, output,
-		anonymizeRead{threshold: leftInFileAbove})
+		anonymizeRead{threshold: ac.leftInFile()})
 }
 
 // anonymizeFileAs is anonymizeFile, reading as read says.
@@ -402,12 +467,22 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 		}
 	}
 
+	if err := ac.cleanOverlays(anonymizer, ds); err != nil {
+		return err
+	}
 	if err := anonymizer.Anonymize(ds); err != nil {
 		return err
 	}
 
-	// The data set's new UID, not the meta's old one remapped: the two differ
-	// in some source files, and the file meta has to name the instance it holds.
+	return writeLikeInput(output, df, ds, source, sopClass)
+}
+
+// writeLikeInput writes ds, read from df, to output as the file it was: in
+// the syntax it was read in, its values as they were where they are not
+// changed. The anonymize and reidentify commands both write this way.
+func writeLikeInput(output string, df *filereader.DICOMFile, ds *dataset.Dataset, source io.ReaderAt, sopClass string) error {
+	// The data set's own UID, not the meta's old one: the two differ in some
+	// source files, and the file meta has to name the instance it holds.
 	instance := ds.TextOrEmpty(tag.New(0x0008, 0x0018))
 
 	// The syntax the file was read in. Encapsulated pixel data must keep it,
@@ -516,13 +591,14 @@ func writeUIDMap(path string, mapping *anonymize.UIDMap) error {
 // Keyed UIDs keep no map: the key gives every UID again, so there is none
 // to write with -uid-map or to start from with -seed-uid-map, and either
 // flag with -uids keyed is refused rather than ignored. A -key-file without
-// -uids keyed is refused too, unless -pseudonymize or the date shift (as
-// keyDates says) uses it, so that nobody believes a run keyed that was not.
-func (ac *AnonymizeCommand) uidMapper(keyDates bool) (anonymize.UIDMapper, *anonymize.UIDMap, error) {
+// -uids keyed is refused too, unless something else uses it (keyUsed, from
+// usesKey: -pseudonymize, the keyed date shift, retain-device-identity), so
+// that nobody believes a run keyed that was not.
+func (ac *AnonymizeCommand) uidMapper(keyUsed bool) (anonymize.UIDMapper, *anonymize.UIDMap, error) {
 	switch ac.uids {
 	case "random":
-		if ac.keyFile != "" && ac.pseudonymize == "" && !keyDates {
-			return nil, nil, errors.New("-key-file is used by -uids keyed, -pseudonymize and the keyed date shift of retain-dates-modified; add one, or leave the key out")
+		if ac.keyFile != "" && !keyUsed {
+			return nil, nil, errors.New("-key-file is used by " + keyConsumers + "; add one, or leave the key out")
 		}
 		m := anonymize.NewRandomUIDMap()
 		if ac.seedUIDMap != "" {
@@ -559,6 +635,10 @@ func (ac *AnonymizeCommand) uidMapper(keyDates bool) (anonymize.UIDMapper, *anon
 	return nil, nil, fmt.Errorf("-uids %q: it is random or keyed", ac.uids)
 }
 
+// keyConsumers lists what -key-file is for, for the refusal of one nothing
+// uses.
+const keyConsumers = "-uids keyed, -pseudonymize, the keyed date shift of retain-dates-modified and the AE titles of retain-device-identity"
+
 // defaultDateShift is the range of days a keyed date shift is taken from when
 // -date-shift does not give one: one to ten years earlier. Earlier, so that
 // no shifted date lies in the future; at least a year, so that no shifted
@@ -593,8 +673,8 @@ func (ac *AnonymizeCommand) dateShifter(o anonymize.Options) (anonymize.DateShif
 			return nil, errors.New("-date-shift-fixed moves every date by one number of days: -date-shift cannot be used with it")
 		case ac.weekday:
 			return nil, errors.New("-preserve-weekday chooses a keyed shift: with -date-shift-fixed give a multiple of 7 instead")
-		case ac.keyFile != "" && ac.uids != "keyed":
-			return nil, errors.New("-date-shift-fixed uses no key: -key-file would be used by nothing; add -uids keyed, or leave the key out")
+		case ac.keyFile != "" && !ac.usesKey(o):
+			return nil, errors.New("-date-shift-fixed uses no key, and nothing else here does: -key-file is used by " + keyConsumers + "; add one, or leave the key out")
 		}
 		days, err := strconv.Atoi(ac.dateFixed)
 		if err != nil {
@@ -639,12 +719,8 @@ func (ac *AnonymizeCommand) dateShifter(o anonymize.Options) (anonymize.DateShif
 // others can read is refused: the key links known UIDs to their
 // replacements, as a UID map does.
 func readKeyFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("-key-file: %w", err)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0 {
-		return nil, fmt.Errorf("-key-file %s is readable by others (mode %v); make it readable by its owner alone, for example with chmod 600", path, info.Mode().Perm())
+	if err := refuseSharedKey("-key-file", path); err != nil {
+		return nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -656,6 +732,21 @@ func readKeyFile(path string) ([]byte, error) {
 		}
 	}
 	return data, nil
+}
+
+// refuseSharedKey refuses a secret key file, named by the flag that gave it,
+// that the group or others can read, on a system with Unix permissions. It is
+// also an error when the file cannot be read. -key-file and reidentify's -key
+// both ask it.
+func refuseSharedKey(flagName, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", flagName, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0 {
+		return fmt.Errorf("%s %s is readable by others (mode %v); make it readable by its owner alone, for example with chmod 600", flagName, path, info.Mode().Perm())
+	}
+	return nil
 }
 
 func (ac *AnonymizeCommand) showHelp() {
@@ -688,11 +779,6 @@ OPTIONS:
                      key gives the same UIDs in every run and on every
                      machine, so a study de-identified in parts stays one
                      study, with no map to keep. Needs -key-file.
-  -key-file <file>   The key for -uids keyed and -pseudonymize: at least 16 bytes, as the
-                     file's raw bytes or as hexadecimal text. The file must
-                     be readable by its owner alone. Anyone with the key can
-                     link a known UID to its replacement: keep it as you
-                     would the map, apart from the output.
   -pseudonymize <fields>
                      Write keyed pseudonyms, the same for one patient in every
                      file and every run that uses the key, instead of the
@@ -701,13 +787,18 @@ OPTIONS:
                      pseudonym; a site's choice, the profile empties it),
                      accession, study-id. Needs -key-file. Anyone with the key
                      can link a known patient to the pseudonym.
-  -key-file <file>   The key for -uids keyed and for the date shift of
-                     retain-dates-modified: at least 16 bytes, as the file's
-                     raw bytes or as hexadecimal text. The file must be
-                     readable by its owner alone. Anyone with the key can
-                     link a known UID to its replacement, and work out a
-                     known patient's real dates: keep it as you would the
-                     map, apart from the output.
+  -key-file <file>   The secret key, at least 16 bytes, as the file's raw bytes
+                     or as hexadecimal text. It is used by -uids keyed,
+                     -pseudonymize, the keyed date shift of
+                     retain-dates-modified, and the AE titles retain-device-
+                     identity cleans, which are written as keyed pseudonyms
+                     (16 characters, the same for one device in every file)
+                     instead of "DEIDENTIFIED". A key nothing uses is
+                     refused. The file must be readable by its owner alone.
+                     Anyone with the key can link a known UID, patient or
+                     device to its replacement, and work out a known
+                     patient's real dates: keep it as you would the map,
+                     apart from the output.
   -date-shift min:max
                      With retain-dates-modified: each patient's dates are
                      moved by one whole number of days in this range, never
@@ -757,6 +848,58 @@ OPTIONS:
                      for text, instead of writing it. Not with
                      -keep-jpeg-text.
   -allow-burned-in   Write images that may hold burned-in text as they are.
+  -overlay-redact <group:x,y,w,h>
+                     With clean-graphics: fill a rectangle with zero bits in
+                     every frame of the overlay of a group (the group in hex,
+                     such as 6000), counted from the overlay's top left bit.
+                     Repeat it for more rectangles. The overlay is kept once
+                     it is filled, and the rectangles have to cover all of
+                     it: that is the claim the output makes. Without this an
+                     overlay is removed, as the Basic Profile says.
+  -overlay-redact auto
+                     With clean-graphics: fill the regions in which a
+                     detector finds text in each overlay. It can miss, and
+                     the method records it as unverified. Look at each
+                     overlay before the file leaves you.
+  -clean-text replace
+                     Text an option marks C (clean-descriptors,
+                     retain-patient-characteristics, ...) becomes the word
+                     CLEANED (the default).
+  -clean-text scrub  Keep the text and remove from it the names, IDs, dates
+                     and places the file itself names in attributes the
+                     profile removes or replaces. It keeps text about anyone
+                     else the file does not name: read it before the file
+                     leaves you, and say so in your conformance statement.
+  -choices keep      Where Table E.1-1 gives a choice (X/Z, X/D, X/Z/D, Z/D,
+                     X/Z/U*), keep the attribute (the default).
+  -choices iod       Resolve each choice for the SOP class of the instance
+                     (PS3.15 E.1.1 and the Modules of its IOD).
+  -explain           Print what is done to each top-level attribute of one
+                     file (or the first DICOM file of a directory) under the
+                     other options, and write nothing: go-dicom anonymize
+                     -explain -profile clean-descriptors x.dcm. One line per
+                     attribute, separated by tabs: tag, keyword, the code of
+                     Table E.1-1 ("-" when it lists none; the attribute is
+                     then kept), the column the code is from, and the action
+                     (remove, empty, replace, keep, clean, uid, dummy).
+  -encrypt-for <cert.pem>
+                     Keep the original of every attribute the run changes or
+                     removes, encrypted for the RSA certificates in this PEM
+                     file (one or more), in the Encrypted Attributes Sequence
+                     (PS3.15 E.1.1). Repeat it for more files. The holder of
+                     a key can restore them with go-dicom reidentify; nobody
+                     else can read them. The output then holds the original
+                     data in a form its recipients can open: send it only
+                     to them. Values of any size are read into memory.
+  -key-transport pkcs1
+                     With -encrypt-for: wrap the content key with
+                     RSAES-PKCS1-v1_5, as the standard says (the default).
+  -key-transport oaep
+                     With -encrypt-for: RSAES-OAEP with SHA-256, stronger and
+                     not read by every implementation.
+  -cipher aes128     With -encrypt-for: encrypt the content with AES-128-CBC
+                     (the default).
+  -cipher aes256     With -encrypt-for: AES-256-CBC.
   -h, -help          Show this help message
 
 WHAT IT DOES:

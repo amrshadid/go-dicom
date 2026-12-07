@@ -9,7 +9,9 @@ import (
 )
 
 // pseudonyms returns what -pseudonymize asks for, with the key of -key-file.
-// It is the zero value when the flag is not given.
+// The key is given whether or not a field is selected: it also writes the AE
+// titles retain-device-identity cleans as keyed pseudonyms
+// (anonymize.Pseudonyms.Key). It is the zero value when neither is given.
 //
 // The key is read the way -uids keyed reads it (readKeyFile), and one key
 // file serves both flags. A list with an unknown or no field is refused, so
@@ -17,7 +19,12 @@ import (
 func (ac *AnonymizeCommand) pseudonyms() (anonymize.Pseudonyms, error) {
 	var p anonymize.Pseudonyms
 	if ac.pseudonymize == "" {
-		return p, nil
+		if ac.keyFile == "" {
+			return p, nil
+		}
+		key, err := readKeyFile(ac.keyFile)
+		p.Key = key
+		return p, err
 	}
 	selected := false
 	for _, name := range strings.Split(ac.pseudonymize, ",") {
