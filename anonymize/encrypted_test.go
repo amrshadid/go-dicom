@@ -24,6 +24,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/cms"
 	"github.com/amrshadid/go-dicom/internal/dscodec"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -179,6 +180,7 @@ func TestRecipientsRoundTrip(t *testing.T) {
 				// The sentinel has a Patient's Name, which the profile replaces.
 				t.Log("no Patient's Name in the output")
 			}
+			deidentified := ds.Clone()
 			if err := anonymize.Reidentify(ds, r[1].key, r[1].cert); err != nil {
 				t.Fatalf("kt %d cipher %d: %v", kt, c, err)
 			}
@@ -189,6 +191,12 @@ func TestRecipientsRoundTrip(t *testing.T) {
 					continue
 				}
 				want := encodedElement(t, original, tg)
+				if tg.Group() <= 0x0002 {
+					// A command or file meta element is never restored
+					// (TestReidentifyRestoresDataSetElementsOnly): it stays
+					// as the de-identification left it.
+					want = encodedElement(t, deidentified, tg)
+				}
 				got := encodedElement(t, ds, tg)
 				if !bytes.Equal(want, got) {
 					t.Errorf("kt %d cipher %d: %s is not restored byte for byte\nwant %x\n got %x", kt, c, tg, want, got)
@@ -721,5 +729,60 @@ func TestReidentifyWithCertificates(t *testing.T) {
 	}
 	if err := anonymize.ReidentifyWithCertificates(ds.Clone(), r[0].key, r[1].cert); !errors.Is(err, anonymize.ErrNoEncryptedAttributes) {
 		t.Errorf("no certificate of the key: err = %v, want ErrNoEncryptedAttributes", err)
+	}
+}
+
+// TestReidentifyRestoresDataSetElementsOnly: the content of an item is not
+// authenticated (CMS EnvelopedData carries no signature), so anyone holding
+// a recipient's certificate can write one. An element of group 0000 or 0002
+// in it is a command or file meta element (PS3.7 E.1, PS3.10 7.1), not a
+// data set attribute, and nothing anonymize keeps is one: it is never
+// restored, so an item cannot set the file's Transfer Syntax UID. Its data
+// set elements are.
+func TestReidentifyRestoresDataSetElementsOnly(t *testing.T) {
+	r := testRecipients(t)
+	item := dataset.NewDataset()
+	for _, e := range []struct {
+		tg    tag.Tag
+		vr    dataelem.VR
+		value string
+	}{
+		{tag.New(0x0002, 0x0010), dataelem.UI, "1.2.840.10008.1.2.2\x00"},
+		{tag.New(0x0002, 0x0013), dataelem.SH, "PLANTED "},
+		{tag.New(0x0010, 0x0010), dataelem.PN, "REAL^NAME "},
+	} {
+		if err := item.Add(dataelem.NewDataElement(e.tg, e.vr, []byte(e.value))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := dataset.NewDataset()
+	if err := set.AddSequence(tagModifiedSeq, sequence.NewFromItems(item)); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := dscodec.Encode(set, explicitVRLittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := cms.Encrypt(plain, []*x509.Certificate{r[0].cert}, cms.Options{KeyTransport: cms.PKCS1v15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := dataset.NewDataset()
+	content := dataset.NewDataset()
+	_ = content.Add(dataelem.NewDataElement(tagEncryptedSyntax, dataelem.UI, []byte(explicitVRLittleEndian+"\x00")))
+	_ = content.Add(dataelem.NewDataElement(tagEncryptedContent, dataelem.OB, der))
+	if err := ds.AddSequence(tagEncryptedSeq, sequence.NewFromItems(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := anonymize.Reidentify(ds, r[0].key, r[0].cert); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := ds.Text(tag.New(0x0010, 0x0010)); strings.TrimSpace(v) != "REAL^NAME" {
+		t.Errorf("Patient's Name %q, want it restored", v)
+	}
+	for _, tg := range []tag.Tag{tag.New(0x0002, 0x0010), tag.New(0x0002, 0x0013)} {
+		if ds.Contains(tg) {
+			t.Errorf("%v was restored from the item", tg)
+		}
 	}
 }

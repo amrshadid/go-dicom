@@ -268,7 +268,12 @@ var ErrNoEncryptedAttributes = errors.New("anonymize: no Encrypted Attributes Se
 // When several items open, the last is applied first and the first last, so
 // that the attributes as they were before any de-identification win. An item
 // for other recipients is skipped. Pixel Data is never part of an item, and
-// a change to it is not undone. Reidentify returns [ErrNoEncryptedAttributes]
+// a change to it is not undone, though Pixel Data an item holds is restored.
+// An element of group 0000, 0001 or 0002 in an item is never restored: such
+// an element is a command or file meta element (PS3.7 E.1, PS3.10 7.1),
+// not an attribute of the data set, and no Anonymizer keeps one, while the
+// content of an item is not authenticated, so whoever holds a recipient's
+// certificate can write one. Reidentify returns [ErrNoEncryptedAttributes]
 // when no item is for cert; an item that is for it and cannot be read is an
 // error, and ds is not changed.
 //
@@ -339,6 +344,9 @@ func ReidentifyWithCertificates(ds *dataset.Dataset, key crypto.Decrypter, certs
 	for _, m := range restore {
 		for _, e := range m.ElementsInTagOrder() {
 			t, _ := e.Tag()
+			if t.Group() <= 0x0002 {
+				continue
+			}
 			ds.Remove(t)
 			if err := ds.AddWithContext(quiet, e); err != nil {
 				return err
