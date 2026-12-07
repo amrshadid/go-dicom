@@ -586,3 +586,77 @@ func TestCorpusReportsStayValid(t *testing.T) {
 		}
 	}
 }
+
+// TestStrayContentValuesAreDecidedByTheirOwnKind: a content item may hold a
+// value attribute its Value Type does not use: a Text Value in an item with
+// no Value Type, or in a NUM or CODE item, a Person Name, date or UID beside
+// a code. Table E.1-1 has no row for Text Value, and the item's Value Type
+// names none of these as its value, so each was kept as it was, and a name
+// written into a NUM item's Text Value survived Clean Structured Content
+// (PS3.15 E.3.4). Each is decided as an unlisted content item of its own
+// kind: the text cleaned, the name replaced, the date by the date rules, the
+// UID mapped; the item's own value is still decided by its Value Type. An
+// Unformatted Text Value that is not the item's value has its own row in
+// Table E.1-1, which the walk applies.
+func TestStrayContentValuesAreDecidedByTheirOwnKind(t *testing.T) {
+	const leak = "Patient Jane Doe MRN PID12345"
+	for _, c := range []struct {
+		name      string
+		concept   string // Code Value of the concept name, scheme 99TEST
+		valueType string // "" for an item without a Value Type
+		annotated bool   // the item also holds an Unformatted Text Value
+	}{
+		{"no value type", "99UNLISTED", "", false},
+		{"no value type, annotated", "99UNLISTED", "", true},
+		{"unlisted NUM", "99UNLISTED", "NUM", true},
+		{"unlisted CODE", "99UNLISTED", "CODE", false},
+		{"unlisted CONTAINER", "99UNLISTED", "CONTAINER", true},
+		{"unlisted PNAME", "99UNLISTED", "PNAME", false},
+	} {
+		item := contentItem(t, c.concept, "99TEST", c.valueType)
+		if c.valueType == "" {
+			item.Remove(tag.New(0x0040, 0xA040))
+		}
+		withValue(t, item, tagTextValue, dataelem.UT, leak)
+		if c.annotated {
+			withValue(t, item, tag.New(0x0070, 0x0006), dataelem.ST, leak)
+		}
+		if c.valueType != "PNAME" {
+			withValue(t, item, tagPersonNameValue, dataelem.PN, "Doe^Jane")
+		}
+		withValue(t, item, tagDateValue, dataelem.DA, "20190314")
+		withValue(t, item, tagTimeValue, dataelem.TM, "101500")
+		withValue(t, item, tagDateTimeValue, dataelem.DT, "20190314101500")
+		withValue(t, item, tagUIDValue, dataelem.UI, srInstanceUID)
+		ds := srHolding(t, item)
+		if err := contentAnonymizer(t, anonymize.Options{}).Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := findItem(ds, tagContentSequence, c.concept)
+		if !ok {
+			t.Errorf("%s: the item was removed", c.name)
+			continue
+		}
+		want := map[tag.Tag]string{
+			tagTextValue:       testCleaned,
+			tagPersonNameValue: "ANONYMOUS",
+			tagDateValue:       "19000101",
+			tagTimeValue:       "000000",
+			tagDateTimeValue:   "19000101000000",
+			tagUIDValue:        textOf(ds, tagSOPInstanceUID),
+		}
+		for at, w := range want {
+			if v := textOf(got, at); v != w {
+				t.Errorf("%s: %v is %q, want %q", c.name, at, v, w)
+			}
+		}
+		if holds(ds, "Jane") || holds(ds, "PID12345") {
+			t.Errorf("%s: the patient's name or ID survived", c.name)
+		}
+		if c.valueType == "NUM" || c.valueType == "CODE" {
+			if v := itemValue(got, c.valueType); v != contentSentinels[c.valueType] {
+				t.Errorf("%s: the item's own value is %q, want it kept", c.name, v)
+			}
+		}
+	}
+}
