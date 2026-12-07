@@ -13,6 +13,7 @@
 package planemap
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -150,4 +151,32 @@ func Fits(position [3]float64, orientation [6]float64, p volume.Plane, positionT
 		}
 	}
 	return true
+}
+
+// CheckGeometry checks a plane given by its geometry, for a writer that places
+// frames at places no source image gives: a size Rows and Columns can hold, a
+// finite position and orientation, a positive Slice Thickness (Type 1C in the
+// Pixel Measures of the enhanced objects) and a positive Pixel Spacing.
+func CheckGeometry(g volume.Plane) error {
+	if g.Rows < 1 || g.Rows > 65535 || g.Columns < 1 || g.Columns > 65535 {
+		return fmt.Errorf("the geometry is %d by %d pixels; Rows and Columns are 1 to 65535", g.Rows, g.Columns)
+	}
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	for _, v := range g.Position {
+		if !finite(v) {
+			return errors.New("the Image Position (Patient) is not finite")
+		}
+	}
+	for _, v := range g.Orientation {
+		if !finite(v) {
+			return errors.New("the Image Orientation (Patient) is not finite")
+		}
+	}
+	if !(g.SliceThickness > 0) || math.IsInf(g.SliceThickness, 0) {
+		return errors.New("SliceThickness is required and must be positive: Slice Thickness is Type 1C in the Pixel Measures of a segmentation, and a plane with no source has nowhere to take it from")
+	}
+	if !(g.PixelSpacing[0] > 0 && g.PixelSpacing[1] > 0 && finite(g.PixelSpacing[0]) && finite(g.PixelSpacing[1])) {
+		return errors.New("the Pixel Spacing must be positive")
+	}
+	return nil
 }

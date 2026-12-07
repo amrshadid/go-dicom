@@ -201,3 +201,27 @@ func SourceImageItem(ref InstanceRef, purpose codes.Code) *dataset.Dataset {
 	}
 	return item
 }
+
+// DerivationItem returns an item of the Derivation Image Sequence (0008,9124)
+// of a frame's Derivation Image Functional Group (PS3.3 C.7.6.16.2.6): the
+// derivation (a code of CID 7203 such as Segmentation), and the Source Image
+// Sequence naming the source ref, by SourceImageItem with the purpose. When
+// spatiallyPreserved is true the Spatial Locations Preserved of the source item
+// is YES: the frame lies on the source's plane, pixel for pixel, which is what
+// readers index by source frame on.
+func DerivationItem(ref InstanceRef, purpose, derivation codes.Code, spatiallyPreserved bool) (*dataset.Dataset, error) {
+	item := dataset.NewDataset()
+	source := SourceImageItem(ref, purpose)
+	if spatiallyPreserved {
+		if err := source.Add(dataelem.NewDataElement(tag.New(0x0028, 0x135A), dataelem.CS, "YES")); err != nil {
+			return nil, err
+		}
+	}
+	if err := item.SetSequence(tag.New(0x0008, 0x2112), source); err != nil {
+		return nil, err
+	}
+	if err := item.SetSequence(tag.New(0x0008, 0x9215), dataset.CodeItem(derivation)); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
