@@ -24,6 +24,9 @@ func (c *checker) beyondTables(ds *dataset.Dataset, named map[uint32]int) {
 	if !c.opts.SkipRetired {
 		c.retired(ds)
 	}
+	if !c.opts.SkipPrivate {
+		c.privateElements(ds)
+	}
 	if c.opts.NotInIOD {
 		c.notInIOD(ds, "", func(t tag.Tag) bool { return named[uint32(t)] > 0 })
 	}

@@ -211,6 +211,8 @@ func validateClass(f validate.Finding) string {
 		return "retired"
 	case validate.RuleNotInIOD:
 		return "not-in-iod"
+	case validate.RulePrivate:
+		return "private"
 	case "Items", "Functional Groups":
 		return "items"
 	}

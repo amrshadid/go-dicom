@@ -18,8 +18,8 @@ type ValidateCommand struct {
 	help bool
 	// The checks beyond the module tables: each on unless turned off, and
 	// notInIOD off unless turned on (validate.Options).
-	vr, cid, consistency, retired, notInIOD bool
-	coverage                                bool
+	vr, cid, consistency, retired, private, notInIOD bool
+	coverage                                         bool
 }
 
 // Name returns the command name.
@@ -39,6 +39,7 @@ func (vc *ValidateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&vc.cid, "cid", true, "Check coded values against the context groups PS3.3 names (PS3.16)")
 	fs.BoolVar(&vc.consistency, "consistency", true, "Check the rules that tie one attribute to another")
 	fs.BoolVar(&vc.retired, "retired", true, "Warn of retired attributes (PS3.6)")
+	fs.BoolVar(&vc.private, "private", true, "Check private data elements and their creators (PS3.5 7.8.1)")
 	fs.BoolVar(&vc.notInIOD, "not-in-iod", false, "Warn of standard attributes the IOD does not name")
 	fs.BoolVar(&vc.coverage, "coverage", false, "Print how many of PS3.3's conditions are evaluated, and exit")
 }
@@ -46,7 +47,7 @@ func (vc *ValidateCommand) AddFlags(fs *flag.FlagSet) {
 // options are the validate.Options the flags ask for.
 func (vc *ValidateCommand) options() validate.Options {
 	return validate.Options{SkipVR: !vc.vr, SkipContextGroups: !vc.cid, SkipConsistency: !vc.consistency,
-		SkipRetired: !vc.retired, NotInIOD: vc.notInIOD}
+		SkipRetired: !vc.retired, SkipPrivate: !vc.private, NotInIOD: vc.notInIOD}
 }
 
 // Exit statuses of validate, by the worst finding. 1 is any command that

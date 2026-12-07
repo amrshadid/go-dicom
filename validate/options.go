@@ -31,12 +31,18 @@ const (
 	// module does not name is allowed (PS3.3 A.1.3, Standard Extended SOP
 	// Classes in PS3.4 B.1.3), but often a mistake.
 	RuleNotInIOD = "Not in IOD"
+	// RulePrivate is a private data element that breaks PS3.5 7.8.1: one
+	// without the Private Creator of its block, a Private Creator that is
+	// empty, not LO, of more than one value, outside the Default Character
+	// Repertoire or the same as another of its group, or an element where
+	// a private group has none. An Error.
+	RulePrivate = "Private Data Elements"
 )
 
 // Options choose the checks DatasetWithOptions makes beyond the module
 // tables. The zero value makes every check that is on by default: value
-// representation, context groups, consistency between attributes and
-// retired attributes. Not-in-IOD is off unless asked for.
+// representation, context groups, consistency between attributes, retired
+// attributes and private data elements. Not-in-IOD is off unless asked for.
 type Options struct {
 	// SkipVR leaves out the value representation checks (RuleVR).
 	SkipVR bool
@@ -49,6 +55,9 @@ type Options struct {
 	// SkipRetired leaves out the warning for a retired attribute
 	// (RuleRetired).
 	SkipRetired bool
+	// SkipPrivate leaves out the checks of private data elements
+	// (RulePrivate).
+	SkipPrivate bool
 	// NotInIOD reports each standard attribute at the top level of the
 	// data set that no module of the IOD names (RuleNotInIOD).
 	NotInIOD bool

@@ -33,7 +33,7 @@ pydicom/reportsi*.dcm	*	vr	error	theirs	policy	"0" is a UID by the syntax of PS3
 pydicom/rt*.dcm	*	vr	error	theirs	not-modeled	that a UID's root is an allocated ISO or Joint ISO/ITU-T arc needs the OID registry, which validate does not hold
 
 # Private data elements.
-pydicom/dicomdirtests/77654033/CT2/*	(3109,*)	private	error	theirs	not-modeled	Private Creator elements (PS3.5 7.8.1) are not checked
+pydicom/waveform_ecg.dcm	(7001,*)	private	error	ours	policy	"Private Creator Data Element (gggg,0011) is required in order to identify Data Elements (gggg,1100-11FF) if present" (PS3.5 7.8.1), so a private element without it is an error; dciodvfy warns of it
 
 # Reading.
 *	*	read	error	theirs	policy	the reader is lenient: it reads what dciodvfy refuses (implicit VR in an explicit VR file, out of order or repeated elements, truncated files), logs it, and validate checks the data set it read
