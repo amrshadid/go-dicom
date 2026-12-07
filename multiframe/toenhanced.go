@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
@@ -478,14 +479,14 @@ func (c *enhancer) construct(m *macro, f int, inner *dataset.Dataset) ([]tag.Tag
 	case "Frame Anatomy":
 		region := inner.Contains(tagAnatomicRegionSeq)
 		if !region {
-			code, ok := bodyPartAnatomicRegions[strings.TrimSpace(res.TextOrEmpty(tagBodyPartExamined))]
+			code, ok := codes.BodyPart(res.TextOrEmpty(tagBodyPartExamined))
 			if !ok {
 				break
 			}
 			item := dataset.NewDataset()
 			for _, e := range []*dataelem.DataElement{
-				text(tag.New(0x0008, 0x0100), dataelem.SH, code.value), text(tag.New(0x0008, 0x0102), dataelem.SH, code.scheme),
-				text(tag.New(0x0008, 0x0104), dataelem.LO, code.meaning),
+				text(tag.New(0x0008, 0x0100), dataelem.SH, code.Value), text(tag.New(0x0008, 0x0102), dataelem.SH, code.SchemeDesignator),
+				text(tag.New(0x0008, 0x0104), dataelem.LO, code.Meaning),
 			} {
 				if err := add(item, e); err != nil {
 					return nil, err

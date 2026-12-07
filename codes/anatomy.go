@@ -3,14 +3,15 @@ package codes
 import "strings"
 
 // BodyPart is the code of a Body Part Examined (0018,0015) term: the SNOMED
-// CT concept PS3.16 Table L-1 gives it. Its Meaning is left empty; ok is
-// false for a term the table does not list.
+// CT concept PS3.16 Table L-1 gives it, with the table's Code Meaning, the
+// Anatomic Region Sequence (0008,2218) item of the same region. ok is false
+// for a term the table does not list.
 func BodyPart(term string) (code Code, ok bool) {
 	v, ok := bodyPartCodes[strings.TrimSpace(term)]
 	if !ok {
 		return Code{}, false
 	}
-	return Code{Value: v, SchemeDesignator: "SCT"}, true
+	return Code{Value: v[0], SchemeDesignator: "SCT", Meaning: v[1]}, true
 }
 
 // Paired reports whether the anatomic concept of a SNOMED CT code is a

@@ -134,7 +134,7 @@ func TestGeneratedTablesShareOneEdition(t *testing.T) {
 	for _, want := range []string{
 		"tag/gen_dictionary.go", "tag/gen_private_dictionary.go", "uid/gen_registry.go",
 		"validate/tables.go", "anonymize/ps315_table.go", "anonymize/safe_private_table.go", "charset/gen_terms.go",
-		"waveforms/gen_iods.go", "multiframe/gen_bodyparts.go", "codes/gen_cids.go",
+		"waveforms/gen_iods.go", "codes/gen_cids.go",
 	} {
 		if _, ok := files[want]; !ok {
 			t.Errorf("%s is not found as a generated file", want)

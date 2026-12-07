@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
@@ -318,7 +319,7 @@ func (c *classicConverter) flatten(out *dataset.Dataset, m *macro, inner *datase
 // ToEnhanced writes when a Classic image has the Body Part Examined and no
 // Anatomic Region.
 func (c *classicConverter) fromBodyPart(out *dataset.Dataset, e *dataelem.DataElement) bool {
-	code, ok := bodyPartAnatomicRegions[strings.TrimSpace(out.TextOrEmpty(tagBodyPartExamined))]
+	code, ok := codes.BodyPart(out.TextOrEmpty(tagBodyPartExamined))
 	if !ok {
 		return false
 	}
@@ -330,8 +331,8 @@ func (c *classicConverter) fromBodyPart(out *dataset.Dataset, e *dataelem.DataEl
 	if len(items) != 1 {
 		return false
 	}
-	return strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0100))) == code.value &&
-		strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0102))) == code.scheme
+	return strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0100))) == code.Value &&
+		strings.TrimSpace(items[0].TextOrEmpty(tag.New(0x0008, 0x0102))) == code.SchemeDesignator
 }
 
 // imageTypeOf is Image Type of a Classic image from Frame Type: its first three

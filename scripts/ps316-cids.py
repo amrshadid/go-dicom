@@ -246,7 +246,9 @@ def table_rows(label):
     sys.exit(f"PS3.16 has no Table {label}")
 
 
-body_parts = sorted({(r[3], r[1]) for r in table_rows("L-1") if len(r) > 3 and r[0] == "SCT" and r[3]})
+body_parts = sorted({(r[3], r[1], r[2]) for r in table_rows("L-1") if len(r) > 3 and r[0] == "SCT" and r[3]})
+if len({term for term, _, _ in body_parts}) != len(body_parts):
+    sys.exit("Table L-1 names a Body Part Examined term twice")
 # A code the table lists twice with different answers (51114001 is Artery,
 # paired, and Endo-arterial, not) is left out: it is not known.
 said = {}
@@ -254,11 +256,11 @@ for r in table_rows("L-5"):
     if len(r) > 2 and r[2] in ("Y", "N"):
         said.setdefault(r[0], set()).add(r[2] == "Y")
 paired = sorted((code, answers.pop()) for code, answers in said.items() if len(answers) == 1)
-out.append(f"// bodyPartCodes is the SNOMED CT Code Value of each Body Part Examined term")
-out.append(f"// (PS3.16 Table L-1): {len(body_parts)} terms.")
-out.append("var bodyPartCodes = map[string]string{")
-for term, code in body_parts:
-    out.append(f"\t{q(term)}: {q(code)},")
+out.append(f"// bodyPartCodes is the SNOMED CT Code Value and Code Meaning of each Body")
+out.append(f"// Part Examined term (PS3.16 Table L-1): {len(body_parts)} terms.")
+out.append("var bodyPartCodes = map[string][2]string{")
+for term, code, meaning in body_parts:
+    out.append(f"\t{q(term)}: {{{q(code)}, {q(meaning)}}},")
 out.append("}\n")
 out.append(f"// pairedStructures says of each SNOMED CT Code Value of an anatomic concept")
 out.append(f"// whether it is a paired structure (PS3.16 Table L-5): {len(paired)} concepts.")

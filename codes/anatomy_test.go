@@ -6,11 +6,11 @@ import (
 	"github.com/amrshadid/go-dicom/codes"
 )
 
-// Body Part Examined KNEE is the knee joint, SCT 72696002 (PS3.16 Table
+// Body Part Examined KNEE is (72696002, SCT, "Knee") (PS3.16 Table
 // L-1), which is a paired structure, and ABDOMEN is not (Table L-5).
 func TestBodyPartsAndWhetherTheyArePaired(t *testing.T) {
 	knee, ok := codes.BodyPart("KNEE")
-	if !ok || knee.Value != "72696002" || knee.SchemeDesignator != "SCT" {
+	if !ok || knee.Value != "72696002" || knee.SchemeDesignator != "SCT" || knee.Meaning != "Knee" {
 		t.Fatalf("KNEE: %+v, %v", knee, ok)
 	}
 	if paired, known := codes.Paired(knee); !paired || !known {
