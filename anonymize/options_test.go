@@ -421,14 +421,18 @@ func TestExplainOutsideTheTable(t *testing.T) {
 	if d := graphics.Explain(tag.New(0x5002, 0x3000)); d.Code != "C" || d.Action != anonymize.ActionRemove {
 		t.Errorf("Curve Data under Clean Graphics: %+v, want C carried out as removal", d)
 	}
+	// Text Value is not in Table E.1-1. Under Clean Structured Content a
+	// content item's text is decided by its concept name from Table
+	// E.3.4-1, which TestEveryContentItemRowIsApplied proves; the tag alone
+	// says nothing, and Explain reports it as unlisted.
 	csc := mustNew(t, anonymize.Options{CleanStructuredContent: true})
-	if d := csc.Explain(tag.New(0x0040, 0xA160)); d.Column != anonymize.ColumnCleanStructuredContent || d.Action != anonymize.ActionEmpty {
+	if d := csc.Explain(tag.New(0x0040, 0xA160)); d.Code != "" || d.Action != anonymize.ActionKeep {
 		t.Errorf("Text Value under Clean Structured Content: %+v", d)
 	}
 }
 
 // TestCleanStructuredContentWithFullDates proves the two options combine: the
-// content tree is kept, its text emptied, and a content item's date, which
+// content tree is kept, its text cleaned, and a content item's date, which
 // the Full Dates column keeps, kept.
 func TestCleanStructuredContentWithFullDates(t *testing.T) {
 	build := func() *dataset.Dataset {

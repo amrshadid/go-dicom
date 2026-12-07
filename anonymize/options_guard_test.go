@@ -50,7 +50,7 @@ func TestOptionColumnsDisagreeOnlyWhereDecided(t *testing.T) {
 	for i := range ps315Rows {
 		r := &ps315Rows[i]
 		if r.codes[ColumnRetainDeviceIdentity] == "K" && r.codes[ColumnRetainLongitudinalModifiedDates] == "C" {
-			code, col, ok := Options{RetainDeviceIdentity: true, Dates: DatesModified}.optionCode(r)
+			code, col, ok := Options{RetainDeviceIdentity: true, Dates: DatesModified}.optionCode(&r.codes)
 			if !ok || code != "C" || col != ColumnRetainLongitudinalModifiedDates {
 				t.Errorf("%s: optionCode gave %q by %v, want C by Modified Dates", r.tag, code, col)
 			}

@@ -259,6 +259,14 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 					}
 				}
 			default:
+				if a.opts.CleanStructuredContent && contentItemSequences[t] {
+					// Content items are decided by their concept names and
+					// value types (content.go), not by their attributes' tags.
+					if err := a.cleanContentSequence(seq, depth, w); err != nil {
+						return err
+					}
+					continue
+				}
 				for i := 0; i < seq.Length(); i++ {
 					item, err := seq.Get(i)
 					if err != nil {

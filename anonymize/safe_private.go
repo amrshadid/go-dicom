@@ -92,13 +92,3 @@ func SafePrivateEntries() iter.Seq[SafePrivateEntry] {
 		}
 	}
 }
-
-// contentFreeValues are the content item attributes whose values are free,
-// not coded, and so can name a patient, and that Table E.1-1 does not list:
-// Text Value (PS3.3 C.17.3). Cleaning structured content empties them and
-// keeps the coded tree around them. The other free values, Person Name and
-// the date, time, datetime and UID values, have rows of their own, and
-// follow them: a dummy name, the date options, a replaced UID.
-var contentFreeValues = map[tag.Tag]bool{
-	tag.New(0x0040, 0xA160): true, // Text Value
-}

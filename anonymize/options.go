@@ -57,7 +57,8 @@ type Options struct {
 	// cleaned of identifying content (E.3.5).
 	CleanDescriptors bool
 	// CleanStructuredContent keeps the content tree of a structured report,
-	// cleaned, where the Basic Profile empties it (E.3.4).
+	// where the Basic Profile empties it, and decides each content item by
+	// its concept name from Table E.3.4-1 (E.3.4).
 	CleanStructuredContent bool
 	// CleanGraphics is the Clean Graphics Option (E.3.3). The text of graphic
 	// annotations and of overlays is cleaned, an overlay is kept only when
@@ -341,16 +342,17 @@ type Decision struct {
 // a UID is replaced as U replaces it; a sequence is kept and walked; any
 // other value takes the D dummy of [DummyValue]. None is removed or
 // emptied. The same is done for a custom [ActionClean]. Under Clean
-// Structured Content the four
-// sequences are kept and walked, and the Text Value of their content items,
-// which the table does not list, is emptied; the content item attributes
-// the table lists follow their rows. Under Clean Graphics the
-// Graphic Annotation Sequence is kept and walked, with the Unformatted Text
-// Value of its text objects cleaned as a text and its geometry kept; the
-// comments, description and label of an overlay are cleaned as a text, and
-// its data and group are kept only for an overlay the caller cleaned with
-// [Anonymizer.CleanOverlay] or that [Config.OverlayDetector] looked at, and
-// removed as the Basic Profile says otherwise; Curve Data is removed. Under Modified
+// Structured Content the four sequences are kept, and each of their content
+// items, at any depth, is decided by its concept name and value type from
+// PS3.15 Table E.3.4-1, with the same options and precedence, rather than
+// by the tags of its attributes (see the package documentation). Under
+// Clean Graphics the Graphic Annotation Sequence is kept and walked, with
+// the Unformatted Text Value of its text objects cleaned as a text and its
+// geometry kept; the comments, description and label of an overlay are
+// cleaned as a text, and its data and group are kept only for an overlay
+// the caller cleaned with [Anonymizer.CleanOverlay] or that
+// [Config.OverlayDetector] looked at, and removed as the Basic Profile says
+// otherwise; Curve Data is removed. Under Modified
 // Dates the dates are shifted by the [DateShifter]'s days, times and UTC
 // offsets are kept, and a value that cannot be shifted takes the Basic
 // Profile's action (see [KeyedDateShift] and the package documentation for
@@ -399,13 +401,6 @@ func (a *Anonymizer) decide(t tag.Tag) Decision {
 			return d
 		}
 	}
-	// The free content item values the table does not list, which Clean
-	// Structured Content cleans inside whichever of its sequences they are
-	// found.
-	if !listed && a.opts.CleanStructuredContent && contentFreeValues[t] {
-		return Decision{Code: "C", Column: ColumnCleanStructuredContent, Action: ActionEmpty}
-	}
-
 	if a.retainPatientName && t == tag.New(0x0010, 0x0010) {
 		return Decision{Code: "K", Column: ColumnBasic, Action: ActionKeep, Custom: true}
 	}
@@ -424,7 +419,7 @@ func (a *Anonymizer) decide(t tag.Tag) Decision {
 // optionDecision is the decision the selected options make for a row, and
 // whether they make one.
 func (o Options) optionDecision(t tag.Tag, row *ps315Row) (Decision, bool) {
-	code, col, ok := o.optionCode(row)
+	code, col, ok := o.optionCode(&row.codes)
 	if !ok {
 		return Decision{}, false
 	}
@@ -442,16 +437,17 @@ func (o Options) optionDecision(t tag.Tag, row *ps315Row) (Decision, bool) {
 	return Decision{Code: code, Column: col, Action: action}, true
 }
 
-// optionCode returns the code the selected options give a row and the
-// column it is taken from, or false when no selected option names the row.
+// optionCode returns the code the selected options give a row, of Table
+// E.1-1 or of Table E.3.4-1 (content.go), and the column it is taken from,
+// or false when no selected option names the row.
 //
 // When the codes agree, the first column in table order is reported. K
 // against C is settled for C (see [Anonymizer.Explain]). Any other
 // disagreement is left to the Basic Profile; the 2026d table has none, and
 // a test fails if a later edition brings one, so that a person decides it.
-func (o Options) optionCode(row *ps315Row) (code string, col ProfileColumn, ok bool) {
+func (o Options) optionCode(codes *[numColumns]string) (code string, col ProfileColumn, ok bool) {
 	for c := ColumnBasic + 1; int(c) < numColumns; c++ {
-		cc := row.codes[c]
+		cc := codes[c]
 		if cc == "" || !o.selected(c) {
 			continue
 		}
