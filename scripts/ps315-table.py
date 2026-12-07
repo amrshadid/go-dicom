@@ -65,7 +65,8 @@ RESOLVED = {
 
 
 def text(e):
-    return " ".join("".join(e.itertext()).split())
+    # The standard puts zero width spaces inside some names; drop them.
+    return " ".join("".join(e.itertext()).replace("\u200b", "").split())
 
 
 # The columns of Table E.3.4-1 after Value Type, Retd. and In Std. Tpl., in the

@@ -24,7 +24,13 @@ import (
 // options that apply it learn to do. A new edition or a new view of the table
 // is a new function; it never changes what these functions return. If this
 // test fails, the table moved: put it back, do not update the constant.
-const goldenProfileTableHash = "a4f3eb28b3d17e99ae7a805dbc0ab9bdcf8dd934121613ab02cff2cd8909bf75"
+//
+// The one deliberate change since 1.12.1 (2026-12-08): 24 attribute names had
+// zero width spaces (U+200B) copied from the standard's text, such as "GPS
+// Latitude\u200b Ref". They were removed; with them removed from the 1.12.1
+// view, the two views are identical byte for byte, so no tag, action or
+// column changed.
+const goldenProfileTableHash = "9f6426bb8768a91f1730f2fc4931ce1d224c8aa5c4d464e010b54ad84c233b61"
 
 // profileColumns is every column the library defines, in constant order.
 func profileColumns() []anonymize.ProfileColumn {
