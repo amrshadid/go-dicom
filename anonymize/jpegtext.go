@@ -28,9 +28,11 @@ import (
 
 // ErrJPEGSegmentsNotSearched is wrapped by the error JPEGSegmentText and
 // RemoveJPEGText return for pixel data whose segments they do not search: a
-// transfer syntax that is encapsulated and is none of the JPEG families, such
-// as JPEG 2000, whose own comment segments are not read here. It is an error
-// and not an empty result because an empty result would say there is no text.
+// transfer syntax that is encapsulated and is none of the JPEG, JPEG 2000,
+// HTJ2K and JPEG XL families, which is to say video (MPEG-2, H.264, HEVC),
+// and a JPEG 2000 codestream inside a JP2 container, whose boxes are not
+// read. It is an error and not an empty result because an empty result would
+// say there is no text.
 var ErrJPEGSegmentsNotSearched = errors.New("anonymize: the segments of this pixel data are not searched")
 
 // ErrJPEGSegmentOverlong is wrapped by the error RemoveJPEGText returns for a
@@ -59,16 +61,30 @@ type JPEGSegment struct {
 	// for any other segment the runs of four or more printable characters,
 	// joined by a space. It is empty when there is none.
 	Text string
+	// J2K is set for a COM segment of a JPEG 2000 or HTJ2K codestream, whose
+	// Marker is 0x64 (ISO/IEC 15444-1 A.9.2) and whose Data starts with the
+	// two bytes of Rcom, which say whether the text is Latin.
+	J2K bool
+	// Box is the four-character type of a box of a JPEG XL container
+	// (ISO/IEC 18181-2), such as "Exif" or "xml ", which Marker is 0 for;
+	// Offset is where the box begins and Data what it holds. It is empty for
+	// every other segment.
+	Box string
 	// Kept is set by RemoveJPEGText on the segments it left in the frame
-	// because a decoder needs them; see there.
+	// because a decoder needs them, or, in a JPEG 2000 codestream that lists
+	// the lengths of its parts, with their bytes set to zero; see there.
 	Kept bool
 }
 
 // Name is the segment's marker name: COM, APP0 to APP15, JPG0 to JPG13, JPG
-// for 0xC8, RES02 to RESBF for the reserved markers 0xFF02 to 0xFFBF, or
-// "trailing data".
+// for 0xC8, RES02 to RESBF for the reserved markers 0xFF02 to 0xFFBF, "box"
+// and the type for a box of a JPEG XL container, or "trailing data".
 func (s JPEGSegment) Name() string {
 	switch {
+	case s.Box != "":
+		return "box " + s.Box
+	case s.J2K:
+		return "COM"
 	case s.Marker == 0xFE:
 		return "COM"
 	case s.Marker >= 0xE0 && s.Marker <= 0xEF:
@@ -83,31 +99,20 @@ func (s JPEGSegment) Name() string {
 	return "trailing data"
 }
 
-// jpegSyntax says whether a transfer syntax is one of the JPEG families whose
-// frames are searched.
-func jpegSyntax(ts string) bool {
-	switch ts {
-	case compress.JPEGBaseline, compress.JPEGExtended,
-		compress.JPEGLosslessNonHierarch, compress.JPEGLossless,
-		compress.JPEGLSLossless, compress.JPEGLSNearLossless:
-		return true
-	}
-	return false
-}
-
 // searchesSegments says whether ds's pixel data is one the segments are
 // searched in. It is false with no error for pixel data that has no segments
-// (native, RLE), and an error wrapping ErrJPEGSegmentsNotSearched for an
-// encapsulated syntax that is not searched.
+// (native, RLE, deflated frames), and an error wrapping
+// ErrJPEGSegmentsNotSearched for an encapsulated syntax that is not searched.
 func searchesSegments(ds *dataset.Dataset) (bool, error) {
 	ts := ds.TransferSyntaxUID()
-	if jpegSyntax(ts) {
+	if kindOf(ts) != kindNone {
 		return true, nil
 	}
-	// RLE segments are packed samples and hold no text; native pixel data
-	// has no segments. Anything else that is encapsulated has some this
-	// does not read.
-	if ts == "" || !compress.IsEncapsulated(ts) || ts == compress.RLELossless {
+	// RLE segments are packed samples and a deflated frame is the raw deflate
+	// (RFC 1951) of native samples, which has no field that holds text;
+	// native pixel data has no segments. Anything else that is encapsulated,
+	// video, has some this does not read.
+	if ts == "" || !compress.IsEncapsulated(ts) || ts == compress.RLELossless || ts == compress.DeflatedImageFrameCompression {
 		return false, nil
 	}
 	return false, fmt.Errorf("%w: transfer syntax %s", ErrJPEGSegmentsNotSearched, ts)
@@ -216,14 +221,21 @@ func jpegFrames(ds *dataset.Dataset) ([][]byte, error) {
 }
 
 // JPEGSegmentText reads the comment and application segments of every frame
-// of encapsulated JPEG Pixel Data (Baseline, Extended, Lossless and JPEG-LS)
-// and returns them in frame and file order, with the text they hold, so that a
-// caller can show what travels in an image the profiles do not look at. Bytes
-// after a frame's end-of-image marker, other than the pad byte that makes the
-// fragment even, are returned too, as a segment named "trailing data".
+// of encapsulated JPEG Pixel Data (Baseline, Extended, Lossless and JPEG-LS),
+// the COM segments of the main header and of each tile-part header of JPEG
+// 2000 and HTJ2K codestreams, and the metadata boxes of JPEG XL frames that are
+// containers, and returns them in frame and file order, with the text they
+// hold, so that a caller can show what travels in an image the profiles do not
+// look at. Bytes after a frame's end-of-image marker (end-of-codestream for
+// JPEG 2000), other than the pad byte that makes the fragment even, are
+// returned too, as a segment named "trailing data".
 //
-// A data set with no Pixel Data, native pixel data or RLE has no such
-// segments and returns none. A syntax this does not search, such as JPEG 2000,
+// A JPEG XL frame that is a bare codestream has no boxes, and PS3.5 8.2.15
+// does not exclude the container, so it is read when a frame has one. A JPEG
+// 2000 COM zeroed by [RemoveJPEGText] is not returned.
+//
+// A data set with no Pixel Data, native pixel data, RLE or deflated frames has
+// no such segments and returns none. A syntax this does not search, video,
 // returns an error wrapping [ErrJPEGSegmentsNotSearched]. A frame that is not
 // well formed JPEG returns an error naming it. The data set is not changed.
 func JPEGSegmentText(ds *dataset.Dataset) ([]JPEGSegment, error) {
@@ -240,7 +252,7 @@ func JPEGSegmentText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
 		}
-		parsed, err := scanJPEG(frame)
+		parsed, err := scanFrame(kindOf(ds.TransferSyntaxUID()), frame)
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
 		}
@@ -251,12 +263,33 @@ func JPEGSegmentText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 
 // RemoveJPEGText removes the comment segments and the application segments
 // that a decoder does not need from every frame of encapsulated JPEG Pixel
-// Data, and the bytes after each frame's end-of-image marker, and returns what
-// it removed, with the segments it kept marked Kept. The entropy-coded image
-// data is copied byte for byte, never decoded and coded again, so the frames
-// decode to the same samples as before; the fragments are laid out again, one
-// to a frame, with a Basic Offset Table, and an Extended Offset Table the
-// image had is removed because it would no longer be right.
+// Data, the COM segments of JPEG 2000 and HTJ2K codestreams, the metadata
+// boxes of JPEG XL containers, and the bytes after each frame's end-of-image
+// marker, and returns what it removed, with the segments it kept marked Kept.
+// The entropy-coded image data is copied byte for byte, never decoded and
+// coded again, so the frames decode to the same samples as before; the
+// fragments are laid out again, one to a frame, with a Basic Offset Table, and
+// an Extended Offset Table the image had is removed because it would no longer
+// be right. The name is the first family's: it covers all of them.
+//
+// JPEG 2000 and HTJ2K (ISO/IEC 15444-1 A.9.2): every COM segment of the main
+// header and of the tile-part headers is removed. Where the codestream has no
+// TLM, PLM or PLT marker the segment is cut out and the Psot of its tile-part
+// rewritten (a Psot of 0 stays 0), so the codestream is as short as if the
+// text had never been written. Where it has one, the lengths those markers
+// list would be wrong after a cut, so the segment stays at its length with
+// its bytes, Rcom included, set to zero, and is returned marked Kept. A JPEG
+// 2000 codestream in a JP2 container is refused with
+// [ErrJPEGSegmentsNotSearched].
+//
+// JPEG XL: a frame that is a container (ISO/IEC 18181-2) keeps its signature,
+// file type, level, frame index and codestream boxes and loses every other:
+// Exif, XML, JUMBF, Brotli-compressed metadata and the JPEG reconstruction
+// box of a recompressed JPEG (which holds that JPEG's own marker segments, so
+// the original file can no longer be rebuilt from the frame; the samples are
+// the same). A bare codestream has no boxes and is not changed. PS3.5 8.2.15
+// says only that the JPEG XL bit stream is used, so a container is not
+// excluded and its boxes are stripped.
 //
 // Kept, by marker, and why:
 //
@@ -339,6 +372,7 @@ func RemoveJPEGTextFrom(ds *dataset.Dataset, frames dataset.FrameReader) ([]JPEG
 func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, error)) ([]JPEGSegment, error) {
 	var report []JPEGSegment
 	changed := false
+	kind := kindOf(ds.TransferSyntaxUID())
 	// The size of the encapsulated value: its Basic Offset Table and an item
 	// for each frame, padded to an even length.
 	sizes := make([]int, count)
@@ -348,12 +382,12 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
 		}
-		parsed, err := scanJPEG(frame)
+		parsed, err := scanFrame(kind, frame)
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
 		}
-		if len(parsed.overlong) > 0 {
-			return nil, fmt.Errorf("%w: frame %d: %s", ErrJPEGSegmentOverlong, i, strings.Join(parsed.overlong, "; "))
+		if overlong := parsed.overlongSegments(); len(overlong) > 0 {
+			return nil, fmt.Errorf("%w: frame %d: %s", ErrJPEGSegmentOverlong, i, strings.Join(overlong, "; "))
 		}
 		out, segments := parsed.cleanInto(scratch[:0], frame, i)
 		scratch = out
@@ -392,7 +426,7 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: reading frame %d: %w", i, err)
 		}
-		parsed, err := scanJPEG(frame)
+		parsed, err := scanFrame(kind, frame)
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
 		}
@@ -417,7 +451,8 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 // SetRemoveJPEGText makes Anonymize call [RemoveJPEGText] before it applies
 // the profile, so that the comment and application segments of encapsulated
 // JPEG Pixel Data do not travel with the de-identified image. It is off by
-// default, which leaves the pixel data as it was. When on, a syntax whose
+// default, which leaves the pixel data as it was. It covers JPEG, JPEG 2000,
+// HTJ2K and JPEG XL as RemoveJPEGText does. When on, a syntax whose
 // segments are not searched makes Anonymize return an error wrapping
 // [ErrJPEGSegmentsNotSearched] and change nothing.
 func (a *Anonymizer) SetRemoveJPEGText(remove bool) {
@@ -659,16 +694,7 @@ func isJPGn(marker byte) bool {
 // trailing returns the bytes after the end-of-image marker that are not the
 // pad byte, or nil.
 func (p *jpegScan) trailing(frame []byte) []byte {
-	rest := frame[p.eoi+2:]
-	// One byte is the pad that makes the fragment even, whatever its value:
-	// a writer's choice, and no room for text.
-	if len(rest) <= 1 {
-		return nil
-	}
-	if len(bytes.TrimRight(rest, "\x00")) == 0 {
-		return nil
-	}
-	return rest
+	return trailingAfter(frame[p.eoi+2:])
 }
 
 // interesting lists the segments to report, as JPEGSegment values.
