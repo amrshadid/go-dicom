@@ -38,7 +38,7 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Codes and context groups** — the context groups and coding schemes of PS3.16, generated from the standard (`codes`)
 - **30+ international character encodings** (Japanese, Chinese, Korean, Arabic, etc.), read and written in the set a file declares; text the set cannot hold is re-declared `ISO_IR 192` by default (`filewriter.WriteOptions`, `-unencodable`)
 - **TLS support** for encrypted DICOM communication (HIPAA compliance)
-- **CLI tools** — 33 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
+- **CLI tools** — 34 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `ianscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
 
 ## Quick Start
 
