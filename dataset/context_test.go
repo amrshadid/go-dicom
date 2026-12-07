@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -49,41 +49,48 @@ func rleZerosImage(t *testing.T, columns, rows int) *dataset.Dataset {
 	return ds
 }
 
+// lookCountingContext is a context that cancels itself at its cancelAt'th
+// look (a call of Err), and counts the looks. A decoder looks once a
+// megabyte it has decoded, so the count is how much it decoded, whatever
+// the speed of the machine.
+type lookCountingContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	cancelAt int64
+	looks    atomic.Int64
+}
+
+func (c *lookCountingContext) Err() error {
+	if c.looks.Add(1) >= c.cancelAt {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
 // TestDecompressInPlaceContextStopsWhenCanceled decodes an RLE frame of
-// 144 MiB and cancels 10 ms in. The decode used to run to the end; the RLE
-// decoder now looks at the context once a megabyte, so the call returns
-// context.Canceled within 100 ms of the cancel and the data set is as it was.
+// 144 MiB under a context that is canceled at its 20th look. The decode used
+// to run to the end; the RLE decoder now looks at the context once a
+// megabyte, so the call returns context.Canceled at the first look after the
+// cancel, not after the 144 a whole decode makes, and the data set is as it
+// was. The bound is looks, not time; the 8 allowed past the cancel are the
+// few the call makes of its own besides the decoder's.
 func TestDecompressInPlaceContextStopsWhenCanceled(t *testing.T) {
+	const (
+		cancelAt = 20
+		slack    = 8
+	)
 	ds := rleZerosImage(t, 12288, 12288)
 	before, _ := ds.Get(tagPixels)
 	stored, _ := before.Bytes()
-	ctx, cancel := context.WithCancel(context.Background())
+	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	type result struct {
-		err error
-		at  time.Time
+	ctx := &lookCountingContext{Context: base, cancel: cancel, cancelAt: cancelAt}
+	err := ds.DecompressInPlaceContext(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
 	}
-	done := make(chan result, 1)
-	go func() {
-		err := ds.DecompressInPlaceContext(ctx)
-		done <- result{err, time.Now()}
-	}()
-	time.Sleep(10 * time.Millisecond)
-	canceled := time.Now()
-	cancel()
-	select {
-	case r := <-done:
-		if r.err == nil && r.at.Before(canceled) {
-			t.Skip("the frame decoded in under 10 ms; nothing to cancel")
-		}
-		if !errors.Is(r.err, context.Canceled) {
-			t.Fatalf("got %v, want context.Canceled", r.err)
-		}
-		if took := r.at.Sub(canceled); took > 100*time.Millisecond {
-			t.Errorf("returned %v after the cancel, want within 100ms", took)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("did not return within 10s of the cancel")
+	if looks := ctx.looks.Load(); looks < cancelAt || looks > cancelAt+slack {
+		t.Errorf("the decode looked %d times; it should stop soon after the cancel at %d", looks, cancelAt)
 	}
 	after, _ := ds.Get(tagPixels)
 	still, _ := after.Bytes()

@@ -5,66 +5,81 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"os"
-	"path/filepath"
+	"io"
 	"testing"
 	"time"
 
 	"github.com/amrshadid/go-dicom/filebase"
 )
 
-// TestReadContextStopsAGigabyteRead reads a file of 1 GB, its Pixel Data one
-// value of that size, and cancels the read 20 ms in. The read used to go on
-// to the end whatever happened to the caller; it now copies the value a
-// megabyte at a time and looks at the context between, so it returns
-// context.Canceled within 100 ms of the cancel. The file is sparse, made in
-// an instant, and read from the disk.
-func TestReadContextStopsAGigabyteRead(t *testing.T) {
-	const size = 1 << 30
-	path := filepath.Join(t.TempDir(), "big.dcm")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	header := largeValueHeader(size)
-	if _, err := f.Write(header); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(int64(len(header)) + size); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+// cancelingStream is a file of header and then zeros up to a total of size
+// bytes, made as it is read, whose Read cancels a context once cancelAt bytes
+// have been read, and counts what is read.
+type cancelingStream struct {
+	header   []byte
+	size     int64
+	at       int64
+	cancel   context.CancelFunc
+	cancelAt int64
+	read     int64
+}
 
+func (s *cancelingStream) Read(p []byte) (int, error) {
+	if s.at >= s.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), s.size-s.at))
+	clear(p[:n])
+	if s.at < int64(len(s.header)) {
+		copy(p[:n], s.header[s.at:])
+	}
+	s.at += int64(n)
+	if s.read += int64(n); s.read >= s.cancelAt {
+		s.cancel()
+	}
+	return n, nil
+}
+
+func (s *cancelingStream) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekCurrent:
+		offset += s.at
+	case io.SeekEnd:
+		offset += s.size
+	}
+	if offset < 0 {
+		return 0, errors.New("negative position")
+	}
+	s.at = offset
+	return offset, nil
+}
+
+// TestReadContextStopsAGigabyteRead reads a file of 1 GB, its Pixel Data one
+// value of that size, and cancels the read once 8 MB of it have been read.
+// The read used to go on to the end whatever happened to the caller; it now
+// copies the value a megabyte at a time and looks at the context between, so
+// it returns context.Canceled and no file having read at most 4 MB past the
+// cancel, not the rest of the gigabyte. The file is made as it is read.
+//
+// The test counts bytes, not time: the cancel comes from inside the source at
+// a known point, so a loaded machine changes nothing. Four megabytes is four
+// of the pieces the read looks between.
+func TestReadContextStopsAGigabyteRead(t *testing.T) {
+	const (
+		size     = 1 << 30
+		cancelAt = 8 << 20
+		slack    = 4 << 20
+	)
+	header := largeValueHeader(size)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	type result struct {
-		df  *DICOMFile
-		err error
-		at  time.Time
+	stream := &cancelingStream{header: header, size: int64(len(header)) + size, cancel: cancel, cancelAt: cancelAt}
+	df, err := ReadContext(ctx, filebase.NewFileReader(stream), ReadOptions{})
+	if !errors.Is(err, context.Canceled) || df != nil {
+		t.Fatalf("got %v, %v; want context.Canceled and no file", df, err)
 	}
-	done := make(chan result, 1)
-	go func() {
-		df, err := ReadFile(ctx, path, ReadOptions{})
-		done <- result{df, err, time.Now()}
-	}()
-	time.Sleep(20 * time.Millisecond)
-	canceled := time.Now()
-	cancel()
-	select {
-	case r := <-done:
-		if r.err == nil {
-			t.Fatalf("the read of 1 GB finished in 20 ms with no error; nothing was canceled")
-		}
-		if !errors.Is(r.err, context.Canceled) || r.df != nil {
-			t.Fatalf("got %v, %v; want context.Canceled and no file", r.df, r.err)
-		}
-		if took := r.at.Sub(canceled); took > 100*time.Millisecond {
-			t.Errorf("the read returned %v after the cancel, want within 100ms", took)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the read did not return within 5s of the cancel")
+	if stream.read < cancelAt || stream.read > cancelAt+slack {
+		t.Errorf("%d bytes were read: the read should stop within %d of the cancel at %d", stream.read, slack, cancelAt)
 	}
 }
 
