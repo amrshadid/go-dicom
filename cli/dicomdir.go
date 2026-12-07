@@ -293,12 +293,9 @@ func copyFile(src, dest string) (err error) {
 		return err
 	}
 	// Nothing is overwritten: the copy is into an empty directory, and two
-	// files given one name would be one of them lost.
-	if _, err := os.Lstat(dest); err == nil {
-		return fmt.Errorf("%s: %w", dest, os.ErrExist)
-	}
-	// Renamed onto dest once whole, so a copy that fails part way is not
-	// left in the file set to be indexed as a file that is there.
+	// files given one name would be one of them lost. It is put in place
+	// once whole, so a copy that fails part way is not left in the file set
+	// to be indexed as a file that is there.
 	out, err := atomicfile.Create(dest, "."+filepath.Base(dest)+".*.tmp", 0o644)
 	if err != nil {
 		return err
@@ -307,7 +304,7 @@ func copyFile(src, dest string) (err error) {
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}
-	return out.Commit()
+	return out.CommitNew()
 }
 
 // parseDICOMDIRBytes reads a DICOMDIR that has been written.

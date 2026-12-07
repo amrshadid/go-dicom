@@ -11,13 +11,17 @@ package atomicfile
 
 import (
 	"context"
+	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // Mode is the permission a file replacing the one at path is given: the
 // one already there keeps its own, as os.WriteFile leaves it, and a new file
-// gets def.
+// gets def, less the umask (see Create).
 func Mode(path string, def os.FileMode) os.FileMode {
 	if info, err := os.Stat(path); err == nil {
 		return info.Mode().Perm()
@@ -49,6 +53,7 @@ type File struct {
 	*os.File
 	path   string
 	mode   os.FileMode
+	exact  bool
 	closed bool
 	done   bool
 }
@@ -56,19 +61,36 @@ type File struct {
 // Create makes the temporary file for path in path's directory, named by
 // pattern as os.CreateTemp names one ("*" is replaced by a random string).
 // The pattern decides what a crash leaves behind: a name a directory scan
-// passes over, such as one ending in ".tmp". mode is the permission the
-// file is given when it is closed; the file is created readable by its
-// owner alone until then.
+// passes over, such as one ending in ".tmp".
+//
+// mode is the permission of a new file, less the process's umask as for
+// os.OpenFile, so a user who sets a umask keeps what they write as private
+// as they asked; the file is made with it, so it is never more readable
+// than it ends up. When a file is already at path, the file that replaces
+// it is given mode exactly when it is closed, the umask not applied: a
+// caller that wants the file's own permission passes Mode(path, perm).
 func Create(path, pattern string, mode os.FileMode) (*File, error) {
-	f, err := os.CreateTemp(filepath.Dir(path), pattern)
-	if err != nil {
-		return nil, err
+	_, err := os.Stat(path)
+	exact := err == nil
+	prefix, suffix := pattern, ""
+	if i := strings.LastIndex(pattern, "*"); i >= 0 {
+		prefix, suffix = pattern[:i], pattern[i+1:]
 	}
-	return &File{File: f, path: path, mode: mode}, nil
+	for try := 0; ; try++ {
+		name := filepath.Join(filepath.Dir(path), prefix+strconv.FormatUint(rand.Uint64(), 10)+suffix)
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, os.ErrExist) && try < 10000 {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &File{File: f, path: path, mode: mode, exact: exact}, nil
+	}
 }
 
-// Close closes the temporary file and gives it its mode. Calling it again
-// does nothing.
+// Close closes the temporary file and, if it replaces a file, gives it its
+// mode. Calling it again does nothing.
 func (f *File) Close() error {
 	if f.closed {
 		return nil
@@ -77,7 +99,43 @@ func (f *File) Close() error {
 	if err := f.File.Close(); err != nil {
 		return err
 	}
-	return os.Chmod(f.Name(), f.mode)
+	if f.exact {
+		return os.Chmod(f.Name(), f.mode)
+	}
+	return nil
+}
+
+// CommitNew is Commit for a file that must not replace one: it fails with
+// an error matching os.ErrExist if anything is at the path, as opening it
+// with O_EXCL would, and removes the temporary file. The file is hard
+// linked into place, which fails if the path exists; on a file system with
+// no hard links it is renamed after a check, which a file made in between
+// escapes.
+func (f *File) CommitNew() error {
+	if !f.closed {
+		if err := f.Sync(); err != nil {
+			f.Abort()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		f.Abort()
+		return err
+	}
+	err := os.Link(f.Name(), f.path)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		if _, statErr := os.Lstat(f.path); statErr == nil {
+			err = os.ErrExist
+		} else if err = os.Rename(f.Name(), f.path); err == nil {
+			f.done = true
+			return nil
+		}
+	}
+	f.Abort()
+	if err != nil {
+		return &os.PathError{Op: "create", Path: f.path, Err: err}
+	}
+	return nil
 }
 
 // Rename closes the temporary file if it is open and renames it onto the

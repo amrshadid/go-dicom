@@ -370,7 +370,9 @@ func (c *WadoCommand) Execute(args []string) error {
 			name = fmt.Sprintf("instance-%04d", count)
 		}
 		path := filepath.Join(output, name+".dcm")
-		// As the server sent it, byte for byte.
+		// As the server sent it, byte for byte. The mode is 0644 less the
+		// umask, as storescp and the other export writers give it: whoever
+		// wants these private sets a umask.
 		if err := atomicfile.WriteFile(path, part.Data, 0o644); err != nil {
 			return err
 		}
