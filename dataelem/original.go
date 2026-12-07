@@ -57,7 +57,7 @@ func init() {
 		if e.Raw != nil {
 			srcValue, _ := src.GetValue().([]byte)
 			dstValue, own := dst.GetValue().([]byte)
-			if own && sameBytes(srcValue, e.Raw) && bytes.Equal(dstValue, e.Raw) {
+			if own && original.SameBytes(srcValue, e.Raw) && bytes.Equal(dstValue, e.Raw) {
 				e.Raw = dstValue
 			} else {
 				e.Raw = bytes.Clone(e.Raw)
@@ -72,7 +72,7 @@ func (de *DataElement) attachOriginal(e original.Element) {
 	de.mu.Lock()
 	defer de.mu.Unlock()
 	record := &originalRecord{encoded: e, vr: de.VR, value: de.Value}
-	if b, ok := de.Value.([]byte); ok && !sameBytes(b, e.Raw) {
+	if b, ok := de.Value.([]byte); ok && !original.SameBytes(b, e.Raw) {
 		record.text = bytes.Clone(b)
 	}
 	de.orig = record
@@ -116,15 +116,6 @@ func (de *DataElement) Original() (raw []byte, vr string, undefinedLength bool, 
 	return e.Raw, e.VR, e.UndefinedLength, true
 }
 
-// sameBytes reports whether a and b are the same bytes in memory, not merely
-// equal ones.
-func sameBytes(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	return len(a) == 0 || &a[0] == &b[0]
-}
-
 // sameValue reports whether a and b are the same value: the same bytes, the
 // same slice or map, the same pointer, or equal values of a comparable type.
 // A value replaced by an equal copy is a different value, which a writer
@@ -132,7 +123,7 @@ func sameBytes(a, b []byte) bool {
 func sameValue(a, b any) bool {
 	if ab, ok := a.([]byte); ok {
 		bb, ok := b.([]byte)
-		return ok && sameBytes(ab, bb)
+		return ok && original.SameBytes(ab, bb)
 	}
 	if a == nil || b == nil {
 		return a == nil && b == nil

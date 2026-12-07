@@ -1,6 +1,7 @@
 package filereader
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -626,8 +627,14 @@ func attachOriginal(elem *dataelem.DataElement, source *DataElementValue) {
 		original.Attach(elem, original.Element{Added: true})
 		return
 	}
+	attachOriginalAs(elem, source, source.Value)
+}
+
+// attachOriginalAs is attachOriginal with raw, a copy of source's value
+// bytes, as the bytes read.
+func attachOriginalAs(elem *dataelem.DataElement, source *DataElementValue, raw []byte) {
 	original.Attach(elem, original.Element{
-		Raw:             source.Value,
+		Raw:             raw,
 		VR:              source.WrittenVR,
 		UndefinedLength: source.UndefinedLength,
 	})
@@ -664,6 +671,18 @@ func elementsToDataset(ctx context.Context, elements []*DataElementValue, inheri
 		var elem *dataelem.DataElement
 		if inFile && d.Source != nil && d.Source.ValueSkipped {
 			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), valueInFile(d.Source))
+		} else if d.Source != nil && original.SameBytes(d.Value, d.Source.Value) && !dataelem.IsBinaryVR(dataelem.VR(d.VR)) {
+			// Text that decodes to itself is the bytes read. GetDataset builds
+			// a data set each time it is called, and each gets text of its
+			// own, as it did when every text value was decoded into new
+			// bytes: an edit made in place to one data set's text does not
+			// show in another's. The copy is also what the element records
+			// as read, so it still reads as unchanged.
+			own := bytes.Clone(d.Value)
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), own)
+			attachOriginalAs(elem, d.Source, own)
+			_ = ds.AddWithContext(ctx, elem)
+			continue
 		} else {
 			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), d.Value)
 		}

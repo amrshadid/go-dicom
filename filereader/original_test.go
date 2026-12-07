@@ -140,3 +140,31 @@ func TestChangedElementLosesItsOriginal(t *testing.T) {
 		t.Error("a data set not read from a file reports an element unmodified")
 	}
 }
+
+// TestTwoDataSetsOfOneFileShareNoText: GetDataset builds a new data set each
+// time, and an edit made in place to the text of one does not show in the
+// other, as in 1.12.1. Text that decodes to itself, ASCII above all, was
+// the read bytes themselves in every data set built from the file. Each
+// data set's text is its own and still reads as unchanged.
+func TestTwoDataSetsOfOneFileShareNoText(t *testing.T) {
+	df := readFile(t, buildFile("1.2.840.10008.1.2.1",
+		explicitElement(0x0010, 0x0010, "PN", []byte("Doe^John")), false))
+	first, second := df.GetDataset(), df.GetDataset()
+	nameTag := tag.New(0x0010, 0x0010)
+	a, _ := first.Get(nameTag)
+	raw, ok := a.GetValue().([]byte)
+	if !ok {
+		t.Fatalf("Patient's Name is %T", a.GetValue())
+	}
+	raw[0] = 'X'
+	b, _ := second.Get(nameTag)
+	if got, _ := b.Bytes(); string(got) != "Doe^John" {
+		t.Errorf("the other data set's name is %q", got)
+	}
+	if second.IsModified(nameTag) {
+		t.Error("the other data set's name reads as modified")
+	}
+	if _, _, _, unchanged := a.Original(); !unchanged {
+		t.Error("the edited name reads as changed; an edit in place is to the bytes read")
+	}
+}
