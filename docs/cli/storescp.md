@@ -8,8 +8,9 @@ stopped.
 
 Use `storescp` as the destination of a modality, a PACS export, a C-MOVE,
 or a test of [storescu](storescu.md). It accepts every storage SOP class,
-and compressed transfer syntaxes as well as the uncompressed ones, and stores
-what it is sent without decoding it. It also answers C-ECHO.
+current and retired, and compressed transfer syntaxes as well as the
+uncompressed ones, and writes each instance as the bytes it was sent, in the
+transfer syntax it arrived in, without decoding it. It also answers C-ECHO.
 
 It keeps no index and answers no query. For a server that stores and then
 answers C-FIND, C-MOVE, C-GET and DICOMweb, use [qrscp](qrscp.md).
@@ -64,6 +65,30 @@ is not resolved; it is read as an AE title.
 > Without `-allow` every caller is admitted. On a network you do not fully
 > control, list the modalities by `TITLE@ADDRESS`.
 
+### Keep classes and syntaxes it does not know
+
+```bash
+go-dicom storescp -port 11112 -output received -accept-unknown-classes -accept-unknown-syntaxes
+```
+
+```
+…
+  Accept:   unknown SOP classes and transfer syntaxes, for C-STORE
+Listening for associations... (Ctrl+C to stop)
+Received: 1.3.12.2.1107.5.99.1.1 (SOP Class: 1.3.12.2.1107.5.9.1) -> received/1.3.12.2.1107.5.99.1.1.dcm
+```
+
+`-accept-unknown-classes` accepts, for C-STORE only, a SOP class the server
+does not list: a private one, such as Siemens CSA Non-Image Storage
+(`1.3.12.2.1107.5.9.1`), or a storage class of a later edition than this
+program's dictionary. A class the dictionary knows as something else, a
+query model or an N-service, is still refused, and any request other than a
+C-STORE sent on such a context is answered 0211H, Unrecognized Operation.
+`-accept-unknown-syntaxes` accepts a transfer syntax the server does not
+list, a private one such as GE's Implicit VR Big Endian
+(`1.2.840.113619.5.2`) included. Either way the instance is written as the
+bytes that arrived, never decoded.
+
 ### TLS only
 
 ```bash
@@ -86,8 +111,13 @@ lines, including a record of each file stored; see [Events](../events.md).
 
 - Files are named by the SOP Instance UID the sender gives, which is checked
   before it becomes a path; an instance with an unusable UID is answered
-  with a failure status and not written. An instance received twice is
-  written over.
+  0117H, invalid object instance, and not written. An instance received
+  twice is written over.
+- Each file is the data set as it arrived, after File Meta Information made
+  from the C-STORE command: its SOP Class, SOP Instance and the transfer
+  syntax of the presentation context, and the calling and called AE titles.
+  The data set is not parsed, so a checksum of it is a checksum of what the
+  sender sent. A file appears whole or not at all.
 - The server listens on every interface of the machine, on `-port` (default
   11112), or on one address with `-bind`, and runs until interrupted (Ctrl+C or SIGTERM).
 - See [CONFORMANCE.md, SOP classes supported as SCP](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#22-sop-classes-supported-as-scp)

@@ -17,6 +17,7 @@ type QRSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
 	allow     allowFlag
+	accept    acceptUnknownFlags
 	web       webServeFlags
 	aeTitle   string
 	port      int
@@ -36,6 +37,7 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	c.allow.add(fs)
+	c.accept.add(fs)
 	c.web.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "QRSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
@@ -136,7 +138,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		return fmt.Errorf("-web-token was given without -web")
 	}
 
-	scp := network.NewSCP(network.SCPConfig{
+	cfg := network.SCPConfig{
 		TLS:              tlsCfg,
 		Events:           events,
 		OutboundTLS:      outboundTLS,
@@ -150,7 +152,9 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
 			dcmstore.RetrieveNegotiation()),
 		MaxOperationsPerformed: c.maxOps,
-	})
+	}
+	c.accept.apply(&cfg)
+	scp := network.NewSCP(cfg)
 
 	handler := dcmstore.NewHandler(store)
 	handler.OnStored = func(ctx context.Context, inst *dcmstore.Instance) error {
@@ -184,6 +188,9 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	fmt.Printf("  Storage:   %s\n", c.outputDir)
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:     %s\n", allowed)
+	}
+	if accepted := c.accept.describe(); accepted != "" {
+		fmt.Printf("  Accept:    %s\n", accepted)
 	}
 	fmt.Printf("  Indexed:   %d instance(s) already present\n", store.Count())
 	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve, Storage Commitment\n")

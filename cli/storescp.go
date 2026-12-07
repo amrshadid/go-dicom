@@ -2,13 +2,18 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"sync/atomic"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -17,6 +22,7 @@ type StoreSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
 	allow     allowFlag
+	accept    acceptUnknownFlags
 	aeTitle   string
 	port      int
 	bind      string
@@ -30,6 +36,7 @@ func (c *StoreSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	c.allow.add(fs)
+	c.accept.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "STORESCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
@@ -57,14 +64,16 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	scp := network.NewSCP(network.SCPConfig{
+	cfg := network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
 		AETitle:     c.aeTitle,
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
 		Admit:       c.allow.admission(printRefusal),
-	})
+	}
+	c.accept.apply(&cfg)
+	scp := network.NewSCP(cfg)
 
 	// Accept compressed pixel data as well as the four uncompressed syntaxes the
 	// library proposes by default.
@@ -79,27 +88,7 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	// about a server whose purpose is known, not about the default for every caller.
 	scp.SetSupportedTransferSyntaxes(network.AllTransferSyntaxes())
 
-	received := 0
-	handler := &network.StorageHandler{
-		OnStore: func(ctx context.Context, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) uint16 {
-			received++
-			// The UID comes from the peer, so it decides the filename. Validate it
-			// before it becomes a path: joining it unchecked let a UID of
-			// "../../etc/cron.d/pwn" write outside the output directory.
-			filename, err := fileutil.InstanceFilePath(c.outputDir, sopInstanceUID)
-			if err != nil {
-				fmt.Printf("Refused an instance from the peer: %v\n", err)
-				return network.StatusUnableToProcess
-			}
-			if err := writeDICOMFile(filename, sopClassUID, sopInstanceUID, ds); err != nil {
-				fmt.Printf("Error writing %s: %v\n", filename, err)
-				return network.StatusUnableToProcess
-			}
-			fmt.Printf("Received: %s (SOP Class: %s) -> %s\n", sopInstanceUID, sopClassUID, filename)
-			c.events.stored(ctx, sopClassUID, sopInstanceUID, filename)
-			return network.StatusSuccess
-		},
-	}
+	handler := &receivedFiles{dir: c.outputDir, events: &c.events}
 	scp.SetHandler(handler)
 
 	ctx, cancel := scpShutdownContext(scp)
@@ -113,14 +102,73 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:    %s\n", allowed)
 	}
+	if accepted := c.accept.describe(); accepted != "" {
+		fmt.Printf("  Accept:   %s\n", accepted)
+	}
 	fmt.Println("Listening for associations... (Ctrl+C to stop)")
 
 	if err := scp.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
 
-	fmt.Printf("Received %d file(s)\n", received)
+	fmt.Printf("Received %d file(s)\n", handler.received.Load())
 	return nil
+}
+
+// receivedFiles is storescp's handler: each C-STORE is written to a file in
+// dir as the bytes the peer sent, after File Meta Information made from the
+// command (network.WriteCStoreFile), in the transfer syntax it arrived in.
+// Nothing is decoded, so an instance is kept as it was sent whatever its
+// class or syntax, and memory does not grow with its size. A file appears
+// whole or not at all.
+type receivedFiles struct {
+	network.BaseHandler
+	dir      string
+	events   *eventsFlag
+	received atomic.Int64
+}
+
+// HandleCStoreStream writes one instance to dir, named by its SOP Instance
+// UID.
+func (h *receivedFiles) HandleCStoreStream(ctx context.Context, req *network.CStoreRequest, transferSyntax string,
+	data io.Reader) (*network.CStoreResponse, error) {
+	response := &network.CStoreResponse{
+		MessageIDRespondedTo: req.MessageID,
+		AffectedSOPClass:     req.AffectedSOPClass,
+		AffectedSOPInstance:  req.AffectedSOPInstance,
+		Status:               network.StatusSuccess,
+	}
+	// The UID comes from the peer, so it decides the filename. Validate it
+	// before it becomes a path: joining it unchecked let a UID of
+	// "../../etc/cron.d/pwn" write outside the output directory.
+	filename, err := fileutil.InstanceFilePath(h.dir, req.AffectedSOPInstance)
+	if err != nil {
+		fmt.Printf("Refused an instance from the peer: %v\n", err)
+		response.Status = network.StatusInvalidObjectInstance
+		return response, nil
+	}
+	err = atomicfile.Write(ctx, filename, "."+filepath.Base(filename)+".*.tmp", 0o600, func(f *os.File) error {
+		_, err := network.WriteCStoreFile(ctx, f, req, transferSyntax, data)
+		return err
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		// The data set did not arrive whole: the association is over.
+		fmt.Printf("Error receiving %s: %v\n", req.AffectedSOPInstance, err)
+		return nil, err
+	default:
+		fmt.Printf("Error writing %s: %v\n", filename, err)
+		response.Status = network.StatusUnableToProcess
+		if errors.Is(err, network.ErrInvalidSOPInstanceUID) {
+			response.Status = network.StatusInvalidObjectInstance
+		}
+		return response, nil
+	}
+	h.received.Add(1)
+	fmt.Printf("Received: %s (SOP Class: %s) -> %s\n", req.AffectedSOPInstance, req.AffectedSOPClass, filename)
+	h.events.stored(ctx, req.AffectedSOPClass, req.AffectedSOPInstance, filename)
+	return response, nil
 }
 
 // writeDICOMFile writes a data set received from a peer to a DICOM Part 10
