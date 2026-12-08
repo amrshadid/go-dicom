@@ -294,9 +294,11 @@ jobs:
           # Pillow reads the pictures the DICOMweb server renders.
           # pylibjpeg's libjpeg and OpenJPEG decode the frames it encodes on
           # request; without them that step skips (#474).
+          # requests and websockets are the independent UPS-RS user agent
+          # of the Worklist Service's interop tests.
           "$HOME/dicomvenv/bin/pip" install --quiet pynetdicom pydicom numpy pillow \
-            pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg
-          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__)"
+            pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg requests websockets
+          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL, requests, websockets; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__, '/ websockets', websockets.__version__)"
 
       - name: Install dcmtk
         run: |

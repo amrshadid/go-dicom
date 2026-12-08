@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/network"
 )
 
 // Backend is the archive a Server serves.
@@ -89,6 +90,17 @@ type Backend interface {
 //
 //	GET /?requestType=WADO&studyUID={study}&seriesUID={series}&objectUID={instance}
 //
+// and, with WithWorklist, the Worklist Service, UPS-RS (PS3.18 11), at
+// /workitems and /subscribers: see Worklist; with WithCommitments, the
+// Storage Commitment Service (13) at /commitment-requests: see Commitments;
+// with WithScheduledProcedureSteps and WithPerformedProcedureSteps, the
+// Modality Scheduled (14) and Performed (15) Procedure Step Services at
+// /modality-scheduled-procedure-steps and
+// /modality-performed-procedure-steps.
+//
+// backend may be nil for a server of those services alone: every other
+// resource is then 404.
+//
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
 //
@@ -104,6 +116,17 @@ type Server struct {
 	// encoding is how much a frame encoded on request into a lossy syntax
 	// may lose.
 	encoding FrameEncoding
+	// worklist answers the Worklist Service, when WithWorklist gave one.
+	worklist *Worklist
+	// commitments answers the Storage Commitment Service, when
+	// WithCommitments gave one.
+	commitments *Commitments
+	// msps answers the Modality Scheduled Procedure Step Service, with at
+	// most mspsMax results a search, when WithScheduledProcedureSteps gave
+	// it; mpps the Performed one, when WithPerformedProcedureSteps did.
+	msps    network.WorklistStreamer
+	mspsMax int
+	mpps    *network.MPPSHandler
 }
 
 // ServerOption configures a Server.
@@ -178,6 +201,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.wadoURI(w, r)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); s.worklist != nil && isWorklistPath(segments) {
+		s.worklist.serve(s, w, r, segments)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); len(segments) > 0 {
+		switch {
+		case s.commitments != nil && segments[0] == commitmentSegment:
+			s.commitments.serve(s, w, r, segments)
+			return
+		case s.msps != nil && segments[0] == mspsSegment:
+			s.serveScheduledSteps(w, r, segments)
+			return
+		case s.mpps != nil && segments[0] == mppsSegment:
+			s.servePerformedStep(w, r, segments)
+			return
+		}
+	}
+	if s.backend == nil {
+		// A server of the workflow services alone has no archive.
+		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
 		return
 	}
 	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {

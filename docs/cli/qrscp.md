@@ -140,6 +140,9 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 - Storage Commitment is answered on the same association; an instance is
   committed only if the store holds it under the SOP class named and its
   file is on disk. See [Storage commitment](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment).
+  The DICOMweb side answers the same question at
+  `/dicom-web/commitment-requests/{TransactionUID}` (PS3.18 13), each
+  result kept for 24 hours.
 - `-max-ops` lets one association run several C-FIND, C-MOVE and C-ECHO
   operations at once (default 1); C-GET always runs alone.
 - With `-tls`, `-tls-outbound` makes the C-MOVE and commitment associations

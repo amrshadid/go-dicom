@@ -33,7 +33,80 @@ const (
 	levelStudy    = "STUDY"
 	levelSeries   = "SERIES"
 	levelInstance = "IMAGE"
+	// levelWorkitem is a search of the Worklist (PS3.18 11.9), which, like
+	// a Non-Patient Instance search, has no Query/Retrieve Level.
+	levelWorkitem = "WORKITEM"
+	// levelScheduledStep is a search of the Modality Scheduled Procedure
+	// Steps (PS3.18 14.4), a Modality Worklist C-FIND, which has none
+	// either (PS3.4 K.6.1.2).
+	levelScheduledStep = "SCHEDULED STEP"
 )
+
+// hasLevel reports whether a search's C-FIND carries a Query/Retrieve
+// Level.
+func (t searchTarget) hasLevel() bool {
+	return t.level != levelNonPatient && t.level != levelWorkitem && t.level != levelScheduledStep
+}
+
+// The attributes of Table K.6-1 (PS3.4) of Return Key Type 1 or 2, and of
+// 1C or 2C, that a Modality Scheduled Procedure Steps search returns of
+// every match (PS3.18 14.4.2): mspsAttributes at the top level, and
+// mspsStepAttributes in the Scheduled Procedure Step Sequence.
+var (
+	tagScheduledProcedureStepSequence = tag.New(0x0040, 0x0100)
+	mspsAttributes                    = []tag.Tag{
+		tagScheduledProcedureStepSequence,
+		tag.New(0x0040, 0x1001), // Requested Procedure ID
+		tag.New(0x0032, 0x1060), // Requested Procedure Description (1C)
+		tag.New(0x0032, 0x1064), // Requested Procedure Code Sequence (1C)
+		tag.New(0x0020, 0x000D), // Study Instance UID
+		tag.New(0x0008, 0x1110), // Referenced Study Sequence
+		tag.New(0x0040, 0x1003), // Requested Procedure Priority
+		tag.New(0x0040, 0x1004), // Patient Transport Arrangements
+		tag.New(0x0008, 0x0050), // Accession Number
+		tag.New(0x0032, 0x1032), // Requesting Physician
+		tag.New(0x0008, 0x0090), // Referring Physician's Name
+		tag.New(0x0038, 0x0010), // Admission ID
+		tag.New(0x0038, 0x0300), // Current Patient Location
+		tag.New(0x0008, 0x1120), // Referenced Patient Sequence
+		tag.New(0x0010, 0x0010), // Patient's Name
+		tag.New(0x0010, 0x0020), // Patient ID
+		tag.New(0x0010, 0x0030), // Patient's Birth Date
+		tag.New(0x0010, 0x0040), // Patient's Sex
+		tag.New(0x0010, 0x1030), // Patient's Weight
+		tag.New(0x0040, 0x3001), // Confidentiality Constraint on Patient Data Description
+		tag.New(0x0038, 0x0500), // Patient State
+		tag.New(0x0010, 0x21C0), // Pregnancy Status
+		tag.New(0x0010, 0x2000), // Medical Alerts
+		tag.New(0x0010, 0x2110), // Allergies
+		tag.New(0x0038, 0x0050), // Special Needs
+	}
+	mspsStepAttributes = []tag.Tag{
+		tag.New(0x0040, 0x0001), // Scheduled Station AE Title
+		tag.New(0x0040, 0x0002), // Scheduled Procedure Step Start Date
+		tag.New(0x0040, 0x0003), // Scheduled Procedure Step Start Time
+		tag.New(0x0008, 0x0060), // Modality
+		tag.New(0x0040, 0x0006), // Scheduled Performing Physician's Name
+		tag.New(0x0040, 0x0007), // Scheduled Procedure Step Description (1C)
+		tag.New(0x0040, 0x0010), // Scheduled Station Name
+		tag.New(0x0040, 0x0011), // Scheduled Procedure Step Location
+		tag.New(0x0040, 0x0008), // Scheduled Protocol Code Sequence (1C)
+		tag.New(0x0040, 0x0012), // Pre-Medication (2C)
+		tag.New(0x0040, 0x0009), // Scheduled Procedure Step ID
+		tag.New(0x0032, 0x1070), // Requested Contrast Agent (2C)
+	}
+)
+
+// workitemAttributes are what a Worklist search asks for of every match:
+// the UIDs that name it and its state. A result is the whole Workitem
+// (Worklist.searchResult), which holds every attribute of a Return Key Type
+// of 1 or 2 (PS3.18 11.9.2).
+var workitemAttributes = []tag.Tag{
+	tag.New(0x0008, 0x0016), // SOPClassUID
+	tag.New(0x0008, 0x0018), // SOPInstanceUID
+	tag.New(0x0074, 0x1000), // ProcedureStepState
+	tag.New(0x0040, 0x4041), // InputReadinessState
+}
 
 // The attributes a search returns whether or not it is asked for them
 // (PS3.18 10.6.3.3, Tables 10.6.3-3 to 10.6.3-5). Retrieve URL (0008,1190) is
@@ -119,8 +192,13 @@ func searchTargetOf(path string) (searchTarget, *requestError) {
 // those of its level, and those of each level above that the path does not
 // already name (PS3.18 10.6.3.3).
 func (t searchTarget) returned() []tag.Tag {
-	if t.level == levelNonPatient {
+	switch t.level {
+	case levelNonPatient:
 		return nonPatientAttributes
+	case levelWorkitem:
+		return workitemAttributes
+	case levelScheduledStep:
+		return mspsAttributes
 	}
 	var tags []tag.Tag
 	if t.study == "" || t.level == levelStudy {
@@ -140,7 +218,7 @@ func (t searchTarget) returned() []tag.Tag {
 // allStudyAttributes, allSeriesAttributes and allInstanceAttributes.
 func (t searchTarget) all() []tag.Tag {
 	tags := t.returned()
-	if t.level == levelNonPatient {
+	if !t.hasLevel() {
 		return tags
 	}
 	if t.study == "" || t.level == levelStudy {
@@ -252,7 +330,7 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, s
 	var page paging
 	var asked searchMatching
 	identifier := dataset.NewDataset()
-	if t.level != levelNonPatient {
+	if t.hasLevel() {
 		_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
 	}
 
@@ -365,6 +443,13 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, s
 	}
 	for _, t := range t.returned() {
 		setAttribute(identifier, []tag.Tag{t}, "")
+	}
+	if t.level == levelScheduledStep {
+		// The step's keys are asked for in the sequence's one item (PS3.4
+		// C.2.2.2.6), as a modality asks for them.
+		for _, k := range mspsStepAttributes {
+			setAttribute(identifier, []tag.Tag{tagScheduledProcedureStepSequence, k}, "")
+		}
 	}
 	return identifier, page, asked, nil
 }
@@ -531,20 +616,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 	}
 
 	if !applies {
-		// PS3.18 8.3.4.2, 8.3.4.5 and 8.3.4.6: a server without the matching
-		// asked for searches without it and says so.
-		if asked.fuzzy {
-			w.Header().Add("Warning", `299 `+warningAgent(r)+
-				` "The fuzzymatching parameter is not supported. Only literal matching has been performed."`)
-		}
-		if asked.emptyValue {
-			w.Header().Add("Warning", `299 `+warningAgent(r)+
-				` "The emptyvaluematching parameter is not supported. Empty Value Matching has not been performed."`)
-		}
-		if asked.multipleValue {
-			w.Header().Add("Warning", `299 `+warningAgent(r)+
-				` "The multiplevaluematching parameter is not supported. Multiple Value Matching has not been performed."`)
-		}
+		unsupportedMatching(w, r, asked)
 	}
 	if len(matches) == 0 {
 		// No match is a success with nothing in it (PS3.18 10.6.3.2).
@@ -559,6 +631,20 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		}
 		return found, nil
 	})
+}
+
+// unsupportedMatching says, with the Warnings PS3.18 8.3.4.2, 8.3.4.5 and
+// 8.3.4.6 fix, that a search was made without the matching it asked for.
+func unsupportedMatching(w http.ResponseWriter, r *http.Request, asked searchMatching) {
+	if asked.fuzzy {
+		addWarning(w, r, "The fuzzymatching parameter is not supported. Only literal matching has been performed.")
+	}
+	if asked.emptyValue {
+		addWarning(w, r, "The emptyvaluematching parameter is not supported. Empty Value Matching has not been performed.")
+	}
+	if asked.multipleValue {
+		addWarning(w, r, "The multiplevaluematching parameter is not supported. Multiple Value Matching has not been performed.")
+	}
 }
 
 // warningAgent names this server in a Warning header (RFC 7234 5.5): the

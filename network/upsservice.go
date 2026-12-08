@@ -53,6 +53,13 @@ type UPSService struct {
 	// invisible.
 	OnEventReportError func(ctx context.Context, sub *UPSSubscription, event *UPSEvent, err error)
 
+	// MaxSubscriptionsPerAE bounds the subscriptions one Receiving AE may
+	// hold, where Subscriptions can count them (UPSSubscriptionLookup): a
+	// subscription past it is refused with StatusResourceLimitation
+	// (0213). Zero is DefaultMaxUPSSubscriptionsPerAE; negative is no
+	// limit.
+	MaxSubscriptionsPerAE int
+
 	// handler, when set, is the UPSHandler whose fields stand in for the
 	// ones above, each read when it is used.
 	handler *UPSHandler
@@ -136,6 +143,11 @@ func (s *UPSService) Create(ctx context.Context, uid string, attrs *dataset.Data
 	if err := s.store().CreateUPS(ctx, step); err != nil {
 		return 0, err
 	}
+	// CC.2.4.3: a new step is reported SCHEDULED, with its Input Readiness
+	// State, to the global subscribers, and assigned when it names a
+	// station or performers.
+	s.notifySubscribers(ctx, step, upsStateReportEvent(step))
+	s.notifySubscribers(ctx, step, upsAssignedEvent(step))
 	return StatusSuccess, nil
 }
 
@@ -201,6 +213,7 @@ func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *datas
 		return StatusUPSTransactionUIDMissing, nil
 	}
 
+	before := step.Attributes.Clone()
 	for _, elem := range attrs.GetAll() {
 		t, ok := elem.Tag()
 		if !ok || t == tagTransactionUID {
@@ -216,6 +229,16 @@ func (s *UPSService) Update(ctx context.Context, uid, txUID string, attrs *datas
 
 	if err := s.store().UpdateUPS(ctx, step); err != nil {
 		return 0, err
+	}
+	// CC.2.4.3: what changed is reported to the step's subscribers.
+	if textValue(before, tagInputReadinessState) != textValue(step.Attributes, tagInputReadinessState) {
+		s.notifySubscribers(ctx, step, upsStateReportEvent(step))
+	}
+	if attrs.Contains(tagScheduledStationNameCodes) || attrs.Contains(tagScheduledHumanPerformers) {
+		s.notifySubscribers(ctx, step, upsAssignedEvent(step))
+	}
+	if progressUpdated(before, attrs) {
+		s.notifySubscribers(ctx, step, upsProgressEvent(step))
 	}
 	return StatusSuccess, nil
 }
@@ -306,7 +329,7 @@ func (s *UPSService) RequestCancel(ctx context.Context, uid string, reason *data
 	// The performer is the one that has to act on this, and it learns about it
 	// only by subscribing: there is no other channel from the SCP to whoever
 	// holds the step.
-	s.notifySubscribers(ctx, step, upsCancelRequestedEvent(step, reason))
+	s.notifySubscribers(ctx, step, upsCancelRequestedEvent(step, reason, requestingAE(ctx)))
 	return StatusSuccess, nil
 }
 
@@ -331,12 +354,56 @@ func (s *UPSService) Subscribe(ctx context.Context, aet, uid string, lock bool, 
 		}
 	}
 
+	if status, err := s.checkSubscriptionLimit(ctx, aet, uid); status != StatusSuccess || err != nil {
+		return status, err
+	}
 	sub := &UPSSubscription{ReceivingAE: aet, SOPInstanceUID: uid, DeletionLock: lock}
 	if uid == UPSFilteredGlobalSubscriptionInstanceUID {
 		sub.MatchKeys = filter
 	}
 	if err := s.subscriptions().SubscribeUPS(ctx, sub); err != nil {
 		return 0, err
+	}
+	s.initialReports(ctx, aet, sub)
+	return StatusSuccess, nil
+}
+
+// DefaultMaxUPSSubscriptionsPerAE is UPSService.MaxSubscriptionsPerAE when
+// it is zero.
+const DefaultMaxUPSSubscriptionsPerAE = 1024
+
+// UPSSubscriptionLookup is a UPSSubscriptionStore that can say what one AE
+// holds, detected by type assertion: UPSService bounds subscriptions with
+// it, and a UPS-RS server answers 404 for a subscription that is not there
+// (PS3.18 11.11.3.1, 11.12.3.1).
+type UPSSubscriptionLookup interface {
+	// UPSSubscriptionsOf returns the SOP Instance UIDs aet is subscribed
+	// to: steps and the well-known global instances.
+	UPSSubscriptionsOf(ctx context.Context, aet string) ([]string, error)
+}
+
+// checkSubscriptionLimit refuses a new subscription past
+// MaxSubscriptionsPerAE.
+func (s *UPSService) checkSubscriptionLimit(ctx context.Context, aet, uid string) (uint16, error) {
+	limit := s.MaxSubscriptionsPerAE
+	if limit == 0 {
+		limit = DefaultMaxUPSSubscriptionsPerAE
+	}
+	lookup, ok := s.subscriptions().(UPSSubscriptionLookup)
+	if limit < 0 || !ok {
+		return StatusSuccess, nil
+	}
+	held, err := lookup.UPSSubscriptionsOf(ctx, aet)
+	if err != nil {
+		return 0, err
+	}
+	for _, h := range held {
+		if h == uid {
+			return StatusSuccess, nil
+		}
+	}
+	if len(held) >= limit {
+		return StatusResourceLimitation, nil
 	}
 	return StatusSuccess, nil
 }

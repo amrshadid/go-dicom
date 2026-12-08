@@ -47,6 +47,15 @@ func (r *recordingNotifier) ReportUPSEvent(_ context.Context, receivingAE string
 	return nil
 }
 
+// forgetInitialReports drops what was sent so far: the initial UPS State
+// Reports a subscription is owed (PS3.4 CC.2.4.3), so a test counts only
+// the events that follow.
+func (r *recordingNotifier) forgetInitialReports() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sent = nil
+}
+
 func (r *recordingNotifier) receivers() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -157,6 +166,7 @@ func TestSubscribingToAStepReportsItsStateChanges(t *testing.T) {
 		upsAttrs(tagRecvAE, "WATCHER")); status != network.StatusSuccess {
 		t.Fatalf("subscribe answered 0x%04X", status)
 	}
+	notifier.forgetInitialReports()
 
 	if status := changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9"); status != network.StatusSuccess {
 		t.Fatalf("state change answered 0x%04X", status)
@@ -191,6 +201,7 @@ func TestUnsubscribingStopsEvents(t *testing.T) {
 	h, _ := watchHandler(t, notifier)
 
 	subscribe(t, h, network.UPSActionSubscribe, "1.2.3.4", upsAttrs(tagRecvAE, "WATCHER"))
+	notifier.forgetInitialReports()
 	changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9")
 
 	if status := subscribe(t, h, network.UPSActionUnsubscribe, "1.2.3.4",
@@ -296,6 +307,7 @@ func TestSuspendGlobalKeepsPerStepSubscriptions(t *testing.T) {
 	subscribe(t, h, network.UPSActionSubscribe, network.UPSGlobalSubscriptionInstanceUID,
 		upsAttrs(tagRecvAE, "WATCHER"))
 	subscribe(t, h, network.UPSActionSubscribe, "1.2.3.4", upsAttrs(tagRecvAE, "WATCHER"))
+	notifier.forgetInitialReports()
 
 	if status := subscribe(t, h, network.UPSActionSuspendGlobal,
 		network.UPSGlobalSubscriptionInstanceUID,
@@ -349,6 +361,7 @@ func TestASubscriberIsNotifiedOnce(t *testing.T) {
 	subscribe(t, h, network.UPSActionSubscribe, network.UPSFilteredGlobalSubscriptionInstanceUID,
 		upsAttrs(tagRecvAE, "WATCHER", tagStationName, "ROOM1"))
 	subscribe(t, h, network.UPSActionSubscribe, "1.2.3.4", upsAttrs(tagRecvAE, "WATCHER"))
+	notifier.forgetInitialReports()
 
 	changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9")
 
@@ -376,6 +389,10 @@ func TestReceivingAETitleDefaultsToTheCaller(t *testing.T) {
 	if resp.Status != network.StatusSuccess {
 		t.Fatalf("subscribe without a Receiving AE Title answered 0x%04X", resp.Status)
 	}
+	if got := notifier.receivers(); len(got) != 1 || got[0] != "CALLER" {
+		t.Errorf("the initial state report went to %v, want [CALLER]", got)
+	}
+	notifier.forgetInitialReports()
 
 	changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9")
 
@@ -395,6 +412,7 @@ func TestCancelRequestIsReportedToSubscribers(t *testing.T) {
 
 	changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9")
 	subscribe(t, h, network.UPSActionSubscribe, "1.2.3.4", upsAttrs(tagRecvAE, "PERFORMER"))
+	notifier.forgetInitialReports()
 
 	status := subscribe(t, h, network.UPSActionRequestCancel, "1.2.3.4", nil)
 	if status != network.StatusSuccess {
@@ -432,6 +450,10 @@ func TestAnUnreachableSubscriberDoesNotFailTheStateChange(t *testing.T) {
 	}
 
 	subscribe(t, h, network.UPSActionSubscribe, "1.2.3.4", upsAttrs(tagRecvAE, "GONE"))
+	if len(reported) != 1 || reported[0] != "GONE" {
+		t.Errorf("OnEventReportError saw %v for the initial state report, want [GONE]", reported)
+	}
+	reported = nil
 
 	if status := changeStepState(t, h, "1.2.3.4", "IN PROGRESS", "9.9.9"); status != network.StatusSuccess {
 		t.Fatalf("state change answered 0x%04X after the subscriber was unreachable; "+
@@ -512,19 +534,23 @@ func TestUPSEventReachesASubscriberOverTheWire(t *testing.T) {
 	}
 	_ = scu.Release(ctx)
 
-	select {
-	case got := <-events:
-		if got.EventTypeID != network.UPSEventStateReport {
-			t.Errorf("event type is %d, want %d", got.EventTypeID, network.UPSEventStateReport)
+	// The subscription is owed the step's current state first (PS3.4
+	// CC.2.4.3), then the change.
+	for _, want := range []string{"SCHEDULED", "IN PROGRESS"} {
+		select {
+		case got := <-events:
+			if got.EventTypeID != network.UPSEventStateReport {
+				t.Errorf("event type is %d, want %d", got.EventTypeID, network.UPSEventStateReport)
+			}
+			if got.AffectedSOPInstance != "1.2.3.4" {
+				t.Errorf("event names step %q, want 1.2.3.4", got.AffectedSOPInstance)
+			}
+			if state := upsValue(got.DataSet, tagStepState); state != want {
+				t.Errorf("event reports state %q, want %s", state, want)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("no N-EVENT-REPORT of %s arrived at the subscriber", want)
 		}
-		if got.AffectedSOPInstance != "1.2.3.4" {
-			t.Errorf("event names step %q, want 1.2.3.4", got.AffectedSOPInstance)
-		}
-		if state := upsValue(got.DataSet, tagStepState); state != "IN PROGRESS" {
-			t.Errorf("event reports state %q, want IN PROGRESS", state)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("no N-EVENT-REPORT arrived at the subscriber")
 	}
 }
 

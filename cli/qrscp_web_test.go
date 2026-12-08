@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/dicomweb"
+	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -247,5 +248,30 @@ func TestWebServiceIsSearchedByTheClient(t *testing.T) {
 	taken := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), webPrefix)
 	if _, _, err := serveWeb(taken, "", webStore(t), nil, nil); err == nil {
 		t.Error("a port in use was taken twice")
+	}
+}
+
+// TestWebCommitsFromTheStore: qrscp -web answers Storage Commitment (PS3.18
+// 13) from the store, as its DIMSE side does: an instance it holds is
+// committed, one it does not is failed with No such object instance.
+func TestWebCommitsFromTheStore(t *testing.T) {
+	url, stop, err := serveWeb("127.0.0.1:0", "", webStore(t), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	client, err := dicomweb.NewClient(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ct = "1.2.840.10008.5.1.4.1.1.2"
+	got, err := client.RequestStorageCommitment(context.Background(), "2.25.42", []network.SOPInstanceReference{
+		{SOPClassUID: ct, SOPInstanceUID: "1.2.3.1.1"}, {SOPClassUID: ct, SOPInstanceUID: "1.2.3.1.2"}})
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if got.Result == nil || len(got.Result.Successful) != 1 || got.Result.Successful[0].SOPInstanceUID != "1.2.3.1.1" ||
+		len(got.Result.Failed) != 1 || got.Result.Failed[0].Reason != network.StorageCommitmentFailureNoSuchObject {
+		t.Errorf("result %+v", got.Result)
 	}
 }

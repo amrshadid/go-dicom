@@ -215,8 +215,15 @@ func (s *Server) routes() *route {
 			{segment: "series", methods: []routeMethod{searchMethod("SearchForSeries", searchTarget{level: levelSeries})}},
 			{segment: "instances", methods: []routeMethod{searchMethod("SearchForInstances", searchTarget{level: levelInstance})}},
 		}}
+	if s.backend == nil {
+		// The workflow services alone: their resources and no others.
+		root.methods, root.children, root.doc = nil, nil, "the base URI"
+	}
 	_, served := s.backend.(NonPatientBackend)
 	for _, category := range npiCategories {
+		if s.backend == nil {
+			break
+		}
 		methods := []routeMethod{storeMethod("Store")}
 		instanceMethods := []routeMethod{storeMethod("Store")}
 		if served {
@@ -227,7 +234,89 @@ func (s *Server) routes() *route {
 		root.children = append(root.children, &route{segment: category.name, doc: "Non-Patient Instance (PS3.18 12)",
 			methods: methods, children: []*route{{segment: "{uid}", methods: instanceMethods}}})
 	}
+	if s.worklist != nil {
+		root.children = append(root.children, worklistRoutes()...)
+	}
+	root.children = append(root.children, s.procedureRoutes()...)
 	return root
+}
+
+// procedureRoutes are the resources of the Storage Commitment (PS3.18
+// Table 13.1.1-1), Modality Scheduled (14.1.1-1) and Performed (15.1.1-1)
+// Procedure Step Services the server answers.
+func (s *Server) procedureRoutes() []*route {
+	dataSetRequest := []string{mediaDICOMJSON, mediaDICOMXML,
+		`multipart/related; type="` + mediaDICOMJSON + `"`, `multipart/related; type="` + mediaDICOMXML + `"`}
+	var routes []*route
+	if s.commitments != nil {
+		routes = append(routes, &route{segment: commitmentSegment, doc: "the Storage Commitment Service (PS3.18 13)",
+			children: []*route{{segment: "{TransactionUID}", methods: []routeMethod{
+				{name: http.MethodPost, id: "Commit", request: dataSetRequest, ok: "200 202", media: dataSetRequest,
+					failed: "400 406 409 413 415 503"},
+				{name: http.MethodGet, id: "CheckCommitResult", ok: "200 202", media: dataSetRequest, failed: "404 406 410 503"},
+			}}}})
+	}
+	if s.msps != nil {
+		target := searchTarget{level: levelScheduledStep}
+		routes = append(routes, &route{segment: mspsSegment, doc: "the Modality Scheduled Procedure Step Service (PS3.18 14)",
+			methods: []routeMethod{{name: http.MethodGet, id: "SearchForScheduledProcedureSteps", params: searchParams(target),
+				ok: "200", media: metadataTypes, failed: "400 406 413 503"}}})
+	}
+	if s.mpps != nil {
+		routes = append(routes, &route{segment: mppsSegment, doc: "the Modality Performed Procedure Step Service (PS3.18 15)",
+			children: []*route{{segment: "{mppsUID}", methods: []routeMethod{
+				{name: http.MethodPost, id: "CreateOrUpdatePerformedProcedureStep", doc: "Create (15.4); Update (15.5) with ?update",
+					params:  []routeParam{{name: "update", style: "query", doc: "an Update of the step (PS3.18 15.5.1.2)"}},
+					request: dataSetRequest, ok: "200 201", failed: "400 404 409 413 415 503"},
+				getMethod("RetrievePerformedProcedureStep", []routeParam{acceptParam, charsetParam,
+					{name: parameterIncludeField, style: "query", repeating: true, options: []string{"all"}, doc: "attributes to return"}},
+					metadataTypes),
+			}}}})
+	}
+	return routes
+}
+
+// worklistRoutes are the resources of the Worklist Service (PS3.18 Table
+// 11.1.1-1) and its notification connection (Table 8.10.4-1a).
+func worklistRoutes() []*route {
+	requester := routeParam{name: "requester", style: "query", doc: "the AE title of the requesting user agent (PS3.18 11.7.1.2)"}
+	workitemRequest := []string{mediaDICOMJSON, `multipart/related; type="` + mediaDICOMXML + `"`}
+	post := func(id, ok, failed string, params ...routeParam) routeMethod {
+		return routeMethod{name: http.MethodPost, id: id, params: params, request: workitemRequest, ok: ok, failed: failed}
+	}
+	searchParams := []routeParam{acceptParam, charsetParam,
+		{name: parameterLimit, style: "query", kind: "xs:int", doc: "maximum number of results"},
+		{name: parameterOffset, style: "query", kind: "xs:int", doc: "results skipped"},
+		{name: parameterIncludeField, style: "query", repeating: true, doc: "attributes to return"},
+		{name: parameterFuzzyMatching, style: "query", kind: "xs:boolean", options: []string{"true", "false"},
+			doc: "answered with literal matching and Warning 299"},
+	}
+	subscriber := &route{segment: "{subscriber}", doc: "a Subscription (PS3.18 11.10)", methods: []routeMethod{
+		{name: http.MethodPost, id: "Subscribe", params: []routeParam{
+			{name: "deletionlock", style: "query", kind: "xs:boolean", options: []string{"true", "false"}},
+			{name: "filter", style: "query", doc: "attribute=value matching keys, comma-separated; the Filtered Worklist only"}},
+			ok: "201", failed: "400 403 404"},
+		{name: http.MethodDelete, id: "Unsubscribe", ok: "200", failed: "400 404"},
+	}, children: []*route{{segment: "suspend", doc: "the Worklist and Filtered Worklist only (PS3.18 11.12)",
+		methods: []routeMethod{{name: http.MethodPost, id: "SuspendGlobalSubscription", ok: "200", failed: "400 404"}}}}}
+	workitem := &route{segment: "{workitem}", doc: "a Workitem (PS3.18 11.5, 11.6)", methods: []routeMethod{
+		getMethod("RetrieveWorkitem", []routeParam{acceptParam, charsetParam}, metadataTypes),
+		post("UpdateWorkitem", "200", "400 404 409 410 413 415"),
+	}, children: []*route{
+		{segment: "state", methods: []routeMethod{{name: http.MethodPut, id: "ChangeWorkitemState", params: []routeParam{requester},
+			request: workitemRequest, ok: "200", failed: "400 404 409 410 413 415"}}},
+		{segment: "cancelrequest", methods: []routeMethod{post("RequestCancellation", "202", "400 404 409 413 415", requester)}},
+		{segment: "subscribers", children: []*route{subscriber}},
+	}}
+	return []*route{
+		{segment: "workitems", doc: "the Worklist Service, UPS-RS (PS3.18 11)", methods: []routeMethod{
+			{name: http.MethodGet, id: "SearchForWorkitems", params: searchParams, ok: "200", media: metadataTypes, failed: "400 406 413"},
+			post("CreateWorkitem", "201", "400 409 413 415"),
+		}, children: []*route{workitem}},
+		{segment: "subscribers", children: []*route{{segment: "{requester}",
+			doc:     "Open Notification Connection: a WebSocket of DICOM JSON event reports (PS3.18 8.10.4)",
+			methods: []routeMethod{{name: http.MethodGet, id: "OpenNotificationConnection", ok: "101", failed: "400 403"}}}}},
+	}
 }
 
 // find is the resource a path names, and the path's segments as they were
