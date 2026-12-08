@@ -270,6 +270,24 @@ func Pynetdicom(t testing.TB) string {
 	return PythonWith(t, "pynetdicom")
 }
 
+// OpenSSL returns the openssl on PATH when it is OpenSSL 3 or later, and
+// skips the test otherwise (fails it where RequireVar is set): the TLS
+// profile checks run its s_client against this library's servers, and
+// macOS's /usr/bin/openssl is LibreSSL, whose options differ.
+func OpenSSL(t testing.TB) string {
+	t.Helper()
+	p, ok := find("", "openssl")
+	if ok {
+		out, _ := exec.Command(p, "version").CombinedOutput()
+		v := string(out)
+		ok = strings.HasPrefix(v, "OpenSSL ") && !strings.HasPrefix(v, "OpenSSL 1.") && !strings.HasPrefix(v, "OpenSSL 0.")
+	}
+	if !ok {
+		missing(t, "OpenSSL 3 is not on PATH")
+	}
+	return p
+}
+
 // FindOpenJPEG returns the path of one OpenJPEG program (opj_compress,
 // opj_decompress, opj_dump) from PATH, and false when it is not there: for a
 // test that checks against OpenJPEG where it is installed and against a

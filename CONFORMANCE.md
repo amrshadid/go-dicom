@@ -630,6 +630,48 @@ combined datetime matching.
   the way the SCP is; its certificate must then allow client authentication.
   Verified against pynetdicom over TLS in both directions. Plain DICOM over TCP is neither authenticated nor encrypted, and
   checking a called AE title is a naming convention rather than authentication.
+- **TLS profiles (PS3.15 Annex B):** `TLSConfig.Profile` (`-tls-profile` on
+  every network command, and the HTTPS of `-web`) keeps the BCP 195 RFC 8996,
+  9325 TLS Secure Transport Connection Profile (B.12,
+  `TLSProfileBCP195RFC8996`) or the Modified one (B.13,
+  `TLSProfileModifiedBCP195RFC8996`). Both: TLS 1.2 and 1.3, 1.3 preferred
+  when the peer offers it, 1.0 and 1.1 refused (RFC 8996); in TLS 1.2 the
+  cipher suites TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+  TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+  TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+  TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+  TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 and
+  TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 only (RFC 9325 4.2; B.13's list); in
+  TLS 1.3 TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and
+  TLS_CHACHA20_POLY1305_SHA256; no renegotiation. B.13 adds ECDHE on
+  P-256, P-384 and P-521 (X25519, of 255 bits, is left out: "the key length
+  shall be 256 bits or more"), and refuses a certificate, its own when the
+  configuration is built and the peer's in the handshake, whose RSA key is
+  under 2048 bits, ECC key under 256 bits, or signature hash MD5 or SHA-1.
+  Key exchange ECDHE; signatures ECDSA, RSASSA PKCS#1 v1.5 and RSASSA-PSS,
+  as crypto/tls negotiates them. Key management: PEM certificate and key
+  files (`CertFile`, `KeyFile`) and a PEM CA file (`CAFile`); a server with
+  `CAFile` requires the client's certificate (mutual authentication, which
+  both profiles have servers support). The default, with no profile,
+  satisfies B.12's version and NULL rules ("Servers and clients shall
+  support TLS 1.2 and may support TLS 1.3"; "shall not use NULL key
+  exchange, cipher, or signature/hash protocols") with crypto/tls's suite
+  list, which also has ECDHE suites with AES-CBC. Ports: the one configured
+  (`SCPConfig.Port`, `-port`); 2762 is the registered dicom-tls port, and
+  the DICOMweb HTTPS port is a separate one (`-web`), as both profiles
+  require. A failed handshake or integrity check drops the connection, and
+  the SCP reports it as `EVTTLSHandshakeFailed` with a `TLSHandshakeError`
+  whose `Check` is the provider reason: `not-tls`, `no-client-certificate`,
+  `unknown-authority`, `certificate-invalid`, `peer-alert`, `protocol` (a
+  version or cipher suite the profile refuses), `connection`. Checked with
+  OpenSSL 3 `s_client` (`-tls1_1` and a CBC suite refused, `-tls1_2` and
+  `-tls1_3` accepted) and DCMTK 3.6.9 `echoscu +pm` and `+pg` against
+  `echoscp -tls-profile modified-bcp195-rfc8996`, our `echoscu` with that
+  profile against DCMTK `storescp +pm`, and DCMTK's retired AES profile
+  (`+pa`) refused. Not offered, as crypto/tls lacks them: the CCM and CCM_8
+  suites B.13 lists as required of a server (TLS 1.2 and TLS 1.3), Camellia
+  and DHE. The retired profiles (B.1, B.3, B.9, B.10, B.11) are not offered.
+  testssl.sh was not run (not installed here).
 
 ### 4.1 DICOMweb
 

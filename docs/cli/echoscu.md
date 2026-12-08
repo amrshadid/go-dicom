@@ -68,7 +68,9 @@ Releasing Association
 roots; without it a private CA's certificate is refused
 (`x509: … certificate is not trusted`). `-tls-cert` and `-tls-key` present a
 client certificate for mutual TLS; `-tls-server-name` verifies a name other
-than the host.
+than the host. `-tls-profile bcp195-rfc8996` or `modified-bcp195-rfc8996`
+keeps to a TLS profile of PS3.15 Annex B (B.12 or B.13; see
+[TLS and security](../guides/tls-and-security.md#profiles)).
 
 > [!CAUTION]
 > `-tls-insecure` skips verifying the server's certificate, so anyone on the

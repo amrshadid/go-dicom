@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -207,12 +205,14 @@ func serveHandler(address string, handler http.Handler, tlsCfg *network.TLSConfi
 	serve := func() error { return server.Serve(listener) }
 	if tlsCfg != nil {
 		scheme = "https"
-		server.TLSConfig, err = webTLS(tlsCfg)
+		// The DIMSE side's configuration, its profile included: the
+		// certificate, and a client certificate from -tls-ca's CAs.
+		server.TLSConfig, err = tlsCfg.ServerConfig()
 		if err != nil {
 			_ = listener.Close()
 			return "", nil, err
 		}
-		serve = func() error { return server.ServeTLS(listener, tlsCfg.CertFile, tlsCfg.KeyFile) }
+		serve = func() error { return server.ServeTLS(listener, "", "") }
 	}
 
 	go func() {
@@ -226,24 +226,4 @@ func serveHandler(address string, handler http.Handler, tlsCfg *network.TLSConfi
 		_ = server.Shutdown(ctx)
 	}
 	return scheme + "://" + listener.Addr().String() + webPrefix, stop, nil
-}
-
-// webTLS is the TLS configuration of the HTTPS side: TLS 1.2 at least, and
-// a client certificate issued by the CA when one is named.
-func webTLS(cfg *network.TLSConfig) (*tls.Config, error) {
-	config := &tls.Config{MinVersion: tls.VersionTLS12}
-	if cfg.CAFile == "" {
-		return config, nil
-	}
-	pem, err := os.ReadFile(cfg.CAFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading -tls-ca: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("-tls-ca %s holds no certificate", cfg.CAFile)
-	}
-	config.ClientCAs = pool
-	config.ClientAuth = tls.RequireAndVerifyClientCert
-	return config, nil
 }

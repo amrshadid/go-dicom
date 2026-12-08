@@ -92,6 +92,11 @@ func classifyHandshake(err error) *TLSHandshakeError {
 	if errors.As(err, &verify) {
 		return &TLSHandshakeError{TLSCheckCertificateInvalid, "the client's certificate did not verify"}
 	}
+	var weak *ProfileCertificateError
+	if errors.As(err, &weak) {
+		return &TLSHandshakeError{TLSCheckCertificateInvalid, "the client's certificate has " + weak.Reason +
+			" by the " + string(weak.Profile) + " profile"}
+	}
 	var alert tls.AlertError
 	if errors.As(err, &alert) {
 		return &TLSHandshakeError{TLSCheckPeerAlert, "the client sent the alert: " + alert.Error()}
