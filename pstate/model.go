@@ -192,9 +192,13 @@ type Shutter struct {
 	// Bitmap is a bitmap shutter, written as an overlay group.
 	Bitmap *Bitmap
 	// Value is the Shutter Presentation Value, the gray the outside is shown
-	// as, 0 to 65535 (0 is black, 65535 white), nil for black.
+	// as, 0 to 65535 (0 is black, 65535 white), nil for black. Every kind
+	// holds it (PS3.3 Table C.11.12-1, Type 1C wherever a shutter is).
 	Value *uint16
-	// CIELab is the color of a color presentation state, nil for none.
+	// CIELab is the color the outside is shown as on a color display, held by
+	// every kind but Grayscale (Table C.11.12-1: Type 1C when the SOP Class is
+	// not Grayscale Softcopy Presentation State), nil for black (L* 0, a* and
+	// b* 0x8080). A Grayscale state refuses it.
 	CIELab *[3]uint16
 }
 
@@ -217,7 +221,9 @@ type DisplayedArea struct {
 	Magnification float64
 }
 
-// Layer is a graphic layer (PS3.3 C.10.7).
+// Layer is a graphic layer (PS3.3 C.10.7). The Recommended Display Grayscale
+// Value and CIELab Value are both Type 3 (Table C.10-7), so either or both are
+// written in a state of any kind.
 type Layer struct {
 	Name        string
 	Order       int

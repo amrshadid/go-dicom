@@ -47,6 +47,11 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
 - **No scaling.** SCALE TO FIT, TRUE SIZE and MAGNIFY are stored and read, and
   the picture is at the image's resolution; scaling to a screen is the
   caller's.
+- **Shutter values.** A Color or Pseudo-Color state with a shutter holds both
+  the gray Shutter Presentation Value and the CIELab value (PS3.3 Table
+  C.11.12-1), each at black when not given; a Grayscale state holds the gray
+  value only and refuses a CIELab one. A layer's gray and CIELab values are
+  both optional in any kind (Table C.10-7).
 - **Text** is drawn in a small built-in font of capitals and digits.
   INTERPOLATED graphics are drawn as polylines and MATRIX units are not drawn.
 - **Checked against** `dciodvfy` and DCMTK `dcmpschk` (the written states are

@@ -24,7 +24,7 @@ var csPattern = regexp.MustCompile(`^[A-Z0-9_ ]{1,16}$`)
 // the others are read-only.
 //
 // The writer is strict about what each IOD allows. A grayscale state has no
-// color (no ICC profile, palette or CIELab value) and always has a
+// color (no ICC profile, palette or CIELab shutter value) and always has a
 // Presentation LUT (IDENTITY if none is given); a color state has no Modality
 // LUT, VOI LUT, Presentation LUT or palette and embeds an ICC profile (sRGB if
 // none is given); a pseudo-color state has a palette and an ICC profile and no
@@ -309,22 +309,9 @@ func (p *PresentationState) check(refs []derive.InstanceRef) error {
 		if p.Shutter != nil && p.Shutter.CIELab != nil {
 			return errors.New("pstate: a grayscale presentation state's shutter has a gray value, not a CIELab color")
 		}
-		for _, l := range p.Layers {
-			if l.CIELab != nil {
-				return fmt.Errorf("pstate: layer %q has a CIELab color in a grayscale presentation state", l.Name)
-			}
-		}
 	case Color:
 		if p.ModalityLUT != nil || len(p.VOIs) > 0 || p.PresentationLUT != nil || p.Palette != nil {
 			return errors.New("pstate: a color presentation state has no Modality LUT, VOI LUT, Presentation LUT or palette (PS3.3 A.33.2)")
-		}
-		if p.Shutter != nil && p.Shutter.Value != nil {
-			return errors.New("pstate: a color presentation state's shutter has a CIELab color, not a gray value")
-		}
-		for _, l := range p.Layers {
-			if l.Gray != nil {
-				return fmt.Errorf("pstate: layer %q has a gray value in a color presentation state", l.Name)
-			}
 		}
 	case PseudoColor:
 		if p.Palette == nil {
@@ -556,16 +543,23 @@ func (w *writer) shutter(ds *dataset.Dataset, s *Shutter, kind Kind) {
 		w.set(ds, tagShutterVertices, dataelem.IS, flat)
 	}
 	w.set(ds, tagShutterShape, dataelem.CS, shapes)
-	switch {
-	case kind == Color && s.CIELab != nil:
-		w.set(ds, tagShutterCIELab, dataelem.US, s.CIELab[:])
-	case kind != Color && s.Value != nil:
-		w.set(ds, tagShutterValue, dataelem.US, *s.Value)
-	case kind == Color:
-		// Type 1C when a shutter is there: black, L* 0 with a* and b* at the middle.
-		w.set(ds, tagShutterCIELab, dataelem.US, []uint16{0, 0x8080, 0x8080})
-	default:
-		w.set(ds, tagShutterValue, dataelem.US, uint16(0))
+	// PS3.3 Table C.11.12-1: Shutter Presentation Value is Type 1C when a shutter
+	// is there, in every presentation state; the Shutter Presentation Color
+	// CIELab Value is Type 1C there too when the SOP Class is not Grayscale
+	// Softcopy Presentation State. A state that is not grayscale holds both: the
+	// gray for a grayscale display, the CIELab for a color one. A missing one is
+	// black (0; L* 0 with a* and b* at the middle, 0x8080).
+	gray := uint16(0)
+	if s.Value != nil {
+		gray = *s.Value
+	}
+	w.set(ds, tagShutterValue, dataelem.US, gray)
+	if kind != Grayscale {
+		lab := [3]uint16{0, 0x8080, 0x8080}
+		if s.CIELab != nil {
+			lab = *s.CIELab
+		}
+		w.set(ds, tagShutterCIELab, dataelem.US, lab[:])
 	}
 }
 

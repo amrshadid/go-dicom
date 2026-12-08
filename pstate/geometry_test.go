@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/pstate"
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // plainState is a state with only a window that shows every stored value of the
@@ -244,11 +246,6 @@ func TestColorAndPseudoColor(t *testing.T) {
 			if strings.Contains(e, "Laterality") && strings.Contains(e, "Type 2C") {
 				continue
 			}
-			// dciodvfy asks for the gray Shutter Presentation Value of a color
-			// state, which has the CIELab value instead (PS3.3 C.7.6.11, upstream-bugs).
-			if name == "color" && strings.Contains(e, "ShutterPresentationValue") {
-				continue
-			}
 			t.Errorf("%s: dciodvfy: %s", name, e)
 		}
 		// A pseudo-color state shown: the palette sets the colors.
@@ -299,4 +296,100 @@ func FuzzRead(f *testing.F) {
 		img := ctImages(t, 2)[1]
 		_, _ = pstate.Render(ps, img, 1, pstate.RenderOptions{})
 	})
+}
+
+// TestShutterValuesOfEveryKind: PS3.3 Table C.11.12-1 makes the Shutter
+// Presentation Value (0018,1622) Type 1C wherever a shutter is, and the Shutter
+// Presentation Color CIELab Value (0018,1624) Type 1C there too unless the SOP
+// Class is Grayscale Softcopy Presentation State. So a Color or Pseudo-Color
+// state holds both, a missing one at its default, and a Grayscale state only
+// the gray value. The elements are looked at directly: dciodvfy asks for the
+// gray value of a Color state but misses the CIELab one of a Pseudo-Color.
+func TestShutterValuesOfEveryKind(t *testing.T) {
+	imgs := ctImages(t, 2)
+	refs, _ := derive.RefsOf(imgs)
+	grey, lab := uint16(0x4000), [3]uint16{0x8000, 0x8100, 0x7f00}
+	ramp := pstate.LUT{FirstMapped: 0, Bits: 16, Data: []uint16{0, 40000, 65535, 65535}}
+	rect := &[4]int{2, 20, 2, 10}
+	kinds := map[string]pstate.Kind{"grayscale": pstate.Grayscale, "color": pstate.Color, "pseudo-color": pstate.PseudoColor}
+	given := map[string]struct {
+		value *uint16
+		lab   *[3]uint16
+	}{"neither": {}, "gray only": {value: &grey}, "CIELab only": {lab: &lab}, "both": {&grey, &lab}}
+	for kname, kind := range kinds {
+		for gname, g := range given {
+			if kind == pstate.Grayscale && g.lab != nil {
+				continue // refused: a grayscale state has no CIELab shutter value
+			}
+			p := &pstate.PresentationState{Kind: kind, Label: "SHUTTER", References: refs,
+				Shutter:        &pstate.Shutter{Rect: rect, Value: g.value, CIELab: g.lab},
+				DisplayedAreas: []pstate.DisplayedArea{{TLHC: [2]int{1, 1}, BRHC: [2]int{columns, rows}, Mode: "SCALE TO FIT"}}}
+			if kind == pstate.PseudoColor {
+				p.Palette = &pstate.Palette{Red: ramp, Green: ramp, Blue: ramp}
+			}
+			ds, err := p.ToDataset(imgs, equipment())
+			if err != nil {
+				t.Errorf("%s with %s: %v", kname, gname, err)
+				continue
+			}
+			wantGray := uint32(0)
+			if g.value != nil {
+				wantGray = uint32(*g.value)
+			}
+			if v, ok := ds.Uint(tag.New(0x0018, 0x1622)); !ok || v != wantGray {
+				t.Errorf("%s with %s: Shutter Presentation Value %v (present %v), want %d", kname, gname, v, ok, wantGray)
+			}
+			labElem := ds.Ints(tag.New(0x0018, 0x1624))
+			if kind == pstate.Grayscale {
+				if len(labElem) != 0 {
+					t.Errorf("%s with %s: a CIELab value %v", kname, gname, labElem)
+				}
+				continue
+			}
+			wantLab := []int{0, 0x8080, 0x8080}
+			if g.lab != nil {
+				wantLab = []int{int(lab[0]), int(lab[1]), int(lab[2])}
+			}
+			if !reflect.DeepEqual(labElem, wantLab) {
+				t.Errorf("%s with %s: Shutter Presentation Color CIELab Value %v, want %v", kname, gname, labElem, wantLab)
+			}
+			back, err := pstate.Read(ds)
+			if err != nil {
+				t.Errorf("%s with %s: %v", kname, gname, err)
+				continue
+			}
+			if back.Shutter == nil || back.Shutter.Value == nil || uint32(*back.Shutter.Value) != wantGray || back.Shutter.CIELab == nil ||
+				!reflect.DeepEqual([]int{int(back.Shutter.CIELab[0]), int(back.Shutter.CIELab[1]), int(back.Shutter.CIELab[2])}, wantLab) {
+				t.Errorf("%s with %s: read back as %+v", kname, gname, back.Shutter)
+			}
+		}
+	}
+	// A grayscale state still refuses a CIELab value.
+	p := &pstate.PresentationState{Kind: pstate.Grayscale, References: refs, Shutter: &pstate.Shutter{Rect: rect, CIELab: &lab}}
+	if _, err := p.ToDataset(imgs, equipment()); err == nil {
+		t.Errorf("a grayscale state with a CIELab shutter value was written")
+	}
+}
+
+// TestLayerColorsOfEveryKind: the Recommended Display Grayscale Value
+// (0070,0066) and CIELab Value (0070,0401) of a graphic layer are both Type 3
+// in Table C.10-7, for any state, so either is written in any kind.
+func TestLayerColorsOfEveryKind(t *testing.T) {
+	imgs := ctImages(t, 2)
+	refs, _ := derive.RefsOf(imgs)
+	grey, lab := uint16(0x9000), [3]uint16{0x7000, 0x8001, 0x8002}
+	for name, kind := range map[string]pstate.Kind{"grayscale": pstate.Grayscale, "color": pstate.Color} {
+		p := &pstate.PresentationState{Kind: kind, Label: "LAYER", References: refs,
+			Layers:         []pstate.Layer{{Name: "L", Order: 1, Gray: &grey, CIELab: &lab}},
+			DisplayedAreas: []pstate.DisplayedArea{{TLHC: [2]int{1, 1}, BRHC: [2]int{columns, rows}, Mode: "SCALE TO FIT"}}}
+		ds, err := p.ToDataset(imgs, equipment())
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		back, err := pstate.Read(ds)
+		if err != nil || len(back.Layers) != 1 || back.Layers[0].Gray == nil || *back.Layers[0].Gray != grey || back.Layers[0].CIELab == nil || *back.Layers[0].CIELab != lab {
+			t.Errorf("%s: layers read back as %+v, %v", name, back, err)
+		}
+	}
 }
