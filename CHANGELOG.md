@@ -406,8 +406,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - network: `UPSNotifiers`, `UPSChannelNotifier`, `UPSSubscriptionLookup`,
   `UPSService.MaxSubscriptionsPerAE`, `CleanAETitle`, `WorklistFunc`,
   `MPPSHandler.FindMPPS`.
-- `scripts/install-dcm4che.sh`; the interop CI job runs every dcm4che test
-  (STOW-RS, MPPS both ways, UPS with events) with a skip counted as a failure.
+- `scripts/install-dcm4che.sh` and `scripts/dcm4chee-arc.sh`; the interop CI
+  job runs every dcm4che test (STOW-RS, MPPS both ways, UPS with events) and
+  the Worklist client against dcm4chee-arc 5.36.0, with a skip counted as a
+  failure.
 
 ### Changed
 - `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose

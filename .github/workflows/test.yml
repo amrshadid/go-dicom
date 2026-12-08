@@ -491,14 +491,23 @@ jobs:
         run: |
           go test ./internal/outsidetools -race -count=1 -v -run 'TestTheOutsideToolsRun|TestTheCommittedManifestParses'
 
+      # dcm4chee-arc 5.36.0, a UPS-RS origin server that is not ours, for the
+      # Worklist client's acceptance run (TestWorklistAgainstDcm4cheeArc). The
+      # script pins its three images by digest and returns once the WORKLIST
+      # AE's UPS-RS service answers, so the test never meets the archive
+      # still deploying.
+      - name: Start dcm4chee-arc
+        run: bash scripts/dcm4chee-arc.sh start >> "$GITHUB_ENV"
+
       # dcm4che against this library: stowrs into the DICOMweb server (JSON,
       # XML, metadata and bulk data), xml2dcm reading its XML, mppsscu into
       # MPPSHandler and mppsscp taking mppsscu's steps, upsscu creating,
-      # reading and subscribing at upsscp and receiving its events. Each
-      # skips without dcm4che, so here a skip is a failure. The dcm4chee-arc
-      # acceptance run (TestWorklistAgainstDcm4cheeArc) needs the archive's
-      # three containers and is left out here.
-      - name: Verify against dcm4che
+      # reading and subscribing at upsscp and receiving its events; and the
+      # Worklist client against dcm4chee-arc: Create, Retrieve, Search,
+      # Subscribe, the notification connection, a claim and its State Report,
+      # Cancel and Unsubscribe. Each skips without its tool or server, so
+      # here a skip is a failure.
+      - name: Verify against dcm4che and dcm4chee-arc
         env:
           GODICOM_REQUIRE_INTEROP: "1"
         run: |
@@ -506,8 +515,16 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           set -o pipefail
-          go test ./dicomweb ./cli -race -count=1 -v -run 'Dcm4che' -skip 'Dcm4cheeArc' 2>&1 | tee dcm4che.log | grep -E "^(--- |ok|FAIL)"
-          ! grep -q -- "--- SKIP" dcm4che.log
+          go test ./dicomweb ./cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log | grep -E "^(--- |ok|FAIL)"
+          if grep -q -- "--- SKIP" dcm4che.log; then
+            echo "::error::a dcm4che or dcm4chee-arc test skipped"
+            exit 1
+          fi
+          grep -q -- "--- PASS: TestWorklistAgainstDcm4cheeArc" dcm4che.log
+
+      - name: Show dcm4chee-arc's log
+        if: failure()
+        run: docker logs --tail 300 godicom-dcm4chee-arc || true
 
       - name: Build CLI
         run: go build -o go-dicom .
