@@ -8,6 +8,7 @@ import (
 	"net/textproto"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
@@ -71,6 +72,41 @@ func FuzzSTOWBody(f *testing.F) {
 				request.Header.Set("Content-Type", `multipart/related; type="application/dicom"; boundary=`+fuzzBoundary)
 				fuzzServeBy(t, server, request)
 			}
+		}
+	})
+}
+
+// FuzzSTOWMetadataBody fuzzes the store service's metadata and bulk data
+// form (PS3.18 10.5.1.4) with bytes as the body of a multipart request of
+// a fixed boundary, typed DICOM JSON and the Native DICOM Model. The parts
+// may be refused; the server must never panic.
+//
+//	go test ./dicomweb/ -run='^$' -fuzz='^FuzzSTOWMetadataBody$' -fuzztime=60s
+func FuzzSTOWMetadataBody(f *testing.F) {
+	gray := make([]byte, 64)
+	frame, _ := compress.EncodeJPEGLS(gray, 8, 8, 1, 8)
+	metadata := `[{"00080016":{"vr":"UI","Value":["1.2.840.10008.5.1.4.1.1.7"]},` +
+		`"00080018":{"vr":"UI","Value":["1.2.3.4"]},"0020000D":{"vr":"UI","Value":["1.2.3"]},` +
+		`"7FE00010":{"vr":"OB","BulkDataURI":"bulk/1"}}]`
+	part := func(media, location string, data []byte) string {
+		header := "--" + fuzzBoundary + "\r\nContent-Type: " + media + "\r\n"
+		if location != "" {
+			header += "Content-Location: " + location + "\r\n"
+		}
+		return header + "\r\n" + string(data) + "\r\n"
+	}
+	f.Add([]byte(part(mediaDICOMJSON, "", []byte(metadata)) + part("image/jls", "bulk/1", frame) + "--" + fuzzBoundary + "--\r\n"))
+	f.Add([]byte(part(mediaDICOMJSON, "", []byte(metadata)) + part("image/png", "bulk/1", []byte("\x89PNG")) + "--" + fuzzBoundary + "--\r\n"))
+	f.Add([]byte(part(mediaDICOMXML, "", []byte(`<NativeDicomModel><DicomAttribute tag="7FE00010" vr="OB"><BulkData uri="b"/></DicomAttribute></NativeDicomModel>`)) +
+		part(mediaOctetStream, "b", []byte{1, 2, 3}) + "--" + fuzzBoundary + "--\r\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			return
+		}
+		for _, kind := range []string{mediaDICOMJSON, mediaDICOMXML} {
+			request := httptest.NewRequest(http.MethodPost, "/studies/1.2.3", bytes.NewReader(data))
+			request.Header.Set("Content-Type", `multipart/related; type="`+kind+`"; boundary=`+fuzzBoundary)
+			fuzzServe(t, request)
 		}
 	})
 }

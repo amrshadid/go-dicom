@@ -174,7 +174,13 @@
 // C.11.2.1.2.2, so every frame of an image is on one scale.
 //
 // Instances are stored as the application/dicom parts of a multipart
-// request, to /studies or into a study. Each is kept or refused on its own,
+// request, or as metadata and bulk data (PS3.18 10.5.1.4: DICOM JSON or the
+// Native DICOM Model, each value held by BulkDataURI in a part whose
+// Content-Location is that URI), to /studies or into a study. Compressed
+// pixel data is kept as it came, its Image Pixel Description read from its
+// first frame when the metadata leaves it out; PNG and GIF are made native
+// pixels; an instance whose bulk data is missing or does not fit is refused
+// (C000H). Each is kept or refused on its own,
 // and the answer lists both: 200 when all were kept, 202 when some were, 409
 // when none was. An instance sent into a study it is not of is refused
 // (A900H). A request is read up to [DefaultMaxStoreBytes] unless

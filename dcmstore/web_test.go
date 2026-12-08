@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/dicomweb"
@@ -367,5 +369,63 @@ func TestWebStoreKeepsTheBytesSent(t *testing.T) {
 		if err != nil || len(found) != 1 {
 			t.Errorf("%s: searching for it found %d, %v", name, len(found), err)
 		}
+	}
+}
+
+// TestWebStoreMetadataAndBulkData: an instance sent as metadata and a JPEG
+// (PS3.18 10.5.1.4) is filed by the store as the server assembled it, in
+// JPEG Baseline with the frame as it came, and decodes.
+func TestWebStoreMetadataAndBulkData(t *testing.T) {
+	store, err := dcmstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webClient(t, store)
+	ctx := context.Background()
+	gray := make([]byte, 32*24)
+	for i := range gray {
+		gray[i] = byte(i)
+	}
+	frame, err := compress.EncodeJPEGBaseline(gray, 32, 24, 1, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := dataset.NewDataset()
+	for _, e := range []struct {
+		at    tag.Tag
+		value string
+	}{
+		{tag.New(0x0008, 0x0016), "1.2.840.10008.5.1.4.1.1.7"},
+		{tag.New(0x0008, 0x0018), "1.2.3.4.5"},
+		{tag.New(0x0020, 0x000D), "1.2.3.4"},
+		{tag.New(0x0020, 0x000E), "1.2.3.4.1"},
+	} {
+		if err := metadata.Add(dataelem.NewDataElement(e.at, dataelem.UI, e.value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pixels := dataelem.NewDataElement(tag.New(0x7FE0, 0x0010), dataelem.OB, []byte{})
+	pixels.BulkDataURI = "bulk/frame"
+	if err := metadata.Add(pixels); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.StoreMetadata(ctx, "", dicomweb.MetadataInstance{Metadata: metadata,
+		Bulk: []dicomweb.BulkPart{{URI: "bulk/frame", MediaType: "image/jpeg", Data: frame}}})
+	if err != nil || len(result.Stored) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	inst, ok := store.Instance("1.2.3.4.5")
+	if !ok {
+		t.Fatal("the instance was not filed")
+	}
+	kept, err := store.Load(ctx, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.TransferSyntaxUID() != compress.JPEGBaseline {
+		t.Errorf("filed in %s", kept.TransferSyntaxUID())
+	}
+	if _, err := kept.PixelArray(); err != nil {
+		t.Errorf("the frame filed does not decode: %v", err)
 	}
 }

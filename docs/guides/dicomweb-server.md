@@ -337,17 +337,28 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 
 ## Limits and gotchas
 
-- **No UPS-RS, no capabilities service.** STOW with metadata and separate
-  bulk data gets 415.
+- **No UPS-RS, no capabilities service.**
+- **STOW with metadata and separate bulk data** (`type="application/dicom+json"`
+  or `"application/dicom+xml"`, PS3.18 10.5.1.4) is held in memory until the
+  request ends, since a multi-frame image's frames are parts that do not say
+  how many follow. Compressed pixel data is kept as it came; its Image Pixel
+  Description, when the metadata leaves it out, is read from the first
+  frame's header (JPEG, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL). PNG and GIF are
+  made native pixels, a transparent pixel black. A video is kept as it came,
+  but its stream is not read, so its metadata must describe it.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with
   dcmstore, about 26 attributes).
 - **A study or series rendered whole gets 501**, as does an instance with no
   Pixel Data, and Float or Double Float images.
-- **STOW failure reasons are A900H and 0110H only.** A900H means the instance
-  is not of the study in the path. 0110H means `Put` failed. A part that is
-  not a DICOM file has no UID, so it shows only in the status.
+- **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
+  instance is not of the study in the path. C000H means its metadata and
+  bulk data could not be made one instance: a value it references was not
+  sent, was sent in a type it cannot be held in, or does not fit the image
+  the metadata describes. 0110H means `Put` failed. A part that is not a
+  DICOM file, or metadata naming no instance, has no UID, so it shows only
+  in the status.
 - **A request past the store bound gets 413.** Instances that arrived whole
   before that point are kept.
 - [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb)

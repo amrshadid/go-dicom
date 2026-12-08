@@ -124,33 +124,44 @@ type Samples struct {
 // pixel is refused: DICOM has no transparency, and flattening it against
 // black would change the picture.
 func FromImages(images []image.Image, sources []*dataset.Dataset, opts Options) (*dataset.Dataset, error) {
+	spec, err := SamplesOfImages(images)
+	if err != nil {
+		return nil, err
+	}
+	return FromSamples(spec, sources, opts)
+}
+
+// SamplesOfImages reads the pixels of images, one frame each, as FromImages
+// does: they must be the same size and kind, and none may have a
+// transparent pixel.
+func SamplesOfImages(images []image.Image) (Samples, error) {
 	if len(images) == 0 {
-		return nil, errors.New("capture: no image")
+		return Samples{}, errors.New("capture: no image")
 	}
 	var spec Samples
 	for i, img := range images {
 		if img == nil {
-			return nil, fmt.Errorf("capture: image %d is nil", i+1)
+			return Samples{}, fmt.Errorf("capture: image %d is nil", i+1)
 		}
 		frame, err := samplesOfImage(img)
 		if err != nil {
 			if len(images) == 1 {
-				return nil, err
+				return Samples{}, err
 			}
-			return nil, fmt.Errorf("capture: image %d: %w", i+1, err)
+			return Samples{}, fmt.Errorf("capture: image %d: %w", i+1, err)
 		}
 		if i == 0 {
 			spec = Samples{Rows: frame.Rows, Columns: frame.Columns, SamplesPerPixel: frame.SamplesPerPixel,
 				BitsAllocated: frame.BitsAllocated, Photometric: frame.Photometric}
 		} else if frame.Rows != spec.Rows || frame.Columns != spec.Columns || frame.SamplesPerPixel != spec.SamplesPerPixel ||
 			frame.BitsAllocated != spec.BitsAllocated {
-			return nil, fmt.Errorf("capture: image %d is %dx%d with %d sample(s) of %d bits, the first is %dx%d with %d of %d; a frame of an object is of one size and kind",
+			return Samples{}, fmt.Errorf("capture: image %d is %dx%d with %d sample(s) of %d bits, the first is %dx%d with %d of %d; a frame of an object is of one size and kind",
 				i+1, frame.Columns, frame.Rows, frame.SamplesPerPixel, frame.BitsAllocated,
 				spec.Columns, spec.Rows, spec.SamplesPerPixel, spec.BitsAllocated)
 		}
 		spec.Frames = append(spec.Frames, frame.Frames[0])
 	}
-	return FromSamples(spec, sources, opts)
+	return spec, nil
 }
 
 // samplesOfImage reads the pixels of one image.

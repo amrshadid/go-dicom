@@ -1,7 +1,6 @@
 package capture
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -96,84 +95,17 @@ type jpegFrame struct {
 	photometric               string
 }
 
-// scanJPEG reads the markers before the first scan: the frame header, and
-// the Adobe segment that says whether three components are RGB.
+// scanJPEG reads what a JPEG's headers say of the image, as
+// compress.DescribeFrame reads them, and refuses one that is not baseline.
 func scanJPEG(data []byte) (jpegFrame, error) {
-	var frame jpegFrame
-	if len(data) < 2 || data[0] != 0xFF || data[1] != 0xD8 {
-		return frame, errors.New("not a JPEG: it does not begin with FFD8")
+	d, err := compress.DescribeFrame(data)
+	switch {
+	case err != nil:
+		return jpegFrame{}, err
+	case d.TransferSyntax != compress.JPEGBaseline:
+		return jpegFrame{}, fmt.Errorf("a JPEG of transfer syntax %s; JPEG Baseline holds a baseline JPEG, so save it as one or as a PNG", d.TransferSyntax)
+	case d.Components != 1 && d.Components != 3:
+		return jpegFrame{}, fmt.Errorf("a JPEG of %d components; a picture is gray or three-component color", d.Components)
 	}
-	adobeTransform := -1
-	sampling := []byte{}
-	ids := []byte{}
-	for at := 2; at+4 <= len(data); {
-		if data[at] != 0xFF {
-			return frame, fmt.Errorf("not a JPEG marker at byte %d", at)
-		}
-		marker := data[at+1]
-		if marker == 0xFF { // fill byte
-			at++
-			continue
-		}
-		length := int(binary.BigEndian.Uint16(data[at+2:]))
-		if length < 2 || at+2+length > len(data) {
-			return frame, fmt.Errorf("a marker segment at byte %d runs past the end", at)
-		}
-		segment := data[at+4 : at+2+length]
-		switch {
-		case marker == 0xEE && len(segment) >= 12 && string(segment[:5]) == "Adobe":
-			adobeTransform = int(segment[11])
-		case marker == 0xC0:
-			if len(segment) < 6 || segment[0] != 8 {
-				return frame, errors.New("a baseline JPEG has 8-bit samples, and this one does not")
-			}
-			frame.height = int(binary.BigEndian.Uint16(segment[1:]))
-			frame.width = int(binary.BigEndian.Uint16(segment[3:]))
-			frame.components = int(segment[5])
-			for c := 0; c < frame.components && 6+3*c+2 < len(segment); c++ {
-				ids = append(ids, segment[6+3*c])
-				sampling = append(sampling, segment[6+3*c+1])
-			}
-		case marker >= 0xC1 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC:
-			kind := map[byte]string{0xC1: "extended sequential", 0xC2: "progressive", 0xC3: "lossless"}[marker]
-			if kind == "" {
-				kind = "arithmetic or hierarchical"
-			}
-			return frame, fmt.Errorf("a %s JPEG (SOF%d); JPEG Baseline holds a baseline JPEG, so save it as one or as a PNG", kind, marker-0xC0)
-		case marker == 0xDA:
-			if frame.components == 0 {
-				return frame, errors.New("the JPEG has no frame header before its scan")
-			}
-			if frame.width == 0 || frame.height == 0 {
-				return frame, errors.New("the JPEG gives its height in a DNL marker, which is not read here")
-			}
-			switch frame.components {
-			case 1:
-				frame.photometric = "MONOCHROME2"
-			case 3:
-				frame.photometric = jpegColor(adobeTransform, ids, sampling)
-			default:
-				return frame, fmt.Errorf("a JPEG of %d components; a picture is gray or three-component color", frame.components)
-			}
-			return frame, nil
-		}
-		at += 2 + length
-	}
-	return frame, errors.New("the JPEG has no scan")
-}
-
-// jpegColor names three components as PS3.5 8.2.1 has JPEG Baseline describe
-// them: RGB when the Adobe segment says no transform was applied, or the
-// components are named R, G and B; otherwise YCbCr, which is YBR_FULL_422
-// when the chroma is subsampled and YBR_FULL when it is not.
-func jpegColor(adobeTransform int, ids, sampling []byte) string {
-	if adobeTransform == 0 || string(ids) == "RGB" {
-		return "RGB"
-	}
-	for _, hv := range sampling {
-		if hv != sampling[0] {
-			return "YBR_FULL_422"
-		}
-	}
-	return "YBR_FULL"
+	return jpegFrame{width: d.Columns, height: d.Rows, components: d.Components, photometric: d.Photometric}, nil
 }
