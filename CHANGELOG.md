@@ -355,6 +355,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DICOMweb.** The Non-Patient Instance service; `application/dicom+xml`
   for search, metadata, store and NPI; Accept headers ranked by q (q=0
   excluded), each instance sent in the first form it fits.
+- **DICOMweb STOW-RS streaming and metadata.** `dicomweb.StreamBackend`,
+  `WithMaxHeaderBytes` and `DefaultMaxHeaderBytes`: over a streaming backend
+  each STOW-RS part is read only as far as its identifying UIDs, refused
+  there if it belongs to another study (A900H), and handed on byte for byte
+  as it arrives; `dcmstore.Store.PutStream` spools it to disk. STOW-RS with
+  metadata and separate bulk data (PS3.18 10.5.1.4), JSON or XML, server and
+  client (`Client.StoreMetadata`, `MetadataInstance`, `BulkPart`): compressed
+  frames kept as they came, a missing Image Pixel Description read from the
+  first frame, PNG and GIF made native pixels, C000H for missing or
+  mismatched bulk data. What the server coerces or corrects is kept in an
+  Original Attributes Sequence item (PS3.3 C.12.1.1.9); pixel data in a lossy
+  syntax gets Lossy Image Compression 01 and its method. Checked against
+  dcm4che `stowrs`.
+- `uid.TransferSyntaxFacts.LossyMethod`, the Lossy Image Compression Method
+  of PS3.3 C.7.6.1.1.5.1 for every syntax that may be lossy, from one table;
+  `compress.DescribeFrame` and `FrameDescription`; `jpeg2000.Codestream`
+  `Part2`, `HighThroughput`, `Irreversible` and `jpeg2000.BareCodestream`;
+  `capture.SamplesOfImages`.
+- Streaming twins of the buffered DICOMweb client calls:
+  `RetrieveMetadataEach`, `RetrieveFramesStream`, `RetrieveBulkDataStream`,
+  `RetrieveRenderedStream` and `StoreDatasetsStream`.
+- **WADO-URI** (PS3.18 9), server and client (`ParseWADOURI`,
+  `WADOURIRequest`, `Client.RetrieveWADOURI`, `Server.WADOURI`; `qrscp -web`
+  at `/wado`). **Retrieve Capabilities** (PS3.18 8.9): OPTIONS answers a WADL
+  description (Annex H) or its JSON form (Annex G); `Client.Capabilities`,
+  `ParseCapabilities`.
+- **Query/Retrieve View** (PS3.4 C.4.1.2.2.2): `dcmstore` agrees to Enhanced
+  Multi-Frame Image Conversion and answers a CLASSIC or ENHANCED request from
+  each patient's view, made from headers, pixels made only when sent, bounded
+  by `Store.SetViewLimits` (`DefaultViewInstances` 2000,
+  `DefaultViewCacheBytes` 256 MiB; past them A700 for C-FIND, A701 for C-MOVE
+  and C-GET). `QueryOptions.View`; `multiframe.Options.WithoutPixelData`;
+  `multiframe.ApplyView` updates the instances that refer to a converted one
+  (PS3.4 C.3.5). `findscu`, `movescu` and `getscu -view classic|enhanced`.
+- **Workflow over DICOMweb.** UPS-RS (PS3.18 11): `dicomweb.Worklist` over a
+  `network.UPSService`, with the WebSocket notification connection (8.10;
+  RFC 6455, checked with the Autobahn test suite, 0 failures); Storage
+  Commitment (13) over a `network.StorageCommitmentProvider`; Modality
+  Scheduled (14) and Performed (15) Procedure Steps. Client calls for every
+  transaction, including `OpenEventChannel` and `OpenEventChannelAt`.
+  Commands: `upsscp`, `upsscu -web`, `wlmscp -web`, Storage Commitment on
+  `qrscp -web`. Checked against pynetdicom, Python `websockets` and
+  dcm4chee-arc 5.36.0.
+- **TLS profiles** of PS3.15 Annex B: B.12 (BCP 195) and B.13 (Modified BCP
+  195, without the CCM, Camellia and DHE suites crypto/tls lacks):
+  `TLSConfig.Profile`, `-tls-profile` on every network command and on `-web`.
+- **UPS SCP Status Change** events (PS3.4 CC.2.4.3): `UPSService.ReportSCPStatus`;
+  `upsscp` sends RESTARTED at start and GOING DOWN at stop.
+- network: `UPSNotifiers`, `UPSChannelNotifier`, `UPSSubscriptionLookup`,
+  `UPSService.MaxSubscriptionsPerAE`, `CleanAETitle`, `WorklistFunc`,
+  `MPPSHandler.FindMPPS`.
+- `scripts/install-dcm4che.sh`; the interop CI job runs every dcm4che test
+  (STOW-RS, MPPS both ways, UPS with events) with a skip counted as a failure.
 
 ### Changed
 - `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose
@@ -609,6 +662,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An SCP accepts the retired storage SOP classes by default.
 - `dcmstore` refuses a C-MOVE or C-GET at a level the information model
   lacks with A900, and checks the model per SOP class.
+- A STOW-RS request whose type is DICOM JSON, DICOM XML, octet-stream or a
+  compressed bulk type is stored instead of answered 415.
+- Every DICOMweb 405 Allow header comes from the table of served resources
+  and includes OPTIONS; GET on a Non-Patient category without a
+  `NonPatientBackend` answers 405, not 404.
+- `qrscp`/`dcmstore` agree to Enhanced Multi-Frame Image Conversion.
+- The UPS service sends the events PS3.4 CC.2.4.3 requires: initial State
+  Reports on subscribe, a State Report and UPS Assigned on create, and a
+  State Report, Assigned and Progress on an N-SET that changes them; Cancel
+  Requested names the Requesting AE. A subscriber now receives these reports.
+  A subscription past 1024 held by one AE is refused 0213H.
+- Every UPS DIMSE-N request names the UPS Push SOP Class (PS3.4 CC.2), and
+  the association on which an SCP sends UPS events proposes the UPS Event SOP
+  Class alone with role selection for the SCP role (PS3.7 D.3.3.4); `upsscp`
+  accepts the UPS Event SOP Class.
+- `capture.FromJPEG` names the transfer syntax of a JPEG it refuses; a
+  `StreamPart`'s Data fails when read after its function returned.
 
 ### Fixed
 - Encapsulating Pixel Data no longer writes into the caller's memory:
@@ -766,6 +836,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Code Value as PS3.3 8.8 says, and counts the 16 characters of a Code Value
   as characters, not bytes.
 - The SR reader no longer panics on a short Instance Creation Time.
+- `multiframe`: a converted instance's Contributing Equipment item has the
+  Purpose of Reference PS3.4 C.3.5 names, (109106, DCM, "Enhanced
+  Multi-frame Conversion Equipment"), and its Contribution Descriptions, not
+  (109103) "Modifying Equipment".
+- A UPS event receiver that holds to roles (dcm4che) refused every context of
+  an SCP's event association, which carried no role selection.
+- A data race between `serve` setting `SCPConfig.Events` and a UPS event, a
+  deferred storage commitment result or a C-MOVE sub-operation reading it.
 
 ## [1.12.1] - 2026-12-04
 
