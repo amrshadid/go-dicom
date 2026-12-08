@@ -51,6 +51,7 @@ Starting DICOM Query/Retrieve SCP
   Services:  Verification, Storage, Query/Retrieve, Storage Commitment
   SOP Classes: 203
   DICOMweb:  http://127.0.0.1:8080/dicom-web
+  WADO-URI:  http://127.0.0.1:8080/wado
 Listening for associations... (Ctrl+C to stop)
 ```
 
@@ -96,6 +97,7 @@ DICOMWEB_TOKEN=s3cret go-dicom qrscp -port 11112 -output archive -move-dest DEST
 ```
 …
   DICOMweb:  http://127.0.0.1:8080/dicom-web (bearer token required)
+  WADO-URI:  http://127.0.0.1:8080/wado (bearer token required)
 ```
 
 A request without the token is answered 401. `-web 8080` (a port alone)

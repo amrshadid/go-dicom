@@ -101,6 +101,10 @@ goroutines when its `Backend` is. Every response carries
 | `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
 | `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), XML, or the file as `application/dicom`; 404 for an instance of another category |
 | `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
+| `GET /?requestType=WADO&studyUID=…&seriesUID=…&objectUID=…` | WADO-URI (PS3.18 9) | the instance as `application/dicom` (Explicit VR Little Endian unless `transferSyntax` names another; `anonymize=yes` de-identified), or rendered: `image/jpeg` (default), `image/png` or `image/gif` of an image, an animated GIF of several frames, `text/html` or `text/plain` of a report, an encapsulated document as itself |
+
+`Server.WADOURI()` answers the URI service at a path of its own, as
+`qrscp -web` does at `/wado`: `mux.Handle("/wado", server.WADOURI())`.
 
 `{npi-name}` is `color-palettes`, `defined-procedure-protocols`,
 `hanging-protocols`, `implant-templates`, `inventories` or

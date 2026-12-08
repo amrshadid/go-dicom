@@ -41,6 +41,11 @@ func acceptList(r *http.Request) []acceptEntry {
 	if parameter := r.URL.Query().Get(parameterAccept); parameter != "" {
 		accept = parameter
 	}
+	return parseAccept(accept)
+}
+
+// parseAccept is acceptList over the text of a list of media ranges.
+func parseAccept(accept string) []acceptEntry {
 	var list []acceptEntry
 	for _, entry := range strings.Split(accept, ",") {
 		if strings.TrimSpace(entry) == "" {

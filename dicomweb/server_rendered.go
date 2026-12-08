@@ -526,40 +526,7 @@ type FrameReader interface {
 // module does not decode (a JPEG XL frame using a feature compress/jpegxl does not decode) is refused with one of
 // status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
-	if n < 1 {
-		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
-	}
-	ds, err := aloneOf(attrs, frames, n)
-	if err != nil {
-		return nil, err
-	}
-	// With no window asked for and none in the image, the VOI LUT stage is
-	// the identity (PS3.3 C.11.2.1.2.2), and the picture spans the range the
-	// stored bits can hold. The data set holds this frame alone, so the
-	// range of its values would be this frame's, and each frame of an image
-	// would be stretched to its own: the same gray a different value in each.
-	options := &dataset.RenderOptions{Window: want.window, StoredRange: true, ColorSpace: want.colorSpace}
-	if want.colorSpace != "" {
-		options.ICCProfile = profile
-	}
-	img, err := ds.RenderFrame(0, options)
-	var profileErr *dataset.ICCProfileError
-	if errors.As(err, &profileErr) {
-		refused := refuse(http.StatusBadRequest,
-			"iccprofile=%s asks for the picture converted from the instance's ICC profile, which this server cannot apply: %s",
-			want.colorSpace, profileErr.Reason)
-		refused.cause = err
-		return nil, refused
-	}
-	if errors.Is(err, dataset.ErrUndecodedSyntax) {
-		// The frame is there and whole; this module only cannot decode
-		// its syntax, so no picture of it can be made in any media type
-		// the request may ask for (PS3.18 8.3.5.1).
-		refused := refuse(http.StatusNotAcceptable,
-			"frame %d is held in a transfer syntax this server does not decode, so it cannot be rendered", n)
-		refused.cause = err
-		return nil, refused
-	}
+	img, err := renderAlone(attrs, frames, n, want.window, want.colorSpace, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -627,6 +594,50 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// renderAlone draws frame n, counted from 1, at its own size, through
+// Dataset.RenderFrame with the window given (nil for the image's own), and
+// converted into colorSpace from profile when one is named. A frame number
+// below 1, and a profile that cannot be applied, are refused with 400; a
+// frame in a syntax this module does not decode with 406.
+func renderAlone(attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
+	colorSpace dataset.RenderColorSpace, profile []byte) (raster.Image, error) {
+	if n < 1 {
+		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
+	}
+	ds, err := aloneOf(attrs, frames, n)
+	if err != nil {
+		return nil, err
+	}
+	// With no window asked for and none in the image, the VOI LUT stage is
+	// the identity (PS3.3 C.11.2.1.2.2), and the picture spans the range the
+	// stored bits can hold. The data set holds this frame alone, so the
+	// range of its values would be this frame's, and each frame of an image
+	// would be stretched to its own: the same gray a different value in each.
+	options := &dataset.RenderOptions{Window: window, StoredRange: true, ColorSpace: colorSpace}
+	if colorSpace != "" {
+		options.ICCProfile = profile
+	}
+	img, err := ds.RenderFrame(0, options)
+	var profileErr *dataset.ICCProfileError
+	if errors.As(err, &profileErr) {
+		refused := refuse(http.StatusBadRequest,
+			"iccprofile=%s asks for the picture converted from the instance's ICC profile, which this server cannot apply: %s",
+			colorSpace, profileErr.Reason)
+		refused.cause = err
+		return nil, refused
+	}
+	if errors.Is(err, dataset.ErrUndecodedSyntax) {
+		// The frame is there and whole; this module only cannot decode
+		// its syntax, so no picture of it can be made in any media type
+		// the request may ask for (PS3.18 8.3.5.1).
+		refused := refuse(http.StatusNotAcceptable,
+			"frame %d is held in a transfer syntax this server does not decode, so it cannot be rendered", n)
+		refused.cause = err
+		return nil, refused
+	}
+	return img, err
 }
 
 // iccProfileOf reads an instance's ICC profile (Dataset.ICCProfile): its

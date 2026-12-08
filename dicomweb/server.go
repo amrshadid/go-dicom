@@ -84,6 +84,11 @@ type Backend interface {
 //	POST /{npi-name}
 //	POST /{npi-name}/{uid}
 //
+// and the URI service, WADO-URI (PS3.18 9), on its base URI; WADOURI
+// serves it at a path of its own:
+//
+//	GET /?requestType=WADO&studyUID={study}&seriesUID={series}&objectUID={instance}
+//
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
 //
@@ -158,6 +163,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	// The URI service is the base URI with requestType (PS3.18 9.1.1).
+	if len(pathSegments(r.URL.Path)) == 0 && r.URL.Query().Has("requestType") {
+		s.wadoURI(w, r)
+		return
+	}
 	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
 		if err != nil {
 			s.fail(w, err)

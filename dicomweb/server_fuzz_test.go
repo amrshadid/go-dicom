@@ -134,3 +134,30 @@ func FuzzQIDOQuery(f *testing.F) {
 		fuzzServe(t, request)
 	})
 }
+
+// FuzzWADOURIQuery fuzzes the URI service (PS3.18 9) with any query on the
+// base URI, over an archive holding a multi-frame image whose UIDs the
+// seeds name. The request may be refused; the server must never panic.
+//
+//	go test ./dicomweb/ -run='^$' -fuzz='^FuzzWADOURIQuery$' -fuzztime=60s
+func FuzzWADOURIQuery(f *testing.F) {
+	held := "requestType=WADO&studyUID=1.2.3.100&seriesUID=1.2.3.9&objectUID=1.2.3.60"
+	f.Add(held)
+	f.Add(held + "&contentType=application/dicom&transferSyntax=1.2.840.10008.1.2.4.80&anonymize=yes")
+	f.Add(held + "&contentType=image/png&frameNumber=2&rows=5&columns=3&region=0.1,0.2,0.9,1&windowCenter=40&windowWidth=400")
+	f.Add(held + "&contentType=image/gif,image/*;q=0.5&annotation=patient,x&imageQuality=1")
+	f.Add(held + "&presentationSeriesUID=1.2.3.9&presentationUID=1.2.3.60&charset=utf-8")
+	f.Add("requestType=WADO&%zz=%&&==&region=,,,&rows=99999999999999999999")
+	var server *Server
+	f.Fuzz(func(t *testing.T, query string) {
+		if len(query) > 1<<16 {
+			return
+		}
+		if server == nil {
+			server = NewServer(holding(t, multiFrame(t, "1.2.3.60", 3, 8, 8)))
+		}
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.URL.RawQuery = query
+		fuzzServeBy(t, server, request)
+	})
+}

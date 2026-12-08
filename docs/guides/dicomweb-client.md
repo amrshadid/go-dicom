@@ -229,6 +229,27 @@ picture is a
 [`MediaPart`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#MediaPart)
 with its bytes and media type.
 
+## WADO-URI
+
+```go
+body, media, err := client.RetrieveWADOURI(ctx, "https://pacs.example/wado", dicomweb.WADOURIRequest{
+	StudyUID: study, SeriesUID: series, ObjectUID: instance,
+	ContentType: "image/png", Rows: 256,
+})
+if err != nil {
+	return err
+}
+defer body.Close()
+```
+
+[`RetrieveWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveWADOURI)
+sends a URI service request (PS3.18 9) to the address given, or to the
+client's base URL when it is empty, and returns the body to read as it
+arrives with its media type. `ContentType: "application/dicom"` asks for the
+instance (with `TransferSyntax` and `Anonymize`); a rendered type for a
+picture or a report, with `FrameNumber`, `Rows`, `Columns`, `Region`,
+`WindowCenter`/`WindowWidth`, `ImageQuality` or a presentation state.
+
 ## Storing (STOW-RS)
 
 ```go
