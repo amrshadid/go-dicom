@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/anonymize"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -100,7 +101,7 @@ func TestAnonymizeKeyedUIDsAcrossProcesses(t *testing.T) {
 		}
 	}
 
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		return
 	}

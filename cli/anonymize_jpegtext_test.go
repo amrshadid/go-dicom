@@ -11,6 +11,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -45,7 +46,7 @@ func searchedSyntax(uid string) bool {
 // corpus, and that -keep-jpeg-text leaves them as they were. The files are
 // pydicom's: the JPEG 2000 ones carry the comment their encoder wrote.
 func TestAnonymizeRemovesJPEGTextByDefault(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

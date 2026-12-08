@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // From an image to a picture that can be handed on took anonymize, then
@@ -134,7 +136,7 @@ func TestShareFormatIsTheExtension(t *testing.T) {
 // TestShareACompressedUltrasound: redaction decompresses first, so the
 // images that most need it can be shared.
 func TestShareACompressedUltrasound(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

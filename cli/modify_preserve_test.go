@@ -3,12 +3,12 @@ package cli
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -32,7 +32,7 @@ func flatten(elements []*filereader.DataElementValue, prefix string, out map[str
 // declared, its sequences and items in their length forms, a UN still UN.
 // modify re-declared ISO_IR 192 and rewrote every sequence's length.
 func TestModifyChangesOnlyWhatItEdits(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -82,7 +82,7 @@ func TestModifyChangesOnlyWhatItEdits(t *testing.T) {
 // not replace as it was read, so a Latin-1 file stays Latin-1 and its
 // untouched sequences keep their length forms.
 func TestAnonymizeKeepsTheDeclaredCharacterSet(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

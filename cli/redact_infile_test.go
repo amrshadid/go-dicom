@@ -9,6 +9,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/anonymize"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // redactions are what -redact is given in the tests below: two regions, one
@@ -31,7 +32,7 @@ var redactions = map[string]redaction{
 // and a file that one way refuses the other refuses for the same reason.
 // Without the corpus (GODICOM_PYDICOM_DATA) it is skipped.
 func TestAnonymizeRedactingWithPixelsLeftInTheFileWritesTheSameFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -91,7 +92,7 @@ func TestAnonymizeRedactingWithPixelsLeftInTheFileWritesTheSameFile(t *testing.T
 // given, with a detector, and with both. Where one way refuses, so does the
 // other. Without the corpus (GODICOM_PYDICOM_DATA) it is skipped.
 func TestShareRedactingWithPixelsLeftInTheFileWritesTheSamePicture(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

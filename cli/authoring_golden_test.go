@@ -15,6 +15,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -351,7 +352,7 @@ func TestGoldenSROutput(t *testing.T) {
 	rich := filepath.Join(dir, "rich.dcm")
 	writeRichReport(t, rich)
 	cases := map[string]string{"generated": generated, "rich": rich}
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		for _, name := range []string{"test-SR.dcm", "reportsi.dcm", "reportsi_with_empty_number_tags.dcm"} {
 			path := filepath.Join(corpus, name)
 			if _, err := os.Stat(path); err == nil {

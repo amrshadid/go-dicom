@@ -34,13 +34,14 @@ func (h *recordingUPS) HandleNGet(ctx context.Context, req *network.NGetRequest)
 }
 
 // upsScheduled is a store holding one SCHEDULED step.
-func upsScheduled(uid string) *upsMemory {
+func upsScheduled(uid string) *network.UPSMemoryStore {
 	attrs := dataset.NewDataset()
 	_ = attrs.Add(dataelem.NewDataElement(tag.New(0x0074, 0x1000), dataelem.CS, []byte("SCHEDULED ")))
 	_ = attrs.Add(dataelem.NewDataElement(tag.New(0x0010, 0x0020), dataelem.LO, []byte("P1")))
-	return &upsMemory{steps: map[string]*network.UPSStep{
-		uid: {SOPInstanceUID: uid, State: network.UPSScheduled, Attributes: attrs},
-	}}
+	store := network.NewUPSMemoryStore()
+	_ = store.CreateUPS(context.Background(),
+		&network.UPSStep{SOPInstanceUID: uid, State: network.UPSScheduled, Attributes: attrs})
+	return store
 }
 
 // TestUPSSCUGetsTheAttributesAsked: -attrs sends an Attribute Identifier

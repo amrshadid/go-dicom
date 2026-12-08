@@ -13,6 +13,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -407,7 +408,7 @@ func TestDiffExitStatusOfTheBinary(t *testing.T) {
 // VR encoding differs in the transfer syntax and in nothing else, pixel data
 // included, where a compared byte for byte it would differ in every pixel.
 func TestDiffCorpusCopiesInOtherTransferSyntaxes(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -435,7 +436,7 @@ func TestDiffCorpusCopiesInOtherTransferSyntaxes(t *testing.T) {
 // were transposed and every pixel differed (#426). A sample that does differ
 // is still found, at its own byte.
 func TestDiffBigEndianPixelDataIsSwappedAtTheSampleWidth(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -466,7 +467,7 @@ func TestDiffBigEndianPixelDataIsSwappedAtTheSampleWidth(t *testing.T) {
 // A file against its anonymized copy: what the profile changes is what is
 // reported, the file meta group included, and what it keeps is not.
 func TestDiffACorpusFileAgainstItsAnonymizedCopy(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -505,7 +506,7 @@ func TestDiffACorpusFileAgainstItsAnonymizedCopy(t *testing.T) {
 // A file that could only be partly read is compared as far as it went and
 // says so, rather than reporting "no difference" for what was never read.
 func TestDiffSaysWhenAFileWasOnlyPartlyRead(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

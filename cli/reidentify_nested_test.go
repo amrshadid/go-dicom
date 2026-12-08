@@ -10,6 +10,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -100,7 +101,7 @@ func TestEncryptForWithPixelDataInASequence(t *testing.T) {
 	writeDeidInstance(t, generated, "1.2.826.0.1.3680043.10.511.16.20")
 	withIcon(t, generated, generated, pixels)
 	inputs := map[string][]byte{generated: pixels}
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		ct := filepath.Join(dir, "CT_small_icon.dcm")
 		withIcon(t, filepath.Join(corpus, "CT_small.dcm"), ct, pixels)
 		inputs[ct] = pixels
