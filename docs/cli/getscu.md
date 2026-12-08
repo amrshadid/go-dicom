@@ -76,6 +76,17 @@ instance holding them (PS3.4 Annex Y), with a new SOP Instance UID.
 `without-bulk-data` gets the instances without their Pixel Data and other
 bulk data (Annex Z).
 
+### The Classic or Enhanced view
+
+```bash
+go-dicom getscu -aec QRSCP -view enhanced -study 1.2.3.4 -output retrieved pacs:11112
+```
+
+`-view` is that of [findscu](findscu.md#the-classic-or-enhanced-view): the
+instances as the archive's Classic or Enhanced view presents them (PS3.4
+C.4.3.2.2.2). With `-view enhanced` getscu also proposes the Legacy Converted
+Enhanced CT, MR and PET classes, which that view sends.
+
 ### Nothing matched
 
 ```bash

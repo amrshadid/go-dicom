@@ -146,3 +146,30 @@ func FuzzExtractFrames(f *testing.F) {
 		_, _ = out.GetPixelDataInfo()
 	})
 }
+
+// FuzzApplyView fuzzes a view (PS3.4 C.3.5) of two Classic images and a
+// third instance read from bytes, which may refer to them in any way, with
+// any Referenced Frame Number: the view converts the images and updates
+// the third. It may refuse; it must never panic.
+//
+//	go test ./multiframe/ -run='^$' -fuzz='^FuzzApplyView$' -fuzztime=60s
+func FuzzApplyView(f *testing.F) {
+	a, b := ctImage(f, 1, 0), ctImage(f, 2, 2.5)
+	refs := map[string]string{get(b, 0x0008, 0x0018): get(b, 0x0008, 0x0016)}
+	f.Add(fuzzFile(f, presentationState(f, "1.2.3.9", get(a, 0x0020, 0x000E), refs, nil)), true)
+	f.Add(fuzzFile(f, presentationState(f, "1.2.3.9", get(a, 0x0020, 0x000E), refs,
+		map[string]string{get(b, 0x0008, 0x0018): `1\7\-2\x`})), false)
+	f.Add([]byte{}, true)
+
+	f.Fuzz(func(t *testing.T, data []byte, back bool) {
+		other, ok := fuzzDataset(data)
+		if !ok {
+			return
+		}
+		res, err := multiframe.ApplyView([]*dataset.Dataset{a, b, other}, multiframe.EnhancedView, multiframe.Options{})
+		if err != nil || !back {
+			return
+		}
+		_, _ = multiframe.ApplyView(res.Instances, multiframe.ClassicView, multiframe.Options{})
+	})
+}

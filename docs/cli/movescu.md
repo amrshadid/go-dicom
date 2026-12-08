@@ -80,6 +80,15 @@ go-dicom movescu -aec QRSCP -dest DEST -model composite-instance-root -instance 
 [getscu](getscu.md#another-model-or-some-frames), for the models with a
 C-MOVE: all of getscu's but `without-bulk-data`, which has C-GET alone.
 
+### The Classic or Enhanced view
+
+```bash
+go-dicom movescu -aec QRSCP -dest DEST -view classic -study 1.2.3.4 pacs:11112
+```
+
+`-view` is that of [findscu](findscu.md#the-classic-or-enhanced-view)
+(PS3.4 C.4.2.2.2.2). The destination must accept the classes the view sends.
+
 ### A query that matches nothing
 
 ```

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -90,6 +91,12 @@ type Store struct {
 	journal sync.Mutex
 	seq     uint64
 	records int
+
+	// generation counts the changes to the index, and views keeps the
+	// Query/Retrieve Views made of it (view.go) for the generation they
+	// were made from.
+	generation atomic.Uint64
+	views      viewCache
 }
 
 // lockUID locks the writers of one SOP Instance UID and returns the unlock.
@@ -228,6 +235,7 @@ func (s *Store) put(sopClassUID, sopInstanceUID, syntax string, ds *dataset.Data
 	s.mu.Lock()
 	previous := s.instances[sopInstanceUID]
 	s.instances[sopInstanceUID] = inst
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Stored again under another study or series, the instance has a new path.
@@ -359,6 +367,7 @@ func (s *Store) remove(sopInstanceUID string) error {
 	}
 	s.mu.Lock()
 	delete(s.instances, sopInstanceUID)
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if _, err := s.appendJournal(journalRecord{Seq: seq, Op: recordRemove, UID: sopInstanceUID, Path: inst.Path}, false); err != nil {
@@ -434,6 +443,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 	count := len(rebuilt)
 	s.mu.Lock()
 	s.instances = rebuilt
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if skipped > 0 {
@@ -550,6 +560,7 @@ func (s *Store) loadIndex() error {
 
 	s.mu.Lock()
 	s.instances = loaded
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Written as 4 before anything is journaled, so that a version reading 3

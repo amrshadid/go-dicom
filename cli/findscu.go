@@ -36,6 +36,8 @@ type FindSCUCommand struct {
 	modality   string
 	date       string
 	stationAET string
+
+	view viewFlag
 }
 
 // queryKeys collects repeated -key flags.
@@ -84,6 +86,7 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.date, "date", "",
 		"With -worklist: the scheduled step's start date, YYYYMMDD, a range YYYYMMDD-YYYYMMDD, or today")
 	fs.StringVar(&c.stationAET, "station-aet", "", "With -worklist: the Scheduled Station AE Title")
+	c.view.add(fs)
 }
 
 func (c *FindSCUCommand) Execute(args []string) error {
@@ -142,10 +145,20 @@ func (c *FindSCUCommand) Execute(args []string) error {
 		return fmt.Errorf("-modality, -date and -station-aet need -worklist")
 	}
 
+	hierarchy := !c.worklist && (c.sopClass == "" || isPatientHierarchyModel(c.sopClass))
+	if err := c.view.parse(hierarchy); err != nil {
+		return err
+	}
+	findClasses := []string{network.PatientRootQueryRetrieveFind, network.StudyRootQueryRetrieveFind,
+		network.PatientStudyOnlyQueryRetrieveFind}
+	if c.sopClass != "" {
+		findClasses = []string{c.sopClass}
+	}
+
 	address := fs.Arg(0)
 
 	scu := network.NewSCU(network.SCUConfig{
-		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		ExtendedNegotiation: c.view.propose(extendedNegotiation(userIdentity), true, findClasses...),
 		TLS:                 tlsCfg,
 		Events:              events,
 		CallingAE:           c.callingAE,
@@ -237,6 +250,10 @@ func (c *FindSCUCommand) Execute(args []string) error {
 	if queryDS.Length() == 0 {
 		return fmt.Errorf("the query is empty; pass -key GGGG,EEEE to name an attribute to " +
 			"return, or drop -sop-class to query a patient hierarchy model")
+	}
+	viewModel, _ := firstAccepted(scu.Association(), findClasses...)
+	if err := c.view.name(scu.Association(), viewModel, true, queryDS); err != nil {
+		return err
 	}
 
 	if c.worklist {

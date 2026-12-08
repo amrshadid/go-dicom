@@ -22,6 +22,7 @@ type MoveSCUCommand struct {
 	seriesUID string
 	level     string
 	models    retrieveModelFlags
+	view      viewFlag
 }
 
 func (c *MoveSCUCommand) Name() string        { return "movescu" }
@@ -40,6 +41,7 @@ func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.seriesUID, "series", "", "Series Instance UID")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level")
 	c.models.add(fs, moveClass)
+	c.view.add(fs)
 }
 
 func (c *MoveSCUCommand) Execute(args []string) error {
@@ -72,8 +74,25 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 
 	address := fs.Arg(0)
 
+	var named qrModel
+	var contexts []network.PresentationContextItem
+	if c.models.model != "" {
+		if named, err = lookupModel(c.models.model, moveClass, "C-MOVE"); err != nil {
+			return err
+		}
+		contexts = []network.PresentationContextItem{{ID: 1, AbstractSyntax: named.move,
+			TransferSyntaxes: network.DefaultTransferSyntaxes()}}
+	}
+	if err := c.view.parse(named.move == "" || named.hierarchy); err != nil {
+		return err
+	}
+	moveClasses := moveModels
+	if named.move != "" {
+		moveClasses = []string{named.move}
+	}
+
 	scu := network.NewSCU(network.SCUConfig{
-		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		ExtendedNegotiation: c.view.propose(extendedNegotiation(userIdentity), false, moveClasses...),
 		TLS:                 tlsCfg,
 		Events:              events,
 		CallingAE:           c.callingAE,
@@ -86,16 +105,6 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
-
-	var named qrModel
-	var contexts []network.PresentationContextItem
-	if c.models.model != "" {
-		if named, err = lookupModel(c.models.model, moveClass, "C-MOVE"); err != nil {
-			return err
-		}
-		contexts = []network.PresentationContextItem{{ID: 1, AbstractSyntax: named.move,
-			TransferSyntaxes: network.DefaultTransferSyntaxes()}}
-	}
 	queryDS, err := c.models.identifier(named, c.level, c.studyUID, c.seriesUID)
 	if err != nil {
 		return err
@@ -122,6 +131,9 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 	model, ok := named.move, named.move != ""
 	if !ok {
 		model, ok = moveModel(scu.Association())
+	}
+	if err := c.view.name(scu.Association(), model, false, queryDS); err != nil {
+		return err
 	}
 	if !ok {
 		// Move explains which models the peer did not accept.
@@ -172,14 +184,9 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 // Patient Root, then Study Root, then Patient/Study Only, the first the peer
 // accepted.
 func moveModel(assoc *network.Association) (string, bool) {
-	if assoc == nil {
-		return "", false
-	}
-	for _, model := range []string{network.PatientRootQueryRetrieveMove,
-		network.StudyRootQueryRetrieveMove, network.PatientStudyOnlyQueryRetrieveMove} {
-		if _, ok := network.FindPresentationContextID(assoc.AcceptedContexts(), model); ok {
-			return model, true
-		}
-	}
-	return "", false
+	return firstAccepted(assoc, moveModels...)
 }
+
+// moveModels are the C-MOVE models SCU.Move tries, in its order.
+var moveModels = []string{network.PatientRootQueryRetrieveMove, network.StudyRootQueryRetrieveMove,
+	network.PatientStudyOnlyQueryRetrieveMove}

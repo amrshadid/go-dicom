@@ -314,7 +314,7 @@ func (c *classicConverter) frame(f int) (*dataset.Dataset, error) {
 	if err := add(out, dataelem.NewDataElement(tagPixelData, vr, pixel)); err != nil {
 		return nil, err
 	}
-	if err := appendEquipment(out, c.opts); err != nil {
+	if err := appendEquipment(out, c.opts, madeClassic); err != nil {
 		return nil, err
 	}
 	out.SetTransferSyntaxUID(uid.ExplicitVRLittleEndian().String())

@@ -118,6 +118,59 @@ type retrievalSet struct {
 	// syntax is the transfer syntax what derive makes is sent in, given
 	// the syntax the instance is stored in.
 	syntax func(stored string) string
+	// made holds the data set of each instance a Query/Retrieve View made,
+	// by SOP Instance UID: sent as it is, not read from a file.
+	made map[string]*dataset.Dataset
+}
+
+// retrieveIn resolves a C-MOVE or C-GET in the Query/Retrieve View its
+// identifier names, when its association agreed one (extended is the
+// service-class application information agreed). A view applies to the
+// Patient Root, Study Root and Patient/Study Only models.
+func (h *Handler) retrieveIn(ctx context.Context, sopClass string, query *dataset.Dataset,
+	extended []byte) (*retrievalSet, error) {
+	if _, ok := matching.ModelOf(sopClass); !ok {
+		return h.retrieve(ctx, sopClass, query)
+	}
+	view, err := retrieveView(extended, query)
+	if err != nil || view == multiframe.DefaultView {
+		if err != nil {
+			return nil, err
+		}
+		return h.retrieve(ctx, sopClass, query)
+	}
+	population, err := h.store.population(ctx, view, query)
+	if err != nil {
+		return nil, err
+	}
+	matched, err := h.retrieval(ctx, sopClass, query, population)
+	return &retrievalSet{instances: matched, made: population.made}, err
+}
+
+// syntaxIn is the transfer syntax an instance of a retrieval is held in.
+func (h *Handler) syntaxIn(set *retrievalSet, inst *Instance) (string, error) {
+	if _, ok := set.made[inst.SOPInstanceUID]; ok {
+		return inst.TransferSyntaxUID, nil
+	}
+	return h.store.syntaxOf(inst)
+}
+
+// madeItem is the RetrieveItem of an instance a view made.
+func madeItem(inst *Instance, ds *dataset.Dataset, syntax string) network.RetrieveItem {
+	return network.RetrieveItem{
+		Request: network.StoreStreamRequest{
+			SOPClassUID:       inst.SOPClassUID,
+			SOPInstanceUID:    inst.SOPInstanceUID,
+			TransferSyntaxUID: syntax,
+		},
+		Open: func(context.Context) (io.ReadCloser, error) {
+			b, err := network.EncodeDataset(ds, syntax)
+			if err != nil {
+				return nil, err
+			}
+			return io.NopCloser(bytes.NewReader(b)), nil
+		},
+	}
 }
 
 // retrieve resolves a C-MOVE or C-GET of a SOP class to what it sends.
@@ -139,7 +192,7 @@ func (h *Handler) retrieve(ctx context.Context, sopClass string, query *dataset.
 				return network.WithoutBulkData(ds), nil
 			}}, err
 	}
-	matched, err := h.retrieval(ctx, sopClass, query)
+	matched, err := h.retrieval(ctx, sopClass, query, nil)
 	return &retrievalSet{instances: matched}, err
 }
 
@@ -226,6 +279,10 @@ func identifierError(format string, args ...any) error {
 
 // load reads what a retrieval sends of one instance.
 func (h *Handler) load(ctx context.Context, set *retrievalSet, inst *Instance) (*dataset.Dataset, error) {
+	if made, ok := set.made[inst.SOPInstanceUID]; ok {
+		// The view keeps it for the next request; what is sent is a copy.
+		return made.Clone(), nil
+	}
 	ds, err := h.store.Load(ctx, inst)
 	if err != nil || set.derive == nil {
 		return ds, err

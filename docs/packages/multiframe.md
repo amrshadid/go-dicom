@@ -123,17 +123,21 @@ The UID of the converted instance is derived from the sources' UIDs
   hold is refused, and what it copies is bounded by
   `Options.MaxCopiedElements` (the larger of a million elements and one per
   16 bytes of Pixel Data by default; negative lifts it).
-- `ApplyView` does not rewrite references to the converted instances in
-  other instances, such as a presentation state or a report; `Conversions`
-  says which UIDs replace which, for the caller to do so.
+- `ApplyView` updates the instances of the set that refer to a converted
+  one (a presentation state, a report, a key object selection) as new
+  instances with their references changed, as PS3.4 C.3.5 requires; only
+  within the set given, which should hold every instance of the patient.
 - `ExtractFrames` refuses a video transfer syntax (PS3.4 Y.3.3 leaves it to
   the SCP), drops private attributes, the concatenation attributes and the
   Extended Offset Table, and checks that the Pixel Data holds Number of
   Frames before it trusts it. An attribute that refers to frames by number
   outside the per-frame items and the Frame Increment Pointer vectors is
   copied as it is.
-- The network receivers (`qrscp`, `dcmstore`) do not apply the view yet;
-  [CONFORMANCE §8.8](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#88-multi-frame-conversion-and-the-enhanced-view) lists what is done and what is not.
+- `dcmstore`, and so `qrscp`, answers a C-FIND, C-MOVE or C-GET in the view
+  its identifier names on an association that agreed Enhanced Multi-Frame
+  Image Conversion; `findscu`, `movescu` and `getscu -view` ask for it.
+  [CONFORMANCE §8.8](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#88-multi-frame-conversion-and-the-enhanced-view)
+  lists what is done and what is not.
 
 ## See also
 

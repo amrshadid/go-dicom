@@ -567,11 +567,36 @@ reads as 0. `AnswerQueryRetrieveNegotiation` agrees to each behavior both
 proposed and supported, and the outcome reaches the handler in the request's
 `ExtendedNegotiation`. A panic while answering leaves that class unanswered.
 `qrscp` agrees to relational queries, combined datetime matching, fuzzy
-semantic matching of person names, timezone adjustment, empty value and
-multiple value matching (`dcmstore.QueryNegotiation`), and to relational
-retrieval (`dcmstore.RetrieveNegotiation`); it does not agree to the
-enhanced multi-frame view.
+semantic matching of person names, timezone adjustment, Enhanced Multi-Frame
+Image Conversion, empty value and multiple value matching
+(`dcmstore.QueryNegotiation`), and to relational retrieval and Enhanced
+Multi-Frame Image Conversion (`dcmstore.RetrieveNegotiation`).
 Checked against pynetdicom 2.1.0 in both directions.
+
+**Query/Retrieve View.** On an association that agreed Enhanced Multi-Frame
+Image Conversion (byte 5 of the C-FIND field, Table C.5-1; byte 2 of the
+C-MOVE and C-GET field, Table C.5-3), `dcmstore` answers a C-FIND, C-MOVE or
+C-GET whose identifier names Query/Retrieve View (0008,0053) `CLASSIC` or
+`ENHANCED` from the instances as `multiframe.ApplyView` presents them
+(C.4.1.2.2.2, C.4.2.2.2.2, C.4.3.2.2.2): each patient's view made from every
+instance of the patient (C.3.5), so the instances that refer to a converted
+one are in it with their references updated; kept until the store changes,
+so a C-FIND and the C-MOVE after it name the same instances; a patient none
+of whose instances the view converts answered from the index alone. A view is
+made only for the patients the identifier names by Patient ID or Study
+Instance UID, or every patient when it names neither. Query/Retrieve View is
+not a matching key and is not returned. A value other than `CLASSIC` or
+`ENHANCED` is A900. Named on an association that did not agree, it is
+ignored and the default view answers. An instance the view made is sent in
+Explicit VR Little Endian. Checked against pynetdicom 2.1.0 proposing both
+bytes: a Classic CT series is found as one Legacy Converted Enhanced CT image
+and retrieved by C-GET, which pydicom reads as three frames; the image the
+view sends has no error from dciodvfy. `findscu`, `movescu` and `getscu
+-view classic|enhanced` propose the conversion for the Query/Retrieve models
+and name the view only when it is agreed, failing otherwise (C.4.1.1.3.1);
+`getscu -view enhanced` proposes the Legacy Converted Enhanced CT, MR and
+PET classes with the SCP role. dcm4che 5.35.2 and DCMTK have no view
+option, so pynetdicom is the only outside peer.
 `matching.Options.CombinedDateTime` is for a handler that has agreed to
 combined datetime matching.
 
@@ -1916,14 +1941,29 @@ to a Legacy Converted Enhanced image, and other instances are in the view as
 they are. The conversion is deterministic, as C.3.5 requires, so a C-FIND and
 the C-MOVE after it agree on each instance; `ViewResult.Conversions` says which
 UIDs replace which, and a set that cannot be converted is in the view as
-received and named in `Unconverted`.
+received and named in `Unconverted`. An instance that refers to a converted
+one, or to one so updated, is in the view as a new instance of its SOP class
+(C.3.5, "The specific requirements for the conversion of other instances"):
+a derived SOP Instance UID and Series Instance UID, a Conversion Source
+Attributes Sequence naming it, and its references changed. A reference to an
+enhanced image made Classic images becomes one to each frame's image that its
+Referenced Frame Number names (every frame when it names none); one to a
+Classic image made a frame becomes one to the enhanced image with the frame
+number; Referenced SOP Class UID follows; a Series Instance UID all of whose
+instances were replaced by one series becomes that series; Conversion Source
+Attributes Sequence is not changed. Each converted instance's Contributing
+Equipment Sequence item has the Purpose of Reference C.3.5 names, (109106,
+DCM, "Enhanced Multi-frame Conversion Equipment"), and its Contribution
+Description, "Legacy Enhanced Image created from Classic Images", "Classic
+Image created from Enhanced Image" or "Updated UID references during Legacy
+Enhanced Classic conversion".
 
 Not done: true Enhanced CT, MR or PET output (a converter cannot supply what
 those IODs require of an acquisition, so `ToEnhanced` writes the Legacy
-Converted classes), the Multi-frame Dimension and temporal macros, rewriting
-the references other instances (a presentation state, a report) hold to the
-converted ones, 1-bit and color images, and the view in the archive: `qrscp`
-and `dcmstore` do not yet apply a Query/Retrieve View a request names.
+Converted classes), the Multi-frame Dimension and temporal macros, 1-bit and
+color images. A reference by a bare UID to an enhanced image made Classic
+images, outside an item with Referenced SOP Instance UID, becomes one to the
+first frame's image; UIDs in private attributes are changed as any other.
 
 ### 8.9 Waveforms
 

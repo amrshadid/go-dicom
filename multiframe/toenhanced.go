@@ -259,7 +259,7 @@ func (c *enhancer) convert() (*dataset.Dataset, error) {
 	if err := c.pixels(); err != nil {
 		return nil, err
 	}
-	if err := appendEquipment(c.out, c.opts); err != nil {
+	if err := appendEquipment(c.out, c.opts, madeEnhanced); err != nil {
 		return nil, err
 	}
 	c.out.SetTransferSyntaxUID(uid.ExplicitVRLittleEndian().String())

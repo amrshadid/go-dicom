@@ -7,13 +7,21 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
+// The Contribution Descriptions PS3.4 C.3.5 gives the conversions.
+const (
+	madeEnhanced      = "Legacy Enhanced Image created from Classic Images"
+	madeClassic       = "Classic Image created from Enhanced Image"
+	updatedReferences = "Updated UID references during Legacy Enhanced Classic conversion"
+)
+
 // appendEquipment appends the converting equipment to Contributing Equipment
 // Sequence (0018,A001) of ds when Options names it, after the items the
 // sequence already holds (PS3.4 C.3.5: "a new Item shall be appended to the
 // copy of the sequence in the new Composite Instance"). The purpose is the
-// code (109103, DCM, "Modifying Equipment") of CID 7005.
-func appendEquipment(ds *dataset.Dataset, opts Options) error {
-	return appendEquipmentFor(ds, opts, "109103", "Modifying Equipment", "Enhanced multi-frame image conversion")
+// code C.3.5 names, (109106, DCM, "Enhanced Multi-frame Conversion
+// Equipment"), and the description one of its three.
+func appendEquipment(ds *dataset.Dataset, opts Options, description string) error {
+	return appendEquipmentFor(ds, opts, "109106", "Enhanced Multi-frame Conversion Equipment", description)
 }
 
 // appendEquipmentFor is appendEquipment with the purpose of reference, a DCM

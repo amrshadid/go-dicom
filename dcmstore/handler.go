@@ -7,6 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/matching"
+	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -21,12 +22,13 @@ var storeLogger = network.DefaultLogger
 // SOP Class Extended Negotiation names (PS3.4 C.5.1.1.1), for an SCP to agree
 // to with network.AnswerQueryRetrieveNegotiation: relational queries,
 // combined datetime matching, fuzzy semantic matching of person names,
-// timezone query adjustment, empty value matching and multiple value
+// timezone query adjustment, Enhanced Multi-Frame Image Conversion (the
+// Query/Retrieve View, C.4.1.2.2.2), empty value matching and multiple value
 // matching. The Handler applies what was agreed on each association to its
-// queries (Store.QueryWith). The enhanced multi-frame view is not agreed to.
+// queries (Store.QueryWith).
 func QueryNegotiation() network.QueryExtendedNegotiation {
 	return network.QueryExtendedNegotiation{RelationalQueries: true, CombinedDateTime: true, FuzzyNames: true,
-		TimezoneAdjustment: true, EmptyValueMatching: true, MultipleValueMatching: true}
+		TimezoneAdjustment: true, EnhancedConversion: true, EmptyValueMatching: true, MultipleValueMatching: true}
 }
 
 // RetrieveNegotiation returns what a Store does of the C-MOVE and C-GET
@@ -34,10 +36,11 @@ func QueryNegotiation() network.QueryExtendedNegotiation {
 // to agree to with network.AnswerQueryRetrieveNegotiation: relational
 // retrieval, a retrieval by the unique key of its level alone, such as SOP
 // Instance UID at IMAGE level with no study or series (C.4.2.2.2.1,
-// C.4.3.2.2.1). A Store retrieves so whether or not it was agreed. The
-// enhanced multi-frame view is not agreed to.
+// C.4.3.2.2.1), which a Store does whether or not it was agreed; and
+// Enhanced Multi-Frame Image Conversion, a retrieval in the Query/Retrieve
+// View its identifier names (C.4.2.2.2.2, C.4.3.2.2.2).
 func RetrieveNegotiation() network.RetrieveExtendedNegotiation {
-	return network.RetrieveExtendedNegotiation{RelationalRetrieval: true}
+	return network.RetrieveExtendedNegotiation{RelationalRetrieval: true, EnhancedConversion: true}
 }
 
 // Handler serves Verification, Storage and Query/Retrieve over a Store.
@@ -210,7 +213,11 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 		}
 		return responses, nil
 	}
-	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
+	opts, err := findOptions(req)
+	var matches []*dataset.Dataset
+	if err == nil {
+		matches, err = h.store.QueryWith(ctx, req.DataSet, opts)
+	}
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-FIND could not be answered: %v", err)
 		return []*network.CFindResponse{{
@@ -255,7 +262,11 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	if storage, ok := network.NonPatientStorageSOPClasses(req.AffectedSOPClass); ok {
 		return h.findNonPatient(ctx, req.DataSet, storage, send)
 	}
-	matches, err := h.store.QueryWith(ctx, req.DataSet, findOptions(req))
+	opts, err := findOptions(req)
+	if err != nil {
+		return err
+	}
+	matches, err := h.store.QueryWith(ctx, req.DataSet, opts)
 	if err != nil {
 		return err
 	}
@@ -267,16 +278,23 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	return nil
 }
 
-// findOptions are the options of a C-FIND: the model of its SOP class, and
-// what its association agreed.
-func findOptions(req *network.CFindRequest) QueryOptions {
+// findOptions are the options of a C-FIND: the model of its SOP class, what
+// its association agreed, and the view its identifier names.
+func findOptions(req *network.CFindRequest) (QueryOptions, error) {
 	model, _ := matching.ModelOf(req.AffectedSOPClass)
-	return QueryOptions{Model: model, Negotiated: network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)}
+	negotiated := network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)
+	view, err := requestView(negotiated.EnhancedConversion, req.DataSet)
+	return QueryOptions{Model: model, Negotiated: negotiated, View: view}, err
+}
+
+// retrieveView is the view a C-MOVE or C-GET names.
+func retrieveView(extended []byte, identifier *dataset.Dataset) (multiframe.View, error) {
+	return requestView(network.DecodeRetrieveExtendedNegotiation(extended).EnhancedConversion, identifier)
 }
 
 // HandleCGet resolves a retrieval to the instances to send back.
 func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*network.CGetResponse, error) {
-	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-GET could not be answered: %v", err)
 		return &network.CGetResponse{
@@ -296,7 +314,7 @@ func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*ne
 
 // CountCGetMatches reports how many instances a C-GET will transfer.
 func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest) (int, error) {
-	set, err := h.retrieve(ctx, req.AffectedSOPClass, req.DataSet)
+	set, err := h.retrieveIn(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		return 0, err
 	}
@@ -309,12 +327,12 @@ func (h *Handler) CountCGetMatches(ctx context.Context, req *network.CGetRequest
 // otherwise be held in memory in full before the first was sent.
 func (h *Handler) StreamCGet(ctx context.Context, req *network.CGetRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation, out)
 }
 
 // HandleCMove resolves a move to the instances to send to the destination.
 func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*network.CMoveResponse, error) {
-	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet)
+	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-MOVE could not be answered: %v", err)
 		return &network.CMoveResponse{
@@ -334,7 +352,7 @@ func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*
 
 // CountCMoveMatches reports how many instances a C-MOVE will transfer.
 func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveRequest) (int, error) {
-	set, err := h.retrieve(ctx, req.AffectedSOPClass, req.DataSet)
+	set, err := h.retrieveIn(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		return 0, err
 	}
@@ -344,7 +362,7 @@ func (h *Handler) CountCMoveMatches(ctx context.Context, req *network.CMoveReque
 // StreamCMove sends each matching instance as it is read off disk.
 func (h *Handler) StreamCMove(ctx context.Context, req *network.CMoveRequest,
 	out chan<- *dataset.Dataset) error {
-	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, out)
+	return h.streamInstances(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation, out)
 }
 
 // retrieval returns the instances a C-MOVE or C-GET of a SOP class names.
@@ -355,7 +373,10 @@ func (h *Handler) StreamCMove(ctx context.Context, req *network.CMoveRequest,
 // unique key of its level alone is relational retrieval (RetrieveNegotiation),
 // and one with other keys is matched as it always was. A class whose model
 // ModelOf does not know is not checked.
-func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*Instance, error) {
+//
+// In a view, what is matched is the view's instances.
+func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset.Dataset,
+	view *storeView) ([]*Instance, error) {
 	if model, ok := matching.ModelOf(sopClass); ok && query != nil {
 		// Read as a relational query: that checks the level and nothing else.
 		if _, err := matching.Plan(query, matching.QueryModel{Model: model, Relational: true},
@@ -363,12 +384,20 @@ func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset
 			return nil, err
 		}
 	}
-	return h.store.MatchingInstances(ctx, query)
+	if view == nil {
+		return h.store.MatchingInstances(ctx, query)
+	}
+	if _, err := QueryLevel(query); err != nil {
+		return nil, err
+	}
+	matched, _, err := h.store.match(ctx, query, matching.Options{}, view.instances)
+	return matched, err
 }
 
 // loadMatching reads every instance a retrieval names.
-func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *dataset.Dataset) ([]*dataset.Dataset, error) {
-	set, err := h.retrieve(ctx, sopClass, query)
+func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *dataset.Dataset,
+	extended []byte) ([]*dataset.Dataset, error) {
+	set, err := h.retrieveIn(ctx, sopClass, query, extended)
 	if err != nil {
 		return nil, err
 	}
@@ -390,9 +419,9 @@ func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *data
 
 // streamInstances reads and sends matching instances one at a time.
 func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *dataset.Dataset,
-	out chan<- *dataset.Dataset) error {
+	extended []byte, out chan<- *dataset.Dataset) error {
 
-	set, err := h.retrieve(ctx, sopClass, query)
+	set, err := h.retrieveIn(ctx, sopClass, query, extended)
 	if err != nil {
 		return err
 	}
