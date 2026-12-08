@@ -438,12 +438,45 @@ availability that is none of the four) without the handler being asked.
 `ianscu` sends one for each study among a set of files; see
 [ianscu](../cli/ianscu.md).
 
+## Over DICOMweb
+
+Each of these services has an HTTP form in PS3.18, served by package
+`dicomweb` over the same Go handlers, so a step or a commitment is one thing
+whichever protocol reaches it:
+
+| Service | PS3.18 | Server option | Client calls | Command |
+|---|---|---|---|---|
+| UPS-RS, the Worklist Service | 11 | `WithWorklist(NewWorklist(upsService, …))` | `CreateWorkitem`, `ChangeWorkitemState`, `SubscribeToWorkitems`, `OpenEventChannel`, … | `upsscp -web`, `upsscu -web` |
+| Storage Commitment | 13 | `WithCommitments(NewCommitments(provider, …))` | `RequestStorageCommitment`, `CheckStorageCommitment` | `qrscp -web` |
+| Modality Scheduled Procedure Steps | 14 | `WithScheduledProcedureSteps(streamer, max)` | `SearchForScheduledProcedureSteps` | `wlmscp -web` |
+| Modality Performed Procedure Steps | 15 | `WithPerformedProcedureSteps(mppsHandler)` | `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep`, `RetrievePerformedProcedureStep` | |
+
+```go
+ups := &network.UPSService{Store: network.NewUPSMemoryStore(), Subscriptions: network.NewUPSMemorySubscriptions()}
+worklist := dicomweb.NewWorklist(ups, dicomweb.WorklistOptions{})
+ups.Notifier = worklist // or network.UPSNotifiers{worklist, scp} beside a DIMSE SCP
+
+server := dicomweb.NewServer(nil, // no archive: these services alone
+	dicomweb.WithWorklist(worklist),
+	dicomweb.WithCommitments(dicomweb.NewCommitments(provider, dicomweb.CommitmentOptions{})),
+	dicomweb.WithScheduledProcedureSteps(scheduled, 0),
+	dicomweb.WithPerformedProcedureSteps(mpps))
+```
+
+UPS events reach a subscriber over a WebSocket it opens at
+`/subscribers/{AE}`; with `network.UPSNotifiers{worklist, scp}` an AE with
+one open hears over it and any other by N-EVENT-REPORT. A commitment the
+provider defers is answered 202 until `Commitments.Complete` gives its
+result, which is then kept for 24 hours (`CommitmentOptions.Retention`).
+The server authenticates no one: mount it behind the handler that does, as
+`qrscp -web` does with `-web-token`.
+
 ## Limits and gotchas
 
 - **The N-service calls do not turn a failure status into an error.** Read
   `Status` on every response.
-- **There is no MPPS or UPS server command.** Both are Go handlers; the
-  commands are clients.
+- **There is no MPPS server command.** It is a Go handler; `mppsscu` is a
+  client. [upsscp](../cli/upsscp.md) serves UPS over DIMSE and UPS-RS.
 - **`UPSHandler` sends event reports on new associations only**, through its
   `Notifier`. A subscriber whose AE title the SCP cannot resolve gets none:
   against it, `upsscu -watch` needs `-port`, and the SCP an address for the

@@ -128,7 +128,6 @@ var (
 	tagStudyDate        = tag.New(0x0008, 0x0020)
 	tagStudyDescription = tag.New(0x0008, 0x1030)
 	tagModality         = tag.New(0x0008, 0x0060)
-	tagSOPInstanceUID   = tag.New(0x0008, 0x0018)
 	tagAccessionNumber  = tag.New(0x0008, 0x0050)
 	tagRequestAttrs     = tag.New(0x0040, 0x0275)
 	tagRequestedProcID  = tag.New(0x0040, 0x1001)

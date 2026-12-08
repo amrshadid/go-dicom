@@ -194,6 +194,12 @@ func (h *MPPSHandler) store() MPPSStore {
 	return h.fallback
 }
 
+// FindMPPS returns the step with this UID from the handler's store, as a
+// DICOMweb Retrieve (PS3.18 15.6) reads it. found=false is not an error.
+func (h *MPPSHandler) FindMPPS(ctx context.Context, sopInstanceUID string) (*MPPSInstance, bool, error) {
+	return h.store().FindMPPS(ctx, sopInstanceUID)
+}
+
 // wrongMPPSClass reports whether a request names a SOP class other than MPPS.
 // An empty class is let through: a handler called directly may not set one.
 func wrongMPPSClass(sopClass string) bool {

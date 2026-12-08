@@ -34,6 +34,27 @@ type WorklistStreamer interface {
 	StreamWorklist(ctx context.Context, query *dataset.Dataset, out chan<- WorklistMatch) error
 }
 
+// WorklistFunc is a WorklistStreamer over a function that returns every
+// match at once, as WorklistHandler's OnWorklist does: each is sent as
+// FF00.
+type WorklistFunc func(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error)
+
+// StreamWorklist sends what f returns, stopping when ctx is done.
+func (f WorklistFunc) StreamWorklist(ctx context.Context, query *dataset.Dataset, out chan<- WorklistMatch) error {
+	matches, err := f(ctx, query)
+	if err != nil {
+		return err
+	}
+	for _, match := range matches {
+		select {
+		case out <- WorklistMatch{DataSet: match, Status: StatusPending}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // WorklistStreamHandler is a Handler that answers worklist C-FINDs from a
 // WorklistStreamer. WorklistHandler, which answers from a slice, is unchanged.
 type WorklistStreamHandler struct {

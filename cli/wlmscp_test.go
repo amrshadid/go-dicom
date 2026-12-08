@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/dicomweb"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -55,8 +58,9 @@ func writeWorklistFile(t *testing.T, dir, name string, entry *dataset.Dataset) {
 	}
 }
 
-// startWlmscp runs wlmscp over dir and returns its address and its output.
-func startWlmscp(t *testing.T, binary, dir string) (string, *syncBuffer) {
+// startWlmscp runs wlmscp over dir, with extra arguments, and returns its
+// address and its output.
+func startWlmscp(t *testing.T, binary, dir string, extra ...string) (string, *syncBuffer) {
 	t.Helper()
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -65,7 +69,7 @@ func startWlmscp(t *testing.T, binary, dir string) (string, *syncBuffer) {
 	port := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
 	_ = probe.Close()
 
-	server := exec.Command(binary, "wlmscp", "-dir", dir, "-port", port, "-aet", "WLM")
+	server := exec.Command(binary, append([]string{"wlmscp", "-dir", dir, "-port", port, "-aet", "WLM"}, extra...)...)
 	out := &syncBuffer{}
 	server.Stdout, server.Stderr = out, out
 	if err := server.Start(); err != nil {
@@ -224,5 +228,44 @@ func TestWlmscpNeedsADirectory(t *testing.T) {
 		if err == nil || !strings.Contains(string(out), c.want) {
 			t.Errorf("wlmscp %s: exit %v, output:\n%s", strings.Join(c.args, " "), err, out)
 		}
+	}
+}
+
+// TestWlmscpOverTheWeb: wlmscp -web answers the Modality Scheduled
+// Procedure Step Service (PS3.18 14) from the same directory, behind the
+// token: a search matched inside the step's sequence finds what findscu
+// -worklist finds.
+func TestWlmscpOverTheWeb(t *testing.T) {
+	binary := buildCLI(t)
+	dir := t.TempDir()
+	writeWorklistFile(t, dir, "mr1.wl", scheduledExam(t, "A1", "VIVALDI^ANTONIO", "MR", "AA32", "20261118"))
+	writeWorklistFile(t, dir, "ct1.wl", scheduledExam(t, "A2", "HAYDN^FRANZ", "CT", "AB45", "20261119"))
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webPort := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
+	_ = probe.Close()
+	_, out := startWlmscp(t, binary, dir, "-web", webPort, "-web-token", "s3cret")
+	if !strings.Contains(out.String(), "/modality-scheduled-procedure-steps (bearer token required)") {
+		t.Errorf("the banner does not name the service:\n%s", out.String())
+	}
+
+	url := "http://127.0.0.1:" + webPort + webPrefix
+	client, err := dicomweb.NewClient(url, dicomweb.WithBearerToken("s3cret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := client.SearchForScheduledProcedureSteps(context.Background(),
+		dicomweb.Query{Match: map[string]string{"ScheduledProcedureStepSequence.Modality": "CT"}})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("CT: %d, %v", len(found), err)
+	}
+	if name, _ := found[0].Get(tag.New(0x0010, 0x0010)); name == nil || !strings.Contains(fmt.Sprint(name.Text()), "HAYDN") {
+		t.Errorf("found %v, want HAYDN^FRANZ", name)
+	}
+	stranger, _ := dicomweb.NewClient(url)
+	if _, err := stranger.SearchForScheduledProcedureSteps(context.Background(), dicomweb.Query{}); err == nil {
+		t.Error("a client with no token was answered")
 	}
 }

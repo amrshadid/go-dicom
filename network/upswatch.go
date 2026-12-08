@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -171,6 +172,18 @@ func (m *UPSMemorySubscriptions) SuspendGlobalUPS(_ context.Context, receivingAE
 	return nil
 }
 
+// UPSSubscriptionsOf returns the instances aet is subscribed to, in order.
+func (m *UPSMemorySubscriptions) UPSSubscriptionsOf(_ context.Context, aet string) ([]string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for uid := range m.subs[aet] {
+		out = append(out, uid)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // SubscribersOfUPS returns the AEs watching this step, each at most once.
 func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSStep) ([]*UPSSubscription, error) {
 	if step == nil {
@@ -187,7 +200,7 @@ func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSSt
 		if sub, ok := byInstance[step.SOPInstanceUID]; ok {
 			chosen = sub
 		} else if sub, ok := byInstance[UPSFilteredGlobalSubscriptionInstanceUID]; ok &&
-			upsMatchesFilter(step, sub.MatchKeys) {
+			upsMatchesFilterKeys(step, sub.MatchKeys) {
 			chosen = sub
 		} else if sub, ok := byInstance[UPSGlobalSubscriptionInstanceUID]; ok {
 			chosen = sub
@@ -202,37 +215,6 @@ func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSSt
 	// between runs is one that cannot be tested or reproduced from a log.
 	sort.Slice(out, func(i, j int) bool { return out[i].ReceivingAE < out[j].ReceivingAE })
 	return out, nil
-}
-
-// upsMatchesFilter reports whether a step satisfies a filtered subscription.
-//
-// Single-value matching on the keys present, which is what PS3.4 CC.2.3.2
-// requires of the attributes a Filtered Global subscription may carry: they are
-// the identifying and state attributes, none of which are ranges or lists. A
-// key the step does not have does not match, rather than matching vacuously —
-// the safe direction, since the alternative sends a subscriber events it
-// explicitly asked not to receive.
-func upsMatchesFilter(step *UPSStep, keys *dataset.Dataset) bool {
-	if keys == nil || step == nil {
-		return true
-	}
-	for _, elem := range keys.GetAll() {
-		t, ok := elem.Tag()
-		if !ok {
-			continue
-		}
-		want := textValue(keys, t)
-		if want == "" {
-			continue // universal matching: present but empty matches anything
-		}
-		if step.Attributes == nil {
-			return false
-		}
-		if textValue(step.Attributes, t) != want {
-			return false
-		}
-	}
-	return true
 }
 
 // UPSEventNotifier delivers an N-EVENT-REPORT to a subscriber.
@@ -262,15 +244,18 @@ type UPSEvent struct {
 
 // upsStateReportEvent builds the event a state change raises.
 //
-// PS3.4 Table CC.2.4-2 requires the new state, and Input Readiness State when
-// the step is still SCHEDULED — a subscriber deciding whether to claim a step
-// needs to know whether its inputs are there.
+// PS3.4 Table CC.2.4-1 requires the state and Input Readiness State
+// (Usage 1 both), and allows the reason a canceled step gives.
 func upsStateReportEvent(step *UPSStep) *UPSEvent {
 	attrs := dataset.NewDataset()
 	setUPSState(attrs, step.State)
-	if step.State == UPSScheduled && step.Attributes != nil {
+	if step.Attributes != nil {
 		if v := textValue(step.Attributes, tagInputReadinessState); v != "" {
 			_ = attrs.SetValue(tagInputReadinessState, []byte(padUPSValue(v)))
+		}
+		if step.State == UPSCanceled {
+			// Type 3 in Table CC.2.4-1: why it was canceled, when the step says.
+			copyElements(attrs, step.Attributes, tagReasonForCancellation, tagDiscontinuationReasonCodes)
 		}
 	}
 	return &UPSEvent{
@@ -280,12 +265,16 @@ func upsStateReportEvent(step *UPSStep) *UPSEvent {
 	}
 }
 
-// upsCancelRequestedEvent builds the event a cancellation request raises.
-func upsCancelRequestedEvent(step *UPSStep, reason *dataset.Dataset) *UPSEvent {
-	attrs := reason
-	if attrs == nil {
-		attrs = dataset.NewDataset()
+// upsCancelRequestedEvent builds the event a cancellation request raises
+// (Table CC.2.4-1, type 2): Requesting AE, the AE that asked, and the reason,
+// discontinuation codes and contact the request gave.
+func upsCancelRequestedEvent(step *UPSStep, reason *dataset.Dataset, requester string) *UPSEvent {
+	attrs := dataset.NewDataset()
+	if requester != "" {
+		_ = attrs.Add(dataelem.NewDataElement(tagRequestingAE, dataelem.AE, []byte(padUPSValue(requester))))
 	}
+	copyElements(attrs, reason, tagReasonForCancellation, tagDiscontinuationReasonCodes, tagContactURI,
+		tagContactDisplayName)
 	return &UPSEvent{
 		SOPInstanceUID: step.SOPInstanceUID,
 		EventTypeID:    UPSEventCancelRequested,

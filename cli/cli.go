@@ -73,7 +73,7 @@ func NewCLI(name, version string) *CLI {
 // reports it, and a user simply never learns the command is there.
 var netCommands = []string{
 	"echoscu", "echoscp", "storescu", "storescp",
-	"findscu", "movescu", "getscu", "commitscu", "mppsscu", "upsscu", "ianscu", "qrscp", "wlmscp",
+	"findscu", "movescu", "getscu", "commitscu", "mppsscu", "upsscu", "upsscp", "ianscu", "qrscp", "wlmscp",
 }
 
 var netDescriptions = map[string]string{
@@ -87,6 +87,7 @@ var netDescriptions = map[string]string{
 	"commitscu": "DICOM Storage Commitment SCU — ask a peer to take responsibility",
 	"mppsscu":   "DICOM MPPS SCU — report a performed procedure step started, completed or discontinued",
 	"upsscu":    "DICOM UPS SCU — create, query, claim, update and finish unified procedure steps",
+	"upsscp":    "DICOM UPS SCP — keep a worklist of unified procedure steps, over DIMSE and UPS-RS",
 	"ianscu":    "DICOM IAN SCU — tell a peer which instances are available, and where",
 	"qrscp":     "DICOM Q/R SCP — combined store + query/retrieve server",
 	"wlmscp":    "DICOM Modality Worklist SCP — serve the worklist files of a directory",
@@ -165,6 +166,7 @@ func registeredCommands(version string) []Command {
 		&CommitSCUCommand{},
 		&MPPSSCUCommand{},
 		&UPSSCUCommand{},
+		&UPSSCPCommand{},
 		&IANSCUCommand{},
 		&FindSCUCommand{},
 		&MoveSCUCommand{},

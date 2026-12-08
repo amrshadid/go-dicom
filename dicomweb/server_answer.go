@@ -78,6 +78,13 @@ func (s *Server) writeDataSets(w http.ResponseWriter, media string, n int, next 
 		return
 	}
 
+	if n == 0 {
+		body := multipart.NewWriter(w)
+		w.Header().Set("Content-Type", `multipart/related; type="`+mediaDICOMXML+`"; boundary=`+body.Boundary())
+		w.WriteHeader(http.StatusOK)
+		_ = body.Close()
+		return
+	}
 	var document bytes.Buffer
 	render := func(i int) error {
 		ds, err := next(i)
