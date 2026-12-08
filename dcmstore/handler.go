@@ -2,6 +2,7 @@ package dcmstore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -220,6 +221,9 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 	}
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-FIND could not be answered: %v", err)
+		if outOfResources(err) {
+			return nil, err
+		}
 		return []*network.CFindResponse{{
 			MessageIDRespondedTo: req.MessageID,
 			AffectedSOPClass:     req.AffectedSOPClass,
@@ -232,6 +236,15 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 		responses = append(responses, pending(req, match))
 	}
 	return responses, nil
+}
+
+// outOfResources reports whether err refuses a request as out of resources
+// (A700, A701), which the service answers with that status and the error's
+// comment, rather than as an identifier that does not match.
+func outOfResources(err error) bool {
+	var refused *network.StatusError
+	return errors.As(err, &refused) && (refused.Status == network.StatusQRRefusedOutOfResourcesFind ||
+		refused.Status == network.StatusQRRefusedOutOfResourcesMove)
 }
 
 // pending is the pending response of a C-FIND that carries one match.
@@ -297,6 +310,9 @@ func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*ne
 	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-GET could not be answered: %v", err)
+		if outOfResources(err) {
+			return nil, err
+		}
 		return &network.CGetResponse{
 			MessageIDRespondedTo: req.MessageID,
 			AffectedSOPClass:     req.AffectedSOPClass,
@@ -335,6 +351,9 @@ func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*
 	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
 		storeLogger.Warn("dcmstore: a C-MOVE could not be answered: %v", err)
+		if outOfResources(err) {
+			return nil, err
+		}
 		return &network.CMoveResponse{
 			MessageIDRespondedTo: req.MessageID,
 			AffectedSOPClass:     req.AffectedSOPClass,

@@ -222,9 +222,11 @@ type QueryOptions struct {
 	// View is the Query/Retrieve View the query is answered in (PS3.4
 	// C.4.1.2.2.2): the instances as received (the zero value), or the
 	// CLASSIC or ENHANCED view of them, multiframe.ApplyView's, each
-	// patient's made from all of its instances and kept until the store
-	// changes. The Handler sets it from the identifier when the
-	// association agreed Enhanced Multi-Frame Image Conversion.
+	// patient's made from the headers of all of its instances and kept
+	// until the store changes, within the store's ViewLimits; past them
+	// the query is refused with a *network.StatusError of A700. The
+	// Handler sets it from the identifier when the association agreed
+	// Enhanced Multi-Frame Image Conversion.
 	View multiframe.View
 }
 
@@ -274,7 +276,7 @@ func (s *Store) query(ctx context.Context, query *dataset.Dataset, opts matching
 	if err != nil {
 		return nil, err
 	}
-	population, err := s.population(ctx, view, query)
+	population, err := s.population(ctx, view, query, network.StatusQRRefusedOutOfResourcesFind)
 	if err != nil {
 		return nil, err
 	}

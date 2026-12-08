@@ -118,9 +118,19 @@ type retrievalSet struct {
 	// syntax is the transfer syntax what derive makes is sent in, given
 	// the syntax the instance is stored in.
 	syntax func(stored string) string
-	// made holds the data set of each instance a Query/Retrieve View made,
-	// by SOP Instance UID: sent as it is, not read from a file.
-	made map[string]*dataset.Dataset
+	// view, when the retrieval is in a Query/Retrieve View, holds the
+	// instances it made, by SOP Instance UID: each made when it is sent,
+	// not read from a file.
+	view *storeView
+}
+
+// madeIn is how to make an instance of the retrieval that a view made.
+func (set *retrievalSet) madeIn(inst *Instance) (*madeInstance, bool) {
+	if set.view == nil {
+		return nil, false
+	}
+	m, ok := set.view.made[inst.SOPInstanceUID]
+	return m, ok
 }
 
 // retrieveIn resolves a C-MOVE or C-GET in the Query/Retrieve View its
@@ -139,31 +149,36 @@ func (h *Handler) retrieveIn(ctx context.Context, sopClass string, query *datase
 		}
 		return h.retrieve(ctx, sopClass, query)
 	}
-	population, err := h.store.population(ctx, view, query)
+	population, err := h.store.population(ctx, view, query, network.StatusQRRefusedOutOfResourcesMove)
 	if err != nil {
 		return nil, err
 	}
 	matched, err := h.retrieval(ctx, sopClass, query, population)
-	return &retrievalSet{instances: matched, made: population.made}, err
+	return &retrievalSet{instances: matched, view: population}, err
 }
 
 // syntaxIn is the transfer syntax an instance of a retrieval is held in.
 func (h *Handler) syntaxIn(set *retrievalSet, inst *Instance) (string, error) {
-	if _, ok := set.made[inst.SOPInstanceUID]; ok {
+	if _, ok := set.madeIn(inst); ok {
 		return inst.TransferSyntaxUID, nil
 	}
 	return h.store.syntaxOf(inst)
 }
 
-// madeItem is the RetrieveItem of an instance a view made.
-func madeItem(inst *Instance, ds *dataset.Dataset, syntax string) network.RetrieveItem {
+// madeItem is the RetrieveItem of an instance a view made, made when it is
+// about to be sent.
+func (h *Handler) madeItem(set *retrievalSet, inst *Instance, m *madeInstance, syntax string) network.RetrieveItem {
 	return network.RetrieveItem{
 		Request: network.StoreStreamRequest{
 			SOPClassUID:       inst.SOPClassUID,
 			SOPInstanceUID:    inst.SOPInstanceUID,
 			TransferSyntaxUID: syntax,
 		},
-		Open: func(context.Context) (io.ReadCloser, error) {
+		Open: func(ctx context.Context) (io.ReadCloser, error) {
+			ds, err := h.store.fullDataSet(ctx, set.view, m, inst.SOPInstanceUID)
+			if err != nil {
+				return nil, err
+			}
 			b, err := network.EncodeDataset(ds, syntax)
 			if err != nil {
 				return nil, err
@@ -279,9 +294,8 @@ func identifierError(format string, args ...any) error {
 
 // load reads what a retrieval sends of one instance.
 func (h *Handler) load(ctx context.Context, set *retrievalSet, inst *Instance) (*dataset.Dataset, error) {
-	if made, ok := set.made[inst.SOPInstanceUID]; ok {
-		// The view keeps it for the next request; what is sent is a copy.
-		return made.Clone(), nil
+	if m, ok := set.madeIn(inst); ok {
+		return h.store.fullDataSet(ctx, set.view, m, inst.SOPInstanceUID)
 	}
 	ds, err := h.store.Load(ctx, inst)
 	if err != nil || set.derive == nil {

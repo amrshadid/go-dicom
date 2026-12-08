@@ -227,12 +227,17 @@ func commandIdentity(ds *dataset.Dataset, req *network.CStoreRequest) *dataset.D
 // readHeader reads a Part 10 file for its File Meta Information and its
 // attributes, leaving bulk values in the file.
 func readHeader(file *os.File) (*filereader.DICOMFile, error) {
+	return readHeaderWithin(file, maxHeaderBytes)
+}
+
+// readHeaderWithin is readHeader with limit as ReadOptions.MaxHeaderBytes.
+func readHeaderWithin(file *os.File, limit int64) (*filereader.DICOMFile, error) {
 	st, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
 	return filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(io.NewSectionReader(file, 0, st.Size())),
-		filereader.ReadOptions{SkipBulkData: true, MaxHeaderBytes: maxHeaderBytes})
+		filereader.ReadOptions{SkipBulkData: true, MaxHeaderBytes: limit})
 }
 
 // storedDataSet locates the data set of an instance's file: the transfer
@@ -365,11 +370,11 @@ func (h *Handler) sendStored(ctx context.Context, sopClass string, query *datase
 			storeLogger.Warn("dcmstore: %s in a retrieval: %v", inst.SOPInstanceUID, err)
 		}
 		inst := inst
-		if made, ok := set.made[inst.SOPInstanceUID]; ok {
+		if m, ok := set.madeIn(inst); ok {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case out <- madeItem(inst, made, syntax):
+			case out <- h.madeItem(set, inst, m, syntax):
 			}
 			continue
 		}

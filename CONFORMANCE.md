@@ -584,7 +584,21 @@ one are in it with their references updated; kept until the store changes,
 so a C-FIND and the C-MOVE after it name the same instances; a patient none
 of whose instances the view converts answered from the index alone. A view is
 made only for the patients the identifier names by Patient ID or Study
-Instance UID, or every patient when it names neither. Query/Retrieve View is
+Instance UID, or every patient when it names neither. It is made from the
+instances' headers, their Pixel Data left in the files
+(`multiframe.Options.WithoutPixelData`); a C-FIND reads no pixels, and the
+pixels of an instance the view made are made from the full files it was made
+from only when a C-MOVE or C-GET sends it. The work is bounded
+(`Store.SetViewLimits`): one request reads the headers of at most 2000
+instances (`DefaultViewInstances`) and 256 MiB of them
+(`DefaultViewCacheBytes`, counted as `filereader.ReadOptions.MaxHeaderBytes`
+counts a parsed tree), the views kept hold at most those 256 MiB, the oldest
+dropped first, and the instances one conversion makes are kept while a
+retrieval sends them only within that bound. A request past a bound is
+refused, a C-FIND with A700 (Table C.4-1, "Refused: Out of resources") and a
+C-MOVE or C-GET with A701 (Tables C.4-2 and C.4-3, "Refused: Out of resources
+- Unable to calculate number of matches"), with the Error Comment "View too
+large: name a Patient ID or Study Instance UID". Query/Retrieve View is
 not a matching key and is not returned. A value other than `CLASSIC` or
 `ENHANCED` is A900. Named on an association that did not agree, it is
 ignored and the default view answers. An instance the view made is sent in
@@ -1956,7 +1970,11 @@ Equipment Sequence item has the Purpose of Reference C.3.5 names, (109106,
 DCM, "Enhanced Multi-frame Conversion Equipment"), and its Contribution
 Description, "Legacy Enhanced Image created from Classic Images", "Classic
 Image created from Enhanced Image" or "Updated UID references during Legacy
-Enhanced Classic conversion".
+Enhanced Classic conversion". `Options.WithoutPixelData` makes everything
+but the pixels from headers whose Pixel Data was left in the file
+(`dataelem.ValueInFile`): the same instances and UIDs, with no Pixel Data,
+so that a view is made without the images' memory; native Pixel Data too
+short for the frames is refused as when it is read.
 
 Not done: true Enhanced CT, MR or PET output (a converter cannot supply what
 those IODs require of an acquisition, so `ToEnhanced` writes the Legacy

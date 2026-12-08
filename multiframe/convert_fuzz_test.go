@@ -167,9 +167,30 @@ func FuzzApplyView(f *testing.F) {
 			return
 		}
 		res, err := multiframe.ApplyView([]*dataset.Dataset{a, b, other}, multiframe.EnhancedView, multiframe.Options{})
+		if header, ok := fuzzHeader(data); ok {
+			// The same file as a header whose bulk data stayed in it.
+			headers := multiframe.Options{WithoutPixelData: true}
+			_, _ = multiframe.ApplyView([]*dataset.Dataset{a, b, header}, multiframe.EnhancedView, headers)
+			_, _ = multiframe.ApplyView([]*dataset.Dataset{header}, multiframe.ClassicView, headers)
+		}
 		if err != nil || !back {
 			return
 		}
 		_, _ = multiframe.ApplyView(res.Instances, multiframe.ClassicView, multiframe.Options{})
 	})
+}
+
+// fuzzHeader is a data set read from bytes with its bulk data left in them
+// (dataelem.ValueInFile), as a view made from headers reads one.
+func fuzzHeader(data []byte) (*dataset.Dataset, bool) {
+	if len(data) > 256<<10 {
+		return nil, false
+	}
+	in := bytes.NewReader(data)
+	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(in), filereader.ReadOptions{SkipBulkData: true})
+	if err != nil || df == nil {
+		return nil, false
+	}
+	ds, _, err := df.GetDatasetWithValuesIn(in)
+	return ds, err == nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/codes"
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
@@ -49,6 +50,42 @@ type Options struct {
 	// bytes of Pixel Data present; negative is no limit, for a caller that
 	// knows its file is real.
 	MaxCopiedElements int
+
+	// WithoutPixelData makes everything but the pixels: Pixel Data is not
+	// read, and what is made has none. A source's Pixel Data may then be
+	// absent, empty, or a dataelem.ValueInFile (a file read with
+	// filereader.ReadOptions.SkipBulkData), whose Length counts as the Pixel
+	// Data present for the MaxCopiedElements default. Everything else made,
+	// the UIDs included, is what the same sources with their pixels make, so
+	// a caller can make a view from headers and the pixels of an instance
+	// only when it sends that instance. Native Pixel Data left in the file
+	// too short for the frames is refused as it would be read; encapsulated
+	// Pixel Data is checked only when it is decoded.
+	WithoutPixelData bool
+}
+
+// pixelDataInFile is the length of an instance's Pixel Data left in its
+// file (Options.WithoutPixelData), and whether it was.
+func pixelDataInFile(ds *dataset.Dataset) (int64, bool) {
+	elem, ok := ds.Get(tagPixelData)
+	if !ok {
+		return 0, false
+	}
+	ref, inFile := elem.GetValue().(dataelem.ValueInFile)
+	return ref.Length, inFile
+}
+
+// checkPixelsInFile refuses native Pixel Data left in the file that is
+// shorter than frames of size bytes, as decoding it would.
+func checkPixelsInFile(ds *dataset.Dataset, frames, size int) error {
+	length, inFile := pixelDataInFile(ds)
+	if !inFile || compress.IsEncapsulated(ds.TransferSyntaxUID()) {
+		return nil
+	}
+	if size <= 0 || length/int64(size) < int64(frames) {
+		return fmt.Errorf("multiframe: pixel data is %d bytes, fewer than %d frames of %d", length, frames, size)
+	}
+	return nil
 }
 
 // Equipment describes the converting equipment for Contributing Equipment
@@ -256,7 +293,11 @@ func (c *enhancer) convert() (*dataset.Dataset, error) {
 	if err := c.groups(); err != nil {
 		return nil, err
 	}
-	if err := c.pixels(); err != nil {
+	if c.opts.WithoutPixelData {
+		if err := c.checkPixels(); err != nil {
+			return nil, err
+		}
+	} else if err := c.pixels(); err != nil {
 		return nil, err
 	}
 	if err := appendEquipment(c.out, c.opts, madeEnhanced); err != nil {
@@ -985,6 +1026,21 @@ func (c *enhancer) groups() error {
 		return err
 	}
 	return add(c.out, p)
+}
+
+// checkPixels is what pixels checks of the images, for
+// Options.WithoutPixelData.
+func (c *enhancer) checkPixels() error {
+	info, err := c.src[0].GetPixelDataInfo()
+	if err != nil {
+		return fmt.Errorf("multiframe: image 1: %w", err)
+	}
+	for i, s := range c.src {
+		if err := checkPixelsInFile(s, 1, info.BytesPerFrame); err != nil {
+			return fmt.Errorf("multiframe: image %d: %w", i+1, err)
+		}
+	}
+	return nil
 }
 
 // pixels joins the frames' samples, inverted if the images were MONOCHROME1.
