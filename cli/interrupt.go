@@ -82,12 +82,22 @@ func endByInterrupt() {
 // "Shutting down...", cancels the context and closes scp, which ends its
 // associations.
 func scpShutdownContext(scp *network.SCP) (context.Context, context.CancelFunc) {
+	return scpShutdownContextAfter(scp, nil)
+}
+
+// scpShutdownContextAfter is scpShutdownContext with a step run after
+// "Shutting down..." and before scp is closed, while it can still reach its
+// peers: upsscp sends its SCP Status Change Event there (PS3.4 CC.2.4.3).
+func scpShutdownContextAfter(scp *network.SCP, before func()) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
 		fmt.Println("\nShutting down...")
+		if before != nil {
+			before()
+		}
 		cancel()
 		_ = scp.Close()
 	}()

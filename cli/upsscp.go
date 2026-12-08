@@ -4,8 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
+	"net"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/amrshadid/go-dicom/dicomweb"
 	"github.com/amrshadid/go-dicom/network"
@@ -18,7 +23,10 @@ import (
 // created over one is claimed over the other, and a subscriber hears of it
 // over its WebSocket when it holds one open and by N-EVENT-REPORT when not.
 //
-// The steps are held in memory and end with the command.
+// The steps are held in memory and end with the command. Each start is
+// announced by an SCP Status Change Event, RESTARTED with both lists COLD
+// START, and the stop by one GOING DOWN, to the -subscriber AEs (the
+// fallback list) and to every AE subscribed (PS3.4 CC.2.4.3).
 type UPSSCPCommand struct {
 	tls         tlsFlags
 	events      eventsFlag
@@ -103,6 +111,7 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		OnEventReportError: func(_ context.Context, sub *network.UPSSubscription, event *network.UPSEvent, err error) {
 			fmt.Printf("  Event %d of %s to %s not delivered: %v\n", event.EventTypeID, event.SOPInstanceUID, sub.ReceivingAE, err)
 		},
+		FallbackAEs: slices.Sorted(maps.Keys(subscribers)),
 	}
 	scp := network.NewSCP(network.SCPConfig{
 		TLS:                  tlsCfg,
@@ -145,8 +154,26 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		return fmt.Errorf("-web-token was given without -web")
 	}
 
-	ctx, cancel := scpShutdownContext(scp)
+	// The SCP Status Change Events of PS3.4 CC.2.4.3: RESTARTED is owed at
+	// each start ("shall"), GOING DOWN allowed before a stop ("may"). Both
+	// lists are held in memory, so a start has preserved neither.
+	announce := func(status string) {
+		actx, acancel := context.WithTimeout(context.Background(), scpStatusTimeout)
+		defer acancel()
+		if err := svc.ReportSCPStatus(actx, network.UPSSCPStatusChange{
+			SCPStatus:              status,
+			SubscriptionListStatus: network.UPSListColdStart,
+			UPSListStatus:          network.UPSListColdStart,
+		}); err != nil {
+			fmt.Printf("  SCP Status Change %s not sent: %v\n", status, err)
+		}
+	}
+	ctx, cancel := scpShutdownContextAfter(scp, func() { announce(network.UPSSCPGoingDown) })
 	defer cancel()
+	ln, err := net.Listen("tcp", net.JoinHostPort(strings.Trim(bindHost(c.bind), "[]"), strconv.Itoa(c.port)))
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Starting DICOM UPS SCP\n")
 	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
 	fmt.Printf("  Port:      %d\n", c.port)
@@ -159,8 +186,14 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		fmt.Printf("  UPS-RS:    %s/workitems, events at %s/subscribers/{AE}%s\n", webURL, webURL, webNote)
 	}
 	fmt.Println("Listening for associations... (Ctrl+C to stop)")
-	if err := scp.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+	go announce(network.UPSSCPRestarted)
+	if err := scp.Serve(ctx, ln); err != nil && ctx.Err() == nil {
 		return err
 	}
 	return nil
 }
+
+// scpStatusTimeout bounds the sending of one SCP Status Change Event to all
+// its receivers, so that an unreachable AE neither holds a stop nor
+// outlasts it.
+const scpStatusTimeout = 10 * time.Second

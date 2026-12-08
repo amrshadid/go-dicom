@@ -200,6 +200,19 @@ ups.Notifier = upsServer // events to subscribers on associations it opens
   association to the subscriber's AE title, resolved through
   `CommitmentRequestors` or `ResolveCommitmentRequestor`. A failure to
   deliver does not fail the N-ACTION; `OnEventReportError` hears of it.
+- **`ReportSCPStatus`** sends the SCP Status Change event (PS3.4 CC.2.4.3)
+  to `FallbackAEs` and every subscribed AE. The standard requires one,
+  `RESTARTED`, each time the SCP starts, and allows one, `GOING DOWN`,
+  before it stops; the server cannot tell a start from a restart, so call
+  it yourself:
+
+```go
+svc := &network.UPSService{Store: store, Subscriptions: subs, Notifier: upsServer,
+	FallbackAEs: []string{"WATCHER"}}
+_ = svc.ReportSCPStatus(ctx, network.UPSSCPStatusChange{SCPStatus: network.UPSSCPRestarted,
+	SubscriptionListStatus: network.UPSListColdStart, UPSListStatus: network.UPSListColdStart})
+// ... and before upsServer.Shutdown(ctx), the same with network.UPSSCPGoingDown.
+```
 
 On the command line, a step is created, claimed, watched and completed:
 
@@ -482,6 +495,9 @@ The server authenticates no one: mount it behind the handler that does, as
   against it, `upsscu -watch` needs `-port`, and the SCP an address for the
   watcher's title. Other SCPs may report on the subscription's own
   association, which `upsscu -watch` also reads.
+- **A Push SCU hears nothing unless it subscribes.** Creating a step does
+  not subscribe its creator (PS3.4 CC.2.4.2, CC.2.4.3); subscribe to the step
+  or globally to hear of it.
 - **A deferred commitment nobody reports leaves the requestor waiting.**
 - [CONFORMANCE.md §2.6](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment)
   describes storage commitment, and

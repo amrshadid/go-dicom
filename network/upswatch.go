@@ -406,9 +406,10 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 	}
 	defer func() { _ = subscriber.Release(ctx) }()
 
-	// Reported under the Event SOP Class rather than under Push or Watch: PS3.4
-	// CC.3.4 gives event reporting its own class so a subscriber can accept
-	// events without also offering to serve steps.
+	// Sent on the Event SOP Class's context rather than on Push or Watch:
+	// PS3.4 CC.3.4 gives event reporting its own class so a subscriber can
+	// accept events without also offering to serve steps. The request names
+	// UPS Push all the same (CC.2.4.3; SCU.NEventReport sees to it).
 	if _, err := subscriber.NEventReport(ctx, UnifiedProcedureStepEventUID,
 		event.SOPInstanceUID, event.EventTypeID, event.Attributes); err != nil {
 		return NewPDUErrorf("UPS_EVENT",

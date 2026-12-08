@@ -53,12 +53,20 @@ The SCP sends a DIMSE subscriber its event reports on an association it
 opens to it, so it needs the subscriber's address. A subscriber with a
 notification connection open over UPS-RS hears over it instead.
 
+The `-subscriber` AEs are also the SCP's fallback list (PS3.4 CC.2.4.3):
+when `upsscp` starts it sends each of them, and every AE subscribed, an SCP
+Status Change event `RESTARTED`, and when it is stopped (Ctrl+C) one `GOING
+DOWN`, both with the subscription and step lists `COLD START`, since they
+are held in memory and end with the command.
+
 ## Notes
 
 - `-web-origin` lists the Origins (`scheme://host:port`) whose web pages may
   open a notification connection; a request with no Origin, or from the
   server's own host, is always allowed, against cross-site WebSocket
   hijacking.
+- A client that only creates steps (UPS Push) hears no events unless it
+  subscribes (PS3.4 CC.2.4.2, CC.2.4.3).
 - Each AE holds at most 1024 subscriptions and 4 notification connections; a
   connection that falls 256 events behind is closed (1008) and may connect
   again.

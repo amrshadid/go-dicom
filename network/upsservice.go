@@ -60,6 +60,12 @@ type UPSService struct {
 	// limit.
 	MaxSubscriptionsPerAE int
 
+	// FallbackAEs is the fallback list of PS3.4 CC.2.4.3: AEs that are sent
+	// an SCP Status Change Event (ReportSCPStatus) whether or not they hold
+	// a subscription, since a restart may lose the subscription lists. Each
+	// must be an AE Notifier can reach.
+	FallbackAEs []string
+
 	// handler, when set, is the UPSHandler whose fields stand in for the
 	// ones above, each read when it is used.
 	handler *UPSHandler
