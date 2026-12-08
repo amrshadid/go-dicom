@@ -671,7 +671,13 @@ combined datetime matching.
   (`+pa`) refused. Not offered, as crypto/tls lacks them: the CCM and CCM_8
   suites B.13 lists as required of a server (TLS 1.2 and TLS 1.3), Camellia
   and DHE. The retired profiles (B.1, B.3, B.9, B.10, B.11) are not offered.
-  testssl.sh was not run (not installed here).
+  testssl.sh 3.2.5 against `storescp -tls`: under either profile only TLS
+  1.2 and 1.3 and AEAD suites with forward secrecy are offered (no CBC);
+  under B.13 the groups are P-256, P-384 and P-521 only, with no X25519 or
+  hybrid key exchange, and an RSA certificate signs with RSA-PSS SHA-384 or
+  SHA-512. Without a profile the server keeps Go's default set, which still
+  offers the CBC suites of TLS 1.2 (testssl.sh flags them for LUCKY13); a
+  deployment that wants neither should choose a profile.
 
 ### 4.1 DICOMweb
 
