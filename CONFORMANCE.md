@@ -687,7 +687,7 @@ WADO-URI; see below.
 | STOW-RS | `application/dicom` parts, to the service or into a study; the response's stored and failed instances, with their reasons. `Client.Store` builds the body in memory; `Client.StoreStream` writes it through a pipe as it reads each instance from a reader (`Client.StoreDatasetsStream` encodes each data set into it as it goes: 1,000 of 1 MB with the heap near 20 MiB), a part for each and no Content-Length (chunked), so memory does not grow with the study: 2,000 instances of 1 MB are sent with the heap under 16 MiB. An error from a reader ends the body without its closing boundary, so the server never takes it for a whole request. `Client.StoreMetadata`: metadata and separate bulk data (PS3.18 10.5.1.4), the metadata as one DICOM JSON array or a Native DICOM Model document an instance, all of it before any bulk data (8.6.1.2), each bulk part with its BulkDataURI as Content-Location and its own type and transfer-syntax parameter | |
 | Retrieve Capabilities (PS3.18 8.9) | `Client.Capabilities` sends OPTIONS to the service's base URL asking for `application/vnd.sun.wadl+xml` and reads the WADL document (`dicomweb.ParseCapabilities`): its base, and with `Methods`/`Supports` the methods of the resource at a path, a `{template}` segment standing for any one segment and a literal preferred to it. The document is kept as sent. | The JSON form (Annex G) is not asked for. |
 | WADO-URI (PS3.18 9) | `Client.RetrieveWADOURI` sends `requestType=WADO` with the study, series and object UIDs and any of `contentType`, `charset`, `anonymize`, `transferSyntax`, `annotation`, `frameNumber`, `rows`, `columns`, `region`, `windowCenter`, `windowWidth`, `imageQuality`, `presentationSeriesUID`, `presentationUID` (`WADOURIRequest`), to the service's base URI or one given (`/wado`); Accept is the contentType, or `*/*`; the body is returned to be read as it arrives, under the response bound | |
-| UPS-RS, the Worklist Service (PS3.18 11) | `CreateWorkitem`, `RetrieveWorkitem`, `UpdateWorkitem`, `ChangeWorkitemState`, `RequestWorkitemCancellation`, `SearchForWorkitems`, `SubscribeToWorkitems` (with Deletion Lock, and the filter of the Filtered Worklist), `UnsubscribeFromWorkitems`, `SuspendWorklistSubscription`; payloads in DICOM JSON, or with `EncodingXML` as `multipart/related; type="application/dicom+xml"`. `WorkitemResult` gives the status, the Warning texts, Location and Content-Location. A Change State success is taken as 200 with or without a Status Report (11.7.3.1 and 11.7.3.3 differ). `OpenEventChannel` opens the notification connection (8.10.4) over `ws` or `wss` with the client's headers and TLS; `EventChannel.Next` reads each event as a `network.UPSEvent` (`ParseUPSEvent`), and answers pings. `upsscu -web URL` does every upsscu action over UPS-RS, `-watch` through the event channel | |
+| UPS-RS, the Worklist Service (PS3.18 11) | `CreateWorkitem`, `RetrieveWorkitem`, `UpdateWorkitem`, `ChangeWorkitemState`, `RequestWorkitemCancellation`, `SearchForWorkitems`, `SubscribeToWorkitems` (with Deletion Lock, and the filter of the Filtered Worklist), `UnsubscribeFromWorkitems`, `SuspendWorklistSubscription`; payloads in DICOM JSON, or with `EncodingXML` as `multipart/related; type="application/dicom+xml"`. `WorkitemResult` gives the status, the Warning texts, Location and Content-Location. A Change State success is taken as 200 with or without a Status Report (11.7.3.1 and 11.7.3.3 differ). `OpenEventChannel` opens the notification connection (8.10.4) over `ws` or `wss` with the client's headers and TLS, at the service's `/subscribers/{aet}`, and `OpenEventChannelAt` at the URL a Subscribe answered with (Content-Location), for a server that serves it elsewhere (dcm4chee-arc: `…/ws/subscribers/{aet}` beside `…/rs`); `EventChannel.Next` reads each event as a `network.UPSEvent` (`ParseUPSEvent`), and answers pings. `upsscu -web URL` does every upsscu action over UPS-RS, `-watch` through the event channel. Checked against dcm4chee-arc 5.36.0 (run locally in its containers, not in CI): Create, Retrieve, Search, Subscribe, the notification connection, a claim and its IN PROGRESS State Report, Cancel and Unsubscribe; dcm4chee-arc assigns a Workitem UID of its own in place of the `?{workitem}` one (11.4.1.1), so its Location is read | |
 | Storage Commitment (PS3.18 13) | `RequestStorageCommitment` (Referenced SOP Sequence) and `SendCommitmentRequest` with any request module (`BuildStudyCommitmentRequest` for the Referenced Study Sequence); `CheckStorageCommitment`. `CommitmentResult` is 200 with the result or 202 with Retry-After; `ParseCommitmentResult` reads either form of Table J.2-1 into one list of committed and one of failed instances | |
 | Modality Scheduled and Performed Procedure Steps (PS3.18 14, 15) | `SearchForScheduledProcedureSteps`, a key in the step's sequence named through it (`ScheduledProcedureStepSequence.Modality`); `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep` (`?update`), `RetrievePerformedProcedureStep` with `includefield` | |
 
@@ -1778,6 +1778,18 @@ that cannot be reached does **not** fail the N-ACTION: the transition is already
 stored, and refusing it would leave the SCP and the performer disagreeing about
 the step. `OnEventReportError` is how that failure is surfaced.
 
+That association proposes the UPS Event SOP Class alone, with SCP/SCU role
+selection asking for the SCP role only: the SCP opens it but stays the side
+that sends N-EVENT-REPORT, and PS3.7 D.3.3.4 otherwise takes the requestor
+for the SCU, as a deferred storage commitment result does (PS3.4
+J.3.3.1.2). It proposed every UPS class with no role selection before, which
+pynetdicom accepted and a receiver that holds to roles refused; dcm4che's
+`upsscu -O receive` refused every context. `upsscp` also accepts the UPS
+Event SOP Class on an association a subscriber opens to it. Checked against
+dcm4che 5.35.2 `upsscu`: it creates, reads and subscribes to a step at
+`upsscp` and receives the step's State Report and, when `upsscp` is
+stopped, the SCP Status Change GOING DOWN, each naming UPS Push.
+
 Without a `UPSSubscriptionStore` the subscription actions are still **answered
 as unsupported rather than accepted**, since a subscription the SCP does not
 keep leaves the requestor waiting for reports that cannot arrive.
@@ -1829,7 +1841,10 @@ attribute PS3.4 Table F.7.2-1 requires at creation, Type 2 ones empty when no
 flag gives them, then an N-SET to COMPLETED or DISCONTINUED with the end date
 and time and a Performed Series Sequence; a DICOM JSON object adds what the
 flags do not cover. `scripts/interop-test.sh` runs it against pynetdicom's
-MPPS SCP. dcmtk has no MPPS tool to compare with.
+MPPS SCP. dcmtk has no MPPS tool to compare with. dcm4che 5.35.2 is checked
+both ways: its `mppsscu` reporting a CT image's step into an `MPPSHandler`
+(COMPLETED, the image in the Performed Series Sequence), and `mppsscu`
+reporting a step into its `mppsscp`, which keeps it.
 
 Relevant Patient Information Query, Display System, Media Creation Management
 and the two event logging classes are the same shape: C-FIND or a single

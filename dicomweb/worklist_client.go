@@ -295,6 +295,26 @@ func (c *Client) OpenEventChannel(ctx context.Context, aet string) (*EventChanne
 	} else {
 		u.Scheme = "ws"
 	}
+	return c.openEventChannel(ctx, u)
+}
+
+// OpenEventChannelAt opens the notification connection at a ws or wss URL
+// the origin server gave: the Content-Location of a Subscribe
+// (WorkitemResult.ContentLocation, Table 11.10.3-2), for a server whose
+// connection is not at the service's /subscribers/{aet} (dcm4chee-arc
+// serves it under .../ws/ beside .../rs/).
+func (c *Client) OpenEventChannelAt(ctx context.Context, rawURL string) (*EventChannel, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("dicomweb: %w", err)
+	}
+	if u.Scheme != "ws" && u.Scheme != "wss" {
+		return nil, fmt.Errorf("dicomweb: %q is not a ws or wss URL", rawURL)
+	}
+	return c.openEventChannel(ctx, u)
+}
+
+func (c *Client) openEventChannel(ctx context.Context, u *url.URL) (*EventChannel, error) {
 	var tlsConfig *tls.Config
 	if transport, ok := c.http.Transport.(*http.Transport); ok {
 		tlsConfig = transport.TLSClientConfig

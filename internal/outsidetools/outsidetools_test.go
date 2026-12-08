@@ -261,6 +261,12 @@ func TestTheOutsideToolsRun(t *testing.T) {
 			t.Errorf("segimage2itkimage --help: %s", out)
 		}
 	})
+	t.Run("dcm4che", func(t *testing.T) {
+		out, _ := exec.Command(Dcm4che(t, "mppsscu"), "--version").CombinedOutput()
+		if !strings.Contains(string(out), "mppsscu") {
+			t.Errorf("mppsscu --version: %s", out)
+		}
+	})
 	t.Run("dciodvfy", func(t *testing.T) {
 		out, _ := exec.Command(Dciodvfy(t), "-help").CombinedOutput()
 		if !strings.Contains(string(out), "Usage") {

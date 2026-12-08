@@ -23,7 +23,9 @@
 //	DCMTK_BIN                a directory holding DCMTK's programs
 //	(PATH only)              OpenJPEG's opj_compress, opj_decompress, opj_dump
 //	GODICOM_DCM4CHE_BIN      the bin directory of a dcm4che release
-//	                         (dcm4che-5.x-bin.zip), whose scripts need java
+//	                         (scripts/install-dcm4che.sh), whose scripts
+//	                         need java
+//	(PATH only)              OpenSSL 3's openssl, for the TLS profiles
 package outsidetools
 
 import (

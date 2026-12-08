@@ -390,6 +390,12 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 				"ResolveCommitmentRequestor so events can be delivered", receivingAE)
 	}
 
+	// The SCP initiates this association but stays the SCP of the UPS Event
+	// SOP Class, the side that sends N-EVENT-REPORT, so it proposes the
+	// class with role selection, SCP role only (PS3.7 D.3.3.4: the
+	// requestor is otherwise the SCU), as a deferred storage commitment
+	// result is (PS3.4 J.3.3.1.2). A subscriber that holds to roles, as
+	// dcm4che does, refuses the context without it.
 	subscriber := NewSCU(SCUConfig{
 		Logger:    s.config.Logger,
 		CallingAE: s.config.AETitle,
@@ -397,10 +403,14 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 		Address:   address,
 		Network:   s.config.Network,
 		TLS:       s.config.OutboundTLS,
-		Events:    s.config.Events,
+		Events:    s.outboundConfig().Events,
+		ExtendedNegotiation: &ExtendedNegotiation{RoleSelections: []SCPSCURoleSelection{
+			{SOPClassUID: UnifiedProcedureStepEventUID, SCURole: false, SCPRole: true}}},
 	})
 
-	if err := subscriber.Associate(ctx, UnifiedProcedureStepPresentationContexts()); err != nil {
+	if err := subscriber.Associate(ctx, []PresentationContextItem{{
+		ID: 1, AbstractSyntax: UnifiedProcedureStepEventUID, TransferSyntaxes: DefaultTransferSyntaxes(),
+	}}); err != nil {
 		return NewPDUErrorf("UPS_EVENT",
 			"could not associate with subscriber %s at %s: %v", receivingAE, address, err)
 	}

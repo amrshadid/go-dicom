@@ -602,3 +602,37 @@ func TestWorklistAlone(t *testing.T) {
 			capabilities.Supports(http.MethodGet, "/studies"))
 	}
 }
+
+// TestWorklistEventChannelAtContentLocation: OpenEventChannelAt opens the
+// notification connection at the URL a Subscribe answered with (Table
+// 11.10.3-2), wherever the server put it, and refuses a URL that is not ws
+// or wss.
+func TestWorklistEventChannelAtContentLocation(t *testing.T) {
+	srv, wl, _ := worklistServer(t, WorklistOptions{})
+	c := worklistClient(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	result, err := c.SubscribeToWorkitems(ctx, worklistUID, "WATCHER", WorkitemSubscription{})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	channel, err := c.OpenEventChannelAt(ctx, result.ContentLocation)
+	if err != nil {
+		t.Fatalf("open at %q: %v", result.ContentLocation, err)
+	}
+	defer func() { _ = channel.Close() }()
+	waitFor(t, func() bool { return wl.Holds("WATCHER") })
+	if _, err := c.CreateWorkitem(ctx, "1.2.3.6", newWorkitem("at")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if event, err := channel.Next(ctx); err != nil || event.SOPInstanceUID != "1.2.3.6" {
+		t.Fatalf("next: %+v, %v", event, err)
+	}
+
+	for _, bad := range []string{srv.URL + "/subscribers/WATCHER", "::not a url"} {
+		if _, err := c.OpenEventChannelAt(ctx, bad); err == nil {
+			t.Errorf("OpenEventChannelAt(%q) opened", bad)
+		}
+	}
+}

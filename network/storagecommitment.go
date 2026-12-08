@@ -598,7 +598,7 @@ func (s *SCP) reportStorageCommitment(ctx context.Context, requestorAE string,
 	// Commitment, which it proposes with role selection (PS3.4 J.3.3, PS3.7
 	// D.3.3.4): SCP role only. A requestor that holds to roles refuses an
 	// N-EVENT-REPORT from a peer that took the default SCU role.
-	config := s.config.OutboundSCUConfig(target)
+	config := s.outboundConfig().OutboundSCUConfig(target)
 	config.ExtendedNegotiation = &ExtendedNegotiation{RoleSelections: []SCPSCURoleSelection{
 		{SOPClassUID: StorageCommitmentPushModelUID, SCURole: false, SCPRole: true}}}
 	requestor := NewSCU(config)

@@ -51,6 +51,17 @@ type SCP struct {
 // log is where this SCP's lines go: SCPConfig.Logger, or s.log().
 func (s *SCP) log() *Logger { return s.ownLog.orDefault() }
 
+// outboundConfig is the SCP's configuration as an association it opens
+// reads it: serve sets Events when the server starts, under mu, so a report
+// sent from another goroutine (a UPS event, a deferred storage commitment
+// result, a C-MOVE sub-operation) takes a copy under it.
+func (s *SCP) outboundConfig() *SCPConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	config := s.config
+	return &config
+}
+
 // nextMessageID returns the next message ID for a request this SCP originates.
 //
 // DICOM message IDs are 16-bit, so the counter is taken modulo 2^16. Starting

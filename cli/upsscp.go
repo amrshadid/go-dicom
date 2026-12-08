@@ -123,9 +123,12 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		CommitmentRequestors: subscribers,
 	})
 	scp.SetHandler(&network.UPSHandler{Service: svc})
+	// UPS Event too: a subscriber may associate on it to hear events on
+	// its own association; this SCP sends them on one it opens.
 	scp.SetSupportedAbstractSyntaxes([]string{network.VerificationSOPClassUID,
 		network.UnifiedProcedureStepPushUID, network.UnifiedProcedureStepPullUID,
-		network.UnifiedProcedureStepWatchUID, network.UnifiedProcedureStepQueryUID})
+		network.UnifiedProcedureStepWatchUID, network.UnifiedProcedureStepQueryUID,
+		network.UnifiedProcedureStepEventUID})
 	svc.Notifier = scp
 
 	webURL, webNote := "", ""

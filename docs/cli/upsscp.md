@@ -50,7 +50,10 @@ go-dicom upsscp -port 11931 -subscriber WATCHER=10.0.0.7:11115
 ```
 
 The SCP sends a DIMSE subscriber its event reports on an association it
-opens to it, so it needs the subscriber's address. A subscriber with a
+opens to it, so it needs the subscriber's address. It proposes the UPS
+Event SOP Class there with role selection, as the SCP (PS3.7 D.3.3.4), so a
+receiver that holds to roles, such as dcm4che's `upsscu -O receive`, takes
+it. A subscriber with a
 notification connection open over UPS-RS hears over it instead.
 
 The `-subscriber` AEs are also the SCP's fallback list (PS3.4 CC.2.4.3):
