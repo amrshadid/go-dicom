@@ -143,7 +143,11 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
   `dsrdump` show the same values for pydicom's `test-SR.dcm` and for a TID 1500
   report (a test compares them), though `dsr2html` moves modifiers to footnotes
   where these keep the tree's order. Long point lists are cut at
-  `RenderOptions.MaxPoints` (16 unless set).
+  `RenderOptions.MaxPoints` (16 unless set). `RenderText` shows a control
+  character of the file (an ESC, any other C0 character but tab, DEL, a C1
+  character) as `\xNN`, so a report cannot drive a terminal. An item that is
+  its own ancestor in a tree built by hand is written once more with
+  "(appears inside itself)" and not entered again.
 - The writer holds a Key Object Selection to TID 2010: a title, at least one
   reference, exactly one reason for Rejected for Quality Reasons and Quality
   Issue, exactly one scope for Best In Set, and frames only on an image.

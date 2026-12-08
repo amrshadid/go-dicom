@@ -6,7 +6,6 @@ import "github.com/amrshadid/go-dicom/tag"
 var (
 	tagSOPClass          = tag.New(0x0008, 0x0016)
 	tagSOPInstance       = tag.New(0x0008, 0x0018)
-	tagModality          = tag.New(0x0008, 0x0060)
 	tagStudyUID          = tag.New(0x0020, 0x000D)
 	tagSeriesUID         = tag.New(0x0020, 0x000E)
 	tagRefSeriesSeq      = tag.New(0x0008, 0x1115)

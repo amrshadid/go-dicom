@@ -295,7 +295,7 @@ func (r *Report) Check() []Issue {
 	for i := range r.Planar {
 		p := &r.Planar[i]
 		w := fmt.Sprintf("planar group %d", i+1)
-		p.Group.check(w, &out)
+		p.check(w, &out)
 		n := 0
 		if p.SCoord != nil {
 			n++
@@ -329,7 +329,7 @@ func (r *Report) Check() []Issue {
 	for i := range r.Volumetric {
 		v := &r.Volumetric[i]
 		w := fmt.Sprintf("volumetric group %d", i+1)
-		v.Group.check(w, &out)
+		v.check(w, &out)
 		n := 0
 		if v.Region3D != nil {
 			n++

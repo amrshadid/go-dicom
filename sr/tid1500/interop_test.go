@@ -173,7 +173,7 @@ func TestDcmqiReadsTheReport(t *testing.T) {
 	outPath := filepath.Join(dir, "meta.json")
 	cmd := exec.Command(reader, "--inputDICOM", path, "--outputMetadata", outPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("tid1500reader refuses the report: %v\n%s", err, out)
+		t.Fatalf("tid1500reader refuses the report: %v\n%s", err, out)
 	}
 	raw, err := os.ReadFile(outPath)
 	if err != nil {

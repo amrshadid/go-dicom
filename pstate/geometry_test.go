@@ -38,8 +38,8 @@ func renderOf(t testing.TB, p *pstate.PresentationState, opts pstate.RenderOptio
 
 // TestShutters: the pixels inside a shutter are those of the picture and the
 // others are the shutter's value; the pixel counted from 1 at column c, row r is
-// inside a rectangle when its edges include it, inside a circle when its centre
-// is no further from the centre than the radius, and so on.
+// inside a rectangle when its edges include it, inside a circle when its center
+// is no further from the center than the radius, and so on.
 func TestShutters(t *testing.T) {
 	zero := uint16(0)
 	cases := []struct {
@@ -143,7 +143,7 @@ func TestDisplayedAreaAndTransforms(t *testing.T) {
 }
 
 // TestAnnotationsLandOnThePixelTheyName: a PIXEL point is at a pixel corner of
-// the grid counted from 1, so the centre of the pixel at column c, row r (from
+// the grid counted from 1, so the center of the pixel at column c, row r (from
 // 1) is at (c+0.5, r+0.5) in the standard's grid (the first pixel spans
 // 1.0 to 2.0); and DISPLAY units are fractions of the area shown.
 func TestAnnotationsLandOnThePixelTheyName(t *testing.T) {
@@ -262,8 +262,8 @@ func TestColorAndPseudoColor(t *testing.T) {
 			// The pixel stores 1624, 600 HU: 0.7 of the way up the window of
 			// -100 to 900, so red is at 0.7, green at 0.7 of 40000 and blue
 			// falls from 65535 to 40000.
-			if !(c.R > c.G && c.G > 0 && c.B > c.G) {
-				t.Errorf("%s: pixel colour %v does not follow the palette", name, c)
+			if c.R <= c.G || c.G == 0 || c.B <= c.G {
+				t.Errorf("%s: pixel color %v does not follow the palette", name, c)
 			}
 		}
 	}

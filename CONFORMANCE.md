@@ -2111,7 +2111,10 @@ meaning. What each claims, and what it does not:
   region is 3D, with the Current Requested Procedure Evidence, the Image
   Library and the Content Template Sequence. Read back from any TID 1500
   report. Checked: `dciodvfy`, DCMTK `dsrdump` and `dsr2html`, highdicom's
-  `MeasurementReport`, dcmqi's `tid1500reader`. Not modelled: the TABLE value
+  `MeasurementReport`, dcmqi's `tid1500reader`; and in the other direction,
+  `Read` of reports written by highdicom 0.29 (planar, volumetric and
+  image-level groups) and by dcmqi's `tid1500writer` gives the identifiers,
+  UIDs, findings, concepts, values and units they wrote. Not modelled: the TABLE value
   type of PS3.3 C.17.3.2.
 - **Rendering a report (`sr.RenderText`, `sr.RenderHTML`).** A content tree as
   text, or as a page of escaped HTML with a stylesheet of its own, by-reference

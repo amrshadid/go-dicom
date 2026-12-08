@@ -230,12 +230,17 @@ func RenderText(w io.Writer, root *ContentItem, opts RenderOptions) error {
 		return nil
 	}
 	var err error
+	onPath := map[*ContentItem]bool{}
 	var walk func(item *ContentItem, depth int)
 	walk = func(item *ContentItem, depth int) {
 		if err != nil {
 			return
 		}
 		l := describe(root, item, opts.MaxPoints)
+		again := onPath[item]
+		if again {
+			l.value = insideItself(l.value)
+		}
 		var b strings.Builder
 		b.WriteString(strings.Repeat("  ", depth))
 		if l.rel != "" {
@@ -252,20 +257,63 @@ func RenderText(w io.Writer, root *ContentItem, opts RenderOptions) error {
 		}
 		b.WriteString(oneLine(l.value))
 		b.WriteString("\n")
-		if _, err = io.WriteString(w, b.String()); err != nil {
+		// What the file holds never reaches the terminal as a control character.
+		if _, err = io.WriteString(w, visible(b.String())); err != nil {
 			return
 		}
-		if depth >= maxRenderDepth {
+		if again || depth >= maxRenderDepth {
 			return
 		}
 		if len(item.ReferencedContentItem) == 0 {
+			onPath[item] = true
 			for _, c := range item.Children {
 				walk(c, depth+1)
 			}
+			delete(onPath, item)
 		}
 	}
 	walk(root, 0)
 	return err
+}
+
+// insideItself is the note on an item met again below itself, which is shown
+// once and not entered (a tree read from a file cannot have one; a tree built by
+// hand can).
+func insideItself(value string) string {
+	const note = "(appears inside itself)"
+	if value == "" {
+		return note
+	}
+	return value + " " + note
+}
+
+// visible shows every control character of s but the line feed that ends a
+// line as \xNN: the escape of a terminal, any other C0 character, DEL and the C1
+// characters (U+0080 to U+009F) are not sent to it. A tab is kept.
+func visible(s string) string {
+	clean := true
+	for _, r := range s {
+		if isControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if isControl(r) {
+			fmt.Fprintf(&b, `\x%02x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isControl(r rune) bool {
+	return r != '\n' && r != '\t' && (r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f))
 }
 
 // oneLine keeps a multi-line text value on its item's line, its line breaks
@@ -299,9 +347,14 @@ func RenderHTML(w io.Writer, root *ContentItem, opts RenderOptions) error {
 		}
 		b.WriteString("</head>\n<body>\n")
 	}
+	onPath := map[*ContentItem]bool{}
 	var walk func(item *ContentItem, depth int)
 	walk = func(item *ContentItem, depth int) {
 		l := describe(root, item, opts.MaxPoints)
+		again := onPath[item]
+		if again {
+			l.value = insideItself(l.value)
+		}
 		cls := "sr-item"
 		if l.class != "" {
 			cls += " sr-" + cssToken(l.class)
@@ -323,12 +376,14 @@ func RenderHTML(w io.Writer, root *ContentItem, opts RenderOptions) error {
 			b.WriteString(`<span class="sr-value">` + strings.ReplaceAll(html.EscapeString(strings.ReplaceAll(l.value, "\r\n", "\n")), "\n", "<br>") + `</span>`)
 		}
 		b.WriteString("</div>")
-		if len(item.ReferencedContentItem) == 0 && len(item.Children) > 0 && depth < maxRenderDepth {
+		if !again && len(item.ReferencedContentItem) == 0 && len(item.Children) > 0 && depth < maxRenderDepth {
+			onPath[item] = true
 			b.WriteString(`<div class="sr-children">`)
 			for _, c := range item.Children {
 				walk(c, depth+1)
 			}
 			b.WriteString("</div>")
+			delete(onPath, item)
 		}
 		b.WriteString("</div>\n")
 	}

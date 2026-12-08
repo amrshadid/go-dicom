@@ -130,6 +130,55 @@ func TestRenderSurvivesACycle(t *testing.T) {
 	}
 }
 
+// TestRenderSurvivesAChildThatIsAnAncestor: a hand-built tree whose children
+// lead back to an item above them is written once to the point it comes round,
+// that item marked as inside itself, not 2^512 times.
+func TestRenderSurvivesAChildThatIsAnAncestor(t *testing.T) {
+	root := &sr.ContentItem{ValueType: sr.ValueTypeContainer, ConceptName: code("1", "99X", "root"), ContinuityOfContent: "SEPARATE"}
+	mid := &sr.ContentItem{RelationshipType: "CONTAINS", ValueType: sr.ValueTypeText, ConceptName: code("2", "99X", "mid"), Text: "m"}
+	mid.Children = []*sr.ContentItem{root, mid, mid}
+	root.Children = []*sr.ContentItem{mid, mid}
+	var text, page bytes.Buffer
+	if err := sr.RenderText(&text, root, sr.RenderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sr.RenderHTML(&page, root, sr.RenderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// root, then mid twice below it, each with root and mid, mid again below.
+	if n := strings.Count(text.String(), "\n"); n != 2*(1+3)+1 {
+		t.Errorf("text has %d lines:\n%s", n, text.String())
+	}
+	if n := strings.Count(text.String(), "(appears inside itself)"); n != 2*3 {
+		t.Errorf("%d items marked in the text:\n%s", n, text.String())
+	}
+	if n := strings.Count(page.String(), "(appears inside itself)"); n != 2*3 {
+		t.Errorf("%d items marked in the page", n)
+	}
+}
+
+// TestRenderTextShowsControlCharacters: an escape sequence in a value of the
+// file is shown as what it is and does not reach the terminal.
+func TestRenderTextShowsControlCharacters(t *testing.T) {
+	root := &sr.ContentItem{ValueType: sr.ValueTypeContainer, ConceptName: code("1", "99X", "root"), ContinuityOfContent: "SEPARATE"}
+	root.Children = []*sr.ContentItem{{RelationshipType: "CONTAINS", ValueType: sr.ValueTypeText, ConceptName: code("2", "99X", "n\x1b[2Jame"),
+		Text: "a\x1b[31mred\x07\x7f\u0085\u009b\ttab\r\nnext"}}
+	var b bytes.Buffer
+	if err := sr.RenderText(&b, root, sr.RenderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range b.String() {
+		if r != '\n' && r != '\t' && (r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f)) {
+			t.Fatalf("control character %U in the text:\n%q", r, b.String())
+		}
+	}
+	for _, want := range []string{`a\x1b[31mred\x07\x7f\x85\x9b`, `n\x1b[2Jame`, "tab\\nnext"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("text lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
 var tagRE = regexp.MustCompile(`<[^>]*>`)
 
 // atoms are the values of a tree in reading order: what a reader of any
@@ -139,9 +188,7 @@ func atoms(root *sr.ContentItem) []string {
 	root.Walk(func(c *sr.ContentItem) bool {
 		switch {
 		case c.Text != "":
-			for _, line := range strings.FieldsFunc(c.Text, func(r rune) bool { return r == '\n' || r == '\r' }) {
-				out = append(out, line)
-			}
+			out = append(out, strings.FieldsFunc(c.Text, func(r rune) bool { return r == '\n' || r == '\r' })...)
 		case c.Measurement != nil:
 			out = append(out, c.Measurement.Value)
 		case c.Code != nil:
