@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (2026d) in a `// DICOM edition:` line and a constant: `tag.Edition`,
   `uid.Edition`, `anonymize.Edition`, `charset.Edition`, and
   `tag.PrivateDictionarySource` for the private dictionary. A test fails
-  when two tables come from different editions, and `scripts/standard.sh
+  when two tables come from different editions, and `scripts/gen/standard.sh
   <edition>` downloads the Standard (checked against recorded SHA-256s) and
   regenerates every table. `anonymize.SafePrivateEdition` is now generated
   from PS3.15 Table E.3.10-1 as well.
@@ -63,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new `FileMetaInfo.OtherElements` (Private Information (0002,0100) and
   (0002,0102), Source Application Entity Title), and the file's preamble in
   `FileMetaInfo.Preamble`. A preamble that is not 128 bytes writes zeros.
-- `scripts/roundtrip-check -preserve` writes each file in preserve mode and
+- `scripts/check/roundtrip -preserve` writes each file in preserve mode and
   counts those written back byte-identical.
 - `show --json` names the private creator and the private dictionary's name
   of a private element (`privateCreator`, `privateName`), and says why an
@@ -406,12 +406,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - network: `UPSNotifiers`, `UPSChannelNotifier`, `UPSSubscriptionLookup`,
   `UPSService.MaxSubscriptionsPerAE`, `CleanAETitle`, `WorklistFunc`,
   `MPPSHandler.FindMPPS`.
-- `scripts/install-dcm4che.sh` and `scripts/dcm4chee-arc.sh`; the interop CI
+- `scripts/tools/install-dcm4che.sh` and `scripts/tools/dcm4chee-arc.sh`; the interop CI
   job runs every dcm4che test (STOW-RS, MPPS both ways, UPS with events) and
   the Worklist client against dcm4chee-arc 5.36.0, with a skip counted as a
   failure.
 
 ### Changed
+- `scripts/` is grouped by kind: `gen/` (the standard's tables), `check/`
+  (other implementations), `fixtures/`, `tools/` (pinned installers),
+  `lib/sh/` (CI and release helpers) and `requirements/` (each check's Python
+  packages); `scripts/README.md` lists them. A command that named a script by
+  its old path names it under its folder now, for instance
+  `scripts/check/interop.sh` for `scripts/interop-test.sh` and
+  `scripts/gen/standard.sh` for `scripts/standard.sh`.
 - `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose
   slices are stacked along the table, not along their normal (Gantry/Detector
   Tilt, or a sheared position sequence), was refused with `KindTilt`; it is

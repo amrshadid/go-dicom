@@ -11,7 +11,7 @@ import (
 
 // A release merged into main stayed unpublished until someone tagged the
 // right commit by hand (#287). The release workflow now decides for itself,
-// with scripts/release-tag.sh, and the decision is what must not be wrong:
+// with scripts/lib/sh/release-tag.sh, and the decision is what must not be wrong:
 // an ordinary push to main must release nothing, and a release must not be
 // missed. It is tested here, on repositories made for the purpose, because
 // the workflow cannot be run without publishing.
@@ -57,7 +57,7 @@ func releaseRepo(t *testing.T, version string, changelog, tags []string) string 
 // decide runs the script in dir and returns its three outputs.
 func decide(t *testing.T, dir string, args ...string) (tag, build, publish string) {
 	t.Helper()
-	script, err := filepath.Abs(filepath.Join("scripts", "release-tag.sh"))
+	script, err := filepath.Abs(filepath.Join("scripts", "lib", "sh", "release-tag.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

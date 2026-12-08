@@ -5,7 +5,7 @@ gives the IOD, and in each module the attributes Annex C lists, with their
 Type, value multiplicity, Enumerated Values and Defined Terms, and the number
 of items a sequence holds.
 
-The rules are generated from the standard (`scripts/iod-tables.py`, from the
+The rules are generated from the standard (`scripts/gen/iod-tables.py`, from the
 DocBook XML of PS3.3 and PS3.4), not written by hand. `Edition()` names the
 edition: 161 IODs, 29 Functional Group Macros tables of enhanced IODs, and
 636 module and macro tables, for 173 Storage SOP classes.
@@ -86,7 +86,7 @@ reported as not checked. The numbers, from PS3.3 2026d
 | Conditional modules | 323 | 233 (72%) | 188 | 90 |
 | Conditional Functional Group Macros | 171 | 108 (63%) | 32 | 63 |
 
-`scripts/iod-tables.py` prints them by form on standard error, with why each
+`scripts/gen/iod-tables.py` prints them by form on standard error, with why each
 prose condition was not read.
 
 A Conditional or User Option module is present when an attribute of it that
@@ -194,7 +194,7 @@ $ go-dicom validate no_plane_position_f2.dcm
 ```
 curl -O https://dicom.nema.org/medical/dicom/current/source/docbook/part03/part03.xml
 curl -O https://dicom.nema.org/medical/dicom/current/source/docbook/part04/part04.xml
-python3 scripts/iod-tables.py part03.xml part04.xml | gofmt > validate/tables.go
+python3 scripts/gen/iod-tables.py part03.xml part04.xml | gofmt > validate/tables.go
 ```
 
 ## References

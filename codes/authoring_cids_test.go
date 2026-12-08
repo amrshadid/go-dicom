@@ -6,7 +6,7 @@ import "testing"
 // of SEG, SR (TID 1500, key object selection), parametric maps, RT structure
 // sets and presentation states take their codes from are in the generated
 // table, and each holds the codes the standard puts at its head. The table
-// is generated from PS3.16 by scripts/standard.sh; this fails when a
+// is generated from PS3.16 by scripts/gen/standard.sh; this fails when a
 // regeneration loses one, and it is where a writer's code is checked
 // against the standard instead of typed.
 func TestContextGroupsOfTheAuthoringWriters(t *testing.T) {

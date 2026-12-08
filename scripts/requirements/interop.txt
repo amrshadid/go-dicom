@@ -1,0 +1,17 @@
+# The Python of the interoperability checks (scripts/check/interop.sh and the
+# Go tests that find pynetdicom and pydicom). numpy because pydicom 3 no
+# longer brings it and the DICOMweb checks compare pixels with it; Pillow
+# reads the rendered pictures; pylibjpeg with libjpeg and OpenJPEG decodes the
+# frames the server encodes on request; requests and websockets are the
+# independent UPS-RS user agent of the Worklist Service checks.
+#
+#   python -m venv ~/dicomvenv && ~/dicomvenv/bin/pip install -r scripts/requirements/interop.txt
+pynetdicom
+pydicom
+numpy
+pillow
+pylibjpeg
+pylibjpeg-libjpeg
+pylibjpeg-openjpeg
+requests
+websockets

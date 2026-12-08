@@ -69,7 +69,7 @@ func TestShowDcmdumpEqualsDcmdumpOnTheCorpus(t *testing.T) {
 // one on the path. show -format dcmdump follows dcmdump 3.7.0, built without
 // DCMTK's private tag dictionary (its default), and an older dcmdump prints
 // other names (Ethnic Group not yet retired) and other value forms, so the
-// test skips for one; scripts/install-dcmtk.sh builds the 3.7.0 one.
+// test skips for one; scripts/tools/install-dcmtk.sh builds the 3.7.0 one.
 func requireDcmdump370(t *testing.T) string {
 	t.Helper()
 	dcmdump := os.Getenv("GODICOM_DCMDUMP")
@@ -91,7 +91,7 @@ func requireDcmdump370(t *testing.T) string {
 		t.Skipf("cannot read the version of %s from %q", dcmdump, first)
 	}
 	if major*10000+minor*100+patch < 30700 {
-		t.Skipf("%s is dcmdump %d.%d.%d; show -format dcmdump follows 3.7.0 (scripts/install-dcmtk.sh builds it)", dcmdump, major, minor, patch)
+		t.Skipf("%s is dcmdump %d.%d.%d; show -format dcmdump follows 3.7.0 (scripts/tools/install-dcmtk.sh builds it)", dcmdump, major, minor, patch)
 	}
 	return dcmdump
 }

@@ -54,11 +54,11 @@ jobs:
         id: decide
         run: |
           case "${{ github.event_name }}" in
-            workflow_dispatch) ./scripts/release-tag.sh dispatch >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch) ./scripts/lib/sh/release-tag.sh dispatch >> "$GITHUB_OUTPUT" ;;
             push)
               case "${{ github.ref }}" in
-                refs/tags/*) ./scripts/release-tag.sh tag "${{ github.ref_name }}" >> "$GITHUB_OUTPUT" ;;
-                *)           ./scripts/release-tag.sh main >> "$GITHUB_OUTPUT" ;;
+                refs/tags/*) ./scripts/lib/sh/release-tag.sh tag "${{ github.ref_name }}" >> "$GITHUB_OUTPUT" ;;
+                *)           ./scripts/lib/sh/release-tag.sh main >> "$GITHUB_OUTPUT" ;;
               esac ;;
           esac
           cat "$GITHUB_OUTPUT"

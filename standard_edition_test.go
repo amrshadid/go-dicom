@@ -19,7 +19,7 @@ import (
 	"github.com/amrshadid/go-dicom/validate"
 )
 
-// The header lines scripts/standard.sh's generators write before the package
+// The header lines scripts/gen/standard.sh's generators write before the package
 // clause. Every table taken from the DICOM Standard carries the first; the
 // private dictionary, which is not part of the standard and has no edition,
 // carries the second instead.
@@ -114,7 +114,7 @@ func standardEdition(files map[string][]byte) (edition, privateSource string, er
 			parts = append(parts, fmt.Sprintf("%s: %s", e, strings.Join(ps, ", ")))
 		}
 		sort.Strings(parts)
-		return "", "", fmt.Errorf("the generated tables come from %d editions (%s); run scripts/standard.sh <edition>",
+		return "", "", fmt.Errorf("the generated tables come from %d editions (%s); run scripts/gen/standard.sh <edition>",
 			len(byEdition), strings.Join(parts, "; "))
 	}
 	for e := range byEdition {

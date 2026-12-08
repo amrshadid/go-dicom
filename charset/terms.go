@@ -46,7 +46,7 @@ type CodeElement struct {
 
 // Terms returns every defined term of Specific Character Set (0008,0005) in
 // PS3.3 C.12.1.1.2, Tables C.12-2 to C.12-5, in the tables' order. The list
-// is generated from the standard's XML (scripts/charset-terms.py), of the
+// is generated from the standard's XML (scripts/gen/charset-terms.py), of the
 // edition Edition names. The slice and its elements are the caller's.
 func Terms() []TermInfo {
 	out := make([]TermInfo, len(definedTerms))

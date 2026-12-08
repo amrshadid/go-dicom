@@ -1,7 +1,7 @@
 package validate
 
 // The rules are data: the IOD module tables and the module attribute tables of
-// PS3.3, generated into tables.go by scripts/iod-tables.py. Nothing here states
+// PS3.3, generated into tables.go by scripts/gen/iod-tables.py. Nothing here states
 // a rule of its own; the checker reads these and nothing else.
 
 // Usage is how an IOD uses a module (PS3.3 A.1.3).

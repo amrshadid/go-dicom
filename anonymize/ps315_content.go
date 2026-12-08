@@ -8,7 +8,7 @@ import (
 // The content items of PS3.15 Table E.3.4-1, Clean Structured Content Option.
 //
 // ps315_content_table.go is generated from the standard by
-// scripts/ps315-table.py. The table lists the concept names (a code value, its
+// scripts/gen/ps315-table.py. The table lists the concept names (a code value, its
 // coding scheme designator and a value type) whose content items identify a
 // patient, an observer or a time, and says what each column of Table E.1-1
 // that applies to content items does with them: the Basic Profile removes or

@@ -8,7 +8,7 @@
 // runs every one of them and compares what each prints with the output
 // written under it. A sample on the documentation pages that stopped working
 // would fail the build here first. They read testdata/ct.dcm, a made-up 8 by 8
-// CT image written by pydicom (scripts/commonjobs-fixture.py).
+// CT image written by pydicom (scripts/fixtures/commonjobs.py).
 //
 // The package has no code of its own.
 package commonjobs

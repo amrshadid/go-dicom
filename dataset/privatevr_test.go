@@ -9,7 +9,7 @@ import (
 )
 
 // A private attribute's VR comes from the private dictionary, which is GDCM's
-// (scripts/private-dictionary.py). The table it replaced was generated with VRs
+// (scripts/gen/private-dictionary.py). The table it replaced was generated with VRs
 // in rotation, so (0019,1008) under SIEMENS MR HEADER, a CS, was listed as SL,
 // and trusting it relabeled the attributes of every implicit VR file written
 // out (#186); for that while every private attribute was UN. GDCM's entries are

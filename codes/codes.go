@@ -6,7 +6,7 @@
 //
 // The context groups of PS3.16 Annex B, each a set of codes an attribute
 // takes its values from, and the coding schemes of PS3.16 Table 8-1, are
-// generated from the standard's DocBook XML by scripts/ps316-cids.py, not
+// generated from the standard's DocBook XML by scripts/gen/ps316-cids.py, not
 // written by hand; Edition says which edition.
 //
 //	g, ok := codes.ContextGroup(7050)

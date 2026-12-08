@@ -2,9 +2,9 @@ name: Standard edition
 
 # Reports, once a month, whether NEMA has published an edition of the DICOM
 # Standard newer than the one the generated tables come from (the "// DICOM
-# edition:" line scripts/standard.sh writes). It only reports: it is not a
+# edition:" line scripts/gen/standard.sh writes). It only reports: it is not a
 # check on any pull request, and moving to a new edition is a deliberate
-# commit (scripts/standard.sh <edition>, with STANDARD_RECORD=1 for the sums).
+# commit (scripts/gen/standard.sh <edition>, with STANDARD_RECORD=1 for the sums).
 on:
   schedule:
     - cron: '17 6 3 * *'
@@ -28,7 +28,7 @@ jobs:
           if [ -z "$current" ]; then
             echo "::warning::could not read the current edition from dicom.nema.org"
           elif [ "$current" \> "$ours" ]; then
-            echo "::warning::DICOM $current is out; the tables are from $ours. Run scripts/standard.sh $current."
+            echo "::warning::DICOM $current is out; the tables are from $ours. Run scripts/gen/standard.sh $current."
             echo "DICOM $current is out; the generated tables are from $ours." >>"$GITHUB_STEP_SUMMARY"
           else
             echo "The generated tables are from $ours, the current edition." >>"$GITHUB_STEP_SUMMARY"

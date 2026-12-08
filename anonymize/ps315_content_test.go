@@ -166,7 +166,7 @@ func TestAConceptWithTwoValueTypesHasTwoRows(t *testing.T) {
 
 // TestContentTableIsUpToDate regenerates the file from the standard's DocBook
 // source and expects the bytes in the repository. The source is not kept in
-// the repository: set GODICOM_PART15_XML to the file scripts/standard.sh
+// the repository: set GODICOM_PART15_XML to the file scripts/gen/standard.sh
 // downloads (its cache holds it as <edition>/part15.xml) to run it.
 //
 // It also covers the retired rows. The edition's table has none (every Retd.
@@ -175,7 +175,7 @@ func TestAConceptWithTwoValueTypesHasTwoRows(t *testing.T) {
 func TestContentTableIsUpToDate(t *testing.T) {
 	xml := os.Getenv("GODICOM_PART15_XML")
 	if xml == "" {
-		t.Skip("GODICOM_PART15_XML is not set; scripts/standard.sh regenerates the table")
+		t.Skip("GODICOM_PART15_XML is not set; scripts/gen/standard.sh regenerates the table")
 	}
 	python := outsidetools.PythonWith(t)
 	gofmt, err := exec.LookPath("gofmt")
@@ -185,7 +185,7 @@ func TestContentTableIsUpToDate(t *testing.T) {
 	generate := func(source string) []byte {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "ps315_content_table.go")
-		if b, err := exec.Command(python, "-I", "../scripts/ps315-table.py", source, out).CombinedOutput(); err != nil {
+		if b, err := exec.Command(python, "-I", "../scripts/gen/ps315-table.py", source, out).CombinedOutput(); err != nil {
 			t.Fatalf("generator: %v\n%s", err, b)
 		}
 		if b, err := exec.Command(gofmt, "-w", out).CombinedOutput(); err != nil {
@@ -202,7 +202,7 @@ func TestContentTableIsUpToDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := generate(xml); !bytes.Equal(got, want) {
-		t.Error("ps315_content_table.go is not what scripts/ps315-table.py generates; run scripts/standard.sh")
+		t.Error("ps315_content_table.go is not what scripts/gen/ps315-table.py generates; run scripts/gen/standard.sh")
 	}
 
 	src, err := os.ReadFile(xml)

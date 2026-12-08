@@ -26,7 +26,7 @@
 //
 // Each IOD's limits (PS3.3 A.34: the sample interpretations, sampling
 // frequency, channels, items and samples it allows) are generated from the
-// standard by scripts/waveform-iods.py into gen_iods.go, and
+// standard by scripts/gen/waveform-iods.py into gen_iods.go, and
 // WaveformIOD.Check enforces them. The rules the standard gives in prose
 // only, such as the Channel Source and annotation code lists, are not checked.
 //

@@ -16,7 +16,7 @@ import (
 // These tests decode what the server encodes with this library's own
 // decoders, which says the frame is the one asked for and labeled with the
 // syntax it is in. That the codestreams are what other implementations
-// read is checked in scripts/interop-test.sh, where pylibjpeg's libjpeg and
+// read is checked in scripts/check/interop.sh, where pylibjpeg's libjpeg and
 // OpenJPEG and pydicom decode them.
 
 // httpGet is a GET of target with an Accept header.

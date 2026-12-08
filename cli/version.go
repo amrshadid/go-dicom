@@ -41,7 +41,7 @@ func (vc *VersionCommand) Execute(args []string) error {
 	PrintVersion(vc.AppName, vc.AppVersion)
 	if vc.verbose {
 		// Every table taken from the standard is generated from one edition
-		// (scripts/standard.sh; standard_edition_test.go holds them to it),
+		// (scripts/gen/standard.sh; standard_edition_test.go holds them to it),
 		// so the dictionary's edition is the edition of all of them. The
 		// private dictionary is not part of the standard and has no edition:
 		// its source is named instead.
