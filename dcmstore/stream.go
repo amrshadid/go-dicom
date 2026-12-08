@@ -91,11 +91,63 @@ func (h *Handler) HandleCStoreStream(ctx context.Context, req *network.CStoreReq
 // storeStream spools a received data set, reads its header, and files it.
 func (s *Store) storeStream(ctx context.Context, req *network.CStoreRequest, syntax string,
 	data io.Reader) (*Instance, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	if syntax == "" {
 		syntax = network.ImplicitVRLittleEndianUID
+	}
+	return s.spoolInstance(ctx, func(file *os.File) error {
+		_, err := network.WriteCStoreFile(ctx, file, req, syntax, data)
+		return err
+	}, func(file *os.File) (spooled, error) {
+		ds, err := s.receivedIdentity(file, req, syntax)
+		return spooled{class: req.AffectedSOPClass, instance: req.AffectedSOPInstance, syntax: syntax, ds: ds}, err
+	})
+}
+
+// PutStream keeps an instance from its Part 10 file as it arrives, byte for
+// byte: it is spooled to a file in the store's directory, synced, its
+// header read with bulk values left in the file, and renamed into place,
+// so memory does not grow with the instance and a store that fails leaves
+// nothing. This makes a Store a dicomweb.StreamBackend, which a DICOMweb
+// server stores through without reading a part whole. A file with no File
+// Meta Information naming its transfer syntax, or no SOP Class or Instance
+// UID, is refused.
+func (s *Store) PutStream(ctx context.Context, data io.Reader) error {
+	_, err := s.spoolInstance(ctx, func(file *os.File) error {
+		_, err := io.Copy(file, data)
+		return err
+	}, func(file *os.File) (spooled, error) {
+		header, err := readHeader(file)
+		if err != nil {
+			return spooled{}, fmt.Errorf("reading the header of the file: %w", err)
+		}
+		ds := header.GetDataset()
+		got := spooled{class: stringValue(ds, tagSOPClassUID), instance: stringValue(ds, tagSOPInstanceUID), ds: ds}
+		if header.FileMetaInfo != nil {
+			got.syntax = header.FileMetaInfo.TransferSyntaxUID
+		}
+		switch {
+		case got.syntax == "":
+			return spooled{}, errors.New("the file has no File Meta Information naming its transfer syntax")
+		case got.class == "" || got.instance == "":
+			return spooled{}, errors.New("the file has no SOP Class UID or SOP Instance UID")
+		}
+		return got, nil
+	})
+	return err
+}
+
+// spooled is what an instance spooled to a file is filed and indexed by.
+type spooled struct {
+	class, instance, syntax string
+	ds                      *dataset.Dataset
+}
+
+// spoolInstance writes an instance to a spool file with write, reads what
+// to file it by with identify, syncs it, and renames it into place.
+func (s *Store) spoolInstance(ctx context.Context, write func(*os.File) error,
+	identify func(*os.File) (spooled, error)) (*Instance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	// Named so that Rebuild passes over, and removes, one a crash leaves.
 	spool, err := atomicfile.Create(filepath.Join(s.root, "spool"), ".spool.*.tmp", instanceFileMode)
@@ -103,18 +155,17 @@ func (s *Store) storeStream(ctx context.Context, req *network.CStoreRequest, syn
 		return nil, fmt.Errorf("creating a spool file in %q: %w", s.root, err)
 	}
 	defer spool.Abort()
-	if _, err := network.WriteCStoreFile(ctx, spool.File, req, syntax, data); err != nil {
+	if err := write(spool.File); err != nil {
 		return nil, err
 	}
-
-	ds, err := s.receivedIdentity(spool.File, req, syntax)
+	got, err := identify(spool.File)
 	if err != nil {
 		return nil, err
 	}
 	if err := spool.Sync(); err != nil {
 		return nil, fmt.Errorf("syncing %q: %w", spool.Name(), err)
 	}
-	inst, err := s.put(req.AffectedSOPClass, req.AffectedSOPInstance, syntax, ds, func(path string) error {
+	inst, err := s.put(got.class, got.instance, got.syntax, got.ds, func(path string) error {
 		if err := spool.RenameOnto(path); err != nil {
 			return fmt.Errorf("moving %q into place: %w", path, err)
 		}

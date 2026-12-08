@@ -102,9 +102,10 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 		if err == io.EOF {
 			break
 		}
-		var data []byte
+		var outcome stored
+		ok := false
 		if err == nil {
-			data, err = io.ReadAll(part)
+			outcome, ok, err = s.storePart(r, target, part)
 		}
 		if err != nil {
 			// What came whole before this is kept, and the client is told
@@ -118,7 +119,6 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 			s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
 			return
 		}
-		outcome, ok := s.storeOne(r, target, data)
 		if !ok {
 			unreadable++
 			continue

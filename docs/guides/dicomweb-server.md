@@ -70,7 +70,15 @@ A client with the token stored and searched. A client without it got
 | Option | Effect |
 |---|---|
 | `WithMaxStoreBytes(n)` | Bounds the body of one STOW request. Past it the server answers 413. Default 4 GiB (`DefaultMaxStoreBytes`). |
+| `WithMaxHeaderBytes(n)` | Bounds what is held of a part streamed to a `StreamBackend` before its SOP Instance UID, study and series have been read. A part whose identifying attributes lie past it is refused, unlisted. Default 64 MiB (`DefaultMaxHeaderBytes`). |
 | `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1. |
+
+A backend that is also a `StreamBackend` (`*dcmstore.Store` is) is given
+each stored instance as its bytes arrive: the server reads a part as far as
+the attributes that identify it, refuses it there if it is of another study
+(A900), and hands the backend the file byte for byte through `PutStream`. A
+request then holds no more of an instance than its header, however large its
+pixel data. Any other backend is given a data set read whole, through `Put`.
 
 A `Server` holds no state of its own. It is safe for use by several
 goroutines when its `Backend` is. Every response carries

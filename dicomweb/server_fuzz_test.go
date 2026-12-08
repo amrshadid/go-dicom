@@ -19,16 +19,23 @@ const fuzzBoundary = "fuzzboundary"
 // it answered with a status HTTP can carry.
 func fuzzServe(t *testing.T, request *http.Request) {
 	t.Helper()
+	fuzzServeBy(t, NewServer(&recorder{}), request)
+}
+
+// fuzzServeBy is fuzzServe through a given server.
+func fuzzServeBy(t *testing.T, server *Server, request *http.Request) {
+	t.Helper()
 	recorded := httptest.NewRecorder()
-	NewServer(&recorder{}).ServeHTTP(recorded, request)
+	server.ServeHTTP(recorded, request)
 	if recorded.Code < 100 || recorded.Code >= 600 {
 		t.Fatalf("status %d", recorded.Code)
 	}
 }
 
 // FuzzSTOWBody fuzzes the store service (PS3.18 10.5) with bytes as the body of
-// a multipart request of a fixed boundary. The body may be refused; the server
-// must never panic.
+// a multipart request of a fixed boundary, over a backend that is given data
+// sets and one that is given streams, its header bound small. The body may be
+// refused; the server must never panic.
 //
 //	go test ./dicomweb/ -run='^$' -fuzz='^FuzzSTOWBody$' -fuzztime=60s
 func FuzzSTOWBody(f *testing.F) {
@@ -57,10 +64,13 @@ func FuzzSTOWBody(f *testing.F) {
 		if len(data) > 1<<20 {
 			return
 		}
-		for _, target := range []string{"/studies", "/studies/1.2.3"} {
-			request := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(data))
-			request.Header.Set("Content-Type", `multipart/related; type="application/dicom"; boundary=`+fuzzBoundary)
-			fuzzServe(t, request)
+		servers := []*Server{NewServer(&recorder{}), NewServer(&streamer{}, WithMaxHeaderBytes(4<<10))}
+		for _, server := range servers {
+			for _, target := range []string{"/studies", "/studies/1.2.3"} {
+				request := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(data))
+				request.Header.Set("Content-Type", `multipart/related; type="application/dicom"; boundary=`+fuzzBoundary)
+				fuzzServeBy(t, server, request)
+			}
 		}
 	})
 }

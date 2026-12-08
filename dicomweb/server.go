@@ -93,6 +93,9 @@ type Backend interface {
 type Server struct {
 	backend  Backend
 	maxStore int64
+	// maxHeader bounds what is held of a part streamed to a StreamBackend
+	// before it is known which instance it is.
+	maxHeader int64
 	// encoding is how much a frame encoded on request into a lossy syntax
 	// may lose.
 	encoding FrameEncoding
@@ -113,7 +116,8 @@ func WithMaxStoreBytes(n int64) ServerOption {
 
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
-	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, encoding: DefaultFrameEncoding}
+	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
+		encoding: DefaultFrameEncoding}
 	for _, option := range options {
 		option(server)
 	}

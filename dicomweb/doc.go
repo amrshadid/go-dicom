@@ -178,5 +178,8 @@
 // and the answer lists both: 200 when all were kept, 202 when some were, 409
 // when none was. An instance sent into a study it is not of is refused
 // (A900H). A request is read up to [DefaultMaxStoreBytes] unless
-// [WithMaxStoreBytes] says otherwise.
+// [WithMaxStoreBytes] says otherwise. A backend that is a [StreamBackend]
+// is given each instance as it arrives, byte for byte, read only as far as
+// its header first ([WithMaxHeaderBytes]); any other is given a data set
+// read whole.
 package dicomweb

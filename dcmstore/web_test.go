@@ -3,6 +3,7 @@ package dcmstore_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/dicomweb"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -322,5 +324,48 @@ func TestWebStoreReachesTheStore(t *testing.T) {
 	}
 	if store.Count() != 2 {
 		t.Errorf("the store holds %d instances after a refusal", store.Count())
+	}
+}
+
+// A store keeps a STOW part from its bytes as they arrive.
+var _ dicomweb.StreamBackend = (*dcmstore.Store)(nil)
+
+// TestWebStoreKeepsTheBytesSent: files from pydicom's corpus stored over
+// STOW-RS are kept byte for byte, as they were sent, and found by a search;
+// what was read and written again could differ from what was sent.
+func TestWebStoreKeepsTheBytesSent(t *testing.T) {
+	dir := outsidetools.PydicomData(t)
+	store, err := dcmstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webClient(t, store)
+	ctx := context.Background()
+	for _, name := range []string{"CT_small.dcm", "MR_small_bigendian.dcm", "JPEG2000.dcm", "image_dfl.dcm"} {
+		sent, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.Store(ctx, "", sent)
+		if err != nil || len(result.Stored) != 1 {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+		uid := result.Stored[0].SOPInstanceUID
+		file, err := store.Open(ctx, uid)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		kept, err := io.ReadAll(file)
+		_ = file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(kept, sent) {
+			t.Errorf("%s: %d bytes kept, not the %d sent", name, len(kept), len(sent))
+		}
+		found, err := client.SearchForInstances(ctx, "", "", dicomweb.Query{Match: map[string]string{"SOPInstanceUID": uid}})
+		if err != nil || len(found) != 1 {
+			t.Errorf("%s: searching for it found %d, %v", name, len(found), err)
+		}
 	}
 }

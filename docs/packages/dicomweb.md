@@ -135,6 +135,10 @@ instance's metadata.
 - The client reads a response up to `DefaultMaxResponseBytes` unless
   `WithMaxResponseBytes` says otherwise; the server reads a STOW-RS request up
   to `DefaultMaxStoreBytes` unless `WithMaxStoreBytes` says otherwise.
+- A backend that is a `StreamBackend` (`*dcmstore.Store` is) is given each
+  stored instance through `PutStream` as it arrives, byte for byte, so a
+  request holds no more of an instance than its header (bounded by
+  `WithMaxHeaderBytes`); any other backend is given a data set through `Put`.
 - `fuzzymatching`, `emptyvaluematching` and `multiplevaluematching`
   reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
   Warning; any other backend matches as before and the response carries the
