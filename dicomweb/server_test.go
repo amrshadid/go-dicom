@@ -302,7 +302,7 @@ func TestSearchRefusals(t *testing.T) {
 			if strings.TrimSpace(body) == "" {
 				t.Error("the refusal does not say why")
 			}
-			if c.status == http.StatusMethodNotAllowed && response.Header.Get("Allow") != "GET" {
+			if c.status == http.StatusMethodNotAllowed && response.Header.Get("Allow") != "GET, OPTIONS" {
 				t.Errorf("Allow is %q", response.Header.Get("Allow"))
 			}
 		})

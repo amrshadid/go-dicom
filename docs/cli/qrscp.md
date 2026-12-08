@@ -51,6 +51,7 @@ Starting DICOM Query/Retrieve SCP
   Services:  Verification, Storage, Query/Retrieve, Storage Commitment
   SOP Classes: 203
   DICOMweb:  http://127.0.0.1:8080/dicom-web
+  WADO-URI:  http://127.0.0.1:8080/wado
 Listening for associations... (Ctrl+C to stop)
 ```
 
@@ -96,6 +97,7 @@ DICOMWEB_TOKEN=s3cret go-dicom qrscp -port 11112 -output archive -move-dest DEST
 ```
 …
   DICOMweb:  http://127.0.0.1:8080/dicom-web (bearer token required)
+  WADO-URI:  http://127.0.0.1:8080/wado (bearer token required)
 ```
 
 A request without the token is answered 401. `-web 8080` (a port alone)
@@ -109,9 +111,17 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   of names, accents, character sets), see
   [CONFORMANCE.md, Matching in the archive](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive).
 - A peer that proposes extended negotiation gets relational queries and
-  retrieval, combined date and time, fuzzy names, timezone adjustment, empty
-  value and multiple value matching agreed, and each applied on that
-  association. A query or retrieval at a level its model lacks (PATIENT on
+  retrieval, combined date and time, fuzzy names, timezone adjustment,
+  Enhanced Multi-Frame Image Conversion, empty value and multiple value
+  matching agreed, and each applied on that association. Under the
+  conversion, a query or retrieval naming Query/Retrieve View `CLASSIC` or
+  `ENHANCED` is answered from the archive's enhanced CT, MR and PET images as
+  Classic images, or its Classic ones as Legacy Converted Enhanced images,
+  with the instances that refer to them updated (PS3.4 C.3.5). The view is
+  made from the instances' headers, at most 2000 instances and 256 MiB of
+  headers for one request; a request naming no Patient ID or Study Instance
+  UID over a larger archive is refused, A700 for C-FIND and A701 for C-MOVE
+  and C-GET. A query or retrieval at a level its model lacks (PATIENT on
   Study Root) is answered A900; under relational queries a key below the
   query level comes back with no value. The DICOMweb side applies `fuzzymatching`,
   `emptyvaluematching` and `multiplevaluematching`.

@@ -119,7 +119,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 
 	// The same store over HTTP, when asked. Started before the DIMSE side
 	// so that an address that cannot be listened on stops the command.
-	webURL := ""
+	webURL, wadoURL := "", ""
 	if c.web.address != "" {
 		address, token, err := c.web.resolve()
 		if err != nil {
@@ -131,8 +131,10 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		}
 		defer stopWeb()
 		webURL = url
+		wadoURL = strings.TrimSuffix(url, webPrefix) + wadoPath
 		if token != "" {
 			webURL += " (bearer token required)"
+			wadoURL += " (bearer token required)"
 		}
 	} else if c.web.token != "" {
 		return fmt.Errorf("-web-token was given without -web")
@@ -197,6 +199,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	fmt.Printf("  SOP Classes: %d\n", len(abstractSyntaxes))
 	if webURL != "" {
 		fmt.Printf("  DICOMweb:  %s\n", webURL)
+		fmt.Printf("  WADO-URI:  %s\n", wadoURL)
 	}
 	fmt.Println("Listening for associations... (Ctrl+C to stop)")
 

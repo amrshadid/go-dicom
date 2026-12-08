@@ -162,7 +162,8 @@ func TestWebTokenGuardsEveryRequest(t *testing.T) {
 }
 
 // TestWebServesUnderItsPrefixOnly checks that the service is under
-// /dicom-web and nowhere else, and that with no token set it answers.
+// /dicom-web, and WADO-URI at /wado, and nowhere else, and that with no
+// token set it answers.
 func TestWebServesUnderItsPrefixOnly(t *testing.T) {
 	handler := webHandler(webStore(t), "", nil)
 	for target, want := range map[string]int{
@@ -175,6 +176,10 @@ func TestWebServesUnderItsPrefixOnly(t *testing.T) {
 		webPrefix:                      http.StatusNotFound,
 		webPrefix + "/patients":        http.StatusNotFound,
 		webPrefix + "/studies?limit=x": http.StatusBadRequest,
+		// The URI service is at /wado; a request naming no instance is
+		// a bad one (PS3.18 9.4.2.2).
+		wadoPath + "?requestType=WADO": http.StatusBadRequest,
+		wadoPath + "/x":                http.StatusNotFound,
 	} {
 		if status, body, _ := webGet(t, handler, target, ""); status != want {
 			t.Errorf("%s: status %d, want %d: %s", target, status, want, body)

@@ -229,6 +229,45 @@ picture is a
 [`MediaPart`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#MediaPart)
 with its bytes and media type.
 
+## WADO-URI
+
+```go
+body, media, err := client.RetrieveWADOURI(ctx, "https://pacs.example/wado", dicomweb.WADOURIRequest{
+	StudyUID: study, SeriesUID: series, ObjectUID: instance,
+	ContentType: "image/png", Rows: 256,
+})
+if err != nil {
+	return err
+}
+defer body.Close()
+```
+
+[`RetrieveWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveWADOURI)
+sends a URI service request (PS3.18 9) to the address given, or to the
+client's base URL when it is empty, and returns the body to read as it
+arrives with its media type. `ContentType: "application/dicom"` asks for the
+instance (with `TransferSyntax` and `Anonymize`); a rendered type for a
+picture or a report, with `FrameNumber`, `Rows`, `Columns`, `Region`,
+`WindowCenter`/`WindowWidth`, `ImageQuality` or a presentation state.
+
+## What a server serves
+
+```go
+description, err := client.Capabilities(ctx)
+if err != nil {
+	return err
+}
+if description.Supports(http.MethodGet, "studies/"+study+"/rendered") {
+	// ...
+}
+```
+
+[`Capabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Capabilities)
+sends OPTIONS to the service (Retrieve Capabilities, PS3.18 8.9) and reads
+the WADL document it answers. `Methods(path)` lists what the server gives
+a resource, its path relative to the service; `WADL` is the document as
+sent.
+
 ## Storing (STOW-RS)
 
 ```go
@@ -346,7 +385,7 @@ printed `server said 404 the archive holds no such instances`.
 
 ## Limits and gotchas
 
-- **UPS-RS and the capabilities service are not implemented.**
+- **UPS-RS is not implemented.**
 - **A BulkDataURI on another scheme, host or port than the service is
   refused before any request**, so the client's credentials go nowhere
   else.

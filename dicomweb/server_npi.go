@@ -111,11 +111,11 @@ func (s *Server) nonPatient(w http.ResponseWriter, r *http.Request, category *np
 	switch {
 	case r.Method == http.MethodPost:
 		s.store(w, r, storeTarget{category: category, instance: instance})
-	case r.Method != http.MethodGet:
-		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
+	case r.Method != http.MethodGet || !served:
+		// Without a NonPatientBackend the category is stored to and not
+		// searched or retrieved: GET is not one of its methods.
+		w.Header().Set("Allow", s.allowOf(r.URL.Path))
 		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
-	case !served:
-		s.fail(w, refuse(http.StatusNotFound, "this server does not serve %s", category.name))
 	case instance == "":
 		s.searchNonPatient(w, r, backend, category)
 	default:

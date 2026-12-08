@@ -227,12 +227,17 @@ func commandIdentity(ds *dataset.Dataset, req *network.CStoreRequest) *dataset.D
 // readHeader reads a Part 10 file for its File Meta Information and its
 // attributes, leaving bulk values in the file.
 func readHeader(file *os.File) (*filereader.DICOMFile, error) {
+	return readHeaderWithin(file, maxHeaderBytes)
+}
+
+// readHeaderWithin is readHeader with limit as ReadOptions.MaxHeaderBytes.
+func readHeaderWithin(file *os.File, limit int64) (*filereader.DICOMFile, error) {
 	st, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
 	return filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(io.NewSectionReader(file, 0, st.Size())),
-		filereader.ReadOptions{SkipBulkData: true, MaxHeaderBytes: maxHeaderBytes})
+		filereader.ReadOptions{SkipBulkData: true, MaxHeaderBytes: limit})
 }
 
 // storedDataSet locates the data set of an instance's file: the transfer
@@ -306,34 +311,35 @@ func (f *sectionFile) Close() error { return f.file.Close() }
 // PlanCGet says what a C-GET will send: the instances it names, and each
 // pair of SOP class and transfer syntax they are stored in.
 func (h *Handler) PlanCGet(ctx context.Context, req *network.CGetRequest) (*network.RetrievePlan, error) {
-	return h.planStored(ctx, req.AffectedSOPClass, req.DataSet)
+	return h.planStored(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 }
 
 // SendCGet emits each instance a C-GET names, as its file holds it.
 func (h *Handler) SendCGet(ctx context.Context, req *network.CGetRequest, out chan<- network.RetrieveItem) error {
-	return h.sendStored(ctx, req.AffectedSOPClass, req.DataSet, out)
+	return h.sendStored(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation, out)
 }
 
 // PlanCMove says what a C-MOVE will send, as PlanCGet does for a C-GET.
 func (h *Handler) PlanCMove(ctx context.Context, req *network.CMoveRequest) (*network.RetrievePlan, error) {
-	return h.planStored(ctx, req.AffectedSOPClass, req.DataSet)
+	return h.planStored(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 }
 
 // SendCMove emits each instance a C-MOVE names, as its file holds it.
 func (h *Handler) SendCMove(ctx context.Context, req *network.CMoveRequest, out chan<- network.RetrieveItem) error {
-	return h.sendStored(ctx, req.AffectedSOPClass, req.DataSet, out)
+	return h.sendStored(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation, out)
 }
 
 // planStored plans the retrieval of what a query names.
-func (h *Handler) planStored(ctx context.Context, sopClass string, query *dataset.Dataset) (*network.RetrievePlan, error) {
-	set, err := h.retrieve(ctx, sopClass, query)
+func (h *Handler) planStored(ctx context.Context, sopClass string, query *dataset.Dataset,
+	extended []byte) (*network.RetrievePlan, error) {
+	set, err := h.retrieveIn(ctx, sopClass, query, extended)
 	if err != nil {
 		return nil, err
 	}
 	plan := &network.RetrievePlan{Count: len(set.instances), Transcode: !h.SendAsStored}
 	seen := map[network.RetrieveContext]bool{}
 	for _, inst := range set.instances {
-		syntax, err := h.store.syntaxOf(inst)
+		syntax, err := h.syntaxIn(set, inst)
 		if err != nil {
 			// Sent, it fails alone, and is counted.
 			continue
@@ -353,17 +359,25 @@ func (h *Handler) planStored(ctx context.Context, sopClass string, query *datase
 // sendStored emits each instance a query names, its bytes opened when it is
 // about to be sent.
 func (h *Handler) sendStored(ctx context.Context, sopClass string, query *dataset.Dataset,
-	out chan<- network.RetrieveItem) error {
-	set, err := h.retrieve(ctx, sopClass, query)
+	extended []byte, out chan<- network.RetrieveItem) error {
+	set, err := h.retrieveIn(ctx, sopClass, query, extended)
 	if err != nil {
 		return err
 	}
 	for _, inst := range set.instances {
-		syntax, err := h.store.syntaxOf(inst)
+		syntax, err := h.syntaxIn(set, inst)
 		if err != nil {
 			storeLogger.Warn("dcmstore: %s in a retrieval: %v", inst.SOPInstanceUID, err)
 		}
 		inst := inst
+		if m, ok := set.madeIn(inst); ok {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case out <- h.madeItem(set, inst, m, syntax):
+			}
+			continue
+		}
 		if set.derive != nil {
 			select {
 			case <-ctx.Done():

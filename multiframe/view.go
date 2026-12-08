@@ -95,9 +95,21 @@ var defaultEquipment = Equipment{Manufacturer: "go-dicom", ModelName: "go-dicom"
 // Equipment Sequence item for the conversion (Options.Equipment, or this
 // package's), and a new Contribution DateTime only if Options gives a time.
 //
-// It does not rewrite references to the converted instances in other instances
-// (a presentation state, a structured report); Conversions says which UIDs
-// replace which, for the caller to do so.
+// An instance of the set that refers to a converted one (a presentation
+// state, a structured report, a key object selection), or to one so updated,
+// is in the view as a new instance of its SOP class, its references changed to
+// what replaced their targets, as C.3.5 requires to keep referential
+// integrity: a reference to an enhanced image made Classic images becomes one
+// to the image of each frame it names (Referenced Frame Number), or of every
+// frame; one to a Classic image made a frame becomes one to the enhanced image
+// naming the frame; Referenced SOP Class UID follows; a Series Instance UID
+// all of whose instances were replaced by one series becomes that series. The
+// new instance has a derived SOP Instance UID and Series Instance UID, a
+// Conversion Source Attributes Sequence (0020,9172) naming the instance, and
+// a Contributing Equipment item "Updated UID references during Legacy
+// Enhanced Classic conversion". Conversions lists these too. References are
+// changed only within the set given, which should hold every instance of the
+// Patient (C.3.5: "within the scope of the same Patient").
 func ApplyView(instances []*dataset.Dataset, view View, opts Options) (*ViewResult, error) {
 	res := &ViewResult{}
 	if opts.Equipment == nil {
@@ -130,9 +142,16 @@ func ApplyView(instances []*dataset.Dataset, view View, opts Options) (*ViewResu
 			res.Conversions = append(res.Conversions, conv)
 		}
 	case EnhancedView:
-		return applyEnhanced(instances, opts)
+		enhanced, err := applyEnhanced(instances, opts)
+		if err != nil {
+			return nil, err
+		}
+		res = enhanced
 	default:
 		return nil, fmt.Errorf("multiframe: unknown view %d", int(view))
+	}
+	if err := updateReferences(instances, res, view, opts); err != nil {
+		return nil, err
 	}
 	return res, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
+	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -26,6 +27,7 @@ type GetSCUCommand struct {
 	level     string
 	outputDir string
 	models    retrieveModelFlags
+	view      viewFlag
 }
 
 func (c *GetSCUCommand) Name() string        { return "getscu" }
@@ -44,6 +46,7 @@ func (c *GetSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level")
 	fs.StringVar(&c.outputDir, "output", ".", "Directory to write retrieved instances to")
 	c.models.add(fs, getClass)
+	c.view.add(fs)
 }
 
 func (c *GetSCUCommand) Execute(args []string) error {
@@ -103,12 +106,25 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.view.parse(model.get == "" || model.hierarchy); err != nil {
+		return err
+	}
+	getClasses := []string{network.PatientRootQueryRetrieveGet, network.StudyRootQueryRetrieveGet,
+		network.PatientStudyOnlyQueryRetrieveGet}
+	if model.get != "" {
+		getClasses = []string{model.get}
+	}
+	if c.view.view == multiframe.EnhancedView {
+		// The view sends Legacy Converted Enhanced images, which the
+		// default contexts do not receive.
+		contexts, roles = legacyConvertedContexts(contexts, roles)
+	}
 	received := 0
 	scu := network.NewSCU(network.SCUConfig{
-		ExtendedNegotiation: &network.ExtendedNegotiation{
+		ExtendedNegotiation: c.view.propose(&network.ExtendedNegotiation{
 			RoleSelections: roles,
 			UserIdentity:   userIdentity,
-		},
+		}, false, getClasses...),
 		TLS:       tlsCfg,
 		Events:    events,
 		CallingAE: c.callingAE,
@@ -150,6 +166,11 @@ func (c *GetSCUCommand) Execute(args []string) error {
 		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
+
+	viewModel, _ := firstAccepted(scu.Association(), getClasses...)
+	if err := c.view.name(scu.Association(), viewModel, false, queryDS); err != nil {
+		return err
+	}
 
 	if model.get != "" {
 		fmt.Printf("C-GET from %s (model: %s)\n", address, model.name)

@@ -1,6 +1,9 @@
 // Package dicomweb is DICOMweb, the HTTP services of DICOM PS3.18: searching
 // a service for studies, series and instances (QIDO-RS), retrieving them
-// (WADO-RS) and storing them (STOW-RS).
+// (WADO-RS) and storing them (STOW-RS), and the URI service, WADO-URI
+// (PS3.18 9), which names one instance by query parameters. OPTIONS on any
+// resource is Retrieve Capabilities (PS3.18 8.9): a WADL description of what
+// the server serves, which [Client.Capabilities] reads.
 //
 // [Client] is what a program uses to reach an archive, a cloud imaging store
 // or a viewer's back end that speaks HTTP, where the network package reaches
@@ -122,7 +125,8 @@
 // which is the archive: a search asks it what a C-FIND would ask, so a study
 // that matches over DIMSE matches over HTTP, a retrieve asks it for the
 // files it holds, and a store gives it instances to keep. A dcmstore.Store
-// is a Backend as it is.
+// is a Backend as it is. The same server answers WADO-URI on its base URI,
+// and [Server.WADOURI] at a path of its own, such as /wado.
 //
 //	store, err := dcmstore.Open(dir)
 //	if err != nil {

@@ -29,6 +29,10 @@ import (
 // serves its own, so a client configured for one finds the other.
 const webPrefix = "/dicom-web"
 
+// wadoPath is where the URI service, WADO-URI (PS3.18 9), is answered, as
+// archives usually place it.
+const wadoPath = "/wado"
+
 // webServeFlags are the options of the DICOMweb side of qrscp. The token
 // is read from the variable the DICOMweb commands send theirs from, so one
 // setting serves both ends on a machine.
@@ -99,15 +103,19 @@ func (f *webServeFlags) resolve() (address, token string, err error) {
 // prefix, behind the token when there is one, with each request reported
 // to report.
 func webHandler(store *dcmstore.Store, token string, report func(line string)) http.Handler {
-	service := http.StripPrefix(webPrefix, dicomweb.NewServer(store))
+	server := dicomweb.NewServer(store)
+	service := http.StripPrefix(webPrefix, server)
+	wado := server.WADOURI()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorded := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		switch {
-		case r.URL.Path != webPrefix && !strings.HasPrefix(r.URL.Path, webPrefix+"/"):
-			http.Error(recorded, "the DICOMweb service is under "+webPrefix, http.StatusNotFound)
+		case r.URL.Path != webPrefix && !strings.HasPrefix(r.URL.Path, webPrefix+"/") && r.URL.Path != wadoPath:
+			http.Error(recorded, "the DICOMweb service is under "+webPrefix+", and WADO-URI at "+wadoPath, http.StatusNotFound)
 		case token != "" && !bearerIs(r, token):
 			recorded.Header().Set("WWW-Authenticate", `Bearer realm="go-dicom"`)
 			http.Error(recorded, "this service needs a bearer token", http.StatusUnauthorized)
+		case r.URL.Path == wadoPath:
+			wado.ServeHTTP(recorded, r)
 		default:
 			service.ServeHTTP(recorded, r)
 		}
