@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -347,7 +348,7 @@ func sameAsJSON(t *testing.T, label string, got, want *dataset.Dataset) {
 // an output that is a file, and an object with no SOP Class UID refuse the
 // whole array with nothing written.
 func TestCreateMakesOneFilePerObjectOfAnArray(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -428,7 +429,7 @@ func TestCreateMakesOneFilePerObjectOfAnArray(t *testing.T) {
 // is a file outside the directory (by a path, by a file: URI, by a symbolic
 // link), a value that is not binary, and a byte range.
 func TestCreateReadsABulkDataURIFromALocalFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

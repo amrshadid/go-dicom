@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -52,7 +53,7 @@ func rawValue(ds *dataset.Dataset, t tag.Tag) []byte {
 // decoded or encoded again), the instance keeps its UID, and the input is
 // not touched.
 func TestModifyAcrossTransferSyntaxes(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -297,7 +298,7 @@ func countEverywhere(t *testing.T, ds *dataset.Dataset, want tag.Tag) (occurrenc
 // at all four places by one flag, and nothing else is touched. The same edit
 // by path would need the item counts of two sequences.
 func TestModifySetAndDeleteAllReachEveryItem(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

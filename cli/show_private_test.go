@@ -3,9 +3,10 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // privateKeys is what of an element the three additive keys are about.
@@ -59,7 +60,7 @@ func find(elements []privateKeys, tag string) (privateKeys, bool) {
 // element of an implicit file whose VR nobody knows says why its vr is
 // empty. The keys are additive: nothing else of the document changes.
 func TestShowJSONNamesThePrivateCreator(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

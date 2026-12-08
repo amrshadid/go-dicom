@@ -43,7 +43,40 @@ configures both sides:
 | `ServerName` | | the name to verify the server's certificate for, when it is not the host |
 | `InsecureSkipVerify` | | no verification (testing only) |
 | `MinVersion` | default TLS 1.2 | default TLS 1.2 |
+| `Profile` | a Secure Transport Connection Profile of PS3.15 Annex B (below) | the same |
 | `Config` | a `*tls.Config` of your own; when set, the other fields are not used | the same |
+
+`TLSConfig.ServerConfig()` and `ClientConfig()` return the `*tls.Config`
+the fields make, for another server or client that should keep the same
+rules, such as an HTTPS listener beside the DIMSE one.
+
+### Profiles
+
+PS3.15 2026e has two TLS profiles in force; BCP 195 (B.9), Non-Downgrading
+BCP 195 (B.10), Extended BCP 195 (B.11), Basic TLS (B.1) and AES TLS (B.3)
+are retired, so they are not offered.
+
+| `Profile` | PS3.15 | What it sets |
+|---|---|---|
+| (empty) | | TLS 1.2 or later, crypto/tls's cipher suites |
+| `TLSProfileBCP195RFC8996` (`bcp195-rfc8996`) | B.12, BCP 195 RFC 8996, 9325 | TLS 1.2 or later, 1.3 preferred; in TLS 1.2 only ECDHE with AES-GCM or ChaCha20-Poly1305 (RFC 9325 4.2); no renegotiation |
+| `TLSProfileModifiedBCP195RFC8996` (`modified-bcp195-rfc8996`) | B.13, Modified BCP 195 RFC 8996, 9325 | the same, and ECDHE on P-256, P-384 or P-521 only (256 bits or more), and certificates, its own and the peer's, with an RSA key of 2048 bits or more or an ECC key of 256 bits or more, signed with SHA-256 or greater |
+
+```go
+server, err := network.StartServer(ctx, network.SCPConfig{
+	AETitle: "ARCHIVE",
+	Port:    2762,
+	TLS: &network.TLSConfig{
+		CertFile: "pki/node.crt", KeyFile: "pki/node.key", CAFile: "pki/ca.crt",
+		Profile: network.TLSProfileModifiedBCP195RFC8996,
+	},
+}, handler)
+```
+
+crypto/tls has no CCM suites, so B.13's CCM and CCM_8 suites (which it
+requires a server to support) are not offered: a peer that offers only
+those is refused. Nor are Camellia or DHE suites. The default and both
+profiles refuse TLS 1.0 and 1.1 (RFC 8996).
 
 A server that admits callers by their certificate:
 
@@ -165,6 +198,7 @@ Every network command takes the same TLS flags:
 | `-tls-ca` | CAs to verify the server | CAs a client certificate must come from | `CAFile` |
 | `-tls-server-name` | name to verify the server for | | `ServerName` |
 | `-tls-insecure` | skip verification | | `InsecureSkipVerify` |
+| `-tls-profile` | `bcp195-rfc8996` or `modified-bcp195-rfc8996` | the same | `Profile` |
 
 ```console
 $ go-dicom echoscp -port 41020 -tls -tls-cert pki/node.crt -tls-key pki/node.key -tls-ca pki/ca.crt -events tls-events.jsonl
@@ -274,7 +308,8 @@ On the server side, `dicomweb.Server` is an `http.Handler`, so
 `srv.ServeTLS(l, "pki/node.crt", "pki/node.key")` serves it over HTTPS.
 
 `qrscp -tls -web` serves its DICOMweb service over HTTPS with the same
-certificate. With `-tls-ca`, it also asks for a client certificate:
+certificate and `-tls-profile`. With `-tls-ca`, it also asks for a client
+certificate:
 
 ```console
 $ go-dicom qrscp -port 41021 -output archive-tls -tls -tls-cert pki/node.crt -tls-key pki/node.key -web 41082
@@ -294,8 +329,8 @@ Stored 1 instance(s)
 - **The SCP logs a refused handshake at ERROR level**: `failed to read
   association request: ... tls: client didn't provide a certificate`. The
   event's `Check` is the stable form to act on.
-- **`TLSConfig.Config` replaces every other field**, `ServerName` and
-  `MinVersion` included.
+- **`TLSConfig.Config` replaces every other field**, `ServerName`,
+  `MinVersion` and `Profile` included.
 - **Authentication is TLS client certificates, `Admit`, `VerifyIdentity`,
   and whatever wraps a DICOMweb handler.** AE titles are not identity. No
   Kerberos or SAML verifier is built in.

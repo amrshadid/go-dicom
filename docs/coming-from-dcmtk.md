@@ -53,6 +53,7 @@ The network commands keep dcmtk's names. Two habits change:
 | `wlmscpfs -dfp wlistdb port` (one subdirectory per AE title) | `go-dicom wlmscp -dir wlistdb/OFFIS -aet OFFIS -port 11112` (one directory) |
 | `dcmsend host port files...` | `go-dicom storescu -aec STORESCP host:port study/*.dcm` |
 | `+tls key cert` on any network tool | `-tls -tls-cert node.crt -tls-key node.key -tls-ca ca.crt` |
+| `+pg` / `+pm` (BCP 195 RFC 8996 / Modified) | `-tls-profile bcp195-rfc8996` / `-tls-profile modified-bcp195-rfc8996` |
 | `-d` or `-ll trace` (a log of the association) | `-events trace.jsonl`: every PDU with its bytes, the contexts, every DIMSE message, as JSON lines |
 
 `qrscp` needs no configuration file: it stores what it is sent, indexes it,

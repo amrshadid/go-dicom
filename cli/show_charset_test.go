@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // show read every text value as Latin-1, whatever character set its file
@@ -104,7 +106,7 @@ func TestShowDecodesTheDeclaredCharacterSet(t *testing.T) {
 
 // pydicom's character set files, each with the name pydicom reads from it.
 func TestShowOfPydicomCharsetFiles(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

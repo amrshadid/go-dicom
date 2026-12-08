@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // runShowDcmdump runs `show -format dcmdump` on a file.
@@ -26,7 +28,7 @@ func runShowDcmdump(t *testing.T, path string, long bool) string {
 // pydicom corpus that dcmdump reads, with values cut as dcmdump cuts them and,
 // with -long, whole as its +L prints them.
 func TestShowDcmdumpEqualsDcmdumpOnTheCorpus(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

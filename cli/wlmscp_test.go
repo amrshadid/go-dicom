@@ -15,6 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dicomweb"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -107,7 +108,7 @@ func TestWlmscpServesTheWorklistDirectory(t *testing.T) {
 	}
 	// An image from pydicom's corpus is DICOM and schedules nothing.
 	image := ""
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		data, err := os.ReadFile(filepath.Join(corpus, "CT_small.dcm"))
 		if err != nil {
 			t.Fatal(err)

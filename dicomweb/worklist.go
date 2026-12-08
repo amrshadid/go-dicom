@@ -706,8 +706,13 @@ func (wl *Worklist) suspend(s *Server, w http.ResponseWriter, r *http.Request, a
 
 // eventDataSet is an event as the Send Event Report transaction carries it
 // (PS3.18 8.10.5, 11.13): the event's attributes with Affected SOP Class
-// UID (the UPS Event class), Message ID, Affected SOP Instance UID and
-// Event Type ID, as the example of 11.13 shows.
+// UID, Message ID, Affected SOP Instance UID and Event Type ID, as the
+// example of 11.13 shows. The class is UPS Push: 11.13 has the origin server
+// "send Workitem Event Reports as described in" PS3.4 CC.2.4.3, which says
+// "the Affected SOP Class UID (0000,0002) in the N-EVENT-REPORT request
+// shall be the UID of the UPS Push SOP Class". The example's UPS Event class
+// is not followed, nor its VRs (US for Input Readiness State, LT for
+// Procedure Step State, where PS3.6 gives CS).
 func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
 	ds := dataset.NewDataset()
 	if event.Attributes != nil {
@@ -717,7 +722,7 @@ func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
 		ds.Remove(t)
 		_ = ds.Add(dataelem.NewDataElement(t, vr, value))
 	}
-	set(tagAffectedSOPClassUID, dataelem.UI, network.UnifiedProcedureStepEventUID)
+	set(tagAffectedSOPClassUID, dataelem.UI, network.UnifiedProcedureStepPushUID)
 	set(tagMessageID, dataelem.US, messageID)
 	set(tagAffectedSOPInstanceUID, dataelem.UI, event.SOPInstanceUID)
 	set(tagEventTypeID, dataelem.US, event.EventTypeID)

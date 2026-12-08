@@ -5,13 +5,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -30,7 +30,7 @@ func runSR(t *testing.T, args ...string) (string, error) {
 // srCorpus is a report of pydicom's corpus, skipping the test without it.
 func srCorpus(t *testing.T, name string) string {
 	t.Helper()
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

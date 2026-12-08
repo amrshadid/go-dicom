@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/fileset"
 	"github.com/amrshadid/go-dicom/internal/heldvalue"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -25,7 +26,7 @@ import (
 // Each asserted []byte (or knew []byte and string), so a value held any other
 // way read as absent, or as Go's %v of it (#420).
 func TestCommandsReadAValueHeldAsAGoValueAsTheFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

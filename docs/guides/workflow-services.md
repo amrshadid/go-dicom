@@ -200,6 +200,19 @@ ups.Notifier = upsServer // events to subscribers on associations it opens
   association to the subscriber's AE title, resolved through
   `CommitmentRequestors` or `ResolveCommitmentRequestor`. A failure to
   deliver does not fail the N-ACTION; `OnEventReportError` hears of it.
+- **`ReportSCPStatus`** sends the SCP Status Change event (PS3.4 CC.2.4.3)
+  to `FallbackAEs` and every subscribed AE. The standard requires one,
+  `RESTARTED`, each time the SCP starts, and allows one, `GOING DOWN`,
+  before it stops; the server cannot tell a start from a restart, so call
+  it yourself:
+
+```go
+svc := &network.UPSService{Store: store, Subscriptions: subs, Notifier: upsServer,
+	FallbackAEs: []string{"WATCHER"}}
+_ = svc.ReportSCPStatus(ctx, network.UPSSCPStatusChange{SCPStatus: network.UPSSCPRestarted,
+	SubscriptionListStatus: network.UPSListColdStart, UPSListStatus: network.UPSListColdStart})
+// ... and before upsServer.Shutdown(ctx), the same with network.UPSSCPGoingDown.
+```
 
 On the command line, a step is created, claimed, watched and completed:
 
@@ -465,7 +478,17 @@ server := dicomweb.NewServer(nil, // no archive: these services alone
 
 UPS events reach a subscriber over a WebSocket it opens at
 `/subscribers/{AE}`; with `network.UPSNotifiers{worklist, scp}` an AE with
-one open hears over it and any other by N-EVENT-REPORT. A commitment the
+one open hears over it and any other by N-EVENT-REPORT. A client of
+another server opens the connection where that server's Subscribe answer
+says it is, which need not be under the service URL (dcm4chee-arc serves
+it at `.../ws/subscribers/{AE}`):
+
+```go
+sub, err := client.SubscribeToWorkitems(ctx, step, "WATCHER", dicomweb.WorkitemSubscription{})
+// ...
+events, err := client.OpenEventChannelAt(ctx, sub.ContentLocation)
+```
+ A commitment the
 provider defers is answered 202 until `Commitments.Complete` gives its
 result, which is then kept for 24 hours (`CommitmentOptions.Retention`).
 The server authenticates no one: mount it behind the handler that does, as
@@ -481,7 +504,13 @@ The server authenticates no one: mount it behind the handler that does, as
   `Notifier`. A subscriber whose AE title the SCP cannot resolve gets none:
   against it, `upsscu -watch` needs `-port`, and the SCP an address for the
   watcher's title. Other SCPs may report on the subscription's own
-  association, which `upsscu -watch` also reads.
+  association, which `upsscu -watch` also reads. That association proposes
+  the UPS Event SOP Class with role selection, SCP role only (PS3.7
+  D.3.3.4), which a receiver such as dcm4che's `upsscu -O receive`
+  requires.
+- **A Push SCU hears nothing unless it subscribes.** Creating a step does
+  not subscribe its creator (PS3.4 CC.2.4.2, CC.2.4.3); subscribe to the step
+  or globally to hear of it.
 - **A deferred commitment nobody reports leaves the requestor waiting.**
 - [CONFORMANCE.md §2.6](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment)
   describes storage commitment, and

@@ -59,7 +59,7 @@ func parityCorpus(t *testing.T) (files []parityFile, full bool) {
 			return nil
 		})
 	}
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		collect("pydicom/", corpus, func(string) bool { return true })
 		full = true
 	}

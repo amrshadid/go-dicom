@@ -75,7 +75,7 @@ def event(ws):
     ev = json.loads(ws.recv(timeout=10))
     # 8.10.5.1.1 and the example of 11.13: the event's class, its Workitem
     # and type beside the attributes.
-    assert value(ev, "00000002") == "1.2.840.10008.5.1.4.34.6.4", ev
+    assert value(ev, "00000002") == "1.2.840.10008.5.1.4.34.6.1", ev
     assert value(ev, "00001000"), ev
     return ev
 

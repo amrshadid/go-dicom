@@ -15,6 +15,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -253,7 +254,7 @@ func TestConvertToJPEG(t *testing.T) {
 // whether the frame was drawn whole or a band at a time; a color one is
 // image/jpeg's.
 func TestConvertWritesWhatTheWholeFileRenders(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

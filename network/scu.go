@@ -1027,7 +1027,8 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 
 	hasDS := ds != nil
 	messageID := s.nextMessageID()
-	cmdDS := BuildNEventReportRQ(messageID, sopClassUID, sopInstanceUID, eventTypeID, hasDS)
+	commandClass := nCommandClass(sopClassUID)
+	cmdDS := BuildNEventReportRQ(messageID, commandClass, sopInstanceUID, eventTypeID, hasDS)
 	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-EVENT-REPORT-RQ")
 	if err != nil {
 		return nil, err
@@ -1050,7 +1051,7 @@ func (s *SCU) NEventReport(ctx context.Context, sopClassUID, sopInstanceUID stri
 	return &NEventReportResponse{
 		DataSet:              respSet,
 		MessageIDRespondedTo: messageID,
-		AffectedSOPClass:     sopClassUID,
+		AffectedSOPClass:     commandClass,
 		AffectedSOPInstance:  sopInstanceUID,
 		EventTypeID:          eventTypeID,
 		Status:               status,
@@ -1091,7 +1092,8 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 	}
 
 	messageID := s.nextMessageID()
-	cmdDS := BuildNGetRQ(messageID, sopClassUID, sopInstanceUID)
+	commandClass := nCommandClass(sopClassUID)
+	cmdDS := BuildNGetRQ(messageID, commandClass, sopInstanceUID)
 	if err := addAttributeIdentifierList(cmdDS, attributes); err != nil {
 		return nil, fmt.Errorf("N-GET-RQ: %w", err)
 	}
@@ -1110,7 +1112,7 @@ func (s *SCU) NGetAttributes(ctx context.Context, sopClassUID, sopInstanceUID st
 	}
 	return &NGetResponse{
 		MessageIDRespondedTo: messageID,
-		AffectedSOPClass:     sopClassUID,
+		AffectedSOPClass:     commandClass,
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
 		DataSet:              respSet,
@@ -1137,7 +1139,8 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 	}
 
 	messageID := s.nextMessageID()
-	cmdDS := BuildNSetRQ(messageID, sopClassUID, sopInstanceUID)
+	commandClass := nCommandClass(sopClassUID)
+	cmdDS := BuildNSetRQ(messageID, commandClass, sopInstanceUID)
 	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-SET-RQ")
 	if err != nil {
 		return nil, err
@@ -1158,7 +1161,7 @@ func (s *SCU) NSet(ctx context.Context, sopClassUID, sopInstanceUID string, ds *
 	return &NSetResponse{
 		MessageIDRespondedTo: messageID,
 		DataSet:              respSet,
-		AffectedSOPClass:     sopClassUID,
+		AffectedSOPClass:     commandClass,
 		AffectedSOPInstance:  sopInstanceUID,
 		Status:               status,
 		Detail:               reply.detail,
@@ -1185,7 +1188,8 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 
 	hasDS := ds != nil
 	messageID := s.nextMessageID()
-	cmdDS := BuildNActionRQ(messageID, sopClassUID, sopInstanceUID, actionTypeID, hasDS)
+	commandClass := nCommandClass(sopClassUID)
+	cmdDS := BuildNActionRQ(messageID, commandClass, sopInstanceUID, actionTypeID, hasDS)
 	cmdBytes, dataBytes, err := encodeNRequest(assoc, pcID, cmdDS, ds, "N-ACTION-RQ")
 	if err != nil {
 		return nil, err
@@ -1208,7 +1212,7 @@ func (s *SCU) NAction(ctx context.Context, sopClassUID, sopInstanceUID string, a
 	return &NActionResponse{
 		MessageIDRespondedTo: messageID,
 		DataSet:              respSet,
-		AffectedSOPClass:     sopClassUID,
+		AffectedSOPClass:     commandClass,
 		AffectedSOPInstance:  sopInstanceUID,
 		ActionTypeID:         actionTypeID,
 		Status:               status,
@@ -1443,4 +1447,21 @@ func receiveNReply(ctx context.Context, assoc *Association, messageID uint16, wa
 	}
 	reply.data = ds
 	return reply, nil
+}
+
+// nCommandClass is the SOP class a DIMSE-N request names when it goes on a
+// presentation context negotiated for sopClassUID: that class, except for
+// the UPS classes, whose N-GET, N-SET, N-ACTION and N-EVENT-REPORT name the
+// UPS Push SOP Class on whichever context they go: "Since all UPSs are
+// created as instances of the UPS Push SOP Class, the Requested SOP Class UID
+// (0000,0003) in the N-ACTION request shall be the UID of the UPS Push SOP
+// Class" (PS3.4 CC.2.1.2, CC.2.2.2, CC.2.3.2), as of N-SET (CC.2.6.2), N-GET
+// (CC.2.7.2) and N-EVENT-REPORT (CC.2.4.3), "regardless of the negotiated
+// Abstract Syntax UID" (CC.3.1.1).
+func nCommandClass(sopClassUID string) string {
+	switch sopClassUID {
+	case UnifiedProcedureStepWatchUID, UnifiedProcedureStepPullUID, UnifiedProcedureStepEventUID:
+		return UnifiedProcedureStepPushUID
+	}
+	return sopClassUID
 }

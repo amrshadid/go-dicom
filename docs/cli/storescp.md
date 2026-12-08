@@ -96,7 +96,9 @@ go-dicom storescp -port 2762 -output received -tls -tls-cert node.crt -tls-key n
 ```
 
 With `-tls`, `-tls-cert` and `-tls-key` are required; `-tls-ca` requires
-clients to present a certificate issued by one of its CAs.
+clients to present a certificate issued by one of its CAs. `-tls-profile
+modified-bcp195-rfc8996` (or `bcp195-rfc8996`) keeps to a TLS profile of
+PS3.15 Annex B, as DCMTK's `+pm` (or `+pg`) does.
 
 ### Log what arrives, as data
 

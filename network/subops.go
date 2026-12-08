@@ -221,7 +221,7 @@ func (s *SCP) resolveMoveDestinationOrReport(ctx context.Context, moveDest strin
 func (s *SCP) associateWithMoveDestination(ctx context.Context, target *OutboundTarget,
 	contexts []PresentationContextItem) *SCU {
 
-	dest := s.config.outboundSCU(target)
+	dest := s.outboundConfig().outboundSCU(target)
 
 	if err := dest.Associate(ctx, contexts); err != nil {
 		s.log().Error("C-MOVE could not associate with destination %s at %s: %v",

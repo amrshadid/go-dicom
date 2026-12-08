@@ -23,7 +23,9 @@
 //	DCMTK_BIN                a directory holding DCMTK's programs
 //	(PATH only)              OpenJPEG's opj_compress, opj_decompress, opj_dump
 //	GODICOM_DCM4CHE_BIN      the bin directory of a dcm4che release
-//	                         (dcm4che-5.x-bin.zip), whose scripts need java
+//	                         (scripts/install-dcm4che.sh), whose scripts
+//	                         need java
+//	(PATH only)              OpenSSL 3's openssl, for the TLS profiles
 package outsidetools
 
 import (
@@ -268,6 +270,24 @@ func PythonWith(t testing.TB, modules ...string) string {
 func Pynetdicom(t testing.TB) string {
 	t.Helper()
 	return PythonWith(t, "pynetdicom")
+}
+
+// OpenSSL returns the openssl on PATH when it is OpenSSL 3 or later, and
+// skips the test otherwise (fails it where RequireVar is set): the TLS
+// profile checks run its s_client against this library's servers, and
+// macOS's /usr/bin/openssl is LibreSSL, whose options differ.
+func OpenSSL(t testing.TB) string {
+	t.Helper()
+	p, ok := find("", "openssl")
+	if ok {
+		out, _ := exec.Command(p, "version").CombinedOutput()
+		v := string(out)
+		ok = strings.HasPrefix(v, "OpenSSL ") && !strings.HasPrefix(v, "OpenSSL 1.") && !strings.HasPrefix(v, "OpenSSL 0.")
+	}
+	if !ok {
+		missing(t, "OpenSSL 3 is not on PATH")
+	}
+	return p
 }
 
 // FindOpenJPEG returns the path of one OpenJPEG program (opj_compress,

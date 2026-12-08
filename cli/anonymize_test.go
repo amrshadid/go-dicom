@@ -11,6 +11,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -320,7 +321,7 @@ func TestAnonymizeRefusesToWriteOverItsInput(t *testing.T) {
 // TestAnonymizeKeepsCompressedPixelData: an encapsulated instance keeps its
 // transfer syntax, which is the only record of the codec its fragments are in.
 func TestAnonymizeKeepsCompressedPixelData(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

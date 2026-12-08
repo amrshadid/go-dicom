@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/dcmstore"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -20,7 +21,7 @@ import (
 // output of the command that is run, has to be what the schema says, and
 // nothing the schema does not describe may appear in it.
 func TestShowJSONOfTheCorpusIsWhatTheSchemaSays(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

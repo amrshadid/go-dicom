@@ -11,6 +11,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -27,7 +28,7 @@ import (
 // becomes a random identifier of twelve characters, so it differs between any
 // two runs. Every byte that differs must lie inside a Patient ID's value.
 func TestAnonymizeLeavingValuesInTheFileWritesTheSameFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -163,7 +164,7 @@ func hasPixelData(path string) bool {
 // output to the whole read's, image_dfl.dcm included; this holds that it was
 // not read whole to get there.
 func TestAnonymizeReadsADeflatedFileInPlace(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

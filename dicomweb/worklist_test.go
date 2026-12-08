@@ -334,6 +334,44 @@ func TestWorklistSubscriptions(t *testing.T) {
 	}
 }
 
+// TestWorklistSCPStatusOverTheChannel: an SCP Status Change Event (PS3.4
+// CC.2.4.3) reaches a subscriber holding a notification connection over it,
+// as PS3.18 11.13 has the origin server send it, before the connection is
+// closed: an SCP going down sends it first.
+func TestWorklistSCPStatusOverTheChannel(t *testing.T) {
+	srv, wl, svc := worklistServer(t, WorklistOptions{})
+	c := worklistClient(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	channel, err := c.OpenEventChannel(ctx, "WATCHER")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = channel.Close() }()
+	waitFor(t, func() bool { return wl.Holds("WATCHER") })
+	if _, err := c.SubscribeToWorkitems(ctx, worklistUID, "WATCHER", WorkitemSubscription{}); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	if err := svc.ReportSCPStatus(ctx, network.UPSSCPStatusChange{
+		SCPStatus:              network.UPSSCPGoingDown,
+		SubscriptionListStatus: network.UPSListColdStart,
+		UPSListStatus:          network.UPSListColdStart,
+	}); err != nil {
+		t.Fatalf("ReportSCPStatus: %v", err)
+	}
+	event, err := channel.Next(ctx)
+	if err != nil {
+		t.Fatalf("next: %v", err)
+	}
+	if event.EventTypeID != network.UPSEventSCPStatusChange || event.SOPInstanceUID != worklistUID ||
+		text(event.Attributes, tag.New(0x0074, 0x1242)) != "GOING DOWN" ||
+		text(event.Attributes, tag.New(0x0074, 0x1244)) != "COLD START" ||
+		text(event.Attributes, tag.New(0x0074, 0x1246)) != "COLD START" {
+		t.Fatalf("event: %+v", event)
+	}
+}
+
 // waitFor waits for cond, for a few seconds.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
@@ -562,5 +600,39 @@ func TestWorklistAlone(t *testing.T) {
 	if !capabilities.Supports(http.MethodPost, "/workitems") || capabilities.Supports(http.MethodGet, "/studies") {
 		t.Errorf("capabilities: workitems %v, studies %v", capabilities.Supports(http.MethodPost, "/workitems"),
 			capabilities.Supports(http.MethodGet, "/studies"))
+	}
+}
+
+// TestWorklistEventChannelAtContentLocation: OpenEventChannelAt opens the
+// notification connection at the URL a Subscribe answered with (Table
+// 11.10.3-2), wherever the server put it, and refuses a URL that is not ws
+// or wss.
+func TestWorklistEventChannelAtContentLocation(t *testing.T) {
+	srv, wl, _ := worklistServer(t, WorklistOptions{})
+	c := worklistClient(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	result, err := c.SubscribeToWorkitems(ctx, worklistUID, "WATCHER", WorkitemSubscription{})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	channel, err := c.OpenEventChannelAt(ctx, result.ContentLocation)
+	if err != nil {
+		t.Fatalf("open at %q: %v", result.ContentLocation, err)
+	}
+	defer func() { _ = channel.Close() }()
+	waitFor(t, func() bool { return wl.Holds("WATCHER") })
+	if _, err := c.CreateWorkitem(ctx, "1.2.3.6", newWorkitem("at")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if event, err := channel.Next(ctx); err != nil || event.SOPInstanceUID != "1.2.3.6" {
+		t.Fatalf("next: %+v, %v", event, err)
+	}
+
+	for _, bad := range []string{srv.URL + "/subscribers/WATCHER", "::not a url"} {
+		if _, err := c.OpenEventChannelAt(ctx, bad); err == nil {
+			t.Errorf("OpenEventChannelAt(%q) opened", bad)
+		}
 	}
 }

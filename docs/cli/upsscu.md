@@ -130,6 +130,12 @@ they open to the watcher: `-port` listens for those, under the `-aet`
 title, which the SCP must map to this machine's address. Without
 `-max-events` the watch runs until interrupted, then unsubscribes.
 `-deletion-lock` asks the SCP to keep finished steps until you unsubscribe.
+Creating a step does not subscribe you to it: an SCU hears of a step only
+while it subscribes (PS3.4 CC.2.4.2, CC.2.4.3), so a scheduler that wants
+to know when its step finishes watches it. An SCP Status Change event
+(type 4) says the SCP is `GOING DOWN` or has `RESTARTED`, and whether it
+kept its subscriptions (`WARM START`) or lost them (`COLD START`), in which
+case subscribe again.
 
 ### Over UPS-RS
 
