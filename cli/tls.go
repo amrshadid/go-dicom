@@ -30,7 +30,7 @@ func addTLSProfileFlag(fs *flag.FlagSet, f *tlsFlags) {
 		names = append(names, string(p))
 	}
 	fs.StringVar(&f.profile, "tls-profile", "",
-		"PS3.15 Annex B profile to keep: "+strings.Join(names, " (B.12), ")+" (B.13); default TLS 1.2 or later")
+		"PS3.15 Annex B profile to keep: "+strings.Join(names, " (B.12), ")+" (B.13, without the CCM, Camellia and DHE suites crypto/tls lacks; see CONFORMANCE); default TLS 1.2 or later")
 }
 
 // addClientTLSFlags registers the TLS options of a command that associates.
