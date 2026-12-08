@@ -28,8 +28,9 @@ type niftiImage struct {
 }
 
 // maxNiftiVoxels bounds what a header may ask for: the voxels of a file that
-// claims a billion of them are not allocated.
-const maxNiftiVoxels = 1 << 31
+// claims a billion of them are not allocated. On a 32-bit platform the bound
+// is lower still: what a []float64 of them can hold (math.MaxInt/8).
+const maxNiftiVoxels int64 = 1 << 31
 
 // readNifti reads a NIfTI-1 single file ("n+1"), gzipped or not, with uint8,
 // int16 or float32 values; the others the format has (and the wider integers)
@@ -86,10 +87,11 @@ func readNifti(raw []byte) (*niftiImage, error) {
 	if dims == 4 && u16(48) != 1 {
 		return nil, fmt.Errorf("dim[4] is %d: a series of volumes is not a mask", u16(48))
 	}
-	n := img.Dim[0] * img.Dim[1] * img.Dim[2]
-	if n > maxNiftiVoxels || n < 1 {
+	voxels := int64(img.Dim[0]) * int64(img.Dim[1]) * int64(img.Dim[2])
+	if voxels > maxNiftiVoxels || voxels > math.MaxInt/8 || voxels < 1 {
 		return nil, fmt.Errorf("%d by %d by %d voxels is more than is read", img.Dim[0], img.Dim[1], img.Dim[2])
 	}
+	n := int(voxels)
 	img.Datatype = u16(70)
 	width := 0
 	switch img.Datatype {

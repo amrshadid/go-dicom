@@ -3,6 +3,7 @@ package dataset
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -106,9 +107,9 @@ func TestUnpackFrameBitsRefusesWhatIsNotThere(t *testing.T) {
 		"past the data":   func() []uint8 { return UnpackFrameBits(data, 2, 7, 5) },
 		"negative frame":  func() []uint8 { return UnpackFrameBits(data, -1, 7, 5) },
 		"no rows":         func() []uint8 { return UnpackFrameBits(data, 0, 0, 5) },
-		"overflow":        func() []uint8 { return UnpackFrameBits(data, 1<<40, 1<<20, 1<<20) },
+		"overflow":        func() []uint8 { return UnpackFrameBits(data, math.MaxInt/2, 1<<10, 1<<10) },
 		"short data":      func() []uint8 { return UnpackFrameBits(data[:4], 1, 7, 5) },
-		"a frame too big": func() []uint8 { return UnpackFrameBits(data, 0, 1<<31, 1<<31) },
+		"a frame too big": func() []uint8 { return UnpackFrameBits(data, 0, math.MaxInt/4, 2) },
 	} {
 		if f() != nil {
 			t.Errorf("%s: a frame was returned", name)

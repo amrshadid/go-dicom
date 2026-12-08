@@ -65,7 +65,7 @@ func TestFloatsAndIntsReadAnyNumericVR(t *testing.T) {
 	if got := numberSet(t, dataelem.SL, []int32{-9}).Ints(at); len(got) != 1 || got[0] != -9 {
 		t.Errorf("Ints of SL: %v", got)
 	}
-	if got := numberSet(t, dataelem.SV, []int64{1 << 60}).Ints(at); len(got) != 1 || got[0] != 1<<60 {
+	if got := numberSet(t, dataelem.SV, []int64{math.MaxInt}).Ints(at); len(got) != 1 || got[0] != math.MaxInt {
 		t.Errorf("Ints of a 64-bit value: %v", got)
 	}
 	if got := numberSet(t, dataelem.UV, []uint64{1 << 63}).Ints(at); got != nil {
