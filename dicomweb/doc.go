@@ -70,6 +70,31 @@
 // the request body through a pipe as they are read, so memory does not grow
 // with the study. The body goes out chunked, one part for each reader.
 //
+// # Which calls hold the response
+//
+// The buffered calls return the whole answer and hold it in memory, under
+// the response bound below; each has a twin that hands what it reads to a
+// function as it arrives, under a bound for one item, so memory holds an
+// item and not the answer:
+//
+//	Buffered                                  Streaming twin
+//	SearchForStudies, ...Series, ...Instances SearchEach (a data set at a time)
+//	RetrieveStudy, RetrieveSeries,            RetrieveEach (a file at a time),
+//	  RetrieveInstance                          RetrieveStream (a file as a reader)
+//	RetrieveMetadata                          RetrieveMetadataEach (a data set at a time)
+//	RetrieveFrames                            RetrieveFramesStream (a frame as a reader)
+//	RetrieveBulkData                          RetrieveBulkDataStream (a part as a reader)
+//	RetrieveRendered                          RetrieveRenderedStream (a picture as a reader)
+//	Store (the body built in memory)          StoreStream (a reader at a time)
+//	StoreDatasets (every file encoded first)  StoreDatasetsStream (a data set at a time)
+//
+// RetrieveMetadataWithBulkData, RetrieveThumbnail, RetrieveMetadataJSON and
+// StoreMetadata have no twin: the first puts values back into data sets it
+// returns together, a thumbnail is one small picture, and the last two are
+// for answers and requests that fit in memory. A [StreamPart]'s Data is
+// valid only inside the function it is handed to; what the function leaves
+// is read and dropped, and a read after it returns fails.
+//
 // # Limits
 //
 // A response is read up to [DefaultMaxResponseBytes] unless

@@ -267,6 +267,12 @@ Document in its document's type. The metadata is DICOM JSON, or the Native
 DICOM Model with `WithMetadataEncoding(EncodingXML)`, and all of it is sent
 before any bulk data, as 8.6.1.2 requires.
 
+Every buffered call that holds a whole answer has a streaming twin that
+hands each item to a function as it arrives: `SearchEach`, `RetrieveEach`
+and `RetrieveStream`, `RetrieveMetadataEach`, `RetrieveFramesStream`,
+`RetrieveBulkDataStream`, `RetrieveRenderedStream`, `StoreStream` and
+`StoreDatasetsStream`. The package documentation has the table.
+
 `StoreStream` sends instances that are not in memory. It writes the body
 through a pipe as it reads each reader, chunked, with no Content-Length:
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
@@ -108,9 +109,9 @@ func (c *Client) RetrieveEach(ctx context.Context, studyUID, seriesUID, instance
 // arrives and never held whole.
 type StreamPart struct {
 	// Data reads the part's body. It is valid until the function it was given
-	// to returns, and what the function leaves of it is read and dropped. A
-	// part longer than the bound RetrieveStream was given ends in a
-	// *PartTooLargeError, not in io.EOF.
+	// to returns, and what the function leaves of it is read and dropped; a
+	// read after that fails. A part longer than the bound the call was given
+	// ends in a *PartTooLargeError, not in io.EOF.
 	Data io.Reader
 	// ContentType is the part's own Content-Type header, as sent.
 	ContentType string
@@ -212,11 +213,30 @@ func (c *Client) RetrieveStream(ctx context.Context, studyUID, seriesUID, instan
 	if err != nil {
 		return err
 	}
-	defer func() { _ = response.Body.Close() }()
+	// A server answering for one instance may send the file itself; any
+	// other body that is not multipart is not instances.
+	contentType := response.Header.Get("Content-Type")
+	if media, _, _ := mime.ParseMediaType(contentType); media != mediaDICOM && media != "multipart/related" {
+		_ = response.Body.Close()
+		return fmt.Errorf("dicomweb: the response is %q, not multipart/related with a boundary", contentType)
+	}
+	return c.streamParts(response, maxPartBytes, fn)
+}
 
+// errPartDone is what a StreamPart's Data gives once the function it was
+// handed to has returned.
+var errPartDone = errors.New("dicomweb: a part is read after the function it was given to returned")
+
+// streamParts hands each part of a response to fn as a StreamPart, as
+// RetrieveStream describes, and closes the response. A multipart/related
+// body is split on its boundary, a part with no Content-Type being of the
+// type the response names (RFC 2387); any other body is one part, which is
+// how a server may send a single file, picture or value.
+func (c *Client) streamParts(response *http.Response, maxPartBytes int64, fn func(StreamPart) error) error {
+	defer func() { _ = response.Body.Close() }()
 	contentType := response.Header.Get("Content-Type")
 	mediaType, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
+	if err != nil && contentType != "" {
 		return fmt.Errorf("dicomweb: the response's Content-Type %q: %w", contentType, err)
 	}
 	body := c.limited(response.Body)
@@ -225,33 +245,42 @@ func (c *Client) RetrieveStream(ctx context.Context, studyUID, seriesUID, instan
 	// part was within its bound.
 	hand := func(index int, r io.Reader, header textproto.MIMEHeader) error {
 		partType := header.Get("Content-Type")
+		if partType == "" {
+			partType = params["type"]
+		}
 		partMedia, partParams, _ := mime.ParseMediaType(partType)
 		part := StreamPart{ContentType: partType, MediaType: partMedia, TransferSyntax: partParams["transfer-syntax"],
 			Header: header, Index: index}
 		bounded := &boundedPart{r: r, left: maxPartBytes, limit: maxPartBytes, part: &part}
 		part.Data = bounded
-		if err := fn(part); err != nil {
-			return err
-		}
-		if _, err := io.Copy(io.Discard, bounded); err != nil {
+		err := fn(part)
+		if err == nil {
+			_, err = io.Copy(io.Discard, bounded)
 			var tooLarge *PartTooLargeError
-			if errors.As(err, &tooLarge) {
-				return err
+			if err != nil && !errors.As(err, &tooLarge) {
+				err = fmt.Errorf("dicomweb: reading the response: %w", err)
 			}
-			return fmt.Errorf("dicomweb: reading the response: %w", err)
 		}
-		return nil
+		if bounded.err == nil {
+			bounded.err = errPartDone
+		}
+		return err
 	}
 
-	// A server answering for one instance may send the file itself.
-	if mediaType == "application/dicom" {
-		return hand(0, body, textproto.MIMEHeader{"Content-Type": {contentType}})
+	if !strings.HasPrefix(mediaType, "multipart/") {
+		header := textproto.MIMEHeader{"Content-Type": {contentType}}
+		if location := response.Header.Get("Content-Location"); location != "" {
+			header.Set("Content-Location", location)
+		}
+		return hand(0, body, header)
 	}
-	if mediaType != "multipart/related" || params["boundary"] == "" {
-		return fmt.Errorf("dicomweb: the response is %q, not multipart/related with a boundary", contentType)
+	if params["boundary"] == "" {
+		return fmt.Errorf("dicomweb: the response is %q, which has no boundary to divide its parts by", contentType)
 	}
 	reader := multipart.NewReader(body, params["boundary"])
 	for index := 0; ; index++ {
+		// NextRawPart, since NextPart would undo a Content-Transfer-Encoding
+		// that HTTP does not use and a value's bytes must not lose.
 		part, err := reader.NextRawPart()
 		if err == io.EOF {
 			return nil

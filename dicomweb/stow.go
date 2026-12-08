@@ -373,18 +373,23 @@ func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
+	var out bytes.Buffer
+	if err := writeFileIn(&out, ds, syntax); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// writeFileIn is encodeFileIn writing to w.
+func writeFileIn(w io.Writer, ds *dataset.Dataset, syntax string) error {
 	sopClass, sopInstance := text(ds, tag.New(0x0008, 0x0016)), text(ds, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
-		return nil, fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
+		return fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
 	}
-	var out bytes.Buffer
 	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: sopInstance,
 		TransferSyntaxUID:          syntax,
 	}
-	if err := filewriter.Write(context.Background(), &out, meta, ds, filewriter.WriteOptions{}); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return filewriter.Write(context.Background(), w, meta, ds, filewriter.WriteOptions{})
 }

@@ -148,6 +148,25 @@ func framesSegment(frames []int) (string, error) {
 // A frame the instance does not have is the server's 404, a *StatusError.
 func (c *Client) RetrieveFrames(ctx context.Context, studyUID, seriesUID, instanceUID string, frames []int,
 	options FrameOptions) ([]MediaPart, error) {
+	response, err := c.framesResponse(ctx, studyUID, seriesUID, instanceUID, frames, options)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := c.mediaParts(response)
+	if err != nil {
+		return nil, err
+	}
+	// A count that does not match would leave every frame after the gap
+	// under another's number.
+	if len(parts) != len(frames) {
+		return nil, fmt.Errorf("dicomweb: %d frames asked for and the server sent %d", len(frames), len(parts))
+	}
+	return parts, nil
+}
+
+// framesResponse asks for frames of an instance.
+func (c *Client) framesResponse(ctx context.Context, studyUID, seriesUID, instanceUID string, frames []int,
+	options FrameOptions) (*http.Response, error) {
 	if seriesUID == "" || instanceUID == "" {
 		return nil, fmt.Errorf("dicomweb: frames are of an instance, named by its study, series and instance UIDs")
 	}
@@ -162,21 +181,8 @@ func (c *Client) RetrieveFrames(ctx context.Context, studyUID, seriesUID, instan
 	if err != nil {
 		return nil, err
 	}
-	response, err := c.do(ctx, http.MethodGet, c.resource(append(segments, "frames", list)...),
+	return c.do(ctx, http.MethodGet, c.resource(append(segments, "frames", list)...),
 		options.accept(), "", nil, http.StatusOK)
-	if err != nil {
-		return nil, err
-	}
-	parts, err := c.mediaParts(response)
-	if err != nil {
-		return nil, err
-	}
-	// A count that does not match would leave every frame after the gap
-	// under another's number.
-	if len(parts) != len(frames) {
-		return nil, fmt.Errorf("dicomweb: %d frames asked for and the server sent %d", len(frames), len(parts))
-	}
-	return parts, nil
 }
 
 // RenderedOptions choose how a rendered resource or a thumbnail is drawn
@@ -278,6 +284,17 @@ func renderedResource(studyUID, seriesUID, instanceUID string, frames []int, kin
 // the order the server sent them, with its media type.
 func (c *Client) RetrieveRendered(ctx context.Context, studyUID, seriesUID, instanceUID string, frames []int,
 	options RenderedOptions) ([]MediaPart, error) {
+	response, err := c.renderedResponse(ctx, studyUID, seriesUID, instanceUID, frames, options)
+	if err != nil {
+		return nil, err
+	}
+	return c.mediaParts(response)
+}
+
+// renderedResponse asks for pictures of a resource, as RetrieveRendered
+// describes.
+func (c *Client) renderedResponse(ctx context.Context, studyUID, seriesUID, instanceUID string, frames []int,
+	options RenderedOptions) (*http.Response, error) {
 	segments, err := renderedResource(studyUID, seriesUID, instanceUID, frames, "rendered")
 	if err != nil {
 		return nil, err
@@ -297,11 +314,7 @@ func (c *Client) RetrieveRendered(ctx context.Context, studyUID, seriesUID, inst
 	}
 	u := c.resource(segments...)
 	u.RawQuery = options.query(false)
-	response, err := c.do(ctx, http.MethodGet, u, accept, "", nil, http.StatusOK)
-	if err != nil {
-		return nil, err
-	}
-	return c.mediaParts(response)
+	return c.do(ctx, http.MethodGet, u, accept, "", nil, http.StatusOK)
 }
 
 // RetrieveThumbnail retrieves the thumbnail of a study, a series, an
