@@ -1,7 +1,9 @@
 // Package dicomweb is DICOMweb, the HTTP services of DICOM PS3.18: searching
 // a service for studies, series and instances (QIDO-RS), retrieving them
 // (WADO-RS) and storing them (STOW-RS), and the URI service, WADO-URI
-// (PS3.18 9), which names one instance by query parameters.
+// (PS3.18 9), which names one instance by query parameters. OPTIONS on any
+// resource is Retrieve Capabilities (PS3.18 8.9): a WADL description of what
+// the server serves, which [Client.Capabilities] reads.
 //
 // [Client] is what a program uses to reach an archive, a cloud imaging store
 // or a viewer's back end that speaks HTTP, where the network package reaches

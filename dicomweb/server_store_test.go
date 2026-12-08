@@ -217,7 +217,7 @@ func TestStoreRefusals(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPut, "/studies", nil)
 	recorded := httptest.NewRecorder()
 	NewServer(backend).ServeHTTP(recorded, request)
-	if recorded.Code != http.StatusMethodNotAllowed || recorded.Header().Get("Allow") != "GET, POST" {
+	if recorded.Code != http.StatusMethodNotAllowed || recorded.Header().Get("Allow") != "GET, POST, OPTIONS" {
 		t.Errorf("PUT /studies: status %d, Allow %q", recorded.Code, recorded.Header().Get("Allow"))
 	}
 }

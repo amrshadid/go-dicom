@@ -101,6 +101,7 @@ goroutines when its `Backend` is. Every response carries
 | `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
 | `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), XML, or the file as `application/dicom`; 404 for an instance of another category |
 | `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
+| `OPTIONS /`, `OPTIONS /{any resource}` | Retrieve Capabilities (PS3.18 8.9) | a WADL document (Annex H) of the resource and those under it, its methods, parameters and media types; `application/json` in Annex G's form when asked; Allow lists the resource's methods |
 | `GET /?requestType=WADO&studyUID=…&seriesUID=…&objectUID=…` | WADO-URI (PS3.18 9) | the instance as `application/dicom` (Explicit VR Little Endian unless `transferSyntax` names another; `anonymize=yes` de-identified), or rendered: `image/jpeg` (default), `image/png` or `image/gif` of an image, an animated GIF of several frames, `text/html` or `text/plain` of a report, an encapsulated document as itself |
 
 `Server.WADOURI()` answers the URI service at a path of its own, as
@@ -341,7 +342,12 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 
 ## Limits and gotchas
 
-- **No UPS-RS, no capabilities service.**
+- **No UPS-RS.**
+- **OPTIONS reaches the server.** A CORS handler in front of it that answers
+  preflight requests (OPTIONS with `Access-Control-Request-Method`) keeps
+  doing so; any other OPTIONS it should pass on, as it is Retrieve
+  Capabilities. A method a resource does not have is 405 with an Allow
+  header that includes OPTIONS.
 - **STOW with metadata and separate bulk data** (`type="application/dicom+json"`
   or `"application/dicom+xml"`, PS3.18 10.5.1.4) is held in memory until the
   request ends, since a multi-frame image's frames are parts that do not say

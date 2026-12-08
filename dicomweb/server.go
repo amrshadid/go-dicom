@@ -163,8 +163,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	// OPTIONS on any resource is Retrieve Capabilities (PS3.18 8.9).
+	if r.Method == http.MethodOptions {
+		s.capabilities(w, r)
+		return
+	}
 	// The URI service is the base URI with requestType (PS3.18 9.1.1).
 	if len(pathSegments(r.URL.Path)) == 0 && r.URL.Query().Has("requestType") {
+		if r.Method != http.MethodGet {
+			// Here the base URI answers OPTIONS too, which Server.WADOURI's
+			// path of its own does not.
+			w.Header().Set("Allow", s.allowOf(r.URL.Path))
+			s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
+			return
+		}
 		s.wadoURI(w, r)
 		return
 	}
@@ -193,11 +205,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && storesTo:
 		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
-		allow := http.MethodGet
-		if storesTo {
-			allow += ", " + http.MethodPost
-		}
-		w.Header().Set("Allow", allow)
+		w.Header().Set("Allow", s.allowOf(r.URL.Path))
 		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	case !isRetrieve:
 		s.search(w, r, searched)

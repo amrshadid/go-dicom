@@ -250,6 +250,24 @@ instance (with `TransferSyntax` and `Anonymize`); a rendered type for a
 picture or a report, with `FrameNumber`, `Rows`, `Columns`, `Region`,
 `WindowCenter`/`WindowWidth`, `ImageQuality` or a presentation state.
 
+## What a server serves
+
+```go
+description, err := client.Capabilities(ctx)
+if err != nil {
+	return err
+}
+if description.Supports(http.MethodGet, "studies/"+study+"/rendered") {
+	// ...
+}
+```
+
+[`Capabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Capabilities)
+sends OPTIONS to the service (Retrieve Capabilities, PS3.18 8.9) and reads
+the WADL document it answers. `Methods(path)` lists what the server gives
+a resource, its path relative to the service; `WADL` is the document as
+sent.
+
 ## Storing (STOW-RS)
 
 ```go
@@ -367,7 +385,7 @@ printed `server said 404 the archive holds no such instances`.
 
 ## Limits and gotchas
 
-- **UPS-RS and the capabilities service are not implemented.**
+- **UPS-RS is not implemented.**
 - **A BulkDataURI on another scheme, host or port than the service is
   refused before any request**, so the client's credentials go nowhere
   else.

@@ -37,7 +37,7 @@ func uriOf(object string, extra ...string) string {
 }
 
 // holding is a recorder holding the data sets as files.
-func holding(t *testing.T, sets ...*dataset.Dataset) *recorder {
+func holding(t testing.TB, sets ...*dataset.Dataset) *recorder {
 	t.Helper()
 	backend := &recorder{}
 	for _, ds := range sets {
@@ -105,8 +105,14 @@ func TestWADOURIRefusals(t *testing.T) {
 		}
 	}
 	response, _ := send(t, backend, http.MethodPost, uriOf("1.2.3.41"))
-	if response.StatusCode != http.StatusMethodNotAllowed || response.Header.Get("Allow") != http.MethodGet {
+	if response.StatusCode != http.StatusMethodNotAllowed || response.Header.Get("Allow") != "GET, OPTIONS" {
 		t.Errorf("POST: status %d, Allow %q", response.StatusCode, response.Header.Get("Allow"))
+	}
+	// On a path of its own the URI service answers GET alone.
+	recorded := httptest.NewRecorder()
+	NewServer(backend).WADOURI().ServeHTTP(recorded, httptest.NewRequest(http.MethodPost, uriOf("1.2.3.41"), nil))
+	if recorded.Code != http.StatusMethodNotAllowed || recorded.Header().Get("Allow") != http.MethodGet {
+		t.Errorf("POST to WADOURI(): status %d, Allow %q", recorded.Code, recorded.Header().Get("Allow"))
 	}
 }
 

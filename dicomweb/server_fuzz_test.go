@@ -161,3 +161,23 @@ func FuzzWADOURIQuery(f *testing.F) {
 		fuzzServeBy(t, server, request)
 	})
 }
+
+// FuzzParseCapabilities reads a Capabilities Description a server sent and
+// asks it about a path. It may refuse; it must never panic.
+//
+//	go test ./dicomweb/ -run='^$' -fuzz='^FuzzParseCapabilities$' -fuzztime=60s
+func FuzzParseCapabilities(f *testing.F) {
+	recorded := httptest.NewRecorder()
+	NewServer(holding(f)).ServeHTTP(recorded, httptest.NewRequest(http.MethodOptions, "/", nil))
+	f.Add(recorded.Body.Bytes(), "studies/1.2.3/series")
+	f.Add([]byte(`<application><resources base="x"><resource path="a/{b}/c//"><resource path="{d}">`+
+		`<method name="GET"/></resource></resource></resources></application>`), "a/1/c/2")
+	f.Add([]byte(`<application`), "")
+	f.Fuzz(func(t *testing.T, document []byte, path string) {
+		description, err := ParseCapabilities(document)
+		if err != nil {
+			return
+		}
+		_ = description.Supports(http.MethodGet, path)
+	})
+}
