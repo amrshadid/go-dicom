@@ -62,6 +62,64 @@ type TransferSyntaxFacts struct {
 	// BigEndian is true when the data set is encoded Big Endian (PS3.5 A.3):
 	// the retired Explicit VR Big Endian. Every other syntax is Little Endian.
 	BigEndian bool
+	// LossyMethod is the Defined Term of Lossy Image Compression Method
+	// (0028,2114) for pixel data in the syntax that has lost information
+	// (PS3.3 C.7.6.1.1.5.1): set for every syntax that holds an image and is
+	// not Lossless, and empty for every other. See lossyMethods.
+	LossyMethod string
+}
+
+// lossyMethods are the Defined Terms of Lossy Image Compression Method
+// (0028,2114), PS3.3 C.7.6.1.1.5.1 (2026), each with the registry's keywords
+// of the syntaxes whose coding it names. A syntax that may be lossless (JPEG
+// 2000 .91, HTJ2K .203, JPEG XL .112) is here, since a lossy stream is in
+// it; whether one stream lost anything is read from the stream. JPEG XL
+// JPEG Recompression (.111) keeps the bits of a JPEG (PS3.5 8.2.15): what
+// it may have lost, the JPEG lost, so its method is the JPEG's. The JPIP
+// syntaxes refer to JPEG 2000 and HTJ2K streams. The video syntaxes are
+// taken from videoKeywords by the prefix of their family.
+var lossyMethods = []struct {
+	method   string
+	keywords []string
+}{
+	{"ISO_10918_1", []string{ // JPEG Lossy Compression
+		"JPEGBaseline8Bit", "JPEGExtended12Bit", "JPEGExtended35",
+		"JPEGSpectralSelectionNonHierarchical68", "JPEGSpectralSelectionNonHierarchical79",
+		"JPEGFullProgressionNonHierarchical1012", "JPEGFullProgressionNonHierarchical1113",
+		"JPEGExtendedHierarchical1618", "JPEGExtendedHierarchical1719",
+		"JPEGSpectralSelectionHierarchical2022", "JPEGSpectralSelectionHierarchical2123",
+		"JPEGFullProgressionHierarchical2426", "JPEGFullProgressionHierarchical2527",
+		"JPEGXLJPEGRecompression"}},
+	{"ISO_14495_1", []string{"JPEGLSNearLossless"}}, // JPEG-LS Near-lossless Compression
+	{"ISO_15444_1", []string{ // JPEG 2000 Irreversible Compression
+		"JPEG2000", "JPEG2000MC", "JPIPReferenced", "JPIPReferencedDeflate"}},
+	{"ISO_15444_15", []string{ // High-Throughput JPEG 2000 Irreversible Compression
+		"HTJ2K", "JPIPHTJ2KReferenced", "JPIPHTJ2KReferencedDeflate"}},
+	{"ISO_18181_1", []string{"JPEGXL"}},    // JPEG XL Image Coding System - Part 1
+	{"ISO_13818_2", videoFamily("MPEG2")},  // MPEG2 Compression
+	{"ISO_14496_10", videoFamily("MPEG4")}, // MPEG-4 AVC/H.264 Compression
+	{"ISO_23008_2", videoFamily("HEVC")},   // HEVC/H.265 Lossy Compression
+}
+
+// videoFamily is the keywords of videoKeywords that begin with prefix.
+func videoFamily(prefix string) []string {
+	var family []string
+	for _, k := range videoKeywords {
+		if strings.HasPrefix(k, prefix) {
+			family = append(family, k)
+		}
+	}
+	return family
+}
+
+// lossyMethodOf is the method of lossyMethods that names the keyword.
+func lossyMethodOf(keyword string) string {
+	for _, m := range lossyMethods {
+		if slices.Contains(m.keywords, keyword) {
+			return m.method
+		}
+	}
+	return ""
 }
 
 // implicitVRKeywords and bigEndianKeywords are the syntaxes whose data set
@@ -196,9 +254,10 @@ var transferSyntaxFacts = func() map[string]TransferSyntaxFacts {
 				UID: info.UID, Keyword: keyword, Retired: info.IsRetired,
 				Encapsulated: g.encapsulated, Compressed: g.compressed,
 				Lossless: g.lossless, MultiFrame: g.multiFrame,
-				Video:      isVideoKeyword(keyword),
-				ImplicitVR: slices.Contains(implicitVRKeywords, keyword),
-				BigEndian:  slices.Contains(bigEndianKeywords, keyword),
+				Video:       isVideoKeyword(keyword),
+				ImplicitVR:  slices.Contains(implicitVRKeywords, keyword),
+				BigEndian:   slices.Contains(bigEndianKeywords, keyword),
+				LossyMethod: lossyMethodOf(keyword),
 			}
 		}
 	}

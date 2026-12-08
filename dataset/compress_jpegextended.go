@@ -192,6 +192,6 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / math.Max(float64(compressed), 1)
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpegExtendedSyntax))
 	return nil
 }

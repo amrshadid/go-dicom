@@ -344,8 +344,12 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   how many follow. Compressed pixel data is kept as it came; its Image Pixel
   Description, when the metadata leaves it out, is read from the first
   frame's header (JPEG, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL). PNG and GIF are
-  made native pixels, a transparent pixel black. A video is kept as it came,
-  but its stream is not read, so its metadata must describe it.
+  made native pixels, a transparent pixel black, a palette made RGB; what
+  the metadata gave that the server replaced or removed is kept in the
+  Original Attributes Sequence. Pixel data in a lossy syntax is marked Lossy
+  Image Compression 01 with the syntax's method (a 00 is corrected and
+  recorded). A video is kept as it came, but its stream is not read, so its
+  metadata must describe it.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with

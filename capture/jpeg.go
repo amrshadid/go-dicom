@@ -8,6 +8,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // FromJPEG makes a Secondary Capture of baseline JPEG files, one frame each,
@@ -84,7 +85,9 @@ func FromJPEG(jpegs [][]byte, sources []*dataset.Dataset, opts Options) (*datase
 	// A JPEG picture was lossily compressed before it got here, and once an
 	// image has been it says so (PS3.3 C.7.6.1.1.5).
 	setText(ds, tag.New(0x0028, 0x2110), dataelem.CS, "01")
-	setText(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
+	if f, ok := uid.GetTransferSyntaxFacts(jpegBaselineTransferSyntax); ok {
+		setText(ds, tag.New(0x0028, 0x2114), dataelem.CS, f.LossyMethod)
+	}
 	ds.SetTransferSyntaxUID(jpegBaselineTransferSyntax)
 	return ds, nil
 }

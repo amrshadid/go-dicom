@@ -15,8 +15,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/amrshadid/go-dicom/capture"
 	"github.com/amrshadid/go-dicom/compress"
@@ -217,6 +219,7 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 	var refs []bulkReference
 	bulkReferences(ds, nil, &refs)
 	syntax := compress.ExplicitVRLittleEndian
+	var changed coercions
 	for _, ref := range refs {
 		parts := bulk[bulkLocation(r, ref.uri)]
 		if len(parts) == 0 {
@@ -224,10 +227,12 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 		}
 		top := len(ref.path) == 1
 		if top && ref.path[0].tag == tagPixelData && parts[0].media != mediaOctetStream {
+			var stream compress.FrameDescription
 			var err error
-			if syntax, err = pixelsFromParts(ds, parts); err != nil {
+			if syntax, stream, err = pixelsFromParts(ds, parts, &changed); err != nil {
 				return fmt.Errorf("%s: %w", ref, err)
 			}
+			markLossy(ds, syntax, stream.TransferSyntax, &changed)
 			continue
 		}
 		var value []byte
@@ -244,7 +249,7 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 		}
 	}
 	ds.SetTransferSyntaxUID(syntax)
-	return nil
+	return changed.record(ds, time.Now())
 }
 
 var tagEncapsulatedDocument = tag.New(0x0042, 0x0011)
@@ -324,7 +329,10 @@ func bulkMediaOf(syntax string) string {
 }
 
 // pixelsFromParts makes the Pixel Data of an instance from the parts of
-// compressed bulk data sent for it, and returns its transfer syntax.
+// compressed bulk data sent for it, and returns its transfer syntax and
+// what the first frame's stream says of itself (nothing, for a stream that
+// is not read: a picture, a video, RLE or deflate). What it changes of the
+// metadata it records in changed.
 //
 // Pictures of image/png and image/gif are decoded into native pixels, as
 // the 10.5.2 Transform requirement has them, their transparency dropped.
@@ -333,32 +341,32 @@ func bulkMediaOf(syntax string) string {
 // in (or the type's default when its stream has no header to read). The
 // Image Pixel Description is read from the first frame for any attribute
 // the metadata leaves out, and every frame is held to it.
-func pixelsFromParts(ds *dataset.Dataset, parts []bulkPart) (string, error) {
+func pixelsFromParts(ds *dataset.Dataset, parts []bulkPart, changed *coercions) (string, compress.FrameDescription, error) {
+	var first compress.FrameDescription
 	media := bulkAlias(parts[0].media)
 	for _, part := range parts[1:] {
 		if bulkAlias(part.media) != media {
-			return "", fmt.Errorf("frames sent as %s and %s", parts[0].media, part.media)
+			return "", first, fmt.Errorf("frames sent as %s and %s", parts[0].media, part.media)
 		}
 	}
 	if media == mediaPNG || media == mediaGIF {
-		return compress.ExplicitVRLittleEndian, transformPictures(ds, parts)
+		return compress.ExplicitVRLittleEndian, first, transformPictures(ds, parts, changed)
 	}
 	fallback, ok := bulkDefault(media)
 	if !ok {
-		return "", fmt.Errorf("pixel data sent as %s, which is not a type of compressed bulk data", parts[0].media)
+		return "", first, fmt.Errorf("pixel data sent as %s, which is not a type of compressed bulk data", parts[0].media)
 	}
 	syntax := parts[0].syntax
 	if syntax == "" {
 		syntax = fallback
 	} else if bulkMediaOf(syntax) != media {
-		return "", fmt.Errorf("pixel data sent as %s in transfer syntax %s, which is not one of that type", media, syntax)
+		return "", first, fmt.Errorf("pixel data sent as %s in transfer syntax %s, which is not one of that type", media, syntax)
 	}
 	if strings.HasPrefix(media, "video/") {
-		return syntax, encapsulateVideo(ds, parts, syntax)
+		return syntax, first, encapsulateVideo(ds, parts, syntax)
 	}
 
 	frames := make([][]byte, len(parts))
-	var first compress.FrameDescription
 	for i, part := range parts {
 		data := part.data
 		if strings.HasPrefix(media, "image/jp") && media != mediaJPEG {
@@ -366,7 +374,7 @@ func pixelsFromParts(ds *dataset.Dataset, parts []bulkPart) (string, error) {
 			// (PS3.5 A.4.4).
 			var err error
 			if data, err = jpeg2000.BareCodestream(data); err != nil {
-				return "", fmt.Errorf("frame %d: %w", i+1, err)
+				return "", first, fmt.Errorf("frame %d: %w", i+1, err)
 			}
 		}
 		frames[i] = data
@@ -375,38 +383,40 @@ func pixelsFromParts(ds *dataset.Dataset, parts []bulkPart) (string, error) {
 		}
 		d, err := compress.DescribeFrame(data)
 		if err != nil {
-			return "", fmt.Errorf("frame %d: %w", i+1, err)
+			return "", first, fmt.Errorf("frame %d: %w", i+1, err)
 		}
 		if i == 0 {
 			first = d
 			if parts[0].syntax == "" {
 				if bulkMediaOf(d.TransferSyntax) != media {
-					return "", fmt.Errorf("frame 1 is sent as %s and is a stream of transfer syntax %s", media, d.TransferSyntax)
+					return "", first, fmt.Errorf("frame 1 is sent as %s and is a stream of transfer syntax %s", media, d.TransferSyntax)
 				}
 				syntax = d.TransferSyntax
 			}
 		}
 		if err := d.Check(first.Columns, first.Rows, first.Components, 0); err != nil {
-			return "", fmt.Errorf("frame %d is not of the image frame 1 is: %w", i+1, err)
+			return "", first, fmt.Errorf("frame %d is not of the image frame 1 is: %w", i+1, err)
 		}
 	}
 	if first.Columns > 0 {
-		describeMissing(ds, first)
+		if err := describeMissing(ds, first); err != nil {
+			return "", first, err
+		}
 	}
 	if err := describedImage(ds, len(frames)); err != nil {
-		return "", err
+		return "", first, err
 	}
 	if first.Columns > 0 {
 		if err := first.Check(int(number(ds, tagColumns)), int(number(ds, tagRows)),
 			int(number(ds, tagSamplesPerPixel)), int(number(ds, tagBitsAllocated))); err != nil {
-			return "", err
+			return "", first, err
 		}
 	}
 	encapsulated, err := compress.EncapsulateFrames(frames, 1, true)
 	if err != nil {
-		return "", err
+		return "", first, err
 	}
-	return syntax, ds.Add(dataelem.NewDataElement(tagPixelData, dataelem.OB, encapsulated))
+	return syntax, first, ds.Add(dataelem.NewDataElement(tagPixelData, dataelem.OB, encapsulated))
 }
 
 // encapsulateVideo encapsulates a video, which is one part (10.5.1.4) and
@@ -441,11 +451,20 @@ func present(ds *dataset.Dataset, t tag.Tag) bool {
 }
 
 // describeMissing writes each attribute of the Image Pixel Description
-// that the metadata left out from what the first frame's stream says.
-func describeMissing(ds *dataset.Dataset, d compress.FrameDescription) {
-	bits := 8
-	if d.Precision > 8 {
+// that the metadata left out from what the first frame's stream says. Bits
+// Allocated is the least of 8, 16 and 32 that holds the stream's precision,
+// and a precision above 32, which no Bits Allocated holds, is refused.
+func describeMissing(ds *dataset.Dataset, d compress.FrameDescription) error {
+	var bits int
+	switch {
+	case d.Precision > 32:
+		return fmt.Errorf("the stream has a precision of %d bits, more than the 32 a sample is allocated at most", d.Precision)
+	case d.Precision > 16:
+		bits = 32
+	case d.Precision > 8:
 		bits = 16
+	default:
+		bits = 8
 	}
 	signed := 0
 	if d.Signed {
@@ -473,6 +492,7 @@ func describeMissing(ds *dataset.Dataset, d compress.FrameDescription) {
 	if !present(ds, tagPhotometric) {
 		_ = ds.Add(dataelem.NewDataElement(tagPhotometric, dataelem.CS, compress.PadToEven([]byte(d.Photometric))))
 	}
+	return nil
 }
 
 // describedImage refuses a data set whose Image Pixel Description is not
@@ -507,7 +527,23 @@ func describedImage(ds *dataset.Dataset, frames int) error {
 // server made the pixels, so it replaces one the metadata gave (10.5.2:
 // such a picture "shall be transformed by the origin server"). A palette
 // becomes RGB and transparency is dropped, both as 10.5.2 allows.
-func transformPictures(ds *dataset.Dataset, parts []bulkPart) error {
+//
+// What the metadata gave and the server replaced or removed is recorded as
+// coerced (10.5.2: "If any Attribute is coerced or corrected, the Original
+// Attribute Sequence (0400,0561) shall be included"): the description and
+// Number of Frames where they differ from what is written, and the Palette
+// Color Lookup Table (PS3.3 Table C.7-22a), which the pixels made are not
+// indexed by. Pixel Padding Value and its Range Limit are removed too when
+// the pixels made are RGB: PS3.3 C.7.5.1.1.2 has them pad MONOCHROME1,
+// MONOCHROME2 and PALETTE COLOR images, a value "in the original stored
+// pixel data", which a palette index no longer is.
+//
+// A transparent pixel made black is not recorded in Pixel Padding Value,
+// which 10.5.2 suggests "if the value used does not appear elsewhere in
+// the image": a picture with transparency is made RGB (opaque), and
+// C.7.5.1.1.2 gives a padding value only to the three Photometric
+// Interpretations above, a single stored value where an RGB pixel is three.
+func transformPictures(ds *dataset.Dataset, parts []bulkPart, changed *coercions) error {
 	var pictures []raster.Image
 	left := int64(maxPicturePixels)
 	for i, part := range parts {
@@ -533,19 +569,26 @@ func transformPictures(ds *dataset.Dataset, parts []bulkPart) error {
 	if err != nil {
 		return err
 	}
+	description := []tag.Tag{tagSamplesPerPixel, tagPhotometric, tagPlanarConfiguration, tagRows, tagColumns,
+		tagBitsAllocated, tagBitsStored, tagHighBit, tagPixelRepresentation}
+	removed := paletteTags
+	if samples.Photometric == "RGB" {
+		removed = append(slices.Clone(paletteTags), tagPixelPaddingValue, tagPixelPaddingRangeLimit)
+	}
+	before := snapshot(ds, slices.Concat(description, removed, []tag.Tag{tagNumberOfFrames})...)
 	n := len(samples.Frames)
 	if present(ds, tagNumberOfFrames) || n > 1 {
 		_ = ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, compress.PadToEven([]byte(strconv.Itoa(n)))))
 	}
-	for _, at := range []tag.Tag{tagSamplesPerPixel, tagPhotometric, tagPlanarConfiguration, tagRows, tagColumns,
-		tagBitsAllocated, tagBitsStored, tagHighBit, tagPixelRepresentation} {
-		ds.Remove(at)
-	}
-	describeMissing(ds, compress.FrameDescription{
+	ds.RemoveElements(slices.Concat(description, removed)...)
+	if err := describeMissing(ds, compress.FrameDescription{
 		FrameHeader: compress.FrameHeader{Columns: samples.Columns, Rows: samples.Rows,
 			Components: samples.SamplesPerPixel, Precision: samples.BitsAllocated},
 		Photometric: samples.Photometric,
-	})
+	}); err != nil {
+		return err
+	}
+	changed.since(reasonCoerce, ds, before)
 	pixels := make([]byte, 0, n*len(samples.Frames[0]))
 	for _, frame := range samples.Frames {
 		pixels = append(pixels, frame...)
