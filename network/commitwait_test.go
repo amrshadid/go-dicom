@@ -179,7 +179,13 @@ func TestCommitAndWait(t *testing.T) {
 	h2 := &laterCommit{reporters: make(chan *StorageCommitmentReporter, 1)}
 	scu2, ctx2 := startLaterCommit(t, h2, 0)
 	defer func() { _ = scu2.Release(ctx2) }()
+	// The reporter's association ends after CommitAndWait returns, as the
+	// waiter hands on the result before it answers; the test waits for it so
+	// the receiver is not stopped under it and its errors are still reported.
+	reported := make(chan struct{})
+	defer func() { <-reported }()
 	go func() {
+		defer close(reported)
 		<-h2.reporters
 		time.Sleep(200 * time.Millisecond)
 		report := NewSCU(SCUConfig{CallingAE: "COMMIT_SCP", CalledAE: "COMMIT_SCU", Address: receiver.Addr(),

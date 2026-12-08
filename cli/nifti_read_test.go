@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,6 +144,9 @@ print(json.dumps({"affine": aff.tolist(), "data": data.astype("float64").ravel(o
 // voxels as written and the affine of nibabel, with x and y negated (RAS to LPS).
 func TestNiftiWrittenByNibabelIsReadAsItIs(t *testing.T) {
 	python, _ := outsidetools.Python(t)
+	if err := exec.Command(python, "-I", "-c", "import nibabel, numpy").Run(); err != nil {
+		t.Skip("nibabel is not installed in the Python of GODICOM_HIGHDICOM_PYTHON")
+	}
 	for _, c := range []struct{ dtype, mode, name string }{
 		{"uint8", "sform", "mask.nii"}, {"int16", "sform", "mask.nii.gz"}, {"float32", "qform", "mask.nii"}, {"uint8", "qform", "mask.nii.gz"},
 	} {

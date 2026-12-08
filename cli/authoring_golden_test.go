@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -48,7 +49,8 @@ func compareGolden(t *testing.T, name, got string) {
 	if err != nil {
 		t.Fatalf("%s: %v (GODICOM_UPDATE_GOLDEN=1 writes it)", name, err)
 	}
-	if string(want) != got {
+	// A Windows checkout may turn the golden's line ends into CRLF.
+	if strings.ReplaceAll(string(want), "\r\n", "\n") != got {
 		t.Errorf("%s differs from the golden output.\n--- want\n%s\n--- got\n%s", name, want, got)
 	}
 }
@@ -241,7 +243,7 @@ func TestGoldenCreateSecondaryCaptureAndPDF(t *testing.T) {
 		msg := "<accepted>"
 		if err != nil {
 			// The file's name is a temporary directory.
-			msg = strings.ReplaceAll(err.Error(), dir, "<dir>")
+			msg = strings.ReplaceAll(err.Error(), dir+string(filepath.Separator), "<dir>/")
 		}
 		fmt.Fprintf(&refusals, "%s: %s\n", k, msg)
 	}
@@ -365,11 +367,19 @@ func TestGoldenSROutput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		compareGolden(t, "sr-"+name+".txt", strings.ReplaceAll(text, path, "<file>"))
+		compareGolden(t, "sr-"+name+".txt", hidePath(text, path))
 		js, err := runSR(t, "--json", path)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		compareGolden(t, "sr-"+name+".json", strings.ReplaceAll(js, path, "<file>"))
+		compareGolden(t, "sr-"+name+".json", hidePath(js, path))
 	}
+}
+
+// hidePath puts <file> in place of path, as text and as a JSON string holds
+// it (on Windows, with each backslash doubled).
+func hidePath(out, path string) string {
+	quoted, _ := json.Marshal(path)
+	out = strings.ReplaceAll(out, string(quoted[1:len(quoted)-1]), "<file>")
+	return strings.ReplaceAll(out, path, "<file>")
 }

@@ -441,15 +441,16 @@ jobs:
       # The outside readers of what the authoring packages write (SEG,
       # parametric maps, RT structure sets, SR, presentation states):
       # highdicom, with scipy for the resampling comparison and matplotlib for
-      # the independent rasterizer. A venv of its own, pinned, so what the
+      # the independent rasterizer, nibabel for the NIfTI reader and writer.
+      # A venv of its own, pinned, so what the
       # others pin cannot change under it. Tests find it through
       # GODICOM_HIGHDICOM_PYTHON.
       - name: Install highdicom, scipy and matplotlib
         run: |
           python -m venv "$HOME/authvenv"
           "$HOME/authvenv/bin/pip" install --quiet --upgrade pip
-          "$HOME/authvenv/bin/pip" install --quiet highdicom==0.29.1 pydicom==3.0.2 numpy scipy matplotlib
-          "$HOME/authvenv/bin/python" -c "import highdicom, pydicom, scipy, matplotlib; print('highdicom', highdicom.__version__, '/ pydicom', pydicom.__version__, '/ scipy', scipy.__version__, '/ matplotlib', matplotlib.__version__)"
+          "$HOME/authvenv/bin/pip" install --quiet highdicom==0.29.1 pydicom==3.0.2 numpy scipy matplotlib nibabel
+          "$HOME/authvenv/bin/python" -c "import highdicom, pydicom, scipy, matplotlib, nibabel; print('highdicom', highdicom.__version__, '/ pydicom', pydicom.__version__, '/ scipy', scipy.__version__, '/ matplotlib', matplotlib.__version__, '/ nibabel', nibabel.__version__)"
           echo "GODICOM_HIGHDICOM_PYTHON=$HOME/authvenv/bin/python" >> "$GITHUB_ENV"
 
       # dcmqi's converters (segimage2itkimage, paramap2itkimage,

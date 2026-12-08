@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,6 +89,9 @@ func TestUpsscpAnnouncesItsStartAndStop(t *testing.T) {
 		}
 	}
 	next("RESTARTED|COLD START|COLD START")
+	if runtime.GOOS == "windows" {
+		t.Skip("RESTARTED arrived; Windows cannot send os.Interrupt to another process, so GOING DOWN is checked on the other platforms")
+	}
 
 	if err := server.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("interrupt: %v", err)

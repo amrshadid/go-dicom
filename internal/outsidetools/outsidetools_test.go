@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,9 @@ func TestDcmqiIsFoundInItsDirectory(t *testing.T) {
 // not say it is DCMTK's, as pynetdicom's console scripts do not, counts as
 // absent; one in DCMTK_BIN is taken as it is.
 func TestDcmtkOnPathMustBeDcmtks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in programs are shell scripts")
+	}
 	dir := t.TempDir()
 	write := func(name, version string) {
 		script := "#!/bin/sh\necho '" + version + "'\n"
