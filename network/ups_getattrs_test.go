@@ -50,3 +50,35 @@ func TestUPSGetReturnsOnlyTheAttributesAsked(t *testing.T) {
 		}
 	}
 }
+
+// TestUPSGetNeverReturnsTheTransactionUID: the SCP shall not return the
+// Transaction UID (PS3.4 CC.2.7.3), neither in an N-GET of every attribute
+// of a step whose creator sent one (Table CC.2.5-3 says it is to be empty),
+// nor when it is asked for; and the stored step is left as it was.
+func TestUPSGetNeverReturnsTheTransactionUID(t *testing.T) {
+	store := network.NewUPSMemoryStore()
+	h := &network.UPSHandler{Store: store}
+	ctx := context.Background()
+	txTag := tag.New(0x0008, 0x1195)
+	created := jsonDataset(t, `{"00741000": {"vr": "CS", "Value": ["SCHEDULED"]},
+		"00081195": {"vr": "UI", "Value": ["`+upsTx+`"]}, "00080060": {"vr": "CS", "Value": ["CT"]}}`)
+	if rsp, err := h.HandleNCreate(ctx, &network.NCreateRequest{AffectedSOPInstance: upsInstance, DataSet: created}); err != nil || rsp.Status != network.StatusSuccess {
+		t.Fatalf("N-CREATE: %+v, %v", rsp, err)
+	}
+	for _, list := range [][]tag.Tag{nil, {txTag, tag.New(0x0008, 0x0060)}} {
+		rsp, err := h.HandleNGet(ctx, &network.NGetRequest{RequestedSOPInstance: upsInstance, AttributeList: list})
+		if err != nil || rsp.Status != network.StatusSuccess {
+			t.Fatalf("N-GET: %+v, %v", rsp, err)
+		}
+		if _, ok := rsp.DataSet.Get(txTag); ok {
+			t.Errorf("N-GET %v returned the Transaction UID", list)
+		}
+		if _, ok := rsp.DataSet.Get(tag.New(0x0008, 0x0060)); !ok {
+			t.Errorf("N-GET %v did not return Modality", list)
+		}
+	}
+	step, _, _ := store.FindUPS(ctx, upsInstance)
+	if _, ok := step.Attributes.Get(txTag); !ok {
+		t.Error("answering the N-GET changed the stored step")
+	}
+}

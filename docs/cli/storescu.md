@@ -9,8 +9,10 @@ when the peer accepts it.
 Use `storescu` to push files to a PACS, a router, a viewer or a test
 server: a study after [anonymize](anonymize.md), files made with
 [create](create.md), or a backlog after an outage. It proposes a
-presentation context for each SOP class among the files and sends every
-file in turn.
+presentation context for each SOP class and transfer syntax among the files,
+a private or retired class and a private syntax included, and sends every
+file in turn. Files that need more than the 128 contexts an association
+carries are sent over several associations, with a warning.
 
 It sends the files you name, and every DICOM file under a directory you
 name (subdirectories included; files that are not DICOM, and DICOMDIR, are
@@ -41,6 +43,24 @@ Results: 2 sent, 0 failed
 
 `-aec` is the peer's AE title, `-aet` yours (default `STORESCU`). The
 peer often admits only calling titles it knows.
+
+### When the peer stores with a warning
+
+A peer that keeps an instance but changed or doubted something answers a
+warning (PS3.4 B.2.3): `B000` coercion of data elements, `B006` elements
+discarded, `B007` data set does not match the SOP class. The instance was
+stored, so it counts as sent, and the warning is named:
+
+```
+Sending: study/ct.dcm
+  Stored with a warning: 0xB000 (Warning)
+  The peer said: PatientName coerced
+
+Results: 1 sent, 0 failed
+```
+
+The second line appears only when the peer sent an Error Comment. Before
+1.13 a warning was reported as `C-STORE failed` and counted as failed.
 
 ### When the peer refuses your calling title
 
@@ -120,6 +140,8 @@ resolution.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Exit status is 0 when every file was stored, 1 when any failed
   (`Error: 1 file(s) failed to send`). A file that cannot be read counts as
   failed; a directory given as an argument is one of them.

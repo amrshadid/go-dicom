@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -73,7 +74,7 @@ type UPSSubscription struct {
 
 	// DeletionLock asks the SCP to keep a completed or canceled step rather than
 	// deleting it, so the subscriber can still read it. The SCP is not obliged
-	// to honor it; UPSHandler records it and leaves deletion to the store.
+	// to honor it; UPSService records it and leaves deletion to the store.
 	DeletionLock bool
 
 	// MatchKeys filters a Filtered Global subscription. Ignored for the other
@@ -171,6 +172,18 @@ func (m *UPSMemorySubscriptions) SuspendGlobalUPS(_ context.Context, receivingAE
 	return nil
 }
 
+// UPSSubscriptionsOf returns the instances aet is subscribed to, in order.
+func (m *UPSMemorySubscriptions) UPSSubscriptionsOf(_ context.Context, aet string) ([]string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for uid := range m.subs[aet] {
+		out = append(out, uid)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // SubscribersOfUPS returns the AEs watching this step, each at most once.
 func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSStep) ([]*UPSSubscription, error) {
 	if step == nil {
@@ -187,7 +200,7 @@ func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSSt
 		if sub, ok := byInstance[step.SOPInstanceUID]; ok {
 			chosen = sub
 		} else if sub, ok := byInstance[UPSFilteredGlobalSubscriptionInstanceUID]; ok &&
-			upsMatchesFilter(step, sub.MatchKeys) {
+			upsMatchesFilterKeys(step, sub.MatchKeys) {
 			chosen = sub
 		} else if sub, ok := byInstance[UPSGlobalSubscriptionInstanceUID]; ok {
 			chosen = sub
@@ -202,37 +215,6 @@ func (m *UPSMemorySubscriptions) SubscribersOfUPS(_ context.Context, step *UPSSt
 	// between runs is one that cannot be tested or reproduced from a log.
 	sort.Slice(out, func(i, j int) bool { return out[i].ReceivingAE < out[j].ReceivingAE })
 	return out, nil
-}
-
-// upsMatchesFilter reports whether a step satisfies a filtered subscription.
-//
-// Single-value matching on the keys present, which is what PS3.4 CC.2.3.2
-// requires of the attributes a Filtered Global subscription may carry: they are
-// the identifying and state attributes, none of which are ranges or lists. A
-// key the step does not have does not match, rather than matching vacuously —
-// the safe direction, since the alternative sends a subscriber events it
-// explicitly asked not to receive.
-func upsMatchesFilter(step *UPSStep, keys *dataset.Dataset) bool {
-	if keys == nil || step == nil {
-		return true
-	}
-	for _, elem := range keys.GetAll() {
-		t, ok := elem.Tag()
-		if !ok {
-			continue
-		}
-		want := upsStringValue(keys, t)
-		if want == "" {
-			continue // universal matching: present but empty matches anything
-		}
-		if step.Attributes == nil {
-			return false
-		}
-		if upsStringValue(step.Attributes, t) != want {
-			return false
-		}
-	}
-	return true
 }
 
 // UPSEventNotifier delivers an N-EVENT-REPORT to a subscriber.
@@ -256,21 +238,24 @@ type UPSEvent struct {
 	EventTypeID uint16
 
 	// Attributes carries the event's information. PS3.4 CC.2.4 fixes what each
-	// event type must contain; UPSHandler fills it for the events it raises.
+	// event type must contain; UPSService fills it for the events it raises.
 	Attributes *dataset.Dataset
 }
 
 // upsStateReportEvent builds the event a state change raises.
 //
-// PS3.4 Table CC.2.4-2 requires the new state, and Input Readiness State when
-// the step is still SCHEDULED — a subscriber deciding whether to claim a step
-// needs to know whether its inputs are there.
+// PS3.4 Table CC.2.4-1 requires the state and Input Readiness State
+// (Usage 1 both), and allows the reason a canceled step gives.
 func upsStateReportEvent(step *UPSStep) *UPSEvent {
 	attrs := dataset.NewDataset()
 	setUPSState(attrs, step.State)
-	if step.State == UPSScheduled && step.Attributes != nil {
-		if v := upsStringValue(step.Attributes, tagInputReadinessState); v != "" {
+	if step.Attributes != nil {
+		if v := textValue(step.Attributes, tagInputReadinessState); v != "" {
 			_ = attrs.SetValue(tagInputReadinessState, []byte(padUPSValue(v)))
+		}
+		if step.State == UPSCanceled {
+			// Type 3 in Table CC.2.4-1: why it was canceled, when the step says.
+			copyElements(attrs, step.Attributes, tagReasonForCancellation, tagDiscontinuationReasonCodes)
 		}
 	}
 	return &UPSEvent{
@@ -280,12 +265,16 @@ func upsStateReportEvent(step *UPSStep) *UPSEvent {
 	}
 }
 
-// upsCancelRequestedEvent builds the event a cancellation request raises.
-func upsCancelRequestedEvent(step *UPSStep, reason *dataset.Dataset) *UPSEvent {
-	attrs := reason
-	if attrs == nil {
-		attrs = dataset.NewDataset()
+// upsCancelRequestedEvent builds the event a cancellation request raises
+// (Table CC.2.4-1, type 2): Requesting AE, the AE that asked, and the reason,
+// discontinuation codes and contact the request gave.
+func upsCancelRequestedEvent(step *UPSStep, reason *dataset.Dataset, requester string) *UPSEvent {
+	attrs := dataset.NewDataset()
+	if requester != "" {
+		_ = attrs.Add(dataelem.NewDataElement(tagRequestingAE, dataelem.AE, []byte(padUPSValue(requester))))
 	}
+	copyElements(attrs, reason, tagReasonForCancellation, tagDiscontinuationReasonCodes, tagContactURI,
+		tagContactDisplayName)
 	return &UPSEvent{
 		SOPInstanceUID: step.SOPInstanceUID,
 		EventTypeID:    UPSEventCancelRequested,
@@ -301,8 +290,9 @@ func padUPSValue(s string) string {
 	return s
 }
 
-// handleSubscription applies N-ACTION types 3, 4 and 5.
-func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest) (*NActionResponse, error) {
+// handleUPSSubscription applies N-ACTION types 3, 4 and 5 to svc, whose
+// Subscriptions is set.
+func handleUPSSubscription(ctx context.Context, svc *UPSService, req *NActionRequest) (uint16, error) {
 	target := req.RequestedSOPInstance
 
 	// The Receiving AE Title is the one attribute that decides where events go.
@@ -311,7 +301,7 @@ func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest
 	// absent — but an AE may name a third party, so a supplied value wins.
 	receiving := ""
 	if req.DataSet != nil {
-		receiving = upsStringValue(req.DataSet, tagReceivingAE)
+		receiving = textValue(req.DataSet, tagReceivingAE)
 	}
 	if receiving == "" {
 		if info := AssociationInfoFromContext(ctx); info != nil {
@@ -319,7 +309,7 @@ func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest
 		}
 	}
 	if receiving == "" {
-		return &NActionResponse{Status: StatusMissingAttribute}, nil
+		return StatusMissingAttribute, nil
 	}
 
 	switch req.ActionTypeID {
@@ -328,47 +318,26 @@ func (h *UPSHandler) handleSubscription(ctx context.Context, req *NActionRequest
 		// one step would silently do nothing, and a subscriber that believes it
 		// has stopped receiving events but has not is worse served by success
 		// than by being told the action does not apply.
-		if target != UPSGlobalSubscriptionInstanceUID &&
-			target != UPSFilteredGlobalSubscriptionInstanceUID {
-			return &NActionResponse{Status: StatusUPSActionNotAppropriate}, nil
+		if !isUPSGlobalInstance(target) {
+			return StatusUPSActionNotAppropriate, nil
 		}
-		if err := h.Subscriptions.SuspendGlobalUPS(ctx, receiving); err != nil {
-			return nil, err
-		}
-		return &NActionResponse{Status: StatusSuccess}, nil
+		return svc.SuspendGlobal(ctx, receiving)
 
 	case UPSActionUnsubscribe:
-		if err := h.Subscriptions.UnsubscribeUPS(ctx, receiving, target); err != nil {
-			return nil, err
-		}
-		return &NActionResponse{Status: StatusSuccess}, nil
+		return svc.Unsubscribe(ctx, receiving, target)
 
 	case UPSActionSubscribe:
-		// Subscribing to a step means that step has to exist. Subscribing to a
-		// global instance does not: it covers steps not yet created, which is
-		// the reason the well-known instances exist.
-		if target != UPSGlobalSubscriptionInstanceUID &&
-			target != UPSFilteredGlobalSubscriptionInstanceUID {
-			if _, found, err := h.Store.FindUPS(ctx, target); err != nil {
-				return nil, err
-			} else if !found {
-				return &NActionResponse{Status: StatusUPSNoSuchProcedureStep}, nil
-			}
-		}
-
-		sub := &UPSSubscription{ReceivingAE: receiving, SOPInstanceUID: target}
+		var lock bool
+		var filter *dataset.Dataset
 		if req.DataSet != nil {
-			sub.DeletionLock = upsStringValue(req.DataSet, tagDeletionLock) == "TRUE"
+			lock = textValue(req.DataSet, tagDeletionLock) == "TRUE"
 			if target == UPSFilteredGlobalSubscriptionInstanceUID {
-				sub.MatchKeys = upsFilterKeys(req.DataSet)
+				filter = upsFilterKeys(req.DataSet)
 			}
 		}
-		if err := h.Subscriptions.SubscribeUPS(ctx, sub); err != nil {
-			return nil, err
-		}
-		return &NActionResponse{Status: StatusSuccess}, nil
+		return svc.Subscribe(ctx, receiving, target, lock, filter)
 	}
-	return &NActionResponse{Status: StatusUPSActionNotAppropriate}, nil
+	return StatusUPSActionNotAppropriate, nil
 }
 
 // upsFilterKeys extracts the matching keys from a Filtered Global subscription,
@@ -392,32 +361,6 @@ func upsFilterKeys(ds *dataset.Dataset) *dataset.Dataset {
 		return nil
 	}
 	return keys
-}
-
-// notifySubscribers sends one event to everyone watching the step.
-//
-// Failures are reported through OnEventReportError and do not fail the
-// operation that raised the event. The state change has already happened and is
-// stored; refusing it because a watcher was unreachable would leave the SCP and
-// the performer disagreeing about the step, which is worse than a missed
-// notification.
-func (h *UPSHandler) notifySubscribers(ctx context.Context, step *UPSStep, event *UPSEvent) {
-	if h.Subscriptions == nil || h.Notifier == nil || event == nil {
-		return
-	}
-	subs, err := h.Subscriptions.SubscribersOfUPS(ctx, step)
-	if err != nil {
-		if h.OnEventReportError != nil {
-			h.OnEventReportError(ctx, nil, event, err)
-		}
-		return
-	}
-	for _, sub := range subs {
-		if err := h.Notifier.ReportUPSEvent(ctx, sub.ReceivingAE, event); err != nil &&
-			h.OnEventReportError != nil {
-			h.OnEventReportError(ctx, sub, event, err)
-		}
-	}
 }
 
 // ReportUPSEvent delivers an N-EVENT-REPORT to a subscriber.
@@ -447,6 +390,12 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 				"ResolveCommitmentRequestor so events can be delivered", receivingAE)
 	}
 
+	// The SCP initiates this association but stays the SCP of the UPS Event
+	// SOP Class, the side that sends N-EVENT-REPORT, so it proposes the
+	// class with role selection, SCP role only (PS3.7 D.3.3.4: the
+	// requestor is otherwise the SCU), as a deferred storage commitment
+	// result is (PS3.4 J.3.3.1.2). A subscriber that holds to roles, as
+	// dcm4che does, refuses the context without it.
 	subscriber := NewSCU(SCUConfig{
 		Logger:    s.config.Logger,
 		CallingAE: s.config.AETitle,
@@ -454,18 +403,23 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 		Address:   address,
 		Network:   s.config.Network,
 		TLS:       s.config.OutboundTLS,
-		Events:    s.config.Events,
+		Events:    s.outboundConfig().Events,
+		ExtendedNegotiation: &ExtendedNegotiation{RoleSelections: []SCPSCURoleSelection{
+			{SOPClassUID: UnifiedProcedureStepEventUID, SCURole: false, SCPRole: true}}},
 	})
 
-	if err := subscriber.Associate(ctx, UnifiedProcedureStepPresentationContexts()); err != nil {
+	if err := subscriber.Associate(ctx, []PresentationContextItem{{
+		ID: 1, AbstractSyntax: UnifiedProcedureStepEventUID, TransferSyntaxes: DefaultTransferSyntaxes(),
+	}}); err != nil {
 		return NewPDUErrorf("UPS_EVENT",
 			"could not associate with subscriber %s at %s: %v", receivingAE, address, err)
 	}
 	defer func() { _ = subscriber.Release(ctx) }()
 
-	// Reported under the Event SOP Class rather than under Push or Watch: PS3.4
-	// CC.3.4 gives event reporting its own class so a subscriber can accept
-	// events without also offering to serve steps.
+	// Sent on the Event SOP Class's context rather than on Push or Watch:
+	// PS3.4 CC.3.4 gives event reporting its own class so a subscriber can
+	// accept events without also offering to serve steps. The request names
+	// UPS Push all the same (CC.2.4.3; SCU.NEventReport sees to it).
 	if _, err := subscriber.NEventReport(ctx, UnifiedProcedureStepEventUID,
 		event.SOPInstanceUID, event.EventTypeID, event.Attributes); err != nil {
 		return NewPDUErrorf("UPS_EVENT",

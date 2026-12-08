@@ -1,8 +1,9 @@
-# Workflow services: MPPS, UPS and storage commitment
+# Workflow services: MPPS, UPS, storage commitment and IAN
 
 The services built on the N-DIMSE messages: Modality Performed Procedure
-Step, Unified Procedure Step and Storage Commitment, each as an SCU (in Go
-and with `mppsscu`, `upsscu` and `commitscu`) and as an SCP. It assumes
+Step, Unified Procedure Step, Storage Commitment and Instance Availability
+Notification, each as an SCU (in Go and with `mppsscu`, `upsscu`,
+`commitscu` and `ianscu`) and as an SCP. It assumes
 [Writing an SCU](network-scu.md) and [Building an SCP](network-scp.md).
 
 ## Overview
@@ -10,8 +11,9 @@ and with `mppsscu`, `upsscu` and `commitscu`) and as an SCP. It assumes
 | Service | SOP class | Messages | SCU | SCP |
 |---|---|---|---|---|
 | MPPS | `1.2.840.10008.3.1.2.3.3` | N-CREATE, N-SET | `SCU.CreateMPPS`, `SetMPPS`; `mppsscu` | `MPPSHandler` |
-| UPS Push, Pull, Watch, Event | `1.2.840.10008.5.1.4.34.6.{1,3,2,4}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler` |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
+| UPS Push, Pull, Watch, Event, Query | `1.2.840.10008.5.1.4.34.6.{1,3,2,4,5}` | N-CREATE, N-SET, N-GET, N-ACTION, N-EVENT-REPORT, C-FIND | `SCU.NCreate`, `ChangeUPSState`, `SubscribeUPS`, ...; `upsscu` | `UPSHandler`, `UPSService` |
+| Instance Availability Notification | `1.2.840.10008.5.1.4.33` | N-CREATE | `SCU.NotifyInstanceAvailability`; `ianscu` | `InstanceAvailabilityReceiver` |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION, then N-EVENT-REPORT | `SCU.RequestStorageCommitment`, `ReceiveStorageCommitmentResult`, `CommitAndWait`, `CommitmentWaiter`; `commitscu` | `StorageCommitmentProvider`, `StorageCommitmentHandler` |
 
 The N-service calls return the response with its `Status` and `Detail`
 ([`StatusDetail`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#StatusDetail):
@@ -123,12 +125,14 @@ JSON object added on top; `-complete` takes `-series`, `-protocol` and
 ## Unified Procedure Step
 
 A UPS is a work item any performer can claim. Claiming it takes a lock, the
-Transaction UID, which every later change must present.
+Transaction UID, which every later change must present. A step is created
+SCHEDULED; an N-CREATE in any other state fails with C309 (PS3.4 CC.2.5.3).
+A SCHEDULED step may be updated by N-SET with no Transaction UID (one sent
+anyway is not refused); an IN PROGRESS step only with its own.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Scheduled: N-CREATE
-    [*] --> InProgress: N-CREATE (with a Transaction UID)
     Scheduled --> InProgress: N-ACTION change state (Transaction UID)
     InProgress --> Completed: N-ACTION (same Transaction UID)
     InProgress --> Canceled: N-ACTION (same Transaction UID)
@@ -137,15 +141,27 @@ stateDiagram-v2
 ```
 
 [`UPSHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSHandler)
-answers N-CREATE, N-SET, N-GET and N-ACTION over a
-[`UPSStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSStore),
-which you supply (three methods: `FindUPS`, `CreateUPS`, `UpdateUPS`).
-A request to cancel is passed to `OnCancelRequested`: the performer decides,
-with its own state change.
+answers N-CREATE, N-SET, N-GET and N-ACTION, and C-FIND on UPS Pull, Watch
+and Query, over a
+[`UPSStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSStore)
+(three methods: `FindUPS`, `CreateUPS`, `UpdateUPS`).
+[`NewUPSMemoryStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewUPSMemoryStore)
+keeps steps in memory, and
+[`NewUPSFileStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#NewUPSFileStore)
+one JSON file per step in a directory, so they outlive the process. Your own
+store is searched when it also lists its steps (`UPSQueryStore`) or matches a
+query itself (`UPSMatcher`, for a database). A request to cancel is passed to
+`OnCancelRequested`: the performer decides, with its own state change.
+
+The rules (the transitions, the Transaction UID lock, the subscriptions)
+live in
+[`UPSService`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#UPSService),
+which knows no transport. Set `UPSHandler.Service` to share one service with
+another transport; left nil, the handler builds it from its own fields.
 
 ```go
 ups := &network.UPSHandler{
-	Store:         &memoryUPS{steps: map[string]*network.UPSStep{}}, // a map behind a mutex
+	Store:         network.NewUPSMemoryStore(),
 	Subscriptions: network.NewUPSMemorySubscriptions(),
 	OnStateChange: func(ctx context.Context, step *network.UPSStep, from, to network.UPSState) {
 		log.Printf("UPS %s: %s -> %s", step.SOPInstanceUID, from, to)
@@ -164,6 +180,7 @@ upsServer, err := network.StartServer(ctx, network.SCPConfig{
 		network.VerificationSOPClassUID,
 		network.UnifiedProcedureStepPushUID, network.UnifiedProcedureStepPullUID,
 		network.UnifiedProcedureStepWatchUID, network.UnifiedProcedureStepEventUID,
+		network.UnifiedProcedureStepQueryUID,
 	},
 }, ups)
 if err != nil {
@@ -175,10 +192,27 @@ ups.Notifier = upsServer // events to subscribers on associations it opens
 
 - **`Subscriptions`** enables UPS Watch (subscribe, unsubscribe, suspend);
   without it those N-ACTIONs are refused.
+- **C-FIND** matches the query's keys against each step, with its state as
+  it is now, and answers with the keys asked for (PS3.4 CC.2.8, the Worklist
+  Search Method). The Transaction UID is never matched or returned, and a
+  query with no keys finds nothing (CC.2.8.3.1). A C-CANCEL stops the search.
 - **`Notifier`** delivers N-EVENT-REPORTs. A `*Server` delivers each on a new
   association to the subscriber's AE title, resolved through
   `CommitmentRequestors` or `ResolveCommitmentRequestor`. A failure to
   deliver does not fail the N-ACTION; `OnEventReportError` hears of it.
+- **`ReportSCPStatus`** sends the SCP Status Change event (PS3.4 CC.2.4.3)
+  to `FallbackAEs` and every subscribed AE. The standard requires one,
+  `RESTARTED`, each time the SCP starts, and allows one, `GOING DOWN`,
+  before it stops; the server cannot tell a start from a restart, so call
+  it yourself:
+
+```go
+svc := &network.UPSService{Store: store, Subscriptions: subs, Notifier: upsServer,
+	FallbackAEs: []string{"WATCHER"}}
+_ = svc.ReportSCPStatus(ctx, network.UPSSCPStatusChange{SCPStatus: network.UPSSCPRestarted,
+	SubscriptionListStatus: network.UPSListColdStart, UPSListStatus: network.UPSListColdStart})
+// ... and before upsServer.Shutdown(ctx), the same with network.UPSSCPGoingDown.
+```
 
 On the command line, a step is created, claimed, watched and completed:
 
@@ -322,9 +356,37 @@ fmt.Printf("committed %d, failed %d\n", len(result.Successful), len(result.Faile
 ```
 
 `c` is an `SCU` associated with `network.StorageCommitmentPresentationContexts()`
-(or the defaults, which include it). To receive a report on a new
-association, run an SCP whose handler implements
-`StorageCommitmentResultReceiver`, or use `StorageCommitmentResultHandler`.
+(or the defaults, which include it). A wait canceled before the report
+arrives leaves the association usable, and a later wait still receives it.
+`SCUConfig.OnStorageCommitmentResult` chooses the status each report is
+answered with. To receive a report on a new association, run an SCP whose
+handler implements `StorageCommitmentResultReceiver`, or use
+`StorageCommitmentResultHandler`.
+
+When the archive may report on either association, a
+[`CommitmentWaiter`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#CommitmentWaiter)
+is the handler of your SCP, and `CommitAndWait` sends the N-ACTION and
+waits for the result by Transaction UID, whichever association brings it:
+
+```go
+waiter := network.NewCommitmentWaiter()
+receiver, err := network.StartServer(ctx, network.SCPConfig{AETitle: "MODALITY", Port: 11113}, waiter)
+if err != nil {
+	return err
+}
+defer receiver.Stop()
+
+result, err := c.CommitAndWait(waitCtx, &network.StorageCommitmentRequest{
+	TransactionUID: network.GenerateUID(),
+	Instances:      instances,
+}, waiter)
+```
+
+A result that arrives before anyone waits for it is kept for ten minutes,
+and at most 1024 of them. `AwaitStorageCommitmentResult` is the waiting half,
+for a request already sent. A request that fails or is refused leaves
+nothing expected on the waiter; if you call `Expect` yourself before
+`RequestStorageCommitment`, call `Unexpect` when the request fails.
 
 `qrscp` commits an instance when it holds it under the SOP class named and
 its file is on disk, and reports on the same association:
@@ -345,17 +407,110 @@ Error: 1 instance(s) were not committed
 0112 is "no such object instance". Without `-wait`, `commitscu` sends the
 request and exits; the result then needs a server of your own to arrive on.
 
+## Instance Availability Notification
+
+An archive tells a RIS or a viewer which instances of a study it can now
+retrieve, and from where (PS3.4 Annex R). The SCU sends an
+[`InstanceAvailability`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#InstanceAvailability),
+and makes the notification's SOP Instance UID itself:
+
+```go
+n, err := store.InstanceAvailability(studyUID, "ARCHIVE") // every instance, ONLINE at ARCHIVE
+if err != nil {
+	return err
+}
+rsp, err := c.NotifyInstanceAvailability(ctx, n) // c associated with InstanceAvailabilityPresentationContexts()
+if err != nil {
+	return err
+}
+fmt.Println(network.FormatStatus(rsp.Status))
+```
+
+Each instance has an `Availability` (`AvailabilityOnline`, `Nearline`,
+`Offline`, `Unavailable`) and somewhere to retrieve it from: retrieve AE
+titles, a Retrieve Location UID, or the storage media it is on.
+`BuildInstanceAvailability` refuses a notification without them.
+
+A handler that implements
+[`InstanceAvailabilityReceiver`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#InstanceAvailabilityReceiver)
+receives them parsed; the SCP accepts the class by default only then:
+
+```go
+type ris struct{ network.BaseHandler }
+
+func (ris) HandleInstanceAvailability(ctx context.Context, uid string, n *network.InstanceAvailability) uint16 {
+	for _, s := range n.Series {
+		log.Printf("study %s series %s: %d instances", n.StudyInstanceUID, s.SeriesInstanceUID, len(s.Instances))
+	}
+	return network.StatusSuccess
+}
+```
+
+A notification that lacks a Type 1 attribute is answered 0120H (0106H for an
+availability that is none of the four) without the handler being asked.
+`ianscu` sends one for each study among a set of files; see
+[ianscu](../cli/ianscu.md).
+
+## Over DICOMweb
+
+Each of these services has an HTTP form in PS3.18, served by package
+`dicomweb` over the same Go handlers, so a step or a commitment is one thing
+whichever protocol reaches it:
+
+| Service | PS3.18 | Server option | Client calls | Command |
+|---|---|---|---|---|
+| UPS-RS, the Worklist Service | 11 | `WithWorklist(NewWorklist(upsService, …))` | `CreateWorkitem`, `ChangeWorkitemState`, `SubscribeToWorkitems`, `OpenEventChannel`, … | `upsscp -web`, `upsscu -web` |
+| Storage Commitment | 13 | `WithCommitments(NewCommitments(provider, …))` | `RequestStorageCommitment`, `CheckStorageCommitment` | `qrscp -web` |
+| Modality Scheduled Procedure Steps | 14 | `WithScheduledProcedureSteps(streamer, max)` | `SearchForScheduledProcedureSteps` | `wlmscp -web` |
+| Modality Performed Procedure Steps | 15 | `WithPerformedProcedureSteps(mppsHandler)` | `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep`, `RetrievePerformedProcedureStep` | |
+
+```go
+ups := &network.UPSService{Store: network.NewUPSMemoryStore(), Subscriptions: network.NewUPSMemorySubscriptions()}
+worklist := dicomweb.NewWorklist(ups, dicomweb.WorklistOptions{})
+ups.Notifier = worklist // or network.UPSNotifiers{worklist, scp} beside a DIMSE SCP
+
+server := dicomweb.NewServer(nil, // no archive: these services alone
+	dicomweb.WithWorklist(worklist),
+	dicomweb.WithCommitments(dicomweb.NewCommitments(provider, dicomweb.CommitmentOptions{})),
+	dicomweb.WithScheduledProcedureSteps(scheduled, 0),
+	dicomweb.WithPerformedProcedureSteps(mpps))
+```
+
+UPS events reach a subscriber over a WebSocket it opens at
+`/subscribers/{AE}`; with `network.UPSNotifiers{worklist, scp}` an AE with
+one open hears over it and any other by N-EVENT-REPORT. A client of
+another server opens the connection where that server's Subscribe answer
+says it is, which need not be under the service URL (dcm4chee-arc serves
+it at `.../ws/subscribers/{AE}`):
+
+```go
+sub, err := client.SubscribeToWorkitems(ctx, step, "WATCHER", dicomweb.WorkitemSubscription{})
+// ...
+events, err := client.OpenEventChannelAt(ctx, sub.ContentLocation)
+```
+ A commitment the
+provider defers is answered 202 until `Commitments.Complete` gives its
+result, which is then kept for 24 hours (`CommitmentOptions.Retention`).
+The server authenticates no one: mount it behind the handler that does, as
+`qrscp -web` does with `-web-token`.
+
 ## Limits and gotchas
 
 - **The N-service calls do not turn a failure status into an error.** Read
   `Status` on every response.
-- **There is no MPPS or UPS server command.** Both are Go handlers; the
-  commands are clients.
+- **There is no MPPS server command.** It is a Go handler; `mppsscu` is a
+  client. [upsscp](../cli/upsscp.md) serves UPS over DIMSE and UPS-RS.
 - **`UPSHandler` sends event reports on new associations only**, through its
   `Notifier`. A subscriber whose AE title the SCP cannot resolve gets none:
   against it, `upsscu -watch` needs `-port`, and the SCP an address for the
   watcher's title. Other SCPs may report on the subscription's own
-  association, which `upsscu -watch` also reads.
+  association, which `upsscu -watch` also reads. That association proposes
+  the UPS Event SOP Class with role selection, SCP role only (PS3.7
+  D.3.3.4), which a receiver such as dcm4che's `upsscu -O receive`
+  requires.
+- **A Push SCU hears nothing unless it subscribes.** Creating a step does
+  not subscribe its creator (PS3.4 CC.2.4.2, CC.2.4.3); subscribe to the step
+  or globally to hear of it.
 - **A deferred commitment nobody reports leaves the requestor waiting.**
 - [CONFORMANCE.md §2.6](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment)
   describes storage commitment, and

@@ -9,16 +9,27 @@
 // images, whose Plane Position (Patient), Plane Orientation (Patient) and Pixel
 // Measures are in their Per-Frame or Shared Functional Groups (C.7.6.16).
 //
-// A series that cannot be called a regular stack is refused, with an *Error
-// whose Kind says why: a gap or uneven spacing, a tilt, slices that differ in
-// size, two slices at one position, or geometry that is missing. An assembly
-// that succeeds is a stack that an array indexed by slice, row and column
-// describes exactly.
+// A series that is not one volume is refused, with an *Error whose Kind says
+// why: slices off the line they are stacked along or a tilt that is not the same
+// on every slice, slices that differ in size, two slices at one position, or
+// geometry that is missing. Slices that lie on one line at unequal distances (a
+// slice missing, spacing that changes) are one volume, and are accepted: the
+// exact position of every slice is in Frames and Intervals, and Regular is
+// false. An array indexed by slice, row and column describes a regular stack
+// exactly through its Affine; for one that is not regular, the Affine is the map
+// of a lattice the slices do not lie on, and the slice distances are the ones in
+// Frames, which Resample uses.
+//
+// A stack whose slices are not stacked along their normal, because the gantry
+// of the CT was tilted (Gantry/Detector Tilt, 0018,1120), is a regular stack
+// whose axes are not perpendicular: a sheared one. It is accepted, with its
+// true geometry in Step, Tilt and Affine, and Resample puts it on a grid whose
+// axes are perpendicular.
 //
 //	v, err := volume.Assemble(series, volume.Options{})
-//	var refused *volume.Error
-//	if errors.As(err, &refused) && refused.Kind == volume.KindGap {
-//		// resample, or ask for the missing slice
+//	if err == nil && !v.Regular {
+//		// the slices are at unequal distances: v.Intervals has them, and
+//		// Resample puts the stack on a regular grid when one is needed
 //	}
 package volume
 
@@ -27,8 +38,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -49,8 +58,8 @@ type Options struct {
 	// off the line through the others, and how close two slices have to be to
 	// be one position twice. Zero is DefaultSpacingTolerance.
 	SpacingTolerance float64
-	// AngleTolerance is in degrees: how far Gantry/Detector Tilt may be from
-	// zero. Zero is DefaultAngleTolerance.
+	// AngleTolerance is in degrees: how far the Gantry/Detector Tilt of one
+	// slice may be from that of the others. Zero is DefaultAngleTolerance.
 	AngleTolerance float64
 }
 
@@ -70,14 +79,16 @@ const (
 	KindMixedGeometry
 	// KindDuplicatePosition is two slices at one position along the stack.
 	KindDuplicatePosition
-	// KindGap is a slice or more missing from the stack: a distance between
-	// neighbors that is a multiple of the usual one.
+	// KindGap and KindUnevenSpacing are what Assemble answered to a slice or
+	// more missing from the stack and to neighbors at unequal distances. It no
+	// longer does: such a stack is one volume, with Regular false. The kinds are
+	// kept so that code that names them still compiles.
 	KindGap
-	// KindUnevenSpacing is neighbors at distances that differ, not by a whole
-	// number of slices.
 	KindUnevenSpacing
-	// KindTilt is a gantry or detector tilt that is not zero, or slices
-	// stacked along a line that is not their normal.
+	// KindTilt is a tilt that is not the same on every slice, or slices that
+	// are not stacked along one line (a slice that leaves the line the others
+	// lie on). A stack whose line is the same for every slice but is not the
+	// normal of the slices is a sheared stack, not a refusal.
 	KindTilt
 )
 
@@ -158,9 +169,36 @@ type Volume struct {
 	// the row and the column direction. The stack runs in the direction of
 	// it: slice 0 has the lowest Offset.
 	Normal [3]float64
-	// Spacing is the distance between slices, in millimeters: the length of
-	// the stack over its intervals. It is 0 for a stack of one.
+	// Spacing is the distance between slices along Normal, in millimeters:
+	// the length of the stack over its intervals. It is 0 for a stack of one,
+	// and 0 when Regular is false: unequal distances have no one spacing, and
+	// the mean is not a distance between any two slices (see Intervals).
 	Spacing float64
+	// Regular is true when every distance between neighboring slices is the
+	// same, to within the spacing tolerance, so that Affine and Spacing place
+	// every slice. It is true for a stack of one. When it is false the slices
+	// still lie on one line, and Frames has the exact position of each.
+	Regular bool
+	// Intervals are the distances along Normal from each slice to the next, in
+	// millimeters, in stack order: one fewer than the slices.
+	Intervals []float64
+	// Step is the vector from the position of a slice to that of the next, in
+	// millimeters: Spacing times Normal for a stack of perpendicular axes, and
+	// the vector along which the slices lie for a sheared one. When Regular is
+	// false it is the mean step, which is the unit of the third axis of the
+	// Affine and not a distance between slices. For a stack of
+	// one it is Normal times the Slice Thickness, or one millimeter when there
+	// is none, so that the affine can be inverted.
+	Step [3]float64
+	// Tilt is the angle in degrees between Step and Normal: 0 for a stack
+	// whose slices are stacked along their normal, the gantry tilt of a CT
+	// whose slices are stacked along the table.
+	Tilt float64
+	// Sheared is true when the slices do not lie along their normal, by more
+	// than the spacing tolerance over the whole stack. Offset and Spacing are
+	// then distances along Normal, and the voxel at slice k, row i, column j is
+	// at Affine applied to (j, i, k).
+	Sheared bool
 	// Frames are the slices in stack order.
 	Frames []Frame
 	// Padding is the series' pixel padding, nil when it declares none.
@@ -177,6 +215,39 @@ func (v *Volume) ReadFrame(read func(source, frame int) ([]byte, error), i int) 
 	return read(v.Frames[i].Source, v.Frames[i].Index)
 }
 
+// Plane is the geometry of one image or frame, as its data set gives it.
+type Plane struct {
+	// Position is Image Position (Patient), Orientation Image Orientation
+	// (Patient) and PixelSpacing Pixel Spacing, as in Frame and Volume.
+	Position      [3]float64
+	Orientation   [6]float64
+	PixelSpacing  [2]float64
+	Rows, Columns int
+	// SliceThickness is Slice Thickness (0018,0050) in millimeters, 0 when the
+	// image or frame does not give one.
+	SliceThickness float64
+}
+
+// PlaneOf reads the geometry of one image, or of one frame (counted from 0) of
+// an Enhanced or Legacy Converted multi-frame image, by the reading Assemble
+// uses: from the data set itself, or from the frame's functional groups. It is
+// for code that places one plane of its own, such as a segmentation frame made
+// from a source image, without assembling the stack.
+func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
+	if ds == nil {
+		return Plane{}, refuse(KindMissingGeometry, 0, "the data set is nil")
+	}
+	slices, err := slicesOf(ds, 0)
+	if err != nil {
+		return Plane{}, err
+	}
+	if frame < 0 || frame >= len(slices) {
+		return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist; the data set has %d", frame, len(slices))
+	}
+	s := slices[frame]
+	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns, SliceThickness: s.thickness}, nil
+}
+
 // slice is the geometry of one image, as read.
 type slice struct {
 	source, frame int
@@ -185,6 +256,7 @@ type slice struct {
 	pixelSpacing  [2]float64
 	rows, columns int
 	tilt          float64
+	thickness     float64
 }
 
 // Assemble puts the series in stack order and checks that it is a regular
@@ -231,8 +303,8 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 		}
 	}
 	for _, s := range slices {
-		if math.Abs(s.tilt) > angleTolerance {
-			return nil, refuse(KindTilt, s.source, "Gantry/Detector Tilt is %g degrees", s.tilt)
+		if math.Abs(s.tilt-first.tilt) > angleTolerance {
+			return nil, refuse(KindTilt, s.source, "Gantry/Detector Tilt is %g degrees, where data set %d has %g", s.tilt, first.source, first.tilt)
 		}
 	}
 
@@ -262,20 +334,6 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 
 	origin := slices[order[0]]
 	originDistance := distance[order[0]]
-	for _, i := range order {
-		// The line through the slices has to be the normal: what is left of
-		// a slice's offset from the first once its way along the normal is
-		// taken off is how far it sits to the side.
-		along := distance[i] - originDistance
-		var side [3]float64
-		for k := range side {
-			side[k] = slices[i].position[k] - origin.position[k] - along*normal[k]
-		}
-		if lateral := math.Sqrt(dot(side, side)); lateral > spacingTolerance {
-			return nil, refuse(KindTilt, slices[i].source,
-				"the slice lies %.3g mm off the normal through the first, so the stack is skewed", lateral)
-		}
-	}
 
 	intervals := make([]float64, 0, len(order)-1)
 	for k := 1; k < len(order); k++ {
@@ -288,20 +346,75 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 		intervals = append(intervals, step)
 	}
 	var spacing float64
+	regular := true
 	if len(intervals) > 0 {
 		sorted := append([]float64(nil), intervals...)
 		sort.Float64s(sorted)
 		typical := sorted[len(sorted)/2]
 		spacing = (distance[order[len(order)-1]] - originDistance) / float64(len(intervals))
-		for k, step := range intervals {
-			if math.Abs(step-typical) <= spacingTolerance {
-				continue
+		for _, step := range intervals {
+			if math.Abs(step-typical) > spacingTolerance {
+				regular = false
+				break
 			}
-			at := slices[order[k+1]].source
-			if step > 1.5*typical {
-				return nil, refuse(KindGap, at, "%.4g mm from the slice before it, where the usual is %.4g mm", step, typical)
+		}
+		if !regular {
+			spacing = 0
+		}
+	}
+
+	// The slices lie on one line, which is the normal for a stack of
+	// perpendicular axes and is not for a gantry-tilted one: the line from the
+	// first slice to the last. A slice that leaves it to the side is not part of
+	// the stack. Where along the line a slice lies is its interval, and is free.
+	last := slices[order[len(order)-1]]
+	var step, line [3]float64
+	if n := len(order) - 1; n > 0 {
+		length := 0.0
+		for k := range step {
+			step[k] = (last.position[k] - origin.position[k]) / float64(n)
+			line[k] = last.position[k] - origin.position[k]
+			length += line[k] * line[k]
+		}
+		if length = math.Sqrt(length); length > 0 {
+			for k := range line {
+				line[k] /= length
 			}
-			return nil, refuse(KindUnevenSpacing, at, "%.4g mm from the slice before it, where the usual is %.4g mm", step, typical)
+		}
+	}
+	for _, i := range order {
+		var off [3]float64
+		for k := range off {
+			off[k] = slices[i].position[k] - origin.position[k]
+		}
+		along := dot(off, line)
+		var side [3]float64
+		for k := range side {
+			side[k] = off[k] - along*line[k]
+		}
+		if lateral := math.Sqrt(dot(side, side)); lateral > spacingTolerance {
+			return nil, refuse(KindTilt, slices[i].source,
+				"the slice lies %.3g mm off the line the slices are stacked along, so the series is not one volume", lateral)
+		}
+	}
+	stepAlong := dot(step, normal)
+	var stepSide [3]float64
+	for k := range stepSide {
+		stepSide[k] = step[k] - stepAlong*normal[k]
+	}
+	sideLength := math.Sqrt(dot(stepSide, stepSide))
+	sheared := sideLength*float64(len(order)-1) > spacingTolerance
+	tilt := 0.0
+	if sheared {
+		tilt = math.Atan2(sideLength, stepAlong) * 180 / math.Pi
+	}
+	if len(order) == 1 {
+		thickness := first.thickness
+		if thickness <= 0 {
+			thickness = 1
+		}
+		for k := range step {
+			step[k] = normal[k] * thickness
 		}
 	}
 
@@ -312,7 +425,8 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 	v := &Volume{
 		Rows: first.rows, Columns: first.columns,
 		PixelSpacing: first.pixelSpacing, Orientation: first.orientation,
-		Normal: normal, Spacing: spacing, Padding: padding,
+		Normal: normal, Spacing: spacing, Padding: padding, Regular: regular, Intervals: intervals,
+		Step: step, Tilt: tilt, Sheared: sheared,
 	}
 	for _, i := range order {
 		v.Frames = append(v.Frames, Frame{
@@ -388,6 +502,9 @@ func fillGeometry(s *slice, position, orientation, measures *dataset.Dataset, so
 		return refuse(KindMissingGeometry, source, "Pixel Spacing (0028,0030) is missing or is not two positive numbers")
 	}
 	copy(s.pixelSpacing[:], values)
+	if t := listOf(measures, tag.New(0x0018, 0x0050)); len(t) == 1 && t[0] > 0 {
+		s.thickness = t[0]
+	}
 	return nil
 }
 
@@ -439,22 +556,7 @@ func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
 
 // listOf is the numbers of a decimal string value, nil when it is absent or
 // any of them is not a number.
-func listOf(ds *dataset.Dataset, t tag.Tag) []float64 {
-	text, ok := ds.Text(t)
-	if !ok || strings.TrimSpace(text) == "" {
-		return nil
-	}
-	parts := strings.Split(text, `\`)
-	out := make([]float64, len(parts))
-	for i, part := range parts {
-		f, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil
-		}
-		out[i] = f
-	}
-	return out
-}
+func listOf(ds *dataset.Dataset, t tag.Tag) []float64 { return ds.Floats(t) }
 
 // numbersOf is the first number of a decimal string value.
 func numbersOf(ds *dataset.Dataset, t tag.Tag) (float64, bool) {

@@ -147,7 +147,9 @@ func (c *classicConverter) copiedLimit() int64 {
 		return int64(c.opts.MaxCopiedElements)
 	}
 	limit := int64(minCopiedElements)
-	if pixel, err := c.src.RawPixelData(); err == nil {
+	if length, inFile := pixelDataInFile(c.src); inFile {
+		limit = max(limit, length/pixelBytesPerCopiedElement)
+	} else if pixel, err := c.src.RawPixelData(); err == nil {
 		limit = max(limit, int64(len(pixel))/pixelBytesPerCopiedElement)
 	}
 	return limit
@@ -199,6 +201,9 @@ func (c *classicConverter) splitPixels() error {
 	info, err := c.src.GetPixelDataInfo()
 	if err != nil {
 		return fmt.Errorf("multiframe: %w", err)
+	}
+	if c.opts.WithoutPixelData {
+		return checkPixelsInFile(c.src, c.n, info.BytesPerFrame)
 	}
 	b, err := c.src.DecodedPixelData()
 	if err != nil {
@@ -303,18 +308,20 @@ func (c *classicConverter) frame(f int) (*dataset.Dataset, error) {
 		return nil, err
 	}
 	c.derived(out)
-	vr := dataelem.OW
-	if info, err := c.src.GetPixelDataInfo(); err == nil && info.BitsAllocated <= 8 {
-		vr = dataelem.OB
+	if !c.opts.WithoutPixelData {
+		vr := dataelem.OW
+		if info, err := c.src.GetPixelDataInfo(); err == nil && info.BitsAllocated <= 8 {
+			vr = dataelem.OB
+		}
+		pixel := c.frames[f]
+		if len(pixel)%2 == 1 {
+			pixel = append(append([]byte(nil), pixel...), 0)
+		}
+		if err := add(out, dataelem.NewDataElement(tagPixelData, vr, pixel)); err != nil {
+			return nil, err
+		}
 	}
-	pixel := c.frames[f]
-	if len(pixel)%2 == 1 {
-		pixel = append(append([]byte(nil), pixel...), 0)
-	}
-	if err := add(out, dataelem.NewDataElement(tagPixelData, vr, pixel)); err != nil {
-		return nil, err
-	}
-	if err := appendEquipment(out, c.opts); err != nil {
+	if err := appendEquipment(out, c.opts, madeClassic); err != nil {
 		return nil, err
 	}
 	out.SetTransferSyntaxUID(uid.ExplicitVRLittleEndian().String())

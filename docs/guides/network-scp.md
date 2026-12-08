@@ -222,13 +222,70 @@ Printed: `refused: result 1 source 1 reason 3`. On the command line,
 `storescp`, `qrscp` and `wlmscp` take `-allow` and `-allow-file`; see
 [TLS and security](tls-and-security.md#admitting-callers).
 
+### Who the user is
+
+`SCPConfig.VerifyIdentity` verifies the caller's User Identity item (PS3.7
+D.3.3.7) after `Admit` and before `NarrowAbstractSyntaxes`, under the same
+bounds. It returns a
+[`VerifiedIdentity`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#VerifiedIdentity)
+that every handler finds in `AssociationInfo.Identity`, or an error, which
+refuses the caller with result 1, source 1, reason 1. Two come with the
+package:
+
+```go
+server, err := network.StartServer(ctx, network.SCPConfig{
+	AETitle: "ARCHIVE",
+	Port:    11112,
+	// A user name and password, compared in constant time.
+	VerifyIdentity: network.UsernamePasswordVerifier(network.StaticPasswords(map[string]string{
+		"alice": os.Getenv("ALICE_PASSWORD"),
+	})),
+	RequireIdentity: true, // no identity, no association
+}, handler)
+```
+
+```go
+// A JSON Web Token: HS256, RS256 or ES256, with exp, nbf, aud and iss checked.
+VerifyIdentity: network.JWTVerifier(network.JWTOptions{
+	Key: func(kid, alg string) (any, error) {
+		return issuerKeys[kid], nil // *rsa.PublicKey, *ecdsa.PublicKey or []byte
+	},
+	Audience: "ARCHIVE",
+	Issuer:   "https://login.example.org",
+	Leeway:   time.Minute,
+}),
+```
+
+A handler reads who called:
+
+```go
+func (h *archive) HandleCStore(ctx context.Context, req *network.CStoreRequest) (*network.CStoreResponse, error) {
+	if id := network.AssociationInfoFromContext(ctx).Identity; id != nil {
+		log.Printf("%s stores %s", id.Subject, req.AffectedSOPInstance)
+	}
+	...
+}
+```
+
+- **A caller that asked for a positive response gets one** in the
+  A-ASSOCIATE-AC: empty for a user name or password, as PS3.7 D.3.3.7.2 says,
+  and `VerifiedIdentity.ServerResponse` for a token, ticket or assertion.
+- **A caller with no User Identity item** is let in without an identity, and
+  the verifier is not asked, unless `RequireIdentity` is set.
+- **A Kerberos ticket or a SAML assertion** is yours to verify, from the raw
+  bytes in `AssociationRequest.UserIdentity`: the library ships no Kerberos or
+  XML signature stack.
+- **The credential is never logged.** Events carry the item with its fields
+  zeroed, and a refusal is logged with the verifier's error, which the two
+  verifiers here keep free of it.
+
 ## What it accepts
 
 `AbstractSyntaxes` and `TransferSyntaxes` are read before the listener opens.
 
 | Field | Nil | A list |
 |---|---|---|
-| `AbstractSyntaxes` | Verification, every storage class, Patient Root, Study Root and Patient/Study Only FIND, MOVE and GET, and Storage Commitment | used exactly; an empty list accepts nothing |
+| `AbstractSyntaxes` | Verification, every storage class (current and retired), Patient Root, Study Root and Patient/Study Only FIND, MOVE and GET, and Storage Commitment | used exactly; an empty list accepts nothing |
 | `TransferSyntaxes` | the four uncompressed syntaxes ([`DefaultTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#DefaultTransferSyntaxes)) | used exactly; [`AllTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#AllTransferSyntaxes) adds the 37 compressed ones |
 
 - **`StorageAndVerificationSyntaxes()`** is the list for a storage-only
@@ -242,6 +299,37 @@ Printed: `refused: result 1 source 1 reason 3`. On the command line,
   JPEG-LS or JPEG 2000 has every compressed context refused.
 - **`SetSupportedAbstractSyntaxes` and `SetSupportedTransferSyntaxes`** still
   work, for associations negotiated after the call.
+
+### Classes and syntaxes not listed
+
+An archive should keep what it is sent, even a class or syntax it has never
+heard of. Two hooks widen the lists for C-STORE alone:
+
+```go
+cfg := network.SCPConfig{
+	AETitle: "ARCHIVE",
+	// A private class, or a storage class of a later edition, is accepted
+	// for C-STORE; a class the registry knows as a service is refused.
+	AcceptAbstractSyntax: network.AcceptStorageLike,
+	// A private transfer syntax is accepted on a storage context, when the
+	// handler takes C-STOREs as a stream (CStoreStreamer).
+	AcceptTransferSyntax: func(abstractSyntax, transferSyntax string) bool { return true },
+}
+```
+
+- **`AcceptAbstractSyntax`** is asked about each proposed class the SCP does
+  not list. `AcceptAsStorage` accepts the context for C-STORE only; any other
+  request on it is answered 0211H, Unrecognized Operation. `AcceptStorageLike`
+  decides from the UID registry: a storage class, current or retired,
+  accepted; anything else the registry knows, refused; an unknown UID under
+  the storage arc `1.2.840.10008.5.1.4.1.1.`, accepted; under any other
+  standard arc, refused; outside `1.2.840.10008.`, accepted.
+- **`AcceptTransferSyntax`** is asked about each proposed syntax the SCP does
+  not list, for a storage context of a handler that implements
+  `CStoreStreamer`, so the SCP never decodes the bytes; a listed syntax is
+  chosen before it. For any other handler or context the syntax is refused.
+- `storescp` and `qrscp` set both with `-accept-unknown-classes` and
+  `-accept-unknown-syntaxes`.
 
 ## Several operations per association
 

@@ -45,9 +45,11 @@ func classFitsContext(sopClass, abstractSyntax string) bool {
 }
 
 // refuseOffContext refuses a request whose SOP class does not fit its
-// presentation context: its data set, if any, is read and dropped, and the
-// request is answered 0122. It reports whether the request was refused, and
-// whether the association is still up.
+// presentation context, and a request other than a C-STORE on a context
+// accepted for C-STORE alone (SCPConfig.AcceptAbstractSyntax): its data set,
+// if any, is read and dropped, and the request is answered 0122, or 0211H,
+// Unrecognized Operation, for the second. It reports whether the request was
+// refused, and whether the association is still up.
 func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID byte,
 	commandField, messageID uint16, cmdDS *dataset.Dataset) (refused, up bool) {
 
@@ -56,11 +58,23 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 	}
 	sopClass := commandSOPClass(cmdDS)
 	pc, ok := assoc.AcceptedContexts()[ctxID]
-	if sopClass == "" || !ok || classFitsContext(sopClass, pc.AbstractSyntax) {
+	status := StatusRefusedSOPClassNotSupported
+	switch {
+	case !ok:
+		return false, true
+	case sopClass != "" && !classFitsContext(sopClass, pc.AbstractSyntax):
+		s.log().Warn("refusing a request (command 0x%04X) for %s sent on presentation context %d, "+
+			"which was accepted for %s", commandField, sopClass, ctxID, pc.AbstractSyntax)
+	case commandField != CommandCStoreRQ && assoc.storageOnlyContext(ctxID):
+		s.log().Warn("refusing a request (command 0x%04X) sent on presentation context %d, "+
+			"which was accepted for C-STORE of %s alone", commandField, ctxID, pc.AbstractSyntax)
+		status = StatusUnrecognizedOperation
+		if sopClass == "" {
+			sopClass = pc.AbstractSyntax
+		}
+	default:
 		return false, true
 	}
-	s.log().Warn("refusing a request (command 0x%04X) for %s sent on presentation context %d, "+
-		"which was accepted for %s", commandField, sopClass, ctxID, pc.AbstractSyntax)
 
 	if HasDataSet(cmdDS) {
 		if err := assoc.discardDataSet(ctx, ctxID); err != nil {
@@ -68,7 +82,7 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 			return true, false
 		}
 	}
-	rsp := offContextResponse(commandField, messageID, sopClass, cmdDS)
+	rsp := offContextResponse(commandField, messageID, sopClass, cmdDS, status)
 	if rsp == nil {
 		return true, true
 	}
@@ -80,10 +94,10 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 	return true, true
 }
 
-// offContextResponse is the 0122 response to a request of commandField, or
-// nil for a command this SCP does not answer.
-func offContextResponse(commandField, messageID uint16, sopClass string, cmdDS *dataset.Dataset) *dataset.Dataset {
-	const status = StatusRefusedSOPClassNotSupported
+// offContextResponse is the response with status to a request of
+// commandField, or nil for a command this SCP does not answer.
+func offContextResponse(commandField, messageID uint16, sopClass string, cmdDS *dataset.Dataset,
+	status uint16) *dataset.Dataset {
 	affected, _ := GetAffectedSOPInstanceUID(cmdDS)
 	requested, _ := GetRequestedSOPInstanceUID(cmdDS)
 	switch commandField {

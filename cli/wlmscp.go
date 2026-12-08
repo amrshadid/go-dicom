@@ -14,6 +14,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/dicomweb"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/matching"
@@ -33,6 +34,7 @@ type WLMSCPCommand struct {
 	tls     tlsFlags
 	events  eventsFlag
 	allow   allowFlag
+	web     webServeFlags
 	aeTitle string
 	port    int
 	bind    string
@@ -48,6 +50,7 @@ func (c *WLMSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	c.allow.add(fs)
+	c.web.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "WLMSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
@@ -109,6 +112,30 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 			return source.answer(ctx, query)
 		},
 	})
+	// The same worklist over HTTP, when asked: the Modality Scheduled
+	// Procedure Step Service (PS3.18 14), answered from the directory as a
+	// C-FIND is. Started before the DIMSE side so that an address that
+	// cannot be listened on stops the command.
+	webURL, webNote := "", ""
+	if c.web.address != "" {
+		address, token, err := c.web.resolve()
+		if err != nil {
+			return err
+		}
+		service := dicomweb.NewServer(nil, dicomweb.WithScheduledProcedureSteps(network.WorklistFunc(source.answer), 0))
+		url, stopWeb, err := serveHandler(address, guardedWeb(service, nil, token, func(line string) { fmt.Println(line) }), tlsCfg)
+		if err != nil {
+			return err
+		}
+		defer stopWeb()
+		webURL = url
+		if token != "" {
+			webNote = " (bearer token required)"
+		}
+	} else if c.web.token != "" {
+		return fmt.Errorf("-web-token was given without -web")
+	}
+
 	// Verification as well, since a modality checks a worklist server with
 	// C-ECHO before it queries it, and wlmscpfs answers one.
 	scp.SetSupportedAbstractSyntaxes([]string{
@@ -126,6 +153,9 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	fmt.Printf("  Worklist:  %s (%d entries)\n", c.dir, len(entries))
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:     %s\n", allowed)
+	}
+	if webURL != "" {
+		fmt.Printf("  DICOMweb:  %s/modality-scheduled-procedure-steps%s\n", webURL, webNote)
 	}
 	for _, line := range firstReading {
 		fmt.Print(line)

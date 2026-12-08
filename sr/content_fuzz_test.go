@@ -2,6 +2,8 @@ package sr_test
 
 import (
 	"bytes"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -26,6 +28,7 @@ func FuzzReadContentTree(f *testing.F) {
 		f.Add(data)
 	}
 	f.Add(encode(f, buildManifest(codeItem("113000", "DCM", "Of Interest"), 3)))
+	f.Add(encode(f, coordsReport(f)))
 	f.Add([]byte{})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -41,6 +44,24 @@ func FuzzReadContentTree(f *testing.F) {
 		if err == nil && root != nil {
 			_ = root.Count()
 			root.Walk(func(*sr.ContentItem) bool { return true })
+			// The typed values, the rules of an IOD and the writer must hold
+			// for whatever the reader made of the bytes.
+			for _, class := range []string{"1.2.840.10008.5.1.4.1.1.88.22", "1.2.840.10008.5.1.4.1.1.88.34", ""} {
+				_ = root.Validate(class)
+			}
+			_ = sr.WriteContentTree(dataset.NewDataset(), root)
+			// Both renderings must hold for any tree, and the HTML hold no
+			// element the document did not put there.
+			var page bytes.Buffer
+			if err := sr.RenderHTML(&page, root, sr.RenderOptions{Fragment: true}); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(page.String(), "<script") {
+				t.Fatalf("a script element in the page: %q", page.String())
+			}
+			if err := sr.RenderText(io.Discard, root, sr.RenderOptions{}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if report, err := sr.FromDataset(ds); err == nil && report != nil {
 			var back *dataset.Dataset

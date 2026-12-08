@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // show printed the decoded tree and nothing about where it sits in the
@@ -209,7 +210,7 @@ func TestShowJSONDescribesTheWholeFile(t *testing.T) {
 // --json leaves bulk values in the file (#274). What it prints is what it
 // printed when it read them.
 func TestShowJSONIsTheSameWithoutReadingBulkData(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

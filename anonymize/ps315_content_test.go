@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/anonymize"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // contentTableRows is the number of rows of PS3.15 Table E.3.4-1 in the
@@ -176,10 +177,7 @@ func TestContentTableIsUpToDate(t *testing.T) {
 	if xml == "" {
 		t.Skip("GODICOM_PART15_XML is not set; scripts/standard.sh regenerates the table")
 	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not installed")
-	}
+	python := outsidetools.PythonWith(t)
 	gofmt, err := exec.LookPath("gofmt")
 	if err != nil {
 		t.Skip("gofmt is not installed")

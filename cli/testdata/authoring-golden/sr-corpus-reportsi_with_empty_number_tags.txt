@@ -1,0 +1,15 @@
+Basic Text SR
+Patient: Last Name^First Name
+Completion: PARTIAL  Verification: UNVERIFIED
+Content date/time: 2005-05-30 16:05:27
+9 content item(s)
+
+CONTAINER  "Document Title" [IHE.01, 99_OFFIS_DCMTK] = SEPARATE
+  has obs context CODE  "Observation Context Mode" [IHE.02, 99_OFFIS_DCMTK] = "DIRECT" [IHE.03, 99_OFFIS_DCMTK]
+  has obs context PNAME  "Recording Observer's Name" [IHE.04, 99_OFFIS_DCMTK] = "Enter text"
+  has obs context TEXT  "Recording Observer's Organization Name" [IHE.05, 99_OFFIS_DCMTK] = "Enter text"
+  has obs context CODE  "Observation Context Mode" [IHE.06, 99_OFFIS_DCMTK] = "PATIENT" [IHE.07, 99_OFFIS_DCMTK]
+  contains CONTAINER  "Section Heading" [IHE.08, 99_OFFIS_DCMTK] = SEPARATE
+    contains TEXT  "Report Text" [IHE.09, 99_OFFIS_DCMTK] = "Enter text"
+      inferred from IMAGE  "Image Reference" [IHE.10, 99_OFFIS_DCMTK] = [0] 0
+    contains IMAGE  "Image Reference" [IHE.10, 99_OFFIS_DCMTK] = [0] 0

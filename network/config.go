@@ -218,6 +218,14 @@ type SCUConfig struct {
 	// N-EVENT-REPORT-RSP. When nil, each report is acknowledged with
 	// StatusSuccess and only returned by ReceiveUPSEvent.
 	OnUPSEvent UPSEventFunc
+
+	// OnStorageCommitmentResult handles the storage commitment results the
+	// peer reports on this SCU's association, as
+	// ReceiveStorageCommitmentResult and CommitAndWait read them. The status
+	// it returns is sent in the N-EVENT-REPORT-RSP; a failure tells the
+	// archive the result was not taken. When nil, each report is
+	// acknowledged with StatusSuccess.
+	OnStorageCommitmentResult StorageCommitmentResultFunc
 }
 
 // CStoreSubOperationStreamFunc handles an instance pushed by a peer as a
@@ -337,6 +345,33 @@ type SCPConfig struct {
 	// different connections and must be safe for concurrent use.
 	NarrowAbstractSyntaxes func(ctx context.Context, req *AssociationRequest) []string
 
+	// AcceptAbstractSyntax, when set, is asked about each proposed abstract
+	// syntax the SCP's own set (AbstractSyntaxes, or the defaults) does not
+	// hold, once per association, before NarrowAbstractSyntaxes is. Returning
+	// AcceptAsStorage accepts the context for C-STORE only: any other
+	// request sent on it is answered 0211H, Unrecognized Operation, without
+	// reaching the handler. Refuse, or a panic, refuses the context with
+	// "abstract syntax not supported", as the SCP does today. AcceptStorageLike
+	// accepts every class that may be a storage class, private ones and those
+	// of a later edition included. Nil keeps today's behavior. It is called
+	// on the goroutine accepting the association, so it answers at once, and
+	// concurrently for different connections.
+	AcceptAbstractSyntax func(abstractSyntax string, role RoleProposal) AbstractSyntaxDecision
+
+	// AcceptTransferSyntax, when set, is asked about each proposed transfer
+	// syntax the SCP's set (TransferSyntaxes, or the defaults) does not hold,
+	// for a storage context: one whose abstract syntax is a storage class
+	// (current or retired) or was accepted with AcceptAsStorage. Returning
+	// true accepts the syntax, a private one such as GE's Implicit VR Big
+	// Endian included; a syntax the SCP holds is chosen before it when the
+	// requestor proposes both. It is asked only when the handler takes
+	// C-STOREs as a stream (CStoreStreamer), so the bytes are never decoded
+	// by the SCP and reach the handler as sent; for any other handler, and
+	// for every context that is not a storage one, the context is refused
+	// as today. Nil keeps today's behavior. It is called concurrently for
+	// different connections, and a panic in it refuses the syntax.
+	AcceptTransferSyntax func(abstractSyntax, transferSyntax string) bool
+
 	// AnswerSOPClassExtended answers a requestor's SOP Class Extended
 	// Negotiation sub-item (PS3.7 D.3.3.5) for a SOP class this SCP accepts:
 	// given the proposed service-class application information, it returns
@@ -348,6 +383,32 @@ type SCPConfig struct {
 	// ExtendedNegotiation. It is called concurrently for different
 	// associations and must be safe for concurrent use.
 	AnswerSOPClassExtended func(sopClassUID string, proposed []byte) (agreed []byte, ok bool)
+
+	// VerifyIdentity, when set, verifies the User Identity item of a request
+	// Admit has admitted (PS3.7 D.3.3.7), before NarrowAbstractSyntaxes, so
+	// that narrowing can go by the user. It is asked only for a request that
+	// carries the item. The identity it returns reaches NarrowAbstractSyntaxes
+	// in AssociationRequest.Identity and every handler in
+	// AssociationInfo.Identity, and when the caller asked for a positive
+	// response the A-ASSOCIATE-AC carries one: empty for a user name, with or
+	// without a password, and its ServerResponse for the other types. An
+	// error refuses the association, permanent, service user, no reason
+	// given (PS3.7 D.3.3.7.2), and is logged as the verifier wrote it, so it
+	// must not hold the credential. A nil identity with a nil error lets the
+	// caller in as though it had sent none. It runs under the bounds Admit
+	// runs under: a panic refuses as an error does, and a verifier that has
+	// not answered within ARTIM refuses as Admit's would. It is called
+	// concurrently for different connections and must be safe for concurrent
+	// use. UsernamePasswordVerifier and JWTVerifier are two; a Kerberos
+	// ticket or a SAML assertion is the caller's to verify, from the raw
+	// bytes in AssociationRequest.UserIdentity.
+	VerifyIdentity func(ctx context.Context, req *AssociationRequest) (*VerifiedIdentity, error)
+
+	// RequireIdentity refuses, permanent, service user, no reason given, a
+	// caller with no verified identity: one that sent no User Identity item,
+	// or whose item VerifyIdentity let in without an identity. Without
+	// VerifyIdentity it refuses every caller.
+	RequireIdentity bool
 
 	// Events, when set, is told what happens on each association the SCP
 	// accepts, and on those it opens itself: C-MOVE sub-operations, storage
@@ -364,8 +425,9 @@ type SCPConfig struct {
 	// Nil and empty are different. Nil keeps the defaults, which include
 	// query and retrieve (Patient Root, Study Root and Patient/Study Only
 	// FIND, MOVE and GET) as well as verification, every storage class
-	// (AllStorageSOPClassUIDs) and storage commitment. A non-nil list is used exactly as
-	// given, so an empty one accepts nothing. StorageAndVerificationSyntaxes
+	// (AllStorageSOPClassUIDs and RetiredStorageSOPClassUIDs) and storage
+	// commitment. A non-nil list is used exactly as given, so an empty one
+	// accepts nothing. StorageAndVerificationSyntaxes
 	// is the list for a storage-only archive.
 	AbstractSyntaxes []string
 

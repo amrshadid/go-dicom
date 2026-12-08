@@ -1,9 +1,10 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The table prints a hundred bytes of a value at most, and read the whole
@@ -39,7 +40,7 @@ func TestShowTableLeavesBulkValuesInTheFile(t *testing.T) {
 
 // Every row of the table is what it was when every value was read.
 func TestShowTableIsTheSameWithoutReadingBulkData(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

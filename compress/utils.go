@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
+
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Utility Functions for Encapsulated Data
@@ -16,23 +19,9 @@ func ItemizeFragment(fragment []byte, endianness string) ([]byte, error) {
 	if len(fragment) == 0 {
 		return nil, fmt.Errorf("cannot itemize empty fragment")
 	}
-
-	buf := new(bytes.Buffer)
-
-	itemTag := []byte{0xFE, 0xFF, 0x00, 0xE0}
-	buf.Write(itemTag)
-
-	lengthBytes := make([]byte, 4)
-	if endianness == "<" {
-		binary.LittleEndian.PutUint32(lengthBytes, uint32(len(fragment)))
-	} else {
-		binary.BigEndian.PutUint32(lengthBytes, uint32(len(fragment)))
-	}
-	buf.Write(lengthBytes)
-
-	buf.Write(fragment)
-
-	return buf.Bytes(), nil
+	out := make([]byte, 0, 8+len(fragment))
+	out = appendItem(out, len(fragment), endianness)
+	return append(out, fragment...), nil
 }
 
 // FragmentFrame splits a frame into multiple fragments.
@@ -68,15 +57,35 @@ func FragmentFrame(frame []byte, numFragments int) ([][]byte, error) {
 	}
 
 	lastOffset := fragmentLength * (numFragments - 1)
-	lastFragment := frame[lastOffset:]
-
-	if len(lastFragment)%2 != 0 {
-		lastFragment = append(lastFragment, 0x00)
-	}
-
-	fragments = append(fragments, lastFragment)
+	fragments = append(fragments, padEven(frame[lastOffset:]))
 
 	return fragments, nil
+}
+
+// padEven returns b, or a copy of it with a trailing 0x00 when its length is
+// odd. It never appends to b itself, which would write into the caller's
+// array when b has spare capacity.
+func padEven(b []byte) []byte {
+	if len(b)%2 == 0 {
+		return b
+	}
+	out := make([]byte, len(b)+1)
+	copy(out, b)
+	return out
+}
+
+// itemTagBytes is the Item tag (FFFE,E000) as encapsulated Pixel Data
+// writes it.
+var itemTagBytes = tag.ItemTag.ToBytes(true)
+
+// appendItem appends an item header, the Item tag (FFFE,E000) and a 32-bit
+// length (PS3.5 7.5, A.4), the length in the byte order endianness names.
+func appendItem(dst []byte, length int, endianness string) []byte {
+	dst = append(dst, itemTagBytes...)
+	if endianness == "<" {
+		return binary.LittleEndian.AppendUint32(dst, uint32(length))
+	}
+	return binary.BigEndian.AppendUint32(dst, uint32(length))
 }
 
 // ItemizeFrame splits a frame into fragments and wraps each with item tags.
@@ -112,60 +121,49 @@ func EncapsulateFrames(frames [][]byte, fragmentsPerFrame int, includeOffsets bo
 		fragmentsPerFrame = 1
 	}
 
-	buf := new(bytes.Buffer)
-	endianness := DefaultEndianness
-
-	buf.Write([]byte{0xFE, 0xFF, 0x00, 0xE0})
-
-	var offsets []uint32
-	if includeOffsets {
-		currentOffset := uint64(0)
-		for i, frame := range frames {
-			if currentOffset > 0xFFFFFFFF {
-				return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
-			}
-			offsets = append(offsets, uint32(currentOffset))
-
-			itemizedFrames, err := ItemizeFrame(frame, fragmentsPerFrame, endianness)
-			if err != nil {
-				return nil, fmt.Errorf("failed to itemize frame %d: %w", i, err)
-			}
-
-			for _, item := range itemizedFrames {
-				currentOffset += uint64(len(item))
-			}
-		}
-
-		if currentOffset > 0xFFFFFFFF {
-			return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
-		}
-
-		botLength := uint32(len(offsets) * 4)
-		lengthBytes := make([]byte, 4)
-		binary.LittleEndian.PutUint32(lengthBytes, botLength)
-		buf.Write(lengthBytes)
-
-		for _, offset := range offsets {
-			offsetBytes := make([]byte, 4)
-			binary.LittleEndian.PutUint32(offsetBytes, offset)
-			buf.Write(offsetBytes)
-		}
-	} else {
-		buf.Write([]byte{0x00, 0x00, 0x00, 0x00})
-	}
-
+	// Split every frame once, and size the whole value, so it is written
+	// into one allocation.
+	split := make([][][]byte, len(frames))
+	offsets := make([]uint64, len(frames))
+	var size uint64
 	for i, frame := range frames {
-		itemizedFrames, err := ItemizeFrame(frame, fragmentsPerFrame, endianness)
+		fragments, err := FragmentFrame(frame, fragmentsPerFrame)
 		if err != nil {
 			return nil, fmt.Errorf("failed to itemize frame %d: %w", i, err)
 		}
-
-		for _, item := range itemizedFrames {
-			buf.Write(item)
+		for _, fragment := range fragments {
+			if len(fragment) == 0 {
+				return nil, fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+			}
+		}
+		split[i] = fragments
+		offsets[i] = size
+		for _, fragment := range fragments {
+			size += 8 + uint64(len(fragment))
 		}
 	}
+	tableLength := 0
+	if includeOffsets {
+		if offsets[len(offsets)-1] > math.MaxUint32 || size > math.MaxUint32 {
+			return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
+		}
+		tableLength = 4 * len(frames)
+	}
 
-	return buf.Bytes(), nil
+	out := make([]byte, 0, 8+uint64(tableLength)+size)
+	out = appendItem(out, tableLength, DefaultEndianness)
+	if includeOffsets {
+		for _, offset := range offsets {
+			out = binary.LittleEndian.AppendUint32(out, uint32(offset))
+		}
+	}
+	for _, fragments := range split {
+		for _, fragment := range fragments {
+			out = appendItem(out, len(fragment), DefaultEndianness)
+			out = append(out, fragment...)
+		}
+	}
+	return out, nil
 }
 
 // EncapsulateExtended creates encapsulated data with Extended Offset Table support.
@@ -180,8 +178,7 @@ func EncapsulateExtended(frames [][]byte) ([]byte, []byte, []byte, error) {
 	buf := new(bytes.Buffer)
 	endianness := DefaultEndianness
 
-	buf.Write([]byte{0xFE, 0xFF, 0x00, 0xE0})
-	buf.Write([]byte{0x00, 0x00, 0x00, 0x00})
+	buf.Write(appendItem(nil, 0, endianness))
 
 	var extendedOffsets []uint64
 	var extendedLengths []uint64
@@ -189,10 +186,7 @@ func EncapsulateExtended(frames [][]byte) ([]byte, []byte, []byte, error) {
 	currentOffset := uint64(0)
 
 	for i, frame := range frames {
-		frameData := frame
-		if len(frameData)%2 != 0 {
-			frameData = append(frameData, 0x00)
-		}
+		frameData := padEven(frame)
 
 		extendedOffsets = append(extendedOffsets, currentOffset)
 		extendedLengths = append(extendedLengths, uint64(len(frameData)))

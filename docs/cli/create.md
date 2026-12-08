@@ -2,7 +2,7 @@
 
 Makes a DICOM file from DICOM JSON, from Native DICOM Model XML, from a PNG
 or JPEG picture (as a Secondary Capture image), from a PDF (as an
-Encapsulated PDF), or from a CSV of waveform values (as a Waveform Storage
+Encapsulated PDF), a CDA, an STL, an OBJ or an MTL (as the Encapsulated document or 3D model of that kind, with [`extract`](extract.md) to take it out again), or from a CSV of waveform values (as a Waveform Storage
 instance).
 
 ## When to use it
@@ -183,14 +183,16 @@ Wrote rhythm.dcm: 12-lead ECG Waveform Storage, 12 channel(s), 10000 samples at 
 ## Notes
 
 - The source type comes from its extension (`.json`, `.xml`, `.png`, `.jpg`,
-  `.jpeg`, `.pdf`, `.csv`), or from `-from json|xml|picture|pdf|waveform`.
+  `.jpeg`, `.pdf`, `.csv`), or from `-from json|xml|picture|pdf|cda|stl|obj|mtl|waveform`. `.xml` is a Native DICOM Model, so a CDA is always named with `-from cda`.
 - The patient and study flags (`-patient-name`, `-patient-id`,
   `-birth-date`, `-sex`, `-study-uid`, `-study-id`, `-accession`,
   `-study-date`, `-study-time`, `-study-description`,
   `-referring-physician`, `-series-description`, `-modality`) replace what
   the template or the JSON gives. What nothing gives is present and empty,
   as Type 2 asks.
-- A picture, a PDF or a waveform gets new Series and SOP Instance UIDs (`2.25` UUID UIDs),
+- A picture is made by the [capture](../packages/capture.md) package.
+- An STL or an OBJ needs `-frame-of-reference <uid>`, the space its vertices are in; none is made up. A 3D model is Modality M3D, in millimeters, made by `go-dicom create`, and an ASCII STL is refused (the IOD holds binary). `-title` and `-burned-in` are for every document kind.
+- A picture, a PDF, a CDA, a model or a waveform gets new Series and SOP Instance UIDs (`2.25` UUID UIDs),
   and a new Study Instance UID unless `-template` or `-study-uid` gives one.
 - A JSON `BulkDataURI` is read only for a binary VR, only as a `file:` URI or
   a path, and only from inside `-bulk-dir` (default: the JSON file's

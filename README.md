@@ -27,7 +27,7 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **5,000+ standard DICOM tags** with O(1) lookup
 - **Private tags typed from GDCM's private dictionary** (8,858 attributes across 423 private creators, see [THIRD_PARTY_NOTICES](./THIRD_PARTY_NOTICES)); one it does not know, or whose value does not fit the listed VR, is kept as UN, byte for byte; add your own with `tag.RegisterPrivate`, `tag.LoadDictionary` (DCMTK's `.dic` format, its `private.dic` loads whole, or JSON) or, on the command line, `go-dicom -dict <file> <command>` and `GO_DICOM_DICT`
 - **De-identification / anonymization** per DICOM PS3.15 Annex E, including blacking out text burned into the pixels, compressed images too
-- **DICOMweb, client and server** — search (QIDO-RS), retrieve (WADO-RS: instances, metadata, frames, rendered images, thumbnails and bulk data, and metadata with its bulk data resolved into whole data sets) and store (STOW-RS) over HTTP, as a package and as `qido`, `wado` and `stow`; `dicomweb.Server`, and `qrscp -web` over the archive, answer the same three, with metadata, frames, rendered images, thumbnails and bulk data
+- **DICOMweb, client and server** — search (QIDO-RS), retrieve (WADO-RS: instances, metadata, frames, rendered images, thumbnails and bulk data, and metadata with its bulk data resolved into whole data sets) and store (STOW-RS) over HTTP, as a package and as `qido`, `wado` and `stow`; `dicomweb.Server`, and `qrscp -web` over the archive, answer the same three, with metadata, frames, rendered images, thumbnails and bulk data; and the workflow services of PS3.18, client and server: UPS-RS with its WebSocket event channel, Storage Commitment, and the Modality Scheduled and Performed Procedure Steps (`upsscp -web`, `upsscu -web`, `wlmscp -web`)
 - **Rendering for display** — a windowed PNG or JPEG of any frame, as a viewer shows it: the modality, VOI and presentation lookup tables or rescale and window, MONOCHROME1, YBR and palette color
 - **Inspection** — `show --json` gives every element with its byte offsets in the file, and `-events` on the network commands logs every PDU, presentation context and DIMSE message of an association as JSON lines. Both formats are written down, each with a JSON Schema: [`show --json`](docs/show-json.md) and [`-events`](docs/events.md)
 - **Pixel data extraction** with multi-frame and multi-bit-depth support
@@ -38,7 +38,7 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Codes and context groups** — the context groups and coding schemes of PS3.16, generated from the standard (`codes`)
 - **30+ international character encodings** (Japanese, Chinese, Korean, Arabic, etc.), read and written in the set a file declares; text the set cannot hold is re-declared `ISO_IR 192` by default (`filewriter.WriteOptions`, `-unencodable`)
 - **TLS support** for encrypted DICOM communication (HIPAA compliance)
-- **CLI tools** — 33 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
+- **CLI tools** — 35 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `upsscp`, `ianscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
 
 ## Quick Start
 
@@ -486,7 +486,7 @@ The library is organized into focused packages, each handling a specific DICOM a
 #### Serialization and Utilities
 | Package | Description |
 |---------|-------------|
-| [dicomweb](./dicomweb/) | DICOMweb (PS3.18) over HTTP. `Client`: search (QIDO-RS), retrieve (WADO-RS) and store (STOW-RS). `Server`, an `http.Handler` over an archive: the same three, with metadata, frames, rendered images, thumbnails and bulk data |
+| [dicomweb](./dicomweb/) | DICOMweb (PS3.18) over HTTP. `Client`: search (QIDO-RS), retrieve (WADO-RS) and store (STOW-RS). `Server`, an `http.Handler` over an archive: the same three, with metadata, frames, rendered images, thumbnails and bulk data. UPS-RS (`Worklist`), Storage Commitment (`Commitments`), Modality Scheduled and Performed Procedure Steps, each client and server |
 | [jsonrep](./jsonrep/) | A flat summary struct of common attributes, for feeding a web API. Not the DICOM JSON Model — see `dataset.ToDICOMJSON` for that |
 | [config](./config/) | Thread-safe global configuration |
 | [errors](./errors/) | DICOM-specific error types |
@@ -529,7 +529,7 @@ go-dicom's `network` package provides feature parity with [pynetdicom](https://g
 | Print Management | Yes | Yes | Film session, film box, image box, print action |
 | Unified Procedure Step | Yes | Yes | Push and Watch: state machine and Transaction UID enforced by `UPSHandler`, subscriptions and N-EVENT-REPORT fan-out by `UPSSubscriptionStore` |
 | Handler Interface | evt_handlers | Handler interface | Go-idiomatic with BaseHandler embedding |
-| CLI Tools | 8 | 12 | All 8 of pynetdicom's, plus `commitscu`, `mppsscu`, `upsscu` and `wlmscp` |
+| CLI Tools | 8 | 13 | All 8 of pynetdicom's, plus `commitscu`, `mppsscu`, `upsscu`, `upsscp` and `wlmscp` |
 | Async Operations | Thread pool | Goroutines | Native Go concurrency |
 | Context/Cancellation | N/A | context.Context | Timeouts, graceful shutdown |
 

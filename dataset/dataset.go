@@ -253,6 +253,21 @@ func (ds *Dataset) Clone() *Dataset {
 	return cloned
 }
 
+// CloneElement copies an element, its sequence items and all, as Clone copies
+// each element of a data set: the copy shares no mutable state with elem, and
+// is as unchanged since it was read as elem is. It is for a writer that
+// carries attributes from one data set to another (derive, the command line's
+// templates). A nil elem gives nil.
+func CloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
+	if elem == nil {
+		return nil
+	}
+	cloned := dataelem.NewDataElement(elem.GetTag(), elem.GetVR(), cloneValue(elem.GetValue()))
+	cloned.BulkDataURI = elem.BulkDataURI
+	original.Carry(elem, cloned)
+	return cloned
+}
+
 // cloneValue copies an element value so the copy shares no mutable state with
 // the original.
 //

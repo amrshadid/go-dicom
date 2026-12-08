@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -75,8 +74,8 @@ type frameWant struct {
 	media, syntax string
 }
 
-// frameWantsOf reads what a request for frames accepts, in the order it
-// lists them (PS3.18 8.7.3.3).
+// frameWantsOf reads what a request for frames accepts, in its order of
+// preference (acceptList, PS3.18 8.7.3.3).
 //
 // A request that says nothing, accepts anything, or asks for
 // application/octet-stream is given the standard's default: uncompressed,
@@ -89,25 +88,15 @@ type frameWant struct {
 // it is", and Orthanc and dcm4chee answer it so, each part typed by its
 // syntax; so it is answered so here.
 func frameWantsOf(r *http.Request) ([]frameWant, string) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
+	accept := acceptText(r)
 	if strings.TrimSpace(accept) == "" {
 		return []frameWant{{}}, accept
 	}
 	var wants []frameWant
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		syntax := parameters["transfer-syntax"]
+	for _, entry := range acceptList(r) {
+		media, syntax := entry.media, entry.params["transfer-syntax"]
 		if media == "multipart/related" {
-			media = strings.ToLower(parameters["type"])
+			media = strings.ToLower(entry.params["type"])
 		} else if media != "*/*" && media != "multipart/*" {
 			// A frame is sent in a multipart body whatever its type
 			// (PS3.18 8.7.3.3); a type on its own is not something this

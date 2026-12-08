@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/validate"
 )
 
@@ -58,7 +59,7 @@ func parityCorpus(t *testing.T) (files []parityFile, full bool) {
 			return nil
 		})
 	}
-	if corpus := os.Getenv("GODICOM_PYDICOM_DATA"); corpus != "" {
+	if corpus := outsidetools.PydicomDataDir(); corpus != "" {
 		collect("pydicom/", corpus, func(string) bool { return true })
 		full = true
 	}
@@ -335,7 +336,7 @@ func TestValidateAgreesWithDciodvfy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("dicom3tools is not built on Windows")
 	}
-	bin := dciodvfyPath(t)
+	bin := outsidetools.Dciodvfy(t)
 	files, full := parityCorpus(t)
 	if full {
 		files = append(files, parityFile{"made/vr-violations.dcm", vrViolations(t)})

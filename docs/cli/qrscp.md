@@ -12,9 +12,11 @@ a local archive for a study set; or as the DICOMweb server behind
 configuration file: point `-output` at a directory, name the C-MOVE
 destinations with `-move-dest`, and it runs.
 
-It is one process with one store on disk. It keeps instances as they
-arrive (it transcodes only when a DICOMweb client asks for another transfer
-syntax), does not route, has no web viewer, and does not serve Modality
+It is one process with one store on disk. It keeps instances as the bytes
+they arrived as, in the transfer syntax they were sent in, sends those bytes
+back for a C-GET or C-MOVE (it re-encodes only for a peer that accepts none
+of an instance's own syntax, or a DICOMweb client that asks for another),
+does not route, has no web viewer, and does not serve Modality
 Worklist (use [wlmscp](wlmscp.md)), MPPS or UPS.
 
 The closest tools are dcmtk's `dcmqrscp` (which needs `dcmqrscp.cfg`) and
@@ -49,6 +51,7 @@ Starting DICOM Query/Retrieve SCP
   Services:  Verification, Storage, Query/Retrieve, Storage Commitment
   SOP Classes: 203
   DICOMweb:  http://127.0.0.1:8080/dicom-web
+  WADO-URI:  http://127.0.0.1:8080/wado
 Listening for associations... (Ctrl+C to stop)
 ```
 
@@ -94,6 +97,7 @@ DICOMWEB_TOKEN=s3cret go-dicom qrscp -port 11112 -output archive -move-dest DEST
 ```
 …
   DICOMweb:  http://127.0.0.1:8080/dicom-web (bearer token required)
+  WADO-URI:  http://127.0.0.1:8080/wado (bearer token required)
 ```
 
 A request without the token is answered 401. `-web 8080` (a port alone)
@@ -106,9 +110,39 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 - Matching follows PS3.4 C.2.2; where the standard leaves a choice (case
   of names, accents, character sets), see
   [CONFORMANCE.md, Matching in the archive](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive).
+- A peer that proposes extended negotiation gets relational queries and
+  retrieval, combined date and time, fuzzy names, timezone adjustment,
+  Enhanced Multi-Frame Image Conversion, empty value and multiple value
+  matching agreed, and each applied on that association. Under the
+  conversion, a query or retrieval naming Query/Retrieve View `CLASSIC` or
+  `ENHANCED` is answered from the archive's enhanced CT, MR and PET images as
+  Classic images, or its Classic ones as Legacy Converted Enhanced images,
+  with the instances that refer to them updated (PS3.4 C.3.5). The view is
+  made from the instances' headers, at most 2000 instances and 256 MiB of
+  headers for one request; a request naming no Patient ID or Study Instance
+  UID over a larger archive is refused, A700 for C-FIND and A701 for C-MOVE
+  and C-GET. A query or retrieval at a level its model lacks (PATIENT on
+  Study Root) is answered A900; under relational queries a key below the
+  query level comes back with no value. The DICOMweb side applies `fuzzymatching`,
+  `emptyvaluematching` and `multiplevaluematching`.
+- Every storage class is accepted, the retired ones (Ultrasound Image
+  Storage (Retired) and the like) included. `-accept-unknown-classes` also
+  accepts, for C-STORE only, a private class or one of a later edition, and
+  `-accept-unknown-syntaxes` a transfer syntax qrscp does not list, a
+  private one included (see [storescp](storescp.md#keep-classes-and-syntaxes-it-does-not-know)).
+  Any other request on such a context is answered 0211H. An instance whose
+  data set qrscp cannot read, in a private syntax, is kept and indexed by
+  the SOP Class and Instance UIDs of its C-STORE alone: a C-GET or C-MOVE
+  by its SOP Instance UID retrieves it, a query by anything else does not
+  find it, and it is sent only to a peer that accepts its own syntax.
+- A data set whose own SOP Class or Instance UID is not the one its C-STORE
+  names is refused with A900, as dcmtk's `storescp` refuses it.
 - Storage Commitment is answered on the same association; an instance is
   committed only if the store holds it under the SOP class named and its
   file is on disk. See [Storage commitment](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#26-storage-commitment).
+  The DICOMweb side answers the same question at
+  `/dicom-web/commitment-requests/{TransactionUID}` (PS3.18 13), each
+  result kept for 24 hours.
 - `-max-ops` lets one association run several C-FIND, C-MOVE and C-ECHO
   operations at once (default 1); C-GET always runs alone.
 - With `-tls`, `-tls-outbound` makes the C-MOVE and commitment associations

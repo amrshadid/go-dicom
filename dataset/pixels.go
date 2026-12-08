@@ -504,16 +504,12 @@ func parsePixelData1Bit(data []byte, info *PixelDataInfo) ([][][]uint8, error) {
 	}
 
 	out := make([][][]uint8, info.NumberOfFrames)
-	bit := 0
+	cols := info.Columns * info.SamplesPerPixel
 	for f := range out {
+		samples := UnpackFrameBits(data, f, info.Rows, cols)
 		out[f] = make([][]uint8, info.Rows)
 		for r := range out[f] {
-			row := make([]uint8, info.Columns*info.SamplesPerPixel)
-			for c := range row {
-				row[c] = (data[bit/8] >> (bit % 8)) & 1
-				bit++
-			}
-			out[f][r] = row
+			out[f][r] = samples[r*cols : (r+1)*cols : (r+1)*cols]
 		}
 	}
 	return out, nil
@@ -830,20 +826,9 @@ func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *Pixel
 // byte, not at the third byte. Everything that reads single-bit samples from
 // the whole value counts bits that way.
 func joinBitFrames(frames [][]byte, bitsPerFrame int) []byte {
-	if bitsPerFrame%8 == 0 {
-		var out []byte
-		for _, f := range frames {
-			out = append(out, f[:bitsPerFrame/8]...)
-		}
-		return out
-	}
 	out := make([]byte, (bitsPerFrame*len(frames)+7)/8)
-	bit := 0
-	for _, f := range frames {
-		for i := 0; i < bitsPerFrame; i++ {
-			out[bit/8] |= (f[i/8] >> (i % 8) & 1) << (bit % 8)
-			bit++
-		}
+	for i, f := range frames {
+		copyBits(out, i*bitsPerFrame, f, 0, bitsPerFrame)
 	}
 	return out
 }

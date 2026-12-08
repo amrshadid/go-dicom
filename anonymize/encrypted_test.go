@@ -26,6 +26,7 @@ import (
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/cms"
 	"github.com/amrshadid/go-dicom/internal/dscodec"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -533,13 +534,7 @@ func TestReidentifyOpensOpenSSLs(t *testing.T) {
 // written file and finds Encrypted Attributes Sequence (0400,0500) with an
 // item that holds the transfer syntax UID and the CMS message.
 func TestPydicomSeesTheEncryptedAttributes(t *testing.T) {
-	py := "/Users/amrshadid/anaconda3/bin/python3"
-	if _, err := os.Stat(py); err != nil {
-		py = "python3"
-	}
-	if err := exec.Command(py, "-I", "-c", "import pydicom").Run(); err != nil {
-		t.Skip("pydicom is not installed")
-	}
+	py := outsidetools.PythonWith(t, "pydicom")
 	r := testRecipients(t)
 	a, err := anonymize.New(anonymize.Config{Recipients: recipientCerts(r)})
 	if err != nil {

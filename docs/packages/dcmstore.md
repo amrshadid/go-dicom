@@ -22,14 +22,20 @@ The command line's `qrscp` is this package behind `network`.
 |---|---|
 | [`Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Open), [`Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store) | Open or create an archive directory and load its index. |
 | [`Store.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Store), [`Store.Put`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Put) | File a data set and index it. |
+| [`Store.PutStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.PutStream) | File a Part 10 file as it is read, byte for byte, spooled to disk; makes a store a `dicomweb.StreamBackend`. |
 | [`Store.Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Query) | Answer a C-FIND identifier at its Query/Retrieve Level. |
+| [`Store.QueryWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryWith), [`QueryOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryOptions) | The same, with what the association agreed by extended negotiation applied, and in a Query/Retrieve View (`View`: the CLASSIC or ENHANCED view of PS3.4 C.4.1.2.2.2, each patient's made by `multiframe.ApplyView` from the instances' headers and kept until the store changes; the pixels of what it made are made when a retrieval sends it). |
+| [`Store.SetViewLimits`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.SetViewLimits), [`ViewLimits`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#ViewLimits) | What a request in a Query/Retrieve View may cost: the instances whose headers it reads (`DefaultViewInstances`, 2000) and the bytes of headers it reads and the store keeps (`DefaultViewCacheBytes`, 256 MiB). Past them a C-FIND is refused with A700 and a C-MOVE or C-GET with A701, with an Error Comment that says to name a Patient ID or Study Instance UID. |
+| [`Store.QueryMatching`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryMatching) | The same, with `matching.Options` given, as a DICOMweb search asks; makes a store a `dicomweb.MatchingBackend`. |
 | [`Store.MatchingInstances`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.MatchingInstances), [`Instance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Instance) | The instances a query names, as index entries. |
 | [`Store.Load`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Load), [`Store.Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Open) | Read an instance back as a data set or as its file. |
 | [`Store.Locate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Locate) | The SOP Instance UIDs under a study, series or instance. |
+| [`Store.InstanceAvailability`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.InstanceAvailability) | The Instance Availability Notification for a stored study. |
 | [`Store.Remove`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Remove), [`Store.Rebuild`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Rebuild) | Delete one instance; rebuild the index from the files. |
-| [`NewHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#NewHandler), [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Handler) | A `network.Handler` over a store; `OnStored` is called after each instance is written. |
+| [`NewHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#NewHandler), [`Handler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Handler) | A `network.Handler` over a store; `OnStored` is called after each instance is written. It takes each C-STORE as the bytes sent (`HandleCStoreStream`) and answers C-GET and C-MOVE with the bytes stored (`PlanCGet`, `SendCGet`, `PlanCMove`, `SendCMove`); `SendAsStored` keeps a retrieval to those bytes. |
 | [`SupportedSOPClasses`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedSOPClasses), [`SupportedTransferSyntaxes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#SupportedTransferSyntaxes) | What to give the SCP to accept. |
-| [`QueryNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryNegotiation) | The extended negotiation the handler supports for C-FIND. |
+| [`QueryNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryNegotiation) | The extended negotiation the handler supports and applies for C-FIND: relational queries, combined date and time, fuzzy names, timezone adjustment, Enhanced Multi-Frame Image Conversion (the Query/Retrieve View, which C-MOVE and C-GET apply too), empty value and multiple value matching. |
+| [`RetrieveNegotiation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#RetrieveNegotiation) | The extended negotiation the handler supports for C-MOVE and C-GET: relational retrieval, and Enhanced Multi-Frame Image Conversion (a retrieval in the Query/Retrieve View it names). |
 | [`QueryLevel`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryLevel), [`Level`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Level) | Read Query/Retrieve Level from a query. |
 
 ## Example
@@ -115,6 +121,29 @@ if err := scp.ListenAndServe(ctx); err != nil {
 
 ## Notes
 
+- Over the network an instance is kept as the bytes it arrived as, in the
+  transfer syntax it was sent in, after File Meta Information made from the
+  C-STORE command, and indexed from its header; `Instance.TransferSyntaxUID`
+  records the syntax. A data set whose own SOP Class or Instance UID is not
+  its command's is refused with A900. One the library cannot read, in a
+  private syntax, is kept and indexed by its command's UIDs alone, so it is
+  retrieved by its SOP Instance UID and found by no other key.
+- A C-GET or C-MOVE sends each instance's stored bytes in its own syntax
+  when the peer accepts it, and re-encodes it otherwise, as the decoding
+  retrieval did; with `Handler.SendAsStored` such an instance fails,
+  counted, instead. One in a syntax this library cannot decode is sent only
+  in its own.
+- Besides Patient Root and Study Root, the handler answers the non-patient
+  models (Hanging Protocol, Color Palette, the three Implant Template models,
+  Defined Procedure Protocol and Protocol Approval: C-FIND by any attribute,
+  C-MOVE and C-GET by SOP Instance UID), Composite Instance Root Retrieve
+  (IMAGE level by SOP Instance UID, FRAME level as a new instance of the
+  frames asked for, `multiframe.ExtractFrames`) and Composite Instance
+  Retrieve Without Bulk Data (`network.WithoutBulkData`). A non-patient
+  C-FIND reads each stored instance of the model's classes rather than the
+  index. See the [query/retrieve guide](../guides/query-retrieve.md#non-patient-models-and-retrieval-by-instance).
+- `Store.Store`, given a decoded data set, writes uncompressed instances as
+  Explicit VR Little Endian and compressed ones in their own syntax.
 - Files sit under `<study>/<series>/<instance>.dcm`. Every UID is checked
   before it becomes part of a path; see [fileutil](fileutil.md).
 - `index.json` holds the indexed attributes and `index.log` the changes since.

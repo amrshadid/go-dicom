@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The encoder is the mirror of this package's decoder, so a round trip through
@@ -251,13 +252,7 @@ func TestEncodeJPEGLosslessRefusesWhatItCannotCode(t *testing.T) {
 // writes and returns every sample, for each predictor at 16 bits and for color.
 // Skipped, saying so, where pylibjpeg-libjpeg is not installed.
 func TestJPEGLosslessOutputIsReadableByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import libjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg-libjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "libjpeg", "numpy")
 
 	dir := t.TempDir()
 	type frame struct {

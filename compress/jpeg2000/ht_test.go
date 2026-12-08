@@ -7,10 +7,11 @@ import (
 	"math"
 	"math/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // TestCxtVLCTablesAreCompletePrefixCodes checks the Annex C tables against
@@ -251,7 +252,7 @@ var htFixtures = []htFixture{
 // recorded digest, so a stale table cannot pass by agreeing with a wrong
 // decoder.
 func TestDecodeHTFixtures(t *testing.T) {
-	_, noOpenJPEG := exec.LookPath("opj_decompress")
+	_, haveOpenJPEG := outsidetools.FindOpenJPEG("opj_decompress")
 	for _, fixture := range htFixtures {
 		t.Run(fixture.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", fixture.file))
@@ -272,7 +273,7 @@ func TestDecodeHTFixtures(t *testing.T) {
 			if got := samplesDigest(img.Components); got != fixture.digest {
 				t.Errorf("the samples hash to %s, OpenJPEG's to %s", got, fixture.digest)
 			}
-			if noOpenJPEG != nil {
+			if !haveOpenJPEG {
 				return
 			}
 			reference := data

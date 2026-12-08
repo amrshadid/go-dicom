@@ -1,10 +1,11 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // info prints a few header fields and some sizes, and read every value of the
@@ -49,7 +50,7 @@ func TestInfoLeavesBulkValuesInTheFileAndReportsTheirSize(t *testing.T) {
 // What info prints is what it printed when every value was read, on every
 // file of the corpus: the key elements, the totals and the element list.
 func TestInfoOutputIsTheSameWithoutReadingBulkData(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

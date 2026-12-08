@@ -88,6 +88,30 @@ Scheduled Station AE Title, start date and time, step ID and description).
 [create](create.md) needs a SOP Class UID in it; the Modality Worklist
 Information Model, `1.2.840.10008.5.1.4.31`, serves.
 
+### Over DICOMweb too
+
+```bash
+go-dicom wlmscp -dir wl -port 11932 -web 18932
+```
+
+```
+Starting DICOM Modality Worklist SCP
+  AE Title:  WLMSCP
+  Port:      11932
+  Worklist:  wl (0 entries)
+  DICOMweb:  http://127.0.0.1:18932/dicom-web/modality-scheduled-procedure-steps
+Listening for worklist queries... (Ctrl+C to stop)
+  Query from a caller: 0 of 0 entries matched
+  Web: GET /dicom-web/modality-scheduled-procedure-steps -> 200
+```
+
+`-web` also answers the Modality Scheduled Procedure Step Service (PS3.18
+14) from the same directory: a search such as
+`…/modality-scheduled-procedure-steps?ScheduledProcedureStepSequence.Modality=MR`
+is the C-FIND a modality sends, answered in DICOM JSON (or XML when asked),
+with `offset` and `limit`. `-web` and `-web-token` work as for
+[qrscp](qrscp.md#dicomweb-with-a-token).
+
 ## Notes
 
 - `-dir` is required.

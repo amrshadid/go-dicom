@@ -145,9 +145,14 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 		compressed += len(frames[f])
 	}
 
+	encapsulated, err := encapsulateFrames(frames)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.SetValue(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpeglsNearLosslessSyntax)
@@ -156,7 +161,7 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 		replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 		ratio := float64(frameLen*info.NumberOfFrames) / float64(compressed)
 		appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_14495_1")
+		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpeglsNearLosslessSyntax))
 	}
 	return nil
 }

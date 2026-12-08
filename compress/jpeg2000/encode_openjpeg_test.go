@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The round trip in encode_test.go is through this package's own decoder,
@@ -101,9 +103,7 @@ func readPGX(t *testing.T, name string) []int32 {
 // the depths, signs, component counts and sizes of TestEncodeIsLossless,
 // OpenJPEG returns every sample as it was encoded.
 func TestOpenJPEGDecodesWhatEncodeWrites(t *testing.T) {
-	if _, err := exec.LookPath("opj_decompress"); err != nil {
-		t.Skip("opj_decompress is not on PATH")
-	}
+	outsidetools.OpenJPEG(t, "opj_decompress")
 	random := rand.New(rand.NewSource(15444))
 	sizes := [][2]int{{1, 1}, {3, 7}, {64, 64}, {65, 63}, {200, 130}, {513, 257}}
 	checked := 0

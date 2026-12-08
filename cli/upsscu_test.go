@@ -6,42 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/network"
 )
-
-// upsMemory is a UPSStore in memory, for running the library's own UPS SCP.
-type upsMemory struct {
-	mu    sync.Mutex
-	steps map[string]*network.UPSStep
-}
-
-func (m *upsMemory) FindUPS(_ context.Context, uid string) (*network.UPSStep, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	step, ok := m.steps[uid]
-	if !ok {
-		return nil, false, nil
-	}
-	copied := *step
-	return &copied, true, nil
-}
-
-func (m *upsMemory) CreateUPS(_ context.Context, step *network.UPSStep) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.steps[step.SOPInstanceUID] = step
-	return nil
-}
-
-func (m *upsMemory) UpdateUPS(_ context.Context, step *network.UPSStep) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.steps[step.SOPInstanceUID] = step
-	return nil
-}
 
 // TestUPSSCUWorksAStep runs upsscu against the library's UPSHandler, which
 // keeps PS3.4 CC.1.1's state machine and Transaction UID lock: a step is
@@ -51,7 +19,7 @@ func (m *upsMemory) UpdateUPS(_ context.Context, step *network.UPSStep) error {
 // final. Each refusal prints its status and exits nonzero.
 func TestUPSSCUWorksAStep(t *testing.T) {
 	binary := buildCLI(t)
-	store := &upsMemory{steps: map[string]*network.UPSStep{}}
+	store := network.NewUPSMemoryStore()
 	server, err := network.StartServer(context.Background(), network.SCPConfig{
 		AETitle: "UPS", Port: 0, BindAddress: "127.0.0.1",
 	}, &network.UPSHandler{Store: store})
@@ -86,12 +54,13 @@ func TestUPSSCUWorksAStep(t *testing.T) {
 		}
 	}
 
-	store.mu.Lock()
-	lock := store.steps[step].TransactionUID
-	state := store.steps[step].State
-	store.mu.Unlock()
-	if state != network.UPSInProgress || lock == "" {
-		t.Fatalf("after -claim the step is %s with Transaction UID %q", state, lock)
+	claimed, found, err := store.FindUPS(context.Background(), step)
+	if err != nil || !found {
+		t.Fatalf("after -claim the step is not in the store: %v", err)
+	}
+	lock := claimed.TransactionUID
+	if claimed.State != network.UPSInProgress || lock == "" {
+		t.Fatalf("after -claim the step is %s with Transaction UID %q", claimed.State, lock)
 	}
 	out, _ := run("-claim", "1.2.3.999")
 	if !strings.Contains(out, "N-ACTION Failure") {

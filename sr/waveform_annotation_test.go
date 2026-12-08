@@ -15,6 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/sr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -465,11 +466,7 @@ func TestWaveformAnnotationSRVerifies(t *testing.T) {
 		writeToFile(t, filepath.Join(keep, "waveform.dcm"), fx.waveform)
 	}
 
-	verifier := os.Getenv("GODICOM_DCIODVFY")
-	if verifier == "" {
-		verifier, _ = exec.LookPath("dciodvfy")
-	}
-	if verifier == "" {
+	if verifier, ok := outsidetools.FindDciodvfy(); !ok {
 		t.Log("dciodvfy is not installed, and GODICOM_DCIODVFY is not set")
 	} else {
 		out, _ := exec.Command(verifier, srPath).CombinedOutput()

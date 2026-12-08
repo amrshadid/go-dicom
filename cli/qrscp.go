@@ -17,6 +17,7 @@ type QRSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
 	allow     allowFlag
+	accept    acceptUnknownFlags
 	web       webServeFlags
 	aeTitle   string
 	port      int
@@ -36,6 +37,7 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
 	c.allow.add(fs)
+	c.accept.add(fs)
 	c.web.add(fs)
 	fs.StringVar(&c.aeTitle, "aet", "QRSCP", "AE title")
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
@@ -117,7 +119,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 
 	// The same store over HTTP, when asked. Started before the DIMSE side
 	// so that an address that cannot be listened on stops the command.
-	webURL := ""
+	webURL, wadoURL := "", ""
 	if c.web.address != "" {
 		address, token, err := c.web.resolve()
 		if err != nil {
@@ -129,14 +131,16 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		}
 		defer stopWeb()
 		webURL = url
+		wadoURL = strings.TrimSuffix(url, webPrefix) + wadoPath
 		if token != "" {
 			webURL += " (bearer token required)"
+			wadoURL += " (bearer token required)"
 		}
 	} else if c.web.token != "" {
 		return fmt.Errorf("-web-token was given without -web")
 	}
 
-	scp := network.NewSCP(network.SCPConfig{
+	cfg := network.SCPConfig{
 		TLS:              tlsCfg,
 		Events:           events,
 		OutboundTLS:      outboundTLS,
@@ -145,13 +149,14 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
 		Admit:            c.allow.admission(printRefusal),
-		// The archive's own matching: empty value and multiple value matching
-		// are agreed to when asked; relational queries are refused by it,
-		// so they are not.
+		// What the archive's matching and retrieval do, agreed to when
+		// asked: see dcmstore.QueryNegotiation and RetrieveNegotiation.
 		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
-			network.RetrieveExtendedNegotiation{}),
+			dcmstore.RetrieveNegotiation()),
 		MaxOperationsPerformed: c.maxOps,
-	})
+	}
+	c.accept.apply(&cfg)
+	scp := network.NewSCP(cfg)
 
 	handler := dcmstore.NewHandler(store)
 	handler.OnStored = func(ctx context.Context, inst *dcmstore.Instance) error {
@@ -186,11 +191,15 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	if allowed := c.allow.describe(); allowed != "" {
 		fmt.Printf("  Allow:     %s\n", allowed)
 	}
+	if accepted := c.accept.describe(); accepted != "" {
+		fmt.Printf("  Accept:    %s\n", accepted)
+	}
 	fmt.Printf("  Indexed:   %d instance(s) already present\n", store.Count())
 	fmt.Printf("  Services:  Verification, Storage, Query/Retrieve, Storage Commitment\n")
 	fmt.Printf("  SOP Classes: %d\n", len(abstractSyntaxes))
 	if webURL != "" {
 		fmt.Printf("  DICOMweb:  %s\n", webURL)
+		fmt.Printf("  WADO-URI:  %s\n", wadoURL)
 	}
 	fmt.Println("Listening for associations... (Ctrl+C to stop)")
 

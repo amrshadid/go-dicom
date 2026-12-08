@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // JPEG-LS below 8 bits, where the default thresholds of T.87 C.2.4.1.1 are
@@ -139,13 +140,7 @@ func charlsWithStatedThresholds(stream []byte, bits, near int) []byte {
 // libjpeg shares no code with CharLS or with this package. Skipped, saying so,
 // where pylibjpeg-libjpeg is not installed.
 func TestJPEGLSLowPrecisionIsReadByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import libjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg-libjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "libjpeg", "numpy")
 	dir := t.TempDir()
 	var args []string
 	for _, tc := range lowBitsCases() {

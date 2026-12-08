@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/compress/jpeg2000"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // plantedText is the text the tests hide in codestreams.
@@ -106,13 +107,7 @@ func j2kDataset(t *testing.T, syntax string, frame []byte) *dataset.Dataset {
 // its bytes, or skips the test where OpenJPEG is not installed.
 func opjDecode(t *testing.T, cs []byte) []byte {
 	t.Helper()
-	tool, err := exec.LookPath("opj_decompress")
-	if err != nil {
-		if os.Getenv("GODICOM_REQUIRE_INTEROP") != "" {
-			t.Fatalf("GODICOM_REQUIRE_INTEROP is set but opj_decompress is not available: %v", err)
-		}
-		t.Skipf("opj_decompress is not available: %v", err)
-	}
+	tool := outsidetools.OpenJPEG(t, "opj_decompress")
 	dir := t.TempDir()
 	in, out := filepath.Join(dir, "in.j2k"), filepath.Join(dir, "out.pgm")
 	if err := os.WriteFile(in, cs, 0o600); err != nil {

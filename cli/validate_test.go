@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -19,7 +20,7 @@ import (
 // attributes deleted and Bits Stored set to 99.
 func brokenCT(t *testing.T) string {
 	t.Helper()
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -80,7 +81,7 @@ func TestValidateReportsEachDefect(t *testing.T) {
 		}
 	}
 
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	out, err = captured(t, func() error {
 		return (&ValidateCommand{}).Execute([]string{filepath.Join(corpus, "CT_small.dcm")})
 	})
@@ -141,7 +142,7 @@ func TestValidateRefusesWhatItCannotCheck(t *testing.T) {
 // The deflated file is among them, and is read the same way: its values are in
 // the inflated data set, which the read counts without holding.
 func TestValidateFindsTheSameWithBulkDataLeftInTheFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

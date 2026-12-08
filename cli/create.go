@@ -7,28 +7,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/encapdoc"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
-	"github.com/amrshadid/go-dicom/uid"
 	"github.com/amrshadid/go-dicom/valuerep"
 )
 
 // CreateCommand makes a DICOM file from DICOM JSON, a picture or a PDF, or
 // one file for each object of an array of DICOM JSON.
 type CreateCommand struct {
-	from     string
-	syntax   string
-	template string
-	burnedIn string
-	title    string
-	bulkDir  string
-	help     bool
+	// Version is the version recorded as the software of a 3D model's equipment.
+	Version string
+
+	frameOfRef string
+	from       string
+	syntax     string
+	template   string
+	burnedIn   string
+	title      string
+	bulkDir    string
+	help       bool
 
 	waveform waveformOptions
 
@@ -93,12 +96,13 @@ func (cc *CreateCommand) Description() string {
 func (cc *CreateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&cc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&cc.help, "help", false, "Show help for this command")
-	fs.StringVar(&cc.from, "from", "", "What the source is: json, xml, picture or pdf (default: from its extension)")
+	fs.StringVar(&cc.from, "from", "", "What the source is: json, xml, picture, pdf, cda, stl, obj, mtl or waveform (default: from its extension; a CDA is always named)")
 	fs.StringVar(&cc.syntax, "syntax", "", "For json and xml: the transfer syntax its pixel data is in (default: Explicit VR Little Endian)")
 	fs.StringVar(&cc.template, "template", "", "A DICOM file whose patient and study the new instance joins")
 	fs.StringVar(&cc.bulkDir, "bulk-dir", "", "For json and xml: the directory a BulkDataURI may name a file in (default: the source's)")
 	fs.StringVar(&cc.burnedIn, "burned-in", "yes", "For pdf: whether the document names the patient, yes or no")
-	fs.StringVar(&cc.title, "title", "", "For pdf: Document Title (default: the file's name)")
+	fs.StringVar(&cc.title, "title", "", "For pdf, cda, stl, obj and mtl: Document Title (default: the file's name)")
+	fs.StringVar(&cc.frameOfRef, "frame-of-reference", "", "For stl and obj: the Frame of Reference UID the vertices are in (needed)")
 	fs.StringVar(&cc.waveform.iod, "iod", "", "For waveform: the Waveform Storage SOP class, by name or UID")
 	fs.Float64Var(&cc.waveform.frequency, "frequency", 0, "For waveform: the sampling frequency in Hz (default: from the CSV's time column)")
 	fs.StringVar(&cc.waveform.units, "units", "", "For waveform: the UCUM unit of the values, such as mV")
@@ -144,8 +148,12 @@ func (cc *CreateCommand) Execute(args []string) error {
 	if kind != "waveform" && cc.waveform != (waveformOptions{}) {
 		return fmt.Errorf("create: -iod, -frequency, -units, -interpretation and -sensitivity are for waveform")
 	}
-	if kind != "pdf" && (cc.title != "" || cc.burnedIn != "yes") {
-		return fmt.Errorf("create: -title and -burned-in are for pdf")
+	document, isDocument := documentKinds[kind]
+	if !isDocument && (cc.title != "" || cc.burnedIn != "yes") {
+		return fmt.Errorf("create: -title and -burned-in are for pdf, cda, stl, obj and mtl")
+	}
+	if kind != "stl" && kind != "obj" && cc.frameOfRef != "" {
+		return fmt.Errorf("create: -frame-of-reference is for stl and obj")
 	}
 
 	// The patient and study first: a refused value is reported before the
@@ -165,11 +173,11 @@ func (cc *CreateCommand) Execute(args []string) error {
 		all = []*created{made}
 	case "picture":
 		var made *created
-		made, err = createFromPicture(source)
+		made, err = createFromPicture(source, patient)
 		all = []*created{made}
-	case "pdf":
+	case "pdf", "cda", "stl", "obj", "mtl":
 		var made *created
-		made, err = createFromPDF(source, cc.title, cc.burnedIn)
+		made, err = createFromDocument(document, source, cc.title, cc.burnedIn, cc.frameOfRef, cc.Version, patient)
 		all = []*created{made}
 	case "waveform":
 		var made *created
@@ -249,13 +257,10 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 	// UTF-8 as this library read it, and is declared so. The flags' text is
 	// held as Go text for the writer to encode as -unencodable says, so it
 	// is not counted here.
-	needUTF8 := nonASCIIText(ds, false) || nonASCIIText(patient, true)
+	// A standalone data set already holds the patient's text, as Go text.
+	needUTF8 := nonASCIIText(ds, made.standalone) || nonASCIIText(patient, true)
 	for _, elem := range patient.GetAll() {
 		_ = ds.Add(cloneElement(elem))
-	}
-	if !isDataSetModel(kind) && kind != "waveform" {
-		// A waveform instance is made whole by dataset.NewWaveformInstance.
-		fillNewInstance(ds, made.modality)
 	}
 	if !ds.Contains(sopInstanceUIDTag) {
 		u, err := newInstanceUID(ds)
@@ -277,22 +282,24 @@ func finishInstance(made *created, kind, source string, patient *dataset.Dataset
 }
 
 // created is what a source made: the data set, the syntax it is written in,
-// and, for a picture or a PDF, the modality its series takes by default.
+// and what it is called in messages.
 type created struct {
-	ds       *dataset.Dataset
-	syntax   string
-	modality string
-	what     string
+	ds     *dataset.Dataset
+	syntax string
+	what   string
+	// standalone says the library made the identity of the instance
+	// (derive.NewStandalone), so finishInstance does not.
+	standalone bool
 }
 
 // sourceKind is -from, or the source's extension.
 func sourceKind(from, source string) (string, error) {
 	switch strings.ToLower(from) {
-	case "json", "xml", "picture", "pdf", "waveform":
+	case "json", "xml", "picture", "pdf", "cda", "stl", "obj", "mtl", "waveform":
 		return strings.ToLower(from), nil
 	case "":
 	default:
-		return "", fmt.Errorf("-from %q: the sources are json, xml, picture, pdf and waveform", from)
+		return "", fmt.Errorf("-from %q: the sources are json, xml, picture, pdf, cda, stl, obj, mtl and waveform", from)
 	}
 	switch strings.ToLower(filepath.Ext(source)) {
 	case ".json":
@@ -303,10 +310,21 @@ func sourceKind(from, source string) (string, error) {
 		return "picture", nil
 	case ".pdf":
 		return "pdf", nil
+	case ".stl":
+		return "stl", nil
+	case ".obj":
+		return "obj", nil
+	case ".mtl":
+		return "mtl", nil
 	case ".csv":
 		return "waveform", nil
 	}
-	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, xml, picture, pdf or waveform", source)
+	return "", fmt.Errorf("%s: the extension does not say what it is; give -from json, xml, picture, pdf, cda, stl, obj, mtl or waveform", source)
+}
+
+// documentKinds are the sources that make an encapsulated document.
+var documentKinds = map[string]encapdoc.Kind{
+	"pdf": encapdoc.PDF, "cda": encapdoc.CDA, "stl": encapdoc.STL, "obj": encapdoc.OBJ, "mtl": encapdoc.MTL,
 }
 
 // isDataSetModel reports whether a source is a whole data set, DICOM JSON or
@@ -368,57 +386,7 @@ func (cc *CreateCommand) patientAndStudy() (*dataset.Dataset, error) {
 // cloneElement copies an element, items and all, so the template's data set
 // is not shared with the new one.
 func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
-	t, _ := elem.Tag()
-	holder := dataset.NewDataset()
-	_ = holder.Add(elem)
-	copied, _ := holder.Clone().Get(t)
-	return copied
-}
-
-// fillNewInstance gives a picture or a PDF what its IOD requires that the
-// source cannot say: a study when none was given, a new series and instance,
-// the dates of its making, and the Type 2 attributes of the Patient and
-// General Study modules, present and empty when nothing gave them a value
-// (PS3.3 C.7.1.1, C.7.2.1, C.7.3.1, C.12.1).
-func fillNewInstance(ds *dataset.Dataset, modality string) {
-	now := time.Now()
-	date, clock := now.Format("20060102"), now.Format("150405")
-	newStudy := !ds.Contains(tag.New(0x0020, 0x000D))
-	if newStudy {
-		setText(ds, tag.New(0x0020, 0x000D), dataelem.UI, uid.Generate())
-		if !ds.Contains(tag.New(0x0008, 0x0020)) {
-			setText(ds, tag.New(0x0008, 0x0020), dataelem.DA, date)
-		}
-		if !ds.Contains(tag.New(0x0008, 0x0030)) {
-			setText(ds, tag.New(0x0008, 0x0030), dataelem.TM, clock)
-		}
-	}
-	setText(ds, tag.New(0x0020, 0x000E), dataelem.UI, uid.Generate())
-	setText(ds, sopInstanceUIDTag, dataelem.UI, uid.Generate())
-	if !ds.Contains(tag.New(0x0008, 0x0060)) {
-		setText(ds, tag.New(0x0008, 0x0060), dataelem.CS, modality)
-	}
-	setText(ds, tag.New(0x0008, 0x0012), dataelem.DA, date) // Instance Creation Date
-	setText(ds, tag.New(0x0008, 0x0013), dataelem.TM, clock)
-	setText(ds, tag.New(0x0008, 0x0023), dataelem.DA, date) // Content Date
-	setText(ds, tag.New(0x0008, 0x0033), dataelem.TM, clock)
-	for _, empty := range []struct {
-		t  tag.Tag
-		vr dataelem.VR
-	}{
-		{tag.New(0x0010, 0x0010), dataelem.PN}, {tag.New(0x0010, 0x0020), dataelem.LO},
-		{tag.New(0x0010, 0x0030), dataelem.DA}, {tag.New(0x0010, 0x0040), dataelem.CS},
-		{tag.New(0x0008, 0x0020), dataelem.DA}, {tag.New(0x0008, 0x0030), dataelem.TM},
-		{tag.New(0x0008, 0x0090), dataelem.PN}, {tag.New(0x0020, 0x0010), dataelem.SH},
-		{tag.New(0x0008, 0x0050), dataelem.SH},
-	} {
-		if !ds.Contains(empty.t) {
-			_ = ds.Add(dataelem.NewDataElement(empty.t, empty.vr, []byte{}))
-		}
-	}
-	// SC Equipment, Conversion Type (0008,0064), Type 1 in both IODs: made
-	// on a workstation (PS3.3 C.8.6.1).
-	setText(ds, tag.New(0x0008, 0x0064), dataelem.CS, "WSD")
+	return dataset.CloneElement(elem)
 }
 
 // setText sets a text attribute padded to an even length, a UID with a NUL
@@ -471,10 +439,8 @@ func nonASCIIText(ds *dataset.Dataset, onlyBytes bool) bool {
 		if !ok || !dataelem.IsCharacterSetVR(elem.GetVR()) {
 			continue
 		}
-		for _, b := range raw {
-			if b > 0x7F {
-				return true
-			}
+		if !charset.IsASCII(raw) {
+			return true
 		}
 	}
 	return false
@@ -524,6 +490,18 @@ SOURCES:
             8-bit JPEG fits that syntax, and a progressive one is refused.
   pdf       An Encapsulated PDF (PS3.3 A.45.1), the document's bytes as they
             are, its length in Encapsulated Document Length.
+  cda       An Encapsulated CDA (A.45.2): well-formed XML whose root is
+            ClinicalDocument in urn:hl7-org:v3. Always named with -from, since
+            .xml is a Native DICOM Model. The document's id, root^extension,
+            is the HL7 Instance Identifier.
+  stl       An Encapsulated STL (A.85.1): a binary STL. An ASCII STL is
+            refused; the IOD holds binary. It needs -frame-of-reference.
+  obj       An Encapsulated OBJ (A.85.2): an ASCII OBJ, in the Frame of
+            Reference -frame-of-reference names. Its MTL and textures are
+            instances of their own.
+  mtl       An Encapsulated MTL (A.85.3): the material library of an OBJ.
+            A 3D model is units of millimeters, Modality M3D, made by
+            go-dicom create; 'go-dicom extract' writes the document back.
   waveform  A Waveform Storage instance (PS3.3 A.34) of one multiplex group,
             from a CSV of physical values: a header of channel labels, with
             an optional first column named time or time_s, then a row for
@@ -538,7 +516,7 @@ SOURCES:
             99GODICOM, since a CSV has no coded source.
 
 OPTIONS:
-  -from json|xml|picture|pdf
+  -from json|xml|picture|pdf|cda|stl|obj|mtl|waveform
                            What the source is, when the extension does not say.
   -template <file.dcm>     Join the patient and study of this file: its
                            Patient module (group 0010) and its General Study
@@ -547,9 +525,13 @@ OPTIONS:
                            data.
   -bulk-dir <dir>          For json and xml: the directory a BulkDataURI may
                            name a file in (default: the source's directory).
-  -title <text>            For pdf: Document Title (default: the file's name).
-  -burned-in yes|no        For pdf: whether the document identifies the patient
-                           (Burned In Annotation, Type 1; default yes).
+  -title <text>            For pdf, cda, stl, obj and mtl: Document Title
+                           (default: the file's name).
+  -burned-in yes|no        For those: whether the document identifies the
+                           patient (Burned In Annotation, Type 1; default yes).
+  -frame-of-reference <uid>
+                           For stl and obj: the Frame of Reference UID of the
+                           vertices. There is no default; one is not made up.
   -unencodable upgrade|replace|fail
                            Flag text outside ASCII when nothing declares a
                            Specific Character Set: upgrade (the default)

@@ -1,0 +1,4 @@
+burned-in: create: <dir>/b.pdf: -burned-in "MAYBE": yes or no
+not-a-pdf: create: <dir>/note.pdf: not a PDF: it does not begin with %PDF-
+not-a-picture: create: <dir>/x.bin: neither a PNG nor a JPEG
+transparent: create: <dir>/clear.png: it has transparent pixels, and DICOM has no transparency; flatten it first

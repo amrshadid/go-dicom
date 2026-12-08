@@ -3,6 +3,7 @@ package dcmstore_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/dicomweb"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -322,5 +326,106 @@ func TestWebStoreReachesTheStore(t *testing.T) {
 	}
 	if store.Count() != 2 {
 		t.Errorf("the store holds %d instances after a refusal", store.Count())
+	}
+}
+
+// A store keeps a STOW part from its bytes as they arrive.
+var _ dicomweb.StreamBackend = (*dcmstore.Store)(nil)
+
+// TestWebStoreKeepsTheBytesSent: files from pydicom's corpus stored over
+// STOW-RS are kept byte for byte, as they were sent, and found by a search;
+// what was read and written again could differ from what was sent.
+func TestWebStoreKeepsTheBytesSent(t *testing.T) {
+	dir := outsidetools.PydicomData(t)
+	store, err := dcmstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webClient(t, store)
+	ctx := context.Background()
+	for _, name := range []string{"CT_small.dcm", "MR_small_bigendian.dcm", "JPEG2000.dcm", "image_dfl.dcm"} {
+		sent, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.Store(ctx, "", sent)
+		if err != nil || len(result.Stored) != 1 {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+		uid := result.Stored[0].SOPInstanceUID
+		file, err := store.Open(ctx, uid)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		kept, err := io.ReadAll(file)
+		_ = file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(kept, sent) {
+			t.Errorf("%s: %d bytes kept, not the %d sent", name, len(kept), len(sent))
+		}
+		found, err := client.SearchForInstances(ctx, "", "", dicomweb.Query{Match: map[string]string{"SOPInstanceUID": uid}})
+		if err != nil || len(found) != 1 {
+			t.Errorf("%s: searching for it found %d, %v", name, len(found), err)
+		}
+	}
+}
+
+// TestWebStoreMetadataAndBulkData: an instance sent as metadata and a JPEG
+// (PS3.18 10.5.1.4) is filed by the store as the server assembled it, in
+// JPEG Baseline with the frame as it came, and decodes.
+func TestWebStoreMetadataAndBulkData(t *testing.T) {
+	store, err := dcmstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webClient(t, store)
+	ctx := context.Background()
+	gray := make([]byte, 32*24)
+	for i := range gray {
+		gray[i] = byte(i)
+	}
+	frame, err := compress.EncodeJPEGBaseline(gray, 32, 24, 1, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := dataset.NewDataset()
+	for _, e := range []struct {
+		at    tag.Tag
+		value string
+	}{
+		{tag.New(0x0008, 0x0016), "1.2.840.10008.5.1.4.1.1.7"},
+		{tag.New(0x0008, 0x0018), "1.2.3.4.5"},
+		{tag.New(0x0020, 0x000D), "1.2.3.4"},
+		{tag.New(0x0020, 0x000E), "1.2.3.4.1"},
+	} {
+		if err := metadata.Add(dataelem.NewDataElement(e.at, dataelem.UI, e.value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pixels := dataelem.NewDataElement(tag.New(0x7FE0, 0x0010), dataelem.OB, []byte{})
+	pixels.BulkDataURI = "bulk/frame"
+	if err := metadata.Add(pixels); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.StoreMetadata(ctx, "", dicomweb.MetadataInstance{Metadata: metadata,
+		Bulk: []dicomweb.BulkPart{{URI: "bulk/frame", MediaType: "image/jpeg", Data: frame}}})
+	if err != nil || len(result.Stored) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	inst, ok := store.Instance("1.2.3.4.5")
+	if !ok {
+		t.Fatal("the instance was not filed")
+	}
+	kept, err := store.Load(ctx, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.TransferSyntaxUID() != compress.JPEGBaseline {
+		t.Errorf("filed in %s", kept.TransferSyntaxUID())
+	}
+	if _, err := kept.PixelArray(); err != nil {
+		t.Errorf("the frame filed does not decode: %v", err)
 	}
 }

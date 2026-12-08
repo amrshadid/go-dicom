@@ -69,6 +69,26 @@ C-MOVE completed: 1 instance(s) moved to DEST
 
 At `SERIES` level give both `-study` and `-series`.
 
+### Another model
+
+```bash
+go-dicom movescu -aec QRSCP -dest DEST -model hanging-protocol -instance 1.2.3.4 pacs:11112
+go-dicom movescu -aec QRSCP -dest DEST -model composite-instance-root -instance 1.2.3.5 -frames 2,5 pacs:11112
+```
+
+`-model`, `-instance` and `-frames` are those of
+[getscu](getscu.md#another-model-or-some-frames), for the models with a
+C-MOVE: all of getscu's but `without-bulk-data`, which has C-GET alone.
+
+### The Classic or Enhanced view
+
+```bash
+go-dicom movescu -aec QRSCP -dest DEST -view classic -study 1.2.3.4 pacs:11112
+```
+
+`-view` is that of [findscu](findscu.md#the-classic-or-enhanced-view)
+(PS3.4 C.4.2.2.2.2). The destination must accept the classes the view sends.
+
 ### A query that matches nothing
 
 ```
@@ -94,6 +114,8 @@ A801 is "Move Destination unknown" (PS3.4 C.4.2.1.5).
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - `-dest` is required (`Error: -dest (move destination AE title) is required`).
 - Exit status is 0 when the SCP reports Success, 1 on a failure status or a
   failed association. A study UID that matches nothing also ends in

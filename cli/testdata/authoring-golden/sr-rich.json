@@ -1,0 +1,374 @@
+{
+  "schemaVersion": 1,
+  "file": "<file>",
+  "document": {
+    "sopClassUID": "1.2.840.10008.5.1.4.1.1.88.34",
+    "sopClassName": "Comprehensive 3D SR",
+    "patientName": "Rich^SR",
+    "completionFlag": "COMPLETE",
+    "contentItems": 15
+  },
+  "content": {
+    "position": "1",
+    "valueType": "CONTAINER",
+    "conceptName": {
+      "value": "C1",
+      "scheme": "99TEST",
+      "meaning": "Rich report"
+    },
+    "continuityOfContent": "SEPARATE",
+    "children": [
+      {
+        "position": "1.1",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "POINT region"
+        },
+        "spatialCoordinates": {
+          "graphicType": "POINT",
+          "points": [
+            [
+              10.5,
+              20.25
+            ]
+          ]
+        }
+      },
+      {
+        "position": "1.2",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "MULTIPOINT region"
+        },
+        "spatialCoordinates": {
+          "graphicType": "MULTIPOINT",
+          "points": [
+            [
+              1,
+              2
+            ],
+            [
+              3,
+              4
+            ],
+            [
+              5,
+              6
+            ]
+          ]
+        }
+      },
+      {
+        "position": "1.3",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "POLYLINE region"
+        },
+        "spatialCoordinates": {
+          "graphicType": "POLYLINE",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              10,
+              0
+            ],
+            [
+              10,
+              10
+            ],
+            [
+              0,
+              0
+            ]
+          ],
+          "pixelOriginInterpretation": "FRAME"
+        }
+      },
+      {
+        "position": "1.4",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "CIRCLE region"
+        },
+        "spatialCoordinates": {
+          "graphicType": "CIRCLE",
+          "points": [
+            [
+              50,
+              50
+            ],
+            [
+              50,
+              70
+            ]
+          ],
+          "pixelOriginInterpretation": "VOLUME"
+        }
+      },
+      {
+        "position": "1.5",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "ELLIPSE region"
+        },
+        "spatialCoordinates": {
+          "graphicType": "ELLIPSE",
+          "points": [
+            [
+              5,
+              10
+            ],
+            [
+              25,
+              10
+            ],
+            [
+              15,
+              5
+            ],
+            [
+              15,
+              15
+            ]
+          ]
+        }
+      },
+      {
+        "position": "1.6",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD3D",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "POINT volume"
+        },
+        "spatialCoordinates": {
+          "graphicType": "POINT",
+          "points": [
+            [
+              -12.5,
+              33.25,
+              4
+            ]
+          ],
+          "frameOfReferenceUID": "1.2.3.4.5.6.7"
+        }
+      },
+      {
+        "position": "1.7",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD3D",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "POLYGON volume"
+        },
+        "spatialCoordinates": {
+          "graphicType": "POLYGON",
+          "points": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              10,
+              0,
+              0
+            ],
+            [
+              10,
+              10,
+              0
+            ],
+            [
+              0,
+              10,
+              0
+            ]
+          ],
+          "frameOfReferenceUID": "1.2.3.4.5.6.7"
+        }
+      },
+      {
+        "position": "1.8",
+        "relationship": "INFERRED FROM",
+        "valueType": "SCOORD3D",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "ELLIPSOID volume"
+        },
+        "spatialCoordinates": {
+          "graphicType": "ELLIPSOID",
+          "points": [
+            [
+              -5,
+              0,
+              0
+            ],
+            [
+              5,
+              0,
+              0
+            ],
+            [
+              0,
+              -3,
+              0
+            ],
+            [
+              0,
+              3,
+              0
+            ],
+            [
+              0,
+              0,
+              -2
+            ],
+            [
+              0,
+              0,
+              2
+            ]
+          ],
+          "frameOfReferenceUID": "1.2.3.4.5.6.7"
+        }
+      },
+      {
+        "position": "1.9",
+        "relationship": "INFERRED FROM",
+        "valueType": "TCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "POINT time"
+        },
+        "temporalCoordinates": {
+          "rangeType": "POINT",
+          "samplePositions": [
+            42
+          ]
+        }
+      },
+      {
+        "position": "1.10",
+        "relationship": "INFERRED FROM",
+        "valueType": "TCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "SEGMENT time"
+        },
+        "temporalCoordinates": {
+          "rangeType": "SEGMENT",
+          "timeOffsets": [
+            "0.5",
+            "1.75"
+          ]
+        }
+      },
+      {
+        "position": "1.11",
+        "relationship": "INFERRED FROM",
+        "valueType": "TCOORD",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "MULTISEGMENT time"
+        },
+        "temporalCoordinates": {
+          "rangeType": "MULTISEGMENT",
+          "dateTimes": [
+            "20240102030405.5",
+            "20240102030406"
+          ]
+        }
+      },
+      {
+        "position": "1.12",
+        "relationship": "SELECTED FROM",
+        "valueType": "IMAGE",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "Illustration"
+        },
+        "reference": {
+          "sopClassUID": "1.2.840.10008.5.1.4.1.1.4.1",
+          "sopClassName": "Enhanced MR Image",
+          "sopInstanceUID": "1.2.3.9.1",
+          "frames": [
+            2,
+            7
+          ],
+          "segments": [
+            3
+          ],
+          "presentationState": {
+            "sopClassUID": "1.2.840.10008.5.1.4.1.1.11.1",
+            "sopClassName": "Grayscale Softcopy Presentation State",
+            "sopInstanceUID": "1.2.3.9.2"
+          },
+          "realWorldValueMappings": [
+            {
+              "sopClassUID": "1.2.840.10008.5.1.4.1.1.67",
+              "sopClassName": "Real World Value Mapping",
+              "sopInstanceUID": "1.2.3.9.3"
+            }
+          ]
+        }
+      },
+      {
+        "position": "1.13",
+        "relationship": "CONTAINS",
+        "valueType": "IMAGE",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "Plain image"
+        },
+        "reference": {
+          "sopClassUID": "1.2.840.10008.5.1.4.1.1.2",
+          "sopClassName": "CT Image",
+          "sopInstanceUID": "1.2.3.9.4"
+        }
+      },
+      {
+        "position": "1.14",
+        "relationship": "CONTAINS",
+        "valueType": "COMPOSITE",
+        "conceptName": {
+          "value": "C1",
+          "scheme": "99TEST",
+          "meaning": "Composite"
+        },
+        "reference": {
+          "sopClassUID": "1.2.840.10008.5.1.4.1.1.481.3",
+          "sopClassName": "RT Structure Set",
+          "sopInstanceUID": "1.2.3.9.5"
+        }
+      }
+    ]
+  },
+  "warnings": []
+}

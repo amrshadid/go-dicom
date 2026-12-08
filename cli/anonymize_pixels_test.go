@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -164,7 +165,7 @@ func pixelsOf(t *testing.T, ds *dataset.Dataset) []byte {
 // is native, the region is black, and every other pixel is what the
 // compressed image decodes to.
 func TestAnonymizeRedactsACompressedImage(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "file": "<file>",
+  "document": {
+    "sopClassUID": "1.2.840.10008.5.1.4.1.1.88.11",
+    "sopClassName": "Basic Text SR",
+    "patientName": "Last Name^First Name",
+    "completionFlag": "PARTIAL",
+    "verificationFlag": "UNVERIFIED",
+    "contentDate": "20050530",
+    "contentTime": "160527",
+    "contentItems": 9
+  },
+  "content": {
+    "position": "1",
+    "valueType": "CONTAINER",
+    "conceptName": {
+      "value": "IHE.01",
+      "scheme": "99_OFFIS_DCMTK",
+      "meaning": "Document Title"
+    },
+    "continuityOfContent": "SEPARATE",
+    "children": [
+      {
+        "position": "1.1",
+        "relationship": "HAS OBS CONTEXT",
+        "valueType": "CODE",
+        "conceptName": {
+          "value": "IHE.02",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Observation Context Mode"
+        },
+        "code": {
+          "value": "IHE.03",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "DIRECT"
+        }
+      },
+      {
+        "position": "1.2",
+        "relationship": "HAS OBS CONTEXT",
+        "valueType": "PNAME",
+        "conceptName": {
+          "value": "IHE.04",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Recording Observer's Name"
+        },
+        "personName": "Enter text"
+      },
+      {
+        "position": "1.3",
+        "relationship": "HAS OBS CONTEXT",
+        "valueType": "TEXT",
+        "conceptName": {
+          "value": "IHE.05",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Recording Observer's Organization Name"
+        },
+        "text": "Enter text"
+      },
+      {
+        "position": "1.4",
+        "relationship": "HAS OBS CONTEXT",
+        "valueType": "CODE",
+        "conceptName": {
+          "value": "IHE.06",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Observation Context Mode"
+        },
+        "code": {
+          "value": "IHE.07",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "PATIENT"
+        }
+      },
+      {
+        "position": "1.5",
+        "relationship": "CONTAINS",
+        "valueType": "CONTAINER",
+        "conceptName": {
+          "value": "IHE.08",
+          "scheme": "99_OFFIS_DCMTK",
+          "meaning": "Section Heading"
+        },
+        "continuityOfContent": "SEPARATE",
+        "children": [
+          {
+            "position": "1.5.1",
+            "relationship": "CONTAINS",
+            "valueType": "TEXT",
+            "conceptName": {
+              "value": "IHE.09",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Report Text"
+            },
+            "text": "Enter text",
+            "children": [
+              {
+                "position": "1.5.1.1",
+                "relationship": "INFERRED FROM",
+                "valueType": "IMAGE",
+                "conceptName": {
+                  "value": "IHE.10",
+                  "scheme": "99_OFFIS_DCMTK",
+                  "meaning": "Image Reference"
+                },
+                "reference": {
+                  "sopClassUID": "0",
+                  "sopInstanceUID": "0"
+                }
+              }
+            ]
+          },
+          {
+            "position": "1.5.2",
+            "relationship": "CONTAINS",
+            "valueType": "IMAGE",
+            "conceptName": {
+              "value": "IHE.10",
+              "scheme": "99_OFFIS_DCMTK",
+              "meaning": "Image Reference"
+            },
+            "reference": {
+              "sopClassUID": "0",
+              "sopInstanceUID": "0"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "warnings": []
+}

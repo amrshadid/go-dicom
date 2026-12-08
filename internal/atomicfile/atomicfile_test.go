@@ -174,3 +174,31 @@ func TestARenameThatFailsRemovesTheTemporaryFile(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// TestRenameOntoPutsTheFileWhereItIsToldLate: a file made for one name is
+// renamed onto another, in a directory below, and nothing is left beside the
+// name it was made for.
+func TestRenameOntoPutsTheFileWhereItIsToldLate(t *testing.T) {
+	dir := t.TempDir()
+	f, err := Create(filepath.Join(dir, "spool"), ".spool.*.tmp", 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("late"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "a", "out")
+	if err := f.RenameOnto(target); err != nil {
+		t.Fatal(err)
+	}
+	f.Abort()
+	if got := content(t, target); got != "late" {
+		t.Errorf("the file holds %q", got)
+	}
+	if left := leftovers(t, dir, "a"); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

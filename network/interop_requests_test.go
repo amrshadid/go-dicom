@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -138,10 +139,7 @@ if "Status" not in status or status.Status != 0x0000:
 // implementation class UID and version name announces them; dcmtk's echoscu
 // prints what the A-ASSOCIATE-AC carried.
 func TestOwnImplementationIdentityAgainstEchoscu(t *testing.T) {
-	echoscu, err := exec.LookPath("echoscu")
-	if err != nil {
-		t.Skip("echoscu (dcmtk) is not installed")
-	}
+	echoscu := outsidetools.Dcmtk(t, "echoscu")
 	const classUID, version = "1.2.826.0.1.3680043.10.511.99", "TESTAPP-2.0"
 	scp := network.NewSCP(network.SCPConfig{AETitle: "GO_ECHO", Port: freePort(t), BindAddress: "127.0.0.1",
 		Network: network.NetworkConfig{ImplementationClassUID: classUID, ImplementationVersionName: version}})

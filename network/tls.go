@@ -34,12 +34,29 @@ type TLSConfig struct {
 	// MinVersion is the minimum TLS version (default: TLS 1.2).
 	MinVersion uint16
 
+	// Profile is the Secure Transport Connection Profile of PS3.15 Annex B
+	// the connection keeps: TLSProfileBCP195RFC8996 (B.12) or
+	// TLSProfileModifiedBCP195RFC8996 (B.13). Empty keeps the default: TLS
+	// 1.2 or later with crypto/tls's cipher suites. A profile raises
+	// MinVersion below TLS 1.2 to it.
+	Profile TLSProfile
+
 	// Config allows providing a custom *tls.Config directly. If set, it is
 	// used as it is and every other field here is ignored: CertFile,
-	// KeyFile, CAFile, InsecureSkipVerify, ServerName and MinVersion. Set
-	// those on the *tls.Config itself.
+	// KeyFile, CAFile, InsecureSkipVerify, ServerName, MinVersion and
+	// Profile. Set those on the *tls.Config itself.
 	Config *tls.Config
 }
+
+// ServerConfig is the *tls.Config of the server side of a connection, as
+// ListenTLS uses it: the certificate, the client CAs, MinVersion and the
+// Profile. A server of another protocol on the same settings, such as the
+// HTTPS of DICOMweb, takes it so both keep the same rules. With Config set
+// it is Config.
+func (t *TLSConfig) ServerConfig() (*tls.Config, error) { return t.buildTLSConfig(true) }
+
+// ClientConfig is the *tls.Config of the client side, as DialTLS uses it.
+func (t *TLSConfig) ClientConfig() (*tls.Config, error) { return t.buildTLSConfig(false) }
 
 // buildTLSConfig creates a *tls.Config from TLSConfig settings, for the server
 // side of a connection or the client side.
@@ -60,6 +77,9 @@ func (t *TLSConfig) buildTLSConfig(server bool) (*tls.Config, error) {
 	if tlsConfig.MinVersion == 0 {
 		tlsConfig.MinVersion = tls.VersionTLS12
 	}
+	if err := t.Profile.apply(tlsConfig); err != nil {
+		return nil, err
+	}
 
 	// Half a key pair was ignored, and the side it was meant for ran with no
 	// certificate at all.
@@ -70,6 +90,9 @@ func (t *TLSConfig) buildTLSConfig(server bool) (*tls.Config, error) {
 		cert, err := tls.LoadX509KeyPair(t.CertFile, t.KeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load TLS certificate: %w", err)
+		}
+		if err := t.Profile.checkCertificate(cert.Leaf); err != nil {
+			return nil, fmt.Errorf("tls: %s: %w", t.CertFile, err)
 		}
 		tlsConfig.Certificates = []tls.Certificate{cert}
 	}

@@ -241,6 +241,19 @@ func NegotiatePresentationContexts(
 	supportedAbstractSyntaxes map[string]bool,
 	supportedTransferSyntaxes map[string]bool,
 ) []PresentationContextResultItem {
+	return negotiateContexts(requested, supportedAbstractSyntaxes, supportedTransferSyntaxes, nil)
+}
+
+// negotiateContexts is NegotiatePresentationContexts with acceptSyntax, which,
+// when not nil, is asked about the proposed transfer syntaxes once none of
+// them is in supportedTransferSyntaxes: a syntax the SCP holds is chosen
+// before one the function allows.
+func negotiateContexts(
+	requested []PresentationContextItem,
+	supportedAbstractSyntaxes map[string]bool,
+	supportedTransferSyntaxes map[string]bool,
+	acceptSyntax func(abstractSyntax, transferSyntax string) bool,
+) []PresentationContextResultItem {
 	results := make([]PresentationContextResultItem, 0, len(requested))
 
 	for _, req := range requested {
@@ -273,6 +286,17 @@ func NegotiatePresentationContexts(
 				result.TransferSyntax = ts
 				found = true
 				break
+			}
+		}
+
+		if !found && acceptSyntax != nil {
+			for _, ts := range req.TransferSyntaxes {
+				if acceptSyntax(req.AbstractSyntax, ts) {
+					result.Result = PCResultAcceptance
+					result.TransferSyntax = ts
+					found = true
+					break
+				}
 			}
 		}
 

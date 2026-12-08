@@ -281,8 +281,149 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the file reader and writer both ask it. `dataset.SourceEncoding` has
   `Encoding`, the uncompressed syntax whose encoding the data set was read
   in.
+- **Segmentation (`seg`).** Every kind of Segmentation is read (BINARY,
+  FRACTIONAL, LABELMAP), and written from planes that name their source
+  frames, from single-frame or enhanced sources, or from planes with a
+  geometry of their own. `seg.FromVolume` and `MaskVolume` write on the stack
+  order of `volume.Assemble`, tilted CT and unevenly spaced series included.
+  Checked against highdicom (bit for bit), dcmqi, dciodvfy and a
+  patient-space script. `seg.ReadSurfaces` reads Surface Segmentation
+  (read-only). CLI: `seg info`, `seg export` (masks, NIfTI-1) and
+  `seg create` (from a NIfTI-1 mask on the series' grid).
+- **Parametric Map (`pmap`).** Reader and writer; float and double float
+  pixel data and the Real World Value Mapping macro are read and written in
+  one place in `dataset`.
+- **RT Structure Set (`rtstruct`).** Reader, rasterizer (to a mask on a
+  volume, with the reason for every contour left out) and writer from masks;
+  the `rtstruct` command. 28 public structure sets give the names and counts
+  pydicom and dicompyler-core give; masks agree with rt-utils (Dice
+  0.95-0.99, center-in-contour convention, documented).
+- **Measurement reports (`sr/tid1500`).** TID 1500 Imaging Measurement
+  Report built from planar (TID 1410), volumetric (TID 1411) and image-level
+  groups and read back; `Report.Check` names the template row of each
+  condition. Read by highdicom, dcmqi, dsrdump and dciodvfy, and reads the
+  reports highdicom and dcmqi write. `sr.SetEvidence`, `sr.ReadEvidence`,
+  `sr.SetContentTemplate`.
+- **SR (`sr`).** Typed SCOORD, SCOORD3D and TCOORD values and the frames,
+  segments, presentation state, value mappings and channels of a reference,
+  read leniently with their issues and written strictly. `Validate` checks a
+  content tree against the relationship constraints of its IOD, generated
+  from PS3.3 A.35 (Rendition Selection Document included). Key Object
+  Selection writer and IHE IOCM rejection notes, with the evidence built
+  from the references. `sr.RenderText` and `sr.RenderHTML` write a content
+  tree for a person to read (escaped, no I/O beyond the writer), checked
+  against dsr2html.
+- **Presentation states (`pstate`).** Grayscale, Color and Pseudo-Color
+  Softcopy Presentation States are written; those and Blending, XA/XRF and
+  Variable Modality LUT states are read; `pstate.Render` applies a state to
+  a frame (LUTs, shutters, displayed area, rotation and flip, annotations),
+  equal to DCMTK's dcmp2pgm where it applies the same steps.
+- **Read-only objects.** Package `registration` (Spatial Registration,
+  Deformable Spatial Registration, Spatial Fiducials) and package
+  `tractography` (Tractography Results), checked against pydicom.
+- **Secondary Capture (`capture`)** writers for one frame and several, JPEG
+  pass-through, and a reader. **Encapsulated documents (`encapdoc`)**: PDF,
+  CDA, STL, OBJ and MTL written and extracted byte for byte; `create` makes
+  each and `extract` writes the document back.
+- **Derived objects.** Package `derive`: one place that makes the identity
+  of a derived object (`derive.New`) or of one with no source
+  (`derive.NewStandalone`). `uid.GenerateUnder` makes a UID under a root
+  the caller owns. `dataset.PackBits` and `UnpackFrameBits`;
+  `dataset.CodeOf`, the inverse of `CodeItem`; `dataset.Floats` and `Ints`;
+  `values.DecodeNumbers`, the one decoder of the numbers of an element;
+  `volume.PlaneOf`; `validate.ModuleAttributes`; `multiframe.ExtractFrames`
+  and `FrameRangeOf`.
+- **Network.** User Identity negotiation verified and answered by an SCP
+  (`UsernamePasswordVerifier`, `JWTIdentity` and the other constructors,
+  `VerifiedIdentity`), the credential kept out of events. Instance
+  Availability Notification SCU and SCP (`SCU.NotifyInstanceAvailability`,
+  `InstanceAvailabilityReceiver`) and the `ianscu` command.
+  `CommitmentWaiter` waits for a storage commitment result on either
+  association; `commitscu -port`. `ContextsForFiles` proposes exactly what a
+  set of files needs. C-STORE can accept unknown SOP classes and transfer
+  syntaxes (`storescp -accept-unknown-classes`, `-accept-unknown-syntaxes`).
+  UPS: C-FIND on Pull, Watch and Query (PS3.4 CC.2.8), memory and file UPS
+  stores (`UPSMemoryStore`, `UPSFileStore`).
+- **Query/Retrieve.** `matching.Plan`, `QueryModel`, `ModelOf` and
+  `ResponseFrom`: relational queries and retrieval, fuzzy person names,
+  timezone adjustment and multiple value matching when negotiated, applied
+  in `dcmstore` and DICOMweb searches. The non-patient models (Composite
+  Instance Root at IMAGE and FRAME level, Without Bulk Data;
+  `network.NonPatientStorageSOPClasses`) in `dcmstore`, and `-model` on
+  `findscu`, `movescu` and `getscu`. `dcmstore` keeps each C-STORE as it was
+  received and retrieves the stored bytes.
+- **DICOMweb.** The Non-Patient Instance service; `application/dicom+xml`
+  for search, metadata, store and NPI; Accept headers ranked by q (q=0
+  excluded), each instance sent in the first form it fits.
+- **DICOMweb STOW-RS streaming and metadata.** `dicomweb.StreamBackend`,
+  `WithMaxHeaderBytes` and `DefaultMaxHeaderBytes`: over a streaming backend
+  each STOW-RS part is read only as far as its identifying UIDs, refused
+  there if it belongs to another study (A900H), and handed on byte for byte
+  as it arrives; `dcmstore.Store.PutStream` spools it to disk. STOW-RS with
+  metadata and separate bulk data (PS3.18 10.5.1.4), JSON or XML, server and
+  client (`Client.StoreMetadata`, `MetadataInstance`, `BulkPart`): compressed
+  frames kept as they came, a missing Image Pixel Description read from the
+  first frame, PNG and GIF made native pixels, C000H for missing or
+  mismatched bulk data. What the server coerces or corrects is kept in an
+  Original Attributes Sequence item (PS3.3 C.12.1.1.9); pixel data in a lossy
+  syntax gets Lossy Image Compression 01 and its method. Checked against
+  dcm4che `stowrs`.
+- `uid.TransferSyntaxFacts.LossyMethod`, the Lossy Image Compression Method
+  of PS3.3 C.7.6.1.1.5.1 for every syntax that may be lossy, from one table;
+  `compress.DescribeFrame` and `FrameDescription`; `jpeg2000.Codestream`
+  `Part2`, `HighThroughput`, `Irreversible` and `jpeg2000.BareCodestream`;
+  `capture.SamplesOfImages`.
+- Streaming twins of the buffered DICOMweb client calls:
+  `RetrieveMetadataEach`, `RetrieveFramesStream`, `RetrieveBulkDataStream`,
+  `RetrieveRenderedStream` and `StoreDatasetsStream`.
+- **WADO-URI** (PS3.18 9), server and client (`ParseWADOURI`,
+  `WADOURIRequest`, `Client.RetrieveWADOURI`, `Server.WADOURI`; `qrscp -web`
+  at `/wado`). **Retrieve Capabilities** (PS3.18 8.9): OPTIONS answers a WADL
+  description (Annex H) or its JSON form (Annex G); `Client.Capabilities`,
+  `ParseCapabilities`.
+- **Query/Retrieve View** (PS3.4 C.4.1.2.2.2): `dcmstore` agrees to Enhanced
+  Multi-Frame Image Conversion and answers a CLASSIC or ENHANCED request from
+  each patient's view, made from headers, pixels made only when sent, bounded
+  by `Store.SetViewLimits` (`DefaultViewInstances` 2000,
+  `DefaultViewCacheBytes` 256 MiB; past them A700 for C-FIND, A701 for C-MOVE
+  and C-GET). `QueryOptions.View`; `multiframe.Options.WithoutPixelData`;
+  `multiframe.ApplyView` updates the instances that refer to a converted one
+  (PS3.4 C.3.5). `findscu`, `movescu` and `getscu -view classic|enhanced`.
+- **Workflow over DICOMweb.** UPS-RS (PS3.18 11): `dicomweb.Worklist` over a
+  `network.UPSService`, with the WebSocket notification connection (8.10;
+  RFC 6455, checked with the Autobahn test suite, 0 failures); Storage
+  Commitment (13) over a `network.StorageCommitmentProvider`; Modality
+  Scheduled (14) and Performed (15) Procedure Steps. Client calls for every
+  transaction, including `OpenEventChannel` and `OpenEventChannelAt`.
+  Commands: `upsscp`, `upsscu -web`, `wlmscp -web`, Storage Commitment on
+  `qrscp -web`. Checked against pynetdicom, Python `websockets` and
+  dcm4chee-arc 5.36.0.
+- **TLS profiles** of PS3.15 Annex B: B.12 (BCP 195) and B.13 (Modified BCP
+  195, without the CCM, Camellia and DHE suites crypto/tls lacks):
+  `TLSConfig.Profile`, `-tls-profile` on every network command and on `-web`.
+- **UPS SCP Status Change** events (PS3.4 CC.2.4.3): `UPSService.ReportSCPStatus`;
+  `upsscp` sends RESTARTED at start and GOING DOWN at stop.
+- network: `UPSNotifiers`, `UPSChannelNotifier`, `UPSSubscriptionLookup`,
+  `UPSService.MaxSubscriptionsPerAE`, `CleanAETitle`, `WorklistFunc`,
+  `MPPSHandler.FindMPPS`.
+- `scripts/install-dcm4che.sh` and `scripts/dcm4chee-arc.sh`; the interop CI
+  job runs every dcm4che test (STOW-RS, MPPS both ways, UPS with events) and
+  the Worklist client against dcm4chee-arc 5.36.0, with a skip counted as a
+  failure.
 
 ### Changed
+- `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose
+  slices are stacked along the table, not along their normal (Gantry/Detector
+  Tilt, or a sheared position sequence), was refused with `KindTilt`; it is
+  now a regular stack with its true geometry in the new `Volume.Step`,
+  `Tilt`, `Sheared` and `Affine`, and `volume.Resample` puts it on
+  perpendicular axes. `KindTilt` remains for slices whose tilt differs from
+  one another and for a slice that leaves the line the others lie on;
+  `AngleTolerance` now bounds the difference between slices' tilts, not the
+  tilt itself. `Offset` and `Spacing` are still distances along the normal.
+  A caller that assumes perpendicular axes checks `Volume.Sheared`, or puts
+  the volume on perpendicular axes with `volume.Resample`, before using
+  `Spacing` as the distance between slices.
 - D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
   is applicable to the Sequence and all of its contents", and D is "a
   non-zero length value"). Under the Basic Profile, Institution Code,
@@ -503,7 +644,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value is now cleaned (see Fixed). `ExplainIn` reads the element's creator
   and value and says which applies to it.
 
+- `volume.Assemble` no longer refuses a series whose slices lie on one line
+  at unequal distances (a slice missing, spacing that changes); the volume
+  holds each slice's exact position (`Frame.Offset`, `Frame.Position`). New:
+  `Volume.Regular`, `Volume.Intervals`, and `Grid.SliceAt` for an uneven
+  grid. When not Regular, `Volume.Spacing` is 0 and `Volume.Step` is the
+  mean step (the unit of the Affine's third axis), not a distance between
+  slices. `KindGap` and `KindUnevenSpacing` are no longer returned; slices
+  off the line, mixed geometry and duplicate positions are still refused.
+  `volume.Resample` reads between the real slice positions of an uneven
+  source or target. A caller that took a successful Assemble to mean equal
+  spacing checks `Volume.Regular`.
+- `rtstruct export` and `seg export` refuse a NIfTI of an uneven stack
+  unless `-resample <mm>` is given, and `seg create` needs `-resample` for an
+  uneven series: nothing is resampled unless asked.
+- Status 0107 (Attribute List Error) and 0116 (Attribute Value Out of Range)
+  are warnings, not failures, with one rule for Store, StoreStream, Move and
+  Get.
+- An SCP accepts the retired storage SOP classes by default.
+- `dcmstore` refuses a C-MOVE or C-GET at a level the information model
+  lacks with A900, and checks the model per SOP class.
+- A STOW-RS request whose type is DICOM JSON, DICOM XML, octet-stream or a
+  compressed bulk type is stored instead of answered 415.
+- Every DICOMweb 405 Allow header comes from the table of served resources
+  and includes OPTIONS; GET on a Non-Patient category without a
+  `NonPatientBackend` answers 405, not 404.
+- `qrscp`/`dcmstore` agree to Enhanced Multi-Frame Image Conversion.
+- The UPS service sends the events PS3.4 CC.2.4.3 requires: initial State
+  Reports on subscribe, a State Report and UPS Assigned on create, and a
+  State Report, Assigned and Progress on an N-SET that changes them; Cancel
+  Requested names the Requesting AE. A subscriber now receives these reports.
+  A subscription past 1024 held by one AE is refused 0213H.
+- Every UPS DIMSE-N request names the UPS Push SOP Class (PS3.4 CC.2), and
+  the association on which an SCP sends UPS events proposes the UPS Event SOP
+  Class alone with role selection for the SCP role (PS3.7 D.3.3.4); `upsscp`
+  accepts the UPS Event SOP Class.
+- `capture.FromJPEG` names the transfer syntax of a JPEG it refuses; a
+  `StreamPart`'s Data fails when read after its function returned.
+
 ### Fixed
+- Encapsulating Pixel Data no longer writes into the caller's memory:
+  `compress.FragmentFrame`, `compress.EncapsulateFrames` and
+  `compress.EncapsulateExtended` padded an odd-length frame by appending to
+  the caller's slice, which overwrote the byte after it when the slice had
+  spare capacity. `EncapsulateFrames` now splits each frame once and writes
+  the value in one allocation (output unchanged), and the compressing
+  encoders use it rather than a second copy of their own.
+- The PS3.15 Table E.1-1 view (`anonymize`) names 24 attributes without the
+  zero width spaces the standard's text carries ("GPS Latitude Ref", not
+  "GPS Latitude\u200b Ref"). No tag, action or column changed.
 - `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
   WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
   Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the
@@ -636,6 +825,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the decision for SOP Instance UID (0008,0018) makes of it, a custom
   action or template included, so the two agree (PS3.10 7.1); it looked at
   Retain UIDs alone.
+- UPS (PS3.4 CC.2.5.3, CC.2.6.2): N-CREATE is accepted only for a SCHEDULED
+  step (C309 otherwise, Table CC.2.5-4); an N-SET of a SCHEDULED step
+  without a Transaction UID is accepted; an N-GET never returns the
+  Transaction UID.
+- Query/Retrieve extended negotiation is answered in no more bytes than were
+  proposed.
+- A read's interruption can no longer reach the read after it on the same
+  connection; a wait stopped by its context's deadline is reported as
+  stopped.
+- `dataset.CodeItem` puts the value in Code Value, Long Code Value or URN
+  Code Value as PS3.3 8.8 says, and counts the 16 characters of a Code Value
+  as characters, not bytes.
+- The SR reader no longer panics on a short Instance Creation Time.
+- `multiframe`: a converted instance's Contributing Equipment item has the
+  Purpose of Reference PS3.4 C.3.5 names, (109106, DCM, "Enhanced
+  Multi-frame Conversion Equipment"), and its Contribution Descriptions, not
+  (109103) "Modifying Equipment".
+- A UPS event receiver that holds to roles (dcm4che) refused every context of
+  an SCP's event association, which carried no role selection.
+- A data race between `serve` setting `SCPConfig.Events` and a UPS event, a
+  deferred storage commitment result or a C-MOVE sub-operation reading it.
 
 ## [1.12.1] - 2026-12-04
 

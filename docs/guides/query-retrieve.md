@@ -66,11 +66,11 @@ a query answers the same way over each.
 | Range | `20240101-20241231`, `2024-`, `-1200` | DA, TM and DT, both ends inclusive, either optional |
 | Sequence | one item of keys | a candidate with one item that meets every key of it |
 | Empty value | `""` (two quotation marks) | a candidate where the attribute is empty or absent |
-| Multiple values | `CT\MR` | a candidate matching any one value |
+| Multiple values | `CT\MR` | a candidate matching any one value; under negotiated multiple value matching, every one |
 
 Where the standard leaves the choice to the SCP: person names match in any
 case (`smith*` finds `SMITH^JOHN`), accents are kept (`Jerome` does not match
-`Jérôme`), there is no fuzzy matching, a date written `1997.04.24` is read as
+`Jérôme`) unless fuzzy matching was negotiated, a date written `1997.04.24` is read as
 `19970424`, and a candidate without the attribute matches only universal,
 `*` and `""`. The query and the candidate are each read in their own Specific
 Character Set. [CONFORMANCE.md §2.7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive)
@@ -109,7 +109,7 @@ server, err := network.StartServer(ctx, network.SCPConfig{
 	TransferSyntaxes: dcmstore.SupportedTransferSyntaxes(),
 	MoveDestinations: map[string]string{"STORESCP": "127.0.0.1:41002"},
 	AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(
-		dcmstore.QueryNegotiation(), network.RetrieveExtendedNegotiation{}),
+		dcmstore.QueryNegotiation(), dcmstore.RetrieveNegotiation()),
 }, handler)
 if err != nil {
 	return err
@@ -123,7 +123,15 @@ defer server.Stop()
   TLS, timeouts). An unknown title is answered A801. The destination must
   answer to that title: the SCP calls it by it.
 - **`AnswerQueryRetrieveNegotiation`** agrees to the extended negotiation
-  behaviors the store supports: empty value and multiple value matching.
+  behaviors the store supports: relational queries and retrieval, combined
+  date and time, fuzzy names, timezone adjustment, empty value and multiple
+  value matching. The handler applies what each association agreed
+  (`Store.QueryWith`); the fuzzy name rules are in the
+  [matching](../packages/matching.md) package documentation. A query or
+  retrieval at a level its model lacks, such as PATIENT on Study Root, is
+  answered A900.
+  Under relational queries a key of a level below the query level is matched
+  and returned with no value.
 - **`store.Query`** answers an identifier directly, without the network:
 
 ```go
@@ -225,7 +233,32 @@ sends the stored bytes instead, byte for byte:
   re-encoded into a syntax the peer accepted, read whole into memory first.
 
 The SCP uses these in place of the streaming and slice interfaces when a
-handler implements them. `dcmstore.Handler` does not.
+handler implements them. `dcmstore.Handler` does.
+
+## Non-patient models and retrieval by instance
+
+Some query/retrieve models are not rooted at a patient. `dcmstore.Handler`
+answers all of them, and `dcmstore.SupportedSOPClasses` accepts them:
+
+| Model | Classes | What the handler does |
+|---|---|---|
+| Hanging Protocol, Color Palette, Generic Implant Template, Implant Assembly Template, Implant Template Group, Defined Procedure Protocol, Protocol Approval (PS3.4 Annexes U, X, BB, HH, II) | FIND, MOVE, GET of each | C-FIND matches the stored instances of the model's storage classes (`network.NonPatientStorageSOPClasses`) by any attribute; C-MOVE and C-GET name them by SOP Instance UID, one or a list. No Query/Retrieve Level. |
+| Composite Instance Root Retrieve (Annex Y) | MOVE `1.2.840.10008.5.1.4.1.2.4.2`, GET `.4.3` | IMAGE level: the instances named by SOP Instance UID. FRAME level: one SOP Instance UID and a Frame Range Key (Simple Frame List, Calculated Frame List or Time Range); a new instance of those frames is sent (`multiframe.ExtractFrames`). |
+| Composite Instance Retrieve Without Bulk Data (Annex Z) | GET `1.2.840.10008.5.1.4.1.2.5.3` | IMAGE level: the instances named, without Pixel Data and the other attributes of Table Z.1-1 (`network.WithoutBulkData`). |
+
+```go
+// Frames 2 and 5 of a multi-frame image, as a new instance.
+id := dataset.NewDataset()
+_ = id.AddByKeyword("QueryRetrieveLevel", dataelem.CS, "FRAME")
+_ = id.AddByKeyword("SOPInstanceUID", dataelem.UI, sourceUID)
+_ = id.AddByKeyword("SimpleFrameList", dataelem.UL, []byte{2, 0, 0, 0, 5, 0, 0, 0}) // UL, little endian
+result, err := scu.GetWithSOPClass(ctx, network.CompositeInstanceRootRetrieveGetUID, id, network.RetrieveOptions{})
+```
+
+A FRAME level sub-operation fails, counted, when the key names frames the
+instance does not have, when its transfer syntax is a video one, or when its
+Pixel Data does not hold its Number of Frames. An identifier with no Frame
+Range Key, or more than one SOP Instance UID, is refused with A900.
 
 ## Modality Worklist
 
@@ -312,8 +345,6 @@ queries with `FindWithSOPClass(ctx, network.ModalityWorklistInformationModelFind
 
 ## Limits and gotchas
 
-- **Relational queries and fuzzy name matching are not offered** by the
-  archive; extended negotiation for them is refused.
 - **A retrieval returns instances at any level**: a C-GET at STUDY level
   sends every instance of the matching studies.
 - **`qrscp` accepts Modality Worklist contexts but does not serve a

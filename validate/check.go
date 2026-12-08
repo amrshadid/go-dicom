@@ -1,7 +1,6 @@
 package validate
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Severity is how much a finding matters.
@@ -1455,33 +1455,40 @@ func binaryValues(vr dataelem.VR, raw []byte) []string {
 	if size == 0 || len(raw)%size != 0 {
 		return nil
 	}
-	out := make([]string, 0, len(raw)/size)
-	for off := 0; off < len(raw); off += size {
-		b := raw[off : off+size]
-		var s string
-		switch vr {
-		case dataelem.US:
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
-		case dataelem.SS:
-			s = strconv.FormatInt(int64(int16(binary.LittleEndian.Uint16(b))), 10)
-		case dataelem.AT:
-			// A group and an element, as PS3.3 writes a tag in a list of
-			// terms: 00181063 for (0018,1063).
-			s = fmt.Sprintf("%04X%04X", binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint16(b[2:]))
-		case dataelem.UL:
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b)), 10)
-		case dataelem.SL:
-			s = strconv.FormatInt(int64(int32(binary.LittleEndian.Uint32(b))), 10)
-		case dataelem.FL:
-			s = strconv.FormatFloat(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), 'g', -1, 32)
-		case dataelem.FD:
-			s = strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 'g', -1, 64)
-		case dataelem.UV:
-			s = strconv.FormatUint(binary.LittleEndian.Uint64(b), 10)
-		case dataelem.SV:
-			s = strconv.FormatInt(int64(binary.LittleEndian.Uint64(b)), 10)
+	// The numbers are values.DecodeNumbers', the one decoder; an AT is read
+	// as the unsigned words of its group and element.
+	name := string(vr)
+	if vr == dataelem.AT {
+		name = "US"
+	}
+	n, err := values.DecodeNumbers(name, raw, true)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, n.Len())
+	switch {
+	case vr == dataelem.AT:
+		// A group and an element, as PS3.3 writes a tag in a list of
+		// terms: 00181063 for (0018,1063).
+		for i := 0; i+1 < len(n.Unsigned); i += 2 {
+			out = append(out, fmt.Sprintf("%04X%04X", n.Unsigned[i], n.Unsigned[i+1]))
 		}
-		out = append(out, s)
+	case vr == dataelem.FL || vr == dataelem.FD:
+		bits := 64
+		if vr == dataelem.FL {
+			bits = 32
+		}
+		for _, v := range n.Float {
+			out = append(out, strconv.FormatFloat(v, 'g', -1, bits))
+		}
+	case n.Signed != nil:
+		for _, v := range n.Signed {
+			out = append(out, strconv.FormatInt(v, 10))
+		}
+	default:
+		for _, v := range n.Unsigned {
+			out = append(out, strconv.FormatUint(v, 10))
+		}
 	}
 	return out
 }

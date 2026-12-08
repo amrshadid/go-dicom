@@ -110,15 +110,11 @@ func (s *Server) instanceBulkData(r *http.Request, uid string, wants []frameWant
 	// The paths are the ones metadata names, found by the same walk, so
 	// the parts are exactly the values whose URIs metadata gives.
 	ds := parsed.GetDataset()
-	described, err := ds.ToDICOMJSON()
-	if err != nil {
-		return err
-	}
 	base := retrieveURL(serviceRoot(r), ds, levelInstance)
 	if base == "" {
 		return nil
 	}
-	for _, path := range bulkDataURIs(described, parsed.DataElements, base, bulkPath{}) {
+	for _, path := range bulkDataURIs(ds, parsed.DataElements, base, bulkPath{}) {
 		location := base + "/bulkdata/" + path.String()
 		element := path.find(parsed.DataElements)
 		if element == nil {

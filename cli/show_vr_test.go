@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // An implicit VR file states no VR, and the dictionary's "US or SS" and
@@ -101,7 +103,7 @@ func TestShowResolvesAmbiguousVRs(t *testing.T) {
 
 // The same object in implicit and in explicit VR is shown the same.
 func TestShowOfImplicitMatchesExplicit(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

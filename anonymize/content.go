@@ -40,10 +40,7 @@ var (
 	tagConceptCodes     = tag.New(0x0040, 0xA168)
 	tagNumericValue     = tag.New(0x0040, 0xA30A)
 	tagTextValue        = tag.New(0x0040, 0xA160)
-	tagCodeValue        = tag.New(0x0008, 0x0100)
 	tagCodingScheme     = tag.New(0x0008, 0x0102)
-	tagLongCodeValue    = tag.New(0x0008, 0x0119)
-	tagURNCodeValue     = tag.New(0x0008, 0x0120)
 )
 
 // contentItemSequences are the sequences whose items are content items when
@@ -189,16 +186,8 @@ func conceptName(item *dataset.Dataset) (codeValue, scheme string) {
 	if !ok {
 		return "", ""
 	}
-	text := func(t tag.Tag) string {
-		v, _ := code.Text(t)
-		return strings.TrimRight(v, " \x00")
-	}
-	for _, t := range []tag.Tag{tagCodeValue, tagLongCodeValue, tagURNCodeValue} {
-		if codeValue = text(t); codeValue != "" {
-			break
-		}
-	}
-	return codeValue, text(tagCodingScheme)
+	scheme, _ = code.Text(tagCodingScheme)
+	return dataset.CodeValueOf(code), strings.TrimRight(scheme, " \x00")
 }
 
 // cleanContentSequence applies Table E.3.4-1 to the items of one of the

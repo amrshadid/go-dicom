@@ -39,12 +39,17 @@ HTTP alike.
 | [`NewClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewClient), [`Client`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client) | A client for a base URL such as `https://host/dicom-web`. |
 | [`WithBearerToken`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBearerToken), [`WithBasicAuth`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithBasicAuth), [`WithHTTPClient`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithHTTPClient) | Credentials and transport. |
 | [`WithMaxResponseBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxResponseBytes) | Bound what a response may hold. |
+| [`WithMetadataEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMetadataEncoding), [`EncodingXML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#EncodingXML) | Ask for search results, metadata and store accounts as XML (the Native DICOM Model) instead of DICOM JSON. |
 | [`Client.SearchForStudies`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchForStudies), [`Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Query) | QIDO-RS; matches, fields, limit and offset. |
 | [`Client.SearchEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.SearchEach) | The same, one result at a time. |
 | [`Client.RetrieveStudy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStudy), [`Client.RetrieveInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveInstance) | WADO-RS instances as data sets. |
 | [`Client.RetrieveEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveEach), [`Client.RetrieveStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStream) | Instances one at a time, without holding all of them. |
 | [`Client.RetrieveMetadata`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveMetadata), [`Client.RetrieveFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveFrames), [`Client.RetrieveRendered`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveRendered) | Metadata, frames, and rendered pictures. |
 | [`Client.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Store), [`Client.StoreDatasets`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreDatasets), [`StoreResult`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StoreResult) | STOW-RS from files or data sets, with what was stored and what failed. |
+| [`Client.RetrieveMetadataEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveMetadataEach), [`Client.RetrieveFramesStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveFramesStream), [`Client.RetrieveBulkDataStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveBulkDataStream), [`Client.RetrieveRenderedStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveRenderedStream), [`Client.StoreDatasetsStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreDatasetsStream) | Streaming twins of the buffered calls: each item handed over as it arrives, under a bound for one item. |
+| [`Client.StoreMetadata`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreMetadata), [`MetadataInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#MetadataInstance), [`BulkPart`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#BulkPart) | STOW-RS as metadata and separate bulk data (PS3.18 10.5.1.4). |
+| [`Client.Capabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Capabilities), [`Capabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Capabilities), [`ParseCapabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ParseCapabilities) | Retrieve Capabilities (PS3.18 8.9): the server's WADL description and which methods it gives a resource; the server answers OPTIONS with it. |
+| [`Client.RetrieveWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveWADOURI), [`WADOURIRequest`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WADOURIRequest), [`ParseWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ParseWADOURI), [`Server.WADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server.WADOURI) | WADO-URI (PS3.18 9): the request, its client call, and the server's handler at a path of its own. |
 | [`NewServer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewServer), [`Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server), [`Backend`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Backend) | The server and the archive it serves. |
 | [`WithMaxStoreBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxStoreBytes), [`WithFrameEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithFrameEncoding) | Server limits and how frames are sent. |
 | [`StatusError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StatusError), [`ResponseTooLargeError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ResponseTooLargeError) | HTTP failures and a response past the bound. |
@@ -134,8 +139,21 @@ instance's metadata.
 - The client reads a response up to `DefaultMaxResponseBytes` unless
   `WithMaxResponseBytes` says otherwise; the server reads a STOW-RS request up
   to `DefaultMaxStoreBytes` unless `WithMaxStoreBytes` says otherwise.
-- The server matches literally; a request for fuzzy matching is answered with
-  a warning.
+- A backend that is a `StreamBackend` (`*dcmstore.Store` is) is given each
+  stored instance through `PutStream` as it arrives, byte for byte, so a
+  request holds no more of an instance than its header (bounded by
+  `WithMaxHeaderBytes`); any other backend is given a data set through `Put`.
+- `fuzzymatching`, `emptyvaluematching` and `multiplevaluematching`
+  reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
+  Warning; any other backend matches as before and the response carries the
+  Warning each parameter's section prescribes.
+- The Non-Patient Instance service (PS3.18 12: hanging protocols, color
+  palettes, implant templates, defined procedure protocols, protocol
+  approvals, inventories) is served at `/{npi-name}` over a backend that is a
+  `NonPatientBackend`; see the [server guide](../guides/dicomweb-server.md#routes).
+- The server answers search results, metadata and store accounts in XML to
+  a request that ranks it highest; see the
+  [server guide](../guides/dicomweb-server.md#json-and-xml).
 - Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).

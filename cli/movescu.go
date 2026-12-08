@@ -6,15 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 // MoveSCUCommand implements the movescu CLI command.
 type MoveSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -23,6 +21,8 @@ type MoveSCUCommand struct {
 	studyUID  string
 	seriesUID string
 	level     string
+	models    retrieveModelFlags
+	view      viewFlag
 }
 
 func (c *MoveSCUCommand) Name() string        { return "movescu" }
@@ -30,6 +30,7 @@ func (c *MoveSCUCommand) Description() string { return "DICOM Move SCU (retrieve
 
 func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "MOVESCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -39,6 +40,8 @@ func (c *MoveSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.studyUID, "study", "", "Study Instance UID")
 	fs.StringVar(&c.seriesUID, "series", "", "Series Instance UID")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level")
+	c.models.add(fs, moveClass)
+	c.view.add(fs)
 }
 
 func (c *MoveSCUCommand) Execute(args []string) error {
@@ -48,6 +51,10 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -67,12 +74,30 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 
 	address := fs.Arg(0)
 
+	var named qrModel
+	var contexts []network.PresentationContextItem
+	if c.models.model != "" {
+		if named, err = lookupModel(c.models.model, moveClass, "C-MOVE"); err != nil {
+			return err
+		}
+		contexts = []network.PresentationContextItem{{ID: 1, AbstractSyntax: named.move,
+			TransferSyntaxes: network.DefaultTransferSyntaxes()}}
+	}
+	if err := c.view.parse(named.move == "" || named.hierarchy); err != nil {
+		return err
+	}
+	moveClasses := moveModels
+	if named.move != "" {
+		moveClasses = []string{named.move}
+	}
+
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: c.view.propose(extendedNegotiation(userIdentity), false, moveClasses...),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -80,29 +105,36 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.timeout)*time.Second)
 	defer cancel()
+	queryDS, err := c.models.identifier(named, c.level, c.studyUID, c.seriesUID)
+	if err != nil {
+		return err
+	}
 
-	if err := scu.Associate(ctx, nil); err != nil {
+	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 
-	// Build query dataset
-	queryDS := dataset.NewDataset()
-	_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0052), dataelem.CS, []byte(c.level)))
-
-	if c.studyUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000D), dataelem.UI, []byte(c.studyUID)))
+	if named.move != "" {
+		fmt.Printf("Moving from %s to %s (model: %s)\n", address, c.moveDest, named.name)
+	} else {
+		fmt.Printf("Moving from %s to %s (level: %s)\n", address, c.moveDest, c.level)
 	}
-	if c.seriesUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000E), dataelem.UI, []byte(c.seriesUID)))
-	}
-
-	fmt.Printf("Moving from %s to %s (level: %s)\n", address, c.moveDest, c.level)
 
 	// The model Move would pick, so that the final response, and the counts
 	// it carries, can be read: "completed successfully" said the same of a
 	// move that matched nothing as of one that moved a study.
-	model, ok := moveModel(scu.Association())
+	model, ok := named.move, named.move != ""
+	if !ok {
+		model, ok = moveModel(scu.Association())
+	}
+	if err := c.view.name(scu.Association(), model, false, queryDS); err != nil {
+		return err
+	}
 	if !ok {
 		// Move explains which models the peer did not accept.
 		if err := scu.Move(ctx, queryDS, c.moveDest); err != nil {
@@ -129,7 +161,10 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 			fmt.Printf("C-MOVE ended: %d instance(s) moved, %d failed, %d with a warning\n",
 				completed, failed, warning)
 		}
-		// The error Move returned for every status but success.
+		// The command fails for every final status but success, B000
+		// included: a move that left instances behind is not done, and this
+		// is the exit status movescu has always had, though SCU.Move
+		// returns nil for B000 since the warning rule was made one.
 		return fmt.Errorf("C-MOVE failed: %w", network.NewDIMSEError("MOVE_FAILED",
 			fmt.Sprintf("C-MOVE failed with status 0x%04X", result.Status), result.Status))
 	}
@@ -149,14 +184,9 @@ func (c *MoveSCUCommand) Execute(args []string) error {
 // Patient Root, then Study Root, then Patient/Study Only, the first the peer
 // accepted.
 func moveModel(assoc *network.Association) (string, bool) {
-	if assoc == nil {
-		return "", false
-	}
-	for _, model := range []string{network.PatientRootQueryRetrieveMove,
-		network.StudyRootQueryRetrieveMove, network.PatientStudyOnlyQueryRetrieveMove} {
-		if _, ok := network.FindPresentationContextID(assoc.AcceptedContexts(), model); ok {
-			return model, true
-		}
-	}
-	return "", false
+	return firstAccepted(assoc, moveModels...)
 }
+
+// moveModels are the C-MOVE models SCU.Move tries, in its order.
+var moveModels = []string{network.PatientRootQueryRetrieveMove, network.StudyRootQueryRetrieveMove,
+	network.PatientStudyOnlyQueryRetrieveMove}

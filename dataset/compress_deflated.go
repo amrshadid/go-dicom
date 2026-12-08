@@ -16,8 +16,9 @@ import (
 // wrapper) into one fragment, with a Basic Offset Table. The coding is exact
 // and takes any image: the syntax puts no restriction on the Image Pixel
 // Module, and is meant above all for what the other lossless syntaxes code
-// badly or not at all — Segmentation frames of Bits Allocated 1, and float
-// and parametric map frames. A single-bit frame is packed by itself from bit
+// badly or not at all — Segmentation frames of Bits Allocated 1. Float and
+// Double Float Pixel Data have no encapsulated form (PS3.5 8.2) and are not
+// taken. A single-bit frame is packed by itself from bit
 // 0 of its first byte, so a frame whose bits do not fill its last byte ends
 // with padding bits and the next frame starts on a byte of its own.
 //
@@ -69,9 +70,14 @@ func (ds *Dataset) CompressDeflatedImageFrameInPlace() error {
 		}
 	}
 
+	encapsulated, err := encapsulateFrames(frames)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.SetValue(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)
@@ -88,10 +94,6 @@ func nativeFrame(samples []byte, f, frameBits int) []byte {
 		return samples[f*frameBits/8 : (f+1)*frameBits/8]
 	}
 	out := make([]byte, (frameBits+7)/8)
-	first := f * frameBits
-	for i := 0; i < frameBits; i++ {
-		bit := first + i
-		out[i/8] |= (samples[bit/8] >> (bit % 8) & 1) << (i % 8)
-	}
+	copyBits(out, 0, samples, f*frameBits, frameBits)
 	return out
 }

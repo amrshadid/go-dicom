@@ -6,7 +6,7 @@
 // the elements a file was read as, and neither may link what the other needs:
 // the data set package brings every image codec with it, and a program that
 // only wants the JSON of a header should not carry them. So this package
-// imports nothing but tag and the VR rules, and both callers give it their data
+// imports nothing but tag, the VR rules and values, and both callers give it their data
 // set in the one shape it reads, Item.
 //
 // The model is the interchange format: what DICOMweb serves, what pydicom's
@@ -35,11 +35,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Element is one element in the DICOM JSON Model.
@@ -405,19 +405,17 @@ func renderValues(vrName string, raw []byte) ([]any, error) {
 				out = append(out, nil)
 				continue
 			}
-			if vrName == "IS" {
-				if n, err := strconv.ParseInt(p, 10, 64); err == nil {
-					out = append(out, n)
-					continue
+			// One number at a time, so that a part that is not one stays
+			// as it is and the others are numbers all the same. Infinity
+			// and NaN are not a number to DecodeNumbers: JSON has no
+			// literal for them, and null would lose the distinction from
+			// an empty value, so the text that was there is kept.
+			if n, err := values.DecodeNumbers(vrName, []byte(p), true); err == nil {
+				if vrName == "IS" {
+					out = append(out, n.Signed[0])
+				} else {
+					out = append(out, n.Float[0])
 				}
-			} else if f, err := strconv.ParseFloat(p, 64); err == nil {
-				if math.IsInf(f, 0) || math.IsNaN(f) {
-					// Not representable in JSON, and silently turning it into
-					// null would lose the distinction from an empty value.
-					out = append(out, p)
-					continue
-				}
-				out = append(out, f)
 				continue
 			}
 			// Not a number. The standard has no encoding for that, and files
@@ -461,28 +459,32 @@ func binaryNumberValues(vrName string, raw []byte) ([]any, error) {
 			vrName, len(raw), width)
 	}
 
-	out := make([]any, 0, len(raw)/width)
-	for i := 0; i+width <= len(raw); i += width {
-		chunk := raw[i : i+width]
+	n, err := values.DecodeNumbers(vrName, raw, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, n.Len())
+	for _, v := range n.Float {
+		out = append(out, safeFloat(v))
+	}
+	for _, v := range n.Signed {
+		switch vrName {
+		case "SS":
+			out = append(out, int16(v))
+		case "SL":
+			out = append(out, int32(v))
+		default:
+			out = append(out, v)
+		}
+	}
+	for _, v := range n.Unsigned {
 		switch vrName {
 		case "US":
-			out = append(out, binary.LittleEndian.Uint16(chunk))
-		case "SS":
-			out = append(out, int16(binary.LittleEndian.Uint16(chunk)))
+			out = append(out, uint16(v))
 		case "UL":
-			out = append(out, binary.LittleEndian.Uint32(chunk))
-		case "SL":
-			out = append(out, int32(binary.LittleEndian.Uint32(chunk)))
-		case "UV":
-			out = append(out, binary.LittleEndian.Uint64(chunk))
-		case "SV":
-			out = append(out, int64(binary.LittleEndian.Uint64(chunk)))
-		case "FL":
-			f := float64(math.Float32frombits(binary.LittleEndian.Uint32(chunk)))
-			out = append(out, safeFloat(f))
-		case "FD":
-			f := math.Float64frombits(binary.LittleEndian.Uint64(chunk))
-			out = append(out, safeFloat(f))
+			out = append(out, uint32(v))
+		default:
+			out = append(out, v)
 		}
 	}
 	return out, nil

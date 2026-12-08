@@ -149,6 +149,9 @@ func (o *observer) pduWhy(sent bool, pdu PDU, raw []byte, local *LocalAbort) {
 	if sent {
 		eventType, direction = EVTPDUSent, 0
 	}
+	// The user name, passcode, token or ticket of a User Identity item, and
+	// the server's answer to it, are zeroed in what events carry.
+	pdu, raw = redactedForEvents(pdu, raw)
 	with := func(t EventType) *Event {
 		e := o.event(t)
 		e.PDU, e.PDUType = pdu, pdu.Type()

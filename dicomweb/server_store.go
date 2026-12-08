@@ -2,13 +2,12 @@ package dicomweb
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -45,10 +44,38 @@ type stored struct {
 	reason uint16
 }
 
-// store answers a store request: to the service, or into a study when the
-// path names one.
-func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
-	contentType, refused := jsonContentType(r)
+// storeTarget is where a store request stores: the service, a study, or a
+// Non-Patient Instance category and perhaps one instance of it.
+type storeTarget struct {
+	study    string
+	category *npiCategory
+	instance string
+}
+
+// refuses reports whether an instance is not of the resource it was sent to.
+func (t storeTarget) refuses(outcome stored) bool {
+	if t.category != nil {
+		return !slices.Contains(t.category.classes, outcome.class) ||
+			(t.instance != "" && outcome.instance != t.instance)
+	}
+	return t.study != "" && outcome.study != t.study
+}
+
+// instanceURL is where an instance kept is retrieved from, or "".
+func (t storeTarget) instanceURL(root string, outcome stored) string {
+	if t.category != nil {
+		return root + "/" + t.category.name + "/" + outcome.instance
+	}
+	if validUID(outcome.study) && validUID(outcome.series) {
+		return root + "/studies/" + outcome.study + "/series/" + outcome.series + "/instances/" + outcome.instance
+	}
+	return ""
+}
+
+// store answers a store request: to the service, into a study when the
+// path names one, or into a Non-Patient Instance category.
+func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarget) {
+	answerMedia, refused := metadataMedia(r, "the account of a store")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -59,44 +86,35 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
 			`instances are stored as multipart/related; type="%s"`, mediaDICOM))
 		return
 	}
-	// Metadata with its bulk data in separate parts (PS3.18 10.5.1.1.2) is
-	// the other form the standard has, and is not taken.
-	if kind := parameters["type"]; kind != "" && !strings.EqualFold(kind, mediaDICOM) {
+	// The parts are Part 10 files, or metadata with its bulk data in parts
+	// of their own (PS3.18 10.5.1.4); the type parameter says which the
+	// request holds (Table 10.5.4-1).
+	kind := strings.ToLower(parameters["type"])
+	reader := multipart.NewReader(http.MaxBytesReader(w, r.Body, s.maxStore), parameters["boundary"])
+	var outcomes []stored
+	var unreadable int
+	switch {
+	case kind == "" || kind == mediaDICOM:
+		outcomes, unreadable, err = s.storeInstances(r, target, reader)
+	case metadataStore(kind):
+		outcomes, unreadable, err = s.storeMetadata(r, target, reader, kind)
+	default:
 		s.fail(w, refuse(http.StatusUnsupportedMediaType,
-			`instances are stored as multipart/related; type="%s", not type="%s"`, mediaDICOM, kind))
+			`instances are stored as multipart/related; type="%s", "%s" or "%s", not type="%s"`,
+			mediaDICOM, mediaDICOMJSON, mediaDICOMXML, kind))
 		return
 	}
-
-	var outcomes []stored
-	unreadable := 0
-	reader := multipart.NewReader(http.MaxBytesReader(w, r.Body, s.maxStore), parameters["boundary"])
-	for {
-		part, err := reader.NextRawPart()
-		if err == io.EOF {
-			break
-		}
-		var data []byte
-		if err == nil {
-			data, err = io.ReadAll(part)
-		}
-		if err != nil {
-			// What came whole before this is kept, and the client is told
-			// the request was not: it cannot be told which parts were lost.
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				s.fail(w, refuse(http.StatusRequestEntityTooLarge,
-					"the request is larger than the %d bytes this service takes", s.maxStore))
-				return
-			}
-			s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
+	if err != nil {
+		// What came whole before this is kept, and the client is told the
+		// request was not: it cannot be told which parts were lost.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.fail(w, refuse(http.StatusRequestEntityTooLarge,
+				"the request is larger than the %d bytes this service takes", s.maxStore))
 			return
 		}
-		outcome, ok := s.storeOne(r, study, data)
-		if !ok {
-			unreadable++
-			continue
-		}
-		outcomes = append(outcomes, outcome)
+		s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
+		return
 	}
 	if len(outcomes) == 0 && unreadable == 0 {
 		s.fail(w, refuse(http.StatusBadRequest, "the request holds no instances"))
@@ -119,26 +137,39 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, study string) {
 		status = http.StatusAccepted
 	}
 
-	answer, err := storeAnswer(serviceRoot(r), study, outcomes).ToDICOMJSON()
-	if err != nil {
-		s.fail(w, err)
-		return
+	s.writeDataSet(w, answerMedia, status, storeAnswer(serviceRoot(r), target, outcomes))
+}
+
+// storeInstances keeps each part of a request of Part 10 files as it is
+// read. It reports what became of each instance, how many parts were not
+// instances at all, and a body that could not be read.
+func (s *Server) storeInstances(r *http.Request, target storeTarget, reader *multipart.Reader) ([]stored, int, error) {
+	var outcomes []stored
+	unreadable := 0
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			return outcomes, unreadable, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		outcome, ok, err := s.storePart(r, target, part)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !ok {
+			unreadable++
+			continue
+		}
+		outcomes = append(outcomes, outcome)
 	}
-	body, err := json.Marshal(answer)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
 }
 
 // storeOne keeps one part. It reports false for a part that cannot be read
 // as an instance at all: there is then no SOP Instance UID to answer for,
 // so it is counted and not listed.
-func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, bool) {
+func (s *Server) storeOne(r *http.Request, target storeTarget, data []byte) (stored, bool) {
 	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
 	if err != nil {
 		return stored{}, false
@@ -154,7 +185,7 @@ func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, b
 		return stored{}, false
 	}
 	switch {
-	case study != "" && outcome.study != study:
+	case target.refuses(outcome):
 		outcome.reason = reasonDoesNotMatch
 	case s.backend.Put(r.Context(), ds) != nil:
 		// Why is the archive's to know, and may name its files.
@@ -166,7 +197,7 @@ func (s *Server) storeOne(r *http.Request, study string, data []byte) (stored, b
 // storeAnswer is the data set a store request is answered with (PS3.18
 // 10.5.3.2, PS3.3 C.4.19): the instances kept, each with where it is
 // retrieved from, and the ones refused, each with why.
-func storeAnswer(root, study string, outcomes []stored) *dataset.Dataset {
+func storeAnswer(root string, target storeTarget, outcomes []stored) *dataset.Dataset {
 	kept, refused := sequence.New(), sequence.New()
 	studies := map[string]bool{}
 	for _, outcome := range outcomes {
@@ -179,16 +210,16 @@ func storeAnswer(root, study string, outcomes []stored) *dataset.Dataset {
 			continue
 		}
 		studies[outcome.study] = true
-		if validUID(outcome.study) && validUID(outcome.series) {
-			_ = item.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR,
-				root+"/studies/"+outcome.study+"/series/"+outcome.series+"/instances/"+outcome.instance))
+		if url := target.instanceURL(root, outcome); url != "" {
+			_ = item.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
 		}
 		_ = kept.Append(item)
 	}
 
 	answer := dataset.NewDataset()
 	// One URL for the study, when what was kept is of one study.
-	if study == "" && len(studies) == 1 {
+	study := target.study
+	if target.category == nil && study == "" && len(studies) == 1 {
 		for only := range studies {
 			study = only
 		}

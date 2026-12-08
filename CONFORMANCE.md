@@ -150,7 +150,12 @@ part and a peer may limit how many it accepts.
 | Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
 | Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; offered because archives still expose it |
 | Modality Worklist — FIND | `1.2.840.10008.5.1.4.31` | Not proposed by default; pass `BasicWorklistPresentationContexts()`. On the command line, `findscu -worklist` sends the keys of PS3.4 Table K.6-1 with the Scheduled Procedure Step Sequence, and no Query/Retrieve Level; `wlmscp` answers them |
-| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION out, N-EVENT-REPORT in |
+| Storage Commitment Push Model | `1.2.840.10008.1.20.1` | N-ACTION out, N-EVENT-REPORT in; `CommitmentWaiter` takes the result on the same association or on one the SCP opens back |
+| Non-patient models — FIND, MOVE, GET: Hanging Protocol, Color Palette, Generic Implant Template, Implant Assembly Template, Implant Template Group, Defined Procedure Protocol, Protocol Approval | PS3.4 Annexes U, X, BB, HH, II | No Query/Retrieve Level in the identifier (U.4.1). `findscu`, `movescu` and `getscu -model` |
+| Composite Instance Root Retrieve — MOVE, GET | `1.2.840.10008.5.1.4.1.2.4.{2,3}` | IMAGE and FRAME levels (PS3.4 Y); `-model composite-instance-root` |
+| Composite Instance Retrieve Without Bulk Data — GET | `1.2.840.10008.5.1.4.1.2.5.3` | PS3.4 Z; `getscu -model without-bulk-data` |
+| Instance Availability Notification | `1.2.840.10008.5.1.4.33` | N-CREATE (`SCU.NotifyInstanceAvailability`, `ianscu`) |
+| Unified Procedure Step — Push, Pull, Watch, Event, Query | `1.2.840.10008.5.1.4.34.6.{1..5}` | See section 8.5 |
 
 `SCU.Find` chooses an information model from what the peer accepted, in the order
 Patient Root, Study Root, Patient/Study Only, Modality Worklist. Use
@@ -170,6 +175,22 @@ Negotiated by default:
 | Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
 | Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; accepted because requestors still use it |
 | Storage Commitment Push Model | `1.2.840.10008.1.20.1` | Withdrawn during negotiation unless the handler implements `StorageCommitmentProvider` |
+
+The storage classes accepted by default are the current ones and the retired
+ones of PS3.6 (`RetiredStorageSOPClassUIDs`). For C-STORE alone,
+`SCPConfig.AcceptAbstractSyntax` and `AcceptTransferSyntax` accept a class or
+a syntax the lists do not hold, a private one included; `AcceptStorageLike`
+accepts any UID the registry knows as a storage class, an unknown one under
+the storage arc `1.2.840.10008.5.1.4.1.1.` (a class of a later edition), and
+a private UID, and refuses everything else (`storescp
+-accept-unknown-classes`, `-accept-unknown-syntaxes`). An instance received
+is kept as it was sent. The default set grows by Instance Availability
+Notification (`1.2.840.10008.5.1.4.33`) for a handler that implements
+`InstanceAvailabilityReceiver`, as it does by MPPS for an `MPPSHandler`.
+`dcmstore.SupportedSOPClasses`, which `qrscp` uses, adds the non-patient
+models, Composite Instance Root Retrieve and Composite Instance Retrieve
+Without Bulk Data, all answered from the store; a C-MOVE or C-GET at a level
+its model does not have is refused with A900.
 
 Modality Worklist (`1.2.840.10008.5.1.4.31`) is served by `WorklistHandler` but
 is **not** in the default set, since an SCP that accepts worklist queries without
@@ -318,7 +339,8 @@ SCP:
 |---|---|
 | Case of a person name (C.2.2.2.1) | Ignored for PN, in single value and wildcard matching: `smith*` finds `SMITH^JOHN`. Every other VR is matched as written. |
 | Accents | Kept: `Jerome` does not match `Jérôme`. |
-| Fuzzy matching of names | Not offered. |
+| Fuzzy matching of names (C.2.2.2.1.1) | When agreed by extended negotiation, or asked by `fuzzymatching=true` in DICOMweb: case folded and accents removed (NFD), the alphabetic, ideographic and phonetic groups compared each against each, family and given names allowed to swap, each query component a prefix or wildcard of the stored one; phonetic codes (Soundex) when `matching.Options.Phonetic` is set. Not agreed: literal matching as above. |
+| Timezone adjustment, combined datetime, relational queries | Done when agreed by extended negotiation (`dcmstore.QueryNegotiation`), refused otherwise. |
 | Character set of a query | The query is read in the Specific Character Set it declares, and the index is UTF-8, so a name matches however the query and the instance were each written. |
 | Character set of an answer | `ISO_IR 192` when the answer holds anything outside ASCII; none when it does not (C.4.1.1.3.2). |
 | A date or time in its ACR-NEMA form | `1997.04.24` and `09:30:00` are read as `19970424` and `093000`, in a stored value and in a query. The stored value is returned as it is. |
@@ -544,10 +566,51 @@ and C-GET fields of Tables C.5-3 and C.5-4; a field a sub-item leaves out
 reads as 0. `AnswerQueryRetrieveNegotiation` agrees to each behavior both
 proposed and supported, and the outcome reaches the handler in the request's
 `ExtendedNegotiation`. A panic while answering leaves that class unanswered.
-`qrscp` agrees to empty value and multiple value matching
-(`dcmstore.QueryNegotiation`), the two its archive's matching does; it refuses
-relational queries and does not match names fuzzily, so it agrees to neither.
+`qrscp` agrees to relational queries, combined datetime matching, fuzzy
+semantic matching of person names, timezone adjustment, Enhanced Multi-Frame
+Image Conversion, empty value and multiple value matching
+(`dcmstore.QueryNegotiation`), and to relational retrieval and Enhanced
+Multi-Frame Image Conversion (`dcmstore.RetrieveNegotiation`).
 Checked against pynetdicom 2.1.0 in both directions.
+
+**Query/Retrieve View.** On an association that agreed Enhanced Multi-Frame
+Image Conversion (byte 5 of the C-FIND field, Table C.5-1; byte 2 of the
+C-MOVE and C-GET field, Table C.5-3), `dcmstore` answers a C-FIND, C-MOVE or
+C-GET whose identifier names Query/Retrieve View (0008,0053) `CLASSIC` or
+`ENHANCED` from the instances as `multiframe.ApplyView` presents them
+(C.4.1.2.2.2, C.4.2.2.2.2, C.4.3.2.2.2): each patient's view made from every
+instance of the patient (C.3.5), so the instances that refer to a converted
+one are in it with their references updated; kept until the store changes,
+so a C-FIND and the C-MOVE after it name the same instances; a patient none
+of whose instances the view converts answered from the index alone. A view is
+made only for the patients the identifier names by Patient ID or Study
+Instance UID, or every patient when it names neither. It is made from the
+instances' headers, their Pixel Data left in the files
+(`multiframe.Options.WithoutPixelData`); a C-FIND reads no pixels, and the
+pixels of an instance the view made are made from the full files it was made
+from only when a C-MOVE or C-GET sends it. The work is bounded
+(`Store.SetViewLimits`): one request reads the headers of at most 2000
+instances (`DefaultViewInstances`) and 256 MiB of them
+(`DefaultViewCacheBytes`, counted as `filereader.ReadOptions.MaxHeaderBytes`
+counts a parsed tree), the views kept hold at most those 256 MiB, the oldest
+dropped first, and the instances one conversion makes are kept while a
+retrieval sends them only within that bound. A request past a bound is
+refused, a C-FIND with A700 (Table C.4-1, "Refused: Out of resources") and a
+C-MOVE or C-GET with A701 (Tables C.4-2 and C.4-3, "Refused: Out of resources
+- Unable to calculate number of matches"), with the Error Comment "View too
+large: name a Patient ID or Study Instance UID". Query/Retrieve View is
+not a matching key and is not returned. A value other than `CLASSIC` or
+`ENHANCED` is A900. Named on an association that did not agree, it is
+ignored and the default view answers. An instance the view made is sent in
+Explicit VR Little Endian. Checked against pynetdicom 2.1.0 proposing both
+bytes: a Classic CT series is found as one Legacy Converted Enhanced CT image
+and retrieved by C-GET, which pydicom reads as three frames; the image the
+view sends has no error from dciodvfy. `findscu`, `movescu` and `getscu
+-view classic|enhanced` propose the conversion for the Query/Retrieve models
+and name the view only when it is agreed, failing otherwise (C.4.1.1.3.1);
+`getscu -view enhanced` proposes the Legacy Converted Enhanced CT, MR and
+PET classes with the SCP role. dcm4che 5.35.2 and DCMTK have no view
+option, so pynetdicom is the only outside peer.
 `matching.Options.CombinedDateTime` is for a handler that has agreed to
 combined datetime matching.
 
@@ -567,29 +630,91 @@ combined datetime matching.
   the way the SCP is; its certificate must then allow client authentication.
   Verified against pynetdicom over TLS in both directions. Plain DICOM over TCP is neither authenticated nor encrypted, and
   checking a called AE title is a naming convention rather than authentication.
+- **TLS profiles (PS3.15 Annex B):** `TLSConfig.Profile` (`-tls-profile` on
+  every network command, and the HTTPS of `-web`) keeps the BCP 195 RFC 8996,
+  9325 TLS Secure Transport Connection Profile (B.12,
+  `TLSProfileBCP195RFC8996`) or the Modified one (B.13,
+  `TLSProfileModifiedBCP195RFC8996`). Both: TLS 1.2 and 1.3, 1.3 preferred
+  when the peer offers it, 1.0 and 1.1 refused (RFC 8996); in TLS 1.2 the
+  cipher suites TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+  TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+  TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+  TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+  TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 and
+  TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 only (RFC 9325 4.2; B.13's list); in
+  TLS 1.3 TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and
+  TLS_CHACHA20_POLY1305_SHA256; no renegotiation. B.13 adds ECDHE on
+  P-256, P-384 and P-521 (X25519, of 255 bits, is left out: "the key length
+  shall be 256 bits or more"), and refuses a certificate, its own when the
+  configuration is built and the peer's in the handshake, whose RSA key is
+  under 2048 bits, ECC key under 256 bits, or signature hash MD5 or SHA-1.
+  Key exchange ECDHE; signatures ECDSA, RSASSA PKCS#1 v1.5 and RSASSA-PSS,
+  as crypto/tls negotiates them. Key management: PEM certificate and key
+  files (`CertFile`, `KeyFile`) and a PEM CA file (`CAFile`); a server with
+  `CAFile` requires the client's certificate (mutual authentication, which
+  both profiles have servers support). The default, with no profile,
+  satisfies B.12's version and NULL rules ("Servers and clients shall
+  support TLS 1.2 and may support TLS 1.3"; "shall not use NULL key
+  exchange, cipher, or signature/hash protocols") with crypto/tls's suite
+  list, which also has ECDHE suites with AES-CBC. Ports: the one configured
+  (`SCPConfig.Port`, `-port`); 2762 is the registered dicom-tls port, and
+  the DICOMweb HTTPS port is a separate one (`-web`), as both profiles
+  require. A failed handshake or integrity check drops the connection, and
+  the SCP reports it as `EVTTLSHandshakeFailed` with a `TLSHandshakeError`
+  whose `Check` is the provider reason: `not-tls`, `no-client-certificate`,
+  `unknown-authority`, `certificate-invalid`, `peer-alert`, `protocol` (a
+  version or cipher suite the profile refuses), `connection`. Checked with
+  OpenSSL 3 `s_client` (`-tls1_1` and a CBC suite refused, `-tls1_2` and
+  `-tls1_3` accepted) and DCMTK 3.6.9 `echoscu +pm` and `+pg` against
+  `echoscp -tls-profile modified-bcp195-rfc8996`, our `echoscu` with that
+  profile against DCMTK `storescp +pm`, and DCMTK's retired AES profile
+  (`+pa`) refused. Not offered, as crypto/tls lacks them: the CCM and CCM_8
+  suites B.13 lists as required of a server (TLS 1.2 and TLS 1.3), Camellia
+  and DHE. The retired profiles (B.1, B.3, B.9, B.10, B.11) are not offered.
+  testssl.sh 3.2.5 against `storescp -tls`: under either profile only TLS
+  1.2 and 1.3 and AEAD suites with forward secrecy are offered (no CBC);
+  under B.13 the groups are P-256, P-384 and P-521 only, with no X25519 or
+  hybrid key exchange, and an RSA certificate signs with RSA-PSS SHA-384 or
+  SHA-512. Without a profile the server keeps Go's default set, which still
+  offers the CBC suites of TLS 1.2 (testssl.sh flags them for LUCKY13); a
+  deployment that wants neither should choose a profile.
 
 ### 4.1 DICOMweb
 
 The `dicomweb` package and the `qido`, `wado` and `stow` commands are a user
 agent for the HTTP services of PS3.18. `dicomweb.Server`, and `qrscp -web`
-over its store, are an origin server for the same three services; see
-below.
+over its store, are an origin server for the same three services and for
+WADO-URI; see below.
 
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
-| QIDO-RS | Search for studies, series and instances, with matching, `includefield`, `limit`, `offset` and `fuzzymatching`; results as DICOM JSON | XML results |
-| WADO-RS | Study, series and instance as `application/dicom` in `multipart/related`, in a named transfer syntax or as stored; metadata as DICOM JSON. Frames (`Client.RetrieveFrames`, `…/frames/{list}`) as `application/octet-stream`, uncompressed by default or as stored with `transfer-syntax=*`, or a compressed type with its transfer syntax, a part a frame and the count checked. Rendered study, series, instance and frames (`RetrieveRendered`) and thumbnails (`RetrieveThumbnail`) as `image/jpeg`, `image/png` or another type, with `quality`, `window`, `viewport`, `iccprofile` and `annotation`. Bulk data by BulkDataURI, absolute or relative (`RetrieveBulkData`), and metadata with every BulkDataURI fetched into its element, in sequences too (`RetrieveMetadataWithBulkData`), the values together held to the response limit. Checked byte for byte against dicomweb-client 0.61.2 on nine pydicom files | A BulkDataURI on another scheme, host or port than the service, refused before any request so the client's credentials go nowhere else; bulk data fetched compressed |
-| STOW-RS | `application/dicom` parts, to the service or into a study; the response's stored and failed instances, with their reasons. `Client.Store` builds the body in memory; `Client.StoreStream` writes it through a pipe as it reads each instance from a reader, a part for each and no Content-Length (chunked), so memory does not grow with the study: 2,000 instances of 1 MB are sent with the heap under 16 MiB. An error from a reader ends the body without its closing boundary, so the server never takes it for a whole request | Metadata with separate bulk data |
+| QIDO-RS | Search for studies, series and instances, with matching, `includefield`, `limit`, `offset` and `fuzzymatching`; results as DICOM JSON, or as DICOM XML (`EncodingXML`, PS3.19 A.1) | |
+| WADO-RS | Study, series and instance as `application/dicom` in `multipart/related`, in a named transfer syntax or as stored; metadata as DICOM JSON. Each buffered call has a streaming twin that hands each item over as it arrives under a bound for one item (`RetrieveEach`, `RetrieveStream`, `RetrieveMetadataEach`, `RetrieveFramesStream`, `RetrieveBulkDataStream`, `RetrieveRenderedStream`), each checked part for part against its buffered call. Frames (`Client.RetrieveFrames`, `…/frames/{list}`) as `application/octet-stream`, uncompressed by default or as stored with `transfer-syntax=*`, or a compressed type with its transfer syntax, a part a frame and the count checked. Rendered study, series, instance and frames (`RetrieveRendered`) and thumbnails (`RetrieveThumbnail`) as `image/jpeg`, `image/png` or another type, with `quality`, `window`, `viewport`, `iccprofile` and `annotation`. Bulk data by BulkDataURI, absolute or relative (`RetrieveBulkData`), and metadata with every BulkDataURI fetched into its element, in sequences too (`RetrieveMetadataWithBulkData`), the values together held to the response limit. Checked byte for byte against dicomweb-client 0.61.2 on nine pydicom files | A BulkDataURI on another scheme, host or port than the service, refused before any request so the client's credentials go nowhere else; bulk data fetched compressed |
+| STOW-RS | `application/dicom` parts, to the service or into a study; the response's stored and failed instances, with their reasons. `Client.Store` builds the body in memory; `Client.StoreStream` writes it through a pipe as it reads each instance from a reader (`Client.StoreDatasetsStream` encodes each data set into it as it goes: 1,000 of 1 MB with the heap near 20 MiB), a part for each and no Content-Length (chunked), so memory does not grow with the study: 2,000 instances of 1 MB are sent with the heap under 16 MiB. An error from a reader ends the body without its closing boundary, so the server never takes it for a whole request. `Client.StoreMetadata`: metadata and separate bulk data (PS3.18 10.5.1.4), the metadata as one DICOM JSON array or a Native DICOM Model document an instance, all of it before any bulk data (8.6.1.2), each bulk part with its BulkDataURI as Content-Location and its own type and transfer-syntax parameter | |
+| Retrieve Capabilities (PS3.18 8.9) | `Client.Capabilities` sends OPTIONS to the service's base URL asking for `application/vnd.sun.wadl+xml` and reads the WADL document (`dicomweb.ParseCapabilities`): its base, and with `Methods`/`Supports` the methods of the resource at a path, a `{template}` segment standing for any one segment and a literal preferred to it. The document is kept as sent. | The JSON form (Annex G) is not asked for. |
+| WADO-URI (PS3.18 9) | `Client.RetrieveWADOURI` sends `requestType=WADO` with the study, series and object UIDs and any of `contentType`, `charset`, `anonymize`, `transferSyntax`, `annotation`, `frameNumber`, `rows`, `columns`, `region`, `windowCenter`, `windowWidth`, `imageQuality`, `presentationSeriesUID`, `presentationUID` (`WADOURIRequest`), to the service's base URI or one given (`/wado`); Accept is the contentType, or `*/*`; the body is returned to be read as it arrives, under the response bound | |
+| UPS-RS, the Worklist Service (PS3.18 11) | `CreateWorkitem`, `RetrieveWorkitem`, `UpdateWorkitem`, `ChangeWorkitemState`, `RequestWorkitemCancellation`, `SearchForWorkitems`, `SubscribeToWorkitems` (with Deletion Lock, and the filter of the Filtered Worklist), `UnsubscribeFromWorkitems`, `SuspendWorklistSubscription`; payloads in DICOM JSON, or with `EncodingXML` as `multipart/related; type="application/dicom+xml"`. `WorkitemResult` gives the status, the Warning texts, Location and Content-Location. A Change State success is taken as 200 with or without a Status Report (11.7.3.1 and 11.7.3.3 differ). `OpenEventChannel` opens the notification connection (8.10.4) over `ws` or `wss` with the client's headers and TLS, at the service's `/subscribers/{aet}`, and `OpenEventChannelAt` at the URL a Subscribe answered with (Content-Location), for a server that serves it elsewhere (dcm4chee-arc: `…/ws/subscribers/{aet}` beside `…/rs`); `EventChannel.Next` reads each event as a `network.UPSEvent` (`ParseUPSEvent`), and answers pings. `upsscu -web URL` does every upsscu action over UPS-RS, `-watch` through the event channel. Checked against dcm4chee-arc 5.36.0 (in its containers, started by `scripts/dcm4chee-arc.sh`, in the interop CI job): Create, Retrieve, Search, Subscribe, the notification connection, a claim and its IN PROGRESS State Report, Cancel and Unsubscribe; dcm4chee-arc assigns a Workitem UID of its own in place of the `?{workitem}` one (11.4.1.1), so its Location is read | |
+| Storage Commitment (PS3.18 13) | `RequestStorageCommitment` (Referenced SOP Sequence) and `SendCommitmentRequest` with any request module (`BuildStudyCommitmentRequest` for the Referenced Study Sequence); `CheckStorageCommitment`. `CommitmentResult` is 200 with the result or 202 with Retry-After; `ParseCommitmentResult` reads either form of Table J.2-1 into one list of committed and one of failed instances | |
+| Modality Scheduled and Performed Procedure Steps (PS3.18 14, 15) | `SearchForScheduledProcedureSteps`, a key in the step's sequence named through it (`ScheduledProcedureStepSequence.Modality`); `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep` (`?update`), `RetrievePerformedProcedureStep` with `includefield` | |
 
 As an origin server (`dicomweb.NewServer`, `qrscp -web`):
 
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
-| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches | XML results. Fuzzy matching: `fuzzymatching=true` is answered by literal matching and a `Warning: 299`. `includefield=all` asks the archive for every attribute of the levels returned, so the answer is bounded by what the archive indexes |
+| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches. DICOM XML as `multipart/related; type="application/dicom+xml"` when asked for, for searches and metadata. `fuzzymatching=true` matches person names as section 2.7 says |  `includefield=all` asks the archive for every attribute of the levels returned, so the answer is bounded by what the archive indexes |
 | WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1), JPEG XL Lossless or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG XL using a feature whose pixels are not decoded here (splines, blended frames, floating point samples, HLG), asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, JPEG 2000 Part 2 Lossless or lossy, HTJ2K Lossless, Lossless RPCL or lossy, or JPEG XL Lossless; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jpx` JPEG 2000 Part 2 Lossless, `image/jphc` HTJ2K Lossless, `image/jxl` JPEG XL Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for lossy JPEG XL (`.111`, `.112`, which are not encoded), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
-| STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond | Metadata with separate bulk data (415). A part that is not a DICOM file has no UID to be listed under, and shows in the status alone |
+| STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, C000H for metadata and bulk data that do not make an instance, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond. Over a backend that streams (`dicomweb.StreamBackend`; `dcmstore.Store` is one), each part is read only as far as its SOP Class, SOP Instance, Study and Series Instance UIDs (64 MiB at most unless set; a part whose UIDs lie past it is refused unlisted), refused A900H there when of another study, and handed to the archive byte for byte as it arrives: three instances of 128 MiB are stored with the heap under 64 MiB, and `dcmstore` spools each to disk and renames it into place Metadata and separate bulk data (PS3.18 10.5.1.4), `type=` `application/dicom+json`, `application/dicom+xml`, `application/octet-stream` or a compressed bulk data type (Table 10.5.4-1): DICOM JSON (an array, or one object) and Native DICOM Model parts (one instance each), every value they hold by BulkDataURI taken from the part whose Content-Location resolves to the same URI (8.6.1.2, RFC 3986 5.1). Uncompressed values from `application/octet-stream`, parts under one URI joined; an Encapsulated Document from a part in its document's type; Group 0002 in the metadata dropped and File Meta Information made for the syntax. Compressed pixel data a part a frame (a video one part) in the types of Table 8.7.3-5 (also `image/jph` of Table 10.5.2-1 and `image/x-dicom-rle`, `image/x-jls`), encapsulated a fragment a frame as it came, a JP2 file's codestream taken out of it (PS3.5 A.4.4); its syntax the part's `transfer-syntax` parameter, else the one its stream is read to be in (`compress.DescribeFrame`: the JPEG process of its SOF and predictor, JPEG-LS NEAR, JPEG 2000 Part 1 or 2, HT, and the 9-7 wavelet, JPEG XL lossless only when it decodes losslessly here), else the type's default; the Image Pixel Description read from the first frame for any attribute the metadata leaves out (10.5.2), every frame held to it and to what the metadata gives, Number of Frames given or checked. `image/png` and `image/gif` made native pixels (Table 10.5.2-1 Transform): a palette made RGB, transparency dropped with a transparent pixel black, an animated GIF's frames drawn whole, at most 2^28 pixels an instance read from headers before decoding; the Palette Color Lookup Table (PS3.3 Table C.7-22a) removed, and on an RGB image Pixel Padding Value and Pixel Padding Range Limit too. Pixel Padding Value is not written for a transparent pixel made black (10.5.2 suggests it): a picture with transparency is made RGB, and PS3.3 C.7.5.1.1.2 gives a padding value only to MONOCHROME1, MONOCHROME2 and PALETTE COLOR. Whatever the metadata gave that the server replaced or removed is kept in an item of the Original Attributes Sequence (0400,0561), after any already there (10.5.2, PS3.3 C.12.1.1.9): Modified Attributes Sequence with the given values, Attribute Modification DateTime, Modifying System (the implementation version name), Source of Previous Values empty, and Reason for the Attribute Modification `COERCE` for the picture transform and `CORRECT` for a corrected Lossy Image Compression; metadata the server writes as given has no item. Pixel data kept in a syntax that may be lossy (`uid.TransferSyntaxFacts.LossyMethod`) is marked as PS3.3 C.7.6.1.1.5 has it, unless its stream says it is lossless (a reversible JPEG 2000 codestream sent as .91): Lossy Image Compression (0028,2110) absent becomes `01`, with Lossy Image Compression Method (0028,2114) the syntax's Defined Term of C.7.6.1.1.5.1 when the metadata gives none; `00` is corrected to `01` and recorded; `01` is kept; no Lossy Image Compression Ratio is written. Bits Allocated read from a stream is 8, 16 or 32, the least that holds its precision; a precision above 32 is refused C000H. Failure reason C000H for an instance whose bulk data is missing, of a type its element cannot hold, or does not fit its metadata. Held in memory until the request ends. Checked against dcm4che 5.35.2 `stowrs` sending a JPEG (with and without `--pixel-header`), a PNG and a PDF in JSON and XML | The Image Pixel Description of a video is not read from its stream: its metadata must give it (C000H otherwise). `application/octet-stream; transfer-syntax=1.2.840.10008.1.2.1.98` is taken as native. A Native DICOM Model BulkData named by uuid alone is not matched. A part that is not a DICOM file, or metadata naming no instance, has no UID to be listed under, and shows in the status alone |
+| Retrieve Capabilities (PS3.18 8.9) | OPTIONS on the base URI, and on any resource under it, answers 200 with a Capabilities Description of that resource and every resource under it (Annex H): one `application` element, one `resources` element whose `base` is the service's URL, and a `resource` for the target with its methods, each with its query parameters (a search's as B.26 lists them: `limit`, `offset`, `includefield`, the matching options and each attribute returned by default, by keyword and by tag), request and response media types and statuses. The resources are Table H-1's that the server answers: the studies tree (store, retrieve, metadata, rendered, thumbnail, bulk data, frames), the three search resources, the Non-Patient Instance categories (store; search and retrieve only when the archive is a `NonPatientBackend`), and the URI service on the base. `application/vnd.sun.wadl+xml` by default and for `*/*`, `application/json` in the JSON form of Annex G (attributes `@name`, unique elements objects, repeatable ones and `doc` arrays) when Accept asks for it, any other type 406 (8.9.4); an unknown resource 404. An ETag, and 304 for an If-None-Match naming it (8.9.3.1). The response's Allow header, and the Allow of every 405, is the resource's methods from the same table plus OPTIONS; a test sends every method of every resource to the server, so what is described is what is served. | The document is not checked against the WADL schema (no validator offline); it parses as XML and the client reads it back. Table H-1 names two categories `defined-procedure-protocol` and `hanging-protocol`, in the singular; the server describes them by the plural names it serves, Table 12.1.1-1's. Retrieve Rendered Study and Series, MPR, 3D and pixeldata are not served and not described. |
+| WADO-URI (PS3.18 9) | Answered on the server's base URI when `requestType` is given (9.1.1), and at a path of its own through `Server.WADOURI` (`qrscp -web`: `/wado`). Bad requests are 400 as chapter 9 lists them (`dicomweb.ParseWADOURI`): requestType absent or not `WADO`, a study, series or object UID absent or not a UID, any parameter given twice, a `contentType` with a `transfer-syntax` or `charset` parameter or naming `application/dicom` beside a rendered type (9.1.2.2.1), `anonymize` other than `yes`, `transferSyntax` not a UID, `frameNumber`, `rows` or `columns` not a positive integer (or past the instance's frames, 9.5.2.1, or a single-frame instance), `region` not four fractions with xmin < xmax and ymin < ymax, one of `windowCenter`/`windowWidth` alone or not decimal or with a presentation state or with `application/dicom` (9.5.1.2.6), one of the presentation UIDs alone, `imageQuality` outside 1 to 100, an empty or non-keyword `annotation`. An instance not held: 404. `contentType=application/dicom` (Retrieve DICOM Instance, 9.4): the file in the syntax `transferSyntax` names, else in Explicit VR Little Endian, the default of 9.4.2.4; with no `transferSyntax`, an instance held lossy or in a syntax not decoded here is sent as stored (8.7.3.5.2); a syntax that is not one, or one the instance cannot be given in losslessly, 406; the response's type is `application/dicom` with no parameter (9.1.3) and a Content-Location. `anonymize=yes` (9.4.2.3): package `anonymize`'s Basic Profile with a UID map of its own for each request, so the SOP Instance UID is new each time, and the comment and application segments of JPEG-family fragments removed; an image whose Burned In Annotation is not `NO` is refused 406, as the Clean Pixel Data Option cannot be met; an instance whose Patient Identity Removed is `YES` is sent as it is. A rendered type (Retrieve Rendered Instance, 9.5), chosen from `contentType`, else Accept, by the instance's Resource Category (Table 8.7.2-1) as Table 8.7.4-1's URI column lists: a single frame (or the frame `frameNumber` names) `image/jpeg`, the default, `image/png` or `image/gif`; several frames `image/gif`, every frame (2^28 pixels at most); a structured report `text/html`, the default, or `text/plain`, in UTF-8, through `sr.RenderHTML` and `sr.RenderText` (a `charset` without UTF-8: 406); an encapsulated document as itself in its MIME Type of Encapsulated Document, its padding byte removed. `windowCenter`/`windowWidth` linear; a presentation state (`presentationSeriesUID`, `presentationUID`, in the image's study) drawn by `pstate.Render`; then `region` as fractions of that picture (9.5.2.4), then `rows`/`columns` as a box the picture is made as large as fits, one alone the other in proportion (9.5.2.5); `imageQuality` the JPEG quality. `annotation`: the picture, not annotated, with `Warning: 299 {host}: The following annotation values are not supported: ...` (8.3.5.1.1); `imageAnnotation`, Table 9.5.1-1's name for it, is read too. Checked against pydicom over HTTP: a JPEG-LS file whose syntax and pixels it reads, a windowed PNG within 1 level of its `apply_windowing`, and an anonymized file with no Patient Name and a new SOP Instance UID | `anonymize` with a rendered type (400: it is a parameter of Retrieve DICOM Instance, and a picture is not de-identified here). `frameNumber` is accepted beside a presentation state, which 9.5.1.2.7 does not list. Video, `text/xml`, `image/jp2`, `image/jph` and `image/jxl` are not rendered (406). A request with no Accept header is taken as `*/*` (9.3). |
+| Non-Patient Instance (PS3.18 12) | Search, retrieve and store by resource category of Table 12.1.1-1 at `/{npi-name}` and `/{npi-name}/{uid}`, answered from the store (`dcmstore.Store.QueryNonPatient`): each instance read and matched whole, so any attribute is a key, sequences included. Retrieve as `application/dicom`, DICOM JSON (the default) or DICOM XML. An instance of another category is not found | A backend that does not implement `NonPatientBackend`: 404 |
+| UPS-RS, the Worklist Service (PS3.18 11) | `dicomweb.NewWorklist` over a `network.UPSService`, mounted with `WithWorklist` or served alone: the same store, rules and subscriptions as the DIMSE UPS SCP (section 8.5), so a Workitem created over one is claimed over the other. Create (`?{workitem}`, or the payload's SOP Instance UID; 201 and Location), Retrieve (without the Transaction UID), Update (`?{transaction}`), Change State (`PUT …/state`; success 200 with no payload, 11.7.3.3), Request Cancellation (202), Search (matching, `includefield`, `limit`, `offset`; 413 past `MaxSearchResults`), Subscribe (201, Content-Location the `ws`/`wss` URL of the connection), Unsubscribe, Suspend Global Subscription, and the Open Notification Connection (8.10.4) as a WebSocket at `/subscribers/{AE}`. The query forms are the bare UIDs of the text (`/workitems?1.2.3`), and `requester=` names the Requesting AE (11.7.1.2). Every DIMSE status is answered through one table, cited row by row to Tables 11.4.3-1 to 11.12.3-1, with the Warning texts the chapter fixes (`Warning: 299 {host}: "…"`); an unlisted warning is the transaction's success and an unlisted failure 500. JSON, and XML as `multipart/related; type="application/dicom+xml"` of one part, in requests and answers (Table 11.1.3-1). Events (8.10.5) are DICOM JSON text frames with Affected SOP Class (UPS Push: 11.13 sends them "as described in" PS3.4 CC.2.4.3, which names Push; the example in 11.13 shows the UPS Event class), Message ID, Affected SOP Instance and Event Type ID in group 0000. `network.UPSNotifiers{worklist, scp}` delivers to an AE with an open connection over it and to any other by N-EVENT-REPORT. `upsscp` serves one store over DIMSE and, with `-web`, UPS-RS, behind `-web-token` (the WebSocket upgrade included) and an Origin check (`-web-origin`). Checked against Python's requests and websockets as the user agent, and against pynetdicom on the same store in both directions | The SCP Status Change event (event type 4) goes over the WebSocket like the others (section 8.5). The chapter's standard errata (missing warn-codes in 11.8.3.2, no status for a per-AE bound) are answered as recorded in the source: 299 for every Warning, 403 for a bound. A browser cannot send a bearer token on a WebSocket upgrade, and no `access_token` query is read |
+| Storage Commitment (PS3.18 13) | `dicomweb.NewCommitments` over a `network.StorageCommitmentProvider`, the one that answers N-ACTION (`dcmstore.Handler`; `qrscp -web` answers it from its store), mounted with `WithCommitments`. Commit (`POST /commitment-requests/{TransactionUID}`): the Referenced SOP Sequence read as the N-ACTION's, or the Referenced Study Sequence flattened, both at once allowed, each instance once; 200 with the Storage Commitment Response Module in the form the request named each instance in (the Study Sequences regrouped by study, series and SOP class), every instance committed or failed, one the provider left out failed with 0110H (13.4.3.3), and no Transaction UID (13.4.1.1); 202, with Retry-After when `CommitmentOptions.RetryAfter` is set, for a result the provider defers, which `Commitments.Complete` later gives; 409 for a Transaction UID in use or remembered; 503 when the provider fails. Check Commit Result (`GET`): 200, 202, 404 for a Transaction UID never seen or forgotten, 410 for a result no longer kept. **A result is kept for `CommitmentOptions.Retention`, 24 hours by default, after it is decided (a commitment not decided is waited for as long), and at most `MaxResults`, 10,000 by default; past that the oldest decided result is dropped, and a new request when none is decided is 503 (13.2).** The Transaction UIDs of dropped results are remembered, as many again, for 410 and 409. `application/dicom+json` (the default), `application/dicom+xml`, and either as `multipart/related`, in requests and answers (Table 13.1.3-1); a payload is bounded at 16 MiB (413). The commitment itself is the provider's: `dcmstore` commits an instance it holds with the SOP Class asked, for as long as it holds it | No implementation of chapter 13 was found to check against; the payloads are checked against pydicom's DICOM JSON |
+| Modality Scheduled Procedure Steps (PS3.18 14) | `WithScheduledProcedureSteps` over a `network.WorklistStreamer` (`network.WorklistFunc` for an `OnWorklist` function): Search (`GET /modality-scheduled-procedure-steps`) made into the C-FIND identifier a modality sends (PS3.4 K.6.1), with no Query/Retrieve Level, every attribute of Table K.6-1 of Return Key Type 1, 2, 1C or 2C asked for (the step's own inside the Scheduled Procedure Step Sequence), and the matching keys, `includefield`, `offset` and `limit`; 200 with an empty list for no match; 413 past the bound (10,000 by default), the source stopped there rather than held in memory; 503 for A700H or a source that fails, 400 for any other failure; FF01H (an optional key not supported) and `fuzzymatching` answered with `Warning: 299`. `wlmscp -web` serves its directory this way. Checked against pydicom and requests | |
+| Modality Performed Procedure Steps (PS3.18 15) | `WithPerformedProcedureSteps` over a `network.MPPSHandler`, the one an MPPS SCP serves, so a step created over HTTP is set over DIMSE and the other way: Create (`POST …/{mppsUID}`, 201, 409 for a UID in use, 400 for a payload the N-CREATE refuses), Update (`?update`, 200, 404 for a step not held, 409 for one COMPLETED or DISCONTINUED, F.7.2.2.2), Retrieve (200 with the step or the fields `includefield` names, 404). A success has no payload; a warning is `Warning: 299` naming the DICOM status. Checked against pynetdicom (N-SET on a step created over HTTP) and requests | 410 is never answered: the store has no deletion |
 
-`qrscp -web` serves under `/dicom-web`. A port alone listens on this machine
+What a request accepts is read from its `accept` query parameter when it has one (PS3.18 8.3.3.1), else from its Accept header, ranked by q and then by specificity (RFC 9110 12.5.1); a media range with q=0 is never sent, and each instance is sent in the first form it fits. A store or a search may be sent and answered as DICOM XML (`application/dicom+xml`, PS3.19 A.1); the STOW-RS response to an XML store is one XML document.
+
+`qrscp -web` serves under `/dicom-web`, and WADO-URI at `/wado`. A port alone listens on this machine
 only. An address other machines can reach is refused without `-web-token` (or
 `DICOMWEB_TOKEN`), which every request must then carry as a bearer token.
 Under `-tls` the service is HTTPS with the same certificate, and asks for a
@@ -602,9 +727,27 @@ of pydicom's corpus with pixel data is stored, and each of its frames is the
 bytes pydicom divides out of the file and the bytes Orthanc sends, except
 32-bit big endian, which Orthanc 1.13 reverses in two-byte words. Float and Double Float images, little and big endian, and a packed 1-bit image, written by pydicom, have each frame equal to pydicom's `pixel_array`; Orthanc 1.13 refuses all three (400). A frame encoded on request is decoded by pylibjpeg (libjpeg, OpenJPEG) or pydicom: seven corpus images in every syntax, lossless ones to the stored pixels, JPEG-LS near-lossless within 2, JPEG and lossy JPEG 2000 at 38 dB or better.
 
-UPS-RS and the capabilities service are not implemented. `RetrieveMetadata`
+`RetrieveMetadata`
 keeps an element held by URI empty; `RetrieveMetadataWithBulkData` fetches it
 from the service's host, the values together bounded as one response.
+
+The notification connection is a WebSocket (RFC 6455) of this module's
+own (`internal/websocket`), server and client: a client frame not masked is
+closed 1002 and a server frame is never masked; fragments, ping and pong and
+the closing handshake; text checked as UTF-8 (1007) when the message is
+whole; a message past its bound (1 MiB by default, 4 KiB on the event
+channel, which reads nothing but control frames) closed 1009; an idle
+connection closed after five minutes, a quiet one pinged every 30 seconds.
+Origin is checked against `WorklistOptions.OriginAllowed` (by default no
+Origin, or the host asked). Each AE holds at most `MaxConnectionsPerAE`
+connections (4) and `network.UPSService.MaxSubscriptionsPerAE`
+subscriptions (1024; past it 0213H over DIMSE, 403 over UPS-RS); a
+connection queues at most `MaxQueuedEvents` events (256), and a subscriber
+that falls that far behind is closed 1008 rather than let memory grow.
+Against the Autobahn test suite's fuzzing client (cases 1 to 13, 504): 281
+OK, 4 non-strict (6.4.1 to 6.4.4: invalid UTF-8 is found at the message's
+end, not within the fragment), 3 informational, 0 failed; 12.* and 13.*
+(216) unimplemented, since permessage-deflate is not offered.
 
 Authentication is whatever header the caller supplies: a bearer token, Basic
 credentials, or another. TLS is the HTTP client's, with the system roots
@@ -763,6 +906,12 @@ advisory.
 | `filereader.ReadOptions.MaxValueLength` | no limit unless set | A value longer than the reader will hold, refused by tag and length before it is allocated |
 | `filereader.ReadOptions.MaxHeaderBytes` | no limit unless set | A parsed tree larger than the bound, counted per element, item and value held, refused before the value that would pass it is allocated |
 | `filereader.ReadOptions.Visit` | not set | A header of any size read element by element: what Visit discards is not kept and gives its cost back, so memory follows what is kept |
+| `dicomweb.WorklistOptions.MaxBodyBytes` / `MaxSearchResults` | 4 MiB / 10,000 | A UPS-RS payload or a Worklist search larger than the server holds (413) |
+| `dicomweb.WorklistOptions.MaxConnectionsPerAE` / `MaxQueuedEvents` | 4 / 256 | An AE opening notification connections without end (403), or one that reads none of its events (closed 1008) |
+| `network.UPSService.MaxSubscriptionsPerAE` | 1024 | Subscriptions without end from one AE (0213H, 403 over UPS-RS) |
+| WebSocket message, idle time (`internal/websocket`) | 1 MiB (4 KiB on the event channel), 5 minutes | A frame or fragmented message declaring a huge length (closed 1009), a connection that sends nothing |
+| `dicomweb.CommitmentOptions.Retention` / `MaxResults` / `MaxBodyBytes` | 24 hours / 10,000 / 16 MiB | Storage Commitment results kept without end (dropped, then 410), a Commit larger than the server holds (413) |
+| `WithScheduledProcedureSteps` bound | 10,000 | A worklist search holding every match in memory (stopped, 413) |
 
 The parsers that consume untrusted input have fuzz targets: PDU, DIMSE command
 and data set decoding, file reading and writing, DICOM JSON and XML, DICOMweb
@@ -770,7 +919,7 @@ requests and responses, DICOMDIR, character sets, matching, value
 representations, the codecs (JPEG 2000 and HTJ2K, JPEG XL, the others in
 `compress`), structured reports, waveforms, multi-frame conversion, the
 validator, the code tables, the anonymizer and the command line's CSV reader:
-46 targets in 19 packages. `scripts/fuzz-targets.sh` finds them, so a new one is
+74 targets in 30 packages. `scripts/fuzz-targets.sh` finds them, so a new one is
 never left out. Every pull request into `develop` runs each for 30 seconds, in
 three shards that run side by side; a target's shard is a hash of its package
 and name, so adding one moves no other. Once a week (Sunday, 03:17 UTC) every
@@ -1575,6 +1724,58 @@ the Filtered Global instance with matching keys. A global subscription is
 consulted when an event happens rather than expanded when it is made, so it
 covers steps created after it.
 
+The events are those of PS3.4 CC.2.4.3: a subscription is sent the initial UPS
+State Report of its step, of every step for the Global Subscription with
+Deletion Lock, and of each step the filter matches for a Filtered one; a step
+created is reported SCHEDULED, with its Input Readiness State, and UPS
+Assigned when it names a station or a performer (a Type 2 sequence present
+but empty names none); an N-SET is reported as a State Report when it changes
+Input Readiness State, UPS Assigned when it sets the station or performers,
+and Progress when it sets the progress information; a Cancel Request names
+the Requesting AE. Each AE holds at most `UPSService.MaxSubscriptionsPerAE`
+subscriptions (1024), past which a new one is 0213H.
+
+The SCP Status Change Event (event type 4) is sent by
+`UPSService.ReportSCPStatus`. CC.2.4.3: "Each time the SCP is restarted, the
+SCP shall send an SCP Status Change Event. The SCP, if it knows it is going
+down, may send an additional SCP Status Change Event before it is shut
+down." It goes to every AE of `UPSService.FallbackAEs` (the fallback list
+CC.2.4.3 requires, since a restart may lose the subscription lists) and to
+every AE holding a subscription, global or to a step, each once, with SCP
+Status (0074,1242) `RESTARTED` or `GOING DOWN`, and Subscription List Status
+(0074,1244) and Unified Procedure Step List Status (0074,1246) `WARM START`
+or `COLD START`: all three are Usage 1 in Table CC.2.4-1, so GOING DOWN
+carries the two list statuses too, saying what the SCP expects to keep. Its
+SOP Instance UID is the well-known UPS Global Subscription instance, since
+the event is about the SCP rather than a step. The library does not know
+when an application's SCP starts or stops: the application calls it with
+RESTARTED once the server listens and with GOING DOWN before
+`Server.Shutdown`. `upsscp` does both, with both lists COLD START (they are
+held in memory) and its `-subscriber` AEs as the fallback list; GOING DOWN
+reaches a UPS-RS subscriber over its WebSocket before the connection is
+closed. A delivery that fails is reported through `OnEventReportError` and
+not retried ("the SCP has no obligation to queue or retry").
+
+A UPS Push SCU receives no events unless it subscribes: CC.2.4.2 has an SCU
+"that wishes to start/stop receiving N-EVENT-REPORTs about UPS instances
+... subscribe/unsubscribe as described in" CC.2.3.2, and CC.2.4.3 sends
+each event to the AEs whose subscription state is Subscribed, or Global
+Subscription, "with Lock" or "w/o Lock". Creating a step does not subscribe
+its creator: a scheduler that wants to hear of the step it pushed subscribes
+to it (or globally), as any other watcher does.
+
+Every UPS N-GET, N-SET, N-ACTION and N-EVENT-REPORT names the UPS Push SOP
+Class as its Affected or Requested SOP Class UID on whichever UPS context it
+is sent: "Since all UPSs are created as instances of the UPS Push SOP Class,
+the Requested SOP Class UID (0000,0003) in the N-ACTION request shall be
+the UID of the UPS Push SOP Class" (CC.2.1.2, CC.2.2.2, CC.2.3.2; N-SET
+CC.2.6.2, N-GET CC.2.7.2, N-EVENT-REPORT CC.2.4.3), "regardless of the
+negotiated Abstract Syntax UID" (CC.3.1.1). The SCU named the class of the
+context instead (Pull, Watch or Event); `SCU.NGet`, `NGetAttributes`,
+`NSet`, `NAction` and `NEventReport` now name Push when given a UPS class,
+and the SCP, as before, accepts any UPS class on any UPS context. Checked
+against pynetdicom as the SCP and as the event receiver.
+
 Events are delivered by `Server.ReportUPSEvent`, over an association the SCP
 opens back to the subscriber — the same shape as a deferred storage commitment
 result, and using the same address map. Set `UPSHandler.Notifier` and a state
@@ -1582,6 +1783,18 @@ change or cancellation request reports itself to every subscriber. A subscriber
 that cannot be reached does **not** fail the N-ACTION: the transition is already
 stored, and refusing it would leave the SCP and the performer disagreeing about
 the step. `OnEventReportError` is how that failure is surfaced.
+
+That association proposes the UPS Event SOP Class alone, with SCP/SCU role
+selection asking for the SCP role only: the SCP opens it but stays the side
+that sends N-EVENT-REPORT, and PS3.7 D.3.3.4 otherwise takes the requestor
+for the SCU, as a deferred storage commitment result does (PS3.4
+J.3.3.1.2). It proposed every UPS class with no role selection before, which
+pynetdicom accepted and a receiver that holds to roles refused; dcm4che's
+`upsscu -O receive` refused every context. `upsscp` also accepts the UPS
+Event SOP Class on an association a subscriber opens to it. Checked against
+dcm4che 5.35.2 `upsscu`: it creates, reads and subscribes to a step at
+`upsscp` and receives the step's State Report and, when `upsscp` is
+stopped, the SCP Status Change GOING DOWN, each naming UPS Push.
 
 Without a `UPSSubscriptionStore` the subscription actions are still **answered
 as unsupported rather than accepted**, since a subscription the SCP does not
@@ -1634,7 +1847,10 @@ attribute PS3.4 Table F.7.2-1 requires at creation, Type 2 ones empty when no
 flag gives them, then an N-SET to COMPLETED or DISCONTINUED with the end date
 and time and a Performed Series Sequence; a DICOM JSON object adds what the
 flags do not cover. `scripts/interop-test.sh` runs it against pynetdicom's
-MPPS SCP. dcmtk has no MPPS tool to compare with.
+MPPS SCP. dcmtk has no MPPS tool to compare with. dcm4che 5.35.2 is checked
+both ways: its `mppsscu` reporting a CT image's step into an `MPPSHandler`
+(COMPLETED, the image in the Performed Series Sequence), and `mppsscu`
+reporting a step into its `mppsscp`, which keeps it.
 
 Relevant Patient Information Query, Display System, Media Creation Management
 and the two event logging classes are the same shape: C-FIND or a single
@@ -1672,15 +1888,16 @@ store a hanging protocol and never query for one. It now returns both halves —
 see `AllNonPatientSOPClassUIDs`.
 
 **UIDs only.** The remaining constants have no service behind them and nothing
-exercising them: composite instance retrieval, inventory and repository query, RT
-machine verification, and the well-known instances the logging and print services
-are addressed through.
+exercising them: inventory and repository query, RT machine verification, and
+the well-known instances the logging and print services are addressed through.
 
-The non-patient object information models were in this tier and have moved up:
-they are dispatched to the ordinary find and get handlers, and tested. What they
-still lack is a store that serves them — `dcmstore` indexes the patient hierarchy,
-so a hanging protocol has nowhere to live in it. The service reaches a handler;
-supplying that handler is the caller's.
+The non-patient object information models and the retrievals rooted at the
+instance (Composite Instance Root Retrieve, Composite Instance Retrieve Without
+Bulk Data) were in this tier and have moved up: `dcmstore` answers them from
+the instances it holds. A non-patient C-FIND reads each stored instance of the
+model's storage classes and matches it whole, so any attribute of the model's
+tables is a key, sequences included; the same search answers the Non-Patient
+Instance service of DICOMweb (section 4.1). Checked against pynetdicom.
 
 They are present so a caller can name them, and the set matches pynetdicom's
 exactly — 256 SOP class UIDs, each value checked against pynetdicom's own table
@@ -1884,14 +2101,33 @@ to a Legacy Converted Enhanced image, and other instances are in the view as
 they are. The conversion is deterministic, as C.3.5 requires, so a C-FIND and
 the C-MOVE after it agree on each instance; `ViewResult.Conversions` says which
 UIDs replace which, and a set that cannot be converted is in the view as
-received and named in `Unconverted`.
+received and named in `Unconverted`. An instance that refers to a converted
+one, or to one so updated, is in the view as a new instance of its SOP class
+(C.3.5, "The specific requirements for the conversion of other instances"):
+a derived SOP Instance UID and Series Instance UID, a Conversion Source
+Attributes Sequence naming it, and its references changed. A reference to an
+enhanced image made Classic images becomes one to each frame's image that its
+Referenced Frame Number names (every frame when it names none); one to a
+Classic image made a frame becomes one to the enhanced image with the frame
+number; Referenced SOP Class UID follows; a Series Instance UID all of whose
+instances were replaced by one series becomes that series; Conversion Source
+Attributes Sequence is not changed. Each converted instance's Contributing
+Equipment Sequence item has the Purpose of Reference C.3.5 names, (109106,
+DCM, "Enhanced Multi-frame Conversion Equipment"), and its Contribution
+Description, "Legacy Enhanced Image created from Classic Images", "Classic
+Image created from Enhanced Image" or "Updated UID references during Legacy
+Enhanced Classic conversion". `Options.WithoutPixelData` makes everything
+but the pixels from headers whose Pixel Data was left in the file
+(`dataelem.ValueInFile`): the same instances and UIDs, with no Pixel Data,
+so that a view is made without the images' memory; native Pixel Data too
+short for the frames is refused as when it is read.
 
 Not done: true Enhanced CT, MR or PET output (a converter cannot supply what
 those IODs require of an acquisition, so `ToEnhanced` writes the Legacy
-Converted classes), the Multi-frame Dimension and temporal macros, rewriting
-the references other instances (a presentation state, a report) hold to the
-converted ones, 1-bit and color images, and the view in the archive: `qrscp`
-and `dcmstore` do not yet apply a Query/Retrieve View a request names.
+Converted classes), the Multi-frame Dimension and temporal macros, 1-bit and
+color images. A reference by a bare UID to an enhanced image made Classic
+images, outside an item with Referenced SOP Instance UID, becomes one to the
+first frame's image; UIDs in private attributes are changed as any other.
 
 ### 8.9 Waveforms
 
@@ -2065,6 +2301,93 @@ with its reason (the tools' own recipes, the choices each resolves, the
 overlay group removed whole here, D on an empty value), or the check fails.
 
 ---
+
+### 8.11 Derived objects: segmentations, structure sets, parametric maps, reports and presentation states
+
+The packages `seg`, `rtstruct`, `pmap`, `sr/tid1500`, `pstate` and `volume`
+write objects that describe images, and are written so that another tool
+reads them and the images they refer to. Each writer is checked by tools that
+are not this library: `dciodvfy` for the IOD, and a second reader for the
+meaning. What each claims, and what it does not:
+
+- **Volumes (`volume`).** A series is one volume when its slices lie on one line
+  along the normal of the images, at equal or at unequal distances, a slice
+  missing included. `Volume.Regular` says whether the distances are equal;
+  `Volume.Intervals` gives them, `Grid.SliceAt` the slice at a position, and
+  `Resample` reads between the real positions. A series with slices off that
+  line (a gantry tilt, KindTilt), mixed orientations, or shapes is refused with
+  the reason; per-slice work needs no volume. `rtstruct export` and `seg export`
+  write NIfTI only for a regular volume, or with `-resample <mm>`.
+- **Segmentation (`seg`).** BINARY, FRACTIONAL and LABELMAP objects, every plane
+  naming the source image it lies on or the position where it lies. Read: all
+  of them, and Surface Segmentation (PS3.3 A.57) read-only, with the triangle
+  lists of its surfaces as stored (primitive indices counted from 0 in the
+  model, from 1 in the file). Checked: `dciodvfy` finds no error; highdicom
+  reads every mask bit for bit; `dcmqi` `segimage2itkimage` reads the objects
+  written. A surface segmentation is checked against objects pydicom builds
+  only: no public sample of the class was found.
+- **RT Structure Set (`rtstruct`).** Written from masks: a contour's corners are
+  the pixel corners of the mask, and filling the contours back gives the mask
+  exactly (the writer refuses to return a set that does not, unless
+  `Simplify` was asked for). Read: every ROI and every geometric type, against
+  28 sets from other tools, whose ROI, contour and point counts equal
+  pydicom's and dicompyler-core's. A voxel is in a contour when its center is;
+  other systems fill sub-voxels, so counts differ at the boundary (Dice 0.95
+  to 0.99, a count 1 to 5 % lower on planning-system sets). `dciodvfy`: no
+  error or warning.
+- **Parametric Map (`pmap`).** Float32, Float64, Unsigned and Signed 16-bit maps
+  with a Real World Value Mapping. Float maps are written only in Explicit VR
+  Little Endian: Float Pixel Data has no encapsulated form (PS3.5 8.2), so
+  every compressed syntax is refused for them. Non-finite values are refused
+  unless asked for. Checked: `dciodvfy` no error; pydicom and highdicom read the
+  pixels equal and the mapping equal. dcmqi 1.5.7 `paramap2itkimage` crashes on
+  every Parametric Map, highdicom's included, so that check skips itself.
+- **Imaging Measurement Report (`sr/tid1500`).** Planar, volumetric and
+  image-level groups, written as Enhanced SR, or Comprehensive 3D SR when a
+  region is 3D, with the Current Requested Procedure Evidence, the Image
+  Library and the Content Template Sequence. Read back from any TID 1500
+  report. Checked: `dciodvfy`, DCMTK `dsrdump` and `dsr2html`, highdicom's
+  `MeasurementReport`, dcmqi's `tid1500reader`; and in the other direction,
+  `Read` of reports written by highdicom 0.29 (planar, volumetric and
+  image-level groups) and by dcmqi's `tid1500writer` gives the identifiers,
+  UIDs, findings, concepts, values and units they wrote. Not modelled: the TABLE value
+  type of PS3.3 C.17.3.2.
+- **Rendering a report (`sr.RenderText`, `sr.RenderHTML`).** A content tree as
+  text, or as a page of escaped HTML with a stylesheet of its own, by-reference
+  items resolved (the target is named, its children are not repeated, so a
+  loop cannot occur). Checked against `dsr2html` by the presence of every
+  value; `dsr2html` moves modifiers to footnotes and annexes, so the order is
+  the library's own and is tested against itself.
+- **Presentation states (`pstate`).** Grayscale, Color and Pseudo-Color states
+  are written and read; Blending, XA/XRF and Variable Modality LUT states are
+  read (the objects are kept in a typed model, the rest named in `Unmodeled`).
+  `Render` applies a state to one frame: the Modality, VOI and Presentation
+  LUTs, the shutter, the displayed area, rotation then flip, and graphic
+  annotations. Checked: `dciodvfy` and DCMTK `dcmpschk` accept the written
+  states; DCMTK `dcmp2pgm` and `Render` give the same picture, each pixel within
+  one level (DCMTK truncates a window to eight bits where `Render` rounds) for
+  windows, VOI and Presentation LUTs, inverse, rotation and flip. The displayed
+  area was compared with `dcmpsprt`'s output by hand (it cuts a native-resolution
+  area, corners inclusive, as `Render` does); the tests check the cut against
+  the image. DCMTK's `dcmp2pgm` and `dcmpsprt` do not apply shutters or
+  annotations, so those are tested against hand-worked geometry: a PIXEL coordinate of (c+1.5, r+1.5) is the center of the pixel at
+  column c, row r (counted from 0). Not done: scaling to a screen (SCALE TO
+  FIT, TRUE SIZE and MAGNIFY are stored and read, the caller scales),
+  MATRIX-unit annotations, curves, and the Advanced Blending, Volume Rendering
+  and Segmented Volume Rendering states, which are not read. When more than one
+  VOI item applies to an image, the one that names the image wins over a
+  general one (PS3.3 C.11.2.1.2); DCMTK takes the first in sequence order.
+- **Read-only objects (`registration`, `tractography`).** Spatial Registration,
+  Deformable Spatial Registration, Spatial Fiducials and Tractography Results
+  are read into typed models, with numbers as stored. Checked against objects
+  pydicom builds: arrays equal exactly, and a matrix applied to a point within
+  1e-9 of numpy's. No public sample of these classes was found, so a report
+  from another system is not among the checks.
+
+The checks run in continuous integration where the tool is installed and skip
+themselves, saying which, where it is not. Fuzzing covers the readers of every
+object above (`FuzzRead`, `FuzzReadSurfaces`, the registration and
+tractography readers, the content tree renderers).
 
 ## 9. How these claims are verified
 

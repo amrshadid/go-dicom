@@ -363,6 +363,51 @@ func (c *Codestream) QuantForTile(tile, component int) Quantization {
 	return c.QuantFor(component)
 }
 
+// Part2 reports whether the codestream declares JPEG 2000 Part 2 in Rsiz
+// (ISO/IEC 15444-2 A.2), as DICOM's 1.2.840.10008.1.2.4.92 and .93 carry.
+func (c *Codestream) Part2() bool {
+	return c.rsiz&rsizPart2 != 0
+}
+
+// HighThroughput reports whether any coding style of the codestream codes
+// its blocks with the HT block coder of Part 15 (T.814), as HTJ2K is.
+func (c *Codestream) HighThroughput() bool {
+	return usesHT(c)
+}
+
+// Irreversible reports whether any coding style of the codestream, in the
+// main header or a tile-part header, uses the 9-7 irreversible wavelet
+// (Annex A.6.1), which cannot give the samples back exactly.
+func (c *Codestream) Irreversible() bool {
+	styles := []CodingStyle{c.Coding}
+	for _, style := range c.ComponentCoding {
+		styles = append(styles, style)
+	}
+	for _, style := range c.TileCoding {
+		styles = append(styles, style)
+	}
+	for _, style := range c.TileComponentCoding {
+		styles = append(styles, style)
+	}
+	for _, style := range styles {
+		if style.Wavelet == Wavelet97Irreversible {
+			return true
+		}
+	}
+	return false
+}
+
+// BareCodestream is the codestream of data: data itself when it is one, and
+// the contiguous codestream box when it is a JP2 file (Annex I), which a
+// DICOM fragment does not carry (PS3.5 A.4.4).
+func BareCodestream(data []byte) ([]byte, error) {
+	box, err := codestreamFromJP2(data)
+	if err != nil || box == nil {
+		return data, err
+	}
+	return box, nil
+}
+
 // CodingFor returns the coding style in force for a component.
 func (c *Codestream) CodingFor(component int) CodingStyle {
 	if style, ok := c.ComponentCoding[component]; ok {

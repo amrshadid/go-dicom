@@ -416,7 +416,7 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 		return nil, fmt.Errorf("anonymize: encapsulating the cleaned frames: total data size exceeds 32-bit limit")
 	}
 	value := make([]byte, 0, int(total))
-	value = append(value, 0xFE, 0xFF, 0x00, 0xE0)
+	value = append(value, itemTagBytes...)
 	value = binary.LittleEndian.AppendUint32(value, uint32(4*count))
 	for _, offset := range offsets {
 		value = binary.LittleEndian.AppendUint32(value, offset)
@@ -430,7 +430,7 @@ func removeJPEGText(ds *dataset.Dataset, count int, read func(int) ([]byte, erro
 		if err != nil {
 			return nil, fmt.Errorf("anonymize: frame %d: %w", i, err)
 		}
-		value = append(value, 0xFE, 0xFF, 0x00, 0xE0)
+		value = append(value, itemTagBytes...)
 		value = binary.LittleEndian.AppendUint32(value, uint32(sizes[i]))
 		value, _ = parsed.cleanInto(value, frame, i)
 		if len(value)%2 == 1 {
@@ -821,3 +821,7 @@ func (p *jpegScan) keepSegment(s jpegSegment, payload []byte) (keep bool, replac
 	}
 	return false, nil
 }
+
+// itemTagBytes is the Item tag (FFFE,E000) as encapsulated Pixel Data
+// writes it.
+var itemTagBytes = tag.ItemTag.ToBytes(true)

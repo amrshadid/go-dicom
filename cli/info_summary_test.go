@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // info printed no Frames line for a multi-frame file, for it read Number of
@@ -13,7 +15,7 @@ import (
 // elements inside sequences replaced the top-level ones (#335). The values
 // are those pydicom reads at the top level of each file.
 func TestInfoSummaryIsTheTopLevelOfTheDataSet(t *testing.T) {
-	dir := os.Getenv("GODICOM_PYDICOM_DATA")
+	dir := outsidetools.PydicomDataDir()
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

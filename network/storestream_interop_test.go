@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -132,18 +133,19 @@ func checkWritten(t *testing.T, original string, writer *fileWriter) {
 	if err != nil || len(written) != 1 {
 		t.Fatalf("the SCP wrote %v (%v), want one file", written, err)
 	}
-	dcmdump := dcmtkTool(t, "dcmdump")
+	dcmdump := outsidetools.Dcmtk(t, "dcmdump")
 	out, err := exec.Command(dcmdump, "-M", "+P", "0002,0010", "+P", "0008,0018", written[0]).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), filepath.Base(strings.TrimSuffix(written[0], ".dcm"))) {
 		t.Fatalf("dcmdump does not read %s: %v\n%s", written[0], err, out)
 	}
 	t.Logf("dcmdump:\n%s", strings.TrimSpace(string(out)))
 
+	python := outsidetools.PythonWith(t, "pydicom")
 	script := filepath.Join(t.TempDir(), "compare.py")
 	if err := os.WriteFile(script, []byte(compareScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err = exec.Command("python3", script, original, written[0]).CombinedOutput()
+	out, err = exec.Command(python, script, original, written[0]).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pydicom: %v\n%s", err, out)
 	}
@@ -157,9 +159,9 @@ func checkWritten(t *testing.T, original string, writer *fileWriter) {
 // written here must hold the same bytes.
 func TestDcmtkStoresAStreamedFile(t *testing.T) {
 	dir := corpusDir(t)
-	storescu := dcmtkTool(t, "storescu")
-	storescp := dcmtkTool(t, "storescp")
-	requirePynetdicom(t) // pydicom and pynetdicom check what was written
+	storescu := outsidetools.Dcmtk(t, "storescu")
+	storescp := outsidetools.Dcmtk(t, "storescp")
+	outsidetools.Pynetdicom(t) // pydicom and pynetdicom check what was written
 	for _, c := range streamedCorpus {
 		t.Run(c.file, func(t *testing.T) {
 			original := filepath.Join(dir, c.file)
@@ -247,7 +249,7 @@ assoc.release()
 // written is what it sent.
 func TestPynetdicomStoresAStreamedFile(t *testing.T) {
 	dir := corpusDir(t)
-	requirePynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "send.py")
 	if err := os.WriteFile(script, []byte(sendScript), 0o600); err != nil {
 		t.Fatal(err)
@@ -256,7 +258,7 @@ func TestPynetdicomStoresAStreamedFile(t *testing.T) {
 		t.Run(c.file, func(t *testing.T) {
 			host, port, writer := streamingArchive(t)
 			original := filepath.Join(dir, c.file)
-			out, err := exec.Command("python3", script, host, port, original).CombinedOutput()
+			out, err := exec.Command(python, script, host, port, original).CombinedOutput()
 			if err != nil {
 				t.Fatalf("pynetdicom: %v\n%s", err, out)
 			}

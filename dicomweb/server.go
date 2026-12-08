@@ -5,12 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/network"
 )
 
 // Backend is the archive a Server serves.
@@ -76,6 +75,32 @@ type Backend interface {
 //	POST /studies
 //	POST /studies/{study}
 //
+// and, over a NonPatientBackend, the Non-Patient Instance service (PS3.18
+// 12): search, retrieve and store of hanging protocols, color palettes,
+// implant templates, defined procedure protocols, protocol approvals and
+// inventories:
+//
+//	GET /{npi-name}
+//	GET /{npi-name}/{uid}
+//	POST /{npi-name}
+//	POST /{npi-name}/{uid}
+//
+// and the URI service, WADO-URI (PS3.18 9), on its base URI; WADOURI
+// serves it at a path of its own:
+//
+//	GET /?requestType=WADO&studyUID={study}&seriesUID={series}&objectUID={instance}
+//
+// and, with WithWorklist, the Worklist Service, UPS-RS (PS3.18 11), at
+// /workitems and /subscribers: see Worklist; with WithCommitments, the
+// Storage Commitment Service (13) at /commitment-requests: see Commitments;
+// with WithScheduledProcedureSteps and WithPerformedProcedureSteps, the
+// Modality Scheduled (14) and Performed (15) Procedure Step Services at
+// /modality-scheduled-procedure-steps and
+// /modality-performed-procedure-steps.
+//
+// backend may be nil for a server of those services alone: every other
+// resource is then 404.
+//
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
 //
@@ -85,9 +110,23 @@ type Backend interface {
 type Server struct {
 	backend  Backend
 	maxStore int64
+	// maxHeader bounds what is held of a part streamed to a StreamBackend
+	// before it is known which instance it is.
+	maxHeader int64
 	// encoding is how much a frame encoded on request into a lossy syntax
 	// may lose.
 	encoding FrameEncoding
+	// worklist answers the Worklist Service, when WithWorklist gave one.
+	worklist *Worklist
+	// commitments answers the Storage Commitment Service, when
+	// WithCommitments gave one.
+	commitments *Commitments
+	// msps answers the Modality Scheduled Procedure Step Service, with at
+	// most mspsMax results a search, when WithScheduledProcedureSteps gave
+	// it; mpps the Performed one, when WithPerformedProcedureSteps did.
+	msps    network.WorklistStreamer
+	mspsMax int
+	mpps    *network.MPPSHandler
 }
 
 // ServerOption configures a Server.
@@ -105,7 +144,8 @@ func WithMaxStoreBytes(n int64) ServerOption {
 
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
-	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, encoding: DefaultFrameEncoding}
+	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
+		encoding: DefaultFrameEncoding}
 	for _, option := range options {
 		option(server)
 	}
@@ -146,6 +186,53 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	// OPTIONS on any resource is Retrieve Capabilities (PS3.18 8.9).
+	if r.Method == http.MethodOptions {
+		s.capabilities(w, r)
+		return
+	}
+	// The URI service is the base URI with requestType (PS3.18 9.1.1).
+	if len(pathSegments(r.URL.Path)) == 0 && r.URL.Query().Has("requestType") {
+		if r.Method != http.MethodGet {
+			// Here the base URI answers OPTIONS too, which Server.WADOURI's
+			// path of its own does not.
+			w.Header().Set("Allow", s.allowOf(r.URL.Path))
+			s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
+			return
+		}
+		s.wadoURI(w, r)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); s.worklist != nil && isWorklistPath(segments) {
+		s.worklist.serve(s, w, r, segments)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); len(segments) > 0 {
+		switch {
+		case s.commitments != nil && segments[0] == commitmentSegment:
+			s.commitments.serve(s, w, r, segments)
+			return
+		case s.msps != nil && segments[0] == mspsSegment:
+			s.serveScheduledSteps(w, r, segments)
+			return
+		case s.mpps != nil && segments[0] == mppsSegment:
+			s.servePerformedStep(w, r, segments)
+			return
+		}
+	}
+	if s.backend == nil {
+		// A server of the workflow services alone has no archive.
+		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+		return
+	}
+	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.nonPatient(w, r, category, instance)
+		return
+	}
 	retrieved, isRetrieve, err := retrieveTargetOf(r.URL.Path)
 	var searched searchTarget
 	if !isRetrieve {
@@ -161,13 +248,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(isRetrieve && retrieved.series == "" && !retrieved.metadata && retrieved.render == "" && !retrieved.allBulk)
 	switch {
 	case r.Method == http.MethodPost && storesTo:
-		s.store(w, r, retrieved.study)
+		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
-		allow := http.MethodGet
-		if storesTo {
-			allow += ", " + http.MethodPost
-		}
-		w.Header().Set("Allow", allow)
+		w.Header().Set("Allow", s.allowOf(r.URL.Path))
 		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	case !isRetrieve:
 		s.search(w, r, searched)
@@ -248,41 +331,3 @@ const (
 	mediaDICOMJSON = "application/dicom+json"
 	mediaJSON      = "application/json"
 )
-
-// jsonContentType chooses the media type of a JSON answer from what the
-// request accepts: DICOM JSON, or plain JSON when that is all it takes.
-// A request with no Accept takes anything (RFC 9110 12.5.1). The accept
-// query parameter stands in for the header where a client cannot set one
-// (PS3.18 8.3.3.1).
-func jsonContentType(r *http.Request) (string, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
-	if strings.TrimSpace(accept) == "" {
-		return mediaDICOMJSON, nil
-	}
-
-	plain := false
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		// q=0 names a type the client will not take.
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		switch media {
-		case mediaDICOMJSON, "application/*", "*/*":
-			return mediaDICOMJSON, nil
-		case mediaJSON:
-			plain = true
-		}
-	}
-	if plain {
-		return mediaJSON, nil
-	}
-	return "", refuse(http.StatusNotAcceptable,
-		"search results are %s; the request accepts %q", mediaDICOMJSON, accept)
-}

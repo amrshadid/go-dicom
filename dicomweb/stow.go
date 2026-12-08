@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -80,7 +81,7 @@ func (c *Client) Store(ctx context.Context, studyUID string, files ...[]byte) (*
 	}
 
 	u, contentType := c.storeTarget(studyUID, writer.Boundary())
-	response, err := c.send(ctx, http.MethodPost, u, jsonMedia, contentType, &body)
+	response, err := c.send(ctx, http.MethodPost, u, c.storeAccept(), contentType, &body)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +112,11 @@ func (c *Client) storeResponse(u *url.URL, response *http.Response) (*StoreResul
 	}
 	var result *StoreResult
 	ds := dataset.NewDataset()
-	if len(bytes.TrimSpace(data)) > 0 && ds.FromDICOMJSONString(string(data)) == nil {
+	read := func() error { return ds.FromDICOMJSONString(string(data)) }
+	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); media == mediaDICOMXML {
+		read = func() error { return ds.FromDICOMXML(data) }
+	}
+	if len(bytes.TrimSpace(data)) > 0 && read() == nil {
 		result = storeResult(ds)
 	}
 
@@ -119,7 +124,7 @@ func (c *Client) storeResponse(u *url.URL, response *http.Response) (*StoreResul
 	case http.StatusOK, http.StatusAccepted:
 		if result == nil {
 			if len(bytes.TrimSpace(data)) > 0 {
-				return nil, fmt.Errorf("dicomweb: the store response is not DICOM JSON")
+				return nil, fmt.Errorf("dicomweb: the store response is neither DICOM JSON nor the Native DICOM Model")
 			}
 			// Stored, and the server did not say more.
 			result = &StoreResult{}
@@ -182,7 +187,7 @@ func (c *Client) StoreStream(ctx context.Context, studyUID string, next func() (
 	}()
 
 	u, contentType := c.storeTarget(studyUID, writer.Boundary())
-	response, err := c.send(ctx, http.MethodPost, u, jsonMedia, contentType, pipeReader)
+	response, err := c.send(ctx, http.MethodPost, u, c.storeAccept(), contentType, pipeReader)
 	// The body is no longer wanted, whatever came back: a server may answer
 	// before it has read it all. Closing makes the producer's next write fail
 	// so that it stops, and waiting makes sure it has.
@@ -368,18 +373,23 @@ func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
+	var out bytes.Buffer
+	if err := writeFileIn(&out, ds, syntax); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// writeFileIn is encodeFileIn writing to w.
+func writeFileIn(w io.Writer, ds *dataset.Dataset, syntax string) error {
 	sopClass, sopInstance := text(ds, tag.New(0x0008, 0x0016)), text(ds, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
-		return nil, fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
+		return fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
 	}
-	var out bytes.Buffer
 	meta := &filewriter.FileMetaInfo{
 		MediaStorageSOPClassUID:    sopClass,
 		MediaStorageSOPInstanceUID: sopInstance,
 		TransferSyntaxUID:          syntax,
 	}
-	if err := filewriter.Write(context.Background(), &out, meta, ds, filewriter.WriteOptions{}); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return filewriter.Write(context.Background(), w, meta, ds, filewriter.WriteOptions{})
 }

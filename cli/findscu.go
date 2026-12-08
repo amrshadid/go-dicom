@@ -18,6 +18,7 @@ import (
 // FindSCUCommand implements the findscu CLI command.
 type FindSCUCommand struct {
 	tls         tlsFlags
+	identity    identityFlags
 	events      eventsFlag
 	callingAE   string
 	calledAE    string
@@ -26,6 +27,7 @@ type FindSCUCommand struct {
 	patientID   string
 	patientName string
 	sopClass    string
+	model       string
 	keys        queryKeys
 
 	// worklist queries Modality Worklist with its own keys; modality, date
@@ -34,6 +36,8 @@ type FindSCUCommand struct {
 	modality   string
 	date       string
 	stationAET string
+
+	view viewFlag
 }
 
 // queryKeys collects repeated -key flags.
@@ -55,6 +59,7 @@ func (c *FindSCUCommand) Description() string { return "DICOM Find SCU (query)" 
 
 func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "FINDSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -68,6 +73,8 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 			"Patient/Study Only or Modality Worklist the peer accepted). Naming one is the "+
 			"only way to reach a model outside that set, such as Hanging Protocol or "+
 			"Relevant Patient Information")
+	fs.StringVar(&c.model, "model", "", "Information model to query, by name, in place of -sop-class: "+
+		modelNames(findClass)+". Composite Instance Root and Without Bulk Data have no C-FIND (movescu, getscu)")
 	fs.Var(&c.keys, "key",
 		"Additional query key as GGGG,EEEE[=value], repeatable. An empty value requests the "+
 			"attribute without matching on it")
@@ -79,6 +86,7 @@ func (c *FindSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.date, "date", "",
 		"With -worklist: the scheduled step's start date, YYYYMMDD, a range YYYYMMDD-YYYYMMDD, or today")
 	fs.StringVar(&c.stationAET, "station-aet", "", "With -worklist: the Scheduled Station AE Title")
+	c.view.add(fs)
 }
 
 func (c *FindSCUCommand) Execute(args []string) error {
@@ -91,6 +99,10 @@ func (c *FindSCUCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
+	userIdentity, err := c.identity.negotiation()
+	if err != nil {
+		return err
+	}
 	events, closeEvents, err := c.events.open()
 	if err != nil {
 		return err
@@ -99,6 +111,17 @@ func (c *FindSCUCommand) Execute(args []string) error {
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: findscu [options] host:port")
+	}
+
+	if c.model != "" {
+		if c.sopClass != "" {
+			return fmt.Errorf("-model and -sop-class both name the model; pass one")
+		}
+		m, err := lookupModel(c.model, findClass, "C-FIND")
+		if err != nil {
+			return err
+		}
+		c.sopClass = m.find
 	}
 
 	// Naming Modality Worklist by its UID is a worklist query too. It used to
@@ -122,14 +145,25 @@ func (c *FindSCUCommand) Execute(args []string) error {
 		return fmt.Errorf("-modality, -date and -station-aet need -worklist")
 	}
 
+	hierarchy := !c.worklist && (c.sopClass == "" || isPatientHierarchyModel(c.sopClass))
+	if err := c.view.parse(hierarchy); err != nil {
+		return err
+	}
+	findClasses := []string{network.PatientRootQueryRetrieveFind, network.StudyRootQueryRetrieveFind,
+		network.PatientStudyOnlyQueryRetrieveFind}
+	if c.sopClass != "" {
+		findClasses = []string{c.sopClass}
+	}
+
 	address := fs.Arg(0)
 
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: c.view.propose(extendedNegotiation(userIdentity), true, findClasses...),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -152,6 +186,10 @@ func (c *FindSCUCommand) Execute(args []string) error {
 
 	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 
@@ -212,6 +250,10 @@ func (c *FindSCUCommand) Execute(args []string) error {
 	if queryDS.Length() == 0 {
 		return fmt.Errorf("the query is empty; pass -key GGGG,EEEE to name an attribute to " +
 			"return, or drop -sop-class to query a patient hierarchy model")
+	}
+	viewModel, _ := firstAccepted(scu.Association(), findClasses...)
+	if err := c.view.name(scu.Association(), viewModel, true, queryDS); err != nil {
+		return err
 	}
 
 	if c.worklist {

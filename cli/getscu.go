@@ -8,16 +8,16 @@ import (
 	"os"
 	"time"
 
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
+	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 // GetSCUCommand implements the getscu CLI command.
 type GetSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -26,6 +26,8 @@ type GetSCUCommand struct {
 	seriesUID string
 	level     string
 	outputDir string
+	models    retrieveModelFlags
+	view      viewFlag
 }
 
 func (c *GetSCUCommand) Name() string        { return "getscu" }
@@ -33,6 +35,7 @@ func (c *GetSCUCommand) Description() string { return "DICOM Get SCU (retrieve o
 
 func (c *GetSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "GETSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -42,6 +45,8 @@ func (c *GetSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.seriesUID, "series", "", "Series Instance UID")
 	fs.StringVar(&c.level, "level", "STUDY", "Query retrieve level")
 	fs.StringVar(&c.outputDir, "output", ".", "Directory to write retrieved instances to")
+	c.models.add(fs, getClass)
+	c.view.add(fs)
 }
 
 func (c *GetSCUCommand) Execute(args []string) error {
@@ -51,6 +56,10 @@ func (c *GetSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -79,11 +88,43 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	// (PS3.7 D.3.3.4); Study Root is proposed after Patient Root, which Get
 	// prefers, as the defaults did.
 	contexts, roles := getscuContexts()
+	var model qrModel
+	if c.models.model != "" {
+		if model, err = lookupModel(c.models.model, getClass, "C-GET"); err != nil {
+			return err
+		}
+		// Only the model named, and the storage classes it sends: a
+		// non-patient model's own, or the default C-GET classes.
+		if storage, ok := network.NonPatientStorageSOPClasses(model.get); ok {
+			contexts = network.GetContexts(model.get, storage, nil)
+		} else {
+			contexts = network.DefaultGetContexts(model.get)
+		}
+		roles = network.DefaultGetRoleSelections(contexts)
+	}
+	queryDS, err := c.models.identifier(model, c.level, c.studyUID, c.seriesUID)
+	if err != nil {
+		return err
+	}
+	if err := c.view.parse(model.get == "" || model.hierarchy); err != nil {
+		return err
+	}
+	getClasses := []string{network.PatientRootQueryRetrieveGet, network.StudyRootQueryRetrieveGet,
+		network.PatientStudyOnlyQueryRetrieveGet}
+	if model.get != "" {
+		getClasses = []string{model.get}
+	}
+	if c.view.view == multiframe.EnhancedView {
+		// The view sends Legacy Converted Enhanced images, which the
+		// default contexts do not receive.
+		contexts, roles = legacyConvertedContexts(contexts, roles)
+	}
 	received := 0
 	scu := network.NewSCU(network.SCUConfig{
-		ExtendedNegotiation: &network.ExtendedNegotiation{
+		ExtendedNegotiation: c.view.propose(&network.ExtendedNegotiation{
 			RoleSelections: roles,
-		},
+			UserIdentity:   userIdentity,
+		}, false, getClasses...),
 		TLS:       tlsCfg,
 		Events:    events,
 		CallingAE: c.callingAE,
@@ -120,26 +161,40 @@ func (c *GetSCUCommand) Execute(args []string) error {
 	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
 	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
+	}
 	defer func() { _ = scu.Release(ctx) }()
 
-	queryDS := dataset.NewDataset()
-	_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0052), dataelem.CS, []byte(c.level)))
-
-	if c.studyUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000D), dataelem.UI, []byte(c.studyUID)))
-	}
-	if c.seriesUID != "" {
-		_ = queryDS.Add(dataelem.NewDataElement(tag.New(0x0020, 0x000E), dataelem.UI, []byte(c.seriesUID)))
+	viewModel, _ := firstAccepted(scu.Association(), getClasses...)
+	if err := c.view.name(scu.Association(), viewModel, false, queryDS); err != nil {
+		return err
 	}
 
-	fmt.Printf("C-GET from %s (level: %s)\n", address, c.level)
+	if model.get != "" {
+		fmt.Printf("C-GET from %s (model: %s)\n", address, model.name)
+	} else {
+		fmt.Printf("C-GET from %s (level: %s)\n", address, c.level)
+	}
 
 	// C-GET, not C-MOVE. This called Move with an empty destination, which is a
 	// C-MOVE naming nowhere to send to — the SCP answered 0xA801, Move
 	// Destination Unknown, and the command had never performed a C-GET at all.
 	// The comment that used to sit here said C-GET uses the same association,
 	// which is exactly right and exactly what the call did not do.
-	if err := scu.Get(ctx, queryDS); err != nil {
+	get := func() error { return scu.Get(ctx, queryDS) }
+	if model.get != "" {
+		get = func() error {
+			result, err := scu.GetWithSOPClass(ctx, model.get, queryDS, network.RetrieveOptions{})
+			if err != nil {
+				return err
+			}
+			// Nil for B000, as for Get.
+			return result.Err()
+		}
+	}
+	if err := get(); err != nil {
 		var dimse *network.DIMSEError
 		if errors.As(err, &dimse) && dimse.Status == network.StatusOutOfResourcesSubOperations {
 			return fmt.Errorf("C-GET failed: %w (the archive could not send some instances, "+

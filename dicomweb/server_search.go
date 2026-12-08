@@ -1,7 +1,7 @@
 package dicomweb
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
 	"net/url"
 	"sort"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -22,7 +23,7 @@ import (
 // matches over DIMSE is what matches over HTTP.
 
 var (
-	tagQueryRetrieveLevel = tag.New(0x0008, 0x0052)
+	tagQueryRetrieveLevel = matching.QueryRetrieveLevel
 	tagStudyInstanceUID   = tag.New(0x0020, 0x000D)
 	tagSeriesInstanceUID  = tag.New(0x0020, 0x000E)
 )
@@ -32,7 +33,80 @@ const (
 	levelStudy    = "STUDY"
 	levelSeries   = "SERIES"
 	levelInstance = "IMAGE"
+	// levelWorkitem is a search of the Worklist (PS3.18 11.9), which, like
+	// a Non-Patient Instance search, has no Query/Retrieve Level.
+	levelWorkitem = "WORKITEM"
+	// levelScheduledStep is a search of the Modality Scheduled Procedure
+	// Steps (PS3.18 14.4), a Modality Worklist C-FIND, which has none
+	// either (PS3.4 K.6.1.2).
+	levelScheduledStep = "SCHEDULED STEP"
 )
+
+// hasLevel reports whether a search's C-FIND carries a Query/Retrieve
+// Level.
+func (t searchTarget) hasLevel() bool {
+	return t.level != levelNonPatient && t.level != levelWorkitem && t.level != levelScheduledStep
+}
+
+// The attributes of Table K.6-1 (PS3.4) of Return Key Type 1 or 2, and of
+// 1C or 2C, that a Modality Scheduled Procedure Steps search returns of
+// every match (PS3.18 14.4.2): mspsAttributes at the top level, and
+// mspsStepAttributes in the Scheduled Procedure Step Sequence.
+var (
+	tagScheduledProcedureStepSequence = tag.New(0x0040, 0x0100)
+	mspsAttributes                    = []tag.Tag{
+		tagScheduledProcedureStepSequence,
+		tag.New(0x0040, 0x1001), // Requested Procedure ID
+		tag.New(0x0032, 0x1060), // Requested Procedure Description (1C)
+		tag.New(0x0032, 0x1064), // Requested Procedure Code Sequence (1C)
+		tag.New(0x0020, 0x000D), // Study Instance UID
+		tag.New(0x0008, 0x1110), // Referenced Study Sequence
+		tag.New(0x0040, 0x1003), // Requested Procedure Priority
+		tag.New(0x0040, 0x1004), // Patient Transport Arrangements
+		tag.New(0x0008, 0x0050), // Accession Number
+		tag.New(0x0032, 0x1032), // Requesting Physician
+		tag.New(0x0008, 0x0090), // Referring Physician's Name
+		tag.New(0x0038, 0x0010), // Admission ID
+		tag.New(0x0038, 0x0300), // Current Patient Location
+		tag.New(0x0008, 0x1120), // Referenced Patient Sequence
+		tag.New(0x0010, 0x0010), // Patient's Name
+		tag.New(0x0010, 0x0020), // Patient ID
+		tag.New(0x0010, 0x0030), // Patient's Birth Date
+		tag.New(0x0010, 0x0040), // Patient's Sex
+		tag.New(0x0010, 0x1030), // Patient's Weight
+		tag.New(0x0040, 0x3001), // Confidentiality Constraint on Patient Data Description
+		tag.New(0x0038, 0x0500), // Patient State
+		tag.New(0x0010, 0x21C0), // Pregnancy Status
+		tag.New(0x0010, 0x2000), // Medical Alerts
+		tag.New(0x0010, 0x2110), // Allergies
+		tag.New(0x0038, 0x0050), // Special Needs
+	}
+	mspsStepAttributes = []tag.Tag{
+		tag.New(0x0040, 0x0001), // Scheduled Station AE Title
+		tag.New(0x0040, 0x0002), // Scheduled Procedure Step Start Date
+		tag.New(0x0040, 0x0003), // Scheduled Procedure Step Start Time
+		tag.New(0x0008, 0x0060), // Modality
+		tag.New(0x0040, 0x0006), // Scheduled Performing Physician's Name
+		tag.New(0x0040, 0x0007), // Scheduled Procedure Step Description (1C)
+		tag.New(0x0040, 0x0010), // Scheduled Station Name
+		tag.New(0x0040, 0x0011), // Scheduled Procedure Step Location
+		tag.New(0x0040, 0x0008), // Scheduled Protocol Code Sequence (1C)
+		tag.New(0x0040, 0x0012), // Pre-Medication (2C)
+		tag.New(0x0040, 0x0009), // Scheduled Procedure Step ID
+		tag.New(0x0032, 0x1070), // Requested Contrast Agent (2C)
+	}
+)
+
+// workitemAttributes are what a Worklist search asks for of every match:
+// the UIDs that name it and its state. A result is the whole Workitem
+// (Worklist.searchResult), which holds every attribute of a Return Key Type
+// of 1 or 2 (PS3.18 11.9.2).
+var workitemAttributes = []tag.Tag{
+	tag.New(0x0008, 0x0016), // SOPClassUID
+	tag.New(0x0008, 0x0018), // SOPInstanceUID
+	tag.New(0x0074, 0x1000), // ProcedureStepState
+	tag.New(0x0040, 0x4041), // InputReadinessState
+}
 
 // The attributes a search returns whether or not it is asked for them
 // (PS3.18 10.6.3.3, Tables 10.6.3-3 to 10.6.3-5). Retrieve URL (0008,1190) is
@@ -118,6 +192,14 @@ func searchTargetOf(path string) (searchTarget, *requestError) {
 // those of its level, and those of each level above that the path does not
 // already name (PS3.18 10.6.3.3).
 func (t searchTarget) returned() []tag.Tag {
+	switch t.level {
+	case levelNonPatient:
+		return nonPatientAttributes
+	case levelWorkitem:
+		return workitemAttributes
+	case levelScheduledStep:
+		return mspsAttributes
+	}
 	var tags []tag.Tag
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, studyAttributes...)
@@ -136,6 +218,9 @@ func (t searchTarget) returned() []tag.Tag {
 // allStudyAttributes, allSeriesAttributes and allInstanceAttributes.
 func (t searchTarget) all() []tag.Tag {
 	tags := t.returned()
+	if !t.hasLevel() {
+		return tags
+	}
 	if t.study == "" || t.level == levelStudy {
 		tags = append(tags, allStudyAttributes...)
 	}
@@ -212,18 +297,42 @@ const (
 	parameterLimit         = "limit"
 	parameterOffset        = "offset"
 	parameterFuzzyMatching = "fuzzymatching"
+	parameterEmptyValue    = "emptyvaluematching"
+	parameterMultipleValue = "multiplevaluematching"
 	parameterAccept        = "accept"
 	parameterCharset       = "charset"
 )
 
+// MatchingBackend is a Backend that matches as a search's parameters ask
+// (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6), by the rules of package matching:
+// fuzzymatching=true sets Options.FuzzyNames, multiplevaluematching=true
+// Options.MultipleValueMatching, and emptyvaluematching asks for the empty
+// value matching package matching applies to every query. A Server whose
+// backend is one searches through QueryMatching and answers those parameters
+// with no Warning; with any other Backend it searches through Query and adds
+// the Warning header each section prescribes for a server without it.
+// *dcmstore.Store is one.
+type MatchingBackend interface {
+	// QueryMatching answers a search as Query does, with the matching
+	// options the search asked for; every other field is the zero value.
+	QueryMatching(ctx context.Context, identifier *dataset.Dataset, opts matching.Options) ([]*dataset.Dataset, error)
+}
+
+// searchMatching is the matching a search asks for with its parameters
+// (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6).
+type searchMatching struct {
+	fuzzy, emptyValue, multipleValue bool
+}
+
 // identifier builds the C-FIND identifier of a search from its target and
-// its query parameters, with the results asked for and whether fuzzy
-// matching was.
-func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, bool, *requestError) {
+// its query parameters, with the results and the matching asked for.
+func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, searchMatching, *requestError) {
 	var page paging
-	fuzzy := false
+	var asked searchMatching
 	identifier := dataset.NewDataset()
-	_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	if t.hasLevel() {
+		_ = identifier.Add(dataelem.NewDataElement(tagQueryRetrieveLevel, dataelem.CS, t.level))
+	}
 
 	// What the path names is matched, and may not be asked for again with
 	// another value.
@@ -259,7 +368,7 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 			n, err := strconv.Atoi(value[len(value)-1])
 			// A limit of 0 would ask for nothing, which no client means.
 			if err != nil || n < 0 || (name == parameterLimit && n == 0) {
-				return nil, page, false, refuse(http.StatusBadRequest,
+				return nil, page, asked, refuse(http.StatusBadRequest,
 					"%s=%s is not a number of results", name, value[len(value)-1])
 			}
 			if name == parameterLimit {
@@ -267,36 +376,45 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 			} else {
 				page.offset = n
 			}
-		case parameterFuzzyMatching:
+		case parameterFuzzyMatching, parameterEmptyValue, parameterMultipleValue:
+			var on bool
 			switch strings.ToLower(value[len(value)-1]) {
 			case "true":
-				fuzzy = true
+				on = true
 			case "false":
 			default:
-				return nil, page, false, refuse(http.StatusBadRequest,
-					"fuzzymatching=%s is neither true nor false", value[len(value)-1])
+				return nil, page, asked, refuse(http.StatusBadRequest,
+					"%s=%s is neither true nor false", name, value[len(value)-1])
+			}
+			switch name {
+			case parameterFuzzyMatching:
+				asked.fuzzy = on
+			case parameterEmptyValue:
+				asked.emptyValue = on
+			default:
+				asked.multipleValue = on
 			}
 		case parameterAccept:
-			// Read with the Accept header, by jsonContentType.
+			// Read with the Accept header, by metadataMedia.
 		case parameterCharset:
 			if !strings.EqualFold(value[len(value)-1], "utf-8") {
-				return nil, page, false, refuse(http.StatusNotAcceptable,
+				return nil, page, asked, refuse(http.StatusNotAcceptable,
 					"search results are UTF-8; the request asks for %s", value[len(value)-1])
 			}
 		default:
 			path, err := attributePath(name)
 			if err != nil {
-				return nil, page, false, err
+				return nil, page, asked, err
 			}
 			key := attributeKey(path)
 			if given[key] {
-				return nil, page, false, refuse(http.StatusBadRequest,
+				return nil, page, asked, refuse(http.StatusBadRequest,
 					"%s is given more than once, or by the path", name)
 			}
 			given[key] = true
 			matched, err := matchValue(name, path, value)
 			if err != nil {
-				return nil, page, false, err
+				return nil, page, asked, err
 			}
 			setAttribute(identifier, path, matched)
 		}
@@ -319,14 +437,21 @@ func (t searchTarget) identifier(values url.Values) (*dataset.Dataset, paging, b
 		}
 		path, err := attributePath(field)
 		if err != nil {
-			return nil, page, false, err
+			return nil, page, asked, err
 		}
 		setAttribute(identifier, path, "")
 	}
 	for _, t := range t.returned() {
 		setAttribute(identifier, []tag.Tag{t}, "")
 	}
-	return identifier, page, fuzzy, nil
+	if t.level == levelScheduledStep {
+		// The step's keys are asked for in the sequence's one item (PS3.4
+		// C.2.2.2.6), as a modality asks for them.
+		for _, k := range mspsStepAttributes {
+			setAttribute(identifier, []tag.Tag{tagScheduledProcedureStepSequence, k}, "")
+		}
+	}
+	return identifier, page, asked, nil
 }
 
 // attributePath reads an attribute as a search names it: a keyword or a tag
@@ -447,7 +572,7 @@ func setAttribute(identifier *dataset.Dataset, path []tag.Tag, value string) {
 
 // search answers a search request.
 func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTarget) {
-	contentType, refused := jsonContentType(r)
+	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
 		s.fail(w, refused)
 		return
@@ -457,13 +582,22 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
-	identifier, page, fuzzy, refused := target.identifier(values)
+	identifier, page, asked, refused := target.identifier(values)
 	if refused != nil {
 		s.fail(w, refused)
 		return
 	}
 
-	matches, err := s.backend.Query(r.Context(), identifier)
+	var matches []*dataset.Dataset
+	matcher, applies := s.backend.(MatchingBackend)
+	if applies {
+		matches, err = matcher.QueryMatching(r.Context(), identifier, matching.Options{
+			FuzzyNames:            asked.fuzzy,
+			MultipleValueMatching: asked.multipleValue,
+		})
+	} else {
+		matches, err = s.backend.Query(r.Context(), identifier)
+	}
 	if err != nil {
 		if r.Context().Err() != nil {
 			// The client has gone, and there is nobody to answer.
@@ -481,41 +615,36 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		matches = matches[:page.limit]
 	}
 
-	root := serviceRoot(r)
-	results := make([]map[string]dataset.DICOMJSONElement, 0, len(matches))
-	for _, match := range matches {
-		found := searchResult(match)
-		if url := retrieveURL(root, found, target.level); url != "" {
-			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
-		}
-		result, err := found.ToDICOMJSON()
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		results = append(results, result)
+	if !applies {
+		unsupportedMatching(w, r, asked)
 	}
-	body, err := json.Marshal(results)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-
-	if fuzzy {
-		// PS3.18 10.6.1.2.2: a server without fuzzy matching matches
-		// literally and says so.
-		w.Header().Set("Warning", `299 `+warningAgent(r)+
-			` "The fuzzymatching parameter is not supported. Only literal matching has been performed."`)
-	}
-	if len(results) == 0 {
+	if len(matches) == 0 {
 		// No match is a success with nothing in it (PS3.18 10.6.3.2).
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	root := serviceRoot(r)
+	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+		found := searchResult(matches[i])
+		if url := retrieveURL(root, found, target.level); url != "" {
+			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))
+		}
+		return found, nil
+	})
+}
+
+// unsupportedMatching says, with the Warnings PS3.18 8.3.4.2, 8.3.4.5 and
+// 8.3.4.6 fix, that a search was made without the matching it asked for.
+func unsupportedMatching(w http.ResponseWriter, r *http.Request, asked searchMatching) {
+	if asked.fuzzy {
+		addWarning(w, r, "The fuzzymatching parameter is not supported. Only literal matching has been performed.")
+	}
+	if asked.emptyValue {
+		addWarning(w, r, "The emptyvaluematching parameter is not supported. Empty Value Matching has not been performed.")
+	}
+	if asked.multipleValue {
+		addWarning(w, r, "The multiplevaluematching parameter is not supported. Multiple Value Matching has not been performed.")
+	}
 }
 
 // warningAgent names this server in a Warning header (RFC 7234 5.5): the

@@ -1,13 +1,13 @@
 package dataset
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // jpegBaselineSyntax is JPEG Baseline (Process 1).
@@ -134,9 +134,14 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 		compressed += len(frames[f])
 	}
 
+	encapsulated, err := encapsulateFrames(frames)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
+	}
+
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.SetValue(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpegBaselineSyntax)
@@ -154,7 +159,7 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / float64(compressed)
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpegBaselineSyntax))
 	return nil
 }
 
@@ -179,38 +184,22 @@ func rgbToYBR(rgb []byte) []byte {
 // The sequence delimiter that closes the element is not part of the value:
 // the file writer and the network encoder each write it, and one here as
 // well made a file dcmtk refused for having two.
-func encapsulateFrames(frames [][]byte) []byte {
-	size := 8 + 4*len(frames)
-	for _, frame := range frames {
-		size += 8 + len(frame) + len(frame)%2
-	}
-	out := make([]byte, 0, size)
-	item := func(length int) {
-		out = append(out, 0xFE, 0xFF, 0x00, 0xE0)
-		out = binary.LittleEndian.AppendUint32(out, uint32(length))
-	}
-
+func encapsulateFrames(frames [][]byte) ([]byte, error) {
 	// A table entry is 32 bits. Where the frames run past that the table is
 	// left empty, which is allowed: a wrong entry is worse than a reader
 	// finding the frames itself.
-	if uint64(size-8) > math.MaxUint32 {
-		item(0)
-	} else {
-		item(4 * len(frames))
-		offset := 0
-		for _, frame := range frames {
-			out = binary.LittleEndian.AppendUint32(out, uint32(offset))
-			offset += 8 + len(frame) + len(frame)%2
-		}
-	}
+	var size uint64
 	for _, frame := range frames {
-		item(len(frame) + len(frame)%2)
-		out = append(out, frame...)
-		if len(frame)%2 == 1 {
-			out = append(out, 0x00)
-		}
+		size += 8 + uint64(len(frame)) + uint64(len(frame)%2)
 	}
-	return out
+	return compress.EncapsulateFrames(frames, 1, size <= math.MaxUint32)
+}
+
+// lossyMethod is the Lossy Image Compression Method (0028,2114) of a lossy
+// syntax, as the registry's facts give it (PS3.3 C.7.6.1.1.5.1).
+func lossyMethod(syntax string) string {
+	f, _ := uid.GetTransferSyntaxFacts(syntax)
+	return f.LossyMethod
 }
 
 // appendValue adds a value to a multi-valued text attribute, creating it

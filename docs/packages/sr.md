@@ -9,7 +9,9 @@ Waveform Annotation SR documents (TID 3750).
 ## When to use it
 
 - Read the findings, measurements and codes of an SR as a tree:
-  `ReadContentTree`.
+  `ReadContentTree`, and check it against its IOD: `Validate`.
+- Write a Key Object Selection, or an IOCM rejection note: `ToDataset`,
+  `NewRejectionNote`.
 - Write a content tree into a data set: `WriteContentTree`.
 - Find which images a Key Object Selection points at, and whether it is a
   rejection note: `ReadKeyObjectSelection`, `IsRejection`.
@@ -32,10 +34,18 @@ lists a Waveform Annotation SR against the waveform it refers to.
 | [`ValueTypeText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ValueTypeText), [`RelationshipContains`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RelationshipContains) and the other constants | Value types and relationship types. |
 | [`ReadKeyObjectSelection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadKeyObjectSelection), [`KeyObjectSelection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#KeyObjectSelection) | Title, modifiers, description, references and evidence of a KOS. |
 | [`KeyObjectSelectionOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#KeyObjectSelectionOptions), [`DefaultMaxKeyObjectReferences`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#DefaultMaxKeyObjectReferences) | The bound on references read. |
+| [`SpatialCoords`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SpatialCoords), [`SpatialCoords3D`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SpatialCoords3D), [`TemporalCoords`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#TemporalCoords) | The typed values of SCOORD, SCOORD3D and TCOORD items (`ContentItem.SCoord`, `SCoord3D`, `TCoord`): graphic type and points, with the point-count rules of each type, the Frame of Reference of a 3D one, and the three forms of temporal range. |
+| [`ReferenceDetails`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReferenceDetails) | What an IMAGE or WAVEFORM item's reference says beyond the instance (`ContentItem.ReferenceDetails`): its frames, segments, channels, presentation state and real world value mappings. `Reference` stays two UIDs, so it can still be compared with `==`. |
+| [`ContentItem.Validate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ContentItem.Validate), [`Issue`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#Issue) | Check a tree against the Relationship Content Constraints of its SR IOD (PS3.3 A.35.x, tables generated from the standard) and the rules of the typed values; `ContentItem.Issues` holds what reading an item found. |
+| [`KeyObjectSelection.ToDataset`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#KeyObjectSelection.ToDataset), [`KeyObjectWriteOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#KeyObjectWriteOptions) | Write a Key Object Selection document (TID 2010): title, modifiers, procedure codes, description, references in order, the evidence built from the same references, identical documents and an Image Library. Joins the sources' study, or makes a new one. |
+| [`NewRejectionNote`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#NewRejectionNote) | The Key Object Selection of an IHE Imaging Object Change Management rejection of a list of instances, with a reason of CID 7011 or a title that needs none. |
 | [`IsRejection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#IsRejection), [`IsRejectionWithdrawal`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#IsRejectionWithdrawal) | Whether a KOS title rejects instances, or withdraws a rejection. |
 | [`ErrNotKeyObjectSelection`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ErrNotKeyObjectSelection) | The document is not a KOS. |
 | [`ReadWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadWaveformAnnotations), [`WaveformAnnotation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#WaveformAnnotation) | The annotations of a Waveform Annotation SR, in document order: each CODE, NUM or TEXT item of an annotation group as a [waveforms](waveforms.md) `Annotation`, with the waveform instance it refers to. |
 | [`ResolveWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ResolveWaveformAnnotations) | The annotations that refer to one waveform instance, looked up in its multiplex groups: the channels by label and the samples and seconds they mark (`waveforms.ResolveAnnotations`). |
+| [`RenderText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderText), [`RenderHTML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderHTML), [`RenderOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderOptions) | A content tree as indented text or as HTML, for a person to read: every item with its relationship, concept name and value of any type, the children nested, by-reference items resolved to the item they name. HTML is escaped; the stylesheet (`DefaultStylesheet`) is minimal and replaceable. No HTTP code: the caller writes to any `io.Writer`. |
+| [`SetEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetEvidence), [`ReadEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadEvidence), [`SetContentTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetContentTemplate) | The Current Requested Procedure Evidence Sequence arranged by study and series from a list of instances, read back, and the Content Template Sequence of a document. |
+| [`sr/tid1500`](tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
 
 ## Example
 
@@ -106,6 +116,44 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
 - A tree read and written back keeps every attribute it was read with,
   including those `ContentItem` does not model, and passes dcmtk's dsrdump;
   see [CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing).
+- **Typed values are read leniently and written strictly.** An item read with
+  a point count its Graphic Type does not allow is read as it is and the
+  problem is in `Issues`; writing a changed value that breaks the rule is
+  refused. A value left unchanged is written as the elements it was read
+  from, so a document read and written back keeps what it held.
+- `Validate(sopClass)` applies the constraints of that IOD (Enhanced SR has no
+  SCOORD3D and no by-reference relationship; Comprehensive 3D SR allows both);
+  with no IOD it checks the typed values only. It reports and never changes
+  the tree. The tables cover every SR storage class of the standard that has
+  a Relationship Content Constraints table, among them the Rendition Selection
+  Document of DICOM-RTV (PS3.3 A.35.21, class `1.2.840.10008.10.4`); only the
+  retired Trial Use classes have none (a test keeps this list honest).
+- **A Key Object Selection is written with its evidence built from the
+  references**, so the two cannot disagree: every instance the content names,
+  and the presentation state and value mappings of an image reference, is in
+  the Current Requested Procedure Evidence Sequence, arranged by study and
+  series. The study and series of an instance come from the `Evidence` already
+  in the document, the sources, or `KeyObjectWriteOptions.References`; an
+  instance none of them places is refused. Reading a written document gives
+  the title, modifiers, procedure codes, description, references and identical
+  documents of the original, and an `Evidence` that is those references
+  arranged.
+- **Rendering.** `RenderText` and `RenderHTML` show every value type. A text
+  value that holds markup reaches the page escaped; DCMTK's `dsr2html` and
+  `dsrdump` show the same values for pydicom's `test-SR.dcm` and for a TID 1500
+  report (a test compares them), though `dsr2html` moves modifiers to footnotes
+  where these keep the tree's order. Long point lists are cut at
+  `RenderOptions.MaxPoints` (16 unless set). `RenderText` shows a control
+  character of the file (an ESC, any other C0 character but tab, DEL, a C1
+  character) as `\xNN`, so a report cannot drive a terminal. An item that is
+  its own ancestor in a tree built by hand is written once more with
+  "(appears inside itself)" and not entered again.
+- The writer holds a Key Object Selection to TID 2010: a title, at least one
+  reference, exactly one reason for Rejected for Quality Reasons and Quality
+  Issue, exactly one scope for Best In Set, and frames only on an image.
+  `ReadKeyObjectSelection` also reads the Image Library of a Manifest with
+  Description (`ImageLibrary`, as a content tree) and the presentation state
+  and value mappings of an image reference.
 - What `ReadKeyObjectSelection` reads is in
   [CONFORMANCE.md §8.6](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#86-media-key-object-selection-and-video).
 

@@ -194,7 +194,9 @@ Error: share: examples_rgb_color.dcm may hold text burned into the pixels: its m
 
 `volume.Assemble` puts the data sets of a series in stack order and checks that
 they form a regular stack: one slice after another along their normal, evenly
-spaced, the same size, no tilt. It reads geometry only, so the data sets need
+spaced, the same size. A gantry-tilted CT (slices stacked along the table, not
+along their normal) is accepted, with its sheared geometry in `Volume.Step`,
+`Tilt` and `Affine`. It reads geometry only, so the data sets need
 not hold Pixel Data. An Enhanced CT, Enhanced MR or Legacy Converted
 multi-frame image gives a slice for each frame.
 
@@ -241,7 +243,7 @@ the pixels can stay on disk until they are wanted.
 
 ### What Assemble refuses
 
-A series that is not a regular stack is refused with a `*volume.Error`;
+A series that is not one volume is refused with a `*volume.Error`;
 `volume.IsKind(err, kind)` tests for one. On other series of the same test
 files:
 
@@ -251,9 +253,11 @@ files:
 | `KindMissingGeometry` | Image Position, Image Orientation, Pixel Spacing, Rows or Columns missing or malformed | `missing geometry (slice 0): Rows (0028,0010) or Columns (0028,0011) is missing` |
 | `KindMixedGeometry` | Slices differ in Rows, Columns, Pixel Spacing, orientation or padding | `mixed geometry (slice 1): Pixel Spacing [1.171875 1.171875], where data set 0 has [1.367188 1.367188]` |
 | `KindDuplicatePosition` | Two slices at one position | |
-| `KindGap` | A slice or more missing | `gap (slice 1): 202.5 mm from the slice before it, where the usual is 1.25 mm` |
-| `KindUnevenSpacing` | Distances that differ, not by a whole number of slices | |
-| `KindTilt` | Gantry tilt, or slices stacked off their normal | |
+| `KindTilt` | A tilt that differs between slices, or a slice off the line the others are stacked along (a tilted gantry alone is not refused: see `Volume.Sheared`) | |
+
+A series whose slices are at unequal distances (a slice missing, a spacing that
+changes) is not refused: `v.Regular` is false, `v.Intervals` has the distances
+and each `Frame` its exact `Offset`.
 
 `Options.SpacingTolerance` (millimeters, default 0.01) and `AngleTolerance`
 (degrees, default 0.1) set how strict it is. The package does not resample:

@@ -2,9 +2,10 @@ package jpeg2000
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // TestTilePOCThatLeavesPacketsOut pins how this decoder reads a codestream
@@ -67,7 +68,7 @@ func TestTilePOCThatLeavesPacketsOut(t *testing.T) {
 		t.Errorf("the samples hash to %s", got)
 	}
 
-	if _, err := exec.LookPath("opj_decompress"); err == nil {
+	if _, ok := outsidetools.FindOpenJPEG("opj_decompress"); ok {
 		data, _ := os.ReadFile(filepath.Join("testdata", "opj_tile_poc_leaves_packets_out.j2k"))
 		planes := decodeWithOpenJPEG(t, t.TempDir(), data, 1)
 		off := 0

@@ -2,7 +2,6 @@ package network_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -18,37 +17,6 @@ import (
 // Getting it wrong produces no protocol error. Both peers get success responses
 // and both believe they own the step, which is why the transition table is
 // tested case by case rather than through a happy path.
-
-// memoryUPSStore is a UPSStore over a map.
-type memoryUPSStore struct {
-	mu    sync.Mutex
-	steps map[string]*network.UPSStep
-}
-
-func newMemoryUPSStore() *memoryUPSStore {
-	return &memoryUPSStore{steps: map[string]*network.UPSStep{}}
-}
-
-func (s *memoryUPSStore) FindUPS(_ context.Context, uid string) (*network.UPSStep, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	step, ok := s.steps[uid]
-	return step, ok, nil
-}
-
-func (s *memoryUPSStore) CreateUPS(_ context.Context, step *network.UPSStep) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.steps[step.SOPInstanceUID] = step
-	return nil
-}
-
-func (s *memoryUPSStore) UpdateUPS(_ context.Context, step *network.UPSStep) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.steps[step.SOPInstanceUID] = step
-	return nil
-}
 
 const (
 	upsInstance = "1.2.826.0.1.3680043.10.511.4.1"
@@ -77,10 +45,10 @@ func upsDataSet(state network.UPSState, transactionUID string) *dataset.Dataset 
 }
 
 // newScheduledStep creates a step and returns the handler serving it.
-func newScheduledStep(t *testing.T) (*network.UPSHandler, *memoryUPSStore) {
+func newScheduledStep(t *testing.T) (*network.UPSHandler, *network.UPSMemoryStore) {
 	t.Helper()
 
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	h := &network.UPSHandler{Store: store}
 
 	create := upsDataSet(network.UPSScheduled, "")
@@ -166,12 +134,14 @@ func TestUPSTransitions(t *testing.T) {
 		{"back to scheduled", network.UPSInProgress, upsTxn, network.UPSScheduled, upsTxn, network.StatusUPSMayOnlyBeScheduledByCreate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newMemoryUPSStore()
-			store.steps[upsInstance] = &network.UPSStep{
+			store := network.NewUPSMemoryStore()
+			if err := store.CreateUPS(context.Background(), &network.UPSStep{
 				SOPInstanceUID: upsInstance,
 				State:          tc.start,
 				TransactionUID: tc.startTxn,
 				Attributes:     upsDataSet(tc.start, ""),
+			}); err != nil {
+				t.Fatal(err)
 			}
 			h := &network.UPSHandler{Store: store}
 
@@ -182,7 +152,10 @@ func TestUPSTransitions(t *testing.T) {
 	}
 }
 
-// TestUPSSetRequiresInProgressAndTheUID covers N-SET's two preconditions.
+// TestUPSSetRequiresInProgressAndTheUID covers N-SET's preconditions (PS3.4
+// CC.2.6.2, CC.2.6.3): a SCHEDULED step is set with no Transaction UID, and
+// one sent anyway is not refused; an IN PROGRESS step only with its own; a
+// COMPLETED or CANCELED step not at all.
 func TestUPSSetRequiresInProgressAndTheUID(t *testing.T) {
 	h, _ := newScheduledStep(t)
 	ctx := context.Background()
@@ -200,9 +173,12 @@ func TestUPSSetRequiresInProgressAndTheUID(t *testing.T) {
 		return resp.Status
 	}
 
-	// While SCHEDULED there is nothing to update yet.
-	if got := update(upsTxn); got != network.StatusUPSNotInProgress {
-		t.Errorf("N-SET on a scheduled step gave 0x%04X, want 0xC310", got)
+	// While SCHEDULED, without a Transaction UID, and leniently with one.
+	if got := update(""); got != network.StatusSuccess {
+		t.Errorf("N-SET on a scheduled step gave 0x%04X, want success", got)
+	}
+	if got := update(upsOtherTxn); got != network.StatusSuccess {
+		t.Errorf("N-SET on a scheduled step with a Transaction UID gave 0x%04X, want success", got)
 	}
 
 	if got := changeState(t, h, network.UPSInProgress, upsTxn); got != network.StatusSuccess {
@@ -384,4 +360,21 @@ func trimUPS(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// TestUPSCreateOnlyScheduled: the SCP accepts creation only in the SCHEDULED
+// state and fails any other with C309 (PS3.4 CC.2.5.3, Table CC.2.5-4); a
+// step claimed at once is created SCHEDULED and then claimed by N-ACTION.
+func TestUPSCreateOnlyScheduled(t *testing.T) {
+	h := &network.UPSHandler{Store: network.NewUPSMemoryStore()}
+	for _, state := range []network.UPSState{network.UPSInProgress, network.UPSCompleted, network.UPSCanceled, "PENDING"} {
+		resp, err := h.HandleNCreate(context.Background(), &network.NCreateRequest{
+			AffectedSOPInstance: upsInstance, DataSet: upsDataSet(state, upsTxn)})
+		if err != nil || resp.Status != network.StatusUPSStateWasNotScheduled {
+			t.Errorf("created %s: %+v, %v; want 0xC309", state, resp, err)
+		}
+	}
+	if step, found, _ := h.Store.FindUPS(context.Background(), upsInstance); found {
+		t.Errorf("a refused creation stored %+v", step)
+	}
 }

@@ -90,7 +90,7 @@ func (c *Client) search(ctx context.Context, q Query, segments ...string) ([]*da
 	if err != nil {
 		return nil, err
 	}
-	return c.jsonDatasets(response)
+	return c.datasets(response)
 }
 
 // searchResponse sends a search and returns the response to read.
@@ -115,7 +115,7 @@ func (c *Client) searchResponse(ctx context.Context, q Query, segments ...string
 	u.RawQuery = query
 
 	// No match is 204 with no body (PS3.18 10.6.3).
-	return c.do(ctx, http.MethodGet, u, jsonMedia, "", nil, http.StatusOK, http.StatusNoContent,
+	return c.do(ctx, http.MethodGet, u, c.metadataAccept(), "", nil, http.StatusOK, http.StatusNoContent,
 		http.StatusPartialContent)
 }
 
@@ -217,7 +217,8 @@ func (b *matchBudget) Read(p []byte) (int, error) {
 // level, studyUID and seriesUID name the resource as SearchForStudies,
 // SearchForSeries and SearchForInstances do.
 //
-// maxMatchBytes bounds the DICOM JSON of each match. A match longer than it
+// maxMatchBytes bounds the DICOM JSON of each match, or its XML document
+// when the answer is the Native DICOM Model. A match longer than it
 // ends the search with a *MatchTooLargeError, which errors.Is(err,
 // ErrMatchTooLarge) matches; the whole response is then not bounded. Zero
 // or less bounds the whole response instead, as the SearchFor methods do
@@ -234,17 +235,35 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 	if err != nil {
 		return err
 	}
+	return c.eachDataset(ctx, response, maxMatchBytes, "search", fn)
+}
+
+// eachDataset reads a response of data sets, a DICOM JSON array or a
+// multipart of Native DICOM Model documents, and hands each to fn as soon as
+// it is decoded, as SearchEach describes; what names the response in an
+// error. It closes the response.
+func (c *Client) eachDataset(ctx context.Context, response *http.Response, maxBytes int64, what string,
+	fn func(*dataset.Dataset) error) error {
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNoContent {
 		return nil
 	}
 
 	var body io.Reader = response.Body
-	if maxMatchBytes <= 0 {
+	if maxBytes <= 0 {
 		body = c.limited(body)
 	}
-	budget := &matchBudget{r: body, bounded: maxMatchBytes > 0}
-	reset := func() { budget.left = maxMatchBytes + searchReadChunk }
+	if boundary, isXML := xmlParts(response); isXML {
+		return eachXMLPart(body, boundary, maxBytes, func(index int, data []byte) error {
+			ds, err := xmlDataset(index, data)
+			if err != nil {
+				return err
+			}
+			return fn(ds)
+		})
+	}
+	budget := &matchBudget{r: body, bounded: maxBytes > 0}
+	reset := func() { budget.left = maxBytes + searchReadChunk }
 	reset()
 	decoder := json.NewDecoder(budget)
 	decoder.UseNumber()
@@ -254,22 +273,22 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 		return nil
 	}
 	if err != nil {
-		return c.matchError(budget, 0, maxMatchBytes, err)
+		return c.matchError(budget, 0, maxBytes, what, err)
 	}
 	if first != json.Delim('[') {
-		// A search answers an array (PS3.18 10.6.3). A static store may serve
-		// one object, which the SearchFor methods read.
-		return fmt.Errorf("dicomweb: the search response is not an array of matches; it begins with %v", first)
+		// A search and metadata answer an array (PS3.18 10.6.3, 10.4.3). A
+		// static store may serve one object, which the buffered calls read.
+		return fmt.Errorf("dicomweb: the %s response is not an array of data sets; it begins with %v", what, first)
 	}
 	for index := 0; decoder.More(); index++ {
 		reset()
 		start := decoder.InputOffset()
 		var raw json.RawMessage
 		if err := decoder.Decode(&raw); err != nil {
-			return c.matchError(budget, index, maxMatchBytes, err)
+			return c.matchError(budget, index, maxBytes, what, err)
 		}
-		if maxMatchBytes > 0 && decoder.InputOffset()-start > maxMatchBytes {
-			return &MatchTooLargeError{Index: index, Limit: maxMatchBytes}
+		if maxBytes > 0 && decoder.InputOffset()-start > maxBytes {
+			return &MatchTooLargeError{Index: index, Limit: maxBytes}
 		}
 		ds := dataset.NewDataset()
 		if err := ds.FromDICOMJSONStringWithContext(ctx, string(raw)); err != nil {
@@ -281,19 +300,20 @@ func (c *Client) SearchEach(ctx context.Context, level SearchLevel, studyUID, se
 		}
 	}
 	if _, err := decoder.Token(); err != nil {
-		return c.matchError(budget, -1, maxMatchBytes, err)
+		return c.matchError(budget, -1, maxBytes, what, err)
 	}
 	return nil
 }
 
-// matchError is the error of reading a streamed search: the match too large
-// when the budget ran out, and the decoder's error otherwise.
-func (c *Client) matchError(budget *matchBudget, index int, limit int64, err error) error {
+// matchError is the error of reading a streamed response of data sets: the
+// data set too large when the budget ran out, and the decoder's error
+// otherwise.
+func (c *Client) matchError(budget *matchBudget, index int, limit int64, what string, err error) error {
 	if budget.err != nil {
 		err = budget.err
 	}
 	if budget.over || errors.Is(err, ErrMatchTooLarge) {
 		return &MatchTooLargeError{Index: max(index, 0), Limit: limit}
 	}
-	return fmt.Errorf("dicomweb: reading the search response: %w", err)
+	return fmt.Errorf("dicomweb: reading the %s response: %w", what, err)
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -23,6 +22,7 @@ import (
 // or DISCONTINUED, which are final (F.7.2.1.2).
 type MPPSSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -50,6 +50,7 @@ func (c *MPPSSCUCommand) Description() string {
 
 func (c *MPPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "MPPSSCU", "Calling AE title, and the Performed Station AE Title unless -station-aet")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -90,6 +91,10 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 		return err
 	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -147,11 +152,12 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 	defer closeEvents()
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
-		TLS:       tlsCfg,
-		Events:    events,
-		CallingAE: c.callingAE,
-		CalledAE:  c.calledAE,
-		Address:   address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg,
+		Events:              events,
+		CallingAE:           c.callingAE,
+		CalledAE:            c.calledAE,
+		Address:             address,
 		Network: network.NetworkConfig{
 			NetworkTimeout: time.Duration(c.timeout) * time.Second,
 		},
@@ -167,6 +173,10 @@ func (c *MPPSSCUCommand) Execute(args []string) error {
 	}}
 	if err := scu.Associate(ctx, contexts); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 
@@ -233,17 +243,6 @@ func addAll(ds *dataset.Dataset, attributes []mppsAttribute) error {
 	return nil
 }
 
-// addSequence adds a sequence of the given items, none for an empty one.
-func addSequence(ds *dataset.Dataset, t tag.Tag, items ...*dataset.Dataset) error {
-	s := sequence.New()
-	for _, item := range items {
-		if err := s.Append(item); err != nil {
-			return err
-		}
-	}
-	return ds.AddSequence(t, s)
-}
-
 // createDataSet is the N-CREATE data set: every attribute PS3.4 Table
 // F.7.2-1 requires at creation, Type 1 with a value and Type 2 present,
 // empty when no flag gives it. An SCP may refuse a creation that lacks one
@@ -278,7 +277,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 		tag.New(0x0008, 0x1110), // Referenced Study Sequence
 		tag.New(0x0040, 0x0008), // Scheduled Protocol Code Sequence
 	} {
-		if err := addSequence(scheduled, empty); err != nil {
+		if err := scheduled.SetSequence(empty); err != nil {
 			return nil, err
 		}
 	}
@@ -305,7 +304,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 	}); err != nil {
 		return nil, err
 	}
-	if err := addSequence(ds, tag.New(0x0040, 0x0270), scheduled); err != nil { // Scheduled Step Attributes Sequence
+	if err := ds.SetSequence(tag.New(0x0040, 0x0270), scheduled); err != nil { // Scheduled Step Attributes Sequence
 		return nil, err
 	}
 	for _, empty := range []tag.Tag{
@@ -314,7 +313,7 @@ func (c *MPPSSCUCommand) createDataSet(now time.Time) (*dataset.Dataset, error) 
 		tag.New(0x0040, 0x0260), // Performed Protocol Code Sequence
 		tag.New(0x0040, 0x0340), // Performed Series Sequence
 	} {
-		if err := addSequence(ds, empty); err != nil {
+		if err := ds.SetSequence(empty); err != nil {
 			return nil, err
 		}
 	}
@@ -360,15 +359,15 @@ func (c *MPPSSCUCommand) endDataSet(status string, now time.Time) (*dataset.Data
 			}
 			images = append(images, image)
 		}
-		if err := addSequence(item, tag.New(0x0008, 0x1140), images...); err != nil { // Referenced Image Sequence
+		if err := item.SetSequence(tag.New(0x0008, 0x1140), images...); err != nil { // Referenced Image Sequence
 			return nil, err
 		}
-		if err := addSequence(item, tag.New(0x0040, 0x0220)); err != nil { // Referenced Non-Image Composite SOP Instance Sequence
+		if err := item.SetSequence(tag.New(0x0040, 0x0220)); err != nil { // Referenced Non-Image Composite SOP Instance Sequence
 			return nil, err
 		}
 		items = append(items, item)
 	}
-	if err := addSequence(ds, tag.New(0x0040, 0x0340), items...); err != nil { // Performed Series Sequence
+	if err := ds.SetSequence(tag.New(0x0040, 0x0340), items...); err != nil { // Performed Series Sequence
 		return nil, err
 	}
 	return ds, nil

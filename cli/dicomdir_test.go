@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // There was no command to write or list a DICOMDIR, though the library does
@@ -272,7 +274,7 @@ func TestDICOMDIRRejectsWhatItCannotDo(t *testing.T) {
 // FileSet finds in them (2 patients, 6 studies, 13 series, 31 images), whatever
 // order the records are stored in and even where they have no offsets.
 func TestDICOMDIRListsPydicomsDICOMDIRs(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
@@ -303,7 +305,7 @@ func TestDICOMDIRListsPydicomsDICOMDIRs(t *testing.T) {
 // image under its own record type, and a data set without the file meta
 // information of Part 10 is left out by name where the library would index it.
 func TestDICOMDIRIndexesCorpusFiles(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
+	corpus := outsidetools.PydicomDataDir()
 	if corpus == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}

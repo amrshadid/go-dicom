@@ -183,6 +183,18 @@ func (f *File) Rename() error {
 	return nil
 }
 
+// RenameOnto is Rename onto path in place of the path the file was made for,
+// for a file whose name is known only once it has been written: a received
+// instance is spooled before its header says where it belongs. path must be
+// on the same file system as the temporary file. A file already at path is
+// replaced and its mode given to the new one, as Create describes.
+func (f *File) RenameOnto(path string) error {
+	f.path = throughLinks(path)
+	_, err := os.Stat(f.path)
+	f.exact = err == nil
+	return f.Rename()
+}
+
 // Commit syncs the temporary file, so that the rename never puts a file in
 // place whose contents are not yet on disk, then closes and renames it. On
 // failure the temporary file is removed.

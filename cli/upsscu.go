@@ -30,6 +30,7 @@ import (
 // them, and with -port on associations the SCP opens to it as well.
 type UPSSCUCommand struct {
 	tls       tlsFlags
+	identity  identityFlags
 	events    eventsFlag
 	callingAE string
 	calledAE  string
@@ -47,8 +48,10 @@ type UPSSCUCommand struct {
 	label, priority, start string
 	state, reason          string
 
-	attrs        upsTagList
-	watch        string
+	attrs upsTagList
+	watch string
+	// web is the base URL of a UPS-RS service to work the steps on instead.
+	web          string
 	deletionLock bool
 	maxEvents    int
 	port         int
@@ -68,6 +71,7 @@ func (c *UPSSCUCommand) Description() string {
 
 func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	addClientTLSFlags(fs, &c.tls)
+	c.identity.add(fs)
 	c.events.add(fs)
 	fs.StringVar(&c.callingAE, "aet", "UPSSCU", "Calling AE title")
 	fs.StringVar(&c.calledAE, "aec", "ANY-SCP", "Called AE title: the peer's own AE title. "+
@@ -104,6 +108,9 @@ func (c *UPSSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.start, "start", "", "With -create: Scheduled Procedure Step Start DateTime, YYYYMMDDHHMMSS (default now)")
 	fs.StringVar(&c.state, "state", "", "With -query: Procedure Step State to match (SCHEDULED, IN PROGRESS, ...)")
 	fs.StringVar(&c.reason, "reason", "", "With -request-cancel: Reason For Cancellation")
+	fs.StringVar(&c.web, "web", "",
+		"Work the steps over UPS-RS (PS3.18 11) at this DICOMweb base URL instead of DIMSE; no host:port is given. "+
+			"-aet is the requester and the subscriber; "+webTokenEnv+" holds a bearer token")
 }
 
 // upsAction is what one run of upsscu does.
@@ -173,7 +180,28 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if c.web != "" {
+		if c.port != 0 || c.tls.enabled || c.tls.cert != "" {
+			return errors.New("-web works over HTTP: -port, -tls and -tls-cert are for DIMSE (-tls-ca and -tls-insecure apply)")
+		}
+		if fs.NArg() > 0 {
+			return errors.New("-web gives the service; no host:port follows it")
+		}
+		act, err := c.action()
+		if err != nil {
+			return err
+		}
+		ds, err := c.dataSet(act, time.Now())
+		if err != nil {
+			return err
+		}
+		return c.runWeb(act, ds)
+	}
 	tlsCfg, err := c.tls.config()
+	if err != nil {
+		return err
+	}
+	userIdentity, err := c.identity.negotiation()
 	if err != nil {
 		return err
 	}
@@ -196,7 +224,8 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 	defer closeEvents()
 	address := fs.Arg(0)
 	scu := network.NewSCU(network.SCUConfig{
-		TLS: tlsCfg, Events: events, CallingAE: c.callingAE, CalledAE: c.calledAE, Address: address,
+		ExtendedNegotiation: extendedNegotiation(userIdentity),
+		TLS:                 tlsCfg, Events: events, CallingAE: c.callingAE, CalledAE: c.calledAE, Address: address,
 		Network:    network.NetworkConfig{NetworkTimeout: time.Duration(c.timeout) * time.Second},
 		OnUPSEvent: c.printEvent,
 	})
@@ -222,6 +251,10 @@ func (c *UPSSCUCommand) Execute(args []string) error {
 		ID: 1, AbstractSyntax: sopClass, TransferSyntaxes: network.DefaultTransferSyntaxes(),
 	}}); err != nil {
 		return fmt.Errorf("association failed: %w", err)
+	}
+	if err := checkIdentityResponse(userIdentity, scu); err != nil {
+		_ = scu.Abort(ctx)
+		return err
 	}
 	defer func() { _ = scu.Release(ctx) }()
 	if c.verbose && ds != nil {
@@ -434,8 +467,12 @@ func (c *UPSSCUCommand) dataSet(act upsAction, now time.Time) (*dataset.Dataset,
 }
 
 // tagTransactionUID is Transaction UID (0008,1195), the lock a performer
-// holds on a step IN PROGRESS.
-var tagTransactionUID = tag.New(0x0008, 0x1195)
+// holds on a step IN PROGRESS; tagProcedureStepState is Procedure Step
+// State (0074,1000).
+var (
+	tagTransactionUID     = tag.New(0x0008, 0x1195)
+	tagProcedureStepState = tag.New(0x0074, 0x1000)
+)
 
 // upsText is the text of a top-level attribute, without its padding, through
 // dataelem.DataElement.Text.

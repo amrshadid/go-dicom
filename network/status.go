@@ -182,7 +182,12 @@ func (sc StatusCategory) String() string {
 	}
 }
 
-// CategorizeStatus returns the category of a DICOM status code.
+// CategorizeStatus returns the category of a DICOM status code, by the
+// encoding of PS3.7 Annex C: Warning is 0001, Bxxx, 0107 (Attribute list
+// error) and 0116 (Attribute Value out of range); Failure is Axxx, Cxxx and
+// every other 01xx and 02xx. 0107 and 0116 are N-service warnings: the
+// attributes that could be read or set were, and the operation was
+// performed.
 func CategorizeStatus(status uint16) StatusCategory {
 	switch {
 	case status == 0x0000:
@@ -193,7 +198,7 @@ func CategorizeStatus(status uint16) StatusCategory {
 		return StatusCategoryPending
 	case status&0xF000 == 0xB000:
 		return StatusCategoryWarning
-	case status == 0x0001:
+	case status == 0x0001, status == 0x0107, status == 0x0116:
 		return StatusCategoryWarning
 	default:
 		return StatusCategoryFailure

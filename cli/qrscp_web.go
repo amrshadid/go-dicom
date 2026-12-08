@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +26,10 @@ import (
 // webPrefix is the path the DICOMweb service is served under, as Orthanc
 // serves its own, so a client configured for one finds the other.
 const webPrefix = "/dicom-web"
+
+// wadoPath is where the URI service, WADO-URI (PS3.18 9), is answered, as
+// archives usually place it.
+const wadoPath = "/wado"
 
 // webServeFlags are the options of the DICOMweb side of qrscp. The token
 // is read from the variable the DICOMweb commands send theirs from, so one
@@ -97,19 +99,39 @@ func (f *webServeFlags) resolve() (address, token string, err error) {
 
 // webHandler is the DICOMweb service of a store: the server under its
 // prefix, behind the token when there is one, with each request reported
-// to report.
+// to report. It answers Storage Commitment (PS3.18 13) from the store, as
+// the DIMSE side answers N-ACTION, with the defaults of
+// dicomweb.CommitmentOptions.
 func webHandler(store *dcmstore.Store, token string, report func(line string)) http.Handler {
-	service := http.StripPrefix(webPrefix, dicomweb.NewServer(store))
+	commitments := dicomweb.NewCommitments(dcmstore.NewHandler(store), dicomweb.CommitmentOptions{})
+	server := dicomweb.NewServer(store, dicomweb.WithCommitments(commitments))
+	return guardedWeb(server, server.WADOURI(), token, report)
+}
+
+// guardedWeb serves service under webPrefix, and wado, when there is one,
+// at wadoPath, behind the token when there is one, with each request
+// reported to report. A WebSocket upgrade passes the same check: the
+// notification connection of the Worklist Service is a resource like any
+// other.
+func guardedWeb(service, wado http.Handler, token string, report func(line string)) http.Handler {
+	prefixed := http.StripPrefix(webPrefix, service)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorded := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		isWADO := wado != nil && r.URL.Path == wadoPath
 		switch {
-		case r.URL.Path != webPrefix && !strings.HasPrefix(r.URL.Path, webPrefix+"/"):
-			http.Error(recorded, "the DICOMweb service is under "+webPrefix, http.StatusNotFound)
+		case r.URL.Path != webPrefix && !strings.HasPrefix(r.URL.Path, webPrefix+"/") && !isWADO:
+			where := "the DICOMweb service is under " + webPrefix
+			if wado != nil {
+				where += ", and WADO-URI at " + wadoPath
+			}
+			http.Error(recorded, where, http.StatusNotFound)
 		case token != "" && !bearerIs(r, token):
 			recorded.Header().Set("WWW-Authenticate", `Bearer realm="go-dicom"`)
 			http.Error(recorded, "this service needs a bearer token", http.StatusUnauthorized)
+		case isWADO:
+			wado.ServeHTTP(recorded, r)
 		default:
-			service.ServeHTTP(recorded, r)
+			prefixed.ServeHTTP(recorded, r)
 		}
 		if report != nil {
 			// The path and not the query: a search carries a patient's
@@ -141,6 +163,10 @@ func (s *statusRecorder) WriteHeader(status int) {
 	s.ResponseWriter.WriteHeader(status)
 }
 
+// Unwrap is the writer it wraps, through which http.ResponseController
+// reaches Hijack (a WebSocket upgrade) and Flush.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 // Limits on a DICOMweb connection. A client that opens one and sends
 // nothing holds a goroutine and a socket until something gives up on it.
 const (
@@ -158,12 +184,19 @@ const (
 // that side does.
 func serveWeb(address, token string, store *dcmstore.Store, tlsCfg *network.TLSConfig,
 	report func(line string)) (url string, stop func(), err error) {
+	return serveHandler(address, webHandler(store, token, report), tlsCfg)
+}
+
+// serveHandler is serveWeb for any handler: it listens on address, serves
+// handler as HTTP or, under -tls, HTTPS, and returns the URL of webPrefix
+// and a function that stops it.
+func serveHandler(address string, handler http.Handler, tlsCfg *network.TLSConfig) (url string, stop func(), err error) {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return "", nil, fmt.Errorf("listening for DICOMweb on %s: %w", address, err)
 	}
 	server := &http.Server{
-		Handler:           webHandler(store, token, report),
+		Handler:           handler,
 		ReadHeaderTimeout: webHeaderTimeout,
 		IdleTimeout:       webIdleTimeout,
 	}
@@ -172,12 +205,14 @@ func serveWeb(address, token string, store *dcmstore.Store, tlsCfg *network.TLSC
 	serve := func() error { return server.Serve(listener) }
 	if tlsCfg != nil {
 		scheme = "https"
-		server.TLSConfig, err = webTLS(tlsCfg)
+		// The DIMSE side's configuration, its profile included: the
+		// certificate, and a client certificate from -tls-ca's CAs.
+		server.TLSConfig, err = tlsCfg.ServerConfig()
 		if err != nil {
 			_ = listener.Close()
 			return "", nil, err
 		}
-		serve = func() error { return server.ServeTLS(listener, tlsCfg.CertFile, tlsCfg.KeyFile) }
+		serve = func() error { return server.ServeTLS(listener, "", "") }
 	}
 
 	go func() {
@@ -191,24 +226,4 @@ func serveWeb(address, token string, store *dcmstore.Store, tlsCfg *network.TLSC
 		_ = server.Shutdown(ctx)
 	}
 	return scheme + "://" + listener.Addr().String() + webPrefix, stop, nil
-}
-
-// webTLS is the TLS configuration of the HTTPS side: TLS 1.2 at least, and
-// a client certificate issued by the CA when one is named.
-func webTLS(cfg *network.TLSConfig) (*tls.Config, error) {
-	config := &tls.Config{MinVersion: tls.VersionTLS12}
-	if cfg.CAFile == "" {
-		return config, nil
-	}
-	pem, err := os.ReadFile(cfg.CAFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading -tls-ca: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("-tls-ca %s holds no certificate", cfg.CAFile)
-	}
-	config.ClientCAs = pool
-	config.ClientAuth = tls.RequireAndVerifyClientCert
-	return config, nil
 }

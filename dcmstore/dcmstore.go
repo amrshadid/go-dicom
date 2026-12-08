@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -30,6 +31,11 @@ const indexFileName = "index.json"
 type Instance struct {
 	SOPClassUID    string `json:"sopClassUID"`
 	SOPInstanceUID string `json:"sopInstanceUID"`
+
+	// TransferSyntaxUID is the transfer syntax of the instance's file, which
+	// a retrieval sends its bytes in. An index written before it was kept
+	// has it empty, and a retrieval then reads it from the file.
+	TransferSyntaxUID string `json:"transferSyntaxUID,omitempty"`
 
 	// Path is relative to the store's root, so the store survives being moved.
 	Path string `json:"path"`
@@ -85,6 +91,12 @@ type Store struct {
 	journal sync.Mutex
 	seq     uint64
 	records int
+
+	// generation counts the changes to the index, and views keeps the
+	// Query/Retrieve Views made of it (view.go) for the generation they
+	// were made from.
+	generation atomic.Uint64
+	views      viewCache
 }
 
 // lockUID locks the writers of one SOP Instance UID and returns the unlock.
@@ -165,6 +177,16 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 		return nil, fmt.Errorf("the data set has no SOP Instance UID (0008,0018)")
 	}
 
+	return s.put(sopClassUID, sopInstanceUID, filewriter.StorageTransferSyntax(ds), ds, func(path string) error {
+		return writeInstance(path, sopClassUID, sopInstanceUID, ds)
+	})
+}
+
+// put files an instance and indexes it: place puts its file at the path
+// the instance belongs at, which the data set's study and series decide, and
+// ds is what it is indexed by. syntax is the transfer syntax of the file.
+func (s *Store) put(sopClassUID, sopInstanceUID, syntax string, ds *dataset.Dataset,
+	place func(path string) error) (*Instance, error) {
 	s.ops.RLock()
 	defer s.ops.RUnlock()
 	defer s.lockUID(sopInstanceUID)()
@@ -197,21 +219,23 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := writeInstance(path, sopClassUID, sopInstanceUID, ds); err != nil {
+	if err := place(path); err != nil {
 		return nil, err
 	}
 
 	inst := &Instance{
-		SOPClassUID:    sopClassUID,
-		SOPInstanceUID: sopInstanceUID,
-		Path:           filepath.ToSlash(relative),
-		Keys:           indexKeys(ds),
-		Sequences:      indexSequences(ds),
+		SOPClassUID:       sopClassUID,
+		SOPInstanceUID:    sopInstanceUID,
+		TransferSyntaxUID: syntax,
+		Path:              filepath.ToSlash(relative),
+		Keys:              indexKeys(ds),
+		Sequences:         indexSequences(ds),
 	}
 
 	s.mu.Lock()
 	previous := s.instances[sopInstanceUID]
 	s.instances[sopInstanceUID] = inst
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Stored again under another study or series, the instance has a new path.
@@ -343,6 +367,7 @@ func (s *Store) remove(sopInstanceUID string) error {
 	}
 	s.mu.Lock()
 	delete(s.instances, sopInstanceUID)
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if _, err := s.appendJournal(journalRecord{Seq: seq, Op: recordRemove, UID: sopInstanceUID, Path: inst.Path}, false); err != nil {
@@ -418,6 +443,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 	count := len(rebuilt)
 	s.mu.Lock()
 	s.instances = rebuilt
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if skipped > 0 {
@@ -463,12 +489,17 @@ func (s *Store) readInstance(path string) (*Instance, error) {
 		return nil, err
 	}
 
+	syntax := ""
+	if df.FileMetaInfo != nil {
+		syntax = df.FileMetaInfo.TransferSyntaxUID
+	}
 	return &Instance{
-		SOPClassUID:    sopClassUID,
-		SOPInstanceUID: sopInstanceUID,
-		Path:           filepath.ToSlash(relative),
-		Keys:           indexKeys(ds),
-		Sequences:      indexSequences(ds),
+		SOPClassUID:       sopClassUID,
+		SOPInstanceUID:    sopInstanceUID,
+		TransferSyntaxUID: syntax,
+		Path:              filepath.ToSlash(relative),
+		Keys:              indexKeys(ds),
+		Sequences:         indexSequences(ds),
 	}, nil
 }
 
@@ -529,6 +560,7 @@ func (s *Store) loadIndex() error {
 
 	s.mu.Lock()
 	s.instances = loaded
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Written as 4 before anything is journaled, so that a version reading 3
