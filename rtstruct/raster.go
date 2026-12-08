@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -117,7 +118,14 @@ func (r *ROI) Rasterize(v *volume.Volume, opts RasterOptions) (*RasterResult, er
 		return nil, fmt.Errorf("rtstruct: tolerance %v is not a distance", tol)
 	}
 	if tol == 0 {
-		tol = math.Max(0.01, 0.01*v.Spacing)
+		// 1% of the spacing; of the smallest distance between slices where the
+		// distances are not equal, so that a contour is never taken to be on
+		// a neighboring slice.
+		spacing := v.Spacing
+		if spacing == 0 && len(v.Intervals) > 0 {
+			spacing = slices.Min(v.Intervals)
+		}
+		tol = math.Max(0.01, 0.01*spacing)
 	}
 	res := &RasterResult{Rule: opts.Rule, Tolerance: tol}
 	n := v.Rows * v.Columns

@@ -80,12 +80,14 @@ func TestAssembleAcceptsAGantryTiltedStack(t *testing.T) {
 	}
 }
 
-// TestAssembleKeepsWhatIsIrregularRefused: a tilted stack whose slices are not
-// evenly spaced along the table, whose tilt differs between slices, or one of
-// whose slices leaves the line of the others, is still refused.
-func TestAssembleKeepsWhatIsIrregularRefused(t *testing.T) {
-	if _, err := volume.Assemble(tiltedSeries(t, 20, 0, 3, 6, 11), volume.Options{}); !volume.IsKind(err, volume.KindUnevenSpacing) && !volume.IsKind(err, volume.KindGap) {
-		t.Errorf("uneven spacing along the tilted axis: %v", err)
+// TestAssembleKeepsWhatIsNotOneVolumeRefused: a tilted stack whose tilt differs
+// between slices, or one of whose slices leaves the line of the others, is still
+// refused; one whose slices are at unequal distances along the table is one
+// volume, not a regular one.
+func TestAssembleKeepsWhatIsNotOneVolumeRefused(t *testing.T) {
+	uneven, err := volume.Assemble(tiltedSeries(t, 20, 0, 3, 6, 11), volume.Options{})
+	if err != nil || uneven.Regular || !uneven.Sheared || uneven.Spacing != 0 || len(uneven.Intervals) != 3 {
+		t.Errorf("uneven spacing along the tilted axis: %+v, %v", uneven, err)
 	}
 	mixed := tiltedSeries(t, 20, 0, 3, 6)
 	add(t, mixed[1], 0x0018, 0x1120, dataelem.DS, padded("10"))
@@ -427,5 +429,107 @@ func TestResampleRefusals(t *testing.T) {
 	beyond, _ := volume.Orthogonal([3]float64{0, 0, 1.2}, [6]float64{1, 0, 0, 0, 1, 0}, [2]float64{1, 1}, 1, 1, 1, 1)
 	if got, _ = volume.Resample(src.Grid(), data, beyond, volume.Nearest); got[0] != 0 {
 		t.Errorf("a point beyond the last slice gave %d", got[0])
+	}
+}
+
+// TestResampleAStackWithUnequalGaps: slices at z = 0, 1, 2, 7, 12, 13 holding
+// 10*z + j + 2*i (a ramp in all three directions). Trilinear onto a regular grid
+// of 0.5 mm reads the ramp exactly, between the real slices and not between
+// slices where a lattice would put them; nearest takes the slice nearest in
+// millimeters; a plane beyond the last slice, or before the first, is outside;
+// and a target whose own slices are at unequal distances gets each plane at its
+// own place.
+func TestResampleAStackWithUnequalGaps(t *testing.T) {
+	zs := []float64{0, 1, 2, 7, 12, 13}
+	src, err := volume.Assemble(series(t, zs...), volume.Options{})
+	if err != nil || src.Regular {
+		t.Fatalf("the source is not an uneven stack: %v", err)
+	}
+	g := src.Grid()
+	if len(g.SliceAt) != len(zs) {
+		t.Fatalf("no slice positions in the grid: %v", g.SliceAt)
+	}
+	ramp := func(z float64, i, j int) float64 { return 10*z + float64(j) + 2*float64(i) }
+	data := make([]float64, 0, len(zs)*src.Rows*src.Columns)
+	for _, z := range zs {
+		for i := 0; i < src.Rows; i++ {
+			for j := 0; j < src.Columns; j++ {
+				data = append(data, ramp(z, i, j))
+			}
+		}
+	}
+	plane := src.Rows * src.Columns
+	regular := func(z0 float64, spacing float64, n int) *volume.Volume {
+		t.Helper()
+		v, err := volume.Orthogonal([3]float64{0, 0, z0}, src.Orientation, src.PixelSpacing, spacing, n, src.Rows, src.Columns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	// Trilinear onto 0.5 mm: every plane from 0 to 13 mm is the ramp.
+	got, err := volume.Resample(g, data, regular(0, 0.5, 27), volume.Trilinear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := 0; k < 27; k++ {
+		for i := 0; i < src.Rows; i++ {
+			for j := 0; j < src.Columns; j++ {
+				if v, want := got[k*plane+i*src.Columns+j], ramp(float64(k)*0.5, i, j); math.Abs(v-want) > 1e-9 {
+					t.Fatalf("trilinear at z=%g, row %d, column %d: %g, want %g", float64(k)*0.5, i, j, v, want)
+				}
+			}
+		}
+	}
+
+	// Nearest takes the slice nearest in millimeters: 4.4 is 2.4 from z=2 and
+	// 2.6 from z=7; 4.6 is the reverse; 1.4 and 1.6 are for z=1 and z=2.
+	near, err := volume.Resample(g, data, regular(4.4, 0.2, 2), volume.Nearest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if near[0] != 20 || near[plane] != 70 {
+		t.Errorf("nearest at 4.4 and 4.6: %g and %g, want 20 and 70", near[0], near[plane])
+	}
+	near, err = volume.Resample(g, data, regular(1.4, 0.2, 2), volume.Nearest)
+	if err != nil || near[0] != 10 || near[plane] != 20 {
+		t.Errorf("nearest at 1.4 and 1.6: %v, %v", near[0], err)
+	}
+
+	// Outside: beyond the last slice, and before the first, with no blending
+	// towards the edge.
+	for _, z := range []float64{13.6, -0.5} {
+		for _, m := range []volume.Method{volume.Nearest, volume.Trilinear} {
+			out, err := volume.Resample(g, data, regular(z, 1, 1), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range out {
+				if v != 0 {
+					t.Fatalf("z=%g method %d: %g, want 0 outside", z, m, v)
+				}
+			}
+		}
+	}
+
+	// A target that is itself uneven: each plane is read at its own z.
+	tz := []float64{0.3, 1.7, 2.2, 6.9, 11.8, 12.6}
+	target, err := volume.Assemble(series(t, tz...), volume.Options{})
+	if err != nil || target.Regular {
+		t.Fatalf("the target is not an uneven stack: %v", err)
+	}
+	got, err = volume.Resample(g, data, target, volume.Trilinear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, z := range tz {
+		for i := 0; i < src.Rows; i++ {
+			for j := 0; j < src.Columns; j++ {
+				if v, want := got[k*plane+i*src.Columns+j], ramp(z, i, j); math.Abs(v-want) > 1e-9 {
+					t.Fatalf("uneven target, plane %d (z=%g), row %d, column %d: %g, want %g", k, z, i, j, v, want)
+				}
+			}
+		}
 	}
 }

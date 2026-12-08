@@ -2,6 +2,8 @@ package sr_test
 
 import (
 	"bytes"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
@@ -48,6 +50,18 @@ func FuzzReadContentTree(f *testing.F) {
 				_ = root.Validate(class)
 			}
 			_ = sr.WriteContentTree(dataset.NewDataset(), root)
+			// Both renderings must hold for any tree, and the HTML hold no
+			// element the document did not put there.
+			var page bytes.Buffer
+			if err := sr.RenderHTML(&page, root, sr.RenderOptions{Fragment: true}); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(page.String(), "<script") {
+				t.Fatalf("a script element in the page: %q", page.String())
+			}
+			if err := sr.RenderText(io.Discard, root, sr.RenderOptions{}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if report, err := sr.FromDataset(ds); err == nil && report != nil {
 			var back *dataset.Dataset

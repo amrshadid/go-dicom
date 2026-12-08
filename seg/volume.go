@@ -77,8 +77,9 @@ func frameNumber(src *dataset.Dataset, f volume.Frame) int {
 // assembled from sources by [volume.Assemble]: the mask of slice k lies on the
 // frame v.Frames[k] says, whatever order the files were given in. The volume
 // takes the order, the mapping and the geometry from the sources; a tilted CT
-// stack that Assemble accepts is accepted here, and each frame is written at its
-// own position. masks is by segment number. For a FRACTIONAL object each must
+// stack that Assemble accepts is accepted here, and so is one whose slices are
+// at unequal distances (a slice missing): each frame is written at its own
+// position. masks is by segment number. For a FRACTIONAL object each must
 // also be a [FractionVolume]; it is read for its fractions. Everything else is as
 // for [New].
 func FromVolume(sources []*dataset.Dataset, v *volume.Volume, masks map[int]MaskVolume, opts WriteOptions) (*dataset.Dataset, error) {

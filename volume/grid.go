@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 )
 
 // Grid is the lattice of voxels of an array and where it lies in the patient: an
@@ -19,6 +20,44 @@ type Grid struct {
 	// columns), its second the step down a column, its third the step from one
 	// slice to the next and its last the position of the first voxel.
 	Affine [4][4]float64
+	// SliceAt is where each slice lies along the third axis, in units of its
+	// step, when the slices are not at equal distances: slice k is at
+	// SliceAt[k], where a regular grid has k. nil for a regular grid. Affine
+	// applied to (j, i, SliceAt[k], 1) is the center of a voxel of slice k.
+	SliceAt []float64
+}
+
+// at is the coordinate along the third axis of slice k.
+func (g Grid) at(k int) float64 {
+	if g.SliceAt != nil {
+		return g.SliceAt[k]
+	}
+	return float64(k)
+}
+
+// sliceIndex is the position in slices, not necessarily whole, of the
+// coordinate s along the third axis: s itself on a regular grid, and the slice
+// before it plus the fraction of the way to the next on one that is not. ok is
+// false when s is before the first slice or after the last.
+func (g Grid) sliceIndex(s float64) (float64, bool) {
+	if g.SliceAt == nil {
+		return s, s >= -outsideEpsilon && s <= float64(g.Slices-1)+outsideEpsilon
+	}
+	first, last := g.SliceAt[0], g.SliceAt[len(g.SliceAt)-1]
+	span := math.Max(math.Abs(last-first), 1)
+	if s < first-outsideEpsilon*span || s > last+outsideEpsilon*span {
+		return 0, false
+	}
+	k := sort.SearchFloat64s(g.SliceAt, s)
+	switch {
+	case k == 0:
+		return 0, true
+	case k >= len(g.SliceAt):
+		return float64(len(g.SliceAt) - 1), true
+	case g.SliceAt[k] == s:
+		return float64(k), true
+	}
+	return float64(k-1) + (s-g.SliceAt[k-1])/(g.SliceAt[k]-g.SliceAt[k-1]), true
 }
 
 // Affine is the matrix that takes (column, row, slice, 1) to the patient
@@ -43,8 +82,21 @@ func (v *Volume) Affine() [4][4]float64 {
 }
 
 // Grid is the lattice of the volume's voxels.
+//
+// For a volume that is not Regular the grid says where its slices are: SliceAt
+// is the distance of each from the first along Normal over the step's own, so
+// that Resample reads between the real positions and never between lattice
+// ones.
 func (v *Volume) Grid() Grid {
-	return Grid{Columns: v.Columns, Rows: v.Rows, Slices: len(v.Frames), Affine: v.Affine()}
+	g := Grid{Columns: v.Columns, Rows: v.Rows, Slices: len(v.Frames), Affine: v.Affine()}
+	if !v.Regular && len(v.Frames) > 1 && len(v.Intervals) == len(v.Frames)-1 {
+		along := dot(v.Step, v.Normal)
+		g.SliceAt = make([]float64, len(v.Frames))
+		for k, f := range v.Frames {
+			g.SliceAt[k] = f.Offset / along
+		}
+	}
+	return g
 }
 
 // Orthogonal makes the volume of a grid whose axes are perpendicular: slices
@@ -65,7 +117,7 @@ func Orthogonal(origin [3]float64, orientation [6]float64, pixelSpacing [2]float
 		return nil, fmt.Errorf("volume: the orientation %v is not two perpendicular unit vectors", orientation)
 	}
 	normal := cross(row, column)
-	v := &Volume{Rows: rows, Columns: columns, PixelSpacing: pixelSpacing, Orientation: orientation, Normal: normal}
+	v := &Volume{Rows: rows, Columns: columns, PixelSpacing: pixelSpacing, Orientation: orientation, Normal: normal, Regular: true}
 	if slices > 1 {
 		v.Spacing = spacing
 	}
@@ -78,6 +130,9 @@ func Orthogonal(origin [3]float64, orientation [6]float64, pixelSpacing [2]float
 			p[a] = origin[a] + float64(k)*spacing*normal[a]
 		}
 		v.Frames = append(v.Frames, Frame{Source: -1, Index: k, Position: p, Offset: float64(k) * spacing})
+		if k > 0 {
+			v.Intervals = append(v.Intervals, spacing)
+		}
 	}
 	return v, nil
 }
@@ -117,7 +172,12 @@ const outsideEpsilon = 1e-9
 //
 // It is how a mask on one grid is put on another: nearest for BINARY and
 // LABELMAP masks, trilinear for fractions; and how a volume stacked along a
-// tilted gantry is put on one of perpendicular axes (see [Orthogonal]).
+// tilted gantry, or whose slices are at unequal distances, is put on one of
+// perpendicular axes (see [Orthogonal]). For a src or dst that is not regular
+// (Grid.SliceAt) the slices are where the grid says: a value between two slices
+// is read at its place between them in millimeters, by the nearest slice or by
+// the blend of the two weighted by distance, and a dst slice is where its
+// position is, not where a lattice would put it.
 func Resample[T Sample](src Grid, data []T, dst *Volume, method Method) ([]T, error) {
 	if dst == nil || len(dst.Frames) == 0 {
 		return nil, errors.New("volume: Resample has no destination grid")
@@ -147,19 +207,27 @@ func Resample[T Sample](src Grid, data []T, dst *Volume, method Method) ([]T, er
 	}
 	out := make([]T, target.Slices*target.Rows*target.Columns)
 	limit := [3]float64{float64(src.Columns - 1), float64(src.Rows - 1), float64(src.Slices - 1)}
+	// m takes (j, i, s) of dst, s the coordinate along its third axis, to the
+	// coordinate in src's; the third of those is a slice only for a regular src.
 	plane := src.Rows * src.Columns
 	at := func(j, i, k int) float64 { return float64(data[k*plane+i*src.Columns+j]) }
 	integer := isInteger[T]()
 	n := 0
 	for k := 0; k < target.Slices; k++ {
+		dstAt := target.at(k)
 		for i := 0; i < target.Rows; i++ {
 			for j := 0; j < target.Columns; j++ {
 				var x [3]float64
 				for r := range x {
-					x[r] = m[r][0]*float64(j) + m[r][1]*float64(i) + m[r][2]*float64(k) + m[r][3]
+					x[r] = m[r][0]*float64(j) + m[r][1]*float64(i) + m[r][2]*dstAt + m[r][3]
 				}
 				n++
 				outside := false
+				if slice, ok := src.sliceIndex(x[2]); ok {
+					x[2] = slice
+				} else {
+					outside = true
+				}
 				for r := range x {
 					if x[r] < -outsideEpsilon || x[r] > limit[r]+outsideEpsilon {
 						outside = true

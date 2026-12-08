@@ -118,8 +118,13 @@ BINARY object in Deflated Image Frame Compression.
 
 - The series of `-source` is a directory of DICOM files of one series; a
   file that is not DICOM is skipped, and two series are refused. It has to be
-  a regular stack (see [volume](../packages/volume.md)): a gantry-tilted CT is
-  one.
+  one volume (see [volume](../packages/volume.md)): a gantry-tilted CT is one,
+  and so is a series with a slice missing or a spacing that changes. For such a
+  series `seg create` and `seg export -format nifti` refuse, since a NIfTI volume
+  has one distance between slices, and say so; `seg create -resample` takes for
+  each slice of the series the nearest voxel of the mask, and
+  `seg export -resample <mm>` writes the mask on slices that far apart. Nothing is
+  resampled unless you give the flag.
 - The segmentation takes its patient, study and Frame of Reference from the
   series and names every image of it, and each frame names the image it lies
   on with Spatial Locations Preserved.

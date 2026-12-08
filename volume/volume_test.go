@@ -183,8 +183,6 @@ func TestAssembleRefusals(t *testing.T) {
 		series []*dataset.Dataset
 		kind   volume.ErrorKind
 	}{
-		{"a gap", series(t, 0, 2, 4, 8, 10), volume.KindGap},
-		{"uneven spacing", series(t, 0, 2, 4, 6.6, 8.6), volume.KindUnevenSpacing},
 		{"a tilt that differs between slices", []*dataset.Dataset{image(t, tilted.at(0)), image(t, axial().at(2))}, volume.KindTilt},
 		{"a slice off the line of the others", wobble, volume.KindTilt},
 		{"mixed rows", mixedRows, volume.KindMixedGeometry},
@@ -224,8 +222,8 @@ func TestAssembleTolerance(t *testing.T) {
 	if _, err := volume.Assemble(jitter, volume.Options{}); err != nil {
 		t.Errorf("a jitter of 0.004 mm under the default: %v", err)
 	}
-	if _, err := volume.Assemble(jitter, volume.Options{SpacingTolerance: 0.001}); !volume.IsKind(err, volume.KindUnevenSpacing) {
-		t.Errorf("a jitter of 0.004 mm under 0.001: %v", err)
+	if v, err := volume.Assemble(jitter, volume.Options{SpacingTolerance: 0.001}); err != nil || v.Regular {
+		t.Errorf("a jitter of 0.004 mm under 0.001 is not regular, and is one volume: %v, %v", v, err)
 	}
 	if _, err := volume.Assemble(series(t, 0, 2, 4, 6.6), volume.Options{SpacingTolerance: 1}); err != nil {
 		t.Errorf("a step of 2.6 mm among 2s under a tolerance of 1: %v", err)
@@ -374,9 +372,9 @@ func TestAssembleEnhancedMultiFrame(t *testing.T) {
 		t.Errorf("a frame with no position: %v", err)
 	}
 
-	// A gap among the frames is refused as in files.
-	if _, err := volume.Assemble([]*dataset.Dataset{enhanced(t, []float64{0, 2, 4, 8}, true, true)}, volume.Options{}); !volume.IsKind(err, volume.KindGap) {
-		t.Errorf("a gap among frames: %v", err)
+	// A gap among the frames makes the stack irregular, as in files.
+	if v, err := volume.Assemble([]*dataset.Dataset{enhanced(t, []float64{0, 2, 4, 8}, true, true)}, volume.Options{}); err != nil || v.Regular {
+		t.Errorf("a gap among frames: %v, %v", v, err)
 	}
 
 	// Gantry tilt in the CT Acquisition Details of the shared groups.
@@ -517,5 +515,53 @@ func TestPlaneOfReadsOneImageOrFrame(t *testing.T) {
 	}
 	if _, err := volume.PlaneOf(dataset.NewDataset(), 0); !volume.IsKind(err, volume.KindMissingGeometry) {
 		t.Errorf("a data set with no geometry: %v", err)
+	}
+}
+
+// TestAssembleAcceptsUnequalGaps: slices on one line at unequal distances are one
+// volume. The exact offsets, the intervals and Regular say so, Spacing is not
+// given as the distance between slices, and a regular stack says it is regular.
+func TestAssembleAcceptsUnequalGaps(t *testing.T) {
+	for name, zs := range map[string][]float64{
+		"a slice missing":        {0, 2, 4, 8, 10},
+		"spacing that changes":   {0, 2, 4, 6.6, 8.6},
+		"two lengths of spacing": {0, 1, 2, 7, 12, 13},
+		"a single large gap":     {0, 1, 100},
+	} {
+		shuffled := series(t, zs...)
+		shuffled[0], shuffled[len(shuffled)-1] = shuffled[len(shuffled)-1], shuffled[0]
+		v, err := volume.Assemble(shuffled, volume.Options{})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if v.Regular || v.Spacing != 0 || len(v.Frames) != len(zs) || len(v.Intervals) != len(zs)-1 {
+			t.Errorf("%s: regular %v, spacing %g, %d frames, intervals %v", name, v.Regular, v.Spacing, len(v.Frames), v.Intervals)
+			continue
+		}
+		for k, z := range zs {
+			if math.Abs(v.Frames[k].Offset-z) > 1e-9 || math.Abs(v.Frames[k].Position[2]-z) > 1e-9 {
+				t.Errorf("%s: slice %d at %v, want %g", name, k, v.Frames[k], z)
+			}
+			if k > 0 && math.Abs(v.Intervals[k-1]-(z-zs[k-1])) > 1e-9 {
+				t.Errorf("%s: interval %d is %g, want %g", name, k-1, v.Intervals[k-1], z-zs[k-1])
+			}
+		}
+		if g := v.Grid(); len(g.SliceAt) != len(zs) {
+			t.Errorf("%s: the grid has no slice positions: %v", name, g.SliceAt)
+		}
+	}
+	regular, err := volume.Assemble(series(t, 0, 2, 4, 6), volume.Options{})
+	if err != nil || !regular.Regular || regular.Spacing != 2 || len(regular.Intervals) != 3 || regular.Grid().SliceAt != nil {
+		t.Errorf("a regular stack: %+v, %v", regular, err)
+	}
+	one, err := volume.Assemble(series(t, 5), volume.Options{})
+	if err != nil || !one.Regular || len(one.Intervals) != 0 {
+		t.Errorf("a stack of one: %+v, %v", one, err)
+	}
+	// What is not one volume is still refused.
+	dup := series(t, 0, 2, 2, 5)
+	if _, err := volume.Assemble(dup, volume.Options{}); !volume.IsKind(err, volume.KindDuplicatePosition) {
+		t.Errorf("two slices at one position: %v", err)
 	}
 }
