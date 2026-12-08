@@ -161,7 +161,7 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 		replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 		ratio := float64(frameLen*info.NumberOfFrames) / float64(compressed)
 		appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_14495_1")
+		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpeglsNearLosslessSyntax))
 	}
 	return nil
 }

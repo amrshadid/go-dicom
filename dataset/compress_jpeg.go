@@ -7,6 +7,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // jpegBaselineSyntax is JPEG Baseline (Process 1).
@@ -158,7 +159,7 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / float64(compressed)
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpegBaselineSyntax))
 	return nil
 }
 
@@ -192,6 +193,13 @@ func encapsulateFrames(frames [][]byte) ([]byte, error) {
 		size += 8 + uint64(len(frame)) + uint64(len(frame)%2)
 	}
 	return compress.EncapsulateFrames(frames, 1, size <= math.MaxUint32)
+}
+
+// lossyMethod is the Lossy Image Compression Method (0028,2114) of a lossy
+// syntax, as the registry's facts give it (PS3.3 C.7.6.1.1.5.1).
+func lossyMethod(syntax string) string {
+	f, _ := uid.GetTransferSyntaxFacts(syntax)
+	return f.LossyMethod
 }
 
 // appendValue adds a value to a multi-valued text attribute, creating it

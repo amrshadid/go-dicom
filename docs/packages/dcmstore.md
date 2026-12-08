@@ -22,6 +22,7 @@ The command line's `qrscp` is this package behind `network`.
 |---|---|
 | [`Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Open), [`Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store) | Open or create an archive directory and load its index. |
 | [`Store.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Store), [`Store.Put`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Put) | File a data set and index it. |
+| [`Store.PutStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.PutStream) | File a Part 10 file as it is read, byte for byte, spooled to disk; makes a store a `dicomweb.StreamBackend`. |
 | [`Store.Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Query) | Answer a C-FIND identifier at its Query/Retrieve Level. |
 | [`Store.QueryWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryWith), [`QueryOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryOptions) | The same, with what the association agreed by extended negotiation applied. |
 | [`Store.QueryMatching`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryMatching) | The same, with `matching.Options` given, as a DICOMweb search asks; makes a store a `dicomweb.MatchingBackend`. |

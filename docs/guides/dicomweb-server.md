@@ -70,7 +70,15 @@ A client with the token stored and searched. A client without it got
 | Option | Effect |
 |---|---|
 | `WithMaxStoreBytes(n)` | Bounds the body of one STOW request. Past it the server answers 413. Default 4 GiB (`DefaultMaxStoreBytes`). |
+| `WithMaxHeaderBytes(n)` | Bounds what is held of a part streamed to a `StreamBackend` before its SOP Instance UID, study and series have been read. A part whose identifying attributes lie past it is refused, unlisted. Default 64 MiB (`DefaultMaxHeaderBytes`). |
 | `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1. |
+
+A backend that is also a `StreamBackend` (`*dcmstore.Store` is) is given
+each stored instance as its bytes arrive: the server reads a part as far as
+the attributes that identify it, refuses it there if it is of another study
+(A900), and hands the backend the file byte for byte through `PutStream`. A
+request then holds no more of an instance than its header, however large its
+pixel data. Any other backend is given a data set read whole, through `Put`.
 
 A `Server` holds no state of its own. It is safe for use by several
 goroutines when its `Backend` is. Every response carries
@@ -329,17 +337,32 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
 
 ## Limits and gotchas
 
-- **No UPS-RS, no capabilities service.** STOW with metadata and separate
-  bulk data gets 415.
+- **No UPS-RS, no capabilities service.**
+- **STOW with metadata and separate bulk data** (`type="application/dicom+json"`
+  or `"application/dicom+xml"`, PS3.18 10.5.1.4) is held in memory until the
+  request ends, since a multi-frame image's frames are parts that do not say
+  how many follow. Compressed pixel data is kept as it came; its Image Pixel
+  Description, when the metadata leaves it out, is read from the first
+  frame's header (JPEG, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL). PNG and GIF are
+  made native pixels, a transparent pixel black, a palette made RGB; what
+  the metadata gave that the server replaced or removed is kept in the
+  Original Attributes Sequence. Pixel data in a lossy syntax is marked Lossy
+  Image Compression 01 with the syntax's method (a 00 is corrected and
+  recorded). A video is kept as it came, but its stream is not read, so its
+  metadata must describe it.
 - **Fuzzy matching is answered literally**, with a `Warning: 299` header.
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with
   dcmstore, about 26 attributes).
 - **A study or series rendered whole gets 501**, as does an instance with no
   Pixel Data, and Float or Double Float images.
-- **STOW failure reasons are A900H and 0110H only.** A900H means the instance
-  is not of the study in the path. 0110H means `Put` failed. A part that is
-  not a DICOM file has no UID, so it shows only in the status.
+- **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
+  instance is not of the study in the path. C000H means its metadata and
+  bulk data could not be made one instance: a value it references was not
+  sent, was sent in a type it cannot be held in, or does not fit the image
+  the metadata describes. 0110H means `Put` failed. A part that is not a
+  DICOM file, or metadata naming no instance, has no UID, so it shows only
+  in the status.
 - **A request past the store bound gets 413.** Instances that arrived whole
   before that point are kept.
 - [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb)

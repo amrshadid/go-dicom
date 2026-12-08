@@ -86,44 +86,35 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 			`instances are stored as multipart/related; type="%s"`, mediaDICOM))
 		return
 	}
-	// Metadata with its bulk data in separate parts (PS3.18 10.5.1.1.2) is
-	// the other form the standard has, and is not taken.
-	if kind := parameters["type"]; kind != "" && !strings.EqualFold(kind, mediaDICOM) {
+	// The parts are Part 10 files, or metadata with its bulk data in parts
+	// of their own (PS3.18 10.5.1.4); the type parameter says which the
+	// request holds (Table 10.5.4-1).
+	kind := strings.ToLower(parameters["type"])
+	reader := multipart.NewReader(http.MaxBytesReader(w, r.Body, s.maxStore), parameters["boundary"])
+	var outcomes []stored
+	var unreadable int
+	switch {
+	case kind == "" || kind == mediaDICOM:
+		outcomes, unreadable, err = s.storeInstances(r, target, reader)
+	case metadataStore(kind):
+		outcomes, unreadable, err = s.storeMetadata(r, target, reader, kind)
+	default:
 		s.fail(w, refuse(http.StatusUnsupportedMediaType,
-			`instances are stored as multipart/related; type="%s", not type="%s"`, mediaDICOM, kind))
+			`instances are stored as multipart/related; type="%s", "%s" or "%s", not type="%s"`,
+			mediaDICOM, mediaDICOMJSON, mediaDICOMXML, kind))
 		return
 	}
-
-	var outcomes []stored
-	unreadable := 0
-	reader := multipart.NewReader(http.MaxBytesReader(w, r.Body, s.maxStore), parameters["boundary"])
-	for {
-		part, err := reader.NextRawPart()
-		if err == io.EOF {
-			break
-		}
-		var data []byte
-		if err == nil {
-			data, err = io.ReadAll(part)
-		}
-		if err != nil {
-			// What came whole before this is kept, and the client is told
-			// the request was not: it cannot be told which parts were lost.
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				s.fail(w, refuse(http.StatusRequestEntityTooLarge,
-					"the request is larger than the %d bytes this service takes", s.maxStore))
-				return
-			}
-			s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
+	if err != nil {
+		// What came whole before this is kept, and the client is told the
+		// request was not: it cannot be told which parts were lost.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.fail(w, refuse(http.StatusRequestEntityTooLarge,
+				"the request is larger than the %d bytes this service takes", s.maxStore))
 			return
 		}
-		outcome, ok := s.storeOne(r, target, data)
-		if !ok {
-			unreadable++
-			continue
-		}
-		outcomes = append(outcomes, outcome)
+		s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
+		return
 	}
 	if len(outcomes) == 0 && unreadable == 0 {
 		s.fail(w, refuse(http.StatusBadRequest, "the request holds no instances"))
@@ -147,6 +138,32 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 	}
 
 	s.writeDataSet(w, answerMedia, status, storeAnswer(serviceRoot(r), target, outcomes))
+}
+
+// storeInstances keeps each part of a request of Part 10 files as it is
+// read. It reports what became of each instance, how many parts were not
+// instances at all, and a body that could not be read.
+func (s *Server) storeInstances(r *http.Request, target storeTarget, reader *multipart.Reader) ([]stored, int, error) {
+	var outcomes []stored
+	unreadable := 0
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			return outcomes, unreadable, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		outcome, ok, err := s.storePart(r, target, part)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !ok {
+			unreadable++
+			continue
+		}
+		outcomes = append(outcomes, outcome)
+	}
 }
 
 // storeOne keeps one part. It reports false for a part that cannot be read

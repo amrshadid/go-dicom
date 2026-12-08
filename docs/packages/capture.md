@@ -22,6 +22,7 @@ a PNG or JPEG with this package.
 | Name | What it is for |
 |---|---|
 | [`FromImages`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#FromImages), [`FromPNG`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#FromPNG) | One frame for each image, uncompressed. Gray is 8 or 16 bits, color 8 or 16. Transparency is refused. |
+| [`SamplesOfImages`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#SamplesOfImages) | The pixels of images as `FromImages` reads them, without making an object. |
 | [`FromJPEG`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#FromJPEG) | One frame for each baseline JPEG file, as it is, in the JPEG Baseline syntax, marked lossy. |
 | [`FromSamples`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#FromSamples), [`Samples`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#Samples) | Frames of samples as stored; the only way to make 1-bit frames. |
 | [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/capture#Options) | `derive.Options` (series, equipment, UID root), `Patient` for an object with no source, `BurnedInAnnotation`, `ConversionType`, `FrameTime` or `FrameTimes`, `MultiFrame`. |

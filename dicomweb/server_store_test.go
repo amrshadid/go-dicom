@@ -183,7 +183,10 @@ func TestStoreRefusals(t *testing.T) {
 		{"a bare file", "/studies", "application/dicom", file, http.StatusUnsupportedMediaType},
 		{"no Content-Type", "/studies", "", multi.Bytes(), http.StatusUnsupportedMediaType},
 		{"multipart with no boundary", "/studies", `multipart/related; type="application/dicom"`, multi.Bytes(), http.StatusUnsupportedMediaType},
-		{"metadata and bulk data", "/studies", `multipart/related; type="application/dicom+json"; boundary=` + boundary, multi.Bytes(), http.StatusUnsupportedMediaType},
+		{"a type that is not stored", "/studies", `multipart/related; type="text/plain"; boundary=` + boundary, multi.Bytes(), http.StatusUnsupportedMediaType},
+		// The part has no type, so it is the root the type names (PS3.18
+		// 8.6.1.2), and a Part 10 file is not DICOM JSON.
+		{"a file sent as metadata", "/studies", `multipart/related; type="application/dicom+json"; boundary=` + boundary, multi.Bytes(), http.StatusConflict},
 		{"no parts", "/studies", `multipart/related; type="application/dicom"; boundary=` + boundary, []byte("--" + boundary + "--\r\n"), http.StatusBadRequest},
 		{"a body cut short", "/studies", `multipart/related; type="application/dicom"; boundary=` + boundary, multi.Bytes()[:len(multi.Bytes())/2], http.StatusBadRequest},
 		{"a study that is not a UID", "/studies/abc", `multipart/related; boundary=` + boundary, multi.Bytes(), http.StatusBadRequest},

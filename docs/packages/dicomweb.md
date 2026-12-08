@@ -46,6 +46,8 @@ HTTP alike.
 | [`Client.RetrieveEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveEach), [`Client.RetrieveStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveStream) | Instances one at a time, without holding all of them. |
 | [`Client.RetrieveMetadata`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveMetadata), [`Client.RetrieveFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveFrames), [`Client.RetrieveRendered`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveRendered) | Metadata, frames, and rendered pictures. |
 | [`Client.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Store), [`Client.StoreDatasets`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreDatasets), [`StoreResult`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StoreResult) | STOW-RS from files or data sets, with what was stored and what failed. |
+| [`Client.RetrieveMetadataEach`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveMetadataEach), [`Client.RetrieveFramesStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveFramesStream), [`Client.RetrieveBulkDataStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveBulkDataStream), [`Client.RetrieveRenderedStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveRenderedStream), [`Client.StoreDatasetsStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreDatasetsStream) | Streaming twins of the buffered calls: each item handed over as it arrives, under a bound for one item. |
+| [`Client.StoreMetadata`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.StoreMetadata), [`MetadataInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#MetadataInstance), [`BulkPart`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#BulkPart) | STOW-RS as metadata and separate bulk data (PS3.18 10.5.1.4). |
 | [`NewServer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewServer), [`Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server), [`Backend`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Backend) | The server and the archive it serves. |
 | [`WithMaxStoreBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxStoreBytes), [`WithFrameEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithFrameEncoding) | Server limits and how frames are sent. |
 | [`StatusError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StatusError), [`ResponseTooLargeError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ResponseTooLargeError) | HTTP failures and a response past the bound. |
@@ -135,6 +137,10 @@ instance's metadata.
 - The client reads a response up to `DefaultMaxResponseBytes` unless
   `WithMaxResponseBytes` says otherwise; the server reads a STOW-RS request up
   to `DefaultMaxStoreBytes` unless `WithMaxStoreBytes` says otherwise.
+- A backend that is a `StreamBackend` (`*dcmstore.Store` is) is given each
+  stored instance through `PutStream` as it arrives, byte for byte, so a
+  request holds no more of an instance than its header (bounded by
+  `WithMaxHeaderBytes`); any other backend is given a data set through `Put`.
 - `fuzzymatching`, `emptyvaluematching` and `multiplevaluematching`
   reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
   Warning; any other backend matches as before and the response carries the

@@ -13,7 +13,7 @@ services of PS3.18. For a server see [DICOMweb server](dicomweb-server.md).
 | WADO-RS | `GET /studies/{study}[/series/{series}[/instances/{instance}]]` | `RetrieveStudy`, `RetrieveSeries`, `RetrieveInstance`, `RetrieveEach`, `RetrieveStream` | `go-dicom wado` |
 | WADO-RS metadata | `.../metadata` | `RetrieveMetadata`, `RetrieveMetadataWithBulkData` | `go-dicom wado -metadata` |
 | WADO-RS frames, rendered, thumbnail, bulk data | `.../frames/{list}`, `.../rendered`, `.../thumbnail`, a BulkDataURI | `RetrieveFrames`, `RetrieveRendered`, `RetrieveThumbnail`, `RetrieveBulkData` | |
-| STOW-RS | `POST /studies[/{study}]` | `Store`, `StoreDatasets`, `StoreStream` | `go-dicom stow` |
+| STOW-RS | `POST /studies[/{study}]` | `Store`, `StoreDatasets`, `StoreStream`, `StoreMetadata` | `go-dicom stow` |
 
 ```mermaid
 sequenceDiagram
@@ -257,6 +257,21 @@ fmt.Println("stored", len(result.Stored))
   result whenever the server gave its account of each instance.
 - **`StoreDatasets`** sends data sets, each written as a Part 10 file in the
   syntax it holds.
+
+`StoreMetadata` sends instances as metadata and bulk data (PS3.18
+10.5.1.4) rather than as files: each `MetadataInstance` is a data set whose
+bulk elements have no value and a `BulkDataURI`, and the `BulkPart`s that
+hold those values under the same URI. Compressed frames go a part a frame
+in their own type (`image/jpeg`, `image/jp2`, ...), an Encapsulated
+Document in its document's type. The metadata is DICOM JSON, or the Native
+DICOM Model with `WithMetadataEncoding(EncodingXML)`, and all of it is sent
+before any bulk data, as 8.6.1.2 requires.
+
+Every buffered call that holds a whole answer has a streaming twin that
+hands each item to a function as it arrives: `SearchEach`, `RetrieveEach`
+and `RetrieveStream`, `RetrieveMetadataEach`, `RetrieveFramesStream`,
+`RetrieveBulkDataStream`, `RetrieveRenderedStream`, `StoreStream` and
+`StoreDatasetsStream`. The package documentation has the table.
 
 `StoreStream` sends instances that are not in memory. It writes the body
 through a pipe as it reads each reader, chunked, with no Content-Length:

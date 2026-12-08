@@ -195,10 +195,6 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / float64(max(compressed, 1))
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	method := "ISO_15444_1"
-	if ht {
-		method = "ISO_15444_15"
-	}
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, method)
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(syntax))
 	return nil
 }

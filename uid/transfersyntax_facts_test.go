@@ -103,3 +103,53 @@ func TestTransferSyntaxQuestionsAreAnsweredFromTheFacts(t *testing.T) {
 		}
 	}
 }
+
+// Every syntax that holds an image and may lose information has the Defined
+// Term of Lossy Image Compression Method (0028,2114) that names its coding,
+// one of those PS3.3 C.7.6.1.1.5.1 (2026) defines; a lossless syntax, or one
+// with no image, has none. Each keyword of lossyMethods is the registry's.
+func TestEveryLossySyntaxHasItsMethod(t *testing.T) {
+	definedTerms := map[string]bool{
+		"ISO_10918_1": true, "ISO_14495_1": true, "ISO_15444_1": true, "ISO_15444_15": true,
+		"ISO_18181_1": true, "ISO_13818_2": true, "ISO_14496_10": true, "ISO_23008_2": true,
+	}
+	used := map[string]bool{}
+	for _, f := range AllTransferSyntaxFacts() {
+		image := f.Compressed && f.Encapsulated
+		switch {
+		case f.Lossless || !image:
+			if f.LossyMethod != "" {
+				t.Errorf("%s (%s) is lossless or holds no image, and has method %q", f.UID, f.Keyword, f.LossyMethod)
+			}
+		case !definedTerms[f.LossyMethod]:
+			t.Errorf("%s (%s) may be lossy, and has method %q", f.UID, f.Keyword, f.LossyMethod)
+		default:
+			used[f.LossyMethod] = true
+		}
+	}
+	for term := range definedTerms {
+		if !used[term] {
+			t.Errorf("no syntax has the method %s", term)
+		}
+	}
+	for _, m := range lossyMethods {
+		if len(m.keywords) == 0 {
+			t.Errorf("%s names no syntax", m.method)
+		}
+		for _, k := range m.keywords {
+			if _, ok := TransferSyntaxByKeyword(k); !ok {
+				t.Errorf("%s names %s, which the registry does not have", m.method, k)
+			}
+		}
+	}
+	for keyword, want := range map[string]string{
+		"JPEGBaseline8Bit": "ISO_10918_1", "JPEGLosslessSV1": "", "JPEG2000": "ISO_15444_1",
+		"JPEG2000Lossless": "", "HTJ2K": "ISO_15444_15", "MPEG4HP41": "ISO_14496_10",
+		"HEVCM10P51": "ISO_23008_2", "MPEG2MPHLF": "ISO_13818_2", "JPEGXL": "ISO_18181_1",
+	} {
+		f, _ := GetTransferSyntaxFacts(MustTransferSyntaxUID(keyword))
+		if f.LossyMethod != want {
+			t.Errorf("%s has method %q, want %q", keyword, f.LossyMethod, want)
+		}
+	}
+}
