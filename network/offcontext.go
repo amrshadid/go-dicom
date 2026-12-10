@@ -72,6 +72,18 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 		if sopClass == "" {
 			sopClass = pc.AbstractSyntax
 		}
+	case !assoc.permitted(pc.AbstractSyntax, commandField, cmdDS):
+		// The second check of the access policy. Negotiation narrowed the
+		// contexts by the same grant, so a request reaching here unpermitted
+		// is one negotiation cannot see (a C-STORE on a context accepted for
+		// a C-GET's instances, an N-CREATE on a UPS Watch context) or a
+		// fault in negotiation. Either way it is refused and never served.
+		s.log().Warn("refusing a request (command 0x%04X) from %q on presentation context %d (%s): "+
+			"the access policy does not grant it", commandField, assoc.CallingAE(), ctxID, pc.AbstractSyntax)
+		status = refusedStatus(commandField)
+		if sopClass == "" {
+			sopClass = pc.AbstractSyntax
+		}
 	default:
 		return false, true
 	}
@@ -92,6 +104,19 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 	}
 	_ = assoc.SendPData(ctx, ctxID, encoded, true)
 	return true, true
+}
+
+// permitted reports whether the access policy, when there is one, lets the
+// caller make the request on a context for abstractSyntax.
+func (a *Association) permitted(abstractSyntax string, commandField uint16, cmdDS *dataset.Dataset) bool {
+	a.mu.RLock()
+	grant, storageOnly := a.grant, a.storageOnly
+	a.mu.RUnlock()
+	if grant == nil {
+		return true
+	}
+	actionType, _ := getUSValue(cmdDS, tagActionTypeID)
+	return grant.permits(abstractSyntax, commandField, actionType, storageOnly)
 }
 
 // offContextResponse is the response with status to a request of

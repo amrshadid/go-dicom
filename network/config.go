@@ -338,6 +338,19 @@ type SCPConfig struct {
 	// only to AETitle and AETitles.
 	AcceptAnyCalledAE bool
 
+	// Access, when set, says who may associate and which services each
+	// caller may use (see AccessPolicy). Admit, when set, is asked first and
+	// still applies. A caller no rule matches is refused next, before the
+	// called title is compared, so it is told the same thing whichever title
+	// it asked for, and before anything is negotiated. What the rules grant
+	// is then intersected with NarrowAbstractSyntaxes. A request whose AE
+	// titles are not well formed (PS3.5 6.2) is refused before either is
+	// asked, as with Admit. Nil keeps today's behavior: any caller that
+	// names one of the SCP's titles may use every service the SCP supports.
+	// Rules that can never match or grant are logged when the SCP is made,
+	// and grant nothing (AccessPolicy.Check finds them first).
+	Access *AccessPolicy
+
 	// NarrowAbstractSyntaxes, when set, chooses the SOP classes a caller may
 	// negotiate, after Admit has admitted it and before its presentation
 	// contexts are negotiated. It returns the abstract syntaxes allowed for

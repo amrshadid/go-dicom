@@ -199,16 +199,17 @@ func associationRequest(transport *Transport, rq *AssociateRQ) *AssociationReque
 // to go on to negotiate. It is everything that decides who may associate, and
 // runs before anything is negotiated.
 //
-// Without an admission function the called AE title must be one of this SCP's
-// own, as it always has. With one: a request whose AE titles are not well
-// formed is refused without the function being asked; then the function
-// decides; and a caller it admits must still have asked for one of this SCP's
-// titles unless AcceptAnyCalledAE leaves that to the function. The function
-// is asked before the called title is compared, so that a caller it refuses
+// Without an admission function or an access policy the called AE title must
+// be one of this SCP's own, as it always has. With either: a request whose AE
+// titles are not well formed is refused without either being asked; then the
+// function decides; then the policy refuses a caller no rule of it matches;
+// and a caller left must still have asked for one of this SCP's titles unless
+// AcceptAnyCalledAE leaves that to the function. The function and the policy
+// are asked before the called title is compared, so that a caller they refuse
 // is told the same thing whichever title it asked for, and a title of this
 // SCP is never confirmed to a caller that is not let in.
 func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *AssociateRQ) *AssociationRejection {
-	if s.config.Admit == nil {
+	if s.config.Admit == nil && s.config.Access == nil {
 		if !s.titles[rq.CalledAE] {
 			// Logged here like every refusal the SCP decides, so that it is
 			// logged once whether or not anyone logs the events: this one was
@@ -237,7 +238,16 @@ func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *Ass
 	if r := s.admit(ctx, transport, req); r != nil {
 		return r
 	}
-	if !s.config.AcceptAnyCalledAE && !s.titles[req.CalledAE] {
+	if policy := s.config.Access; policy != nil && policy.grantFor(req) == nil {
+		r, why := policy.refusalFor(req)
+		s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: %s (SCPConfig.Access); %s",
+			req.CallingAE, req.CalledAE, req.RemoteAddr, why, r)
+		return r
+	}
+	// AcceptAnyCalledAE hands the called title to Admit, and only to Admit:
+	// a policy alone does not decide titles.
+	leftToAdmit := s.config.AcceptAnyCalledAE && s.config.Admit != nil
+	if !leftToAdmit && !s.titles[req.CalledAE] {
 		s.refusing(transport, LogLevelInfo, "refusing %q from %s: it called %q, and this SCP answers to %s",
 			req.CallingAE, req.RemoteAddr, req.CalledAE, s.titleList())
 		return RejectCalledAE()

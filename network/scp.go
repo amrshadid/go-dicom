@@ -93,6 +93,12 @@ func NewSCP(config SCPConfig) *SCP {
 	for _, t := range badTitles {
 		scp.log().Error("answering to no caller as %q: it is not an AE title (PS3.5 6.2)", t)
 	}
+	// A policy that cannot match or grant in places is served as it is,
+	// those places granting nothing, which refuses rather than admits; what
+	// they are is logged, so that a refused caller can be traced to them.
+	if err := config.Access.Check(); err != nil {
+		scp.log().Error("the access policy has parts that grant nothing: %v", err)
+	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
 	// library rather than refusing every association.
 	if err := checkIdentity(config.Network); err != nil {
@@ -573,6 +579,13 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
 	}
+	// What the access policy grants this caller, which narrows the classes
+	// again and is kept for the second check, request by request.
+	grant, getOnly, supportedAS, rejection := s.grantAccess(transport, rq, identity, supportedAS, storageOnly)
+	if rejection != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
+		return
+	}
 
 	// The most operations this association may run at once, which the
 	// A-ASSOCIATE-AC's window is lowered to.
@@ -585,6 +598,8 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
 	assoc.storageOnly = storageOnly
+	assoc.grant = grant
+	assoc.getOnly = getOnly
 	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
 	assoc.userIdentity = identity
 	assoc.userIdentityAnswer = identityResponse(rq, identity)

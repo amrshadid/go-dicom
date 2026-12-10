@@ -225,6 +225,18 @@
 // checking the called AE title itself unless SCPConfig.AcceptAnyCalledAE is
 // set.
 //
+// SCPConfig.Access is an AccessPolicy: rules that grant services (storage,
+// find, move, get, worklist, commitment, MPPS, IAN, each UPS SOP class, or SOP
+// classes by UID) to callers named by calling AE title and address. Nothing is
+// granted that no rule grants. A caller no rule matches is refused before
+// anything is negotiated, saying no more than PS3.8 Table 9-21 allows; a
+// context for a service it is not granted is rejected at negotiation (PS3.8
+// 9.3.3.2, result 3); and each request is checked again before its handler,
+// answered Refused: Not Authorized (0124H) when it is not granted. The
+// associations an SCP opens for a request (C-MOVE sub-operations, storage
+// commitment results, UPS event reports) call out under the AE title the
+// request called.
+//
 // SCPConfig.VerifyIdentity verifies the caller's User Identity item (PS3.7
 // D.3.3.7) once Admit has admitted it: UsernamePasswordVerifier checks a user
 // name and password, JWTVerifier a JSON Web Token signed with HS256, RS256 or
