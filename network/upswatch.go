@@ -80,6 +80,38 @@ type UPSSubscription struct {
 	// MatchKeys filters a Filtered Global subscription. Ignored for the other
 	// two targets.
 	MatchKeys *dataset.Dataset
+
+	// CalledAE is the AE title of this SCP the subscriber called when it
+	// subscribed. Event reports go out under it, so that an SCP answering to
+	// several titles (SCPConfig.AETitles) reaches the subscriber as the AE
+	// it subscribed with. Empty, as from a store that does not keep it, is
+	// the SCP's AETitle.
+	CalledAE string
+}
+
+// upsCallingKey carries, in the context of a UPS event report, the AE title
+// it goes out under: the subscription's CalledAE.
+type upsCallingKey struct{}
+
+// withUPSCallingAE is ctx for reporting an event under title, empty for the
+// SCP's AETitle. It replaces the association the context may carry, which is
+// the performer's whose request raised the event, not the subscriber's.
+func withUPSCallingAE(ctx context.Context, title string) context.Context {
+	return context.WithValue(ctx, upsCallingKey{}, title)
+}
+
+// upsCallingAE is the title a UPS event report goes out under: the one
+// withUPSCallingAE put in ctx; without one, the title the request ctx
+// carries called; and the SCP's AETitle when neither is there.
+func (s *SCP) upsCallingAE(ctx context.Context) string {
+	title, set := ctx.Value(upsCallingKey{}).(string)
+	if !set {
+		title = callingAEFor(ctx)
+	}
+	if title == "" {
+		return s.config.AETitle
+	}
+	return title
 }
 
 // IsGlobal reports whether the subscription covers steps rather than a step.
@@ -373,6 +405,11 @@ func upsFilterKeys(ds *dataset.Dataset) *dataset.Dataset {
 // ResolveCommitmentRequestor — the same map, since both services need to reach
 // an AE that is not currently connected, and an application that runs both
 // should not have to maintain two copies of the same directory.
+//
+// It calls out under the AE title the subscriber subscribed with
+// (UPSSubscription.CalledAE) when UPSService reports for a subscription;
+// otherwise under the title the request in ctx called, and SCPConfig.AETitle
+// when ctx carries none.
 func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPSEvent) error {
 	if event == nil {
 		return NewPDUError("UPS_EVENT", "event is nil")
@@ -398,7 +435,7 @@ func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPS
 	// dcm4che does, refuses the context without it.
 	subscriber := NewSCU(SCUConfig{
 		Logger:    s.config.Logger,
-		CallingAE: s.config.AETitle,
+		CallingAE: s.upsCallingAE(ctx),
 		CalledAE:  receivingAE,
 		Address:   address,
 		Network:   s.config.Network,

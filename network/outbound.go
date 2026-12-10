@@ -38,7 +38,9 @@ type OutboundRequest struct {
 type OutboundTarget struct {
 	// CalledAE is the AE title of the peer. Empty is the request's PeerAE.
 	CalledAE string
-	// CallingAE is the AE title this side calls as. Empty is the SCP's own.
+	// CallingAE is the AE title this side calls as. Empty is the title the
+	// request called, so that an SCP answering to several (AETitles) calls
+	// out as the one that was asked; with no request, the SCP's AETitle.
 	CallingAE string
 	// Address is the "host:port" to dial, used when Dial is nil.
 	Address string
@@ -77,6 +79,33 @@ var errNoOutbound = errors.New("no outbound configuration for the peer")
 // ResolveOutbound when it is set, and as an address as it always was when it
 // is not. The request's association is the one the context carries.
 func (c *SCPConfig) resolveOutbound(ctx context.Context, purpose OutboundPurpose, peerAE string) (*OutboundTarget, error) {
+	target, err := c.resolveOutboundTarget(ctx, purpose, peerAE)
+	if err != nil {
+		return nil, err
+	}
+	if target.CallingAE == "" {
+		target.CallingAE = callingAEFor(ctx)
+	}
+	return target, nil
+}
+
+// callingAEFor is the AE title an association the SCP opens for the request
+// ctx carries calls out under: the title that request called, so that a
+// server answering to several (SCPConfig.AETitles) reaches a peer as the AE
+// the peer was asked to deal with, the one its own list of callers expects.
+// Empty, which is the SCP's AETitle, when ctx carries no request.
+func callingAEFor(ctx context.Context) string {
+	if info := AssociationInfoFromContext(ctx); info != nil {
+		if called, ok := cleanAETitle(info.CalledAE); ok {
+			return called
+		}
+	}
+	return ""
+}
+
+// resolveOutboundTarget is resolveOutbound before the calling AE title is
+// chosen.
+func (c *SCPConfig) resolveOutboundTarget(ctx context.Context, purpose OutboundPurpose, peerAE string) (*OutboundTarget, error) {
 	if c.ResolveOutbound != nil {
 		target, err := c.ResolveOutbound(ctx, OutboundRequest{
 			Purpose: purpose, PeerAE: peerAE, Association: AssociationInfoFromContext(ctx),

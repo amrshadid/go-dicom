@@ -29,6 +29,11 @@ type SCP struct {
 	// which grow by the services the handler provides (servedByHandler).
 	defaultSyntaxes bool
 
+	// titles are the AE titles the SCP answers to (AETitle and AETitles),
+	// and titleOrder the same in the order configured, for log lines.
+	titles     map[string]bool
+	titleOrder []string
+
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
 	assocSlots chan struct{}
@@ -82,6 +87,11 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
+	}
+	var badTitles []string
+	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
+	for _, t := range badTitles {
+		scp.log().Error("answering to no caller as %q: it is not an AE title (PS3.5 6.2)", t)
 	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
 	// library rather than refusing every association.

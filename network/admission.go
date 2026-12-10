@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 )
 
 // A-ASSOCIATE-RJ reasons (PS3.8 Table 9-21). What a reason means depends on
@@ -197,22 +199,23 @@ func associationRequest(transport *Transport, rq *AssociateRQ) *AssociationReque
 // to go on to negotiate. It is everything that decides who may associate, and
 // runs before anything is negotiated.
 //
-// Without an admission function the called AE title must be this SCP's own,
-// as it always has. With one: a request whose AE titles are not well formed
-// is refused without the function being asked; then the function decides; and
-// a caller it admits must still have asked for this SCP's title unless
-// AcceptAnyCalledAE leaves that to the function. The function is asked before
-// the called title is compared, so that a caller it refuses is told the same
-// thing whichever title it asked for.
+// Without an admission function the called AE title must be one of this SCP's
+// own, as it always has. With one: a request whose AE titles are not well
+// formed is refused without the function being asked; then the function
+// decides; and a caller it admits must still have asked for one of this SCP's
+// titles unless AcceptAnyCalledAE leaves that to the function. The function
+// is asked before the called title is compared, so that a caller it refuses
+// is told the same thing whichever title it asked for, and a title of this
+// SCP is never confirmed to a caller that is not let in.
 func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *AssociateRQ) *AssociationRejection {
 	if s.config.Admit == nil {
-		if rq.CalledAE != s.config.AETitle {
+		if !s.titles[rq.CalledAE] {
 			// Logged here like every refusal the SCP decides, so that it is
 			// logged once whether or not anyone logs the events: this one was
 			// logged only by LoggingEventHandlers, and a server without them
 			// refused callers without a word.
-			s.refusing(transport, LogLevelInfo, "refusing %q from %s: it called %q, and this SCP answers to %q",
-				rq.CallingAE, transport.RemoteAddr(), rq.CalledAE, s.config.AETitle)
+			s.refusing(transport, LogLevelInfo, "refusing %q from %s: it called %q, and this SCP answers to %s",
+				rq.CallingAE, transport.RemoteAddr(), rq.CalledAE, s.titleList())
 			return RejectCalledAE()
 		}
 		return nil
@@ -234,12 +237,41 @@ func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *Ass
 	if r := s.admit(ctx, transport, req); r != nil {
 		return r
 	}
-	if !s.config.AcceptAnyCalledAE && req.CalledAE != s.config.AETitle {
-		s.refusing(transport, LogLevelInfo, "refusing %q from %s: it called %q, and this SCP answers to %q",
-			req.CallingAE, req.RemoteAddr, req.CalledAE, s.config.AETitle)
+	if !s.config.AcceptAnyCalledAE && !s.titles[req.CalledAE] {
+		s.refusing(transport, LogLevelInfo, "refusing %q from %s: it called %q, and this SCP answers to %s",
+			req.CallingAE, req.RemoteAddr, req.CalledAE, s.titleList())
 		return RejectCalledAE()
 	}
 	return nil
+}
+
+// titleList names the AE titles the SCP answers to, for a log line.
+func (s *SCP) titleList() string {
+	quoted := make([]string, len(s.titleOrder))
+	for i, t := range s.titleOrder {
+		quoted[i] = strconv.Quote(t)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// answeredTitles is the set of AE titles an SCP answers to: AETitle and
+// AETitles, without their insignificant spaces, in the order given, each
+// once. A title that is not well formed (PS3.5 6.2) is left out and returned
+// in bad, since no request naming it reaches the comparison.
+func answeredTitles(config *SCPConfig) (set map[string]bool, order, bad []string) {
+	set = map[string]bool{}
+	for _, t := range append([]string{config.AETitle}, config.AETitles...) {
+		cleaned, ok := cleanAETitle(t)
+		if !ok {
+			bad = append(bad, t)
+			continue
+		}
+		if !set[cleaned] {
+			set[cleaned] = true
+			order = append(order, cleaned)
+		}
+	}
+	return set, order, bad
 }
 
 // testHookBeforeAdmitDecision, when set by a test, runs before the admission
