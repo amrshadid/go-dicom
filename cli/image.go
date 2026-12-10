@@ -26,8 +26,11 @@ import (
 
 // imageOptions are what convert takes for --format png and jpeg.
 type imageOptions struct {
-	format  string // png or jpeg
-	window  string // "center,width", or empty for the file's own
+	format string // png or jpeg
+	window string // "center,width", or empty for the file's own
+	// voi chooses one of the file's own windows or VOI LUTs: "N" for the
+	// Nth VOIChoices lists, "window:N" or "table:N", counted from 1.
+	voi     string
 	frame   string // a frame counted from 1, or "all"
 	quality int    // JPEG only
 	// outline is regions to draw a line around in each picture, for a
@@ -111,6 +114,12 @@ func (opts imageOptions) check() error {
 	if _, err := parseWindow(opts.window); err != nil {
 		return err
 	}
+	if _, _, err := parseVOI(opts.voi); err != nil {
+		return err
+	}
+	if opts.voi != "" && opts.window != "" {
+		return fmt.Errorf("--voi chooses one of the file's windows and --window gives one; give one of them")
+	}
 	if opts.format == "jpeg" && (opts.quality < 1 || opts.quality > 100) {
 		return fmt.Errorf("--quality is %d; it runs from 1 to 100", opts.quality)
 	}
@@ -174,6 +183,13 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("the instance has no image to convert: %w", err)
+	}
+	if opts.voi != "" {
+		choice, err := chooseVOI(ds, opts.voi)
+		if err != nil {
+			return nil, err
+		}
+		options = &dataset.RenderOptions{VOI: choice}
 	}
 
 	var pending imageFiles
@@ -389,4 +405,67 @@ func parseWindow(value string) (*dataset.RenderOptions, error) {
 		return nil, fmt.Errorf("--window has a width of %v; it has to be at least 1", width)
 	}
 	return &dataset.RenderOptions{Window: &dataset.Window{Center: center, Width: width}}, nil
+}
+
+// parseVOI reads --voi: "N", "window:N" or "table:N", N counted from 1. kind
+// is 0 for a bare N, the Nth of every choice the file offers.
+func parseVOI(value string) (kind dataset.VOIKind, n int, err error) {
+	if value == "" {
+		return 0, 0, nil
+	}
+	number := value
+	if name, rest, ok := strings.Cut(value, ":"); ok {
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "window":
+			kind = dataset.VOIWindow
+		case "table":
+			kind = dataset.VOITable
+		default:
+			return 0, 0, fmt.Errorf("--voi is %q; it is N, window:N or table:N", value)
+		}
+		number = rest
+	}
+	n, err = strconv.Atoi(strings.TrimSpace(number))
+	if err != nil || n < 1 {
+		return 0, 0, fmt.Errorf("--voi is %q; it is N, window:N or table:N, counted from 1", value)
+	}
+	return kind, n, nil
+}
+
+// chooseVOI is the choice --voi names among those the image's first frame
+// offers (Dataset.VOIChoices). One the image does not have is refused with
+// the list of those it has, so the right one can be picked.
+func chooseVOI(ds *dataset.Dataset, value string) (*dataset.VOIChoice, error) {
+	kind, n, err := parseVOI(value)
+	if err != nil {
+		return nil, err
+	}
+	choices, err := ds.VOIChoices(0)
+	if err != nil {
+		return nil, err
+	}
+	seen := 0
+	for _, c := range choices {
+		if kind == 0 || c.Kind == kind {
+			seen++
+			if seen == n {
+				return &dataset.VOIChoice{Kind: c.Kind, Index: c.Index}, nil
+			}
+		}
+	}
+	if len(choices) == 0 {
+		return nil, fmt.Errorf("--voi is %q and the image has no window and no VOI LUT", value)
+	}
+	list := make([]string, 0, len(choices))
+	for i, c := range choices {
+		line := fmt.Sprintf("%d (%v:%d)", i+1, c.Kind, c.Index+1)
+		if c.Window != nil {
+			line += fmt.Sprintf(" %g,%g", c.Window.Center, c.Window.Width)
+		}
+		if c.Explanation != "" {
+			line += " " + c.Explanation
+		}
+		list = append(list, line)
+	}
+	return nil, fmt.Errorf("--voi is %q and the image has %d: %s", value, len(choices), strings.Join(list, "; "))
 }

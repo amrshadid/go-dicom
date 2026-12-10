@@ -522,6 +522,17 @@
 //
 // Extracts window/level from dataset or returns defaults.
 //
+// ### WindowingParameters and VOIChoices
+//
+//	func (ds *Dataset) WindowingParameters() (Window, bool)
+//	func (ds *Dataset) VOIChoices(frame int) ([]VOIChoice, error)
+//
+// WindowingParameters is the first window as written, with its VOI LUT
+// Function, and false when there is none (GetWindowingParameters answers
+// 40/400 then). VOIChoices lists every VOI LUT Sequence item and every
+// Window Center and Width pair of a frame (PS3.3 C.11.2), for
+// RenderOptions.VOI to render with one.
+//
 // ### ApplyWindowing
 //
 //	func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error)

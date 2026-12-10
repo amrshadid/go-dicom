@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -29,6 +28,20 @@ type RenderOptions struct {
 	// Window replaces the data set's own Window Center and Width. It applies
 	// to grayscale images only.
 	Window *Window
+	// VOI chooses which of the image's own VOI transformations to render
+	// with, as VOIChoices lists them: an item of its VOI LUT Sequence, or one
+	// of its Window Center and Width pairs (PS3.3 C.11.2 leaves the choice
+	// to the viewer). Kind and Index are what is read; the window is read
+	// again from each frame, so an enhanced image's frames keep their own
+	// values. A choice the frame does not have is an error. Window, when
+	// set, wins over it. Nil keeps the rule RenderFrame describes. It
+	// applies to grayscale images only.
+	VOI *VOIChoice
+	// PreferWindow, when neither Window nor VOI is set, renders with the
+	// image's first window where it has both a window and a VOI LUT
+	// Sequence, instead of the table: pydicom's apply_voi_lut with
+	// prefer_lut=False.
+	PreferWindow bool
 	// StoredRange shows a grayscale image that has no window and no VOI LUT,
 	// and is given none, over the range its Bits Stored can hold, put
 	// through its Modality LUT or rescale: the identity VOI LUT of PS3.3
@@ -72,8 +85,10 @@ type RenderOptions struct {
 // group, then the shared one.
 //
 // PS3.3 C.11.2 lets a viewer apply either a VOI LUT Sequence or a window when
-// a data set has both. The table is chosen, as pydicom's apply_voi_lut does;
-// pass Window in the options to choose a window instead. A Presentation LUT
+// a data set has both, and any one of several of each. The first table is
+// chosen, as pydicom's apply_voi_lut does; RenderOptions.PreferWindow takes
+// the first window instead, RenderOptions.VOI any one VOIChoices lists, and
+// RenderOptions.Window a window of the caller's own. A Presentation LUT
 // Sequence takes the whole output range of the VOI LUT as its input range
 // (C.11.4.1), where pydicom scales by the lowest and highest value in the
 // image; the two agree whenever the image reaches both ends of the range.
@@ -260,7 +275,7 @@ type renderer struct {
 	modalityLUT *lut
 	presentLUT  *lut
 	invert      bool
-	voiLUTs     map[*Dataset]*lut
+	voiLUTs     map[voiKey]*lut
 
 	// toColorSpace converts each pixel into RenderOptions.ColorSpace; nil for
 	// none.
@@ -344,6 +359,14 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 	if info.SamplesPerPixel == 1 && info.PhotometricInterpretation != "PALETTE COLOR" {
 		if err := r.readGrayTables(); err != nil {
 			return nil, err
+		}
+	}
+	if c := r.opts.VOI; c != nil && r.opts.Window == nil {
+		if c.Kind != VOIWindow && c.Kind != VOITable {
+			return nil, fmt.Errorf("render: a VOI choice of kind %v; it is VOIWindow or VOITable", c.Kind)
+		}
+		if c.Index < 0 {
+			return nil, fmt.Errorf("render: a VOI choice of index %d; indexes count from 0", c.Index)
 		}
 	}
 	if w := r.opts.Window; w != nil {
@@ -820,43 +843,104 @@ func (r *renderer) voi(f int) (*Window, string, *lut, error) {
 		return w, strings.ToUpper(w.Function), nil, nil
 	}
 	src := r.holder(f, tagFrameVOILUT, tagWindowWidth, tagVOILUTSequence)
+	if c := r.opts.VOI; c != nil {
+		return r.chosenVOI(f, src, *c)
+	}
 	if src == nil {
 		return nil, "", nil, nil
 	}
-	if item := nthItem(src, tagVOILUTSequence, 0); item != nil {
-		if t, ok := r.voiLUTs[src]; ok {
-			return nil, "", t, nil
+	if r.opts.PreferWindow {
+		if w, function, err := imageWindow(src, 0); w != nil || err != nil {
+			return w, function, nil, err
 		}
-		// The table's input is the Modality LUT's output, signed when the
-		// stored values are or the rescale can take them below 0. A Modality
-		// LUT Sequence's output is unsigned (PS3.3 C.11.1.1.1).
-		_, intercept := r.rescale(f)
-		signed := r.modalityLUT == nil && (r.info.PixelRepresentation == 1 || intercept < 0)
-		t, err := readLUT(item, signed, "VOI LUT")
-		if err != nil {
-			return nil, "", nil, err
-		}
-		if r.voiLUTs == nil {
-			r.voiLUTs = map[*Dataset]*lut{}
-		}
-		r.voiLUTs[src] = t
-		return nil, "", t, nil
 	}
-	center, okCenter := firstNumber(src, tagWindowCenter)
-	width, okWidth := firstNumber(src, tagWindowWidth)
+	if item := nthItem(src, tagVOILUTSequence, 0); item != nil {
+		t, err := r.voiTable(f, src, 0, item)
+		return nil, "", t, err
+	}
+	w, function, err := imageWindow(src, 0)
+	return w, function, nil, err
+}
+
+// voiKey names a VOI LUT Sequence item: the data set holding the sequence,
+// and the item's index.
+type voiKey struct {
+	src  *Dataset
+	item int
+}
+
+// chosenVOI is the VOI LUT RenderOptions.VOI chooses for frame f, read from
+// src, the data set that holds frame f's VOI attributes.
+func (r *renderer) chosenVOI(f int, src *Dataset, c VOIChoice) (*Window, string, *lut, error) {
+	if c.Kind == VOITable {
+		var items []*Dataset
+		if src != nil {
+			items = src.Items(tagVOILUTSequence)
+		}
+		if c.Index >= len(items) {
+			return nil, "", nil, fmt.Errorf("render: VOI LUT Sequence item %d was chosen and frame %d has %d, counted from 0",
+				c.Index, f, len(items))
+		}
+		t, err := r.voiTable(f, src, c.Index, items[c.Index])
+		return nil, "", t, err
+	}
+	var count int
+	if src != nil {
+		windows, err := windowsOf(src)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("render: %w", err)
+		}
+		count = len(windows)
+	}
+	if c.Index >= count {
+		return nil, "", nil, fmt.Errorf("render: window %d was chosen and frame %d has %d, counted from 0", c.Index, f, count)
+	}
+	w, function, err := imageWindow(src, c.Index)
+	if err == nil && w == nil {
+		err = fmt.Errorf("render: the image's window %d is not two numbers", c.Index)
+	}
+	return w, function, nil, err
+}
+
+// voiTable reads item i of src's VOI LUT Sequence, once.
+func (r *renderer) voiTable(f int, src *Dataset, i int, item *Dataset) (*lut, error) {
+	key := voiKey{src, i}
+	if t, ok := r.voiLUTs[key]; ok {
+		return t, nil
+	}
+	// The table's input is the Modality LUT's output, signed when the
+	// stored values are or the rescale can take them below 0. A Modality
+	// LUT Sequence's output is unsigned (PS3.3 C.11.1.1.1).
+	_, intercept := r.rescale(f)
+	signed := r.modalityLUT == nil && (r.info.PixelRepresentation == 1 || intercept < 0)
+	t, err := readLUT(item, signed, "VOI LUT")
+	if err != nil {
+		return nil, err
+	}
+	if r.voiLUTs == nil {
+		r.voiLUTs = map[voiKey]*lut{}
+	}
+	r.voiLUTs[key] = t
+	return t, nil
+}
+
+// imageWindow is window i of src with its VOI LUT Function: nil when src has
+// no window there, and an error for a width below 1, which PS3.3 C.11.2.1.2
+// does not allow and which would divide by nothing.
+func imageWindow(src *Dataset, i int) (*Window, string, error) {
+	centers, widths := src.Values(tagWindowCenter), src.Values(tagWindowWidth)
+	if i >= len(centers) || i >= len(widths) {
+		return nil, "", nil
+	}
+	center, okCenter := decimalNumber(centers[i])
+	width, okWidth := decimalNumber(widths[i])
 	if !okCenter || !okWidth {
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 	if width < 1 {
-		return nil, "", nil, fmt.Errorf("render: the image's Window Width is %v; it has to be at least 1", width)
+		return nil, "", fmt.Errorf("render: the image's Window Width is %v; it has to be at least 1", width)
 	}
-	function := "LINEAR"
-	if elem, ok := src.Get(tagVOILUTFunction); ok {
-		if v, err := extractStringValue(elem); err == nil && v != "" {
-			function = strings.ToUpper(v)
-		}
-	}
-	return &Window{Center: center, Width: width}, function, nil, nil
+	return &Window{Center: center, Width: width}, voiFunction(src), nil
 }
 
 // holder returns the data set that holds any of attrs for a frame: the
@@ -912,23 +996,13 @@ func nthItem(ds *Dataset, t tag.Tag, n int) *Dataset {
 	return inner
 }
 
-// firstNumber reads the first value of a decimal string attribute. Window
-// Center and Width usually hold several, and the first is the default.
+// firstNumber reads the first value of a decimal string attribute.
 func firstNumber(ds *Dataset, t tag.Tag) (float64, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
+	values := ds.Values(t)
+	if len(values) == 0 {
 		return 0, false
 	}
-	text, err := extractStringValue(elem)
-	if err != nil {
-		return 0, false
-	}
-	first, _, _ := strings.Cut(text, `\`)
-	v, err := strconv.ParseFloat(strings.TrimSpace(first), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return v, true
+	return decimalNumber(values[0])
 }
 
 // channel reduces a color sample to 8 bits, keeping its most significant.
