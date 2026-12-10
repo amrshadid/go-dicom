@@ -234,13 +234,9 @@ func checkAllowedTitle(entry string) error {
 		// No scanner's AE title looks like this, and a mistyped address does.
 		return fmt.Errorf("-allow entry %q is not a valid IP address or CIDR range", entry)
 	}
-	if len(entry) > 16 {
-		return fmt.Errorf("-allow entry %q is not an AE title: longer than 16 characters", entry)
-	}
-	for i := 0; i < len(entry); i++ {
-		if c := entry[i]; c < 0x20 || c > 0x7E || c == '\\' {
-			return fmt.Errorf("-allow entry %q is not an AE title: it holds %q", entry, rune(c))
-		}
+	if _, ok := network.CleanAETitle(entry); !ok {
+		return fmt.Errorf("-allow entry %q is not an AE title: 1 to 16 characters of the default repertoire, "+
+			"no backslash (PS3.5 6.2)", entry)
 	}
 	return nil
 }
