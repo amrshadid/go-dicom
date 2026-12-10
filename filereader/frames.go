@@ -112,11 +112,11 @@ func (df *DICOMFile) FrameFirstBit(i int) (int, error) {
 
 // ErrVideoFrames is what FrameRanges and FrameReader report, through
 // errors.Is, for a file in a video transfer syntax: MPEG-2, MPEG-4
-// AVC/H.264 or HEVC/H.265 (PS3.5 8.2.5 to 8.2.8). Its Pixel Data is one
+// AVC/H.264 or HEVC/H.265 (PS3.5 8.2.5 to 8.2.11). Its Pixel Data is one
 // stream for all frames, fragmented with no regard to frames, so no frame
-// can be read alone; the stream is had whole, as the instance or its bulk
-// data. The same error is dataset.ErrUndecodedSyntax, since no frame of it
-// is decoded here either.
+// can be read alone; the stream is had whole, from VideoStream, or as the
+// instance or its bulk data. The same error is dataset.ErrUndecodedSyntax,
+// since no frame of it is decoded here either.
 var ErrVideoFrames = errors.New("the pixel data is a video stream, whose frames are not read one at a time")
 
 // videoFramesError names the syntax and is both ErrVideoFrames and

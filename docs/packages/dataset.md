@@ -79,6 +79,7 @@ flowchart LR
 | [`FrameReader`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#FrameReader), [`Dataset.RenderFramesFrom`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RenderFramesFrom) | Render frames read one at a time from the file, without the Pixel Data in memory. |
 | [`Dataset.TranscodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.TranscodeContext), [`DecompressInPlaceContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.DecompressInPlaceContext) | The same under a context: a decode or coding stops when it is done, the data set unchanged. |
 | **Waveforms** | |
+| [`Dataset.VideoStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.VideoStream), [`VideoStreamIn`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.VideoStreamIn), [`ErrNotVideo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#ErrNotVideo) | The video bitstream of an MPEG-2, H.264 or H.265 instance, its fragments joined as one reader, for [video](video.md). |
 | [`Dataset.ReadWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ReadWaveforms), [`SetWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.SetWaveforms) | The Waveform Sequence as [waveforms](waveforms.md) multiplex groups, every sample format. |
 | [`NewWaveformInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#NewWaveformInstance) | An instance of one of the 16 Waveform Storage IODs, held to the IOD's limits. |
 | **Other forms** | |
