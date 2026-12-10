@@ -19,7 +19,7 @@ type QRSCPCommand struct {
 	allow     allowFlag
 	accept    acceptUnknownFlags
 	web       webServeFlags
-	aeTitle   string
+	aeTitles  aeTitlesFlag
 	port      int
 	bind      string
 	outputDir string
@@ -39,7 +39,8 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.allow.add(fs)
 	c.accept.add(fs)
 	c.web.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "QRSCP", "AE title")
+	c.aeTitles = newAETitles("QRSCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", "./received", "Storage directory for received instances")
@@ -144,7 +145,8 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		TLS:              tlsCfg,
 		Events:           events,
 		OutboundTLS:      outboundTLS,
-		AETitle:          c.aeTitle,
+		AETitle:          c.aeTitles.primary(),
+		AETitles:         c.aeTitles.others(),
 		Port:             c.port,
 		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
@@ -184,7 +186,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Query/Retrieve SCP\n")
-	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
+	fmt.Printf("  AE Title:  %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	fmt.Printf("  Storage:   %s\n", c.outputDir)

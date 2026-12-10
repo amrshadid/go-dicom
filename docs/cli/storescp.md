@@ -39,7 +39,10 @@ Received: 1.3.6.1.4.1.5962.1.1.4.1.1.20040826185059.5457 (SOP Class: 1.2.840.100
 
 `-allow` here admits callers from this machine only (see below). Senders
 must call it by its AE title, `STORESCP` unless `-aet` sets
-another. The output directory is made if it is not there (default: the
+another. `-aet` takes several, comma separated or repeated
+(`-aet ARCHIVE,ARCHIVE_QR`), and the server answers to each on the one
+port; a caller calling any other title is refused with reason 7, called
+AE title not recognized. The output directory is made if it is not there (default: the
 current directory).
 
 ### Admit only known callers

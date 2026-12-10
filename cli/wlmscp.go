@@ -31,14 +31,14 @@ import (
 // query/retrieve context here would accept requests it has nothing to answer
 // with.
 type WLMSCPCommand struct {
-	tls     tlsFlags
-	events  eventsFlag
-	allow   allowFlag
-	web     webServeFlags
-	aeTitle string
-	port    int
-	bind    string
-	dir     string
+	tls      tlsFlags
+	events   eventsFlag
+	allow    allowFlag
+	web      webServeFlags
+	aeTitles aeTitlesFlag
+	port     int
+	bind     string
+	dir      string
 }
 
 func (c *WLMSCPCommand) Name() string { return "wlmscp" }
@@ -51,7 +51,8 @@ func (c *WLMSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.events.add(fs)
 	c.allow.add(fs)
 	c.web.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "WLMSCP", "AE title")
+	c.aeTitles = newAETitles("WLMSCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.dir, "dir", "",
@@ -102,7 +103,8 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	scp := network.NewSCP(network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
-		AETitle:     c.aeTitle,
+		AETitle:     c.aeTitles.primary(),
+		AETitles:    c.aeTitles.others(),
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
 		Admit:       c.allow.admission(printRefusal),
@@ -147,7 +149,7 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Modality Worklist SCP\n")
-	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
+	fmt.Printf("  AE Title:  %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	fmt.Printf("  Worklist:  %s (%d entries)\n", c.dir, len(entries))

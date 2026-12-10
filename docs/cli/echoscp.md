@@ -52,9 +52,10 @@ Releasing Association
 go-dicom echoscp -port 11112 -aet MYNODE
 ```
 
-The server answers only to its own title (`ECHOSCP` unless `-aet` sets
-another). An association called with any other title is rejected with
-reason 7, called AE title not recognized.
+The server answers only to its own titles (`ECHOSCP` unless `-aet` sets
+others; `-aet A,B` or `-aet A -aet B` gives it two). An association called
+with any other title is rejected with reason 7, called AE title not
+recognized.
 
 ### TLS only
 

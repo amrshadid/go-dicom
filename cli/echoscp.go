@@ -9,11 +9,11 @@ import (
 
 // EchoSCPCommand implements the echoscp CLI command.
 type EchoSCPCommand struct {
-	tls     tlsFlags
-	events  eventsFlag
-	aeTitle string
-	port    int
-	bind    string
+	tls      tlsFlags
+	events   eventsFlag
+	aeTitles aeTitlesFlag
+	port     int
+	bind     string
 }
 
 func (c *EchoSCPCommand) Name() string        { return "echoscp" }
@@ -22,7 +22,8 @@ func (c *EchoSCPCommand) Description() string { return "DICOM Echo SCP (verifica
 func (c *EchoSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "ECHOSCP", "AE title")
+	c.aeTitles = newAETitles("ECHOSCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 }
@@ -46,7 +47,8 @@ func (c *EchoSCPCommand) Execute(args []string) error {
 	scp := network.NewSCP(network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
-		AETitle:     c.aeTitle,
+		AETitle:     c.aeTitles.primary(),
+		AETitles:    c.aeTitles.others(),
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
 	})
@@ -57,7 +59,7 @@ func (c *EchoSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Echo SCP\n")
-	fmt.Printf("  AE Title: %s\n", c.aeTitle)
+	fmt.Printf("  AE Title: %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:     %d\n", c.port)
 	printBind("Address:  ", c.bind)
 	fmt.Println("Listening for verification requests... (Ctrl+C to stop)")

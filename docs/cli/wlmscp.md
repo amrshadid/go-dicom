@@ -37,7 +37,8 @@ Listening for worklist queries... (Ctrl+C to stop)
   Query from FINDSCU: 1 of 2 entries matched
 ```
 
-Modalities call it with the AE title `WLMSCP` unless `-aet` sets another.
+Modalities call it with the AE title `WLMSCP` unless `-aet` sets another,
+or several, comma separated or repeated.
 `-allow` admits only the callers listed, here this machine; it takes AE
 titles, addresses, CIDR ranges and `TITLE@ADDRESS`, as for
 [storescp](storescp.md), and `-allow-file` reads them from a file.

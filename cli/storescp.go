@@ -23,7 +23,7 @@ type StoreSCPCommand struct {
 	events    eventsFlag
 	allow     allowFlag
 	accept    acceptUnknownFlags
-	aeTitle   string
+	aeTitles  aeTitlesFlag
 	port      int
 	bind      string
 	outputDir string
@@ -37,7 +37,8 @@ func (c *StoreSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.events.add(fs)
 	c.allow.add(fs)
 	c.accept.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "STORESCP", "AE title")
+	c.aeTitles = newAETitles("STORESCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", ".", "Output directory for received files")
@@ -67,7 +68,8 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	cfg := network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
-		AETitle:     c.aeTitle,
+		AETitle:     c.aeTitles.primary(),
+		AETitles:    c.aeTitles.others(),
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
 		Admit:       c.allow.admission(printRefusal),
@@ -95,7 +97,7 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Store SCP\n")
-	fmt.Printf("  AE Title: %s\n", c.aeTitle)
+	fmt.Printf("  AE Title: %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:     %d\n", c.port)
 	printBind("Address:  ", c.bind)
 	fmt.Printf("  Output:   %s\n", c.outputDir)

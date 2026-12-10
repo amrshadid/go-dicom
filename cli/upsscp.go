@@ -32,7 +32,7 @@ type UPSSCPCommand struct {
 	events      eventsFlag
 	allow       allowFlag
 	web         webServeFlags
-	aeTitle     string
+	aeTitles    aeTitlesFlag
 	port        int
 	bind        string
 	subscribers string
@@ -50,7 +50,8 @@ func (c *UPSSCPCommand) AddFlags(fs *flag.FlagSet) {
 	c.events.add(fs)
 	c.allow.add(fs)
 	c.web.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "UPSSCP", "AE title")
+	c.aeTitles = newAETitles("UPSSCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.subscribers, "subscriber", "",
@@ -116,7 +117,8 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 	scp := network.NewSCP(network.SCPConfig{
 		TLS:                  tlsCfg,
 		Events:               events,
-		AETitle:              c.aeTitle,
+		AETitle:              c.aeTitles.primary(),
+		AETitles:             c.aeTitles.others(),
 		Port:                 c.port,
 		BindAddress:          bindHost(c.bind),
 		Admit:                c.allow.admission(printRefusal),
@@ -178,7 +180,7 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		return err
 	}
 	fmt.Printf("Starting DICOM UPS SCP\n")
-	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
+	fmt.Printf("  AE Title:  %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	if allowed := c.allow.describe(); allowed != "" {

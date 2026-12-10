@@ -55,7 +55,10 @@ Starting DICOM Query/Retrieve SCP
 Listening for associations... (Ctrl+C to stop)
 ```
 
-Callers use the called AE title `QRSCP` unless `-aet` sets another.
+Callers use the called AE title `QRSCP` unless `-aet` sets another, or
+several (`-aet ARCHIVE,ARCHIVE_QR`), each answered on the one port. A
+C-MOVE's sub-operations call the destination under the title the C-MOVE
+was asked of, so a destination that admits `ARCHIVE_QR` admits them.
 `-move-dest` maps each C-MOVE destination's AE title to its host and port,
 comma separated; a destination not listed is refused with A801. `-allow`
 admits only the callers listed, here this machine; it works as for
