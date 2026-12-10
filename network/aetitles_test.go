@@ -265,6 +265,64 @@ func TestAMoveCallsTheDestinationUnderTheCalledTitle(t *testing.T) {
 	}
 }
 
+// TestACallerCannotChooseTheTitleTheSCPCallsOutUnder: with AcceptAnyCalledAE
+// and an Admit that lets every title through, the caller picks the called
+// title. Calling out under it would let the caller have the SCP reach a move
+// destination as any AE it names, a trusted peer's for one, so a called title
+// that is not one of the SCP's own leaves the SCP calling as its AETitle.
+func TestACallerCannotChooseTheTitleTheSCPCallsOutUnder(t *testing.T) {
+	ctx, cancel := timeout(t)
+	defer cancel()
+	callers := make(chan string, 4)
+	dest, err := StartServer(ctx, SCPConfig{AETitle: "DEST", Port: 0, BindAddress: "127.0.0.1",
+		Admit: func(_ context.Context, req *AssociationRequest) *AssociationRejection {
+			callers <- req.CallingAE
+			return nil
+		}}, &accessHandler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Stop()
+	archive, err := StartServer(ctx, SCPConfig{AETitle: "ARCHIVE", AETitles: []string{"ARCHIVE_QR"}, Port: 0,
+		BindAddress: "127.0.0.1", MoveDestinations: map[string]string{"DEST": dest.Addr()},
+		AcceptAnyCalledAE: true,
+		Admit:             func(context.Context, *AssociationRequest) *AssociationRejection { return nil }},
+		&moveOne{instance: ctImageDataset()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Stop()
+
+	scu, err := associateWith(ctx, t, archive, "VIEWER", "SOMEONE_ELSE", accessContexts(StudyRootQueryRetrieveMove), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scu.MoveWithSOPClass(ctx, StudyRootQueryRetrieveMove, dataset.NewDataset(), "DEST", RetrieveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-callers:
+		if got != "ARCHIVE" {
+			t.Errorf("the destination was called by %q, want the SCP's AETitle ARCHIVE", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("the destination was never called")
+	}
+
+	// UPS event reports keep to the same rule, whether the title comes from
+	// the subscription or from the request.
+	scp := NewSCP(SCPConfig{AETitle: "ARCHIVE", AETitles: []string{"WORKLIST"}, AcceptAnyCalledAE: true,
+		Admit: func(context.Context, *AssociationRequest) *AssociationRejection { return nil }})
+	for _, c := range []context.Context{
+		withUPSCallingAE(context.Background(), "SOMEONE_ELSE"),
+		ContextWithAssociationInfo(context.Background(), &AssociationInfo{CalledAE: "SOMEONE_ELSE"}),
+	} {
+		if got := scp.upsCallingAE(c); got != "ARCHIVE" {
+			t.Errorf("a UPS event goes out as %q, want ARCHIVE", got)
+		}
+	}
+}
+
 // TestUPSEventsGoOutUnderTheTitleSubscribedTo: a subscription records the
 // title the subscriber called, and the event reports for it go out under
 // that title, not the title the performer called.
@@ -304,10 +362,11 @@ func TestUPSEventsGoOutUnderTheTitleSubscribedTo(t *testing.T) {
 	}
 }
 
-// recordingNotifier records the title each event would go out under.
+// recordingNotifier records the title each event would go out under from an
+// SCP answering to ARCHIVE and WORKLIST.
 type recordingNotifier struct{ titles []string }
 
 func (n *recordingNotifier) ReportUPSEvent(ctx context.Context, _ string, _ *UPSEvent) error {
-	n.titles = append(n.titles, NewSCP(SCPConfig{AETitle: "ARCHIVE"}).upsCallingAE(ctx))
+	n.titles = append(n.titles, NewSCP(SCPConfig{AETitle: "ARCHIVE", AETitles: []string{"WORKLIST"}}).upsCallingAE(ctx))
 	return nil
 }

@@ -84,8 +84,10 @@ type UPSSubscription struct {
 	// CalledAE is the AE title of this SCP the subscriber called when it
 	// subscribed. Event reports go out under it, so that an SCP answering to
 	// several titles (SCPConfig.AETitles) reaches the subscriber as the AE
-	// it subscribed with. Empty, as from a store that does not keep it, is
-	// the SCP's AETitle.
+	// it subscribed with. It is used only when it is one of the SCP's own
+	// titles (AETitle or AETitles); empty, as from a store that does not
+	// keep it, or any other title, as one called under AcceptAnyCalledAE,
+	// is the SCP's AETitle.
 	CalledAE string
 }
 
@@ -102,13 +104,14 @@ func withUPSCallingAE(ctx context.Context, title string) context.Context {
 
 // upsCallingAE is the title a UPS event report goes out under: the one
 // withUPSCallingAE put in ctx; without one, the title the request ctx
-// carries called; and the SCP's AETitle when neither is there.
+// carries called; and the SCP's AETitle when neither is there or the title
+// is not one of the SCP's own (SCPConfig.ownTitle).
 func (s *SCP) upsCallingAE(ctx context.Context) string {
 	title, set := ctx.Value(upsCallingKey{}).(string)
 	if !set {
 		title = callingAEFor(ctx)
 	}
-	if title == "" {
+	if title = s.config.ownTitle(title); title == "" {
 		return s.config.AETitle
 	}
 	return title
@@ -408,8 +411,8 @@ func upsFilterKeys(ds *dataset.Dataset) *dataset.Dataset {
 //
 // It calls out under the AE title the subscriber subscribed with
 // (UPSSubscription.CalledAE) when UPSService reports for a subscription;
-// otherwise under the title the request in ctx called, and SCPConfig.AETitle
-// when ctx carries none.
+// otherwise under the title the request in ctx called. Either is used only
+// when it is one of the SCP's own titles; SCPConfig.AETitle otherwise.
 func (s *SCP) ReportUPSEvent(ctx context.Context, receivingAE string, event *UPSEvent) error {
 	if event == nil {
 		return NewPDUError("UPS_EVENT", "event is nil")

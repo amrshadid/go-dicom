@@ -39,8 +39,9 @@ type OutboundTarget struct {
 	// CalledAE is the AE title of the peer. Empty is the request's PeerAE.
 	CalledAE string
 	// CallingAE is the AE title this side calls as. Empty is the title the
-	// request called, so that an SCP answering to several (AETitles) calls
-	// out as the one that was asked; with no request, the SCP's AETitle.
+	// request called when it is one of the SCP's own (AETitle or AETitles),
+	// so that an SCP answering to several calls out as the one that was
+	// asked; otherwise, as with AcceptAnyCalledAE or no request, AETitle.
 	CallingAE string
 	// Address is the "host:port" to dial, used when Dial is nil.
 	Address string
@@ -84,16 +85,29 @@ func (c *SCPConfig) resolveOutbound(ctx context.Context, purpose OutboundPurpose
 		return nil, err
 	}
 	if target.CallingAE == "" {
-		target.CallingAE = callingAEFor(ctx)
+		target.CallingAE = c.ownTitle(callingAEFor(ctx))
 	}
 	return target, nil
 }
 
-// callingAEFor is the AE title an association the SCP opens for the request
-// ctx carries calls out under: the title that request called, so that a
-// server answering to several (SCPConfig.AETitles) reaches a peer as the AE
-// the peer was asked to deal with, the one its own list of callers expects.
-// Empty, which is the SCP's AETitle, when ctx carries no request.
+// ownTitle is title when it is one of the SCP's own (AETitle or AETitles),
+// and empty, which is AETitle, when it is not. With AcceptAnyCalledAE the
+// caller chooses the called title; calling out under it would let a caller
+// have the SCP reach a peer as any AE it names, a trusted peer's for one
+// (PS3.8 7.1.1.3: the calling title identifies the requestor).
+func (c *SCPConfig) ownTitle(title string) string {
+	if own, _, _ := answeredTitles(c); title != "" && own[title] {
+		return title
+	}
+	return ""
+}
+
+// callingAEFor is the title the request ctx carries called, the one an
+// association the SCP opens for it calls out under once ownTitle has found
+// it among the SCP's own, so that a server answering to several
+// (SCPConfig.AETitles) reaches a peer as the AE the peer was asked to deal
+// with, the one its own list of callers expects. Empty when ctx carries no
+// request.
 func callingAEFor(ctx context.Context) string {
 	if info := AssociationInfoFromContext(ctx); info != nil {
 		if called, ok := cleanAETitle(info.CalledAE); ok {
