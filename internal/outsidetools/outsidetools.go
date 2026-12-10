@@ -26,6 +26,9 @@
 //	                         (scripts/tools/install-dcm4che.sh), whose scripts
 //	                         need java
 //	(PATH only)              OpenSSL 3's openssl, for the TLS profiles
+//	GODICOM_FFMPEG_BIN       a directory holding ffmpeg and ffprobe, built
+//	                         with libx264 and libx265, the oracle of the
+//	                         video readers and decoders
 package outsidetools
 
 import (
@@ -307,6 +310,20 @@ func OpenJPEG(t testing.TB, program string) string {
 	p, ok := FindOpenJPEG(program)
 	if !ok {
 		missing(t, "OpenJPEG's %s is not on PATH", program)
+	}
+	return p
+}
+
+// FFmpeg returns the path of ffmpeg or ffprobe, from GODICOM_FFMPEG_BIN or
+// PATH, and skips the test when it is not there. ffmpeg writes the test
+// streams of the video checks (with libx264 and libx265) and ffprobe and
+// its framemd5 output are what the video readers are compared with; neither
+// is ever linked.
+func FFmpeg(t testing.TB, program string) string {
+	t.Helper()
+	p, ok := find(os.Getenv("GODICOM_FFMPEG_BIN"), program)
+	if !ok {
+		missing(t, "%s is not installed, and GODICOM_FFMPEG_BIN does not hold it", program)
 	}
 	return p
 }
