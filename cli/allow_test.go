@@ -291,7 +291,7 @@ func TestAllowDecidesPairs(t *testing.T) {
 	var reported string
 	a.admission(func(format string, args ...any) { reported = fmt.Sprintf(format, args...) })(context.Background(),
 		&network.AssociationRequest{CallingAE: "PRISMA1", RemoteAddr: tcp("10.0.0.6")})
-	if want := `Refused "PRISMA1" from 10.0.0.6:40000: the address is not one "PRISMA1" is admitted from on -allow`; !strings.Contains(reported, want) {
+	if want := `Refused "PRISMA1" from 10.0.0.6:40000: no rule admits that title from its address on -allow`; !strings.Contains(reported, want) {
 		t.Errorf("reported %q, want it to say %q", reported, want)
 	}
 }
@@ -386,7 +386,7 @@ func TestStorescpAndQrscpAdmitByPairAndFile(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			if got := output.String(); !strings.Contains(got, want) ||
-				!strings.Contains(got, `is not one "ELSEWHERE" is admitted from`) ||
+				!strings.Contains(got, `no rule admits that title from its address on -allow`) ||
 				!strings.Contains(got, "titles from addresses PRISMA1@127.0.0.1/32, ELSEWHERE@10.0.0.5/32") {
 				t.Errorf("%s did not print its list and the refusal:\n%s", command, got)
 			}
