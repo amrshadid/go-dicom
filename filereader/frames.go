@@ -262,16 +262,22 @@ func (r *FrameReader) ReadFrame(i int) ([]byte, error) {
 	if i < 0 || i >= len(r.ranges) {
 		return nil, fmt.Errorf("frame %d does not exist; there are %d, counted from 0", i, len(r.ranges))
 	}
-	var out []byte
-	for _, part := range r.ranges[i] {
-		chunk, err := r.read(part)
-		if err != nil {
-			return nil, fmt.Errorf("reading frame %d: %w", i+1, err)
+	if r.encapsulated {
+		var out []byte
+		for _, part := range r.ranges[i] {
+			chunk := make([]byte, part.Length)
+			if _, err := r.src.ReadAt(chunk, part.Offset); err != nil {
+				return nil, fmt.Errorf("reading frame %d: %w", i+1, err)
+			}
+			out = append(out, chunk...)
 		}
-		out = append(out, chunk...)
+		return out, nil
 	}
-	if r.packed > 0 {
-		out = shiftBits(out, r.firstBit[i], r.packed)
+	// A native frame is one range, read and laid out as NativeFrame lays out
+	// what an archive reads by its own index, so the two cannot differ.
+	out, err := r.readLaidOut(r.layout(r.ranges[i][0], i))
+	if err != nil {
+		return nil, fmt.Errorf("reading frame %d: %w", i+1, err)
 	}
 	return out, nil
 }
@@ -299,7 +305,7 @@ func (r *FrameReader) ReadFrameBytes(i int, offset int64, p []byte) error {
 		}
 		return nil
 	}
-	chunk, err := r.read(part)
+	chunk, err := r.readLaidOut(r.layout(part, i))
 	if err != nil {
 		return fmt.Errorf("reading frame %d: %w", i+1, err)
 	}
@@ -307,25 +313,14 @@ func (r *FrameReader) ReadFrameBytes(i int, offset int64, p []byte) error {
 	return nil
 }
 
-// read reads one range, reversed to little endian where the file is big
-// endian: in whole units counted from the value's start, so the range is
-// widened to them and cut back after.
-func (r *FrameReader) read(part encaps.Range) ([]byte, error) {
-	start, end := part.Offset, part.Offset+part.Length
-	if r.swap > 1 {
-		unit := int64(r.swap)
-		start -= (start - r.value.Offset) % unit
-		end += (unit - (end-r.value.Offset)%unit) % unit
-		end = min(end, r.value.Offset+r.value.Length)
-	}
-	chunk := make([]byte, end-start)
-	if _, err := r.src.ReadAt(chunk, start); err != nil {
+// readLaidOut reads the bytes a layout names from the source and lays them
+// out by it.
+func (r *FrameReader) readLaidOut(l FrameLayout) ([]byte, error) {
+	stored := make([]byte, l.Length)
+	if _, err := r.src.ReadAt(stored, l.Offset); err != nil {
 		return nil, err
 	}
-	if r.swap > 1 {
-		dataelem.SwapBytes(chunk, r.swap)
-	}
-	return chunk[part.Offset-start : part.Offset-start+part.Length], nil
+	return NativeFrame(stored, l)
 }
 
 // shiftBits returns the bits bits of data that start at bit first of its
