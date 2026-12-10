@@ -17,7 +17,7 @@ import (
 
 // The frames of images whose pixels are not whole bytes of integers: Float
 // and Double Float Pixel Data, and a 1-bit image whose frames start inside
-// a byte. scripts/interop-test.sh holds the same three kinds, written by
+// a byte. scripts/check/interop.sh holds the same three kinds, written by
 // pydicom, against pydicom's own reading of their frames.
 
 // floatImage is an image of four 3 x 5 frames held in Float Pixel Data

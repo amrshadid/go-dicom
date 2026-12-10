@@ -22,7 +22,7 @@ import (
 
 // A frame is sent as the bytes that hold it, so these tests compare bytes:
 // against the frame the library finds by reading the whole file, and, in
-// scripts/interop-test.sh, against what pydicom divides out of the same
+// scripts/check/interop.sh, against what pydicom divides out of the same
 // file and what Orthanc sends for it.
 
 const (

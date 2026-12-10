@@ -24,7 +24,7 @@ import (
 // it under .../ws/, not the service's /subscribers/{aet}), claims the
 // Workitem (11.7) and reads the IN PROGRESS UPS State Report it raises
 // (PS3.4 CC.2.4.3), cancels it, and unsubscribes (11.11).
-// scripts/dcm4chee-arc.sh starts the archive and prints the variable; the
+// scripts/tools/dcm4chee-arc.sh starts the archive and prints the variable; the
 // interop CI job runs this test and counts a skip as a failure.
 func TestWorklistAgainstDcm4cheeArc(t *testing.T) {
 	base := os.Getenv("GODICOM_DCM4CHEE_UPSRS")

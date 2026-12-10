@@ -559,7 +559,7 @@ fails the interoperability tests.
 
 ```bash
 go build -o go-dicom .
-PYNETDICOM_BIN=/path/to/venv/bin DCMTK_BIN=/usr/bin ./scripts/interop-test.sh
+PYNETDICOM_BIN=/path/to/venv/bin DCMTK_BIN=/usr/bin ./scripts/check/interop.sh
 ```
 
 The fixture is pydicom's `CT_small.dcm`, not a file this project generates, so it
@@ -721,7 +721,7 @@ Reproduce with `go test ./filereader/ -bench=Parse` and the corpus path in
 ### Command-line jobs against dcmtk and pydicom
 
 The table above times the parser inside one process. What a person waits for
-is a command, from its start to its exit, so `scripts/benchmark.py` runs the
+is a command, from its start to its exit, so `scripts/check/benchmark.py` runs the
 same jobs as whole processes with go-dicom's command line, dcmtk's tools and
 pydicom (with pynetdicom for the network), and prints these tables. Nothing in
 them is estimated: they are what the script printed.
@@ -791,7 +791,7 @@ about 1.5, 1.9 and 2.3 times. Most of a pydicom process is starting Python and
 importing pydicom, which is the whole of a small job.
 
 Reproduce with `go build -o go-dicom . && GODICOM=./go-dicom DCMTK_BIN=<dcmtk's
-directory> python3 scripts/benchmark.py` (`--runs` sets the number of timed
+directory> python3 scripts/check/benchmark.py` (`--runs` sets the number of timed
 runs, `--verbose` prints every timing, `--skip-send` leaves out the network
 jobs). It needs numpy, pydicom, pynetdicom, pillow and the pylibjpeg plugins
 named above, dcmtk and OpenJPEG; it writes its files to a temporary directory

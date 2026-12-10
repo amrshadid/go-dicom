@@ -295,7 +295,7 @@ func TestBasicProfileAgainstOtherTools(t *testing.T) {
 		t.Skip("set GODICOM_DEID_PYTHON to a Python with deid and dicom-anonymizer installed and GODICOM_PYDICOM_DATA to pydicom's test_files to run this")
 	}
 	_, here, _, _ := runtime.Caller(0)
-	script := filepath.Join(filepath.Dir(here), "..", "scripts", "deid-tools.py")
+	script := filepath.Join(filepath.Dir(here), "..", "scripts", "check", "deid-tools.py")
 	paths, _ := filepath.Glob(filepath.Join(corpus, "*.dcm"))
 	sort.Strings(paths)
 

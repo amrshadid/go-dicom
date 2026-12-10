@@ -10,7 +10,7 @@ import (
 
 // The Basic Application Level Confidentiality Profile, PS3.15 Table E.1-1.
 //
-// ps315_table.go is generated from the standard by scripts/ps315-table.py. It
+// ps315_table.go is generated from the standard by scripts/gen/ps315-table.py. It
 // holds every attribute the profile names, which is the point: the table it
 // replaces held thirty-eight of them, and measured against pydicom's corpus
 // that left sixty identifying attributes carrying their original values in

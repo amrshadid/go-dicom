@@ -19,11 +19,11 @@
 //	                         (and scipy and matplotlib for the checks that
 //	                         use them); scripts/ and the interop job build it
 //	GODICOM_DCMQI_BIN        the bin directory of a dcmqi release
-//	                         (scripts/install-dcmqi.sh)
+//	                         (scripts/tools/install-dcmqi.sh)
 //	DCMTK_BIN                a directory holding DCMTK's programs
 //	(PATH only)              OpenJPEG's opj_compress, opj_decompress, opj_dump
 //	GODICOM_DCM4CHE_BIN      the bin directory of a dcm4che release
-//	                         (scripts/install-dcm4che.sh), whose scripts
+//	                         (scripts/tools/install-dcm4che.sh), whose scripts
 //	                         need java
 //	(PATH only)              OpenSSL 3's openssl, for the TLS profiles
 package outsidetools
@@ -67,7 +67,7 @@ func find(dir, name string) (string, bool) {
 
 // FindDciodvfy returns the path of David Clunie's IOD verifier, from
 // GODICOM_DCIODVFY or PATH, and false when there is none
-// (scripts/install-dicom3tools.sh builds it). A test that has more to check
+// (scripts/tools/install-dicom3tools.sh builds it). A test that has more to check
 // than dciodvfy uses it, to go on without it.
 func FindDciodvfy() (string, bool) {
 	if p := os.Getenv("GODICOM_DCIODVFY"); p != "" {
@@ -83,7 +83,7 @@ func Dciodvfy(t testing.TB) string {
 	t.Helper()
 	p, ok := FindDciodvfy()
 	if !ok {
-		missing(t, "dciodvfy is not installed (scripts/install-dicom3tools.sh), and GODICOM_DCIODVFY is not set")
+		missing(t, "dciodvfy is not installed (scripts/tools/install-dicom3tools.sh), and GODICOM_DCIODVFY is not set")
 	}
 	return p
 }
@@ -190,12 +190,12 @@ func PydicomData(t testing.TB) string {
 
 // Dcmqi returns the path of one dcmqi program (segimage2itkimage,
 // itkimage2segimage, tid1500reader, ...), from GODICOM_DCMQI_BIN or PATH, and
-// skips the test when it is not there (scripts/install-dcmqi.sh).
+// skips the test when it is not there (scripts/tools/install-dcmqi.sh).
 func Dcmqi(t testing.TB, program string) string {
 	t.Helper()
 	p, ok := find(os.Getenv("GODICOM_DCMQI_BIN"), program)
 	if !ok {
-		missing(t, "dcmqi's %s is not installed (scripts/install-dcmqi.sh), and GODICOM_DCMQI_BIN does not hold it", program)
+		missing(t, "dcmqi's %s is not installed (scripts/tools/install-dcmqi.sh), and GODICOM_DCMQI_BIN does not hold it", program)
 	}
 	return p
 }

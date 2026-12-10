@@ -42,7 +42,7 @@ jobs:
           go-version: '1.25'
 
       - name: List this shard's targets
-        run: scripts/fuzz-targets.sh ${{ matrix.shard }} 3 | tee "$RUNNER_TEMP/targets.txt"
+        run: scripts/lib/sh/fuzz-targets.sh ${{ matrix.shard }} 3 | tee "$RUNNER_TEMP/targets.txt"
 
       # The memory and worker bounds are those of the fuzz job of the test
       # workflow, for the same reason (#177): a shared runner reclaims memory

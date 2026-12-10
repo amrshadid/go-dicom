@@ -1,0 +1,13 @@
+# The outside readers of what the authoring packages write (SEG, parametric
+# maps, RT structure sets, SR, presentation states): highdicom; scipy for the
+# resampling comparison; matplotlib for the independent rasterizer; nibabel
+# for the NIfTI reader and writer. Tests find it through
+# GODICOM_HIGHDICOM_PYTHON.
+#
+#   python -m venv ~/authvenv && ~/authvenv/bin/pip install -r scripts/requirements/authoring.txt
+highdicom==0.29.1
+pydicom==3.0.2
+numpy
+scipy
+matplotlib
+nibabel

@@ -27,7 +27,7 @@ type VRMetadata struct {
 //
 // The sizes of the numeric VRs (MaxLength of US, SS, UL, SL, FL, FD, SV, UV and
 // AT) are written out, because the text of this declaration is the exported
-// API that scripts/api-diff.sh compares; internal/vr.ValueSize is the one fact
+// API that scripts/lib/sh/api-diff.sh compares; internal/vr.ValueSize is the one fact
 // of them, and TestVRMetadataMapAgreesWithInternalVR holds the two equal.
 var VRMetadataMap = map[string]VRMetadata{
 	"AE": {Code: "AE", Name: "Application Entity", MaxLength: 16, Padding: " ", IsString: true},

@@ -261,7 +261,7 @@ func TestEncodeJPEGLSRejectsBadInput(t *testing.T) {
 	}
 }
 
-// The dcmtk cross-check lives in scripts/interop-test.sh rather than here.
+// The dcmtk cross-check lives in scripts/check/interop.sh rather than here.
 //
 // It needs a Part 10 file with encapsulated pixel data to hand to dcmdjpls, and
 // the script already has the dcmtk plumbing, the temporary directories and the

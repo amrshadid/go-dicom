@@ -20,7 +20,7 @@ the library falls short of the standard, that appears in
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
 | Documented against | `v1.12.1` |
 | Last verified | 2026-12-04 |
-| DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026d` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/standard.sh <edition>` regenerates every table from one edition |
+| DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026d` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/gen/standard.sh <edition>` regenerates every table from one edition |
 
 ---
 
@@ -693,7 +693,7 @@ WADO-URI; see below.
 | STOW-RS | `application/dicom` parts, to the service or into a study; the response's stored and failed instances, with their reasons. `Client.Store` builds the body in memory; `Client.StoreStream` writes it through a pipe as it reads each instance from a reader (`Client.StoreDatasetsStream` encodes each data set into it as it goes: 1,000 of 1 MB with the heap near 20 MiB), a part for each and no Content-Length (chunked), so memory does not grow with the study: 2,000 instances of 1 MB are sent with the heap under 16 MiB. An error from a reader ends the body without its closing boundary, so the server never takes it for a whole request. `Client.StoreMetadata`: metadata and separate bulk data (PS3.18 10.5.1.4), the metadata as one DICOM JSON array or a Native DICOM Model document an instance, all of it before any bulk data (8.6.1.2), each bulk part with its BulkDataURI as Content-Location and its own type and transfer-syntax parameter | |
 | Retrieve Capabilities (PS3.18 8.9) | `Client.Capabilities` sends OPTIONS to the service's base URL asking for `application/vnd.sun.wadl+xml` and reads the WADL document (`dicomweb.ParseCapabilities`): its base, and with `Methods`/`Supports` the methods of the resource at a path, a `{template}` segment standing for any one segment and a literal preferred to it. The document is kept as sent. | The JSON form (Annex G) is not asked for. |
 | WADO-URI (PS3.18 9) | `Client.RetrieveWADOURI` sends `requestType=WADO` with the study, series and object UIDs and any of `contentType`, `charset`, `anonymize`, `transferSyntax`, `annotation`, `frameNumber`, `rows`, `columns`, `region`, `windowCenter`, `windowWidth`, `imageQuality`, `presentationSeriesUID`, `presentationUID` (`WADOURIRequest`), to the service's base URI or one given (`/wado`); Accept is the contentType, or `*/*`; the body is returned to be read as it arrives, under the response bound | |
-| UPS-RS, the Worklist Service (PS3.18 11) | `CreateWorkitem`, `RetrieveWorkitem`, `UpdateWorkitem`, `ChangeWorkitemState`, `RequestWorkitemCancellation`, `SearchForWorkitems`, `SubscribeToWorkitems` (with Deletion Lock, and the filter of the Filtered Worklist), `UnsubscribeFromWorkitems`, `SuspendWorklistSubscription`; payloads in DICOM JSON, or with `EncodingXML` as `multipart/related; type="application/dicom+xml"`. `WorkitemResult` gives the status, the Warning texts, Location and Content-Location. A Change State success is taken as 200 with or without a Status Report (11.7.3.1 and 11.7.3.3 differ). `OpenEventChannel` opens the notification connection (8.10.4) over `ws` or `wss` with the client's headers and TLS, at the service's `/subscribers/{aet}`, and `OpenEventChannelAt` at the URL a Subscribe answered with (Content-Location), for a server that serves it elsewhere (dcm4chee-arc: `…/ws/subscribers/{aet}` beside `…/rs`); `EventChannel.Next` reads each event as a `network.UPSEvent` (`ParseUPSEvent`), and answers pings. `upsscu -web URL` does every upsscu action over UPS-RS, `-watch` through the event channel. Checked against dcm4chee-arc 5.36.0 (in its containers, started by `scripts/dcm4chee-arc.sh`, in the interop CI job): Create, Retrieve, Search, Subscribe, the notification connection, a claim and its IN PROGRESS State Report, Cancel and Unsubscribe; dcm4chee-arc assigns a Workitem UID of its own in place of the `?{workitem}` one (11.4.1.1), so its Location is read | |
+| UPS-RS, the Worklist Service (PS3.18 11) | `CreateWorkitem`, `RetrieveWorkitem`, `UpdateWorkitem`, `ChangeWorkitemState`, `RequestWorkitemCancellation`, `SearchForWorkitems`, `SubscribeToWorkitems` (with Deletion Lock, and the filter of the Filtered Worklist), `UnsubscribeFromWorkitems`, `SuspendWorklistSubscription`; payloads in DICOM JSON, or with `EncodingXML` as `multipart/related; type="application/dicom+xml"`. `WorkitemResult` gives the status, the Warning texts, Location and Content-Location. A Change State success is taken as 200 with or without a Status Report (11.7.3.1 and 11.7.3.3 differ). `OpenEventChannel` opens the notification connection (8.10.4) over `ws` or `wss` with the client's headers and TLS, at the service's `/subscribers/{aet}`, and `OpenEventChannelAt` at the URL a Subscribe answered with (Content-Location), for a server that serves it elsewhere (dcm4chee-arc: `…/ws/subscribers/{aet}` beside `…/rs`); `EventChannel.Next` reads each event as a `network.UPSEvent` (`ParseUPSEvent`), and answers pings. `upsscu -web URL` does every upsscu action over UPS-RS, `-watch` through the event channel. Checked against dcm4chee-arc 5.36.0 (in its containers, started by `scripts/tools/dcm4chee-arc.sh`, in the interop CI job): Create, Retrieve, Search, Subscribe, the notification connection, a claim and its IN PROGRESS State Report, Cancel and Unsubscribe; dcm4chee-arc assigns a Workitem UID of its own in place of the `?{workitem}` one (11.4.1.1), so its Location is read | |
 | Storage Commitment (PS3.18 13) | `RequestStorageCommitment` (Referenced SOP Sequence) and `SendCommitmentRequest` with any request module (`BuildStudyCommitmentRequest` for the Referenced Study Sequence); `CheckStorageCommitment`. `CommitmentResult` is 200 with the result or 202 with Retry-After; `ParseCommitmentResult` reads either form of Table J.2-1 into one list of committed and one of failed instances | |
 | Modality Scheduled and Performed Procedure Steps (PS3.18 14, 15) | `SearchForScheduledProcedureSteps`, a key in the step's sequence named through it (`ScheduledProcedureStepSequence.Modality`); `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep` (`?update`), `RetrievePerformedProcedureStep` with `includefield` | |
 
@@ -719,7 +719,7 @@ only. An address other machines can reach is refused without `-web-token` (or
 `DICOMWEB_TOKEN`), which every request must then carry as a bearer token.
 Under `-tls` the service is HTTPS with the same certificate, and asks for a
 client certificate when `-tls-ca` is given. Checked in
-`scripts/interop-test.sh`: files stored by pynetdicom over DIMSE are searched
+`scripts/check/interop.sh`: files stored by pynetdicom over DIMSE are searched
 for over HTTP by a client that is not this library, and the answers held
 against pydicom's reading of the files, a C-FIND on the same archive, and
 Orthanc holding the same files. Frames are checked the same way: every file
@@ -757,7 +757,7 @@ and one that runs past it is an error.
 Search and retrieve are checked against a public Orthanc server, read-only,
 and return what Python's requests and pydicom do for the same requests, the
 retrieved file byte for byte. Store, search and retrieve are checked against
-Orthanc in continuous integration, by `scripts/interop-test.sh`: files of
+Orthanc in continuous integration, by `scripts/check/interop.sh`: files of
 several transfer syntaxes are stored, found, and come back byte for byte, the
 search agrees with Python's reading of the same server, and a refusal is
 reported instance by instance. Orthanc answers 400 for a request it kept part
@@ -919,7 +919,7 @@ requests and responses, DICOMDIR, character sets, matching, value
 representations, the codecs (JPEG 2000 and HTJ2K, JPEG XL, the others in
 `compress`), structured reports, waveforms, multi-frame conversion, the
 validator, the code tables, the anonymizer and the command line's CSV reader:
-74 targets in 30 packages. `scripts/fuzz-targets.sh` finds them, so a new one is
+74 targets in 30 packages. `scripts/lib/sh/fuzz-targets.sh` finds them, so a new one is
 never left out. Every pull request into `develop` runs each for 30 seconds, in
 three shards that run side by side; a target's shard is a hash of its package
 and name, so adding one moves no other. Once a week (Sunday, 03:17 UTC) every
@@ -1651,7 +1651,7 @@ archive operator expects of an editor such as `dcmodify`. `go-dicom modify`,
   set, an element cut short, a repeated tag) is written conformant.
 
 Over pydicom's 78 corpus files, read and written back in preserve mode with
-nothing changed (`scripts/roundtrip-check -preserve`), 66 are byte-identical.
+nothing changed (`scripts/check/roundtrip -preserve`), 66 are byte-identical.
 Each of the other 12 differs for a stated reason: four have no File Meta
 Information (`no_meta.dcm`, `rtstruct.dcm`, `ExplVR_LitEndNoMeta.dcm`,
 `ExplVR_BigEndNoMeta.dcm`) and are written with a preamble and one; two are
@@ -1822,7 +1822,7 @@ it opens to the watcher, which is how this library's UPS SCP delivers them.
 The UPS SCP read Deletion Lock from (0074,1200), Scheduled Procedure Step
 Priority, so a lock was never recorded and a filtered global subscription on
 priority lost that key; it is now read from (0074,1230).
-`scripts/interop-test.sh` runs a step's life against pynetdicom.
+`scripts/check/interop.sh` runs a step's life against pynetdicom.
 
 **MPPS has a typed handler; print management is built from the N-DIMSE
 primitives.** `MPPSHandler` serves Modality Performed Procedure Step N-CREATE
@@ -1846,7 +1846,7 @@ management as film session, film box, image box and print action. The
 attribute PS3.4 Table F.7.2-1 requires at creation, Type 2 ones empty when no
 flag gives them, then an N-SET to COMPLETED or DISCONTINUED with the end date
 and time and a Performed Series Sequence; a DICOM JSON object adds what the
-flags do not cover. `scripts/interop-test.sh` runs it against pynetdicom's
+flags do not cover. `scripts/check/interop.sh` runs it against pynetdicom's
 MPPS SCP. dcmtk has no MPPS tool to compare with. dcm4che 5.35.2 is checked
 both ways: its `mppsscu` reporting a CT image's step into an `MPPSHandler`
 (COMPLETED, the image in the Performed Series Sequence), and `mppsscu`
@@ -1861,10 +1861,10 @@ All of them are now exercised end to end:
 
 | SOP class | Verified by |
 |---|---|
-| Relevant Patient Information Query (all three) | A C-FIND over a real association, and against pynetdicom in `scripts/interop-test.sh`, which reports the abstract syntax it received |
+| Relevant Patient Information Query (all three) | A C-FIND over a real association, and against pynetdicom in `scripts/check/interop.sh`, which reports the abstract syntax it received |
 | Display System | An N-GET for the well-known instance `1.2.840.10008.5.1.1.40.1`, asserting the SCP is asked about that instance and not another |
 | Non-patient object information models | A C-FIND for hanging protocol, color palette and generic implant template, and against pynetdicom, which confirms the identifier carries **no** QueryRetrieveLevel |
-| Media Creation Management | Against pynetdicom in both directions (`network/interop_mediaevent_test.go`, run by `scripts/interop-test.sh`): N-CREATE of a request with a Referenced SOP Sequence, N-ACTION 1 to initiate it, N-GET of its Execution Status. Each side reports the instance, action type and attributes it read |
+| Media Creation Management | Against pynetdicom in both directions (`network/interop_mediaevent_test.go`, run by `scripts/check/interop.sh`): N-CREATE of a request with a Referenced SOP Sequence, N-ACTION 1 to initiate it, N-GET of its Execution Status. Each side reports the instance, action type and attributes it read |
 | Procedural Event Logging, Substance Administration Logging | Against pynetdicom in both directions, the same way: N-ACTION 1 to each class's well-known instance, a Content Sequence item for the procedural event and a Product Name for the substance |
 
 pynetdicom 2.1 serves all three classes, so none of them is tested against

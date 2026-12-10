@@ -23,7 +23,7 @@ import (
 // three color components, against pydicom's decode of it.
 //
 // restart_sv1.jpgls has a restart marker every two rows, which neither dcmtk
-// nor the corpus provides. scripts/jpeglossless-restart-fixture.py encodes it
+// nor the corpus provides. scripts/fixtures/jpeglossless-restart.py encodes it
 // from T.81 and writes it only once libjpeg decodes it to restart_expected.raw.
 
 func readFixture(t *testing.T, name string) []byte {

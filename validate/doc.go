@@ -6,7 +6,7 @@
 // (present, with a value), 1C, 2 (present), 2C or 3 (optional), nested into
 // sequences, with macros included by reference (PS3.5 7.4). Those tables are
 // the rules here. They are generated from the standard's DocBook XML by
-// scripts/iod-tables.py, not written by hand, and Edition says which edition
+// scripts/gen/iod-tables.py, not written by hand, and Edition says which edition
 // of PS3.3 they come from.
 //
 //	report, err := validate.Dataset(ds)

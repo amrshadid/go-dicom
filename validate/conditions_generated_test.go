@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Each sentence form scripts/iod-tables.py reads is read from a real row of
+// Each sentence form scripts/gen/iod-tables.py reads is read from a real row of
 // PS3.3 2026d into the Condition its words say. The rows are found by table,
 // name and the start of their condition, so a new edition that rewords one
 // fails here rather than reading it some other way.

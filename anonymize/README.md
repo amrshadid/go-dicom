@@ -140,7 +140,7 @@ code in the Basic Profile column and its code in each option column, as the
 standard writes them (`X/Z/D`, `X/D`, `Z/D`, `X/Z` and `X/Z/U*` are not
 resolved). `ProfileEntries()` yields the same rows one at a time,
 `LookupProfileEntry(tag)` finds one, and `ProfileTableEdition` names the
-edition of the standard the table was generated from (`scripts/ps315-table.py`
+edition of the standard the table was generated from (`scripts/gen/ps315-table.py`
 regenerates it). What comes back is a copy; changing it does not change the
 library.
 
@@ -154,7 +154,7 @@ The private attributes that `RetainSafePrivateProfile` keeps are PS3.15
 Table E.3.10-1, readable the same way: `LookupSafePrivate(group, creator,
 element)` says whether the table lists an attribute as safe and returns its
 value representation, `SafePrivateEntries()` iterates the 479 rows, and
-`SafePrivateEdition` names the edition (`scripts/safe-private-table.py`
+`SafePrivateEdition` names the edition (`scripts/gen/safe-private-table.py`
 regenerates it).
 
 ## Recording the Method

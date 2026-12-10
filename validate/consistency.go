@@ -91,7 +91,7 @@ func (c *checker) pixelCells(ds *dataset.Dataset) {
 // photometricSamples checks Samples per Pixel against the Photometric
 // Interpretation, by the sentence PS3.3 C.7.6.3.1.2 gives each term ("may
 // be used only when Samples per Pixel (0028,0002) has a Value of 3"),
-// which scripts/iod-tables.py reads into photometricSamples.
+// which scripts/gen/iod-tables.py reads into photometricSamples.
 func (c *checker) photometricSamples(ds *dataset.Dataset) {
 	samples, ok := intValue(ds, tagSamplesPerPixel)
 	if !ok {
