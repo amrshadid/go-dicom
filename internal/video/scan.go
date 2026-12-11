@@ -258,6 +258,9 @@ func mp4Units(src io.ReaderAt, track *mp4Track, sink unitSink) error {
 		if smp.size > mp4MaxSample {
 			return fmt.Errorf("MP4: sample %d is %d bytes, more than %d", i+1, smp.size, mp4MaxSample)
 		}
+		if cap(buf) < int(smp.size) {
+			buf = make([]byte, smp.size)
+		}
 		buf = buf[:smp.size]
 		if _, err := src.ReadAt(buf, smp.offset); err != nil {
 			return fmt.Errorf("MP4: reading sample %d: %w", i+1, err)
