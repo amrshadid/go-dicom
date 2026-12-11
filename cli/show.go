@@ -180,6 +180,17 @@ func (sc *ShowCommand) Execute(args []string) error {
 		}
 	}
 
+	// A video's stream, under the table: what it holds.
+	if !sc.quiet {
+		if in, err := probeVideoFile(sc.filespec); err != nil {
+			fmt.Fprintf(out, "─────────────────────────────────────────────\nVideo stream: cannot be read: %v\n", err)
+		} else if in != nil {
+			fmt.Fprintln(out, "─────────────────────────────────────────────")
+			fmt.Fprintln(out, "Video stream:")
+			printVideoInfo(out, in)
+		}
+	}
+
 	return nil
 }
 

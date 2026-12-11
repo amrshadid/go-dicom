@@ -12,7 +12,8 @@
 //
 //   - Application Entity (AE) title — the name a DICOM node answers to. Peers
 //     are addressed by AE title as well as host and port, and an SCP rejects an
-//     association whose called AE title is not its own, unless
+//     association whose called AE title is not its own (SCPConfig.AETitle, or
+//     one of SCPConfig.AETitles for an SCP that answers to several), unless
 //     SCPConfig.AcceptAnyCalledAE leaves that to SCPConfig.Admit.
 //   - Association — the negotiated session. Everything happens inside one; it
 //     is established, used, then released.
@@ -223,6 +224,27 @@
 // supports. It is asked only about well-formed AE titles, and the SCP goes on
 // checking the called AE title itself unless SCPConfig.AcceptAnyCalledAE is
 // set.
+//
+// SCPConfig.Access is an AccessPolicy: rules that grant services (storage,
+// find, move, get, worklist, commitment, MPPS, IAN, each UPS SOP class, or SOP
+// classes by UID) to callers named by the AE title they called, their calling
+// AE title, their address, the TLS client certificate the handshake verified
+// and the user SCPConfig.VerifyIdentity verified. Nothing is granted that no
+// rule grants. A caller no rule matches is refused before anything is
+// negotiated, saying no more than PS3.8 Table 9-21 allows; a context for a
+// service it is not granted is rejected at negotiation (PS3.8 9.3.3.2, result
+// 3); and each request is checked again before its handler, answered Refused:
+// Not Authorized (0124H) when it is not granted. A rule says where its
+// callers may send a C-MOVE (their own title unless it says more), a
+// destination not allowed being answered Move Destination Unknown (A801H),
+// and how many associations they may hold, as AccessLimits do per calling
+// title and per address, a caller over a limit refused rejected-transient,
+// local-limit-exceeded. Each decision is an EVTAccessGranted or
+// EVTAccessRefused event, whose AccessDecision says why for an audit trail.
+// ReadAccessPolicy reads a policy written in JSON. The associations an SCP
+// opens for a request (C-MOVE sub-operations, storage commitment results, UPS
+// event reports) call out under the AE title the request called when it is
+// one of the SCP's own, and under AETitle otherwise.
 //
 // SCPConfig.VerifyIdentity verifies the caller's User Identity item (PS3.7
 // D.3.3.7) once Admit has admitted it: UsernamePasswordVerifier checks a user

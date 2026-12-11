@@ -121,6 +121,17 @@ func (ic *InfoCommand) Execute(args []string) error {
 		}
 	}
 
+	// A video's stream says what it holds: codec, size, rate, frames.
+	if in, err := probeVideoFile(ic.filespec); err != nil {
+		fmt.Printf("\nVideo Stream:\n")
+		fmt.Println("─────────────────────────────────────")
+		fmt.Printf("Unreadable:      %v\n", err)
+	} else if in != nil {
+		fmt.Printf("\nVideo Stream:\n")
+		fmt.Println("─────────────────────────────────────")
+		printVideoInfo(os.Stdout, in)
+	}
+
 	if ic.statistics {
 		ic.displayStatistics(elements)
 	}

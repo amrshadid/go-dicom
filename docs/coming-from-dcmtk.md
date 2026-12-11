@@ -42,15 +42,15 @@ The network commands keep dcmtk's names. Two habits change:
 | dcmtk | go-dicom |
 |---|---|
 | `echoscu host port` | `go-dicom echoscu -aec ECHOSCP host:port` |
-| `storescp -od received port` | `go-dicom storescp -port 11113 -output received` |
+| `storescp -od received port` | `go-dicom storescp -port 11113 -output received -allow 10.0.0.0/8` |
 | `storescu -aec STORESCP host port files...` | `go-dicom storescu -aec STORESCP host:port files...` |
 | `findscu -S -k QueryRetrieveLevel=STUDY -k PatientName=Smith* host port` | `go-dicom findscu -aec QRSCP -level STUDY -patient-name "Smith*" host:port` |
 | `findscu -k 0020,000D=1.2.3 -k 0008,0060` | `go-dicom findscu -level SERIES -key 0020,000D=1.2.3 -key 0008,0060 host:port` |
 | `movescu -S -aem DEST -k StudyInstanceUID=1.2.3 host port` | `go-dicom movescu -aec QRSCP -dest DEST -study 1.2.3 host:port` |
 | `getscu -S -k StudyInstanceUID=1.2.3 host port` | `go-dicom getscu -aec QRSCP -study 1.2.3 -output retrieved host:port` |
-| `dcmqrscp` with `dcmqrscp.cfg` | `go-dicom qrscp -port 11114 -output archive -move-dest DEST=host:port` | 
+| `dcmqrscp` with `dcmqrscp.cfg` | `go-dicom qrscp -port 11114 -output archive -move-dest DEST=host:port -access access.json` | 
 | `findscu -W -k "ScheduledProcedureStepSequence[0].Modality=MR" host port` | `go-dicom findscu -aec RIS -worklist -modality MR host:port` |
-| `wlmscpfs -dfp wlistdb port` (one subdirectory per AE title) | `go-dicom wlmscp -dir wlistdb/OFFIS -aet OFFIS -port 11112` (one directory) |
+| `wlmscpfs -dfp wlistdb port` (one subdirectory per AE title) | `go-dicom wlmscp -dir wlistdb/OFFIS -aet OFFIS -port 11112 -allow 10.0.0.0/8` (one directory) |
 | `dcmsend host port files...` | `go-dicom storescu -aec STORESCP host:port study/*.dcm` |
 | `+tls key cert` on any network tool | `-tls -tls-cert node.crt -tls-key node.key -tls-ca ca.crt` |
 | `+pg` / `+pm` (BCP 195 RFC 8996 / Modified) | `-tls-profile bcp195-rfc8996` / `-tls-profile modified-bcp195-rfc8996` |

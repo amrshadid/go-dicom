@@ -247,33 +247,11 @@ func (ds *Dataset) extendedOffsetTable() func(io.ReaderAt) ([]uint64, error) {
 }
 
 // encapsulatedItems finds the items of encapsulated Pixel Data left in src,
-// the Basic Offset Table first, each as the bytes that follow its 8-byte
-// header. The value is the items from the first item's tag, without the
-// Sequence Delimitation Item.
+// the Basic Offset Table first (encaps.ItemRanges).
 func encapsulatedItems(src io.ReaderAt, ref dataelem.ValueInFile) ([]encaps.Range, error) {
-	var items []encaps.Range
-	header := make([]byte, 8)
-	for at := int64(0); at+8 <= ref.Length; {
-		if _, err := src.ReadAt(header, ref.Offset+at); err != nil {
-			return nil, fmt.Errorf("redact: reading an item of the Pixel Data at offset %d: %w", ref.Offset+at, err)
-		}
-		group, element := binary.LittleEndian.Uint16(header), binary.LittleEndian.Uint16(header[2:])
-		if group != 0xFFFE || element == 0xE0DD {
-			// The delimiter, which the value does not include, or what is
-			// not an item at all.
-			if element == 0xE0DD {
-				break
-			}
-			return nil, fmt.Errorf("redact: the Pixel Data holds (%04X,%04X) where an item should be, at offset %d",
-				group, element, ref.Offset+at)
-		}
-		length := int64(binary.LittleEndian.Uint32(header[4:]))
-		if length == 0xFFFFFFFF || at+8+length > ref.Length {
-			return nil, fmt.Errorf("redact: the item of the Pixel Data at offset %d is %d bytes and runs past the value",
-				ref.Offset+at, length)
-		}
-		items = append(items, encaps.Range{Offset: ref.Offset + at + 8, Length: length})
-		at += 8 + length
+	items, err := encaps.ItemRanges(src, ref.Offset, ref.Length)
+	if err != nil {
+		return nil, fmt.Errorf("redact: %w", err)
 	}
 	return items, nil
 }

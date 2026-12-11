@@ -21,9 +21,9 @@ import (
 type StoreSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
-	allow     allowFlag
+	access    accessFlags
 	accept    acceptUnknownFlags
-	aeTitle   string
+	aeTitles  aeTitlesFlag
 	port      int
 	bind      string
 	outputDir string
@@ -35,9 +35,10 @@ func (c *StoreSCPCommand) Description() string { return "DICOM Store SCP (receiv
 func (c *StoreSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	c.allow.add(fs)
+	c.access.add(fs)
 	c.accept.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "STORESCP", "AE title")
+	c.aeTitles = newAETitles("STORESCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", ".", "Output directory for received files")
@@ -67,12 +68,15 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	cfg := network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
-		AETitle:     c.aeTitle,
+		AETitle:     c.aeTitles.primary(),
+		AETitles:    c.aeTitles.others(),
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
-		Admit:       c.allow.admission(printRefusal),
 	}
 	c.accept.apply(&cfg)
+	if err := c.access.apply(&cfg); err != nil {
+		return err
+	}
 	scp := network.NewSCP(cfg)
 
 	// Accept compressed pixel data as well as the four uncompressed syntaxes the
@@ -95,13 +99,11 @@ func (c *StoreSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Store SCP\n")
-	fmt.Printf("  AE Title: %s\n", c.aeTitle)
+	fmt.Printf("  AE Title: %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:     %d\n", c.port)
 	printBind("Address:  ", c.bind)
 	fmt.Printf("  Output:   %s\n", c.outputDir)
-	if allowed := c.allow.describe(); allowed != "" {
-		fmt.Printf("  Allow:    %s\n", allowed)
-	}
+	c.access.print(10)
 	if accepted := c.accept.describe(); accepted != "" {
 		fmt.Printf("  Accept:   %s\n", accepted)
 	}

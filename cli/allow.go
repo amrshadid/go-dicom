@@ -2,12 +2,9 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/netip"
 	"os"
 	"strings"
 
@@ -39,14 +36,14 @@ import (
 // The same entries may be read from a file, -allow-file, one to a line.
 type allowFlag struct {
 	titles   []string
-	prefixes []netip.Prefix
+	prefixes []network.AddressRange
 	pairs    []allowPair
 }
 
 // allowPair is a title admitted from an address or a range.
 type allowPair struct {
 	title  string
-	prefix netip.Prefix
+	prefix network.AddressRange
 }
 
 func (p allowPair) String() string { return p.title + "@" + p.prefix.String() }
@@ -197,13 +194,13 @@ func (a *allowFlag) Set(value string) error {
 		if entry == "" {
 			continue
 		}
-		if prefix, ok := parseAllowedAddress(entry); ok {
+		if prefix, ok := network.ParseAddressRange(entry); ok {
 			a.prefixes = append(a.prefixes, prefix)
 			continue
 		}
 		if at := strings.LastIndex(entry, "@"); at >= 0 {
 			title, tail := strings.Trim(entry[:at], " "), strings.Trim(entry[at+1:], " ")
-			if prefix, ok := parseAllowedAddress(tail); ok {
+			if prefix, ok := network.ParseAddressRange(tail); ok {
 				if title == "" {
 					return fmt.Errorf("-allow entry %q has no AE title before the @", entry)
 				}
@@ -227,25 +224,6 @@ func (a *allowFlag) Set(value string) error {
 	return nil
 }
 
-// parseAllowedAddress reads an entry as an address or a CIDR range. A single
-// address is the range of its full length.
-func parseAllowedAddress(entry string) (netip.Prefix, bool) {
-	if prefix, err := netip.ParsePrefix(entry); err == nil {
-		// 10.1.2.3/8 is the range 10.0.0.0/8, not the one host it reads as.
-		// An IPv4 range written in its IPv6-mapped form is kept as IPv4,
-		// since that is how a caller's address is compared.
-		if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
-			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
-		}
-		return prefix.Masked(), true
-	}
-	if addr, err := netip.ParseAddr(entry); err == nil && addr.Zone() == "" {
-		addr = addr.Unmap()
-		return netip.PrefixFrom(addr, addr.BitLen()), true
-	}
-	return netip.Prefix{}, false
-}
-
 // checkAllowedTitle refuses an entry that is neither an address nor an AE
 // title (PS3.5 6.2: 1 to 16 characters of the default repertoire, with no
 // control character and no backslash). Such an entry would sit in the list
@@ -255,113 +233,34 @@ func checkAllowedTitle(entry string) error {
 		// No scanner's AE title looks like this, and a mistyped address does.
 		return fmt.Errorf("-allow entry %q is not a valid IP address or CIDR range", entry)
 	}
-	if len(entry) > 16 {
-		return fmt.Errorf("-allow entry %q is not an AE title: longer than 16 characters", entry)
-	}
-	for i := 0; i < len(entry); i++ {
-		if c := entry[i]; c < 0x20 || c > 0x7E || c == '\\' {
-			return fmt.Errorf("-allow entry %q is not an AE title: it holds %q", entry, rune(c))
-		}
+	if _, ok := network.CleanAETitle(entry); !ok {
+		return fmt.Errorf("-allow entry %q is not an AE title: 1 to 16 characters of the default repertoire, "+
+			"no backslash (PS3.5 6.2)", entry)
 	}
 	return nil
 }
 
-// admission returns the function for SCPConfig.Admit, or nil when the list is
-// empty, so that a server started without -allow is what it always was. Each
-// refusal is reported to report: a command prints its own lines and not the
-// library's log (#283), so without it a refused scanner would leave no trace
-// on the server's side.
-func (a *allowFlag) admission(report func(format string, args ...any)) func(context.Context, *network.AssociationRequest) *network.AssociationRejection {
+// policy is the list as the library's access policy (network.AccessPolicy),
+// every service granted: the titles and addresses together are one rule,
+// with the rule they have always had (both kinds, when both are given), and
+// each pair is a rule of its own. Nil when the list is empty.
+func (a *allowFlag) policy() *network.AccessPolicy {
 	if len(a.titles) == 0 && len(a.prefixes) == 0 && len(a.pairs) == 0 {
 		return nil
 	}
-	titles := make(map[string]bool, len(a.titles))
-	for _, t := range a.titles {
-		titles[t] = true
+	all := []network.AccessService{network.AccessAll}
+	p := &network.AccessPolicy{}
+	if len(a.titles) > 0 || len(a.prefixes) > 0 {
+		p.Rules = append(p.Rules, network.AccessRule{
+			CallingAE: append([]string{}, a.titles...),
+			Address:   append([]network.AddressRange{}, a.prefixes...),
+			Services:  all,
+		})
 	}
-	prefixes := append([]netip.Prefix{}, a.prefixes...)
-	pairs := append([]allowPair{}, a.pairs...)
-	// Every range there is, for telling a caller from an address no entry
-	// names from one that is named for another title.
-	listed := append([]netip.Prefix{}, prefixes...)
-	pairedTitles := make(map[string]bool, len(pairs))
-	for _, p := range pairs {
-		listed = append(listed, p.prefix)
-		pairedTitles[p.title] = true
+	for _, pair := range a.pairs {
+		p.Rules = append(p.Rules, network.AccessRule{
+			CallingAE: []string{pair.title}, Address: []network.AddressRange{pair.prefix}, Services: all,
+		})
 	}
-	// The titles and addresses together are one way in, with the rule they
-	// have always had: both kinds, when both are given. Each pair is another.
-	together := len(titles) > 0 || len(prefixes) > 0
-
-	return func(_ context.Context, req *network.AssociationRequest) *network.AssociationRejection {
-		// Compared as the SCP gives it, without the spaces that are not
-		// significant, and with its case: PS3.5 does not fold AE titles.
-		if together &&
-			(len(prefixes) == 0 || addressAllowed(req.RemoteAddr, prefixes)) &&
-			(len(titles) == 0 || titles[req.CallingAE]) {
-			return nil
-		}
-		for _, p := range pairs {
-			if p.title == req.CallingAE && addressAllowed(req.RemoteAddr, []netip.Prefix{p.prefix}) {
-				return nil
-			}
-		}
-
-		noReason := &network.AssociationRejection{
-			Result: network.RJResultRejectedPermanent,
-			Source: network.RJSourceServiceUser,
-			Reason: network.RJReasonUserNoReason,
-		}
-		switch {
-		case pairedTitles[req.CallingAE]:
-			// A listed title, from an address it is not admitted from. The
-			// table has no reason for that, and not recognizing a title that
-			// is listed would be untrue.
-			report("Refused %q from %s: the address is not one %q is admitted from on -allow\n", req.CallingAE, req.RemoteAddr, req.CallingAE)
-			return noReason
-		case titles[req.CallingAE]:
-			report("Refused %q from %s: the address is not on -allow\n", req.CallingAE, req.RemoteAddr)
-			return noReason
-		case len(listed) > 0 && !addressAllowed(req.RemoteAddr, listed):
-			// The address first, so a caller from a place none is admitted
-			// learns nothing about which titles are known.
-			report("Refused %q from %s: the address is not on -allow\n", req.CallingAE, req.RemoteAddr)
-			// PS3.8 Table 9-21 has no reason for an address. Saying the
-			// calling AE title was not recognized would be untrue of a
-			// listed title calling from the wrong place.
-			return noReason
-		}
-		report("Refused %q from %s: the calling AE title is not on -allow\n", req.CallingAE, req.RemoteAddr)
-		return network.RejectCallingAE()
-	}
+	return p
 }
-
-// addressAllowed reports whether a caller's address is in one of the ranges.
-// An IPv4 caller reaching a dual-stack listener arrives as an IPv4-mapped IPv6
-// address, and is compared as the IPv4 address it is.
-func addressAllowed(remote net.Addr, prefixes []netip.Prefix) bool {
-	var addr netip.Addr
-	if tcp, ok := remote.(*net.TCPAddr); ok {
-		addr = tcp.AddrPort().Addr()
-	} else if remote != nil {
-		ap, err := netip.ParseAddrPort(remote.String())
-		if err != nil {
-			return false
-		}
-		addr = ap.Addr()
-	}
-	if !addr.IsValid() {
-		return false
-	}
-	addr = addr.Unmap().WithZone("")
-	for _, p := range prefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
-}
-
-// printRefusal is the report a command gives admission: its refusals on its
-// own output, among the lines for what it received.
-func printRefusal(format string, args ...any) { fmt.Printf(format, args...) }

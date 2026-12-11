@@ -155,6 +155,13 @@ instance's metadata.
   a request that ranks it highest; see the
   [server guide](../guides/dicomweb-server.md#json-and-xml).
 - Rendered pictures use `Dataset.RenderFrame`; see [Rendering](../guides/rendering.md).
+- A video (MPEG-2, H.264, H.265) is served whole in its own media type:
+  `video/mpeg` as stored, `video/mp4` (H.264 remuxed into MP4 when it is held
+  in a transport stream), `video/H265` as the Annex B stream. Its Pixel Data
+  bulk data, its frames asked for in that type, and its rendered form with a
+  video `Accept` are the stream; any other form of a frame is 406 naming the
+  bulk data URI. An instance asked for with no transfer syntax named is sent
+  as stored when it is a video. See [video](video.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 

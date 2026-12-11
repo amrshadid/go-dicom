@@ -258,7 +258,10 @@ type FrameForm struct {
 // not decoded here it is also dataset.ErrUndecodedSyntax to errors.Is, and
 // when storedSyntax is a video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265,
 // whose frames are one stream — it is filereader.ErrVideoFrames as well:
-// no frame of a video is served, as stored or otherwise.
+// no frame of a video is served alone. The server sends the whole stream
+// instead when the request accepts the video's own media type (video/mpeg,
+// video/mp4, video/H265); ChooseFrames chooses among the forms of a frame
+// only.
 func ChooseFrames(r *http.Request, storedSyntax string, lossy bool) (FrameForm, error) {
 	wants, accept := frameWantsOf(r)
 	form, _, err := pickForm(wants, accept, storedSyntax, lossy)
@@ -361,6 +364,11 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 	defer func() { _ = file.Close() }()
 
 	source, err := openFrames(file)
+	if errors.Is(err, filereader.ErrVideoFrames) && s.serveVideo(w, r, file, false, true, false) {
+		// The frames of a video are its one stream, sent once whatever
+		// frames are listed, when the request accepts its media type.
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return

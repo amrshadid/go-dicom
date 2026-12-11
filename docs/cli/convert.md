@@ -1,7 +1,8 @@
 # convert
 
 Writes a DICOM file in another format: DICOM JSON, DICOM XML, a flat JSON or
-CSV listing of its elements, a NIfTI-1 volume, or a PNG or JPEG picture.
+CSV listing of its elements, a NIfTI-1 volume, a PNG or JPEG picture, or the
+video stream of an MPEG-2, H.264 or HEVC file as MP4 or a bare stream.
 
 ## When to use it
 
@@ -128,6 +129,26 @@ Tag,Name,VR,Length,Value
 
 NIfTI output is a single-file NIfTI-1 image of the decoded pixels, every
 frame, with pixel spacing and position taken from the file.
+
+### A video, as MP4 or a bare stream
+
+```bash
+go-dicom convert endoscopy.dcm endoscopy.mp4
+go-dicom convert endoscopy.dcm endoscopy.265 --format h265
+```
+
+```
+Wrote endoscopy.mp4
+```
+
+The video stream (PS3.5 8.2.5 to 8.2.11) is written without being decoded.
+`mp4` is an MP4 file: one held as MP4 is written as it is, and H.264 or HEVC
+held in a transport stream or bare is put into a fragmented MP4 with every
+NAL unit unchanged. `h264` and `h265` write the Annex B stream, and `mpg`
+the MPEG-2 stream as it is held. MPEG-2 has no MP4 form here, and a format
+for another codec than the file's is refused. The stream is read where it
+lies in the file, so a long video is not held in memory. The extensions
+`.mp4`, `.mpg`, `.264` and `.265` choose the format by themselves.
 
 ### A smaller listing
 
