@@ -212,6 +212,13 @@ from the Extended Offset Table (7FE0,0001), then the Basic Offset Table, then
 the fragment count and the end-of-image markers. The `encaps` package does the
 same for fragments in memory (`encaps.FrameRanges`, `encaps.Frames`).
 
+An image this library codes again frame by frame (cleaned, redacted or
+recoded by anonymize) is written with an empty Basic Offset Table, whether
+the image is held in memory or streamed to the file: a frame's offset is not
+known before it is coded, and the two paths give the same bytes. PS3.5 A.4
+allows an empty table. Each frame is one fragment, so a reader that needs
+random access finds the frames from the fragments, as `FrameRanges` does.
+
 The frames of a video are one bitstream, not frames one after another, so
 `FrameReader` and `FrameRanges` refuse them with an error that is both
 `filereader.ErrVideoFrames` and `dataset.ErrUndecodedSyntax` to `errors.Is`.

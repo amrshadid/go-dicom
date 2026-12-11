@@ -7,11 +7,13 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/internal/draw"
+	"github.com/amrshadid/go-dicom/internal/icc"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -411,35 +413,28 @@ func (p *PresentationState) layerColors() map[string]layerColor {
 	return out
 }
 
+// srgbProfile is the built-in sRGB profile, the destination of CIELab colors.
+var srgbProfile = sync.OnceValue(func() *icc.Profile {
+	p, err := icc.Parse(icc.Builtin(icc.SRGB, false))
+	if err != nil {
+		panic("pstate: the built-in sRGB profile: " + err.Error())
+	}
+	return p
+})
+
 // cielabToRGB converts the DICOM CIELab encoding (PS3.3 C.10.7.1.1: 16-bit
-// L*, a*, b*) to sRGB under D50, as the standard describes.
+// L*, a*, b*, relative to D50) to sRGB, through PCS XYZ as an ICC color
+// management system does: the CIE formulas with their exact constants, then
+// the built-in sRGB profile, relative colorimetric.
 func cielabToRGB(v [3]uint16) color.RGBA {
-	l := float64(v[0]) * 100 / 65535
-	a := float64(v[1])*255/65535 - 128
-	b := float64(v[2])*255/65535 - 128
-	fy := (l + 16) / 116
-	fx, fz := fy+a/500, fy-b/200
-	inv := func(t float64) float64 {
-		if t*t*t > 0.008856 {
-			return t * t * t
-		}
-		return (t - 16.0/116) / 7.787
+	lab := [3]float64{
+		float64(v[0]) * 100 / 65535,
+		float64(v[1])*255/65535 - 128,
+		float64(v[2])*255/65535 - 128,
 	}
-	x, y, z := 0.9642*inv(fx), inv(fy), 0.8249*inv(fz)
-	// XYZ (D50) to linear sRGB, the Bradford-adapted matrix.
-	r := 3.1338561*x - 1.6168667*y - 0.4906146*z
-	g := -0.9787684*x + 1.9161415*y + 0.0334540*z
-	bl := 0.0719453*x - 0.2289914*y + 1.4052427*z
-	enc := func(c float64) uint8 {
-		c = math.Min(math.Max(c, 0), 1)
-		if c <= 0.0031308 {
-			c *= 12.92
-		} else {
-			c = 1.055*math.Pow(c, 1/2.4) - 0.055
-		}
-		return uint8(math.Round(c * 255))
-	}
-	return color.RGBA{enc(r), enc(g), enc(bl), 255}
+	d := srgbProfile().FromXYZ(icc.LabToXYZ(lab))
+	enc := func(c float64) uint8 { return uint8(math.Round(math.Min(math.Max(c, 0), 1) * 255)) }
+	return color.RGBA{enc(d[0]), enc(d[1]), enc(d[2]), 255}
 }
 
 // drawAnnotations draws the graphics and texts whose units are those given, in
