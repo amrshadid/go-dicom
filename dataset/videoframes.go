@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/internal/video"
+	"github.com/amrshadid/go-dicom/tag"
 	"image"
 	"image/color"
 	"image/draw"
@@ -165,8 +166,17 @@ func (ds *Dataset) decodesVideo() bool {
 	if !video.IsSyntax(syntax) {
 		return false
 	}
-	_, ok := compress.VideoDecoderFor(syntax)
-	return ok
+	if _, ok := compress.VideoDecoderFor(syntax); !ok {
+		return false
+	}
+	// Pixel Data held native under a video syntax is read as native, as
+	// pixelCompression reads it.
+	if elem, ok := ds.Get(tag.New(0x7FE0, 0x0010)); ok {
+		if value, err := extractBytesValue(elem); err == nil && !looksEncapsulated(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // renderVideo renders the frames of a video listed, in order, decoding the
