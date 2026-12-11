@@ -194,7 +194,12 @@ func TestCompressRefusesWhatItDoesNotWrite(t *testing.T) {
 		{[]string{"-syntax", "jpeg-ls-near", "-near", "2", "-quality", "90"}, "-quality is not for JPEG-LS"},
 		{[]string{"-syntax", "jpeg-lossless", "-near", "2"}, "lossless"},
 		{[]string{"-syntax", "jpeg", "-psnr", "40", "-quality", "90"}, "-ratio or -psnr is not for JPEG Baseline"},
-		{[]string{"-syntax", "1.2.840.10008.1.2.4.112"}, "does not write"},
+		{[]string{"-syntax", "1.2.840.10008.1.2.4.111"}, "does not write"},
+		{[]string{"-syntax", "jpeg-xl-lossy"}, "-distance"},
+		{[]string{"-syntax", "jxl-lossy", "-distance", "30"}, "0 to 25"},
+		{[]string{"-syntax", "jxl-lossy", "-distance", "-1"}, "0 to 25"},
+		{[]string{"-syntax", "jpeg", "-quality", "90", "-distance", "1"}, "-distance is not for JPEG Baseline"},
+		{[]string{"-syntax", "jpeg-xl", "-distance", "1"}, "lossless"},
 		{[]string{"-syntax", "1.2.840.10008.1.2"}, "not a compressed syntax"},
 		{[]string{"-syntax", "zip"}, "neither"},
 		{[]string{}, "-syntax"},
@@ -237,10 +242,11 @@ func TestCompressInPlace(t *testing.T) {
 }
 
 // TestCompressWritesEachLossySyntax: JPEG Extended, JPEG-LS Near-Lossless,
-// lossy JPEG 2000 and lossy HTJ2K write their syntax, record the loss with their method, give
+// lossy JPEG 2000, lossy HTJ2K and JPEG XL write their syntax, record the loss with their method, give
 // the instance a new UID, and decode close to the source: within -near for
-// JPEG-LS, above a PSNR for the others, within the ratio for -ratio. JPEG-LS
-// Near-Lossless at -near 0 is lossless and keeps the UID.
+// JPEG-LS, within two steps of -distance for JPEG XL (a color image), above
+// a PSNR for the others, within the ratio for -ratio. JPEG-LS Near-Lossless
+// at -near 0 and JPEG XL at -distance 0 are lossless and keep the UID.
 func TestCompressWritesEachLossySyntax(t *testing.T) {
 	in := compressFixture(t)
 	_, source := readAnonymized(t, in)
@@ -263,6 +269,8 @@ func TestCompressWritesEachLossySyntax(t *testing.T) {
 		{[]string{"-syntax", "j2k-lossy", "-ratio", "8"}, "1.2.840.10008.1.2.4.91", "ISO_15444_1", true, 255, 0, len(want) / 8},
 		{[]string{"-syntax", "htj2k-lossy", "-psnr", "40"}, "1.2.840.10008.1.2.4.203", "ISO_15444_15", true, 255, 40, 0},
 		{[]string{"-syntax", "htj2k-lossy", "-ratio", "8"}, "1.2.840.10008.1.2.4.203", "ISO_15444_15", true, 255, 0, len(want) / 8},
+		{[]string{"-syntax", "jpeg-xl-lossy", "-distance", "1"}, "1.2.840.10008.1.2.4.112", "ISO_18181_1", true, 6, 40, 0},
+		{[]string{"-syntax", "jxl-lossy", "-distance", "0"}, "1.2.840.10008.1.2.4.112", "", false, 0, 0, 0},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.dcm")

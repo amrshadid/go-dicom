@@ -38,6 +38,7 @@ type StoreSCUCommand struct {
 	near    int
 	ratio   float64
 	psnr    float64
+	dist    float64
 	chroma  string
 	// target is -syntax read, nil without it.
 	target *storeTarget
@@ -63,6 +64,7 @@ func (c *StoreSCUCommand) AddFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.near, "near", 0, "With -syntax jpeg-ls-near: the error allowed on each sample, 0 to 255 (0 is lossless)")
 	fs.Float64Var(&c.ratio, "ratio", 0, "With -syntax jpeg2000-lossy or htj2k-lossy: the compression ratio to meet, such as 10")
 	fs.Float64Var(&c.psnr, "psnr", 0, "With -syntax jpeg2000-lossy or htj2k-lossy: the PSNR to meet, in decibels, such as 45")
+	fs.Float64Var(&c.dist, "distance", 0, "With -syntax jpeg-xl-lossy: how much may be lost, 0 to 25 (below 0.5 is lossless)")
 	fs.StringVar(&c.chroma, "chroma", "", "With -syntax jpeg: 422 halves color resolution across (YBR_FULL_422); 444, the default, keeps it")
 }
 

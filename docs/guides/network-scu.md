@@ -194,10 +194,10 @@ Sending: study/ct.dcm
 `-syntax` takes the names `go-dicom compress -syntax` takes (`rle`,
 `jpeg-ls`, `jpeg2000`, `htj2k`, `jpeg-lossless`, ...), the uncompressed
 `explicit`, `implicit`, `deflated` and `big-endian`, or a UID. The lossy ones
-need `-quality`, `-near`, `-ratio` or `-psnr`; `-jpeg-quality` offers JPEG
-Baseline for 8-bit images. In Go the same choices are `NetworkConfig`'s
-`JPEGQuality`, `JPEGLSNear` and `JPEG2000Rate`: without them nothing is coded
-lossily, and the send fails with an error that matches
+need `-quality`, `-near`, `-ratio`, `-psnr` or `-distance`; `-jpeg-quality`
+offers JPEG Baseline for 8-bit images. In Go the same choices are
+`NetworkConfig`'s `JPEGQuality`, `JPEGLSNear`, `JPEG2000Rate` and
+`JPEGXLDistance`: without them nothing is coded lossily, and the send fails with an error that matches
 [`network.ErrLossyNotAllowed`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#ErrLossyNotAllowed).
 `storescu` takes files, not directories: use a shell glob (`study/*.dcm`).
 

@@ -1,7 +1,8 @@
 # compress/jpegxl
 
-A pure Go JPEG XL decoder and lossless encoder, for DICOM's JPEG XL transfer
+A pure Go JPEG XL decoder and Modular encoder, for DICOM's JPEG XL transfer
 syntaxes (1.2.840.10008.1.2.4.110, .111 and .112): Modular and VarDCT frames,
+layers and animations, every color encoding, floating point samples,
 recompressed JPEG files, bare codestreams and containers.
 
 `import "github.com/amrshadid/go-dicom/compress/jpegxl"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl)
@@ -9,20 +10,27 @@ recompressed JPEG files, bare codestreams and containers.
 ## When to use it
 
 For a JPEG XL codestream you hold yourself, to read its header, decode it to
-integer planes, or code gray or RGB samples losslessly.
+integer or floating point planes, or code gray or RGB samples losslessly or
+with a bounded loss.
 
 For DICOM pixel data, use [dataset](dataset.md) (`PixelArrayInterpreted`,
-`CompressJPEGXLLosslessInPlace`) or `compress.EncodeJPEGXLLossless`, which take
-native Pixel Data bytes.
+`CompressJPEGXLLosslessInPlace`, `CompressJPEGXLInPlace`) or
+`compress.EncodeJPEGXLLossless` and `compress.EncodeJPEGXL`, which take native
+Pixel Data bytes.
 
 ## Key types and functions
 
 | Name | What it is for |
 |---|---|
-| [`DecodeConfig`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeConfig), [`Config`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Config) | The header alone: size, bit depth, channels, XYB, alpha. |
-| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Decode), [`DecodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeContext) | Decode to an `Image`; under a context, looked at before each frame, group and inverse transform. |
+| [`DecodeConfig`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeConfig), [`Config`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Config) | The headers alone: size, bit depth, channels, XYB, alpha, and `Features`. |
+| [`Features`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Features) | What the codestream uses: frames and animation, layers, patches, splines, noise, lossy frames, an ICC profile, the transfer function, float extra channels. |
+| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Decode), [`DecodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeContext) | Decode the first frame shown to an `Image`, as djxl does; under a context, looked at before each frame, group and inverse transform. |
+| [`DecodeWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeWith), [`DecodeOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeOptions) | Another frame of an animation (`Frame`, counted from 0). |
+| [`DecodeFloat`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeFloat), [`DecodeFloatWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeFloatWith), [`FloatImage`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#FloatImage) | Floating point planes: of an image coded as floats, bit for bit as djxl's, or of any other. |
+| [`ErrFloatSamples`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#ErrFloatSamples) | What `Decode` returns for an image coded as floats, which `DecodeFloat` decodes. |
 | [`Image`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Image) | Color planes then extra channels, `int32` samples; `Lossless` says whether they are exact. |
 | [`EncodeLossless`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLossless), [`EncodeLosslessContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLosslessContext) | A bare Modular codestream, gray or RGB, 1 to 16 bits, that decodes exactly. |
+| [`EncodeLossy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLossy), [`EncodeLossyContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLossyContext), [`LossyOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#LossyOptions), [`MaxDistance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#MaxDistance) | The same codestream with each residual quantized: a gray sample within half a step of its value, a color one within two steps. |
 | [`IsJPEGXL`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#IsJPEGXL) | Whether bytes start as a codestream or a container. |
 | [`UnsupportedError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#UnsupportedError) | A feature that is not decoded, refused by name. |
 
@@ -81,14 +89,27 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
 - Every size and count in a stream is bounded before anything is allocated
   (2^26 pixels, 2^27 samples across channels); reading past the end is an
   error.
-- `EncodeLossless` takes unsigned samples. Signed DICOM samples are coded as
-  their bit pattern, with Pixel Representation saying so.
+- `EncodeLossless` and `EncodeLossy` take unsigned samples. Signed DICOM
+  samples are coded as their bit pattern, with Pixel Representation saying so,
+  and only losslessly: an error on the bit pattern would wrap the top of the
+  range to the bottom.
+- `LossyOptions.Distance` is named after cjxl's option but is not its
+  perceptual distance, nor on its scale. It sets a quantization step, 3 at
+  distance 1 for 8 bits and scaled with the bit depth. On test images,
+  distance 4 here is about cjxl's `-m 1 -d 1` in PSNR and size; at equal PSNR
+  the codestreams are 1.02 to 1.3 times cjxl's. The coder is near-lossless
+  DPCM in the Modular frame (the leaf multiplier of the MA tree), not the
+  Squeeze transform or VarDCT cjxl uses.
+- Layered frames, patches and the color transforms are checked against djxl
+  on images cjxl wrote: exact for lossless frames, within one level for lossy
+  ones. The alpha-weighted patch modes follow libjxl's blending code, with no
+  sample from cjxl to check them against.
 
 > [!NOTE]
-> Not decoded, and refused with an `*UnsupportedError`: splines, animation and
-> layers (cropped or blended frames), floating point samples, the
-> alpha-weighted patch modes, the HLG transfer function, and XYB images with an
-> ICC profile or primaries other than sRGB's. Through the data set these are
+> Not decoded, and refused with an `*UnsupportedError`: splines, chroma
+> subsampling in a Modular frame, a gray XYB image with a white point other
+> than D65, and an ICC profile built on lookup tables. Through the data set
+> these, and floating point samples (which Pixel Data cannot hold), are
 > `dataset.ErrUndecodedSyntax`.
 
 ## See also

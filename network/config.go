@@ -101,6 +101,15 @@ type NetworkConfig struct {
 	// refuses, and the send fails.
 	JPEG2000Rate compress.JPEG2000Rate
 
+	// JPEGXLDistance is the distance, 0 to 25, for an image sent as JPEG XL
+	// (1.2.840.10008.1.2.4.112) when that is the only syntax the peer
+	// accepts for it, which sets a quantization step
+	// (dataset.Dataset.CompressJPEGXLInPlace). Zero, the
+	// default, codes the image losslessly under that syntax, which it
+	// allows, so nothing is lost unasked. A signed image is sent only
+	// losslessly.
+	JPEGXLDistance float64
+
 	// MaxDataSetSize bounds the data set of one message, which is held in
 	// memory whole while it arrives. A peer sending more is aborted. Zero is
 	// no limit. A C-STORE given to a CStoreStreamer is not held whole; the

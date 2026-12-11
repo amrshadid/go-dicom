@@ -38,6 +38,10 @@ const (
 	// EncoderParamJPEG2000Rate is the compression ratio or the PSNR lossy
 	// JPEG 2000 is to meet, one of them; lossy HTJ2K takes it too.
 	EncoderParamJPEG2000Rate
+	// EncoderParamJPEGXLDistance is the distance of JPEG XL
+	// (1.2.840.10008.1.2.4.112), 0 to jpegxl.MaxDistance, which sets the
+	// quantization step (CompressJPEGXLInPlace). Below 0.5 nothing is lost.
+	EncoderParamJPEGXLDistance
 )
 
 // EncoderParams holds what a lossy coder is asked with. A coder reads only
@@ -54,6 +58,9 @@ type EncoderParams struct {
 	JPEGLSNear int
 	// JPEG2000Rate is for lossy JPEG 2000 and lossy HTJ2K.
 	JPEG2000Rate compress.JPEG2000Rate
+	// JPEGXLDistance is for JPEG XL (1.2.840.10008.1.2.4.112). At 0 the
+	// syntax is coded losslessly, which it includes.
+	JPEGXLDistance float64
 	// AllowFurtherLoss lets a lossy coder code pixel data that has been
 	// through a lossy coding already, which EncodeInPlace otherwise refuses
 	// with ErrLossyNotAllowed. Set it only when the second loss is meant:
@@ -133,11 +140,14 @@ func (e PixelEncoder) EncodeInPlaceContext(ctx context.Context, ds *Dataset, par
 }
 
 // Loses reports whether coding with params loses anything: every lossy
-// coder does, but JPEG-LS Near-Lossless with NEAR 0 is lossless, a coding
-// the syntax includes.
+// coder does, but JPEG-LS Near-Lossless with NEAR 0 and JPEG XL at a
+// distance below 0.5 are lossless, a coding the syntax includes.
 func (e PixelEncoder) Loses(params EncoderParams) bool {
-	if e.Param == EncoderParamJPEGLSNear {
+	switch e.Param {
+	case EncoderParamJPEGLSNear:
 		return params.JPEGLSNear > 0
+	case EncoderParamJPEGXLDistance:
+		return jpegXLLoses(params.JPEGXLDistance)
 	}
 	return e.Lossy
 }
@@ -200,6 +210,10 @@ func init() {
 			}},
 		{compress.JPEGXLLossless, "JPEG XL Lossless", false, EncoderParamNone,
 			func(ctx context.Context, ds *Dataset, _ EncoderParams) error { return ds.compressJPEGXLLossless(ctx) }},
+		{compress.JPEGXL, "JPEG XL", true, EncoderParamJPEGXLDistance,
+			func(ctx context.Context, ds *Dataset, p EncoderParams) error {
+				return ds.compressJPEGXL(ctx, compress.JPEGXL, "JPEG XL", p.JPEGXLDistance, p.AllowFurtherLoss)
+			}},
 		{compress.JPEGBaseline, "JPEG Baseline", true, EncoderParamJPEGQuality,
 			func(ctx context.Context, ds *Dataset, p EncoderParams) error {
 				return ds.compressJPEGBaseline(ctx, p.JPEGQuality, p.JPEGChroma422, p.AllowFurtherLoss)

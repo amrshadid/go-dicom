@@ -16,7 +16,7 @@ import (
 // image needs 8192") that named neither the syntax nor the reason.
 // High-Throughput JPEG 2000, JPEG XL and JPEG 2000 Part 2 were refused the
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
-// (whose frames in the HLG transfer function are still refused) and
+// (whose frames of floating point samples are still refused) and
 // compress_jpeg2000_part2_test.go. The video syntaxes are what is left.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and

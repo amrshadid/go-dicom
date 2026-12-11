@@ -69,7 +69,7 @@ func TestEveryPixelEncoderStopsWhenCanceled(t *testing.T) {
 		t.Skip("codes a frame with every coder")
 	}
 	params := dataset.EncoderParams{JPEGQuality: 90, JPEGLSNear: 2,
-		JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}}
+		JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}, JPEGXLDistance: 1}
 	for _, encoder := range dataset.PixelEncoders() {
 		t.Run(encoder.Name, func(t *testing.T) {
 			eight := encoder.UID == compress.JPEGBaseline
@@ -80,7 +80,7 @@ func TestEveryPixelEncoderStopsWhenCanceled(t *testing.T) {
 			// under the megabyte RLE looks at.
 			units := int64(32)
 			switch encoder.UID {
-			case compress.JPEGXLLossless, compress.RLELossless:
+			case compress.JPEGXLLossless, compress.JPEGXL, compress.RLELossless:
 				units = 2
 			case compress.DeflatedImageFrameCompression:
 				units = 8

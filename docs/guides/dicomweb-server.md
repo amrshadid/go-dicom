@@ -71,7 +71,7 @@ A client with the token stored and searched. A client without it got
 |---|---|
 | `WithMaxStoreBytes(n)` | Bounds the body of one STOW request. Past it the server answers 413. Default 4 GiB (`DefaultMaxStoreBytes`). |
 | `WithMaxHeaderBytes(n)` | Bounds what is held of a part streamed to a `StreamBackend` before its SOP Instance UID, study and series have been read. A part whose identifying attributes lie past it is refused, unlisted. Default 64 MiB (`DefaultMaxHeaderBytes`). |
-| `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1. |
+| `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1, JPEG XL (`image/jxl` with 1.2.840.10008.1.2.4.112) at distance 1. |
 
 A backend that is also a `StreamBackend` (`*dcmstore.Store` is) is given
 each stored instance as its bytes arrive: the server reads a part as far as
