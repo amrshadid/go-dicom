@@ -375,6 +375,29 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   does the same for a caller that answers with `ParseRender`. An overlay
   whose data cannot be read with the instance's attributes (malformed, or
   longer than 1 MiB) is left out rather than failing the picture.
+
+  Why they are on by default. PS3.18 (2026e) does not name overlays among
+  the rendered parameters. Its §8.3.5.1 says: "The set of transformations
+  specified by the parameters in this section shall be applied to the images
+  as if the parameters were a Presentation State", and "Presentation State
+  transformations are applied using the appropriate rendering pipeline
+  specified in Section N.2 "Pixel Transformation Sequence" in PS3.4". PS3.4
+  N.2 says: "The Referenced Image Storage SOP Instance may also contain
+  bit-mapped overlays. The Softcopy Presentation State Storage SOP Classes
+  specify a mechanism for turning these on or off (i.e., displaying them or
+  not)." A real presentation state must decide for each overlay of the image
+  (PS3.3 C.11.7, Overlay Activation Layer (60xx,1001), Type 2C, "Required if
+  Group 60xx is present in the referenced image(s)"), so the pipeline has no
+  default for a request without one. The standard does not settle it.
+
+  They are drawn because an overlay plane is content the modality or a
+  reader put there on purpose: annotations, regions of interest, marks. A
+  picture without them can show less than the image holds. dcm4chee-arc
+  draws them too: its WADO-RS and WADO-URI rendering uses dcm4che's
+  `DicomImageReadParam`, whose `overlayActivationMask` defaults to `0xf`
+  (groups 6000 to 6006) in white (`overlayGrayscaleValue` `0xffff`), and
+  neither path changes it. Orthanc's behaviour was not confirmed.
+  `WithRenderedOverlays(false)` gives the other choice.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not
