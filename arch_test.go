@@ -72,7 +72,7 @@ var layers = map[string]float64{
 	// L0 foundation.
 	"tag": l0, "uid": l0, "codes": l0, "config": l0, "filebase": l0,
 	"sequence": l0, "charset": l0, "values": l0, "valuerep": l0,
-	"errors": l0, "multival": l0, "jsonrep": l0, "overlays": l0,
+	"errors": l0, "multival": l0, "jsonrep": l0,
 	"internal/vr": l0, "internal/atomicfile": l0, "internal/cms": l0,
 	"internal/ctxcheck": l0, "internal/inflate": l0, "internal/original": l0,
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
@@ -108,6 +108,9 @@ var layers = map[string]float64{
 	"encapdoc": l4, "matching": l4, "multiframe": l4, "pmap": l4,
 	"pstate": l4, "registration": l4, "rtstruct": l4, "seg": l4,
 	"sr": l4, "sr/tid1500": l4, "tractography": l4, "util": l4,
+	// overlays builds its groups from a data set (overlays.FromDataset), so
+	// it sits above the model; nothing imports it (rule 8).
+	"overlays": l4,
 	"validate": l4, "volume": l4, "internal/planemap": l4,
 	"internal/heldvalue": l4, "internal/testseries": l4,
 	// video is the public face of internal/video (stream facts, remuxing)
