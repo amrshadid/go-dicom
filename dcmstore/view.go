@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,7 +223,7 @@ func removeKey(keys []viewKey, key viewKey) []viewKey {
 // attribute "shall not be included" (C.4.1.1.3.1); one included anyway is not
 // a key and does not change the answer. A value other than CLASSIC or
 // ENHANCED is A900.
-func requestView(agreed bool, identifier *dataset.Dataset) (multiframe.View, error) {
+func requestView(ctx context.Context, agreed bool, identifier *dataset.Dataset) (multiframe.View, error) {
 	if identifier == nil {
 		return multiframe.DefaultView, nil
 	}
@@ -231,7 +232,7 @@ func requestView(agreed bool, identifier *dataset.Dataset) (multiframe.View, err
 		return multiframe.DefaultView, nil
 	}
 	if !agreed {
-		storeLogger.Debug("dcmstore: Query/Retrieve View %q on an association that did not agree Enhanced "+
+		logf(ctx, slog.LevelDebug, "dcmstore: Query/Retrieve View %q on an association that did not agree Enhanced "+
 			"Multi-Frame Image Conversion; answered in the default view", value)
 		return multiframe.DefaultView, nil
 	}
@@ -298,7 +299,7 @@ func (s *Store) population(ctx context.Context, view multiframe.View, identifier
 		toRead += len(patients[p])
 	}
 	if limits.Instances >= 0 && toRead > limits.Instances {
-		storeLogger.Warn("dcmstore: a request in the %s view would read %d instances, more than the %d allowed; refused",
+		logf(ctx, slog.LevelWarn, "dcmstore: a request in the %s view would read %d instances, more than the %d allowed; refused",
 			view, toRead, limits.Instances)
 		return nil, &network.StatusError{Status: refused, Comment: viewRefusal}
 	}
@@ -319,7 +320,7 @@ func (s *Store) population(ctx context.Context, view multiframe.View, identifier
 			var err error
 			if v, err = s.patientView(ctx, view, members, budget); err != nil {
 				if errors.Is(err, errViewBudget) {
-					storeLogger.Warn("dcmstore: a request in the %s view would read more than %d bytes of headers; refused",
+					logf(ctx, slog.LevelWarn, "dcmstore: a request in the %s view would read more than %d bytes of headers; refused",
 						view, limits.CacheBytes)
 					return nil, &network.StatusError{Status: refused, Comment: viewRefusal}
 				}
@@ -406,7 +407,7 @@ func (s *Store) patientView(ctx context.Context, view multiframe.View, members [
 		}
 		if err != nil {
 			// Unreadable, it is in the view as the index has it.
-			storeLogger.Warn("dcmstore: %s could not be read for the %s view: %v", inst.SOPInstanceUID, view, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: %s could not be read for the %s view: %v", inst.SOPInstanceUID, view, err)
 			continue
 		}
 		index[inst.SOPInstanceUID] = len(v.members)
@@ -424,7 +425,7 @@ func (s *Store) patientView(ctx context.Context, view multiframe.View, members [
 		return nil, fmt.Errorf("dcmstore: the %s view of a patient: %w", view, err)
 	}
 	for _, u := range result.Unconverted {
-		storeLogger.Warn("dcmstore: in the %s view, %v as received: %v", view, u.SOPInstanceUIDs, u.Reason)
+		logf(ctx, slog.LevelWarn, "dcmstore: in the %s view, %v as received: %v", view, u.SOPInstanceUIDs, u.Reason)
 	}
 	madeBy := map[string]*madeInstance{}
 	replaced := map[string]bool{}

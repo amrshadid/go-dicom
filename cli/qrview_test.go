@@ -27,6 +27,7 @@ func viewArchive(t *testing.T, agree bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, ds := range testseries.Build(t, testseries.Spec{Modality: "CT", UIDBase: qrViewBase, Rows: 4, Columns: 4,
 		Slices: 3, PixelSpacing: 0.5, Gap: 2}) {
 		if _, err := store.Store(context.Background(), ds); err != nil {

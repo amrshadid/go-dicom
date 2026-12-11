@@ -132,6 +132,7 @@
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	defer store.Close()
 //	http.Handle("/dicom-web/", http.StripPrefix("/dicom-web", dicomweb.NewServer(store)))
 //
 // A search names the attributes to match by keyword or by tag, as

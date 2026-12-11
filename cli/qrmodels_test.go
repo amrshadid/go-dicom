@@ -24,6 +24,7 @@ func modelArchive(t *testing.T, moves map[string]string) (*dcmstore.Store, strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	put := func(elements ...*dataelem.DataElement) {
 		ds := dataset.NewDataset()
 		for _, e := range elements {

@@ -32,6 +32,7 @@ store, err := dcmstore.Open(dir)
 if err != nil {
 	return err
 }
+defer store.Close()
 mux := http.NewServeMux()
 mux.Handle("/dicom-web/", http.StripPrefix("/dicom-web",
 	requireToken("s3cret", dicomweb.NewServer(store, dicomweb.WithMaxStoreBytes(1<<30)))))

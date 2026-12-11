@@ -70,6 +70,7 @@ func TestEventLogLinesAreWhatTheSchemaSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	// The server logs to its own writer, as a storescp or qrscp with -events does.
 	var serverLog syncBuffer
 	serverEvents := network.NewEventManager()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -68,21 +69,21 @@ func (h *Handler) HandleCStoreStream(ctx context.Context, req *network.CStoreReq
 		// response follows whatever is returned.
 		return nil, err
 	case errors.Is(err, network.ErrInvalidSOPInstanceUID):
-		storeLogger.Error("dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
+		logf(ctx, slog.LevelError, "dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
 		response.Status = network.StatusInvalidObjectInstance
 		return response, nil
 	case errors.Is(err, errDataSetMismatch):
-		storeLogger.Error("dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
+		logf(ctx, slog.LevelError, "dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
 		response.Status = network.StatusDataSetNotMatch
 		return response, nil
 	default:
-		storeLogger.Error("dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
+		logf(ctx, slog.LevelError, "dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
 		response.Status = network.StatusUnableToProcess
 		return response, nil
 	}
 	if h.OnStored != nil {
 		if err := h.OnStored(ctx, inst); err != nil {
-			storeLogger.Warn("dcmstore: the OnStored callback for %s failed: %v", inst.SOPInstanceUID, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: the OnStored callback for %s failed: %v", inst.SOPInstanceUID, err)
 		}
 	}
 	return response, nil
@@ -98,7 +99,7 @@ func (s *Store) storeStream(ctx context.Context, req *network.CStoreRequest, syn
 		_, err := network.WriteCStoreFile(ctx, file, req, syntax, data)
 		return err
 	}, func(file *os.File) (spooled, error) {
-		ds, err := s.receivedIdentity(file, req, syntax)
+		ds, err := s.receivedIdentity(ctx, file, req, syntax)
 		return spooled{class: req.AffectedSOPClass, instance: req.AffectedSOPInstance, syntax: syntax, ds: ds}, err
 	})
 }
@@ -165,7 +166,7 @@ func (s *Store) spoolInstance(ctx context.Context, write func(*os.File) error,
 	if err := spool.Sync(); err != nil {
 		return nil, fmt.Errorf("syncing %q: %w", spool.Name(), err)
 	}
-	inst, err := s.put(got.class, got.instance, got.syntax, got.ds, func(path string) error {
+	inst, err := s.put(ctx, got.class, got.instance, got.syntax, got.ds, func(path string) error {
 		if err := spool.RenameOnto(path); err != nil {
 			return fmt.Errorf("moving %q into place: %w", path, err)
 		}
@@ -182,7 +183,7 @@ func (s *Store) spoolInstance(ctx context.Context, write func(*os.File) error,
 // syntax the library knows, is errDataSetMismatch. One the library could not
 // read, or read in a private syntax as another instance, is indexed by the
 // command's UIDs alone.
-func (s *Store) receivedIdentity(file *os.File, req *network.CStoreRequest, syntax string) (*dataset.Dataset, error) {
+func (s *Store) receivedIdentity(ctx context.Context, file *os.File, req *network.CStoreRequest, syntax string) (*dataset.Dataset, error) {
 	header, err := readHeader(file)
 	var ds *dataset.Dataset
 	if err == nil {
@@ -197,15 +198,15 @@ func (s *Store) receivedIdentity(file *os.File, req *network.CStoreRequest, synt
 		return nil, fmt.Errorf("%w: it holds %s of %s and the command names %s of %s", errDataSetMismatch,
 			instance, class, req.AffectedSOPInstance, req.AffectedSOPClass)
 	case err != nil:
-		storeLogger.Warn("dcmstore: %s could not be read (%v); kept as received, indexed by its command",
+		logf(ctx, slog.LevelWarn, "dcmstore: %s could not be read (%v); kept as received, indexed by its command",
 			req.AffectedSOPInstance, err)
 		ds = commandIdentity(dataset.NewDataset(), req)
 	case disagrees:
-		storeLogger.Warn("dcmstore: %s in %s, which this library does not know, read as %s; kept as received, indexed by its command",
+		logf(ctx, slog.LevelWarn, "dcmstore: %s in %s, which this library does not know, read as %s; kept as received, indexed by its command",
 			req.AffectedSOPInstance, syntax, instance)
 		ds = commandIdentity(dataset.NewDataset(), req)
 	case instance == "":
-		storeLogger.Warn("dcmstore: %s has no SOP Instance UID of its own; kept as received, indexed by its command",
+		logf(ctx, slog.LevelWarn, "dcmstore: %s has no SOP Instance UID of its own; kept as received, indexed by its command",
 			req.AffectedSOPInstance)
 		ds = commandIdentity(ds, req)
 	}
@@ -367,7 +368,7 @@ func (h *Handler) sendStored(ctx context.Context, sopClass string, query *datase
 	for _, inst := range set.instances {
 		syntax, err := h.syntaxIn(set, inst)
 		if err != nil {
-			storeLogger.Warn("dcmstore: %s in a retrieval: %v", inst.SOPInstanceUID, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: %s in a retrieval: %v", inst.SOPInstanceUID, err)
 		}
 		inst := inst
 		if m, ok := set.madeIn(inst); ok {

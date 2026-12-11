@@ -3,6 +3,7 @@ package dcmstore
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -11,13 +12,6 @@ import (
 	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
 )
-
-// storeLogger is where this package reports.
-//
-// It writes through network.DefaultLogger, and so through config.Logger, so that
-// one config.SetLogger controls this package along with the rest of the library
-// rather than this being another thing to silence separately.
-var storeLogger = network.DefaultLogger
 
 // QueryNegotiation returns what a Store's matching does of the C-FIND behaviors
 // SOP Class Extended Negotiation names (PS3.4 C.5.1.1.1), for an SCP to agree
@@ -55,6 +49,7 @@ func RetrieveNegotiation() network.RetrieveExtendedNegotiation {
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	defer store.Close()
 //
 //	scp := network.NewSCP(network.SCPConfig{AETitle: "ARCHIVE", Port: 11112})
 //	scp.SetHandler(dcmstore.NewHandler(store))
@@ -114,7 +109,7 @@ func (h *Handler) HandleCStore(ctx context.Context, req *network.CStoreRequest) 
 	}
 
 	if req.DataSet == nil {
-		storeLogger.Warn("dcmstore: a C-STORE for %s carried no data set", req.AffectedSOPInstance)
+		logf(ctx, slog.LevelWarn, "dcmstore: a C-STORE for %s carried no data set", req.AffectedSOPInstance)
 		response.Status = network.StatusUnableToProcess
 		return response, nil
 	}
@@ -124,14 +119,14 @@ func (h *Handler) HandleCStore(ctx context.Context, req *network.CStoreRequest) 
 		// Refusing with a status rather than returning an error: an error aborts
 		// the association, and one instance this store will not take is not a
 		// reason to discard the rest of what the peer is sending.
-		storeLogger.Error("dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
+		logf(ctx, slog.LevelError, "dcmstore: refused %s: %v", req.AffectedSOPInstance, err)
 		response.Status = network.StatusUnableToProcess
 		return response, nil
 	}
 
 	if h.OnStored != nil {
 		if err := h.OnStored(ctx, inst); err != nil {
-			storeLogger.Warn("dcmstore: the OnStored callback for %s failed: %v",
+			logf(ctx, slog.LevelWarn, "dcmstore: the OnStored callback for %s failed: %v",
 				inst.SOPInstanceUID, err)
 		}
 	}
@@ -214,13 +209,13 @@ func (h *Handler) HandleCFind(ctx context.Context, req *network.CFindRequest) ([
 		}
 		return responses, nil
 	}
-	opts, err := findOptions(req)
+	opts, err := findOptions(ctx, req)
 	var matches []*dataset.Dataset
 	if err == nil {
 		matches, err = h.store.QueryWith(ctx, req.DataSet, opts)
 	}
 	if err != nil {
-		storeLogger.Warn("dcmstore: a C-FIND could not be answered: %v", err)
+		logf(ctx, slog.LevelWarn, "dcmstore: a C-FIND could not be answered: %v", err)
 		if outOfResources(err) {
 			return nil, err
 		}
@@ -275,7 +270,7 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 	if storage, ok := network.NonPatientStorageSOPClasses(req.AffectedSOPClass); ok {
 		return h.findNonPatient(ctx, req.DataSet, storage, send)
 	}
-	opts, err := findOptions(req)
+	opts, err := findOptions(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -293,23 +288,23 @@ func (h *Handler) StreamCFind(ctx context.Context, req *network.CFindRequest,
 
 // findOptions are the options of a C-FIND: the model of its SOP class, what
 // its association agreed, and the view its identifier names.
-func findOptions(req *network.CFindRequest) (QueryOptions, error) {
+func findOptions(ctx context.Context, req *network.CFindRequest) (QueryOptions, error) {
 	model, _ := matching.ModelOf(req.AffectedSOPClass)
 	negotiated := network.DecodeQueryExtendedNegotiation(req.ExtendedNegotiation)
-	view, err := requestView(negotiated.EnhancedConversion, req.DataSet)
+	view, err := requestView(ctx, negotiated.EnhancedConversion, req.DataSet)
 	return QueryOptions{Model: model, Negotiated: negotiated, View: view}, err
 }
 
 // retrieveView is the view a C-MOVE or C-GET names.
-func retrieveView(extended []byte, identifier *dataset.Dataset) (multiframe.View, error) {
-	return requestView(network.DecodeRetrieveExtendedNegotiation(extended).EnhancedConversion, identifier)
+func retrieveView(ctx context.Context, extended []byte, identifier *dataset.Dataset) (multiframe.View, error) {
+	return requestView(ctx, network.DecodeRetrieveExtendedNegotiation(extended).EnhancedConversion, identifier)
 }
 
 // HandleCGet resolves a retrieval to the instances to send back.
 func (h *Handler) HandleCGet(ctx context.Context, req *network.CGetRequest) (*network.CGetResponse, error) {
 	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
-		storeLogger.Warn("dcmstore: a C-GET could not be answered: %v", err)
+		logf(ctx, slog.LevelWarn, "dcmstore: a C-GET could not be answered: %v", err)
 		if outOfResources(err) {
 			return nil, err
 		}
@@ -350,7 +345,7 @@ func (h *Handler) StreamCGet(ctx context.Context, req *network.CGetRequest,
 func (h *Handler) HandleCMove(ctx context.Context, req *network.CMoveRequest) (*network.CMoveResponse, error) {
 	instances, err := h.loadMatching(ctx, req.AffectedSOPClass, req.DataSet, req.ExtendedNegotiation)
 	if err != nil {
-		storeLogger.Warn("dcmstore: a C-MOVE could not be answered: %v", err)
+		logf(ctx, slog.LevelWarn, "dcmstore: a C-MOVE could not be answered: %v", err)
 		if outOfResources(err) {
 			return nil, err
 		}
@@ -428,7 +423,7 @@ func (h *Handler) loadMatching(ctx context.Context, sopClass string, query *data
 			// One unreadable instance does not fail the retrieval. The sub-operation
 			// counts report it as a failure, which is what the requestor needs to
 			// know; refusing the whole retrieval would withhold the rest.
-			storeLogger.Warn("dcmstore: skipping %s in a retrieval: %v", inst.SOPInstanceUID, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: skipping %s in a retrieval: %v", inst.SOPInstanceUID, err)
 			continue
 		}
 		instances = append(instances, ds)
@@ -452,7 +447,7 @@ func (h *Handler) streamInstances(ctx context.Context, sopClass string, query *d
 
 		ds, err := h.load(ctx, set, inst)
 		if err != nil {
-			storeLogger.Warn("dcmstore: skipping %s in a retrieval: %v", inst.SOPInstanceUID, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: skipping %s in a retrieval: %v", inst.SOPInstanceUID, err)
 			continue
 		}
 

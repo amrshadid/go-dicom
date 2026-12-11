@@ -20,15 +20,33 @@ import (
 // look at the files themselves, and stop a store between its steps the way
 // a crash would, by doing the first steps and not the rest.
 
-// reopen opens the store at dir again, as a restart would.
+// reopen opens the store at dir again, as a restart would. The Store it
+// opened at dir before, if any, is closed first: one Store at a time holds
+// a directory, and a restart is a process that has let go of it. Close
+// writes nothing, so what the earlier Store left is what a crash leaves.
 func reopen(t *testing.T, dir string) *Store {
 	t.Helper()
+	reopened.Lock()
+	if previous := reopened.stores[dir]; previous != nil {
+		_ = previous.Close()
+	}
+	reopened.Unlock()
 	store, err := Open(dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	reopened.Lock()
+	reopened.stores[dir] = store
+	reopened.Unlock()
+	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
+
+// reopened is the last Store reopen opened at each directory.
+var reopened = struct {
+	sync.Mutex
+	stores map[string]*Store
+}{stores: map[string]*Store{}}
 
 // storeN stores generated instances from to to, not including to.
 func storeN(t *testing.T, store *Store, from, to int) {
@@ -287,6 +305,7 @@ func TestAStoreKilledMidwayLosesNothingAcknowledged(t *testing.T) {
 			fmt.Println("open:", err)
 			os.Exit(1)
 		}
+		t.Cleanup(func() { _ = store.Close() })
 		for n := 0; ; n++ {
 			if _, err := store.Store(context.Background(), generated(n)); err != nil {
 				fmt.Println("store:", err)

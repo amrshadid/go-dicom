@@ -15,6 +15,7 @@
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	defer store.Close()
 //
 //	scp := network.NewSCP(network.SCPConfig{AETitle: "ARCHIVE", Port: 11112})
 //	scp.SetHandler(dcmstore.NewHandler(store))
@@ -185,6 +186,34 @@
 // (network.WithoutBulkData), in their own transfer syntax, or Explicit VR
 // Little Endian when that one encapsulated the pixel data they no longer
 // have. What these two make is made when it is about to be sent.
+//
+// # One Store to a directory
+//
+// [Open] takes a lock on the directory (a .lock file in it, locked with
+// flock on Unix and LockFileEx on Windows) and a second Open, in this process
+// or another, fails with a [*LockedError] matching [ErrLocked] until the first
+// Store is closed or its process ends. [Store.Close] releases it; a closed
+// Store refuses changes with [ErrClosed]. Where the platform has no file lock
+// (js, wasip1, plan9) nothing is locked. Each file renamed into place is
+// followed by a sync of its directory, so the rename outlives a crash; on
+// Windows, which cannot sync a directory, the rename is left to the file
+// system.
+//
+// # Memory
+//
+// The index is in memory: one entry per instance, read at Open and kept until
+// Close. A query matches against it and holds its answer whole, one data set
+// per matching patient, study, series or instance; [QueryOptions.Limit] bounds
+// the answer, and a DICOMweb server bounds its searches the same way
+// (dicomweb.WithMaxSearchResults).
+//
+// # Logging
+//
+// What the store reports goes to the logger its context carries
+// ([github.com/amrshadid/go-dicom/config.LoggerFromContext]): a network server
+// and a DICOMweb server hand their handlers a context carrying their own
+// logger, so a store's lines go where its server's do. Calls given a context
+// with no logger write to config.Logger.
 //
 // # What this is not
 //

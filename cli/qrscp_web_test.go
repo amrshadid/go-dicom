@@ -104,6 +104,7 @@ func webStoreIn(t *testing.T, dir string) *dcmstore.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ds := dataset.NewDataset()
 	for _, e := range []struct {
 		tag   tag.Tag
