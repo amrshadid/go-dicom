@@ -26,6 +26,10 @@ type Picture struct {
 	// Order is the picture's place in output order within its Sequence:
 	// PicOrderCnt for H.264 and H.265, the output position for MPEG-2.
 	Order int64
+	// TopOrder and BottomOrder are an H.264 picture's TopFieldOrderCnt
+	// and BottomFieldOrderCnt (8.2.1), which inter prediction measures
+	// distances with; a field has only its own.
+	TopOrder, BottomOrder int64
 	// Sequence counts the points at which output order starts again: an
 	// IDR picture or memory_management_control_operation 5 in H.264, an
 	// IRAP picture with NoRaslOutputFlag in H.265.
@@ -39,6 +43,11 @@ type Picture struct {
 	// picture of a CRA that begins the stream, or one with pic_output_flag
 	// 0 (H.265 8.1.3, C.5.2).
 	NoOutput bool
+	// Skipped is set for an H.265 picture a decoder does not decode at
+	// all: one before the first IRAP picture, or a RASL picture of an IRAP
+	// picture with NoRaslOutputFlag (8.1.3). Such a picture is NoOutput
+	// too.
+	Skipped bool
 	// Frame is the index, in Stream.Frames, of the frame this picture is
 	// all or half of, or -1 when it is not output.
 	Frame int
@@ -389,8 +398,10 @@ func (a *avcAssembler) begin(h *avcSliceHeader) {
 		a.seq++
 		temp := p.Order
 		top -= temp
+		bottom -= temp
 		p.Order -= temp
 	}
+	p.TopOrder, p.BottomOrder = top, bottom
 	p.Sequence = a.seq
 	if h.nalRefIDC != 0 {
 		a.prevRefHadMMCO5 = h.mmco5
@@ -584,7 +595,7 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 	if a.seq < 0 {
 		// Pictures before the first IRAP cannot be decoded (8.1.3) and
 		// are not output.
-		p.NoOutput, decoded = true, false
+		p.NoOutput, p.Skipped, decoded = true, true, false
 		a.seq = 0
 	}
 	rasl := h.NALType == hevcRASLN || h.NALType == hevcRASLR
@@ -594,7 +605,7 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 		a.prevTid0 = poc
 	}
 	if rasl && a.craStarts {
-		p.NoOutput, decoded = true, false
+		p.NoOutput, p.Skipped, decoded = true, true, false
 	}
 	if !h.PicOutput {
 		p.NoOutput = true

@@ -4,14 +4,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/amrshadid/go-dicom/internal/refpic"
 	"github.com/amrshadid/go-dicom/internal/video"
 )
 
-// sliceDecoder decodes the slice data of I slices (H.264 7.3.4) and
-// reconstructs each macroblock.
+// sliceDecoder decodes the slice data of I, P and B slices (H.264 7.3.4)
+// and reconstructs each macroblock.
 type sliceDecoder struct {
 	p     *picture
 	h     *video.AVCSlice
+	sp    *sliceParams
 	r     reader
 	c     cabac
 	isCAB bool
@@ -21,6 +23,7 @@ type sliceDecoder struct {
 	// nonzero mb_qp_delta, for its CABAC context.
 	prevQPDelta bool
 	field       bool // the current macroblock is a field macroblock
+	intra       bool // the current macroblock is intra coded
 	scan4       *[16]uint8
 	scan8       *[64]uint8
 	sc          *scales
@@ -35,21 +38,33 @@ type sliceDecoder struct {
 	// coded marks the blocks of coef/coef8 and ac that hold levels.
 	coded   uint32
 	chromaC uint8 // bit c: the chroma DC of component c holds levels
+
+	// The inter prediction of the current macroblock.
+	direct directMB
+	pred   predBuf
 }
 
 var errOver = errors.New("h264: slice data runs past the end of its NAL unit")
 
+// Slice types (7.4.3), modulo 5.
+const (
+	sliceP = 0
+	sliceB = 1
+	sliceI = 2
+)
+
 // decode decodes slice h of picture p from rbsp.
-func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error {
-	if h.SliceType != 2 {
-		if h.SliceType == 4 {
-			return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.frame.index)
-		}
-		return fmt.Errorf("h264: frame %d is intra by its scan but has a slice of type %d", p.frame.index, h.SliceType)
+func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []byte) error {
+	switch h.SliceType {
+	case sliceI, sliceP, sliceB:
+	case 4:
+		return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.index)
+	default:
+		return fmt.Errorf("h264: frame %d has an SP slice in a picture it decodes", p.index)
 	}
 	if h.FieldPic != p.field || h.Bottom != p.bottom || h.MbaffFrame != p.mbaff || h.SPS != p.sps &&
 		(h.SPS.CodedWidth != p.sps.CodedWidth || h.SPS.CodedHeight != p.sps.CodedHeight) {
-		return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its structure", p.frame.index)
+		return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its structure", p.index)
 	}
 	if h.PPS.NumSliceGroups > 1 {
 		if g := p.groups; g == nil || g.pps != h.PPS || g.cycle != h.SliceGroupChangeCycle {
@@ -61,8 +76,21 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 	s.p, s.h = p, h
 	s.r.Reset(rbsp, h.DataBit)
 	s.isCAB = h.PPS.EntropyCodingMode
-	p.slices = append(p.slices, sliceParams{disable: h.DisableDeblock, alphaOffset: h.AlphaOffset,
-		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset})
+	sp := sliceParams{disable: h.DisableDeblock, alphaOffset: h.AlphaOffset,
+		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset,
+		typ: h.SliceType}
+	if h.SliceType != sliceI {
+		lists, err := d.buildLists(h, p.pic.POC)
+		if err != nil {
+			return fmt.Errorf("h264: frame %d: %w", p.index, err)
+		}
+		sp.lists = lists
+		if err := s.setWeights(&sp, h); err != nil {
+			return fmt.Errorf("h264: frame %d: %w", p.index, err)
+		}
+	}
+	p.slices = append(p.slices, sp)
+	s.sp = &p.slices[len(p.slices)-1]
 	s.num = int32(len(p.slices))
 	if s.scPPS != h.PPS {
 		s.sc, s.scPPS = newScales(h.SPS, h.PPS), h.PPS
@@ -72,6 +100,11 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		return fmt.Errorf("h264: SliceQPY %d is outside 0..51", s.qp)
 	}
 	s.prevQPDelta = false
+	if h.SliceType == sliceB {
+		if err := s.direct.begin(s); err != nil {
+			return fmt.Errorf("h264: frame %d: %w", p.index, err)
+		}
+	}
 	addr := h.FirstMb
 	if p.mbaff {
 		addr *= 2
@@ -79,18 +112,19 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 	if s.isCAB {
 		s.r.Align()
 		s.c.R = &s.r
-		s.c.initContexts(s.qp)
+		s.c.initContexts(h.SliceType, h.CabacInitIDC, s.qp)
 		if err := s.c.start(); err != nil {
 			return err
 		}
 	}
+	skipRun := -1 // mb_skip_run left to apply, CAVLC; -1 when it is to be read
 	for {
 		if addr >= len(p.mbs) {
-			return fmt.Errorf("h264: frame %d: a slice runs past the last macroblock", p.frame.index)
+			return fmt.Errorf("h264: frame %d: a slice runs past the last macroblock", p.index)
 		}
 		m := &p.mbs[addr]
 		if m.slice != 0 {
-			return fmt.Errorf("h264: frame %d: macroblock %d is in two slices", p.frame.index, addr)
+			return fmt.Errorf("h264: frame %d: macroblock %d is in two slices", p.index, addr)
 		}
 		*m = mbInfo{slice: s.num}
 		s.field = p.field
@@ -102,8 +136,35 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 			}
 			s.field = m.field
 		}
-		if err := s.macroblock(addr, m); err != nil {
-			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.frame.index, addr, err)
+		skip := false
+		if h.SliceType != sliceI {
+			if s.isCAB {
+				skip = s.skipFlag(addr)
+			} else {
+				if skipRun < 0 {
+					skipRun = int(s.r.UE())
+					if skipRun > len(p.mbs) {
+						return fmt.Errorf("h264: frame %d: mb_skip_run %d", p.index, skipRun)
+					}
+				}
+				// After a run, the next macroblock is coded: skipRun stays
+				// 0 for it and is read again after it.
+				if skipRun > 0 {
+					skipRun--
+					skip = true
+				} else {
+					skipRun = -1
+				}
+			}
+		}
+		var err error
+		if skip {
+			err = s.skipped(addr, m)
+		} else {
+			err = s.macroblock(addr, m)
+		}
+		if err != nil {
+			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.index, addr, err)
 		}
 		p.decoded++
 		var more bool
@@ -112,11 +173,13 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 			more = true // no end_of_slice_flag inside a macroblock pair (7.3.4)
 		case s.isCAB:
 			more = s.c.terminate() == 0
+		case skip && skipRun > 0:
+			more = true // the rest of the run (7.3.4)
 		default:
 			more = s.r.MoreRBSPData()
 		}
 		if s.r.Over() {
-			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.frame.index, addr, errOver)
+			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.index, addr, errOver)
 		}
 		if p.groups != nil {
 			addr = p.groups.next(addr) // NextMbAddress (8.2.2)
@@ -160,10 +223,10 @@ func (s *sliceDecoder) neighbor(addr, x, y, dir, size int) (n, xW, yW int, ok bo
 	return s.p.locate(addr, x, y-1, size)
 }
 
-// macroblock decodes macroblock_layer() (7.3.5) of an I slice and
-// reconstructs the macroblock.
+// macroblock decodes macroblock_layer() (7.3.5) and reconstructs the
+// macroblock.
 func (s *sliceDecoder) macroblock(addr int, m *mbInfo) error {
-	mbType, err := s.mbType(addr)
+	intra, mbType, err := s.mbType(addr)
 	if err != nil {
 		return err
 	}
@@ -171,6 +234,11 @@ func (s *sliceDecoder) macroblock(addr int, m *mbInfo) error {
 	if s.field {
 		s.scan4, s.scan8 = &field4, &field8
 	}
+	s.intra = intra
+	if !intra {
+		return s.interMB(addr, m, mbType)
+	}
+	m.refIdx = noRefs
 	if mbType == 25 {
 		return s.pcm(addr, m)
 	}
@@ -201,7 +269,7 @@ func (s *sliceDecoder) macroblock(addr int, m *mbInfo) error {
 		m.chromaPred = uint8(v)
 	}
 	if m.kind != mbI16x16 {
-		cbp, err := s.codedBlockPattern(addr, m)
+		cbp, err := s.codedBlockPattern(addr, m, true)
 		if err != nil {
 			return err
 		}
@@ -228,14 +296,72 @@ func (s *sliceDecoder) macroblock(addr int, m *mbInfo) error {
 	return nil
 }
 
-// mbType reads mb_type of an I slice: 0 I_NxN, 1 to 24 I_16x16, 25 I_PCM.
-func (s *sliceDecoder) mbType(addr int) (int, error) {
+// noRefs is refIdx of a macroblock without inter prediction.
+var noRefs = [2][4]int8{{-1, -1, -1, -1}, {-1, -1, -1, -1}}
+
+// mbType reads mb_type: whether the macroblock is intra, and its type,
+// for intra that of an I slice (0 I_NxN, 1 to 24 I_16x16, 25 I_PCM) and
+// otherwise that of a P slice (Table 7-13) or a B slice (Table 7-14).
+func (s *sliceDecoder) mbType(addr int) (bool, int, error) {
+	typ := s.h.SliceType
 	if !s.isCAB {
 		t := int(s.r.UE())
-		if t > 25 {
-			return 0, fmt.Errorf("mb_type %d in an I slice", t)
+		switch {
+		case typ == sliceP && t < 5:
+			return false, t, nil
+		case typ == sliceP:
+			t -= 5
+		case typ == sliceB && t < 23:
+			return false, t, nil
+		case typ == sliceB:
+			t -= 23
 		}
-		return t, nil
+		if t > 25 {
+			return false, 0, fmt.Errorf("mb_type %d", t)
+		}
+		return true, t, nil
+	}
+	c := &s.c
+	switch typ {
+	case sliceP:
+		// Table 9-37 and 9.3.3.1.2: the prefix, ctxIdx 14 to 20.
+		if c.decision(14) == 0 {
+			if c.decision(15) == 0 {
+				return false, 3 * c.decision(16), nil // P_L0_16x16 or P_8x8
+			}
+			return false, 2 - c.decision(17), nil // P_L0_L0_8x16 or P_L0_L0_16x8
+		}
+		t, err := s.intraType(17, 0)
+		return true, t, err
+	case sliceB:
+		inc := 0
+		for dir := 0; dir < 2; dir++ {
+			if n, _, _, ok := s.neighbor(addr, 0, 0, dir, 16); ok && !s.p.mbs[n].bDirect16() {
+				inc++
+			}
+		}
+		if c.decision(27+inc) == 0 {
+			return false, 0, nil // B_Direct_16x16
+		}
+		if c.decision(27+3) == 0 {
+			return false, 1 + c.decision(27+5), nil // B_L0_16x16, B_L1_16x16
+		}
+		bits := c.decision(27+4) << 3
+		bits |= c.decision(27+5) << 2
+		bits |= c.decision(27+5) << 1
+		bits |= c.decision(27 + 5)
+		switch {
+		case bits < 8:
+			return false, bits + 3, nil // B_Bi_16x16 to B_L1_L0_16x8
+		case bits == 13:
+			t, err := s.intraType(32, 0)
+			return true, t, err
+		case bits == 14:
+			return false, 11, nil // B_L1_L0_8x16
+		case bits == 15:
+			return false, 22, nil // B_8x8
+		}
+		return false, bits<<1 | c.decision(27+5) - 4, nil // B_L0_Bi_16x8 to B_Bi_Bi_8x16
 	}
 	inc := 0
 	for dir := 0; dir < 2; dir++ {
@@ -243,21 +369,58 @@ func (s *sliceDecoder) mbType(addr int) (int, error) {
 			inc++
 		}
 	}
+	t, err := s.intraType(3, inc)
+	return true, t, err
+}
+
+// intraType reads the bins of an I slice's mb_type, alone with ctxIdxOffset
+// 3 and ctxIdxInc inc for the first bin, or as the suffix of a P or B
+// slice's with offset 17 or 32 (Tables 9-34 and 9-39).
+func (s *sliceDecoder) intraType(off, inc int) (int, error) {
 	c := &s.c
-	if c.decision(3+inc) == 0 {
+	prefix := off != 3
+	if c.decision(off+inc) == 0 {
 		return 0, nil
 	}
 	if c.terminate() == 1 {
 		return 25, nil
 	}
-	t := 1 + 12*c.decision(3+3)
-	if c.decision(3+4) == 1 {
-		t += 4 + 4*c.decision(3+5)
+	// The context increments of bins 2 to 6 alone and as a suffix.
+	b2, b3, b4c, b4, b5c, b5, b6 := 3, 4, 5, 6, 6, 7, 7
+	if prefix {
+		b2, b3, b4c, b4, b5c, b5, b6 = 1, 2, 2, 3, 3, 3, 3
 	}
-	t += 2 * c.decision(3+6)
-	t += c.decision(3 + 7)
+	t := 1 + 12*c.decision(off+b2)
+	if c.decision(off+b3) == 1 {
+		t += 4 + 4*c.decision(off+b4c)
+		t += 2 * c.decision(off+b5c)
+		t += c.decision(off + b6)
+		return t, nil
+	}
+	t += 2 * c.decision(off+b4)
+	t += c.decision(off + b5)
 	return t, nil
 }
+
+// skipFlag reads mb_skip_flag (ctxIdx 11 to 13 in P slices, 24 to 26 in B
+// slices): its context counts the neighbors A and B that are available and
+// not skipped (9.3.3.1.1.1).
+func (s *sliceDecoder) skipFlag(addr int) bool {
+	inc := 0
+	for dir := 0; dir < 2; dir++ {
+		if n, _, _, ok := s.neighbor(addr, 0, 0, dir, 16); ok && !s.p.mbs[n].skip {
+			inc++
+		}
+	}
+	off := 11
+	if s.h.SliceType == sliceB {
+		off = 24
+	}
+	return s.c.decision(off+inc) == 1
+}
+
+// refpicMV is a motion vector.
+type refpicMV = refpic.MV
 
 // transform8x8 reads transform_size_8x8_flag.
 func (s *sliceDecoder) transform8x8(addr int) bool {
@@ -306,6 +469,10 @@ func (s *sliceDecoder) predModes(addr int, m *mbInfo) error {
 				break
 			}
 			nm := &p.mbs[n]
+			if s.h.PPS.ConstrainedIntraPred && !nm.isIntra() {
+				dc = true
+				break
+			}
 			switch {
 			case nm.kind == mbI8x8:
 				modeN[dir] = int(nm.modes[blkIdx(xW, yW)])
@@ -369,20 +536,24 @@ func (s *sliceDecoder) chromaPredMode(addr int) (int, error) {
 	return 3, nil
 }
 
-// codedBlockPattern reads coded_block_pattern of an I_NxN macroblock.
-func (s *sliceDecoder) codedBlockPattern(addr int, m *mbInfo) (uint8, error) {
+// codedBlockPattern reads coded_block_pattern of an I_NxN macroblock, or
+// with intra false of an inter macroblock.
+func (s *sliceDecoder) codedBlockPattern(addr int, m *mbInfo, intra bool) (uint8, error) {
 	if !s.isCAB {
 		k := int(s.r.UE())
-		if s.p.chroma {
-			if k >= len(cbpIntra) {
-				return 0, fmt.Errorf("coded_block_pattern code %d", k)
-			}
-			return cbpIntra[k], nil
+		table := cbpIntraGray[:]
+		switch {
+		case s.p.chroma && intra:
+			table = cbpIntra[:]
+		case s.p.chroma:
+			table = cbpInter[:]
+		case !intra:
+			table = cbpInterGray[:]
 		}
-		if k >= len(cbpIntraGray) {
+		if k >= len(table) {
 			return 0, fmt.Errorf("coded_block_pattern code %d", k)
 		}
-		return cbpIntraGray[k], nil
+		return table[k], nil
 	}
 	p := s.p
 	var luma uint8

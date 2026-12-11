@@ -76,8 +76,11 @@ type VideoFrame struct {
 	BitsStored int
 	// Err is set, and the other fields but Index are not, for a frame the
 	// decoder leaves undecoded while it decodes the frames after it: a
-	// frame of an H.264 or H.265 video predicted from other frames, for which Err
-	// is a *video.InterFrameError, video.ErrInterFrame to errors.Is.
+	// frame of an H.264 video coded in a way the decoder does not predict
+	// (field and MBAFF inter prediction, SP slices), or of an H.264 or
+	// H.265 video predicted from a frame the stream does not hold, for
+	// which Err is a *video.InterFrameError,
+	// video.ErrInterFrame to errors.Is.
 	Err error
 }
 
@@ -90,12 +93,11 @@ var videoDecoders = struct {
 // RegisterVideoDecoder makes d the decoder of the video transfer syntax
 // whose UID is syntax, in place of any decoder it had, this module's own
 // included; a nil d takes back the one registered, leaving the syntax this
-// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6) and the
-// intra frames of H.264 (8.2.7 to 8.2.9) and of H.265 (8.2.10 and
-// 8.2.11) are decoded by this module without anything registered; a
-// decoder registered for an H.264 or H.265 syntax decodes its inter
-// frames too. It is safe to call from
-// several goroutines.
+// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6), every frame
+// of H.265 (8.2.10 and 8.2.11), and the frames of H.264 (8.2.7 to 8.2.9)
+// save those VideoFrame.Err tells are decoded by this module without
+// anything registered; a decoder registered for an H.264 syntax decodes
+// the rest too. It is safe to call from several goroutines.
 func RegisterVideoDecoder(syntax string, d VideoDecoder) error {
 	if !video.IsSyntax(syntax) {
 		return fmt.Errorf("register video decoder: %q is not a video transfer syntax", syntax)
@@ -167,15 +169,11 @@ func notDecoded(unsupported, err error) error {
 	return err
 }
 
-// h264VideoDecoder is this module's decoder of the intra frames of H.264,
-// internal/h264, giving frames as VideoDecoder says: an inter frame comes
-// with Err set.
+// h264VideoDecoder is this module's decoder of H.264, internal/h264,
+// giving frames as VideoDecoder says: intra and inter frames decoded, and
+// a frame it does not decode exactly with Err set. Which those are is
+// known only by decoding, so it does not tell them from a scan.
 type h264VideoDecoder struct{}
-
-// TellsInterFrames says that the decoder leaves the frames a scan of the
-// stream finds inter coded (video.Stream.InterFrame) undecoded, so that a
-// caller can know which frames decode before decoding.
-func (h264VideoDecoder) TellsInterFrames() bool { return true }
 
 func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
 	var out, gray []byte
@@ -210,14 +208,12 @@ func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 // hevcMain10Syntax is HEVC/H.265 Main 10 Profile / Level 5.1.
 var hevcMain10Syntax = uid.MustTransferSyntaxUID("HEVCM10P51")
 
-// hevcVideoDecoder is this module's decoder of the intra frames of H.265,
-// internal/hevc, giving frames as VideoDecoder says: an inter frame comes
-// with Err set, and a frame deeper than 8 bits as two bytes a sample.
+// hevcVideoDecoder is this module's decoder of H.265, internal/hevc,
+// giving frames as VideoDecoder says, a frame deeper than 8 bits as two
+// bytes a sample. It decodes inter frames as well as intra ones; only a
+// frame predicted from a picture the stream does not hold, or does not
+// let it decode, comes with Err set.
 type hevcVideoDecoder struct{}
-
-// TellsInterFrames says that the decoder leaves the frames a scan of the
-// stream finds inter coded undecoded, as h264VideoDecoder's does.
-func (hevcVideoDecoder) TellsInterFrames() bool { return true }
 
 func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
 	var out []byte

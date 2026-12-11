@@ -40,7 +40,12 @@ type sliceDec struct {
 	ctbX, ctbY int // the current CTB
 	xCb, yCb   int // the current coding unit
 	bypass     bool
+	intra      bool // the current coding unit's CuPredMode is MODE_INTRA
+	part       int  // and its PartMode
 	chromaMode int
+	initType   int
+	refs       *sliceRefs // the reference picture lists of a P or B slice
+	inter      interScratch
 	filterLeft bool // filterLeftCbEdgeFlag of the current coding unit
 	filterTop  bool
 
@@ -53,7 +58,17 @@ type sliceDec struct {
 // [hi].
 func (s *sliceDec) decode(p *picture, h *video.HEVCSlice, rbsp []byte, hi int) error {
 	s.p, s.h, s.hi = p, h, int32(hi)
+	s.refs = p.refs[hi]
 	sps, pps := p.sps, p.pps
+	// 9-7: initType.
+	switch {
+	case h.Intra():
+		s.initType = 0
+	case h.SliceType == 1 && !h.CabacInit || h.SliceType == 0 && h.CabacInit:
+		s.initType = 1
+	default:
+		s.initType = 2
+	}
 	s.r.Reset(rbsp, h.DataBit)
 	s.c.R = &s.r
 	s.qpBdY, s.qpBdC = 6*(sps.BitDepthLuma-8), 6*(sps.BitDepthChroma-8)
@@ -153,7 +168,7 @@ func (s *sliceDec) initContexts(ts, rs int, segment bool) {
 // resetContexts initializes every context variable for the slice QP
 // (9.3.2.2).
 func (s *sliceDec) resetContexts() {
-	for i, v := range initValues {
+	for i, v := range &initValues[s.initType] {
 		s.ctx[i] = ac.State(int(v>>4)*5-45, int(v&15)<<3-16, s.sliceQP)
 	}
 }
@@ -294,37 +309,64 @@ func (s *sliceDec) setQP() {
 	s.cuQP = (s.qpPred+s.cuQPDelta+52+2*s.qpBdY)%(52+s.qpBdY) - s.qpBdY
 }
 
-// cu decodes coding_unit() (7.3.8.5) of an I slice and reconstructs it.
+// cu decodes coding_unit() (7.3.8.5) and reconstructs it.
 func (s *sliceDec) cu(x0, y0, log2, depth int) error {
 	p, sps, pps := s.p, s.p.sps, s.p.pps
 	size := 1 << log2
 	s.xCb, s.yCb = x0, y0
 	s.bypass = pps.TransquantBypass && s.dec(ctxTransquantBypas) == 1
-	nxn := log2 == sps.Log2MinCbSize && s.dec(ctxPartMode) == 0
-	if nxn && log2 <= sps.Log2MinTbSize {
-		return fmt.Errorf("%w: an NxN coding unit of %d samples", errSyntax, size)
+	skip := false
+	if !s.h.Intra() {
+		ctx := 0
+		if p.available(x0, y0, x0-1, y0) && p.skip[p.at4(x0-1, y0)] {
+			ctx++
+		}
+		if p.available(x0, y0, x0, y0-1) && p.skip[p.at4(x0, y0-1)] {
+			ctx++
+		}
+		skip = s.dec(ctxSkip+ctx) == 1
 	}
+	s.intra = !skip && (s.h.Intra() || s.dec(ctxPredMode) == 1)
 	s.setQP()
 	s.edgeFlags(x0, y0)
 	fill4(p, p.ctDepth, x0, y0, size, uint8(depth))
-	pcm := !nxn && sps.PCM && log2 >= sps.Log2MinPCMCbSize && log2 <= sps.Log2MaxPCMCbSize &&
-		s.c.Terminate() == 1
-	if pcm {
-		if err := s.pcmSample(x0, y0, log2); err != nil {
+	fill4(p, p.skip, x0, y0, size, skip)
+	fill4(p, p.intra, x0, y0, size, s.intra)
+	pcm := false
+	if !s.intra {
+		fill4(p, p.intraMode, x0, y0, size, 1) // INTRA_DC to the intra blocks after it (8.4.2)
+		if err := s.interCU(x0, y0, log2, skip); err != nil {
 			return err
 		}
-		fill4(p, p.intraMode, x0, y0, size, 1)
-		s.pcmEdges(x0, y0, log2)
 	} else {
-		if err := s.intraModes(x0, y0, log2, nxn); err != nil {
-			return err
-		}
-		maxDepth := sps.MaxTransformDepthIntra
+		s.part = part2Nx2N
+		nxn := log2 == sps.Log2MinCbSize && s.dec(ctxPartMode) == 0
 		if nxn {
-			maxDepth++
+			if log2 <= sps.Log2MinTbSize {
+				return fmt.Errorf("%w: an NxN coding unit of %d samples", errSyntax, size)
+			}
+			s.part = partNxN
 		}
-		if err := s.transformTree(x0, y0, x0, y0, log2, 0, 0, maxDepth, nxn, false, false); err != nil {
-			return err
+		fill4(p, p.pus, x0, y0, size, puInfo{ref: [2]int8{-1, -1}})
+		pcm = !nxn && sps.PCM && log2 >= sps.Log2MinPCMCbSize && log2 <= sps.Log2MaxPCMCbSize &&
+			s.c.Terminate() == 1
+		if pcm {
+			if err := s.pcmSample(x0, y0, log2); err != nil {
+				return err
+			}
+			fill4(p, p.intraMode, x0, y0, size, 1)
+			s.pcmEdges(x0, y0, log2)
+		} else {
+			if err := s.intraModes(x0, y0, log2, nxn); err != nil {
+				return err
+			}
+			maxDepth := sps.MaxTransformDepthIntra
+			if nxn {
+				maxDepth++
+			}
+			if err := s.transformTree(x0, y0, x0, y0, log2, 0, 0, maxDepth, nxn, false, false); err != nil {
+				return err
+			}
 		}
 	}
 	fill4(p, p.qp, x0, y0, size, int8(s.cuQP))
@@ -372,12 +414,12 @@ func (s *sliceDec) markEdges(x0, y0, log2 int) {
 	size := 1 << log2
 	if x0 != s.xCb || s.filterLeft {
 		for y := y0; y < y0+size; y += 4 {
-			p.edgeV[p.at4(x0, y)] = true
+			p.edgeV[p.at4(x0, y)] |= edgeTransform
 		}
 	}
 	if y0 != s.yCb || s.filterTop {
 		for x := x0; x < x0+size; x += 4 {
-			p.edgeH[p.at4(x, y0)] = true
+			p.edgeH[p.at4(x, y0)] |= edgeTransform
 		}
 	}
 }
@@ -523,10 +565,13 @@ func (s *sliceDec) transformTree(x0, y0, xBase, yBase, log2, depth, blk, maxDept
 	parentCb, parentCr bool) error {
 	sps := s.p.sps
 	var split bool
-	if log2 <= sps.Log2MaxTbSize && log2 > sps.Log2MinTbSize && depth < maxDepth && (!intraSplit || depth != 0) {
+	// interSplitFlag (7-34).
+	interSplit := sps.MaxTransformDepthInter == 0 && !s.intra && s.part != part2Nx2N && depth == 0
+	if log2 <= sps.Log2MaxTbSize && log2 > sps.Log2MinTbSize && depth < maxDepth && (!intraSplit || depth != 0) &&
+		!interSplit {
 		split = s.dec(ctxSplitTransform+5-log2) == 1
 	} else {
-		split = log2 > sps.Log2MaxTbSize || intraSplit && depth == 0
+		split = log2 > sps.Log2MaxTbSize || intraSplit && depth == 0 || interSplit
 	}
 	var cbfCb, cbfCr bool
 	if log2 > 2 && s.p.chroma {
@@ -554,7 +599,10 @@ func (s *sliceDec) transformTree(x0, y0, xBase, yBase, log2, depth, blk, maxDept
 	if depth == 0 {
 		ctx++
 	}
-	cbfLuma := s.dec(ctx) == 1
+	cbfLuma := true
+	if s.intra || depth != 0 || cbfCb || cbfCr {
+		cbfLuma = s.dec(ctx) == 1
+	}
 	return s.transformUnit(x0, y0, xBase, yBase, log2, blk, cbfLuma, cbfCb, cbfCr, parentCb, parentCr)
 }
 
@@ -594,8 +642,11 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma, c
 		s.setQP()
 	}
 	lumaMode := int(p.intraMode[p.at4(x0, y0)])
-	s.predict(x0, y0, log2, 0, lumaMode)
+	if s.intra {
+		s.predict(x0, y0, log2, 0, lumaMode)
+	}
 	if cbfLuma {
+		fill4(p, p.cbfY, x0, y0, 1<<log2, true)
 		if err := s.residual(x0, y0, log2, 0, lumaMode); err != nil {
 			return err
 		}
@@ -606,7 +657,9 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma, c
 	switch {
 	case log2 > 2:
 		for c, cbf := range [2]bool{cbfCb, cbfCr} {
-			s.predict(x0/2, y0/2, log2-1, c+1, s.chromaMode)
+			if s.intra {
+				s.predict(x0/2, y0/2, log2-1, c+1, s.chromaMode)
+			}
 			if cbf {
 				if err := s.residual(x0/2, y0/2, log2-1, c+1, s.chromaMode); err != nil {
 					return err
@@ -615,7 +668,9 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma, c
 		}
 	case blk == 3:
 		for c, cbf := range [2]bool{parentCb, parentCr} {
-			s.predict(xBase/2, yBase/2, 2, c+1, s.chromaMode)
+			if s.intra {
+				s.predict(xBase/2, yBase/2, 2, c+1, s.chromaMode)
+			}
 			if cbf {
 				if err := s.residual(xBase/2, yBase/2, 2, c+1, s.chromaMode); err != nil {
 					return err

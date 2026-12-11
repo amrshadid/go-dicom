@@ -345,21 +345,22 @@ reason matches either.
 
 ## What is refused
 
-- **The inter frames of H.264 and HEVC video** are read, stored,
-  de-identified and sent as they are. Decoding, rendering and frame access
-  fail for them unless a decoder is registered with
-  `compress.RegisterVideoDecoder`. MPEG-2 video is decoded, and so are the
-  intra frames of H.264 (IDR and I pictures; High profile and below, 8-bit
-  4:2:0 or monochrome, frame, field or MBAFF coded) and of HEVC (pictures
-  of I slices; Main, Main 10 and Main Still Picture, 4:2:0 or monochrome, 8
-  to 10 bits), to RGB, as the data set says once decoded; a 10-bit frame is
-  two bytes a sample. A frame predicted from other frames is refused with an
+- **Some video frames** are read, stored, de-identified and sent as they
+  are, but not decoded unless a decoder is registered with
+  `compress.RegisterVideoDecoder`. MPEG-2 video is decoded whole. H.264 video
+  is decoded whole when it is coded as frames (I, P and B pictures; High
+  profile and below, 8-bit 4:2:0 or monochrome); of a field or MBAFF coded
+  H.264 video only the intra pictures are decoded so far, and SP pictures are
+  not. Of HEVC video the intra pictures are decoded (pictures of I slices;
+  Main, Main 10 and Main Still Picture, 4:2:0 or monochrome, 8 to 10 bits).
+  Frames come out as RGB, as the data set says once decoded; a frame deeper
+  than 8 bits is two bytes a sample. A frame not decoded is refused with an
   error that is `ErrUndecodedSyntax` and `video.ErrInterFrame`, a
-  `*video.InterFrameError` naming the nearest frames that decode; it is
-  never decoded wrongly. A stream whose headers show a coding the decoders
-  do not decode (4:2:2 or 10-bit H.264, 4:2:2 HEVC, say) is refused with
-  `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a
-  video's pixels is refused for every coding.
+  `*video.InterFrameError` naming the nearest frames that decode; it is never
+  decoded wrongly. A stream whose headers show a coding the decoders do not
+  decode (4:2:2 or 10-bit H.264, 4:2:2 HEVC, say) is refused with
+  `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a video's
+  pixels is refused for every coding.
 - **Some JPEG XL images** are not decoded: an XYB image whose ICC profile
   has no table into it (lookup tables of the device to the PCS only, which
   no color management system converts into). A frame of floating point

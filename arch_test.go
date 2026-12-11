@@ -84,6 +84,7 @@ var layers = map[string]float64{
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
 	"internal/bitread":      l0,
 	"internal/cabac":        l0,
+	"internal/refpic":       l0,
 	"internal/outsidetools": l0,
 	// Lines, shapes and the bitmap font that pstate and dataset draw with:
 	// the standard library's image packages alone. fontgen is the program
@@ -145,9 +146,11 @@ var layers = map[string]float64{
 	"dcmstore": l5Service,
 	"dicomweb": l5Service,
 
-	// L6 command.
-	"cli": l6,
-	".":   l6,
+	// L6 command. internal/cli is its implementation (F8 of the 1.13
+	// review); cli is the deprecated aliases of the names 1.12 exported.
+	"internal/cli": l6,
+	"cli":          l6,
+	".":            l6,
 }
 
 // layerExceptions are the imports that break rule 1 today, each with the
@@ -409,7 +412,7 @@ func TestArchRule3CodecsWorkOnBytes(t *testing.T) {
 // command, even indirectly.
 func TestArchRule4NoServiceBelowServices(t *testing.T) {
 	graph := moduleGraph(t)
-	services := []string{"network", "dicomweb", "dcmstore", "cli"}
+	services := []string{"network", "dicomweb", "dcmstore", "cli", "internal/cli"}
 	for _, path := range sortedKeys(graph) {
 		if l, _ := layerOf(path); l >= l5Network {
 			continue
@@ -440,18 +443,77 @@ func TestArchRule5ServicesStandAlone(t *testing.T) {
 	}
 }
 
-// Rule 6: only the command imports cli, test files included. cli is the
-// command's implementation, not a library.
+// Rule 6: only the command imports internal/cli, test files included, and
+// beside it only cli, whose aliases keep 1.12's names building; nothing in
+// the module imports cli. internal/cli is the command's implementation, not
+// a library.
 func TestArchRule6OnlyTheCommandImportsCLI(t *testing.T) {
 	graph := moduleGraph(t)
+	importers := map[string][]string{"internal/cli": {".", "cli"}, "cli": nil}
 	for _, path := range sortedKeys(graph) {
-		if path == "." || path == "cli" {
-			continue
-		}
 		p := graph[path]
-		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
-			if slices.Contains(list, "cli") {
-				t.Errorf("%s imports cli", path)
+		for imported, allowed := range importers {
+			if path == imported || slices.Contains(allowed, path) {
+				continue
+			}
+			for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+				if slices.Contains(list, imported) {
+					t.Errorf("%s imports %s", path, imported)
+				}
+			}
+		}
+	}
+}
+
+// Rule 6a: cli holds aliases and nothing else: a type declaration is an
+// alias of internal/cli's, and a function only calls internal/cli's of the
+// same name. Code added there would be a second copy of the command.
+func TestArchRule6aCLIIsAliasesOnly(t *testing.T) {
+	graph := moduleGraph(t)
+	p := graph["cli"]
+	fset := token.NewFileSet()
+	for _, name := range p.GoFiles {
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.GenDecl:
+				if d.Tok == token.IMPORT {
+					continue
+				}
+				for _, spec := range d.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok || !ts.Assign.IsValid() {
+						t.Errorf("cli/%s: %s declares something other than an alias", name, d.Tok)
+						continue
+					}
+					if sel, ok := ts.Type.(*ast.SelectorExpr); !ok || sel.Sel.Name != ts.Name.Name {
+						t.Errorf("cli/%s: type %s is not an alias of internal/cli's %s", name, ts.Name.Name, ts.Name.Name)
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Recv != nil || len(d.Body.List) != 1 {
+					t.Errorf("cli/%s: func %s is not a one-line wrapper", name, d.Name.Name)
+					continue
+				}
+				var call *ast.CallExpr
+				switch st := d.Body.List[0].(type) {
+				case *ast.ReturnStmt:
+					if len(st.Results) == 1 {
+						call, _ = st.Results[0].(*ast.CallExpr)
+					}
+				case *ast.ExprStmt:
+					call, _ = st.X.(*ast.CallExpr)
+				}
+				if call == nil {
+					t.Errorf("cli/%s: func %s does not only call internal/cli", name, d.Name.Name)
+					continue
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != d.Name.Name {
+					t.Errorf("cli/%s: func %s does not call internal/cli's %s", name, d.Name.Name, d.Name.Name)
+				}
 			}
 		}
 	}

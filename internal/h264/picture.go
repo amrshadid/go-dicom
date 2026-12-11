@@ -1,6 +1,9 @@
 package h264
 
-import "github.com/amrshadid/go-dicom/internal/video"
+import (
+	"github.com/amrshadid/go-dicom/internal/refpic"
+	"github.com/amrshadid/go-dicom/internal/video"
+)
 
 // Macroblock kinds.
 const (
@@ -8,6 +11,7 @@ const (
 	mbI8x8
 	mbI16x16
 	mbPCM
+	mbInter // a P or B macroblock, skipped ones included
 )
 
 // mbInfo is what the decoding of later macroblocks and the deblocking
@@ -28,7 +32,27 @@ type mbInfo struct {
 	// cbfCb, cbfCr and the DC bits below: 0 where the block is not
 	// coded at all (its coded_block_pattern bit is 0).
 	cbf uint32
+
+	// The inter prediction of the macroblock. skip is set for P_Skip and
+	// B_Skip, direct16 for B_Skip and B_Direct_16x16, and direct has a bit
+	// for each 8x8 block predicted in direct mode (B_Direct_8x8 too).
+	skip, direct16 bool
+	direct         uint8
+	// refIdx is refIdxL0 and refIdxL1 of each 8x8 block in raster order,
+	// -1 where the list is not used; mv the motion vectors of each 4x4
+	// block in raster order, 0 where the list is not used.
+	refIdx [2][4]int8
+	mv     [2][16]refpicMV
+	// mvd is the absolute mvd_lX of each 4x4 block in raster order, at most
+	// 127, for the contexts of later ones (9.3.3.1.1.7).
+	mvd [2][16][2]uint8
 }
+
+// bDirect16 reports whether a macroblock is B_Skip or B_Direct_16x16.
+func (m *mbInfo) bDirect16() bool { return m.direct16 }
+
+// isIntra reports whether a decoded macroblock is intra coded.
+func (m *mbInfo) isIntra() bool { return m.kind != mbInter }
 
 // The bits of mbInfo.cbf.
 const (
@@ -39,17 +63,27 @@ const (
 	cbfCrDC   = 26
 )
 
-// sliceParams are what the deblocking filter needs of a slice.
+// sliceParams are what the deblocking filter and later pictures need of a
+// slice: its filter parameters, its type and its reference picture lists.
 type sliceParams struct {
 	disable                 int
 	alphaOffset, betaOffset int
 	cbOffset, crOffset      int
+	typ                     int
+	lists                   [2][]refEntry
+	// weights is the weighted prediction of the slice: nil for the
+	// default; implicit is set for weighted_bipred_idc 2 in a B slice.
+	weights  *video.AVCPredWeights
+	implicit bool
 }
 
-// picture is a frame or field being decoded into its frame buffer.
+// picture is a frame or field being decoded into its frame of the
+// decoded picture buffer.
 type picture struct {
 	sps    *video.AVCSPS
-	frame  *frameBuf
+	pic    *refpic.Picture[uint8]
+	fd     *frameData
+	index  int  // the frame's place in output order
 	field  bool // a field picture
 	bottom bool
 	mbaff  bool
@@ -64,26 +98,33 @@ type picture struct {
 	yPitch, cPitch int
 	stride         int // the frame's luma stride
 	decoded        int
+	// exact is cleared when a macroblock is predicted from a picture that
+	// was not decoded exactly, or from none.
+	exact bool
 	// groups is the slice group map of the current slice's picture
 	// parameter set, nil for one slice group.
 	groups *sliceGroups
 }
 
-func newPicture(f *frameBuf, h *video.AVCSlice) *picture {
+func newPicture(pic *refpic.Picture[uint8], h *video.AVCSlice, index int) *picture {
 	sps := h.SPS
-	p := &picture{sps: sps, frame: f, field: h.FieldPic, bottom: h.Bottom, mbaff: h.MbaffFrame,
-		chroma: sps.ChromaFormatIDC == 1, w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
-		y: f.y, cb: f.cb, cr: f.cr, stride: sps.CodedWidth}
+	fd := fdata(pic)
+	p := &picture{sps: sps, pic: pic, fd: fd, index: index, field: h.FieldPic, bottom: h.Bottom,
+		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1, w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
+		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
 	p.yPitch, p.cPitch = p.stride, p.stride/2
+	p.mbs = fd.mbs
 	if p.field {
 		p.h /= 2
+		p.mbs = fd.mbs[:p.w*p.h]
 		if p.bottom {
 			p.yOff, p.cOff = p.yPitch, p.cPitch
+			p.mbs = fd.mbs[p.w*p.h:]
 		}
 		p.yPitch *= 2
 		p.cPitch *= 2
 	}
-	p.mbs = make([]mbInfo, p.w*p.h)
+	clear(p.mbs)
 	return p
 }
 

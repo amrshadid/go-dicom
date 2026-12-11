@@ -586,7 +586,7 @@ func TestHelpNamesTheBinaryItWasInvokedAs(t *testing.T) {
 // run a command against a real file.
 func fixture(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join("..", "dataset", "testdata", "pixellayout", "planar_bigendian.dcm")
+	path := filepath.Join("..", "..", "dataset", "testdata", "pixellayout", "planar_bigendian.dcm")
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("fixture missing: %v", err)
 	}

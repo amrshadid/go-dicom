@@ -1,37 +1,122 @@
 package hevc
 
+import "github.com/amrshadid/go-dicom/internal/refpic"
+
 // deblock is the deblocking filter process (8.7.2): every vertical edge of
-// the picture, then every horizontal one. In an intra picture every edge
-// marked is a transform edge with intra samples on both sides: bS is 2.
+// the picture, then every horizontal one.
 func (p *picture) deblock() {
+	bs := p.bsBuf[:0]
 	for _, dir := range [2]bool{true, false} {
 		edges := p.edgeH
 		if dir {
 			edges = p.edgeV
 		}
+		// The boundary strength of every four samples of edge on the 8x8
+		// grid, before any is filtered.
+		bs = resize(bs, p.w4*p.h4)
+		for y := 0; y < p.h; y += 4 {
+			for x := 0; x < p.w; x += 4 {
+				i := p.at4(x, y)
+				bs[i] = 0
+				if dir && x%8 != 0 || !dir && y%8 != 0 || edges[i] == 0 {
+					continue
+				}
+				px, py := x, y-1
+				if dir {
+					px, py = x-1, y
+				}
+				bs[i] = p.strength(i, p.at4(px, py), edges[i]&edgeTransform != 0)
+			}
+		}
 		// Luma: the 8x8 grid, four samples of edge at a time.
 		for y := 0; y < p.h; y += 4 {
 			for x := 0; x < p.w; x += 4 {
-				if dir && x%8 != 0 || !dir && y%8 != 0 || !edges[p.at4(x, y)] {
-					continue
+				if b := bs[p.at4(x, y)]; b != 0 {
+					p.lumaEdge(x, y, dir, int(b))
 				}
-				p.lumaEdge(x, y, dir)
 			}
 		}
 		if !p.chroma {
 			continue
 		}
 		// Chroma: the 8x8 grid of chroma samples, an edge four chroma
-		// samples long taking the bS of the luma edge it starts at.
+		// samples long taking the bS of the luma edge it starts at; only
+		// an edge of bS 2 is filtered (8.7.2.5.5).
 		for y := 0; y < p.h; y += 8 {
 			for x := 0; x < p.w; x += 8 {
-				if dir && x%16 != 0 || !dir && y%16 != 0 || !edges[p.at4(x, y)] {
+				if dir && x%16 != 0 || !dir && y%16 != 0 || bs[p.at4(x, y)] != 2 {
 					continue
 				}
 				p.chromaEdge(x>>1, y>>1, dir)
 			}
 		}
 	}
+	p.bsBuf = bs
+}
+
+// strength is the boundary strength bS of the edge between the 4x4 blocks
+// q and p (8.7.2.4); transform tells whether it is a transform block edge.
+func (p *picture) strength(q, pp int, transform bool) uint8 {
+	if p.intra[q] || p.intra[pp] {
+		return 2
+	}
+	if transform && (p.cbfY[q] || p.cbfY[pp]) {
+		return 1
+	}
+	mq, mp := &p.pus[q], &p.pus[pp]
+	rq, rp := p.refsOf4(q), p.refsOf4(pp)
+	// The pictures each block refers to, whichever list names them.
+	var picQ, picP [2]*frameBuf
+	var mvQ, mvP [2]refpic.MV
+	nq, np := 0, 0
+	for l := range 2 {
+		if r := mq.ref[l]; r >= 0 {
+			picQ[nq], mvQ[nq] = rq.pic[l][r], mq.mv[l]
+			nq++
+		}
+		if r := mp.ref[l]; r >= 0 {
+			picP[np], mvP[np] = rp.pic[l][r], mp.mv[l]
+			np++
+		}
+	}
+	if nq != np {
+		return 1
+	}
+	far := func(a, b refpic.MV) bool {
+		return abs(int(a.X)-int(b.X)) >= 4 || abs(int(a.Y)-int(b.Y)) >= 4
+	}
+	if nq == 1 {
+		if picQ[0] != picP[0] || far(mvQ[0], mvP[0]) {
+			return 1
+		}
+		return 0
+	}
+	samePics := picQ[0] == picP[0] && picQ[1] == picP[1] || picQ[0] == picP[1] && picQ[1] == picP[0]
+	switch {
+	case !samePics:
+		return 1
+	case picQ[0] != picQ[1]:
+		// Two different pictures: the vectors of each picture compared.
+		if picQ[0] == picP[0] {
+			if far(mvQ[0], mvP[0]) || far(mvQ[1], mvP[1]) {
+				return 1
+			}
+		} else if far(mvQ[0], mvP[1]) || far(mvQ[1], mvP[0]) {
+			return 1
+		}
+		return 0
+	case (far(mvQ[0], mvP[0]) || far(mvQ[1], mvP[1])) && (far(mvQ[0], mvP[1]) || far(mvQ[1], mvP[0])):
+		// The same picture twice: far whichever way they pair.
+		return 1
+	}
+	return 0
+}
+
+// refsOf4 is the reference picture lists of the slice holding the 4x4
+// block i.
+func (p *picture) refsOf4(i int) *sliceRefs {
+	x, y := i%p.w4<<2, i/p.w4<<2
+	return p.refs[p.ctbSlice[p.ctbOf(x, y)]]
 }
 
 // offsets returns the slice_beta_offset_div2 and slice_tc_offset_div2 of
@@ -42,8 +127,9 @@ func (p *picture) offsets(x, y int) (beta, tc int) {
 }
 
 // lumaEdge filters the four rows (dir: a vertical edge) or columns of a
-// luma edge whose q0 is at (x, y) (8.7.2.5.3, 8.7.2.5.6, 8.7.2.5.7).
-func (p *picture) lumaEdge(x, y int, vertical bool) {
+// luma edge of strength bs whose q0 is at (x, y) (8.7.2.5.3, 8.7.2.5.6,
+// 8.7.2.5.7).
+func (p *picture) lumaEdge(x, y int, vertical bool, bs int) {
 	f := p.frame
 	stride := f.yStride
 	across, along := stride, 1 // from p0 to q0, and along the edge
@@ -58,7 +144,7 @@ func (p *picture) lumaEdge(x, y int, vertical bool) {
 	qpL := (qpQ + qpP + 1) >> 1
 	scale := 1 << (p.bdY - 8)
 	beta := betaTable[min(max(qpL+betaOff, 0), 51)] * scale
-	tc := tcTable[min(max(qpL+2+tcOff, 0), 53)] * scale // bS 2: 2 * (bS - 1)
+	tc := tcTable[min(max(qpL+2*(bs-1)+tcOff, 0), 53)] * scale
 	s := f.y
 	q0 := y*stride + x
 	at := func(k, i int) int { return int(s[q0+k*along+i*across]) } // i < 0: p side

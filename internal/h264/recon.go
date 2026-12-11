@@ -29,8 +29,10 @@ func (s *sliceDecoder) avail(addr, x, y, cur, size int) bool {
 	if x >= 16 && y >= 0 {
 		return false
 	}
-	_, _, _, ok := s.p.locate(addr, x, y, 16)
-	return ok
+	n, _, _, ok := s.p.locate(addr, x, y, 16)
+	// With constrained_intra_pred_flag, intra prediction does not read
+	// the samples of inter macroblocks (8.3.1.2 and the like).
+	return ok && (!s.h.PPS.ConstrainedIntraPred || s.p.mbs[n].isIntra())
 }
 
 // reconstruct predicts macroblock m and adds its residual (8.3, 8.5).
@@ -103,29 +105,9 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	ce.hasLeft = s.avail(addr, -1, 0, 0, 4)
 	ce.hasTop = s.avail(addr, 0, -1, 0, 4)
 	ce.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
-	for c := 0; c < 2; c++ {
-		plane := p.cb
-		qpc := chromaQP(qp, s.h.PPS.ChromaQPIndexOffset)
-		if c == 1 {
-			plane = p.cr
-			qpc = chromaQP(qp, s.h.PPS.SecondChromaQPIndexOffset)
-		}
+	for _, plane := range [2][]uint8{p.cb, p.cr} {
 		ce.load(plane, coff, cpitch, 8, 8, 0)
 		predChroma(plane, coff, cpitch, int(m.chromaPred), &ce)
-		ls := &s.sc.l4[1+c][qpc%6]
-		if s.chromaC>>c&1 == 1 {
-			chromaDC(&s.dcC[c], ls[0], qpc)
-		}
-		for b := 0; b < 4; b++ {
-			dc := s.dcC[c][b]
-			if s.coded>>(20+4*c+b)&1 == 0 && dc == 0 {
-				continue
-			}
-			d := &s.ac[c][b]
-			scale4(d, ls, qpc, true)
-			d[0] = dc
-			idct4Add(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch, d)
-		}
-		s.dcC[c] = [4]int32{}
 	}
+	s.chromaResidual(addr, m, 1)
 }

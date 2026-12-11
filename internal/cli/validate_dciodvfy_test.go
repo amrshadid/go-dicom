@@ -63,7 +63,7 @@ func parityCorpus(t *testing.T) (files []parityFile, full bool) {
 		collect("pydicom/", corpus, func(string) bool { return true })
 		full = true
 	}
-	collect("repo/", "..", func(p string) bool {
+	collect("repo/", filepath.Join("..", ".."), func(p string) bool {
 		return strings.Contains(filepath.ToSlash(p), "/testdata/")
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
