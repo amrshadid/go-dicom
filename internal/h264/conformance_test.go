@@ -53,7 +53,7 @@ func TestConformanceStreams(t *testing.T) {
 					} else {
 						np++
 					}
-					size := f.Width * f.Height * 3 / 2
+					size := yuvSize(f)
 					at := f.Index * size
 					if at+size > len(yuv) {
 						return fmt.Errorf("frame %d: past the end of the reference output", f.Index)
@@ -116,38 +116,60 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 	return read(stream), read(yuv)
 }
 
-// compareYUV tells how the rows of a frame differs from a 4:2:0 frame of
-// the reference output, "" when they do not: the rows of the fields in the
-// bits of rows, bit 0 the top field. A monochrome frame's chroma is 128
-// there.
+// compareYUV tells how the rows of a frame differs from a frame of the
+// reference output, "" when they do not: the rows of the fields in the
+// bits of rows, bit 0 the top field. The reference has a byte a sample at
+// 8 bits and two little-endian bytes deeper; a monochrome frame's chroma
+// is the middle of the range there.
 func compareYUV(f *Frame, want []byte, rows uint8) string {
-	cw, ch := (f.Width+1)/2, (f.Height+1)/2
+	cw, ch := chromaSize(f)
 	type plane struct {
 		name         string
-		data         []byte
+		data         []uint16
 		stride, w, h int
 	}
 	planes := []plane{{"Y", f.Y, f.YStride, f.Width, f.Height}}
-	if f.ChromaFormat == 1 {
+	if f.ChromaFormat != 0 {
 		planes = append(planes, plane{"Cb", f.Cb, f.CStride, cw, ch}, plane{"Cr", f.Cr, f.CStride, cw, ch})
 	} else {
-		gray := bytes.Repeat([]byte{128}, cw*ch)
+		gray := make([]uint16, cw*ch)
+		for i := range gray {
+			gray[i] = 1 << (f.BitDepth - 1)
+		}
 		planes = append(planes, plane{"Cb", gray, cw, cw, ch}, plane{"Cr", gray, cw, cw, ch})
 	}
+	size := frameBytes(f)
 	at := 0
 	for _, p := range planes {
 		for y := 0; y < p.h; y++ {
-			got, ref := p.data[y*p.stride:y*p.stride+p.w], want[at:at+p.w]
-			at += p.w
-			if rows>>(y&1)&1 == 0 {
-				continue
-			}
+			got := p.data[y*p.stride : y*p.stride+p.w]
 			for x := range got {
-				if got[x] != ref[x] {
-					return fmt.Sprintf("%s differs first at (%d, %d): %d, want %d", p.name, x, y, got[x], ref[x])
+				var ref uint16
+				if size == 1 {
+					ref = uint16(want[at+x])
+				} else {
+					ref = uint16(want[at+2*x]) | uint16(want[at+2*x+1])<<8
+				}
+				if rows>>(y&1)&1 == 1 && got[x] != ref {
+					return fmt.Sprintf("%s differs first at (%d, %d): %d, want %d", p.name, x, y, got[x], ref)
 				}
 			}
+			at += p.w * size
 		}
 	}
 	return ""
+}
+
+// frameBytes is the bytes a sample of f takes in the reference output.
+func frameBytes(f *Frame) int {
+	if f.BitDepth > 8 || f.ChromaFormat != 0 && f.BitDepthChroma > 8 {
+		return 2
+	}
+	return 1
+}
+
+// yuvSize is the size of a frame of f in the reference output.
+func yuvSize(f *Frame) int {
+	cw, ch := chromaSize(f)
+	return (f.Width*f.Height + 2*cw*ch) * frameBytes(f)
 }

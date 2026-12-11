@@ -1,19 +1,21 @@
 package h264
 
-// clip1 is Clip1Y and Clip1C for 8-bit samples.
-func clip1(v int32) uint8 {
+// clip is Clip1Y and Clip1C (5-47, 5-48): v clipped to 0..hi, hi being
+// (1 << BitDepth) - 1 of the component.
+func clip(v, hi int32) uint16 {
 	if v < 0 {
 		return 0
 	}
-	if v > 255 {
-		return 255
+	if v > hi {
+		return uint16(hi)
 	}
-	return uint8(v)
+	return uint16(v)
 }
 
 // idct4Add transforms the scaled 4x4 block d (H.264 8.5.12.2) and adds it
-// to the prediction at dst[off:], rows pitch apart (8.5.14). d is cleared.
-func idct4Add(dst []uint8, off, pitch int, d *[16]int32) {
+// to the prediction at dst[off:], rows pitch apart (8.5.14), clipped to
+// 0..hi. d is cleared.
+func idct4Add(dst []uint16, off, pitch int, d *[16]int32, hi int32) {
 	for y := 0; y < 4; y++ {
 		r := d[4*y : 4*y+4 : 4*y+4]
 		e0, e1 := r[0]+r[2], r[0]-r[2]
@@ -26,14 +28,14 @@ func idct4Add(dst []uint8, off, pitch int, d *[16]int32) {
 		h := [4]int32{g0 + g3, g1 + g2, g1 - g2, g0 - g3}
 		for y := 0; y < 4; y++ {
 			i := off + y*pitch + x
-			dst[i] = clip1(int32(dst[i]) + (h[y]+32)>>6)
+			dst[i] = clip(int32(dst[i])+(h[y]+32)>>6, hi)
 		}
 	}
 	*d = [16]int32{}
 }
 
 // idct8Add is idct4Add for an 8x8 block (8.5.13.2).
-func idct8Add(dst []uint8, off, pitch int, d *[64]int32) {
+func idct8Add(dst []uint16, off, pitch int, d *[64]int32, hi int32) {
 	var t [64]int32
 	idct8Row := func(in func(int) int32, out func(int, int32)) {
 		d0, d1, d2, d3, d4, d5, d6, d7 := in(0), in(1), in(2), in(3), in(4), in(5), in(6), in(7)
@@ -61,7 +63,7 @@ func idct8Add(dst []uint8, off, pitch int, d *[64]int32) {
 	for x := 0; x < 8; x++ {
 		idct8Row(func(k int) int32 { return t[8*k+x] }, func(k int, v int32) {
 			i := off + k*pitch + x
-			dst[i] = clip1(int32(dst[i]) + (v+32)>>6)
+			dst[i] = clip(int32(dst[i])+(v+32)>>6, hi)
 		})
 	}
 	*d = [64]int32{}

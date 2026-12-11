@@ -54,9 +54,11 @@ type Frame struct {
 	Width, Height int
 	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0.
 	ChromaFormat int
+	// BitDepth and BitDepthChroma are the bit depths of the samples.
+	BitDepth, BitDepthChroma int
 	// Y, Cb and Cr are the cropped planes, rows YStride and CStride
 	// samples apart; Cb and Cr are nil for monochrome.
-	Y, Cb, Cr        []uint8
+	Y, Cb, Cr        []uint16
 	YStride, CStride int
 	// Interlaced is set for a frame of two field pictures.
 	Interlaced bool
@@ -150,19 +152,19 @@ type decoder struct {
 	// its frame in the buffer and curH its first slice header, set for
 	// every picture.
 	cur    *picture
-	curPic *refpic.Picture[uint8]
+	curPic *refpic.Picture[uint16]
 	curH   *video.AVCSlice
 	// pair is the frame whose first field was the previous picture, until
 	// its second field comes.
-	pair *refpic.Picture[uint8]
-	dpb  refpic.DPB[uint8]
+	pair *refpic.Picture[uint16]
+	dpb  refpic.DPB[uint16]
 	// dpbSPS is the sequence parameter set the buffer was last reset for.
 	dpbSPS *video.AVCSPS
 	refs   refState
 	serial int64
 	// waiting are the frames decoded whole, by output index, until their
 	// turn to be output comes.
-	waiting map[int]*refpic.Picture[uint8]
+	waiting map[int]*refpic.Picture[uint16]
 	next    int // the next frame to output
 	units   int
 	slice   sliceDecoder
@@ -170,7 +172,7 @@ type decoder struct {
 }
 
 func newDecoder(ctx context.Context, s *video.Stream, fn func(*Frame) error) *decoder {
-	return &decoder{ctx: ctx, emit: fn, scan: s, picIdx: -1, waiting: map[int]*refpic.Picture[uint8]{},
+	return &decoder{ctx: ctx, emit: fn, scan: s, picIdx: -1, waiting: map[int]*refpic.Picture[uint16]{},
 		refs: refState{prevRefFrameNum: -1, maxLongTermIdx: -1}}
 }
 
@@ -446,11 +448,12 @@ func (d *decoder) finish() error {
 }
 
 // frameOf is the Frame of pic, cropped.
-func frameOf(pic *refpic.Picture[uint8], interlaced bool) *Frame {
+func frameOf(pic *refpic.Picture[uint16], interlaced bool) *Frame {
 	fd := fdata(pic)
 	sps := fd.sps
 	f := &Frame{Index: fd.index, Width: sps.Width, Height: sps.Height,
-		ChromaFormat: sps.ChromaFormatIDC, Interlaced: interlaced, YStride: pic.Y.Stride}
+		ChromaFormat: sps.ChromaFormatIDC, BitDepth: sps.BitDepthLuma, BitDepthChroma: sps.BitDepthChroma,
+		Interlaced: interlaced, YStride: pic.Y.Stride}
 	unitX, unitY := 1, 2-boolInt(sps.FrameMbsOnly)
 	if sps.ChromaFormatIDC != 0 {
 		unitX, unitY = 2, 2*unitY

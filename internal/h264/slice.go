@@ -726,25 +726,29 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	}
 	s.prevQPDelta = false
 	s.r.Align()
-	n := 256
+	// pcm_sample_luma and pcm_sample_chroma, BitDepthY and BitDepthC bits
+	// each (7.3.5).
+	n := 256 * int(p.bdY)
 	if p.chroma {
-		n += 128
+		n += 128 * int(p.bdC)
 	}
-	at := s.r.Pos() >> 3
-	if at+n > len(s.r.Data()) {
+	if s.r.Left() < n {
 		return errOver
 	}
-	data := s.r.Data()[at : at+n]
-	s.r.Skip(8 * n)
 	off, pitch := p.lumaPos(addr)
 	for y := 0; y < 16; y++ {
-		copy(p.y[off+y*pitch:off+y*pitch+16], data[16*y:])
+		for x := 0; x < 16; x++ {
+			p.y[off+y*pitch+x] = uint16(s.r.U(int(p.bdY)))
+		}
 	}
 	if p.chroma {
 		off, pitch = p.chromaPos(addr)
-		for y := 0; y < 8; y++ {
-			copy(p.cb[off+y*pitch:off+y*pitch+8], data[256+8*y:])
-			copy(p.cr[off+y*pitch:off+y*pitch+8], data[320+8*y:])
+		for _, plane := range [2][]uint16{p.cb, p.cr} {
+			for y := 0; y < 8; y++ {
+				for x := 0; x < 8; x++ {
+					plane[off+y*pitch+x] = uint16(s.r.U(int(p.bdC)))
+				}
+			}
 		}
 	}
 	if s.isCAB {

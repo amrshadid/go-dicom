@@ -81,7 +81,7 @@ type sliceParams struct {
 // decoded picture buffer.
 type picture struct {
 	sps    *video.AVCSPS
-	pic    *refpic.Picture[uint8]
+	pic    *refpic.Picture[uint16]
 	fd     *frameData
 	index  int  // the frame's place in output order
 	field  bool // a field picture
@@ -93,11 +93,15 @@ type picture struct {
 	slices []sliceParams
 	// The planes and where the picture's rows are in them: row r of the
 	// picture begins at off + r*pitch.
-	y, cb, cr      []uint8
+	y, cb, cr      []uint16
 	yOff, cOff     int
 	yPitch, cPitch int
 	stride         int // the frame's luma stride
 	decoded        int
+	// bdY and bdC are the bit depths of luma and chroma, maxY and maxC
+	// the largest sample of each.
+	bdY, bdC   uint
+	maxY, maxC int32
 	// poc is PicOrderCnt of the picture: the frame's smaller order count,
 	// or the field's own (8.2.1).
 	poc int64
@@ -109,12 +113,14 @@ type picture struct {
 	groups *sliceGroups
 }
 
-func newPicture(pic *refpic.Picture[uint8], h *video.AVCSlice, index int) *picture {
+func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index int) *picture {
 	sps := h.SPS
 	fd := fdata(pic)
 	p := &picture{sps: sps, pic: pic, fd: fd, index: index, field: h.FieldPic, bottom: h.Bottom,
 		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1, w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
 		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
+	p.bdY, p.bdC = uint(sps.BitDepthLuma), uint(sps.BitDepthChroma)
+	p.maxY, p.maxC = int32(1)<<p.bdY-1, int32(1)<<p.bdC-1
 	p.yPitch, p.cPitch = p.stride, p.stride/2
 	p.mbs = fd.mbs
 	if p.field {

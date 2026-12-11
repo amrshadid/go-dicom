@@ -10,10 +10,10 @@ import (
 // predBuf holds the predictions of one block from each list, and the
 // reference samples the interpolation reads.
 type predBuf struct {
-	y   [2][256]uint8   // luma, rows 16 apart
-	c   [2][2][64]uint8 // Cb and Cr of 4:2:0, rows 8 apart
-	ref [21 * 21]uint8  // a block and the samples its filter reaches
-	h   [21 * 16]int32  // the horizontal half-sample sums of every row
+	y   [2][256]uint16   // luma, rows 16 apart
+	c   [2][2][64]uint16 // Cb and Cr of 4:2:0, rows 8 apart
+	ref [21 * 21]uint16  // a block and the samples its filter reaches
+	h   [21 * 16]int32   // the horizontal half-sample sums of every row
 }
 
 // setWeights sets the weighted prediction of slice h (8.4.2.3): explicit
@@ -105,7 +105,7 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 		}
 		mv := m.mv[x][b4]
 		ly := fieldPlane(&e.pic.Y, e.parity)
-		pb.lumaBlock(pb.y[x][:], 16, &ly, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv)
+		pb.lumaBlock(pb.y[x][:], 16, &ly, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv, p.maxY)
 		if p.chroma {
 			cx, cy := (mbx+pt.x)/2, (mby+pt.y)/2
 			cmy := int(mv.Y)
@@ -121,22 +121,22 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 		}
 	}
 	w := s.weightsOf(addr, refs, entries, use)
-	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma)
+	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma, p.maxY)
 	if p.chroma {
 		coff, cpitch := p.chromaPos(addr)
 		at := coff + pt.y/2*cpitch + pt.x/2
-		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, pt.h/2, use, w.chroma[0])
-		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, pt.h/2, use, w.chroma[1])
+		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, pt.h/2, use, w.chroma[0], p.maxC)
+		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, pt.h/2, use, w.chroma[1], p.maxC)
 	}
 }
 
 // fieldPlane is the plane of the field parity (1 top, 2 bottom) of a
 // frame's plane pl, or pl itself for parity 0, the frame.
-func fieldPlane(pl *refpic.Plane[uint8], parity uint8) refpic.Plane[uint8] {
+func fieldPlane(pl *refpic.Plane[uint16], parity uint8) refpic.Plane[uint16] {
 	if parity == 0 {
 		return *pl
 	}
-	return refpic.Plane[uint8]{Pix: pl.Pix[int(parity-1)*pl.Stride:], Width: pl.Width,
+	return refpic.Plane[uint16]{Pix: pl.Pix[int(parity-1)*pl.Stride:], Width: pl.Width,
 		Height: pl.Height / 2, Stride: 2 * pl.Stride}
 }
 
@@ -261,14 +261,14 @@ func implicitWeights(cur int64, e0, e1 refEntry) (int, int) {
 // weigh writes the w by h prediction of a block to dst at off, rows pitch
 // apart, from the predictions of the lists in use, each rows stride apart
 // (8.4.2.3).
-func weigh(dst []uint8, off, pitch int, p0, p1 []uint8, stride, w, h, use int, wt weight) {
+func weigh(dst []uint16, off, pitch int, p0, p1 []uint16, stride, w, h, use int, wt weight, hi int32) {
 	switch {
 	case use == 3 && !wt.explicit:
 		for y := 0; y < h; y++ {
 			d := dst[off+y*pitch : off+y*pitch+w]
 			a, b := p0[y*stride:y*stride+w], p1[y*stride:y*stride+w]
 			for i := range d {
-				d[i] = uint8((int(a[i]) + int(b[i]) + 1) >> 1)
+				d[i] = uint16((int(a[i]) + int(b[i]) + 1) >> 1)
 			}
 		}
 	case use == 3:
@@ -279,7 +279,7 @@ func weigh(dst []uint8, off, pitch int, p0, p1 []uint8, stride, w, h, use int, w
 			d := dst[off+y*pitch : off+y*pitch+w]
 			a, b := p0[y*stride:y*stride+w], p1[y*stride:y*stride+w]
 			for i := range d {
-				d[i] = clip1((int32(a[i])*w0+int32(b[i])*w1+rnd)>>sh + o)
+				d[i] = clip((int32(a[i])*w0+int32(b[i])*w1+rnd)>>sh+o, hi)
 			}
 		}
 	default:
@@ -300,9 +300,9 @@ func weigh(dst []uint8, off, pitch int, p0, p1 []uint8, stride, w, h, use int, w
 			a := src[y*stride : y*stride+w]
 			for i := range d {
 				if wt.logWD >= 1 {
-					d[i] = clip1((int32(a[i])*ww+int32(1)<<(wt.logWD-1))>>wt.logWD + o)
+					d[i] = clip((int32(a[i])*ww+int32(1)<<(wt.logWD-1))>>wt.logWD+o, hi)
 				} else {
-					d[i] = clip1(int32(a[i])*ww + o)
+					d[i] = clip(int32(a[i])*ww+o, hi)
 				}
 			}
 		}
@@ -313,7 +313,7 @@ func weigh(dst []uint8, off, pitch int, p0, p1 []uint8, stride, w, h, use int, w
 // ref, displaced by mv in quarter samples, into dst, rows stride apart
 // (8.4.2.2.1): the 6-tap filter gives the half-sample positions, and the
 // quarter-sample positions average the two nearest.
-func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], x, y, w, h int, mv refpicMV) {
+func (pb *predBuf) lumaBlock(dst []uint16, stride int, ref *refpic.Plane[uint16], x, y, w, h int, mv refpicMV, hi int32) {
 	xi, yi := x+int(mv.X>>2), y+int(mv.Y>>2)
 	xf, yf := int(mv.X&3), int(mv.Y&3)
 	if xf == 0 && yf == 0 {
@@ -333,7 +333,7 @@ func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], 
 		return int32(r[k]) - 5*int32(r[k+bs]) + 20*int32(r[k+2*bs]) + 20*int32(r[k+3*bs]) -
 			5*int32(r[k+4*bs]) + int32(r[k+5*bs])
 	}
-	half := func(v int32) int32 { return int32(clip1((v + 16) >> 5)) }
+	half := func(v int32) int32 { return int32(clip((v+16)>>5, hi)) }
 	// The horizontal sums b1 of rows -2 to h+2, for j.
 	if xf == 2 && yf != 0 {
 		for j := -2; j < h+3; j++ {
@@ -345,11 +345,11 @@ func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], 
 	jAt := func(i, j int) int32 {
 		k := (j+2)*16 + i
 		v := pb.h[k-32] - 5*pb.h[k-16] + 20*pb.h[k] + 20*pb.h[k+16] - 5*pb.h[k+32] + pb.h[k+48]
-		return int32(clip1((v + 512) >> 10))
+		return int32(clip((v+512)>>10, hi))
 	}
 	jAtV := func(i, j int) int32 { // j from the vertical sums, for k and i
 		v := tapV(i-2, j) - 5*tapV(i-1, j) + 20*tapV(i, j) + 20*tapV(i+1, j) - 5*tapV(i+2, j) + tapV(i+3, j)
-		return int32(clip1((v + 512) >> 10))
+		return int32(clip((v+512)>>10, hi))
 	}
 	for j := 0; j < h; j++ {
 		row := dst[j*stride : j*stride+w]
@@ -387,7 +387,7 @@ func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], 
 			case 3<<2 | 2:
 				v = (jAtV(i, j) + half(tapV(i+1, j)) + 1) >> 1
 			}
-			row[i] = uint8(v)
+			row[i] = uint16(v)
 		}
 	}
 }
@@ -395,7 +395,7 @@ func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], 
 // chromaBlock predicts the w by h chroma block whose top left is (x, y)
 // in ref, displaced by (mvx, mvy) in eighth samples, into dst, rows stride
 // apart (8.4.2.2.2).
-func (pb *predBuf) chromaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], x, y, w, h, mvx, mvy int) {
+func (pb *predBuf) chromaBlock(dst []uint16, stride int, ref *refpic.Plane[uint16], x, y, w, h, mvx, mvy int) {
 	xi, yi := x+mvx>>3, y+mvy>>3
 	xf, yf := int32(mvx&7), int32(mvy&7)
 	if xf == 0 && yf == 0 {
@@ -410,7 +410,7 @@ func (pb *predBuf) chromaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8]
 		row := dst[j*stride : j*stride+w]
 		k := j * bs
 		for i := range row {
-			row[i] = uint8((a*int32(r[k+i]) + b*int32(r[k+i+1]) + c*int32(r[k+i+bs]) + d*int32(r[k+i+bs+1]) + 32) >> 6)
+			row[i] = uint16((a*int32(r[k+i]) + b*int32(r[k+i+1]) + c*int32(r[k+i+bs]) + d*int32(r[k+i+bs+1]) + 32) >> 6)
 		}
 	}
 }
@@ -426,7 +426,7 @@ func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 		for b8 := 0; b8 < 4; b8++ {
 			if s.coded>>b8&1 == 1 {
 				scale8(&s.coef8[b8], ls, qp)
-				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[b8])
+				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[b8], p.maxY)
 			}
 		}
 	} else {
@@ -434,7 +434,7 @@ func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 		for blk := 0; blk < 16; blk++ {
 			if s.coded>>(4+blk)&1 == 1 {
 				scale4(&s.coef[blk], ls, qp, false)
-				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[blk])
+				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[blk], p.maxY)
 			}
 		}
 	}
@@ -469,7 +469,7 @@ func (s *sliceDecoder) chromaResidual(addr int, m *mbInfo, list int) {
 			d := &s.ac[c][b]
 			scale4(d, ls, qpc, true)
 			d[0] = dc
-			idct4Add(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch, d)
+			idct4Add(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch, d, p.maxC)
 		}
 		s.dcC[c] = [4]int32{}
 	}

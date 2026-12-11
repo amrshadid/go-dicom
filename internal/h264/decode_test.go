@@ -16,24 +16,55 @@ import (
 )
 
 // frameMD5 is the MD5 of a frame's planes cropped to its size, Y then Cb
-// then Cr, as ffmpeg's framemd5 muxer hashes a raw frame.
+// then Cr, as ffmpeg's framemd5 muxer hashes a raw frame: a byte a sample
+// at 8 bits, two little-endian bytes deeper.
 func frameMD5(f *Frame) string {
 	h := md5.New()
-	for y := 0; y < f.Height; y++ {
-		h.Write(f.Y[y*f.YStride : y*f.YStride+f.Width])
+	wide := f.BitDepth > 8 || f.ChromaFormat != 0 && f.BitDepthChroma > 8
+	var buf []byte
+	put := func(row []uint16) {
+		buf = buf[:0]
+		for _, v := range row {
+			if wide {
+				buf = append(buf, byte(v), byte(v>>8))
+			} else {
+				buf = append(buf, byte(v))
+			}
+		}
+		h.Write(buf)
 	}
-	cw, ch := (f.Width+1)/2, (f.Height+1)/2
-	if f.ChromaFormat == 1 {
-		for _, p := range [][]uint8{f.Cb, f.Cr} {
+	for y := 0; y < f.Height; y++ {
+		put(f.Y[y*f.YStride : y*f.YStride+f.Width])
+	}
+	cw, ch := chromaSize(f)
+	if f.ChromaFormat != 0 {
+		for _, p := range [][]uint16{f.Cb, f.Cr} {
 			for y := 0; y < ch; y++ {
-				h.Write(p[y*f.CStride : y*f.CStride+cw])
+				put(p[y*f.CStride : y*f.CStride+cw])
 			}
 		}
 	} else {
-		// ffmpeg gives a monochrome frame as 4:2:0 with chroma at 128.
-		h.Write(bytes.Repeat([]byte{128}, 2*cw*ch))
+		// ffmpeg gives a monochrome frame as 4:2:0 with chroma at the
+		// middle of the range.
+		mid := make([]uint16, 2*cw*ch)
+		for i := range mid {
+			mid[i] = 1 << (f.BitDepth - 1)
+		}
+		put(mid)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// chromaSize is the size of a frame's chroma planes: of 4:2:0 for
+// monochrome, as ffmpeg and the reference decoder write it.
+func chromaSize(f *Frame) (w, h int) {
+	switch f.ChromaFormat {
+	case 2:
+		return (f.Width + 1) / 2, f.Height
+	case 3:
+		return f.Width, f.Height
+	}
+	return (f.Width + 1) / 2, (f.Height + 1) / 2
 }
 
 // decodeMD5s decodes a stream and gives the MD5 of each frame in output

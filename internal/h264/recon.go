@@ -57,7 +57,7 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	p := s.p
 	qp := int(m.qp)
 	off, pitch := p.lumaPos(addr)
-	var e edge
+	e := edge{hi: p.maxY}
 	switch m.kind {
 	case mbI16x16:
 		upper, lower := s.leftHalves(addr)
@@ -78,7 +78,7 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 			}
 			scale4(d, ls, qp, true)
 			d[0] = dc
-			idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, d)
+			idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, d, p.maxY)
 		}
 		s.dcY = [16]int32{}
 	case mbI4x4:
@@ -94,7 +94,7 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 			pred4x4(p.y, o, pitch, int(m.modes[blk]), &e)
 			if s.coded>>(4+blk)&1 == 1 {
 				scale4(&s.coef[blk], ls, qp, false)
-				idct4Add(p.y, o, pitch, &s.coef[blk])
+				idct4Add(p.y, o, pitch, &s.coef[blk], p.maxY)
 			}
 		}
 	case mbI8x8:
@@ -110,7 +110,7 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 			pred8x8(p.y, o, pitch, int(m.modes[4*b8]), &e)
 			if s.coded>>b8&1 == 1 {
 				scale8(&s.coef8[b8], ls, qp)
-				idct8Add(p.y, o, pitch, &s.coef8[b8])
+				idct8Add(p.y, o, pitch, &s.coef8[b8], p.maxY)
 			}
 		}
 	}
@@ -118,12 +118,12 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 		return
 	}
 	coff, cpitch := p.chromaPos(addr)
-	var ce edge
+	ce := edge{hi: p.maxC}
 	upper, lower := s.leftHalves(addr)
 	ce.hasLeft, ce.leftHalf = upper && lower, [2]bool{upper, lower}
 	ce.hasTop = s.avail(addr, 0, -1, 0, 4)
 	ce.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
-	for _, plane := range [2][]uint8{p.cb, p.cr} {
+	for _, plane := range [2][]uint16{p.cb, p.cr} {
 		ce.load(plane, coff, cpitch, 8, 8, 0)
 		predChroma(plane, coff, cpitch, int(m.chromaPred), &ce)
 	}

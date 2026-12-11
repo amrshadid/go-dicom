@@ -22,7 +22,7 @@ var levelScale2 = [6][3]int32{
 // forward4 is the forward core transform of the 4x4 block at src[off:],
 // rows pitch apart: Cf X Cf^T, Cf rows (1 1 1 1), (2 1 -1 -2), (1 -1 -1 1)
 // and (1 -2 2 -1), in raster order.
-func forward4(src []uint8, off, pitch int) [16]int32 {
+func forward4(src []uint16, off, pitch int) [16]int32 {
 	var t, c [16]int32
 	for y := 0; y < 4; y++ {
 		r := src[off+y*pitch : off+y*pitch+4]
@@ -83,7 +83,7 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 		for y := 0; y < 4; y++ {
 			clear(p.y[o+y*pitch : o+y*pitch+4])
 		}
-		idct4Add(p.y, o, pitch, d)
+		idct4Add(p.y, o, pitch, d, p.maxY)
 	}
 	if !p.chroma {
 		return
@@ -120,7 +120,7 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 			for y := 0; y < 4; y++ {
 				clear(plane[o+y*cpitch : o+y*cpitch+4])
 			}
-			idct4Add(plane, o, cpitch, d)
+			idct4Add(plane, o, cpitch, d, p.maxC)
 		}
 		s.dcC[c] = [4]int32{}
 	}
