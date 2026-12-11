@@ -115,7 +115,75 @@ type AVCSlice struct {
 	// DataBit is the bit of the RBSP the slice data begins at.
 	DataBit int
 
+	// IDRPicID is idr_pic_id; PicOrderCntLsb, DeltaPicOrderCntBottom and
+	// DeltaPicOrderCnt are the order count fields (7.4.3).
+	IDRPicID               int
+	PicOrderCntLsb         int
+	DeltaPicOrderCntBottom int
+	DeltaPicOrderCnt       [2]int
+	// DirectSpatialMVPred is direct_spatial_mv_pred_flag of a B slice.
+	DirectSpatialMVPred bool
+	// NumRefIdxActive is num_ref_idx_l0_active_minus1 + 1 and
+	// num_ref_idx_l1_active_minus1 + 1, 0 for a list the slice does not
+	// have.
+	NumRefIdxActive [2]int
+	// RefListMods are the operations of ref_pic_list_modification() for
+	// each list, in order (7.3.3.1).
+	RefListMods [2][]AVCRefListMod
+	// PredWeights is pred_weight_table(), nil when the slice has none.
+	PredWeights *AVCPredWeights
+	// NoOutputOfPriorPics and LongTermReference are the flags of an IDR
+	// picture's dec_ref_pic_marking() (7.3.3.3).
+	NoOutputOfPriorPics, LongTermReference bool
+	// AdaptiveRefPicMarking is adaptive_ref_pic_marking_mode_flag, and
+	// MMCOs its operations in order.
+	AdaptiveRefPicMarking bool
+	MMCOs                 []AVCMMCO
+
 	h *avcSliceHeader
+}
+
+// AVCRefListMod is one operation of ref_pic_list_modification() (H.264
+// 7.3.3.1): modification_of_pic_nums_idc, and abs_diff_pic_num_minus1
+// (Idc 0 and 1), long_term_pic_num (2) or abs_diff_view_idx_minus1 (4 and
+// 5, Annex H).
+type AVCRefListMod struct {
+	Idc, Value int
+}
+
+// AVCMMCO is one memory_management_control_operation of
+// dec_ref_pic_marking() (H.264 7.3.3.3), with the values its Op codes:
+// DiffPicNums is difference_of_pic_nums_minus1 + 1 (Op 1 and 3),
+// LongTermPicNum long_term_pic_num (Op 2), LongTermFrameIdx
+// long_term_frame_idx (Op 3 and 6), and MaxLongTermFrameIdx
+// max_long_term_frame_idx_plus1 - 1 (Op 4), -1 for "no long-term frame
+// indices".
+type AVCMMCO struct {
+	Op                  int
+	DiffPicNums         int
+	LongTermPicNum      int
+	LongTermFrameIdx    int
+	MaxLongTermFrameIdx int
+}
+
+// AVCWeight is a weight and offset of explicit weighted prediction.
+type AVCWeight struct {
+	Weight, Offset int
+}
+
+// AVCPredWeights is pred_weight_table() (H.264 7.3.3.2): the denominators,
+// and for each list and reference index the luma and the Cb and Cr weights
+// and offsets, the defaults where their flag is 0 (7.4.3.2).
+type AVCPredWeights struct {
+	LumaLog2Denom, ChromaLog2Denom int
+	Entries                        [2][32]AVCWeightEntry
+}
+
+// AVCWeightEntry is the weights of one reference index.
+type AVCWeightEntry struct {
+	LumaFlag, ChromaFlag bool
+	Luma                 AVCWeight
+	Chroma               [2]AVCWeight
 }
 
 // Intra reports whether the slice is I or SI.
@@ -141,7 +209,11 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	}
 	s := &AVCSlice{NALType: nalType, NALRefIDC: nalRefIDC, SPS: h.sps, PPS: h.pps, FirstMb: h.firstMb,
 		SliceType: h.sliceType % 5, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
-		RedundantPicCnt: h.redundantPicCnt, h: h}
+		RedundantPicCnt: h.redundantPicCnt, IDRPicID: h.idrPicID, PicOrderCntLsb: h.pocLsb,
+		DeltaPicOrderCntBottom: int(h.deltaPOCBottom), DeltaPicOrderCnt: [2]int{int(h.deltaPOC0), int(h.deltaPOC1)},
+		DirectSpatialMVPred: h.directSpatial, NumRefIdxActive: h.numRefIdx, RefListMods: h.listMods,
+		PredWeights: h.weights, NoOutputOfPriorPics: h.noOutputOfPriorPics, LongTermReference: h.longTermRef,
+		AdaptiveRefPicMarking: h.adaptiveMarking, MMCOs: h.mmcos, h: h}
 	s.MbaffFrame = h.sps.MbAdaptiveFrameField && !h.fieldPic
 	if h.pps.EntropyCodingMode && !s.Intra() {
 		s.CabacInitIDC = int(b.ueMax(2, "cabac_init_idc"))
