@@ -34,31 +34,6 @@ import (
 // are right is the whole job. A file with wrong offsets is worse than no file —
 // it is accepted by a reader and describes a tree that is not there.
 
-// Attributes each record type must carry, PS3.3 F.5.1 to F.5.4. A record
-// missing one of these is not a valid directory record, and a reader is
-// entitled to refuse the file — pydicom does.
-var requiredRecordKeys = map[string][]tag.Tag{
-	RecordPatient: {
-		tag.New(0x0010, 0x0010), // Patient's Name
-		tag.New(0x0010, 0x0020), // Patient ID
-	},
-	RecordStudy: {
-		tag.New(0x0008, 0x0020), // Study Date
-		tag.New(0x0008, 0x0030), // Study Time
-		tag.New(0x0020, 0x000D), // Study Instance UID
-		tag.New(0x0020, 0x0010), // Study ID
-		tag.New(0x0008, 0x0050), // Accession Number
-	},
-	RecordSeries: {
-		tag.New(0x0008, 0x0060), // Modality
-		tag.New(0x0020, 0x000E), // Series Instance UID
-		tag.New(0x0020, 0x0011), // Series Number
-	},
-	RecordImage: {
-		tag.New(0x0020, 0x0013), // Instance Number
-	},
-}
-
 // DICOMDIROptions controls generation.
 type DICOMDIROptions struct {
 	// FileSetID is the label on the media, at most 16 characters.
@@ -306,16 +281,21 @@ func newRecord(recordType string, source recordKeySource) *Record {
 		_ = ds.Add(dataelem.NewDataElement(tagPrivateRecordUID, dataelem.UI, textValue(dataelem.UI, class)))
 	}
 
-	keys, ok := leafRecordKeys[recordType]
-	if !ok {
-		keys = requiredRecordKeys[recordType]
-	}
-	for _, t := range conditionalRecordKeys[recordType] {
-		if elem, ok := source.element(t); ok {
-			_ = ds.Add(elem)
+	// The keys of the record type's table in PS3.3 F.5. Specific Character
+	// Set, which every table lists, is written above.
+	for _, k := range recordKeysOf(recordType) {
+		t := k.tag
+		if t == tagSpecificCharacterSet {
+			continue
 		}
-	}
-	for _, t := range keys {
+		if k.conditional() {
+			// Type 1C or 2C: present when its condition holds, and absent
+			// otherwise; written empty it would claim the condition.
+			if elem, ok := source.element(t); ok {
+				_ = ds.Add(elem)
+			}
+			continue
+		}
 		value := ""
 		vr := dataelem.VR(t.GetVR())
 		if vr == dataelem.SQ {
@@ -340,9 +320,10 @@ func newRecord(recordType string, source recordKeySource) *Record {
 			}
 			value = strings.TrimRight(string(raw), " \x00")
 		}
-		// A required key that the source lacks is written empty rather than
-		// omitted: PS3.3 requires the attribute to be present, and a type 2
-		// attribute with no value is exactly how DICOM says "not known".
+		// A Type 1 or 2 key that the source lacks is written empty rather
+		// than omitted: PS3.3 requires the attribute to be present, and a
+		// Type 2 attribute with no value is exactly how DICOM says "not
+		// known".
 		_ = ds.Add(dataelem.NewDataElement(t, vr, textValue(vr, value)))
 	}
 

@@ -101,9 +101,15 @@ var goldenOptions = fileset.DICOMDIROptions{
 // changed with every version and the test failed after each release
 // without anything in the DICOMDIR having changed. The meta group is
 // written by the code every Part 10 file shares, and tested with it.
+//
+// The digest changed once on purpose, when the keys came to be taken from
+// the tables of PS3.3 F.5 (2026d): every STUDY record gained Study
+// Description (0008,1030), Type 2, and the SR DOCUMENT record of a VERIFIED
+// document Verification DateTime (0040,A030), Type 1C. The digest before
+// was afe91a929e4c0ec8212b9cfa75a1c5266a8996547dcd0a3d2eb69a5b233fba02.
 const (
 	goldenCorpusSHA256   = "fe9dce0e1695958903d15cd2f3a996ab8a0b7c5535742ea2a90ce9e12e3438c9"
-	goldenDICOMDIRSHA256 = "afe91a929e4c0ec8212b9cfa75a1c5266a8996547dcd0a3d2eb69a5b233fba02"
+	goldenDICOMDIRSHA256 = "a35bf43dc3b7e356f6ce7603e781cf93a3aa6c75c64e8c54b11e8e71edf8878d"
 )
 
 // datasetDigest is the SHA-256 of a Part 10 file's data set: what follows

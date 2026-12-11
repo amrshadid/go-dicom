@@ -4,6 +4,8 @@
 
 package fileset
 
+import "github.com/amrshadid/go-dicom/tag"
+
 // generatedRecordTypes gives each Storage SOP Class of PS3.4 Tables B.5-1 and
 // GG.3-1 the Directory Record Type whose PS3.3 F.5 definition references its
 // IOD, or "" when none does. 182 classes.
@@ -199,3 +201,253 @@ var generatedRootRecordTypes = []string{"PATIENT", "HANGING PROTOCOL", "PALETTE"
 // generatedRetiredRecordTypes are the record types the Note to PS3.3 Table F.4-1
 // says were retired.
 var generatedRetiredRecordTypes = []string{"PRINT QUEUE", "FILM SESSION", "FILM BOX", "IMAGE BOX", "OVERLAY", "MODALITY LUT", "VOI LUT", "CURVE", "TOPIC", "VISIT", "RESULTS", "INTERPRETATION", "STUDY COMPONENT", "STORED PRINT", "MRDR", "HL7 STRUC DOC"}
+
+// generatedRecordKeys are the keys of each record type's table in PS3.3 F.5
+// of Type 1, 1C, 2 and 2C, with those of the macros the table includes. The
+// Attributes within a sequence are not listed: the sequence is copied whole.
+var generatedRecordKeys = map[string][]recordKey{
+	"PATIENT": { // Table F.5-1
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0010, 0x0010), "2"},  // Patient's Name
+		{tag.New(0x0010, 0x0020), "1"},  // Patient ID
+	},
+	"STUDY": { // Table F.5-2
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0020), "1"},  // Study Date
+		{tag.New(0x0008, 0x0030), "1"},  // Study Time
+		{tag.New(0x0008, 0x1030), "2"},  // Study Description
+		{tag.New(0x0020, 0x000D), "1"},  // Study Instance UID
+		{tag.New(0x0020, 0x0010), "1"},  // Study ID
+		{tag.New(0x0008, 0x0050), "2"},  // Accession Number
+	},
+	"SERIES": { // Table F.5-3
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0060), "1"},  // Modality
+		{tag.New(0x0020, 0x000E), "1"},  // Series Instance UID
+		{tag.New(0x0020, 0x0011), "1"},  // Series Number
+	},
+	"IMAGE": { // Table F.5-4
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+	},
+	"RT DOSE": { // Table F.5-19
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x3004, 0x000A), "1"},  // Dose Summation Type
+	},
+	"RT STRUCTURE SET": { // Table F.5-20
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x3006, 0x0002), "1"},  // Structure Set Label
+		{tag.New(0x3006, 0x0008), "2"},  // Structure Set Date
+		{tag.New(0x3006, 0x0009), "2"},  // Structure Set Time
+	},
+	"RT PLAN": { // Table F.5-21
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x300A, 0x0002), "1"},  // RT Plan Label
+		{tag.New(0x300A, 0x0006), "2"},  // RT Plan Date
+		{tag.New(0x300A, 0x0007), "2"},  // RT Plan Time
+	},
+	"RT TREAT RECORD": { // Table F.5-22
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x3008, 0x0250), "2"},  // Treatment Date
+		{tag.New(0x3008, 0x0251), "2"},  // Treatment Time
+	},
+	"PRESENTATION": { // Table F.5-23
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0070, 0x0082), "1"},  // Presentation Creation Date
+		{tag.New(0x0070, 0x0083), "1"},  // Presentation Creation Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+		{tag.New(0x0008, 0x1115), "1C"}, // Referenced Series Sequence
+		{tag.New(0x0070, 0x0402), "1C"}, // Blending Sequence
+	},
+	"WAVEFORM": { // Table F.5-24
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+	},
+	"SR DOCUMENT": { // Table F.5-25
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0040, 0xA491), "1"},  // Completion Flag
+		{tag.New(0x0040, 0xA493), "1"},  // Verification Flag
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0040, 0xA030), "1C"}, // Verification DateTime
+		{tag.New(0x0040, 0xA043), "1"},  // Concept Name Code Sequence
+		{tag.New(0x0040, 0xA730), "1C"}, // Content Sequence
+	},
+	"KEY OBJECT DOC": { // Table F.5-26
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0040, 0xA043), "1"},  // Concept Name Code Sequence
+		{tag.New(0x0040, 0xA730), "1C"}, // Content Sequence
+	},
+	"SPECTROSCOPY": { // Table F.5-27
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0008), "1"},  // Image Type
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0008, 0x9092), "1C"}, // Referenced Image Evidence Sequence
+		{tag.New(0x0028, 0x0008), "1"},  // Number of Frames
+		{tag.New(0x0028, 0x0010), "1"},  // Rows
+		{tag.New(0x0028, 0x0011), "1"},  // Columns
+		{tag.New(0x0028, 0x9001), "1"},  // Data Point Rows
+		{tag.New(0x0028, 0x9002), "1"},  // Data Point Columns
+	},
+	"RAW DATA": { // Table F.5-28
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "2"},  // Instance Number
+	},
+	"REGISTRATION": { // Table F.5-29
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"FIDUCIAL": { // Table F.5-30
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"HANGING PROTOCOL": { // Table F.5-31
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0072, 0x0002), "1"},  // Hanging Protocol Name
+		{tag.New(0x0072, 0x0004), "1"},  // Hanging Protocol Description
+		{tag.New(0x0072, 0x0006), "1"},  // Hanging Protocol Level
+		{tag.New(0x0072, 0x0008), "1"},  // Hanging Protocol Creator
+		{tag.New(0x0072, 0x000A), "1"},  // Hanging Protocol Creation DateTime
+		{tag.New(0x0072, 0x000C), "1"},  // Hanging Protocol Definition Sequence
+		{tag.New(0x0072, 0x0014), "1"},  // Number of Priors Referenced
+		{tag.New(0x0072, 0x000E), "2"},  // Hanging Protocol User Identification Code Sequence
+	},
+	"ENCAP DOC": { // Table F.5-32
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "2"},  // Content Date
+		{tag.New(0x0008, 0x0033), "2"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0042, 0x0010), "2"},  // Document Title
+		{tag.New(0x0040, 0xE001), "1C"}, // HL7 Instance Identifier
+		{tag.New(0x0040, 0xA043), "2"},  // Concept Name Code Sequence
+		{tag.New(0x0042, 0x0012), "1"},  // MIME Type of Encapsulated Document
+	},
+	"VALUE MAP": { // Table F.5-34
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"STEREOMETRIC": { // Table F.5-35
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+	},
+	"PALETTE": { // Table F.5-36
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"IMPLANT": { // Table F.5-37
+		{tag.New(0x0008, 0x0070), "1"},  // Manufacturer
+		{tag.New(0x0022, 0x1095), "1"},  // Implant Name
+		{tag.New(0x0068, 0x6210), "1C"}, // Implant Size
+		{tag.New(0x0022, 0x1097), "1"},  // Implant Part Number
+	},
+	"IMPLANT ASSY": { // Table F.5-38
+		{tag.New(0x0076, 0x0001), "1"}, // Implant Assembly Template Name
+		{tag.New(0x0008, 0x0070), "1"}, // Manufacturer
+		{tag.New(0x0076, 0x0020), "1"}, // Procedure Type Code Sequence
+	},
+	"IMPLANT GROUP": { // Table F.5-39
+		{tag.New(0x0078, 0x0001), "1"}, // Implant Template Group Name
+		{tag.New(0x0078, 0x0020), "1"}, // Implant Template Group Issuer
+	},
+	"PLAN": { // Table F.5-40
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+	},
+	"MEASUREMENT": { // Table F.5-41
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"SURFACE": { // Table F.5-42
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"SURFACE SCAN": { // Table F.5-43
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+	},
+	"TRACT": { // Table F.5-44
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"ASSESSMENT": { // Table F.5-45
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0008, 0x0012), "1"},  // Instance Creation Date
+		{tag.New(0x0008, 0x0013), "2"},  // Instance Creation Time
+	},
+	"RADIOTHERAPY": { // Table F.5-46
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x3010, 0x0033), "1C"}, // User Content Label
+		{tag.New(0x3010, 0x0034), "1C"}, // User Content Long Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+		{tag.New(0x0070, 0x0084), "2"},  // Content Creator's Name
+	},
+	"ANNOTATION": { // Table F.5-47
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+	},
+	"INVENTORY": { // Table F.5-48
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0008, 0x0023), "1"},  // Content Date
+		{tag.New(0x0008, 0x0033), "1"},  // Content Time
+		{tag.New(0x0008, 0x0401), "2"},  // Inventory Purpose
+		{tag.New(0x0008, 0x0403), "1"},  // Inventory Level
+		{tag.New(0x0008, 0x0400), "2"},  // Scope of Inventory Sequence
+		{tag.New(0x0008, 0x0426), "1"},  // Inventory Completion Status
+		{tag.New(0x0008, 0x0428), "1"},  // Total Number of Study Records
+	},
+	"WF PRESENTATION": { // Table F.5-49
+		{tag.New(0x0008, 0x0005), "1C"}, // Specific Character Set
+		{tag.New(0x0070, 0x0082), "1"},  // Presentation Creation Date
+		{tag.New(0x0070, 0x0083), "1"},  // Presentation Creation Time
+		{tag.New(0x0020, 0x0013), "1"},  // Instance Number
+		{tag.New(0x0070, 0x0080), "1"},  // Content Label
+		{tag.New(0x0070, 0x0081), "2"},  // Content Description
+		{tag.New(0x0008, 0x1115), "1C"}, // Referenced Series Sequence
+	},
+}

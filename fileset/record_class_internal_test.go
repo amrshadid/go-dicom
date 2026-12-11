@@ -155,7 +155,7 @@ func TestEveryStorageClassInTheRegistryHasAType(t *testing.T) {
 		}
 		checked++
 		got := leafRecordType(info.UID)
-		if _, ok := leafRecordKeys[got]; !ok && got != RecordImage {
+		if !knownRecordType(got) {
 			t.Errorf("%s %q (retired %v) is a %q, a type with no keys", info.UID, info.Name, info.IsRetired, got)
 		}
 	}
