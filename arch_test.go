@@ -132,6 +132,9 @@ var layers = map[string]float64{
 // it when the code stops needing it, and nothing is added to it. A new upward
 // import is fixed by moving code, not by a line here.
 var layerExceptions = map[[2]string]string{
+	// F13 of the 1.13 architecture review removes this entry: the waveform
+	// item decoding moves out of dataelem, which then keeps no import of
+	// waveforms.
 	{"dataelem", "waveforms"}: "dataelem converts the Waveform Sequence to and from " +
 		"waveforms types (DataElement.WaveformSequenceToGroups, WaveformGroupsToSequence); " +
 		"moving them to waveforms would remove exported API, which 1.x does not allow",
