@@ -1731,14 +1731,24 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	group := t.Group()
 	element := t.Element()
 
-	// Helper function to convert bytes to string and trim null terminators
+	// toString is a value as text, up to a NUL: a UI is padded with one
+	// (PS3.5 6.2), and some writers pad other values so.
 	toString := func(b []byte) string {
-		// Find and remove null terminator if present
 		s := string(b)
 		if idx := strings.Index(s, "\x00"); idx >= 0 {
 			return s[:idx]
 		}
 		return s
+	}
+	// padded is a value of a VR padded with spaces, AE and SH here, without
+	// its trailing spaces, which PS3.5 Table 6.2-1 makes non-significant: a
+	// title of odd length is read as it was given, not with the space that
+	// made it even. Leading spaces are kept. They are as non-significant,
+	// but the meta is written back from these fields, so a title read
+	// without them would be written without them; a trailing pad is put
+	// back by the writer as it was.
+	padded := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
 	}
 
 	switch {
@@ -1753,15 +1763,15 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	case group == 0x0002 && element == 0x0012:
 		metaInfo.ImplementationClassUID = toString(value)
 	case group == 0x0002 && element == 0x0013:
-		metaInfo.ImplementationVersionName = toString(value)
+		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
 	// range previously used here belongs to Private Information attributes.
 	case group == 0x0002 && element == 0x0016:
-		metaInfo.SourceApplicationEntityTitle = toString(value)
+		metaInfo.SourceApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0017:
-		metaInfo.SendingApplicationEntityTitle = toString(value)
+		metaInfo.SendingApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0018:
-		metaInfo.ReceivingApplicationEntityTitle = toString(value)
+		metaInfo.ReceivingApplicationEntityTitle = padded(value)
 	}
 
 	return nil

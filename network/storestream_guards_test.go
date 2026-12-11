@@ -216,7 +216,7 @@ func TestWriteCStoreFileRefusesWhatTheHeaderCannotHold(t *testing.T) {
 	if got := parsed.FileMetaInfo.SendingApplicationEntityTitle; got != "" {
 		t.Errorf("an AE title holding a backslash and a newline was written: %q", got)
 	}
-	if got := strings.TrimRight(parsed.FileMetaInfo.ReceivingApplicationEntityTitle, " "); got != "ARCHIVE" {
+	if got := parsed.FileMetaInfo.ReceivingApplicationEntityTitle; got != "ARCHIVE" {
 		t.Errorf("Receiving AE Title %q, want ARCHIVE", got)
 	}
 }

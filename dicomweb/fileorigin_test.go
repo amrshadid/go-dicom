@@ -3,7 +3,6 @@ package dicomweb
 import (
 	"bytes"
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -52,9 +51,7 @@ func TestTranscodedInstanceKeepsTheStoredFilesOrigin(t *testing.T) {
 	if m.TransferSyntaxUID != explicitVRLittleEndian {
 		t.Errorf("transfer syntax %q, want %q", m.TransferSyntaxUID, explicitVRLittleEndian)
 	}
-	// The reader keeps the space an odd-length title is padded with.
-	trim := func(s string) string { return strings.TrimRight(s, " ") }
-	if m.SourceApplicationEntityTitle != "MODALITY" || m.SendingApplicationEntityTitle != "SENDER" || trim(m.ReceivingApplicationEntityTitle) != "ARCHIVE" {
+	if m.SourceApplicationEntityTitle != "MODALITY" || m.SendingApplicationEntityTitle != "SENDER" || m.ReceivingApplicationEntityTitle != "ARCHIVE" {
 		t.Errorf("AE titles %q %q %q, want the stored file's", m.SourceApplicationEntityTitle, m.SendingApplicationEntityTitle, m.ReceivingApplicationEntityTitle)
 	}
 	private := 0

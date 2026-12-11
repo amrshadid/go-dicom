@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -78,7 +77,7 @@ func TestPutStreamKeepsTheFilesOrigin(t *testing.T) {
 	}
 	m := df.FileMetaInfo
 	if m.SourceApplicationEntityTitle != "MODALITY" || m.SendingApplicationEntityTitle != "SENDER" ||
-		strings.TrimRight(m.ReceivingApplicationEntityTitle, " ") != "ARCHIVE" {
+		m.ReceivingApplicationEntityTitle != "ARCHIVE" {
 		t.Errorf("AE titles %q %q %q, want the file's", m.SourceApplicationEntityTitle, m.SendingApplicationEntityTitle, m.ReceivingApplicationEntityTitle)
 	}
 }
