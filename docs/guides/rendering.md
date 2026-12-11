@@ -304,8 +304,9 @@ img, err := ds.RenderFrame(0, &dataset.RenderOptions{
 
 Values are read in the file's character set. The text is white with a
 black shadow one font pixel down and right, in the public-domain X11 misc-fixed font (Latin,
-Greek, Cyrillic, Hebrew, Arabic, kana and kanji; a character it has no glyph
-for, such as Hangul, is drawn as a box), scaled with the picture: one font
+Greek, Cyrillic, Hebrew, Arabic, kana, kanji and the 11,172 Hangul
+syllables; a character it has no glyph for, such as Tibetan, is drawn as a
+box), scaled with the picture: one font
 pixel for every 256 picture pixels of its shorter side, up to four.
 
 `Dataset.AnnotatePicture` draws the same text into a picture you already

@@ -206,17 +206,18 @@ func TestFarCoordinatesCostNothing(t *testing.T) {
 	}
 }
 
-// TestGlyphs: the font is misc-fixed 6x13: A as that font draws it, lower
-// case, accented Latin, Greek, Cyrillic, Arabic and CJK present, Hangul not.
-func TestGlyphs(t *testing.T) {
-	img := canvasOf(6, GlyphHeight)
-	if missing := TextAt(img, 0, 0, "A", TextStyle{Color: red}); missing != 0 {
-		t.Fatalf("A is missing")
+// cellOf is the glyph of r drawn alone in a cell width pixels wide, a row
+// of # and . for each pixel row.
+func cellOf(t *testing.T, r rune, width int) string {
+	t.Helper()
+	img := canvasOf(width, GlyphHeight)
+	if missing := TextAt(img, 0, 0, string(r), TextStyle{Color: red}); missing != 0 {
+		t.Fatalf("%c is missing", r)
 	}
 	var rows []string
 	for y := 0; y < GlyphHeight; y++ {
 		var b strings.Builder
-		for x := 0; x < 6; x++ {
+		for x := 0; x < width; x++ {
 			if img.RGBAAt(x, y) == red {
 				b.WriteByte('#')
 			} else {
@@ -225,19 +226,33 @@ func TestGlyphs(t *testing.T) {
 		}
 		rows = append(rows, b.String())
 	}
+	return strings.Join(rows, "\n")
+}
+
+// TestGlyphs: the font is misc-fixed 6x13: A as that font draws it, lower
+// case, accented Latin, Greek, Cyrillic, Arabic, CJK and Hangul present, a
+// Hangul syllable composed from its parts as 12x13ja draws it, and Tibetan
+// not.
+func TestGlyphs(t *testing.T) {
 	// misc-fixed 6x13 "A": BDF rows 00 00 20 50 88 88 88 F8 88 88 88 00 00,
 	// a row of the 15 pixel cell above and below.
 	want := []string{"......", "......", "......", "..#...", ".#.#..", "#...#.", "#...#.", "#...#.", "#####.", "#...#.", "#...#.", "#...#.", "......", "......", "......"}
-	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
-		t.Errorf("A is\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+	if got := cellOf(t, 'A', 6); got != strings.Join(want, "\n") {
+		t.Errorf("A is\n%s\nwant\n%s", got, strings.Join(want, "\n"))
 	}
-	for _, r := range "aéŁΩЖאبﻼ日本ア→" {
+	for _, r := range "aéŁΩЖאبﻼ日本ア→한가힣" {
 		if !HasGlyph(r) {
 			t.Errorf("%c (%U) has no glyph", r, r)
 		}
 	}
-	if HasGlyph('한') {
-		t.Error("Hangul has a glyph, which the misc-fixed fonts used do not hold")
+	// misc-fixed 12x13ja U+D55C, initial ㅎ, medial ㅏ and final ㄴ, composed
+	// from the parts they share with other syllables.
+	want = []string{"............", "............", "...#.....#..", "########.#..", "..#..#...#..", ".#....#..###", ".#....#..#..", "..####...#..", ".........#..", "..#......#..", "..#.........", "..#.........", "...#######..", "............", "............"}
+	if got := cellOf(t, '한', 12); got != strings.Join(want, "\n") {
+		t.Errorf("한 is\n%s\nwant\n%s", got, strings.Join(want, "\n"))
+	}
+	if HasGlyph('\u0F40') || HasGlyph('\u3130') || HasGlyph('\uD7A4') {
+		t.Error("Tibetan, or a code point beside the Hangul syllables, has a glyph")
 	}
 	if w, h := Measure("ab日ب\nx", 2); w != (6+6+12+9)*2 || h != 2*GlyphHeight*2 {
 		t.Errorf("Measure is %dx%d", w, h)
@@ -270,7 +285,7 @@ func TestTextBox(t *testing.T) {
 		t.Error("RIGHT does not put the first line at the box's right edge")
 	}
 	img = canvasOf(30, 20)
-	if missing := TextAt(img, 1, 1, "x한y", TextStyle{Color: red, Scale: 1}); missing != 1 {
+	if missing := TextAt(img, 1, 1, "x\u0F40y", TextStyle{Color: red, Scale: 1}); missing != 1 {
 		t.Errorf("%d missing, want 1", missing)
 	}
 	img = canvasOf(30, 30)
