@@ -128,7 +128,7 @@ func searchParams(target searchTarget) []routeParam {
 }
 
 func searchMethod(id string, target searchTarget) routeMethod {
-	return routeMethod{name: http.MethodGet, id: id, params: searchParams(target), ok: "200 204", media: metadataTypes,
+	return routeMethod{name: http.MethodGet, id: id, params: searchParams(target), ok: "200", media: metadataTypes,
 		failed: "400 404 406"}
 }
 

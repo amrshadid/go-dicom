@@ -22,6 +22,7 @@ func helpText(t *testing.T, binary, command string) string {
 // and the network commands printed their usage on standard error, so
 // `go-dicom echoscu -h | less` showed nothing.
 func TestEveryCommandAnswersHelpOnStdout(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	for _, cmd := range allCommands() {
 		for _, flagName := range []string{"-h", "--help"} {
@@ -55,6 +56,7 @@ func TestDecompressHelpNamesJPEGXL(t *testing.T) {
 // TestHelpRepeatsNoParagraph: no command's -h prints a paragraph of two
 // lines or more twice. validate's printed one three times.
 func TestHelpRepeatsNoParagraph(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	for _, cmd := range allCommands() {
 		if cmd.Name() == "help" {

@@ -1,11 +1,14 @@
 package compress
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 
+	"github.com/amrshadid/go-dicom/internal/h264"
 	"github.com/amrshadid/go-dicom/internal/mpeg2"
 	"github.com/amrshadid/go-dicom/internal/video"
 )
@@ -41,6 +44,15 @@ type VideoStream struct {
 	Monochrome bool
 }
 
+// ErrVideoNotDecoded is wrapped by the refusal of a video whose stream uses
+// coding this module's video decoders do not decode, read from its
+// headers before any frame: for H.264 a profile above High, a chroma
+// format other than 4:2:0 and monochrome, a bit depth above 8, separate
+// color planes, transform bypass, slice groups, data partitioning or SP
+// and SI slices; for MPEG-2 what internal/mpeg2 refuses. The text names
+// what it is. A decoder registered with RegisterVideoDecoder decodes it.
+var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")
+
 // VideoFrame is one decoded frame of a video.
 type VideoFrame struct {
 	// Index is the frame's place in output order, from 0: the frame
@@ -58,6 +70,11 @@ type VideoFrame struct {
 	SamplesPerPixel int
 	// BitsStored is the bit depth of a sample.
 	BitsStored int
+	// Err is set, and the other fields but Index are not, for a frame the
+	// decoder leaves undecoded while it decodes the frames after it: a
+	// frame of an H.264 video predicted from other frames, for which Err
+	// is a *video.InterFrameError, video.ErrInterFrame to errors.Is.
+	Err error
 }
 
 // videoDecoders are the registered decoders by transfer syntax UID.
@@ -69,8 +86,10 @@ var videoDecoders = struct {
 // RegisterVideoDecoder makes d the decoder of the video transfer syntax
 // whose UID is syntax, in place of any decoder it had, this module's own
 // included; a nil d takes back the one registered, leaving the syntax this
-// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6) is decoded by
-// this module without anything registered. It is safe to call from
+// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6) and the
+// intra frames of H.264 (8.2.7 to 8.2.11) are decoded by this module
+// without anything registered; a decoder registered for an H.264 syntax
+// decodes its inter frames too. It is safe to call from
 // several goroutines.
 func RegisterVideoDecoder(syntax string, d VideoDecoder) error {
 	if !video.IsSyntax(syntax) {
@@ -96,8 +115,11 @@ func VideoDecoderFor(syntax string) (VideoDecoder, bool) {
 	if ok {
 		return d, true
 	}
-	if video.CodecOfSyntax(syntax) == video.MPEG2 {
+	switch video.CodecOfSyntax(syntax) {
+	case video.MPEG2:
 		return mpeg2VideoDecoder{}, true
+	case video.AVC:
+		return h264VideoDecoder{}, true
 	}
 	return nil, false
 }
@@ -108,7 +130,7 @@ type mpeg2VideoDecoder struct{}
 
 func (mpeg2VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
 	var out []byte
-	return mpeg2.Decode(ctx, s.Data, s.Size, func(f *mpeg2.Frame) error {
+	return notDecoded(mpeg2.ErrUnsupported, mpeg2.Decode(ctx, s.Data, s.Size, func(f *mpeg2.Frame) error {
 		if f.Missing {
 			return fmt.Errorf("mpeg2: frame %d is predicted from a picture the stream does not hold "+
 				"(an open GOP at its start, or a broken link)", f.Index)
@@ -126,7 +148,56 @@ func (mpeg2VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use fun
 			f.ChromaFormat, f.Progressive)
 		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 			Samples: out, SamplesPerPixel: spp, BitsStored: 8})
-	})
+	}))
+}
+
+// notDecoded makes err, a decoder's, ErrVideoNotDecoded as well when it is
+// the decoder's refusal of a coding it does not decode, unsupported.
+func notDecoded(unsupported, err error) error {
+	if err != nil && errors.Is(err, unsupported) {
+		return fmt.Errorf("%w: %w", ErrVideoNotDecoded, err)
+	}
+	return err
+}
+
+// h264VideoDecoder is this module's decoder of the intra frames of H.264,
+// internal/h264, giving frames as VideoDecoder says: an inter frame comes
+// with Err set.
+type h264VideoDecoder struct{}
+
+// TellsInterFrames says that the decoder leaves the frames a scan of the
+// stream finds inter coded (video.Stream.InterFrame) undecoded, so that a
+// caller can know which frames decode before decoding.
+func (h264VideoDecoder) TellsInterFrames() bool { return true }
+
+func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
+	var out, gray []byte
+	return notDecoded(h264.ErrUnsupported, h264.Decode(ctx, s.Data, s.Size, func(f *h264.Frame) error {
+		if f.Inter != nil {
+			return use(VideoFrame{Index: f.Index, Err: f.Inter})
+		}
+		spp := 3
+		if s.Monochrome {
+			spp = 1
+		}
+		n := f.Width * f.Height * spp
+		if cap(out) < n {
+			out = make([]byte, n)
+		}
+		out = out[:n]
+		cb, cr, cStride := f.Cb, f.Cr, f.CStride
+		if f.ChromaFormat == 0 && spp == 3 {
+			// Monochrome coded, color wanted: chroma at its middle.
+			cStride = (f.Width + 1) / 2
+			if m := cStride * ((f.Height + 1) / 2); len(gray) < m {
+				gray = bytes.Repeat([]byte{128}, m)
+			}
+			cb, cr = gray, gray
+		}
+		yuvToSamples(out, f.Width, f.Height, spp, f.Y, f.YStride, cb, cr, cStride, 1, !f.Interlaced)
+		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
+			Samples: out, SamplesPerPixel: spp, BitsStored: 8})
+	}))
 }
 
 // yuvToSamples writes a frame of 8-bit Y, Cb and Cr planes into out as

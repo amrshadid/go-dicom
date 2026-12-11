@@ -14,10 +14,10 @@ import (
 //
 // A video's Pixel Data is one stream for all frames, so a frame of it is
 // had only by decoding the stream from its start. When a decoder is there
-// for the syntax (compress.VideoDecoderFor: this module's MPEG-2, or one a
-// program registered), a request for frames, the Pixel Data bulk data, a
-// rendered frame or a thumbnail that accepts no video form is answered
-// from the decoded frames (dataset.VideoFrames), as the frames of an
+// for the syntax (compress.VideoDecoderFor: this module's MPEG-2 or H.264,
+// or one a program registered), a request for frames, the Pixel Data bulk
+// data, a rendered frame or a thumbnail that accepts no video form is
+// answered from the decoded frames (dataset.VideoFrames), as the frames of an
 // instance held in Explicit VR Little Endian, RGB, would be: frames are
 // application/octet-stream, a rendered frame is drawn from them. The
 // stream itself is still what is sent when the request accepts the video's

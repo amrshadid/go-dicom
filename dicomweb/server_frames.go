@@ -433,6 +433,15 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 		}
 		return source.frame(r.Context(), n, decode)
 	}
+	// A frame of a video known not to decode is refused before any is.
+	if teller, ok := source.frames.(interface{ FrameError(int) error }); ok {
+		for _, n := range numbers {
+			if err := teller.FrameError(n - 1); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+	}
 	first, err := frame(numbers[0])
 	if err != nil {
 		s.fail(w, r, err)

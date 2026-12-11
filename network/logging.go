@@ -78,13 +78,23 @@ type Logger struct {
 	own *slog.Logger
 }
 
-// DefaultLogger is the package-level logger every message in this package goes
-// through.
+// DefaultLogger is an adapter over [config.Logger]: a level filter for this
+// package's lines, which it then writes to config.Logger, read at each line.
+// It is not a second logging system. Leave it alone and configure
+// config.Logger (config.SetLogger) to redirect or silence the network layer
+// along with the rest of the library; [SetDefaultLogLevel] narrows or widens
+// only this package. It reports warnings and errors by default, matching
+// config.Logger's own default.
 //
-// It reports warnings and errors, matching config.Logger's own default, and
-// writes through it — so config.SetLogger redirects or silences the network layer
-// along with the rest of the library. SetDefaultLogLevel narrows or widens just
-// this package.
+// Which logger a line goes to, first match wins:
+//
+//  1. SCPConfig.Logger or SCUConfig.Logger, when set: every line of that
+//     server or client, at every level, and DefaultLogger sees none of them.
+//     Its handlers are given it in their context (config.LoggerFromContext).
+//  2. Otherwise DefaultLogger, which applies its level and writes to
+//     config.Logger, or to the output SetOutput or [DebugLogger] gave it. A logger in the context a server is started or served
+//     with (config.WithLogger) does not take the package's own lines; it is
+//     only passed on to the handlers, in their context.
 var DefaultLogger = NewLogger(LogLevelWarn, nil)
 
 // NewLogger returns a Logger emitting at level and above.
@@ -248,9 +258,13 @@ func (l *Logger) Debug(format string, args ...interface{}) {
 	l.log(LogLevelDebug, format, args...)
 }
 
-// SetDefaultLogLevel sets the log level on the package-level logger.
+// SetDefaultLogLevel sets the level of [DefaultLogger], the filter in front
+// of config.Logger for this package's lines. The handler of config.Logger
+// filters again after it, so a line must pass both.
 //
-// Pass LogLevelSilent to stop the network layer reporting anything.
+// Pass LogLevelSilent to stop the network layer reporting anything through
+// DefaultLogger. A server or client given its own Logger is not affected:
+// that logger's handler is its only filter.
 func SetDefaultLogLevel(level LogLevel) {
 	DefaultLogger.SetLevel(level)
 }

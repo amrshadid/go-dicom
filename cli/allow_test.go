@@ -161,6 +161,15 @@ func allowEcho(address, callingAE string) error {
 // listens.
 func startAllowServer(t *testing.T, binary, command string, args ...string) (string, *syncBuffer) {
 	t.Helper()
+	_, address, output := startServerProcess(t, binary, command, append([]string{"-output", t.TempDir()}, args...)...)
+	return address, output
+}
+
+// startServerProcess starts the binary's server command on a free port, as
+// startAllowServer does, and returns its process too, for a test that
+// signals it. It passes no -output.
+func startServerProcess(t *testing.T, binary, command string, args ...string) (*exec.Cmd, string, *syncBuffer) {
+	t.Helper()
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +177,7 @@ func startAllowServer(t *testing.T, binary, command string, args ...string) (str
 	port := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
 	_ = probe.Close()
 
-	args = append([]string{command, "-port", port, "-output", t.TempDir()}, args...)
+	args = append([]string{command, "-port", port}, args...)
 	server := exec.Command(binary, args...)
 	output := &syncBuffer{}
 	server.Stdout, server.Stderr = output, output
@@ -182,7 +191,7 @@ func startAllowServer(t *testing.T, binary, command string, args ...string) (str
 	for {
 		if conn, err := net.Dial("tcp", address); err == nil {
 			_ = conn.Close()
-			return address, output
+			return server, address, output
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("%s never listened:\n%s", command, output.String())

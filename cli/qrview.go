@@ -103,27 +103,3 @@ func firstAccepted(assoc *network.Association, classes ...string) (string, bool)
 	}
 	return "", false
 }
-
-// legacyConvertedContexts adds storage contexts for the Legacy Converted
-// Enhanced CT, MR and PET classes, which an ENHANCED view sends and the
-// default C-GET contexts do not propose, with the SCP role for each.
-func legacyConvertedContexts(contexts []network.PresentationContextItem,
-	roles []network.SCPSCURoleSelection) ([]network.PresentationContextItem, []network.SCPSCURoleSelection) {
-	have := map[string]bool{}
-	for _, c := range contexts {
-		have[c.AbstractSyntax] = true
-	}
-	for _, kind := range []multiframe.Kind{multiframe.CT, multiframe.MR, multiframe.PET} {
-		class := kind.LegacyConvertedSOPClass()
-		if have[class] {
-			continue
-		}
-		contexts = append(contexts, network.PresentationContextItem{
-			ID:               byte(2*len(contexts) + 1),
-			AbstractSyntax:   class,
-			TransferSyntaxes: []string{network.ExplicitVRLittleEndianUID, network.ImplicitVRLittleEndianUID},
-		})
-		roles = append(roles, network.SCPSCURoleSelection{SOPClassUID: class, SCPRole: true})
-	}
-	return contexts, roles
-}

@@ -130,6 +130,7 @@ func TestAnonymizeEncryptForAndReidentify(t *testing.T) {
 // hold several certificates; each recipient restores the file, and a stranger
 // cannot: that file is named and not written.
 func TestEncryptForManyRecipients(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	in := filepath.Join(dir, "study", "in.dcm")
 	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.8")
@@ -190,6 +191,7 @@ func TestEncryptForManyRecipients(t *testing.T) {
 // now. And -cert with a file holding bob's certificate before alice's uses
 // each: alice's key opens her item.
 func TestReidentifyFileOfTwoPasses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	in := filepath.Join(dir, "in.dcm")
 	writeDeidInstance(t, in, "1.2.826.0.1.3680043.10.511.16.22")

@@ -42,6 +42,11 @@ type SCP struct {
 	// Nil means unlimited.
 	assocSlots chan struct{}
 
+	// refusalSlots bounds the callers over MaxAssociations being refused at
+	// once, each of which holds a goroutine until it has sent its
+	// A-ASSOCIATE-RQ or ARTIM expires. Made with assocSlots.
+	refusalSlots chan struct{}
+
 	// messageID numbers messages this SCP originates, which it does when a
 	// service requires it to send a request of its own — the N-EVENT-REPORT
 	// carrying a storage commitment result, for instance. Incremented
@@ -55,6 +60,10 @@ type SCP struct {
 
 	// ownLog is SCPConfig.Logger as a Logger, nil for DefaultLogger; see log.
 	ownLog *Logger
+
+	// stopServing cancels the context ListenAndServe or Serve serves with,
+	// for Shutdown at its bound. Nil when the SCP is not serving that way.
+	stopServing context.CancelFunc
 }
 
 // log is where this SCP's lines go: SCPConfig.Logger, or s.log().
@@ -91,6 +100,7 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
+		scp.refusalSlots = make(chan struct{}, maxOverLimitRefusals)
 	}
 	var badTitles []string
 	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
@@ -164,31 +174,18 @@ func syntaxSet(syntaxes []string) map[string]bool {
 
 // ListenAndServe starts the SCP server, listening for incoming associations.
 // It blocks until the context is canceled, returning the context's error, or
-// until Close is called, returning nil.
+// until Close or Shutdown stops it, returning nil.
 func (s *SCP) ListenAndServe(ctx context.Context) error {
 	ln, err := listen(fmt.Sprintf("%s:%d", s.config.BindAddress, s.config.Port), s.config.TLS)
 	if err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	s.listener = ln
-	s.running = true
-	s.mu.Unlock()
-
-	defer func() {
-		s.mu.Lock()
-		s.running = false
-		s.mu.Unlock()
-		ln.Close()
-		s.wg.Wait()
-	}()
-
-	return s.serve(ctx, ln, s.log(), nil)
+	return s.serveOwn(ctx, ln)
 }
 
 // Serve serves associations on a listener the caller made, until ctx is
-// canceled, returning the context's error, or until Close is called or the
+// canceled, returning the context's error, or until Close or Shutdown stops it or the
 // listener is closed, returning nil.
 //
 // ListenAndServe binds the address itself, from SCPConfig.BindAddress and Port,
@@ -213,20 +210,33 @@ func (s *SCP) Serve(ctx context.Context, l net.Listener) error {
 		return err
 	}
 
+	return s.serveOwn(ctx, ln)
+}
+
+// serveOwn serves ln for ListenAndServe and Serve, under a context of its
+// own that Shutdown cancels at its bound. A stop by Close or Shutdown returns
+// nil; a cancel of ctx returns its error.
+func (s *SCP) serveOwn(ctx context.Context, ln *Listener) error {
+	serveCtx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
 	s.listener = ln
 	s.running = true
+	s.stopServing = cancel
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		s.running = false
+		s.stopServing = nil
 		s.mu.Unlock()
 		ln.Close()
 		s.wg.Wait()
+		cancel()
 	}()
 
-	return s.serve(ctx, ln, s.log(), nil)
+	// Shutdown closes the listener before it cancels serveCtx, so a stop by
+	// Shutdown ends serve with nil, as Close does.
+	return s.serve(serveCtx, ln, s.log(), nil)
 }
 
 // wrapListener makes the accept loop's listener of one the caller made: wrapped
@@ -301,13 +311,26 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 			select {
 			case s.assocSlots <- struct{}{}:
 			default:
-				logger.Warn("association limit (%d) reached, rejecting %s",
-					s.config.MaxAssociations, transport.RemoteAddr())
 				// Not inline: the reply waits on the peer's A-ASSOCIATE-RQ, and
 				// a peer that never sends one stopped the accept loop (#206).
+				// Nor without bound: a flood of connections that send nothing
+				// would each hold a goroutine for ARTIM. Past the bound the
+				// connection is closed with no reply, which a caller over the
+				// limit can take as the refusal it is.
+				select {
+				case s.refusalSlots <- struct{}{}:
+				default:
+					logger.Debug("association limit (%d) reached and %d refusals under way, closing %s",
+						s.config.MaxAssociations, maxOverLimitRefusals, transport.RemoteAddr())
+					_ = transport.Close()
+					continue
+				}
+				logger.Warn("association limit (%d) reached, rejecting %s",
+					s.config.MaxAssociations, transport.RemoteAddr())
 				s.wg.Add(1)
 				go func() {
 					defer s.wg.Done()
+					defer func() { <-s.refusalSlots }()
 					s.rejectOverLimit(ctx, transport)
 				}()
 				continue
@@ -332,6 +355,10 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 	}
 }
 
+// maxOverLimitRefusals is how many callers over SCPConfig.MaxAssociations
+// are refused with an A-ASSOCIATE-RJ at once; more are closed unanswered.
+const maxOverLimitRefusals = 16
+
 // listen opens a plain listener, or a TLS one when tlsCfg is set.
 func listen(addr string, tlsCfg *TLSConfig) (*Listener, error) {
 	if tlsCfg != nil {
@@ -350,7 +377,10 @@ func (s *SCP) Addr() string {
 	return ""
 }
 
-// Close stops the SCP server gracefully.
+// Close closes the listener, so no new connection is accepted, and returns.
+// It does not wait for the associations already open, nor end them: they go
+// on until their peers release them or the serving context is canceled.
+// Shutdown stops an SCP with the work in progress let finish.
 func (s *SCP) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

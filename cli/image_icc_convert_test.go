@@ -21,6 +21,7 @@ import (
 // RenderOptions.ColorSpace, which differ from the samples. A profile of
 // lookup tables is refused, and so is a color space not built in.
 func TestConvertIntoAColorSpace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name    string

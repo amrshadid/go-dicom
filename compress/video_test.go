@@ -73,8 +73,11 @@ func TestVideoDecoderFor(t *testing.T) {
 	if _, ok := VideoDecoderFor(testMPEG2Syntax); !ok {
 		t.Fatal("no MPEG-2 decoder")
 	}
-	if _, ok := VideoDecoderFor("1.2.840.10008.1.2.4.102"); ok {
-		t.Fatal("an H.264 decoder where none is registered")
+	if d, ok := VideoDecoderFor("1.2.840.10008.1.2.4.102"); !ok || d != (VideoDecoder)(h264VideoDecoder{}) {
+		t.Fatal("no H.264 decoder")
+	}
+	if _, ok := VideoDecoderFor("1.2.840.10008.1.2.4.107"); ok {
+		t.Fatal("an HEVC decoder where none is registered")
 	}
 	if err := RegisterVideoDecoder(ExplicitVRLittleEndian, mpeg2VideoDecoder{}); err == nil {
 		t.Fatal("registered a decoder for a syntax that is not video")

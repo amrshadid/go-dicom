@@ -133,7 +133,8 @@ that could not be opened, a store that could not keep an instance.
   Classic images, or its Classic ones as Legacy Converted Enhanced images,
   with the instances that refer to them updated (PS3.4 C.3.5). The view is
   made from the instances' headers, at most 2000 instances and 256 MiB of
-  headers for one request; a request naming no Patient ID or Study Instance
+  headers for one request (`-view-instances` and `-view-cache-bytes`; `-1`
+  for no limit); a request naming no Patient ID or Study Instance
   UID over a larger archive is refused, A700 for C-FIND and A701 for C-MOVE
   and C-GET. A query or retrieval at a level its model lacks (PATIENT on
   Study Root) is answered A900; under relational queries a key below the
@@ -163,9 +164,14 @@ that could not be opened, a store that could not keep an instance.
   qrscp opens use TLS too.
 - The DIMSE port listens on every interface of the machine, or on one
   address with `-bind`. The server runs
-  until interrupted (Ctrl+C or SIGTERM). Beyond the loopback it needs
+  until interrupted (Ctrl+C or SIGTERM). On the first signal it
+  stops taking associations and lets those in an operation finish (up to
+  30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
+  Beyond the loopback it needs
   `-allow`, `-access`, `-tls` or `-allow-any` to start, as
   [storescp](storescp.md#refuses-to-start-open) does.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 
 ## See also

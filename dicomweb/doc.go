@@ -138,7 +138,9 @@
 // A search names the attributes to match by keyword or by tag, as
 // /studies?PatientName=Doe*&StudyDate=20240101-20241231, with includefield,
 // limit and offset; an attribute inside a sequence is Sequence.Attribute. The
-// answer is DICOM JSON, or 204 when nothing matches. Each result holds the
+// answer is DICOM JSON, an empty list when nothing matches (200 and [], PS3.18
+// 10.6.3 as CP-2473 changed it; the client takes a 204 from an older server
+// as the same empty answer). Each result holds the
 // attributes PS3.18 10.6.3.3 lists for its level that the archive has a value
 // for, and any asked for with includefield.
 //
@@ -189,13 +191,16 @@
 // Pixel Data bulk data is the stream, bare or in a multipart body, and when
 // the request says nothing; its frames are the stream, sent once, when the
 // request accepts that type; its …/rendered is the stream for a video
-// Accept type (Table 8.7.4-1). Any other form of a frame of an MPEG-2 video,
-// or of a video whose syntax has a decoder registered with
+// Accept type (Table 8.7.4-1). Any other form of a frame of an MPEG-2 or
+// H.264 video, or of a video whose syntax has a decoder registered with
 // compress.RegisterVideoDecoder, is made from its decoded frames
 // (dataset.VideoFrames): uncompressed frames are RGB, as the data set says
 // once decoded, and a rendered frame or a thumbnail is drawn from them.
-// For H.264 and HEVC with no decoder registered, any other form is 406,
-// and the refusal names the bulk data URI where the stream is.
+// A frame of an H.264 video predicted from other frames, which this
+// module does not decode, is 406 before anything is sent, naming the
+// nearest frames that decode. For HEVC with no decoder registered, any
+// other form is 406, and the refusal names the bulk data URI where the
+// stream is.
 //
 // The fuzzymatching, emptyvaluematching and multiplevaluematching
 // parameters (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6) are applied by a backend that

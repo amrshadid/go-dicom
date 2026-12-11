@@ -633,11 +633,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 	if !applies {
 		unsupportedMatching(w, r, asked)
 	}
-	if len(matches) == 0 {
-		// No match is a success with nothing in it (PS3.18 10.6.3.2).
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
+	// No match is 200 with an empty list, which writeDataSets writes:
+	// PS3.18 10.6.3 (Table 10.6.3-1, as CP-2473 changed it) uses 200 "to
+	// indicate a successful search that yields zero results".
 	root := serviceRoot(r)
 	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) {
 		found := searchResult(matches[i])
