@@ -110,11 +110,16 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
   `animation_spline` case.
 
 > [!NOTE]
-> Not decoded, and refused with an `*UnsupportedError`: chroma
-> subsampling in a Modular frame, and an XYB image whose ICC profile has no
-> table into it (lookup tables of the device to the PCS only, or of floating
-> point only). Through the data set these, and floating point samples (which
-> Pixel Data cannot hold), are `dataset.ErrUndecodedSyntax`.
+> Not decoded, and refused with an `*UnsupportedError`: an XYB image whose
+> ICC profile has no table into it (lookup tables of the device to the PCS
+> only, or of floating point only). Through the data set it, and floating
+> point samples (which Pixel Data cannot hold), are
+> `dataset.ErrUndecodedSyntax`.
+>
+> A Modular frame in YCbCr with subsampled chroma (4:2:0, 4:2:2, 4:4:0) is
+> decoded and its chroma upsampled as a VarDCT frame's is. libjxl's encoder
+> does not write one; the tests craft such streams with this package's
+> encoder and match djxl's decode of them exactly.
 >
 > An XYB image with an ICC profile of lookup tables is put in that profile
 > through its PCS to device table (B2A1, or B2A0), as Little CMS evaluates

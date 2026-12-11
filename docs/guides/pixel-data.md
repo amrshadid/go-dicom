@@ -349,11 +349,9 @@ reason matches either.
   `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
   that decode; it is never decoded wrongly. Redacting a video's pixels is
   refused for every coding.
-- **Some JPEG XL features** are not decoded: chroma subsampling in a
-  Modular frame, and an XYB image whose ICC profile has no table into it
-  (lookup tables of the device to the PCS only, or of floating point
-  only). A frame of floating point samples is
-  refused too, as Pixel Data holds integers (PS3.5 8.1.1);
+- **Some JPEG XL images** are not decoded: an XYB image whose ICC profile
+  has no table into it (lookup tables of the device to the PCS only, or of
+  floating point only). A frame of floating point samples is refused too, as Pixel Data holds integers (PS3.5 8.1.1);
   `compress/jpegxl.DecodeFloat` decodes it. The error is
   `ErrUndecodedSyntax` and names the feature. An animated JPEG XL frame
   decodes to its first frame shown.

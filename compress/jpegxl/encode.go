@@ -117,6 +117,14 @@ type encImage struct {
 	// make frames with those features from them.
 	flags        uint64
 	lfGlobalHead func(*encBitWriter)
+	// chroma, when set, codes the three channels as Cb, Y and Cr of the
+	// frame's YCbCr (§F.2 do_YCbCr) with these jpeg_upsampling modes,
+	// each channel subsampled by taking the sample at the top left of its
+	// cell. Like flags, the encoders leave it unset; tests use it, for an
+	// image of one group or one whose every channel is wider than a group
+	// (a channel that fits a group belongs in the global stream, which is
+	// not written so).
+	chroma *[3]uint32
 }
 
 // codestream returns the complete codestream.
@@ -134,7 +142,7 @@ func (e *encImage) codestream() ([]byte, error) {
 		// One section: LfGlobal with every channel in its modular stream.
 		sw := &encBitWriter{}
 		e.writeLfGlobalStart(sw)
-		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3, true)
+		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3 && e.chroma == nil, true)
 		sections = append(sections, sw.bytes())
 	} else {
 		// LfGlobal carries the transform and no samples, since the
@@ -143,7 +151,7 @@ func (e *encImage) codestream() ([]byte, error) {
 		// HfGlobal, and a section for each group.
 		sw := &encBitWriter{}
 		e.writeLfGlobalStart(sw)
-		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3, false)
+		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3 && e.chroma == nil, false)
 		sections = append(sections, sw.bytes())
 		lfDim := encGroupDim * 8
 		numLF := ((e.w + lfDim - 1) / lfDim) * ((e.h + lfDim - 1) / lfDim)
@@ -236,11 +244,16 @@ const csGreyEnc = 1
 // in Modular mode, the last, with the loop filters off: Gaborish and the
 // edge-preserving filter are on by default and would change the samples.
 func (e *encImage) writeFrameHeader(bw *encBitWriter) {
-	bw.writeBool(false)                                                                      // all_default
-	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encVal(2), encVal(3)})                   // regular frame
-	bw.writeBool(true)                                                                       // modular
-	bw.writeU64(e.flags)                                                                     // flags
-	bw.writeBool(false)                                                                      // do_YCbCr
+	bw.writeBool(false)                                                    // all_default
+	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encVal(2), encVal(3)}) // regular frame
+	bw.writeBool(true)                                                     // modular
+	bw.writeU64(e.flags)                                                   // flags
+	bw.writeBool(e.chroma != nil)                                          // do_YCbCr
+	if e.chroma != nil && e.flags&flagUseLFFrame == 0 {
+		for _, m := range e.chroma {
+			bw.write(2, uint64(m))
+		}
+	}
 	bw.writeU32(1, [4]encDist{encVal(1), encVal(2), encVal(4), encVal(8)})                   // upsampling
 	bw.write(2, 1)                                                                           // group_size_shift: 256
 	bw.writeU32(1, [4]encDist{encVal(1), encVal(2), encVal(3), encBitsOff(3, 4)})            // passes
@@ -284,8 +297,8 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 		return
 	}
 	// The channels' residuals, gathered first so the histograms can lead.
-	planes := e.rect(x0, y0, w, h)
-	if e.ch == 3 {
+	planes, sizes := e.rect(x0, y0, w, h)
+	if e.ch == 3 && e.chroma == nil {
 		// The RCT is in this stream's header or, for a frame of several
 		// groups, in the global one: either way these are the samples
 		// coded.
@@ -294,7 +307,7 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 	ctxOf := e.writeTree(bw)
 	st := &encStream{numCtx: e.ch, rle: true, vals: e.vals[:0], syms: e.syms[:0]}
 	for c, p := range planes {
-		encGradientResiduals(st, ctxOf[c], p, w, h, e.step)
+		encGradientResiduals(st, ctxOf[c], p, sizes[c][0], sizes[c][1], e.step)
 	}
 	ctxMap := make([]int, e.ch)
 	for i := range ctxMap {
@@ -305,20 +318,32 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 	e.vals, e.syms = st.vals, st.syms
 }
 
-// rect copies a rectangle of the image into a plane per channel.
-func (e *encImage) rect(x0, y0, w, h int) [][]int32 {
+// rect copies a rectangle of the image into a plane per channel and
+// returns each plane's width and height: the rectangle's, or for a
+// subsampled chroma channel the rectangle's halved where it is subsampled.
+func (e *encImage) rect(x0, y0, w, h int) ([][]int32, [][2]int) {
 	planes := make([][]int32, e.ch)
+	sizes := make([][2]int, e.ch)
 	for c := range planes {
-		p := make([]int32, w*h)
-		for y := 0; y < h; y++ {
-			row := (y0+y)*e.w + x0
-			for x := 0; x < w; x++ {
-				p[y*w+x] = int32(e.samples[(row+x)*e.ch+c])
+		hs, vs := 0, 0
+		if e.chroma != nil {
+			maxH, maxV := 0, 0
+			for _, m := range e.chroma {
+				maxH, maxV = max(maxH, chromaHShift[m]), max(maxV, chromaVShift[m])
+			}
+			hs, vs = maxH-chromaHShift[e.chroma[c]], maxV-chromaVShift[e.chroma[c]]
+		}
+		cw, chh := (w+1<<hs-1)>>hs, (h+1<<vs-1)>>vs
+		p := make([]int32, cw*chh)
+		for y := 0; y < chh; y++ {
+			row := (y0+y<<vs)*e.w + x0
+			for x := 0; x < cw; x++ {
+				p[y*cw+x] = int32(e.samples[(row+x<<hs)*e.ch+c])
 			}
 		}
-		planes[c] = p
+		planes[c], sizes[c] = p, [2]int{cw, chh}
 	}
-	return planes
+	return planes, sizes
 }
 
 // encForwardYCoCg applies YCoCg-R, the inverse of the decoder's RCT type 6

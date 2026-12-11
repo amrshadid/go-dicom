@@ -46,15 +46,16 @@
 // use: every transform from DCT2x2 to DCT256x256 with IDENTITY and AFV,
 // custom and default dequantization tables, chroma from luma, adaptive LF
 // smoothing, coefficient orders and progressive passes. And the frame
-// pipeline still images need: chroma upsampling, Gaborish, the
+// pipeline still images need: chroma upsampling (of a Modular frame's
+// subsampled YCbCr too), Gaborish, the
 // edge-preserving filter, 2x, 4x and 8x upsampling, photon noise, splines
 // (§K.4, drawn after the patches and before upsampling), LF frames, and the
 // XYB and YCbCr color transforms. XYB is returned in the
 // image's color encoding: its primaries and white point (Bradford
 // adaptation), its transfer function including PQ and HLG (with HLG's
-// inverse OOTF at the intensity target), or its ICC profile when that is a
-// matrix and tone curves, read from the codestream's predicted form (Annex
-// E.4). Lossy output is checked against djxl's floating point output:
+// inverse OOTF at the intensity target), or its ICC profile, of colorants
+// and tone curves or of lookup tables, read from the codestream's predicted
+// form (Annex E.4). Lossy output is checked against djxl's floating point output:
 // within one level at 8 bits and four at 16, the difference float32
 // arithmetic in another order explains.
 //
@@ -66,10 +67,9 @@
 //
 // # What is not
 //
-// Chroma subsampling in a Modular frame, and an XYB image whose ICC profile
-// has no way into it (lookup tables of the device to the PCS only, or of
-// floating point only), are refused with an *UnsupportedError rather than
-// decoded wrongly.
+// An XYB image whose ICC profile has no way into it (lookup tables of the
+// device to the PCS only, or of floating point only) is refused with an
+// *UnsupportedError rather than decoded wrongly.
 //
 // # Hostile input
 //

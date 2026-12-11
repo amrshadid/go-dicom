@@ -28,8 +28,8 @@ var errEmptyJPEGXLFrame = errors.New("jpegxl: the frame is empty")
 
 // ErrJPEGXLNotDecoded is wrapped by the refusal of a JPEG XL frame coded
 // with a part of the standard compress/jpegxl does not decode, which it
-// reports as a *jpegxl.UnsupportedError (chroma subsampling in a
-// Modular frame, and the few others its documentation lists), and of a
+// reports as a *jpegxl.UnsupportedError (an XYB image whose ICC profile
+// it cannot convert into, and the few others its documentation lists), and of a
 // frame of floating point samples, which compress/jpegxl decodes
 // (jpegxl.DecodeFloat) but an integer Pixel Data cannot hold (PS3.5
 // 8.1.1). Lossless (Modular) and lossy (VarDCT) frames, layered and
