@@ -1,0 +1,72 @@
+package dicomweb
+
+import (
+	"context"
+	"errors"
+	"io"
+
+	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
+)
+
+// The frames of a video, decoded.
+//
+// A video's Pixel Data is one stream for all frames, so a frame of it is
+// had only by decoding the stream from its start. When a decoder is there
+// for the syntax (compress.VideoDecoderFor: this module's MPEG-2, or one a
+// program registered), a request for frames, the Pixel Data bulk data, a
+// rendered frame or a thumbnail that accepts no video form is answered
+// from the decoded frames (dataset.VideoFrames), as the frames of an
+// instance held in Explicit VR Little Endian, RGB, would be: frames are
+// application/octet-stream, a rendered frame is drawn from them. The
+// stream itself is still what is sent when the request accepts the video's
+// own media type.
+
+// frameStore is where a frameSource reads its frames: the file by
+// position (filereader.FrameReader), or a video's decoded frames
+// (dataset.VideoFrames).
+type frameStore interface {
+	Frames() int
+	ReadFrame(i int) ([]byte, error)
+	ReadFrameBytes(i int, offset int64, p []byte) error
+}
+
+// openVideoFrames opens the instance in file for its decoded frames, under
+// ctx, when cause, what openFrames said of it, is that it is a video and a
+// decoder is there for its syntax. Otherwise it returns cause. The source
+// is to be closed (frameSource.close).
+func openVideoFrames(ctx context.Context, file io.ReadSeeker, cause error) (*frameSource, error) {
+	if !errors.Is(cause, filereader.ErrVideoFrames) {
+		return nil, cause
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	parsed, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file),
+		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: attributeThreshold})
+	if err != nil {
+		return nil, err
+	}
+	stored := parsed.GetDataset()
+	if _, ok := compress.VideoDecoderFor(stored.TransferSyntaxUID()); !ok {
+		return nil, cause
+	}
+	stream, size, err := parsed.VideoStream(parsed.ValueSource(readerAtOf(file)))
+	if err != nil {
+		return nil, err
+	}
+	frames, err := stored.OpenVideoFrames(ctx, stream, size)
+	if err != nil {
+		return nil, err
+	}
+	decoded := frames.Dataset()
+	return &frameSource{frames: frames, attributes: decoded, syntax: decoded.TransferSyntaxUID()}, nil
+}
+
+// close lets go of what reads the frames: the paused decoder of a video.
+func (f *frameSource) close() {
+	if c, ok := f.frames.(io.Closer); ok {
+		_ = c.Close()
+	}
+}

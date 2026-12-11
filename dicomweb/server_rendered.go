@@ -370,6 +370,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 	defer func() { _ = file.Close() }()
+	defer source.close()
 	var profile []byte
 	if want.iccProfile {
 		var err error
@@ -472,6 +473,9 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 		}
 		source, err := openFrames(file)
 		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
+		if err != nil {
 			_ = file.Close()
 			if errors.Is(err, errNoFrames) {
 				// Rendering is for images. Anything else, a report or a
@@ -497,6 +501,9 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			return nil, nil, err
 		}
 		source, err := openFrames(file)
+		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
 		if err == nil && !source.float {
 			return file, source, nil
 		}

@@ -9,6 +9,7 @@ import (
 	"net/textproto"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -254,6 +255,10 @@ func (s *Server) serveVideo(w http.ResponseWriter, r *http.Request, file io.Read
 	}
 	form, ok := chooseVideo(r, v.syntax, bare, multi, byDefault)
 	if !ok {
+		if _, decodes := compress.VideoDecoderFor(v.syntax); decodes {
+			// The frames are decoded instead (openVideoFrames).
+			return false
+		}
 		s.fail(w, refuseVideoFrames(r, v, fmt.Errorf("transfer syntax %s: %w (%w)",
 			v.syntax, filereader.ErrVideoFrames, dataset.ErrUndecodedSyntax)))
 		return true

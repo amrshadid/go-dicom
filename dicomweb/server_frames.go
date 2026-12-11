@@ -153,7 +153,7 @@ func (r readerAt) ReadAt(p []byte, offset int64) (int, error) {
 // frameSource is an instance opened for its frames: what reads them by
 // position, and the attributes that say how.
 type frameSource struct {
-	frames *filereader.FrameReader
+	frames frameStore
 	// attributes are the data set without its bulk data, which knows its
 	// transfer syntax.
 	attributes *dataset.Dataset
@@ -244,7 +244,8 @@ type FrameForm struct {
 
 // ChooseFrames picks the form a request for frames is answered in (PS3.18
 // 8.7.3), from its Accept header or accept parameter, for frames held in
-// storedSyntax. It takes the first form the request lists that the frames
+// storedSyntax. The frames of a video whose syntax has a decoder
+// (compress.VideoDecoderFor) are decoded as any compressed frames are. It takes the first form the request lists that the frames
 // can be sent in: as stored, decoded to Explicit VR Little Endian, or
 // encoded into the compressed syntax the request names. A form whose Media
 // is compressed and whose Syntax is not storedSyntax means the frames are to
@@ -256,8 +257,9 @@ type FrameForm struct {
 // *RequestError of status 406. When storedSyntax is one whose frames are
 // not decoded here it is also dataset.ErrUndecodedSyntax to errors.Is, and
 // when storedSyntax is a video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265,
-// whose frames are one stream — it is filereader.ErrVideoFrames as well:
-// no frame of a video is served alone. The server sends the whole stream
+// whose frames are one stream, with no decoder here — it is
+// filereader.ErrVideoFrames as well: no frame of such a video is served
+// alone. The server sends the whole stream
 // instead when the request accepts the video's own media type (video/mpeg,
 // video/mp4, video/H265); ChooseFrames chooses among the forms of a frame
 // only.
@@ -310,6 +312,9 @@ func undecodedCause(stored string) error {
 	if _, err := compress.TransferSyntaxToCompressionType(stored); err == nil {
 		return nil
 	}
+	if _, ok := compress.VideoDecoderFor(stored); ok {
+		return nil
+	}
 	if video.IsSyntax(stored) {
 		return fmt.Errorf("transfer syntax %s: %w (%w)", stored, filereader.ErrVideoFrames, dataset.ErrUndecodedSyntax)
 	}
@@ -333,6 +338,9 @@ func chooseForm(wants []frameWant, stored string) (FrameForm, bool) {
 		media, known = mediaOctetStream, true
 	}
 	_, decodable := compress.TransferSyntaxToCompressionType(stored)
+	if _, ok := compress.VideoDecoderFor(stored); ok {
+		decodable = nil
+	}
 	for _, want := range wants {
 		switch {
 		case want.asStored && known && !encapsulated:
@@ -369,9 +377,14 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 		return
 	}
 	if err != nil {
+		// Otherwise they are decoded, when they can be.
+		source, err = openVideoFrames(r.Context(), file, err)
+	}
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	defer source.close()
 	for _, n := range numbers {
 		// A frame the image does not have is a resource that does not
 		// exist (PS3.18 10.4.3, Table 10.4.3-1).
