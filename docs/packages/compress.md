@@ -1,10 +1,10 @@
 # compress
 
 The pixel codecs and the encapsulation format. Every compressed transfer syntax
-but H.264 and HEVC video is decoded here in pure Go, with no CGO: RLE, JPEG
+but HEVC video is decoded here in pure Go, with no CGO: RLE, JPEG
 Baseline and Extended, JPEG Lossless, JPEG-LS, JPEG 2000 and HTJ2K, JPEG XL,
-Deflated Image Frame Compression and MPEG-2 video. Sixteen syntaxes are also
-encoded.
+Deflated Image Frame Compression, MPEG-2 video and the intra frames of H.264
+video. Sixteen syntaxes are also encoded.
 
 `import "github.com/amrshadid/go-dicom/compress"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress)
 
@@ -53,7 +53,7 @@ flowchart TB
 | [`NewJPEGLSDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewJPEGLSDecompressor), [`NewJPEGLosslessDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewJPEGLosslessDecompressor), [`NewJPEG2000Decompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewJPEG2000Decompressor), [`NewJPEGXLDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewJPEGXLDecompressor), [`NewJPEGDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewJPEGDecompressor), [`NewRLEDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#NewRLEDecompressor) | The bundled decoders. |
 | [`InflateFrame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#InflateFrame) | Decode a Deflated Image Frame Compression frame, held to its size. |
 | [`ContextFrameDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#ContextFrameDecompressor), [`ContextDecompressor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#ContextDecompressor) | A decode a context can stop. Every bundled decoder is one and looks at the context at its own grain: a line of JPEG-LS and JPEG Lossless, 64 blocks of 12-bit JPEG, a packet, a code-block and 64 lines of the wavelet transform of JPEG 2000 and HTJ2K, a group of JPEG XL, 64 KiB of deflate (`InflateFrameContext`), a segment and a megabyte of RLE. An 8-bit JPEG frame is decoded by `image/jpeg`, looked at before and after. |
-| [`VideoDecoder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#VideoDecoder), [`RegisterVideoDecoder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#RegisterVideoDecoder), [`VideoDecoderFor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#VideoDecoderFor) | A video's decoder: its whole stream in, its frames out through a callback under a context, RGB or luma. MPEG-2 (PS3.5 8.2.5, 8.2.6) is decoded here; register one of your own (a cgo binding, an ffmpeg process) for H.264 or HEVC, and `DecodedPixelData`, rendering, DICOMweb and `convert --frame` use it. |
+| [`VideoDecoder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#VideoDecoder), [`RegisterVideoDecoder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#RegisterVideoDecoder), [`VideoDecoderFor`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#VideoDecoderFor) | A video's decoder: its whole stream in, its frames out through a callback under a context, RGB or luma. MPEG-2 (PS3.5 8.2.5, 8.2.6) is decoded here, and the intra frames of H.264 (8.2.7 to 8.2.11: High profile and below, 8-bit 4:2:0 or monochrome, frame, field or MBAFF coded); a frame predicted from other frames is refused with `VideoFrame.Err`, a `*video.InterFrameError`, and a stream whose headers show a coding the decoder does not decode (4:2:2, 10-bit) with `ErrVideoNotDecoded`. Register one of your own (a cgo binding, an ffmpeg process) for H.264 inter frames or HEVC, and `DecodedPixelData`, rendering, DICOMweb and `convert --frame` use it. |
 | [`GetExternalRegistry`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#GetExternalRegistry), [`ExternalDecoderRegistry`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#ExternalDecoderRegistry) | Replace the JPEG-LS, lossless JPEG, JPEG 2000 or JPEG XL decoder with your own. |
 | **Encoding** | |
 | [`EncodeJPEGLS`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#EncodeJPEGLS), [`EncodeJPEGLSNearLossless`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress#EncodeJPEGLSNearLossless) | JPEG-LS, lossless or within NEAR. |

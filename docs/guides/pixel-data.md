@@ -54,7 +54,8 @@ transform undone.
 | JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | no | yes |
 | Deflated Image Frame Compression | `1.2.840.10008.1.2.8.1` | yes | `CompressDeflatedImageFrameInPlace` | no |
 | MPEG-2 | `1.2.840.10008.1.2.4.100`, `.100.1`, `.101`, `.101.1` | yes, to RGB | no | yes |
-| MPEG-4 AVC/H.264, HEVC/H.265 | `1.2.840.10008.1.2.4.102` to `.108` | with a registered decoder | no | yes |
+| MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
+| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | with a registered decoder | no | yes |
 
 The encoders are listed at run time by `dataset.PixelEncoders()`, and one is
 found by `dataset.PixelEncoderFor(uid)`. Each encoder accepts only some
@@ -329,11 +330,17 @@ reason matches either.
 
 ## What is refused
 
-- **H.264 and HEVC video** is read, stored, de-identified and sent as it is.
-  Decoding, rendering and frame access fail with `ErrUndecodedSyntax` unless
-  a decoder is registered with `compress.RegisterVideoDecoder`. MPEG-2 video is
-  decoded (to RGB, as the data set says once decoded); redacting a video's
-  pixels is refused for every coding.
+- **HEVC video, and the inter frames of H.264 video,** are read, stored,
+  de-identified and sent as they are. Decoding, rendering and frame access
+  fail with `ErrUndecodedSyntax` unless a decoder is registered with
+  `compress.RegisterVideoDecoder`. MPEG-2 video is decoded, and so are the
+  intra frames of H.264 (IDR and I pictures; High profile and below, 8-bit
+  4:2:0 or monochrome, frame, field or MBAFF coded), to RGB, as the data set
+  says once decoded. A frame of an H.264 video predicted from other frames is
+  refused with an error that is `ErrUndecodedSyntax` and
+  `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
+  that decode; it is never decoded wrongly. Redacting a video's pixels is
+  refused for every coding.
 - **Some JPEG XL features** are not decoded: splines, blended or cropped
   frames, floating point samples, some patch modes, the HLG transfer function,
   and XYB images with an ICC profile or primaries other than sRGB's. The error
