@@ -79,23 +79,32 @@ func TestRefusedStreams(t *testing.T) {
 	}
 }
 
-// TestInterFramesTold: the frames of the test stream, I B P I B P in
-// output order, that are inter coded come with an error naming the intra
-// frames nearest them, and no planes.
+// TestInterFramesTold: a frame predicted from a picture the stream does
+// not hold is not decoded but told, with an error naming the intra frames
+// nearest it and no planes, and so is a frame predicted from it; the
+// frames after the next IDR picture decode. The stream is the test
+// stream, I P B I P B in decoding order, without its first IDR picture.
 func TestInterFramesTold(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", "avc.264"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The first IDR slice is the NAL unit of type 5 after the SEI.
+	at := bytes.Index(data, []byte{0, 0, 1, 0x65})
+	end := bytes.Index(data[at+4:], []byte{0, 0, 1}) + at + 4
+	if at < 0 || end < at+4 {
+		t.Fatal("no IDR slice")
+	}
+	data = append(append([]byte(nil), data[:at]...), data[end:]...)
 	want := []struct {
 		typ            byte
 		previous, next int
-	}{{'I', 0, 0}, {'B', 0, 3}, {'P', 0, 3}, {'I', 0, 0}, {'B', 3, -1}, {'P', 3, -1}}
+	}{{'B', -1, 2}, {'P', -1, 2}, {'I', 0, 0}, {'B', 2, -1}, {'P', 2, -1}}
 	n := 0
 	err = Decode(context.Background(), bytes.NewReader(data), int64(len(data)), func(f *Frame) error {
 		w := want[f.Index]
 		n++
-		if w.typ == 'I' {
+		if f.Index >= 2 {
 			if f.Inter != nil || f.Y == nil {
 				t.Errorf("frame %d: not decoded (%v)", f.Index, f.Inter)
 			}

@@ -457,8 +457,18 @@ type avcSliceHeader struct {
 	deltaPOC0, deltaPOC1 int32
 	redundantPicCnt      int
 	mmco5                bool // memory_management_control_operation 5
-	sps                  *AVCSPS
-	pps                  *AVCPPS
+	// The fields of 7.3.3 after redundant_pic_cnt, for inter prediction
+	// and reference marking.
+	directSpatial       bool
+	numRefIdx           [2]int
+	listMods            [2][]AVCRefListMod
+	weights             *AVCPredWeights
+	noOutputOfPriorPics bool
+	longTermRef         bool
+	adaptiveMarking     bool
+	mmcos               []AVCMMCO
+	sps                 *AVCSPS
+	pps                 *AVCPPS
 }
 
 // intra reports whether the slice is I or SI, which refers to no other
@@ -536,13 +546,14 @@ func readAVCSliceHeader(b *bits, nalType, nalRefIDC int, spss *[avcMaxSPS]*AVCSP
 const avcMaxOperations = 66
 
 // parseRefFields reads the rest of the slice header up to and including
-// dec_ref_pic_marking() (H.264 7.3.3), for the memory management control
-// operation 5 that resets picture order and frame numbering (8.2.1).
+// dec_ref_pic_marking() (H.264 7.3.3): what inter prediction and reference
+// marking need, and the memory management control operation 5 that resets
+// picture order and frame numbering (8.2.1).
 func (h *avcSliceHeader) parseRefFields(b *bits) {
 	t := h.sliceType % 5
 	const p, bSlice, sp = 0, 1, 3
 	if t == bSlice {
-		b.skip(1) // direct_spatial_mv_pred_flag
+		h.directSpatial = b.flag()
 	}
 	l0, l1 := h.pps.NumRefIdxL0Default, h.pps.NumRefIdxL1Default
 	if t == p || t == sp || t == bSlice {
@@ -552,6 +563,12 @@ func (h *avcSliceHeader) parseRefFields(b *bits) {
 				l1 = 1 + int(b.ueMax(31, "num_ref_idx_l1_active_minus1"))
 			}
 		}
+	}
+	switch {
+	case t == bSlice:
+		h.numRefIdx = [2]int{l0, l1}
+	case !h.intra():
+		h.numRefIdx = [2]int{l0, 0}
 	}
 	if !h.intra() {
 		lists := 1
@@ -563,7 +580,7 @@ func (h *avcSliceHeader) parseRefFields(b *bits) {
 				continue
 			}
 			for n := 0; ; n++ {
-				idc := b.ueMax(5, "modification_of_pic_nums_idc")
+				idc := int(b.ueMax(5, "modification_of_pic_nums_idc"))
 				if idc == 3 || b.err != nil {
 					break
 				}
@@ -571,46 +588,26 @@ func (h *avcSliceHeader) parseRefFields(b *bits) {
 					b.err = fmt.Errorf("a reference list modification of more than %d operations", n)
 					break
 				}
-				b.ue()
+				h.listMods[list] = append(h.listMods[list], AVCRefListMod{Idc: idc, Value: int(b.ue())})
 			}
 		}
 	}
 	if (h.pps.WeightedPred && (t == p || t == sp)) || (h.pps.WeightedBipredIDC == 1 && t == bSlice) {
-		b.ueMax(7, "luma_log2_weight_denom")
-		if h.sps.ChromaArrayType != 0 {
-			b.ueMax(7, "chroma_log2_weight_denom")
-		}
-		counts := []int{l0}
-		if t == bSlice {
-			counts = append(counts, l1)
-		}
-		for _, n := range counts {
-			for i := 0; i < n && b.err == nil; i++ {
-				if b.flag() {
-					b.se()
-					b.se()
-				}
-				if h.sps.ChromaArrayType != 0 && b.flag() {
-					b.se()
-					b.se()
-					b.se()
-					b.se()
-				}
-			}
-		}
+		h.weights = parseAVCPredWeights(b, h.sps.ChromaArrayType != 0, h.numRefIdx)
 	}
 	if h.nalRefIDC == 0 {
 		return
 	}
 	if h.nalType == avcIDR {
-		b.skip(2) // no_output_of_prior_pics_flag, long_term_reference_flag
+		h.noOutputOfPriorPics = b.flag()
+		h.longTermRef = b.flag()
 		return
 	}
-	if !b.flag() { // adaptive_ref_pic_marking_mode_flag
+	if h.adaptiveMarking = b.flag(); !h.adaptiveMarking {
 		return
 	}
 	for n := 0; ; n++ {
-		op := b.ueMax(6, "memory_management_control_operation")
+		op := int(b.ueMax(6, "memory_management_control_operation"))
 		if op == 0 || b.err != nil {
 			return
 		}
@@ -618,20 +615,51 @@ func (h *avcSliceHeader) parseRefFields(b *bits) {
 			b.err = fmt.Errorf("a reference marking of more than %d operations", n)
 			return
 		}
+		m := AVCMMCO{Op: op}
 		switch op {
 		case 1, 3:
-			b.ue()
+			m.DiffPicNums = 1 + int(b.ue())
 		case 2:
-			b.ue()
+			m.LongTermPicNum = int(b.ue())
 		case 4:
-			b.ue()
+			m.MaxLongTermFrameIdx = int(b.ue()) - 1
 		case 5:
 			h.mmco5 = true
 		}
 		if op == 3 || op == 6 {
-			b.ue()
+			m.LongTermFrameIdx = int(b.ue())
+		}
+		h.mmcos = append(h.mmcos, m)
+	}
+}
+
+// parseAVCPredWeights reads pred_weight_table() (H.264 7.3.3.2) for the
+// reference lists of n entries. An entry whose flag is 0 gets the default
+// weight, 2 to the power of the denominator, and offset 0 (7.4.3.2).
+func parseAVCPredWeights(b *bits, chroma bool, n [2]int) *AVCPredWeights {
+	w := &AVCPredWeights{LumaLog2Denom: int(b.ueMax(7, "luma_log2_weight_denom"))}
+	if chroma {
+		w.ChromaLog2Denom = int(b.ueMax(7, "chroma_log2_weight_denom"))
+	}
+	for list := 0; list < 2; list++ {
+		for i := 0; i < n[list] && b.err == nil; i++ {
+			e := &w.Entries[list][i]
+			e.Luma = AVCWeight{Weight: 1 << w.LumaLog2Denom}
+			e.Chroma[0] = AVCWeight{Weight: 1 << w.ChromaLog2Denom}
+			e.Chroma[1] = e.Chroma[0]
+			if e.LumaFlag = b.flag(); e.LumaFlag {
+				e.Luma = AVCWeight{Weight: int(b.se()), Offset: int(b.se())}
+			}
+			if chroma {
+				if e.ChromaFlag = b.flag(); e.ChromaFlag {
+					for c := range e.Chroma {
+						e.Chroma[c] = AVCWeight{Weight: int(b.se()), Offset: int(b.se())}
+					}
+				}
+			}
 		}
 	}
+	return w
 }
 
 // newPicture reports whether slice h begins a new primary coded picture

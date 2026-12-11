@@ -3,10 +3,11 @@ package h264
 import (
 	"bytes"
 	"context"
-	"github.com/amrshadid/go-dicom/internal/bitread"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/bitread"
 )
 
 // fuzzMaxSamples keeps the frames a fuzzed parameter set declares small,
@@ -25,19 +26,17 @@ func FuzzDecode(f *testing.F) {
 		f.Add(b)
 		f.Add(b[:len(b)/2])
 	}
+	for _, name := range interSeeds {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_ = decode(context.Background(), bytes.NewReader(b), int64(len(b)), options{maxSamples: fuzzMaxSamples},
 			func(fr *Frame) error {
-				if fr.Inter != nil {
-					return nil
-				}
-				if len(fr.Y) < (fr.Height-1)*fr.YStride+fr.Width {
-					t.Fatalf("frame %d: a luma plane of %d for %dx%d", fr.Index, len(fr.Y), fr.Width, fr.Height)
-				}
-				cw, ch := (fr.Width+1)/2, (fr.Height+1)/2
-				if fr.ChromaFormat == 1 && (len(fr.Cb) < (ch-1)*fr.CStride+cw || len(fr.Cr) < (ch-1)*fr.CStride+cw) {
-					t.Fatalf("frame %d: chroma planes of %d and %d for %dx%d", fr.Index, len(fr.Cb), len(fr.Cr), cw, ch)
-				}
+				checkPlanes(t, fr)
 				return nil
 			})
 	})
@@ -101,7 +100,7 @@ func FuzzCABAC(f *testing.F) {
 		r := bitread.New(b)
 		s.c.R = &r
 		s.field = field
-		s.c.initContexts(int(qp) % 52)
+		s.c.initContexts(int(kind>>4)%3, int(kind>>6)%3, int(qp)%52) // an I, P or B table
 		if s.c.start() != nil {
 			return
 		}

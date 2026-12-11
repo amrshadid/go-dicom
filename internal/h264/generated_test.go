@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
@@ -12,7 +13,8 @@ import (
 
 // generatedStreams are libx264 settings that reach the coding tools one by
 // one. Every stream is made of intra frames (keyint 1) unless it says
-// otherwise, and every intra frame is compared with ffmpeg's decoding.
+// otherwise, and every frame decoded is compared with ffmpeg's decoding;
+// every frame of a progressive stream must decode.
 var generatedStreams = []struct {
 	name   string
 	params string // -x264-params
@@ -46,6 +48,32 @@ var generatedStreams = []struct {
 	{"inter frames", "keyint=5:bframes=2:b-pyramid=normal", nil},
 	{"inter frames mbaff", "keyint=4:bframes=3:interlaced=1", nil},
 	{"open gop", "keyint=6:bframes=2:open-gop=1", nil},
+	{"p frames", "keyint=30:bframes=0:ref=1", nil},
+	{"p frames cavlc", "keyint=30:bframes=0:cabac=0", nil},
+	{"baseline inter", "keyint=30", []string{"-profile:v", "baseline"}},
+	{"b pyramid", "keyint=30:bframes=3:b-pyramid=normal:ref=4", nil},
+	{"b pyramid cavlc", "keyint=30:bframes=3:b-pyramid=normal:ref=4:cabac=0", nil},
+	{"b strict pyramid", "keyint=30:bframes=5:b-pyramid=strict", nil},
+	{"many refs", "keyint=30:bframes=2:ref=16:mixed-refs=1", nil},
+	{"spatial direct", "keyint=30:bframes=3:direct=spatial", nil},
+	{"temporal direct", "keyint=30:bframes=3:direct=temporal", nil},
+	{"temporal direct cavlc", "keyint=30:bframes=3:direct=temporal:cabac=0", nil},
+	{"all partitions", "keyint=30:bframes=3:partitions=all:8x8dct=0", nil},
+	{"all partitions 8x8", "keyint=30:bframes=3:partitions=all", nil},
+	{"weighted p", "keyint=30:bframes=0:weightp=2:ref=3", nil},
+	{"weighted p cavlc", "keyint=30:bframes=0:weightp=2:cabac=0", nil},
+	{"implicit b", "keyint=30:bframes=3:weightb=1", nil},
+	{"inter slices", "keyint=30:bframes=2:slices=4", nil},
+	{"inter slices cavlc", "keyint=30:bframes=2:slices=3:cabac=0", nil},
+	{"inter no deblocking", "keyint=30:bframes=2:no-deblock=1", nil},
+	{"inter deblock offsets", "keyint=30:bframes=2:deblock=-2,3", nil},
+	{"inter qp 51", "keyint=30:bframes=2:qp=51", nil},
+	{"inter qp 10", "keyint=30:bframes=2:qp=10", nil},
+	{"inter matrices", "keyint=30:bframes=2:cqm=jvt", nil},
+	{"constrained intra", "keyint=30:bframes=0:constrained-intra=1", []string{"-profile:v", "baseline"}},
+	{"intra refresh", "keyint=30:bframes=0:intra-refresh=1", nil},
+	{"wide motion", "keyint=30:bframes=2:me=umh:merange=64:subme=9", nil},
+	{"inter gray", "keyint=30:bframes=2", []string{"-pix_fmt", "gray"}},
 }
 
 // generatedSizes are the frame sizes the streams are made at: one
@@ -67,6 +95,9 @@ func TestGeneratedStreams(t *testing.T) {
 			t.Run(size+"/"+c.name, func(t *testing.T) {
 				path := filepath.Join(dir, "s.264")
 				n := "10"
+				if strings.Contains(c.params, "keyint=30") {
+					n = "24"
+				}
 				if size == "1920x1080" {
 					n = "4"
 				}
@@ -87,7 +118,10 @@ func TestGeneratedStreams(t *testing.T) {
 				got := decodeMD5s(t, data)
 				compared := compareMD5s(t, got, ffmpegMD5s(t, path))
 				if compared == 0 {
-					t.Fatal("no intra frame")
+					t.Fatal("no frame decoded")
+				}
+				if !strings.Contains(c.params, "interlaced") && compared != len(got) {
+					t.Errorf("%d of %d frames decoded", compared, len(got))
 				}
 				if !t.Failed() {
 					streams++
@@ -96,5 +130,5 @@ func TestGeneratedStreams(t *testing.T) {
 			})
 		}
 	}
-	t.Logf("sample for sample as ffmpeg decodes them: %d generated streams, %d intra frames", streams, frames)
+	t.Logf("sample for sample as ffmpeg decodes them: %d generated streams, %d frames", streams, frames)
 }

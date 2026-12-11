@@ -203,7 +203,8 @@ func (s *sliceDecoder) neighborBlock(addr, cat, idx, dir int) (n, k int, ok bool
 // cbfCond is condTermFlagN of coded_block_flag (9.3.3.1.1.9) for block
 // idx of ctxBlockCat cat, A for dir 0 and B for dir 1. Blocks of
 // macroblocks that are not available count as coded in an intra
-// macroblock; an I_PCM macroblock has every flag set.
+// macroblock and as not coded in an inter one; an I_PCM macroblock has
+// every flag set.
 func (s *sliceDecoder) cbfCond(addr, cat, idx, dir int) bool {
 	var n, bit int
 	var ok bool
@@ -221,7 +222,7 @@ func (s *sliceDecoder) cbfCond(addr, cat, idx, dir int) bool {
 		n, bit, ok = s.neighborBlock(addr, cat, idx, dir)
 	}
 	if !ok {
-		return true
+		return s.intra
 	}
 	return s.p.mbs[n].cbf>>bit&1 == 1
 }

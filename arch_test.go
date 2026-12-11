@@ -84,6 +84,7 @@ var layers = map[string]float64{
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
 	"internal/bitread":      l0,
 	"internal/cabac":        l0,
+	"internal/refpic":       l0,
 	"internal/outsidetools": l0,
 	// Lines, shapes and the bitmap font that pstate and dataset draw with:
 	// the standard library's image packages alone. fontgen is the program

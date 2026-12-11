@@ -1,0 +1,412 @@
+package h264
+
+import (
+	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/refpic"
+	"github.com/amrshadid/go-dicom/internal/video"
+)
+
+// predBuf holds the predictions of one block from each list, and the
+// reference samples the interpolation reads.
+type predBuf struct {
+	y   [2][256]uint8   // luma, rows 16 apart
+	c   [2][2][64]uint8 // Cb and Cr of 4:2:0, rows 8 apart
+	ref [21 * 21]uint8  // a block and the samples its filter reaches
+	h   [21 * 16]int32  // the horizontal half-sample sums of every row
+}
+
+// setWeights sets the weighted prediction of slice h (8.4.2.3): explicit
+// from pred_weight_table in a P slice with weighted_pred_flag and a B slice
+// with weighted_bipred_idc 1, implicit in a B slice with idc 2.
+func (s *sliceDecoder) setWeights(sp *sliceParams, h *video.AVCSlice) error {
+	switch {
+	case h.SliceType == sliceP && h.PPS.WeightedPred, h.SliceType == sliceB && h.PPS.WeightedBipredIDC == 1:
+		if h.PredWeights == nil {
+			return fmt.Errorf("a slice without pred_weight_table")
+		}
+		sp.weights = h.PredWeights
+	case h.SliceType == sliceB && h.PPS.WeightedBipredIDC == 2:
+		sp.implicit = true
+	case h.SliceType == sliceB && h.PPS.WeightedBipredIDC == 3:
+		return fmt.Errorf("weighted_bipred_idc 3")
+	}
+	return nil
+}
+
+// interPredict predicts every partition of inter macroblock m into the
+// picture (8.4.2).
+func (s *sliceDecoder) interPredict(addr int, m *mbInfo) {
+	inference := s.h.SPS.Direct8x8Inference
+	for b8 := 0; b8 < 4; b8++ {
+		x8, y8 := b8&1*8, b8>>1*8
+		if m.direct>>b8&1 == 1 && !inference {
+			for k := 0; k < 4; k++ {
+				s.predictBlock(addr, m, part{x8 + k&1*4, y8 + k>>1*4, 4, 4})
+			}
+			continue
+		}
+		// The 4x4 blocks of an 8x8 block share their motion unless they
+		// are sub-macroblock partitions of it.
+		uniform := true
+		b4 := b4In(b8, 0)
+		for k := 1; k < 4 && uniform; k++ {
+			o := b4In(b8, k)
+			uniform = m.mv[0][o] == m.mv[0][b4] && m.mv[1][o] == m.mv[1][b4]
+		}
+		if uniform {
+			s.predictBlock(addr, m, part{x8, y8, 8, 8})
+			continue
+		}
+		for k := 0; k < 4; k++ {
+			s.predictBlock(addr, m, part{x8 + k&1*4, y8 + k>>1*4, 4, 4})
+		}
+	}
+}
+
+// predictBlock predicts block pt of macroblock m, every 4x4 block of which
+// has the same motion, from one list or both, and weights the predictions
+// (8.4.2.2, 8.4.2.3).
+func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
+	p := s.p
+	b8, b4 := b8Of(pt.x, pt.y), b4Of(pt.x, pt.y)
+	var refs [2]int
+	var entries [2]refEntry
+	use := 0
+	for x := 0; x < 2; x++ {
+		refs[x] = int(m.refIdx[x][b8])
+		if refs[x] < 0 {
+			continue
+		}
+		use |= 1 << x
+		if refs[x] >= len(s.sp.lists[x]) || s.sp.lists[x][refs[x]].pic == nil {
+			p.exact = false
+			continue
+		}
+		e := s.sp.lists[x][refs[x]]
+		entries[x] = e
+		if !e.exact {
+			p.exact = false
+		}
+	}
+	off, pitch := p.lumaPos(addr)
+	mbx, mby := s.mbOrigin(addr)
+	pb := &s.pred
+	for x := 0; x < 2; x++ {
+		if use>>x&1 == 0 {
+			continue
+		}
+		e := entries[x]
+		if e.pic == nil {
+			clear(pb.y[x][:])
+			clear(pb.c[x][0][:])
+			clear(pb.c[x][1][:])
+			continue
+		}
+		mv := m.mv[x][b4]
+		pb.lumaBlock(pb.y[x][:], 16, &e.pic.Y, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv)
+		if p.chroma {
+			cx, cy := (mbx+pt.x)/2, (mby+pt.y)/2
+			pb.chromaBlock(pb.c[x][0][:], 8, &e.pic.Cb, cx, cy, pt.w/2, pt.h/2, int(mv.X), int(mv.Y))
+			pb.chromaBlock(pb.c[x][1][:], 8, &e.pic.Cr, cx, cy, pt.w/2, pt.h/2, int(mv.X), int(mv.Y))
+		}
+	}
+	w := s.weightsOf(refs, entries, use)
+	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma)
+	if p.chroma {
+		coff, cpitch := p.chromaPos(addr)
+		at := coff + pt.y/2*cpitch + pt.x/2
+		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, pt.h/2, use, w.chroma[0])
+		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, pt.h/2, use, w.chroma[1])
+	}
+}
+
+// mbOrigin is where macroblock addr's top left luma sample is in the
+// picture's own rows.
+func (s *sliceDecoder) mbOrigin(addr int) (x, y int) {
+	p := s.p
+	return addr % p.w * 16, addr / p.w * 16
+}
+
+// weight is how a block's predictions are combined: logWD, the weights
+// and offsets of list 0 and list 1; explicit false for the default, the
+// average.
+type weight struct {
+	explicit bool
+	logWD    int
+	w, o     [2]int
+}
+
+// blockWeights are the weights of a block's luma and its two chroma
+// components.
+type blockWeights struct {
+	luma   weight
+	chroma [2]weight
+}
+
+// weightsOf is the weighting of a block with reference indices refs of the
+// lists in use (8.4.2.3).
+func (s *sliceDecoder) weightsOf(refs [2]int, entries [2]refEntry, use int) blockWeights {
+	var bw blockWeights
+	sp := s.sp
+	switch {
+	case sp.weights != nil:
+		pw := sp.weights
+		for x := 0; x < 2; x++ {
+			if use>>x&1 == 0 {
+				continue
+			}
+			r := refs[x]
+			if s.p.mbaff && s.field {
+				r >>= 1 // refIdxL0WP (8-293)
+			}
+			e := &pw.Entries[x][r]
+			bw.luma.w[x], bw.luma.o[x] = e.Luma.Weight, e.Luma.Offset
+			for c := 0; c < 2; c++ {
+				bw.chroma[c].w[x], bw.chroma[c].o[x] = e.Chroma[c].Weight, e.Chroma[c].Offset
+			}
+		}
+		bw.luma.explicit, bw.luma.logWD = true, pw.LumaLog2Denom
+		for c := 0; c < 2; c++ {
+			bw.chroma[c].explicit, bw.chroma[c].logWD = true, pw.ChromaLog2Denom
+		}
+	case sp.implicit && use == 3:
+		w0, w1 := implicitWeights(s.p.pic.POC, entries[0], entries[1])
+		bw.luma = weight{explicit: true, logWD: 5, w: [2]int{w0, w1}}
+		bw.chroma = [2]weight{bw.luma, bw.luma}
+	}
+	return bw
+}
+
+// implicitWeights are w0 and w1 of implicit bi-prediction (8.4.2.3.1)
+// from the distances of the current picture at order count cur and its
+// two references.
+func implicitWeights(cur int64, e0, e1 refEntry) (int, int) {
+	td := e1.poc - e0.poc
+	if e0.pic == nil || e1.pic == nil || e0.long || e1.long || td == 0 {
+		return 32, 32
+	}
+	tb := cur - e0.poc
+	dsf := refpic.DistScaleFactor(int(max(min(tb, 1<<20), -1<<20)), int(max(min(td, 1<<20), -1<<20))) >> 2
+	if dsf < -64 || dsf > 128 {
+		return 32, 32
+	}
+	return 64 - dsf, dsf
+}
+
+// weigh writes the w by h prediction of a block to dst at off, rows pitch
+// apart, from the predictions of the lists in use, each rows stride apart
+// (8.4.2.3).
+func weigh(dst []uint8, off, pitch int, p0, p1 []uint8, stride, w, h, use int, wt weight) {
+	switch {
+	case use == 3 && !wt.explicit:
+		for y := 0; y < h; y++ {
+			d := dst[off+y*pitch : off+y*pitch+w]
+			a, b := p0[y*stride:y*stride+w], p1[y*stride:y*stride+w]
+			for i := range d {
+				d[i] = uint8((int(a[i]) + int(b[i]) + 1) >> 1)
+			}
+		}
+	case use == 3:
+		w0, w1, o := int32(wt.w[0]), int32(wt.w[1]), int32((wt.o[0]+wt.o[1]+1)>>1)
+		sh := uint(wt.logWD + 1)
+		rnd := int32(1) << wt.logWD
+		for y := 0; y < h; y++ {
+			d := dst[off+y*pitch : off+y*pitch+w]
+			a, b := p0[y*stride:y*stride+w], p1[y*stride:y*stride+w]
+			for i := range d {
+				d[i] = clip1((int32(a[i])*w0+int32(b[i])*w1+rnd)>>sh + o)
+			}
+		}
+	default:
+		src := p0
+		x := 0
+		if use == 2 {
+			src, x = p1, 1
+		}
+		if !wt.explicit {
+			for y := 0; y < h; y++ {
+				copy(dst[off+y*pitch:off+y*pitch+w], src[y*stride:y*stride+w])
+			}
+			return
+		}
+		ww, o := int32(wt.w[x]), int32(wt.o[x])
+		for y := 0; y < h; y++ {
+			d := dst[off+y*pitch : off+y*pitch+w]
+			a := src[y*stride : y*stride+w]
+			for i := range d {
+				if wt.logWD >= 1 {
+					d[i] = clip1((int32(a[i])*ww+int32(1)<<(wt.logWD-1))>>wt.logWD + o)
+				} else {
+					d[i] = clip1(int32(a[i])*ww + o)
+				}
+			}
+		}
+	}
+}
+
+// lumaBlock predicts the w by h luma block whose top left is (x, y) in
+// ref, displaced by mv in quarter samples, into dst, rows stride apart
+// (8.4.2.2.1): the 6-tap filter gives the half-sample positions, and the
+// quarter-sample positions average the two nearest.
+func (pb *predBuf) lumaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], x, y, w, h int, mv refpicMV) {
+	xi, yi := x+int(mv.X>>2), y+int(mv.Y>>2)
+	xf, yf := int(mv.X&3), int(mv.Y&3)
+	if xf == 0 && yf == 0 {
+		ref.Block(dst, stride, xi, yi, w, h)
+		return
+	}
+	const bs = 21
+	ref.Block(pb.ref[:], bs, xi-2, yi-2, w+5, h+5)
+	r := &pb.ref
+	g := func(i, j int) int32 { return int32(r[(j+2)*bs+i+2]) }
+	tapH := func(i, j int) int32 { // b1 between (i, j) and (i+1, j)
+		k := (j+2)*bs + i
+		return int32(r[k]) - 5*int32(r[k+1]) + 20*int32(r[k+2]) + 20*int32(r[k+3]) - 5*int32(r[k+4]) + int32(r[k+5])
+	}
+	tapV := func(i, j int) int32 { // h1 between (i, j) and (i, j+1)
+		k := j*bs + i + 2
+		return int32(r[k]) - 5*int32(r[k+bs]) + 20*int32(r[k+2*bs]) + 20*int32(r[k+3*bs]) -
+			5*int32(r[k+4*bs]) + int32(r[k+5*bs])
+	}
+	half := func(v int32) int32 { return int32(clip1((v + 16) >> 5)) }
+	// The horizontal sums b1 of rows -2 to h+2, for j.
+	if xf == 2 && yf != 0 {
+		for j := -2; j < h+3; j++ {
+			for i := 0; i < w; i++ {
+				pb.h[(j+2)*16+i] = tapH(i, j)
+			}
+		}
+	}
+	jAt := func(i, j int) int32 {
+		k := (j+2)*16 + i
+		v := pb.h[k-32] - 5*pb.h[k-16] + 20*pb.h[k] + 20*pb.h[k+16] - 5*pb.h[k+32] + pb.h[k+48]
+		return int32(clip1((v + 512) >> 10))
+	}
+	jAtV := func(i, j int) int32 { // j from the vertical sums, for k and i
+		v := tapV(i-2, j) - 5*tapV(i-1, j) + 20*tapV(i, j) + 20*tapV(i+1, j) - 5*tapV(i+2, j) + tapV(i+3, j)
+		return int32(clip1((v + 512) >> 10))
+	}
+	for j := 0; j < h; j++ {
+		row := dst[j*stride : j*stride+w]
+		for i := range row {
+			var v int32
+			switch xf<<2 | yf {
+			case 0<<2 | 1:
+				v = (g(i, j) + half(tapV(i, j)) + 1) >> 1
+			case 0<<2 | 2:
+				v = half(tapV(i, j))
+			case 0<<2 | 3:
+				v = (g(i, j+1) + half(tapV(i, j)) + 1) >> 1
+			case 1 << 2: // (1, 0)
+				v = (g(i, j) + half(tapH(i, j)) + 1) >> 1
+			case 2 << 2: // (2, 0)
+				v = half(tapH(i, j))
+			case 3 << 2: // (3, 0)
+				v = (g(i+1, j) + half(tapH(i, j)) + 1) >> 1
+			case 1<<2 | 1:
+				v = (half(tapH(i, j)) + half(tapV(i, j)) + 1) >> 1
+			case 3<<2 | 1:
+				v = (half(tapH(i, j)) + half(tapV(i+1, j)) + 1) >> 1
+			case 1<<2 | 3:
+				v = (half(tapV(i, j)) + half(tapH(i, j+1)) + 1) >> 1
+			case 3<<2 | 3:
+				v = (half(tapV(i+1, j)) + half(tapH(i, j+1)) + 1) >> 1
+			case 2<<2 | 2:
+				v = jAt(i, j)
+			case 2<<2 | 1:
+				v = (half(tapH(i, j)) + jAt(i, j) + 1) >> 1
+			case 2<<2 | 3:
+				v = (jAt(i, j) + half(tapH(i, j+1)) + 1) >> 1
+			case 1<<2 | 2:
+				v = (half(tapV(i, j)) + jAtV(i, j) + 1) >> 1
+			case 3<<2 | 2:
+				v = (jAtV(i, j) + half(tapV(i+1, j)) + 1) >> 1
+			}
+			row[i] = uint8(v)
+		}
+	}
+}
+
+// chromaBlock predicts the w by h chroma block whose top left is (x, y)
+// in ref, displaced by (mvx, mvy) in eighth samples, into dst, rows stride
+// apart (8.4.2.2.2).
+func (pb *predBuf) chromaBlock(dst []uint8, stride int, ref *refpic.Plane[uint8], x, y, w, h, mvx, mvy int) {
+	xi, yi := x+mvx>>3, y+mvy>>3
+	xf, yf := int32(mvx&7), int32(mvy&7)
+	if xf == 0 && yf == 0 {
+		ref.Block(dst, stride, xi, yi, w, h)
+		return
+	}
+	const bs = 9
+	ref.Block(pb.ref[:], bs, xi, yi, w+1, h+1)
+	r := &pb.ref
+	a, b, c, d := (8-xf)*(8-yf), xf*(8-yf), (8-xf)*yf, xf*yf
+	for j := 0; j < h; j++ {
+		row := dst[j*stride : j*stride+w]
+		k := j * bs
+		for i := range row {
+			row[i] = uint8((a*int32(r[k+i]) + b*int32(r[k+i+1]) + c*int32(r[k+i+bs]) + d*int32(r[k+i+bs+1]) + 32) >> 6)
+		}
+	}
+}
+
+// interResidual adds the residual of inter macroblock m to its prediction
+// (8.5), with the inter scaling lists.
+func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
+	p := s.p
+	qp := int(m.qp)
+	off, pitch := p.lumaPos(addr)
+	if m.t8x8 {
+		ls := &s.sc.l8[1][qp%6]
+		for b8 := 0; b8 < 4; b8++ {
+			if s.coded>>b8&1 == 1 {
+				scale8(&s.coef8[b8], ls, qp)
+				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[b8])
+			}
+		}
+	} else {
+		ls := &s.sc.l4[3][qp%6]
+		for blk := 0; blk < 16; blk++ {
+			if s.coded>>(4+blk)&1 == 1 {
+				scale4(&s.coef[blk], ls, qp, false)
+				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[blk])
+			}
+		}
+	}
+	if p.chroma {
+		s.chromaResidual(addr, m, 4)
+	}
+}
+
+// chromaResidual adds the chroma residual of macroblock m to its
+// prediction, with the scaling lists list and list+1 for Cb and Cr: 1 for
+// intra, 4 for inter.
+func (s *sliceDecoder) chromaResidual(addr int, m *mbInfo, list int) {
+	p := s.p
+	qp := int(m.qp)
+	coff, cpitch := p.chromaPos(addr)
+	for c := 0; c < 2; c++ {
+		plane := p.cb
+		qpc := chromaQP(qp, s.h.PPS.ChromaQPIndexOffset)
+		if c == 1 {
+			plane = p.cr
+			qpc = chromaQP(qp, s.h.PPS.SecondChromaQPIndexOffset)
+		}
+		ls := &s.sc.l4[list+c][qpc%6]
+		if s.chromaC>>c&1 == 1 {
+			chromaDC(&s.dcC[c], ls[0], qpc)
+		}
+		for b := 0; b < 4; b++ {
+			dc := s.dcC[c][b]
+			if s.coded>>(20+4*c+b)&1 == 0 && dc == 0 {
+				continue
+			}
+			d := &s.ac[c][b]
+			scale4(d, ls, qpc, true)
+			d[0] = dc
+			idct4Add(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch, d)
+		}
+		s.dcC[c] = [4]int32{}
+	}
+}

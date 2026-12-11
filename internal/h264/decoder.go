@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/amrshadid/go-dicom/internal/refpic"
 	"github.com/amrshadid/go-dicom/internal/video"
 )
 
@@ -35,11 +36,6 @@ import (
 // Table A-1: MaxFS 139264 macroblocks), so only a stream no level allows is
 // refused.
 const MaxSamples = 8192 * 4352
-
-// maxPending bounds the decoded frames held waiting for their turn in
-// output order: the largest decoded picture buffer of H.264 (A.3.1) is 16
-// frames.
-const maxPending = 17
 
 // ErrUnsupported is a stream that uses a coding tool this package does
 // not decode.
@@ -140,16 +136,6 @@ func supported(sps *video.AVCSPS, maxSamples int) error {
 	return nil
 }
 
-// frameBuf is a frame being decoded or waiting for output.
-type frameBuf struct {
-	index     int
-	typ       byte
-	sps       *video.AVCSPS
-	y, cb, cr []uint8
-	left      int // pictures of the frame still to decode
-	fields    uint8
-}
-
 // decoder decodes one stream.
 type decoder struct {
 	ctx    context.Context
@@ -158,18 +144,37 @@ type decoder struct {
 	spss   [video.AVCMaxSPS]*video.AVCSPS
 	ppss   [video.AVCMaxPPS]*video.AVCPPS
 	prev   *video.AVCSlice
-	picIdx int      // the current picture's index in decoding order
-	cur    *picture // nil when the current picture is not decoded
-	frames map[int]*frameBuf
-	free   []*frameBuf
-	next   int // the next frame to output
-	units  int
-	slice  sliceDecoder
+	picIdx int // the current picture's index in decoding order
+	// cur is the current picture, nil when it is not decoded; curPic is
+	// its frame in the buffer and curH its first slice header, set for
+	// every picture.
+	cur    *picture
+	curPic *refpic.Picture[uint8]
+	curH   *video.AVCSlice
+	// pair is the frame whose first field was the previous picture, until
+	// its second field comes.
+	pair *refpic.Picture[uint8]
+	dpb  refpic.DPB[uint8]
+	// dpbSPS is the sequence parameter set the buffer was last reset for.
+	dpbSPS *video.AVCSPS
+	refs   refState
+	serial int64
+	// fieldsSeen is set once a field picture or an MBAFF frame follows the
+	// last IDR picture: the inter pictures of such a stream are told, not
+	// decoded, until field inter prediction is.
+	fieldsSeen bool
+	// waiting are the frames decoded whole, by output index, until their
+	// turn to be output comes.
+	waiting map[int]*refpic.Picture[uint8]
+	next    int // the next frame to output
+	units   int
+	slice   sliceDecoder
 	options
 }
 
 func newDecoder(ctx context.Context, s *video.Stream, fn func(*Frame) error) *decoder {
-	return &decoder{ctx: ctx, emit: fn, scan: s, picIdx: -1, frames: map[int]*frameBuf{}}
+	return &decoder{ctx: ctx, emit: fn, scan: s, picIdx: -1, waiting: map[int]*refpic.Picture[uint8]{},
+		refs: refState{prevRefFrameNum: -1, maxLongTermIdx: -1}}
 }
 
 // unit acts on one NAL unit, header first and still escaped.
@@ -216,9 +221,9 @@ func (d *decoder) unit(u []byte) error {
 			return nil
 		}
 		if nalType == avcNALPartitionA {
-			return fmt.Errorf("%w: data partitioning (frame %d)", ErrUnsupported, d.cur.frame.index)
+			return fmt.Errorf("%w: data partitioning (frame %d)", ErrUnsupported, d.cur.index)
 		}
-		return d.slice.decode(d.cur, h, rbsp)
+		return d.slice.decode(d, d.cur, h, rbsp)
 	}
 	return nil
 }
@@ -226,91 +231,157 @@ func (d *decoder) unit(u []byte) error {
 // avcNALPartitionA is nal_unit_type 2, slice data partition A.
 const avcNALPartitionA = 2
 
-// beginPicture starts the picture whose first slice is h.
+// beginPicture starts the picture whose first slice is h: it finds the
+// frame the picture goes into, and decides whether it is decoded.
 func (d *decoder) beginPicture(h *video.AVCSlice) error {
 	d.picIdx++
-	d.cur = nil
+	d.cur, d.curPic, d.curH = nil, nil, h
 	if d.picIdx >= len(d.scan.Pictures) {
 		return errors.New("h264: the stream has more pictures than its scan found")
 	}
-	fi := d.scan.Pictures[d.picIdx].Frame
-	intra := d.scan.IntraCoded(fi)
-	// An inter frame is told in its turn; a test may ask for its I fields.
-	intraField := d.intraFields && h.FieldPic && d.scan.Pictures[d.picIdx].Type == 'I'
-	if !intra && !intraField {
-		return nil
-	}
-	if err := supported(h.SPS, d.maxSamples); err != nil {
+	sp := &d.scan.Pictures[d.picIdx]
+	sps := h.SPS
+	if err := supported(sps, d.maxSamples); err != nil {
 		return err
 	}
-	f := d.frames[fi]
-	if f == nil {
-		if len(d.frames) >= maxPending {
-			return fmt.Errorf("h264: more than %d decoded frames wait for output", maxPending)
+	idr := h.NALType == video.AVCNALIDR
+	if d.dpbSPS == nil || d.dpbSPS.CodedWidth != sps.CodedWidth || d.dpbSPS.CodedHeight != sps.CodedHeight ||
+		d.dpbSPS.ChromaFormatIDC != sps.ChromaFormatIDC || d.dpbSPS != sps && dpbFrames(d.dpbSPS) != dpbFrames(sps) {
+		if err := d.resetDPB(sps); err != nil {
+			return err
 		}
-		f = d.alloc(h.SPS)
-		f.index = fi
-		f.typ = d.scan.Pictures[d.picIdx].Type
-		f.left = len(d.scan.Frames[fi].Pictures)
-		if !intra {
-			f.left = d.intraFieldsOf(fi)
+	}
+	if idr {
+		d.fieldsSeen = false
+	}
+	if h.FieldPic || h.MbaffFrame {
+		d.fieldsSeen = true
+	}
+	// The second field of a frame goes into the frame of the first.
+	second := h.FieldPic && d.pair != nil && sp.Frame >= 0 && fdata(d.pair).index == sp.Frame &&
+		fdata(d.pair).fields&(1<<boolInt(h.Bottom)) == 0
+	if second {
+		d.curPic = d.pair
+	} else {
+		d.pair = nil
+		if !idr {
+			if err := d.fillGap(h); err != nil {
+				return err
+			}
 		}
-		f.fields = 0
-		d.frames[fi] = f
-	} else if f.sps.CodedWidth != h.SPS.CodedWidth || f.sps.CodedHeight != h.SPS.CodedHeight ||
-		f.sps.ChromaFormatIDC != h.SPS.ChromaFormatIDC {
-		return fmt.Errorf("h264: the fields of frame %d have different sizes", fi)
+		d.dpb.RemoveUnused()
+		pic, err := d.dpb.New()
+		if err != nil {
+			return err
+		}
+		d.serial++
+		fd := d.initData(pic, sps)
+		fd.index, fd.exact, fd.motion = sp.Frame, true, true
+		fd.fieldCoded, fd.mbaff = h.FieldPic, h.MbaffFrame
+		pic.FrameNum = h.FrameNum
+		d.curPic = pic
 	}
-	if h.FieldPic {
-		f.fields |= 1 << boolInt(h.Bottom)
+	fd := fdata(d.curPic)
+	switch {
+	case sp.Field == 0:
+		fd.poc = [2]int64{sp.TopOrder, sp.BottomOrder}
+	case second && sp.Field == 1:
+		fd.poc[0] = sp.TopOrder
+	case second:
+		fd.poc[1] = sp.BottomOrder
+	case sp.Field == 1:
+		fd.poc = [2]int64{sp.TopOrder, sp.TopOrder} // until the other field comes
+	default:
+		fd.poc = [2]int64{sp.BottomOrder, sp.BottomOrder}
 	}
-	d.cur = newPicture(f, h)
+	d.curPic.POC = min(fd.poc[0], fd.poc[1])
+	// An inter picture is decoded only in a stream of frame pictures; the
+	// others are told as inter, though still marked.
+	if sp.Type != 'I' && (d.fieldsSeen || sp.Switching) {
+		fd.exact, fd.motion = false, false
+		return nil
+	}
+	d.cur = newPicture(d.curPic, h, sp.Frame)
 	return nil
 }
 
-// intraFieldsOf is how many I fields frame fi has.
-func (d *decoder) intraFieldsOf(fi int) int {
-	n := 0
-	for _, p := range d.scan.Frames[fi].Pictures {
-		if q := &d.scan.Pictures[p]; q.Type == 'I' && q.Field != 0 {
-			n++
-		}
+// resetDPB makes the decoded picture buffer hold the frames of sps, once
+// the frames it held are output.
+func (d *decoder) resetDPB(sps *video.AVCSPS) error {
+	if err := d.output(); err != nil {
+		return err
 	}
-	return n
-}
-
-// alloc returns a frame buffer for sps.
-func (d *decoder) alloc(sps *video.AVCSPS) *frameBuf {
-	for i, f := range d.free {
-		if f.sps.CodedWidth == sps.CodedWidth && f.sps.CodedHeight == sps.CodedHeight &&
-			f.sps.ChromaFormatIDC == sps.ChromaFormatIDC {
-			d.free = append(d.free[:i], d.free[i+1:]...)
-			f.sps = sps
-			return f
-		}
+	if len(d.waiting) > 0 {
+		return fmt.Errorf("h264: the frame size changes while frame %d waits for output", d.next)
 	}
-	f := &frameBuf{sps: sps, y: make([]uint8, sps.CodedWidth*sps.CodedHeight)}
+	f := refpic.Format{Width: sps.CodedWidth, Height: sps.CodedHeight}
 	if sps.ChromaFormatIDC != 0 {
-		n := sps.CodedWidth * sps.CodedHeight / 4
-		f.cb, f.cr = make([]uint8, n), make([]uint8, n)
+		f.ChromaWidth, f.ChromaHeight = sps.CodedWidth/sps.SubWidthC, sps.CodedHeight/sps.SubHeightC
 	}
-	return f
+	d.dpb.MaxSamples = maxDpbSamples(d.maxSamples)
+	if err := d.dpb.Reset(f, dpbFrames(sps)); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+	d.dpbSPS, d.pair = sps, nil
+	d.refs = refState{prevRefFrameNum: -1, maxLongTermIdx: -1}
+	return nil
 }
 
 // endPicture finishes the current picture: every macroblock decoded, the
-// deblocking filter, and the frame output once it is whole.
+// deblocking filter, the reference marking, and the frame output once it
+// is whole and its turn has come.
 func (d *decoder) endPicture() error {
-	p := d.cur
-	d.cur = nil
-	if p == nil {
+	pic, p, h := d.curPic, d.cur, d.curH
+	d.cur, d.curPic = nil, nil
+	if pic == nil {
 		return nil
 	}
-	if p.decoded != len(p.mbs) {
-		return fmt.Errorf("h264: frame %d: the slices cover %d of the picture's %d macroblocks",
-			p.frame.index, p.decoded, len(p.mbs))
+	fd := fdata(pic)
+	bits := uint8(3)
+	if h.FieldPic {
+		bits = 1 << boolInt(h.Bottom)
 	}
-	p.deblock()
-	p.frame.left--
+	if p != nil {
+		if p.decoded != len(p.mbs) {
+			return fmt.Errorf("h264: frame %d: the slices cover %d of the picture's %d macroblocks",
+				p.index, p.decoded, len(p.mbs))
+		}
+		p.deblock()
+		fd.slices = p.slices
+		if p.exact {
+			fd.exactFields |= bits
+		} else {
+			fd.exact = false
+		}
+	} else {
+		fd.exact = false
+	}
+	second := fd.fields != 0
+	fd.fields |= bits
+	if err := d.markFrame(h, pic); err != nil {
+		return err
+	}
+	pictures := 0
+	if fd.index >= 0 {
+		pictures = len(d.scan.Frames[fd.index].Pictures)
+	}
+	d.pair = nil
+	if h.FieldPic && !second && pictures == 2 {
+		d.pair = pic
+	} else if fd.index >= 0 {
+		pic.Output = true
+		d.waiting[fd.index] = pic
+	}
+	if !second {
+		d.dpb.RemoveUnused()
+		if pic.Ref() || pic.Output || d.pair == pic {
+			if err := d.dpb.Store(pic); err != nil {
+				return fmt.Errorf("h264: frame %d: %w", fd.index, err)
+			}
+		} else {
+			d.dpb.Discard(pic)
+		}
+	}
 	return d.output()
 }
 
@@ -318,40 +389,47 @@ func (d *decoder) endPicture() error {
 func (d *decoder) output() error {
 	for d.next < len(d.scan.Frames) {
 		fi := d.next
-		sf := &d.scan.Frames[fi]
-		if !d.scan.IntraCoded(fi) {
-			e := d.scan.InterFrame(fi)
-			f := &Frame{Index: fi, Type: e.Type, Inter: e}
-			b := d.frames[fi]
-			if d.intraFields && d.intraFieldsOf(fi) > 0 {
-				if b == nil || b.left > 0 {
-					return nil
-				}
-				f = b.frame(sf.Interlaced)
-				f.Type, f.Inter, f.fields = e.Type, e, b.fields
-			}
-			if err := d.emit(f); err != nil {
-				return err
-			}
-			if b != nil {
-				delete(d.frames, fi)
-				d.free = append(d.free, b)
-			}
-			d.next++
-			continue
-		}
-		b := d.frames[fi]
-		if b == nil || b.left > 0 {
+		pic := d.waiting[fi]
+		if pic == nil {
 			return nil
 		}
-		if err := d.emit(b.frame(sf.Interlaced)); err != nil {
+		fd := fdata(pic)
+		interlaced := d.scan.Frames[fi].Interlaced
+		var f *Frame
+		switch {
+		case fd.exact:
+			f = frameOf(pic, interlaced)
+			f.Type = d.frameType(fi)
+		case d.intraFields && fd.exactFields != 0:
+			e := d.interError(fi)
+			f = frameOf(pic, interlaced)
+			f.Type, f.Inter, f.fields = e.Type, e, fd.exactFields
+		default:
+			e := d.interError(fi)
+			f = &Frame{Index: fi, Type: e.Type, Inter: e}
+		}
+		if err := d.emit(f); err != nil {
 			return err
 		}
-		delete(d.frames, fi)
-		d.free = append(d.free, b)
+		delete(d.waiting, fi)
+		pic.Output = false
+		d.dpb.Release(pic)
 		d.next++
 	}
 	return nil
+}
+
+// frameType is the coding of frame fi's first picture.
+func (d *decoder) frameType(fi int) byte {
+	return d.scan.Pictures[d.scan.Frames[fi].Pictures[0]].Type
+}
+
+// interError is the InterFrameError of frame fi, which is not decoded.
+func (d *decoder) interError(fi int) *video.InterFrameError {
+	if e := d.scan.InterFrame(fi); e != nil {
+		return e
+	}
+	return &video.InterFrameError{Frame: fi, Type: d.frameType(fi), Previous: -1, Next: -1}
 }
 
 // finish ends the stream.
@@ -362,30 +440,38 @@ func (d *decoder) finish() error {
 	if d.picIdx+1 != len(d.scan.Pictures) {
 		return fmt.Errorf("h264: %d pictures decoded of the %d the scan found", d.picIdx+1, len(d.scan.Pictures))
 	}
+	if d.pair != nil {
+		// A first field whose second never came: output it alone.
+		fd := fdata(d.pair)
+		d.pair.Output = true
+		d.waiting[fd.index] = d.pair
+		d.pair = nil
+	}
 	if err := d.output(); err != nil {
 		return err
 	}
 	if d.next != len(d.scan.Frames) {
-		return fmt.Errorf("h264: frame %d is intra but was not decoded whole", d.next)
+		return fmt.Errorf("h264: frame %d was not decoded whole", d.next)
 	}
 	return nil
 }
 
-// frame is the Frame of b, cropped.
-func (b *frameBuf) frame(interlaced bool) *Frame {
-	sps := b.sps
-	f := &Frame{Index: b.index, Type: b.typ, Width: sps.Width, Height: sps.Height,
-		ChromaFormat: sps.ChromaFormatIDC, Interlaced: interlaced, YStride: sps.CodedWidth}
+// frameOf is the Frame of pic, cropped.
+func frameOf(pic *refpic.Picture[uint8], interlaced bool) *Frame {
+	fd := fdata(pic)
+	sps := fd.sps
+	f := &Frame{Index: fd.index, Width: sps.Width, Height: sps.Height,
+		ChromaFormat: sps.ChromaFormatIDC, Interlaced: interlaced, YStride: pic.Y.Stride}
 	unitX, unitY := 1, 2-boolInt(sps.FrameMbsOnly)
 	if sps.ChromaFormatIDC != 0 {
 		unitX, unitY = 2, 2*unitY
 	}
 	x, y := sps.CropLeft*unitX, sps.CropTop*unitY
-	f.Y = b.y[y*f.YStride+x:]
+	f.Y = pic.Y.Pix[y*f.YStride+x:]
 	if sps.ChromaFormatIDC != 0 {
-		f.CStride = f.YStride / 2
-		f.Cb = b.cb[y/2*f.CStride+x/2:]
-		f.Cr = b.cr[y/2*f.CStride+x/2:]
+		f.CStride = pic.Cb.Stride
+		f.Cb = pic.Cb.Pix[y/2*f.CStride+x/2:]
+		f.Cr = pic.Cr.Pix[y/2*f.CStride+x/2:]
 	}
 	return f
 }

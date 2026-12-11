@@ -210,10 +210,10 @@ func TestDecodeVideoRefusals(t *testing.T) {
 	if _, err := ds.DecodedPixelData(); err == nil || !strings.Contains(err.Error(), "64x48") {
 		t.Errorf("32 rows said, 48 held: %v", err)
 	}
-	avc := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
-	if _, err := avc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) ||
+	hevc := testvideo.Instance(t, "1.2.3.5", testvideo.HEVCMP51, testvideo.Stream(t, "hevc.ts"), 1)
+	if _, err := hevc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) ||
 		!errors.Is(err, video.ErrInterFrame) {
-		t.Errorf("H.264 with inter frames: %v", err)
+		t.Errorf("H.265 with inter frames: %v", err)
 	}
 	if err := dataset.NewDataset().DecodeVideo(nil, 0, nil); !errors.Is(err, dataset.ErrNotVideo) {
 		t.Errorf("no video: %v", err)
@@ -297,10 +297,10 @@ func TestDecodeVideoHEVCMain10(t *testing.T) {
 	}
 }
 
-// TestDecodeVideoInterFrames: the intra frames of an H.264 or H.265 video decode,
-// one at a time, to what ffmpeg decodes; each inter frame is refused with
-// an error that names it and the frames around it that decode, and the
-// frames after it still read.
+// TestDecodeVideoInterFrames: every frame of an H.264 video and the intra
+// frames of an H.265 video decode, one at a time, to what ffmpeg decodes;
+// each H.265 inter frame is refused with an error that names it and the
+// frames around it that decode, and the frames after it still read.
 func TestDecodeVideoInterFrames(t *testing.T) {
 	for name, syntax := range map[string]string{"avc.ts": testvideo.MPEG4HP41, "avc.mp4": testvideo.MPEG4HP41,
 		"avc.264": testvideo.MPEG4HP41, "hevc.ts": testvideo.HEVCMP51, "hevc.mp4": testvideo.HEVCMP51,
@@ -313,8 +313,12 @@ func TestDecodeVideoInterFrames(t *testing.T) {
 			}
 			defer func() { _ = frames.Close() }()
 			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
-			// IBPIBP in output order: frames 0 and 3 are intra.
+			// IBPIBP in output order: frames 0 and 3 are intra, and the
+			// others are told for H.265 only.
 			inter := map[int][3]int{1: {'B', 0, 3}, 2: {'P', 0, 3}, 4: {'B', 3, -1}, 5: {'P', 3, -1}}
+			if syntax == testvideo.MPEG4HP41 {
+				inter = nil
+			}
 			for i := 0; i < 6; i++ {
 				got, err := frames.ReadFrame(i)
 				w, isInter := inter[i]
@@ -338,7 +342,10 @@ func TestDecodeVideoInterFrames(t *testing.T) {
 			}
 			n := 0
 			err = ds.DecodeVideo(nil, 0, func(int, []byte) error { n++; return nil })
-			if !errors.Is(err, video.ErrInterFrame) || n != 1 {
+			switch {
+			case inter == nil && (err != nil || n != 6):
+				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
+			case inter != nil && (!errors.Is(err, video.ErrInterFrame) || n != 1):
 				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
 			}
 		})
