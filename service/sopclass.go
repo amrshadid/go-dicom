@@ -1,4 +1,4 @@
-package network
+package service
 
 // Comprehensive SOP Class UIDs for DICOM networking.
 // Covers all major storage, query/retrieve, worklist, print, and procedure step classes.

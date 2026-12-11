@@ -1,4 +1,4 @@
-package network
+package service
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -86,9 +87,9 @@ func (c UPSSCPStatusChange) event() (*UPSEvent, error) {
 		}
 	}
 	attrs := dataset.NewDataset()
-	_ = attrs.SetValue(tagSCPStatus, []byte(padUPSValue(c.SCPStatus)))
-	_ = attrs.SetValue(tagSubscriptionListStatus, []byte(padUPSValue(c.SubscriptionListStatus)))
-	_ = attrs.SetValue(tagUPSListStatus, []byte(padUPSValue(c.UPSListStatus)))
+	_ = attrs.SetValue(tagSCPStatus, []byte(servicecore.PadText(c.SCPStatus)))
+	_ = attrs.SetValue(tagSubscriptionListStatus, []byte(servicecore.PadText(c.SubscriptionListStatus)))
+	_ = attrs.SetValue(tagUPSListStatus, []byte(servicecore.PadText(c.UPSListStatus)))
 	return &UPSEvent{
 		SOPInstanceUID: UPSGlobalSubscriptionInstanceUID,
 		EventTypeID:    UPSEventSCPStatusChange,
@@ -121,7 +122,7 @@ func (m *UPSMemorySubscriptions) UPSSubscribers(_ context.Context) ([]string, er
 // AE of FallbackAEs and every AE holding a subscription (when Subscriptions
 // is a UPSSubscriberLister), each once, through Notifier. Call it with
 // UPSSCPRestarted once the SCP serves again after a start, which CC.2.4.3
-// requires, and with UPSSCPGoingDown before Server.Shutdown, which it
+// requires, and with UPSSCPGoingDown before network's Server.Shutdown, which it
 // allows.
 //
 // A delivery that fails is reported through OnEventReportError, with a
@@ -134,7 +135,7 @@ func (s *UPSService) ReportSCPStatus(ctx context.Context, change UPSSCPStatusCha
 	if err != nil {
 		return err
 	}
-	if s.notifier() == nil {
+	if s.Notifier == nil {
 		return fmt.Errorf("SCP Status Change: the UPS service has no Notifier to send it with")
 	}
 	seen := map[string]bool{}
@@ -148,7 +149,7 @@ func (s *UPSService) ReportSCPStatus(ctx context.Context, change UPSSCPStatusCha
 	for _, ae := range s.FallbackAEs {
 		add(ae)
 	}
-	if lister, ok := s.subscriptions().(UPSSubscriberLister); ok {
+	if lister, ok := s.Subscriptions.(UPSSubscriberLister); ok {
 		subscribed, err := lister.UPSSubscribers(ctx)
 		if err != nil {
 			return fmt.Errorf("SCP Status Change: reading the subscribers: %w", err)
@@ -160,10 +161,10 @@ func (s *UPSService) ReportSCPStatus(ctx context.Context, change UPSSCPStatusCha
 	sort.Strings(receivers)
 	// Under the SCP's AETitle: a status change is about the SCP, not about a
 	// request, and the subscriber list names receivers alone.
-	reportCtx := withUPSCallingAE(ctx, "")
+	reportCtx := servicecore.WithReportingAE(ctx, "")
 	for _, ae := range receivers {
-		if err := s.notifier().ReportUPSEvent(reportCtx, ae, event); err != nil && s.onEventReportError() != nil {
-			s.onEventReportError()(ctx, &UPSSubscription{ReceivingAE: ae}, event, err)
+		if err := s.Notifier.ReportUPSEvent(reportCtx, ae, event); err != nil && s.OnEventReportError != nil {
+			s.OnEventReportError(ctx, &UPSSubscription{ReceivingAE: ae}, event, err)
 		}
 	}
 	return nil

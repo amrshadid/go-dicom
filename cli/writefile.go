@@ -47,27 +47,13 @@ func readForRewrite(command, input string) (*filereader.DICOMFile, *dataset.Data
 	return df, ds, nil
 }
 
-// instanceMeta is the file meta for a data set read from df and changed.
-//
-// It is the file's own meta (filewriter.MetaFromFile): the transfer syntax,
-// so pixel data is written back as it was read, encapsulated fragments
-// untouched and native pixels in the byte order the syntax says (a command
-// that changes the syntax sets it after); what the meta said about where
-// the file came from, AE titles and Private Information; and the preamble.
-// The SOP class and instance are taken from the data set, since PS3.10 7.1
-// has the meta name the instance the file holds, and an edit or a new UID
-// may have changed it. The implementation that wrote the file is this one,
-// so the writer names itself in (0002,0012) and (0002,0013).
+// instanceMeta is the file meta for a data set read from df and changed,
+// filewriter.MetaForDataset's: the file's own meta, its transfer syntax so
+// pixel data is written back as it was read (a command that changes the
+// syntax sets it after), AE titles, Private Information and preamble, with
+// the SOP class and instance the data set names now.
 func instanceMeta(df *filereader.DICOMFile, ds *dataset.Dataset) *filewriter.FileMetaInfo {
-	meta := filewriter.MetaFromFile(df)
-	meta.ImplementationClassUID, meta.ImplementationVersionName = "", ""
-	if v := ds.TextOrEmpty(sopClassUIDTag); v != "" {
-		meta.MediaStorageSOPClassUID = v
-	}
-	if v := ds.TextOrEmpty(sopInstanceUIDTag); v != "" {
-		meta.MediaStorageSOPInstanceUID = v
-	}
-	return meta
+	return filewriter.MetaForDataset(df, ds)
 }
 
 // newInstanceUID gives the data set a new SOP Instance UID and returns it.

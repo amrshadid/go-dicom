@@ -216,6 +216,14 @@ type ReadOptions struct {
 	// in its values. What a program should act on is in File.Warnings
 	// as well; the log is for someone watching the read.
 	Logger *slog.Logger
+
+	// TransferSyntaxUID is the transfer syntax of a data set read with no
+	// preamble and no File Meta Information, as a DIMSE message's data set
+	// is, whose syntax the presentation context it came on says. Set, the
+	// read takes the data set to begin at once, encoded as the syntax
+	// says, and does not look for a preamble or guess the encoding from
+	// the first element. Empty, the read looks, as it always has.
+	TransferSyntaxUID string
 }
 
 // logger is where this reader logs: its read's logger, or config.Logger.
@@ -828,6 +836,28 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		element.UndefinedLength = length == UndefinedLength
 		element.Position.LengthOffset, element.Position.LengthSize = start+4, 4
 		element.Position.ValueOffset = dfr.position
+		// An element of the group that is not an item or a delimiter has
+		// the group's header too, and its value follows it as any element's
+		// does. It was left unread, and the value was read as the next
+		// element's header (FuzzDecode found it on a received data set).
+		if tagValue != tag.ItemTag && tagValue != tag.ItemDelimiterTag && tagValue != tag.SequenceDelimiterTag &&
+			!element.UndefinedLength && length > 0 {
+			if err := dfr.checkMaxValueLength(tagValue, uint64(length), start); err != nil {
+				return nil, err
+			}
+			if err := dfr.checkValueLength(length); err != nil {
+				return nil, fmt.Errorf("invalid length for tag %s: %w", tagValue.String(), err)
+			}
+			if err := dfr.charge(tagValue, ElementCost+int64(length), start); err != nil {
+				return nil, err
+			}
+			value, err := dfr.readValue(length)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read data element value for tag %s (claimed %d bytes): %w",
+					tagValue.String(), length, err)
+			}
+			element.Value = value
+		}
 		return element, nil
 	}
 
@@ -1115,6 +1145,23 @@ func (dfr *Reader) skip(n uint32) error {
 // but a 200-byte file declaring a 15 MiB element still allocated 15 MiB before
 // discovering the stream was short — cheap once, ruinous in a loop. The stream
 // size is measured once and cached, so the check costs nothing per element.
+// DroppedElementWarning begins the warning for a data set that ends inside
+// a top-level element, which is dropped, and UnclosedEncapsulationWarning
+// the one for encapsulated Pixel Data the stream ends inside, whose whole
+// fragments are kept. A sequence left open at the end is warned of in
+// other words: its items are whole. dscodec.Decode refuses the first two
+// (EndsInsideAnElement) and reads the third, as the network decoder did.
+const (
+	DroppedElementWarning        = "file is truncated"
+	UnclosedEncapsulationWarning = "encapsulated pixel data ends with the stream, without its delimiter"
+)
+
+// EndsInsideAnElement reports whether a reader's warning says the data set
+// ended inside an element: one dropped, or encapsulated Pixel Data.
+func EndsInsideAnElement(warning string) bool {
+	return strings.HasPrefix(warning, DroppedElementWarning) || strings.HasPrefix(warning, UnclosedEncapsulationWarning)
+}
+
 // errTruncatedValue marks a length that runs past the end of the stream, so a
 // caller can tell a file that was cut short from one whose bytes did not mean
 // what they claimed. The two call for different handling: the first loses what
@@ -1509,8 +1556,11 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 			return item, nil
 		}
 		// A Sequence Delimitation Item here means the enclosing sequence ended
-		// without an explicit item delimiter; treat the item as complete.
+		// without an explicit item delimiter; treat the item as complete, and
+		// say so: the item was not closed as PS3.5 7.5.2 has it closed.
 		if elem.Tag == tag.SequenceDelimiterTag {
+			dfr.warn("sequence item closed at %d by a Sequence Delimitation Item, without its Item Delimitation Item",
+				elem.Position.Offset)
 			return item, nil
 		}
 
@@ -1564,7 +1614,7 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
 				dfr.truncated = true
-				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
+				dfr.warn(UnclosedEncapsulationWarning+"; keeping its %d complete fragments",
 					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
 			}
@@ -1879,9 +1929,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 	// DICM. A raw DICOM stream — as produced by some modalities, and what
 	// travels on the network — has neither and begins directly with the data
 	// set. Detect which this is rather than assuming.
-	hasPreamble, err := dfr.detectPreamble()
-	if err != nil {
-		return nil, kindErr(ReadErrorBadPreamble, err)
+	hasPreamble := false
+	if options.TransferSyntaxUID == "" {
+		if hasPreamble, err = dfr.detectPreamble(); err != nil {
+			return nil, kindErr(ReadErrorBadPreamble, err)
+		}
 	}
 	dicomFile.HasPreamble = hasPreamble
 	if hasPreamble {
@@ -1899,6 +1951,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 		dicomFile.MetaGroupLength = dfr.metaGroupLength
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings...)
 		metaWarningCount = len(dfr.metaWarnings)
+	} else if options.TransferSyntaxUID != "" {
+		// A data set whose syntax the caller knows, a DIMSE message's.
+		metaInfo = &FileMetaInfo{TransferSyntaxUID: options.TransferSyntaxUID}
+		dicomFile.FileMetaInfo = metaInfo
 	} else {
 		// Without a meta header there is no stated transfer syntax. Implicit VR
 		// Little Endian is the DICOM default (PS3.5 Section 10.1), but the first
@@ -2057,7 +2113,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 				dfr.logger().Warn("filereader: file is truncated; dropping the incomplete element",
 					"position", dfr.position, "err", err)
 				dicomFile.Warnings = append(dicomFile.Warnings,
-					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
+					fmt.Sprintf(DroppedElementWarning+" at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
 				dicomFile.Truncated = true

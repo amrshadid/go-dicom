@@ -39,6 +39,7 @@ import (
 //	L3 I/O         filereader, filereader/attributes, filewriter, fileset,
 //	               fileutil, internal/dscodec, hooks
 //	L4 domain      what is built on a data set: anonymize, sr, seg, volume ...
+//	               and service, the service class models of PS3.4
 //	L5 services    network; then dcmstore and dicomweb, which may use network
 //	L6 command     cli and the go-dicom command itself
 //
@@ -47,23 +48,26 @@ import (
 
 const modulePath = "github.com/amrshadid/go-dicom"
 
-// Layer numbers. Inside L2 the model has an order of its own, dataelem at the
-// bottom, so that the element model does not grow a dependency on what is
-// built from elements: dataelem < waveforms < dataset. The fractional ranks
+// Layer numbers. Inside L2 the model has an order of its own: the model
+// leaves, then dataelem, then dataset. The element model depends only on
+// leaves, never on what is built from elements. A leaf is a model that
+// imports only L0 and other leaves: dicomjson, dicomxml, pixels and
+// waveforms, whose types (MultiplexGroup, Annotation and the rest) are named
+// in dataelem's exported waveform functions, so dataelem imports it and it
+// stays below dataelem (TestArchModelLeavesStayLeaves). The fractional ranks
 // say that, and the layer rules compare ranks.
 const (
 	l0 = 0.0
 	l1 = 1.0
 	// L2, in its own order.
-	l2Leaf     = 2.0 // codec-free model leaves: dicomjson, dicomxml, pixels
-	l2Element  = 2.1 // dataelem
-	l2Waveform = 2.2 // waveforms
-	l2Dataset  = 2.3 // dataset and what reads a data set without I/O
-	l3         = 3.0
-	l4         = 4.0
-	l5Network  = 5.0
-	l5Service  = 5.1 // dcmstore, dicomweb
-	l6         = 6.0
+	l2Leaf    = 2.0 // codec-free model leaves: dicomjson, dicomxml, pixels, waveforms
+	l2Element = 2.1 // dataelem
+	l2Dataset = 2.3 // dataset and what reads a data set without I/O
+	l3        = 3.0
+	l4        = 4.0
+	l5Network = 5.0
+	l5Service = 5.1 // dcmstore, dicomweb
+	l6        = 6.0
 	// lTop is the examples and the scripts' Go programs: programs, not
 	// library code, so no layer rule applies to them; rules 6 and 7 do.
 	lTop = 99.0
@@ -104,7 +108,7 @@ var layers = map[string]float64{
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,
 	"dataelem":           l2Element,
-	"waveforms":          l2Waveform,
+	"waveforms":          l2Leaf,
 	"dataset":            l2Dataset,
 	"internal/attrmatch": l2Dataset,
 
@@ -129,6 +133,12 @@ var layers = map[string]float64{
 	// The builder of Video Endoscopic instances for tests writes files with
 	// filewriter, so it sits above I/O.
 	"internal/testvideo": l4,
+	// The service class models of PS3.4 (UPS, Storage Commitment, Instance
+	// Availability, the statuses and UIDs), which know no transport: network
+	// serves them over DIMSE and dicomweb over HTTP, so they sit below both
+	// (F6 of the 1.13 review). internal/servicecore is what service and
+	// network share and neither exports.
+	"service": l4, "internal/servicecore": l4,
 
 	// L5 services.
 	"network":  l5Network,
@@ -145,12 +155,6 @@ var layers = map[string]float64{
 // it when the code stops needing it, and nothing is added to it. A new upward
 // import is fixed by moving code, not by a line here.
 var layerExceptions = map[[2]string]string{
-	// F13 of the 1.13 architecture review removes this entry: the waveform
-	// item decoding moves out of dataelem, which then keeps no import of
-	// waveforms.
-	{"dataelem", "waveforms"}: "dataelem converts the Waveform Sequence to and from " +
-		"waveforms types (DataElement.WaveformSequenceToGroups, WaveformGroupsToSequence); " +
-		"moving them to waveforms would remove exported API, which 1.x does not allow",
 	{"internal/attrmatch", "filereader"}: "attribute matching decodes text under the " +
 		"Specific Character Set with filereader.TextEncodings and DecodeText, which " +
 		"wrap internal/filereader (also L3); the charset rules have one implementation " +
@@ -190,41 +194,16 @@ var attributesNotLinked = []string{
 }
 
 // dicomwebUsesFromNetwork are the network identifiers dicomweb uses (rule
-// 10). The transport-neutral service models (UPS, MPPS, Storage Commitment,
-// the status codes) live in network today, and dicomweb borrows them. The
-// list is what it borrows now; a new identifier fails the test, so that
-// whether it belongs in network at all is decided when it is added, not
-// discovered when the models are moved.
+// 10). The service models dicomweb serves are in package service, which
+// network serves too; what is left here is network's own. MPPS is served
+// through the DIMSE handler, since WithPerformedProcedureSteps takes a
+// *network.MPPSHandler, so the handler and the N-CREATE and N-SET messages
+// it answers stay; CleanAETitle is the check of an AE title network makes of
+// its peers. A new identifier fails the test, so whether it belongs in
+// network at all is decided when it is added.
 var dicomwebUsesFromNetwork = []string{
-	"BuildStorageCommitmentRequest", "BuildStorageCommitmentResult",
-	"CleanAETitle", "ErrNoUPSChannel", "IsFailure", "IsWarning",
-	"MPPSHandler", "ModalityPerformedProcedureStepUID",
+	"CleanAETitle", "MPPSHandler",
 	"NCreateRequest", "NCreateResponse", "NSetRequest", "NSetResponse",
-	"ParseStorageCommitmentRequest", "ParseStorageCommitmentResult",
-	"SOPInstanceReference",
-	"StatusCancel", "StatusDuplicateSOPInstance", "StatusError",
-	"StatusInvalidAttributeValue", "StatusMissingAttribute",
-	"StatusNoSuchSOPClass", "StatusNoSuchSOPInstance", "StatusOutOfResources",
-	"StatusPendingWarning", "StatusProcessingFailure",
-	"StatusResourceLimitation", "StatusSuccess",
-	"StatusUPSActionNotAppropriate", "StatusUPSAlreadyCanceled",
-	"StatusUPSAlreadyCompleted", "StatusUPSAlreadyInProgress",
-	"StatusUPSAlreadyInStateCompleted", "StatusUPSCoercedInvalidValues",
-	"StatusUPSCreatedWithModifications", "StatusUPSDeletionLockNotGranted",
-	"StatusUPSEventReportsNotSupported", "StatusUPSFinalStateRequirementsNotMet",
-	"StatusUPSMayOnlyBeScheduledByCreate", "StatusUPSNoSuchProcedureStep",
-	"StatusUPSNotInProgress", "StatusUPSNotUpdatable",
-	"StatusUPSPerformerCannotBeContacted", "StatusUPSPerformerChoosesNotToCancel",
-	"StatusUPSStateWasNotScheduled", "StatusUPSTransactionUIDMissing",
-	"StatusUPSUnknownReceivingAE", "StatusWarning",
-	"StorageCommitmentFailure", "StorageCommitmentFailureProcessingFailure",
-	"StorageCommitmentProvider", "StorageCommitmentRequest",
-	"StorageCommitmentResult",
-	"UPSEvent",
-	"UPSFilteredGlobalSubscriptionInstanceUID", "UPSGlobalSubscriptionInstanceUID",
-	"UPSMatcher", "UPSQueryStore", "UPSService", "UPSState",
-	"UPSSubscriptionLookup", "UnifiedProcedureStepPushUID",
-	"WithRequestingAE", "WorklistMatch", "WorklistStreamer",
 }
 
 // archPackage is what go list says about one package of the module. Paths
@@ -560,5 +539,56 @@ func TestArchRule10DicomwebUsesAgreedNetworkNames(t *testing.T) {
 		if !used[name] {
 			t.Errorf("dicomwebUsesFromNetwork lists network.%s, which dicomweb no longer uses: remove it", name)
 		}
+	}
+}
+
+// A model leaf imports only L0 and other leaves, so that dataelem,
+// which imports the leaves, can never be reached back from one. waveforms is
+// the one that matters: dataelem's exported waveform functions name its
+// types, so dataelem imports it, and an import of dataelem, dataset or
+// anything else above the leaves from waveforms would be a cycle or an upward edge
+// waiting to happen. Moving the waveform code out of dataelem instead would
+// remove those exported functions (F13 of the 1.13 review).
+func TestArchModelLeavesStayLeaves(t *testing.T) {
+	graph := moduleGraph(t)
+	for _, path := range sortedKeys(graph) {
+		if l, _ := layerOf(path); l != l2Leaf {
+			continue
+		}
+		for _, imp := range graph[path].Imports {
+			if l, _ := layerOf(imp); l > l2Leaf {
+				t.Errorf("model leaf %s imports %s: a leaf imports only L0 and other leaves", path, imp)
+			}
+		}
+	}
+}
+
+// Rule 11: dcmstore imports network only in the files that serve DIMSE (its
+// Handler: handler.go, stream.go and instanceretrieve.go). The store, its
+// index, queries and views are written against the service models, so they
+// can be used, and tested, with no association in sight (F6 of the 1.13
+// review).
+func TestArchRule11DcmstoreUsesNetworkOnlyToServeDIMSE(t *testing.T) {
+	graph := moduleGraph(t)
+	p := graph["dcmstore"]
+	dimse := []string{"handler.go", "stream.go", "instanceretrieve.go"}
+	fset := token.NewFileSet()
+	importers := 0
+	for _, name := range p.GoFiles {
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			if path, _ := strconv.Unquote(imp.Path.Value); path == modulePath+"/network" {
+				importers++
+				if !slices.Contains(dimse, name) {
+					t.Errorf("dcmstore/%s imports network: only the DIMSE handler files (%v) may", name, dimse)
+				}
+			}
+		}
+	}
+	if importers == 0 {
+		t.Fatal("no dcmstore file imports network, so the parsing above is not reading what it should")
 	}
 }

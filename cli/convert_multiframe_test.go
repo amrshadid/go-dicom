@@ -68,6 +68,7 @@ func writeClassicCT(t *testing.T, dir string, n int) {
 	set(0x0028, 0x1053, dataelem.DS, "1")
 	set(0x7FE0, 0x0010, dataelem.OW, []byte{byte(n), 0, 2, 0, 3, 0, 4, 0})
 	meta := &filewriter.FileMetaInfo{MediaStorageSOPClassUID: "1.2.840.10008.5.1.4.1.1.2", MediaStorageSOPInstanceUID: sop, TransferSyntaxUID: "1.2.840.10008.1.2.1"}
+	withOrigin(meta)
 	if err := writeDICOMInstance(filepath.Join(dir, fmt.Sprintf("%d.dcm", n)), meta, ds, filewriter.WriteOptions{}); err != nil {
 		t.Fatal(err)
 	}

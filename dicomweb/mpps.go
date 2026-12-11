@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -42,25 +43,25 @@ var mppsAnswers = map[bool]map[uint16]int{
 	// Create (Table 15.4.3-1).
 	false: {
 		// "the provided ... UID is already in use".
-		network.StatusDuplicateSOPInstance: http.StatusConflict,
+		service.StatusDuplicateSOPInstance: http.StatusConflict,
 		// "errors in the request": the payload does not meet the N-CREATE
 		// SCU requirements of Table F.7.2-1 (15.4.1.4).
-		network.StatusMissingAttribute:      http.StatusBadRequest,
-		network.StatusInvalidAttributeValue: http.StatusBadRequest,
-		network.StatusNoSuchSOPClass:        http.StatusBadRequest,
+		service.StatusMissingAttribute:      http.StatusBadRequest,
+		service.StatusInvalidAttributeValue: http.StatusBadRequest,
+		service.StatusNoSuchSOPClass:        http.StatusBadRequest,
 	},
 	// Update (Table 15.5.3-1).
 	true: {
 		// "no knowledge about the target".
-		network.StatusNoSuchSOPInstance: http.StatusNotFound,
+		service.StatusNoSuchSOPInstance: http.StatusNotFound,
 		// "the changes provided are incompatible with the data of the
 		// target": a step COMPLETED or DISCONTINUED may no longer be
 		// updated (F.7.2.2.2, Error ID A710).
-		network.StatusProcessingFailure: http.StatusConflict,
+		service.StatusProcessingFailure: http.StatusConflict,
 		// "errors in the request".
-		network.StatusMissingAttribute:      http.StatusBadRequest,
-		network.StatusInvalidAttributeValue: http.StatusBadRequest,
-		network.StatusNoSuchSOPClass:        http.StatusBadRequest,
+		service.StatusMissingAttribute:      http.StatusBadRequest,
+		service.StatusInvalidAttributeValue: http.StatusBadRequest,
+		service.StatusNoSuchSOPClass:        http.StatusBadRequest,
 	},
 }
 
@@ -68,13 +69,13 @@ var mppsAnswers = map[bool]map[uint16]int{
 // of the error the handler or its store returned.
 func mppsOutcome(update bool, status uint16, err error) (int, string) {
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if !errors.As(err, &failed) {
 			return http.StatusServiceUnavailable, "the step could not be stored"
 		}
 		status = failed.Status
 	}
-	if !network.IsFailure(status) {
+	if !service.IsFailure(status) {
 		if update {
 			return http.StatusOK, ""
 		}
@@ -135,14 +136,14 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 	if update {
 		var rsp *network.NSetResponse
 		rsp, err = s.mpps.HandleNSet(r.Context(), &network.NSetRequest{
-			RequestedSOPClass: network.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: ds})
+			RequestedSOPClass: service.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: ds})
 		if rsp != nil {
 			status = rsp.Status
 		}
 	} else {
 		var rsp *network.NCreateResponse
 		rsp, err = s.mpps.HandleNCreate(r.Context(), &network.NCreateRequest{
-			AffectedSOPClass: network.ModalityPerformedProcedureStepUID, AffectedSOPInstance: uid, DataSet: ds})
+			AffectedSOPClass: service.ModalityPerformedProcedureStepUID, AffectedSOPInstance: uid, DataSet: ds})
 		if rsp != nil {
 			status = rsp.Status
 		}
@@ -155,7 +156,7 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 		s.fail(w, r, refuse(code, "%s", message))
 		return
 	}
-	if network.IsWarning(status) {
+	if service.IsWarning(status) {
 		addWarning(w, r, "The step was accepted with DICOM status "+statusHex(status)+".")
 	}
 	// A success has no payload (15.4.3.3, 15.5.3.3).

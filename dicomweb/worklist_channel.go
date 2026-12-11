@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/internal/websocket"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // The notification connections of the Worklist Service (PS3.18 8.10): a
@@ -177,7 +177,7 @@ func (wl *Worklist) remove(c *eventChannel) {
 }
 
 // Holds reports whether aet has a notification connection open, which is
-// what network.UPSNotifiers asks before it delivers an event over DIMSE
+// what service.UPSNotifiers asks before it delivers an event over DIMSE
 // instead.
 func (wl *Worklist) Holds(aet string) bool {
 	wl.mu.Lock()
@@ -186,11 +186,11 @@ func (wl *Worklist) Holds(aet string) bool {
 }
 
 // ReportUPSEvent sends an event to every notification connection receivingAE
-// holds (PS3.18 8.10.5): it is network.UPSEventNotifier. A connection whose
+// holds (PS3.18 8.10.5): it is service.UPSEventNotifier. A connection whose
 // queue is full is dropped with a Close frame, 1008. The error is
-// network.ErrNoUPSChannel when the AE holds none, or when every one it held
+// service.ErrNoUPSChannel when the AE holds none, or when every one it held
 // was dropped.
-func (wl *Worklist) ReportUPSEvent(_ context.Context, receivingAE string, event *network.UPSEvent) error {
+func (wl *Worklist) ReportUPSEvent(_ context.Context, receivingAE string, event *service.UPSEvent) error {
 	if event == nil {
 		return errors.New("dicomweb: the event is nil")
 	}
@@ -200,7 +200,7 @@ func (wl *Worklist) ReportUPSEvent(_ context.Context, receivingAE string, event 
 	held := wl.open(receivingAE)
 	wl.mu.Unlock()
 	if len(held) == 0 {
-		return fmt.Errorf("dicomweb: %w %q", network.ErrNoUPSChannel, receivingAE)
+		return fmt.Errorf("dicomweb: %w %q", service.ErrNoUPSChannel, receivingAE)
 	}
 	report, err := eventDataSet(event, id).ToDICOMJSON()
 	if err != nil {
@@ -221,7 +221,7 @@ func (wl *Worklist) ReportUPSEvent(_ context.Context, receivingAE string, event 
 		}
 	}
 	if queued == 0 {
-		return fmt.Errorf("dicomweb: %w %q: its connections fell behind and were closed", network.ErrNoUPSChannel, receivingAE)
+		return fmt.Errorf("dicomweb: %w %q: its connections fell behind and were closed", service.ErrNoUPSChannel, receivingAE)
 	}
 	return nil
 }

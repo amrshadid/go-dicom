@@ -7,6 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -365,7 +366,7 @@ func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
 // mppsStatusOf reads Performed Procedure Step Status, and whether it is
 // present with a value.
 func mppsStatusOf(ds *dataset.Dataset) (MPPSStatus, bool) {
-	value := textValue(ds, tagPerformedProcedureStepStatus)
+	value := servicecore.TextValue(ds, tagPerformedProcedureStepStatus)
 	return MPPSStatus(value), value != ""
 }
 
@@ -373,7 +374,7 @@ func mppsStatusOf(ds *dataset.Dataset) (MPPSStatus, bool) {
 func setMPPSStatus(ds *dataset.Dataset, status MPPSStatus) {
 	ds.Remove(tagPerformedProcedureStepStatus)
 	_ = ds.Add(dataelem.NewDataElement(tagPerformedProcedureStepStatus, dataelem.CS,
-		[]byte(padUPSValue(string(status)))))
+		[]byte(servicecore.PadText(string(status)))))
 }
 
 // CreateMPPS sends the N-CREATE that starts a Modality Performed Procedure

@@ -1,4 +1,4 @@
-package network
+package service
 
 import "github.com/amrshadid/go-dicom/matching"
 
