@@ -58,6 +58,25 @@ type HEVCSlice struct {
 	DeblockingDisabled     bool
 	BetaOffset, TcOffset   int // slice_beta_offset_div2 and slice_tc_offset_div2, times 2
 	LoopFilterAcrossSlices bool
+	// TemporalMVP is slice_temporal_mvp_enabled_flag.
+	TemporalMVP bool
+	// NumPicTotalCurr is the number of pictures of the reference picture
+	// set the current picture may refer to (7-55).
+	NumPicTotalCurr int
+	// The fields of a P or B slice: num_ref_idx_l0/l1_active_minus1 + 1
+	// (0 for a list the slice does not use), list_entry_l0 and
+	// list_entry_l1 when ref_pic_list_modification_flag_lX is set (nil
+	// otherwise), mvd_l1_zero_flag, cabac_init_flag,
+	// collocated_from_l0_flag, collocated_ref_idx, the weights of
+	// pred_weight_table() when it is coded, and MaxNumMergeCand.
+	NumRefIdx        [2]int
+	ListEntry        [2][]int
+	MvdL1Zero        bool
+	CabacInit        bool
+	CollocatedFromL0 bool
+	CollocatedRefIdx int
+	Weights          *HEVCPredWeights
+	MaxNumMergeCand  int
 	// EntryPoints are entry_point_offset_minus1 + 1, in bytes of the
 	// slice segment data as coded (with emulation prevention).
 	EntryPoints []int
@@ -77,6 +96,18 @@ type HEVCLongTermRef struct {
 	DeltaMSB   int // DeltaPocMsbCycleLt
 }
 
+// HEVCPredWeights are the weights and offsets of pred_weight_table()
+// (H.265 7.3.6.3), as 7.4.7.3 derives them, by list and reference index:
+// LumaWeight is LumaWeightLX, LumaOffset luma_offset_lX (0 when not
+// coded), ChromaWeight ChromaWeightLX and ChromaOffset ChromaOffsetLX, by
+// Cb and Cr. The offsets are those of 8-bit samples, before the shift by
+// the bit depth less 8.
+type HEVCPredWeights struct {
+	LumaLog2Denom, ChromaLog2Denom int
+	LumaWeight, LumaOffset         [2][16]int
+	ChromaWeight, ChromaOffset     [2][16][2]int
+}
+
 // Intra reports whether the slice is an I slice.
 func (s *HEVCSlice) Intra() bool { return s.SliceType == 2 }
 
@@ -88,16 +119,15 @@ func (s *HEVCSlice) IRAP() bool { return s.NALType >= hevcBLAWLP && s.NALType <=
 func (s *HEVCSlice) IDR() bool { return s.NALType == hevcIDRWRADL || s.NALType == hevcIDRNLP }
 
 // ParseHEVCSlice reads the slice segment header of a VCL NAL unit from its
-// RBSP. For a P or B slice it stops after the reference picture set, which
-// is all a decoder of intra pictures needs of it, and DataBit is 0. When
-// the header reads up to there but not after, it returns what it read with
-// the error: enough to tell where a picture starts, as a scan of the
-// stream does.
+// RBSP, through byte_alignment(). When the header reads up to its
+// reference picture set but not after, it returns what it read with the
+// error: enough to tell where a picture starts, as a scan of the stream
+// does.
 func ParseHEVCSlice(rbsp []byte, nalType, temporalID int, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
 	b := newBits(rbsp)
 	s, err := parseHEVCSliceStart(b, nalType, temporalID, spss, ppss)
-	if err != nil || (!s.Dependent && !s.Intra()) {
+	if err != nil {
 		return s, err
 	}
 	if err := s.parseRest(b); err != nil {
@@ -212,12 +242,138 @@ func (s *HEVCSlice) parseRPS(b *bits) {
 		}
 	}
 	if sps.TemporalMVP {
-		b.skip(1) // slice_temporal_mvp_enabled_flag
+		s.TemporalMVP = b.flag()
+	}
+	// NumPicTotalCurr (7-55).
+	for _, u := range append(s.ShortTerm.UsedS0[:len(s.ShortTerm.UsedS0):len(s.ShortTerm.UsedS0)],
+		s.ShortTerm.UsedS1...) {
+		if u {
+			s.NumPicTotalCurr++
+		}
+	}
+	for _, lt := range s.LongTerm {
+		if lt.UsedByCurr {
+			s.NumPicTotalCurr++
+		}
 	}
 }
 
-// parseRest reads the rest of the header of an I slice segment, or of a
-// dependent one, through byte_alignment().
+// parseInter reads the fields of a P or B slice header between the SAO
+// flags and slice_qp_delta (7.3.6.1).
+func (s *HEVCSlice) parseInter(b *bits) error {
+	sps, pps := s.SPS, s.PPS
+	if s.NumPicTotalCurr == 0 {
+		return fmt.Errorf("a P or B slice with no reference picture")
+	}
+	s.NumRefIdx[0] = pps.NumRefIdxL0Default
+	lists := 1
+	if s.SliceType == 0 {
+		s.NumRefIdx[1] = pps.NumRefIdxL1Default
+		lists = 2
+	}
+	if b.flag() { // num_ref_idx_active_override_flag
+		for i := range lists {
+			s.NumRefIdx[i] = 1 + int(b.ueMax(14, "num_ref_idx_active_minus1"))
+		}
+	}
+	if pps.ListsModificationPresent && s.NumPicTotalCurr > 1 {
+		n := ceilLog2(s.NumPicTotalCurr)
+		for i := range lists {
+			if b.flag() { // ref_pic_list_modification_flag_lX
+				s.ListEntry[i] = make([]int, s.NumRefIdx[i])
+				for j := range s.ListEntry[i] {
+					s.ListEntry[i][j] = int(b.u(n))
+					if s.ListEntry[i][j] >= s.NumPicTotalCurr {
+						return fmt.Errorf("list_entry_l%d %d of %d pictures", i, s.ListEntry[i][j], s.NumPicTotalCurr)
+					}
+				}
+			}
+		}
+	}
+	if s.SliceType == 0 {
+		s.MvdL1Zero = b.flag()
+	}
+	if pps.CabacInitPresent {
+		s.CabacInit = b.flag()
+	}
+	s.CollocatedFromL0 = true
+	if s.TemporalMVP {
+		if s.SliceType == 0 {
+			s.CollocatedFromL0 = b.flag()
+		}
+		col := 0
+		if !s.CollocatedFromL0 {
+			col = 1
+		}
+		if s.NumRefIdx[col] > 1 {
+			s.CollocatedRefIdx = int(b.ueMax(uint32(s.NumRefIdx[col]-1), "collocated_ref_idx"))
+		}
+	}
+	if pps.WeightedPred && s.SliceType == 1 || pps.WeightedBipred && s.SliceType == 0 {
+		s.parseWeights(b, lists, sps.ChromaFormatIDC != 0)
+	}
+	s.MaxNumMergeCand = 5 - int(b.ueMax(4, "five_minus_max_num_merge_cand"))
+	return b.err
+}
+
+// parseWeights reads pred_weight_table() (7.3.6.3) and derives the weights
+// and offsets (7.4.7.3) for the 8-bit offsets of a picture without
+// high_precision_offsets_enabled_flag.
+func (s *HEVCSlice) parseWeights(b *bits, lists int, chroma bool) {
+	w := &HEVCPredWeights{}
+	s.Weights = w
+	w.LumaLog2Denom = int(b.ueMax(7, "luma_log2_weight_denom"))
+	w.ChromaLog2Denom = w.LumaLog2Denom
+	if chroma {
+		w.ChromaLog2Denom += int(b.se())
+		if w.ChromaLog2Denom < 0 || w.ChromaLog2Denom > 7 {
+			b.err = fmt.Errorf("ChromaLog2WeightDenom is %d", w.ChromaLog2Denom)
+			return
+		}
+	}
+	for l := range lists {
+		n := s.NumRefIdx[l]
+		var lumaFlag, chromaFlag [16]bool
+		for i := range n {
+			lumaFlag[i] = b.flag()
+		}
+		if chroma {
+			for i := range n {
+				chromaFlag[i] = b.flag()
+			}
+		}
+		for i := range n {
+			w.LumaWeight[l][i] = 1 << w.LumaLog2Denom
+			if lumaFlag[i] {
+				dw, off := int(b.se()), int(b.se())
+				if dw < -128 || dw > 127 || off < -128 || off > 127 {
+					b.err = fmt.Errorf("a luma weight or offset out of range")
+					return
+				}
+				w.LumaWeight[l][i] += dw
+				w.LumaOffset[l][i] = off
+			}
+			for j := range 2 {
+				w.ChromaWeight[l][i][j] = 1 << w.ChromaLog2Denom
+				if !chromaFlag[i] {
+					continue
+				}
+				dw, doff := int(b.se()), int(b.se())
+				if dw < -128 || dw > 127 || doff < -512 || doff > 511 {
+					b.err = fmt.Errorf("a chroma weight or offset out of range")
+					return
+				}
+				cw := w.ChromaWeight[l][i][j] + dw
+				w.ChromaWeight[l][i][j] = cw
+				// 7-56 with wpOffsetHalfRangeC 128.
+				w.ChromaOffset[l][i][j] = min(max(128-((128*cw)>>w.ChromaLog2Denom)+doff, -128), 127)
+			}
+		}
+	}
+}
+
+// parseRest reads the rest of a slice segment header, through
+// byte_alignment().
 func (s *HEVCSlice) parseRest(b *bits) error {
 	sps, pps := s.SPS, s.PPS
 	if !s.Dependent {
@@ -225,6 +381,11 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 			s.SAOLuma = b.flag()
 			if sps.ChromaFormatIDC != 0 {
 				s.SAOChroma = b.flag()
+			}
+		}
+		if !s.Intra() {
+			if err := s.parseInter(b); err != nil {
+				return err
 			}
 		}
 		s.QPDelta = int(b.se())

@@ -114,24 +114,67 @@ func FuzzAVCHeaders(f *testing.F) {
 	})
 }
 
-// FuzzHEVCHeaders is FuzzAVCHeaders for H.265.
+// FuzzHEVCHeaders parses its inputs as an H.265 sequence parameter set, a
+// picture parameter set and a slice segment header, the slice against the
+// sets when they parse: so the fuzzer reaches the header of a P or B slice,
+// its reference picture lists and pred_weight_table(), which need both.
+// Each input is also parsed as every header on its own.
 func FuzzHEVCHeaders(f *testing.F) {
-	seedNALs(f, "hevc.265")
-	f.Fuzz(func(t *testing.T, nal []byte) {
+	for _, name := range []string{"hevc.265", "hevc-inter.265"} {
+		var sps, pps []byte
+		for _, n := range nalsOf(readTestdata(f, name)) {
+			if len(n) < 3 {
+				continue
+			}
+			switch int(n[0] >> 1 & 0x3F) {
+			case hevcSPS:
+				sps = n
+			case hevcPPS:
+				pps = n
+			default:
+				if sps != nil && pps != nil {
+					f.Add(sps, pps, n)
+				}
+			}
+		}
+	}
+	f.Fuzz(func(t *testing.T, spsNAL, ppsNAL, nal []byte) {
+		var spss [hevcMaxSPS]*HEVCSPS
+		var ppss [hevcMaxPPS]*HEVCPPS
+		for _, n := range [][]byte{spsNAL, ppsNAL, nal} {
+			if len(n) < 3 {
+				continue
+			}
+			rbsp := unescape(n[2:])
+			if sps, err := parseHEVCSPS(rbsp); err == nil {
+				spss[sps.ID] = sps
+				_, _ = HEVCProfileName(sps.PTL), HEVCLevelName(sps.PTL.LevelIDC)
+			}
+			if pps, err := parseHEVCPPS(rbsp); err == nil {
+				ppss[pps.ID] = pps
+			}
+		}
 		if len(nal) < 3 {
 			return
 		}
-		rbsp := unescape(nal[2:])
-		var spss [hevcMaxSPS]*HEVCSPS
-		var ppss [hevcMaxPPS]*HEVCPPS
-		if sps, err := parseHEVCSPS(rbsp); err == nil {
-			spss[sps.ID] = sps
-			_, _ = HEVCProfileName(sps.PTL), HEVCLevelName(sps.PTL.LevelIDC)
+		s, err := ParseHEVCSlice(unescape(nal[2:]), int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
+		if err != nil || s == nil || s.Dependent || s.Intra() {
+			return
 		}
-		if pps, err := parseHEVCPPS(rbsp); err == nil {
-			ppss[pps.ID] = pps
+		// What a decoder indexes by the header's own counts.
+		for l := range 2 {
+			if s.NumRefIdx[l] > 15 || s.ListEntry[l] != nil && len(s.ListEntry[l]) != s.NumRefIdx[l] {
+				t.Fatalf("list %d: %d references, %d entries", l, s.NumRefIdx[l], len(s.ListEntry[l]))
+			}
+			for _, e := range s.ListEntry[l] {
+				if e < 0 || e >= s.NumPicTotalCurr {
+					t.Fatalf("list_entry_l%d %d of %d pictures", l, e, s.NumPicTotalCurr)
+				}
+			}
 		}
-		_, _ = ParseHEVCSlice(rbsp, int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
+		if s.MaxNumMergeCand < 1 || s.MaxNumMergeCand > 5 {
+			t.Fatalf("MaxNumMergeCand %d", s.MaxNumMergeCand)
+		}
 	})
 }
 
