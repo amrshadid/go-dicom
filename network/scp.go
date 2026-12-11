@@ -42,6 +42,11 @@ type SCP struct {
 	// Nil means unlimited.
 	assocSlots chan struct{}
 
+	// refusalSlots bounds the callers over MaxAssociations being refused at
+	// once, each of which holds a goroutine until it has sent its
+	// A-ASSOCIATE-RQ or ARTIM expires. Made with assocSlots.
+	refusalSlots chan struct{}
+
 	// messageID numbers messages this SCP originates, which it does when a
 	// service requires it to send a request of its own — the N-EVENT-REPORT
 	// carrying a storage commitment result, for instance. Incremented
@@ -95,6 +100,7 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
+		scp.refusalSlots = make(chan struct{}, maxOverLimitRefusals)
 	}
 	var badTitles []string
 	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
@@ -305,13 +311,26 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 			select {
 			case s.assocSlots <- struct{}{}:
 			default:
-				logger.Warn("association limit (%d) reached, rejecting %s",
-					s.config.MaxAssociations, transport.RemoteAddr())
 				// Not inline: the reply waits on the peer's A-ASSOCIATE-RQ, and
 				// a peer that never sends one stopped the accept loop (#206).
+				// Nor without bound: a flood of connections that send nothing
+				// would each hold a goroutine for ARTIM. Past the bound the
+				// connection is closed with no reply, which a caller over the
+				// limit can take as the refusal it is.
+				select {
+				case s.refusalSlots <- struct{}{}:
+				default:
+					logger.Debug("association limit (%d) reached and %d refusals under way, closing %s",
+						s.config.MaxAssociations, maxOverLimitRefusals, transport.RemoteAddr())
+					_ = transport.Close()
+					continue
+				}
+				logger.Warn("association limit (%d) reached, rejecting %s",
+					s.config.MaxAssociations, transport.RemoteAddr())
 				s.wg.Add(1)
 				go func() {
 					defer s.wg.Done()
+					defer func() { <-s.refusalSlots }()
 					s.rejectOverLimit(ctx, transport)
 				}()
 				continue
@@ -335,6 +354,10 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		}()
 	}
 }
+
+// maxOverLimitRefusals is how many callers over SCPConfig.MaxAssociations
+// are refused with an A-ASSOCIATE-RJ at once; more are closed unanswered.
+const maxOverLimitRefusals = 16
 
 // listen opens a plain listener, or a TLS one when tlsCfg is set.
 func listen(addr string, tlsCfg *TLSConfig) (*Listener, error) {
