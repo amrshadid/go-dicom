@@ -47,7 +47,9 @@ Arrays keep file order: `fileMeta`, `dataSet`, `items`, `fragments` and
 | `dataSet` | array | The elements of the data set. |
 | `warnings` | array of strings | What the reader noticed and recovered from, such as a truncated file, an element written without a VR, or a data element whose tag repeats the one before it or is lower (PS3.5 7.1). Empty for a clean file. |
 
-All of these are always present. All offsets are byte offsets, from the start
+| `video` | object | For an MPEG-2, H.264 or HEVC file only: what its stream holds, as [video](packages/video.md)'s `Probe` reads it: `codec`, `container`, `profile`, `level`, `tier`, `width`, `height`, `codedWidth`, `codedHeight`, `chromaFormat`, `bitDepth`, `interlaced`, `frameRate`, `frames`, `pictures`, `randomAccess` (frames counted from 0), `audioStreams`, `dependentViewUnits`, `warnings`. A stream that cannot be read is a line in `warnings` instead. |
+
+All of these but `video` are always present. All offsets are byte offsets, from the start
 of the file unless `offsetsRelativeTo` says otherwise, and every `endOffset` is
 the offset of the first byte after the thing it ends.
 

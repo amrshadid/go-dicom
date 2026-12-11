@@ -1,0 +1,28 @@
+# Six frames of ffmpeg's testsrc2 pattern, 64x48 at 25 frames a second, in
+# each container and codec of PS3.5 8.2.5 to 8.2.11, written by ffmpeg 9.0.1
+# (libx264, libx265) and pinned by SHA-256. They are generated test patterns,
+# free of any license, and small enough to commit; the tests that compare
+# with ffprobe write their own larger streams.
+#
+#   S="-f lavfi -i testsrc2=size=64x48:rate=25:duration=0.24"
+#   F="ffmpeg -v error -y -bitexact"
+#   X264="-c:v libx264 -preset ultrafast -x264opts bframes=1:keyint=3:no-scenecut"
+#   X265="-c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=3:bframes=1"
+#   $F $S -c:v mpeg2video -g 3 -bf 1 -flags +bitexact -f mpegts mpeg2.ts
+#   $F $S -c:v mpeg2video -g 3 -bf 1 -flags +bitexact -f vob mpeg2.mpg
+#   $F $S $X264 -f mpegts avc.ts
+#   $F $S $X264 -f mp4 avc.mp4
+#   $F $S $X264 -f h264 avc.264
+#   $F $S $X265 -f mpegts hevc.ts
+#   $F $S $X265 -tag:v hvc1 -f mp4 hevc.mp4
+#   $F $S $X265 -f hevc hevc.265
+#
+# Output order: MPEG-2 I B P B I P; H.264 and H.265 I B P I B P.
+9d6d10b01fa5f1ba1ab7c176e48b59e534792cfe3d6e856bb14598b11a0685ca  avc.264
+8aa3461c3617a2c3b1400a5962c8841b14f5df4ad5ec44ebea59058b1fc5556c  avc.mp4
+77b57f23416d70b796d2bb9514965bd442172664649e8e6d503384957bfb4e5f  avc.ts
+a6f6d81c31d6d7e9fa79d9990e25e9c15419ed34351a569966c80c3ee7dc63d1  hevc.265
+c7fc63ee4e485710aa174d3977b8ff6b8b1de1b9a1a4338057beee33fa7739a5  hevc.mp4
+f57908958f668257ce54dd4a7e07d56fa6dd3df5c1633b324e6314274854a85c  hevc.ts
+67f601ef0f36b7c00697b7d0545b90b0693bf82d8daaffe6b1d46b87a923e43d  mpeg2.mpg
+658cacc6e3757bf0553a74b182c48cd74c489203e888be74ab2621538c600320  mpeg2.ts
