@@ -256,6 +256,20 @@ func readGroupHeader(br *bitReader) (*groupHeader, error) {
 type globalTree struct {
 	tree []treeNode
 	code *entropyCode
+	// quantized is set once a stream of the frame is decoded with a tree
+	// whose leaves multiply residuals by more than 1 (H.4): its samples
+	// may not be the ones the encoder was given.
+	quantized bool
+}
+
+// quantizes reports whether a tree has a leaf with a multiplier above 1.
+func quantizes(tree []treeNode) bool {
+	for i := range tree {
+		if tree[i].property < 0 && tree[i].multiplier != 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // streamOptions limit which channels a stream decodes: those not larger than
@@ -335,6 +349,9 @@ func decodeModular(br *bitReader, img *modularImage, streamID int, opt streamOpt
 		if code, err = readEntropyCode(br, (len(tree)+1)/2); err != nil {
 			return nil, err
 		}
+	}
+	if global != nil && quantizes(tree) {
+		global.quantized = true
 	}
 	r, err := newEntropyReader(br, code, distMul)
 	if err != nil {
