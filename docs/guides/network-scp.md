@@ -30,7 +30,7 @@ There are two ways to run one:
 
 | | Blocks | Stops with | Port 0 means |
 |---|---|---|---|
-| `NewSCP(config)` then `scp.ListenAndServe(ctx)` | yes | canceling `ctx`, or `scp.Close()` | 11112 (`DefaultPort`) |
+| `NewSCP(config)` then `scp.ListenAndServe(ctx)` | yes | canceling `ctx`, `scp.Close()` (the listener only), or `scp.Shutdown(ctx)` | 11112 (`DefaultPort`) |
 | `StartServer(ctx, config, handler)` | no; returns a [`*Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#Server) | `Stop()` or `Shutdown(ctx)` | any free port; `Addr()` says which |
 
 `BindAddress` empty listens on every interface. `StartServerOn` and
@@ -382,6 +382,11 @@ to try later. An association waiting for its next request is aborted at once;
 one in an operation finishes it. When `stopCtx` ends first, what is left is
 aborted and counted in the `*ShutdownError`, which unwraps to the context's
 error.
+
+An SCP served by `ListenAndServe` or `Serve` stops the same way with
+`scp.Shutdown(stopCtx)`; `ListenAndServe` returns nil once the drain has
+ended. `scp.Close()` closes the listener only: the associations already
+open go on. `Server.Stop()` cancels at once, cutting what is in progress.
 
 ## Your own listener
 

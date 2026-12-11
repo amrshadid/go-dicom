@@ -89,7 +89,9 @@ standard output for `-`; see [Events](../events.md).
   `-allow`, `-allow-file`, `-access` and `-allow-any` work as for
   [storescp](storescp.md); beyond the loopback one of them, or `-tls`, is
   needed to start.
-- It runs until interrupted (Ctrl+C or SIGTERM).
+- It runs until interrupted (Ctrl+C or SIGTERM). On the first signal it
+  stops taking associations and lets those in an operation finish (up to
+  30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
 
 ## See also
 

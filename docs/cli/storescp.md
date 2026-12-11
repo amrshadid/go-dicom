@@ -167,7 +167,9 @@ lines, including a record of each file stored; see [Events](../events.md).
   The data set is not parsed, so a checksum of it is a checksum of what the
   sender sent. A file appears whole or not at all.
 - The server listens on every interface of the machine, on `-port` (default
-  11112), or on one address with `-bind`, and runs until interrupted (Ctrl+C or SIGTERM).
+  11112), or on one address with `-bind`, and runs until interrupted (Ctrl+C or SIGTERM). On the first signal it
+  stops taking associations and lets those in an operation finish (up to
+  30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
   On every interface, or any address but the loopback, it needs `-allow`,
   `-access`, `-tls` or `-allow-any` to start (see above).
 - See [CONFORMANCE.md, SOP classes supported as SCP](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#22-sop-classes-supported-as-scp)

@@ -157,7 +157,10 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   qrscp opens use TLS too.
 - The DIMSE port listens on every interface of the machine, or on one
   address with `-bind`. The server runs
-  until interrupted (Ctrl+C or SIGTERM). Beyond the loopback it needs
+  until interrupted (Ctrl+C or SIGTERM). On the first signal it
+  stops taking associations and lets those in an operation finish (up to
+  30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
+  Beyond the loopback it needs
   `-allow`, `-access`, `-tls` or `-allow-any` to start, as
   [storescp](storescp.md#refuses-to-start-open) does.
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
