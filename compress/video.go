@@ -1,7 +1,6 @@
 package compress
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -177,7 +176,7 @@ func notDecoded(unsupported, err error) error {
 type h264VideoDecoder struct{}
 
 func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
-	var out, gray []byte
+	var b sampleBuffers
 	return notDecoded(h264.ErrUnsupported, h264.Decode(ctx, s.Data, s.Size, func(f *h264.Frame) error {
 		if f.Inter != nil {
 			return use(VideoFrame{Index: f.Index, Err: f.Inter})
@@ -186,23 +185,12 @@ func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 		if s.Monochrome {
 			spp = 1
 		}
-		n := f.Width * f.Height * spp
-		if cap(out) < n {
-			out = make([]byte, n)
-		}
-		out = out[:n]
-		cb, cr, cStride := f.Cb, f.Cr, f.CStride
-		if f.ChromaFormat == 0 && spp == 3 {
-			// Monochrome coded, color wanted: chroma at its middle.
-			cStride = (f.Width + 1) / 2
-			if m := cStride * ((f.Height + 1) / 2); len(gray) < m {
-				gray = bytes.Repeat([]byte{128}, m)
-			}
-			cb, cr = gray, gray
-		}
-		yuvToSamples(out, f.Width, f.Height, spp, f.Y, f.YStride, cb, cr, cStride, 1, !f.Interlaced)
+		fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
+			bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
+			progressive: !f.Interlaced}
+		out, bd := b.samples(fr, spp, 8)
 		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
-			Samples: out, SamplesPerPixel: spp, BitsStored: 8})
+			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
 	}))
 }
 
@@ -220,8 +208,7 @@ type hevcVideoDecoder struct{}
 func (hevcVideoDecoder) TellsInterFrames() bool { return true }
 
 func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
-	var out []byte
-	var y8, cb8, cr8 []uint8
+	var b sampleBuffers
 	return notDecoded(hevc.ErrUnsupported, hevc.Decode(ctx, s.Data, s.Size, func(f *hevc.Frame) error {
 		if f.Inter != nil {
 			return use(VideoFrame{Index: f.Index, Err: f.Inter})
@@ -230,41 +217,85 @@ func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 		if s.Monochrome {
 			spp = 1
 		}
-		bd := f.BitDepth
-		if f.ChromaFormat != 0 && spp == 3 {
-			bd = max(bd, f.BitDepthChroma)
-		}
+		least := 8
 		if s.TransferSyntax == hevcMain10Syntax {
 			// PS3.5 8.2.11 has Bits Allocated 16 and Bits Stored 10 for
 			// the Main profile it allows too: 8-bit samples are scaled up.
-			bd = max(bd, 10)
+			least = 10
 		}
-		width := 1
-		if bd > 8 {
-			width = 2
-		}
-		n := f.Width * f.Height * spp * width
-		if cap(out) < n {
-			out = make([]byte, n)
-		}
-		out = out[:n]
-		if bd > 8 {
-			yuv16ToSamples(out, f, spp, bd)
-		} else {
-			cw, ch := (f.Width+1)/2, (f.Height+1)/2
-			y8 = narrow(y8, f.Y, f.YStride, f.Width, f.Height, 0)
-			if f.ChromaFormat == 0 {
-				cb8 = narrow(cb8, nil, 0, cw, ch, 128)
-				cr8 = cb8
-			} else {
-				cb8 = narrow(cb8, f.Cb, f.CStride, cw, ch, 0)
-				cr8 = narrow(cr8, f.Cr, f.CStride, cw, ch, 0)
-			}
-			yuvToSamples(out, f.Width, f.Height, spp, y8, f.Width, cb8, cr8, cw, 1, true)
-		}
+		fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
+			bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
+			progressive: true}
+		out, bd := b.samples(fr, spp, least)
 		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
 	}))
+}
+
+// planes16 is a decoded frame of 16-bit planes, as internal/h264 and
+// internal/hevc give one: chroma_format_idc 0 to 3, any bit depth, and
+// for 4:2:0 whether its chroma rows are of one frame or of two fields.
+type planes16 struct {
+	width, height, chromaFormat int
+	bitDepth, bitDepthChroma    int
+	y, cb, cr                   []uint16
+	yStride, cStride            int
+	progressive                 bool
+}
+
+// chromaSize is the size of the chroma planes of f, those of 4:2:0 for
+// monochrome.
+func (f *planes16) chromaSize() (w, h int) {
+	switch f.chromaFormat {
+	case 2:
+		return (f.width + 1) / 2, f.height
+	case 3:
+		return f.width, f.height
+	}
+	return (f.width + 1) / 2, (f.height + 1) / 2
+}
+
+// sampleBuffers are the buffers a video decoder reuses from frame to
+// frame: the samples it gives, and 8-bit copies of the planes.
+type sampleBuffers struct {
+	out          []byte
+	y8, cb8, cr8 []uint8
+}
+
+// samples writes f as VideoDecoder gives samples, samplesPerPixel a pixel
+// at the bit depth of f's samples, at least least, and returns them and
+// that depth: a byte a sample at 8 bits, two little-endian bytes deeper.
+// The buffer is reused by the next call.
+func (b *sampleBuffers) samples(f planes16, samplesPerPixel, least int) ([]byte, int) {
+	bd := max(f.bitDepth, least)
+	if f.chromaFormat != 0 && samplesPerPixel == 3 {
+		bd = max(bd, f.bitDepthChroma)
+	}
+	width := 1
+	if bd > 8 {
+		width = 2
+	}
+	n := f.width * f.height * samplesPerPixel * width
+	if cap(b.out) < n {
+		b.out = make([]byte, n)
+	}
+	out := b.out[:n]
+	if bd > 8 {
+		yuv16ToSamples(out, &f, samplesPerPixel, bd)
+		return out, bd
+	}
+	cw, ch := f.chromaSize()
+	b.y8 = narrow(b.y8, f.y, f.yStride, f.width, f.height, 0)
+	format := f.chromaFormat
+	if format == 0 {
+		b.cb8 = narrow(b.cb8, nil, 0, cw, ch, 128)
+		b.cr8, format = b.cb8, 1
+	} else {
+		b.cb8 = narrow(b.cb8, f.cb, f.cStride, cw, ch, 0)
+		b.cr8 = narrow(b.cr8, f.cr, f.cStride, cw, ch, 0)
+	}
+	yuvToSamples(out, f.width, f.height, samplesPerPixel, b.y8, f.width, b.cb8, b.cr8, cw, format, f.progressive)
+	return out, bd
 }
 
 // narrow copies a w by h plane of 8-bit samples held in 16 bits into buf,
@@ -289,30 +320,41 @@ func narrow(buf []uint8, plane []uint16, stride, w, h int, fill uint8) []uint8 {
 	return buf
 }
 
-// yuv16ToSamples writes a 4:2:0 or monochrome frame into out at bit depth
-// bd, above 8, as samplesPerPixel samples a pixel, two bytes each, little
-// endian: the luma alone, or RGB. Samples of a lower bit depth than bd are
-// scaled up to it first.
-func yuv16ToSamples(out []byte, f *hevc.Frame, samplesPerPixel, bd int) {
+// yuv16ToSamples writes a frame into out at bit depth bd, above 8, as
+// samplesPerPixel samples a pixel, two bytes each, little endian: the
+// luma alone, or RGB, the chroma placed as yuvToSamples places it.
+// Samples of a lower bit depth than bd are scaled up to it first.
+func yuv16ToSamples(out []byte, f *planes16, samplesPerPixel, bd int) {
 	put := func(i int, v uint16) { out[2*i], out[2*i+1] = byte(v), byte(v>>8) }
 	mid := int32(1) << (bd - 1)
-	upY, upC := bd-f.BitDepth, max(bd-f.BitDepthChroma, 0)
-	for row := range f.Height {
-		ys := f.Y[row*f.YStride : row*f.YStride+f.Width]
+	upY, upC := bd-f.bitDepth, max(bd-f.bitDepthChroma, 0)
+	for row := range f.height {
+		ys := f.y[row*f.yStride : row*f.yStride+f.width]
 		if samplesPerPixel == 1 {
 			for x, v := range ys {
-				put(row*f.Width+x, v<<upY)
+				put(row*f.width+x, v<<upY)
 			}
 			continue
 		}
+		crow := row
+		if f.chromaFormat == 1 {
+			crow = row >> 1
+			if !f.progressive {
+				crow = (row>>2)<<1 | row&1
+			}
+		}
 		for x, l := range ys {
 			cb, cr := mid, mid
-			if f.ChromaFormat != 0 {
-				i := (row>>1)*f.CStride + x>>1
-				cb, cr = int32(f.Cb[i])<<upC, int32(f.Cr[i])<<upC
+			if f.chromaFormat != 0 {
+				cx := x
+				if f.chromaFormat != 3 {
+					cx = x >> 1
+				}
+				i := crow*f.cStride + cx
+				cb, cr = int32(f.cb[i])<<upC, int32(f.cr[i])<<upC
 			}
 			r, g, b := partialToRGBDepth(int32(l)<<upY, cb, cr, bd)
-			at := 3 * (row*f.Width + x)
+			at := 3 * (row*f.width + x)
 			put(at, r)
 			put(at+1, g)
 			put(at+2, b)
