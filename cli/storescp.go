@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
-	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -181,22 +179,4 @@ func writeReceivedFile(ctx context.Context, filename string, req *network.CStore
 		_, err := network.WriteCStoreFile(ctx, f, req, transferSyntax, data)
 		return err
 	})
-}
-
-// writeDICOMFile writes a data set received from a peer to a DICOM Part 10
-// file, through filewriter.WriteFile: whole or not at all, so a reader of
-// the output directory never meets half an instance. What the data set
-// was received as is kept where it can be (WriteOptions.Preserve).
-func writeDICOMFile(filename, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-	meta := &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClassUID,
-		MediaStorageSOPInstanceUID: sopInstanceUID,
-		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
-		ImplementationClassUID:     network.DefaultImplementationClassUID,
-		ImplementationVersionName:  network.DefaultImplementationVersionName,
-	}
-	if err := filewriter.WriteFile(fileContext(), filename, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
-		return fmt.Errorf("write DICOM: %w", err)
-	}
-	return nil
 }
