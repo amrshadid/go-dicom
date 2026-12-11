@@ -36,7 +36,60 @@ const (
 	reasonProcessingFailure = 0x0110
 	// reasonDoesNotMatch: the instance is not of the study it was sent to.
 	reasonDoesNotMatch = 0xA900
+	// reasonOutOfResources: the instance, or a part of it, is larger than
+	// the server holds (WithMaxPartBytes), "Refused: Out of Resources"
+	// (A7xx).
+	reasonOutOfResources = 0xA700
 )
+
+// partBound is the bound of a part held whole.
+func (s *Server) partBound() int64 {
+	if s.maxPart <= 0 {
+		return DefaultMaxPartBytes
+	}
+	return s.maxPart
+}
+
+// readPart reads a part whole, up to the part bound. over reports a part
+// larger than it: data is then its first bytes, the bound and one more,
+// and the rest of the part has been read and passed over, so the next part
+// can be read. err is the request's, a body that could not be read.
+func (s *Server) readPart(part io.Reader) (data []byte, over bool, err error) {
+	bound := s.partBound()
+	data, err = io.ReadAll(io.LimitReader(part, bound+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) <= bound {
+		return data, false, nil
+	}
+	if _, err := io.Copy(io.Discard, part); err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+// storeTooLarge answers for a Part 10 file larger than the part bound: it
+// is identified from its header, which lies in what was read of it, and
+// refused A700H (or A900H when it is not of the study either). A part
+// whose header does not identify an instance is not one.
+func (s *Server) storeTooLarge(r *http.Request, target storeTarget, head []byte) (stored, bool) {
+	// The bound of the reader lies past what is held, so the end of it reads
+	// as the end of the part: a value cut there, once the identifying
+	// attributes are read, ends the read rather than failing it.
+	info, err := instanceHeader(&headReader{src: bytes.NewReader(head), max: int64(len(head)) + 1})
+	outcome := stored{class: info.class, instance: info.instance, study: info.study, series: info.series}
+	if err != nil || !validUID(outcome.class) || !validUID(outcome.instance) {
+		return stored{}, false
+	}
+	outcome.reason = reasonOutOfResources
+	if target.refuses(outcome) {
+		outcome.reason = reasonDoesNotMatch
+	}
+	s.log(r, slog.LevelWarn, "dicomweb: an instance is larger than the part bound and was not kept",
+		"sopInstanceUID", outcome.instance, "bound", s.partBound())
+	return outcome, true
+}
 
 // stored is what became of one part of a store request.
 type stored struct {

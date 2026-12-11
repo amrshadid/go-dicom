@@ -132,6 +132,10 @@ type Server struct {
 	// logger is what WithLogger gave, or nil for the logger each request's
 	// context carries.
 	logger *slog.Logger
+	// maxPart bounds a part of a store request held whole; maxSearch the
+	// results of one search.
+	maxPart   int64
+	maxSearch int
 }
 
 // ServerOption configures a Server.
@@ -169,10 +173,47 @@ func WithLogger(logger *slog.Logger) ServerOption {
 	}
 }
 
+// DefaultMaxPartBytes bounds a part of a store request the server holds
+// whole when it is not given another bound: 1 GiB.
+const DefaultMaxPartBytes = 1 << 30
+
+// WithMaxPartBytes bounds a part of a store request that the server holds
+// whole in memory: a Part 10 file sent to a Backend that is not a
+// StreamBackend, and every part of a request of metadata and bulk data,
+// which is held until the request has been read. An instance larger than
+// the bound, or whose bulk data is, is not kept and is listed as refused
+// for want of resources (A700H, PS3.4 B.2.3, PS3.18 Table 10.5.3-1); the
+// other parts of the request are read on. Metadata larger than it names
+// no instance that can be listed, and is counted as a part that is not
+// one. A StreamBackend is given a Part 10 file as it arrives, and the bound
+// does not apply to it. Zero or less keeps DefaultMaxPartBytes; the whole
+// request is bounded by WithMaxStoreBytes.
+func WithMaxPartBytes(n int64) ServerOption {
+	return func(server *Server) {
+		if n > 0 {
+			server.maxPart = n
+		}
+	}
+}
+
+// WithMaxSearchResults bounds the results of one search of studies, series
+// or instances (QIDO-RS). A search that gives no limit, or a larger one,
+// is answered with at most n results, and, when there were more, with the
+// Warning PS3.18 8.3.4.4 prescribes; the client asks for the rest with
+// offset. Zero or less keeps DefaultMaxSearchResults, the bound the
+// Worklist Service uses too.
+func WithMaxSearchResults(n int) ServerOption {
+	return func(server *Server) {
+		if n > 0 {
+			server.maxSearch = n
+		}
+	}
+}
+
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
 	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
-		encoding: DefaultFrameEncoding}
+		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults}
 	for _, option := range options {
 		option(server)
 	}

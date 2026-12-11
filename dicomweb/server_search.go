@@ -611,8 +611,23 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		page.offset = len(matches)
 	}
 	matches = matches[page.offset:]
-	if page.limit > 0 && page.limit < len(matches) {
-		matches = matches[:page.limit]
+	// The server answers at most its maximum, whatever limit the request
+	// gives, and says so when there was more (PS3.18 8.3.4.4).
+	maxResults := s.maxSearch
+	if maxResults <= 0 {
+		maxResults = DefaultMaxSearchResults
+	}
+	limit, cut := page.limit, false
+	if limit <= 0 || limit > maxResults {
+		cut = len(matches) > maxResults
+		limit = maxResults
+	}
+	if limit < len(matches) {
+		matches = matches[:limit]
+	}
+	if cut {
+		addWarning(w, r, "The number of results exceeded the maximum supported by the server. "+
+			"Additional results can be requested.")
 	}
 
 	if !applies {

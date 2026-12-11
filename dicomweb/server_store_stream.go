@@ -209,9 +209,13 @@ func (s *Server) storePart(r *http.Request, target storeTarget, part io.Reader) 
 	if backend, ok := s.backend.(StreamBackend); ok {
 		return s.storeStreamed(r, target, backend, part)
 	}
-	data, err := io.ReadAll(part)
+	data, over, err := s.readPart(part)
 	if err != nil {
 		return stored{}, false, fmt.Errorf("reading a part: %w", err)
+	}
+	if over {
+		outcome, ok := s.storeTooLarge(r, target, data)
+		return outcome, ok, nil
 	}
 	outcome, ok := s.storeOne(r, target, data)
 	return outcome, ok, nil
