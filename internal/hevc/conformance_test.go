@@ -19,40 +19,35 @@ import (
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
-// TestConformanceStreams: every intra picture of every H.265.1 bitstream
-// decodes to the reference decoder's output, sample for sample, and every
-// other picture is told as inter coded.
-//
-// The zips give the MD5 of the reference decoder's whole output, not the
-// output itself. A stream whose frames all decode is compared with that
-// MD5 alone. The intra frames of the others are compared with ffmpeg's
-// frames, once ffmpeg's whole output has been checked against the
-// reference MD5: so every frame compared is the reference decoder's.
+// TestConformanceStreams: every picture of every H.265.1 bitstream, intra
+// or inter, decodes to the reference decoder's output, sample for sample:
+// the MD5 of all the frames a stream decodes to is the one its zip gives
+// for the reference decoder's whole output. No frame may be left
+// undecoded.
 func TestConformanceStreams(t *testing.T) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.265.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, intra, inter, refused int
+	var streams, frames, inter, refused int
 	for _, c := range conformanceStreams {
 		name := strings.TrimSuffix(c.zip, ".zip")
 		t.Run(name, func(t *testing.T) {
 			stream := conformanceStream(t, filepath.Join(dir, c.zip), c.stream, c.sha256)
-			var frames [][]byte // each intra frame as raw samples, nil for an inter one
 			whole := md5.New()
-			allIntra := true
+			n, m := 0, 0
 			err := Decode(context.Background(), bytes.NewReader(stream), int64(len(stream)), func(f *Frame) error {
-				if f.Index != len(frames) {
-					return fmt.Errorf("frame %d came out as frame %d", len(frames), f.Index)
+				if f.Index != n {
+					return fmt.Errorf("frame %d came out as frame %d", n, f.Index)
 				}
+				n++
 				if f.Inter != nil {
-					frames = append(frames, nil)
-					allIntra = false
-					return nil
+					return fmt.Errorf("frame %d is not decoded: %w", f.Index, f.Inter)
 				}
-				raw := rawFrame(f)
-				whole.Write(raw)
-				frames = append(frames, raw)
+				if f.Type != 'I' {
+					m++
+				}
+				whole.Write(rawFrame(f))
 				return nil
 			})
 			if errors.Is(err, ErrUnsupported) {
@@ -60,61 +55,18 @@ func TestConformanceStreams(t *testing.T) {
 				t.Skipf("%v", err)
 			}
 			if err != nil {
-				t.Fatalf("after %d frames: %v", len(frames), err)
+				t.Fatalf("after %d frames: %v", n, err)
 			}
-			n, m := 0, 0
-			for _, f := range frames {
-				if f == nil {
-					m++
-				} else {
-					n++
-				}
+			if got := hex.EncodeToString(whole.Sum(nil)); got != c.md5 {
+				t.Fatalf("the MD5 of the %d frames is %s, the reference decoder's %s", n, got, c.md5)
 			}
-			switch ref, pinned := referenceFrames[c.zip]; {
-			case allIntra:
-				if got := hex.EncodeToString(whole.Sum(nil)); got != c.md5 {
-					t.Errorf("the MD5 of the %d frames is %s, the reference decoder's %s", n, got, c.md5)
-				}
-			case pinned:
-				for i, f := range frames {
-					if f == nil {
-						continue
-					}
-					if got := md5.Sum(f); hex.EncodeToString(got[:]) != ref[i] {
-						t.Errorf("frame %d: MD5 %x, the reference decoder's %s", i, got, ref[i])
-					}
-				}
-			case noOracle[c.zip] != "":
-				t.Logf("%d intra frames decoded but not compared: %s", n, noOracle[c.zip])
-				return
-			default:
-				compareFFmpeg(t, stream, frames, c.md5)
-			}
-			if !t.Failed() {
-				streams++
-				intra += n
-				inter += m
-			}
+			streams++
+			frames += n
+			inter += m
 		})
 	}
-	t.Logf("%d streams: %d intra frames match the reference decoder's; %d inter frames told; %d streams refused",
-		streams, intra, inter, refused)
-}
-
-// referenceFrames are the MD5s of the reference decoder's intra frames of
-// the streams that ffmpeg decodes wrongly: its output for SAODBLK_A and
-// SAODBLK_B is not the reference MD5 (the SAO and deblocking at the
-// corners of slices). They are those of VideoToolbox's frames, whose
-// whole output for each stream is the reference MD5.
-var referenceFrames = map[string]map[int]string{
-	"SAODBLK_A_MainConcept_4.zip": {0: "ab46154f8fe5965216b69ff5329931b9"},
-	"SAODBLK_B_MainConcept_4.zip": {0: "d8a232aad7f534d2a79be7745aaf5a9f"},
-}
-
-// noOracle are the streams whose intra frames nothing here can check.
-var noOracle = map[string]string{
-	"TSUNEQBD_A_MAIN10_Technicolor_2.zip": "the zip gives the MD5 of all 8 frames, 7 of them inter, and neither " +
-		"ffmpeg nor VideoToolbox decodes a chroma bit depth (9) other than the luma's (10)",
+	t.Logf("%d streams: %d frames match the reference decoder's, %d of them P or B; %d streams refused",
+		streams, frames, inter, refused)
 }
 
 // rawFrame is a frame's samples as a decoder writes them to a file: Y,
@@ -150,20 +102,10 @@ func rawFrame(f *Frame) []byte {
 	return out
 }
 
-// compareFFmpeg compares the intra frames of got with the frames ffmpeg
-// decodes from stream, after checking ffmpeg's whole output against the
-// reference MD5 sum when there is one.
-func compareFFmpeg(t *testing.T, stream []byte, got [][]byte, sum string) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "stream.hevc")
-	if err := os.WriteFile(path, stream, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	compareFFmpegFile(t, path, got, sum)
-}
-
-// compareFFmpegFile is compareFFmpeg on a stream, in any container, in a
-// file.
+// compareFFmpegFile compares the frames of got, nil for one not decoded,
+// with the frames ffmpeg decodes from the stream in a file, in any
+// container, after checking ffmpeg's whole output against sum, the
+// reference MD5, when there is one.
 func compareFFmpegFile(t *testing.T, path string, got [][]byte, sum string) {
 	t.Helper()
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")

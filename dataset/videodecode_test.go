@@ -291,20 +291,59 @@ func TestDecodeVideoHEVCMain10(t *testing.T) {
 			}
 			return nil
 		})
-		if c.frames == 2 && (err != nil || n != 2) || c.frames == 6 && (!errors.Is(err, video.ErrInterFrame) || n != 1) {
+		if err != nil || n != c.frames {
 			t.Errorf("%s: %d frames, then %v", name, n, err)
 		}
 	}
 }
 
-// TestDecodeVideoInterFrames: the intra frames of an H.264 or H.265 video decode,
+// TestDecodeVideoHEVCInterFrames: every frame of an H.265 video, the
+// intra ones and the P and B frames predicted from them, decodes, one at a
+// time and all in order, to what ffmpeg decodes.
+func TestDecodeVideoHEVCInterFrames(t *testing.T) {
+	for _, name := range []string{"hevc.ts", "hevc.mp4", "hevc.265"} {
+		t.Run(name, func(t *testing.T) {
+			ds := testvideo.Instance(t, "1.2.3.5", testvideo.HEVCMP51, testvideo.Stream(t, name), 1)
+			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = frames.Close() }()
+			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
+			for _, i := range []int{5, 1, 2, 0, 3, 4} {
+				if err := frames.FrameError(i); err != nil {
+					t.Fatalf("frame %d: %v", i, err)
+				}
+				got, err := frames.ReadFrame(i)
+				if err != nil {
+					t.Fatalf("frame %d: %v", i, err)
+				}
+				if d := maxLevelDiff(got, want[i]); d > 1 {
+					t.Errorf("frame %d differs from ffmpeg's by %d levels", i, d)
+				}
+			}
+			n := 0
+			err = ds.DecodeVideo(nil, 0, func(i int, samples []byte) error {
+				if d := maxLevelDiff(samples, want[i]); d > 1 {
+					t.Errorf("DecodeVideo: frame %d differs from ffmpeg's by %d levels", i, d)
+				}
+				n++
+				return nil
+			})
+			if err != nil || n != 6 {
+				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
+			}
+		})
+	}
+}
+
+// TestDecodeVideoInterFrames: the intra frames of an H.264 video decode,
 // one at a time, to what ffmpeg decodes; each inter frame is refused with
 // an error that names it and the frames around it that decode, and the
 // frames after it still read.
 func TestDecodeVideoInterFrames(t *testing.T) {
 	for name, syntax := range map[string]string{"avc.ts": testvideo.MPEG4HP41, "avc.mp4": testvideo.MPEG4HP41,
-		"avc.264": testvideo.MPEG4HP41, "hevc.ts": testvideo.HEVCMP51, "hevc.mp4": testvideo.HEVCMP51,
-		"hevc.265": testvideo.HEVCMP51} {
+		"avc.264": testvideo.MPEG4HP41} {
 		t.Run(name, func(t *testing.T) {
 			ds := testvideo.Instance(t, "1.2.3.5", syntax, testvideo.Stream(t, name), 1)
 			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)

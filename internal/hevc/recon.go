@@ -54,7 +54,8 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 		default:
 			x, y = xT+k-2*n-1, yT-1
 		}
-		if p.available(xCur, yCur, x<<shift, y<<shift) {
+		if p.available(xCur, yCur, x<<shift, y<<shift) &&
+			(!p.pps.ConstrainedIntraPred || p.intra[p.at4(x<<shift, y<<shift)]) {
 			ref[k], have[k], found = int32(plane[y*stride+x]), true, true
 		}
 	}
@@ -258,7 +259,7 @@ func (s *sliceDec) residual(xT, yT, log2, c, predMode int) error {
 				co[i] = (v<<(5+log2) + round) >> bdShift
 			}
 		default:
-			s.inverseTransform(co, log2, c == 0 && log2 == 2, bdShift)
+			s.inverseTransform(co, log2, s.intra && c == 0 && log2 == 2, bdShift)
 		}
 	}
 	plane, stride := p.plane(c)
@@ -279,7 +280,11 @@ func (s *sliceDec) scale(co []int32, log2, c, qp, bd int) {
 	round := int64(1) << (bdShift - 1)
 	var m []uint8
 	if s.scaling != nil {
-		m = s.scaling.m[log2-2][c][:]
+		if s.intra {
+			m = s.scaling.m[log2-2][c][:]
+		} else {
+			m = s.scaling.m[log2-2][3+c][:]
+		}
 	}
 	for i, v := range co {
 		if v == 0 {
@@ -340,11 +345,11 @@ func (s *sliceDec) inverseTransform(co []int32, log2 int, useDST bool, bdShift i
 	}
 }
 
-// scalingFactors are ScalingFactor (7.4.5) for the intra blocks of a
-// 4:2:0 picture, by log2 size less 2 and color component, each in raster
-// order.
+// scalingFactors are ScalingFactor (7.4.5) for the blocks of a 4:2:0
+// picture, by log2 size less 2 and matrixId (the intra Y, Cb and Cr, then
+// the inter ones), each in raster order.
 type scalingFactors struct {
-	m [4][3][1024]uint8
+	m [4][6][1024]uint8
 }
 
 // newScalingFactors expands the scaling lists l.
@@ -352,9 +357,9 @@ func newScalingFactors(l *video.HEVCScalingList) *scalingFactors {
 	f := &scalingFactors{}
 	for size := range 4 {
 		n := 4 << size
-		for c := range 3 {
+		for c := range 6 {
 			list, dc := l.List[size][c], l.DC[size][c]
-			if size == 3 && c > 0 {
+			if size == 3 && c%3 > 0 {
 				continue // a 32x32 chroma block needs 4:4:4
 			}
 			coded, rep := scans[2][0], 1 // 4x4 lists in 4x4 diagonal order
@@ -410,7 +415,7 @@ func (s *sliceDec) residualCoding(log2, c, predMode int) (bool, error) {
 	}
 	lastX, lastY := last(px), last(py)
 	scanIdx := 0
-	if log2 == 2 || log2 == 3 && c == 0 {
+	if s.intra && (log2 == 2 || log2 == 3 && c == 0) {
 		switch {
 		case predMode >= 6 && predMode <= 14:
 			scanIdx = 2

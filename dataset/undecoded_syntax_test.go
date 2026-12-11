@@ -18,8 +18,9 @@ import (
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
 // (whose frames of floating point samples are still refused) and
 // compress_jpeg2000_part2_test.go, and MPEG-2 video until it had one
-// (videodecode_test.go), and H.264 and HEVC video, whose inter frames are
-// refused by frame (TestDecodeVideoInterFrames). None is left; a coding
+// (videodecode_test.go), HEVC video, whose every frame decodes
+// (TestDecodeVideoHEVCInterFrames), and H.264 video, whose inter frames
+// are refused by frame (TestDecodeVideoInterFrames). None is left; a coding
 // a video decoder here refuses from its headers is tested in
 // TestDecodeVideoNotDecodedCoding.
 
