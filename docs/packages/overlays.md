@@ -5,6 +5,15 @@ planes back, and keep graphics and regions of interest next to them.
 
 `import "github.com/amrshadid/go-dicom/overlays"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays)
 
+> [!WARNING]
+> **Legacy.** This package is deprecated: nothing else in the module uses
+> it, and new code should not. Overlay Data is packed like 1-bit Pixel Data,
+> so `dataset.UnpackFrameBits` and `dataset.PackBits` read and write it;
+> [anonymize](anonymize.md) removes or clears overlay groups; graphic
+> annotations belong in a presentation state ([pstate](pstate.md)), and
+> regions of interest in [rtstruct](rtstruct.md), [seg](seg.md) or
+> [sr/tid1500](sr-tid1500.md). It stays so that programs using it still build.
+
 ## When to use it
 
 When you need the mask of an overlay as a grid of booleans, or want to build

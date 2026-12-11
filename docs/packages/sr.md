@@ -45,7 +45,7 @@ lists a Waveform Annotation SR against the waveform it refers to.
 | [`ResolveWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ResolveWaveformAnnotations) | The annotations that refer to one waveform instance, looked up in its multiplex groups: the channels by label and the samples and seconds they mark (`waveforms.ResolveAnnotations`). |
 | [`RenderText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderText), [`RenderHTML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderHTML), [`RenderOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderOptions) | A content tree as indented text or as HTML, for a person to read: every item with its relationship, concept name and value of any type, the children nested, by-reference items resolved to the item they name. HTML is escaped; the stylesheet (`DefaultStylesheet`) is minimal and replaceable. No HTTP code: the caller writes to any `io.Writer`. |
 | [`SetEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetEvidence), [`ReadEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadEvidence), [`SetContentTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetContentTemplate) | The Current Requested Procedure Evidence Sequence arranged by study and series from a list of instances, read back, and the Content Template Sequence of a document. |
-| [`sr/tid1500`](tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
+| [`sr/tid1500`](sr-tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
 
 ## Example
 
