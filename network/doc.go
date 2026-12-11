@@ -312,7 +312,10 @@
 // SCUConfig.Logger, a *slog.Logger: everything it logs then goes there, at
 // every level, and nothing to DefaultLogger. Nil means DefaultLogger, as
 // before. Two servers in one process can so keep apart lines that name AE
-// titles, addresses and SOP Instance UIDs.
+// titles, addresses and SOP Instance UIDs. A logger in the context a server
+// is started with (config.WithLogger) does not take the package's own lines;
+// its handlers are given it, unless the server has its own Logger, which then
+// wins. [DefaultLogger] lists the order.
 //
 // That includes the validation warnings dataset.Add raises while a command
 // set or data set it received is decoded (a retired attribute, a VR the
