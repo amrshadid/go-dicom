@@ -5,144 +5,18 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/internal/servicecore"
-	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/service"
 )
 
-// Modality Performed Procedure Step (PS3.4 Annex F.7).
-//
-// A modality reports the work it did as a step: an N-CREATE when the work
-// starts, IN PROGRESS, and N-SETs while it goes on, the last of which makes
-// it COMPLETED or DISCONTINUED. Those two are final. A step that could still
-// change after the RIS billed it, or after the archive closed the study,
-// would leave the two disagreeing about what was done, so the SCP refuses
-// any later N-SET (F.7.2.2.2).
-//
-// The generic N-service handler can serve this, but every SCP then writes
-// the same three checks. MPPSHandler makes them once and leaves storage to
-// an MPPSStore, as UPSHandler does for Unified Procedure Step.
-
-// tagPerformedProcedureStepStatus is Performed Procedure Step Status
-// (0040,0252).
-var tagPerformedProcedureStepStatus = tag.New(0x0040, 0x0252)
-
-// MPPSErrorIDNotUpdatable is the Error ID (0000,0903) PS3.4 F.7.2.2.2 gives
-// the 0110H Processing failure of an N-SET to a step already COMPLETED or
-// DISCONTINUED.
-const MPPSErrorIDNotUpdatable uint16 = 0xA710
-
-// MPPSStatus is the Performed Procedure Step Status (0040,0252).
-type MPPSStatus string
-
-// The three values of Performed Procedure Step Status, PS3.3 C.4.14.
-const (
-	MPPSInProgress   MPPSStatus = "IN PROGRESS"
-	MPPSCompleted    MPPSStatus = "COMPLETED"
-	MPPSDiscontinued MPPSStatus = "DISCONTINUED"
-)
-
-// IsFinal reports whether a step in this status may no longer be modified.
-func (s MPPSStatus) IsFinal() bool {
-	return s == MPPSCompleted || s == MPPSDiscontinued
-}
-
-// valid reports whether s is one of the three defined values.
-func (s MPPSStatus) valid() bool {
-	return s == MPPSInProgress || s.IsFinal()
-}
-
-// MPPSInstance is one performed procedure step as the SCP knows it.
-type MPPSInstance struct {
-	// SOPInstanceUID identifies the step.
-	SOPInstanceUID string
-
-	// Status is its Performed Procedure Step Status.
-	Status MPPSStatus
-
-	// Attributes are the step's contents, as created and then set.
-	Attributes *dataset.Dataset
-}
-
-// MPPSStore is the storage an MPPS SCP is built on.
-//
-// FindMPPS returning found=false is not an error: the N-SET is answered with
-// 0112H No such SOP Instance. MPPSMemoryStore is one held in memory.
-type MPPSStore interface {
-	FindMPPS(ctx context.Context, sopInstanceUID string) (inst *MPPSInstance, found bool, err error)
-	CreateMPPS(ctx context.Context, inst *MPPSInstance) error
-	UpdateMPPS(ctx context.Context, inst *MPPSInstance) error
-}
-
-// MPPSMemoryStore is an MPPSStore held in memory: enough for a
-// single-process SCP and for tests. Instances are copied in and out, so an
-// instance a caller holds is not changed by a later N-SET.
-type MPPSMemoryStore struct {
-	mu        sync.RWMutex
-	instances map[string]*MPPSInstance
-}
-
-// NewMPPSMemoryStore returns an empty in-memory store.
-func NewMPPSMemoryStore() *MPPSMemoryStore {
-	return &MPPSMemoryStore{instances: make(map[string]*MPPSInstance)}
-}
-
-// FindMPPS returns a copy of the step with this UID.
-func (m *MPPSMemoryStore) FindMPPS(_ context.Context, sopInstanceUID string) (*MPPSInstance, bool, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	inst, ok := m.instances[sopInstanceUID]
-	if !ok {
-		return nil, false, nil
-	}
-	return inst.copy(), true, nil
-}
-
-// CreateMPPS stores a new step, refusing a UID already held.
-func (m *MPPSMemoryStore) CreateMPPS(_ context.Context, inst *MPPSInstance) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.instances[inst.SOPInstanceUID]; ok {
-		return NewStatusError(StatusDuplicateSOPInstance, "duplicate SOP Instance")
-	}
-	m.instances[inst.SOPInstanceUID] = inst.copy()
-	return nil
-}
-
-// UpdateMPPS replaces a stored step.
-func (m *MPPSMemoryStore) UpdateMPPS(_ context.Context, inst *MPPSInstance) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.instances[inst.SOPInstanceUID]; !ok {
-		return NewStatusError(StatusNoSuchSOPInstance, "no such SOP Instance")
-	}
-	m.instances[inst.SOPInstanceUID] = inst.copy()
-	return nil
-}
-
-// Instances returns copies of every stored step, in no particular order.
-func (m *MPPSMemoryStore) Instances() []*MPPSInstance {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := make([]*MPPSInstance, 0, len(m.instances))
-	for _, inst := range m.instances {
-		out = append(out, inst.copy())
-	}
-	return out
-}
-
-func (inst *MPPSInstance) copy() *MPPSInstance {
-	c := *inst
-	if inst.Attributes != nil {
-		c.Attributes = inst.Attributes.Clone()
-	}
-	return &c
-}
+// Modality Performed Procedure Step (PS3.4 Annex F.7) over DIMSE. The model
+// and its rules are package service's (service.MPPSService); the handler
+// answers N-CREATE and N-SET with them, and the SCU sends them.
 
 // MPPSHandler serves the Modality Performed Procedure Step SOP class
 // (1.2.840.10008.3.1.2.3.3): N-CREATE and N-SET, with the state machine of
-// PS3.4 F.7.2 enforced before the store or the callbacks see a request.
+// PS3.4 F.7.2 enforced before the store or the callbacks see a request
+// (service.MPPSService holds the rules).
 //
 //   - N-CREATE needs Performed Procedure Step Status IN PROGRESS: absent is
 //     0120H Missing attribute, any other value 0106H Invalid attribute value.
@@ -161,6 +35,12 @@ func (inst *MPPSInstance) copy() *MPPSInstance {
 // BaseHandler; embed MPPSHandler to serve more.
 type MPPSHandler struct {
 	BaseHandler
+
+	// Service, if set, is the service the handler answers with, and the
+	// fields below are not read: one service shared with a DICOMweb server
+	// (dicomweb.WithPerformedProcedureStepService) serves the same steps
+	// over both.
+	Service *service.MPPSService
 
 	// Store holds the steps. Left nil, the handler keeps them in an
 	// MPPSMemoryStore of its own, made at the first request.
@@ -182,11 +62,11 @@ type MPPSHandler struct {
 	fallback *MPPSMemoryStore
 }
 
-// store returns Store, or the handler's own in-memory one.
 // servesMPPS marks a handler, or one embedding MPPSHandler, whose default
 // abstract syntaxes include Modality Performed Procedure Step.
 func (h *MPPSHandler) servesMPPS() {}
 
+// store returns Store, or the handler's own in-memory one.
 func (h *MPPSHandler) store() MPPSStore {
 	if h.Store != nil {
 		return h.Store
@@ -195,186 +75,82 @@ func (h *MPPSHandler) store() MPPSStore {
 	return h.fallback
 }
 
+// PerformedProcedureSteps returns the service the handler answers with:
+// Service when it is set, or else one over the handler's fields, read at
+// each request as the handler reads them, and over the store it keeps when
+// Store is nil. A DICOMweb server given it serves the steps the handler
+// does.
+func (h *MPPSHandler) PerformedProcedureSteps() *service.MPPSService {
+	if h.Service != nil {
+		return h.Service
+	}
+	return &service.MPPSService{
+		Store: handlerMPPSStore{h},
+		OnCreate: func(ctx context.Context, inst *MPPSInstance) uint16 {
+			if h.OnCreate == nil {
+				return StatusSuccess
+			}
+			return h.OnCreate(ctx, inst)
+		},
+		OnSet: func(ctx context.Context, inst *MPPSInstance, modification *dataset.Dataset) uint16 {
+			if h.OnSet == nil {
+				return StatusSuccess
+			}
+			return h.OnSet(ctx, inst, modification)
+		},
+	}
+}
+
+// handlerMPPSStore is the store of an MPPSHandler, Store or its own, as it
+// is when each call is made.
+type handlerMPPSStore struct{ h *MPPSHandler }
+
+func (s handlerMPPSStore) FindMPPS(ctx context.Context, uid string) (*MPPSInstance, bool, error) {
+	return s.h.store().FindMPPS(ctx, uid)
+}
+
+func (s handlerMPPSStore) CreateMPPS(ctx context.Context, inst *MPPSInstance) error {
+	return s.h.store().CreateMPPS(ctx, inst)
+}
+
+func (s handlerMPPSStore) UpdateMPPS(ctx context.Context, inst *MPPSInstance) error {
+	return s.h.store().UpdateMPPS(ctx, inst)
+}
+
 // FindMPPS returns the step with this UID from the handler's store, as a
 // DICOMweb Retrieve (PS3.18 15.6) reads it. found=false is not an error.
 func (h *MPPSHandler) FindMPPS(ctx context.Context, sopInstanceUID string) (*MPPSInstance, bool, error) {
-	return h.store().FindMPPS(ctx, sopInstanceUID)
-}
-
-// wrongMPPSClass reports whether a request names a SOP class other than MPPS.
-// An empty class is let through: a handler called directly may not set one.
-func wrongMPPSClass(sopClass string) bool {
-	return sopClass != "" && sopClass != ModalityPerformedProcedureStepUID
+	return h.PerformedProcedureSteps().Find(ctx, sopInstanceUID)
 }
 
 // HandleNCreate starts a performed procedure step.
 func (h *MPPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*NCreateResponse, error) {
-	rsp := &NCreateResponse{
+	out, err := h.PerformedProcedureSteps().Create(ctx, req.AffectedSOPClass, req.AffectedSOPInstance, req.DataSet)
+	if err != nil {
+		return nil, err
+	}
+	return &NCreateResponse{
 		MessageIDRespondedTo: req.MessageID,
 		AffectedSOPClass:     req.AffectedSOPClass,
-		AffectedSOPInstance:  req.AffectedSOPInstance,
-	}
-	if wrongMPPSClass(req.AffectedSOPClass) {
-		rsp.Status = StatusNoSuchSOPClass
-		return rsp, nil
-	}
-
-	status, present := mppsStatusOf(req.DataSet)
-	switch {
-	case !present:
-		rsp.Status = StatusMissingAttribute
-		rsp.Detail = StatusDetail{
-			AttributeIdentifiers: []tag.Tag{tagPerformedProcedureStepStatus},
-			ErrorComment:         "Performed Procedure Step Status is required",
-		}
-		return rsp, nil
-	case status != MPPSInProgress:
-		// F.7.2.1.2: a step is created IN PROGRESS; it is made final only
-		// by an N-SET, after the work it reports was done.
-		rsp.Status = StatusInvalidAttributeValue
-		rsp.Detail = StatusDetail{
-			OffendingElements: []tag.Tag{tagPerformedProcedureStepStatus},
-			ErrorComment:      "a step is created IN PROGRESS",
-		}
-		return rsp, nil
-	}
-
-	uid := req.AffectedSOPInstance
-	if uid == "" {
-		// PS3.7 10.1.5.1.4: the SCP assigns the UID when the SCU sends none,
-		// and returns it in the response.
-		uid = GenerateUID()
-		rsp.AffectedSOPInstance = uid
-	}
-
-	store := h.store()
-	if _, found, err := store.FindMPPS(ctx, uid); err != nil {
-		return nil, err
-	} else if found {
-		rsp.Status = StatusDuplicateSOPInstance
-		return rsp, nil
-	}
-
-	inst := &MPPSInstance{SOPInstanceUID: uid, Status: status, Attributes: req.DataSet.Clone()}
-	if h.OnCreate != nil {
-		rsp.Status = h.OnCreate(ctx, inst)
-		if IsFailure(rsp.Status) {
-			return rsp, nil
-		}
-	}
-	if err := store.CreateMPPS(ctx, inst); err != nil {
-		// A *StatusError from the store, such as the duplicate a racing
-		// N-CREATE leaves, is answered with its status by the SCP.
-		return nil, err
-	}
-	return rsp, nil
+		AffectedSOPInstance:  out.SOPInstanceUID,
+		Status:               out.Status,
+		Detail:               out.Detail,
+	}, nil
 }
 
 // HandleNSet modifies a performed procedure step that is IN PROGRESS.
 func (h *MPPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetResponse, error) {
-	rsp := &NSetResponse{
-		MessageIDRespondedTo: req.MessageID,
-		AffectedSOPClass:     req.RequestedSOPClass,
-		AffectedSOPInstance:  req.RequestedSOPInstance,
-	}
-	if wrongMPPSClass(req.RequestedSOPClass) {
-		rsp.Status = StatusNoSuchSOPClass
-		return rsp, nil
-	}
-
-	store := h.store()
-	inst, found, err := store.FindMPPS(ctx, req.RequestedSOPInstance)
+	out, err := h.PerformedProcedureSteps().Set(ctx, req.RequestedSOPClass, req.RequestedSOPInstance, req.DataSet)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		rsp.Status = StatusNoSuchSOPInstance
-		return rsp, nil
-	}
-	if inst.Status.IsFinal() {
-		rsp.Status = StatusProcessingFailure
-		rsp.Detail = StatusDetail{
-			ErrorID:      MPPSErrorIDNotUpdatable,
-			ErrorComment: "Performed Procedure Step Object may no longer be updated",
-		}
-		return rsp, nil
-	}
-	if req.DataSet == nil {
-		rsp.Status = StatusMissingAttribute
-		rsp.Detail = StatusDetail{ErrorComment: "an N-SET needs a modification list"}
-		return rsp, nil
-	}
-
-	next := inst.Status
-	if status, present := mppsStatusOf(req.DataSet); present {
-		if !status.valid() {
-			rsp.Status = StatusInvalidAttributeValue
-			rsp.Detail = StatusDetail{
-				OffendingElements: []tag.Tag{tagPerformedProcedureStepStatus},
-				ErrorComment:      "status is IN PROGRESS, COMPLETED or DISCONTINUED",
-			}
-			return rsp, nil
-		}
-		next = status
-	}
-
-	// The change is made on a copy, so a refusal by OnSet or the store
-	// leaves the instance it was read from as it was.
-	updated := &MPPSInstance{SOPInstanceUID: inst.SOPInstanceUID, Status: next}
-	if inst.Attributes != nil {
-		updated.Attributes = inst.Attributes.Clone()
-	} else {
-		updated.Attributes = dataset.NewDataset()
-	}
-	for _, elem := range req.DataSet.GetAll() {
-		t, ok := elem.Tag()
-		if !ok {
-			continue
-		}
-		updated.Attributes.Remove(t)
-		if err := updated.Attributes.AddWithContext(ctx, cloneElement(elem)); err != nil {
-			return nil, fmt.Errorf("applying %s: %w", t, err)
-		}
-	}
-	setMPPSStatus(updated.Attributes, next)
-
-	if h.OnSet != nil {
-		rsp.Status = h.OnSet(ctx, updated, req.DataSet)
-		if IsFailure(rsp.Status) {
-			return rsp, nil
-		}
-	}
-	if err := store.UpdateMPPS(ctx, updated); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-// cloneElement copies one element, nested sequences included.
-func cloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
-	one := dataset.NewDataset()
-	if err := one.Add(elem); err != nil {
-		return elem
-	}
-	copied := one.Clone().GetAll()
-	if len(copied) != 1 {
-		return elem
-	}
-	return copied[0]
-}
-
-// mppsStatusOf reads Performed Procedure Step Status, and whether it is
-// present with a value.
-func mppsStatusOf(ds *dataset.Dataset) (MPPSStatus, bool) {
-	value := servicecore.TextValue(ds, tagPerformedProcedureStepStatus)
-	return MPPSStatus(value), value != ""
-}
-
-// setMPPSStatus writes Performed Procedure Step Status.
-func setMPPSStatus(ds *dataset.Dataset, status MPPSStatus) {
-	ds.Remove(tagPerformedProcedureStepStatus)
-	_ = ds.Add(dataelem.NewDataElement(tagPerformedProcedureStepStatus, dataelem.CS,
-		[]byte(servicecore.PadText(string(status)))))
+	return &NSetResponse{
+		MessageIDRespondedTo: req.MessageID,
+		AffectedSOPClass:     req.RequestedSOPClass,
+		AffectedSOPInstance:  req.RequestedSOPInstance,
+		Status:               out.Status,
+		Detail:               out.Detail,
+	}, nil
 }
 
 // CreateMPPS sends the N-CREATE that starts a Modality Performed Procedure
@@ -386,7 +162,7 @@ func setMPPSStatus(ds *dataset.Dataset, status MPPSStatus) {
 // The association needs an accepted context for
 // ModalityPerformedProcedureStepUID.
 func (s *SCU) CreateMPPS(ctx context.Context, sopInstanceUID string, ds *dataset.Dataset) (*NCreateResponse, error) {
-	status, present := mppsStatusOf(ds)
+	status, present := service.MPPSStatusOf(ds)
 	if !present || status != MPPSInProgress {
 		return nil, fmt.Errorf("MPPS N-CREATE: Performed Procedure Step Status (0040,0252) is %q; a step is created IN PROGRESS", status)
 	}
@@ -404,7 +180,7 @@ func (s *SCU) SetMPPS(ctx context.Context, sopInstanceUID string, ds *dataset.Da
 	if ds == nil {
 		return nil, fmt.Errorf("MPPS N-SET: the modification list is nil")
 	}
-	if status, present := mppsStatusOf(ds); present && !status.valid() {
+	if status, present := service.MPPSStatusOf(ds); present && !status.IsDefined() {
 		return nil, fmt.Errorf("MPPS N-SET: Performed Procedure Step Status %q is not IN PROGRESS, COMPLETED or DISCONTINUED", status)
 	}
 	return s.NSet(ctx, ModalityPerformedProcedureStepUID, sopInstanceUID, ds)

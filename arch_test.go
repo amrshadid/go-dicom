@@ -195,15 +195,27 @@ var attributesNotLinked = []string{
 
 // dicomwebUsesFromNetwork are the network identifiers dicomweb uses (rule
 // 10). The service models dicomweb serves are in package service, which
-// network serves too; what is left here is network's own. MPPS is served
-// through the DIMSE handler, since WithPerformedProcedureSteps takes a
-// *network.MPPSHandler, so the handler and the N-CREATE and N-SET messages
-// it answers stay; CleanAETitle is the check of an AE title network makes of
-// its peers. A new identifier fails the test, so whether it belongs in
+// network serves too (MPPS among them, service.MPPSService); what is left
+// here is network's own: CleanAETitle, the check of an AE title network
+// makes of its peers. A function whose doc says it is Deprecated is not
+// counted: it is kept for the API, and what it names (the
+// *network.MPPSHandler of WithPerformedProcedureSteps) is not used by
+// anything else. A new identifier fails the test, so whether it belongs in
 // network at all is decided when it is added.
-var dicomwebUsesFromNetwork = []string{
-	"CleanAETitle", "MPPSHandler",
-	"NCreateRequest", "NCreateResponse", "NSetRequest", "NSetResponse",
+var dicomwebUsesFromNetwork = []string{"CleanAETitle"}
+
+// isDeprecated reports whether a declaration's doc has a paragraph that
+// begins "Deprecated:", as Go's convention puts it.
+func isDeprecated(doc *ast.CommentGroup) bool {
+	if doc == nil {
+		return false
+	}
+	for _, line := range strings.Split(doc.Text(), "\n") {
+		if strings.HasPrefix(line, "Deprecated:") {
+			return true
+		}
+	}
+	return false
 }
 
 // archPackage is what go list says about one package of the module. Paths
@@ -500,9 +512,10 @@ func TestArchRule10DicomwebUsesAgreedNetworkNames(t *testing.T) {
 	graph := moduleGraph(t)
 	p := graph["dicomweb"]
 	used := map[string]bool{}
+	deprecated := 0
 	fset := token.NewFileSet()
 	for _, name := range p.GoFiles {
-		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -519,6 +532,10 @@ func TestArchRule10DicomwebUsesAgreedNetworkNames(t *testing.T) {
 			continue
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
+			if fn, ok := n.(*ast.FuncDecl); ok && isDeprecated(fn.Doc) {
+				deprecated++
+				return false
+			}
 			if sel, ok := n.(*ast.SelectorExpr); ok {
 				if id, ok := sel.X.(*ast.Ident); ok && id.Name == local {
 					used[sel.Sel.Name] = true
@@ -529,6 +546,9 @@ func TestArchRule10DicomwebUsesAgreedNetworkNames(t *testing.T) {
 	}
 	if len(used) == 0 {
 		t.Fatal("found no use of network in dicomweb, so the parsing above is not reading what it should")
+	}
+	if deprecated == 0 {
+		t.Fatal("found no Deprecated function in a dicomweb file that imports network, so the exemption above is not reading what it should")
 	}
 	for _, name := range slices.Sorted(maps.Keys(used)) {
 		if !slices.Contains(dicomwebUsesFromNetwork, name) {

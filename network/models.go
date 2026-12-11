@@ -1305,3 +1305,35 @@ func commitmentPDUError(err error) error {
 	}
 	return err
 }
+
+// StatusDetail is [service.StatusDetail].
+type StatusDetail = service.StatusDetail
+
+// MPPSErrorIDNotUpdatable is [service.MPPSErrorIDNotUpdatable].
+const MPPSErrorIDNotUpdatable uint16 = service.MPPSErrorIDNotUpdatable
+
+// MPPSStatus is [service.MPPSStatus].
+type MPPSStatus = service.MPPSStatus
+
+const (
+	// MPPSInProgress is [service.MPPSInProgress].
+	MPPSInProgress MPPSStatus = service.MPPSInProgress
+	// MPPSCompleted is [service.MPPSCompleted].
+	MPPSCompleted MPPSStatus = service.MPPSCompleted
+	// MPPSDiscontinued is [service.MPPSDiscontinued].
+	MPPSDiscontinued MPPSStatus = service.MPPSDiscontinued
+)
+
+// MPPSInstance is [service.MPPSInstance].
+type MPPSInstance = service.MPPSInstance
+
+// MPPSStore is [service.MPPSStore].
+type MPPSStore = service.MPPSStore
+
+// MPPSMemoryStore is [service.MPPSMemoryStore].
+type MPPSMemoryStore = service.MPPSMemoryStore
+
+// NewMPPSMemoryStore is [service.NewMPPSMemoryStore].
+func NewMPPSMemoryStore() *MPPSMemoryStore {
+	return service.NewMPPSMemoryStore()
+}

@@ -202,10 +202,8 @@ func Decode(ctx context.Context, data []byte, transferSyntax string) (*dataset.D
 	// a retrieve converting it counts a failed sub-operation rather than
 	// sending what came before. A sequence left open at the end is read as far
 	// as it goes, as it was.
-	for _, w := range df.Warnings {
-		if internalfilereader.EndsInsideAnElement(w) {
-			return nil, newErrorf("DECODE_DS", "the data set ends inside an element; it is not encoded in %s as stated", transferSyntax)
-		}
+	if internalfilereader.EndsInsideAnElementOf(df) {
+		return nil, newErrorf("DECODE_DS", "the data set ends inside an element; it is not encoded in %s as stated", transferSyntax)
 	}
 	ds := df.GetDataset()
 	ds.SetTransferSyntaxUID(transferSyntax)

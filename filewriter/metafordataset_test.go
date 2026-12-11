@@ -96,3 +96,40 @@ func hasMeta(elements []*filereader.DataElementValue, element uint16) bool {
 	}
 	return false
 }
+
+// TestOddLengthTitlesAreReadAsGiven: an AE title of odd length is written
+// with a space that makes it even (PS3.5 7.1.1), and the reader gives it
+// back without that space, which PS3.5 Table 6.2-1 makes non-significant,
+// so a program comparing it with the title it gave sees the same. The meta
+// written from what was read is the meta read, byte for byte: the writer
+// puts the pad back.
+func TestOddLengthTitlesAreReadAsGiven(t *testing.T) {
+	meta := &filewriter.FileMetaInfo{
+		MediaStorageSOPClassUID: "1.2.840.10008.5.1.4.1.1.7", MediaStorageSOPInstanceUID: "1.2.3.7",
+		TransferSyntaxUID:      "1.2.840.10008.1.2.1",
+		ImplementationClassUID: "1.2.3.4", ImplementationVersionName: "VER 1",
+		SourceApplicationEntityTitle: "ODD", SendingApplicationEntityTitle: "EVEN",
+		ReceivingApplicationEntityTitle: " LEAD",
+	}
+	header, err := filewriter.EncodeFileHeader(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := readPart10(t, header)
+	read := df.FileMetaInfo
+	got := []string{read.SourceApplicationEntityTitle, read.SendingApplicationEntityTitle,
+		read.ReceivingApplicationEntityTitle, read.ImplementationVersionName}
+	want := []string{"ODD", "EVEN", " LEAD", "VER 1"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("read %q, want %q", got[i], want[i])
+		}
+	}
+	again, err := filewriter.EncodeFileHeader(filewriter.MetaFromFile(df))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(again, header) {
+		t.Errorf("the meta written from what was read differs:\n% x\n% x", again, header)
+	}
+}

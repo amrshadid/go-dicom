@@ -65,6 +65,10 @@ type Reader struct {
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
 
+	// endsInsideAnElement is set when encapsulated Pixel Data ends with the
+	// stream, for File.EndsInsideAnElement.
+	endsInsideAnElement bool
+
 	// overrun is set when an element ran past its item, or an item past its
 	// sequence, for File.Overrun.
 	overrun bool
@@ -1145,23 +1149,6 @@ func (dfr *Reader) skip(n uint32) error {
 // but a 200-byte file declaring a 15 MiB element still allocated 15 MiB before
 // discovering the stream was short — cheap once, ruinous in a loop. The stream
 // size is measured once and cached, so the check costs nothing per element.
-// DroppedElementWarning begins the warning for a data set that ends inside
-// a top-level element, which is dropped, and UnclosedEncapsulationWarning
-// the one for encapsulated Pixel Data the stream ends inside, whose whole
-// fragments are kept. A sequence left open at the end is warned of in
-// other words: its items are whole. dscodec.Decode refuses the first two
-// (EndsInsideAnElement) and reads the third, as the network decoder did.
-const (
-	DroppedElementWarning        = "file is truncated"
-	UnclosedEncapsulationWarning = "encapsulated pixel data ends with the stream, without its delimiter"
-)
-
-// EndsInsideAnElement reports whether a reader's warning says the data set
-// ended inside an element: one dropped, or encapsulated Pixel Data.
-func EndsInsideAnElement(warning string) bool {
-	return strings.HasPrefix(warning, DroppedElementWarning) || strings.HasPrefix(warning, UnclosedEncapsulationWarning)
-}
-
 // errTruncatedValue marks a length that runs past the end of the stream, so a
 // caller can tell a file that was cut short from one whose bytes did not mean
 // what they claimed. The two call for different handling: the first loses what
@@ -1614,7 +1601,8 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
 				dfr.truncated = true
-				dfr.warn(UnclosedEncapsulationWarning+"; keeping its %d complete fragments",
+				dfr.endsInsideAnElement = true
+				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
 					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
 			}
@@ -1731,14 +1719,24 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	group := t.Group()
 	element := t.Element()
 
-	// Helper function to convert bytes to string and trim null terminators
+	// toString is a value as text, up to a NUL: a UI is padded with one
+	// (PS3.5 6.2), and some writers pad other values so.
 	toString := func(b []byte) string {
-		// Find and remove null terminator if present
 		s := string(b)
 		if idx := strings.Index(s, "\x00"); idx >= 0 {
 			return s[:idx]
 		}
 		return s
+	}
+	// padded is a value of a VR padded with spaces, AE and SH here, without
+	// its trailing spaces, which PS3.5 Table 6.2-1 makes non-significant: a
+	// title of odd length is read as it was given, not with the space that
+	// made it even. Leading spaces are kept. They are as non-significant,
+	// but the meta is written back from these fields, so a title read
+	// without them would be written without them; a trailing pad is put
+	// back by the writer as it was.
+	padded := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
 	}
 
 	switch {
@@ -1753,15 +1751,15 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	case group == 0x0002 && element == 0x0012:
 		metaInfo.ImplementationClassUID = toString(value)
 	case group == 0x0002 && element == 0x0013:
-		metaInfo.ImplementationVersionName = toString(value)
+		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
 	// range previously used here belongs to Private Information attributes.
 	case group == 0x0002 && element == 0x0016:
-		metaInfo.SourceApplicationEntityTitle = toString(value)
+		metaInfo.SourceApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0017:
-		metaInfo.SendingApplicationEntityTitle = toString(value)
+		metaInfo.SendingApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0018:
-		metaInfo.ReceivingApplicationEntityTitle = toString(value)
+		metaInfo.ReceivingApplicationEntityTitle = padded(value)
 	}
 
 	return nil
@@ -2113,10 +2111,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 				dfr.logger().Warn("filereader: file is truncated; dropping the incomplete element",
 					"position", dfr.position, "err", err)
 				dicomFile.Warnings = append(dicomFile.Warnings,
-					fmt.Sprintf(DroppedElementWarning+" at position %d; the incomplete element was "+
+					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
 				dicomFile.Truncated = true
+				dicomFile.EndsInsideAnElement = true
 				break
 			}
 			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
@@ -2207,6 +2206,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.EndsInsideAnElement = dicomFile.EndsInsideAnElement || dfr.endsInsideAnElement
 	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
