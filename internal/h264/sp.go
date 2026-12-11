@@ -94,7 +94,7 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 		if c == 1 {
 			plane, offset = p.cr, s.h.PPS.SecondChromaQPIndexOffset
 		}
-		qpc, qsc := chromaQP(qp, offset), chromaQP(qs, offset)
+		qpc, qsc := chromaQP(qp, offset, 0), chromaQP(qs, offset, 0)
 		var pred [4][16]int32
 		for b := 0; b < 4; b++ {
 			pred[b] = forward4(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch)

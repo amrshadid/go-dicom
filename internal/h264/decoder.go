@@ -1,7 +1,7 @@
 // Package h264 decodes ITU-T H.264 (ISO/IEC 14496-10) video: the
 // profiles PS3.5 8.2.7 to 8.2.11 name (High, Stereo High, and the Main and
-// constrained Baseline streams those decoders read too), in 4:2:0 or
-// monochrome at 8 bits.
+// constrained Baseline streams those decoders read too), and the High 10
+// profiles, in 4:2:0 or monochrome at 8 to 14 bits.
 //
 // It decodes I, P and B slices in CAVLC and CABAC: every macroblock type,
 // motion vector prediction, spatial and temporal direct prediction,
@@ -13,9 +13,9 @@
 //
 // Streams this package does not decode are refused from their headers
 // with ErrUnsupported: a chroma format other than 4:2:0 and monochrome,
-// a bit depth above 8, separate color planes, lossless transform bypass,
-// data partitioning, SI slices and SP slices for switching. SP slices
-// otherwise decode (8.6.1).
+// separate color planes, lossless transform bypass, data partitioning, SI
+// slices and SP slices for switching. SP slices otherwise decode (8.6.1).
+// Samples deeper than 8 bits come out as they are, in 16 bits.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder of H.264.1's conformance
@@ -127,9 +127,6 @@ func supported(sps *video.AVCSPS, maxSamples int) error {
 	case sps.ChromaFormatIDC > 1:
 		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0 and monochrome are decoded)",
 			ErrUnsupported, sps.ChromaFormatIDC)
-	case sps.BitDepthLuma != 8 || sps.BitDepthChroma != 8 && sps.ChromaFormatIDC != 0:
-		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); only 8 is decoded",
-			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
 	case sps.TransformBypass:
 		return fmt.Errorf("%w: qpprime_y_zero_transform_bypass_flag", ErrUnsupported)
 	case sps.CodedWidth*sps.CodedHeight > maxSamples:

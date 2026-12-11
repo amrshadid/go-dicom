@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,11 +16,17 @@ import (
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
-// frameMD5 is the MD5 of a frame's planes cropped to its size, Y then Cb
-// then Cr, as ffmpeg's framemd5 muxer hashes a raw frame: a byte a sample
-// at 8 bits, two little-endian bytes deeper.
+// frameMD5 is the MD5 of a frame as writeFrame writes it.
 func frameMD5(f *Frame) string {
 	h := md5.New()
+	writeFrame(h, f)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeFrame writes a frame's planes cropped to its size, Y then Cb then
+// Cr, as ffmpeg writes a raw frame: a byte a sample at 8 bits, two
+// little-endian bytes deeper.
+func writeFrame(h io.Writer, f *Frame) {
 	wide := f.BitDepth > 8 || f.ChromaFormat != 0 && f.BitDepthChroma > 8
 	var buf []byte
 	put := func(row []uint16) {
@@ -31,7 +38,7 @@ func frameMD5(f *Frame) string {
 				buf = append(buf, byte(v))
 			}
 		}
-		h.Write(buf)
+		_, _ = h.Write(buf)
 	}
 	for y := 0; y < f.Height; y++ {
 		put(f.Y[y*f.YStride : y*f.YStride+f.Width])
@@ -52,7 +59,6 @@ func frameMD5(f *Frame) string {
 		}
 		put(mid)
 	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 // chromaSize is the size of a frame's chroma planes: of 4:2:0 for
@@ -142,7 +148,7 @@ func compareMD5s(t *testing.T, got, want []string) int {
 // decodes to what ffmpeg decodes.
 func TestDecodeTestdata(t *testing.T) {
 	for _, name := range []string{"avc.264", "avc.ts", "avc.mp4", "inter-cavlc.264", "inter-cabac.264",
-		"inter-mbaff.264", "inter-mbaff-cavlc.264"} {
+		"inter-mbaff.264", "inter-mbaff-cavlc.264", "inter-high10.264"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "testdata", "video", name)
 			if strings.HasPrefix(name, "inter-") {

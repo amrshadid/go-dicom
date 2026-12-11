@@ -102,6 +102,10 @@ type picture struct {
 	// the largest sample of each.
 	bdY, bdC   uint
 	maxY, maxC int32
+	// qpOffY and qpOffC are QpBdOffsetY and QpBdOffsetC, 6 * (BitDepth -
+	// 8): QPY runs from -qpOffY to 51 and the scaling uses QPY + qpOffY
+	// (7.4.2.1.1).
+	qpOffY, qpOffC int
 	// poc is PicOrderCnt of the picture: the frame's smaller order count,
 	// or the field's own (8.2.1).
 	poc int64
@@ -121,6 +125,7 @@ func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index int) *pict
 		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
 	p.bdY, p.bdC = uint(sps.BitDepthLuma), uint(sps.BitDepthChroma)
 	p.maxY, p.maxC = int32(1)<<p.bdY-1, int32(1)<<p.bdC-1
+	p.qpOffY, p.qpOffC = 6*int(p.bdY-8), 6*int(p.bdC-8)
 	p.yPitch, p.cPitch = p.stride, p.stride/2
 	p.mbs = fd.mbs
 	if p.field {

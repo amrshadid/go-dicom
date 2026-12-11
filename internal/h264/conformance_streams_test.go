@@ -13,10 +13,11 @@ package h264
 // and scripts/tools/fetch-h264-conformance.sh fetches them.
 const conformanceVar = "GODICOM_H264_CONFORMANCE"
 
-// conformanceStreams are all 170 Baseline, Main, Extended and High
-// profile 8-bit 4:2:0 bitstreams of H.264.1 (135 in AVCv1, 35 in FRExt),
-// slice groups and SP slices included: the zip, the bitstream and the
-// reference decoder's output in it, and the SHA-256 of the zip.
+// conformanceStreams are the bitstreams of H.264.1 this package decodes:
+// all Baseline, Main, Extended and High profile 8-bit 4:2:0 ones (135 in
+// AVCv1, 42 in FRExt), slice groups and SP slices included, and the
+// professional profiles' after them. Each is the zip, the bitstream and
+// the reference decoder's output in it, and the SHA-256 of the zip.
 var conformanceStreams = []struct {
 	path, stream, yuv, sha256 string
 }{
@@ -190,4 +191,22 @@ var conformanceStreams = []struct {
 	{"AVCv1/SVA_FM1_E.zip", "SVA_FM1_E.264", "SVA_FM1_E_rec.yuv", "9db49088a67d960d1363605c40a603d38c87361f3b83e730e6541c5a1db4c10f"},
 	{"AVCv1/SVA_NL1_B.zip", "SVA_NL1_B.264", "SVA_NL1_B_rec.yuv", "571504481df461f11c4f028df8754d06d1f5dc24171c571b9b4808b0cb595dbf"},
 	{"AVCv1/SVA_NL2_E.zip", "SVA_NL2_E.264", "SVA_NL2_E_rec.yuv", "f21e06d253b205aa65e796158daecfbcfc4ea2b5c41af1412f6bdd54a0a59977"},
+	// The Broadcom High profile streams of FRExt beside the freh*_b ones.
+	{"FRExt/brcm_freh3.zip", "freh3.264", "Freh3_dec.yuv", "6d90c062d80e872495ee1bc50ab3dd32f7e91555a7b322ce45c3ea7c71a01ef6"},
+	{"FRExt/brcm_freh4.zip", "freh4.264", "Freh4_dec.yuv", "d5ea4b1e0d9b577e139b30de767418a84373c5d6533035e591be2f7cd6decddb"},
+	{"FRExt/brcm_freh5.zip", "freh5.264", "Freh5_dec.yuv", "c80e426d0fc3bf7626acba0e04a3d8cea2f7af953f5c11ca8e8da254b25da3b1"},
+	{"FRExt/brcm_freh8.zip", "freh8.264", "Freh8_dec.yuv", "00635d0975659751befcccee1f23baa3952639eeeebf5ba3521cba751502fc5b"},
+	{"FRExt/brcm_freh9.zip", "freh9.264", "Freh9_dec.yuv", "2a7d460a697accc862fd519ed375d1bede1cf74b521e18316313f1a417463d4a"},
+	{"FRExt/brcm_freh10.zip", "freh10.264", "Freh10_dec.yuv", "72126b95cade92e1e8b0589ce4bc8044846920a5a650cc6269c92b5c59c8af94"},
+	{"FRExt/brcm_freh11.zip", "freh11.264", "Freh11_dec.yuv", "4a06c9c663fcff104d416c0dd740cdc24fe8c7adbbb63ec8e23dbe192b631b8d"},
+	// High 10 Intra (Professional_profiles). These zips carry no reference
+	// output: md5: pins the MD5 of the whole output, 10 frames, as
+	// `ffmpeg -i stream -f md5 -` gives it.
+	{"Professional_profiles/PPH10I1_Panasonic_A.zip", "PPH10I1_Panasonic_A.264", "md5:074c5b47578cb72bef0db3930f00303f", "5bc720fd8e152fa9c1e10645b3bfddb0e32c74dad68bb6145922353a60f1beb0"},
+	{"Professional_profiles/PPH10I2_Panasonic_A.zip", "PPH10I2_Panasonic_A.264", "md5:8e82308fe0f3b9a8fdacf8af038ca135", "d1d18c66fdcadad1024abdaa8a5d3d64ab24b4208bb69d5abd7b990dfbf24281"},
+	{"Professional_profiles/PPH10I3_Panasonic_A.zip", "PPH10I3_Panasonic_A.264", "md5:9fc6af89080ffbf9a5cd181696dbbdd2", "b36213833d6ac6d79490c5952c3e19af006e10ab34485819425997b75382dd06"},
+	{"Professional_profiles/PPH10I4_Panasonic_A.zip", "PPH10I4_Panasonic_A.264", "md5:764b5f9cea0ab2e59a609aa03c216151", "fd4dcdc6b61d5781c4271302c43976c81980a5311e10bd5e3344bcdc226717ee"},
+	{"Professional_profiles/PPH10I5_Panasonic_A.zip", "PPH10I5_Panasonic_A.264", "md5:77a1bddad3a0c09b610e561911526343", "4115e3c9838c02d71f5ad86bea7b55ef7b24dc615babbcc1e6652566364f566e"},
+	{"Professional_profiles/PPH10I6_Panasonic_A.zip", "PPH10I6_Panasonic_A.264", "md5:babf354387538aa0faa16990f9dffad9", "cfc57cfd5791fb122520bcb179a315c7a3b7e34f241bcb2f7d5cc9c5d83fe8a4"},
+	{"Professional_profiles/PPH10I7_Panasonic_A.zip", "PPH10I7_Panasonic_A.264", "md5:08cf73bd866963965f5a1dd79ef6d058", "81e441e22bc74d5ce7f0ab5ed256c7cf92eebd1a7cf37e2aa66107a4861b0525"},
 }

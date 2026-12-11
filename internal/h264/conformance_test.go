@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,9 +19,9 @@ import (
 
 // TestConformanceStreams: every frame Decode gives of every bitstream is
 // the reference decoder's output, sample for sample, intra and inter
-// alike; and so is each I field of a frame Decode tells as not decoded
-// (most often an IDR field paired with a P field, while field inter
-// prediction is not decoded).
+// alike; and so is each I field of a frame Decode tells as not decoded.
+// A zip without the reference output (the professional profiles') is
+// checked against the MD5 of the whole output, every frame decoded.
 func TestConformanceStreams(t *testing.T) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
@@ -31,6 +32,8 @@ func TestConformanceStreams(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
 		t.Run(name, func(t *testing.T) {
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
+			sum, pinned := strings.CutPrefix(c.yuv, "md5:")
+			whole := md5.New()
 			n, np, nf, m, nsp, out := 0, 0, 0, 0, 0, 0
 			err := decode(context.Background(), bytes.NewReader(stream), int64(len(stream)),
 				options{intraFields: true, maxSamples: MaxSamples}, func(f *Frame) error {
@@ -38,6 +41,18 @@ func TestConformanceStreams(t *testing.T) {
 						return fmt.Errorf("frame %d came out as frame %d", out, f.Index)
 					}
 					out++
+					if pinned {
+						if f.Inter != nil {
+							return fmt.Errorf("frame %d told inter, not decoded: %w", f.Index, f.Inter)
+						}
+						writeFrame(whole, f)
+						if f.Type == 'I' {
+							n++
+						} else {
+							np++
+						}
+						return nil
+					}
 					rows := uint8(3)
 					if f.Inter != nil {
 						m++
@@ -71,6 +86,9 @@ func TestConformanceStreams(t *testing.T) {
 			}
 			if n+np+nf == 0 {
 				t.Fatalf("no picture decoded among %d frames", out)
+			}
+			if got := hex.EncodeToString(whole.Sum(nil)); pinned && got != sum {
+				t.Errorf("the MD5 of the output of %d frames is %s, want %s", out, got, sum)
 			}
 			if !t.Failed() {
 				streams++
@@ -112,6 +130,9 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 			t.Fatal(err)
 		}
 		return b
+	}
+	if strings.HasPrefix(yuv, "md5:") {
+		return read(stream), nil
 	}
 	return read(stream), read(yuv)
 }

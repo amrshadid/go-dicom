@@ -26,6 +26,11 @@ func TestSupported(t *testing.T) {
 	if err := supported(&gray, MaxSamples); err != nil {
 		t.Errorf("monochrome, whatever its chroma bit depth: %v", err)
 	}
+	deep := ok
+	deep.BitDepthLuma, deep.BitDepthChroma = 14, 10
+	if err := supported(&deep, MaxSamples); err != nil {
+		t.Errorf("14-bit luma, 10-bit chroma: %v", err)
+	}
 	for _, c := range []struct {
 		name string
 		edit func(*video.AVCSPS)
@@ -34,8 +39,6 @@ func TestSupported(t *testing.T) {
 		{"4:2:2", func(s *video.AVCSPS) { s.ChromaFormatIDC = 2 }},
 		{"4:4:4", func(s *video.AVCSPS) { s.ChromaFormatIDC = 3 }},
 		{"separate color planes", func(s *video.AVCSPS) { s.ChromaFormatIDC, s.SeparateColorPlane = 3, true }},
-		{"10-bit luma", func(s *video.AVCSPS) { s.BitDepthLuma = 10 }},
-		{"10-bit chroma", func(s *video.AVCSPS) { s.BitDepthChroma = 10 }},
 		{"transform bypass", func(s *video.AVCSPS) { s.TransformBypass = true }},
 		{"a frame too large", func(s *video.AVCSPS) { s.CodedWidth, s.CodedHeight = 16384, 16384 }},
 	} {
@@ -52,7 +55,6 @@ func TestSupported(t *testing.T) {
 func TestRefusedStreams(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
 	for _, c := range []struct{ name, pixFmt, profile string }{
-		{"high10", "yuv420p10le", "high10"},
 		{"high422", "yuv422p", "high422"},
 		{"high444", "yuv444p", "high444"},
 	} {

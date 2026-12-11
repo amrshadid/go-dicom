@@ -225,9 +225,10 @@ func (s *sliceDecoder) weightsOf(addr int, refs [2]int, entries [2]refEntry, use
 				r >>= 1 // refIdxL0WP (8-293)
 			}
 			e := &pw.Entries[x][r]
-			bw.luma.w[x], bw.luma.o[x] = e.Luma.Weight, e.Luma.Offset
+			// The offsets are in 8-bit units (8-294, 8-295).
+			bw.luma.w[x], bw.luma.o[x] = e.Luma.Weight, e.Luma.Offset<<(s.p.bdY-8)
 			for c := 0; c < 2; c++ {
-				bw.chroma[c].w[x], bw.chroma[c].o[x] = e.Chroma[c].Weight, e.Chroma[c].Offset
+				bw.chroma[c].w[x], bw.chroma[c].o[x] = e.Chroma[c].Weight, e.Chroma[c].Offset<<(s.p.bdC-8)
 			}
 		}
 		bw.luma.explicit, bw.luma.logWD = true, pw.LumaLog2Denom
@@ -419,7 +420,7 @@ func (pb *predBuf) chromaBlock(dst []uint16, stride int, ref *refpic.Plane[uint1
 // (8.5), with the inter scaling lists.
 func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 	p := s.p
-	qp := int(m.qp)
+	qp := int(m.qp) + p.qpOffY // QP'Y (7-38)
 	off, pitch := p.lumaPos(addr)
 	if m.t8x8 {
 		ls := &s.sc.l8[1][qp%6]
@@ -452,11 +453,11 @@ func (s *sliceDecoder) chromaResidual(addr int, m *mbInfo, list int) {
 	coff, cpitch := p.chromaPos(addr)
 	for c := 0; c < 2; c++ {
 		plane := p.cb
-		qpc := chromaQP(qp, s.h.PPS.ChromaQPIndexOffset)
+		offset := s.h.PPS.ChromaQPIndexOffset
 		if c == 1 {
-			plane = p.cr
-			qpc = chromaQP(qp, s.h.PPS.SecondChromaQPIndexOffset)
+			plane, offset = p.cr, s.h.PPS.SecondChromaQPIndexOffset
 		}
+		qpc := chromaQP(qp, offset, p.qpOffC) + p.qpOffC // QP'C (8-314)
 		ls := &s.sc.l4[list+c][qpc%6]
 		if s.chromaC>>c&1 == 1 {
 			chromaDC(&s.dcC[c], ls[0], qpc)

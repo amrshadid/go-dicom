@@ -81,7 +81,7 @@ func (p *picture) mbQP(n int, sp *sliceParams) (y, cb, cr int) {
 	if m.kind != mbPCM {
 		y = int(m.qp)
 	}
-	return y, chromaQP(y, sp.cbOffset), chromaQP(y, sp.crOffset)
+	return y, chromaQP(y, sp.cbOffset, p.qpOffC), chromaQP(y, sp.crOffset, p.qpOffC)
 }
 
 // filterEdge filters n lines of an edge of a plane: q0 of line k is at

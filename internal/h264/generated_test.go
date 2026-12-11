@@ -84,6 +84,25 @@ var generatedStreams = []struct {
 	{"mbaff inter slices", "keyint=30:bframes=2:slices=3:interlaced=1", nil},
 	{"mbaff constrained intra", "keyint=30:bframes=0:constrained-intra=1:interlaced=1", nil},
 	{"mbaff 4x4 inter", "keyint=30:bframes=2:partitions=all:8x8dct=0:interlaced=1", nil},
+	// High 10: x264's qp counts from -QpBdOffsetY, so qp=1 is a SliceQPY
+	// of -11 (qp=0 would be lossless).
+	{"high10", "keyint=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 cavlc 4x4", "keyint=1:cabac=0:8x8dct=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 1", "keyint=1:qp=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 1 cavlc", "keyint=1:qp=1:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 63", "keyint=30:bframes=2:qp=63", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 chroma qp offset", "keyint=1:qp=4:chroma-qp-offset=-12", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 matrices", "keyint=1:cqm=jvt", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff", "keyint=1:interlaced=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 gray", "keyint=30:bframes=2", []string{"-pix_fmt", "gray10le"}},
+	{"high10 inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 inter cavlc", "keyint=30:bframes=3:b-pyramid=normal:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 inter low qp", "keyint=30:bframes=2:qp=2:aq-mode=2", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 weighted p", "keyint=30:bframes=0:weightp=2:ref=3", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 implicit b", "keyint=30:bframes=3:weightb=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 temporal direct", "keyint=30:bframes=3:direct=temporal", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff inter", "keyint=30:bframes=3:interlaced=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff inter cavlc", "keyint=30:bframes=2:interlaced=1:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
 }
 
 // generatedSizes are the frame sizes the streams are made at: one

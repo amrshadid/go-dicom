@@ -71,6 +71,11 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		if h.SPForSwitch {
 			return fmt.Errorf("%w: an SP slice for switching (frame %d)", ErrUnsupported, p.index)
 		}
+		// SP slices are Extended profile only, whose samples are 8 bits
+		// (A.2.3): 8.6.1 has no rule for deeper ones.
+		if p.bdY != 8 || p.bdC != 8 {
+			return fmt.Errorf("%w: an SP slice with samples deeper than 8 bits (frame %d)", ErrUnsupported, p.index)
+		}
 		// Parsed and predicted as a P slice; its inter macroblocks
 		// decode as 8.6.1 says.
 		c := *h
@@ -121,8 +126,8 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		s.sc, s.scPPS = newScales(h.SPS, h.PPS), h.PPS
 	}
 	s.qp = h.PPS.PicInitQP + h.QPDelta
-	if s.qp < 0 || s.qp > 51 {
-		return fmt.Errorf("h264: SliceQPY %d is outside 0..51", s.qp)
+	if s.qp < -p.qpOffY || s.qp > 51 {
+		return fmt.Errorf("h264: SliceQPY %d is outside %d..51", s.qp, -p.qpOffY)
 	}
 	s.prevQPDelta = false
 	if h.SliceType == sliceB {
@@ -689,7 +694,7 @@ func (s *sliceDecoder) qpDelta() error {
 			k = 1
 			for ctx := 62; s.c.decision(ctx) == 1; ctx = 63 {
 				k++
-				if k > 2*52 {
+				if k > 2*(52+48) {
 					return errors.New("mb_qp_delta out of range")
 				}
 			}
@@ -702,11 +707,14 @@ func (s *sliceDecoder) qpDelta() error {
 	} else {
 		d = int(s.r.SE())
 	}
-	if d < -26 || d > 25 {
-		return fmt.Errorf("mb_qp_delta %d is outside -26..25", d)
+	// mb_qp_delta is in -(26 + QpBdOffsetY/2)..25 + QpBdOffsetY/2 and
+	// QPY wraps within -QpBdOffsetY..51 (7-37).
+	off := s.p.qpOffY
+	if d < -(26+off/2) || d > 25+off/2 {
+		return fmt.Errorf("mb_qp_delta %d is outside %d..%d", d, -(26 + off/2), 25+off/2)
 	}
 	s.prevQPDelta = d != 0
-	s.qp = (s.qp + d + 52) % 52
+	s.qp = (s.qp+d+52+2*off)%(52+off) - off
 	return nil
 }
 

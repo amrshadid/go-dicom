@@ -4,9 +4,11 @@ package h264
 // 30 QPC is qPI.
 var chromaQPTable = [22]int8{29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39}
 
-// chromaQP is QPC for luma QPY qp and a chroma_qp_index_offset (8.5.8).
-func chromaQP(qp, offset int) int {
-	qpi := min(max(qp+offset, 0), 51)
+// chromaQP is QPC for luma QPY qp and a chroma_qp_index_offset, with
+// QpBdOffsetC bdOff (8-313, 8.5.8): qPI is clipped to -bdOff..51, and the
+// scaling then uses QPC + bdOff.
+func chromaQP(qp, offset, bdOff int) int {
+	qpi := min(max(qp+offset, -bdOff), 51)
 	if qpi < 30 {
 		return qpi
 	}
@@ -55,7 +57,7 @@ func (s *sliceDecoder) leftHalves(addr int) (upper, lower bool) {
 // pred16 is its Intra16x16PredMode.
 func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	p := s.p
-	qp := int(m.qp)
+	qp := int(m.qp) + p.qpOffY // QP'Y (7-38)
 	off, pitch := p.lumaPos(addr)
 	e := edge{hi: p.maxY}
 	switch m.kind {
