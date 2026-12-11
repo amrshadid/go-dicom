@@ -144,11 +144,11 @@ func reencodeStored(ctx context.Context, r io.Reader, instance, source, target s
 				ErrStoreStreamTooLarge, instance, size, maxBytes)
 		}
 	}
-	ds, err = transcodePixelData(ds, target, config)
+	ds, err = transcodePixelData(ctx, ds, target, config)
 	if err != nil {
 		return nil, err
 	}
-	return encodeDataset(ds, target, config)
+	return encodeDatasetContext(ctx, ds, target, config)
 }
 
 // openForContext opens an item's bytes ready to send in syntax: as stored,

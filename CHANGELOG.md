@@ -8,6 +8,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **An access policy for every SCP** (`SCPConfig.Access`, `network.AccessPolicy`).
+  Rules grant services (verification, storage, find, move, get, worklist,
+  commitment, mpps, ian, the UPS classes, or single SOP classes, all taken
+  from the UID registry) to the callers they match. A rule matches by
+  calling AE title, address or CIDR range (`AddressRange`), called title
+  (`CalledAE`), verified TLS certificate (`CertificateSubject`,
+  `CertificateDNSName`) and verified user (`Identity`, `IdentityTypes`,
+  `IdentityClaims`). The policy is enforced twice: a caller no rule takes
+  is refused before negotiation (PS3.8 Table 9-21), a context it is not
+  granted is rejected (result 3), and each request is checked again before
+  its handler (0124H Refused: Not Authorized, PS3.7 C.5.25, or 0211H where
+  the service's table has no 0124H).
+  - `MoveDestinations`: where a rule's callers may send a C-MOVE (their own
+    title unless it says more). Any other destination gets A801 (PS3.4
+    Table C.4-2).
+  - `MaxAssociations` and `AccessPolicy.Limits` (per calling title, per
+    address): a caller over a limit is refused rejected-transient, source 3,
+    reason 2.
+  - `ReadAccessPolicy` reads the JSON form (unknown fields refused).
+    `Check` and `CheckAgainst` report rules that can never match.
+    `Refusal` and `AccessRule.MoveScope` are also new.
+  - `EVTAccessGranted` and `EVTAccessRefused` carry an `AccessDecision`
+    (stage, reason, rules, rejection, certificate and user).
+- **Several AE titles per SCP** (`SCPConfig.AETitles`). The CLI servers' `-aet`
+  takes a list (`-aet ARCHIVE,ARCHIVE_QR`).
+- **The CLI servers take `-access policy.json`**, joined with `-allow`. The
+  new `access-check` command prints what each rule admits and tries a
+  caller. `-events` writes an `access` object. echoscp gains `-allow` and
+  `-access`. See docs/guides/access-control.md.
+- `Dataset.VOIChoices`, `RenderOptions.VOI` and `RenderOptions.PreferWindow`:
+  render with any of an image's windows or VOI LUTs (PS3.3 C.11.2, "multiple
+  alternative views"). `Dataset.WindowingParameters` returns the first window
+  unrounded with its VOI LUT Function. `convert --voi N|window:N|table:N`
+  chooses one; checked against pydicom and DCMTK `dcm2img +Wi`.
+- `filereader.DICOMFile.LayoutOf` and `filereader.NativeFrame`: a native
+  frame from stored bytes and its layout alone. This covers big-endian OW
+  frames of odd length, packed 1-bit frames and deflated files, for an
+  archive that keeps its own byte ranges. `ReadFrame` is built on them.
+- Every bundled codec's decode and encode stops with its context
+  (`compress.ContextFrameDecompressor`, `ContextDecompressor` and the
+  coders' Context variants).
+- **Video:**
+  - Package `video`: `Probe` (container, codec, profile and level, size,
+    chroma, depth, rate, frames, random-access and intra frames; checked
+    against ffprobe), `MediaType`, `RemuxMP4` and `WriteElementaryStream`,
+    with nothing decoded.
+  - `Dataset.VideoStream`, `Dataset.VideoStreamIn` and
+    `filereader.DICOMFile.VideoStream` return the stream of an MPEG-2, H.264
+    or HEVC instance as one reader.
+  - `encaps.ItemRanges` and `encaps.Join`.
+  - `validate` checks a video instance against its syntax and its stream
+    (PS3.5 8.2.5 to 8.2.11, `RuleVideo`; `Options.SkipVideo`).
+  - On the command line, `show`, `info` and `validate` describe the video,
+    and `convert --format mp4|mpg|h264|h265` writes the stream out.
 - `DataElement.BulkDataURI`: an element read by reference from DICOM JSON
   (BulkDataURI, PS3.18 F.2.6) or DICOM XML (BulkData uri, PS3.19 A.1.5)
   keeps the reference, and the JSON and XML writers write it back while the
@@ -412,6 +466,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failure.
 
 ### Changed
+- **The CLI servers refuse to start open.** storescp, qrscp, wlmscp, upsscp
+  and echoscp now stop at start when anyone could associate: plain TCP, an
+  address beyond the loopback, and neither `-allow` nor `-access`. Give
+  `-allow`, `-access`, `-tls` or `-bind 127.0.0.1`, or `-allow-any` to start
+  open on purpose. `-allow` now builds `SCPConfig.Access` instead of an
+  admission function; its decisions are unchanged, and the printed reasons
+  are the policy's words.
+- An SCP calls out (C-MOVE sub-operations, commitment reports, UPS events)
+  under the called title only when it is one of its own titles (`AETitle`,
+  `AETitles`), and as `AETitle` otherwise, so a caller cannot choose the
+  title the SCP calls a peer under (PS3.8 7.1.1.3). With a policy, a C-MOVE
+  destination is checked (A801) before anything is matched.
+  `EVTAccessGranted` and `EVTAccessRefused` are added at the end of the event
+  list, and `OnAny` receives them.
+- The DICOMweb server serves a video (MPEG-2, H.264, HEVC) whole in the media
+  type of PS3.18 Table 8.7.3-5, for its frames, rendered form and Pixel Data
+  bulk data, where it answered 406.
+- `validate` reports video findings by default (`Options.SkipVideo`,
+  `validate -video=false` to leave them out).
+- `encaps.ItemRanges` refuses bytes after the last item that are too few
+  for an item header, and anything other than (FFFE,E000) as an item
+  (PS3.5 A.4).
 - `scripts/` is grouped by kind: `gen/` (the standard's tables), `check/`
   (other implementations), `fixtures/`, `tools/` (pinned installers),
   `lib/sh/` (CI and release helpers) and `requirements/` (each check's Python

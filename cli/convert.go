@@ -26,6 +26,7 @@ type ConvertCommand struct {
 
 	// For --format png and jpeg.
 	window  string
+	voi     string
 	frame   string
 	quality int
 	icc     string
@@ -45,16 +46,17 @@ func (cc *ConvertCommand) Name() string {
 
 // Description returns the command description.
 func (cc *ConvertCommand) Description() string {
-	return "Convert DICOM files to other formats (json, csv, nifti, png, jpeg)"
+	return "Convert DICOM files to other formats (json, csv, nifti, png, jpeg, mp4, mpg, h264, h265)"
 }
 
 // AddFlags adds command flags to the flag set.
 func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&cc.help, "h", false, "Show help for this command")
 	fs.BoolVar(&cc.help, "help", false, "Show help for this command")
-	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg (default: from the output's extension, else json)")
+	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg, and for a video mp4, mpg, h264, h265 (default: from the output's extension, else json)")
 	fs.BoolVar(&cc.compressed, "compress", false, "Write the output gzipped (json, csv, nifti); a name ending in .gz is written so too")
 	fs.StringVar(&cc.window, "window", "", "For png and jpeg: window as center,width (default: the file's)")
+	fs.StringVar(&cc.voi, "voi", "", "For png and jpeg: the file's own window or VOI LUT to use, as N, window:N or table:N, from 1")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
 	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
@@ -115,8 +117,21 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		"dicom-json": true,
 		"dicom-xml":  true,
 	}
-	if !validFormats[cc.format] {
+	if !validFormats[cc.format] && !isVideoFormat(cc.format) {
 		return fmt.Errorf("convert: unsupported format: %s", cc.format)
+	}
+
+	// A video's stream, written out as it is or put in another container,
+	// never decoded.
+	if isVideoFormat(cc.format) {
+		if cc.compressed {
+			return fmt.Errorf("convert: --compress does not apply to %s, which is compressed already", cc.format)
+		}
+		if err := writeVideoFormat(cc.inputFile, cc.outputFile, strings.ToLower(cc.format)); err != nil {
+			return fmt.Errorf("convert: %v", err)
+		}
+		fmt.Printf("Wrote %s\n", cc.outputFile)
+		return nil
 	}
 
 	// DICOM JSON is made from the data set, sequences and binary values
@@ -141,7 +156,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 			return fmt.Errorf("convert: --compress does not apply to %s, which is compressed already", cc.format)
 		}
 		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
-			format: cc.format, window: cc.window, frame: cc.frame, quality: cc.quality,
+			format: cc.format, window: cc.window, voi: cc.voi, frame: cc.frame, quality: cc.quality,
 			colorSpace: dataset.RenderColorSpace(cc.icc),
 		})
 		if err != nil {
@@ -224,6 +239,14 @@ func formatOfName(name string) (format string, gzipped bool) {
 		format = "jpeg"
 	case ".xml":
 		format = "dicom-xml"
+	case ".mp4":
+		format = "mp4"
+	case ".mpg", ".mpeg", ".m2v":
+		format = "mpg"
+	case ".264", ".h264":
+		format = "h264"
+	case ".265", ".h265", ".hevc":
+		format = "h265"
 	}
 	return format, gzipped
 }
@@ -309,9 +332,10 @@ DESCRIPTION:
 OPTIONS:
   -h, --help          Show help for this command
   --format <format>   Output format: json, dicom-json, dicom-xml, csv, nifti,
-                      png, jpeg. Default: the output's extension says it
-                      (.json, .csv, .nii, .png, .jpg or .jpeg, .xml for
-                      dicom-xml), and json for any other name.
+                      png, jpeg, and for a video mp4, mpg, h264, h265.
+                      Default: the output's extension says it (.json, .csv,
+                      .nii, .png, .jpg or .jpeg, .xml for dicom-xml, .mp4,
+                      .mpg, .264, .265), and json for any other name.
   --compress          Write the output gzipped (json, csv, nifti). A name
                       ending in .gz, such as image.nii.gz, is written gzipped
                       without it.
@@ -331,6 +355,13 @@ IMAGES (--format png or jpeg):
   --window <c,w>      Window center and width, in the image's output units
                       (Hounsfield units for CT). Default: the file's own
                       window, or the full range of the data when it has none.
+  --voi <choice>      Which of the file's own windows and VOI LUTs to use,
+                      when it has several (PS3.3 C.11.2): N for the Nth of
+                      all of them, its VOI LUT Sequence items first and then
+                      its windows, or window:N or table:N, counted from 1.
+                      Default: the first VOI LUT, else the first window. A
+                      choice the file does not have is refused with the list
+                      of those it has.
   --frame <n|all>     The frame to write, counted from 1 (default: 1). With
                       "all", each frame is written beside the output name as
                       name-0001.png, name-0002.png and so on.
@@ -351,6 +382,16 @@ IMAGES (--format png or jpeg):
   none of the file's attributes are in it. Text burned into the picture
   itself still is.
 
+VIDEO (--format mp4, mpg, h264 or h265):
+  The video stream of an MPEG-2, H.264 or HEVC file (PS3.5 8.2.5 to
+  8.2.11), written without decoding it. mp4 is an MP4 file: one held as
+  MP4 is written as it is, H.264 or HEVC in a transport stream or bare is
+  put into a fragmented MP4 with every NAL unit unchanged; MPEG-2 has no
+  MP4 form here. h264 and h265 are the Annex B stream, mpg the MPEG-2
+  stream as it is held (elementary, program or transport stream). The
+  stream is read where it lies in the file, so a long video is not held
+  in memory.
+
 EXAMPLES:
   go-dicom convert patient.dcm output.json
   go-dicom convert patient.dcm output.json --format json
@@ -360,8 +401,11 @@ EXAMPLES:
   go-dicom convert patient.dcm image.nii --format nifti
   go-dicom convert patient.dcm image.nii.gz
   go-dicom convert ct.dcm ct.png --format png --window 40,400
+  go-dicom convert ct.dcm low.png --voi window:2
   go-dicom convert cine.dcm frame.jpg --format jpeg --frame all
   go-dicom convert slide.dcm slide.png --format png --icc srgb
+  go-dicom convert endoscopy.dcm endoscopy.mp4
+  go-dicom convert endoscopy.dcm endoscopy.265 --format h265
   go-dicom convert patient.dcm output.json.gz --compress
   go-dicom convert -h
 `)

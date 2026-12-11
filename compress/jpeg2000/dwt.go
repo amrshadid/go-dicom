@@ -1,5 +1,11 @@
 package jpeg2000
 
+import (
+	"context"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
+)
+
 // The inverse discrete wavelet transform, PS 15444-1 Annex F.
 //
 // Tier-1 hands back subband coefficients: a small low-pass image and, at each
@@ -57,8 +63,9 @@ func (g *subbandGrid) at(x, y int) float32 {
 //
 // bands[r][t] is the band of type t at resolution r, already dequantized;
 // resolution 0 holds only the LL band. The result covers the tile-component's
-// own rectangle, in raster order.
-func inverseDWT(tc TileComponent, bands map[int]map[int]*subbandGrid, reversible bool) ([]float32, error) {
+// own rectangle, in raster order. It stops with ctx's error once ctx is done,
+// looking every synthesisLines rows or columns.
+func inverseDWT(ctx context.Context, tc TileComponent, bands map[int]map[int]*subbandGrid, reversible bool) ([]float32, error) {
 	levels := len(tc.Resolutions) - 1
 	if levels < 0 {
 		return nil, errorf("a tile-component with no resolutions")
@@ -77,8 +84,12 @@ func inverseDWT(tc TileComponent, bands map[int]map[int]*subbandGrid, reversible
 			x0: res.X0, y0: res.Y0, x1: res.X1, y1: res.Y1,
 			values: make([]float32, maxInt(0, (res.X1-res.X0)*(res.Y1-res.Y0))),
 		}
-		interleave(next, current, bands[r])
-		synthesize2D(next, reversible)
+		if err := interleave(ctx, next, current, bands[r]); err != nil {
+			return nil, err
+		}
+		if err := synthesize2D(ctx, next, reversible); err != nil {
+			return nil, err
+		}
 		current = next
 	}
 
@@ -97,12 +108,17 @@ func inverseDWT(tc TileComponent, bands map[int]map[int]*subbandGrid, reversible
 // belongs at (2u + xob, 2v + yob) on the resolution's grid, with the offsets
 // naming which half of each axis the band came from, and the result lands
 // inside the resolution's own rectangle without any adjustment.
-func interleave(dst, ll *subbandGrid, detail map[int]*subbandGrid) {
-	place := func(band *subbandGrid, xob, yob int) {
+func interleave(ctx context.Context, dst, ll *subbandGrid, detail map[int]*subbandGrid) error {
+	place := func(band *subbandGrid, xob, yob int) error {
 		if band == nil {
-			return
+			return nil
 		}
 		for v := band.y0; v < band.y1; v++ {
+			if (v-band.y0)%synthesisLines == 0 {
+				if err := ctxcheck.Poll(ctx); err != nil {
+					return err
+				}
+			}
 			for u := band.x0; u < band.x1; u++ {
 				x, y := 2*u+xob, 2*v+yob
 				if x < dst.x0 || x >= dst.x1 || y < dst.y0 || y >= dst.y1 {
@@ -111,30 +127,51 @@ func interleave(dst, ll *subbandGrid, detail map[int]*subbandGrid) {
 				dst.values[(y-dst.y0)*dst.width()+(x-dst.x0)] = band.at(u, v)
 			}
 		}
+		return nil
 	}
 
-	place(ll, 0, 0)
-	place(detail[BandHL], 1, 0)
-	place(detail[BandLH], 0, 1)
-	place(detail[BandHH], 1, 1)
+	if err := place(ll, 0, 0); err != nil {
+		return err
+	}
+	if err := place(detail[BandHL], 1, 0); err != nil {
+		return err
+	}
+	if err := place(detail[BandLH], 0, 1); err != nil {
+		return err
+	}
+	return place(detail[BandHH], 1, 1)
 }
 
+// synthesisLines is how many rows or columns synthesize2D filters between
+// looks at its context: a few milliseconds of work on the widest grid.
+const synthesisLines = 64
+
 // synthesize2D is 2D_SR (F.3.2): the rows filtered, then the columns.
-func synthesize2D(g *subbandGrid, reversible bool) {
+func synthesize2D(ctx context.Context, g *subbandGrid, reversible bool) error {
 	w, h := g.width(), g.height()
 	if w <= 0 || h <= 0 {
-		return
+		return nil
 	}
 
 	// One scratch buffer for every row and column of the pass: allocating it
 	// per line was the decoder's largest source of garbage.
 	var s scratch
 	for y := 0; y < h; y++ {
+		if y%synthesisLines == 0 {
+			if err := ctxcheck.Poll(ctx); err != nil {
+				return err
+			}
+		}
 		synthesize1D(g.values[y*w:(y+1)*w], g.x0, g.x1, reversible, &s)
 	}
 
 	column := make([]float32, h)
 	for x := 0; x < w; x++ {
+		if x%synthesisLines == 0 {
+			if err := ctxcheck.Poll(ctx); err != nil {
+				return err
+			}
+		}
 		for y := 0; y < h; y++ {
 			column[y] = g.values[y*w+x]
 		}
@@ -143,6 +180,7 @@ func synthesize2D(g *subbandGrid, reversible bool) {
 			g.values[y*w+x] = column[y]
 		}
 	}
+	return nil
 }
 
 // scratch holds the padded working copies the 1-D syntheses lift in place.

@@ -363,6 +363,18 @@
 // rows. It is a dataset.FrameReader, so Dataset.RenderFramesFrom draws an
 // image from the file a frame or a band at a time.
 //
+// ### DICOMFile.LayoutOf and NativeFrame
+//
+//	func (df *DICOMFile) LayoutOf(i int) (FrameLayout, error)
+//	func NativeFrame(stored []byte, l FrameLayout) ([]byte, error)
+//
+// The step FrameReader takes, for an archive that reads frames by its own
+// index of byte ranges: LayoutOf says, once, which bytes to read for a
+// native frame and how they are laid out (reversed in a big endian file, a
+// packed 1-bit frame beginning inside a byte, offsets counted in the
+// inflated data set of a deflated file); NativeFrame turns the bytes read
+// into the frame ReadFrame gives, with no file and no state.
+//
 // ### TextEncodings and DecodeText
 //
 //	func TextEncodings(elements []*DataElementValue, inherited []string) []string

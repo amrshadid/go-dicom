@@ -3,9 +3,12 @@
 package jpegxl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Lossless encoding: one Modular frame (ISO/IEC 18181-1 Annex H) in a bare
@@ -47,6 +50,17 @@ const (
 // pattern and says so where the format has a place for it (in DICOM, Pixel
 // Representation).
 func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples []uint16) error {
+	return EncodeLosslessContext(context.Background(), w, width, height, channels, bitDepth, samples)
+}
+
+// EncodeLosslessContext is EncodeLossless, stopped once ctx is done: it
+// returns ctx's error, as errors.Is reports it, and writes nothing. It looks
+// before each group of 256 by 256 samples, and an image of one group once.
+func EncodeLosslessContext(ctx context.Context, w io.Writer, width, height, channels, bitDepth int, samples []uint16) error {
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return err
+	}
 	if width < 1 || height < 1 {
 		return fmt.Errorf("jpegxl: cannot encode an image of %d x %d", width, height)
 	}
@@ -70,7 +84,7 @@ func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples 
 			return fmt.Errorf("jpegxl: sample %d is %d, which does not fit in %d bits", i, s, bitDepth)
 		}
 	}
-	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples}
+	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples, check: check}
 	data, err := e.codestream()
 	if err != nil {
 		return err
@@ -83,6 +97,8 @@ func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples 
 type encImage struct {
 	w, h, ch, bits int
 	samples        []uint16
+	// check is the context of the encode, looked at before each group.
+	check *ctxcheck.Check
 	// Scratch kept from one group to the next.
 	vals []encValue
 	syms []encSymbol
@@ -120,6 +136,9 @@ func (e *encImage) codestream() ([]byte, error) {
 			sections = append(sections, nil)
 		}
 		for g := 0; g < numGroups; g++ {
+			if err := e.check.Now(); err != nil {
+				return nil, err
+			}
 			x0, y0 := (g%groupsX)*encGroupDim, (g/groupsX)*encGroupDim
 			gw, gh := min(encGroupDim, e.w-x0), min(encGroupDim, e.h-y0)
 			gwr := &encBitWriter{}

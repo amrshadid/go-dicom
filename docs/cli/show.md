@@ -190,6 +190,26 @@ Each element carries the offsets of its tag, VR, length and value, and the
 items and delimiters of sequences are listed. [show --json](../show-json.md)
 describes the document and its schema.
 
+### A video
+
+For an MPEG-2, H.264 or HEVC file, the table ends with what the video stream
+holds, read with [video](../packages/video.md)'s `Probe`:
+
+```
+─────────────────────────────────────────────
+Video stream:
+Codec:           H.264 Main 1
+Container:       TS
+Size:            64x48
+Chroma:          4:2:0, 8 bits
+Frame rate:      25 fps (25/1)
+Frames:          6 (6 pictures), 0.24 s
+Random access:   2 frames
+```
+
+`--json` gives the same as a `video` object (see
+[show --json](../show-json.md)); `--quiet` leaves it out.
+
 ## Notes
 
 - `show` reads the file and writes to standard output only. It exits 0 on

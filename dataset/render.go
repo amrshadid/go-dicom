@@ -1,11 +1,11 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"image"
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -29,6 +29,20 @@ type RenderOptions struct {
 	// Window replaces the data set's own Window Center and Width. It applies
 	// to grayscale images only.
 	Window *Window
+	// VOI chooses which of the image's own VOI transformations to render
+	// with, as VOIChoices lists them: an item of its VOI LUT Sequence, or one
+	// of its Window Center and Width pairs (PS3.3 C.11.2 leaves the choice
+	// to the viewer). Kind and Index are what is read; the window is read
+	// again from each frame, so an enhanced image's frames keep their own
+	// values. A choice the frame does not have is an error. Window, when
+	// set, wins over it. Nil keeps the rule RenderFrame describes. It
+	// applies to grayscale images only.
+	VOI *VOIChoice
+	// PreferWindow, when neither Window nor VOI is set, renders with the
+	// image's first window where it has both a window and a VOI LUT
+	// Sequence, instead of the table: pydicom's apply_voi_lut with
+	// prefer_lut=False.
+	PreferWindow bool
 	// StoredRange shows a grayscale image that has no window and no VOI LUT,
 	// and is given none, over the range its Bits Stored can hold, put
 	// through its Modality LUT or rescale: the identity VOI LUT of PS3.3
@@ -72,8 +86,10 @@ type RenderOptions struct {
 // group, then the shared one.
 //
 // PS3.3 C.11.2 lets a viewer apply either a VOI LUT Sequence or a window when
-// a data set has both. The table is chosen, as pydicom's apply_voi_lut does;
-// pass Window in the options to choose a window instead. A Presentation LUT
+// a data set has both, and any one of several of each. The first table is
+// chosen, as pydicom's apply_voi_lut does; RenderOptions.PreferWindow takes
+// the first window instead, RenderOptions.VOI any one VOIChoices lists, and
+// RenderOptions.Window a window of the caller's own. A Presentation LUT
 // Sequence takes the whole output range of the VOI LUT as its input range
 // (C.11.4.1), where pydicom scales by the lowest and highest value in the
 // image; the two agree whenever the image reaches both ends of the range.
@@ -91,7 +107,17 @@ type RenderOptions struct {
 // managing. Samples of 64 bits and a Presentation LUT Shape other than
 // IDENTITY or INVERSE are refused.
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
-	r, err := ds.newRenderer(opts)
+	return ds.RenderFrameContext(context.Background(), frame, opts)
+}
+
+// RenderFrameContext is RenderFrame under ctx, which can stop it: once ctx
+// is done it returns an error that is ctx's to errors.Is, and no picture.
+// It is looked at as the pixel data is decoded, at the grain of each
+// codec (compress.ContextFrameDecompressor), before the range of an image
+// with no window is found over each frame, and before each band of rows is
+// drawn.
+func (ds *Dataset) RenderFrameContext(ctx context.Context, frame int, opts *RenderOptions) (image.Image, error) {
+	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -126,11 +152,23 @@ func (ds *Dataset) RenderFrames(opts *RenderOptions) ([]image.Image, error) {
 // image once per frame, and finds the range of an image with no window
 // once per frame, over all of them.
 func (ds *Dataset) RenderEachFrame(opts *RenderOptions, use func(frame int, img image.Image) error) error {
-	r, err := ds.newRenderer(opts)
+	return ds.RenderEachFrameContext(context.Background(), opts, use)
+}
+
+// RenderEachFrameContext is RenderEachFrame under ctx, which can stop it
+// as it stops RenderFrameContext, and before each frame: once ctx is done
+// it returns an error that is ctx's to errors.Is, and use is not called
+// again.
+func (ds *Dataset) RenderEachFrameContext(ctx context.Context, opts *RenderOptions,
+	use func(frame int, img image.Image) error) error {
+	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return err
 	}
 	for f := 0; f < r.info.NumberOfFrames; f++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		img, err := r.frame(f)
 		if err != nil {
 			return err
@@ -184,7 +222,17 @@ type FrameReader interface {
 // compressed image is decoded twice.
 func (ds *Dataset) RenderFramesFrom(frames FrameReader, list []int, opts *RenderOptions,
 	use func(frame int, img image.Image) error) error {
-	r, err := ds.newRendererFrom(frames, opts)
+	return ds.RenderFramesFromContext(context.Background(), frames, list, opts, use)
+}
+
+// RenderFramesFromContext is RenderFramesFrom under ctx, which can stop it
+// as it stops RenderFrameContext, and before each frame of list is read:
+// once ctx is done it returns an error that is ctx's to errors.Is, and use
+// is not called again. A server rendering for a client gives the request's
+// context, so a client that goes away stops the decode.
+func (ds *Dataset) RenderFramesFromContext(ctx context.Context, frames FrameReader, list []int, opts *RenderOptions,
+	use func(frame int, img image.Image) error) error {
+	r, err := ds.newRendererFrom(ctx, frames, opts)
 	if err != nil {
 		return err
 	}
@@ -195,6 +243,9 @@ func (ds *Dataset) RenderFramesFrom(frames FrameReader, list []int, opts *Render
 		}
 	}
 	for _, f := range list {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		p, err := r.painterFor(f)
 		if err != nil {
 			return err
@@ -228,6 +279,9 @@ var renderBandBytes = 1 << 20
 
 // renderer holds what every frame of one image shares.
 type renderer struct {
+	// ctx is the context of the rendering, looked at before each band of
+	// rows is read or drawn and given to the decoders.
+	ctx   context.Context
 	ds    *Dataset
 	info  *PixelDataInfo
 	px    []byte // samples by pixel, little endian, decompressed
@@ -260,14 +314,14 @@ type renderer struct {
 	modalityLUT *lut
 	presentLUT  *lut
 	invert      bool
-	voiLUTs     map[*Dataset]*lut
+	voiLUTs     map[voiKey]*lut
 
 	// toColorSpace converts each pixel into RenderOptions.ColorSpace; nil for
 	// none.
 	toColorSpace *icc.Transform
 }
 
-func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
+func (ds *Dataset) newRenderer(ctx context.Context, opts *RenderOptions) (*renderer, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
@@ -277,7 +331,7 @@ func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
 	default:
 		return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
 	}
-	px, err := ds.pixelBytesForDecoding(info)
+	px, err := ds.pixelBytesForDecodingContext(ctx, info)
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
 	}
@@ -287,11 +341,11 @@ func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
 	if need := (bits + 7) / 8; len(px) < need {
 		return nil, fmt.Errorf("render: the pixel data holds %d bytes and the image needs %d", len(px), need)
 	}
-	return ds.setUpRenderer(&renderer{ds: ds, info: info, px: px, bandRows: info.Rows}, opts)
+	return ds.setUpRenderer(&renderer{ctx: ctx, ds: ds, info: info, px: px, bandRows: info.Rows}, opts)
 }
 
 // newRendererFrom is newRenderer for samples read from frames.
-func (ds *Dataset) newRendererFrom(frames FrameReader, opts *RenderOptions) (*renderer, error) {
+func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts *RenderOptions) (*renderer, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
@@ -313,7 +367,7 @@ func (ds *Dataset) newRendererFrom(frames FrameReader, opts *RenderOptions) (*re
 	if err != nil && encapsulated {
 		return nil, fmt.Errorf("render: %w", ds.undecodedSyntax())
 	}
-	r := &renderer{ds: ds, info: info, frames: frames, held: [3]int{-1, 0, 0},
+	r := &renderer{ctx: ctx, ds: ds, info: info, frames: frames, held: [3]int{-1, 0, 0},
 		encapsulated: encapsulated, compression: compression, bandRows: info.Rows}
 	// A band is a run of whole rows as the frame stores them, which is so
 	// when every sample of a pixel is beside the others and each pixel has
@@ -344,6 +398,14 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 	if info.SamplesPerPixel == 1 && info.PhotometricInterpretation != "PALETTE COLOR" {
 		if err := r.readGrayTables(); err != nil {
 			return nil, err
+		}
+	}
+	if c := r.opts.VOI; c != nil && r.opts.Window == nil {
+		if c.Kind != VOIWindow && c.Kind != VOITable {
+			return nil, fmt.Errorf("render: a VOI choice of kind %v; it is VOIWindow or VOITable", c.Kind)
+		}
+		if c.Index < 0 {
+			return nil, fmt.Errorf("render: a VOI choice of index %d; indexes count from 0", c.Index)
 		}
 	}
 	if w := r.opts.Window; w != nil {
@@ -530,6 +592,9 @@ func (r *renderer) paintRows(f int, p painter, y0, y1 int, pix []byte) error {
 	}
 	base := f * r.info.Rows * columns
 	for y := y0; y < y1; {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 		first := y / r.bandRows * r.bandRows
 		end := min(first+r.bandRows, r.info.Rows)
 		if err := r.load(f, first, end); err != nil {
@@ -587,7 +652,7 @@ func (r *renderer) load(f, y0, y1 int) error {
 	if r.encapsulated {
 		// Decoded as pixelBytesForDecoding decodes each frame, and refused
 		// in its words.
-		decoded, err := decompressPixelFrame(r.compression, data, info)
+		decoded, err := decompressPixelFrameContext(r.ctx, r.compression, data, info)
 		if err != nil {
 			return fmt.Errorf("render: failed to decode %s frame %d: %w", r.compression, f, err)
 		}
@@ -756,6 +821,9 @@ func (r *renderer) outputRange() (low, high float64, err error) {
 	for f := 0; f < r.info.NumberOfFrames; f++ {
 		modality := r.modality(f)
 		for y := 0; y < r.info.Rows; y += r.bandRows {
+			if err := r.ctx.Err(); err != nil {
+				return 0, 0, err
+			}
 			end := min(y+r.bandRows, r.info.Rows)
 			if err := r.load(f, y, end); err != nil {
 				return 0, 0, err
@@ -820,43 +888,104 @@ func (r *renderer) voi(f int) (*Window, string, *lut, error) {
 		return w, strings.ToUpper(w.Function), nil, nil
 	}
 	src := r.holder(f, tagFrameVOILUT, tagWindowWidth, tagVOILUTSequence)
+	if c := r.opts.VOI; c != nil {
+		return r.chosenVOI(f, src, *c)
+	}
 	if src == nil {
 		return nil, "", nil, nil
 	}
-	if item := nthItem(src, tagVOILUTSequence, 0); item != nil {
-		if t, ok := r.voiLUTs[src]; ok {
-			return nil, "", t, nil
+	if r.opts.PreferWindow {
+		if w, function, err := imageWindow(src, 0); w != nil || err != nil {
+			return w, function, nil, err
 		}
-		// The table's input is the Modality LUT's output, signed when the
-		// stored values are or the rescale can take them below 0. A Modality
-		// LUT Sequence's output is unsigned (PS3.3 C.11.1.1.1).
-		_, intercept := r.rescale(f)
-		signed := r.modalityLUT == nil && (r.info.PixelRepresentation == 1 || intercept < 0)
-		t, err := readLUT(item, signed, "VOI LUT")
-		if err != nil {
-			return nil, "", nil, err
-		}
-		if r.voiLUTs == nil {
-			r.voiLUTs = map[*Dataset]*lut{}
-		}
-		r.voiLUTs[src] = t
-		return nil, "", t, nil
 	}
-	center, okCenter := firstNumber(src, tagWindowCenter)
-	width, okWidth := firstNumber(src, tagWindowWidth)
+	if item := nthItem(src, tagVOILUTSequence, 0); item != nil {
+		t, err := r.voiTable(f, src, 0, item)
+		return nil, "", t, err
+	}
+	w, function, err := imageWindow(src, 0)
+	return w, function, nil, err
+}
+
+// voiKey names a VOI LUT Sequence item: the data set holding the sequence,
+// and the item's index.
+type voiKey struct {
+	src  *Dataset
+	item int
+}
+
+// chosenVOI is the VOI LUT RenderOptions.VOI chooses for frame f, read from
+// src, the data set that holds frame f's VOI attributes.
+func (r *renderer) chosenVOI(f int, src *Dataset, c VOIChoice) (*Window, string, *lut, error) {
+	if c.Kind == VOITable {
+		var items []*Dataset
+		if src != nil {
+			items = src.Items(tagVOILUTSequence)
+		}
+		if c.Index >= len(items) {
+			return nil, "", nil, fmt.Errorf("render: VOI LUT Sequence item %d was chosen and frame %d has %d, counted from 0",
+				c.Index, f, len(items))
+		}
+		t, err := r.voiTable(f, src, c.Index, items[c.Index])
+		return nil, "", t, err
+	}
+	var count int
+	if src != nil {
+		windows, err := windowsOf(src)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("render: %w", err)
+		}
+		count = len(windows)
+	}
+	if c.Index >= count {
+		return nil, "", nil, fmt.Errorf("render: window %d was chosen and frame %d has %d, counted from 0", c.Index, f, count)
+	}
+	w, function, err := imageWindow(src, c.Index)
+	if err == nil && w == nil {
+		err = fmt.Errorf("render: the image's window %d is not two numbers", c.Index)
+	}
+	return w, function, nil, err
+}
+
+// voiTable reads item i of src's VOI LUT Sequence, once.
+func (r *renderer) voiTable(f int, src *Dataset, i int, item *Dataset) (*lut, error) {
+	key := voiKey{src, i}
+	if t, ok := r.voiLUTs[key]; ok {
+		return t, nil
+	}
+	// The table's input is the Modality LUT's output, signed when the
+	// stored values are or the rescale can take them below 0. A Modality
+	// LUT Sequence's output is unsigned (PS3.3 C.11.1.1.1).
+	_, intercept := r.rescale(f)
+	signed := r.modalityLUT == nil && (r.info.PixelRepresentation == 1 || intercept < 0)
+	t, err := readLUT(item, signed, "VOI LUT")
+	if err != nil {
+		return nil, err
+	}
+	if r.voiLUTs == nil {
+		r.voiLUTs = map[voiKey]*lut{}
+	}
+	r.voiLUTs[key] = t
+	return t, nil
+}
+
+// imageWindow is window i of src with its VOI LUT Function: nil when src has
+// no window there, and an error for a width below 1, which PS3.3 C.11.2.1.2
+// does not allow and which would divide by nothing.
+func imageWindow(src *Dataset, i int) (*Window, string, error) {
+	centers, widths := src.Values(tagWindowCenter), src.Values(tagWindowWidth)
+	if i >= len(centers) || i >= len(widths) {
+		return nil, "", nil
+	}
+	center, okCenter := decimalNumber(centers[i])
+	width, okWidth := decimalNumber(widths[i])
 	if !okCenter || !okWidth {
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 	if width < 1 {
-		return nil, "", nil, fmt.Errorf("render: the image's Window Width is %v; it has to be at least 1", width)
+		return nil, "", fmt.Errorf("render: the image's Window Width is %v; it has to be at least 1", width)
 	}
-	function := "LINEAR"
-	if elem, ok := src.Get(tagVOILUTFunction); ok {
-		if v, err := extractStringValue(elem); err == nil && v != "" {
-			function = strings.ToUpper(v)
-		}
-	}
-	return &Window{Center: center, Width: width}, function, nil, nil
+	return &Window{Center: center, Width: width}, voiFunction(src), nil
 }
 
 // holder returns the data set that holds any of attrs for a frame: the
@@ -912,23 +1041,13 @@ func nthItem(ds *Dataset, t tag.Tag, n int) *Dataset {
 	return inner
 }
 
-// firstNumber reads the first value of a decimal string attribute. Window
-// Center and Width usually hold several, and the first is the default.
+// firstNumber reads the first value of a decimal string attribute.
 func firstNumber(ds *Dataset, t tag.Tag) (float64, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
+	values := ds.Values(t)
+	if len(values) == 0 {
 		return 0, false
 	}
-	text, err := extractStringValue(elem)
-	if err != nil {
-		return 0, false
-	}
-	first, _, _ := strings.Cut(text, `\`)
-	v, err := strconv.ParseFloat(strings.TrimSpace(first), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return v, true
+	return decimalNumber(values[0])
 }
 
 // channel reduces a color sample to 8 bits, keeping its most significant.

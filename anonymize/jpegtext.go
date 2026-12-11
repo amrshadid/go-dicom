@@ -148,28 +148,10 @@ func (m *memoryFrames) read(i int) ([]byte, error) {
 }
 
 // itemsOf finds the items of an encapsulated value, the Basic Offset Table
-// first, each as the bytes that follow its 8-byte header.
+// first, each as the bytes that follow its 8-byte header
+// (encaps.ItemRanges).
 func itemsOf(raw []byte) ([]encaps.Range, error) {
-	var items []encaps.Range
-	for at := 0; at+8 <= len(raw); {
-		group, element := binary.LittleEndian.Uint16(raw[at:]), binary.LittleEndian.Uint16(raw[at+2:])
-		if group != 0xFFFE || (element != 0xE000 && element != 0xE0DD) {
-			return nil, fmt.Errorf("(%04X,%04X) where an item should be, at offset %d", group, element, at)
-		}
-		if element == 0xE0DD {
-			break
-		}
-		// Compared before it becomes an int, which on a 32-bit platform a
-		// length near 2^31 would overflow past the check.
-		length32 := binary.LittleEndian.Uint32(raw[at+4:])
-		if uint64(length32) > uint64(len(raw)-at-8) {
-			return nil, fmt.Errorf("the item at offset %d is %d bytes and runs past the value", at, length32)
-		}
-		length := int(length32)
-		items = append(items, encaps.Range{Offset: int64(at + 8), Length: int64(length)})
-		at += 8 + length
-	}
-	return items, nil
+	return encaps.ItemRanges(bytes.NewReader(raw), 0, int64(len(raw)))
 }
 
 // jpegFrameReader returns a reader of the compressed frames of ds, or nil

@@ -79,6 +79,14 @@ Detailed Elements (first 20):
 …
 ```
 
+### A video
+
+For an MPEG-2, H.264 or HEVC file, a "Video Stream" section follows the
+image dimensions with what the stream holds: codec, profile and level,
+container, size, chroma format and bit depth, frame rate, frames and how
+long they last, random-access points, and audio streams. The stream is read
+where it lies in the file; nothing is decoded.
+
 ## Notes
 
 - The summary shows Patient Name, Patient ID, Study Date, Modality, Study and

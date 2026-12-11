@@ -1,6 +1,7 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -100,9 +101,16 @@ func (d *JPEGLSDecompressor) CanDecompress(data []byte) bool {
 // Samples come back pixel-interleaved, little endian when the precision needs
 // two bytes, matching the rest of this package.
 func (d *JPEGLSDecompressor) Decompress(data []byte) ([]byte, error) {
-	img, err := decodeJPEGLS(data)
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no samples (ContextDecompressor). The
+// decoder looks at it before each line of every scan.
+func (d *JPEGLSDecompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	img, err := decodeJPEGLSContext(ctx, data)
 	if err != nil {
-		return nil, err
+		return nil, stopped(ctx, err)
 	}
 	return img.pack(), nil
 }
@@ -116,10 +124,17 @@ func (d *JPEGLSDecompressor) Decompress(data []byte) ([]byte, error) {
 // needed, since a JPEG-LS sample has no sign of its own.
 func (d *JPEGLSDecompressor) DecompressFrame(data []byte, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([]byte, error) {
+	return d.DecompressFrameContext(context.Background(), data, bitsAllocated, bitsStored, pixelRepresentation)
+}
 
-	img, err := decodeJPEGLS(data)
+// DecompressFrameContext is DecompressFrame under ctx, as DecompressContext
+// is Decompress (ContextFrameDecompressor).
+func (d *JPEGLSDecompressor) DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([]byte, error) {
+
+	img, err := decodeJPEGLSContext(ctx, data)
 	if err != nil {
-		return nil, err
+		return nil, stopped(ctx, err)
 	}
 	samples, err := atBitsAllocated(img.pack(), img.precision, bitsAllocated)
 	if err != nil {

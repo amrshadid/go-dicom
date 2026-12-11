@@ -1,6 +1,7 @@
 package network
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -41,7 +42,7 @@ func (c NetworkConfig) transcodeOptions() dataset.TranscodeOptions {
 // needed and otherwise a copy: sending must not change the caller's data set,
 // which would matter to a C-MOVE sending one instance to more than one
 // destination.
-func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config NetworkConfig) (*dataset.Dataset, error) {
+func transcodePixelData(ctx context.Context, ds *dataset.Dataset, targetSyntax string, config NetworkConfig) (*dataset.Dataset, error) {
 	if ds == nil {
 		return ds, nil
 	}
@@ -61,7 +62,7 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 		return ds, nil
 	}
 
-	out, err := ds.Transcode(targetSyntax, config.transcodeOptions())
+	out, err := ds.TranscodeContext(ctx, targetSyntax, config.transcodeOptions())
 	switch {
 	case err == nil:
 		return out, nil

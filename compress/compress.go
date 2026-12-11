@@ -1159,8 +1159,20 @@ func NewJPEGDecompressorForPhotometric(photometric string) *JPEGDecompressor {
 // Decompress decompresses JPEG data and returns raw pixel data, one byte a
 // sample for an 8-bit frame and two for a 12-bit one.
 func (d *JPEGDecompressor) Decompress(data []byte) ([]byte, error) {
-	samples, _, err := d.decode(data)
-	return samples, err
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no samples (ContextDecompressor). A 12-bit
+// frame is decoded here and looked at every 64 MCUs. An 8-bit one is
+// decoded by image/jpeg, which takes no context: it is looked at before and
+// after, so it can run to the end of one frame after a cancel.
+func (d *JPEGDecompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	samples, _, err := d.decode(ctx, data)
+	if err != nil {
+		return nil, stopped(ctx, err)
+	}
+	return samples, nil
 }
 
 // DecompressFrame decodes one JPEG frame to samples bitsAllocated bits wide,
@@ -1171,10 +1183,17 @@ func (d *JPEGDecompressor) Decompress(data []byte) ([]byte, error) {
 // bitsStored and pixelRepresentation are not needed.
 func (d *JPEGDecompressor) DecompressFrame(data []byte, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([]byte, error) {
+	return d.DecompressFrameContext(context.Background(), data, bitsAllocated, bitsStored, pixelRepresentation)
+}
 
-	samples, precision, err := d.decode(data)
+// DecompressFrameContext is DecompressFrame under ctx, as DecompressContext
+// is Decompress (ContextFrameDecompressor).
+func (d *JPEGDecompressor) DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([]byte, error) {
+
+	samples, precision, err := d.decode(ctx, data)
 	if err != nil {
-		return nil, err
+		return nil, stopped(ctx, err)
 	}
 	samples, err = atBitsAllocated(samples, precision, bitsAllocated)
 	if err != nil {
@@ -1215,10 +1234,13 @@ func (d *JPEGDecompressor) FrameHeader(data []byte) (FrameHeader, error) {
 }
 
 // decode decodes one frame at its own width and reports its precision.
-func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
+func (d *JPEGDecompressor) decode(ctx context.Context, data []byte) ([]byte, int, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, 0, err
+	}
 	if len(data) == 0 {
 		return nil, 0, fmt.Errorf("empty data for JPEG decompression")
 	}
@@ -1228,7 +1250,7 @@ func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
 	// JPEG Extended allows and which DICOM uses for the extra depth that made
 	// the syntax worth defining; those go to the decoder here.
 	if sequentialJPEGPrecision(data) == 12 {
-		img, err := decodeSequentialJPEG(data)
+		img, err := decodeSequentialJPEGContext(ctx, data)
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to decode 12-bit JPEG: %w", err)
 		}
@@ -1242,6 +1264,9 @@ func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
 	img, err := jpeg.Decode(reader)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to decode JPEG: %w", err)
+	}
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, 0, err
 	}
 	// image/jpeg returns an empty image, not an error, for a frame of zero
 	// columns, or of zero rows with the count in a DNL marker it does not read.

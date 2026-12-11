@@ -37,6 +37,14 @@ const (
 	// Repertoire or the same as another of its group, or an element where
 	// a private group has none. An Error.
 	RulePrivate = "Private Data Elements"
+	// RuleVideo is an attribute of a video instance (MPEG-2, H.264, H.265)
+	// that breaks what PS3.5 8.2.5 to 8.2.11 ask of its transfer syntax, or
+	// that disagrees with the stream its Pixel Data holds: Rows that are
+	// not the stream's picture height, a Number of Frames that is not the
+	// frames it holds, a stream above the syntax's profile or level. An
+	// Error, each a "shall" of the standard, except an MPEG-1 stream in an
+	// MPEG-2 syntax, a Warning. Each finding has a Code; see Video.
+	RuleVideo = "Video"
 )
 
 // Options choose the checks DatasetWithOptions makes beyond the module
@@ -58,6 +66,9 @@ type Options struct {
 	// SkipPrivate leaves out the checks of private data elements
 	// (RulePrivate).
 	SkipPrivate bool
+	// SkipVideo leaves out the checks of a video instance against its
+	// transfer syntax and its stream (RuleVideo).
+	SkipVideo bool
 	// NotInIOD reports each standard attribute at the top level of the
 	// data set that no module of the IOD names (RuleNotInIOD).
 	NotInIOD bool

@@ -5,6 +5,8 @@ package jpegxl
 import (
 	"errors"
 	"math"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Frames (ISO/IEC 18181-1 §F, §G and Annex K): sections in TOC order, the
@@ -69,6 +71,9 @@ type decodeState struct {
 	// and invisible the frames since the last shown one; they seed the
 	// noise generator.
 	visible, invisible uint32
+
+	// check is the context of the decode (DecodeContext).
+	check *ctxcheck.Check
 }
 
 // compose places a decoded frame: saves references, puts it on the canvas
@@ -238,6 +243,9 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 		}
 	}
 	for g := 0; g < fh.numLFGroups; g++ {
+		if err := st.check.Now(); err != nil {
+			return nil, err
+		}
 		sec := section(1 + g)
 		if v != nil && !useLF {
 			if err := v.decodeLF(d, sec, g); err != nil {
@@ -269,6 +277,9 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 	for p := 0; p < int(fh.passes.numPasses); p++ {
 		minS, maxS := fh.passes.shiftBracket(uint32(p))
 		for g := 0; g < fh.numGroups; g++ {
+			if err := st.check.Now(); err != nil {
+				return nil, err
+			}
 			sec := section(2 + fh.numLFGroups + p*fh.numGroups + g)
 			if v != nil {
 				if err := v.decodeACGroup(sec, p, g); err != nil {
@@ -283,7 +294,10 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 			}
 		}
 	}
-	if err := undoTransforms(d.full); err != nil {
+	if err := undoTransforms(st.check, d.full); err != nil {
+		return nil, err
+	}
+	if err := st.check.Now(); err != nil {
 		return nil, err
 	}
 	if len(d.full.channels) != d.nbColor+len(hd.extra) {
@@ -440,7 +454,7 @@ func (d *frameDecoder) decodeGroup(br *bitReader, rect [4]int, minShift, maxShif
 	if _, err := decodeModular(br, gi, streamID, streamOptions{}, &d.global, d.budget); err != nil {
 		return err
 	}
-	if err := undoTransforms(gi); err != nil {
+	if err := undoTransforms(nil, gi); err != nil {
 		return err
 	}
 	if len(gi.channels) != len(targets) {

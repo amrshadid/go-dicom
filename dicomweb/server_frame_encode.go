@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -132,20 +133,23 @@ func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 // encode returns frame n, counted from 1, encoded into syntax: the frame
 // alone in a data set, decoded first when it is held compressed, given to
 // the syntax's coder, and its one fragment taken out.
-func (f *frameSource) encode(n int, syntax string, encoding FrameEncoding) ([]byte, error) {
+func (f *frameSource) encode(ctx context.Context, n int, syntax string, encoding FrameEncoding) ([]byte, error) {
 	ds, err := f.alone(n)
 	if err != nil {
 		return nil, err
 	}
 	if compress.IsEncapsulated(ds.TransferSyntaxUID()) {
-		if err := ds.DecompressInPlace(); err != nil {
+		if err := ds.DecompressInPlaceContext(ctx); err != nil {
 			return nil, err
 		}
 	}
 	// encodeTarget has found the coder; one that is not there refuses through
 	// EncodeInPlace rather than being called.
 	encoder, _ := frameEncoder(syntax)
-	if err := encoder.EncodeInPlace(ds, encoding.encoderParams()); err != nil {
+	if err := encoder.EncodeInPlaceContext(ctx, ds, encoding.encoderParams()); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, refuse(http.StatusNotAcceptable, "frame %d cannot be encoded as %s: %v", n, syntax, err)
 	}
 	return ds.GetEncapsulatedFrame(0)

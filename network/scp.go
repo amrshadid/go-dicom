@@ -1465,7 +1465,7 @@ func (s *SCP) sendCStoreSubOperation(ctx context.Context, assoc *Association, ct
 	// syntax was found out only after it had gone: the requestor, owed a data
 	// set, read the next sub-operation's C-STORE-RQ in its place and the
 	// whole retrieve ended there (#518). SCU.Store has always encoded first.
-	dataBytes, err := encodeDataset(ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
+	dataBytes, err := encodeDatasetContext(ctx, ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
 	if err != nil {
 		return fmt.Errorf("encode instance: %w", err)
 	}
