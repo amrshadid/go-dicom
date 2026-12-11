@@ -96,6 +96,9 @@ type AVCSlice struct {
 	// redundant coded picture, which a decoder skips when the primary one
 	// is there.
 	RedundantPicCnt int
+	// SliceGroupChangeCycle is slice_group_change_cycle, for slice group
+	// map types 3 to 5.
+	SliceGroupChangeCycle int
 	// DataBit is the bit of the RBSP the slice data begins at.
 	DataBit int
 
@@ -151,7 +154,8 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	if h.pps.NumSliceGroups > 1 && h.pps.SliceGroupMapType >= 3 && h.pps.SliceGroupMapType <= 5 {
 		units := h.sps.PicWidthInMbs * h.sps.PicHeightInMapUnits
 		rate := h.pps.SliceGroupChangeRate
-		b.skip(ceilLog2((units+rate-1)/rate + 1)) // slice_group_change_cycle, Ceil(Log2(units ÷ rate + 1))
+		// slice_group_change_cycle, Ceil(Log2(units ÷ rate + 1)) bits.
+		s.SliceGroupChangeCycle = int(b.u(ceilLog2((units+rate-1)/rate + 1)))
 	}
 	if b.err != nil {
 		return nil, fmt.Errorf("H.264 slice header: %w", b.err)

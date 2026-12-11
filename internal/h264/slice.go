@@ -52,7 +52,11 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its structure", p.frame.index)
 	}
 	if h.PPS.NumSliceGroups > 1 {
-		return fmt.Errorf("%w: slice groups (FMO)", ErrUnsupported)
+		if g := p.groups; g == nil || g.pps != h.PPS || g.cycle != h.SliceGroupChangeCycle {
+			p.groups = newSliceGroups(p, h)
+		}
+	} else {
+		p.groups = nil
 	}
 	s.p, s.h = p, h
 	s.r.Reset(rbsp, h.DataBit)
@@ -114,7 +118,11 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		if s.r.Over() {
 			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.frame.index, addr, errOver)
 		}
-		addr++
+		if p.groups != nil {
+			addr = p.groups.next(addr) // NextMbAddress (8.2.2)
+		} else {
+			addr++
+		}
 		if !more {
 			return nil
 		}
