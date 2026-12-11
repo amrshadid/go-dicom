@@ -78,6 +78,60 @@ func TestRecordTypeBySOPClass(t *testing.T) {
 	}
 }
 
+// TestClassesOutsidePS34TakeTheTypeTheirNameNames: the DICOS and DICONDE
+// classes are in the UID registry (PS3.6) but their IODs are defined outside
+// PS3.3, so the generated table does not hold them. Each takes the type its
+// name names; a name that names no kind falls to its kin under the storage
+// arc, IMAGE. A waveform indexed as an IMAGE would be misfiled.
+func TestClassesOutsidePS34TakeTheTypeTheirNameNames(t *testing.T) {
+	for class, want := range map[string]string{
+		// DICONDE (ASTM E2339).
+		"1.2.840.10008.5.1.4.1.1.601.1": RecordImage,    // Eddy Current Image
+		"1.2.840.10008.5.1.4.1.1.601.2": RecordImage,    // Eddy Current Multi-frame Image
+		"1.2.840.10008.5.1.4.1.1.601.3": RecordImage,    // Thermography Image
+		"1.2.840.10008.5.1.4.1.1.601.4": RecordImage,    // Thermography Multi-frame Image
+		"1.2.840.10008.5.1.4.1.1.601.5": RecordWaveform, // Ultrasound Waveform
+		// DICOS (NEMA IIC 1).
+		"1.2.840.10008.5.1.4.1.1.501.1":   RecordImage, // DICOS CT Image
+		"1.2.840.10008.5.1.4.1.1.501.2.1": RecordImage, // DICOS Digital X-Ray Image - For Presentation
+		"1.2.840.10008.5.1.4.1.1.501.2.2": RecordImage, // DICOS Digital X-Ray Image - For Processing
+		"1.2.840.10008.5.1.4.1.1.501.3":   RecordImage, // DICOS Threat Detection Report: names no kind, its kin
+		"1.2.840.10008.5.1.4.1.1.501.4":   RecordImage, // DICOS 2D AIT: names no kind, its kin
+		"1.2.840.10008.5.1.4.1.1.501.5":   RecordImage, // DICOS 3D AIT: names no kind, its kin
+		"1.2.840.10008.5.1.4.1.1.501.6":   RecordImage, // DICOS Quadrupole Resonance (QR): names no kind, its kin
+	} {
+		if _, ok := generatedRecordTypes[class]; ok {
+			t.Errorf("%s is in the generated table; this test is for classes outside it", class)
+		}
+		if got := leafRecordType(class); got != want {
+			t.Errorf("%s (%s): %q, want %q", class, className(class), got, want)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		retired bool
+		want    string
+	}{
+		{"Ultrasound Waveform Storage", false, RecordWaveform},
+		{"Eddy Current Multi-frame Image Storage", false, RecordImage},
+		{"Basic Text SR Storage", false, RecordSRDocument},
+		{"Encapsulated PDF Storage", false, RecordEncapDoc},
+		{"Grayscale Softcopy Presentation State Storage", false, RecordPresentation},
+		{"DICOS Threat Detection Report Storage", false, ""},
+		{"Hyperspectral Imagery Storage", false, ""}, // words match whole: IMAGERY is not IMAGE
+		{"Standalone Overlay Storage", true, recordOverlay},
+		{"Standalone Overlay Storage", false, ""}, // a retired type only for a retired class
+		{"Standalone PET Curve Storage", true, recordCurve},
+		{"Stored Print Storage SOP Class", true, recordStoredPrint},
+		{"Text SR Storage - Trial", true, RecordSRDocument},
+		{"Ultrasound Image Storage", true, RecordImage},
+	} {
+		if got := recordTypeByName(c.name, c.retired); got != c.want {
+			t.Errorf("recordTypeByName(%q, %v) = %q, want %q", c.name, c.retired, got, c.want)
+		}
+	}
+}
+
 // TestEveryStorageClassInTheRegistryHasAType walks the generated UID
 // registry, current and retired classes alike, and holds the record types
 // generated from PS3.3 F.5 and PS3.4 to it: each class of the generated table

@@ -114,14 +114,52 @@ func arcRecordType(class string) (string, bool) {
 	return "", false
 }
 
+// nameKinds are the words of a SOP Class name that name the kind of its
+// instances, with the record type F.5 gives that kind: "Ultrasound Waveform
+// Storage" is a WAVEFORM, "Eddy Current Multi-frame Image Storage" an IMAGE.
+var nameKinds = map[string]string{
+	"IMAGE":              RecordImage,
+	"WAVEFORM":           RecordWaveform,
+	"SR":                 RecordSRDocument,
+	"ENCAPSULATED":       RecordEncapDoc,
+	"PRESENTATION STATE": RecordPresentation,
+}
+
+// recordTypeByName returns the record type a SOP Class name names, or "" when
+// it names none: the longest of the words of nameKinds it holds and, for a
+// retired class, of the record types the Note to Table F.4-1 retired with
+// their classes (Standalone Overlay, Standalone Curve, Stored Print). Words
+// are matched whole, so "IMAGE" is not found in "IMAGERY".
+func recordTypeByName(name string, retired bool) string {
+	words := " " + strings.Join(strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
+		return (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}), " ") + " "
+	best, bestWord := "", ""
+	consider := func(word, recordType string) {
+		longer := len(word) > len(bestWord) || len(word) == len(bestWord) && word < bestWord
+		if longer && strings.Contains(words, " "+word+" ") {
+			best, bestWord = recordType, word
+		}
+	}
+	for word, recordType := range nameKinds {
+		consider(word, recordType)
+	}
+	if retired {
+		for _, recordType := range generatedRetiredRecordTypes {
+			consider(recordType, recordType)
+		}
+	}
+	return best
+}
+
 // leafRecordType returns the record type an instance of sopClass is indexed
 // under. The types come from the standard, by scripts/gen/directory-records.py:
 // a class of PS3.4 takes the type whose PS3.3 F.5 definition references its
 // IOD, and PRIVATE (F.6.1) when none does (the procedure protocols). A class
-// that is not in that table is PRIVATE outside the DICOM root; a retired class
-// whose registry name names a type the Note to Table F.4-1 retired takes it
-// (Standalone Overlay, Standalone Curve, Stored Print); any other takes the
-// type of its kin under the nearest arc above it.
+// that is not in that table is PRIVATE outside the DICOM root; one the UID
+// registry names takes the type its name names (recordTypeByName): the DICOS
+// and DICONDE classes, whose IODs are defined outside PS3.3, and the retired
+// classes; any other takes the type of its kin under the nearest arc above it.
 func leafRecordType(sopClass string) string {
 	if recordType, ok := generatedRecordTypes[sopClass]; ok {
 		if recordType == "" {
@@ -133,17 +171,8 @@ func leafRecordType(sopClass string) string {
 		return RecordPrivate
 	}
 	if info := uid.GetUIDInfo(sopClass); info != nil {
-		name := strings.ToUpper(info.Name)
-		if info.IsRetired {
-			best := ""
-			for _, retired := range generatedRetiredRecordTypes {
-				if strings.Contains(name, retired) && len(retired) > len(best) {
-					best = retired
-				}
-			}
-			if best != "" {
-				return best
-			}
+		if recordType := recordTypeByName(info.Name, info.IsRetired); recordType != "" {
+			return recordType
 		}
 	}
 	if recordType, ok := arcRecordType(sopClass); ok {
