@@ -143,14 +143,14 @@ func FuzzMPEG2Headers(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, payload []byte) {
-		if s, err := parseMPEG2Sequence(payload); err == nil {
-			_ = s.extend(payload)
+		if s, err := ParseMPEG2Sequence(payload); err == nil {
+			_ = s.Extend(payload)
 			_, _ = s.FrameRate()
 			_, _ = s.CodedSize()
 			_, _ = s.Profile(), s.Level()
 		}
-		if p, err := parseMPEG2Picture(payload); err == nil {
-			_ = p.extend(payload)
+		if p, err := ParseMPEG2Picture(payload); err == nil {
+			_ = p.Extend(payload)
 		}
 	})
 }

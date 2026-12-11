@@ -608,12 +608,12 @@ func (a *mpeg2Assembler) unit(u unit) error {
 	payload := u.data[1:]
 	if u.time != nil && !a.havePend {
 		a.pending, a.pendPos, a.havePend = u.time, u.pos, true
-	} else if !a.havePend && (code == m2SequenceHead || code == m2GOP || code == m2Picture) && !a.inPic {
+	} else if !a.havePend && (code == MPEG2StartSequence || code == MPEG2StartGOP || code == MPEG2StartPicture) && !a.inPic {
 		a.pendPos = u.pos
 	}
 	switch code {
-	case m2SequenceHead:
-		seq, err := parseMPEG2Sequence(payload)
+	case MPEG2StartSequence:
+		seq, err := ParseMPEG2Sequence(payload)
 		if err != nil {
 			a.w.add("%v", err)
 			return nil
@@ -627,33 +627,33 @@ func (a *mpeg2Assembler) unit(u unit) error {
 			a.s.MPEG2 = seq
 		}
 		a.inPic = false
-	case m2Extension:
+	case MPEG2StartExtension:
 		if !a.inPic {
 			if a.seq != nil {
-				if err := a.seq.extend(payload); err != nil {
+				if err := a.seq.Extend(payload); err != nil {
 					a.w.add("%v", err)
 				}
 			}
 			return nil
 		}
-		var pic mpeg2Picture
-		if err := pic.extend(payload); err != nil {
+		var pic MPEG2Picture
+		if err := pic.Extend(payload); err != nil {
 			a.w.add("%v", err)
 			return nil
 		}
-		if pic.hasCoding {
+		if pic.HasCodingExtension {
 			p := &a.s.Pictures[len(a.s.Pictures)-1]
-			switch pic.structure {
-			case m2StructTop:
+			switch pic.Structure {
+			case MPEG2TopField:
 				p.Field = 1
-			case m2StructBottom:
+			case MPEG2BottomField:
 				p.Field = 2
 			}
 		}
-	case m2GOP:
+	case MPEG2StartGOP:
 		a.inPic = false
-	case m2Picture:
-		pic, err := parseMPEG2Picture(payload)
+	case MPEG2StartPicture:
+		pic, err := ParseMPEG2Picture(payload)
 		if err != nil {
 			a.w.add("%v", err)
 			return nil
@@ -663,7 +663,7 @@ func (a *mpeg2Assembler) unit(u unit) error {
 			return nil
 		}
 		types := [...]byte{0, 'I', 'P', 'B', 'D'}
-		p := Picture{Type: types[pic.codingType], Key: pic.codingType == m2PictureI, Pos: a.pendPos}
+		p := Picture{Type: types[pic.CodingType], Key: pic.CodingType == MPEG2TypeI, Pos: a.pendPos}
 		if a.havePend {
 			p.Time = *a.pending
 		}
