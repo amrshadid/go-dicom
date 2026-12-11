@@ -104,6 +104,7 @@ func (p *PresentationState) ToDataset(sources []*dataset.Dataset, opts derive.Op
 	}
 	w.layers()
 	w.annotations()
+	w.overlays()
 	if p.Kind != Color {
 		w.grayscaleModules()
 	}
@@ -297,8 +298,24 @@ func (p *PresentationState) check(refs []derive.InstanceRef) error {
 			return fmt.Errorf("pstate: graphic %d is a %s and needs %s, not %d", i+1, g.Type, bad, n)
 		}
 	}
-	if len(p.Texts)+len(p.Graphics) > 0 && len(p.Layers) == 0 {
-		return errors.New("pstate: annotations need Layers")
+	if len(p.Texts)+len(p.Graphics)+len(p.Overlays) > 0 && len(p.Layers) == 0 {
+		return errors.New("pstate: annotations and overlays need Layers")
+	}
+	seen := map[uint16]bool{}
+	for _, o := range p.Overlays {
+		switch {
+		case o.Group < 0x6000 || o.Group > 0x601E || o.Group%2 != 0:
+			return fmt.Errorf("pstate: overlay group %04X; it is 6000 to 601E, even", o.Group)
+		case seen[o.Group]:
+			return fmt.Errorf("pstate: overlay %04X is activated twice", o.Group)
+		case !slices.ContainsFunc(p.Layers, func(l Layer) bool { return l.Name == o.Layer }):
+			return fmt.Errorf("pstate: overlay %04X names the layer %q, which is not in Layers", o.Group, o.Layer)
+		case o.Group == bitmapShutterGroup && p.Shutter != nil && p.Shutter.Bitmap != nil:
+			return fmt.Errorf("pstate: overlay %04X is the group the bitmap shutter is written in", o.Group)
+		case o.Plane != nil && len(o.Plane.Bits) != o.Plane.Rows*o.Plane.Columns:
+			return fmt.Errorf("pstate: overlay %04X has the wrong number of bits for its size", o.Group)
+		}
+		seen[o.Group] = true
 	}
 	// What each IOD does not have.
 	switch p.Kind {
@@ -505,22 +522,8 @@ func (w *writer) shutter(ds *dataset.Dataset, s *Shutter, kind Kind) {
 	var shapes []string
 	if s.Bitmap != nil {
 		shapes = []string{"BITMAP"}
-		const group = 0x6000
-		w.set(ds, tagShutterOverlay, dataelem.US, uint16(group))
-		bits := make([]byte, (len(s.Bitmap.Bits)+7)/8)
-		for i, b := range s.Bitmap.Bits {
-			if b {
-				bits[i>>3] |= 1 << (uint(i) & 7)
-			}
-		}
-		g := uint16(group)
-		w.set(ds, tag.New(g, 0x0010), dataelem.US, uint16(s.Bitmap.Rows))
-		w.set(ds, tag.New(g, 0x0011), dataelem.US, uint16(s.Bitmap.Columns))
-		w.set(ds, tag.New(g, 0x0040), dataelem.CS, "G")
-		w.set(ds, tag.New(g, 0x0050), dataelem.SS, []int{1, 1})
-		w.set(ds, tag.New(g, 0x0100), dataelem.US, uint16(1))
-		w.set(ds, tag.New(g, 0x0102), dataelem.US, uint16(0))
-		w.set(ds, tag.New(g, 0x3000), dataelem.OB, bits)
+		w.set(ds, tagShutterOverlay, dataelem.US, uint16(bitmapShutterGroup))
+		w.plane(ds, bitmapShutterGroup, s.Bitmap, [2]int{1, 1})
 	}
 	if s.Rect != nil {
 		shapes = append(shapes, "RECTANGULAR")
@@ -560,6 +563,41 @@ func (w *writer) shutter(ds *dataset.Dataset, s *Shutter, kind Kind) {
 			lab = *s.CIELab
 		}
 		w.set(ds, tagShutterCIELab, dataelem.US, lab[:])
+	}
+}
+
+// bitmapShutterGroup is the overlay group a bitmap shutter is written in.
+const bitmapShutterGroup = 0x6000
+
+// plane writes an overlay plane (C.9.2) of one frame in group g.
+func (w *writer) plane(ds *dataset.Dataset, g uint16, b *Bitmap, origin [2]int) {
+	bits := make([]byte, (len(b.Bits)+7)/8)
+	for i, set := range b.Bits {
+		if set {
+			bits[i>>3] |= 1 << (uint(i) & 7)
+		}
+	}
+	w.set(ds, tag.New(g, 0x0010), dataelem.US, uint16(b.Rows))
+	w.set(ds, tag.New(g, 0x0011), dataelem.US, uint16(b.Columns))
+	w.set(ds, tag.New(g, 0x0040), dataelem.CS, "G")
+	w.set(ds, tag.New(g, 0x0050), dataelem.SS, []int{origin[0], origin[1]})
+	w.set(ds, tag.New(g, 0x0100), dataelem.US, uint16(1))
+	w.set(ds, tag.New(g, 0x0102), dataelem.US, uint16(0))
+	w.set(ds, tag.New(g, 0x3000), dataelem.OB, bits)
+}
+
+// overlays writes the Overlay Activation module (C.11.7), and the planes
+// the state holds (C.9.2).
+func (w *writer) overlays() {
+	for _, o := range w.p.Overlays {
+		if o.Plane != nil {
+			origin := o.Origin
+			if origin == [2]int{} {
+				origin = [2]int{1, 1}
+			}
+			w.plane(w.ds, o.Group, o.Plane, origin)
+		}
+		w.set(w.ds, tag.New(o.Group, 0x1001), dataelem.CS, o.Layer)
 	}
 }
 

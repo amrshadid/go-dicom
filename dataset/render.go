@@ -103,6 +103,15 @@ type RenderOptions struct {
 	// data set's own (Dataset.ICCProfile): for a data set read without its
 	// binary values. Nil is the data set's.
 	ICCProfile []byte
+	// Subtraction, when set, shows each frame of a grayscale image that an
+	// item names with that item's mask subtracted, after the Modality LUT
+	// and before the VOI LUT (PS3.4 N.2.1, PS3.3 C.7.6.10 and C.11.13):
+	// the items of a Mask Subtraction Sequence, the first that names a
+	// frame applying to it. A frame no item names is drawn as it is. A
+	// subtracted frame with no window and no VOI LUT, given none and no
+	// Range, spans the range of its own differences. An image's own Mask
+	// module is not applied unless given here.
+	Subtraction []MaskSubtraction
 }
 
 // RenderFrame renders one frame, counted from 0, as an 8-bit image a screen
@@ -865,11 +874,21 @@ func (r *renderer) gray(f int) (painter, error) {
 	if err != nil {
 		return painter{}, err
 	}
+	diff, err := r.subtracted(f)
+	if err != nil {
+		return painter{}, err
+	}
+	first := f * r.info.Rows * r.info.Columns
 	var low, high float64
 	switch {
 	case window != nil || voiLUT != nil:
 	case r.opts.Range != nil:
 		low, high = r.opts.Range[0], r.opts.Range[1]
+	case diff != nil:
+		low, high = math.Inf(1), math.Inf(-1)
+		for _, d := range diff {
+			low, high = math.Min(low, d), math.Max(high, d)
+		}
 	case r.opts.StoredRange && !r.float:
 		low, high = r.storedRange(f)
 	default:
@@ -887,6 +906,9 @@ func (r *renderer) gray(f int) (painter, error) {
 			return
 		}
 		x := modality(s)
+		if diff != nil {
+			x = diff[i-first]
+		}
 		var y float64
 		switch {
 		case window != nil:

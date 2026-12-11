@@ -30,13 +30,16 @@
 // # Coordinates
 //
 // Graphic and text coordinates in PIXEL units are in the image's pixel grid
-// with (1, 1) at the top left corner of the top left pixel (PS3.3 C.10.5.1.2),
-// so the center of the top left pixel is (1.5, 1.5) and the point drawn on the
-// pixel at column c and row r, counted from 0, is (c+1.5, r+1.5). Displayed
-// Area corners are pixel numbers counted from 1, both inclusive.
+// with (0, 0) at the top left corner of the top left pixel and (1, 1) at its
+// bottom right corner (PS3.3 Table C.10-5), so the center of the top left
+// pixel is (0.5, 0.5) and the point drawn on the pixel at column c and row r,
+// counted from 0, is (c+0.5, r+0.5). MATRIX units are the same grid over a
+// tiled image's Total Pixel Matrix. Displayed Area corners and shutter edges
+// are pixel numbers counted from 1, both inclusive.
 package pstate
 
 import (
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -302,6 +305,46 @@ type Mask struct {
 	Operation  string // AVG_SUB, TID, NONE ...
 	FrameRange []int  // Applicable Frame Range
 	MaskFrames []int  // Mask Frame Numbers
+	// ContrastAveraging is Contrast Frame Averaging (0028,6112), 0 when
+	// absent.
+	ContrastAveraging int
+	// TIDOffset is TID Offset (0028,6120); Read gives 1 for an empty one,
+	// as C.11.19 says.
+	TIDOffset int
+	// PixelShifts is the Pixel Shift Sequence (0028,9501): the shift of
+	// the mask for ranges of contrast frames.
+	PixelShifts []PixelShift
+	// IntensityLUT says the item has a Pixel Intensity Relationship LUT
+	// Sequence (0028,9422), tables that take the stored values of its frames
+	// into logarithmic space, which Render does not apply and so refuses.
+	IntensityLUT bool
+}
+
+// PixelShift is one item of a Pixel Shift Sequence (PS3.3 C.11.19): the
+// shifts of the mask for the contrast frames of FrameRange (pairs of first
+// and last frame, from 1, inclusive).
+type PixelShift struct {
+	FrameRange []int
+	// Regions are the Region Pixel Shift Sequence items in order: where
+	// regions overlap the last one that holds a pixel shifts it.
+	Regions []dataset.MaskShiftRegion
+}
+
+// OverlayActivation is an overlay a state shows (PS3.3 C.11.7): group
+// 60xx of the image, or of the state when the state holds the plane, drawn
+// on the layer Overlay Activation Layer (60xx,1001) names, in that layer's
+// color.
+type OverlayActivation struct {
+	// Group is the overlay's group, 0x6000 to 0x601E, even.
+	Group uint16
+	// Layer is the graphic layer it is drawn on.
+	Layer string
+	// Plane is the plane when the state holds it (an Overlay Plane module
+	// of the state, C.9.2), its first frame only; nil for the image's own.
+	Plane *Bitmap
+	// Origin is the Overlay Origin (row, column) of Plane, 1 and 1 for the
+	// image's top left pixel.
+	Origin [2]int
 }
 
 // VariableModality is a Modality LUT for some images, of a Variable Modality
@@ -352,6 +395,11 @@ type PresentationState struct {
 	ICCProfile []byte
 	// Palette is the pseudo-color palette.
 	Palette *Palette
+
+	// Overlays are the overlays the state shows (Overlay Activation,
+	// C.11.7). An overlay of the image that the state does not activate is
+	// not shown.
+	Overlays []OverlayActivation
 
 	// Read-only parts of the other kinds.
 	Blending         *BlendingDetails
