@@ -235,6 +235,11 @@ func gcd(a, b int) int {
 	return a
 }
 
+// CodecOfSyntax is the coding a video transfer syntax names: MPEG2 for
+// PS3.5 8.2.5 and 8.2.6, AVC for 8.2.7 to 8.2.9, HEVC for 8.2.10 and
+// 8.2.11, UnknownCodec for a syntax that is not video.
+func CodecOfSyntax(syntax string) Codec { return ivideo.CodecOfSyntax(syntax) }
+
 // MediaType is the media type PS3.18 Table 8.7.3-5 gives the bulk data of a
 // video in the transfer syntax: video/mpeg for MPEG-2, video/mp4 for MPEG-4
 // AVC/H.264 and video/H265 for HEVC/H.265. It is "" for a syntax that is not

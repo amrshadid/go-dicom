@@ -38,6 +38,9 @@ type showDocument struct {
 	FileMeta          []showElement `json:"fileMeta"`
 	DataSet           []showElement `json:"dataSet"`
 	Warnings          []string      `json:"warnings"`
+	// Video is what the stream of a video (MPEG-2, H.264, H.265) holds, as
+	// video.Probe reads it; absent for any other file.
+	Video *showVideo `json:"video,omitempty"`
 }
 
 // showRegion is a part of a Part 10 file, from offset up to endOffset.
@@ -141,10 +144,16 @@ func writeShowJSON(out io.Writer, path string) error {
 		return err
 	}
 
+	doc := describeFile(df, path, info.Size())
+	if in, err := probeVideoOf(df, f); err != nil {
+		doc.Warnings = append(doc.Warnings, "the video stream cannot be read: "+err.Error())
+	} else if in != nil {
+		doc.Video = showVideoOf(in)
+	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)
-	return encoder.Encode(describeFile(df, path, info.Size()))
+	return encoder.Encode(doc)
 }
 
 // describeFile is the document for a file that has been read.
