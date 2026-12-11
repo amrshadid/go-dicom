@@ -360,6 +360,11 @@ func (a *avcAssembler) begin(h *avcSliceHeader) {
 		}
 		a.prevFrameNumOffset = frameNumOffset
 		a.prevFrameNum = h.frameNum
+		if h.mmco5 {
+			// The picture is inferred to have had frame_num 0 once its
+			// memory_management_control_operation 5 is done (7.4.3).
+			a.prevFrameNum = 0
+		}
 	}
 	switch p.Field {
 	case 0:
