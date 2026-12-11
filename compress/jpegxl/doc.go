@@ -22,7 +22,14 @@
 // repeated value as LZ77 copies, and a frame larger than 256 by 256 coded
 // group by group. EncodeLossy writes the same frame with each residual
 // quantized (LossyOptions), every gray sample within half a step of the one
-// given; djxl returns what Decode does.
+// given and every color one within two steps; djxl returns what Decode
+// does. Its one setting, Distance, is named after cjxl's but is not cjxl's
+// perceptual (Butteraugli) distance nor on its scale: it sets the step, 3
+// at distance 1 for 8 bits, scaled with the bit depth, and nothing is lost
+// below 0.5. On test images distance 4 here gives about the PSNR and size
+// of cjxl -m 1 -d 1, and at equal PSNR the codestreams are 1.02 to 1.3
+// times cjxl's. The coder is near-lossless DPCM in the Modular frame (the
+// MA tree leaf's multiplier), not the Squeeze transform or VarDCT.
 //
 // # What is decoded
 //

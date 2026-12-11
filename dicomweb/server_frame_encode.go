@@ -73,14 +73,11 @@ type FrameEncoding struct {
 // DefaultFrameEncoding is what a server loses when it is not told: JPEG at
 // quality 90, the quality a rendered JPEG has here when the request gives
 // none; JPEG-LS within 2 of each sample, dcmtk's dcmcjpls default; JPEG
-// 2000 at a ratio of 10 to 1; and JPEG XL at distance 1, an 8-bit gray
-// sample within 1 of its value.
-var DefaultFrameEncoding = FrameEncoding{JPEGQuality: 90, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}}
-
-// The JPEG XL distance is set here, not in the declaration above, which is
-// kept as released so that its text, part of the package's API, is the
-// same.
-func init() { DefaultFrameEncoding.JPEGXLDistance = 1 }
+// 2000 at a ratio of 10 to 1; and JPEG XL (1.2.840.10008.1.2.4.112) at
+// distance 1, a quantization step of 3 at 8 bits: a gray sample within 1
+// of its value, a color one within 6.
+var DefaultFrameEncoding = FrameEncoding{JPEGQuality: 90, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10},
+	JPEGXLDistance: 1}
 
 // WithFrameEncoding sets how much a frame encoded on request into a lossy
 // syntax may lose, in place of DefaultFrameEncoding.
