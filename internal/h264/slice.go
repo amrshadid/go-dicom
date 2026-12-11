@@ -78,7 +78,7 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 	}
 	if s.isCAB {
 		s.r.Align()
-		s.c.r = &s.r
+		s.c.R = &s.r
 		s.c.initContexts(s.qp)
 		if err := s.c.start(); err != nil {
 			return err

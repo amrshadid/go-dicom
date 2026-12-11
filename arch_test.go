@@ -79,6 +79,7 @@ var layers = map[string]float64{
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
 	"internal/bitread":      l0,
+	"internal/cabac":        l0,
 	"internal/outsidetools": l0,
 	// The parser under filereader and dataset reads bytes into elements of
 	// its own and imports only the foundation: a leaf, below the model that

@@ -99,7 +99,7 @@ func FuzzCABAC(f *testing.F) {
 		k := fuzzBlocks[int(kind)%len(fuzzBlocks)]
 		var s sliceDecoder
 		r := bitread.New(b)
-		s.c.r = &r
+		s.c.R = &r
 		s.field = field
 		s.c.initContexts(int(qp) % 52)
 		if s.c.start() != nil {
