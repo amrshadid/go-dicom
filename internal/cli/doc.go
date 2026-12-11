@@ -1,5 +1,7 @@
 // Package cli is the implementation of the go-dicom command line: its
-// commands, their flags and what they print. main is its only importer.
+// commands, their flags and what they print. main is its only importer,
+// beside the deprecated package cli, which keeps the names 1.12 exported as
+// aliases of these.
 //
 // It is not part of the library's API. The 1.x compatibility promise covers
 // the library packages, not this one: its exported names exist for main and

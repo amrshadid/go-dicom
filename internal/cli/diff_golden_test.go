@@ -15,7 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
-var updateDiffGoldens = flag.Bool("update-diff-goldens", false, "rewrite cli/testdata/diff from the current output")
+var updateDiffGoldens = flag.Bool("update-diff-goldens", false, "rewrite internal/cli/testdata/diff from the current output")
 
 // The text and the JSON that `diff` prints are read by people and by
 // programs, so they are pinned byte for byte on pairs that cover what a

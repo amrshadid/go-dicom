@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/amrshadid/go-dicom/cli"
+	"github.com/amrshadid/go-dicom/internal/cli"
 )
 
 // Version of the CLI application.
