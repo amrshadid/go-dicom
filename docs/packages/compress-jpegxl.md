@@ -102,8 +102,11 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
   Squeeze transform or VarDCT cjxl uses.
 - Layered frames, patches and the color transforms are checked against djxl
   on images cjxl wrote: exact for lossless frames, within one level for lossy
-  ones. The alpha-weighted patch modes follow libjxl's blending code, with no
-  sample from cjxl to check them against.
+  ones. cjxl draws every patch with the add mode, so the alpha-weighted
+  patch modes (blend above and below, alpha-weighted add above and below,
+  and multiply, clamped or not, with unassociated and premultiplied alpha)
+  are checked on a two-frame image this package's tests write with them:
+  exact against djxl's floating point output, alpha included.
 - Splines, which cjxl does not write, are checked against djxl on a frame
   this package's encoder writes with splines added (within one level), and
   against the 60 frames of the libjxl conformance suite's
