@@ -48,9 +48,9 @@ type VideoStream struct {
 // coding this module's video decoders do not decode, read from its
 // headers before any frame: for H.264 a profile above High, a chroma
 // format other than 4:2:0 and monochrome, a bit depth above 8, separate
-// color planes, transform bypass, slice groups, data partitioning or SP
-// and SI slices; for MPEG-2 what internal/mpeg2 refuses. The text names
-// what it is. A decoder registered with RegisterVideoDecoder decodes it.
+// color planes, transform bypass, data partitioning or SI slices; for
+// MPEG-2 what internal/mpeg2 refuses. The text names what it is. A
+// decoder registered with RegisterVideoDecoder decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")
 
 // VideoFrame is one decoded frame of a video.

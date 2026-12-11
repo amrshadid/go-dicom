@@ -372,7 +372,7 @@ func (s *Server) log(r *http.Request, level slog.Level, msg string, args ...any)
 // interFrameMessage tells a client which frame of a video is not decoded
 // and which are, by frame number (from 1, as the frames resource counts).
 func interFrameMessage(e *video.InterFrameError) string {
-	s := fmt.Sprintf("frame %d is a %c frame of the video, predicted from other frames, which this server does not decode", e.Frame+1, e.Type)
+	s := fmt.Sprintf("frame %d is %s frame of the video, predicted from other frames, which this server does not decode", e.Frame+1, e.Coding())
 	switch {
 	case e.Previous >= 0 && e.Next >= 0:
 		s += fmt.Sprintf("; frames %d and %d, the nearest to it, are decoded", e.Previous+1, e.Next+1)

@@ -104,7 +104,9 @@ func main() {
   `*InterFrameError` naming the nearest frames that decode: the frames whose
   every picture is intra coded, so not the pair of an IDR field and a P
   field, which `Info.IntraFrames` lists since it decodes without other
-  frames.
+  frames. Its `Coding` says "a P", "a B" or "an SP": an SP picture of the
+  Extended profile is predicted like a P picture, and `Switching` marks
+  it.
 
 ## See also
 

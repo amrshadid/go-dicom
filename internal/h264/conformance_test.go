@@ -215,12 +215,12 @@ func TestConformanceStreams(t *testing.T) {
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.264.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, intra, fields, inter int
+	var streams, intra, fields, inter, sp int
 	for _, c := range conformanceStreams {
 		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
 		t.Run(name, func(t *testing.T) {
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
-			n, nf, m, out := 0, 0, 0, 0
+			n, nf, m, nsp, out := 0, 0, 0, 0, 0
 			err := decode(context.Background(), bytes.NewReader(stream), int64(len(stream)),
 				options{intraFields: true, maxSamples: MaxSamples}, func(f *Frame) error {
 					if f.Index != out {
@@ -230,6 +230,9 @@ func TestConformanceStreams(t *testing.T) {
 					rows := uint8(3)
 					if f.Inter != nil {
 						m++
+						if f.Inter.Switching {
+							nsp++
+						}
 						if rows = f.fields; rows == 0 {
 							return nil
 						}
@@ -261,11 +264,12 @@ func TestConformanceStreams(t *testing.T) {
 				intra += n
 				fields += nf
 				inter += m
+				sp += nsp
 			}
 		})
 	}
-	t.Logf("%d streams: %d intra frames and %d I fields match the reference decoder's; %d inter frames told",
-		streams, intra, fields, inter)
+	t.Logf("%d streams: %d intra frames and %d I fields match the reference decoder's; "+
+		"%d inter frames told, %d of them SP", streams, intra, fields, inter, sp)
 }
 
 // conformanceFiles reads the bitstream and the reference output from a

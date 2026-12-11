@@ -13,6 +13,11 @@ type Picture struct {
 	// otherwise. For MPEG-2 it is picture_coding_type ('D' for an MPEG-1
 	// D-picture).
 	Type byte
+	// Switching is set for an H.264 picture with an SP or SI slice, the
+	// switching slices of the Extended profile (H.264 7.4.3): an SP slice
+	// is predicted from a reference picture like a P slice, an SI slice
+	// from its own picture like an I slice, so Type stays 'P' or 'I'.
+	Switching bool
 	// Key is set for a picture decoding can start at: an IDR picture of
 	// H.264, an IRAP picture of H.265, an I-picture of MPEG-2.
 	Key bool
@@ -241,7 +246,11 @@ func (a *avcAssembler) slice(h *avcSliceHeader) {
 		a.begin(h)
 	}
 	p := &a.s.Pictures[len(a.s.Pictures)-1]
-	switch t := h.sliceType % 5; {
+	t := h.sliceType % 5
+	if t == 3 || t == 4 {
+		p.Switching = true
+	}
+	switch {
 	case t == 1:
 		p.Type = 'B'
 	case (t == 0 || t == 3) && p.Type != 'B':

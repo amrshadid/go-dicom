@@ -85,7 +85,7 @@ func (s *Stream) InterFrame(i int) *InterFrameError {
 	e := &InterFrameError{Frame: i, Previous: -1, Next: -1}
 	for _, p := range s.Frames[i].Pictures {
 		if p >= 0 && p < len(s.Pictures) && s.Pictures[p].Type != 'I' {
-			e.Type = s.Pictures[p].Type
+			e.Type, e.Switching = s.Pictures[p].Type, s.Pictures[p].Switching
 			break
 		}
 	}
