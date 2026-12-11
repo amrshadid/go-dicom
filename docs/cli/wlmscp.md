@@ -119,9 +119,11 @@ with `offset` and `limit`. `-web` and `-web-token` work as for
 - Matching follows PS3.4 K for the keys a query sends; see
   [CONFORMANCE.md, Service classes](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#85-service-classes).
 - The server listens on every interface of the machine, on `-port` (default
-  11112), or on one address with `-bind`, and runs until interrupted. `-tls`, `-access`, `-allow-any` and `-events` work as for
+  11112), or on one address with `-bind`, and runs until interrupted, then lets the associations in an operation finish (up to 30 seconds). `-tls`, `-access`, `-allow-any` and `-events` work as for
   [storescp](storescp.md); beyond the loopback it needs `-allow`, `-access`,
   `-tls` or `-allow-any` to start.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 
 ## See also
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // AssociationState represents the state of a DICOM association.
@@ -978,15 +979,27 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 				fmt.Sprintf("command set over %d bytes", maxCommandSetSize))
 		}
 		if !isCommand && maxDataSet > 0 && int64(len(assembled)) > maxDataSet {
+			if h := testHookDataSetHeld.Load(); h != nil {
+				(*h)(len(assembled))
+			}
 			return 0, nil, false, a.abortReceive(ctx, abortInvalidPDUParameter,
 				fmt.Sprintf("data set over the %d bytes %s allows", maxDataSet, boundName))
 		}
 
 		if pdv.IsLast {
+			if h := testHookDataSetHeld.Load(); h != nil && !isCommand {
+				(*h)(len(assembled))
+			}
 			return contextID, assembled, isCommand, nil
 		}
 	}
 }
+
+// testHookDataSetHeld, when a test sets it, is told the size of each data
+// set a receive assembled in memory, whole or up to the bound it was aborted
+// at: what a request held, measured where it is held rather than by the
+// process heap, which other work moves.
+var testHookDataSetHeld atomic.Pointer[func(n int)]
 
 // discardDataSet reads the data set that follows a command on contextID and
 // keeps none of it, for a request refused before its data set is read: the

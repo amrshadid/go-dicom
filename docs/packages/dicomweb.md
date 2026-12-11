@@ -82,6 +82,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer store.Close()
 	ln, err := net.Listen("tcp", "127.0.0.1:43180")
 	if err != nil {
 		log.Fatal(err)

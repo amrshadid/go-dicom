@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
-	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -149,10 +147,7 @@ func (h *receivedFiles) HandleCStoreStream(ctx context.Context, req *network.CSt
 		response.Status = network.StatusInvalidObjectInstance
 		return response, nil
 	}
-	err = atomicfile.Write(ctx, filename, "."+filepath.Base(filename)+".*.tmp", 0o600, func(f *os.File) error {
-		_, err := network.WriteCStoreFile(ctx, f, req, transferSyntax, data)
-		return err
-	})
+	err = writeReceivedFile(ctx, filename, 0o600, req, transferSyntax, data)
 	switch {
 	case err == nil:
 	case errors.Is(err, io.ErrUnexpectedEOF):
@@ -173,20 +168,17 @@ func (h *receivedFiles) HandleCStoreStream(ctx context.Context, req *network.CSt
 	return response, nil
 }
 
-// writeDICOMFile writes a data set received from a peer to a DICOM Part 10
-// file, through filewriter.WriteFile: whole or not at all, so a reader of
-// the output directory never meets half an instance. What the data set
-// was received as is kept where it can be (WriteOptions.Preserve).
-func writeDICOMFile(filename, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-	meta := &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClassUID,
-		MediaStorageSOPInstanceUID: sopInstanceUID,
-		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
-		ImplementationClassUID:     network.DefaultImplementationClassUID,
-		ImplementationVersionName:  network.DefaultImplementationVersionName,
-	}
-	if err := filewriter.WriteFile(fileContext(), filename, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
-		return fmt.Errorf("write DICOM: %w", err)
-	}
-	return nil
+// writeReceivedFile writes an instance received by C-STORE to filename as
+// the bytes the peer sent, after File Meta Information made from the command
+// (network.WriteCStoreFile), in the transfer syntax it arrived in. Nothing is
+// decoded, so it is kept as sent whatever its class or syntax, and the file
+// appears whole or not at all, with mode. storescp and getscu both write
+// this way: storescp's files are its own (0600), getscu's as it always made
+// them (0644 before the umask, an existing file's own).
+func writeReceivedFile(ctx context.Context, filename string, mode os.FileMode, req *network.CStoreRequest,
+	transferSyntax string, data io.Reader) error {
+	return atomicfile.Write(ctx, filename, "."+filepath.Base(filename)+".*.tmp", mode, func(f *os.File) error {
+		_, err := network.WriteCStoreFile(ctx, f, req, transferSyntax, data)
+		return err
+	})
 }

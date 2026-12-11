@@ -190,11 +190,28 @@ Run on pydicom's `CT_small.dcm` it prints the patient name, `Rows element: US
 > choosing, use `AddByKeyword(keyword, vr, value)` or
 > `Add(dataelem.NewDataElement(...))`.
 
-> [!NOTE]
-> The long "API Reference" section in the package's own documentation lists
-> some signatures that differ from the code (`GetSequence` returns an error, not
-> a bool; `GetStringByKeyword` returns only a string; there is no
-> `GetStringValue`). The function index on pkg.go.dev is the one to trust.
+## Which accessor to use
+
+Several getters read the same thing; use the first one named in each row.
+Those marked *redundant* do what the preferred one does with less, and stay
+only because programs use them.
+
+| To read | Use | Also there |
+|---|---|---|
+| An element | `Get(t)`; by keyword `GetByKeyword(kw)` | `GetByTag(groupHex, elemHex)` *redundant*: `Get(tag.New(g, e))` |
+| Whether it is there | `Contains(t)`; by keyword `HasKeyword(kw)` | `HasTag(groupHex, elemHex)` *redundant* |
+| One text value, padding trimmed | `Text(t)` (and whether it is there), `TextOrEmpty(t)`; by keyword `GetStringByKeyword(kw)` | `GetStringByKeywordWithDefault` *redundant*: test `Text`'s second result |
+| Text in its Specific Character Set | `GetTextValue(t)`, `GetPersonName(t)` | `GetAllTextValues`, `GetAllPersonNames` for every element |
+| Several values (VM > 1) | `Values(t)` | |
+| Numbers, of any numeric VR | `Floats(t)`, `Ints(t)` | |
+| The bytes of a value | `GetValue(t)`; by keyword `GetValueByKeyword(kw)` | `GetByKeywordWithDefault` *redundant* |
+| An item of a sequence | `GetSequenceDataset(t, i)` | `GetSequenceItem(t, i)` *redundant*: returns `interface{}` |
+| A private element | `GetPrivateItem(group, offset, creator)`, `GetPrivateValue` | |
+| The image's attributes | `GetPixelDataInfo()` | |
+
+`Text`, `Values`, `Floats` and `Ints` read a value held as the bytes of a
+file, a string, a list of strings or a Go number alike; they do not decode a
+character set, which `GetTextValue` does for the VRs that need it.
 
 ## See also
 

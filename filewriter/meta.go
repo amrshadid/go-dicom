@@ -34,7 +34,9 @@ var fieldMetaTags = map[tag.Tag]bool{
 // that changed the data set clears ImplementationClassUID and
 // ImplementationVersionName so the writer names itself, as PS3.10 7.1 has
 // the meta name the implementation that wrote the file. A file with no
-// meta gets the syntax its data set was read in and nothing else.
+// meta gets the syntax its data set was read in and the SOP Class and
+// Instance UIDs of the data set as its Media Storage SOP Class and Instance
+// UIDs, which PS3.10 7.1 requires.
 func MetaFromFile(df *filereader.DICOMFile) *FileMetaInfo {
 	meta := &FileMetaInfo{}
 	if df == nil {
@@ -53,6 +55,16 @@ func MetaFromFile(df *filereader.DICOMFile) *FileMetaInfo {
 		meta.SendingApplicationEntityTitle = read.SendingApplicationEntityTitle
 		meta.ReceivingApplicationEntityTitle = read.ReceivingApplicationEntityTitle
 		meta.FileMetaInformationVersion = append([]byte(nil), read.FileMetaInformationVersion...)
+	}
+	if len(df.MetaElements) == 0 {
+		// A file with no meta has none to keep, and writing it back gives it
+		// one. Media Storage SOP Class and Instance UID are Type 1 and equal
+		// to the data set's own SOP Class and Instance UID (PS3.10 7.1), so
+		// they are taken from there, as Write does for a data set given no
+		// meta (metaFor).
+		fromSet := metaFor(df.GetDataset(), true)
+		meta.MediaStorageSOPClassUID = fromSet.MediaStorageSOPClassUID
+		meta.MediaStorageSOPInstanceUID = fromSet.MediaStorageSOPInstanceUID
 	}
 	for _, e := range df.MetaElements {
 		if e == nil || e.Tag.Group() != 0x0002 || len(e.VR) != 2 || e.Items != nil {

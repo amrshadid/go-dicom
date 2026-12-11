@@ -265,30 +265,60 @@ func (e *ShutdownError) Unwrap() error { return e.Err }
 //
 // Stop is unchanged: it cancels at once, and closes the listener at once.
 func (s *Server) Shutdown(ctx context.Context) error {
-	s.scp.drain().begin()
 	s.Logger.Info("Server %s stopping: no new associations, waiting for those in progress", s.scp.config.AETitle)
+	return s.scp.shutdown(ctx, s.cancel, func() {
+		s.wg.Wait()
+		s.scp.wg.Wait()
+	})
+}
+
+// Shutdown stops an SCP served by ListenAndServe or Serve without cutting the
+// work in progress, as Server.Shutdown does for a Server: the drain, the
+// refusals while it lasts, the aborts and the *ShutdownError at the bound
+// are the same. ListenAndServe and Serve return nil once the listener is
+// closed and every association has ended. Shutdown returns nil when nothing
+// was cut short. An SCP that is not serving returns nil at once.
+//
+// Close, by contrast, closes the listener only: the associations already
+// open go on until their peers release them or the context ListenAndServe
+// was given is canceled, which ends them where they stand.
+func (s *SCP) Shutdown(ctx context.Context) error {
+	s.mu.RLock()
+	cancel := s.stopServing
+	s.mu.RUnlock()
+	if cancel == nil {
+		cancel = func() {}
+	}
+	s.log().Info("SCP %s stopping: no new associations, waiting for those in progress", s.config.AETitle)
+	return s.shutdown(ctx, cancel, s.wg.Wait)
+}
+
+// shutdown is the drain of Server.Shutdown and SCP.Shutdown. cancel ends
+// the context the associations are served with, and wait returns when the
+// accept loop and every connection have ended.
+func (s *SCP) shutdown(ctx context.Context, cancel context.CancelFunc, wait func()) error {
+	s.drain().begin()
 
 	// The drain: the listener stays open so that a caller is refused with a
 	// reason, until nothing is left to wait for.
-	drained := s.scp.awaitIdle(ctx)
-	_ = s.scp.Close()
+	drained := s.awaitIdle(ctx)
+	_ = s.Close()
 
 	finished := make(chan struct{})
 	go func() {
-		s.wg.Wait()
-		s.scp.wg.Wait()
+		wait()
 		close(finished)
 	}()
 
 	if drained {
 		select {
 		case <-finished:
-			s.cancel()
+			cancel()
 			return nil
 		case <-ctx.Done():
 		}
 	}
-	aborted := s.scp.abortLeft()
-	s.cancel()
+	aborted := s.abortLeft()
+	cancel()
 	return &ShutdownError{Aborted: aborted, Err: ctx.Err()}
 }

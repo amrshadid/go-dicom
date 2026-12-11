@@ -32,6 +32,7 @@ store, err := dcmstore.Open(dir)
 if err != nil {
 	return err
 }
+defer store.Close()
 mux := http.NewServeMux()
 mux.Handle("/dicom-web/", http.StripPrefix("/dicom-web",
 	requireToken("s3cret", dicomweb.NewServer(store, dicomweb.WithMaxStoreBytes(1<<30)))))
@@ -88,7 +89,7 @@ goroutines when its `Backend` is. Every response carries
 
 | Method and path | Service | Answers |
 |---|---|---|
-| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON, or [XML](#json-and-xml); 204 when nothing matches |
+| `GET /studies`, `/series`, `/instances` | QIDO-RS | DICOM JSON, or [XML](#json-and-xml); 200 and `[]` when nothing matches (PS3.18 10.6.3, CP-2473) |
 | `GET /studies/{study}/series`, `.../series/{series}/instances`, `/studies/{study}/instances` | QIDO-RS | the same, within a study or series |
 | `GET /studies/{study}[/series/{series}[/instances/{instance}]]` | WADO-RS | `multipart/related; type="application/dicom"` |
 | `GET` any of those with `/metadata` | WADO-RS | DICOM JSON or [XML](#json-and-xml), with a BulkDataURI for each value left out |
@@ -98,7 +99,7 @@ goroutines when its `Backend` is. Every response carries
 | `GET` an instance or its frames with `/rendered` or `/thumbnail` | WADO-RS | `image/jpeg` (default) or `image/png` |
 | `GET /studies/{study}/thumbnail`, `.../series/{series}/thumbnail` | WADO-RS | the first image's first frame |
 | `POST /studies`, `POST /studies/{study}` | STOW-RS | 200 all kept, 202 some, 409 none |
-| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 204 when nothing matches |
+| `GET /{npi-name}` | Non-Patient Instance search (PS3.18 12.6) | DICOM JSON or XML of the category's instances that match, each with its Retrieve URL; 200 and `[]` when nothing matches |
 | `GET /{npi-name}/{uid}` | Non-Patient Instance retrieve (12.4) | DICOM JSON (default), XML, or the file as `application/dicom`; 404 for an instance of another category |
 | `POST /{npi-name}`, `POST /{npi-name}/{uid}` | Non-Patient Instance store (12.5) | as STOW-RS; an instance of another category, or another UID, is refused |
 | `OPTIONS /`, `OPTIONS /{any resource}` | Retrieve Capabilities (PS3.18 8.9) | a WADL document (Annex H) of the resource and those under it, its methods, parameters and media types; `application/json` in Annex G's form when asked; Allow lists the resource's methods |
@@ -128,7 +129,7 @@ resources:
 | `.../bulkdata/7FE00010` | 200 `multipart/related; type="application/octet-stream"` |
 | `/studies/{study}/bulkdata` | 200 |
 | `DELETE /studies/{study}` | 405 with `Allow` |
-| `/studies?PatientName=Nobody` | 204 |
+| `/studies?PatientName=Nobody` | 200 `[]` |
 
 A refused request gets a status and a short reason in the body. The reason
 describes the request, never the archive's files.

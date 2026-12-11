@@ -132,13 +132,32 @@ func TestSearchForStudies(t *testing.T) {
 	}
 }
 
+// TestSearchWithNoMatchAnswers checks that the client reads both answers a
+// server gives when nothing matches as no results and no error: 200 with an
+// empty list (PS3.18 10.6.3 after CP-2473), and 204 from an older server.
+func TestSearchWithNoMatchAnswers(t *testing.T) {
+	for name, answer := range map[string]http.HandlerFunc{
+		"200 []": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/dicom+json")
+			_, _ = w.Write([]byte("[]"))
+		},
+		"204": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
+	} {
+		found, err := serve(t, answer).SearchForStudies(ctx(t), Query{})
+		if err != nil || len(found) != 0 {
+			t.Errorf("%s: %d results, %v; want none and no error", name, len(found), err)
+		}
+	}
+}
+
 // TestSearchPaths: each level is searched under whichever of its parents is
 // known, and across the whole server when none is.
 func TestSearchPaths(t *testing.T) {
 	var path string
 	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
-		// No match is 204 with no body, not an empty array (PS3.18 10.6.3).
+		// A server written before CP-2473 answers no match with 204 and no
+		// body; TestSearchWithNoMatchAnswers checks the 200 and [] of today.
 		w.WriteHeader(http.StatusNoContent)
 	})
 	for want, search := range map[string]func() ([]*dataset.Dataset, error){

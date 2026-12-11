@@ -163,10 +163,7 @@ func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backen
 	if page.limit > 0 && page.limit < len(matches) {
 		matches = matches[:page.limit]
 	}
-	if len(matches) == 0 {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
+	// No match is 200 with an empty list, as for QIDO-RS (PS3.18 10.6.3).
 	root := serviceRoot(r)
 	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) {
 		found := searchResult(matches[i])

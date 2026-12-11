@@ -65,6 +65,7 @@ func TestMeasureIndexCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	first := timeThousand(store, 0)
 	t.Logf("instances 1-1000: %v (%.2f ms each); index after: %d bytes", first, float64(first.Microseconds())/1000/1000, indexSize(dir))
 
@@ -94,6 +95,7 @@ func TestMeasureIndexCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	t.Logf("Open at %d instances: %v", store.Count(), time.Since(start))
 	last := timeThousand(store, 99000)
 	t.Logf("instances 99001-100000: %v (%.2f ms each); index after: %d bytes", last, float64(last.Microseconds())/1000/1000, indexSize(dir))

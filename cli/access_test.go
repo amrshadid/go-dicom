@@ -58,6 +58,7 @@ func TestAServerRefusesToStartOpen(t *testing.T) {
 // nothing that limits who may associate: each exits with an error naming
 // -allow-any, before it listens.
 func TestEveryServerCommandRefusesToStartOpen(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	worklist := t.TempDir()
 	for _, args := range [][]string{

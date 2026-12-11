@@ -29,7 +29,8 @@ are read as the form they say ("Shall be present if", "Required when",
 "Value 3 of Image Type (0008,0008)", "is set to", "is non-zero length",
 "contains Coded Entry Value"), and the form PS3.3 gives a control point
 ("Required for Control Point 0 of ... or if Gantry Angle changes during beam
-administration"). A condition on the attribute's own value is prose. A condition that matches a form only in part, that another sentence
+administration"). A condition's cross-references (the module, section or
+table it names) are written as the published text prints them. A condition on the attribute's own value is prose. A condition that matches a form only in part, that another sentence
 about presence qualifies, or whose attribute's name and tag disagree with the
 tables, is prose, kept as text for the checker to report as not checked. The
 numbers of each are printed on standard error. Enumerated Values and Defined
@@ -93,6 +94,105 @@ def label_of(e):
     """A section's number, from its id: sect_C.7.1.1 is C.7.1.1."""
     i = e.get(XID) or ""
     return i.split("_", 1)[1] if "_" in i else i
+
+
+# What a cross-reference to each kind of element reads as, by DocBook's
+# gentext for "select: label" ("Section C.7.6.1", "Table C.7-1").
+XREF_KIND = {"section": "Section", "table": "Table", "figure": "Figure",
+             "equation": "Equation", "chapter": "Chapter"}
+
+
+def link_text(kind, num, title, doc, style):
+    """What a cross-reference reads as in the published text, from its
+    target's kind ("section"), number ("C.7.6.1"), title, document ("PS3.4")
+    and xrefstyle. "select: title" is the title ("Required if the Display
+    Shutter Module is present"), "select: label" the kind and number
+    ("Section C.7.6.1"), "select: labelnumber" the number alone, "quotedtitle"
+    the title in quotes; "template:" spells it out with %n, %t and %o. A
+    title this generator does not have (a part other than PS3.3 and PS3.4) is
+    left out, and the label stands for it."""
+    if kind == "cid":
+        label = f"CID {num}"
+    elif kind == "chapter" and num.isalpha():
+        label = f"Annex {num}"
+    else:
+        label = f"{XREF_KIND.get(kind, 'Section')} {num}"
+    style = style or "select: label"
+    if style.startswith("template:"):
+        t = style[len("template:"):]
+        if not title:
+            t = t.replace(" “%t”", "").replace("%t", label)
+        return t.replace("%n", num).replace("%t", title).replace("%o", doc)
+    out = []
+    for word in style.lower().replace("select:", "").split():
+        if word == "label":
+            out.append(label)
+        elif word == "labelnumber":
+            out.append(label if kind == "cid" else num)
+        elif word in ("title", "name") and title:
+            out.append(title)
+        elif word == "quotedtitle" and title:
+            out.append(f"“{title}”")
+        elif word == "docname":
+            out.append(doc)
+    if not out:
+        out.append(label)
+    return " ".join(out)
+
+
+def title_of(e):
+    return text(e.find(D + ("caption" if e.tag == D + "table" else "title")))
+
+
+def xref_text(x):
+    """An xref, a reference within PS3.3, as the published text prints it.
+    The XML holds an empty element naming its target; dropping it, as text()
+    does, leaves "Required if the or is present.". A bibliography entry
+    reads as its abbreviation in brackets ("[ISO/IEC 13818-1]")."""
+    tgt = ids3.get(x.get("linkend") or "")
+    if tgt is None:
+        return ""
+    kind = tgt.tag[len(D):]
+    if kind == "biblioentry":
+        abbrev = text(tgt.find(D + "abbrev"))
+        return f"[{abbrev}]" if abbrev else ""
+    if kind not in XREF_KIND:
+        return ""
+    return link_text(kind, tgt.get("label") or label_of(tgt), title_of(tgt), "PS3.3", x.get("xrefstyle"))
+
+
+def olink_text(x):
+    """An empty olink, a reference into another part ("Annex L in PS3.16"),
+    as the published text prints it. Titles are known for PS3.4 only."""
+    doc, ptr = x.get("targetdoc") or "", x.get("targetptr") or ""
+    prefix, _, num = ptr.partition("_")
+    kind = {"sect": "section", "chapter": "chapter", "table": "table", "figure": "figure"}.get(prefix, "section")
+    if num.startswith("CID_"):
+        kind, num = "cid", num[len("CID_"):]
+    tgt = {"PS3.3": ids3, "PS3.4": ids4}.get(doc, {}).get(ptr)
+    title = title_of(tgt) if tgt is not None else ""
+    return link_text(kind, num, title, doc, x.get("xrefstyle"))
+
+
+def prose(e):
+    """text(), with each cross-reference written as the published text
+    prints it (xref_text, olink_text)."""
+    if e is None:
+        return ""
+    out = []
+
+    def walk(x):
+        if x.tag == D + "xref":
+            out.append(xref_text(x))
+        elif x.tag == D + "olink" and len(x) == 0 and not (x.text or "").strip():
+            out.append(olink_text(x))
+        else:
+            out.append(x.text or "")
+            for c in x:
+                walk(c)
+        out.append(x.tail or "")
+    walk(e)
+    return " ".join("".join(out).translate(INVISIBLE).split())
 
 
 def first_table(sec, caption_test):
@@ -159,7 +259,7 @@ for uid, name, target in sop_classes:
             msec, lambda c: "Attributes" in c or "Module" in c)
         if mtab is None:
             continue
-        u = text(usage)
+        u = prose(usage)
         modules.append((text(mod), mtab.get(XID), USAGE.get(u[:1], "UserOption"),
                         condition_text(u) if u[:1] == "C" else ""))
         wanted_tables.add(mtab.get(XID))
@@ -185,7 +285,7 @@ for uid, name, target in sop_classes:
         mtab = msec if msec.tag == D + "table" else first_table(msec, lambda c: "Attributes" in c)
         if mtab is None:
             continue
-        groups.append((text(tds[0]), mtab.get(XID), text(tds[2])))
+        groups.append((text(tds[0]), mtab.get(XID), prose(tds[2])))
         wanted_tables.add(mtab.get(XID))
     functional_groups[label] = (fgtab.get("label"), groups)
 
@@ -332,7 +432,7 @@ def own_paragraphs(cell):
                 break
             a = parent.get(a)
         if not skip:
-            out.append(text(p))
+            out.append(prose(p))
     return out
 
 
@@ -366,7 +466,7 @@ while pending:
                 # (0040,A040) is NUM") or in the description beside it. A
                 # description naming a context group is not a condition.
                 cond = ""
-                for said in (name[len("Include"):].strip(), text(tds[-1]) if len(tds) > 1 else ""):
+                for said in (name[len("Include"):].strip(), prose(tds[-1]) if len(tds) > 1 else ""):
                     if re.match(r"(Include )?(Required )?(only )?if\b", said, re.I):
                         cond = said
                         break
@@ -395,7 +495,7 @@ while pending:
         t = TYPE.match(text(tds[2]))
         if not m or not t:
             continue
-        desc = text(tds[3])
+        desc = prose(tds[3])
         lists = extended(tds[3], value_lists(tds[3]), False) if value_lists(tds[3]) else {}
         source = ""
         if not lists:

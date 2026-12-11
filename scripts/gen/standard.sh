@@ -103,12 +103,13 @@ python3 -I scripts/gen/charset-terms.py "$xml/part03.xml" >charset/gen_terms.go.
 python3 -I scripts/gen/waveform-iods.py "$xml/part03.xml" "$xml/part04.xml" >waveforms/gen_iods.go.new
 python3 -I scripts/gen/ps316-cids.py "$xml/part16.xml" >codes/gen_cids.go.new
 python3 -I scripts/gen/sr-relationships.py "$xml/part03.xml" "$xml/part04.xml" "$xml/part06.xml" >sr/gen_relationships.go.new
+python3 -I scripts/gen/directory-records.py "$xml/part03.xml" "$xml/part04.xml" >fileset/gen_record_types.go.new
 for f in validate/tables.go anonymize/ps315_table.go anonymize/ps315_content_table.go anonymize/safe_private_table.go \
-	tag/gen_private_dictionary.go charset/gen_terms.go waveforms/gen_iods.go codes/gen_cids.go sr/gen_relationships.go; do
+	tag/gen_private_dictionary.go charset/gen_terms.go waveforms/gen_iods.go codes/gen_cids.go sr/gen_relationships.go fileset/gen_record_types.go; do
 	mv "$f.new" "$f"
 done
 gofmt -w tag/gen_dictionary.go tag/gen_private_dictionary.go uid/gen_registry.go \
 	validate/tables.go anonymize/ps315_table.go anonymize/ps315_content_table.go anonymize/safe_private_table.go charset/gen_terms.go waveforms/gen_iods.go \
-	codes/gen_cids.go sr/gen_relationships.go
+	codes/gen_cids.go sr/gen_relationships.go fileset/gen_record_types.go
 rm -rf "$src"
 echo "generated from DICOM $edition and pydicom $pydicom" >&2

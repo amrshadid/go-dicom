@@ -97,6 +97,7 @@ store, err := dcmstore.Open(dir)
 if err != nil {
 	return err
 }
+defer store.Close()
 handler := dcmstore.NewHandler(store)
 handler.OnStored = func(ctx context.Context, inst *dcmstore.Instance) error {
 	log.Printf("stored %s at %s", inst.SOPInstanceUID, inst.Path)
@@ -231,6 +232,10 @@ sends the stored bytes instead, byte for byte:
 - **Without `RetrievePlan.Transcode`** an instance goes out only on a context
   of its own syntax, or fails with `ErrRetrieveNoContext`. With it, it is
   re-encoded into a syntax the peer accepted, read whole into memory first.
+  The item's `Request.MaxBytes` bounds that: an instance whose stored bytes,
+  or whose pixels decoded, are past it fails its sub-operation alone
+  (`ErrStoreStreamTooLarge`), and a C-MOVE or C-GET goes on with the rest
+  and ends with B000 and the counts.
 
 The SCP uses these in place of the streaming and slice interfaces when a
 handler implements them. `dcmstore.Handler` does.

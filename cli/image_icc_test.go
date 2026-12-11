@@ -141,6 +141,7 @@ func TestConvertCarriesTheICCProfile(t *testing.T) {
 // for RGB because it is not an *image.Gray dropped the gray profile and
 // embedded the RGB one in a gray PNG.
 func TestConvertCarriesTheICCProfileThroughBands(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(path string, profile []byte) {
 		ds := dataset.NewDataset()

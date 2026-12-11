@@ -206,7 +206,10 @@ func StartServerTLS(ctx context.Context, config SCPConfig, handler Handler, tlsC
 	return s, nil
 }
 
-// Stop gracefully stops the server.
+// Stop stops the server at once: it cancels the context every association
+// is served with, so an operation in progress is cut where it stands, closes
+// the listener, and waits for the connections to end. Shutdown lets the work
+// in progress finish first.
 func (s *Server) Stop() {
 	s.cancel()
 	s.scp.Close()

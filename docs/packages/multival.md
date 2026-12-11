@@ -5,6 +5,13 @@ multi-valued attribute (VM > 1) such as `ORIGINAL\PRIMARY\AXIAL`.
 
 `import "github.com/amrshadid/go-dicom/multival"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/multival)
 
+> [!WARNING]
+> **Legacy.** This package is deprecated: nothing else in the module uses
+> it, and new code should not. Split `Dataset.GetStringByKeyword` on `\`, or
+> use `values.MultiString`, `MultiStringInt`, `MultiStringFloat` and
+> `DecodeNumbers` ([values](values.md)). It stays so that programs using it
+> still build.
+
 ## When to use it
 
 When you want a backslash-separated value as a list that keeps coercing what

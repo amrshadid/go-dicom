@@ -495,9 +495,11 @@ do not wait their turn.
   `*WithSOPClass` calls give the status and the counts when the warning
   matters. Before 1.13 `Store` and `Move` returned a `*DIMSEError` for these,
   and `StoreStream` returned a nil error for every status.
-- **`getscu` proposes no role selection.** It associates with the default
-  contexts; an archive that holds to PS3.7 D.3.3.4 may then send nothing.
-  The Go code above proposes it.
+- **A C-GET receives only the classes it proposed.** Propose each storage
+  class with the SCP role (PS3.7 D.3.3.4), as the Go code above does.
+  `getscu` asks the archive's C-FIND which classes the request holds, or
+  proposes the registry's, over several associations when they do not fit
+  in one ([getscu, Any storage class](../cli/getscu.md#any-storage-class)).
 - **A canceled operation is still an error.** It did not deliver what was
   asked; `IsCanceled` tells it apart.
 - [CONFORMANCE.md §2.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#21-sop-classes-supported-as-scu)
