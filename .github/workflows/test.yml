@@ -969,6 +969,17 @@ jobs:
       - name: Fetch the MPEG-2 conformance bitstreams
         run: bash scripts/tools/fetch-mpeg2-conformance.sh "$HOME/.tools/mpeg2-conformance"
 
+      # The H.265.1 conformance bitstreams of version 1, 123 MB of zips,
+      # cached the same way by the hash of their pinned list.
+      - name: Cache the H.265.1 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/hevc-conformance
+          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_streams_test.go') }}
+
+      - name: Fetch the H.265.1 conformance bitstreams
+        run: bash scripts/tools/fetch-hevc-conformance.sh "$HOME/.tools/hevc-conformance"
+
       # video's scan test reads six of the H.264.1 streams unpacked, each in
       # a directory of its zip's name; the list is read from the test.
       - name: Unpack the streams the scan test reads
@@ -982,20 +993,24 @@ jobs:
             done
           ls "$dst"
 
-      # Every intra picture of the 170 H.264.1 streams and of the MPEG-2
-      # streams against the reference decoders' output, and every frame of
-      # the generated streams against ffmpeg's.
+      # Every intra picture of the 170 H.264.1 streams, of the 147 H.265.1
+      # streams and of the MPEG-2 streams against the reference decoders'
+      # output, and every frame of the generated streams against ffmpeg's.
       - name: Compare the video decoders
         run: |
           export GODICOM_H264_CONFORMANCE="$HOME/.tools/h264-conformance"
+          export GODICOM_HEVC_CONFORMANCE="$HOME/.tools/hevc-conformance"
           export GODICOM_MPEG2_CONFORMANCE="$HOME/.tools/mpeg2-conformance"
           export GODICOM_VIDEO_CONFORMANCE="$HOME/.tools/video-conformance"
           set -o pipefail
-          go test -count=1 -timeout 30m -v ./internal/h264 ./internal/mpeg2 ./internal/video ./video 2>&1 |
+          go test -count=1 -timeout 30m -v ./internal/h264 ./internal/hevc ./internal/mpeg2 ./internal/video ./video 2>&1 |
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
-          go test -count=1 -v -run 'Video|MPEG2' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
-          # The suites must have run, not skipped.
+          go test -count=1 -v -run 'Video|MPEG2|HEVC' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
+          # The suites must have run, not skipped: every H.264.1 stream, and
+          # every H.265.1 stream but TSUNEQBD_A_MAIN10_Technicolor_2, whose
+          # unequal luma and chroma bit depths nothing here can check.
           grep -q "170 streams: " video.log
+          grep -q "146 streams: .*; 0 streams refused" video.log
 
   ci-passed:
     name: CI Passed
