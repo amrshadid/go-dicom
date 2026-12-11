@@ -80,8 +80,9 @@ func (e *VOICountError) Error() string {
 // when it is given none (unless RenderOptions.PreferWindow is set). An image
 // with neither gives an empty list and no error.
 //
-// A window whose values are not numbers, or whose width is below 1, cannot be
-// rendered and is left out: every listed window has a Window. Index stays the
+// A window whose values are not numbers, or whose width its VOI LUT Function
+// does not allow (below 1 for LINEAR, PS3.3 C.11.2.1.2.1; 0 or below for
+// LINEAR_EXACT and SIGMOID, C.11.2.1.3), cannot be rendered and is left out: every listed window has a Window. Index stays the
 // window's place in the data set, so the windows listed can skip an index.
 // When window 0 is the one left out of an image with no table, RenderFrame
 // applies no window by default and the first choice is not what it renders. A
@@ -116,7 +117,8 @@ func (ds *Dataset) VOIChoices(frame int) ([]VOIChoice, error) {
 // WindowingParameters is the first window frame 0 of the data set gives, its
 // values as written, with its VOI LUT Function: the window VOIChoices lists
 // first. The second result is false when the data set gives no usable window:
-// none, values that are not numbers, or a width below 1 (PS3.3 C.11.2.1.2).
+// none, values that are not numbers, or a width its VOI LUT Function does not
+// allow (PS3.3 C.11.2.1.2.1, C.11.2.1.3).
 //
 // GetWindowingParameters gives the same window rounded to whole numbers and
 // read from the data set itself only, and Center 40, Width 400 where this

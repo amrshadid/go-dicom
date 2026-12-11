@@ -274,12 +274,21 @@ overlay plane (60xx,3000) in a file is not in the rendered picture.
 
 - **8 bits out.** Rendering is for display. For measurements use the samples
   ([Pixel data](pixel-data.md#read-the-samples)).
-- **Refused:** 64-bit samples, a Presentation LUT Shape other than IDENTITY or
-  INVERSE, an ICC profile of lookup tables when `ColorSpace` is set, and any
-  frame the library cannot decode (`ErrUndecodedSyntax`).
+- **Refused:** 64-bit integer samples, a Presentation LUT Shape other than
+  IDENTITY or INVERSE, an ICC profile of lookup tables when `ColorSpace` is
+  set, and any frame the library cannot decode (`ErrUndecodedSyntax`).
 - **Without a window the range is the data's**, found across all frames. Two
-  series rendered that way are not on the same scale; use `Window` or
-  `StoredRange`.
+  series rendered that way are not on the same scale; use `Window`,
+  `StoredRange`, or `Range` with a range of your own.
+- **Floating point pixels** (Float and Double Float Pixel Data, a
+  Parametric Map's) are drawn. With no window their range is the one their
+  Real World Value Mapping declares when every frame has the same single
+  item, else their values'; NaN, infinities and the image's padding values
+  count for no range and are drawn at `NotANumber` (black by default).
+  `StoredRange` does not apply: floats have no stored range. Drawing one
+  frame at a time (a server does), give `Range` the image's `ValueRange`.
+- **A fractional window width** is allowed for `LINEAR_EXACT` and `SIGMOID`
+  (PS3.3 C.11.2.1.3); `LINEAR` keeps its width of at least 1.
 - **`ApplyWindowing` is not `RenderFrame`.** It reads samples as unsigned and
   applies no rescale.
 - **Overlays and burned-in text.** Overlay planes are not drawn; burned-in text

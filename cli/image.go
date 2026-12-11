@@ -21,7 +21,6 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/iccembed"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 // imageOptions are what convert takes for --format png and jpeg.
@@ -81,16 +80,16 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 // and a reader of its frames by position. It returns a nil reader for a
 // file whose frames are not read that way, which is then read whole: one that
 // names no transfer syntax, or one with no decoder here, whose refusal is
-// the whole read's; Float or Double Float Pixel Data, which is not
-// rendered; and one whose structure does not read, so that the error is
-// the one the whole read gives.
+// the whole read's, and one whose structure does not read, so that the
+// error is the one the whole read gives. Float and Double Float Pixel Data
+// are read by frame as Pixel Data is.
 func openFramesInFile(f *os.File) (*dataset.Dataset, *filereader.FrameReader) {
 	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: math.MaxUint32})
 	if err != nil {
 		return nil, nil
 	}
-	if pixels := df.PixelDataElement(); pixels == nil || pixels.Tag != tag.New(0x7FE0, 0x0010) {
+	if df.PixelDataElement() == nil {
 		return nil, nil
 	}
 	ds := df.GetDataset()

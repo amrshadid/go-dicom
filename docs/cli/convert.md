@@ -37,7 +37,10 @@ Wrote ct.png
 units for CT). Without it the file's own window is used, or the full range of
 the data when there is none. The picture is what a viewer shows: lookup
 tables or rescale and window applied, MONOCHROME1 inverted, color converted
-to RGB, at 8 bits.
+to RGB, at 8 bits. A Parametric Map or any image of Float or Double Float
+Pixel Data is drawn too: without a window over the range its Real World
+Value Mapping declares, or else over its values, with NaN, infinities and
+padding values black.
 
 ### One of the file's own windows
 

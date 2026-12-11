@@ -506,7 +506,24 @@
 //
 // Returns decompressed pixel array (may return [][][]uint16 or [][][]uint8).
 // The type follows Bits Allocated, not Pixel Representation, so a signed image
-// arrives in an unsigned type.
+// arrives in an unsigned type. Float Pixel Data and Double Float Pixel Data
+// arrive as [][][]float32 and [][][]float64, NaN and the infinities as stored.
+//
+// ### Floating point pixels and real world values
+//
+//	func (ds *Dataset) StoredValues(f int) ([]float64, error)
+//	func (ds *Dataset) RealWorldValues(f, item int) ([]float64, error)
+//	func (ds *Dataset) ValueRange(ctx context.Context, frames FrameReader) (low, high float64, err error)
+//
+// StoredValues is a frame's stored values as numbers, integers with Bits
+// Stored and their sign, floats as they are; RealWorldValues maps them by
+// one of the frame's Real World Value Mapping items (PS3.3 C.7.6.16.2.11),
+// for integer and floating point images alike. RenderFrame draws Float and
+// Double Float Pixel Data (PS3.3 C.7.6.24, C.7.6.25): with no window, over
+// the range a single Real World Value Mapping declares, else over the range
+// of the values, NaN, the infinities and padding values left out and drawn
+// at RenderOptions.NotANumber. ValueRange is that range, for drawing an
+// image a frame at a time over one scale (RenderOptions.Range).
 //
 // ### PixelArrayInterpreted
 //
