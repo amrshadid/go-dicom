@@ -13,7 +13,7 @@ import (
 )
 
 // The Modality Performed Procedure Step Service (PS3.18 15), over a
-// network.MPPSHandler: the state machine an MPPS SCP enforces over DIMSE
+// service.MPPSService: the state machine an MPPS SCP enforces over DIMSE
 // (PS3.4 F.7.2) answers over HTTP too, from the same store.
 //
 //	POST /modality-performed-procedure-steps/{mppsUID}          Create (15.4)
@@ -22,14 +22,30 @@ import (
 //
 // Notifications are not part of the service (15.1).
 
-// WithPerformedProcedureSteps has a Server answer the Modality Performed
-// Procedure Step Service (PS3.18 15) at /modality-performed-procedure-steps
-// from handler, and list it in its Retrieve Capabilities answer. A step
-// created or updated over HTTP is the one an N-SET over DIMSE then finds.
-func WithPerformedProcedureSteps(handler *network.MPPSHandler) ServerOption {
+// WithPerformedProcedureStepService has a Server answer the Modality
+// Performed Procedure Step Service (PS3.18 15) at
+// /modality-performed-procedure-steps from svc, and list it in its Retrieve
+// Capabilities answer. Given the service a network.MPPSHandler answers with
+// (its Service, or PerformedProcedureSteps), a step created or updated over
+// HTTP is the one an N-SET over DIMSE then finds.
+func WithPerformedProcedureStepService(svc *service.MPPSService) ServerOption {
 	return func(server *Server) {
-		server.mpps = handler
+		server.mpps = svc
 	}
+}
+
+// WithPerformedProcedureSteps is WithPerformedProcedureStepService with the
+// service handler answers with.
+//
+// Deprecated: use WithPerformedProcedureStepService(handler.PerformedProcedureSteps()),
+// or share one service.MPPSService between the handler (its Service field)
+// and the server. The service has no transport, so a server built on it
+// does not need package network.
+func WithPerformedProcedureSteps(handler *network.MPPSHandler) ServerOption {
+	if handler == nil {
+		return WithPerformedProcedureStepService(nil)
+	}
+	return WithPerformedProcedureStepService(handler.PerformedProcedureSteps())
 }
 
 // mppsSegment is the resource of the service (Table 15.1.1-1).
@@ -131,23 +147,14 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 	}
 	ds.Remove(tagSOPInstanceUID)
 
-	var status uint16
+	var out service.MPPSOutcome
 	var err error
 	if update {
-		var rsp *network.NSetResponse
-		rsp, err = s.mpps.HandleNSet(r.Context(), &network.NSetRequest{
-			RequestedSOPClass: service.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: ds})
-		if rsp != nil {
-			status = rsp.Status
-		}
+		out, err = s.mpps.Set(r.Context(), service.ModalityPerformedProcedureStepUID, uid, ds)
 	} else {
-		var rsp *network.NCreateResponse
-		rsp, err = s.mpps.HandleNCreate(r.Context(), &network.NCreateRequest{
-			AffectedSOPClass: service.ModalityPerformedProcedureStepUID, AffectedSOPInstance: uid, DataSet: ds})
-		if rsp != nil {
-			status = rsp.Status
-		}
+		out, err = s.mpps.Create(r.Context(), service.ModalityPerformedProcedureStepUID, uid, ds)
 	}
+	status := out.Status
 	code, message := mppsOutcome(update, status, err)
 	if code >= 300 {
 		if message == "" {
@@ -214,7 +221,7 @@ func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
-	step, found, err := s.mpps.FindMPPS(r.Context(), uid)
+	step, found, err := s.mpps.Find(r.Context(), uid)
 	if err != nil {
 		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the step could not be read"))
 		return
