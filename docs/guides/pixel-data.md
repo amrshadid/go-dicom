@@ -350,8 +350,7 @@ reason matches either.
   that decode; it is never decoded wrongly. Redacting a video's pixels is
   refused for every coding.
 - **Some JPEG XL features** are not decoded: chroma subsampling in a
-  Modular frame, a gray XYB image with a white point other than D65, and an
-  ICC profile built on lookup tables. A frame of floating point samples is
+  Modular frame and an ICC profile built on lookup tables. A frame of floating point samples is
   refused too, as Pixel Data holds integers (PS3.5 8.1.1);
   `compress/jpegxl.DecodeFloat` decodes it. The error is
   `ErrUndecodedSyntax` and names the feature. An animated JPEG XL frame

@@ -86,12 +86,6 @@ func newColorOut(hd *header) (*colorOut, error) {
 	if !ok {
 		return nil, unsupported("XYB image with white point %d", hd.whitePoint)
 	}
-	if hd.colorSpace == csGrey && hd.whitePoint != wpD65 {
-		// libjxl's gray output under another white is not the luminance
-		// of the decoded light (a D50 gray from cjxl decodes 127 as 55),
-		// and what it does is not reproduced here.
-		return nil, unsupported("XYB gray image with a white point other than D65")
-	}
 	prims := [3][2]float64{{0.639998686, 0.330010138}, {0.300003784, 0.600003357}, {0.150002046, 0.059997204}}
 	if hd.colorSpace == csRGB {
 		if prims, ok = primariesOf(hd); !ok {

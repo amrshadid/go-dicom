@@ -111,8 +111,7 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
 
 > [!NOTE]
 > Not decoded, and refused with an `*UnsupportedError`: chroma
-> subsampling in a Modular frame, a gray XYB image with a white point other
-> than D65, and an ICC profile built on lookup tables. Through the data set
+> subsampling in a Modular frame and an ICC profile built on lookup tables. Through the data set
 > these, and floating point samples (which Pixel Data cannot hold), are
 > `dataset.ErrUndecodedSyntax`.
 

@@ -66,9 +66,8 @@
 //
 // # What is not
 //
-// Chroma subsampling in a Modular frame, a gray XYB image with a white point
-// other than D65, and an ICC profile built on lookup tables are refused
-// with an *UnsupportedError rather than decoded wrongly.
+// Chroma subsampling in a Modular frame and an ICC profile built on lookup
+// tables are refused with an *UnsupportedError rather than decoded wrongly.
 //
 // # Hostile input
 //

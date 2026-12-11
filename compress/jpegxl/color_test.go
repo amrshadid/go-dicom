@@ -38,8 +38,9 @@ var colorCases = []colorCase{
 	{name: "rgb_prophoto", space: "ProPhoto"},
 	{name: "rgb_icc_romm", icc: icc.ROMMRGB, djxlSpace: "ProPhoto"},
 	// cjxl codes a gray profile with a D50 white as an enumerated gray of
-	// that white, which libjxl decodes in a way not reproduced here.
-	{name: "gray_d50", gray: true, icc: icc.DisplayP3, refused: true},
+	// that white. djxl 0.13 writes its luminance unencoded, linear, unless
+	// asked for the encoding by name; the standard has it encoded.
+	{name: "gray_d50", gray: true, icc: icc.DisplayP3, djxlSpace: "Gra_D50_Rel_SRG"},
 }
 
 // colorSource writes a smooth 64 x 48 picture as a PPM or PGM.

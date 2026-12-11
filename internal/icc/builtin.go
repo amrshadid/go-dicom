@@ -156,6 +156,14 @@ func XYZD50(primaries [3][2]float64, white [2]float64) [3][3]float64 {
 	return m
 }
 
+// XYZUnder is XYZ adapted by the Bradford transform to the white to (CIE
+// xy): the light of linear RGB of the primaries as seen under that white.
+// Its middle row is each primary's luminance there.
+func XYZUnder(primaries [3][2]float64, white, to [2]float64) [3][3]float64 {
+	_, target := primariesXYZ(primaries, to)
+	return mul3(inv3(adaptation(target)), XYZD50(primaries, white))
+}
+
 // Between returns the matrix that takes linear RGB of the space whose D50
 // colorant matrix is src into linear RGB of the one whose matrix is dst,
 // through XYZ, as a matrix profile to matrix profile transform does.
