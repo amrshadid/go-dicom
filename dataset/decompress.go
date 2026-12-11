@@ -7,6 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -118,6 +119,12 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 		} else if info.PhotometricInterpretation == "YBR_FULL_422" {
 			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_FULL"))
 		}
+	case "YBR_PARTIAL_420":
+		// Only a video is YBR_PARTIAL_420, and its frames are decoded to
+		// RGB (DecodeVideo).
+		if toRGB {
+			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB "))
+		}
 	case "YBR_RCT", "YBR_ICT", "XYB":
 		// XYB is JPEG XL's (PS3.5 8.2.15); its decoder hands back RGB, as
 		// JPEG 2000's undoes the RCT and ICT.
@@ -134,8 +141,12 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 // A JPEG XL Lossless frame (.110), as this module's encoder writes one,
 // carries no such transform: its three samples come back as they were coded,
 // YCbCr when the data set says so.
+//
+// A video's decoder (DecodeVideo) hands back RGB too, for the
+// YBR_PARTIAL_420 its data set says: the data set says RGB once
+// decompressed, as PS3.5 8.2.7's note has it for a video's frames.
 func decodesToRGB(syntax string) bool {
-	return syntax == compress.JPEGXLJPEGRecompression
+	return syntax == compress.JPEGXLJPEGRecompression || video.IsSyntax(syntax)
 }
 
 // DecodeFrame decodes one compressed frame of this image into its samples:

@@ -1,0 +1,296 @@
+package dataset_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"image"
+	"math"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
+	"github.com/amrshadid/go-dicom/internal/testvideo"
+	"github.com/amrshadid/go-dicom/tag"
+)
+
+// videoFrameBytes is the size of a decoded frame of the test streams:
+// 64x48, RGB, 8 bits.
+const videoFrameBytes = 64 * 48 * 3
+
+// mpeg2Instance is a video instance holding an MPEG-2 test stream.
+func mpeg2Instance(t *testing.T, name string) *dataset.Dataset {
+	t.Helper()
+	return testvideo.Instance(t, "1.2.3.4", testvideo.MPEG2MPML, testvideo.Stream(t, name), 3)
+}
+
+// TestDecodedPixelDataOfMPEG2: every frame of both MPEG-2 test streams
+// decodes, the frames are the ones DecodeVideo gives, and each equals what
+// ffmpeg decodes, converted to RGB by PS3.3 C.7.6.3.1.2's YBR_PARTIAL
+// equations, within one level.
+func TestDecodedPixelDataOfMPEG2(t *testing.T) {
+	for _, name := range []string{"mpeg2.ts", "mpeg2.mpg"} {
+		t.Run(name, func(t *testing.T) {
+			ds := mpeg2Instance(t, name)
+			px, err := ds.DecodedPixelData()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(px) != 6*videoFrameBytes {
+				t.Fatalf("%d bytes, want %d", len(px), 6*videoFrameBytes)
+			}
+			var frames [][]byte
+			err = ds.DecodeVideo(nil, 0, func(i int, samples []byte) error {
+				frames = append(frames, append([]byte(nil), samples...))
+				return nil
+			})
+			if err != nil || len(frames) != 6 {
+				t.Fatalf("DecodeVideo: %d frames, %v", len(frames), err)
+			}
+			if !bytes.Equal(bytes.Join(frames, nil), px) {
+				t.Fatal("DecodeVideo and DecodedPixelData differ")
+			}
+			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
+			if len(want) != len(frames) {
+				t.Fatalf("ffmpeg gives %d frames, we %d", len(want), len(frames))
+			}
+			for i := range frames {
+				if d := maxLevelDiff(frames[i], want[i]); d > 1 {
+					t.Errorf("frame %d differs from ffmpeg's by %d levels", i, d)
+				}
+			}
+		})
+	}
+}
+
+// ffmpegRGB decodes a stream with ffmpeg into its 4:2:0 planes, with the
+// IDCT this module's decoder has, and converts each frame to RGB in
+// floating point by the inverse of PS3.3 C.7.6.3.1.2's YBR_PARTIAL
+// equations, the chroma repeated over the pixels it covers (the test
+// streams are progressive).
+func ffmpegRGB(t *testing.T, path string, w, h int) [][]byte {
+	t.Helper()
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	out, err := exec.Command(ffmpeg, "-v", "error", "-cpuflags", "0", "-idct", "simple", "-i", path,
+		"-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-").Output()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v", err)
+	}
+	size := w*h + 2*(w/2)*(h/2)
+	var frames [][]byte
+	for len(out) >= size {
+		y, cb, cr := out[:w*h], out[w*h:w*h+w*h/4], out[w*h+w*h/4:size]
+		rgb := make([]byte, w*h*3)
+		for row := 0; row < h; row++ {
+			for x := 0; x < w; x++ {
+				l := 255.0 / 219 * (float64(y[row*w+x]) - 16)
+				c := (row/2)*(w/2) + x/2
+				u, v := float64(cb[c])-128, float64(cr[c])-128
+				// PS3.3: Y = .2568R + .5041G + .0979B + 16,
+				// Cb = -.1482R - .2910G + .4392B + 128,
+				// Cr = .4392R - .3678G - .0714B + 128, inverted.
+				r := l + 1.596027*v
+				g := l - 0.391762*u - 0.812968*v
+				b := l + 2.017232*u
+				o := (row*w + x) * 3
+				rgb[o], rgb[o+1], rgb[o+2] = level(r), level(g), level(b)
+			}
+		}
+		frames = append(frames, rgb)
+		out = out[size:]
+	}
+	return frames
+}
+
+func level(v float64) byte {
+	return byte(math.Round(math.Min(255, math.Max(0, v))))
+}
+
+func maxLevelDiff(a, b []byte) int {
+	if len(a) != len(b) {
+		return 256
+	}
+	most := 0
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		most = max(most, d, -d)
+	}
+	return most
+}
+
+// TestDecompressInPlaceOfMPEG2: the data set says RGB, Explicit VR Little
+// Endian, once its video is decoded (PS3.5 8.2.7, note).
+func TestDecompressInPlaceOfMPEG2(t *testing.T) {
+	ds := mpeg2Instance(t, "mpeg2.ts")
+	want, err := ds.DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.DecompressInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.TransferSyntaxUID() != compress.ExplicitVRLittleEndian || info.PhotometricInterpretation != "RGB" ||
+		info.PlanarConfiguration != 0 || info.NumberOfFrames != 6 {
+		t.Fatalf("decompressed: %s, %+v", ds.TransferSyntaxUID(), info)
+	}
+	got, err := ds.RawPixelData()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("Pixel Data is not the decoded frames (%v)", err)
+	}
+}
+
+// TestRenderFrameOfMPEG2: a rendered frame is the frame's RGB samples.
+func TestRenderFrameOfMPEG2(t *testing.T) {
+	ds := mpeg2Instance(t, "mpeg2.mpg")
+	px, err := ds.DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []int{0, 5} {
+		img, err := ds.RenderFrame(f, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := px[f*videoFrameBytes:]
+		for y := 0; y < 48; y++ {
+			for x := 0; x < 64; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				o := (y*64 + x) * 3
+				if byte(r>>8) != frame[o] || byte(g>>8) != frame[o+1] || byte(b>>8) != frame[o+2] {
+					t.Fatalf("frame %d pixel %d,%d: %v, want %v", f, x, y, img.At(x, y), frame[o:o+3])
+				}
+			}
+		}
+		if img.Bounds() != image.Rect(0, 0, 64, 48) {
+			t.Fatalf("bounds %v", img.Bounds())
+		}
+	}
+}
+
+// TestDecodeVideoMonochrome: a MONOCHROME2 video decodes to its luma.
+func TestDecodeVideoMonochrome(t *testing.T) {
+	ds := mpeg2Instance(t, "mpeg2.ts")
+	setUS(t, ds, tag.New(0x0028, 0x0002), 1)
+	setCS(t, ds, tag.New(0x0028, 0x0004), "MONOCHROME2")
+	px, err := ds.DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(px) != 6*64*48 {
+		t.Fatalf("%d bytes", len(px))
+	}
+}
+
+// TestDecodeVideoRefusals: a data set that does not describe its stream
+// is refused, and so is a syntax with no decoder, as ErrUndecodedSyntax.
+func TestDecodeVideoRefusals(t *testing.T) {
+	ds := mpeg2Instance(t, "mpeg2.ts")
+	setIS(t, ds, tag.New(0x0028, 0x0008), "7")
+	if _, err := ds.DecodedPixelData(); err == nil || !strings.Contains(err.Error(), "6 frames and Number of Frames is 7") {
+		t.Errorf("seven frames said, six held: %v", err)
+	}
+	ds = mpeg2Instance(t, "mpeg2.ts")
+	setIS(t, ds, tag.New(0x0028, 0x0008), "5")
+	if _, err := ds.DecodedPixelData(); err == nil || !strings.Contains(err.Error(), "more frames") {
+		t.Errorf("five frames said, six held: %v", err)
+	}
+	ds = mpeg2Instance(t, "mpeg2.ts")
+	setUS(t, ds, tag.New(0x0028, 0x0010), 32)
+	if _, err := ds.DecodedPixelData(); err == nil || !strings.Contains(err.Error(), "64x48") {
+		t.Errorf("32 rows said, 48 held: %v", err)
+	}
+	avc := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
+	if _, err := avc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+		t.Errorf("H.264 with no decoder: %v", err)
+	}
+	if err := dataset.NewDataset().DecodeVideo(nil, 0, nil); !errors.Is(err, dataset.ErrNotVideo) {
+		t.Errorf("no video: %v", err)
+	}
+}
+
+// TestDecodeVideoStops: an error from use stops the decode and comes back
+// as it is, and a done context stops it with the context's error.
+func TestDecodeVideoStops(t *testing.T) {
+	ds := mpeg2Instance(t, "mpeg2.ts")
+	stop := errors.New("enough")
+	n := 0
+	err := ds.DecodeVideo(nil, 0, func(int, []byte) error {
+		n++
+		if n == 2 {
+			return stop
+		}
+		return nil
+	})
+	if err != stop || n != 2 {
+		t.Fatalf("%d frames, %v", n, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ds.DecodedPixelDataContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a done context: %v", err)
+	}
+}
+
+// TestRegisteredVideoDecoder: a decoder registered for a syntax is the one
+// the pixel path uses.
+func TestRegisteredVideoDecoder(t *testing.T) {
+	t.Cleanup(func() { _ = compress.RegisterVideoDecoder(testvideo.MPEG4HP41, nil) })
+	if err := compress.RegisterVideoDecoder(testvideo.MPEG4HP41, grayVideo{}); err != nil {
+		t.Fatal(err)
+	}
+	avc := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
+	px, err := avc.DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(px) != 6*videoFrameBytes || px[0] != 7 || px[len(px)-1] != 7 {
+		t.Fatalf("%d bytes, first %d", len(px), px[0])
+	}
+}
+
+// grayVideo is a decoder of six frames of 64x48 whose samples are all 7.
+type grayVideo struct{}
+
+func (grayVideo) DecodeVideo(ctx context.Context, s compress.VideoStream, use func(compress.VideoFrame) error) error {
+	frame := bytes.Repeat([]byte{7}, videoFrameBytes)
+	for i := 0; i < 6; i++ {
+		if err := use(compress.VideoFrame{Index: i, Width: 64, Height: 48, Samples: frame,
+			SamplesPerPixel: 3, BitsStored: 8}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func setUS(t *testing.T, ds *dataset.Dataset, tg tag.Tag, v uint16) {
+	t.Helper()
+	ds.Remove(tg)
+	if err := ds.Add(dataelem.NewDataElement(tg, dataelem.US, v)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setCS(t *testing.T, ds *dataset.Dataset, tg tag.Tag, v string) {
+	t.Helper()
+	ds.Remove(tg)
+	if err := ds.Add(dataelem.NewDataElement(tg, dataelem.CS, v)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setIS(t *testing.T, ds *dataset.Dataset, tg tag.Tag, v string) {
+	t.Helper()
+	ds.Remove(tg)
+	if err := ds.Add(dataelem.NewDataElement(tg, dataelem.IS, v)); err != nil {
+		t.Fatal(err)
+	}
+}

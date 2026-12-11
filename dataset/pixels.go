@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"math"
 	"strconv"
 	"strings"
@@ -773,6 +774,9 @@ func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *Pixel
 		return normalizeNativePixelBytes(pixelBytes, info), nil
 	}
 	if compression == "" {
+		if video.IsSyntax(ds.TransferSyntaxUID()) {
+			return ds.decodedVideo(ctx, info)
+		}
 		return nil, ds.undecodedSyntax()
 	}
 
