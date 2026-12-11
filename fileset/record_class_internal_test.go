@@ -1,0 +1,117 @@
+package fileset
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/uid"
+)
+
+// TestRecordTypeBySOPClass: each record type of PS3.3 F.5 takes the SOP
+// Classes of its IODs, as each F.5 section says ("This Directory Record shall
+// be used to reference ..."); a retired class takes the type of its kind, and
+// a class outside the DICOM root is PRIVATE (F.6).
+func TestRecordTypeBySOPClass(t *testing.T) {
+	for class, want := range map[string]string{
+		"1.2.840.10008.5.1.4.1.1.2":         RecordImage,
+		"1.2.840.10008.5.1.4.1.1.66.4":      RecordImage, // Segmentation: an image IOD
+		"1.2.840.10008.5.1.4.1.1.4.2":       RecordSpectroscopy,
+		"1.2.840.10008.5.1.4.1.1.9.1.1":     RecordWaveform,
+		"1.2.840.10008.5.1.4.1.1.9.100.1":   RecordWFPresentation,
+		"1.2.840.10008.5.1.4.1.1.11.1":      RecordPresentation,
+		"1.2.840.10008.5.1.4.1.1.11.9":      RecordPresentation, // volumetric
+		"1.2.840.10008.5.1.4.1.1.131":       RecordPresentation, // Basic Structured Display
+		"1.2.840.10008.5.1.4.1.1.88.33":     RecordSRDocument,
+		"1.2.840.10008.5.1.4.1.1.78.6":      RecordSRDocument, // Spectacle Prescription Report, A.35.9
+		"1.2.840.10008.5.1.4.1.1.79.1":      RecordSRDocument, // Macular Grid, A.35.11
+		"1.2.840.10008.5.1.4.1.1.88.59":     RecordKeyObjectDoc,
+		"1.2.840.10008.5.1.4.1.1.104.1":     RecordEncapDoc,
+		"1.2.840.10008.5.1.4.1.1.66":        RecordRawData,
+		"1.2.840.10008.5.1.4.1.1.66.3":      RecordRegistration,
+		"1.2.840.10008.5.1.4.1.1.66.2":      RecordFiducial,
+		"1.2.840.10008.5.1.4.1.1.67":        RecordValueMap,
+		"1.2.840.10008.5.1.4.1.1.77.1.5.3":  RecordStereometric,
+		"1.2.840.10008.5.1.4.1.1.78.1":      RecordMeasurement,
+		"1.2.840.10008.5.1.4.1.1.78.8":      RecordMeasurement, // Intraocular Lens Calculations, A.60.7
+		"1.2.840.10008.5.1.4.1.1.80.1":      RecordMeasurement,
+		"1.2.840.10008.5.1.4.1.1.66.5":      RecordSurface,
+		"1.2.840.10008.5.1.4.1.1.68.2":      RecordSurfaceScan,
+		"1.2.840.10008.5.1.4.1.1.66.6":      RecordTract,
+		"1.2.840.10008.5.1.4.1.1.90.1":      RecordAssessment,
+		"1.2.840.10008.5.1.4.1.1.91.1":      RecordAnnotation,
+		"1.2.840.10008.5.1.4.1.1.481.2":     RecordRTDose,
+		"1.2.840.10008.5.1.4.1.1.481.8":     RecordRTPlan,
+		"1.2.840.10008.5.1.4.1.1.481.7":     RecordRTTreatRecord,
+		"1.2.840.10008.5.1.4.1.1.481.10":    RecordRadiotherapy, // Modality RTINTENT, A.86.1.2
+		"1.2.840.10008.5.1.4.1.1.481.18":    RecordRadiotherapy, // RTRAD
+		"1.2.840.10008.5.1.4.1.1.481.21":    RecordPlan,         // Modality PLAN, F.5.40
+		"1.2.840.10008.5.1.4.1.1.481.23":    RecordImage,        // Enhanced RT Image, RTIMAGE
+		"1.2.840.10008.5.1.4.34.7":          RecordPlan,
+		"1.2.840.10008.5.1.4.38.1":          RecordHangingProtocol,
+		"1.2.840.10008.5.1.4.39.1":          RecordPalette,
+		"1.2.840.10008.5.1.4.43.1":          RecordImplant,
+		"1.2.840.10008.5.1.4.44.1":          RecordImplantAssy,
+		"1.2.840.10008.5.1.4.45.1":          RecordImplantGroup,
+		"1.2.840.10008.5.1.4.1.1.201.1":     RecordInventory,
+		"1.2.840.10008.5.1.4.1.1.88.1":      RecordSRDocument, // Text SR - Trial, retired
+		"1.2.840.10008.5.1.4.1.1.9.1":       RecordWaveform,   // Waveform - Trial, retired
+		"1.2.840.10008.5.1.4.1.1.77.1":      RecordImage,      // VL Image - Trial, retired
+		"1.2.840.10008.5.1.4.1.1.6":         RecordImage,      // Ultrasound, retired
+		"1.2.840.10008.5.1.4.1.1.8":         recordOverlay,    // Standalone Overlay, retired
+		"1.2.840.10008.5.1.4.1.1.9":         recordCurve,      // Standalone Curve, retired
+		"1.2.840.10008.5.1.4.1.1.129":       recordCurve,      // Standalone PET Curve, retired
+		"1.2.840.10008.5.1.4.1.1.10":        recordModalityLUT,
+		"1.2.840.10008.5.1.4.1.1.11":        recordVOILUT,
+		"1.2.840.10008.5.1.4.1.1.200.1":     RecordPrivate, // a protocol: no record type in F.4-1
+		"1.3.6.1.4.1.9590.100.1.2.1":        RecordPrivate,
+		"1.2.826.0.1.3680043.8.498.1":       RecordPrivate,
+		"1.2.840.113619.4.30":               RecordPrivate, // a vendor's class
+		"1.2.840.10008.5.1.4.1.1.99999.999": RecordImage,   // a class newer than the registry
+	} {
+		if got := leafRecordType(class); got != want {
+			t.Errorf("%s (%s): %q, want %q", class, className(class), got, want)
+		}
+	}
+}
+
+// TestEveryStorageClassInTheRegistryHasAType walks the generated UID
+// registry, current and retired classes alike. A storage class whose name
+// does not say it is an image must be classified in classRecordTypes or by
+// its family's arc, so a class the next edition adds is looked at before it
+// is indexed as an IMAGE by default.
+func TestEveryStorageClassInTheRegistryHasAType(t *testing.T) {
+	checked := 0
+	for _, info := range uid.AllUIDInfos() {
+		if info.Type != "SOPClass" || !strings.Contains(info.Name, "Storage") ||
+			strings.Contains(info.Name, "Commitment") || info.UID == "1.2.840.10008.1.3.10" {
+			continue
+		}
+		checked++
+		if strings.Contains(info.Name, "Image") {
+			continue
+		}
+		inFamily := false
+		for _, f := range classFamilies {
+			inFamily = inFamily || strings.HasPrefix(info.UID, f.prefix)
+		}
+		if _, ok := classRecordTypes[info.UID]; !ok && !inFamily {
+			t.Errorf("%s %q (retired %v) is not classified; PS3.3 F.5 says which record type its IOD takes",
+				info.UID, info.Name, info.IsRetired)
+		}
+	}
+	if checked < 200 {
+		t.Errorf("only %d storage classes in the registry", checked)
+	}
+	for class := range classRecordTypes {
+		if uid.GetUIDInfo(class) == nil {
+			t.Errorf("%s is classified but is not in the registry", class)
+		}
+	}
+}
+
+func className(class string) string {
+	if info := uid.GetUIDInfo(class); info != nil {
+		return info.Name
+	}
+	return "unregistered"
+}
