@@ -38,12 +38,15 @@ var (
 // (#240). See [dataset.Dataset.RedactPixelRegions] for the layouts that are
 // refused. On an error the data set is left as it was, compressed if it
 // was.
+//
 // Pixel data that was left in the file the data set was read from
 // (filereader.DICOMFile.GetDatasetWithValuesInFile) is not read here at all:
-// the regions are filled, and a compressed image decoded, as filewriter
-// copies the pixels into the output, a frame at a time, so a multi-gigabyte
-// image is redacted while it is written and never held. An image whose frames
-// will not decode is then refused when it is written, and not here.
+// the regions are filled, and a compressed image decoded and, in a lossless
+// syntax, coded in it again, as filewriter copies the pixels into the
+// output, a frame at a time, so a multi-gigabyte image is redacted while it
+// is written and never held. The file written is the same either way. An
+// image whose frames will not decode is then refused when it is written,
+// and not here.
 //
 // It is independent of Anonymize and may run before or after it. Alone it
 // does not set Patient Identity Removed, which is the profile's to say.

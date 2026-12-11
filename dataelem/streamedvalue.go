@@ -38,9 +38,21 @@ type StreamedValue struct {
 	// Origin is for the package that made the value to recognize it again
 	// and to add to what it will write. Nothing else reads it.
 	Origin any
+
+	// Encapsulated says WriteValue writes the items of encapsulated Pixel
+	// Data (PS3.5 A.4), Basic Offset Table first, coded as they are
+	// written, so that their length is not known before: the element is
+	// written with undefined length and the writer closes it with the
+	// Sequence Delimitation Item. Length is then not the length written;
+	// -1 says so. Only a transfer syntax that encapsulates Pixel Data takes
+	// one.
+	Encapsulated bool
 }
 
 // String says what the value is, for logs and errors.
 func (v *StreamedValue) String() string {
+	if v.Encapsulated {
+		return "encapsulated Pixel Data coded as the element is written"
+	}
 	return fmt.Sprintf("%d bytes made as the element is written", v.Length)
 }

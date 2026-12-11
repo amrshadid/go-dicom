@@ -59,6 +59,17 @@ func (ds *Dataset) decompressRedacting(regions []PixelRegion, options *RedactOpt
 		return ds.redactWith(-1, regions, options)
 	}
 	if pending := pendingOf(elem); pending != nil {
+		if pending.recode != nil && (len(regions) > 0 || options != nil && len(options.Masks) > 0) {
+			// To be coded again as it is written: decoded instead.
+			info, err := ds.GetPixelDataInfo()
+			if err != nil {
+				return fmt.Errorf("decompress: %w", err)
+			}
+			native := pending.native()
+			elem.SetVR(native.vr)
+			elem.SetValue(native.stream())
+			describeDecompressed(ds, info)
+		}
 		return ds.redactWith(-1, regions, options)
 	}
 	info, err := ds.GetPixelDataInfo()

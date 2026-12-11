@@ -101,3 +101,56 @@ func TestFrameEncapsulatorWritesAsAdded(t *testing.T) {
 		t.Errorf("%d fragments, want 2", len(fragments))
 	}
 }
+
+// TestFrameEncapsulatorToWritesWhatBytesReturns: written to a writer as the
+// frames are added, the value is what Bytes(false) returns of the same
+// frames, for one fragment a frame and for two; Close says what was not
+// added; and no frames write the empty table alone.
+func TestFrameEncapsulatorToWritesWhatBytesReturns(t *testing.T) {
+	frames := [][]byte{{1, 2, 3}, {4, 5, 6, 7}, bytes.Repeat([]byte{9}, 101)}
+	for _, per := range []int{1, 2} {
+		held := compress.NewFrameEncapsulator(len(frames), per, 0)
+		var out bytes.Buffer
+		streamed := compress.NewFrameEncapsulatorTo(&out, len(frames), per)
+		for _, f := range frames {
+			if err := held.Add(f); err != nil {
+				t.Fatal(err)
+			}
+			if err := streamed.Add(f); err != nil {
+				t.Fatal(err)
+			}
+			if held.Size() != streamed.Size() {
+				t.Errorf("%d a frame: size %d written, %d held", per, streamed.Size(), held.Size())
+			}
+		}
+		if err := streamed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		want, err := held.Bytes(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out.Bytes(), want) {
+			t.Errorf("%d a frame: wrote %d bytes, Bytes(false) is %d", per, out.Len(), len(want))
+		}
+		if _, err := streamed.Bytes(false); err == nil {
+			t.Error("Bytes of a written encapsulation")
+		}
+	}
+
+	var out bytes.Buffer
+	short := compress.NewFrameEncapsulatorTo(&out, 2, 1)
+	if err := short.Add([]byte{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := short.Close(); err == nil {
+		t.Error("Close with a frame not added")
+	}
+	if err := short.Add(nil); err == nil {
+		t.Error("an empty frame")
+	}
+	out.Reset()
+	if err := compress.NewFrameEncapsulatorTo(&out, 0, 1).Close(); err != nil || out.Len() != 8 {
+		t.Errorf("no frames: %v, %d bytes", err, out.Len())
+	}
+}

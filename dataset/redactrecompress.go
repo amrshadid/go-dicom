@@ -35,9 +35,18 @@ import (
 // coder, the image is left native, exactly as
 // DecompressRedactingRegionsWith leaves it, and false is returned. Native
 // Pixel Data is filled in place, and true is returned: its syntax is kept.
-// Pixel Data left in the file the data set was read from is filled and
-// decoded as it is written (DecompressRedactingRegionsWith), so it is left
-// native and false is returned.
+//
+// Pixel Data left in the file the data set was read from
+// (filereader.DICOMFile.GetDatasetWithValuesInFile) is not read here: it
+// becomes a dataelem.StreamedValue, and filewriter, given the file, reads,
+// decodes, fills and codes each frame as it writes the element, holding
+// about one frame's work and neither the stored image nor the result. The
+// file written is the one the same data set held in memory writes, byte for
+// byte: in both, the coded image has an empty Basic Offset Table, since
+// written a frame at a time its offsets are not known until its frames are
+// coded, and one fragment a frame finds them (PS3.5 A.4). The attributes
+// are set here, from a frame of zeros coded once, and a frame that will not
+// decode is found when the element is written.
 //
 // The attributes change as the syntax's coder changes them (a color JPEG
 // 2000 image becomes YBR_RCT, Planar Configuration 0); Lossy Image
@@ -53,18 +62,26 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 	if !ok || pendingOf(elem) != nil {
 		return true, ds.redactWith(-1, regions, options)
 	}
-	if _, inFile := elem.GetValue().(dataelem.ValueInFile); inFile {
-		return false, ds.decompressRedacting(regions, options)
-	}
-	stored, err := extractBytesValue(elem)
-	if err != nil {
-		return false, fmt.Errorf("redact: %w", err)
-	}
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return false, fmt.Errorf("redact: %w", err)
 	}
-	compression, compressed := ds.pixelCompression(stored, info)
+	ref, inFile := elem.GetValue().(dataelem.ValueInFile)
+	var (
+		stored      []byte
+		compression compress.CompressionType
+		compressed  bool
+	)
+	if inFile {
+		if compression, compressed, err = ds.compressionOfValueInFile(); err != nil {
+			return false, fmt.Errorf("redact: %w", err)
+		}
+	} else {
+		if stored, err = extractBytesValue(elem); err != nil {
+			return false, fmt.Errorf("redact: %w", err)
+		}
+		compression, compressed = ds.pixelCompression(stored, info)
+	}
 	if !compressed {
 		return true, ds.redactWith(-1, regions, options)
 	}
@@ -89,10 +106,33 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 	if err != nil {
 		return false, err
 	}
-	// The data set one frame is coded in: the decoded image's attributes,
-	// one frame.
-	one := described.Clone()
-	one.Remove(tag.New(0x0028, 0x0008))
+	rec := newFrameRecoder(described, after, encoder)
+
+	if inFile {
+		// Left in the file, the frames are decoded, filled and coded as
+		// the value is written, and nothing is read here. The attributes
+		// the coder sets are those it sets for any frame of the image, so
+		// a frame of zeros is coded for them, which also finds here a coder
+		// that will not take the image.
+		_, coded, err := rec.code(ctx, 0, make([]byte, after.BytesPerFrame))
+		if err != nil {
+			return false, err
+		}
+		pending := &pendingRedaction{
+			ref: ref, vr: dataelem.OB, before: ds.cloneWithoutPixelData(), infoBefore: info,
+			compression: compression, compressed: true,
+			view: described, infoAfter: after,
+			extended: ds.extendedOffsetTable(),
+			fills:    []*regionFill{fill},
+			recode:   rec,
+		}
+		elem.SetVR(dataelem.OB)
+		elem.SetValue(pending.stream())
+		ds.Remove(tag.New(0x7FE0, 0x0001)) // the Extended Offset Table, which no longer applies
+		ds.Remove(tag.New(0x7FE0, 0x0002))
+		ds.describeCoded(coded, info, "")
+		return true, nil
+	}
 
 	// The stored frames, found in the stored bytes without copying them
 	// (a frame cut into several fragments is joined, one at a time).
@@ -123,14 +163,12 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 	// The result is written as it is coded, by the encapsulator every coder
 	// writes with. Its room is the stored size, which a lossless coding of
 	// nearly the same samples comes close to (a filled region codes
-	// smaller).
+	// smaller). Its Basic Offset Table is empty, as it is when the image is
+	// left in the file and coded as it is written, before the offsets are
+	// known: the two give the same bytes.
 	n := info.NumberOfFrames
 	enc := compress.NewFrameEncapsulator(n, 1, uint64(len(stored)))
 	var last *Dataset
-	vr := dataelem.OB
-	if after.BitsAllocated > 8 {
-		vr = dataelem.OW
-	}
 	for i := 0; i < n; i++ {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -145,25 +183,17 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 		frame = frame[:after.BytesPerFrame]
 		fill.apply(frame, int64(i)*int64(after.BytesPerFrame))
 		recodeStep()
-		last = one.Clone()
-		_ = last.Add(dataelem.NewDataElement(pixelDataTag, vr, frame))
-		if err := encoder.EncodeInPlaceContext(ctx, last, EncoderParams{}); err != nil {
-			return false, fmt.Errorf("redact: coding frame %d as %s again: %w", i, encoder.Name, err)
+		var coded []byte
+		if coded, last, err = rec.code(ctx, i, frame); err != nil {
+			return false, err
 		}
 		recodeStep()
-		coded, err := codedFrame(last)
-		if err != nil {
-			return false, fmt.Errorf("redact: frame %d: %w", i, err)
-		}
 		if err := enc.Add(coded); err != nil {
 			return false, fmt.Errorf("redact: %w", err)
 		}
 		recodeStep()
-		// Only the coded bytes stay: the decoded frame and the data set
-		// that held it are let go before the next frame is decoded.
-		last = last.cloneWithoutPixelData()
 	}
-	encapsulated, err := encapsulatedValue(enc)
+	encapsulated, err := enc.Bytes(false)
 	if err != nil {
 		return false, fmt.Errorf("redact: %w", err)
 	}
@@ -175,6 +205,46 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 	ds.Remove(tag.New(0x7FE0, 0x0002))
 	ds.describeCoded(last, info, "")
 	return true, nil
+}
+
+// frameRecoder codes the decoded, filled frames of an image again, one at a
+// time, with the library's coder for the syntax it was stored in.
+type frameRecoder struct {
+	encoder PixelEncoder
+	// one is the decoded image's attributes as one frame, and vr the VR of
+	// its native Pixel Data.
+	one *Dataset
+	vr  dataelem.VR
+}
+
+// newFrameRecoder is the recoder of the image described (decoded) and
+// after, with encoder.
+func newFrameRecoder(described *Dataset, after *PixelDataInfo, encoder PixelEncoder) *frameRecoder {
+	one := described.Clone()
+	one.Remove(tag.New(0x0028, 0x0008))
+	vr := dataelem.OB
+	if after.BitsAllocated > 8 {
+		vr = dataelem.OW
+	}
+	return &frameRecoder{encoder: encoder, one: one, vr: vr}
+}
+
+// code codes frame i, counted from 0, and returns its codestream and the
+// data set it was coded in, without its pixels: the attributes the coder
+// set.
+func (r *frameRecoder) code(ctx context.Context, i int, frame []byte) ([]byte, *Dataset, error) {
+	last := r.one.Clone()
+	_ = last.Add(dataelem.NewDataElement(pixelDataTag, r.vr, frame))
+	if err := r.encoder.EncodeInPlaceContext(ctx, last, EncoderParams{}); err != nil {
+		return nil, nil, fmt.Errorf("redact: coding frame %d as %s again: %w", i, r.encoder.Name, err)
+	}
+	coded, err := codedFrame(last)
+	if err != nil {
+		return nil, nil, fmt.Errorf("redact: frame %d: %w", i, err)
+	}
+	// Only the coded bytes stay: the decoded frame and the data set that
+	// held it are let go before the next frame is decoded.
+	return coded, last.cloneWithoutPixelData(), nil
 }
 
 // codedFrame returns the codestream of a one-frame data set a coder has
