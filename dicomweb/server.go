@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -368,11 +369,33 @@ func (s *Server) log(r *http.Request, level slog.Level, msg string, args ...any)
 	logger.Log(r.Context(), level, msg, append([]any{"method", r.Method, "path", r.URL.Path}, args...)...)
 }
 
+// interFrameMessage tells a client which frame of a video is not decoded
+// and which are, by frame number (from 1, as the frames resource counts).
+func interFrameMessage(e *video.InterFrameError) string {
+	s := fmt.Sprintf("frame %d is a %c frame of the video, predicted from other frames, which this server does not decode", e.Frame+1, e.Type)
+	switch {
+	case e.Previous >= 0 && e.Next >= 0:
+		s += fmt.Sprintf("; frames %d and %d, the nearest to it, are decoded", e.Previous+1, e.Next+1)
+	case e.Previous >= 0:
+		s += fmt.Sprintf("; frame %d, the nearest to it, is decoded", e.Previous+1)
+	case e.Next >= 0:
+		s += fmt.Sprintf("; frame %d, the nearest to it, is decoded", e.Next+1)
+	}
+	return s + "; or ask for the video as stored"
+}
+
 // fail writes the answer to a request that was not served, and logs what
 // the client is not told (WithLogger).
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *requestError
-	if !errors.As(err, &refused) && errors.Is(err, dataset.ErrUndecodedSyntax) {
+	var inter *video.InterFrameError
+	if !errors.As(err, &refused) && errors.As(err, &inter) {
+		// A frame of an H.264 video predicted from other frames: the
+		// frames that decode are named, by frame number.
+		refused = refuse(http.StatusNotAcceptable, "%s", interFrameMessage(inter))
+		refused.cause = err
+	}
+	if refused == nil && errors.Is(err, dataset.ErrUndecodedSyntax) {
 		// The instance is whole, in a syntax whose pixels this module does
 		// not decode: no form that needs them can be made, which is the
 		// request's to change (PS3.18 8.7.3.5), not the archive's fault.

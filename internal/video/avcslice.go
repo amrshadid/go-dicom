@@ -11,6 +11,38 @@ import (
 // stream itself is still read, stored and served whole.
 var ErrInterFrame = errors.New("the frame is inter coded, predicted from other frames, and is not decoded")
 
+// InterFrameError is ErrInterFrame for one frame: which it is, its coding,
+// and the nearest frames on either side that do decode.
+type InterFrameError struct {
+	// Frame is the frame's index in output order, from 0.
+	Frame int
+	// Type is the coding of its first picture that is not intra, 'P' or
+	// 'B': of an I field paired with a P field, 'P'.
+	Type byte
+	// Previous and Next are the indexes of the nearest decodable frames
+	// before and after it, -1 for none.
+	Previous, Next int
+}
+
+func (e *InterFrameError) Error() string {
+	s := fmt.Sprintf("frame %d (counted from 0) is a %c frame, predicted from other frames, and is not decoded",
+		e.Frame, e.Type)
+	switch {
+	case e.Previous >= 0 && e.Next >= 0:
+		s += fmt.Sprintf("; the nearest frames that decode are %d and %d", e.Previous, e.Next)
+	case e.Previous >= 0:
+		s += fmt.Sprintf("; the nearest frame that decodes is %d", e.Previous)
+	case e.Next >= 0:
+		s += fmt.Sprintf("; the nearest frame that decodes is %d", e.Next)
+	default:
+		s += "; no frame of the video decodes"
+	}
+	return s
+}
+
+// Is makes the error ErrInterFrame to errors.Is.
+func (e *InterFrameError) Is(target error) bool { return target == ErrInterFrame }
+
 // The limits of H.264 parameter set identifiers (7.4.2.1.1, 7.4.2.2).
 const (
 	AVCMaxSPS = avcMaxSPS
@@ -60,6 +92,10 @@ type AVCSlice struct {
 	// halves).
 	DisableDeblock          int
 	AlphaOffset, BetaOffset int
+	// RedundantPicCnt is redundant_pic_cnt: above 0 for a slice of a
+	// redundant coded picture, which a decoder skips when the primary one
+	// is there.
+	RedundantPicCnt int
 	// DataBit is the bit of the RBSP the slice data begins at.
 	DataBit int
 
@@ -88,7 +124,8 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 		return nil, err
 	}
 	s := &AVCSlice{NALType: nalType, NALRefIDC: nalRefIDC, SPS: h.sps, PPS: h.pps, FirstMb: h.firstMb,
-		SliceType: h.sliceType % 5, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom, h: h}
+		SliceType: h.sliceType % 5, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
+		RedundantPicCnt: h.redundantPicCnt, h: h}
 	s.MbaffFrame = h.sps.MbAdaptiveFrameField && !h.fieldPic
 	if h.pps.EntropyCodingMode && !s.Intra() {
 		s.CabacInitIDC = int(b.ueMax(2, "cabac_init_idc"))

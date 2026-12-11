@@ -176,10 +176,12 @@ lies in the file, so a long video is not held in memory. The extensions
 go-dicom convert endoscopy.dcm frame.png --frame 120
 ```
 
-A frame of an MPEG-2 video is decoded and written as `png` or `jpeg` like a
-frame of any image: the stream is decoded from its start up to the frame,
-and its samples, YBR_PARTIAL_420, are converted to RGB. A frame of an H.264
-or HEVC video is refused as a syntax not decoded here.
+A frame of an MPEG-2 video, or an intra frame of an H.264 video, is decoded
+and written as `png` or `jpeg` like a frame of any image: the stream is
+decoded from its start up to the frame, and its samples, YBR_PARTIAL_420, are
+converted to RGB. A frame of an H.264 video predicted from other frames is
+refused, and the message names the nearest frames that decode; a frame of an
+HEVC video is refused as a syntax not decoded here.
 
 ### A smaller listing
 

@@ -33,7 +33,7 @@ import (
 //	               values, valuerep, errors and the internal leaves,
 //	               internal/filereader (the parser) among them
 //	L1 codecs      compress, compress/*, encaps, internal/video,
-//	               internal/mpeg2
+//	               internal/mpeg2, internal/h264
 //	L2 model       dataelem, waveforms, dataset, pixels, internal/dicomjson,
 //	               internal/dicomxml, internal/attrmatch
 //	L3 I/O         filereader, filereader/attributes, filewriter, fileset,
@@ -93,7 +93,7 @@ var layers = map[string]float64{
 	"internal/video": l1,
 	// The video decoders, which compress gives through VideoDecoderFor:
 	// they read the stream through internal/video.
-	"internal/mpeg2": l1,
+	"internal/mpeg2": l1, "internal/h264": l1,
 
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,

@@ -123,24 +123,31 @@ func TestVideoIsServedWhole(t *testing.T) {
 	}
 }
 
-// TestVideoFramesRefusedNameTheStream: a request for frames of a video in a
-// form no video is given in (uncompressed, the default, another video
-// type) is 406, and the refusal names where the stream is.
+// TestVideoFramesRefusedNameTheStream: a request for frames of a video
+// whose frames are not decoded here (HEVC) in a form no video is given in
+// (uncompressed, the default, another video type) is 406, and the refusal
+// names where the stream is.
 func TestVideoFramesRefusedNameTheStream(t *testing.T) {
-	backend, instance, _ := videoHeld(t, "avc.ts", testvideo.MPEG4HP41, 1)
+	backend, instance, _ := videoHeld(t, "hevc.ts", testvideo.HEVCMP51, 1)
 	for _, accept := range []string{
 		"",
 		`multipart/related; type="application/octet-stream"`,
-		`multipart/related; type="video/H265"`,
-		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.107`,
+		`multipart/related; type="video/H264"`,
 	} {
 		response, body := get(t, backend, instance+"/frames/1", "Accept", accept)
 		if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, instance+"/bulkdata/7FE00010") {
 			t.Errorf("%q: %d %s", accept, response.StatusCode, body)
 		}
 	}
-	// The fragmentable variant of the syntax names the same stream.
+	// An H.264 video asked for in another video type is refused; the
+	// fragmentable variant of its syntax names the same stream.
+	backend, instance, _ = videoHeld(t, "avc.ts", testvideo.MPEG4HP41, 1)
 	response, body := get(t, backend, instance+"/frames/1", "Accept",
+		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.107`)
+	if response.StatusCode != http.StatusNotAcceptable {
+		t.Errorf("H.265 asked of H.264: %d %s", response.StatusCode, body)
+	}
+	response, body = get(t, backend, instance+"/frames/1", "Accept",
 		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.102.1`)
 	if response.StatusCode != http.StatusOK {
 		t.Errorf("the fragmentable variant: %d %s", response.StatusCode, body)
