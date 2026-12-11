@@ -3,6 +3,8 @@ package hevc
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -72,6 +74,38 @@ func TestDecodeTestdata(t *testing.T) {
 	})
 }
 
+// TestDecodeSAOPinned: every frame of the streams ffmpeg 9.0.1 decodes
+// wrongly, SAO at CTB corners with asymmetric partitions or lossless coding
+// units, is VideoToolbox's: the MD5 of all the frames as ffmpeg writes raw
+// video.
+func TestDecodeSAOPinned(t *testing.T) {
+	for _, c := range []struct {
+		name, sum     string
+		frames, inter int
+	}{
+		{"hevc-sao-amp.265", "c9db18399470a2b4a6cc65aecb7fdcd1", 12, 11},
+		{"hevc-sao-lossless.265", "2aaaa9a1876cb2658354d84bab8d056c", 16, 15},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", c.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, inter := decodeRaw(t, data)
+			if len(got) != c.frames || inter != c.inter {
+				t.Fatalf("%d frames, %d inter", len(got), inter)
+			}
+			h := md5.New()
+			for _, f := range got {
+				h.Write(f)
+			}
+			if sum := hex.EncodeToString(h.Sum(nil)); sum != c.sum {
+				t.Errorf("MD5 %s, VideoToolbox's is %s", sum, c.sum)
+			}
+		})
+	}
+}
+
 // x265LavfiStream makes a stream with libx265 of frames frames of the
 // lavfi source src in pixFmt, with the x265 parameters params. It skips
 // the test when ffmpeg cannot.
@@ -94,7 +128,8 @@ func x265LavfiStream(t *testing.T, src, pixFmt, params string, frames int) strin
 // covers. The parameters avoid what ffmpeg 9.0 itself decodes wrongly: with
 // SAO, a small CTB and AMP or lossless coding units, its SAO reads a
 // sample at a CTB corner before the deblocking filter has written it,
-// where VideoToolbox and this package agree.
+// where VideoToolbox and this package agree. Those codings, with SAO, are
+// TestDecodeSAOPinned's, pinned to VideoToolbox's output.
 var x265Cases = []struct {
 	name, src, size, pixFmt, params string
 	frames, inter                   int // the frames, and the least of them P or B
