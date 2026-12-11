@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	raster "image"
 	"image/color"
 	"image/jpeg"
@@ -83,6 +84,93 @@ type Render struct {
 	// colorSpace is iccprofile=srgb, adobergb, rommrgb or displayp3: the
 	// pixels converted into it and its profile embedded.
 	colorSpace dataset.RenderColorSpace
+	// scale is the range every frame of a floating point image without a
+	// window is drawn over, found for the first picture and kept for the
+	// rest (scaled says it has been looked for); guarded by mu.
+	scale  *[2]float64
+	scaled bool
+	// noOverlays leaves the instance's overlay planes out of the picture
+	// (SetOverlays); they are drawn by default.
+	noOverlays bool
+}
+
+// SetOverlays says whether the pictures Picture makes draw the instance's
+// overlay planes (PS3.3 C.9), which ParseRender leaves on: in white, each on
+// the frames it belongs to, embedded ones included, as Dataset.RenderFrame
+// draws them with RenderOptions.Overlays. An overlay whose data cannot be
+// read is left out rather than refusing the picture.
+func (t *Render) SetOverlays(on bool) { t.noOverlays = !on }
+
+// Overlays reports whether the pictures draw the instance's overlay planes.
+func (t *Render) Overlays() bool { return !t.noOverlays }
+
+// scaleFor is the range the frames of the image of attrs share when it is
+// floating point, found once for the request (floatScale).
+func (t *Render) scaleFor(ctx context.Context, attrs *dataset.Dataset, frames FrameReader) (*[2]float64, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.scaled {
+		return t.scale, nil
+	}
+	scale, err := floatScale(ctx, attrs, frames)
+	if err != nil {
+		return nil, err
+	}
+	t.scale, t.scaled = scale, true
+	return scale, nil
+}
+
+// floatScale is the range every frame of an image of Float or Double Float
+// Pixel Data is drawn over when it has no window (RenderOptions.Range),
+// nil for an image of integers, which is drawn over its stored range
+// instead. A frame alone has a range of its own, and each frame drawn over
+// its own would show one value as a different gray in each, so the range
+// is the whole image's (Dataset.ValueRange): the one its Real World Value
+// Mapping declares, found without reading a pixel, or else that of the
+// values of every frame, read once.
+func floatScale(ctx context.Context, attrs *dataset.Dataset, frames FrameReader) (*[2]float64, error) {
+	if attrs.FloatPixelBits() == 0 {
+		return nil, nil
+	}
+	low, high, err := attrs.ValueRange(ctx, datasetFrames(frames))
+	if err != nil || !(high > low) {
+		return nil, err
+	}
+	return &[2]float64{low, high}, nil
+}
+
+// datasetFrames is frames as a dataset.FrameReader, which reads part of a
+// native frame as well: frames itself when it is one, as
+// *filereader.FrameReader is, else a reader that cuts the part from the
+// frame read whole.
+func datasetFrames(frames FrameReader) dataset.FrameReader {
+	if f, ok := frames.(dataset.FrameReader); ok {
+		return f
+	}
+	return &wholeFrames{FrameReader: frames, held: -1}
+}
+
+// wholeFrames reads part of a frame from the frame read whole, which it
+// keeps until another is asked for.
+type wholeFrames struct {
+	FrameReader
+	held int
+	data []byte
+}
+
+func (w *wholeFrames) ReadFrameBytes(i int, offset int64, p []byte) error {
+	if w.held != i {
+		data, err := w.ReadFrame(i)
+		if err != nil {
+			return err
+		}
+		w.held, w.data = i, data
+	}
+	if offset < 0 || offset+int64(len(p)) > int64(len(w.data)) {
+		return fmt.Errorf("frame %d holds %d bytes; bytes %d to %d were asked for", i, len(w.data), offset, offset+int64(len(p)))
+	}
+	copy(p, w.data[offset:])
+	return nil
 }
 
 // warn adds a warning once.
@@ -348,6 +436,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		s.fail(w, err)
 		return
 	}
+	want.SetOverlays(!s.noRenderedOverlays)
 	var numbers []int
 	var refused *requestError
 	if target.frames != "" {
@@ -453,13 +542,6 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	}
 }
 
-// errFloatNotRendered is an image of Float or Double Float Pixel Data, whose
-// values the renderer does not draw: RenderFrame reads integer samples. Its
-// frames are served; a picture of it is a function this server lacks (PS3.18
-// 8.5).
-var errFloatNotRendered = refuse(http.StatusNotImplemented,
-	"the instance holds Float or Double Float Pixel Data, which this server does not render")
-
 // representative opens the instance a rendered or thumbnail resource is
 // drawn from: the one named, or, for the thumbnail of a study or a series,
 // the first of its instances, in the archive's order, that has frames it
@@ -481,10 +563,6 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			}
 			return nil, nil, err
 		}
-		if source.float {
-			_ = file.Close()
-			return nil, nil, errFloatNotRendered
-		}
 		return file, source, nil
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, "")
@@ -497,7 +575,7 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			return nil, nil, err
 		}
 		source, err := openFrames(file)
-		if err == nil && !source.float {
+		if err == nil {
 			return file, source, nil
 		}
 		_ = file.Close()
@@ -550,7 +628,14 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 // does not leave a large frame being decoded.
 func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int,
 	profile []byte) ([]byte, error) {
-	img, err := renderAlone(ctx, attrs, frames, n, want.window, want.colorSpace, profile)
+	var scale *[2]float64
+	if want.window == nil {
+		var err error
+		if scale, err = want.scaleFor(ctx, attrs, frames); err != nil {
+			return nil, err
+		}
+	}
+	img, err := renderAlone(ctx, attrs, frames, n, want.window, scale, want.colorSpace, profile, !want.noOverlays)
 	if err != nil {
 		return nil, err
 	}
@@ -622,11 +707,14 @@ func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, 
 
 // renderAlone draws frame n, counted from 1, at its own size, through
 // Dataset.RenderFrame with the window given (nil for the image's own), and
-// converted into colorSpace from profile when one is named. A frame number
-// below 1, and a profile that cannot be applied, are refused with 400; a
-// frame in a syntax this module does not decode with 406.
+// converted into colorSpace from profile when one is named. scale is the
+// range of a floating point image without a window (floatScale), nil for
+// an image of integers. A frame number below 1, and a profile that cannot
+// be applied, are refused with 400; a frame in a syntax this module does
+// not decode with 406. overlays draws the overlay planes of frame n over
+// it (overlaysAlone).
 func renderAlone(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
-	colorSpace dataset.RenderColorSpace, profile []byte) (raster.Image, error) {
+	scale *[2]float64, colorSpace dataset.RenderColorSpace, profile []byte, overlays bool) (raster.Image, error) {
 	if n < 1 {
 		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
 	}
@@ -634,12 +722,19 @@ func renderAlone(ctx context.Context, attrs *dataset.Dataset, frames FrameReader
 	if err != nil {
 		return nil, err
 	}
+	var drawn *dataset.OverlayOptions
+	if overlays {
+		drawn = overlaysAlone(ds, n)
+	}
 	// With no window asked for and none in the image, the VOI LUT stage is
 	// the identity (PS3.3 C.11.2.1.2.2), and the picture spans the range the
 	// stored bits can hold. The data set holds this frame alone, so the
 	// range of its values would be this frame's, and each frame of an image
 	// would be stretched to its own: the same gray a different value in each.
-	options := &dataset.RenderOptions{Window: window, StoredRange: true, ColorSpace: colorSpace}
+	// Floating point pixels have no stored range, and are drawn over the
+	// whole image's range, scale.
+	options := &dataset.RenderOptions{Window: window, StoredRange: true, Range: scale, ColorSpace: colorSpace,
+		Overlays: drawn}
 	if colorSpace != "" {
 		options.ICCProfile = profile
 	}
@@ -707,8 +802,18 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 	ds := attributes.Clone()
 	syntax := attributes.TransferSyntaxUID()
 	value := data
-	vr := dataelem.OB
-	if compress.IsEncapsulated(syntax) {
+	pixels, vr := tagPixelData, dataelem.OB
+	switch attributes.FloatPixelBits() {
+	case 32:
+		// Float pixels go back under their own tag, never encapsulated
+		// (PS3.5 8.2), and read has put them in little endian.
+		pixels, vr, syntax = tagFloatPixelData, dataelem.OF, explicitVRLittleEndian
+	case 64:
+		pixels, vr, syntax = tagDoubleFloatPixelData, dataelem.OD, explicitVRLittleEndian
+	}
+	switch {
+	case pixels != tagPixelData:
+	case compress.IsEncapsulated(syntax):
 		// One fragment after an empty Basic Offset Table, the form the
 		// decoders read, padded to an even length as every value is.
 		if len(data)%2 == 1 {
@@ -718,16 +823,17 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 		encapsulated := binary.LittleEndian.AppendUint32(append([]byte(nil), item...), 0)
 		encapsulated = binary.LittleEndian.AppendUint32(append(encapsulated, item...), uint32(len(data)))
 		value = append(encapsulated, data...)
-	} else {
+	default:
 		// read has put the samples in little endian.
 		syntax = explicitVRLittleEndian
 		if info, err := ds.GetPixelDataInfo(); err == nil && info.BitsAllocated > 8 {
 			vr = dataelem.OW
 		}
 	}
-	ds.Remove(tagPixelData)
-	ds.Remove(tagNumberOfFrames)
-	if err := ds.Add(dataelem.NewDataElement(tagPixelData, vr, value)); err != nil {
+	for _, t := range []tag.Tag{tagPixelData, tagFloatPixelData, tagDoubleFloatPixelData, tagNumberOfFrames} {
+		ds.Remove(t)
+	}
+	if err := ds.Add(dataelem.NewDataElement(pixels, vr, value)); err != nil {
 		return nil, err
 	}
 	if err := ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, "1")); err != nil {
@@ -747,6 +853,80 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 	}
 	ds.SetTransferSyntaxUID(syntax)
 	return ds, nil
+}
+
+// overlaysAlone makes the overlay planes of ds, which holds frame n,
+// counted from 1, as its only frame (aloneOf), those of that frame: a
+// multi-frame overlay's plane for frame n becomes its one frame, and an
+// overlay with none for frame n is taken out (PS3.3 C.9.3.1.1). An overlay
+// that cannot be drawn, its data malformed or too long to have been read
+// with the attributes, is taken out too, so the picture is still made. It
+// returns the options that draw what is left, nil when nothing is.
+func overlaysAlone(ds *dataset.Dataset, n int) *dataset.OverlayOptions {
+	list, err := ds.Overlays()
+	if err != nil || len(list) == 0 {
+		return nil
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil
+	}
+	remove := func(g uint16) {
+		for _, t := range ds.Tags() {
+			if t.Group() == g {
+				ds.Remove(t)
+			}
+		}
+	}
+	var drawn []uint16
+	for _, o := range list {
+		if _, ok := o.PlaneFrame(n - 1); !ok {
+			remove(o.Group)
+			continue
+		}
+		if o.Embedded {
+			// In the bits of the frame's samples, which ds holds.
+			if info.SamplesPerPixel != 1 {
+				remove(o.Group)
+				continue
+			}
+		} else {
+			plane, ok, err := ds.OverlayPlane(o, n-1)
+			if err != nil || !ok {
+				remove(o.Group)
+				continue
+			}
+			if !o.AllFrames && (o.Frames != 1 || o.FirstFrame != 1) {
+				bits := make([]uint8, len(plane.Pix))
+				for i, a := range plane.Pix {
+					bits[i] = a >> 7
+				}
+				data := dataset.PackBits([][]uint8{bits}, o.Rows, o.Columns)
+				if len(data)%2 == 1 {
+					data = append(data, 0)
+				}
+				ds.Remove(tag.New(o.Group, 0x3000))
+				if ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x3000), dataelem.OW, data)) != nil {
+					remove(o.Group)
+					continue
+				}
+			}
+		}
+		if !o.AllFrames {
+			ds.Remove(tag.New(o.Group, 0x0015))
+			ds.Remove(tag.New(o.Group, 0x0051))
+			if ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x0015), dataelem.IS, "1")) != nil ||
+				ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x0051), dataelem.US, uint16(1))) != nil {
+				remove(o.Group)
+				continue
+			}
+		}
+		drawn = append(drawn, o.Group)
+	}
+	if len(drawn) == 0 {
+		return nil
+	}
+	return &dataset.OverlayOptions{Groups: drawn}
 }
 
 // crop returns the part of a picture inside region, with its origin at 0,0.

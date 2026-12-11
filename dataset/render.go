@@ -48,8 +48,34 @@ type RenderOptions struct {
 	// through its Modality LUT or rescale: the identity VOI LUT of PS3.3
 	// C.11.2.1.2.2. Without it such an image spans the range of the values
 	// it holds. The stored range is the same for every frame and every image
-	// of the same kind, and is found without reading a pixel.
+	// of the same kind, and is found without reading a pixel. Float and
+	// Double Float Pixel Data have no stored range, and keep the range
+	// ValueRange describes.
 	StoredRange bool
+	// Range, when set, is the input range of the VOI stage for a grayscale
+	// image that has no window and no VOI LUT and is given none, in the
+	// units the Modality LUT produces: the picture spans Range[0] to
+	// Range[1] linearly, in place of the range of its values, and wins over
+	// StoredRange. Its numbers are finite, the first below the second. A
+	// server drawing an image a frame at a time gives the range ValueRange
+	// finds once, so that every frame has one scale. To span a range over
+	// an image's own window, give Window a LINEAR_EXACT window instead:
+	// center (low+high)/2, width high-low.
+	Range *[2]float64
+	// NotANumber is the level, 0 to 255, at which a sample of Float or
+	// Double Float Pixel Data is drawn that is NaN, infinite, or one of the
+	// image's padding values (Float Pixel Padding Value and Range Limit,
+	// PS3.3 C.7.6.24, or the Double Float pair, C.7.6.25). It is the level
+	// shown, put through no Presentation LUT and no inversion; 0, black, by
+	// default. Such a sample counts for no range.
+	NotANumber uint8
+	// Overlays, when set, burns the image's overlay planes (PS3.3 C.9.2,
+	// C.9.3) into the picture: those it names, at its level or in its color,
+	// over the picture as shown. Nil draws none, as before; pydicom's
+	// pixel_array draws none either. A multi-frame overlay is drawn on the
+	// frames it covers, and an overlay embedded in the samples' unused bits
+	// is read from them.
+	Overlays *OverlayOptions
 	// ColorSpace, when set, converts the picture from the image's ICC
 	// profile (PS3.3 C.11.15) into this color space, relative
 	// colorimetric, clipping what falls outside it: the RGB of a color
@@ -104,8 +130,16 @@ type RenderOptions struct {
 // RenderOptions.ColorSpace asks for the picture in a color space; otherwise
 // color is shown as the samples say, and ICCProfile returns the profile
 // for a PNG or JPEG to carry, so that a viewer that manages color does the
-// managing. Samples of 64 bits and a Presentation LUT Shape other than
-// IDENTITY or INVERSE are refused.
+// managing. Integer samples of 64 bits and a Presentation LUT Shape other
+// than IDENTITY or INVERSE are refused.
+//
+// Float Pixel Data and Double Float Pixel Data (PS3.3 C.7.6.24, C.7.6.25),
+// a Parametric Map's, are drawn as a grayscale image of those numbers.
+// With no window, the range is the one their Real World Value Mapping
+// declares when every frame has the same one item, else the range of
+// their values; NaN, the infinities and the image's padding values count
+// for none and are drawn at RenderOptions.NotANumber. The Real World Value
+// Mapping itself is not applied (RealWorldValues gives those values).
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
 	return ds.RenderFrameContext(context.Background(), frame, opts)
 }
@@ -288,6 +322,17 @@ type renderer struct {
 	width int    // bytes per sample
 	opts  RenderOptions
 
+	// float is set for Float or Double Float Pixel Data (PS3.3 C.7.6.24,
+	// C.7.6.25), whose samples are IEEE 754 numbers of width bytes, and
+	// padding is the range of its padding values, nil for none. NaN, an
+	// infinity and a padding value count for no range and are drawn at
+	// RenderOptions.NotANumber.
+	float   bool
+	padding *[2]float64
+
+	// overlays are the overlay planes RenderOptions.Overlays burns in.
+	overlays []renderOverlay
+
 	// frames, when set, is where the samples are read from, a frame or a
 	// band of rows at a time, and px holds only what was read last: pxFirst
 	// is the index its first sample has in the whole pixel data, and held
@@ -322,16 +367,16 @@ type renderer struct {
 }
 
 func (ds *Dataset) newRenderer(ctx context.Context, opts *RenderOptions) (*renderer, error) {
-	info, err := ds.GetPixelDataInfo()
+	info, err := ds.renderedPixelInfo()
 	if err != nil {
-		return nil, fmt.Errorf("render: %w", err)
+		return nil, err
 	}
-	switch info.BitsAllocated {
-	case 1, 8, 16, 32:
-	default:
-		return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
+	var px []byte
+	if bits := ds.floatSamples(); bits != 0 {
+		px, err = ds.floatPixelBytes(bits)
+	} else {
+		px, err = ds.pixelBytesForDecodingContext(ctx, info)
 	}
-	px, err := ds.pixelBytesForDecodingContext(ctx, info)
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
 	}
@@ -346,23 +391,18 @@ func (ds *Dataset) newRenderer(ctx context.Context, opts *RenderOptions) (*rende
 
 // newRendererFrom is newRenderer for samples read from frames.
 func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts *RenderOptions) (*renderer, error) {
-	info, err := ds.GetPixelDataInfo()
+	info, err := ds.renderedPixelInfo()
 	if err != nil {
-		return nil, fmt.Errorf("render: %w", err)
-	}
-	switch info.BitsAllocated {
-	case 1, 8, 16, 32:
-	default:
-		return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
+		return nil, err
 	}
 	// The transfer syntax alone says whether a frame is compressed: there
 	// are no samples in hand to tell by, as there are for a data set that
-	// holds its Pixel Data.
+	// holds its Pixel Data. Float pixels are never compressed (PS3.5 8.2).
 	syntax := ds.TransferSyntaxUID()
 	if syntax == "" {
 		return nil, fmt.Errorf("render: the data set names no transfer syntax, so whether its frames are compressed is not known")
 	}
-	encapsulated := compress.IsEncapsulated(syntax)
+	encapsulated := compress.IsEncapsulated(syntax) && ds.floatSamples() == 0
 	compression, err := compress.TransferSyntaxToCompressionType(syntax)
 	if err != nil && encapsulated {
 		return nil, fmt.Errorf("render: %w", ds.undecodedSyntax())
@@ -384,16 +424,50 @@ func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts
 	return ds.setUpRenderer(r, opts)
 }
 
+// renderedPixelInfo is the description of the pixels to render, refused
+// when it is one the renderer does not draw. Float Pixel Data and Double
+// Float Pixel Data are of 32 and 64 bits whatever Bits Allocated says, and
+// of one sample a pixel (PS3.3 C.7.6.24, C.7.6.25); integer samples are of
+// 1, 8, 16 or 32 bits.
+func (ds *Dataset) renderedPixelInfo() (*PixelDataInfo, error) {
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil, fmt.Errorf("render: %w", err)
+	}
+	if bits := ds.floatSamples(); bits != 0 {
+		if info.SamplesPerPixel != 1 {
+			return nil, fmt.Errorf("render: floating point pixels of %d samples; PS3.3 C.7.6.24 and C.7.6.25 have one",
+				info.SamplesPerPixel)
+		}
+		info.BitsAllocated = bits
+		info.BytesPerFrame = info.Rows * info.Columns * bits / 8
+		return info, nil
+	}
+	switch info.BitsAllocated {
+	case 1, 8, 16, 32:
+		return info, nil
+	}
+	return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
+}
+
 // setUpRenderer reads what every frame shares, whatever the samples are
 // read from.
 func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, error) {
 	info := r.info
 	r.width = info.BitsAllocated / 8
+	if bits := ds.floatSamples(); bits != 0 {
+		r.float, r.padding = true, ds.floatPadding(bits)
+	}
 	if opts != nil {
 		r.opts = *opts
 	}
-	if w := r.opts.Window; w != nil && w.Width < 1 {
-		return nil, fmt.Errorf("render: a window width of %v; it has to be at least 1", w.Width)
+	if w := r.opts.Window; w != nil {
+		if err := checkWidth(w.Width, w.Function); err != nil {
+			return nil, fmt.Errorf("render: a window width of %v; %w", w.Width, err)
+		}
+	}
+	if rg := r.opts.Range; rg != nil && !(rg[1] > rg[0] && !math.IsInf(rg[0], 0) && !math.IsInf(rg[1], 0)) {
+		return nil, fmt.Errorf("render: a range of %v to %v; it is two finite numbers, the first below the second", rg[0], rg[1])
 	}
 	if info.SamplesPerPixel == 1 && info.PhotometricInterpretation != "PALETTE COLOR" {
 		if err := r.readGrayTables(); err != nil {
@@ -418,6 +492,9 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 	gray := info.SamplesPerPixel == 1 && info.PhotometricInterpretation != "PALETTE COLOR"
 	var err error
 	if r.toColorSpace, err = r.colorTransform(gray); err != nil {
+		return nil, err
+	}
+	if err := r.readOverlays(); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -555,7 +632,7 @@ func (r *renderer) painterFor(f int) (painter, error) {
 	if err != nil {
 		return p, err
 	}
-	return managed(p, r.toColorSpace), nil
+	return r.burn(f, managed(p, r.toColorSpace)), nil
 }
 
 // uncorrectedPainter is painterFor without the color conversion.
@@ -678,31 +755,59 @@ func (r *renderer) load(f, y0, y1 int) error {
 func (r *renderer) sample(i int) float64 {
 	// px may hold only part of the pixel data, from sample pxFirst.
 	i -= r.pxFirst
-	if r.info.BitsAllocated == 1 {
+	if r.float {
+		return floatSample(r.px, i, r.width)
+	}
+	return storedSample(r.px, i, r.info)
+}
+
+// floatSample is sample i of Float Pixel Data (width 4) or Double Float
+// Pixel Data (width 8), little endian.
+func floatSample(px []byte, i, width int) float64 {
+	if width == 8 {
+		return math.Float64frombits(binary.LittleEndian.Uint64(px[i*8:]))
+	}
+	return float64(math.Float32frombits(binary.LittleEndian.Uint32(px[i*4:])))
+}
+
+// rawSample is the whole word of integer sample i of px, every one of its
+// Bits Allocated bits, little endian: the stored value and whatever the
+// bits Bits Stored leaves unused hold, an embedded overlay among them
+// (PS3.3 C.9.2, retired).
+func rawSample(px []byte, i int, info *PixelDataInfo) uint64 {
+	switch width := info.BitsAllocated / 8; {
+	case info.BitsAllocated == 1:
 		// Packed from the low bit up, frame after frame with no padding
 		// between them (PS3.5 8.2): sample i is bit i of the whole value. A
 		// frame read alone starts at bit 0 of its first byte.
-		return float64(r.px[i/8] >> (i % 8) & 1)
-	}
-	var raw uint64
-	switch off := i * r.width; r.width {
-	case 1:
-		raw = uint64(r.px[off])
-	case 2:
-		raw = uint64(binary.LittleEndian.Uint16(r.px[off:]))
+		return uint64(px[i/8] >> (i % 8) & 1)
+	case width == 1:
+		return uint64(px[i])
+	case width == 2:
+		return uint64(binary.LittleEndian.Uint16(px[i*2:]))
 	default:
-		raw = uint64(binary.LittleEndian.Uint32(r.px[off:]))
+		return uint64(binary.LittleEndian.Uint32(px[i*width:]))
 	}
-	stored := r.info.BitsStored
-	if stored <= 0 || stored > r.info.BitsAllocated {
-		stored = r.info.BitsAllocated
+}
+
+// storedSample is integer sample i of px, samples of Bits Allocated bits
+// little endian, as a number: the Bits Stored bits below High Bit, with
+// their sign when Pixel Representation says the data is signed.
+func storedSample(px []byte, i int, info *PixelDataInfo) float64 {
+	raw := rawSample(px, i, info)
+	if info.BitsAllocated == 1 {
+		return float64(raw)
+	}
+	stored := info.BitsStored
+	if stored <= 0 || stored > info.BitsAllocated {
+		stored = info.BitsAllocated
 	}
 	// The bits above and below the stored ones are not part of the value.
-	if shift := r.info.HighBit + 1 - stored; shift > 0 && r.info.HighBit < r.info.BitsAllocated {
+	if shift := info.HighBit + 1 - stored; shift > 0 && info.HighBit < info.BitsAllocated {
 		raw >>= uint(shift)
 	}
 	raw &= uint64(1)<<uint(stored) - 1
-	if r.info.PixelRepresentation == 1 && raw&(uint64(1)<<uint(stored-1)) != 0 {
+	if info.PixelRepresentation == 1 && raw&(uint64(1)<<uint(stored-1)) != 0 {
 		return float64(int64(raw) - int64(1)<<uint(stored))
 	}
 	return float64(raw)
@@ -718,16 +823,25 @@ func (r *renderer) gray(f int) (painter, error) {
 	var low, high float64
 	switch {
 	case window != nil || voiLUT != nil:
-	case r.opts.StoredRange:
+	case r.opts.Range != nil:
+		low, high = r.opts.Range[0], r.opts.Range[1]
+	case r.opts.StoredRange && !r.float:
 		low, high = r.storedRange(f)
 	default:
+		// Floating point pixels have no stored range; StoredRange gives
+		// them the range outputRange finds.
 		if low, high, err = r.outputRange(); err != nil {
 			return painter{}, err
 		}
 	}
 
 	return painter{gray: true, pixel: func(i int, out []byte) {
-		x := modality(r.sample(i))
+		s := r.sample(i)
+		if r.float && r.void(s) {
+			out[0] = r.opts.NotANumber
+			return
+		}
+		x := modality(s)
 		var y float64
 		switch {
 		case window != nil:
@@ -760,6 +874,24 @@ func (r *renderer) modality(f int) func(float64) float64 {
 	}
 	slope, intercept := r.rescale(f)
 	return func(x float64) float64 { return x*slope + intercept }
+}
+
+// checkWidth refuses a Window Width its VOI LUT Function does not allow:
+// below 1 for LINEAR (PS3.3 C.11.2.1.2.1), and 0 or below for LINEAR_EXACT
+// and SIGMOID (C.11.2.1.3.2, C.11.2.1.3.1), whose width may be a fraction,
+// as the window of a floating point image often is.
+func checkWidth(width float64, function string) error {
+	switch strings.ToUpper(function) {
+	case "LINEAR_EXACT", "SIGMOID":
+		if !(width > 0) {
+			return fmt.Errorf("it has to be above 0 for %s", strings.ToUpper(function))
+		}
+	default:
+		if !(width >= 1) {
+			return fmt.Errorf("it has to be at least 1")
+		}
+	}
+	return nil
 }
 
 // windowed maps x through a window to 0..255, by PS3.3 C.11.2.1.2.
@@ -808,12 +940,29 @@ func (r *renderer) storedRange(f int) (low, high float64) {
 	return math.Min(low, high), math.Max(low, high)
 }
 
+// void says a floating point sample has no place in a range: NaN, an
+// infinity, or a padding value.
+func (r *renderer) void(s float64) bool {
+	return math.IsNaN(s) || math.IsInf(s, 0) || (r.padding != nil && s >= r.padding[0] && s <= r.padding[1])
+}
+
 // outputRange is the lowest and highest value of the image after its rescale,
 // over all frames, so the frames of one image share one scale. Samples read
 // from a FrameReader are read for it a band or a frame at a time.
+//
+// Floating point pixels have no range their bits set, as integers do. Their
+// range is the one their Real World Value Mapping declares, First to Last
+// Value Mapped, when every frame has the same one item (mappedRange); else
+// the range of their values, NaN, the infinities and padding left out.
 func (r *renderer) outputRange() (low, high float64, err error) {
 	if r.dataRange != nil {
 		return r.dataRange[0], r.dataRange[1], nil
+	}
+	if r.float {
+		if low, high, ok := r.mappedRange(); ok {
+			r.dataRange = &[2]float64{low, high}
+			return low, high, nil
+		}
 	}
 	columns := r.info.Columns
 	perFrame := r.info.Rows * columns
@@ -829,12 +978,78 @@ func (r *renderer) outputRange() (low, high float64, err error) {
 				return 0, 0, err
 			}
 			for i := f*perFrame + y*columns; i < f*perFrame+end*columns; i++ {
-				x := modality(r.sample(i))
+				s := r.sample(i)
+				if r.float && r.void(s) {
+					continue
+				}
+				x := modality(s)
 				low, high = math.Min(low, x), math.Max(high, x)
 			}
 		}
 	}
 	r.dataRange = &[2]float64{low, high}
+	return low, high, nil
+}
+
+// mappedRange is the range of a floating point image's values its Real
+// World Value Mapping declares, put through the Modality LUT stage: First
+// to Last Value Mapped, the stored values a real world value is attached
+// to (PS3.3 C.7.6.16.2.11.1), when every frame has the one same item, as a
+// Parametric Map of one quantity does. False when a frame has none or
+// several, when the frames differ, or when the pair is not a finite range.
+func (r *renderer) mappedRange() (low, high float64, ok bool) {
+	for f := 0; f < r.info.NumberOfFrames; f++ {
+		mappings, err := r.ds.RealWorldValueMappings(f)
+		if err != nil || len(mappings) != 1 {
+			return 0, 0, false
+		}
+		m := mappings[0]
+		if f == 0 {
+			low, high = m.First, m.Last
+		} else if m.First != low || m.Last != high {
+			return 0, 0, false
+		}
+	}
+	if !(high > low) || math.IsInf(low, 0) || math.IsInf(high, 0) {
+		return 0, 0, false
+	}
+	modality := r.modality(0)
+	low, high = modality(low), modality(high)
+	return math.Min(low, high), math.Max(low, high), high != low
+}
+
+// ValueRange is the range RenderFrame and RenderFramesFrom span for an
+// image that has no window and no VOI LUT and is given none, in the units
+// the Modality LUT produces: the lowest and highest value over all frames,
+// or for floating point pixels, the range their Real World Value Mapping
+// declares when every frame has the same one item. NaN, the infinities and
+// the padding values of floating point pixels are left out; an image with
+// no value left is 0 to 0.
+//
+// It is for drawing an image a frame at a time with one scale: a frame
+// alone has its own range, so give this as RenderOptions.Range. frames is
+// where the samples are read from, as for RenderFramesFrom, or nil for the
+// data set's own pixel data. ctx stops it, as it stops RenderFrameContext.
+func (ds *Dataset) ValueRange(ctx context.Context, frames FrameReader) (low, high float64, err error) {
+	var r *renderer
+	if frames == nil {
+		r, err = ds.newRenderer(ctx, nil)
+	} else {
+		r, err = ds.newRendererFrom(ctx, frames, nil)
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if r.info.SamplesPerPixel != 1 || r.info.PhotometricInterpretation == "PALETTE COLOR" {
+		return 0, 0, fmt.Errorf("render: a range of values is a grayscale image's; this one is %s of %d samples",
+			r.info.PhotometricInterpretation, r.info.SamplesPerPixel)
+	}
+	if low, high, err = r.outputRange(); err != nil {
+		return 0, 0, err
+	}
+	if low > high {
+		return 0, 0, nil
+	}
 	return low, high, nil
 }
 
@@ -982,10 +1197,11 @@ func imageWindow(src *Dataset, i int) (*Window, string, error) {
 	if !okCenter || !okWidth {
 		return nil, "", nil
 	}
-	if width < 1 {
-		return nil, "", fmt.Errorf("render: the image's Window Width is %v; it has to be at least 1", width)
+	function := voiFunction(src)
+	if err := checkWidth(width, function); err != nil {
+		return nil, "", fmt.Errorf("render: the image's Window Width is %v; %w", width, err)
 	}
-	return &Window{Center: center, Width: width}, voiFunction(src), nil
+	return &Window{Center: center, Width: width}, function, nil
 }
 
 // holder returns the data set that holds any of attrs for a frame: the

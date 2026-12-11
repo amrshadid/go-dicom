@@ -724,9 +724,6 @@ const maxGIFPixels = maxPicturePixels
 // encoded as media.
 func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, attrs *filereader.DICOMFile,
 	media string, category uriCategory) ([]byte, error) {
-	if attrs.PixelDataElement().Tag != tagPixelData {
-		return nil, errFloatNotRendered
-	}
 	source, err := openFrames(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -769,8 +766,16 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 		if q.WindowCenter != nil {
 			window = &dataset.Window{Center: *q.WindowCenter, Width: *q.WindowWidth, Function: "LINEAR"}
 		}
+		var scale *[2]float64
+		if window == nil {
+			var err error
+			if scale, err = floatScale(r.Context(), source.attributes, source.frames); err != nil {
+				return nil, err
+			}
+		}
 		draw = func(n int) (raster.Image, error) {
-			return renderAlone(r.Context(), source.attributes, source.frames, n, window, "", nil)
+			return renderAlone(r.Context(), source.attributes, source.frames, n, window, scale, "", nil,
+				!s.noRenderedOverlays)
 		}
 	}
 

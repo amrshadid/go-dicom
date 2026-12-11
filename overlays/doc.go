@@ -31,6 +31,17 @@
 // Central manager for handling multiple overlay groups, ROIs, and graphics with
 // thread-safe operations and advanced manipulation capabilities.
 //
+// # Reading the overlays of a data set
+//
+// FromDataset fills a manager with every overlay plane of a data set, read
+// through dataset.Dataset.Overlays and OverlayPlane, by its own group
+// number (0x6000 to 0x601E), with its origin and frames:
+//
+//	om, err := overlays.FromDataset(ds)
+//	ring, ok := om.GetOverlay(0x6000)
+//
+// To draw overlays over a picture, use dataset.RenderOptions.Overlays.
+//
 // # Basic Usage
 //
 // ## Creating an Overlay Manager

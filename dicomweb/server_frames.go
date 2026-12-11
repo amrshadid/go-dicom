@@ -158,16 +158,17 @@ type frameSource struct {
 	// transfer syntax.
 	attributes *dataset.Dataset
 	syntax     string
-	// float is set when the pixels are Float or Double Float Pixel Data,
-	// which are sent as frames and not drawn.
-	float bool
 }
 
 // tagPixelData is Pixel Data (7FE0,0010). Float Pixel Data (7FE0,0008) and
 // Double Float Pixel Data (7FE0,0009), which an image holds instead of it
 // when its values are not integers, have frames as well, found by
 // filereader.DICOMFile.PixelDataElement.
-var tagPixelData = tag.New(0x7FE0, 0x0010)
+var (
+	tagPixelData            = tag.New(0x7FE0, 0x0010)
+	tagFloatPixelData       = tag.New(0x7FE0, 0x0008)
+	tagDoubleFloatPixelData = tag.New(0x7FE0, 0x0009)
+)
 
 // errNoFrames is an instance with no Pixel Data, which has no frames.
 var errNoFrames = refuse(http.StatusNotFound, "the instance has no Pixel Data, so no frames")
@@ -188,7 +189,7 @@ func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	if pixels == nil {
 		return nil, errNoFrames
 	}
-	source := &frameSource{attributes: parsed.GetDataset(), float: pixels.Tag != tagPixelData}
+	source := &frameSource{attributes: parsed.GetDataset()}
 	source.syntax = source.attributes.TransferSyntaxUID()
 	// The frames are read from the file by position, or for a deflated one,
 	// whose positions count inflated bytes, from a source that inflates the
