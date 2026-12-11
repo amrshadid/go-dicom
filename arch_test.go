@@ -39,6 +39,7 @@ import (
 //	L3 I/O         filereader, filereader/attributes, filewriter, fileset,
 //	               fileutil, internal/dscodec, hooks
 //	L4 domain      what is built on a data set: anonymize, sr, seg, volume ...
+//	               and service, the service class models of PS3.4
 //	L5 services    network; then dcmstore and dicomweb, which may use network
 //	L6 command     cli and the go-dicom command itself
 //
@@ -130,6 +131,12 @@ var layers = map[string]float64{
 	// The builder of Video Endoscopic instances for tests writes files with
 	// filewriter, so it sits above I/O.
 	"internal/testvideo": l4,
+	// The service class models of PS3.4 (UPS, Storage Commitment, Instance
+	// Availability, the statuses and UIDs), which know no transport: network
+	// serves them over DIMSE and dicomweb over HTTP, so they sit below both
+	// (F6 of the 1.13 review). internal/servicecore is what service and
+	// network share and neither exports.
+	"service": l4, "internal/servicecore": l4,
 
 	// L5 services.
 	"network":  l5Network,
@@ -185,41 +192,16 @@ var attributesNotLinked = []string{
 }
 
 // dicomwebUsesFromNetwork are the network identifiers dicomweb uses (rule
-// 10). The transport-neutral service models (UPS, MPPS, Storage Commitment,
-// the status codes) live in network today, and dicomweb borrows them. The
-// list is what it borrows now; a new identifier fails the test, so that
-// whether it belongs in network at all is decided when it is added, not
-// discovered when the models are moved.
+// 10). The service models dicomweb serves are in package service, which
+// network serves too; what is left here is network's own. MPPS is served
+// through the DIMSE handler, since WithPerformedProcedureSteps takes a
+// *network.MPPSHandler, so the handler and the N-CREATE and N-SET messages
+// it answers stay; CleanAETitle is the check of an AE title network makes of
+// its peers. A new identifier fails the test, so whether it belongs in
+// network at all is decided when it is added.
 var dicomwebUsesFromNetwork = []string{
-	"BuildStorageCommitmentRequest", "BuildStorageCommitmentResult",
-	"CleanAETitle", "ErrNoUPSChannel", "IsFailure", "IsWarning",
-	"MPPSHandler", "ModalityPerformedProcedureStepUID",
+	"CleanAETitle", "MPPSHandler",
 	"NCreateRequest", "NCreateResponse", "NSetRequest", "NSetResponse",
-	"ParseStorageCommitmentRequest", "ParseStorageCommitmentResult",
-	"SOPInstanceReference",
-	"StatusCancel", "StatusDuplicateSOPInstance", "StatusError",
-	"StatusInvalidAttributeValue", "StatusMissingAttribute",
-	"StatusNoSuchSOPClass", "StatusNoSuchSOPInstance", "StatusOutOfResources",
-	"StatusPendingWarning", "StatusProcessingFailure",
-	"StatusResourceLimitation", "StatusSuccess",
-	"StatusUPSActionNotAppropriate", "StatusUPSAlreadyCanceled",
-	"StatusUPSAlreadyCompleted", "StatusUPSAlreadyInProgress",
-	"StatusUPSAlreadyInStateCompleted", "StatusUPSCoercedInvalidValues",
-	"StatusUPSCreatedWithModifications", "StatusUPSDeletionLockNotGranted",
-	"StatusUPSEventReportsNotSupported", "StatusUPSFinalStateRequirementsNotMet",
-	"StatusUPSMayOnlyBeScheduledByCreate", "StatusUPSNoSuchProcedureStep",
-	"StatusUPSNotInProgress", "StatusUPSNotUpdatable",
-	"StatusUPSPerformerCannotBeContacted", "StatusUPSPerformerChoosesNotToCancel",
-	"StatusUPSStateWasNotScheduled", "StatusUPSTransactionUIDMissing",
-	"StatusUPSUnknownReceivingAE", "StatusWarning",
-	"StorageCommitmentFailure", "StorageCommitmentFailureProcessingFailure",
-	"StorageCommitmentProvider", "StorageCommitmentRequest",
-	"StorageCommitmentResult",
-	"UPSEvent",
-	"UPSFilteredGlobalSubscriptionInstanceUID", "UPSGlobalSubscriptionInstanceUID",
-	"UPSMatcher", "UPSQueryStore", "UPSService", "UPSState",
-	"UPSSubscriptionLookup", "UnifiedProcedureStepPushUID",
-	"WithRequestingAE", "WorklistMatch", "WorklistStreamer",
 }
 
 // archPackage is what go list says about one package of the module. Paths
@@ -576,5 +558,35 @@ func TestArchModelLeavesStayLeaves(t *testing.T) {
 				t.Errorf("model leaf %s imports %s: a leaf imports only L0 and other leaves", path, imp)
 			}
 		}
+	}
+}
+
+// Rule 11: dcmstore imports network only in the files that serve DIMSE (its
+// Handler: handler.go, stream.go and instanceretrieve.go). The store, its
+// index, queries and views are written against the service models, so they
+// can be used, and tested, with no association in sight (F6 of the 1.13
+// review).
+func TestArchRule11DcmstoreUsesNetworkOnlyToServeDIMSE(t *testing.T) {
+	graph := moduleGraph(t)
+	p := graph["dcmstore"]
+	dimse := []string{"handler.go", "stream.go", "instanceretrieve.go"}
+	fset := token.NewFileSet()
+	importers := 0
+	for _, name := range p.GoFiles {
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			if path, _ := strconv.Unquote(imp.Path.Value); path == modulePath+"/network" {
+				importers++
+				if !slices.Contains(dimse, name) {
+					t.Errorf("dcmstore/%s imports network: only the DIMSE handler files (%v) may", name, dimse)
+				}
+			}
+		}
+	}
+	if importers == 0 {
+		t.Fatal("no dcmstore file imports network, so the parsing above is not reading what it should")
 	}
 }

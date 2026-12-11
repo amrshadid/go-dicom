@@ -7,12 +7,12 @@ import (
 	"net/url"
 
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // The Modality Scheduled Procedure Step Service (PS3.18 14): a search of a
 // Modality Worklist, made into the C-FIND identifier a modality sends
-// (PS3.4 K.6.1) and answered by the network.WorklistStreamer an MWL SCP
+// (PS3.4 K.6.1) and answered by the service.WorklistStreamer an MWL SCP
 // answers from.
 //
 //	GET /modality-scheduled-procedure-steps?{match}&includefield=&fuzzymatching=&offset=&limit=   Search (14.4)
@@ -22,8 +22,8 @@ import (
 // from source, and list it in its Retrieve Capabilities answer. A search
 // with more than maxResults matches after offset and limit is refused 413
 // (Table 14.4.3-1); zero is DefaultMaxSearchResults. A source that answers
-// from a slice is network.WorklistFunc.
-func WithScheduledProcedureSteps(source network.WorklistStreamer, maxResults int) ServerOption {
+// from a slice is service.WorklistFunc.
+func WithScheduledProcedureSteps(source service.WorklistStreamer, maxResults int) ServerOption {
 	return func(server *Server) {
 		if maxResults <= 0 {
 			maxResults = DefaultMaxSearchResults
@@ -72,9 +72,9 @@ func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, seg
 		return
 	}
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		switch {
-		case errors.As(err, &failed) && failed.Status == network.StatusOutOfResources:
+		case errors.As(err, &failed) && failed.Status == service.StatusOutOfResources:
 			s.fail(w, r, refuse(http.StatusServiceUnavailable, "the worklist could not be searched: %s", failed.Comment))
 		case errors.As(err, &failed):
 			s.fail(w, r, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
@@ -110,7 +110,7 @@ func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, seg
 func (s *Server) scheduledSteps(ctx context.Context, identifier *dataset.Dataset, keep int) ([]*dataset.Dataset, bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	out := make(chan network.WorklistMatch)
+	out := make(chan service.WorklistMatch)
 	done := make(chan error, 1)
 	go func() {
 		defer close(out)
@@ -123,7 +123,7 @@ func (s *Server) scheduledSteps(ctx context.Context, identifier *dataset.Dataset
 		if full {
 			continue
 		}
-		if match.Status == network.StatusPendingWarning {
+		if match.Status == service.StatusPendingWarning {
 			warned = true
 		}
 		if match.DataSet != nil {

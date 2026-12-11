@@ -12,8 +12,8 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/multiframe"
-	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -214,7 +214,7 @@ type QueryOptions struct {
 	// its instances does) and answered with no value, since the entities
 	// below one study hold many. Without them it is matched the same way and
 	// answered from one instance of the entity, as before.
-	Negotiated network.QueryExtendedNegotiation
+	Negotiated service.QueryExtendedNegotiation
 
 	// Model is the Information Model of the query's SOP class
 	// (matching.ModelOf). A query at a level the model does not have, such
@@ -230,7 +230,7 @@ type QueryOptions struct {
 	// CLASSIC or ENHANCED view of them, multiframe.ApplyView's, each
 	// patient's made from the headers of all of its instances and kept
 	// until the store changes, within the store's ViewLimits; past them
-	// the query is refused with a *network.StatusError of A700. The
+	// the query is refused with a *service.StatusError of A700. The
 	// Handler sets it from the identifier when the association agreed
 	// Enhanced Multi-Frame Image Conversion.
 	View multiframe.View
@@ -289,7 +289,7 @@ func (s *Store) query(ctx context.Context, query *dataset.Dataset, opts matching
 	if err != nil {
 		return nil, err
 	}
-	population, err := s.population(ctx, view, query, network.StatusQRRefusedOutOfResourcesFind)
+	population, err := s.population(ctx, view, query, service.StatusQRRefusedOutOfResourcesFind)
 	if err != nil {
 		return nil, err
 	}

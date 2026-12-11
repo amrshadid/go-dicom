@@ -170,7 +170,8 @@ prints `C-ECHO ok`, the SCP's line and `C-STORE ok`.
 
 ## See also
 
-[dcmstore](dcmstore.md) · [matching](matching.md) · [dicomweb](dicomweb.md) ·
+[service](service.md) · [dcmstore](dcmstore.md) · [matching](matching.md) ·
+[dicomweb](dicomweb.md) ·
 [Network concepts](../guides/network-concepts.md) ·
 [Network SCU](../guides/network-scu.md) · [Network SCP](../guides/network-scp.md) ·
 [Query and retrieve](../guides/query-retrieve.md) ·

@@ -13,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // Backend is the archive a Server serves.
@@ -127,7 +128,7 @@ type Server struct {
 	// msps answers the Modality Scheduled Procedure Step Service, with at
 	// most mspsMax results a search, when WithScheduledProcedureSteps gave
 	// it; mpps the Performed one, when WithPerformedProcedureSteps did.
-	msps    network.WorklistStreamer
+	msps    service.WorklistStreamer
 	mspsMax int
 	mpps    *network.MPPSHandler
 	// noRenderedOverlays leaves overlay planes out of rendered pictures
