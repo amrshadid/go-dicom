@@ -21,7 +21,7 @@ on, and reads them back with the real world values.
 |---|---|
 | [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#New), [`WriteOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#WriteOptions), [`Plane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Plane) | Writes the map. A plane has a source (or a `Geometry`) and one of `Float32`, `Float64`, `Uint16`, `Int16`; frames are sorted along the stack. |
 | [`Read`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Read), [`Map`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Map), [`Frame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Frame) | The typed model: frames with geometry, mappings and sources; `Issues` for what was wrong. |
-| [`Map.Stored`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Map.Stored), [`Map.RealWorld`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Map.RealWorld) | A frame's stored values, and the values after its Real World Value Mapping (NaN outside the mapped range). |
+| [`Map.Stored`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Map.Stored), [`Map.RealWorld`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#Map.RealWorld) | A frame's stored values, and the values after its first Real World Value Mapping (NaN outside the mapped range): [`dataset.StoredValues`](dataset.md) and [`dataset.RealWorldValues`](dataset.md), which take any item and any image, a map or not. A map is drawn by `Dataset.RenderFrame` like any image. |
 | [`RWVM`](https://pkg.go.dev/github.com/amrshadid/go-dicom/pmap#RWVM) | The mapping item: label, units, quantity, range, slope and intercept (or a LUT). It is [`dataset.RealWorldValueMapping`](dataset.md). |
 
 ## Example

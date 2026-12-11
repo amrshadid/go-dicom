@@ -485,6 +485,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bulk data, where it answered 406.
 - `validate` reports video findings by default (`Options.SkipVideo`,
   `validate -video=false` to leave them out).
+- **A UR value is a `string`, not a `[]byte`.** `dataelem.ConvertRawDataElement`
+  and every value read with the UR VR (Universal Resource Identifier) now
+  give text, as PS3.5 Table 6.2-1 defines UR (one value, trailing spaces not
+  significant); v1.12.1 gave the raw bytes. Code that type-asserts a UR value
+  to `[]byte` must assert `string`.
 - `encaps.ItemRanges` refuses bytes after the last item that are too few
   for an item header, and anything other than (FFFE,E000) as an item
   (PS3.5 A.4).

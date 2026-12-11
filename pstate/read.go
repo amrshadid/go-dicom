@@ -279,25 +279,30 @@ func (r *reader) shutter(item *dataset.Dataset) *Shutter {
 // (0x6000 to 0x601E).
 func (r *reader) bitmap(group int) *Bitmap {
 	g := uint16(group)
-	rows, ok1 := r.ds.Uint(tag.New(g, 0x0010))
-	cols, ok2 := r.ds.Uint(tag.New(g, 0x0011))
-	elem, ok3 := r.ds.Get(tag.New(g, 0x3000))
 	for _, e := range []uint16{0x0010, 0x0011, 0x0040, 0x0050, 0x0100, 0x0102, 0x3000, 0x1001, 0x0015, 0x0022} {
 		r.used[tag.New(g, e)] = true
 	}
-	if !ok1 || !ok2 || !ok3 || rows == 0 || cols == 0 || uint64(rows)*uint64(cols) > 1<<28 {
+	// The plane is read as every overlay is (Dataset.Overlays and
+	// OverlayPlane); one that cannot be read is no bitmap.
+	list, err := r.ds.Overlays()
+	if err != nil {
 		return nil
 	}
-	raw, _ := elem.Bytes()
-	n := int(rows) * int(cols)
-	if len(raw)*8 < n {
-		return nil
+	for _, o := range list {
+		if o.Group != g || o.Embedded || uint64(o.Rows)*uint64(o.Columns) > 1<<28 {
+			continue
+		}
+		plane, ok, err := r.ds.OverlayPlane(o, 0)
+		if err != nil || !ok {
+			return nil
+		}
+		b := &Bitmap{Rows: o.Rows, Columns: o.Columns, Bits: make([]bool, len(plane.Pix))}
+		for i, a := range plane.Pix {
+			b.Bits[i] = a != 0
+		}
+		return b
 	}
-	b := &Bitmap{Rows: int(rows), Columns: int(cols), Bits: make([]bool, n)}
-	for i := range b.Bits {
-		b.Bits[i] = raw[i>>3]>>(uint(i)&7)&1 == 1
-	}
-	return b
+	return nil
 }
 
 func (r *reader) displayedAreas(ds *dataset.Dataset) []DisplayedArea {

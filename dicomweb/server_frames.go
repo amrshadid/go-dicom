@@ -158,16 +158,17 @@ type frameSource struct {
 	// transfer syntax.
 	attributes *dataset.Dataset
 	syntax     string
-	// float is set when the pixels are Float or Double Float Pixel Data,
-	// which are sent as frames and not drawn.
-	float bool
 }
 
 // tagPixelData is Pixel Data (7FE0,0010). Float Pixel Data (7FE0,0008) and
 // Double Float Pixel Data (7FE0,0009), which an image holds instead of it
 // when its values are not integers, have frames as well, found by
 // filereader.DICOMFile.PixelDataElement.
-var tagPixelData = tag.New(0x7FE0, 0x0010)
+var (
+	tagPixelData            = tag.New(0x7FE0, 0x0010)
+	tagFloatPixelData       = tag.New(0x7FE0, 0x0008)
+	tagDoubleFloatPixelData = tag.New(0x7FE0, 0x0009)
+)
 
 // errNoFrames is an instance with no Pixel Data, which has no frames.
 var errNoFrames = refuse(http.StatusNotFound, "the instance has no Pixel Data, so no frames")
@@ -188,7 +189,7 @@ func openFrames(file io.ReadSeeker) (*frameSource, error) {
 	if pixels == nil {
 		return nil, errNoFrames
 	}
-	source := &frameSource{attributes: parsed.GetDataset(), float: pixels.Tag != tagPixelData}
+	source := &frameSource{attributes: parsed.GetDataset()}
 	source.syntax = source.attributes.TransferSyntaxUID()
 	// The frames are read from the file by position, or for a deflated one,
 	// whose positions count inflated bytes, from a source that inflates the
@@ -352,12 +353,12 @@ func chooseForm(wants []frameWant, stored string) (FrameForm, bool) {
 func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	numbers, refused := frameList(target.frames)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	file, err := s.openInstance(r, target)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -369,14 +370,14 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 		return
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	for _, n := range numbers {
 		// A frame the image does not have is a resource that does not
 		// exist (PS3.18 10.4.3, Table 10.4.3-1).
 		if n > source.count() {
-			s.fail(w, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
+			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
 			return
 		}
 	}
@@ -403,7 +404,7 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	wants, accept := frameWantsOf(r)
 	form, encode, err := pickForm(wants, accept, source.syntax, source.lossy())
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	media, decode := form.Media, form.Decode
@@ -421,7 +422,7 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	}
 	first, err := frame(numbers[0])
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 

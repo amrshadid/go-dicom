@@ -365,7 +365,16 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   search returns; what comes back is what the archive indexes (with
   dcmstore, about 26 attributes).
 - **A study or series rendered whole gets 501**, as does an instance with no
-  Pixel Data, and Float or Double Float images.
+  Pixel Data. Float and Double Float images are rendered: with no window,
+  every frame over the whole image's range (its Real World Value Mapping's,
+  or else that of every frame's values, read once per request), so one value
+  is one gray in every frame.
+- **Overlay planes are drawn** over rendered pictures, thumbnails and
+  WADO-URI pictures, in white, each on the frames it belongs to (PS3.3 C.9).
+  `WithRenderedOverlays(false)` leaves them out, and `Render.SetOverlays`
+  does the same for a caller that answers with `ParseRender`. An overlay
+  whose data cannot be read with the instance's attributes (malformed, or
+  longer than 1 MiB) is left out rather than failing the picture.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not

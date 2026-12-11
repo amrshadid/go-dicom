@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,44 @@ func TestConvertToPNG(t *testing.T) {
 			t.Errorf("the PNG has a %s chunk", kind)
 		}
 		off += 12 + length
+	}
+}
+
+// TestConvertFloatPixelData: a file of Float Pixel Data, which convert
+// refused, is written as PNG, read a frame at a time, its second frame drawn
+// over the range of both frames' finite values and its NaN black.
+func TestConvertFloatPixelData(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "float.dcm")
+	const sop = "1.2.826.0.1.3680043.10.511.9.12"
+	ds := dataset.NewDataset()
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
+	for _, e := range []*dataelem.DataElement{
+		dataelem.NewDataElement(tag.New(0x0008, 0x0016), dataelem.UI, "1.2.840.10008.5.1.4.1.1.30"),
+		dataelem.NewDataElement(tag.New(0x0008, 0x0018), dataelem.UI, sop),
+		dataelem.NewDataElement(tag.New(0x0028, 0x0002), dataelem.US, uint16(1)),
+		dataelem.NewDataElement(tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2"),
+		dataelem.NewDataElement(tag.New(0x0028, 0x0010), dataelem.US, uint16(1)),
+		dataelem.NewDataElement(tag.New(0x0028, 0x0011), dataelem.US, uint16(3)),
+	} {
+		if err := ds.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nan := float32(math.NaN())
+	if err := ds.SetFloatPixelData32([][]float32{{-2, 0, 2}, {nan, 1, 6}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDICOMFile(in, "1.2.840.10008.5.1.4.1.1.30", sop, ds); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "second.png")
+	if err := runConvert(in, out, "--format", "png", "--frame", "2"); err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	// Over -2 to 6: 1 is 3/8 of the way, 95.6.
+	if got := decodeGray(t, out); !bytes.Equal(got, []byte{0, 96, 255}) {
+		t.Errorf("frame 2 is %v, want 0, 96, 255", got)
 	}
 }
 

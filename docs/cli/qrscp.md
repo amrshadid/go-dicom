@@ -113,6 +113,12 @@ listens on this machine only; `-web host:port` listens beyond it and needs a
 token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 `-web-token` would show it.
 
+A DICOMweb request the archive could not answer is printed as `-> 500`,
+and the client is told only that it failed. Why goes to the command's log
+on standard error (errors are shown unless `GODICOM_LOG` sets another
+level), with the request's path and not its query: an instance file
+that could not be opened, a store that could not keep an instance.
+
 ## Notes
 
 - Matching follows PS3.4 C.2.2; where the standard leaves a choice (case

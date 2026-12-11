@@ -3634,6 +3634,36 @@ for kind, ts in (("FloatPixelData", "1.2.840.10008.1.2.1"), ("DoubleFloatPixelDa
                 sys.exit("1-bit frame %d is %s, pydicom reads %s" % (number, data.hex(), frame.ravel()))
         elif data != frame.astype(frame.dtype.newbyteorder("<")).tobytes():
             sys.exit("%s in %s frame %d differs from pydicom's" % (kind, ts, number))
+    if kind != "PixelData":
+        # A float image is drawn: with no window and no Real World Value
+        # Mapping, each frame over the range of the values of every frame.
+        from PIL import Image
+        status, ctype, body = request(ours, path + "2/rendered", "image/png")
+        if status != 200:
+            sys.exit("%s in %s: rendered answered %d: %s" % (kind, ts, status, body[:200]))
+        values = array.astype(numpy.float64)
+        lo, hi = values.min(), values.max()
+        want = numpy.floor((values[1] - lo) / (hi - lo) * 255 + 0.5).astype(numpy.uint8)
+        if not numpy.array_equal(numpy.asarray(Image.open(io.BytesIO(body))), want):
+            sys.exit("%s in %s: the rendered frame 2 differs from NumPy's levels" % (kind, ts))
+    odd += 1
+
+# pydicom's two Parametric Maps, of Float and Double Float Pixel Data, are
+# rendered and given as thumbnails (they were 501).
+from pydicom.data import get_testdata_file
+for name in ("parametric_map_float.dcm", "parametric_map_double_float.dcm"):
+    found = get_testdata_file(name)
+    if found is None:
+        sys.exit("pydicom has no %s" % name)
+    with open(found, "rb") as f:
+        if stow(ours, f.read()) != 200:
+            sys.exit("%s: not stored" % name)
+    ds = pydicom.dcmread(found)
+    path = "/studies/%s/series/%s/instances/%s/" % (ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.SOPInstanceUID)
+    for resource in ("rendered", "thumbnail"):
+        status = request(ours, path + resource, "image/png")[0]
+        if status != 200:
+            sys.exit("%s: %s answered %d" % (name, resource, status))
     odd += 1
 
 # What is not served, as PS3.18 10.4.3 answers it, asked of a native image

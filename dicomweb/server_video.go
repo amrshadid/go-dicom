@@ -159,7 +159,7 @@ func (s *startOnWrite) Write(p []byte) (int, error) {
 
 // sendVideo answers with the whole stream of v in form; location is the
 // Content-Location of the part, when it has one.
-func (s *Server) sendVideo(w http.ResponseWriter, v *videoStream, form videoForm, location string) {
+func (s *Server) sendVideo(w http.ResponseWriter, r *http.Request, v *videoStream, form videoForm, location string) {
 	typed := form.media + "; transfer-syntax=" + v.syntax
 	var body *multipart.Writer
 	out := &startOnWrite{start: func() (io.Writer, error) {
@@ -184,7 +184,7 @@ func (s *Server) sendVideo(w http.ResponseWriter, v *videoStream, form videoForm
 	}
 	switch {
 	case err != nil && out.out == nil:
-		s.fail(w, videoRefusal(err, v, form.media))
+		s.fail(w, r, videoRefusal(err, v, form.media))
 		return
 	case err != nil:
 		// The status has gone; cutting the connection says the body is
@@ -243,18 +243,18 @@ func (s *Server) serveVideo(w http.ResponseWriter, r *http.Request, file io.Read
 	v, isVideo, err := openVideo(file)
 	if !isVideo {
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return true
 		}
 		return false
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return true
 	}
 	form, ok := chooseVideo(r, v.syntax, bare, multi, byDefault)
 	if !ok {
-		s.fail(w, refuseVideoFrames(r, v, fmt.Errorf("transfer syntax %s: %w (%w)",
+		s.fail(w, r, refuseVideoFrames(r, v, fmt.Errorf("transfer syntax %s: %w (%w)",
 			v.syntax, filereader.ErrVideoFrames, dataset.ErrUndecodedSyntax)))
 		return true
 	}
@@ -262,6 +262,6 @@ func (s *Server) serveVideo(w http.ResponseWriter, r *http.Request, file io.Read
 	if form.multipart {
 		location = videoLocation(r, v.attributes)
 	}
-	s.sendVideo(w, v, form, location)
+	s.sendVideo(w, r, v, form, location)
 	return true
 }

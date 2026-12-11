@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/dcmstore"
@@ -88,7 +94,13 @@ func TestWebBeyondThisMachineNeedsAToken(t *testing.T) {
 // webStore is a store holding one study.
 func webStore(t *testing.T) *dcmstore.Store {
 	t.Helper()
-	store, err := dcmstore.Open(t.TempDir())
+	return webStoreIn(t, t.TempDir())
+}
+
+// webStoreIn is webStore in dir.
+func webStoreIn(t *testing.T, dir string) *dcmstore.Store {
+	t.Helper()
+	store, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +215,40 @@ func TestWebReportNamesNoPatient(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "GET "+webPrefix+"/studies") || !strings.HasSuffix(lines[0], "200") {
 		t.Errorf("the line is %q", lines[0])
+	}
+}
+
+// TestWebFailureCauseGoesToTheLog checks where the cause of a 500 goes: the
+// client is told the archive could not answer, and the command's logger is
+// told why. The instance's file is removed behind the store's back, so the
+// store names it in a request and cannot open it. The path logged is the
+// one the server sees, under the prefix.
+func TestWebFailureCauseGoesToTheLog(t *testing.T) {
+	var logged bytes.Buffer
+	previous := config.GetLogger()
+	config.SetLogger(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer config.SetLogger(previous)
+
+	dir := t.TempDir()
+	store := webStoreIn(t, dir)
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".dcm") {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
+	handler := webHandler(store, "", nil)
+	status, body, _ := webGet(t, handler, webPrefix+"/studies/1.2.3/series/1.2.3.1/instances/1.2.3.1.1", "")
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	if strings.Contains(body, dir) {
+		t.Errorf("the client was told the store's path: %s", body)
+	}
+	if line := logged.String(); !strings.Contains(line, "level=ERROR") || !strings.Contains(line, "status=500") ||
+		!strings.Contains(line, "path=/studies/1.2.3/series/1.2.3.1/instances/1.2.3.1.1") ||
+		!strings.Contains(line, "err=") {
+		t.Errorf("the command's logger was told %q", line)
 	}
 }
 
