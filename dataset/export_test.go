@@ -14,3 +14,11 @@ func SetRenderBandBytes(n int) (restore func()) {
 	renderBandBytes = n
 	return func() { renderBandBytes = was }
 }
+
+// SetRecodeStep has step called at each step of a frame's recoding in
+// RecompressRedactingRegionsWith, and returns what puts it back.
+func SetRecodeStep(step func()) (restore func()) {
+	was := recodeStep
+	recodeStep = step
+	return func() { recodeStep = was }
+}

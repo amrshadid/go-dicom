@@ -432,6 +432,17 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 	if _, hasPixels := ds.Get(tag.New(0x7FE0, 0x0010)); hasPixels {
 		switch {
 		case ac.redact.asked():
+			// What is filled is native whichever way the file was read: left
+			// in the file, the pixels are decoded a frame at a time as they
+			// are written, so read whole they are decoded here too, where
+			// CleanPixelData and RedactDetectedText would keep a lossless
+			// syntax. The same file then gives the same output however it
+			// was read.
+			if source == nil && len(ac.redact.regions) > 0 {
+				if err := ds.DecompressInPlace(); err != nil {
+					return err
+				}
+			}
 			if len(ac.redact.regions) > 0 {
 				if err := anonymizer.CleanPixelData(ds, ac.redact.regions...); err != nil {
 					return err
@@ -453,6 +464,9 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 					}
 				} else {
 					regions, err = anonymizer.RedactDetectedText(ds, nil)
+					if err == nil && len(regions) > 0 {
+						err = ds.DecompressInPlace()
+					}
 				}
 				if err != nil {
 					return implausibleHint(err)
