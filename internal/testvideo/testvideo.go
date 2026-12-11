@@ -16,6 +16,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -108,6 +109,33 @@ func Instance(t Fataler, uid, syntax string, stream []byte, fragments int) *data
 		{tag.New(0x0028, 0x2110), dataelem.CS, "01"}, // Lossy Image Compression
 	} {
 		set(e.t, e.vr, e.value)
+	}
+	set(tag.New(0x0020, 0x0060), dataelem.CS, "") // Laterality, Type 2C
+	// Acquisition Context Sequence, Type 2, empty; Anatomic Region Sequence,
+	// Type 1C for a multi-frame VL image, one code of CID 4040.
+	if err := ds.AddSequence(tag.New(0x0040, 0x0555), sequence.New()); err != nil {
+		t.Fatal(err)
+	}
+	region := dataset.NewDataset()
+	for _, e := range []struct {
+		t     tag.Tag
+		vr    dataelem.VR
+		value string
+	}{
+		{tag.New(0x0008, 0x0100), dataelem.SH, "818983003"},
+		{tag.New(0x0008, 0x0102), dataelem.SH, "SCT"},
+		{tag.New(0x0008, 0x0104), dataelem.LO, "Abdomen"},
+	} {
+		if err := region.Add(dataelem.NewDataElement(e.t, e.vr, e.value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	regions := sequence.New()
+	if err := regions.Append(region); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.AddSequence(tag.New(0x0008, 0x2218), regions); err != nil {
+		t.Fatal(err)
 	}
 	encapsulated, err := compress.EncapsulateFrames([][]byte{stream}, max(fragments, 1), false)
 	if err != nil {
