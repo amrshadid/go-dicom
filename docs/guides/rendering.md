@@ -93,9 +93,14 @@ if err != nil {
 profile, err := dataset.RenderSRGB.ICCProfile(false) // false: an RGB profile
 ```
 
-Matrix and tone curve profiles, RGB or gray, version 2 or 4, are applied. A
-profile built from lookup tables is refused with an `*ICCProfileError` that is
-`ErrUnsupportedICCProfile` to `errors.Is`; whole-slide images often carry one.
+Profiles of colorants and tone curves and profiles of lookup tables (the
+`lut8Type`, `lut16Type` and `lutAtoBType` tags that whole-slide images often
+carry), RGB or gray, input, display, output or color space, version 2 or 4,
+are applied, relative colorimetric: the colorimetric table (A2B1) when the
+profile has one, otherwise the perceptual one (A2B0). A table of three inputs
+is interpolated tetrahedrally, as Little CMS does. A profile whose only tables
+are of floating point (D2B0) is refused with an `*ICCProfileError` that is
+`ErrUnsupportedICCProfile` to `errors.Is`.
 An image with no profile is taken to be in the space its Color Space
 (0028,2002) names, otherwise sRGB.
 
@@ -304,8 +309,9 @@ img, err := ds.RenderFrame(0, &dataset.RenderOptions{
 
 Values are read in the file's character set. The text is white with a
 black shadow one font pixel down and right, in the public-domain X11 misc-fixed font (Latin,
-Greek, Cyrillic, Hebrew, Arabic, kana and kanji; a character it has no glyph
-for, such as Hangul, is drawn as a box), scaled with the picture: one font
+Greek, Cyrillic, Hebrew, Arabic, kana, kanji and the 11,172 Hangul
+syllables; a character it has no glyph for, such as Tibetan, is drawn as a
+box), scaled with the picture: one font
 pixel for every 256 picture pixels of its shorter side, up to four.
 
 `Dataset.AnnotatePicture` draws the same text into a picture you already

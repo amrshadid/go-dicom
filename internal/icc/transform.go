@@ -73,13 +73,16 @@ func destinationOf(space Space) (*destination, error) {
 // space, relative colorimetric, clipping what falls outside its gamut.
 // A color picture goes through the source's tone curves, one table a
 // channel, a 3x3 matrix to the destination's linear RGB, and the
-// destination's output table; a grayscale one, through one table of 256
-// entries. It is safe for concurrent use.
+// destination's output table; or, from a profile of lookup tables, through
+// its device to PCS table, pixel by pixel, and the destination's matrix and
+// output table. A grayscale one goes through one table of 256 entries. It
+// is safe for concurrent use.
 type Transform struct {
 	gray     bool
 	grayLUT  [256]uint8
 	in       [3][256]float32
 	m        [3][3]float32
+	tables   *Profile // a source converted through its tables
 	dst      *destination
 	identity bool
 }
@@ -98,24 +101,8 @@ func NewTransform(src *Profile, dst Space, gray bool) (*Transform, error) {
 	if gray {
 		for v := range 256 {
 			x := float64(v) / 255
-			var y float64
-			switch {
-			case src.Gray && src.labPCS:
-				// The curve gives L*, 0 to 100 as 0 to 1 (ICC.1 6.3.4.2).
-				l := src.TRC[0].Eval(x) * 100
-				if l > 8 {
-					f := (l + 16) / 116
-					y = f * f * f
-				} else {
-					y = l / 903.2963
-				}
-			case src.Gray:
-				y = src.TRC[0].Eval(x)
-			default:
-				for c := range 3 {
-					y += src.Matrix[1][c] * src.TRC[c].Eval(x)
-				}
-			}
+			// The luminance of the gray, or of equal red, green and blue.
+			y := src.ToXYZ([3]float64{x, x, x})[1]
 			t.grayLUT[v] = d.encode(float32(y / d.whiteY))
 		}
 		t.identity = true
@@ -126,6 +113,15 @@ func NewTransform(src *Profile, dst Space, gray bool) (*Transform, error) {
 	}
 	if src.Gray {
 		return nil, unsupported("a gray profile for a color picture")
+	}
+	if src.toPCS != nil {
+		t.tables = src
+		for i := range 3 {
+			for j := range 3 {
+				t.m[i][j] = float32(d.inverse[i][j])
+			}
+		}
+		return t, nil
 	}
 	for c := range 3 {
 		for v := range 256 {
@@ -184,7 +180,13 @@ func (t *Transform) RGB(p []byte) {
 }
 
 func (t *Transform) rgb(p []byte) {
-	r, g, b := t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]]
+	var r, g, b float32
+	if t.tables != nil {
+		xyz := t.tables.ToXYZ([3]float64{float64(p[0]) / 255, float64(p[1]) / 255, float64(p[2]) / 255})
+		r, g, b = float32(xyz[0]), float32(xyz[1]), float32(xyz[2])
+	} else {
+		r, g, b = t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]]
+	}
 	for c := range 3 {
 		// Clipped to the destination's gamut.
 		p[c] = t.dst.encode(t.m[c][0]*r + t.m[c][1]*g + t.m[c][2]*b)

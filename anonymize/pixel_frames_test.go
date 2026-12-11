@@ -223,12 +223,19 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 				continue
 			}
 			syntax := syntaxToWrite(want, "1.2.840.10008.1.2.1")
-			// Held in memory, a syntax with a lossless coder is kept
-			// (RecompressRedactingRegionsWith); decoded, it is the image
-			// filled whole.
-			if heldSyntax := held.TransferSyntaxUID(); heldSyntax != syntax {
-				if heldSyntax != whole.TransferSyntaxUID() {
-					t.Errorf("%s: cleaning in memory changed the syntax to %s", label, heldSyntax)
+			// A syntax with a lossless coder is kept
+			// (RecompressRedactingRegionsWith): the image left in the file
+			// is to be written as the one held in memory is, and decoded,
+			// that one is the image filled whole.
+			var keptFile []byte
+			keptSyntax := held.TransferSyntaxUID()
+			if keptSyntax != syntax {
+				if keptSyntax != whole.TransferSyntaxUID() {
+					t.Errorf("%s: cleaning in memory changed the syntax to %s", label, keptSyntax)
+					continue
+				}
+				if keptFile, err = writeFileOf(t, held, nil, true, keptSyntax); err != nil {
+					t.Errorf("%s: writing the image cleaned in memory: %v", label, err)
 					continue
 				}
 				if err := held.DecompressInPlace(); err != nil {
@@ -282,15 +289,19 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 				_ = f.Close()
 				continue
 			}
-			inFileBytes, err := writeFileOf(t, inFile, f, df.IsLittleEndian, syntax)
+			compare, inFileSyntax := wantFile, syntax
+			if keptFile != nil {
+				compare, inFileSyntax = keptFile, keptSyntax
+			}
+			inFileBytes, err := writeFileOf(t, inFile, f, df.IsLittleEndian, inFileSyntax)
 			_ = f.Close()
 			if err != nil {
 				t.Errorf("%s: writing the image left in the file: %v", label, err)
 				continue
 			}
-			if !bytes.Equal(inFileBytes, wantFile) {
-				t.Errorf("%s: the file written with the pixels left in the file is %d bytes and differs from the one written cleaned whole, %d",
-					label, len(inFileBytes), len(wantFile))
+			if !bytes.Equal(inFileBytes, compare) {
+				t.Errorf("%s: the file written with the pixels left in the file is %d bytes and differs from the one written cleaned in memory, %d",
+					label, len(inFileBytes), len(compare))
 				continue
 			}
 			leftInFile++
@@ -482,8 +493,9 @@ func redactWhileWriting(t *testing.T, input, output string, regions ...dataset.P
 	return heap
 }
 
-// checkRedactedFile reads frames of the file at path one at a time and checks
-// every sample: zero in the regions, sampleOf outside them.
+// checkRedactedFile reads frames of the file at path one at a time, decoding
+// them when they are RLE Lossless, and checks every sample: zero in the
+// regions, sampleOf outside them.
 func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, regions []dataset.PixelRegion) {
 	t.Helper()
 	f, err := os.Open(path)
@@ -496,8 +508,10 @@ func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, region
 	if err != nil {
 		t.Fatal(err)
 	}
-	if syntax := df.GetDataset().TransferSyntaxUID(); syntax != "1.2.840.10008.1.2.1" {
-		t.Fatalf("the output is in %s, want Explicit VR Little Endian", syntax)
+	// Native, or RLE Lossless kept from a compressed input, decoded.
+	syntax := df.GetDataset().TransferSyntaxUID()
+	if syntax != "1.2.840.10008.1.2.1" && syntax != "1.2.840.10008.1.2.5" {
+		t.Fatalf("the output is in %s, want Explicit VR Little Endian or RLE Lossless", syntax)
 	}
 	reader, err := df.FrameReader(f)
 	if err != nil {
@@ -506,10 +520,20 @@ func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, region
 	if reader.Frames() != frames {
 		t.Fatalf("the output has %d frames, want %d", reader.Frames(), frames)
 	}
+	written, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < frames; i++ {
-		frame, err := reader.ReadFrame(i)
+		coded, err := reader.ReadFrame(i)
 		if err != nil {
 			t.Fatal(err)
+		}
+		frame := coded
+		if syntax != "1.2.840.10008.1.2.1" {
+			if frame, err = written.DecodeFrame(coded); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for y := 0; y < rows; y++ {
 			for x := 0; x < cols; x++ {
@@ -562,9 +586,10 @@ func TestRedactingNativePixelsWhileWritingHoldsAFrameNotTheImage(t *testing.T) {
 // TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage: an RLE
 // Lossless image of 128 frames of 512 by 512 16-bit samples, which is 64 MiB
 // decoded and a few hundred kilobytes in the file, is decoded a frame at a
-// time as it is written, the regions filled in each, and the heap in use
-// never passes a quarter of the decoded image. The output is the image
-// decoded, native, with the regions black.
+// time as it is written, the regions filled in each and each frame coded
+// again, and the heap in use never passes a quarter of the decoded image.
+// The output keeps RLE Lossless, and decoded it is the image with the
+// regions black.
 func TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage(t *testing.T) {
 	const frames, rows, cols = 128, 512, 512
 	dir := t.TempDir()
@@ -598,8 +623,19 @@ func TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage(t *testing.
 	if reader.Frames() != frames {
 		t.Fatalf("the output has %d frames, want %d", reader.Frames(), frames)
 	}
+	written, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syntax := written.TransferSyntaxUID(); syntax != "1.2.840.10008.1.2.5" {
+		t.Fatalf("the output is in %s, not RLE Lossless", syntax)
+	}
 	for i := 0; i < frames; i++ {
-		frame, err := reader.ReadFrame(i)
+		coded, err := reader.ReadFrame(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := written.DecodeFrame(coded)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -664,6 +700,17 @@ func TestRedactingAnImageLeftInTheFileTwiceFillsBoth(t *testing.T) {
 		writeTo(t, onlyFirst, afterFirst, f, df.IsLittleEndian)
 		if name == "native" {
 			checkRedactedFile(t, onlyFirst, frames, rows, cols, []dataset.PixelRegion{first})
+		} else {
+			// Cleaning keeps RLE Lossless; decompressing after it does not.
+			for path, want := range map[string]string{written: "1.2.840.10008.1.2.1", onlyFirst: "1.2.840.10008.1.2.5"} {
+				out, err := readDataset(t, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := out.TransferSyntaxUID(); got != want {
+					t.Errorf("%s is in %s, want %s", filepath.Base(path), got, want)
+				}
+			}
 		}
 		_ = f.Close()
 	}

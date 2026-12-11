@@ -2,8 +2,10 @@ package dataset_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -12,6 +14,9 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/filewriter"
 )
 
 // expectedRedaction is what DecompressRedactingRegionsWith leaves of ds's
@@ -28,7 +33,8 @@ func expectedRedaction(t *testing.T, ds *dataset.Dataset, options dataset.Redact
 // TestRecompressRedactingRegionsKeepsTheSyntax: in each syntax with a
 // lossless coder, the filled image stays in its syntax and decodes to what
 // DecompressRedactingRegionsWith gives, frame for frame; gray at 8 and 12
-// bits, RGB, several frames.
+// bits, RGB, several frames. Left in its file and coded as it is written,
+// the image is written as the same bytes.
 func TestRecompressRedactingRegionsKeepsTheSyntax(t *testing.T) {
 	images := []struct {
 		name                           string
@@ -57,6 +63,7 @@ func TestRecompressRedactingRegionsKeepsTheSyntax(t *testing.T) {
 			}
 			regions := []dataset.PixelRegion{{X: 3, Y: 2, Width: 10, Height: 5}, {X: 20, Y: 10, Width: 30, Height: 30}}
 			want := expectedRedaction(t, ds, options, regions...)
+			inFile := recompressedInFile(t, ds, options, regions...)
 
 			kept, err := ds.RecompressRedactingRegionsWith(options, regions...)
 			if err != nil || !kept {
@@ -68,6 +75,9 @@ func TestRecompressRedactingRegionsKeepsTheSyntax(t *testing.T) {
 			if ds.Contains(tagLossy) {
 				t.Errorf("%s, %s: a lossless recoding recorded a loss", encoder.Name, im.name)
 			}
+			if !bytes.Equal(fileBytes(t, ds, nil), inFile) {
+				t.Errorf("%s, %s: left in the file, the image is written otherwise", encoder.Name, im.name)
+			}
 			if err := ds.DecompressInPlace(); err != nil {
 				t.Fatalf("%s, %s: decompress: %v", encoder.Name, im.name, err)
 			}
@@ -76,6 +86,55 @@ func TestRecompressRedactingRegionsKeepsTheSyntax(t *testing.T) {
 			}
 		}
 	}
+}
+
+// fileBytes is ds written as a file, its values left in a file copied from
+// source.
+func fileBytes(t *testing.T, ds *dataset.Dataset, source *os.File) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "out.dcm")
+	opts := filewriter.WriteOptions{}
+	if source != nil {
+		opts.Source = source
+	}
+	if err := filewriter.WriteFile(context.Background(), path, nil, ds, opts); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// recompressedInFile writes ds to a file, reads it back with its Pixel Data
+// left there, fills the regions with RecompressRedactingRegionsWith and
+// returns the file then written: each frame decoded, filled and coded as
+// it is written.
+func recompressedInFile(t *testing.T, ds *dataset.Dataset, options dataset.RedactOptions, regions ...dataset.PixelRegion) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "in.dcm")
+	if err := filewriter.WriteFile(context.Background(), path, nil, ds, filewriter.WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
+		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := left.RecompressRedactingRegionsWith(options, regions...); err != nil || !kept {
+		t.Fatalf("left in the file: kept %v, %v", kept, err)
+	}
+	return fileBytes(t, left, f)
 }
 
 // TestRecompressRedactingRegionsLeavesALossySyntaxNative: JPEG Baseline is
@@ -115,8 +174,10 @@ const heapChild = "GODICOM_REDACT_HEAP_CHILD"
 // while a 200-frame RLE image is filled and coded again. Beside the stored
 // image and the coded result it holds what one frame's decoding and coding
 // take, whatever the frame count; decoding the image whole
-// (DecompressRedactingRegionsWith) holds all 200. It measures in a process
-// of its own, where no other test's goroutines allocate beside it.
+// (DecompressRedactingRegionsWith) holds all 200. Left in its file and coded
+// as the output is written, the image holds that frame's work alone: neither
+// the stored image nor the result is in memory. It measures in a process of
+// its own, where no other test's goroutines allocate beside it.
 func TestRecompressRedactingRegionsHoldsAboutOneFrame(t *testing.T) {
 	if testing.Short() {
 		t.Skip("codes 200 frames")
@@ -181,6 +242,73 @@ func TestRecompressRedactingRegionsHoldsAboutOneFrame(t *testing.T) {
 	if held > 4*frameBytes {
 		t.Errorf("recoding held %d bytes beside the %d-byte result: %.1f frames of %d, for at most 4",
 			held, stored, float64(held)/frameBytes, frames)
+	}
+
+	// Left in the file: read with the pixels left there, filled, and
+	// written, each frame coded as it is written.
+	dir := t.TempDir()
+	input, output := filepath.Join(dir, "in.dcm"), filepath.Join(dir, "out.dcm")
+	ds, _ = image()
+	if err := filewriter.WriteFile(context.Background(), input, nil, ds, filewriter.WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ds = nil
+	f, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
+		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: 1 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inFile, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := inFile.RecompressRedactingRegionsWith(dataset.RedactOptions{}, region); err != nil || !kept {
+		t.Fatalf("left in the file: kept %v, %v", kept, err)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	peak, steps = 0, 0
+	restore = dataset.SetRecodeStep(func() {
+		steps++
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		peak = max(peak, m.HeapAlloc)
+	})
+	err = filewriter.WriteFile(context.Background(), output, nil, inFile, filewriter.WriteOptions{Source: f})
+	restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps != 3*frames {
+		t.Fatalf("left in the file: %d steps weighed, want %d", steps, 3*frames)
+	}
+	streamed := int64(peak) - int64(before.HeapAlloc)
+	t.Logf("left in the file: coding as it was written held %.1f frames", float64(streamed)/frameBytes)
+	if streamed > 4*frameBytes {
+		t.Errorf("coding as it was written held %d bytes: %.1f frames of %d, for at most 4",
+			streamed, float64(streamed)/frameBytes, frames)
+	}
+	written, err := filereader.ReadFile(context.Background(), output, filereader.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, _ = image()
+	want := expectedRedaction(t, ds, dataset.RedactOptions{}, region)
+	back := written.GetDataset()
+	if back.TransferSyntaxUID() != compress.RLELossless {
+		t.Errorf("left in the file, the image was written in %s", back.TransferSyntaxUID())
+	}
+	if err := back.DecompressInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedPixels(t, back); !bytes.Equal(got[:len(want)], want) {
+		t.Error("left in the file, the image written does not decode to the image filled")
 	}
 }
 

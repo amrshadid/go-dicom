@@ -37,6 +37,9 @@ func lowerLimits(f *testing.F) {
 // bounded by the size limits rather than by numbers in the stream.
 func FuzzDecode(f *testing.F) {
 	addFixtureSeeds(f)
+	for _, c := range chromaCases {
+		f.Add(chromaCodestream(f, c)) // Modular chroma subsampling
+	}
 	lowerLimits(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if fl, err := DecodeFloat(data); err == nil {

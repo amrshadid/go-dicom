@@ -102,15 +102,33 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
   Squeeze transform or VarDCT cjxl uses.
 - Layered frames, patches and the color transforms are checked against djxl
   on images cjxl wrote: exact for lossless frames, within one level for lossy
-  ones. The alpha-weighted patch modes follow libjxl's blending code, with no
-  sample from cjxl to check them against.
+  ones. cjxl draws every patch with the add mode, so the alpha-weighted
+  patch modes (blend above and below, alpha-weighted add above and below,
+  and multiply, clamped or not, with unassociated and premultiplied alpha)
+  are checked on a two-frame image this package's tests write with them:
+  exact against djxl's floating point output, alpha included.
+- Splines, which cjxl does not write, are checked against djxl on a frame
+  this package's encoder writes with splines added (within one level), and
+  against the 60 frames of the libjxl conformance suite's
+  `animation_spline` case.
 
 > [!NOTE]
-> Not decoded, and refused with an `*UnsupportedError`: splines, chroma
-> subsampling in a Modular frame, a gray XYB image with a white point other
-> than D65, and an ICC profile built on lookup tables. Through the data set
-> these, and floating point samples (which Pixel Data cannot hold), are
+> Not decoded, and refused with an `*UnsupportedError`: an XYB image whose
+> ICC profile has no table into it (lookup tables of the device to the PCS
+> only, or of floating point only). Through the data set it, and floating
+> point samples (which Pixel Data cannot hold), are
 > `dataset.ErrUndecodedSyntax`.
+>
+> A Modular frame in YCbCr with subsampled chroma (4:2:0, 4:2:2, 4:4:0) is
+> decoded and its chroma upsampled as a VarDCT frame's is. libjxl's encoder
+> does not write one; the tests craft such streams with this package's
+> encoder and match djxl's decode of them exactly.
+>
+> An XYB image with an ICC profile of lookup tables is put in that profile
+> through its PCS to device table (B2A1, or B2A0), as Little CMS evaluates
+> it. djxl writes such an image in linear sRGB, labeled so, unless asked
+> for an enumerated space; the tests check against djxl's linear output
+> converted into the profile by Little CMS's `transicc`.
 
 ## See also
 

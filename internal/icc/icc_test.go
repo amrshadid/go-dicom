@@ -15,48 +15,18 @@ import (
 // build lays out a profile of the tags given, in order, with a header of
 // version, class, space and pcs.
 func build(version byte, class, space, pcs string, tags ...[2]any) []byte {
-	offset := 128 + 4 + 12*len(tags)
-	var table, data bytes.Buffer
-	_ = binary.Write(&table, binary.BigEndian, uint32(len(tags)))
-	for _, t := range tags {
-		for (offset+data.Len())%4 != 0 {
-			data.WriteByte(0)
-		}
-		body := t[1].([]byte)
-		table.WriteString(t[0].(string))
-		_ = binary.Write(&table, binary.BigEndian, uint32(offset+data.Len()))
-		_ = binary.Write(&table, binary.BigEndian, uint32(len(body)))
-		data.Write(body)
+	list := make([]Tag, len(tags))
+	for i, t := range tags {
+		list[i] = Tag{t[0].(string), t[1].([]byte)}
 	}
-	h := make([]byte, 128)
-	binary.BigEndian.PutUint32(h, uint32(128+table.Len()+data.Len()))
-	h[8] = version
-	copy(h[12:], class)
-	copy(h[16:], space)
-	copy(h[20:], pcs)
-	copy(h[36:], "acsp")
-	return append(append(h, table.Bytes()...), data.Bytes()...)
+	return Assemble(uint32(version)<<24, class, space, pcs, list)
 }
 
-func fixed(v float64) []byte {
-	b := make([]byte, 4)
-	binary.BigEndian.PutUint32(b, uint32(int32(math.Round(v*65536))))
-	return b
-}
+var fixed = Fixed
 
-func xyzTag(x, y, z float64) []byte {
-	out := []byte("XYZ \x00\x00\x00\x00")
-	return append(append(append(out, fixed(x)...), fixed(y)...), fixed(z)...)
-}
+func xyzTag(x, y, z float64) []byte { return XYZTag([3]float64{x, y, z}) }
 
-func paraTag(fn uint16, params ...float64) []byte {
-	b := []byte("para\x00\x00\x00\x00\x00\x00\x00\x00")
-	binary.BigEndian.PutUint16(b[8:], fn)
-	for _, p := range params {
-		b = append(b, fixed(p)...)
-	}
-	return b
-}
+var paraTag = ParaTag
 
 // rgbTags are the matrix tags of sRGB with curve as each tone curve.
 func rgbTags(curve []byte) [][2]any {
@@ -105,8 +75,8 @@ func TestBuiltinColorants(t *testing.T) {
 			}
 			for row := range 3 {
 				sum := p.Matrix[row][0] + p.Matrix[row][1] + p.Matrix[row][2]
-				if math.Abs(sum-d50[row]) > 3e-4 {
-					t.Errorf("%s: row %d of the colorants adds to %.5f; D50 is %.4f", s, row, sum, d50[row])
+				if math.Abs(sum-D50[row]) > 3e-4 {
+					t.Errorf("%s: row %d of the colorants adds to %.5f; D50 is %.4f", s, row, sum, D50[row])
 				}
 			}
 		}
@@ -248,9 +218,10 @@ func TestCurves(t *testing.T) {
 	}
 }
 
-// TestParseKinds: version 4 profiles with parametric curves and a gray
-// profile read; profiles of lookup tables, of CMYK, of a device link, of
-// version 5, and an RGB profile of Lab PCS are unsupported, not guessed.
+// TestParseKinds: version 4 profiles with parametric curves, and gray input
+// and output profiles, read; profiles of floating point tables only, of
+// CMYK, of a device link, of version 5, and an RGB profile of colorants
+// with Lab PCS are unsupported, not guessed.
 func TestParseKinds(t *testing.T) {
 	srgbPara := paraTag(3, 2.4, 1/1.055, 0.055/1.055, 1/12.92, 0.04045)
 	v4 := build(4, "mntr", "RGB ", "XYZ ", append(rgbTags(srgbPara),
@@ -278,19 +249,20 @@ func TestParseKinds(t *testing.T) {
 	if _, err := Parse(build(2, "scnr", "GRAY", "XYZ ", [2]any{"kTRC", paraTag(0, 1)})); err != nil {
 		t.Errorf("a gray input profile: %v", err)
 	}
+	if p, err := Parse(build(2, "prtr", "GRAY", "XYZ ", [2]any{"kTRC", paraTag(0, 1)})); err != nil || p.Class != "prtr" {
+		t.Errorf("a gray output profile: %v", err)
+	}
 
-	lut := []byte("mft2\x00\x00\x00\x00")
 	for name, data := range map[string][]byte{
-		"lookup tables":   build(2, "scnr", "RGB ", "Lab ", [2]any{"A2B0", lut}),
-		"tables + matrix": build(4, "mntr", "RGB ", "XYZ ", append(rgbTags(srgbPara), [2]any{"A2B0", lut})...),
-		"CMYK":            build(2, "prtr", "CMYK", "Lab "),
-		"output CMYK":     build(2, "mntr", "CMYK", "Lab "),
-		"device link":     build(4, "link", "RGB ", "RGB "),
-		"version 5":       build(5, "mntr", "RGB ", "XYZ ", rgbTags(srgbPara)...),
-		"Lab PCS matrix":  build(2, "mntr", "RGB ", "Lab ", rgbTags(srgbPara)...),
-		"no matrix":       build(2, "mntr", "RGB ", "XYZ "),
-		"para type 5":     build(4, "mntr", "RGB ", "XYZ ", rgbTags(paraTag(5, 1, 1, 1, 1, 1, 1, 1, 1))...),
-		"sf32 curve":      build(4, "mntr", "RGB ", "XYZ ", rgbTags([]byte("sf32\x00\x00\x00\x00\x00\x00\x00\x00"))...),
+		"float tables":   build(4, "scnr", "RGB ", "Lab ", [2]any{"D2B0", []byte("mpet\x00\x00\x00\x00")}),
+		"CMYK":           build(2, "prtr", "CMYK", "Lab "),
+		"output CMYK":    build(2, "mntr", "CMYK", "Lab "),
+		"device link":    build(4, "link", "RGB ", "RGB "),
+		"version 5":      build(5, "mntr", "RGB ", "XYZ ", rgbTags(srgbPara)...),
+		"Lab PCS matrix": build(2, "mntr", "RGB ", "Lab ", rgbTags(srgbPara)...),
+		"no matrix":      build(2, "mntr", "RGB ", "XYZ "),
+		"para type 5":    build(4, "mntr", "RGB ", "XYZ ", rgbTags(paraTag(5, 1, 1, 1, 1, 1, 1, 1, 1))...),
+		"sf32 curve":     build(4, "mntr", "RGB ", "XYZ ", rgbTags([]byte("sf32\x00\x00\x00\x00\x00\x00\x00\x00"))...),
 	} {
 		if _, err := Parse(data); !errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s: got %v; want ErrUnsupported", name, err)

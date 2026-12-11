@@ -104,6 +104,9 @@ func (s JPEGSegment) Name() string {
 // (native, RLE, deflated frames), and an error wrapping
 // ErrJPEGSegmentsNotSearched for an encapsulated syntax that is not searched.
 func searchesSegments(ds *dataset.Dataset) (bool, error) {
+	if codedAsWritten(ds) {
+		return false, nil
+	}
 	ts := ds.TransferSyntaxUID()
 	if kindOf(ts) != kindNone {
 		return true, nil
@@ -116,6 +119,21 @@ func searchesSegments(ds *dataset.Dataset) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%w: transfer syntax %s", ErrJPEGSegmentsNotSearched, ts)
+}
+
+// codedAsWritten reports whether ds's Pixel Data is coded as it is written:
+// an image left in its file and cleaned in a lossless syntax, each frame
+// decoded, filled and coded again by the library's coder as the output is
+// written (CleanPixelData). The frames written are that coder's, which
+// writes no text segment, and not the stored ones, which are not searched:
+// what was found in them, cleaned and put back, would undo the filling.
+func codedAsWritten(ds *dataset.Dataset) bool {
+	elem, ok := ds.Get(tag.New(0x7FE0, 0x0010))
+	if !ok {
+		return false
+	}
+	stream, ok := elem.GetValue().(*dataelem.StreamedValue)
+	return ok && stream.Encapsulated
 }
 
 // memoryFrames reads the frames of encapsulated Pixel Data held in memory,
@@ -328,7 +346,10 @@ func RemoveJPEGText(ds *dataset.Dataset) ([]JPEGSegment, error) {
 //
 // It removes, keeps, reports and refuses what RemoveJPEGText does. When
 // nothing is removed the data set is not changed, and its Pixel Data is still
-// in the file.
+// in the file. Pixel Data that CleanPixelData left to be filled and coded
+// again in its lossless syntax as it is written is not searched: the frames
+// written are the library coder's, which holds no text segment, not the
+// stored ones.
 func RemoveJPEGTextFrom(ds *dataset.Dataset, frames dataset.FrameReader) ([]JPEGSegment, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("dataset is nil")

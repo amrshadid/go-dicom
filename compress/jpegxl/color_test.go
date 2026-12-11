@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/internal/icc"
+	"github.com/amrshadid/go-dicom/internal/icctest"
 )
 
 // colorCase is a lossy (XYB) image coded by cjxl in a color encoding other
@@ -22,6 +25,8 @@ type colorCase struct {
 	gray  bool
 	space string    // an enumerated encoding, or ""
 	icc   icc.Space // a built-in profile to attach, or ""
+	// iccData is a profile to attach, built for the test, or nil.
+	iccData func() []byte
 	// refused is a case Decode reports as an *UnsupportedError.
 	refused bool
 	// djxlSpace asks djxl for the image's own encoding, which it does not
@@ -38,8 +43,15 @@ var colorCases = []colorCase{
 	{name: "rgb_prophoto", space: "ProPhoto"},
 	{name: "rgb_icc_romm", icc: icc.ROMMRGB, djxlSpace: "ProPhoto"},
 	// cjxl codes a gray profile with a D50 white as an enumerated gray of
-	// that white, which libjxl decodes in a way not reproduced here.
-	{name: "gray_d50", gray: true, icc: icc.DisplayP3, refused: true},
+	// that white. djxl 0.13 writes its luminance unencoded, linear, unless
+	// asked for the encoding by name; the standard has it encoded.
+	{name: "gray_d50", gray: true, icc: icc.DisplayP3, djxlSpace: "Gra_D50_Rel_SRG"},
+	// Profiles of lookup tables, which cjxl keeps as ICC: each tag type,
+	// and a gray output profile.
+	{name: "rgb_icc_lut16", iccData: icctest.Lut16Lab},
+	{name: "rgb_icc_lut8", iccData: icctest.Lut8XYZ},
+	{name: "rgb_icc_modular", iccData: icctest.ModularXYZ},
+	{name: "gray_icc_modular", gray: true, iccData: icctest.GrayLab},
 }
 
 // colorSource writes a smooth 64 x 48 picture as a PPM or PGM.
@@ -76,7 +88,11 @@ func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (stri
 		args = append(args, "-x", "color_space="+c.space)
 	} else {
 		profile := filepath.Join(dir, c.name+".icc")
-		if err := os.WriteFile(profile, icc.Builtin(c.icc, c.gray), 0o644); err != nil {
+		data := icc.Builtin(c.icc, c.gray)
+		if c.iccData != nil {
+			data = c.iccData()
+		}
+		if err := os.WriteFile(profile, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		args = append(args, "-x", "icc_pathname="+profile)
@@ -88,6 +104,9 @@ func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (stri
 	if c.gray {
 		channels = 1
 	}
+	if c.iccData != nil {
+		return jxl, lcmsReference(t, djxl, dir, jxl, c)
+	}
 	var extra []string
 	if c.djxlSpace != "" {
 		extra = []string{"--color_space=" + c.djxlSpace}
@@ -97,6 +116,75 @@ func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (stri
 		t.Fatalf("%s: %v", c.name, err)
 	}
 	return jxl, ref
+}
+
+// lcmsReference is the reference for an image whose ICC profile djxl does
+// not convert into: djxl puts such an image in linear sRGB, and labels it
+// so, rather than in its profile. So djxl's linear light, as floating point,
+// is taken to D50 XYZ and converted into the profile by Little CMS's
+// transicc, relative colorimetric, without a precalculated table; the
+// test is skipped where transicc is not installed.
+func lcmsReference(t *testing.T, djxl, dir, jxl string, c colorCase) *pnm {
+	t.Helper()
+	transicc, err := exec.LookPath("transicc")
+	if err != nil {
+		t.Skip("transicc (Little CMS) is not installed")
+	}
+	space := "RGB_D65_SRG_Rel_Lin"
+	if c.gray {
+		space = "Gra_D65_Rel_Lin"
+	}
+	out := filepath.Join(dir, c.name+".lin.pfm")
+	if msg, err := exec.Command(djxl, jxl, out, "--color_space="+space).CombinedOutput(); err != nil {
+		t.Fatalf("%s: djxl: %v\n%s", c.name, err, msg)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lin, err := parsePFM(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := srgbD50()
+	var in strings.Builder
+	for i := 0; i < lin.w*lin.h; i++ {
+		var xyz [3]float64
+		if lin.ch == 1 {
+			y := float64(lin.samples[i])
+			xyz = [3]float64{y * icc.D50[0], y * icc.D50[1], y * icc.D50[2]}
+		} else {
+			px := lin.samples[i*3 : i*3+3]
+			for r := 0; r < 3; r++ {
+				for k := 0; k < 3; k++ {
+					xyz[r] += m[r][k] * float64(px[k])
+				}
+			}
+		}
+		fmt.Fprintf(&in, "%.6f %.6f %.6f\n", 100*xyz[0], 100*xyz[1], 100*xyz[2])
+	}
+	cmd := exec.Command(transicc, "-i*XYZ", "-o"+filepath.Join(dir, c.name+".icc"), "-t1", "-c0", "-n")
+	cmd.Stdin = strings.NewReader(in.String())
+	res, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s: transicc: %v", c.name, err)
+	}
+	ch := 3
+	if c.gray {
+		ch = 1
+	}
+	ref := &pnm{w: lin.w, h: lin.h, ch: ch, maxval: 255}
+	for _, f := range strings.Fields(string(res)) {
+		v, err := strconv.ParseFloat(f, 64)
+		if err != nil {
+			continue // the banner
+		}
+		ref.samples = append(ref.samples, int32(math.Round(math.Max(0, math.Min(255, v)))))
+	}
+	if len(ref.samples) != lin.w*lin.h*ch {
+		t.Fatalf("%s: transicc gave %d values for %d samples", c.name, len(ref.samples), lin.w*lin.h*ch)
+	}
+	return ref
 }
 
 // checkColorCase decodes data and compares it with ref, within one level
