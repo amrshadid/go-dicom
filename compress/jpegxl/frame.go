@@ -65,6 +65,9 @@ type decodeState struct {
 	canvas   *frameImage
 	lossless bool
 	anyFrame bool
+	// quantized is set once a Modular stream was coded with residuals
+	// multiplied (globalTree.quantized): the image is not lossless.
+	quantized bool
 	// visible counts the frames shown so far, the current one included,
 	// and invisible the frames since the last shown one; they seed the
 	// noise generator.
@@ -89,7 +92,7 @@ func (st *decodeState) compose(fh *frameHeader, fr *frameImage) (bool, error) {
 		st.lossless = true
 		st.anyFrame = true
 	}
-	if fr.isFloat() {
+	if fr.isFloat() || st.quantized {
 		st.lossless = false
 	}
 	if fh.frameType == frameReferenceOnly {
@@ -237,6 +240,11 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 		st.invisible++
 	}
 	d := &frameDecoder{st: st, hd: hd, fh: fh, lfQuant: defaultLFQuant}
+	defer func() {
+		if d.global.quantized {
+			st.quantized = true
+		}
+	}()
 	if !fh.modular {
 		d.vd = newVarDCT(hd, fh)
 	}

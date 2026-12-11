@@ -86,3 +86,35 @@ func TestTranscodeStream(t *testing.T) {
 		t.Errorf("to JPEG Baseline at quality 90: %v", err)
 	}
 }
+
+// TestTranscodeStreamMarksALossySource: an image held in JPEG Baseline with
+// no Lossy Image Compression, written native as a retrieve's re-encode
+// writes it, says it has been lossy compressed (PS3.3 C.7.6.1.1.5), with
+// the method of the syntax it was held in.
+func TestTranscodeStreamMarksALossySource(t *testing.T) {
+	ds, _ := nativeGray(t)
+	if err := ds.CompressJPEGBaselineInPlace(90); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []tag.Tag{tag.New(0x0028, 0x2110), tag.New(0x0028, 0x2112), tag.New(0x0028, 0x2114)} {
+		ds.Remove(at)
+	}
+	data, err := network.EncodeDataset(ds, network.JPEGBaselineUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := network.TranscodeStream(bytes.NewReader(data), network.JPEGBaselineUID,
+		network.ExplicitVRLittleEndianUID, dataset.TranscodeOptions{}, &out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := network.DecodeDataset(out.Bytes(), network.ExplicitVRLittleEndianUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lossy, _ := got.Text(tag.New(0x0028, 0x2110))
+	method, _ := got.Text(tag.New(0x0028, 0x2114))
+	if lossy != "01" || method != "ISO_10918_1" {
+		t.Errorf("(0028,2110) %q, (0028,2114) %q; want 01, ISO_10918_1", lossy, method)
+	}
+}

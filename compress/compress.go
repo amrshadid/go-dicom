@@ -1592,6 +1592,7 @@ func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, s
 	}
 
 	segments := make([][]byte, 0, segmentCount)
+	plane := make([]byte, pixelCount) // one plane at a time, reused
 	for sample := 0; sample < samplesPerPixel; sample++ {
 		for b := 0; b < bytesPerSample; b++ {
 			// Mirrors DecompressFrame: segment b holds the byte at the
@@ -1601,7 +1602,6 @@ func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, s
 			if err := check.Now(); err != nil {
 				return nil, err
 			}
-			plane := make([]byte, pixelCount)
 			for p := 0; p < pixelCount; p++ {
 				plane[p] = data[p*stride+src]
 			}
@@ -1617,7 +1617,6 @@ func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, s
 		}
 	}
 
-	var out bytes.Buffer
 	offset := uint32(RLEHeaderSize)
 	header := make([]byte, RLEHeaderSize)
 	binary.LittleEndian.PutUint32(header[0:4], uint32(len(segments)))
@@ -1625,11 +1624,13 @@ func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, s
 		binary.LittleEndian.PutUint32(header[4+i*4:8+i*4], offset)
 		offset += uint32(len(seg))
 	}
-	out.Write(header)
+	// Sized once from the header's last offset: the frame is not regrown.
+	out := make([]byte, 0, offset)
+	out = append(out, header...)
 	for _, seg := range segments {
-		out.Write(seg)
+		out = append(out, seg...)
 	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // encodeRLESegment PackBits-encodes one byte plane (PS3.5 §G.3).
@@ -1637,7 +1638,10 @@ func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, s
 // A check that is not nil is looked at once a megabyte of the plane is
 // coded, and its context's error ends the coding.
 func encodeRLESegment(check *ctxcheck.Check, data []byte) ([]byte, error) {
-	var result []byte
+	// The most a plane codes to: literal runs of 128 bytes, each with its
+	// control byte, and the pad byte an odd length takes. Sized once, the
+	// result is not regrown as it fills.
+	result := make([]byte, 0, len(data)+(len(data)+127)/128+1)
 	i := 0
 	look := ctxcheck.Bytes
 

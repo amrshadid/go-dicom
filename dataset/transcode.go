@@ -144,7 +144,10 @@ func (ds *Dataset) refuseSecondLoss(prefix, name string, allowed bool) error {
 // never to pixel data that has been through a lossy coding already, which
 // Lossy Image Compression (0028,2110) "01" or a lossy source syntax says:
 // coding it again would add a second loss. Decoding lossy pixel data, or
-// coding it again losslessly, is allowed; it keeps (0028,2110) "01".
+// coding it again losslessly, is allowed; it keeps (0028,2110) "01", and
+// pixel data decoded from a lossy syntax is given it, with the syntax's
+// method, when the data set does not say so already
+// (MarkLossyCompression).
 //
 // The errors, through errors.Is: ErrNoEncoder for a target syntax this
 // library has no coder for, ErrUndecodedSyntax for pixel data held in a
@@ -192,6 +195,7 @@ func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, op
 			if err := out.DecompressInPlaceContext(ctx); err != nil {
 				return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 			}
+			ds.markLossySource(out, source)
 		}
 		out.SetTransferSyntaxUID(targetSyntax)
 		return out, nil
@@ -231,6 +235,7 @@ func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, op
 		if err := out.DecompressInPlaceContext(ctx); err != nil {
 			return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 		}
+		ds.markLossySource(out, source)
 	}
 	if err := encoder.EncodeInPlaceContext(ctx, out, params); err != nil {
 		return nil, transcodeErr(ctx, fmt.Errorf("transcode: coding the pixel data as %s: %w", encoder.Name, err))

@@ -60,6 +60,9 @@ func TestEncodeLossyRoundTrip(t *testing.T) {
 			if c.ch == 3 {
 				bound = 2 * step
 			}
+			if img.Lossless != (step == 1) {
+				t.Errorf("%v d=%v: Lossless is %v at step %d", c, d, img.Lossless, step)
+			}
 			worst, psnr := lossyError(img, c, samples)
 			if worst > bound {
 				t.Errorf("%v d=%v: a sample is off by %d, more than %d (step %d)", c, d, worst, bound, step)
@@ -84,6 +87,9 @@ func TestEncodeLossyRoundTrip(t *testing.T) {
 	}
 	if err := checkSamples(img, c, samples); err != nil {
 		t.Errorf("distance 0: %v", err)
+	}
+	if !img.Lossless {
+		t.Error("distance 0 says it is not lossless")
 	}
 }
 
