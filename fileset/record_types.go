@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // The leaf record types of PS3.3 F.5 other than IMAGE. An instance that is not
@@ -55,8 +56,8 @@ const (
 const RecordPrivate = "PRIVATE"
 
 // The record types PS3.3-2004 gave the standalone classes it retired with
-// them (the Note to Table F.4-1). An instance of one is indexed as the
-// standard last described it, with the key that edition required.
+// them (the Note to Table F.4-1), whose keys that edition required. An
+// instance of one is indexed as the standard last described it.
 const (
 	recordOverlay     = "OVERLAY"
 	recordModalityLUT = "MODALITY LUT"
@@ -66,147 +67,89 @@ const (
 )
 
 // rootRecordTypes are the types whose records sit in the root directory
-// entity (Table F.4-1, first row).
-var rootRecordTypes = map[string]bool{
-	RecordHangingProtocol: true, RecordPalette: true, RecordImplant: true,
-	RecordImplantAssy: true, RecordImplantGroup: true, RecordInventory: true,
-}
+// entity (Table F.4-1, first row), PATIENT aside.
+var rootRecordTypes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, t := range generatedRootRecordTypes {
+		if t != RecordPatient {
+			m[t] = true
+		}
+	}
+	return m
+}()
 
 // dicomRoot is the root of the UIDs the standard defines (PS3.5 9.1); a SOP
 // Class under any other root is private.
 const dicomRoot = "1.2.840.10008."
 
-// classRecordTypes gives each SOP Class of the UID registry whose name does
-// not say it is an image the record type PS3.3 F.5 references it with, and
-// the few image classes whose names do not say so. Each F.5 section names
-// the IODs its record references; a retired class keeps the type of its
-// kind. TestEveryStorageClassInTheRegistryHasAType holds the table to the
-// generated registry, so a class a new edition adds is classified here
-// before it is indexed.
-var classRecordTypes = map[string]string{
-	// Image IODs (F.5.4) whose names lack the word.
-	"1.2.840.10008.5.1.4.1.1.6.2":      RecordImage, // Enhanced US Volume
-	"1.2.840.10008.5.1.4.1.1.30":       RecordImage, // Parametric Map
-	"1.2.840.10008.5.1.4.1.1.66.4":     RecordImage, // Segmentation
-	"1.2.840.10008.5.1.4.1.1.66.7":     RecordImage, // Label Map Segmentation
-	"1.2.840.10008.5.1.4.1.1.66.8":     RecordImage, // Height Map Segmentation
-	"1.2.840.10008.5.1.4.1.1.77.1.5.8": RecordImage, // Ophthalmic OCT B-scan Volume Analysis
-	"1.2.840.10008.5.1.4.1.1.81.1":     RecordImage, // Ophthalmic Thickness Map
-	"1.2.840.10008.5.1.4.1.1.82.1":     RecordImage, // Corneal Topography Map
-	"1.2.840.10008.5.1.4.1.1.501.4":    RecordImage, // DICOS 2D AIT
-	"1.2.840.10008.5.1.4.1.1.501.5":    RecordImage, // DICOS 3D AIT
-	"1.2.840.10008.5.1.4.1.1.481.23":   RecordImage, // Enhanced RT Image (Modality RTIMAGE)
-	"1.2.840.10008.5.1.4.1.1.481.24":   RecordImage, // Enhanced Continuous RT Image
-
-	"1.2.840.10008.5.1.4.1.1.4.2":      RecordSpectroscopy,
-	"1.2.840.10008.5.1.4.1.1.66":       RecordRawData,
-	"1.2.840.10008.5.1.4.1.1.66.1":     RecordRegistration,
-	"1.2.840.10008.5.1.4.1.1.66.3":     RecordRegistration, // Deformable
-	"1.2.840.10008.5.1.4.1.1.66.2":     RecordFiducial,
-	"1.2.840.10008.5.1.4.1.1.66.5":     RecordSurface,
-	"1.2.840.10008.5.1.4.1.1.66.6":     RecordTract,
-	"1.2.840.10008.5.1.4.1.1.67":       RecordValueMap,
-	"1.2.840.10008.5.1.4.1.1.68.1":     RecordSurfaceScan, // Mesh
-	"1.2.840.10008.5.1.4.1.1.68.2":     RecordSurfaceScan, // Point Cloud
-	"1.2.840.10008.5.1.4.1.1.77.1.5.3": RecordStereometric,
-	"1.2.840.10008.5.1.4.1.1.78.1":     RecordMeasurement, // Lensometry
-	"1.2.840.10008.5.1.4.1.1.78.2":     RecordMeasurement, // Autorefraction
-	"1.2.840.10008.5.1.4.1.1.78.3":     RecordMeasurement, // Keratometry
-	"1.2.840.10008.5.1.4.1.1.78.4":     RecordMeasurement, // Subjective Refraction
-	"1.2.840.10008.5.1.4.1.1.78.5":     RecordMeasurement, // Visual Acuity
-	"1.2.840.10008.5.1.4.1.1.78.7":     RecordMeasurement, // Ophthalmic Axial
-	"1.2.840.10008.5.1.4.1.1.78.8":     RecordMeasurement, // Intraocular Lens Calculations (A.60.7)
-	"1.2.840.10008.5.1.4.1.1.80.1":     RecordMeasurement, // Visual Field Static Perimetry
-	"1.2.840.10008.5.1.4.1.1.78.6":     RecordSRDocument,  // Spectacle Prescription Report, an SR IOD (A.35.9)
-	"1.2.840.10008.5.1.4.1.1.79.1":     RecordSRDocument,  // Macular Grid Thickness and Volume Report (A.35.11)
-	"1.2.840.10008.5.1.4.1.1.88.59":    RecordKeyObjectDoc,
-	"1.2.840.10008.5.1.4.1.1.90.1":     RecordAssessment,
-	"1.2.840.10008.5.1.4.1.1.91.1":     RecordAnnotation,
-	"1.2.840.10008.5.1.4.1.1.9.100.1":  RecordWFPresentation,
-	"1.2.840.10008.5.1.4.1.1.9.100.2":  RecordWFPresentation, // Acquisition
-	"1.2.840.10008.5.1.4.1.1.601.5":    RecordWaveform,       // Ultrasound Waveform
-	"1.2.840.10008.5.1.4.1.1.131":      RecordPresentation,   // Basic Structured Display (F.5.23)
-	"1.2.840.10008.5.1.4.1.1.481.2":    RecordRTDose,
-	"1.2.840.10008.5.1.4.1.1.481.3":    RecordRTStructureSet,
-	"1.2.840.10008.5.1.4.1.1.481.5":    RecordRTPlan,
-	"1.2.840.10008.5.1.4.1.1.481.8":    RecordRTPlan, // Ion
-	"1.2.840.10008.5.1.4.1.1.481.4":    RecordRTTreatRecord,
-	"1.2.840.10008.5.1.4.1.1.481.6":    RecordRTTreatRecord,
-	"1.2.840.10008.5.1.4.1.1.481.7":    RecordRTTreatRecord,
-	"1.2.840.10008.5.1.4.1.1.481.9":    RecordRTTreatRecord,
-
-	// The RT Second Generation IODs (F.5.46) by their Modality in A.86.1:
-	// RTINTENT, RTSEGANN and RTRAD are RADIOTHERAPY, PLAN is PLAN (F.5.40).
-	"1.2.840.10008.5.1.4.1.1.481.10": RecordRadiotherapy, // RT Physician Intent
-	"1.2.840.10008.5.1.4.1.1.481.11": RecordRadiotherapy, // RT Segment Annotation
-	"1.2.840.10008.5.1.4.1.1.481.12": RecordRadiotherapy, // RT Radiation Set
-	"1.2.840.10008.5.1.4.1.1.481.13": RecordRadiotherapy, // C-Arm Photon-Electron Radiation
-	"1.2.840.10008.5.1.4.1.1.481.14": RecordRadiotherapy, // Tomotherapeutic Radiation
-	"1.2.840.10008.5.1.4.1.1.481.15": RecordRadiotherapy, // Robotic-Arm Radiation
-	"1.2.840.10008.5.1.4.1.1.481.16": RecordRadiotherapy, // RT Radiation Record Set
-	"1.2.840.10008.5.1.4.1.1.481.17": RecordRadiotherapy, // RT Radiation Salvage Record
-	"1.2.840.10008.5.1.4.1.1.481.18": RecordRadiotherapy, // Tomotherapeutic Radiation Record
-	"1.2.840.10008.5.1.4.1.1.481.19": RecordRadiotherapy, // C-Arm Photon-Electron Radiation Record
-	"1.2.840.10008.5.1.4.1.1.481.20": RecordRadiotherapy, // Robotic Radiation Record
-	"1.2.840.10008.5.1.4.1.1.481.21": RecordPlan,         // RT Radiation Set Delivery Instruction
-	"1.2.840.10008.5.1.4.1.1.481.22": RecordPlan,         // RT Treatment Preparation
-	"1.2.840.10008.5.1.4.1.1.481.25": RecordPlan,         // RT Patient Position Acquisition Instruction
-	"1.2.840.10008.5.1.4.34.1":       RecordPlan,         // RT Beams Delivery Instruction - Trial
-	"1.2.840.10008.5.1.4.34.7":       RecordPlan,         // RT Beams Delivery Instruction
-	"1.2.840.10008.5.1.4.34.10":      RecordPlan,         // RT Brachy Application Setup Delivery Instruction
-
-	"1.2.840.10008.5.1.4.38.1":      RecordHangingProtocol,
-	"1.2.840.10008.5.1.4.39.1":      RecordPalette,
-	"1.2.840.10008.5.1.4.43.1":      RecordImplant,
-	"1.2.840.10008.5.1.4.44.1":      RecordImplantAssy,
-	"1.2.840.10008.5.1.4.45.1":      RecordImplantGroup,
-	"1.2.840.10008.5.1.4.1.1.201.1": RecordInventory,
-
-	// Standard classes Table F.4-1 gives no record type of their own.
-	"1.2.840.10008.5.1.4.1.1.200.1": RecordPrivate, // CT Defined Procedure Protocol
-	"1.2.840.10008.5.1.4.1.1.200.2": RecordPrivate, // CT Performed Procedure Protocol
-	"1.2.840.10008.5.1.4.1.1.200.3": RecordPrivate, // Protocol Approval
-	"1.2.840.10008.5.1.4.1.1.200.7": RecordPrivate, // XA Defined Procedure Protocol
-	"1.2.840.10008.5.1.4.1.1.200.8": RecordPrivate, // XA Performed Procedure Protocol
-	"1.2.840.10008.5.1.4.1.1.501.3": RecordPrivate, // DICOS Threat Detection Report
-	"1.2.840.10008.5.1.4.1.1.501.6": RecordPrivate, // DICOS Quadrupole Resonance
-
-	// Retired standalone classes, with the record types retired with them.
-	"1.2.840.10008.5.1.4.1.1.8":   recordOverlay,
-	"1.2.840.10008.5.1.4.1.1.9":   recordCurve,
-	"1.2.840.10008.5.1.4.1.1.129": recordCurve, // Standalone PET Curve
-	"1.2.840.10008.5.1.4.1.1.10":  recordModalityLUT,
-	"1.2.840.10008.5.1.4.1.1.11":  recordVOILUT,
-	"1.2.840.10008.5.1.1.27":      recordStoredPrint,
-}
-
-// classFamilies are the storage arcs whose every class has one record type,
-// so a class newer than the registry still finds it: waveforms under 9, the
-// softcopy presentation states under 11, SR documents under 88 and
-// encapsulated documents under 104 (F.5.32 expects more of those).
-var classFamilies = []struct{ prefix, recordType string }{
-	{"1.2.840.10008.5.1.4.1.1.9.", RecordWaveform},
-	{"1.2.840.10008.5.1.4.1.1.11.", RecordPresentation},
-	{"1.2.840.10008.5.1.4.1.1.88.", RecordSRDocument},
-	{"1.2.840.10008.5.1.4.1.1.104.", RecordEncapDoc},
+// arcRecordType returns the record type most of the generated classes under
+// the nearest arc above class take, so a class newer than the table, or one
+// retired before the edition it was generated from, takes its kin's type: a
+// waveform trial class (9.1) that of the waveforms under it, an SR trial class
+// that of the SR classes beside it. A tie goes to the type first in
+// alphabetical order, so the answer does not hang on map order.
+func arcRecordType(class string) (string, bool) {
+	for arc := class; len(arc) > len(dicomRoot); {
+		counts := map[string]int{}
+		for c, recordType := range generatedRecordTypes {
+			if recordType != "" && strings.HasPrefix(c, arc+".") {
+				counts[recordType]++
+			}
+		}
+		best, n := "", 0
+		for recordType, c := range counts {
+			if c > n || c == n && recordType < best {
+				best, n = recordType, c
+			}
+		}
+		if n > 0 {
+			return best, true
+		}
+		i := strings.LastIndexByte(arc, '.')
+		if i < 0 {
+			break
+		}
+		arc = arc[:i]
+	}
+	return "", false
 }
 
 // leafRecordType returns the record type an instance of sopClass is indexed
-// under: its class's in classRecordTypes, then its family's, PRIVATE for a
-// class outside the DICOM root (PS3.3 F.6.1), and IMAGE for any other.
+// under. The types come from the standard, by scripts/gen/directory-records.py:
+// a class of PS3.4 takes the type whose PS3.3 F.5 definition references its
+// IOD, and PRIVATE (F.6.1) when none does (the procedure protocols). A class
+// that is not in that table is PRIVATE outside the DICOM root; a retired class
+// whose registry name names a type the Note to Table F.4-1 retired takes it
+// (Standalone Overlay, Standalone Curve, Stored Print); any other takes the
+// type of its kin under the nearest arc above it.
 func leafRecordType(sopClass string) string {
-	if recordType, ok := classRecordTypes[sopClass]; ok {
+	if recordType, ok := generatedRecordTypes[sopClass]; ok {
+		if recordType == "" {
+			return RecordPrivate
+		}
 		return recordType
 	}
 	if !strings.HasPrefix(sopClass, dicomRoot) {
 		return RecordPrivate
 	}
-	for _, f := range classFamilies {
-		if strings.HasPrefix(sopClass, f.prefix) {
-			return f.recordType
+	if info := uid.GetUIDInfo(sopClass); info != nil {
+		name := strings.ToUpper(info.Name)
+		if info.IsRetired {
+			best := ""
+			for _, retired := range generatedRetiredRecordTypes {
+				if strings.Contains(name, retired) && len(retired) > len(best) {
+					best = retired
+				}
+			}
+			if best != "" {
+				return best
+			}
 		}
 	}
-	return RecordImage
+	if recordType, ok := arcRecordType(sopClass); ok {
+		return recordType
+	}
+	return RecordPrivate
 }
 
 var (

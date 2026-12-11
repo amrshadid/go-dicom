@@ -63,6 +63,10 @@ func TestRecordTypeBySOPClass(t *testing.T) {
 		"1.2.840.10008.5.1.4.1.1.10":        recordModalityLUT,
 		"1.2.840.10008.5.1.4.1.1.11":        recordVOILUT,
 		"1.2.840.10008.5.1.4.1.1.200.1":     RecordPrivate, // a protocol: no record type in F.4-1
+		"1.2.840.10008.5.1.4.1.1.200.8":     RecordPrivate,
+		"1.2.840.10008.5.1.4.1.1.481.22":    RecordPlan,        // RT Treatment Preparation, Modality PLAN
+		"1.2.840.10008.5.1.4.34.1":          RecordPlan,        // RT Beams Delivery Instruction - Trial, retired: its kin
+		"1.2.840.10008.5.1.1.27":            recordStoredPrint, // Stored Print, retired
 		"1.3.6.1.4.1.9590.100.1.2.1":        RecordPrivate,
 		"1.2.826.0.1.3680043.8.498.1":       RecordPrivate,
 		"1.2.840.113619.4.30":               RecordPrivate, // a vendor's class
@@ -75,11 +79,20 @@ func TestRecordTypeBySOPClass(t *testing.T) {
 }
 
 // TestEveryStorageClassInTheRegistryHasAType walks the generated UID
-// registry, current and retired classes alike. A storage class whose name
-// does not say it is an image must be classified in classRecordTypes or by
-// its family's arc, so a class the next edition adds is looked at before it
-// is indexed as an IMAGE by default.
+// registry, current and retired classes alike, and holds the record types
+// generated from PS3.3 F.5 and PS3.4 to it: each class of the generated table
+// is in the registry, each type a class is given is one the package writes
+// keys for, and every storage class of the registry, including those PS3.4
+// does not list (DICOS, DICONDE, the retired), resolves to one.
 func TestEveryStorageClassInTheRegistryHasAType(t *testing.T) {
+	if len(generatedRecordTypes) < 170 {
+		t.Errorf("only %d classes in the generated record types", len(generatedRecordTypes))
+	}
+	for class := range generatedRecordTypes {
+		if uid.GetUIDInfo(class) == nil {
+			t.Errorf("%s has a record type but is not in the registry", class)
+		}
+	}
 	checked := 0
 	for _, info := range uid.AllUIDInfos() {
 		if info.Type != "SOPClass" || !strings.Contains(info.Name, "Storage") ||
@@ -87,25 +100,13 @@ func TestEveryStorageClassInTheRegistryHasAType(t *testing.T) {
 			continue
 		}
 		checked++
-		if strings.Contains(info.Name, "Image") {
-			continue
-		}
-		inFamily := false
-		for _, f := range classFamilies {
-			inFamily = inFamily || strings.HasPrefix(info.UID, f.prefix)
-		}
-		if _, ok := classRecordTypes[info.UID]; !ok && !inFamily {
-			t.Errorf("%s %q (retired %v) is not classified; PS3.3 F.5 says which record type its IOD takes",
-				info.UID, info.Name, info.IsRetired)
+		got := leafRecordType(info.UID)
+		if _, ok := leafRecordKeys[got]; !ok && got != RecordImage {
+			t.Errorf("%s %q (retired %v) is a %q, a type with no keys", info.UID, info.Name, info.IsRetired, got)
 		}
 	}
 	if checked < 200 {
 		t.Errorf("only %d storage classes in the registry", checked)
-	}
-	for class := range classRecordTypes {
-		if uid.GetUIDInfo(class) == nil {
-			t.Errorf("%s is classified but is not in the registry", class)
-		}
 	}
 }
 
