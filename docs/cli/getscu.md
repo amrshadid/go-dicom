@@ -113,6 +113,11 @@ Exit status 0: the count is the answer.
 - Exit status is 0 when the SCP reports Success, 1 on a failure status or a
   failed association.
 - An instance received twice is written over.
+- Each instance is written as the bytes the archive sent, never decoded,
+  after File Meta Information made from its C-STORE, as
+  [storescp](storescp.md) writes one: sequence length forms, private and UN
+  elements and the character set stay as sent. It is in the transfer syntax
+  of the context it arrived on, which the archive chose.
 - `-timeout` is in seconds (default 120) and bounds the whole retrieval. The
   `-tls…` options are those of [echoscu](echoscu.md); `-events` records the
   association ([Events](../events.md)).

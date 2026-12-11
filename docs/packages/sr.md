@@ -168,6 +168,15 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
   no annotation groups gives no annotations, and an SR about another
   instance resolves to none. A reference to a channel the waveform does not
   have is an error wrapping `waveforms.ErrAnnotationReference`.
+- The annotation group and its number are found by the concept names TID
+  3750 fixes, (130872, DCM, "Waveform Annotation Group") and (130873, DCM,
+  "Waveform Annotation Group Number"). They are codes of the standard
+  (PS3.16 Annex D), not local ones; a concept a template fixes by EV is in
+  no context group, so `codes` does not list them.
+- An annotation's classification is not checked against a context group.
+  TID 3750 offers seven, but CID 3047 (Waveform Annotation Classification)
+  of PS3.16 2026d lists six: (130866, DCM, "ECG Annotation"), row 18 of the
+  template, is missing from it. An ECG annotation is read like the others.
 
 ## See also
 
