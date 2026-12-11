@@ -213,8 +213,9 @@
 // covers the associations an SCP opens itself. Checking the called AE title is a
 // naming convention, not authentication — anything reachable on the port can
 // claim any calling AE title unless TLS with client certificates or user
-// identity negotiation is in use. Set SCPConfig.MaxAssociations to bound
-// concurrency on an exposed server.
+// identity negotiation is in use. An SCP is bounded by default:
+// DefaultMaxAssociations at once, DefaultMaxDataSetSize for one data set and
+// DefaultWriteTimeout for each PDU written; Unlimited removes a bound.
 //
 // SCPConfig.Admit decides who may associate, before anything is negotiated:
 // it is given the calling and called AE titles, the remote address and, over
@@ -311,7 +312,10 @@
 // SCUConfig.Logger, a *slog.Logger: everything it logs then goes there, at
 // every level, and nothing to DefaultLogger. Nil means DefaultLogger, as
 // before. Two servers in one process can so keep apart lines that name AE
-// titles, addresses and SOP Instance UIDs.
+// titles, addresses and SOP Instance UIDs. A logger in the context a server
+// is started with (config.WithLogger) does not take the package's own lines;
+// its handlers are given it, unless the server has its own Logger, which then
+// wins. [DefaultLogger] lists the order.
 //
 // That includes the validation warnings dataset.Add raises while a command
 // set or data set it received is decoded (a retired attribute, a VR the
@@ -325,6 +329,18 @@
 // EventManager.Emit itself, and anything the application adds to a data set
 // with dataset.Add rather than AddWithContext(ctx, ...). DecodeDataset and
 // DecodeCommandDataset, called directly, log to config.Logger as before.
+//
+// # Low-level protocol
+//
+// The Upper Layer itself is exported for tools that test or inspect it, not
+// for building services: the PDUs (PDU, AssociateRQ, AssociateAC,
+// AssociateRJ, PDataTF, PDVItem, ReleaseRQ, ReleaseRP, AbortPDU and their
+// items), DecodePDU, EncodePDU and PDUTypeString, Transport, Dial, Listener
+// and Listen, and Association. An SCU, an SCP or a Server reads and writes
+// them for you, with the state machine, the bounds and the timers of PS3.8;
+// code that drives a Transport itself has none of these unless it applies
+// them. Within the 1.x promise these keep their names and meaning, but new
+// behavior arrives in the services above them first.
 //
 // # Limitations
 //

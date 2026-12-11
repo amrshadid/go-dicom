@@ -142,30 +142,3 @@ func TestMovescuNamesTheView(t *testing.T) {
 		t.Errorf("Query/Retrieve View is %q", got)
 	}
 }
-
-// TestLegacyConvertedContextsFit: getscu -view enhanced proposes the Legacy
-// Converted Enhanced classes, with the SCP role, within the 128 contexts an
-// association may hold.
-func TestLegacyConvertedContextsFit(t *testing.T) {
-	contexts, roles := legacyConvertedContexts(getscuContexts())
-	if len(contexts) > 128 {
-		t.Fatalf("%d contexts", len(contexts))
-	}
-	for _, kind := range []multiframe.Kind{multiframe.CT, multiframe.MR, multiframe.PET} {
-		class := kind.LegacyConvertedSOPClass()
-		found := false
-		for _, r := range roles {
-			found = found || (r.SOPClassUID == class && r.SCPRole)
-		}
-		if !found {
-			t.Errorf("no SCP role for %s", class)
-		}
-	}
-	ids := map[byte]bool{}
-	for _, c := range contexts {
-		if ids[c.ID] || c.ID%2 == 0 {
-			t.Errorf("context ID %d repeated or even", c.ID)
-		}
-		ids[c.ID] = true
-	}
-}

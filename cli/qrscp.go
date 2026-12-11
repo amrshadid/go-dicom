@@ -28,6 +28,10 @@ type QRSCPCommand struct {
 	tlsOutbound bool
 	// maxOps is how many operations of one association run at once.
 	maxOps int
+	// viewInstances and viewCacheBytes are the store's ViewLimits: zero
+	// keeps dcmstore's defaults, -1 removes the bound.
+	viewInstances  int
+	viewCacheBytes int64
 }
 
 func (c *QRSCPCommand) Name() string        { return "qrscp" }
@@ -49,9 +53,26 @@ func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.maxOps, "max-ops", 1,
 		"Operations of one association performed at once (C-FIND, C-MOVE, C-ECHO concurrently; C-GET alone); "+
 			"the window agreed with a requestor is lowered to it")
+	fs.IntVar(&c.viewInstances, "view-instances", 0,
+		fmt.Sprintf("Instance headers one C-FIND, C-MOVE or C-GET in the Enhanced or Classic view may read; "+
+			"past it the request is refused Out of Resources, asking for a patient or a study (0: %d, -1: no limit)",
+			dcmstore.DefaultViewInstances))
+	fs.Int64Var(&c.viewCacheBytes, "view-cache-bytes", 0,
+		fmt.Sprintf("Bytes of headers the views kept, and one request, may hold (0: %d, 256 MiB; -1: no limit)",
+			dcmstore.DefaultViewCacheBytes))
 	fs.BoolVar(&c.tlsOutbound, "tls-outbound", false,
 		"Open C-MOVE and storage commitment associations over TLS too, presenting -tls-cert "+
 			"(which must then allow client authentication) and verifying against -tls-ca")
+}
+
+// openStore opens the store at -output with the view limits of the flags.
+func (c *QRSCPCommand) openStore() (*dcmstore.Store, error) {
+	store, err := dcmstore.Open(c.outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("opening the store at %s: %w", c.outputDir, err)
+	}
+	store.SetViewLimits(dcmstore.ViewLimits{Instances: c.viewInstances, CacheBytes: c.viewCacheBytes})
+	return store, nil
 }
 
 // parseMoveDestinations turns the -move-dest flag into an AE title to address
@@ -108,10 +129,14 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	// held whatever was asked for — so a request for one study retrieved the whole
 	// store. The instances were never written to disk at all: -output created a
 	// directory and nothing was put in it.
-	store, err := dcmstore.Open(c.outputDir)
+	store, err := c.openStore()
 	if err != nil {
-		return fmt.Errorf("opening the store at %s: %w", c.outputDir, err)
+		return err
 	}
+	// The store holds a lock on the directory until it is closed: a qrscp
+	// run again in this process on the same -output was refused
+	// (dcmstore.ErrLocked) while nothing served it.
+	defer func() { _ = store.Close() }()
 
 	moveDests, err := parseMoveDestinations(c.moveDests)
 	if err != nil {

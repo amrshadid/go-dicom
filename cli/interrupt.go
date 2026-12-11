@@ -21,8 +21,8 @@ import (
 // as it always did, with the same exit status and nothing more printed.
 //
 // The network commands handle the interrupt otherwise, through
-// scpShutdownContext, to close their associations, and never ask for this
-// context, so nothing of it is set up for them.
+// scpShutdownContext, to let their associations finish, and never ask for
+// this context, so nothing of it is set up for them.
 
 var (
 	interruptOnce sync.Once
@@ -79,27 +79,50 @@ func endByInterrupt() {
 
 // scpShutdownContext is the context a network command serves under (echoscp,
 // storescp, qrscp, wlmscp). At the first SIGINT or SIGTERM it prints
-// "Shutting down...", cancels the context and closes scp, which ends its
-// associations.
+// "Shutting down..." and drains scp (network.SCP.Shutdown): no new
+// association is taken, and an operation in progress, a C-STORE arriving,
+// finishes and is answered before its association is ended, within
+// scpDrainTimeout. A second signal ends everything at once.
 func scpShutdownContext(scp *network.SCP) (context.Context, context.CancelFunc) {
 	return scpShutdownContextAfter(scp, nil)
 }
 
+// scpDrainTimeout bounds the drain a signal starts: an operation still
+// running past it is aborted (network.ShutdownError).
+var scpDrainTimeout = 30 * time.Second
+
 // scpShutdownContextAfter is scpShutdownContext with a step run after
-// "Shutting down..." and before scp is closed, while it can still reach its
+// "Shutting down..." and before scp is drained, while it can still reach its
 // peers: upsscp sends its SCP Status Change Event there (PS3.4 CC.2.4.3).
 func scpShutdownContextAfter(scp *network.SCP, before func()) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
-	sigCh := make(chan os.Signal, 1)
+	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
-		<-sigCh
+		select {
+		case <-sigCh:
+		case <-ctx.Done():
+			signal.Stop(sigCh)
+			return
+		}
 		fmt.Println("\nShutting down...")
 		if before != nil {
 			before()
 		}
+		drainCtx, stopDrain := context.WithTimeout(context.Background(), scpDrainTimeout)
+		go func() {
+			select {
+			case <-sigCh:
+				stopDrain() // a second signal: abort what is left now
+			case <-drainCtx.Done():
+			}
+		}()
+		if err := scp.Shutdown(drainCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "Shutdown: %v\n", err)
+		}
+		stopDrain()
+		signal.Stop(sigCh)
 		cancel()
-		_ = scp.Close()
 	}()
 	return ctx, cancel
 }

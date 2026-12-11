@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/uid"
@@ -21,6 +22,13 @@ type accessFlags struct {
 	allow    allowFlag
 	file     string
 	allowAny bool
+
+	// The server's own bounds (network.SCPConfig.MaxAssociations,
+	// NetworkConfig.MaxDataSetSize and WriteTimeout): zero keeps the
+	// library's default, -1 removes the bound.
+	maxAssociations int
+	maxDataSetSize  int64
+	writeTimeout    time.Duration
 }
 
 func (a *accessFlags) add(fs *flag.FlagSet) {
@@ -34,6 +42,15 @@ func (a *accessFlags) add(fs *flag.FlagSet) {
 	fs.BoolVar(&a.allowAny, "allow-any", false,
 		"Start even though anyone who can reach the port may associate: without -tls, on an address "+
 			"other than the loopback, with neither -allow nor -access, the server refuses to start")
+	fs.IntVar(&a.maxAssociations, "max-associations", 0,
+		fmt.Sprintf("Associations served at once; a caller over it is told to try later (0: %d, -1: no limit)",
+			network.DefaultMaxAssociations))
+	fs.Int64Var(&a.maxDataSetSize, "max-dataset-size", 0,
+		fmt.Sprintf("Bytes of one received data set; a peer sending more is aborted (0: %d, 2 GiB; -1: no limit)",
+			int64(network.DefaultMaxDataSetSize)))
+	fs.DurationVar(&a.writeTimeout, "write-timeout", 0,
+		fmt.Sprintf("How long each PDU has to be written to a peer that has stopped reading (0: %v; -1ns: no limit)",
+			network.DefaultWriteTimeout))
 }
 
 // policy is the access policy the flags write, nil when they write none.
@@ -78,6 +95,9 @@ func (a *accessFlags) source() string {
 // command prints its own lines and not the library's log (#283), so without
 // them a refused caller would leave no trace on the server's side.
 func (a *accessFlags) apply(cfg *network.SCPConfig) error {
+	cfg.MaxAssociations = a.maxAssociations
+	cfg.Network.MaxDataSetSize = a.maxDataSetSize
+	cfg.Network.WriteTimeout = a.writeTimeout
 	policy, err := a.policy()
 	if err != nil {
 		return err

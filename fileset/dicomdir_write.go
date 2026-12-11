@@ -223,9 +223,22 @@ func buildRecordTree(files []treeEntry, rootDir string, allowNonConformantIDs bo
 			unplaceable = append(unplaceable, file.path+" (no data set)")
 			continue
 		}
+		leafType := leafRecordType(keyString(file.keys, tag.New(0x0008, 0x0016)))
 		studyUID := keyString(file.keys, tag.New(0x0020, 0x000D))
 		seriesUID := keyString(file.keys, tag.New(0x0020, 0x000E))
-		if studyUID == "" || seriesUID == "" {
+		inHierarchy := studyUID != "" && seriesUID != ""
+		// A hanging protocol, a palette, an implant template or an inventory
+		// sits in the root directory entity (PS3.3 Table F.4-1), as does a
+		// PRIVATE record of an instance with no series to go under.
+		if rootRecordTypes[leafType] || (leafType == RecordPrivate && !inHierarchy) {
+			leaf := newRecord(leafType, file.keys)
+			if err := setReferencedFile(leaf, file, rootDir, allowNonConformantIDs); err != nil {
+				return nil, err
+			}
+			roots = append(roots, leaf)
+			continue
+		}
+		if !inHierarchy {
 			unplaceable = append(unplaceable, file.path+" (no study or series UID)")
 			continue
 		}
@@ -251,7 +264,7 @@ func buildRecordTree(files []treeEntry, rootDir string, allowNonConformantIDs bo
 			study.Children = append(study.Children, series)
 		}
 
-		image := newRecord(leafRecordType(keyString(file.keys, tag.New(0x0008, 0x0016))), file.keys)
+		image := newRecord(leafType, file.keys)
 		if err := setReferencedFile(image, file, rootDir, allowNonConformantIDs); err != nil {
 			return nil, err
 		}
@@ -284,6 +297,13 @@ func newRecord(recordType string, source recordKeySource) *Record {
 	// match, so the source's is the one the copied keys are in (#215).
 	if raw, ok := source.raw(tagSpecificCharacterSet); ok && len(raw) > 0 {
 		_ = ds.Add(dataelem.NewDataElement(tagSpecificCharacterSet, dataelem.CS, raw))
+	}
+
+	if recordType == RecordPrivate {
+		// The record follows its class's own definition, which the class's
+		// UID names (PS3.3 F.6.1, Table F.3-3).
+		class := keyString(source, tag.New(0x0008, 0x0016))
+		_ = ds.Add(dataelem.NewDataElement(tagPrivateRecordUID, dataelem.UI, []byte(evenLengthUID(class))))
 	}
 
 	keys, ok := leafRecordKeys[recordType]

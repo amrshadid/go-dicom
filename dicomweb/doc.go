@@ -138,7 +138,9 @@
 // A search names the attributes to match by keyword or by tag, as
 // /studies?PatientName=Doe*&StudyDate=20240101-20241231, with includefield,
 // limit and offset; an attribute inside a sequence is Sequence.Attribute. The
-// answer is DICOM JSON, or 204 when nothing matches. Each result holds the
+// answer is DICOM JSON, an empty list when nothing matches (200 and [], PS3.18
+// 10.6.3 as CP-2473 changed it; the client takes a 204 from an older server
+// as the same empty answer). Each result holds the
 // attributes PS3.18 10.6.3.3 lists for its level that the archive has a value
 // for, and any asked for with includefield.
 //

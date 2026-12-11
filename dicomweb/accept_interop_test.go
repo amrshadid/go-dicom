@@ -57,3 +57,43 @@ print(" ".join(sorted("%s=%s" % (d.SOPInstanceUID, d.file_meta.TransferSyntaxUID
 		t.Errorf("dicomweb-client read %q, want %q", got, want)
 	}
 }
+
+// TestOutsideClientsSeeAnEmptySearch: a QIDO-RS search that matches nothing
+// is 200, application/dicom+json and [] (PS3.18 10.6.3 after CP-2473), as
+// curl shows it, and Python's dicomweb-client reads it as no results.
+func TestOutsideClientsSeeAnEmptySearch(t *testing.T) {
+	python := outsidetools.PythonWith(t, "dicomweb_client")
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skipf("curl is not installed: %v", err)
+	}
+	service := httptest.NewServer(NewServer(&recorder{}))
+	t.Cleanup(service.Close)
+	search := service.URL + "/studies?PatientName=Nobody"
+
+	out, err := exec.Command(curl, "-sS", "-o", "-", "-w", "\n%{http_code} %{content_type}", search).CombinedOutput()
+	if err != nil {
+		t.Fatalf("curl: %v\n%s", err, out)
+	}
+	if got, want := string(out), "[]\n200 application/dicom+json"; got != want {
+		t.Errorf("curl saw %q, want %q", got, want)
+	}
+
+	script := filepath.Join(t.TempDir(), "empty.py")
+	source := `
+import sys
+from dicomweb_client.api import DICOMwebClient
+found = DICOMwebClient(url=sys.argv[1]).search_for_studies(search_filters={"PatientName": "Nobody"})
+print(repr(found))
+`
+	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command(python, "-I", script, service.URL).CombinedOutput()
+	if err != nil {
+		t.Fatalf("dicomweb-client: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "[]" {
+		t.Errorf("dicomweb-client found %s, want []", got)
+	}
+}

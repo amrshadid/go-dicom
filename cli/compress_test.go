@@ -58,6 +58,7 @@ func decodedSamples(t *testing.T, ds *dataset.Dataset) []byte {
 // syntax in the meta, keeps the instance's UID, and decodes to the samples of
 // the source; decompress then writes them native.
 func TestCompressWritesEachLosslessSyntax(t *testing.T) {
+	t.Parallel()
 	in := compressFixture(t)
 	_, source := readAnonymized(t, in)
 	want := decodedSamples(t, source)
@@ -242,6 +243,7 @@ func TestCompressInPlace(t *testing.T) {
 // JPEG-LS, above a PSNR for the others, within the ratio for -ratio. JPEG-LS
 // Near-Lossless at -near 0 is lossless and keeps the UID.
 func TestCompressWritesEachLossySyntax(t *testing.T) {
+	t.Parallel()
 	in := compressFixture(t)
 	_, source := readAnonymized(t, in)
 	want := decodedSamples(t, source)
