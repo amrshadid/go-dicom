@@ -369,8 +369,9 @@ type VRInfo struct {
 
 // vrInfo is what GetVRInfo answers, built once. It was built on every
 // call, and a conversion asking about each element of 90 images allocated
-// more for it than for everything else it did.
-var vrInfo = map[VR]*VRInfo{
+// more for it than for everything else it did. It holds values, not
+// pointers, so no caller can reach it.
+var vrInfo = map[VR]VRInfo{
 	AE: {VR: AE, Name: "Application Entity", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
 	AS: {VR: AS, Name: "Age String", ByteLength: 4, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
 	AT: {VR: AT, Name: "Attribute Tag", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
@@ -408,10 +409,16 @@ var vrInfo = map[VR]*VRInfo{
 }
 
 // GetVRInfo returns metadata about a Value Representation, or nil for a VR
-// that is not one of PS3.5 Table 6.2-1. The VRInfo is shared by every
-// caller: read it, do not change it.
+// that is not one of PS3.5 Table 6.2-1. Each call returns its own copy, so a
+// caller that changes it changes nothing another caller sees.
 func GetVRInfo(vr VR) *VRInfo {
-	return vrInfo[vr]
+	info, ok := vrInfo[vr]
+	if !ok {
+		return nil
+	}
+	c := new(VRInfo)
+	*c = info
+	return c
 }
 
 // IsNumericVR checks if a VR represents numeric values.
