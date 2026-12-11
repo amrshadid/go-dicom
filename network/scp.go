@@ -234,9 +234,16 @@ func (s *SCP) serveOwn(ctx context.Context, ln *Listener) error {
 		cancel()
 	}()
 
-	// Shutdown closes the listener before it cancels serveCtx, so a stop by
-	// Shutdown ends serve with nil, as Close does.
-	return s.serve(serveCtx, ln, s.log(), nil)
+	err := s.serve(serveCtx, ln, s.log(), nil)
+	// serveCtx ended while ctx did not: only Shutdown cancels it, so this is
+	// the stop that was asked for, and ends with nil as a stop by Close does.
+	// Shutdown closes the listener first, but it waits for the connections
+	// and not for this loop, which may see the canceled context before the
+	// closed listener and return context.Canceled for a clean stop.
+	if err != nil && serveCtx.Err() != nil && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // wrapListener makes the accept loop's listener of one the caller made: wrapped
