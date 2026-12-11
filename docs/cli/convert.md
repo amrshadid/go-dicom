@@ -54,8 +54,10 @@ Error: convert: --voi is "9" and the image has 3: 1 (window:1) 2048,4096 FULL; 2
 An image may hold several windows and several VOI LUT Sequence items, as
 alternative views for the user to choose among (PS3.3 C.11.2). `--voi` picks
 one: `window:N` or `table:N`, or a bare `N` for the Nth of all of them,
-tables first, counted from 1. A choice the file does not have is refused with
-the list of those it has and their explanations. Without `--voi` the first
+tables first, counted from 1. `window:N` is the file's own Nth window; a
+window whose values are not numbers, or whose width is below 1, is not
+offered. A choice the file does not have is refused with the list of those
+it has and their explanations. Without `--voi` the first
 table is used, else the first window, as before. `--window` and `--voi`
 cannot be given together.
 

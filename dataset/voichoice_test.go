@@ -183,6 +183,37 @@ func TestVOIChoicesRefusesUnpairedWindows(t *testing.T) {
 	}
 }
 
+// TestVOIChoicesLeavesOutAWindowItCannotUse: a center that is not a number
+// and a width below 1, among good windows, are left out rather than listed
+// with no Window; the good windows keep their indexes in the data set, and
+// rendering by the left-out index is an error naming it.
+func TestVOIChoicesLeavesOutAWindowItCannotUse(t *testing.T) {
+	ds := picture{allocated: 8, stored: 8, photometric: "MONOCHROME2", px: []byte{0, 255},
+		text: map[tag.Tag]string{tagWindowCenter: `128\x\60\40`, tagWindowWidth: `256\80\0\20`}}.dataset()
+	choices, err := ds.VOIChoices(0)
+	if err != nil {
+		t.Fatalf("VOIChoices: %v", err)
+	}
+	var indexes []int
+	for _, c := range choices {
+		if c.Window == nil {
+			t.Errorf("window %d is listed with no Window", c.Index)
+			continue
+		}
+		indexes = append(indexes, c.Index)
+	}
+	if len(indexes) != 2 || indexes[0] != 0 || indexes[1] != 3 {
+		t.Fatalf("listed windows %v, want 0 and 3", indexes)
+	}
+	if w := choices[1].Window; w.Center != 40 || w.Width != 20 {
+		t.Errorf("window 3 is %+v, want center 40 and width 20", *w)
+	}
+	_, err = ds.RenderFrame(0, &dataset.RenderOptions{VOI: &dataset.VOIChoice{Kind: dataset.VOIWindow, Index: 1}})
+	if err == nil || !strings.Contains(err.Error(), "window 1") {
+		t.Errorf("rendering window 1: %v, want an error naming it", err)
+	}
+}
+
 // TestVOIChoicesOfAnEnhancedFrame: a frame's own Frame VOI LUT functional
 // group is the one listed for it, and a frame without one lists the shared
 // window.

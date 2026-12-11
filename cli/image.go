@@ -444,13 +444,11 @@ func chooseVOI(ds *dataset.Dataset, value string) (*dataset.VOIChoice, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := 0
-	for _, c := range choices {
-		if kind == 0 || c.Kind == kind {
-			seen++
-			if seen == n {
-				return &dataset.VOIChoice{Kind: c.Kind, Index: c.Index}, nil
-			}
+	// A bare N is the Nth listed; window:N and table:N are the file's own Nth,
+	// which VOIChoices leaves out when it is a window that cannot be used.
+	for i, c := range choices {
+		if (kind == 0 && i+1 == n) || (c.Kind == kind && c.Index+1 == n) {
+			return &dataset.VOIChoice{Kind: c.Kind, Index: c.Index}, nil
 		}
 	}
 	if len(choices) == 0 {

@@ -18,6 +18,13 @@ import (
 // three windows, which PS3.3 C.11.2.1.2 offers as alternative views.
 func writeThreeWindowImage(t *testing.T, path string) {
 	t.Helper()
+	writeWindowImage(t, path, `2048\1000.5\3000 `, `4096\500\1201.25 `)
+}
+
+// writeWindowImage writes the ramp with the given Window Center and Window
+// Width values and explanations FULL, LOW and HIGH.
+func writeWindowImage(t *testing.T, path, centers, widths string) {
+	t.Helper()
 	ds := dataset.NewDataset()
 	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
 	add := func(tg tag.Tag, vr dataelem.VR, value interface{}) {
@@ -39,8 +46,8 @@ func writeThreeWindowImage(t *testing.T, path string) {
 	add(tag.New(0x0028, 0x0101), dataelem.US, us(12))
 	add(tag.New(0x0028, 0x0102), dataelem.US, us(11))
 	add(tag.New(0x0028, 0x0103), dataelem.US, us(0))
-	add(tag.New(0x0028, 0x1050), dataelem.DS, `2048\1000.5\3000 `)
-	add(tag.New(0x0028, 0x1051), dataelem.DS, `4096\500\1201.25 `)
+	add(tag.New(0x0028, 0x1050), dataelem.DS, centers)
+	add(tag.New(0x0028, 0x1051), dataelem.DS, widths)
 	add(tag.New(0x0028, 0x1055), dataelem.LO, `FULL\LOW\HIGH `)
 	var px []byte
 	for row := 0; row < 4; row++ {
@@ -80,6 +87,24 @@ func TestConvertVOIChoosesAmongTheFilesWindows(t *testing.T) {
 	err := runConvert(in, filepath.Join(dir, "x.png"), "--voi", "table:1")
 	if err == nil || !strings.Contains(err.Error(), "3 (window:3) 3000,1201.25 HIGH") {
 		t.Errorf("--voi table:1 on a file with no table: %v, want the list of choices", err)
+	}
+	// A window that cannot be used is not offered, and window:N still names
+	// the file's own Nth: window:3 is HIGH, the second listed.
+	broken := filepath.Join(dir, "broken.dcm")
+	writeWindowImage(t, broken, `2048\x\3000 `, `4096\500\1201.25 `)
+	third, listed := filepath.Join(dir, "3.png"), filepath.Join(dir, "l2.png")
+	if err := runConvert(broken, third, "--voi", "window:3"); err != nil {
+		t.Fatalf("--voi window:3 with window 2 broken: %v", err)
+	}
+	if err := runConvert(broken, listed, "--voi", "2"); err != nil {
+		t.Fatalf("--voi 2 with window 2 broken: %v", err)
+	}
+	if string(decodeGray(t, third)) != string(decodeGray(t, listed)) {
+		t.Errorf("--voi window:3 and --voi 2 differ when window 2 is left out")
+	}
+	err = runConvert(broken, filepath.Join(dir, "x.png"), "--voi", "window:2")
+	if err == nil || strings.Contains(err.Error(), "(window:2)") {
+		t.Errorf("--voi window:2, which is not two numbers: %v, want it refused and not listed", err)
 	}
 	for _, bad := range []string{"0", "x", "lut:1", "window:"} {
 		if err := runConvert(in, filepath.Join(dir, "x.png"), "--voi", bad); err == nil {

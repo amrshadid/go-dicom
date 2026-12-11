@@ -80,8 +80,11 @@ func (e *VOICountError) Error() string {
 // when it is given none (unless RenderOptions.PreferWindow is set). An image
 // with neither gives an empty list and no error.
 //
-// A window whose values are not numbers, or whose width is below 1, is still
-// listed, with Window nil, so that the indexes stay those of the data set; a
+// A window whose values are not numbers, or whose width is below 1, cannot be
+// rendered and is left out: every listed window has a Window. Index stays the
+// window's place in the data set, so the windows listed can skip an index.
+// When window 0 is the one left out of an image with no table, RenderFrame
+// applies no window by default and the first choice is not what it renders. A
 // Window Center and Width of different counts are a *VOICountError.
 func (ds *Dataset) VOIChoices(frame int) ([]VOIChoice, error) {
 	src := frameHolder(ds, frame, tagFrameVOILUT, tagWindowWidth, tagVOILUTSequence)
@@ -98,6 +101,9 @@ func (ds *Dataset) VOIChoices(frame int) ([]VOIChoice, error) {
 	}
 	explanations := src.Values(tagWindowExplanation)
 	for i, w := range windows {
+		if w == nil {
+			continue
+		}
 		c := VOIChoice{Kind: VOIWindow, Index: i, Window: w}
 		if i < len(explanations) {
 			c.Explanation = explanations[i]
@@ -128,7 +134,8 @@ func (ds *Dataset) WindowingParameters() (Window, bool) {
 }
 
 // windowsOf reads every Window Center and Width pair of src, nil where a pair
-// is not usable. Different counts are a *VOICountError.
+// is not usable, so that the slice's indexes are the data set's (VOIChoices
+// leaves the nil ones out). Different counts are a *VOICountError.
 func windowsOf(src *Dataset) ([]*Window, error) {
 	centers, widths := src.Values(tagWindowCenter), src.Values(tagWindowWidth)
 	if len(centers) == 0 && len(widths) == 0 {
