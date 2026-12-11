@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -65,6 +66,9 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 	}
 	defer func() { _ = f.Close() }()
 	ds, frames := openFramesInFile(f)
+	if c, ok := frames.(io.Closer); ok {
+		defer func() { _ = c.Close() }()
+	}
 	if frames == nil {
 		if ds, err = readImageDataset(input); err != nil {
 			return nil, err
@@ -84,7 +88,14 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 // the whole read's; Float or Double Float Pixel Data, which is not
 // rendered; and one whose structure does not read, so that the error is
 // the one the whole read gives.
-func openFramesInFile(f *os.File) (*dataset.Dataset, *filereader.FrameReader) {
+//
+// A video whose syntax has a decoder (compress.VideoDecoderFor) is read
+// through dataset.VideoFrames: its stream is read where it lies in the
+// file and decoded up to the frames asked for, so memory holds the
+// decoder's frames and one decoded frame, not the file. The data set
+// returned is then the one that describes the decoded frames, and the
+// reader is an io.Closer.
+func openFramesInFile(f *os.File) (*dataset.Dataset, dataset.FrameReader) {
 	df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: math.MaxUint32})
 	if err != nil {
@@ -95,6 +106,17 @@ func openFramesInFile(f *os.File) (*dataset.Dataset, *filereader.FrameReader) {
 	}
 	ds := df.GetDataset()
 	syntax := ds.TransferSyntaxUID()
+	if _, ok := compress.VideoDecoderFor(syntax); ok {
+		stream, size, err := df.VideoStream(df.ValueSource(f))
+		if err != nil {
+			return nil, nil
+		}
+		video, err := ds.OpenVideoFrames(context.Background(), stream, size)
+		if err != nil {
+			return nil, nil
+		}
+		return video.Dataset(), video
+	}
 	if _, err := compress.TransferSyntaxToCompressionType(syntax); syntax == "" ||
 		(compress.IsEncapsulated(syntax) && err != nil) {
 		return nil, nil
