@@ -201,8 +201,9 @@ func TestH264VideoDecoder(t *testing.T) {
 	}
 }
 
-// TestHEVCVideoDecoder decodes the H.265 test stream to RGB and to luma,
-// telling its inter frames, and a 10-bit stream to two bytes a sample.
+// TestHEVCVideoDecoder decodes every frame of the H.265 test stream, its
+// two intra frames and four inter ones, to RGB and to luma, and a 10-bit
+// stream to two bytes a sample.
 func TestHEVCVideoDecoder(t *testing.T) {
 	const syntax = "1.2.840.10008.1.2.4.107"
 	data, err := os.ReadFile(filepath.Join("..", "testdata", "video", "hevc.265"))
@@ -216,24 +217,23 @@ func TestHEVCVideoDecoder(t *testing.T) {
 		if mono {
 			spp = 1
 		}
-		n, intra := 0, 0
+		n := 0
 		err := d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
 			defer func() { n++ }()
 			if f.Index != n {
 				t.Fatalf("frame %d came as %d", n, f.Index)
 			}
 			if f.Err != nil {
-				return nil
+				t.Fatalf("frame %d: %v", n, f.Err)
 			}
-			intra++
 			if f.Width != 64 || f.Height != 48 || f.SamplesPerPixel != spp ||
 				f.BitsStored != 8 || len(f.Samples) != 64*48*spp {
 				t.Fatalf("frame %d: %+v", n, f)
 			}
 			return nil
 		})
-		if err != nil || n != 6 || intra != 2 {
-			t.Fatalf("monochrome %v: %d frames, %d intra, %v", mono, n, intra, err)
+		if err != nil || n != 6 {
+			t.Fatalf("monochrome %v: %d frames, %v", mono, n, err)
 		}
 	}
 

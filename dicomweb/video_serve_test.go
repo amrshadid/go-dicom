@@ -123,11 +123,12 @@ func TestVideoIsServedWhole(t *testing.T) {
 	}
 }
 
-// TestVideoFramesRefused: a request for an inter frame of a
-// video, which is not decoded here, uncompressed (the default or named) is
-// 406, and the refusal names the frame and the nearest that decode; its intra
-// frame is sent. A video asked for in another video type is 406.
+// TestVideoFramesRefused: a request for a frame of a video the decoder
+// leaves undecoded, uncompressed (the default or named), is 406, and the
+// refusal names the frame and the nearest that decode; its intra frame is
+// sent. A video asked for in another video type is 406.
 func TestVideoFramesRefused(t *testing.T) {
+	testvideo.RefuseInterFrames(t, testvideo.HEVCMP51)
 	backend, instance, _ := videoHeld(t, "hevc.ts", testvideo.HEVCMP51, 1)
 	for _, accept := range []string{
 		"",

@@ -16,7 +16,7 @@ const fuzzMaxSamples = 256 * 256
 // FuzzDecode: no stream makes the decoder panic, run past a frame buffer or
 // give a frame whose planes are not the size it says.
 func FuzzDecode(f *testing.F) {
-	for _, name := range []string{"hevc.265", "hevc.ts", "hevc.mp4"} {
+	for _, name := range []string{"hevc.265", "hevc.ts", "hevc.mp4", "hevc-inter.265", "hevc-sao-amp.265"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", name))
 		if err != nil {
 			f.Fatal(err)

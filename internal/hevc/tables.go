@@ -131,35 +131,57 @@ var levelScale = [6]int32{40, 45, 51, 57, 64, 72}
 const (
 	ctxSAOMerge        = 0
 	ctxSAOType         = 1
-	ctxSplitCU         = 2  // 3
-	ctxTransquantBypas = 5  // 1
-	ctxPartMode        = 6  // 1 in I slices
-	ctxPrevIntraLuma   = 7  // 1
-	ctxIntraChroma     = 8  // 1
-	ctxSplitTransform  = 9  // 3
-	ctxCbfLuma         = 12 // 2
-	ctxCbfChroma       = 14 // 5
-	ctxCuQPDelta       = 19 // 2
-	ctxTransformSkip   = 21 // 2: luma, chroma
-	ctxLastX           = 23 // 18
-	ctxLastY           = 41 // 18
-	ctxCodedSubBlock   = 59 // 4
-	ctxSig             = 63 // 44
-	ctxGreater1        = 107
-	ctxGreater2        = 131 // 6
-	numCtx             = 137
+	ctxSplitCU         = 2 // 3
+	ctxTransquantBypas = 5
+	ctxSkip            = 6  // 3
+	ctxPredMode        = 9  // 1
+	ctxPartMode        = 10 // 4
+	ctxPrevIntraLuma   = 14
+	ctxIntraChroma     = 15
+	ctxMergeFlag       = 16
+	ctxMergeIdx        = 17
+	ctxInterPred       = 18 // 5
+	ctxRefIdx          = 23 // 2, both lists
+	ctxMvdGreater0     = 25
+	ctxMvdGreater1     = 26
+	ctxMvpFlag         = 27
+	ctxRqtRootCbf      = 28
+	ctxSplitTransform  = 29 // 3
+	ctxCbfLuma         = 32 // 2
+	ctxCbfChroma       = 34 // 5
+	ctxCuQPDelta       = 39 // 2
+	ctxTransformSkip   = 41 // 2: luma, chroma
+	ctxLastX           = 43 // 18
+	ctxLastY           = 61 // 18
+	ctxCodedSubBlock   = 79 // 4
+	ctxSig             = 83 // 44
+	ctxGreater1        = 127
+	ctxGreater2        = 151 // 6
+	numCtx             = 157
 )
 
-// initValues are the initValue of every context variable for initType 0,
-// the I slices (Tables 9-5 to 9-37).
-var initValues = [numCtx]uint8{
+// initValues are the initValue of every context variable by initType
+// (Tables 9-5 to 9-37): 0 for I slices, 1 and 2 for P and B slices as
+// 9-7 and cabac_init_flag choose. The contexts an I slice does not use
+// hold 154 in initType 0.
+var initValues = [3][numCtx]uint8{{
 	153,           // sao_merge_left_flag, sao_merge_up_flag
 	200,           // sao_type_idx_luma, sao_type_idx_chroma
 	139, 141, 157, // split_cu_flag
 	154,           // cu_transquant_bypass_flag
-	184,           // part_mode
-	184,           // prev_intra_luma_pred_flag
-	63,            // intra_chroma_pred_mode
+	154, 154, 154, // cu_skip_flag
+	154,                // pred_mode_flag
+	184, 154, 154, 154, // part_mode
+	184,                     // prev_intra_luma_pred_flag
+	63,                      // intra_chroma_pred_mode
+	154,                     // merge_flag
+	154,                     // merge_idx
+	154, 154, 154, 154, 154, // inter_pred_idc
+	154, 154, // ref_idx_l0, ref_idx_l1
+	154,           // abs_mvd_greater0_flag
+	154,           // abs_mvd_greater1_flag
+	154,           // mvp_l0_flag, mvp_l1_flag
+	154,           // rqt_root_cbf
 	153, 138, 138, // split_transform_flag
 	111, 141, // cbf_luma
 	94, 138, 182, 154, 154, // cbf_cb, cbf_cr
@@ -178,4 +200,68 @@ var initValues = [numCtx]uint8{
 	140, 92, 137, 138, 140, 152, 138, 139, 153, 74, 149, 92, 139, 107, 122, 152,
 	140, 179, 166, 182, 140, 227, 122, 197,
 	138, 153, 136, 167, 152, 152, // coeff_abs_level_greater2_flag
-}
+}, {
+	153,
+	185,
+	107, 139, 126,
+	154,
+	197, 185, 201,
+	149,
+	154, 139, 154, 154,
+	154,
+	152,
+	110,
+	122,
+	95, 79, 63, 31, 31,
+	153, 153,
+	140,
+	198,
+	168,
+	79,
+	124, 138, 94,
+	153, 111,
+	149, 107, 167, 154, 154,
+	154, 154,
+	139, 139,
+	125, 110, 94, 110, 95, 79, 125, 111, 110, 78, 110, 111, 111, 95, 94, 108, 123, 108,
+	125, 110, 94, 110, 95, 79, 125, 111, 110, 78, 110, 111, 111, 95, 94, 108, 123, 108,
+	121, 140, 61, 154,
+	155, 154, 139, 153, 139, 123, 123, 63, 153, 166, 183, 140, 136, 153, 154, 166,
+	183, 140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 123, 123, 107,
+	121, 107, 121, 167, 151, 183, 140, 151, 183, 140, 141, 111,
+	154, 196, 196, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 137,
+	169, 194, 166, 167, 154, 167, 137, 182,
+	107, 167, 91, 122, 107, 167,
+}, {
+	153,
+	160,
+	107, 139, 126,
+	154,
+	197, 185, 201,
+	134,
+	154, 139, 154, 154,
+	183,
+	152,
+	154,
+	137,
+	95, 79, 63, 31, 31,
+	153, 153,
+	169,
+	198,
+	168,
+	79,
+	224, 167, 122,
+	153, 111,
+	149, 92, 167, 154, 154,
+	154, 154,
+	139, 139,
+	125, 110, 124, 110, 95, 94, 125, 111, 111, 79, 125, 126, 111, 111, 79, 108, 123, 93,
+	125, 110, 124, 110, 95, 94, 125, 111, 111, 79, 125, 126, 111, 111, 79, 108, 123, 93,
+	121, 140, 61, 154,
+	170, 154, 139, 153, 139, 123, 123, 63, 124, 166, 183, 140, 136, 153, 154, 166,
+	183, 140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 138, 138, 122,
+	121, 122, 121, 167, 151, 183, 140, 151, 183, 140, 140, 140,
+	154, 196, 167, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 122,
+	169, 208, 166, 167, 154, 152, 167, 182,
+	107, 167, 91, 107, 107, 167,
+}}

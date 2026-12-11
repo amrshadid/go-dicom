@@ -43,6 +43,11 @@ type Picture struct {
 	// picture of a CRA that begins the stream, or one with pic_output_flag
 	// 0 (H.265 8.1.3, C.5.2).
 	NoOutput bool
+	// Skipped is set for an H.265 picture a decoder does not decode at
+	// all: one before the first IRAP picture, or a RASL picture of an IRAP
+	// picture with NoRaslOutputFlag (8.1.3). Such a picture is NoOutput
+	// too.
+	Skipped bool
 	// Frame is the index, in Stream.Frames, of the frame this picture is
 	// all or half of, or -1 when it is not output.
 	Frame int
@@ -590,7 +595,7 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 	if a.seq < 0 {
 		// Pictures before the first IRAP cannot be decoded (8.1.3) and
 		// are not output.
-		p.NoOutput, decoded = true, false
+		p.NoOutput, p.Skipped, decoded = true, true, false
 		a.seq = 0
 	}
 	rasl := h.NALType == hevcRASLN || h.NALType == hevcRASLR
@@ -600,7 +605,7 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 		a.prevTid0 = poc
 	}
 	if rasl && a.craStarts {
-		p.NoOutput, decoded = true, false
+		p.NoOutput, p.Skipped, decoded = true, true, false
 	}
 	if !h.PicOutput {
 		p.NoOutput = true
