@@ -290,7 +290,8 @@ func newRecord(recordType string, source recordKeySource) *Record {
 		}
 		if k.conditional() {
 			// Type 1C or 2C: present when its condition holds, and absent
-			// otherwise; written empty it would claim the condition.
+			// otherwise; written empty it would claim the condition. A
+			// kept Type 3 key: present when the instance has it.
 			if elem, ok := source.element(t); ok {
 				_ = ds.Add(elem)
 			}

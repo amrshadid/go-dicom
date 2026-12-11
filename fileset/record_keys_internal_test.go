@@ -48,7 +48,8 @@ func TestEveryRecordTypeCarriesItsType1And2Keys(t *testing.T) {
 	if len(generatedRecordKeys) < 30 {
 		t.Fatalf("only %d record types in the generated key tables", len(generatedRecordKeys))
 	}
-	for recordType, keys := range generatedRecordKeys {
+	for recordType := range generatedRecordKeys {
+		keys := recordKeysOf(recordType)
 		t.Run(recordType, func(t *testing.T) {
 			var records []*Record
 			switch class := classOf(recordType); {
@@ -78,11 +79,47 @@ func TestEveryRecordTypeCarriesItsType1And2Keys(t *testing.T) {
 	}
 }
 
+// TestKeptType3KeysAreWrittenWhenPresent: Content Creator's Name
+// (0070,0084), Type 3 in 2026d and written by earlier releases, is still
+// copied into each record type that includes the Content Identification
+// Macro when the instance has it, and only then (the subtests above check
+// that it is absent when the instance lacks it).
+func TestKeptType3KeysAreWrittenWhenPresent(t *testing.T) {
+	creator := tag.New(0x0070, 0x0084)
+	if len(keptType3Keys) != 9 {
+		t.Errorf("%d record types keep Type 3 keys, want the 9 that include the Content Identification Macro", len(keptType3Keys))
+	}
+	for recordType := range keptType3Keys {
+		t.Run(recordType, func(t *testing.T) {
+			class := classOf(recordType)
+			if class == "" {
+				t.Skipf("no SOP Class is indexed under %s", recordType)
+			}
+			records := writtenRecords(t, class, recordType,
+				dataelem.NewDataElement(creator, dataelem.PN, "Doe^Reader"))
+			if len(records) != 1 {
+				t.Fatalf("%d %s records, want 1", len(records), recordType)
+			}
+			elem, ok := records[0].Dataset.Get(creator)
+			if !ok {
+				t.Fatal("the record lacks Content Creator's Name")
+			}
+			if got, _ := elem.Text(); got != "Doe^Reader" {
+				t.Errorf("Content Creator's Name %q, want Doe^Reader", got)
+			}
+		})
+	}
+}
+
 // writtenRecords indexes one instance of class that carries only what Add
-// needs, and returns the records of recordType in the written DICOMDIR.
-func writtenRecords(t *testing.T, class, recordType string) []*Record {
+// needs and extra, and returns the records of recordType in the written
+// DICOMDIR.
+func writtenRecords(t *testing.T, class, recordType string, extra ...*dataelem.DataElement) []*Record {
 	t.Helper()
 	ds := dataset.NewDataset()
+	for _, e := range extra {
+		_ = ds.Add(e)
+	}
 	add := func(at tag.Tag, vr dataelem.VR, value string) {
 		_ = ds.Add(dataelem.NewDataElement(at, vr, value))
 	}

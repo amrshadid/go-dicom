@@ -10,18 +10,37 @@ import (
 )
 
 // recordKey is one key of a record type's table in PS3.3 F.5: its tag and
-// its Type, "1", "1C", "2" or "2C". Type 3 keys are not written.
+// its Type, "1", "1C", "2" or "2C", or "3" for one of keptType3Keys.
 type recordKey struct {
 	tag  tag.Tag
 	kind string
 }
 
 // conditional reports whether the key is written only when its condition
-// holds (Type 1C or 2C), rather than always, empty when the instance lacks
-// it (Type 1 or 2).
+// holds (Type 1C or 2C) or, for a Type 3 key, when the instance has it,
+// rather than always, empty when the instance lacks it (Type 1 or 2).
 func (k recordKey) conditional() bool {
-	return strings.HasSuffix(k.kind, "C")
+	return strings.HasSuffix(k.kind, "C") || k.kind == "3"
 }
+
+// keptType3Keys are Type 3 keys the writer wrote before its keys were taken
+// from the tables of PS3.3 F.5, and still writes, when the instance has
+// them. A record may carry keys beyond its table's Type 1 and 2 ones (PS3.3
+// F.3.2.2), and a reader of an earlier DICOMDIR may show them: dropping one
+// loses what the media said and gains nothing.
+//
+// Content Creator's Name (0070,0084) was Type 2 in the Content
+// Identification Macro the records include, and is Type 3 in the Content
+// Creator Macro (Table 10.9.3-1) that macro includes in 2026d.
+var keptType3Keys = func() map[string][]recordKey {
+	creator := []recordKey{{tag.New(0x0070, 0x0084), "3"}} // Content Creator's Name
+	m := map[string][]recordKey{}
+	for _, recordType := range []string{RecordPresentation, RecordWFPresentation, RecordRegistration,
+		RecordFiducial, RecordValueMap, RecordSurface, RecordTract, RecordMeasurement, RecordAnnotation} {
+		m[recordType] = creator
+	}
+	return m
+}()
 
 // retiredRecordKeys are the keys PS3.3-2004 required of the record types it
 // retired with the standalone classes (the Note to Table F.4-1), which the
@@ -36,10 +55,14 @@ var retiredRecordKeys = map[string][]recordKey{
 }
 
 // recordKeysOf returns the keys of a record type: those of its table in
-// PS3.3 F.5 (generatedRecordKeys) or, for a retired type, those of
-// PS3.3-2004. A PRIVATE record has none beyond the ones every record carries.
+// PS3.3 F.5 (generatedRecordKeys) and the Type 3 ones it keeps
+// (keptType3Keys) or, for a retired type, those of PS3.3-2004. A PRIVATE
+// record has none beyond the ones every record carries.
 func recordKeysOf(recordType string) []recordKey {
 	if keys, ok := generatedRecordKeys[recordType]; ok {
+		if kept := keptType3Keys[recordType]; len(kept) > 0 {
+			return append(append([]recordKey(nil), keys...), kept...)
+		}
 		return keys
 	}
 	return retiredRecordKeys[recordType]
