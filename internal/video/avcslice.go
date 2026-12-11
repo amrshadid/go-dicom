@@ -156,6 +156,6 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	if b.err != nil {
 		return nil, fmt.Errorf("H.264 slice header: %w", b.err)
 	}
-	s.DataBit = b.pos
+	s.DataBit = b.pos()
 	return s, nil
 }

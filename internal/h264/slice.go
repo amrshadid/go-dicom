@@ -55,7 +55,7 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		return fmt.Errorf("%w: slice groups (FMO)", ErrUnsupported)
 	}
 	s.p, s.h = p, h
-	s.r = reader{data: rbsp, pos: h.DataBit}
+	s.r.Reset(rbsp, h.DataBit)
 	s.isCAB = h.PPS.EntropyCodingMode
 	p.slices = append(p.slices, sliceParams{disable: h.DisableDeblock, alphaOffset: h.AlphaOffset,
 		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset})
@@ -73,7 +73,7 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		addr *= 2
 	}
 	if s.isCAB {
-		s.r.align()
+		s.r.Align()
 		s.c.r = &s.r
 		s.c.initContexts(s.qp)
 		if err := s.c.start(); err != nil {
@@ -109,9 +109,9 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 		case s.isCAB:
 			more = s.c.terminate() == 0
 		default:
-			more = s.r.moreRBSPData()
+			more = s.r.MoreRBSPData()
 		}
-		if s.r.over() {
+		if s.r.Over() {
 			return fmt.Errorf("h264: frame %d, macroblock %d: %w", p.frame.index, addr, errOver)
 		}
 		addr++
@@ -125,7 +125,7 @@ func (s *sliceDecoder) decode(p *picture, h *video.AVCSlice, rbsp []byte) error 
 // macroblock is addr.
 func (s *sliceDecoder) readFieldFlag(addr int) bool {
 	if !s.isCAB {
-		return s.r.flag()
+		return s.r.Flag()
 	}
 	p := s.p
 	pair := addr >> 1
@@ -223,7 +223,7 @@ func (s *sliceDecoder) macroblock(addr int, m *mbInfo) error {
 // mbType reads mb_type of an I slice: 0 I_NxN, 1 to 24 I_16x16, 25 I_PCM.
 func (s *sliceDecoder) mbType(addr int) (int, error) {
 	if !s.isCAB {
-		t := int(s.r.ue())
+		t := int(s.r.UE())
 		if t > 25 {
 			return 0, fmt.Errorf("mb_type %d in an I slice", t)
 		}
@@ -254,7 +254,7 @@ func (s *sliceDecoder) mbType(addr int) (int, error) {
 // transform8x8 reads transform_size_8x8_flag.
 func (s *sliceDecoder) transform8x8(addr int) bool {
 	if !s.isCAB {
-		return s.r.flag()
+		return s.r.Flag()
 	}
 	inc := 0
 	for dir := 0; dir < 2; dir++ {
@@ -282,9 +282,9 @@ func (s *sliceDecoder) predModes(addr int, m *mbInfo) error {
 				rem = s.c.decision(69) | s.c.decision(69)<<1 | s.c.decision(69)<<2
 			}
 		} else {
-			prevFlag = s.r.flag()
+			prevFlag = s.r.Flag()
 			if !prevFlag {
-				rem = int(s.r.u(3))
+				rem = int(s.r.U(3))
 			}
 		}
 		pred := 2
@@ -337,7 +337,7 @@ func (s *sliceDecoder) predModes(addr int, m *mbInfo) error {
 // chromaPredMode reads intra_chroma_pred_mode.
 func (s *sliceDecoder) chromaPredMode(addr int) (int, error) {
 	if !s.isCAB {
-		v := int(s.r.ue())
+		v := int(s.r.UE())
 		if v > 3 {
 			return 0, fmt.Errorf("intra_chroma_pred_mode %d", v)
 		}
@@ -364,7 +364,7 @@ func (s *sliceDecoder) chromaPredMode(addr int) (int, error) {
 // codedBlockPattern reads coded_block_pattern of an I_NxN macroblock.
 func (s *sliceDecoder) codedBlockPattern(addr int, m *mbInfo) (uint8, error) {
 	if !s.isCAB {
-		k := int(s.r.ue())
+		k := int(s.r.UE())
 		if s.p.chroma {
 			if k >= len(cbpIntra) {
 				return 0, fmt.Errorf("coded_block_pattern code %d", k)
@@ -448,7 +448,7 @@ func (s *sliceDecoder) qpDelta() error {
 			d = -k / 2
 		}
 	} else {
-		d = int(s.r.se())
+		d = int(s.r.SE())
 	}
 	if d < -26 || d > 25 {
 		return fmt.Errorf("mb_qp_delta %d is outside -26..25", d)
@@ -473,17 +473,17 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 		m.modes[i] = 2
 	}
 	s.prevQPDelta = false
-	s.r.align()
+	s.r.Align()
 	n := 256
 	if p.chroma {
 		n += 128
 	}
-	at := s.r.pos >> 3
-	if at+n > len(s.r.data) {
+	at := s.r.Pos() >> 3
+	if at+n > len(s.r.Data()) {
 		return errOver
 	}
-	data := s.r.data[at : at+n]
-	s.r.pos += 8 * n
+	data := s.r.Data()[at : at+n]
+	s.r.Skip(8 * n)
 	off, pitch := p.lumaPos(addr)
 	for y := 0; y < 16; y++ {
 		copy(p.y[off+y*pitch:off+y*pitch+16], data[16*y:])

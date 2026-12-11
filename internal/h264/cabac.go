@@ -21,7 +21,7 @@ var errCABACInit = errors.New("h264: the arithmetic decoder starts with codIOffs
 // start initializes the decoding engine at r's position (9.3.1.2).
 func (c *cabac) start() error {
 	c.rng = 510
-	c.off = c.r.u(9)
+	c.off = c.r.U(9)
 	if c.off >= 510 {
 		return errCABACInit
 	}
@@ -68,14 +68,14 @@ func (c *cabac) decision(ctxIdx int) int {
 	if c.rng < 256 {
 		n := bits.LeadingZeros32(c.rng) - 23
 		c.rng <<= n
-		c.off = c.off<<n | c.r.u(n)
+		c.off = c.off<<n | c.r.U(n)
 	}
 	return bin
 }
 
 // bypass decodes one equiprobable bin (9.3.3.2.3).
 func (c *cabac) bypass() int {
-	c.off = c.off<<1 | c.r.bit()
+	c.off = c.off<<1 | c.r.Bit()
 	if c.off >= c.rng {
 		c.off -= c.rng
 		return 1
@@ -94,7 +94,7 @@ func (c *cabac) terminate() int {
 	if c.rng < 256 {
 		n := bits.LeadingZeros32(c.rng) - 23
 		c.rng <<= n
-		c.off = c.off<<n | c.r.u(n)
+		c.off = c.off<<n | c.r.U(n)
 	}
 	return 0
 }

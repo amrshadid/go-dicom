@@ -3,6 +3,7 @@ package h264
 import (
 	"bytes"
 	"context"
+	"github.com/amrshadid/go-dicom/internal/bitread"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,11 +74,11 @@ func FuzzCAVLC(f *testing.F) {
 		for i := range pos {
 			pos[i] = uint8(i)
 		}
-		r := reader{data: b}
+		r := bitread.New(b)
 		for range 64 {
 			var out [16]int32
 			got, err := cavlcBlock(&r, n%17, out[:], pos[:], k.start, k.end, k.maxNum)
-			if err != nil || r.over() {
+			if err != nil || r.Over() {
 				return
 			}
 			if got < 0 || got > k.maxNum {
@@ -97,7 +98,7 @@ func FuzzCABAC(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte, qp, kind uint8, field bool) {
 		k := fuzzBlocks[int(kind)%len(fuzzBlocks)]
 		var s sliceDecoder
-		r := reader{data: b}
+		r := bitread.New(b)
 		s.c.r = &r
 		s.field = field
 		s.c.initContexts(int(qp) % 52)
@@ -111,7 +112,7 @@ func FuzzCABAC(f *testing.F) {
 		for range 64 {
 			var out [64]int32
 			got, err := s.cabacBlock(k.cat, int(qp)&3, out[:k.maxNum], pos[:k.maxNum], k.maxNum)
-			if err != nil || r.over() {
+			if err != nil || r.Over() {
 				return
 			}
 			if got < 0 || got > k.maxNum {

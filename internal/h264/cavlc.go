@@ -71,15 +71,15 @@ var errVLC = errors.New("h264: a variable length code that is in no table")
 
 // read decodes one code from r.
 func (v *vlc) read(r *reader) (int, error) {
-	e := v.table[r.peek(v.bits)]
+	e := v.table[r.Peek(v.bits)]
 	if e.sub {
-		r.skip(v.bits)
-		e = v.table[int(e.sym)+int(r.peek(v.subBits))]
+		r.Skip(v.bits)
+		e = v.table[int(e.sym)+int(r.Peek(v.subBits))]
 	}
 	if e.len == 0 {
 		return 0, errVLC
 	}
-	r.skip(int(e.len))
+	r.Skip(int(e.len))
 	return int(e.sym), nil
 }
 
@@ -153,11 +153,11 @@ func cavlcBlock(r *reader, nC int, out []int32, pos []uint8, startIdx, endIdx, m
 	}
 	for i := 0; i < total; i++ {
 		if i < ones {
-			levels[i] = 1 - 2*int32(r.bit())
+			levels[i] = 1 - 2*int32(r.Bit())
 			continue
 		}
 		prefix := 0
-		for r.bit() == 0 {
+		for r.Bit() == 0 {
 			prefix++
 			if prefix > 31 {
 				return 0, errors.New("h264: a level_prefix of more than 31 zeros")
@@ -172,7 +172,7 @@ func cavlcBlock(r *reader, nC int, out []int32, pos []uint8, startIdx, endIdx, m
 			size = prefix - 3
 		}
 		if size > 0 {
-			levelCode += int(r.u(size))
+			levelCode += int(r.U(size))
 		}
 		if prefix >= 15 && suffixLength == 0 {
 			levelCode += 15

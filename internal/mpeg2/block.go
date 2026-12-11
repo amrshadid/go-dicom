@@ -35,7 +35,7 @@ func (d *decoder) dcDifferential(cc int) (int32, error) {
 	if size == 0 {
 		return 0, nil
 	}
-	v := int32(d.r.u(size))
+	v := int32(d.r.U(size))
 	if v < 1<<(size-1) {
 		v -= 1<<size - 1
 	}
@@ -62,12 +62,12 @@ func (d *decoder) coefficient(one bool) (run int, level int32, eob bool, err err
 	if one {
 		table = &t.dctOne
 	}
-	e := table.entries[r.peek(16)]
+	e := table.entries[r.Peek(16)]
 	n := int(e & 0xFF)
 	if n == 0 {
 		return 0, 0, false, fmt.Errorf("%w: a DCT coefficient code", errSyntax)
 	}
-	r.skip(n)
+	r.Skip(n)
 	run = int(e >> 8 & 0xFF)
 	switch run {
 	case runEOB:
@@ -77,7 +77,7 @@ func (d *decoder) coefficient(one bool) (run int, level int32, eob bool, err err
 		return run, level, false, err
 	}
 	level = int32(e >> 16)
-	if r.flag() {
+	if r.Flag() {
 		level = -level
 	}
 	return run, level, false, nil
@@ -89,14 +89,14 @@ func (d *decoder) coefficient(one bool) (run int, level int32, eob bool, err err
 // 2.4.3.7).
 func (d *decoder) escape() (level int32, run int, err error) {
 	r := &d.r
-	run = int(r.u(6))
+	run = int(r.U(6))
 	if d.mpeg1 {
-		v := int32(int8(r.u(8)))
+		v := int32(int8(r.U(8)))
 		switch v {
 		case 0:
-			level = int32(r.u(8))
+			level = int32(r.U(8))
 		case -128:
-			level = int32(r.u(8)) - 256
+			level = int32(r.U(8)) - 256
 		default:
 			level = v
 		}
@@ -105,7 +105,7 @@ func (d *decoder) escape() (level int32, run int, err error) {
 		}
 		return level, run, nil
 	}
-	v := int32(r.u(12))
+	v := int32(r.U(12))
 	if v&0x7FF == 0 {
 		return 0, 0, fmt.Errorf("%w: an escaped level of %d, which is forbidden", errSyntax, v<<20>>20)
 	}
@@ -188,12 +188,12 @@ func (d *decoder) nonIntraBlock(i int, b *[64]int16) error {
 	for n := 0; ; n++ {
 		var run int
 		var level int32
-		if n == 0 && r.peek(1) == 1 {
+		if n == 0 && r.Peek(1) == 1 {
 			// "1s": run 0, level 1, for the first coefficient alone
 			// (Table B-14, note 2).
-			r.skip(1)
+			r.Skip(1)
 			level = 1
-			if r.flag() {
+			if r.Flag() {
 				level = -1
 			}
 		} else {
