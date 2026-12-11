@@ -133,6 +133,10 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The store holds a lock on the directory until it is closed: a qrscp
+	// run again in this process on the same -output was refused
+	// (dcmstore.ErrLocked) while nothing served it.
+	defer func() { _ = store.Close() }()
 
 	moveDests, err := parseMoveDestinations(c.moveDests)
 	if err != nil {
