@@ -472,7 +472,13 @@ func (h *avcSliceHeader) intra() bool {
 // type 1, 2 or 5. rbsp is the payload after the one-byte NAL unit header.
 func parseAVCSliceHeader(rbsp []byte, nalType, nalRefIDC int, spss *[avcMaxSPS]*AVCSPS,
 	ppss *[avcMaxPPS]*AVCPPS) (*avcSliceHeader, error) {
-	b := newBits(rbsp)
+	return readAVCSliceHeader(newBits(rbsp), nalType, nalRefIDC, spss, ppss)
+}
+
+// readAVCSliceHeader is parseAVCSliceHeader from b, which it leaves after
+// dec_ref_pic_marking().
+func readAVCSliceHeader(b *bits, nalType, nalRefIDC int, spss *[avcMaxSPS]*AVCSPS,
+	ppss *[avcMaxPPS]*AVCPPS) (*avcSliceHeader, error) {
 	h := &avcSliceHeader{nalType: nalType, nalRefIDC: nalRefIDC}
 	h.firstMb = int(b.ueMax(avcMaxMBs, "first_mb_in_slice"))
 	h.sliceType = int(b.ueMax(9, "slice_type"))

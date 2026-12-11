@@ -189,7 +189,12 @@
 // Pixel Data bulk data is the stream, bare or in a multipart body, and when
 // the request says nothing; its frames are the stream, sent once, when the
 // request accepts that type; its …/rendered is the stream for a video
-// Accept type (Table 8.7.4-1). Any other form of a frame of a video is 406,
+// Accept type (Table 8.7.4-1). Any other form of a frame of an MPEG-2 video,
+// or of a video whose syntax has a decoder registered with
+// compress.RegisterVideoDecoder, is made from its decoded frames
+// (dataset.VideoFrames): uncompressed frames are RGB, as the data set says
+// once decoded, and a rendered frame or a thumbnail is drawn from them.
+// For H.264 and HEVC with no decoder registered, any other form is 406,
 // and the refusal names the bulk data URI where the stream is.
 //
 // The fuzzymatching, emptyvaluematching and multiplevaluematching

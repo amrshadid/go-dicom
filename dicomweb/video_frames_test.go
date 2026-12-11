@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/amrshadid/go-dicom/compress"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -53,6 +54,10 @@ func videoIn(t *testing.T, uid, syntax string, fragments int) []byte {
 func TestFramesOfAVideoAreRefusedTyped(t *testing.T) {
 	const uid = "1.2.3.7"
 	for _, syntax := range videoSyntaxes {
+		if _, decodes := compress.VideoDecoderFor(syntax); decodes {
+			// Its frames are decoded (TestFramesOfAnMPEG2Video).
+			continue
+		}
 		for _, fragments := range []int{1, 30} {
 			name := fmt.Sprintf("%s/%d fragments", syntax, fragments)
 			file := videoIn(t, uid, syntax, fragments)

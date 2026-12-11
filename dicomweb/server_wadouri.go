@@ -727,8 +727,12 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	media string, category uriCategory) ([]byte, error) {
 	source, err := openFrames(bytes.NewReader(data))
 	if err != nil {
+		source, err = openVideoFrames(r.Context(), bytes.NewReader(data), err)
+	}
+	if err != nil {
 		return nil, err
 	}
+	defer source.close()
 	numbers := []int{max(q.FrameNumber, 1)}
 	if category == categoryMultiFrame {
 		numbers = numbers[:0]

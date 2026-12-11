@@ -183,8 +183,11 @@ instance's metadata.
   `video/mpeg` as stored, `video/mp4` (H.264 remuxed into MP4 when it is held
   in a transport stream), `video/H265` as the Annex B stream. Its Pixel Data
   bulk data, its frames asked for in that type, and its rendered form with a
-  video `Accept` are the stream; any other form of a frame is 406 naming the
-  bulk data URI. An instance asked for with no transfer syntax named is sent
+  video `Accept` are the stream. Any other form of a frame of an MPEG-2
+  video, or of one whose syntax has a decoder registered with
+  `compress.RegisterVideoDecoder`, is made from its decoded frames: RGB
+  `application/octet-stream`, a rendered frame, a thumbnail. For H.264 and HEVC
+  with no decoder it is 406 naming the bulk data URI. An instance asked for with no transfer syntax named is sent
   as stored when it is a video. See [video](video.md).
 - What is served, and with which media types, is in
   [CONFORMANCE.md §4.1](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).

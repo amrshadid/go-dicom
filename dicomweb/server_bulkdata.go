@@ -132,9 +132,13 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 			return
 		}
 		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
+		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
+		defer source.close()
 		numbers := make([]int, source.count())
 		for i := range numbers {
 			numbers[i] = i + 1

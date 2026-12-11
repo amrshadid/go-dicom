@@ -32,7 +32,8 @@ import (
 //	L0 foundation  tag, uid, codes, config, filebase, sequence, charset,
 //	               values, valuerep, errors and the internal leaves,
 //	               internal/filereader (the parser) among them
-//	L1 codecs      compress, compress/*, encaps, internal/video
+//	L1 codecs      compress, compress/*, encaps, internal/video,
+//	               internal/mpeg2
 //	L2 model       dataelem, waveforms, dataset, pixels, internal/dicomjson,
 //	               internal/dicomxml, internal/attrmatch
 //	L3 I/O         filereader, filereader/attributes, filewriter, fileset,
@@ -90,6 +91,9 @@ var layers = map[string]float64{
 	// from: it works on the stream's bytes and imports only uid, so it is a
 	// codec, below the model that holds the stream.
 	"internal/video": l1,
+	// The video decoders, which compress gives through VideoDecoderFor:
+	// they read the stream through internal/video.
+	"internal/mpeg2": l1,
 
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,
