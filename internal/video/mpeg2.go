@@ -6,30 +6,36 @@ import (
 )
 
 // The start codes of ISO/IEC 13818-2 Table 6-1 this package acts on, the
-// byte after the 0x000001 prefix.
+// byte after the 0x000001 prefix; the extension_start_code_identifier
+// values of Table 6-2; picture_coding_type (Table 6-12); picture_structure
+// (Table 6-14); and chroma_format 4:2:0 (Table 6-5).
 const (
-	m2Picture       = 0x00
-	m2SliceFirst    = 0x01
-	m2SliceLast     = 0xAF
-	m2UserData      = 0xB2
-	m2SequenceHead  = 0xB3
-	m2Extension     = 0xB5
-	m2SequenceEnd   = 0xB7
-	m2GOP           = 0xB8
-	m2SystemFirst   = 0xB9 // 0xB9 to 0xFF are system start codes (13818-1)
-	m2ExtSequence   = 1
-	m2ExtDisplay    = 2
-	m2ExtQuant      = 3
-	m2ExtPicCoding  = 8
-	m2PictureI      = 1
-	m2PictureP      = 2
-	m2PictureB      = 3
-	m2PictureD      = 4 // MPEG-1 D-picture
-	m2StructTop     = 1
-	m2StructBottom  = 2
-	m2StructFrame   = 3
-	m2ChromaFormat  = 1 // 4:2:0, chroma_format of Table 6-5
-	m2DefaultMatrix = 0
+	MPEG2StartPicture              = 0x00
+	MPEG2StartSliceFirst           = 0x01
+	MPEG2StartSliceLast            = 0xAF
+	MPEG2StartUserData             = 0xB2
+	MPEG2StartSequence             = 0xB3
+	MPEG2StartExtension            = 0xB5
+	MPEG2StartSequenceEnd          = 0xB7
+	MPEG2StartGOP                  = 0xB8
+	MPEG2StartSystemFirst          = 0xB9 // 0xB9 to 0xFF are system start codes (13818-1)
+	MPEG2ExtSequence               = 1
+	MPEG2ExtDisplay                = 2
+	MPEG2ExtQuantMatrix            = 3
+	MPEG2ExtCopyright              = 4
+	MPEG2ExtSequenceScalable       = 5
+	MPEG2ExtPictureDisplay         = 7
+	MPEG2ExtPictureCoding          = 8
+	MPEG2ExtPictureSpatialScalable = 9
+	MPEG2ExtPictureTemporal        = 10
+	MPEG2TypeI                     = 1
+	MPEG2TypeP                     = 2
+	MPEG2TypeB                     = 3
+	MPEG2TypeD                     = 4 // ISO/IEC 11172-2 D-picture
+	MPEG2TopField                  = 1
+	MPEG2BottomField               = 2
+	MPEG2FramePicture              = 3
+	MPEG2Chroma420                 = 1
 )
 
 // MPEG2Sequence is a sequence header with its sequence extension and
@@ -63,11 +69,11 @@ type MPEG2Sequence struct {
 	hasSequenceExtension bool
 }
 
-// parseMPEG2Sequence reads sequence_header() from its payload, the bytes
+// ParseMPEG2Sequence reads sequence_header() from its payload, the bytes
 // after the start code.
-func parseMPEG2Sequence(payload []byte) (*MPEG2Sequence, error) {
+func ParseMPEG2Sequence(payload []byte) (*MPEG2Sequence, error) {
 	b := newBits(payload)
-	s := &MPEG2Sequence{MPEG1: true, Progressive: true, ChromaFormat: m2ChromaFormat, VideoFormat: 5,
+	s := &MPEG2Sequence{MPEG1: true, Progressive: true, ChromaFormat: MPEG2Chroma420, VideoFormat: 5,
 		ColorPrimaries: 1, Transfer: 1, Matrix: 1}
 	s.Width = int(b.u(12))
 	s.Height = int(b.u(12))
@@ -99,12 +105,12 @@ func parseMPEG2Sequence(payload []byte) (*MPEG2Sequence, error) {
 	return s, nil
 }
 
-// extend reads an extension that belongs to the sequence: sequence_extension
+// Extend reads an extension that belongs to the sequence: sequence_extension
 // or sequence_display_extension (6.2.2.3, 6.2.2.4). Any other is ignored.
-func (s *MPEG2Sequence) extend(payload []byte) error {
+func (s *MPEG2Sequence) Extend(payload []byte) error {
 	b := newBits(payload)
 	switch b.u(4) {
-	case m2ExtSequence:
+	case MPEG2ExtSequence:
 		s.MPEG1 = false
 		s.hasSequenceExtension = true
 		s.ProfileLevel = int(b.u(8))
@@ -121,7 +127,7 @@ func (s *MPEG2Sequence) extend(payload []byte) error {
 		if b.err == nil && s.ChromaFormat == 0 {
 			return fmt.Errorf("MPEG-2 sequence extension: chroma_format 0 is reserved")
 		}
-	case m2ExtDisplay:
+	case MPEG2ExtDisplay:
 		s.hasDisplayExtension = true
 		s.VideoFormat = int(b.u(3))
 		if b.flag() {
@@ -224,82 +230,117 @@ func (s *MPEG2Sequence) Level() string {
 	return "reserved " + strconv.Itoa(s.ProfileLevel&0xF)
 }
 
-// mpeg2Picture is a picture header with its picture coding extension (6.2.3,
-// 6.2.3.1).
-type mpeg2Picture struct {
-	temporalRef   int
-	codingType    int
-	fullPelFwd    bool
-	fwdFCode      int
-	fullPelBwd    bool
-	bwdFCode      int
-	fCode         [2][2]int
-	dcPrecision   int
-	structure     int
-	topFirst      bool
-	framePredDCT  bool
-	concealment   bool
-	qScaleType    bool
-	intraVLC      bool
-	alternateScan bool
-	repeatFirst   bool
-	progressive   bool
-	hasCoding     bool
+// MPEG2Picture is a picture header with its picture coding extension (6.2.3,
+// 6.2.3.1). A picture of an ISO/IEC 11172-2 stream has no extension; its
+// values are then those 13818-2 gives such a picture (frame structure,
+// progressive, frame prediction and DCT).
+type MPEG2Picture struct {
+	TemporalReference  int
+	CodingType         int
+	FullPelForward     bool
+	ForwardFCode       int
+	FullPelBackward    bool
+	BackwardFCode      int
+	FCode              [2][2]int
+	IntraDCPrecision   int
+	Structure          int
+	TopFieldFirst      bool
+	FramePredFrameDCT  bool
+	ConcealmentVectors bool
+	QScaleType         bool
+	IntraVLCFormat     bool
+	AlternateScan      bool
+	RepeatFirstField   bool
+	ProgressiveFrame   bool
+	HasCodingExtension bool
 }
 
-// parseMPEG2Picture reads picture_header().
-func parseMPEG2Picture(payload []byte) (*mpeg2Picture, error) {
+// ParseMPEG2Picture reads picture_header() from its payload, the bytes after
+// the start code.
+func ParseMPEG2Picture(payload []byte) (*MPEG2Picture, error) {
 	b := newBits(payload)
-	p := &mpeg2Picture{structure: m2StructFrame, progressive: true, framePredDCT: true}
-	p.temporalRef = int(b.u(10))
-	p.codingType = int(b.u(3))
+	p := &MPEG2Picture{Structure: MPEG2FramePicture, ProgressiveFrame: true, FramePredFrameDCT: true}
+	p.TemporalReference = int(b.u(10))
+	p.CodingType = int(b.u(3))
 	b.skip(16) // vbv_delay
-	if p.codingType == m2PictureP || p.codingType == m2PictureB {
-		p.fullPelFwd = b.flag()
-		p.fwdFCode = int(b.u(3))
+	if p.CodingType == MPEG2TypeP || p.CodingType == MPEG2TypeB {
+		p.FullPelForward = b.flag()
+		p.ForwardFCode = int(b.u(3))
 	}
-	if p.codingType == m2PictureB {
-		p.fullPelBwd = b.flag()
-		p.bwdFCode = int(b.u(3))
+	if p.CodingType == MPEG2TypeB {
+		p.FullPelBackward = b.flag()
+		p.BackwardFCode = int(b.u(3))
 	}
 	if b.err != nil {
 		return nil, fmt.Errorf("MPEG-2 picture header: %w", b.err)
 	}
-	if p.codingType < m2PictureI || p.codingType > m2PictureD {
-		return nil, fmt.Errorf("MPEG-2 picture header: picture_coding_type %d is reserved", p.codingType)
+	if p.CodingType < MPEG2TypeI || p.CodingType > MPEG2TypeD {
+		return nil, fmt.Errorf("MPEG-2 picture header: picture_coding_type %d is reserved", p.CodingType)
 	}
 	return p, nil
 }
 
-// extend reads picture_coding_extension() into the picture; any other
+// Extend reads picture_coding_extension() into the picture; any other
 // extension is ignored.
-func (p *mpeg2Picture) extend(payload []byte) error {
+func (p *MPEG2Picture) Extend(payload []byte) error {
 	b := newBits(payload)
-	if b.u(4) != m2ExtPicCoding {
+	if b.u(4) != MPEG2ExtPictureCoding {
 		return nil
 	}
-	p.hasCoding = true
+	p.HasCodingExtension = true
 	for s := 0; s < 2; s++ {
 		for t := 0; t < 2; t++ {
-			p.fCode[s][t] = int(b.u(4))
+			p.FCode[s][t] = int(b.u(4))
 		}
 	}
-	p.dcPrecision = int(b.u(2))
-	p.structure = int(b.u(2))
-	p.topFirst = b.flag()
-	p.framePredDCT = b.flag()
-	p.concealment = b.flag()
-	p.qScaleType = b.flag()
-	p.intraVLC = b.flag()
-	p.alternateScan = b.flag()
-	p.repeatFirst = b.flag()
+	p.IntraDCPrecision = int(b.u(2))
+	p.Structure = int(b.u(2))
+	p.TopFieldFirst = b.flag()
+	p.FramePredFrameDCT = b.flag()
+	p.ConcealmentVectors = b.flag()
+	p.QScaleType = b.flag()
+	p.IntraVLCFormat = b.flag()
+	p.AlternateScan = b.flag()
+	p.RepeatFirstField = b.flag()
 	b.skip(1) // chroma_420_type
-	p.progressive = b.flag()
+	p.ProgressiveFrame = b.flag()
 	if b.err != nil {
 		return fmt.Errorf("MPEG-2 picture coding extension: %w", b.err)
 	}
-	if p.structure == 0 {
+	if p.Structure == 0 {
 		return fmt.Errorf("MPEG-2 picture coding extension: picture_structure 0 is reserved")
 	}
 	return nil
+}
+
+// MPEG2QuantMatrix is quant_matrix_extension() (6.2.3.2): the matrices it
+// loads, each in the zig-zag order coded, and which it loads.
+type MPEG2QuantMatrix struct {
+	Intra, NonIntra, ChromaIntra, ChromaNonIntra                 [64]uint8
+	LoadIntra, LoadNonIntra, LoadChromaIntra, LoadChromaNonIntra bool
+}
+
+// ParseMPEG2QuantMatrix reads quant_matrix_extension() from the payload of
+// an extension start code whose identifier is MPEG2ExtQuantMatrix.
+func ParseMPEG2QuantMatrix(payload []byte) (*MPEG2QuantMatrix, error) {
+	b := newBits(payload)
+	if b.u(4) != MPEG2ExtQuantMatrix {
+		return nil, fmt.Errorf("MPEG-2 quant matrix extension: not a quant_matrix_extension")
+	}
+	q := &MPEG2QuantMatrix{}
+	for _, m := range []struct {
+		load *bool
+		to   *[64]uint8
+	}{{&q.LoadIntra, &q.Intra}, {&q.LoadNonIntra, &q.NonIntra}, {&q.LoadChromaIntra, &q.ChromaIntra},
+		{&q.LoadChromaNonIntra, &q.ChromaNonIntra}} {
+		if *m.load = b.flag(); *m.load {
+			for i := range m.to {
+				m.to[i] = uint8(b.u(8))
+			}
+		}
+	}
+	if b.err != nil {
+		return nil, fmt.Errorf("MPEG-2 quant matrix extension: %w", b.err)
+	}
+	return q, nil
 }

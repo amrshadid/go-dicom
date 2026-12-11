@@ -221,6 +221,23 @@ func (f *File) Abort() {
 	_ = os.Remove(f.Name())
 }
 
+// SyncDir syncs the directory dir, which makes the renames into it durable:
+// a file synced and renamed into place can still be lost, or found under its
+// old name, after a crash until the directory holding it is synced too. It
+// is for Unix; Windows cannot open a directory to sync it, and a caller there
+// skips it.
+func SyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if closeErr := d.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 // Write replaces the file at path with what write writes into a temporary
 // file beside it, named by pattern and given mode (see Create). The file is
 // synced before it is renamed, and ctx is looked at last: once ctx is done,

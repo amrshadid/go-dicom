@@ -130,6 +130,24 @@ func ctImage(t testing.TB, n int, z float64) *dataset.Dataset {
 		stored: 12, slope: "1", window: `40\400`, samples: []uint16{1, 2, 3, 4, 5, uint16(n)}})
 }
 
+// BenchmarkToEnhanced90 converts a series of 90 CT images into one Legacy
+// Converted Enhanced CT instance: the size of series on which GetVRInfo,
+// building its table on every call, was found to cost the conversion most
+// of what it allocated.
+func BenchmarkToEnhanced90(b *testing.B) {
+	frames := make([]*dataset.Dataset, 90)
+	for i := range frames {
+		frames[i] = ctImage(b, i+1, float64(i)*2.5)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := multiframe.ToEnhanced(frames, multiframe.Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // TestMonochrome1IsInvertedLosslessly proves that MONOCHROME1 images become the
 // MONOCHROME2 the Legacy Converted Enhanced IODs require (PS3.3 A.70.3.1): every
 // stored value v is 2^BitsStored - 1 - v, and the window center moves with it, so

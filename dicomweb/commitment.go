@@ -153,12 +153,12 @@ const commitmentSegment = "commitment-requests"
 // serve answers a request to /commitment-requests.
 func (c *Commitments) serve(s *Server, w http.ResponseWriter, r *http.Request, segments []string) {
 	if len(segments) != 2 {
-		s.fail(w, refuse(http.StatusNotFound, "a commitment request is /commitment-requests/{TransactionUID}"))
+		s.fail(w, r, refuse(http.StatusNotFound, "a commitment request is /commitment-requests/{TransactionUID}"))
 		return
 	}
 	uid := segments[1]
 	if !validUID(uid) {
-		s.fail(w, refuse(http.StatusBadRequest, "%q is not a UID", uid))
+		s.fail(w, r, refuse(http.StatusBadRequest, "%q is not a UID", uid))
 		return
 	}
 	switch r.Method {
@@ -168,33 +168,33 @@ func (c *Commitments) serve(s *Server, w http.ResponseWriter, r *http.Request, s
 		c.check(s, w, r, uid)
 	default:
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	}
 }
 
 // commit is the Commit transaction (PS3.18 13.4).
 func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	if r.URL.RawQuery != "" {
-		s.fail(w, refuse(http.StatusBadRequest, "a Commit has no query parameters (PS3.18 13.4.1.2)"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "a Commit has no query parameters (PS3.18 13.4.1.2)"))
 		return
 	}
 	form, refused := dataSetForm(r, "commitment results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := readDataSetBody(r, c.opts.MaxBodyBytes, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	asked, refused := commitmentRequest(ds)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	if refused := c.reserve(uid, asked); refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 
@@ -205,7 +205,7 @@ func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, 
 	result, err := c.provider.HandleStorageCommitment(r.Context(), request)
 	if err != nil || result == nil {
 		c.release(uid)
-		s.fail(w, refuse(http.StatusServiceUnavailable, "the storage commitment could not be decided"))
+		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the storage commitment could not be decided"))
 		return
 	}
 	if result.Deferred {
@@ -216,7 +216,7 @@ func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, 
 	answer, err := commitmentResult(asked, result)
 	if err != nil {
 		c.release(uid)
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	c.mu.Lock()
@@ -224,14 +224,14 @@ func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, 
 		held.result, held.decided = answer, c.now()
 	}
 	c.mu.Unlock()
-	s.writeDataSetForm(w, form, answer)
+	s.writeDataSetForm(w, r, form, answer)
 }
 
 // check is the Check Commit Result transaction (PS3.18 13.5).
 func (c *Commitments) check(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	form, refused := dataSetForm(r, "commitment results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	c.mu.Lock()
@@ -245,14 +245,14 @@ func (c *Commitments) check(s *Server, w http.ResponseWriter, r *http.Request, u
 	c.mu.Unlock()
 	switch {
 	case gone:
-		s.fail(w, refuse(http.StatusGone, "the result of commitment %s is no longer kept", uid))
+		s.fail(w, r, refuse(http.StatusGone, "the result of commitment %s is no longer kept", uid))
 	case !ok:
-		s.fail(w, refuse(http.StatusNotFound, "no commitment %s is known", uid))
+		s.fail(w, r, refuse(http.StatusNotFound, "no commitment %s is known", uid))
 	case answer == nil:
 		c.retryAfter(w)
 		w.WriteHeader(http.StatusAccepted)
 	default:
-		s.writeDataSetForm(w, form, answer)
+		s.writeDataSetForm(w, r, form, answer)
 	}
 }
 

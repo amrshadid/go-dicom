@@ -5,11 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"time"
 
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -137,7 +139,13 @@ func (c *GetSCUCommand) Execute(args []string) error {
 		// sub-operations. Without a handler for them the retrieval succeeds and
 		// every instance is discarded — the command would report success having
 		// saved nothing.
-		OnCStore: func(_ context.Context, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) uint16 {
+		//
+		// Each instance is written as the bytes the archive sent, after File
+		// Meta Information made from the C-STORE command, as storescp writes
+		// one. Taking it decoded (OnCStore) and writing it again lost how it
+		// was encoded: the network decoder keeps no length forms, so every
+		// sequence of undefined length came back with an explicit one.
+		OnCStoreStream: func(ctx context.Context, sopClassUID, sopInstanceUID, transferSyntax string, data io.Reader) uint16 {
 			received++
 			// The UID comes from the archive we queried, so it decides the
 			// filename. Validate it before it becomes a path.
@@ -146,7 +154,13 @@ func (c *GetSCUCommand) Execute(args []string) error {
 				fmt.Printf("Refused an instance from the peer: %v\n", err)
 				return network.StatusUnableToProcess
 			}
-			if err := writeDICOMFile(filename, sopClassUID, sopInstanceUID, ds); err != nil {
+			req := &network.CStoreRequest{AffectedSOPClass: sopClassUID, AffectedSOPInstance: sopInstanceUID}
+			err = atomicfile.Write(ctx, filename, "."+filepath.Base(filename)+".*.tmp", atomicfile.Mode(filename, 0o644),
+				func(f *os.File) error {
+					_, err := network.WriteCStoreFile(ctx, f, req, transferSyntax, data)
+					return err
+				})
+			if err != nil {
 				fmt.Printf("Error writing %s: %v\n", filename, err)
 				return network.StatusUnableToProcess
 			}

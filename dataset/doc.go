@@ -4,6 +4,30 @@
 // by tag for efficient access. All Dataset operations are thread-safe using sync.RWMutex, supporting
 // concurrent reads and exclusive writes.
 //
+// # What it is responsible for
+//
+// The package is the library's model of a data set, and the operations that
+// need the whole of one:
+//
+//   - holding elements by tag in order, with sequences of nested data sets,
+//     and finding them by tag, keyword, group, VR or private creator;
+//   - reading values: as text, numbers or bytes, and text in its Specific
+//     Character Set (GetTextValue, GetPersonName);
+//   - pixel data: its description (GetPixelDataInfo), its frames, decoding
+//     and encoding them through the compress codecs (PixelArray, Transcode),
+//     and rendering a frame to an image with the Modality LUT, VOI LUT or
+//     window, presentation LUT and ICC profile;
+//   - the DICOM JSON Model and Native DICOM Model forms of a data set
+//     (ToDICOMJSON, FromDICOMJSON, ToDICOMXML, FromDICOMXML);
+//   - checks of values against their VR, and differences between two data
+//     sets.
+//
+// It does not read or write files (filereader, filewriter), and it does not
+// talk to the network. Which accessor to use for a value is tabled in
+// docs/packages/dataset.md: Text, Values, Floats and Ints by tag,
+// GetStringByKeyword by keyword, GetTextValue and GetPersonName for text in
+// its character set.
+//
 // # Core Concepts
 //
 // ## Dataset
@@ -591,6 +615,22 @@
 // TranscodeContext and DecompressInPlaceContext give it to every coder and
 // decoder in the same way. A decoder a caller registered without a context
 // variant is looked at only between frames.
+//
+// ### Decoding a video
+//
+//	func (ds *Dataset) DecodeVideo(stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size int64) (*VideoFrames, error)
+//
+// A video's Pixel Data is one stream for all frames. DecodeVideo hands its
+// decoded frames to use in order, RGB for YBR_PARTIAL_420 (the data set
+// says RGB once decoded, PS3.5 8.2.7 note) or the luma for MONOCHROME2;
+// VideoFrames reads them one at a time as a FrameReader, with the data set
+// that describes them, decoding the stream once for frames read in order.
+// DecodedPixelData, DecompressInPlace, RenderFrame and RenderEachFrame use
+// the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2,
+// or one a program registered with compress.RegisterVideoDecoder. A stream
+// of another frame size or count than the data set says is refused.
 //
 // ### ApplyWindowing
 //

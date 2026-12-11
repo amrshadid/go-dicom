@@ -2,8 +2,16 @@
 //
 // This package implements value encoding/decoding with proper byte order handling, parsing of
 // DICOM-specific value formats (dates, times, person names, decimal strings), and value
-// padding according to DICOM standards. It serves as the value processing layer for all
-// DICOM data element operations.
+// padding according to DICOM standards.
+//
+// Deprecated: nothing else in the module uses this package, and no new code
+// should; the reader and writer encode values themselves. For bytes to Go
+// values and back by VR, with padding and the backslash split, use package
+// values (ConvertValue, EncodeValue, DecodeNumbers); to parse and check DA,
+// TM, DS, IS and PN, package valuerep (ParseDate, ParseTime,
+// ParseDecimalString, ParseIntegerString, ParsePersonName); for an element's
+// value in a data set, the accessors of dataset and dataelem. The package
+// stays so that programs using it still build.
 //
 // # Core Concepts
 //
@@ -115,7 +123,7 @@
 //
 //	func padValues() {
 //	    padder := element.NewValuePadder()
-
+//
 //	    // Pad odd-length value
 //	    padded := padder.Pad([]byte{0x01}, dataelem.AE)
 //	    fmt.Printf("Length: %d\n", len(padded))  // 2

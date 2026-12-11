@@ -474,7 +474,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	segments := pathSegments(r.URL.Path)
 	node := s.routes().find(segments)
 	if node == nil {
-		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 		return
 	}
 	media := ""
@@ -495,7 +495,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Allow", node.allow())
 	if media == "" {
-		s.fail(w, refuse(http.StatusNotAcceptable, "a Capabilities Description is %s or %s (PS3.18 8.9.4); the request accepts %q",
+		s.fail(w, r, refuse(http.StatusNotAcceptable, "a Capabilities Description is %s or %s (PS3.18 8.9.4); the request accepts %q",
 			mediaWADL, mediaJSON, acceptText(r)))
 		return
 	}
@@ -520,7 +520,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	sum := sha256.Sum256(body)

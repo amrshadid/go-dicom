@@ -332,6 +332,7 @@ func regionOf(value string) (*[4]float64, error) {
 // path it is mounted, such as /wado: http.Handle("/wado", server.WADOURI()).
 func (s *Server) WADOURI() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = s.carryLogger(r)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		s.wadoURI(w, r)
 	})
@@ -341,26 +342,26 @@ func (s *Server) WADOURI() http.Handler {
 func (s *Server) wadoURI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
 		return
 	}
 	q, err := ParseWADOURI(r)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	uids, err := s.backend.Locate(r.Context(), q.StudyUID, q.SeriesUID, q.ObjectUID)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(uids) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "the archive holds no such instance"))
+		s.fail(w, r, refuse(http.StatusNotFound, "the archive holds no such instance"))
 		return
 	}
 	file, err := s.backend.Open(r.Context(), uids[0])
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -378,7 +379,7 @@ func (s *Server) wadoURI(w http.ResponseWriter, r *http.Request) {
 		// anonymize is a parameter of Retrieve DICOM Instance (9.4.1.2); a
 		// picture or a document drawn from an instance is not de-identified
 		// here, so one is not given to a request that asks for that.
-		s.fail(w, refuse(http.StatusBadRequest, "anonymize is given with Retrieve DICOM Instance, contentType=application/dicom (PS3.18 9.4.1.2)"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "anonymize is given with Retrieve DICOM Instance, contentType=application/dicom (PS3.18 9.4.1.2)"))
 		return
 	}
 	s.uriRendered(w, r, q, entries, file)
@@ -405,7 +406,7 @@ func contentLocation(r *http.Request) string {
 func (s *Server) uriInstance(w http.ResponseWriter, r *http.Request, q *WADOURIRequest, file io.ReadSeeker) {
 	stored, err := storedSyntax(file)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	target := q.TransferSyntax
@@ -417,7 +418,7 @@ func (s *Server) uriInstance(w http.ResponseWriter, r *http.Request, q *WADOURIR
 			target = stored
 		}
 	} else if _, ok := uid.GetTransferSyntaxFacts(target); !ok {
-		s.fail(w, refuse(http.StatusNotAcceptable, "transferSyntax=%s is not a transfer syntax this server knows", target))
+		s.fail(w, r, refuse(http.StatusNotAcceptable, "transferSyntax=%s is not a transfer syntax this server knows", target))
 		return
 	}
 
@@ -426,14 +427,14 @@ func (s *Server) uriInstance(w http.ResponseWriter, r *http.Request, q *WADOURIR
 	case q.Anonymize:
 		data, err := anonymizedInstance(file, stored)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		body = bytes.NewReader(data)
 		if target != stored {
 			out, err := transcodeInstance(body, target)
 			if err != nil {
-				s.fail(w, err)
+				s.fail(w, r, err)
 				return
 			}
 			body = bytes.NewReader(out)
@@ -441,7 +442,7 @@ func (s *Server) uriInstance(w http.ResponseWriter, r *http.Request, q *WADOURIR
 	case target != stored:
 		out, err := transcodeInstance(file, target)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		body = bytes.NewReader(out)
@@ -540,13 +541,13 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 	entries []acceptEntry, file io.ReadSeeker) {
 	data, err := io.ReadAll(file)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	attrs, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(bytes.NewReader(data)),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: attributeThreshold})
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	ds := attrs.GetDataset()
@@ -570,16 +571,16 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 	}
 	media, err := chooseRendered(entries, category, text(ds, tagDocumentMIMEType))
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if q.FrameNumber > 0 && category != categorySingleFrame {
 		// 9.5.2.1: "the Target Resource is not a Multi-frame Image or video".
-		s.fail(w, refuse(http.StatusBadRequest, "frameNumber=%d names a frame of an instance that is not a multi-frame image", q.FrameNumber))
+		s.fail(w, r, refuse(http.StatusBadRequest, "frameNumber=%d names a frame of an instance that is not a multi-frame image", q.FrameNumber))
 		return
 	}
 	if charset := q.Charset; charset != "" && (category == categoryReport) && !acceptsUTF8(charset) {
-		s.fail(w, refuse(http.StatusNotAcceptable, "charset=%q; a report is rendered in UTF-8", charset))
+		s.fail(w, r, refuse(http.StatusNotAcceptable, "charset=%q; a report is rendered in UTF-8", charset))
 		return
 	}
 
@@ -588,19 +589,19 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 	case categoryDocument:
 		full, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		out = trimDocument(full.GetDataset().GetValue(tagEncapsulatedDocument), full.GetDataset())
 	case categoryReport:
 		full, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		root, err := sr.ReadContentTree(full.GetDataset())
 		if err != nil {
-			s.fail(w, refuse(http.StatusNotAcceptable, "the report's content tree cannot be read: %v", err))
+			s.fail(w, r, refuse(http.StatusNotAcceptable, "the report's content tree cannot be read: %v", err))
 			return
 		}
 		var buf bytes.Buffer
@@ -610,7 +611,7 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 			err = sr.RenderText(&buf, root, sr.RenderOptions{})
 		}
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		out = buf.Bytes()
@@ -619,7 +620,7 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 		var warnings []string
 		out, warnings, err = s.uriPicture(r, q, data, attrs, media, category)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		var unsupported []string
@@ -736,8 +737,12 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	media string, category uriCategory) ([]byte, []string, error) {
 	source, err := openFrames(bytes.NewReader(data))
 	if err != nil {
+		source, err = openVideoFrames(r.Context(), bytes.NewReader(data), err)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
+	defer source.close()
 	numbers := []int{max(q.FrameNumber, 1)}
 	if category == categoryMultiFrame {
 		numbers = numbers[:0]

@@ -86,6 +86,7 @@ flowchart LR
 | [`Dataset.DecodeFrameContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.DecodeFrameContext), [`DecodedPixelDataContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.DecodedPixelDataContext), [`RenderFrameContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RenderFrameContext), [`RenderEachFrameContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RenderEachFrameContext), [`RenderFramesFromContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.RenderFramesFromContext) | Decoding and rendering under a context, given to each frame's decoder: a server passes the request's, so a client that goes away stops a large frame's decode. |
 | **Waveforms** | |
 | [`Dataset.VideoStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.VideoStream), [`VideoStreamIn`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.VideoStreamIn), [`ErrNotVideo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#ErrNotVideo) | The video bitstream of an MPEG-2, H.264 or H.265 instance, its fragments joined as one reader, for [video](video.md). |
+| [`Dataset.DecodeVideo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.DecodeVideo), [`OpenVideoFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.OpenVideoFrames), [`VideoFrames`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#VideoFrames) | The decoded frames of a video, one at a time: RGB for YBR_PARTIAL_420, as the data set says once decoded (PS3.5 8.2.7, note), or luma for MONOCHROME2. `VideoFrames` is a `FrameReader` that decodes the stream once for frames read in order, with `Dataset` describing them; `DecodedPixelData`, `DecompressInPlace` and the renderer use the same decoder. MPEG-2 is decoded here; another coding through `compress.RegisterVideoDecoder`. |
 | [`Dataset.ReadWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.ReadWaveforms), [`SetWaveforms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#Dataset.SetWaveforms) | The Waveform Sequence as [waveforms](waveforms.md) multiplex groups, every sample format. |
 | [`NewWaveformInstance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dataset#NewWaveformInstance) | An instance of one of the 16 Waveform Storage IODs, held to the IOD's limits. |
 | **Other forms** | |
@@ -190,11 +191,28 @@ Run on pydicom's `CT_small.dcm` it prints the patient name, `Rows element: US
 > choosing, use `AddByKeyword(keyword, vr, value)` or
 > `Add(dataelem.NewDataElement(...))`.
 
-> [!NOTE]
-> The long "API Reference" section in the package's own documentation lists
-> some signatures that differ from the code (`GetSequence` returns an error, not
-> a bool; `GetStringByKeyword` returns only a string; there is no
-> `GetStringValue`). The function index on pkg.go.dev is the one to trust.
+## Which accessor to use
+
+Several getters read the same thing; use the first one named in each row.
+Those marked *redundant* do what the preferred one does with less, and stay
+only because programs use them.
+
+| To read | Use | Also there |
+|---|---|---|
+| An element | `Get(t)`; by keyword `GetByKeyword(kw)` | `GetByTag(groupHex, elemHex)` *redundant*: `Get(tag.New(g, e))` |
+| Whether it is there | `Contains(t)`; by keyword `HasKeyword(kw)` | `HasTag(groupHex, elemHex)` *redundant* |
+| One text value, padding trimmed | `Text(t)` (and whether it is there), `TextOrEmpty(t)`; by keyword `GetStringByKeyword(kw)` | `GetStringByKeywordWithDefault` *redundant*: test `Text`'s second result |
+| Text in its Specific Character Set | `GetTextValue(t)`, `GetPersonName(t)` | `GetAllTextValues`, `GetAllPersonNames` for every element |
+| Several values (VM > 1) | `Values(t)` | |
+| Numbers, of any numeric VR | `Floats(t)`, `Ints(t)` | |
+| The bytes of a value | `GetValue(t)`; by keyword `GetValueByKeyword(kw)` | `GetByKeywordWithDefault` *redundant* |
+| An item of a sequence | `GetSequenceDataset(t, i)` | `GetSequenceItem(t, i)` *redundant*: returns `interface{}` |
+| A private element | `GetPrivateItem(group, offset, creator)`, `GetPrivateValue` | |
+| The image's attributes | `GetPixelDataInfo()` | |
+
+`Text`, `Values`, `Floats` and `Ints` read a value held as the bytes of a
+file, a string, a list of strings or a Go number alike; they do not decode a
+character set, which `GetTextValue` does for the VRs that need it.
 
 ## See also
 

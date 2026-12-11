@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -35,7 +36,60 @@ const (
 	reasonProcessingFailure = 0x0110
 	// reasonDoesNotMatch: the instance is not of the study it was sent to.
 	reasonDoesNotMatch = 0xA900
+	// reasonOutOfResources: the instance, or a part of it, is larger than
+	// the server holds (WithMaxPartBytes), "Refused: Out of Resources"
+	// (A7xx).
+	reasonOutOfResources = 0xA700
 )
+
+// partBound is the bound of a part held whole.
+func (s *Server) partBound() int64 {
+	if s.maxPart <= 0 {
+		return DefaultMaxPartBytes
+	}
+	return s.maxPart
+}
+
+// readPart reads a part whole, up to the part bound. over reports a part
+// larger than it: data is then its first bytes, the bound and one more,
+// and the rest of the part has been read and passed over, so the next part
+// can be read. err is the request's, a body that could not be read.
+func (s *Server) readPart(part io.Reader) (data []byte, over bool, err error) {
+	bound := s.partBound()
+	data, err = io.ReadAll(io.LimitReader(part, bound+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) <= bound {
+		return data, false, nil
+	}
+	if _, err := io.Copy(io.Discard, part); err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+// storeTooLarge answers for a Part 10 file larger than the part bound: it
+// is identified from its header, which lies in what was read of it, and
+// refused A700H (or A900H when it is not of the study either). A part
+// whose header does not identify an instance is not one.
+func (s *Server) storeTooLarge(r *http.Request, target storeTarget, head []byte) (stored, bool) {
+	// The bound of the reader lies past what is held, so the end of it reads
+	// as the end of the part: a value cut there, once the identifying
+	// attributes are read, ends the read rather than failing it.
+	info, err := instanceHeader(&headReader{src: bytes.NewReader(head), max: int64(len(head)) + 1})
+	outcome := stored{class: info.class, instance: info.instance, study: info.study, series: info.series}
+	if err != nil || !validUID(outcome.class) || !validUID(outcome.instance) {
+		return stored{}, false
+	}
+	outcome.reason = reasonOutOfResources
+	if target.refuses(outcome) {
+		outcome.reason = reasonDoesNotMatch
+	}
+	s.log(r, slog.LevelWarn, "dicomweb: an instance is larger than the part bound and was not kept",
+		"sopInstanceUID", outcome.instance, "bound", s.partBound())
+	return outcome, true
+}
 
 // stored is what became of one part of a store request.
 type stored struct {
@@ -77,12 +131,12 @@ func (t storeTarget) instanceURL(root string, outcome stored) string {
 func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarget) {
 	answerMedia, refused := metadataMedia(r, "the account of a store")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	media, parameters, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "multipart/related" || parameters["boundary"] == "" {
-		s.fail(w, refuse(http.StatusUnsupportedMediaType,
+		s.fail(w, r, refuse(http.StatusUnsupportedMediaType,
 			`instances are stored as multipart/related; type="%s"`, mediaDICOM))
 		return
 	}
@@ -99,7 +153,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 	case metadataStore(kind):
 		outcomes, unreadable, err = s.storeMetadata(r, target, reader, kind)
 	default:
-		s.fail(w, refuse(http.StatusUnsupportedMediaType,
+		s.fail(w, r, refuse(http.StatusUnsupportedMediaType,
 			`instances are stored as multipart/related; type="%s", "%s" or "%s", not type="%s"`,
 			mediaDICOM, mediaDICOMJSON, mediaDICOMXML, kind))
 		return
@@ -109,15 +163,15 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 		// request was not: it cannot be told which parts were lost.
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			s.fail(w, refuse(http.StatusRequestEntityTooLarge,
+			s.fail(w, r, refuse(http.StatusRequestEntityTooLarge,
 				"the request is larger than the %d bytes this service takes", s.maxStore))
 			return
 		}
-		s.fail(w, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
 		return
 	}
 	if len(outcomes) == 0 && unreadable == 0 {
-		s.fail(w, refuse(http.StatusBadRequest, "the request holds no instances"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the request holds no instances"))
 		return
 	}
 
@@ -137,7 +191,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 		status = http.StatusAccepted
 	}
 
-	s.writeDataSet(w, answerMedia, status, storeAnswer(serviceRoot(r), target, outcomes))
+	s.writeDataSet(w, r, answerMedia, status, storeAnswer(serviceRoot(r), target, outcomes))
 }
 
 // storeInstances keeps each part of a request of Part 10 files as it is
@@ -184,14 +238,21 @@ func (s *Server) storeOne(r *http.Request, target storeTarget, data []byte) (sto
 	if !validUID(outcome.class) || !validUID(outcome.instance) {
 		return stored{}, false
 	}
-	switch {
-	case target.refuses(outcome):
+	if target.refuses(outcome) {
 		outcome.reason = reasonDoesNotMatch
-	case s.backend.Put(r.Context(), ds) != nil:
-		// Why is the archive's to know, and may name its files.
-		outcome.reason = reasonProcessingFailure
+	} else if err := s.backend.Put(r.Context(), ds); err != nil {
+		s.notKept(r, &outcome, err)
 	}
 	return outcome, true
+}
+
+// notKept records that the archive did not keep an instance: the client is
+// answered 0110H and nothing of why, which is the archive's to know and may
+// name its files; the operator is told why (WithLogger).
+func (s *Server) notKept(r *http.Request, outcome *stored, err error) {
+	outcome.reason = reasonProcessingFailure
+	s.log(r, slog.LevelError, "dicomweb: the archive did not keep an instance",
+		"sopInstanceUID", outcome.instance, "err", err.Error())
 }
 
 // storeAnswer is the data set a store request is answered with (PS3.18

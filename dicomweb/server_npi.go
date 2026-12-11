@@ -115,7 +115,7 @@ func (s *Server) nonPatient(w http.ResponseWriter, r *http.Request, category *np
 		// Without a NonPatientBackend the category is stored to and not
 		// searched or retrieved: GET is not one of its methods.
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	case instance == "":
 		s.searchNonPatient(w, r, backend, category)
 	default:
@@ -128,17 +128,17 @@ func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backen
 	category *npiCategory) {
 	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	identifier, page, asked, refused := searchTarget{level: levelNonPatient}.identifier(values)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	if asked.emptyValue {
@@ -153,7 +153,7 @@ func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backen
 		if r.Context().Err() != nil {
 			return
 		}
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if page.offset > len(matches) {
@@ -168,7 +168,7 @@ func (s *Server) searchNonPatient(w http.ResponseWriter, r *http.Request, backen
 		return
 	}
 	root := serviceRoot(r)
-	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) {
 		found := searchResult(matches[i])
 		if instance := text(found, tag.New(0x0008, 0x0018)); validUID(instance) {
 			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, root+"/"+category.name+"/"+instance))
@@ -185,28 +185,28 @@ func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, back
 	category *npiCategory, instance string) {
 	media, wants, refused := npiMediaOf(r)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	identifier := dataset.NewDataset()
 	_ = identifier.Add(dataelem.NewDataElement(tag.New(0x0008, 0x0018), dataelem.UI, instance))
 	matches, err := backend.QueryNonPatient(r.Context(), category.classes, identifier, matching.Options{})
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(matches) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "there is no such %s instance", category.name))
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such %s instance", category.name))
 		return
 	}
 	if media == mediaDICOM {
 		p, refused, err := s.open(r, instance, wants)
 		switch {
 		case err != nil:
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		case refused != nil:
-			s.fail(w, refused)
+			s.fail(w, r, refused)
 			return
 		}
 		defer p.close()
@@ -217,16 +217,16 @@ func (s *Server) retrieveNonPatient(w http.ResponseWriter, r *http.Request, back
 	}
 	file, err := s.backend.Open(r.Context(), instance)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
 	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(file))
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
-	s.writeDataSets(w, media, 1, func(int) (*dataset.Dataset, error) { return parsed.GetDataset(), nil })
+	s.writeDataSets(w, r, media, 1, func(int) (*dataset.Dataset, error) { return parsed.GetDataset(), nil })
 }
 
 // npiMediaOf is the media type a Non-Patient Instance retrieval is answered

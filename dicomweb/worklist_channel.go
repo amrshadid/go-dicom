@@ -83,10 +83,10 @@ func (wl *Worklist) openChannel(s *Server, w http.ResponseWriter, r *http.Reques
 	wl.mu.Unlock()
 	switch {
 	case closed:
-		s.fail(w, refuse(http.StatusServiceUnavailable, "the worklist is closing"))
+		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the worklist is closing"))
 		return
 	case full:
-		s.fail(w, refuse(http.StatusForbidden, "%s holds the %d notification connections allowed", aet, wl.opts.MaxConnectionsPerAE))
+		s.fail(w, r, refuse(http.StatusForbidden, "%s holds the %d notification connections allowed", aet, wl.opts.MaxConnectionsPerAE))
 		return
 	}
 	conn, err := websocket.Accept(w, r, websocket.AcceptOptions{

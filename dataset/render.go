@@ -159,6 +159,14 @@ func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, err
 // with no window is found over each frame, and before each band of rows is
 // drawn.
 func (ds *Dataset) RenderFrameContext(ctx context.Context, frame int, opts *RenderOptions) (image.Image, error) {
+	if ds.decodesVideo() {
+		var img image.Image
+		err := ds.renderVideo(ctx, []int{frame}, opts, func(_ int, picture image.Image) error {
+			img = picture
+			return nil
+		})
+		return img, err
+	}
 	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -203,6 +211,17 @@ func (ds *Dataset) RenderEachFrame(opts *RenderOptions, use func(frame int, img 
 // again.
 func (ds *Dataset) RenderEachFrameContext(ctx context.Context, opts *RenderOptions,
 	use func(frame int, img image.Image) error) error {
+	if ds.decodesVideo() {
+		info, err := ds.GetPixelDataInfo()
+		if err != nil {
+			return fmt.Errorf("render: %w", err)
+		}
+		list := make([]int, info.NumberOfFrames)
+		for i := range list {
+			list[i] = i
+		}
+		return ds.renderVideo(ctx, list, opts, use)
+	}
 	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return err
@@ -1332,6 +1351,12 @@ func (r *renderer) color() (painter, error) {
 		// still says.
 	case "YBR_FULL", "YBR_FULL_422":
 		ybr = !decodesToRGB(r.ds.TransferSyntaxUID())
+	case "YBR_PARTIAL_420":
+		// A video, whose frames are decoded to RGB (DecodeVideo).
+		if !decodesToRGB(r.ds.TransferSyntaxUID()) {
+			return painter{}, fmt.Errorf("render: photometric interpretation %q is not supported outside a video",
+				r.info.PhotometricInterpretation)
+		}
 	default:
 		return painter{}, fmt.Errorf("render: photometric interpretation %q is not supported",
 			r.info.PhotometricInterpretation)

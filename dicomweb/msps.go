@@ -38,27 +38,27 @@ const mspsSegment = "modality-scheduled-procedure-steps"
 // serveScheduledSteps answers a request to the service.
 func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, segments []string) {
 	if len(segments) != 1 {
-		s.fail(w, refuse(http.StatusNotFound, "the scheduled procedure steps are searched at /%s", mspsSegment))
+		s.fail(w, r, refuse(http.StatusNotFound, "the scheduled procedure steps are searched at /%s", mspsSegment))
 		return
 	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 		return
 	}
 	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	identifier, page, asked, refused := searchTarget{level: levelScheduledStep}.identifier(values)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	// Past offset, more than the bound is not kept: the search is stopped
@@ -75,11 +75,11 @@ func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, seg
 		var failed *network.StatusError
 		switch {
 		case errors.As(err, &failed) && failed.Status == network.StatusOutOfResources:
-			s.fail(w, refuse(http.StatusServiceUnavailable, "the worklist could not be searched: %s", failed.Comment))
+			s.fail(w, r, refuse(http.StatusServiceUnavailable, "the worklist could not be searched: %s", failed.Comment))
 		case errors.As(err, &failed):
-			s.fail(w, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
+			s.fail(w, r, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
 		default:
-			s.fail(w, refuse(http.StatusServiceUnavailable, "the worklist could not be searched"))
+			s.fail(w, r, refuse(http.StatusServiceUnavailable, "the worklist could not be searched"))
 		}
 		return
 	}
@@ -91,7 +91,7 @@ func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, seg
 		matches = matches[:page.limit]
 	}
 	if len(matches) > s.mspsMax {
-		s.fail(w, refuse(http.StatusRequestEntityTooLarge,
+		s.fail(w, r, refuse(http.StatusRequestEntityTooLarge,
 			"more than %d scheduled procedure steps match, more than one search answers; page with offset and limit, or narrow the query",
 			s.mspsMax))
 		return
@@ -102,7 +102,7 @@ func (s *Server) serveScheduledSteps(w http.ResponseWriter, r *http.Request, seg
 		// C.4.1.1.4).
 		addWarning(w, r, "One or more optional matching keys were not supported. Their values were not matched.")
 	}
-	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) { return matches[i], nil })
+	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) { return matches[i], nil })
 }
 
 // scheduledSteps runs the worklist query, keeping at most keep matches; it

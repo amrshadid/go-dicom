@@ -209,8 +209,8 @@ func sniffCodec(u []byte) Codec {
 	if len(u) == 0 {
 		return UnknownCodec
 	}
-	if u[0] == m2SequenceHead {
-		if _, err := parseMPEG2Sequence(u[1:]); err == nil {
+	if u[0] == MPEG2StartSequence {
+		if _, err := ParseMPEG2Sequence(u[1:]); err == nil {
 			return MPEG2
 		}
 	}
@@ -313,6 +313,20 @@ func newAssembler(s *Stream, w *warnings) assembler {
 		return newHEVCAssembler(s, w)
 	}
 	return newMPEG2Assembler(s, w)
+}
+
+// EachUnit feeds fn every unit of the video stream of src, held in any
+// container PS3.5 8.2.5 to 8.2.11 allow, in decoding order: for MPEG-2 the
+// byte after each start code prefix and what follows up to the next prefix,
+// for H.264 and H.265 each NAL unit, header first and still escaped. It is
+// what a decoder reads. fn owns the bytes it is given. An error from fn
+// stops the pass and is returned.
+func EachUnit(src io.ReaderAt, size int64, fn func(data []byte) error) (Codec, error) {
+	d, err := openDemuxer(src, size)
+	if err != nil {
+		return UnknownCodec, err
+	}
+	return d.s.Codec, d.run(func(u unit) error { return fn(u.data) })
 }
 
 // Scan reads a whole video bitstream, held in any container PS3.5 8.2.5 to

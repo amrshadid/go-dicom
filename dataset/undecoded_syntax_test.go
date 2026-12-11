@@ -17,12 +17,13 @@ import (
 // High-Throughput JPEG 2000, JPEG XL and JPEG 2000 Part 2 were refused the
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
 // (whose frames of floating point samples are still refused) and
-// compress_jpeg2000_part2_test.go. The video syntaxes are what is left.
+// compress_jpeg2000_part2_test.go, and MPEG-2 video until it had one
+// (videodecode_test.go). H.264 and HEVC video are what is left.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
 var undecodedSyntaxes = map[string]string{
-	"1.2.840.10008.1.2.4.100": "MPEG2 Main Profile / Main Level",
+	"1.2.840.10008.1.2.4.107": "HEVC/H.265 Main Profile / Level 5.1",
 	"1.2.840.10008.1.2.4.102": "MPEG-4 AVC/H.264 High Profile / Level 4.1",
 }
 
