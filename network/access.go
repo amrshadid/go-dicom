@@ -385,15 +385,19 @@ func (p *AccessPolicy) Check() error {
 	return errors.Join(problems...)
 }
 
-// checkAgainst reports the rules an SCP so configured can never match: one
-// scoped to a called title the SCP does not answer to, and one asking for a
+// CheckAgainst reports, all in one error, the rules an SCP with config can
+// never match, or nil: one scoped to a called title the SCP does not answer
+// to (AETitle and AETitles, unless AcceptAnyCalledAE), and one asking for a
 // verified identity with no SCPConfig.VerifyIdentity to verify it. A rule
 // asking for a client certificate is not checked: the listener given to
-// Serve may do TLS itself.
-func (p *AccessPolicy) checkAgainst(config *SCPConfig, titles map[string]bool) error {
+// Serve may do TLS itself. NewSCP logs what it finds; such a rule refuses
+// rather than admits.
+func (p *AccessPolicy) CheckAgainst(config SCPConfig) error {
 	if p == nil {
 		return nil
 	}
+	config.applyDefaults()
+	titles, _, _ := answeredTitles(&config)
 	var problems []error
 	for i := range p.Rules {
 		rule := &p.Rules[i]
@@ -637,24 +641,38 @@ func (p *AccessPolicy) grantFor(req *AssociationRequest, final bool) *accessGran
 				g.classes[string(s)] = true
 			}
 		}
-		if !rule.grantsMove() {
-			continue
-		}
-		switch {
-		case len(rule.MoveDestinations) == 0 && slices.Contains(rule.Services, AccessAll):
-			g.anyDestination = true
-		case len(rule.MoveDestinations) == 0:
-			g.ownDestination = true
-		}
-		for _, dest := range rule.MoveDestinations {
-			if dest == "*" {
-				g.anyDestination = true
-			} else if cleaned, ok := cleanAETitle(dest); ok {
-				g.destinations[cleaned] = true
-			}
+		anyDest, own, titles := rule.MoveScope()
+		g.anyDestination = g.anyDestination || anyDest
+		g.ownDestination = g.ownDestination || own
+		for _, t := range titles {
+			g.destinations[t] = true
 		}
 	}
 	return g
+}
+
+// MoveScope is where the rule lets its callers send a C-MOVE's instances:
+// any destination the SCP can reach, their own calling AE title, or the
+// titles listed (AccessRule.MoveDestinations). A rule that grants no C-MOVE
+// lets them send nowhere, and returns false, false, nil.
+func (r *AccessRule) MoveScope() (anyDestination, ownTitle bool, titles []string) {
+	if !r.grantsMove() {
+		return false, false, nil
+	}
+	if len(r.MoveDestinations) == 0 {
+		if slices.Contains(r.Services, AccessAll) {
+			return true, false, nil
+		}
+		return false, true, nil
+	}
+	for _, dest := range r.MoveDestinations {
+		if dest == "*" {
+			anyDestination = true
+		} else if cleaned, ok := cleanAETitle(dest); ok {
+			titles = append(titles, cleaned)
+		}
+	}
+	return anyDestination, false, titles
 }
 
 // mayMoveTo reports whether a caller with this grant may send a C-MOVE's

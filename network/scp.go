@@ -103,7 +103,7 @@ func NewSCP(config SCPConfig) *SCP {
 	if err := config.Access.Check(); err != nil {
 		scp.log().Error("the access policy has parts that grant nothing: %v", err)
 	}
-	if err := config.Access.checkAgainst(&scp.config, scp.titles); err != nil {
+	if err := config.Access.CheckAgainst(scp.config); err != nil {
 		scp.log().Error("the access policy has rules this SCP can never match: %v", err)
 	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
