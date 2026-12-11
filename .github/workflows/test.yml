@@ -1010,10 +1010,10 @@ jobs:
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
           go test -count=1 -v -run 'Video|MPEG2|HEVC' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
           # The suites must have run, not skipped: every H.264.1 stream, and
-          # every H.265.1 stream but TSUNEQBD_A_MAIN10_Technicolor_2, whose
-          # unequal luma and chroma bit depths nothing here can check.
+          # every H.265.1 stream, each of whose frames, intra and inter,
+          # matches the reference decoder's MD5.
           grep -q "170 streams: " video.log
-          grep -q "146 streams: .*; 0 streams refused" video.log
+          grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
 
   ci-passed:
     name: CI Passed
