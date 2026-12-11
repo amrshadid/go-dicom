@@ -87,7 +87,7 @@ func (j *Joined) ReadAt(p []byte, off int64) (int, error) {
 		want := min(int64(len(p)-n), r.Length-within)
 		got, err := j.src.ReadAt(p[n:n+int(want)], r.Offset+within)
 		n += got
-		if err != nil && !(err == io.EOF && int64(got) == want) {
+		if err != nil && (err != io.EOF || int64(got) != want) {
 			if err == io.EOF {
 				err = io.ErrUnexpectedEOF
 			}

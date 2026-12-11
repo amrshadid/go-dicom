@@ -109,7 +109,7 @@ func (s *tsSection) add(payload []byte, start bool) []byte {
 	} else if s.buf != nil {
 		s.buf = append(s.buf, payload...)
 	}
-	if s.buf == nil || len(s.buf) < 3 {
+	if len(s.buf) < 3 {
 		return nil
 	}
 	if s.want == 0 {
@@ -198,7 +198,7 @@ func readTSTables(src io.ReaderAt, size int64, l tsLayout) (*tsTables, error) {
 			return nil
 		}
 		section := s.add(payload, start)
-		if section == nil || len(section) < 12 {
+		if len(section) < 12 {
 			return nil
 		}
 		body := section[8 : len(section)-4] // after the 8-byte header, before CRC_32

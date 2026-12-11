@@ -145,7 +145,7 @@ func pixFmt(f string) (chroma string, depth int) {
 		chroma = "4:0:0"
 	}
 	if i := strings.Index(f, "p1"); i >= 0 {
-		depth, _ = strconv.Atoi(strings.TrimRight(f[i+1:], "lebe"))
+		depth, _ = strconv.Atoi(strings.TrimRight(f[i+1:], "lbe"))
 	}
 	return chroma, depth
 }

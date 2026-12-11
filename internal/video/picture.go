@@ -375,7 +375,6 @@ func (a *avcAssembler) begin(h *avcSliceHeader) {
 		a.seq++
 		temp := p.Order
 		top -= temp
-		bottom -= temp
 		p.Order -= temp
 	}
 	p.Sequence = a.seq
@@ -539,7 +538,7 @@ func (a *hevcAssembler) begin(h *hevcSliceHeader) {
 	maxLsb := int64(1) << h.sps.Log2MaxPOCLsb
 	lsb := int64(h.pocLsb)
 	var msb int64
-	if !(irap && noRaslOutput) {
+	if !irap || !noRaslOutput {
 		prevLsb := a.prevTid0 & (maxLsb - 1)
 		prevMsb := a.prevTid0 - prevLsb
 		switch {
@@ -612,8 +611,8 @@ func (a *mpeg2Assembler) unit(u unit) error {
 	} else if !a.havePend && (code == m2SequenceHead || code == m2GOP || code == m2Picture) && !a.inPic {
 		a.pendPos = u.pos
 	}
-	switch {
-	case code == m2SequenceHead:
+	switch code {
+	case m2SequenceHead:
 		seq, err := parseMPEG2Sequence(payload)
 		if err != nil {
 			a.w.add("%v", err)
@@ -628,7 +627,7 @@ func (a *mpeg2Assembler) unit(u unit) error {
 			a.s.MPEG2 = seq
 		}
 		a.inPic = false
-	case code == m2Extension:
+	case m2Extension:
 		if !a.inPic {
 			if a.seq != nil {
 				if err := a.seq.extend(payload); err != nil {
@@ -651,9 +650,9 @@ func (a *mpeg2Assembler) unit(u unit) error {
 				p.Field = 2
 			}
 		}
-	case code == m2GOP:
+	case m2GOP:
 		a.inPic = false
-	case code == m2Picture:
+	case m2Picture:
 		pic, err := parseMPEG2Picture(payload)
 		if err != nil {
 			a.w.add("%v", err)

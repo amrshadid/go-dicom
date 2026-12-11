@@ -109,9 +109,6 @@ func (b *bits) ueMax(max uint32, name string) uint32 {
 	return v
 }
 
-// byteAligned reports whether the reader is at a byte boundary.
-func (b *bits) byteAligned() bool { return b.pos&7 == 0 }
-
 // moreRBSPData is more_rbsp_data() (H.264 7.2): whether anything but the
 // rbsp_stop_one_bit and the zero bits after it remains.
 func (b *bits) moreRBSPData() bool {

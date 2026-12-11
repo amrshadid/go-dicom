@@ -203,7 +203,7 @@ func (c *checker) video(ds *dataset.Dataset, syntax string, info *video.Info, st
 	}
 	rows, hasRows := intValue(ds, tagRowsVideo)
 	columns, hasColumns := intValue(ds, tagColumnsVideo)
-	if r.hd && hasRows && hasColumns && !(rows == 720 && columns == 1280 || rows == 1080 && columns == 1920) {
+	if r.hd && hasRows && hasColumns && (rows != 720 || columns != 1280) && (rows != 1080 || columns != 1920) {
 		bad(tagRowsVideo, "video-hd-size", "Rows and Columns are %d and %d; MPEG2 Main Profile / High Level asks for 720 by 1280 or 1080 by 1920", rows, columns)
 	}
 	if r.bd && hasRows && hasColumns && !slices.ContainsFunc(bdFormats, func(f bdFormat) bool {
