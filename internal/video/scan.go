@@ -45,6 +45,66 @@ type Stream struct {
 	// they came: what a decoder configuration record is built from.
 	paramSets map[int][][]byte
 	seenSets  map[[2]int]bool
+	// intra are the indexes of the intra coded frames, once InterFrame
+	// has listed them.
+	intra []int
+}
+
+// IntraCoded reports whether every picture of frame i is intra coded, so
+// the frame decodes with intra prediction alone. That is narrower than
+// Frame.Intra: the second field of an H.264 IDR picture's pair may be a P
+// field, predicted from the first.
+func (s *Stream) IntraCoded(i int) bool {
+	if i < 0 || i >= len(s.Frames) || len(s.Frames[i].Pictures) == 0 {
+		return false
+	}
+	for _, p := range s.Frames[i].Pictures {
+		if p < 0 || p >= len(s.Pictures) || s.Pictures[p].Type != 'I' {
+			return false
+		}
+	}
+	return true
+}
+
+// InterFrame returns the InterFrameError of frame i, which is not
+// IntraCoded, naming the intra coded frames nearest it; nil for an intra
+// coded frame or an index out of range. It is not safe for use by several
+// goroutines at once.
+func (s *Stream) InterFrame(i int) *InterFrameError {
+	if i < 0 || i >= len(s.Frames) || s.IntraCoded(i) {
+		return nil
+	}
+	if s.intra == nil {
+		s.intra = []int{}
+		for k := range s.Frames {
+			if s.IntraCoded(k) {
+				s.intra = append(s.intra, k)
+			}
+		}
+	}
+	e := &InterFrameError{Frame: i, Previous: -1, Next: -1}
+	for _, p := range s.Frames[i].Pictures {
+		if p >= 0 && p < len(s.Pictures) && s.Pictures[p].Type != 'I' {
+			e.Type = s.Pictures[p].Type
+			break
+		}
+	}
+	lo, hi := 0, len(s.intra)
+	for lo < hi {
+		m := (lo + hi) / 2
+		if s.intra[m] < i {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	if lo > 0 {
+		e.Previous = s.intra[lo-1]
+	}
+	if lo < len(s.intra) {
+		e.Next = s.intra[lo]
+	}
+	return e
 }
 
 // keepParamSet records a parameter set NAL unit with its identifier, unless
