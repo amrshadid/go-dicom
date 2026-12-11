@@ -923,6 +923,80 @@ jobs:
       - name: Unit tests
         run: go test ./...
 
+  video:
+    name: Video - ffmpeg and the conformance suites
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    env:
+      # A comparison that cannot run fails here instead of skipping.
+      GODICOM_REQUIRE_INTEROP: "1"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      # ffmpeg is the second decoder the video decoders are compared with,
+      # and with libx264 and libx265 it writes the generated test streams.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -version | head -1
+          ffmpeg -hide_banner -encoders | grep -E "libx264|libx265"
+
+      # The H.264.1 conformance bitstreams, 2.4 GB of zips: fetched from the
+      # ITU once and cached by the hash of the pinned list, the one file that
+      # holds it, so only a change to the list fetches them again.
+      - name: Cache the H.264.1 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/h264-conformance
+          key: h264-conformance-${{ hashFiles('internal/h264/conformance_streams_test.go') }}
+
+      - name: Fetch the H.264.1 conformance bitstreams
+        run: bash scripts/tools/fetch-h264-conformance.sh "$HOME/.tools/h264-conformance"
+
+      - name: Cache the MPEG-2 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/mpeg2-conformance
+          key: mpeg2-conformance-${{ hashFiles('internal/mpeg2/conformance_test.go', 'scripts/tools/fetch-mpeg2-conformance.sh') }}
+
+      - name: Fetch the MPEG-2 conformance bitstreams
+        run: bash scripts/tools/fetch-mpeg2-conformance.sh "$HOME/.tools/mpeg2-conformance"
+
+      # video's scan test reads six of the H.264.1 streams unpacked, each in
+      # a directory of its zip's name; the list is read from the test.
+      - name: Unpack the streams the scan test reads
+        run: |
+          src="$HOME/.tools/h264-conformance"
+          dst="$HOME/.tools/video-conformance"
+          sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "\([^"/]*\)\/[^"]*", "[0-9a-f]\{64\}"},$/\1 \2/p' video/conformance_test.go |
+            while read -r zip name; do
+              mkdir -p "$dst/$name"
+              unzip -o -q "$src/$zip" -d "$dst/$name"
+            done
+          ls "$dst"
+
+      # Every intra picture of the 170 H.264.1 streams and of the MPEG-2
+      # streams against the reference decoders' output, and every frame of
+      # the generated streams against ffmpeg's.
+      - name: Compare the video decoders
+        run: |
+          export GODICOM_H264_CONFORMANCE="$HOME/.tools/h264-conformance"
+          export GODICOM_MPEG2_CONFORMANCE="$HOME/.tools/mpeg2-conformance"
+          export GODICOM_VIDEO_CONFORMANCE="$HOME/.tools/video-conformance"
+          set -o pipefail
+          go test -count=1 -timeout 30m -v ./internal/h264 ./internal/mpeg2 ./internal/video ./video 2>&1 |
+            tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
+          go test -count=1 -v -run 'Video|MPEG2' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
+          # The suites must have run, not skipped.
+          grep -q "170 streams: " video.log
+
   ci-passed:
     name: CI Passed
     runs-on: ubuntu-latest
@@ -933,6 +1007,7 @@ jobs:
       - network-integration
       - fuzz
       - interop
+      - video
       - lint
       - build
       - module-check
