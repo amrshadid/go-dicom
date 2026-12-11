@@ -95,7 +95,7 @@ var layers = map[string]float64{
 	"internal/video": l1,
 	// The video decoders, which compress gives through VideoDecoderFor:
 	// they read the stream through internal/video.
-	"internal/mpeg2": l1, "internal/h264": l1,
+	"internal/mpeg2": l1, "internal/h264": l1, "internal/hevc": l1,
 
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,

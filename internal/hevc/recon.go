@@ -1,0 +1,639 @@
+package hevc
+
+import (
+	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/video"
+)
+
+// plane returns component c of the picture's frame and its stride.
+func (p *picture) plane(c int) ([]uint16, int) {
+	f := p.frame
+	switch c {
+	case 1:
+		return f.cb, f.cStride
+	case 2:
+		return f.cr, f.cStride
+	}
+	return f.y, f.yStride
+}
+
+// depth is the bit depth of component c.
+func (p *picture) depth(c int) int {
+	if c == 0 {
+		return p.bdY
+	}
+	return p.bdC
+}
+
+// predict writes the intra prediction of the nxn block of component c at
+// (xT, yT), n = 1 << log2, in that component's samples (8.4.4.2).
+func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
+	p := s.p
+	n := 1 << log2
+	plane, stride := p.plane(c)
+	bd := p.depth(c)
+	shift := 0
+	if c > 0 {
+		shift = 1
+	}
+	// ref holds p[-1][2n-1] up to p[-1][0], then p[-1][-1], then p[0][-1]
+	// to p[2n-1][-1]: the order of the substitution of 8.4.4.2.2.
+	var ref, filt [4*32 + 1]int32
+	var have [4*32 + 1]bool
+	last := 4 * n
+	found := false
+	xCur, yCur := xT<<shift, yT<<shift
+	for k := 0; k <= last; k++ {
+		var x, y int
+		switch {
+		case k < 2*n:
+			x, y = xT-1, yT+2*n-1-k
+		case k == 2*n:
+			x, y = xT-1, yT-1
+		default:
+			x, y = xT+k-2*n-1, yT-1
+		}
+		if p.available(xCur, yCur, x<<shift, y<<shift) {
+			ref[k], have[k], found = int32(plane[y*stride+x]), true, true
+		}
+	}
+	if !found {
+		for k := 0; k <= last; k++ {
+			ref[k] = 1 << (bd - 1)
+		}
+	} else {
+		if !have[0] {
+			for k := 1; k <= last; k++ {
+				if have[k] {
+					ref[0] = ref[k]
+					break
+				}
+			}
+		}
+		for k := 1; k <= last; k++ {
+			if !have[k] {
+				ref[k] = ref[k-1]
+			}
+		}
+	}
+	// 8.4.4.2.3: filtering of neighboring samples.
+	if c == 0 && mode != 1 && n != 4 {
+		dist := min(abs(mode-26), abs(mode-10))
+		thres := 0 // intraHorVerDistThres[nTbS]
+		switch n {
+		case 8:
+			thres = 7
+		case 16:
+			thres = 1
+		}
+		if dist > thres {
+			corner, bottom, right := ref[2*n], ref[0], ref[last]
+			thr := int32(1) << (bd - 5)
+			if p.sps.StrongIntraSmooth && n == 32 && abs32(corner+right-2*ref[3*n]) < thr &&
+				abs32(corner+bottom-2*ref[n]) < thr {
+				filt[0], filt[2*n], filt[last] = bottom, corner, right
+				for i := range 63 {
+					filt[63-i] = ((63-int32(i))*corner + (int32(i)+1)*bottom + 32) >> 6
+					filt[65+i] = ((63-int32(i))*corner + (int32(i)+1)*right + 32) >> 6
+				}
+			} else {
+				filt[0], filt[last] = ref[0], ref[last]
+				for k := 1; k < last; k++ {
+					filt[k] = (ref[k-1] + 2*ref[k] + ref[k+1] + 2) >> 2
+				}
+			}
+			ref = filt
+		}
+	}
+	left := func(y int) int32 { return ref[2*n-1-y] } // p[-1][y], y from -1
+	top := func(x int) int32 { return ref[2*n+1+x] }  // p[x][-1], x from -1
+	maxV := int32(1)<<bd - 1
+	out := plane[yT*stride+xT:]
+	switch mode {
+	case 0: // planar (8.4.4.2.4)
+		for y := range n {
+			for x := range n {
+				v := (int32(n-1-x)*left(y) + int32(x+1)*top(n) + int32(n-1-y)*top(x) + int32(y+1)*left(n) +
+					int32(n)) >> (log2 + 1)
+				out[y*stride+x] = uint16(v)
+			}
+		}
+	case 1: // DC (8.4.4.2.5)
+		var sum int32
+		for i := range n {
+			sum += top(i) + left(i)
+		}
+		dc := (sum + int32(n)) >> (log2 + 1)
+		for y := range n {
+			for x := range n {
+				out[y*stride+x] = uint16(dc)
+			}
+		}
+		if c == 0 && n < 32 {
+			out[0] = uint16((left(0) + 2*dc + top(0) + 2) >> 2)
+			for x := 1; x < n; x++ {
+				out[x] = uint16((top(x) + 3*dc + 2) >> 2)
+			}
+			for y := 1; y < n; y++ {
+				out[y*stride] = uint16((left(y) + 3*dc + 2) >> 2)
+			}
+		}
+	default: // angular (8.4.4.2.6)
+		angle := intraPredAngle[mode]
+		var line [3*32 + 2]int32 // ref[] of 8-48 and 8-56, from index -n
+		vertical := mode >= 18
+		main, side := top, left
+		if !vertical {
+			main, side = left, top
+		}
+		for x := 0; x <= n; x++ {
+			line[n+x] = main(x - 1)
+		}
+		if angle < 0 {
+			if lo := (n * angle) >> 5; lo < -1 {
+				for x := lo; x <= -1; x++ {
+					line[n+x] = side(-1 + (x*invAngle[mode]+128)>>8)
+				}
+			}
+		} else {
+			for x := n + 1; x <= 2*n; x++ {
+				line[n+x] = main(x - 1)
+			}
+		}
+		for j := range n {
+			idx, fact := ((j+1)*angle)>>5, int32(((j+1)*angle)&31)
+			for i := range n {
+				k := n + i + idx + 1
+				v := line[k]
+				if fact != 0 {
+					v = ((32-fact)*line[k] + fact*line[k+1] + 16) >> 5
+				}
+				if vertical {
+					out[j*stride+i] = uint16(v)
+				} else {
+					out[i*stride+j] = uint16(v)
+				}
+			}
+		}
+		if c == 0 && n < 32 {
+			switch mode {
+			case 26:
+				for y := range n {
+					out[y*stride] = uint16(clip(top(0)+(left(y)-left(-1))>>1, maxV))
+				}
+			case 10:
+				for x := range n {
+					out[x] = uint16(clip(left(0)+(top(x)-top(-1))>>1, maxV))
+				}
+			}
+		}
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// clip is Clip3(0, maxV, v).
+func clip(v, maxV int32) int32 {
+	if v < 0 {
+		return 0
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
+}
+
+// clip16 is Clip3(CoeffMinY, CoeffMaxY, v), the 16-bit range of
+// coefficients and intermediate transform values.
+func clip16(v int64) int32 {
+	if v < -32768 {
+		return -32768
+	}
+	if v > 32767 {
+		return 32767
+	}
+	return int32(v)
+}
+
+// residual decodes residual_coding() of the nxn block of component c at
+// (xT, yT) and adds the residual to its prediction (8.6).
+func (s *sliceDec) residual(xT, yT, log2, c, predMode int) error {
+	ts, err := s.residualCoding(log2, c, predMode)
+	if err != nil {
+		return err
+	}
+	p, pps := s.p, s.p.pps
+	qp := s.cuQP + s.qpBdY
+	if c > 0 {
+		off := pps.CbQPOffset + s.h.CbQPOffset
+		if c == 2 {
+			off = pps.CrQPOffset + s.h.CrQPOffset
+		}
+		qpi := min(max(s.cuQP+off, -s.qpBdC), 57)
+		qp = chromaQP(qpi) + s.qpBdC
+	}
+	n := 1 << log2
+	co := s.coeff[:n*n]
+	bd := p.depth(c)
+	if !s.bypass {
+		s.scale(co, log2, c, qp, bd)
+		bdShift := 20 - bd
+		switch {
+		case ts:
+			round := int32(1) << (bdShift - 1)
+			for i, v := range co {
+				co[i] = (v<<(5+log2) + round) >> bdShift
+			}
+		default:
+			s.inverseTransform(co, log2, c == 0 && log2 == 2, bdShift)
+		}
+	}
+	plane, stride := p.plane(c)
+	maxV := int32(1)<<bd - 1
+	for y := range n {
+		row := plane[(yT+y)*stride+xT:]
+		for x := range n {
+			row[x] = uint16(clip(int32(row[x])+co[y*n+x], maxV))
+		}
+	}
+	return nil
+}
+
+// scale is the scaling process for transform coefficients (8.6.3).
+func (s *sliceDec) scale(co []int32, log2, c, qp, bd int) {
+	bdShift := bd + log2 - 5
+	ls := int64(levelScale[qp%6]) << (qp / 6)
+	round := int64(1) << (bdShift - 1)
+	var m []uint8
+	if s.scaling != nil {
+		m = s.scaling.m[log2-2][c][:]
+	}
+	for i, v := range co {
+		if v == 0 {
+			continue
+		}
+		f := int64(16)
+		if m != nil {
+			f = int64(m[i])
+		}
+		co[i] = clip16((int64(v)*f*ls + round) >> bdShift)
+	}
+}
+
+// inverseTransform is the transformation process for scaled transform
+// coefficients (8.6.4.2): columns, then rows, the DST for a 4x4 intra luma
+// block and the DCT otherwise.
+func (s *sliceDec) inverseTransform(co []int32, log2 int, useDST bool, bdShift int) {
+	n := 1 << log2
+	step := 32 >> log2
+	mat := func(freq, pos int) int32 { return dct[freq*step][pos] }
+	if useDST {
+		mat = func(freq, pos int) int32 { return dst[freq][pos] }
+	}
+	// The last row holding a coefficient bounds the first stage.
+	rows := 0
+	for j := n - 1; j >= 0 && rows == 0; j-- {
+		for x := range n {
+			if co[j*n+x] != 0 {
+				rows = j + 1
+				break
+			}
+		}
+	}
+	tmp := s.tmp[:n*n]
+	for x := range n {
+		for y := range n {
+			var sum int64
+			for j := range rows {
+				if v := co[j*n+x]; v != 0 {
+					sum += int64(mat(j, y)) * int64(v)
+				}
+			}
+			tmp[y*n+x] = clip16((sum + 64) >> 7)
+		}
+	}
+	round := int64(1) << (bdShift - 1)
+	for y := range n {
+		r := tmp[y*n : y*n+n]
+		for x := range n {
+			var sum int64
+			for j, v := range r {
+				if v != 0 {
+					sum += int64(mat(j, x)) * int64(v)
+				}
+			}
+			co[y*n+x] = int32((sum + round) >> bdShift)
+		}
+	}
+}
+
+// scalingFactors are ScalingFactor (7.4.5) for the intra blocks of a
+// 4:2:0 picture, by log2 size less 2 and color component, each in raster
+// order.
+type scalingFactors struct {
+	m [4][3][1024]uint8
+}
+
+// newScalingFactors expands the scaling lists l.
+func newScalingFactors(l *video.HEVCScalingList) *scalingFactors {
+	f := &scalingFactors{}
+	for size := range 4 {
+		n := 4 << size
+		for c := range 3 {
+			list, dc := l.List[size][c], l.DC[size][c]
+			if size == 3 && c > 0 {
+				continue // a 32x32 chroma block needs 4:4:4
+			}
+			coded, rep := scans[2][0], 1 // 4x4 lists in 4x4 diagonal order
+			if size > 0 {
+				coded, rep = scans[3][0], n/8
+			}
+			for i, pos := range coded {
+				for j := range rep {
+					for k := range rep {
+						x, y := int(pos[0])*rep+k, int(pos[1])*rep+j
+						f.m[size][c][y*n+x] = list[i]
+					}
+				}
+			}
+			if size >= 2 {
+				f.m[size][c][0] = dc
+			}
+		}
+	}
+	return f
+}
+
+// residualCoding decodes residual_coding() (7.3.8.11) into s.coeff, in
+// raster order, and reports transform_skip_flag.
+func (s *sliceDec) residualCoding(log2, c, predMode int) (bool, error) {
+	pps := s.p.pps
+	n := 1 << log2
+	co := s.coeff[:n*n]
+	clear(co)
+	ts := false
+	if pps.TransformSkip && !s.bypass && log2 <= pps.Log2MaxTransformSkipSize {
+		ts = s.dec(ctxTransformSkip+min(c, 1)) == 1
+	}
+	// last_sig_coeff_x/y_prefix and suffix (9.3.4.2.3).
+	off, shift := 3*(log2-2)+((log2-1)>>2), (log2+1)>>2
+	if c > 0 {
+		off, shift = 15, log2-2
+	}
+	maxPrefix := log2<<1 - 1
+	px, py := 0, 0
+	for px < maxPrefix && s.dec(ctxLastX+off+px>>shift) == 1 {
+		px++
+	}
+	for py < maxPrefix && s.dec(ctxLastY+off+py>>shift) == 1 {
+		py++
+	}
+	last := func(prefix int) int {
+		if prefix <= 3 {
+			return prefix
+		}
+		k := prefix>>1 - 1
+		return 1<<k*(2+prefix&1) + s.c.Bypasses(k)
+	}
+	lastX, lastY := last(px), last(py)
+	scanIdx := 0
+	if log2 == 2 || log2 == 3 && c == 0 {
+		switch {
+		case predMode >= 6 && predMode <= 14:
+			scanIdx = 2
+		case predMode >= 22 && predMode <= 30:
+			scanIdx = 1
+		}
+	}
+	if scanIdx == 2 {
+		lastX, lastY = lastY, lastX
+	}
+	if lastX >= n || lastY >= n {
+		return false, fmt.Errorf("%w: the last coefficient lies outside its block", errSyntax)
+	}
+	sub, in4 := scans[log2-2][scanIdx], scans[2][scanIdx]
+	lastSub, lastPos := 0, 0
+	for i, q := range sub {
+		if int(q[0]) == lastX>>2 && int(q[1]) == lastY>>2 {
+			lastSub = i
+		}
+	}
+	for i, q := range in4 {
+		if int(q[0]) == lastX&3 && int(q[1]) == lastY&3 {
+			lastPos = i
+		}
+	}
+	w := 1 << (log2 - 2) // sub-blocks on a side
+	var csbf [64]bool
+	firstSet, lastG1Ctx := true, 1
+	for i := lastSub; i >= 0; i-- {
+		xS, yS := int(sub[i][0]), int(sub[i][1])
+		right := xS < w-1 && csbf[yS*8+xS+1]
+		below := yS < w-1 && csbf[(yS+1)*8+xS]
+		inferDC := false
+		if i < lastSub && i > 0 {
+			ctx := 0
+			if right || below {
+				ctx = 1
+			}
+			if c > 0 {
+				ctx += 2
+			}
+			csbf[yS*8+xS] = s.dec(ctxCodedSubBlock+ctx) == 1
+			inferDC = true
+		} else {
+			csbf[yS*8+xS] = true
+		}
+		var sig [16]uint8 // scan positions of the significant coefficients, from the last
+		nSig := 0
+		start := 15
+		if i == lastSub {
+			start = lastPos - 1
+			sig[0], nSig = uint8(lastPos), 1
+		}
+		if csbf[yS*8+xS] {
+			prevCsbf := 0
+			if right {
+				prevCsbf |= 1
+			}
+			if below {
+				prevCsbf |= 2
+			}
+			for k := start; k >= 0; k-- {
+				xP, yP := int(in4[k][0]), int(in4[k][1])
+				if k == 0 && inferDC {
+					sig[nSig], nSig = 0, nSig+1
+					break
+				}
+				xC, yC := xS<<2+xP, yS<<2+yP
+				var sigCtx int
+				switch {
+				case log2 == 2:
+					sigCtx = int(ctxIdxMap[yC<<2+xC])
+				case xC+yC == 0:
+					sigCtx = 0
+				default:
+					switch prevCsbf {
+					case 0:
+						switch {
+						case xP+yP == 0:
+							sigCtx = 2
+						case xP+yP < 3:
+							sigCtx = 1
+						}
+					case 1:
+						sigCtx = max(2-yP, 0)
+					case 2:
+						sigCtx = max(2-xP, 0)
+					default:
+						sigCtx = 2
+					}
+					if c == 0 {
+						if xS+yS > 0 {
+							sigCtx += 3
+						}
+						if log2 == 3 {
+							if scanIdx == 0 {
+								sigCtx += 9
+							} else {
+								sigCtx += 15
+							}
+						} else {
+							sigCtx += 21
+						}
+					} else if log2 == 3 {
+						sigCtx += 9
+					} else {
+						sigCtx += 12
+					}
+				}
+				if c > 0 {
+					sigCtx += 27
+				}
+				if s.dec(ctxSig+sigCtx) == 1 {
+					sig[nSig], nSig = uint8(k), nSig+1
+					inferDC = false
+				}
+			}
+		}
+		if nSig == 0 {
+			continue
+		}
+		// coeff_abs_level_greater1_flag and greater2 (9.3.4.2.6, 9.3.4.2.7).
+		ctxSet := 0
+		if i > 0 && c == 0 {
+			ctxSet = 2
+		}
+		if !firstSet && lastG1Ctx == 0 {
+			ctxSet++
+		}
+		firstSet = false
+		g1 := 1
+		var gt1 [16]bool
+		firstG1 := -1
+		for k := range min(nSig, 8) {
+			ctx := ctxSet*4 + min(3, g1)
+			if c > 0 {
+				ctx += 16
+			}
+			if s.dec(ctxGreater1+ctx) == 1 {
+				gt1[k] = true
+				g1 = 0
+				if firstG1 < 0 {
+					firstG1 = k
+				}
+			} else if g1 > 0 {
+				g1++
+			}
+		}
+		lastG1Ctx = g1
+		gt2 := false
+		if firstG1 >= 0 {
+			ctx := ctxSet
+			if c > 0 {
+				ctx += 4
+			}
+			gt2 = s.dec(ctxGreater2+ctx) == 1
+		}
+		hidden := pps.SignDataHiding && !s.bypass && int(sig[0])-int(sig[nSig-1]) > 3
+		nSigns := nSig
+		if hidden {
+			nSigns--
+		}
+		signs := s.c.Bypasses(nSigns) << (32 - nSigns)
+		rice, sum := 0, 0
+		for k := range nSig {
+			base := 1
+			if gt1[k] {
+				base++
+			}
+			if k == firstG1 && gt2 {
+				base++
+			}
+			threshold := 1
+			if k < 8 {
+				threshold = 2
+				if k == firstG1 {
+					threshold = 3
+				}
+			}
+			level := base
+			if base == threshold {
+				rem, err := s.remaining(rice)
+				if err != nil {
+					return false, err
+				}
+				level += rem
+				if level > 3<<rice {
+					rice = min(rice+1, 4)
+				}
+			}
+			v := int64(level)
+			if k < nSigns && signs&(1<<(31-k)) != 0 {
+				v = -v
+			}
+			if hidden {
+				sum += level
+				if k == nSig-1 && sum&1 == 1 {
+					v = -v
+				}
+			}
+			pos := in4[sig[k]]
+			xC, yC := xS<<2+int(pos[0]), yS<<2+int(pos[1])
+			co[yC*n+xC] = clip16(v)
+		}
+	}
+	return ts, nil
+}
+
+// remaining decodes coeff_abs_level_remaining with Rice parameter rice
+// (9.3.3.11).
+func (s *sliceDec) remaining(rice int) (int, error) {
+	prefix := 0
+	for s.c.Bypass() == 1 {
+		if prefix++; prefix > 32 {
+			return 0, fmt.Errorf("%w: coeff_abs_level_remaining too long", errSyntax)
+		}
+	}
+	if prefix <= 3 {
+		return prefix<<rice + s.c.Bypasses(rice), nil
+	}
+	k := prefix - 3 + rice
+	if k > 24 {
+		return 0, fmt.Errorf("%w: coeff_abs_level_remaining out of range", errSyntax)
+	}
+	return (1<<(prefix-3)+3-1)<<rice + s.c.Bypasses(k), nil
+}
