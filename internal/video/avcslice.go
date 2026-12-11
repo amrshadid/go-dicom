@@ -100,6 +100,10 @@ type AVCSlice struct {
 	MbaffFrame bool
 	// QPDelta is slice_qp_delta, CabacInitIDC cabac_init_idc.
 	QPDelta, CabacInitIDC int
+	// SPForSwitch is sp_for_switch_flag of an SP slice and QSDelta
+	// slice_qs_delta of an SP or SI slice.
+	SPForSwitch bool
+	QSDelta     int
 	// DisableDeblock is disable_deblocking_filter_idc, and AlphaOffset and
 	// BetaOffset are FilterOffsetA and FilterOffsetB (twice the coded
 	// halves).
@@ -221,9 +225,9 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	s.QPDelta = int(b.se())
 	if s.SliceType == 3 || s.SliceType == 4 {
 		if s.SliceType == 3 {
-			b.skip(1) // sp_for_switch_flag
+			s.SPForSwitch = b.u(1) == 1
 		}
-		b.se() // slice_qs_delta
+		s.QSDelta = int(b.se())
 	}
 	if h.pps.DeblockingFilterControl {
 		s.DisableDeblock = int(b.ueMax(2, "disable_deblocking_filter_idc"))
