@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -260,7 +262,9 @@ func TestHelpStillRejectsAnUnknownCommand(t *testing.T) {
 	}
 }
 
-// buildCLI builds the CLI binary once for a test and returns its path.
+// buildCLI builds the CLI binary and returns its path. The package builds it
+// once and every test runs that one file: a build per test was most of this
+// package's time under -race, which CI bounds.
 //
 // Built by module path, not ".", because this package is not the main package — the
 // binary's main lives at the repository root.
@@ -273,7 +277,35 @@ func buildCLI(t *testing.T) string {
 	return buildCLINamed(t, "dicom")
 }
 
+// builtBinaries holds one build per binary name for the whole package run, in
+// binaryDir, which TestMain makes and removes.
+var (
+	binaryDir      string
+	builtBinariesM sync.Mutex
+	builtBinaries  = map[string]*builtBinary{}
+)
+
+type builtBinary struct {
+	once sync.Once
+	path string
+	err  error
+	out  []byte
+}
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "go-dicom-cli-test-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "making the binary directory:", err)
+		os.Exit(1)
+	}
+	binaryDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 // buildCLINamed is buildCLI with the binary under name, which its help prints.
+// Tests share the file, so none may change or remove it.
 func buildCLINamed(t *testing.T, name string) string {
 	t.Helper()
 
@@ -284,12 +316,23 @@ func buildCLINamed(t *testing.T, name string) string {
 		name += ".exe"
 	}
 
-	binary := filepath.Join(t.TempDir(), name)
-	build := exec.Command("go", "build", "-o", binary, "github.com/amrshadid/go-dicom")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	builtBinariesM.Lock()
+	b, ok := builtBinaries[name]
+	if !ok {
+		b = &builtBinary{}
+		builtBinaries[name] = b
 	}
-	return binary
+	builtBinariesM.Unlock()
+
+	b.once.Do(func() {
+		b.path = filepath.Join(binaryDir, name)
+		build := exec.Command("go", "build", "-o", b.path, "github.com/amrshadid/go-dicom")
+		b.out, b.err = build.CombinedOutput()
+	})
+	if b.err != nil {
+		t.Fatalf("go build: %v\n%s", b.err, b.out)
+	}
+	return b.path
 }
 
 // advertisedCommands returns the command names the top-level help lists, which is
