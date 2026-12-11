@@ -132,6 +132,7 @@ func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowF
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
 		if err := ctx.Err(); err != nil {
@@ -147,9 +148,15 @@ func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowF
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
 		compressed += len(frames[f])
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
@@ -164,7 +171,7 @@ func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowF
 		}
 	}
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpegExtendedSyntax)

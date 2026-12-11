@@ -3,9 +3,7 @@ package dataset
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"fmt"
-	"math"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -122,14 +120,12 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 		return joined
 	}
 
-	// The result is written as it is coded: a Basic Offset Table of one
-	// entry a frame, filled in at the end, then each frame's items as its
-	// coder wrote them. Its room is the stored size, which a lossless
-	// coding of nearly the same samples comes close to (a filled region
-	// codes smaller).
+	// The result is written as it is coded, by the encapsulator every coder
+	// writes with. Its room is the stored size, which a lossless coding of
+	// nearly the same samples comes close to (a filled region codes
+	// smaller).
 	n := info.NumberOfFrames
-	out := make([]byte, 8+4*n, 8+4*n+len(stored))
-	offsets := make([]uint64, n)
+	enc := compress.NewFrameEncapsulator(n, 1, uint64(len(stored)))
 	var last *Dataset
 	vr := dataelem.OB
 	if after.BitsAllocated > 8 {
@@ -148,45 +144,29 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 		}
 		frame = frame[:after.BytesPerFrame]
 		fill.apply(frame, int64(i)*int64(after.BytesPerFrame))
+		recodeStep()
 		last = one.Clone()
 		_ = last.Add(dataelem.NewDataElement(pixelDataTag, vr, frame))
 		if err := encoder.EncodeInPlaceContext(ctx, last, EncoderParams{}); err != nil {
 			return false, fmt.Errorf("redact: coding frame %d as %s again: %w", i, encoder.Name, err)
 		}
-		items, err := frameItems(last)
+		recodeStep()
+		coded, err := codedFrame(last)
 		if err != nil {
 			return false, fmt.Errorf("redact: frame %d: %w", i, err)
 		}
-		offsets[i] = uint64(len(out) - (8 + 4*n))
-		if len(out)+len(items) > cap(out) {
-			// Coded larger than stored: room for an eighth more, not
-			// the doubling append would give a large image.
-			grown := make([]byte, len(out), len(out)+len(items)+len(stored)/8)
-			copy(grown, out)
-			out = grown
+		if err := enc.Add(coded); err != nil {
+			return false, fmt.Errorf("redact: %w", err)
 		}
-		out = append(out, items...)
+		recodeStep()
 		// Only the coded bytes stay: the decoded frame and the data set
 		// that held it are let go before the next frame is decoded.
 		last = last.cloneWithoutPixelData()
 	}
-	if end := uint64(len(out) - (8 + 4*n)); end <= math.MaxUint32 {
-		table := make([]byte, 4*n)
-		for i, off := range offsets {
-			binary.LittleEndian.PutUint32(table[4*i:], uint32(off))
-		}
-		item, err := compress.ItemizeFragment(table, "<")
-		if err != nil {
-			return false, fmt.Errorf("redact: %w", err)
-		}
-		copy(out, item)
-	} else {
-		// Past what a 32-bit table counts the table is left empty, as
-		// encapsulateFrames leaves it: the frames are found one a fragment.
-		out = out[4*n:]
-		copy(out, []byte{0xFE, 0xFF, 0x00, 0xE0, 0, 0, 0, 0})
+	encapsulated, err := encapsulatedValue(enc)
+	if err != nil {
+		return false, fmt.Errorf("redact: %w", err)
 	}
-	encapsulated := out
 
 	// Everything that can fail has; from here the data set changes.
 	// The result is handed over, not copied: it is not shared.
@@ -197,10 +177,10 @@ func (ds *Dataset) recompressRedacting(ctx context.Context, regions []PixelRegio
 	return true, nil
 }
 
-// frameItems returns the items of a one-frame data set's encapsulated
-// Pixel Data after its Basic Offset Table: the frame's fragments, each with
-// its item header and padded as its coder wrote them.
-func frameItems(one *Dataset) ([]byte, error) {
+// codedFrame returns the codestream of a one-frame data set a coder has
+// just encapsulated, one fragment as every coder here writes it, without
+// copying it.
+func codedFrame(one *Dataset) ([]byte, error) {
 	elem, ok := one.Get(pixelDataTag)
 	if !ok {
 		return nil, fmt.Errorf("the coder left no Pixel Data")
@@ -209,12 +189,18 @@ func frameItems(one *Dataset) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(value) < 8 || binary.LittleEndian.Uint16(value) != 0xFFFE || binary.LittleEndian.Uint16(value[2:]) != 0xE000 {
-		return nil, fmt.Errorf("the coder's Pixel Data does not start with a Basic Offset Table")
+	src := bytes.NewReader(value)
+	items, err := encaps.ItemRanges(src, 0, int64(len(value)))
+	if err != nil {
+		return nil, err
 	}
-	table := uint64(binary.LittleEndian.Uint32(value[4:]))
-	if 8+table > uint64(len(value)) {
-		return nil, fmt.Errorf("the coder's Basic Offset Table runs past its Pixel Data")
+	if len(items) != 2 {
+		return nil, fmt.Errorf("the coder wrote %d fragments for one frame", len(items)-1)
 	}
-	return value[8+table:], nil
+	return value[items[1].Offset : items[1].Offset+items[1].Length], nil
 }
+
+// recodeStep is called at each step of a frame's recoding: once it is
+// decoded and filled, once it is coded, and once its codestream is in the
+// result. It does nothing; a test sets it to weigh what is held there.
+var recodeStep = func() {}

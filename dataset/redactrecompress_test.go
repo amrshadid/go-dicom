@@ -142,37 +142,45 @@ func TestRecompressRedactingRegionsHoldsAboutOneFrame(t *testing.T) {
 		return ds, int64(len(storedPixels(t, ds)))
 	}
 
-	// The sampler collects before it reads, so what it sees is what is
-	// held; what the work allocates while a collection runs is counted
-	// too, which is why the smallest of three runs is the measure.
-	best := int64(-1)
-	var stored int64
-	for range 3 {
-		ds, size := image()
-		stored = size
-		grew := peakDuring(func() {
-			kept, err := ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, region)
-			if err != nil || !kept {
-				t.Fatalf("kept %v, %v", kept, err)
-			}
-		})
-		// The coded result is about the stored size; what is held beside
-		// the two is what the work costs.
-		if extra := grew - stored; best < 0 || extra < best {
-			best = extra
-		}
+	// What is held is weighed at each step of each frame's recoding, with a
+	// collection first, from the goroutine doing the work: what is counted
+	// is what is live there, not what a collection running beside the work
+	// had not yet reached.
+	ds, stored := image()
+	runtime.GC()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var peak uint64
+	steps := 0
+	restore := dataset.SetRecodeStep(func() {
+		steps++
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		peak = max(peak, m.HeapAlloc)
+	})
+	kept, err := ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, region)
+	restore()
+	if err != nil || !kept {
+		t.Fatalf("kept %v, %v", kept, err)
 	}
-	ds, _ := image()
+	if steps != 3*frames {
+		t.Fatalf("%d steps weighed, want %d", steps, 3*frames)
+	}
+	// Beside the stored image and the result being written (its room is
+	// the stored size), what a frame's work holds.
+	held := int64(peak) - int64(before.HeapAlloc) - stored
+	ds, _ = image()
 	whole := peakDuring(func() {
 		if err := ds.DecompressRedactingRegionsWith(dataset.RedactOptions{}, region); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Logf("stored %d bytes; recoding held %.1f frames beside the result, decoding whole %.1f frames beside the stored image",
-		stored, float64(best)/frameBytes, float64(whole)/frameBytes)
-	if best > 32*frameBytes {
-		t.Errorf("recoding held %d bytes beside the %d-byte result: %.1f frames of %d, where one frame's work was expected",
-			best, stored, float64(best)/frameBytes, frames)
+		stored, float64(held)/frameBytes, float64(whole)/frameBytes)
+	if held > 4*frameBytes {
+		t.Errorf("recoding held %d bytes beside the %d-byte result: %.1f frames of %d, for at most 4",
+			held, stored, float64(held)/frameBytes, frames)
 	}
 }
 
