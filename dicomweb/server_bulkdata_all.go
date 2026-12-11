@@ -1,14 +1,17 @@
 package dicomweb
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/video"
 )
 
 // The bulk data of a study, a series or an instance as one resource
@@ -158,6 +161,9 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		return err
 	}
 	source, err := openFrames(file)
+	if errors.Is(err, filereader.ErrVideoFrames) {
+		return sendVideoAsBulkData(file, wants, location, part)
+	}
 	if err != nil {
 		return err
 	}
@@ -193,4 +199,34 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		}
 	}
 	return nil
+}
+
+// sendVideoAsBulkData sends the stream of a video as one part at its
+// BulkDataURI, in its media type, when wants accepts that type or anything
+// as stored; otherwise it refuses, naming where the stream is.
+func sendVideoAsBulkData(file io.ReadSeeker, wants []frameWant, location string,
+	part func(textproto.MIMEHeader) (io.Writer, error)) error {
+	v, _, err := openVideo(file)
+	if err != nil {
+		return err
+	}
+	media := video.MediaType(v.syntax)
+	accepted := false
+	for _, want := range wants {
+		accepted = accepted || want.asStored ||
+			(strings.EqualFold(want.media, media) && sameVideoSyntax(want.syntax, v.syntax))
+	}
+	if !accepted {
+		return refuse(http.StatusNotAcceptable,
+			"the pixels at %s are a video in transfer syntax %s, served whole as %s, which the request does not accept",
+			location, v.syntax, media)
+	}
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Type", media+"; transfer-syntax="+v.syntax)
+	header.Set("Content-Location", location)
+	out, err := part(header)
+	if err != nil {
+		return err
+	}
+	return writeVideo(out, v, media)
 }

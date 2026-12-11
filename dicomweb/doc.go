@@ -145,7 +145,9 @@
 // type="application/dicom". With transfer-syntax=*, or a request that
 // accepts anything, each instance is the file the archive holds, byte for
 // byte. A request that names no transfer syntax asks for Explicit VR Little
-// Endian, and an instance held compressed is decoded for it. Another native
+// Endian, and an instance held compressed is decoded for it; a video
+// (MPEG-2, H.264, H.265) is sent as stored instead, as PS3.18 8.7.3.1
+// allows for lossy pixel data no syntax asked for applies to. Another native
 // syntax, or a lossless compressed one the library codes, is made with
 // dataset.Dataset.Transcode; a lossy syntax is served only to the instances
 // already in it, since a lossy copy would need a new SOP Instance UID, and
@@ -177,6 +179,17 @@
 // Pixel Data there is its frames, joined in one part when uncompressed.
 // …/bulkdata of a study, a series or an instance sends every such value, a
 // part each whose Content-Location is the BulkDataURI metadata gives it.
+//
+// A video's Pixel Data is one stream for all frames, which is served whole
+// in the media type PS3.18 Table 8.7.3-5 gives its syntax, with the
+// transfer-syntax parameter: video/mpeg for MPEG-2 as stored, video/mp4 for
+// H.264 (remuxed from a transport or bare stream into a fragmented MP4,
+// every NAL unit unchanged), video/H265 for HEVC as its Annex B stream. Its
+// Pixel Data bulk data is the stream, bare or in a multipart body, and when
+// the request says nothing; its frames are the stream, sent once, when the
+// request accepts that type; its …/rendered is the stream for a video
+// Accept type (Table 8.7.4-1). Any other form of a frame of a video is 406,
+// and the refusal names the bulk data URI where the stream is.
 //
 // The fuzzymatching, emptyvaluematching and multiplevaluematching
 // parameters (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6) are applied by a backend that

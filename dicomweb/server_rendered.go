@@ -329,6 +329,19 @@ func viewportOf(value string, thumbnail bool) (*viewport, *requestError) {
 // rendered answers a request for rendered images or a thumbnail.
 func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	thumbnail := target.render == "thumbnail"
+	if !thumbnail && target.instance != "" && acceptsVideo(r) {
+		// A video rendered is its stream (PS3.18 Table 8.7.4-1).
+		file, err := s.openInstance(r, target)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		served := s.serveVideo(w, r, file, true, true, false)
+		_ = file.Close()
+		if served {
+			return
+		}
+	}
 	want, err := renderTargetOf(r, thumbnail)
 	if err != nil {
 		s.fail(w, err)
