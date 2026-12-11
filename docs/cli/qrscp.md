@@ -127,7 +127,8 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   Classic images, or its Classic ones as Legacy Converted Enhanced images,
   with the instances that refer to them updated (PS3.4 C.3.5). The view is
   made from the instances' headers, at most 2000 instances and 256 MiB of
-  headers for one request; a request naming no Patient ID or Study Instance
+  headers for one request (`-view-instances` and `-view-cache-bytes`; `-1`
+  for no limit); a request naming no Patient ID or Study Instance
   UID over a larger archive is refused, A700 for C-FIND and A701 for C-MOVE
   and C-GET. A query or retrieval at a level its model lacks (PATIENT on
   Study Root) is answered A900; under relational queries a key below the
