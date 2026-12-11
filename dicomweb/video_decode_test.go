@@ -5,7 +5,6 @@ import (
 	"context"
 	"image/png"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/internal/testvideo"
@@ -86,9 +85,9 @@ func TestFramesOfAnMPEG2Video(t *testing.T) {
 	}
 }
 
-// TestFramesOfAnH264Video: the intra frames of an H.264 video are served
-// decoded, uncompressed and rendered; asking for an inter frame is refused
-// with 406, naming the frames that decode.
+// TestFramesOfAnH264Video: every frame of an H.264 video, its B and P
+// frames too, is served decoded, uncompressed, several at once and
+// rendered.
 func TestFramesOfAnH264Video(t *testing.T) {
 	backend, instance, _ := videoHeld(t, "avc.ts", testvideo.MPEG4HP41, 1)
 	ds := testvideo.Instance(t, "1.2.3.70", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
@@ -97,13 +96,15 @@ func TestFramesOfAnH264Video(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = frames.Close() }()
-	// IBPIBP: frames 1 and 4 (from 1) are intra.
-	for _, n := range []int{1, 4} {
+	// IBPIBP: frames 1 and 4 (from 1) are intra, the others predicted.
+	var all [][]byte
+	for n := 1; n <= 6; n++ {
 		want, err := frames.ReadFrame(n - 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want = append([]byte(nil), want...)
+		all = append(all, want)
 		response, body := get(t, backend, instance+"/frames/"+string(rune('0'+n)), "Accept", "")
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("frame %d: %d %s", n, response.StatusCode, body)
@@ -117,18 +118,12 @@ func TestFramesOfAnH264Video(t *testing.T) {
 			t.Fatalf("frame %d rendered: %d %s", n, response.StatusCode, body)
 		}
 	}
-	for _, path := range []string{"/frames/2", "/frames/1,3", "/frames/6/rendered"} {
-		response, body := get(t, backend, instance+path, "Accept", "")
-		if path == "/frames/6/rendered" {
-			response, body = get(t, backend, instance+path, "Accept", "image/png")
-		}
-		if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, "predicted from other frames") {
-			t.Errorf("%s: %d %s", path, response.StatusCode, body)
-		}
+	response, body := get(t, backend, instance+"/frames/2,3", "Accept", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("frames 2 and 3: %d %s", response.StatusCode, body)
 	}
-	response, body := get(t, backend, instance+"/frames/2", "Accept", "")
-	if !strings.Contains(body, "frames 1 and 4") {
-		t.Errorf("frame 2 does not name the frames around it: %s", body)
+	if bodies, _, _ := frameParts(t, response, body); len(bodies) != 2 || !bytes.Equal(bodies[0], all[1]) ||
+		!bytes.Equal(bodies[1], all[2]) {
+		t.Errorf("frames 2 and 3 are not the decoded frames")
 	}
-	_ = response
 }

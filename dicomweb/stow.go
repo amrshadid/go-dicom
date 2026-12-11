@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -364,32 +365,31 @@ func encodeFile(ds *dataset.Dataset) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
-	return encodeFileIn(ds, filewriter.StorageTransferSyntax(ds))
+	return encodeFileIn(nil, ds, filewriter.StorageTransferSyntax(ds))
 }
 
 // encodeFileIn writes a data set as a DICOM Part 10 file in the transfer
 // syntax given, which for encapsulated pixel data must be the data set's own.
-func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
+// from is the file ds was read from, nil for none: its meta, AE titles and
+// Private Information among it, is the new file's (filewriter.MetaForDataset).
+func encodeFileIn(from *filereader.DICOMFile, ds *dataset.Dataset, syntax string) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
 	var out bytes.Buffer
-	if err := writeFileIn(&out, ds, syntax); err != nil {
+	if err := writeFileIn(&out, from, ds, syntax); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
 }
 
 // writeFileIn is encodeFileIn writing to w.
-func writeFileIn(w io.Writer, ds *dataset.Dataset, syntax string) error {
+func writeFileIn(w io.Writer, from *filereader.DICOMFile, ds *dataset.Dataset, syntax string) error {
 	sopClass, sopInstance := text(ds, tag.New(0x0008, 0x0016)), text(ds, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
 		return fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
 	}
-	meta := &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClass,
-		MediaStorageSOPInstanceUID: sopInstance,
-		TransferSyntaxUID:          syntax,
-	}
+	meta := filewriter.MetaForDataset(from, ds)
+	meta.TransferSyntaxUID = syntax
 	return filewriter.Write(context.Background(), w, meta, ds, filewriter.WriteOptions{})
 }

@@ -1,9 +1,10 @@
-package network
+package service
 
 import (
 	"context"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -49,10 +50,17 @@ func requestingAE(ctx context.Context) string {
 	if aet, ok := ctx.Value(requestingAEKey{}).(string); ok && aet != "" {
 		return aet
 	}
-	if info := AssociationInfoFromContext(ctx); info != nil {
-		return info.CallingAE
-	}
-	return ""
+	calling, _ := servicecore.Association(ctx)
+	return calling
+}
+
+// calledAE is the title the association a request arrived on called, which
+// a subscription made on it is reported under (UPSSubscription.CalledAE):
+// an SCP answering to several titles reaches a subscriber as the AE it
+// subscribed with. Empty when ctx carries no association.
+func calledAE(ctx context.Context) string {
+	_, called := servicecore.Association(ctx)
+	return called
 }
 
 // copyElements copies the elements of from named by tags into to.
@@ -120,10 +128,10 @@ func progressText(ds *dataset.Dataset) string {
 		return ""
 	}
 	item := items[0]
-	out := textValue(item, tagProcedureStepProgress) + "\x00" + textValue(item, tagProgressDescription) + "\x00"
+	out := servicecore.TextValue(item, tagProcedureStepProgress) + "\x00" + servicecore.TextValue(item, tagProgressDescription) + "\x00"
 	uris, _ := sequenceItems(item, tagCommunicationsURISequence)
 	for _, u := range uris {
-		out += textValue(u, tagContactURI) + "\x01" + textValue(u, tagContactDisplayName) + "\x02"
+		out += servicecore.TextValue(u, tagContactURI) + "\x01" + servicecore.TextValue(u, tagContactDisplayName) + "\x02"
 	}
 	return out
 }
@@ -158,19 +166,19 @@ func (s *UPSService) initialReports(ctx context.Context, aet string, sub *UPSSub
 	if sub.SOPInstanceUID == UPSGlobalSubscriptionInstanceUID && !sub.DeletionLock {
 		return
 	}
-	notifier := s.notifier()
+	notifier := s.Notifier
 	if notifier == nil {
 		return
 	}
 	report := func(step *UPSStep) {
 		event := upsStateReportEvent(step)
-		if err := notifier.ReportUPSEvent(withUPSCallingAE(ctx, sub.CalledAE), aet, event); err != nil && s.onEventReportError() != nil {
-			s.onEventReportError()(ctx, sub, event, err)
+		if err := notifier.ReportUPSEvent(servicecore.WithReportingAE(ctx, sub.CalledAE), aet, event); err != nil && s.OnEventReportError != nil {
+			s.OnEventReportError(ctx, sub, event, err)
 		}
 	}
 	switch sub.SOPInstanceUID {
 	case UPSGlobalSubscriptionInstanceUID, UPSFilteredGlobalSubscriptionInstanceUID:
-		lister, ok := s.store().(UPSQueryStore)
+		lister, ok := s.Store.(UPSQueryStore)
 		if !ok {
 			return
 		}
@@ -185,7 +193,7 @@ func (s *UPSService) initialReports(ctx context.Context, aet string, sub *UPSSub
 			report(step)
 		}
 	default:
-		if step, found, err := s.store().FindUPS(ctx, sub.SOPInstanceUID); err == nil && found {
+		if step, found, err := s.Store.FindUPS(ctx, sub.SOPInstanceUID); err == nil && found {
 			report(step)
 		}
 	}

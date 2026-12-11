@@ -1,0 +1,13 @@
+# Eight frames of ffmpeg's testsrc2 pattern, 48x32, coded by libx264 with
+# the inter coding tools the fuzz targets start from: P and B slices,
+# every partition size, several reference frames, weighted prediction
+# (explicit in P, implicit in B), temporal and spatial direct, CAVLC and
+# CABAC. Written by ffmpeg 9.0.1 and pinned by SHA-256. They are generated
+# test patterns, free of any license.
+#
+#   S="-f lavfi -i testsrc2=size=48x32:rate=25:duration=0.32"
+#   F="ffmpeg -v error -y -bitexact"
+#   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:b-pyramid=none:ref=3:weightp=2:direct=temporal:partitions=all:8x8dct=0:cabac=0:no-scenecut=1 -f h264 inter-cavlc.264
+#   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=3:b-pyramid=normal:ref=3:weightb=1:direct=spatial:partitions=all:no-scenecut=1 -f h264 inter-cabac.264
+66fc6ed8a14ec62c8e43948be44e5c8c4e04d02fb2bdeba99f2bd4d959a5e0d0  inter-cabac.264
+2e17cfee6226518a6eff058addfa8937e204cc2eb67bca6dc413d62d736c63e7  inter-cavlc.264

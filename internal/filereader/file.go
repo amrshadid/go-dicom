@@ -52,6 +52,16 @@ type File struct {
 	// Warnings, in words; this is for a program to act on.
 	Truncated bool
 
+	// EndsInsideAnElement reports that the data set ended inside an
+	// element: one dropped, or encapsulated Pixel Data without its
+	// delimiter, whose whole fragments are kept. A sequence left open at
+	// the end, whose items are whole, is Truncated and not this. It is set
+	// where the warning saying so is made, so no reader of it depends on
+	// the warning's words. Package filereader keeps it unexported and
+	// answers EndsInsideAnElementOf, for dscodec, which refuses such a data
+	// set in a message.
+	EndsInsideAnElement bool
+
 	// Overrun reports that an element ran past the end of the item holding
 	// it, or an item past the end of its sequence, once read or as
 	// declared (an item claiming more than its sequence has left is read
@@ -110,3 +120,8 @@ func ParseSpecificCharacterSet(value string) []string {
 
 	return result
 }
+
+// EndsInsideAnElementOf reports File.EndsInsideAnElement of a
+// filereader.DICOMFile, which holds it unexported so the public API does
+// not grow. Package filereader sets it.
+var EndsInsideAnElementOf func(df any) bool

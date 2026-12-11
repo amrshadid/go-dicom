@@ -107,22 +107,25 @@ func compareMD5s(t *testing.T, got, want []string) int {
 	return compared
 }
 
-// TestDecodeTestdata: the intra frames of the H.264 test streams decode to
-// what ffmpeg decodes, and the others are told as inter frames.
+// TestDecodeTestdata: every frame of the H.264 test streams, I, P and B,
+// decodes to what ffmpeg decodes.
 func TestDecodeTestdata(t *testing.T) {
-	for _, name := range []string{"avc.264", "avc.ts", "avc.mp4"} {
+	for _, name := range []string{"avc.264", "avc.ts", "avc.mp4", "inter-cavlc.264", "inter-cabac.264"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "testdata", "video", name)
+			if strings.HasPrefix(name, "inter-") {
+				path = filepath.Join("testdata", name)
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := decodeMD5s(t, data)
-			if len(got) != 6 || got[0] == "" {
+			if len(got) < 6 || got[0] == "" {
 				t.Fatalf("%d frames, the first %q", len(got), got[0])
 			}
-			if n := compareMD5s(t, got, ffmpegMD5s(t, path)); n == 0 {
-				t.Fatal("no frame compared")
+			if n := compareMD5s(t, got, ffmpegMD5s(t, path)); n != len(got) {
+				t.Fatalf("%d of %d frames decoded", n, len(got))
 			}
 		})
 	}

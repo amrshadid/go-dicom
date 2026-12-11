@@ -14,8 +14,8 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/multiframe"
-	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -238,7 +238,7 @@ func requestView(ctx context.Context, agreed bool, identifier *dataset.Dataset) 
 	}
 	view, err := multiframe.ParseView(value)
 	if err != nil {
-		return multiframe.DefaultView, &network.StatusError{Status: network.StatusQRIdentifierNotMatch, Comment: err.Error()}
+		return multiframe.DefaultView, &service.StatusError{Status: service.StatusQRIdentifierNotMatch, Comment: err.Error()}
 	}
 	return view, nil
 }
@@ -301,7 +301,7 @@ func (s *Store) population(ctx context.Context, view multiframe.View, identifier
 	if limits.Instances >= 0 && toRead > limits.Instances {
 		logf(ctx, slog.LevelWarn, "dcmstore: a request in the %s view would read %d instances, more than the %d allowed; refused",
 			view, toRead, limits.Instances)
-		return nil, &network.StatusError{Status: refused, Comment: viewRefusal}
+		return nil, &service.StatusError{Status: refused, Comment: viewRefusal}
 	}
 
 	out := &storeView{made: map[string]*madeInstance{}, limit: limits.CacheBytes}
@@ -322,7 +322,7 @@ func (s *Store) population(ctx context.Context, view multiframe.View, identifier
 				if errors.Is(err, errViewBudget) {
 					logf(ctx, slog.LevelWarn, "dcmstore: a request in the %s view would read more than %d bytes of headers; refused",
 						view, limits.CacheBytes)
-					return nil, &network.StatusError{Status: refused, Comment: viewRefusal}
+					return nil, &service.StatusError{Status: refused, Comment: viewRefusal}
 				}
 				return nil, err
 			}

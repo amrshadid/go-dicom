@@ -64,6 +64,9 @@ type SCP struct {
 	// stopServing cancels the context ListenAndServe or Serve serves with,
 	// for Shutdown at its bound. Nil when the SCP is not serving that way.
 	stopServing context.CancelFunc
+	// acceptLoopDone is closed when the accept loop of ListenAndServe or
+	// Serve has returned, after which it adds no connection to wg.
+	acceptLoopDone chan struct{}
 }
 
 // log is where this SCP's lines go: SCPConfig.Logger, or s.log().
@@ -218,25 +221,36 @@ func (s *SCP) Serve(ctx context.Context, l net.Listener) error {
 // nil; a cancel of ctx returns its error.
 func (s *SCP) serveOwn(ctx context.Context, ln *Listener) error {
 	serveCtx, cancel := context.WithCancel(ctx)
+	loopDone := make(chan struct{})
 	s.mu.Lock()
 	s.listener = ln
 	s.running = true
 	s.stopServing = cancel
+	s.acceptLoopDone = loopDone
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		s.running = false
 		s.stopServing = nil
+		s.acceptLoopDone = nil
 		s.mu.Unlock()
 		ln.Close()
 		s.wg.Wait()
 		cancel()
 	}()
 
-	// Shutdown closes the listener before it cancels serveCtx, so a stop by
-	// Shutdown ends serve with nil, as Close does.
-	return s.serve(serveCtx, ln, s.log(), nil)
+	err := s.serve(serveCtx, ln, s.log(), nil)
+	close(loopDone)
+	// serveCtx ended while ctx did not: only Shutdown cancels it, so this is
+	// the stop that was asked for, and ends with nil as a stop by Close does.
+	// Shutdown waits for this loop before it cancels when the drain ends in
+	// time, but at its bound it cancels at once, and the loop may then see
+	// the canceled context before the closed listener.
+	if err != nil && serveCtx.Err() != nil && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // wrapListener makes the accept loop's listener of one the caller made: wrapped

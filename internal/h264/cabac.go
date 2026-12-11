@@ -24,10 +24,15 @@ func (c *cabac) start() error {
 
 var errCABACInit = errors.New("h264: the arithmetic decoder starts with codIOffset 510 or 511")
 
-// initContexts sets every context variable from the I slice table for
-// SliceQPY qp (9.3.1.1).
-func (c *cabac) initContexts(qp int) {
-	for i, mn := range cabacInitI {
+// initContexts sets every context variable for SliceQPY qp (9.3.1.1),
+// from the I slice table or, for a P or B slice, from the table of
+// cabac_init_idc idc.
+func (c *cabac) initContexts(sliceType, idc, qp int) {
+	table := &cabacInitI
+	if sliceType != sliceI {
+		table = &cabacInitPB[idc]
+	}
+	for i, mn := range table {
 		c.state[i] = ac.State(int(mn[0]), int(mn[1]), qp)
 	}
 }

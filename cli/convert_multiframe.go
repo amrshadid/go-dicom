@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/multiframe"
 )
@@ -77,6 +78,9 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 	// How each source was encoded, by SOP Instance UID, so that a result is
 	// written in the character set (and the syntax) of what it was made from.
 	encodings := map[string]dataset.SourceEncoding{}
+	// The file each source was read from, by SOP Instance UID, whose meta a
+	// result made from it carries (filewriter.MetaForDataset).
+	files := map[string]*filereader.DICOMFile{}
 	for _, p := range paths {
 		df, ds, err := readForRewrite("convert-multiframe", p)
 		if err != nil {
@@ -92,6 +96,7 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 		if haveEncoding {
 			encodings[ds.TextOrEmpty(sopInstanceUIDTag)] = enc
 		}
+		files[ds.TextOrEmpty(sopInstanceUIDTag)] = df
 		set = append(set, ds)
 	}
 	res, err := multiframe.ApplyView(set, view, multiframe.Options{})
@@ -121,11 +126,10 @@ func (c *ConvertMultiframeCommand) Execute(args []string) error {
 		if !results[u] {
 			continue
 		}
-		meta := &filewriter.FileMetaInfo{
-			MediaStorageSOPClassUID:    ds.TextOrEmpty(sopClassUIDTag),
-			MediaStorageSOPInstanceUID: u,
-			TransferSyntaxUID:          explicitVRLittleEndian,
-		}
+		// The first source's meta, its AE titles and Private Information
+		// among it, naming the new instance; the preamble was that file's.
+		meta := filewriter.MetaForDataset(files[from[u]], ds)
+		meta.TransferSyntaxUID, meta.Preamble = explicitVRLittleEndian, nil
 		// Written as its source was: its Specific Character Set declared as
 		// the source declared it, and text unchanged since it was read as the
 		// bytes read, so that a Latin-1 series stays Latin-1 instead of

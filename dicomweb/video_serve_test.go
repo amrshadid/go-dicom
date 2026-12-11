@@ -123,29 +123,23 @@ func TestVideoIsServedWhole(t *testing.T) {
 	}
 }
 
-// TestVideoFramesRefused: a request for an inter frame of an H.264
-// video, which is not decoded here, uncompressed (the default or named) is
-// 406, and the refusal names the frame and the nearest that decode; its intra
-// frame is sent. Every frame of an H.265 video is decoded and sent. A video
-// asked for in another video type is 406.
+// TestVideoFramesRefused: a request for a frame of a video the decoder
+// leaves undecoded, uncompressed (the default or named), is 406, and the
+// refusal names the frame and the nearest that decode; its intra frame is
+// sent. A video asked for in another video type is 406.
 func TestVideoFramesRefused(t *testing.T) {
-	avc, avcInstance, _ := videoHeld(t, "avc.ts", testvideo.MPEG4HP41, 1)
+	testvideo.RefuseInterFrames(t, testvideo.HEVCMP51)
 	backend, instance, _ := videoHeld(t, "hevc.ts", testvideo.HEVCMP51, 1)
 	for _, accept := range []string{
 		"",
 		`multipart/related; type="application/octet-stream"`,
 	} {
-		response, body := get(t, avc, avcInstance+"/frames/2", "Accept", accept)
+		response, body := get(t, backend, instance+"/frames/2", "Accept", accept)
 		if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, "frames 1 and 4, the nearest to it") {
-			t.Errorf("H.264 frame 2 %q: %d %s", accept, response.StatusCode, body)
+			t.Errorf("frame 2 %q: %d %s", accept, response.StatusCode, body)
 		}
-		for _, frame := range []string{"1", "2"} {
-			if response, body := get(t, backend, instance+"/frames/"+frame, "Accept", accept); response.StatusCode != http.StatusOK {
-				t.Errorf("H.265 frame %s %q: %d %s", frame, accept, response.StatusCode, body)
-			}
-		}
-		if response, body := get(t, avc, avcInstance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusOK {
-			t.Errorf("H.264 frame 1 %q: %d %s", accept, response.StatusCode, body)
+		if response, body := get(t, backend, instance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusOK {
+			t.Errorf("frame 1 %q: %d %s", accept, response.StatusCode, body)
 		}
 	}
 	for _, accept := range []string{
@@ -158,12 +152,13 @@ func TestVideoFramesRefused(t *testing.T) {
 	}
 	// An H.264 video asked for in another video type is refused; the
 	// fragmentable variant of its syntax names the same stream.
-	response, body := get(t, avc, avcInstance+"/frames/1", "Accept",
+	backend, instance, _ = videoHeld(t, "avc.ts", testvideo.MPEG4HP41, 1)
+	response, body := get(t, backend, instance+"/frames/1", "Accept",
 		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.107`)
 	if response.StatusCode != http.StatusNotAcceptable {
 		t.Errorf("H.265 asked of H.264: %d %s", response.StatusCode, body)
 	}
-	response, body = get(t, avc, avcInstance+"/frames/1", "Accept",
+	response, body = get(t, backend, instance+"/frames/1", "Accept",
 		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.102.1`)
 	if response.StatusCode != http.StatusOK {
 		t.Errorf("the fragmentable variant: %d %s", response.StatusCode, body)

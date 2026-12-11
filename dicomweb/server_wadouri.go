@@ -508,7 +508,9 @@ func anonymizedInstance(file io.Reader, stored string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	return encodeFileIn(ds, stored)
+	// No file to carry the meta of: a de-identified instance does not say
+	// where it came from (filewriter.FileMetaInfo.StripOrigin).
+	return encodeFileIn(nil, ds, stored)
 }
 
 // uriCategory is the Resource Category of an instance (PS3.18 Table

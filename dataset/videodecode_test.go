@@ -193,7 +193,8 @@ func TestDecodeVideoMonochrome(t *testing.T) {
 }
 
 // TestDecodeVideoRefusals: a data set that does not describe its stream
-// is refused, and so is a syntax with no decoder, as ErrUndecodedSyntax.
+// is refused, and so is a video with a frame the decoder leaves undecoded,
+// as ErrUndecodedSyntax.
 func TestDecodeVideoRefusals(t *testing.T) {
 	ds := mpeg2Instance(t, "mpeg2.ts")
 	setIS(t, ds, tag.New(0x0028, 0x0008), "7")
@@ -210,10 +211,11 @@ func TestDecodeVideoRefusals(t *testing.T) {
 	if _, err := ds.DecodedPixelData(); err == nil || !strings.Contains(err.Error(), "64x48") {
 		t.Errorf("32 rows said, 48 held: %v", err)
 	}
-	avc := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
-	if _, err := avc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) ||
+	hevc := testvideo.Instance(t, "1.2.3.5", testvideo.HEVCMP51, testvideo.Stream(t, "hevc.ts"), 1)
+	testvideo.RefuseInterFrames(t, testvideo.HEVCMP51)
+	if _, err := hevc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) ||
 		!errors.Is(err, video.ErrInterFrame) {
-		t.Errorf("H.264 with inter frames: %v", err)
+		t.Errorf("a video with frames the decoder leaves undecoded: %v", err)
 	}
 	if err := dataset.NewDataset().DecodeVideo(nil, 0, nil); !errors.Is(err, dataset.ErrNotVideo) {
 		t.Errorf("no video: %v", err)
@@ -297,13 +299,15 @@ func TestDecodeVideoHEVCMain10(t *testing.T) {
 	}
 }
 
-// TestDecodeVideoHEVCInterFrames: every frame of an H.265 video, the
+// TestDecodeVideoInterFrames: every frame of an H.264 or H.265 video, the
 // intra ones and the P and B frames predicted from them, decodes, one at a
-// time and all in order, to what ffmpeg decodes.
-func TestDecodeVideoHEVCInterFrames(t *testing.T) {
-	for _, name := range []string{"hevc.ts", "hevc.mp4", "hevc.265"} {
+// time out of order and all in order, to what ffmpeg decodes.
+func TestDecodeVideoInterFrames(t *testing.T) {
+	for name, syntax := range map[string]string{"avc.ts": testvideo.MPEG4HP41, "avc.mp4": testvideo.MPEG4HP41,
+		"avc.264": testvideo.MPEG4HP41, "hevc.ts": testvideo.HEVCMP51, "hevc.mp4": testvideo.HEVCMP51,
+		"hevc.265": testvideo.HEVCMP51} {
 		t.Run(name, func(t *testing.T) {
-			ds := testvideo.Instance(t, "1.2.3.5", testvideo.HEVCMP51, testvideo.Stream(t, name), 1)
+			ds := testvideo.Instance(t, "1.2.3.5", syntax, testvideo.Stream(t, name), 1)
 			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -331,53 +335,6 @@ func TestDecodeVideoHEVCInterFrames(t *testing.T) {
 				return nil
 			})
 			if err != nil || n != 6 {
-				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
-			}
-		})
-	}
-}
-
-// TestDecodeVideoInterFrames: the intra frames of an H.264 video decode,
-// one at a time, to what ffmpeg decodes; each inter frame is refused with
-// an error that names it and the frames around it that decode, and the
-// frames after it still read.
-func TestDecodeVideoInterFrames(t *testing.T) {
-	for name, syntax := range map[string]string{"avc.ts": testvideo.MPEG4HP41, "avc.mp4": testvideo.MPEG4HP41,
-		"avc.264": testvideo.MPEG4HP41} {
-		t.Run(name, func(t *testing.T) {
-			ds := testvideo.Instance(t, "1.2.3.5", syntax, testvideo.Stream(t, name), 1)
-			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = frames.Close() }()
-			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
-			// IBPIBP in output order: frames 0 and 3 are intra.
-			inter := map[int][3]int{1: {'B', 0, 3}, 2: {'P', 0, 3}, 4: {'B', 3, -1}, 5: {'P', 3, -1}}
-			for i := 0; i < 6; i++ {
-				got, err := frames.ReadFrame(i)
-				w, isInter := inter[i]
-				if !isInter {
-					if err != nil {
-						t.Fatalf("frame %d: %v", i, err)
-					}
-					if d := maxLevelDiff(got, want[i]); d > 1 {
-						t.Errorf("frame %d differs from ffmpeg's by %d levels", i, d)
-					}
-					continue
-				}
-				var e *video.InterFrameError
-				if !errors.Is(err, video.ErrInterFrame) || !errors.Is(err, dataset.ErrUndecodedSyntax) ||
-					!errors.As(err, &e) {
-					t.Fatalf("frame %d: %v", i, err)
-				}
-				if e.Frame != i || int(e.Type) != w[0] || e.Previous != w[1] || e.Next != w[2] {
-					t.Errorf("frame %d: %+v, want type %c between %d and %d", i, *e, w[0], w[1], w[2])
-				}
-			}
-			n := 0
-			err = ds.DecodeVideo(nil, 0, func(int, []byte) error { n++; return nil })
-			if !errors.Is(err, video.ErrInterFrame) || n != 1 {
 				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
 			}
 		})

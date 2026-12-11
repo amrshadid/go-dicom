@@ -13,11 +13,12 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Worklist is the origin server of the Worklist Service, UPS-RS (PS3.18 11),
-// over a network.UPSService: the same rules, store and subscriptions a UPS
+// over a service.UPSService: the same rules, store and subscriptions a UPS
 // SCP serves over DIMSE, answered over HTTP. Mount it on a Server with
 // WithWorklist, which then answers
 //
@@ -36,16 +37,16 @@ import (
 // related; type="application/dicom+xml" (Table 11.1.3-1), and sends each
 // subscriber's events over its WebSocket as DICOM JSON text (8.10.5).
 //
-// A Worklist is also the network.UPSChannelNotifier of the service: set the
+// A Worklist is also the service.UPSChannelNotifier of the service: set the
 // service's Notifier to it, or, when the same service serves DIMSE too, to
-// network.UPSNotifiers{worklist, scp}, so that an AE with an open
+// service.UPSNotifiers{worklist, scp}, so that an AE with an open
 // notification connection hears over it and any other by N-EVENT-REPORT.
 //
 // It authenticates no one, as Server does not: the handler it is mounted
 // behind does, the WebSocket upgrade included. Origin is checked against
 // WorklistOptions.OriginAllowed, against cross-site WebSocket hijacking.
 type Worklist struct {
-	svc  *network.UPSService
+	svc  *service.UPSService
 	opts WorklistOptions
 	// alone is the Server ServeHTTP answers through, with no archive.
 	alone *Server
@@ -113,7 +114,7 @@ const (
 )
 
 // NewWorklist returns the Worklist Service over svc.
-func NewWorklist(svc *network.UPSService, opts WorklistOptions) *Worklist {
+func NewWorklist(svc *service.UPSService, opts WorklistOptions) *Worklist {
 	if opts.MaxConnectionsPerAE <= 0 {
 		opts.MaxConnectionsPerAE = DefaultMaxConnectionsPerAE
 	}
@@ -161,8 +162,8 @@ var (
 // The well-known UIDs of the Worklist and Filtered Worklist (PS3.18 Table
 // 11.1.1-1).
 const (
-	worklistUID         = network.UPSGlobalSubscriptionInstanceUID
-	filteredWorklistUID = network.UPSFilteredGlobalSubscriptionInstanceUID
+	worklistUID         = service.UPSGlobalSubscriptionInstanceUID
+	filteredWorklistUID = service.UPSFilteredGlobalSubscriptionInstanceUID
 )
 
 // isWorklistPath reports whether a path is the Worklist Service's.
@@ -273,7 +274,7 @@ func (wl *Worklist) outcome(s *Server, w http.ResponseWriter, r *http.Request, t
 	status uint16, err error) (int, bool) {
 	comment := ""
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if !errors.As(err, &failed) {
 			s.fail(w, r, err)
 			return 0, false
@@ -322,7 +323,7 @@ func (wl *Worklist) requesterContext(r *http.Request) (context.Context, *request
 	if !ok {
 		return nil, refuse(http.StatusBadRequest, "requester=%q is not an AE title", aet)
 	}
-	return network.WithRequestingAE(r.Context(), clean), nil
+	return service.WithRequestingAE(r.Context(), clean), nil
 }
 
 // bareUID is the UID a query string gives with no name, as Create's
@@ -463,7 +464,7 @@ func (wl *Worklist) changeState(s *Server, w http.ResponseWriter, r *http.Reques
 		s.fail(w, r, refuse(http.StatusBadRequest, "the payload has no Procedure Step State (PS3.18 11.7.1.4)"))
 		return
 	}
-	status, err := wl.svc.ChangeState(ctx, uid, transaction, network.UPSState(state))
+	status, err := wl.svc.ChangeState(ctx, uid, transaction, service.UPSState(state))
 	if code, ok := wl.outcome(s, w, r, transactionChangeState, status, err); ok {
 		w.WriteHeader(code)
 	}
@@ -508,7 +509,7 @@ func (wl *Worklist) search(s *Server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch wl.svc.Store.(type) {
-	case network.UPSMatcher, network.UPSQueryStore:
+	case service.UPSMatcher, service.UPSQueryStore:
 	default:
 		s.fail(w, r, refuse(http.StatusNotImplemented, "this worklist cannot be searched"))
 		return
@@ -519,11 +520,11 @@ func (wl *Worklist) search(s *Server, w http.ResponseWriter, r *http.Request) {
 		matches = append(matches, found)
 		return true
 	})
-	if r.Context().Err() != nil || status == network.StatusCancel {
+	if r.Context().Err() != nil || status == service.StatusCancel {
 		return
 	}
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if errors.As(err, &failed) {
 			s.fail(w, r, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
 			return
@@ -559,7 +560,7 @@ func (wl *Worklist) searchResult(ctx context.Context, match *dataset.Dataset) (*
 		if err != nil {
 			return nil, err
 		}
-		if status == network.StatusSuccess && held != nil {
+		if status == service.StatusSuccess && held != nil {
 			result = held.Clone()
 		}
 	}
@@ -656,7 +657,7 @@ func notificationURL(r *http.Request, aet string) string {
 // holds reports whether aet holds a subscription to uid, or to either
 // Worklist when uid is empty, and true when the store cannot say.
 func (wl *Worklist) holds(ctx context.Context, aet, uid string) (bool, error) {
-	lookup, ok := wl.svc.Subscriptions.(network.UPSSubscriptionLookup)
+	lookup, ok := wl.svc.Subscriptions.(service.UPSSubscriptionLookup)
 	if !ok {
 		return true, nil
 	}
@@ -713,7 +714,7 @@ func (wl *Worklist) suspend(s *Server, w http.ResponseWriter, r *http.Request, a
 // shall be the UID of the UPS Push SOP Class". The example's UPS Event class
 // is not followed, nor its VRs (US for Input Readiness State, LT for
 // Procedure Step State, where PS3.6 gives CS).
-func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
+func eventDataSet(event *service.UPSEvent, messageID uint16) *dataset.Dataset {
 	ds := dataset.NewDataset()
 	if event.Attributes != nil {
 		ds = event.Attributes.Clone()
@@ -722,7 +723,7 @@ func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
 		ds.Remove(t)
 		_ = ds.Add(dataelem.NewDataElement(t, vr, value))
 	}
-	set(tagAffectedSOPClassUID, dataelem.UI, network.UnifiedProcedureStepPushUID)
+	set(tagAffectedSOPClassUID, dataelem.UI, service.UnifiedProcedureStepPushUID)
 	set(tagMessageID, dataelem.US, messageID)
 	set(tagAffectedSOPInstanceUID, dataelem.UI, event.SOPInstanceUID)
 	set(tagEventTypeID, dataelem.US, event.EventTypeID)

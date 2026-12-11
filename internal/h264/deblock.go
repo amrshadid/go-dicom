@@ -1,8 +1,9 @@
 package h264
 
-// The deblocking filter of H.264 8.7, for pictures of intra macroblocks
-// only: every edge has bS 3 or 4 (8.7.2.1), so the filter depends on the
-// macroblocks and the edges alone, not on coefficients or motion.
+// The deblocking filter of H.264 8.7. An edge of an intra macroblock has
+// bS 3 or 4 (8.7.2.1) by the macroblocks and the edge alone; between inter
+// blocks bS depends on their coefficients and motion, for each four
+// samples of the edge.
 
 func abs(v int32) int32 {
 	if v < 0 {
@@ -131,13 +132,18 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 	}
 	qy, qcb, qcr := p.mbQP(addr, sp)
 	off, pitch := p.lumaPos(addr)
+	var bS [16]int
 	for k := 0; k < 16; k++ {
-		n, _, _, _ := p.locate(addr, -1, k, 16)
-		if !p.filters(addr, n, sp) {
+		n, xW, yW, _ := p.locate(addr, -1, k, 16)
+		bS[k] = 4
+		if !p.mbs[n].isIntra() && !p.mbs[addr].isIntra() {
+			bS[k] = p.interStrength(n, b4Of(xW, yW), addr, b4Of(0, k))
+		}
+		if bS[k] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
 		py, _, _ := p.mbQP(n, sp)
-		filterEdge(p.y, off+k*pitch, 1, pitch, 1, 4, (py+qy+1)>>1, sp, false)
+		filterEdge(p.y, off+k*pitch, 1, pitch, 1, bS[k], (py+qy+1)>>1, sp, false)
 	}
 	if !p.chroma {
 		return
@@ -145,17 +151,17 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 	off, pitch = p.chromaPos(addr)
 	for k := 0; k < 8; k++ {
 		n, _, _, _ := p.locate(addr, -1, k, 8)
-		if !p.filters(addr, n, sp) {
+		if bS[2*k] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
 		_, pcb, pcr := p.mbQP(n, sp)
-		filterEdge(p.cb, off+k*pitch, 1, pitch, 1, 4, (pcb+qcb+1)>>1, sp, true)
-		filterEdge(p.cr, off+k*pitch, 1, pitch, 1, 4, (pcr+qcr+1)>>1, sp, true)
+		filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[2*k], (pcb+qcb+1)>>1, sp, true)
+		filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[2*k], (pcr+qcr+1)>>1, sp, true)
 	}
 }
 
 // deblockInside filters the edges inside a macroblock, vertical or
-// horizontal, all with bS 3.
+// horizontal: all with bS 3 in an intra macroblock.
 func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal bool) {
 	qy, qcb, qcr := p.mbQP(addr, sp)
 	off, pitch := p.lumaPos(addr)
@@ -163,11 +169,27 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	if horizontal {
 		across, along = pitch, 1
 	}
+	// bS of each four samples of the edges 4, 8 and 12.
+	var bS [3][4]int
 	for e := 4; e < 16; e += 4 {
+		for k := 0; k < 4; k++ {
+			bS[e/4-1][k] = 3
+			if !m.isIntra() {
+				bp, bq := b4Of(e-1, 4*k), b4Of(e, 4*k)
+				if horizontal {
+					bp, bq = b4Of(4*k, e-1), b4Of(4*k, e)
+				}
+				bS[e/4-1][k] = p.interStrength(addr, bp, addr, bq)
+			}
+		}
 		if m.t8x8 && e != 8 {
 			continue
 		}
-		filterEdge(p.y, off+e*across, across, along, 16, 3, qy, sp, false)
+		for k := 0; k < 4; k++ {
+			if bS[e/4-1][k] > 0 {
+				filterEdge(p.y, off+e*across+4*k*along, across, along, 4, bS[e/4-1][k], qy, sp, false)
+			}
+		}
 	}
 	if !p.chroma {
 		return
@@ -177,8 +199,79 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	if horizontal {
 		across, along = pitch, 1
 	}
-	filterEdge(p.cb, off+4*across, across, along, 8, 3, qcb, sp, true)
-	filterEdge(p.cr, off+4*across, across, along, 8, 3, qcr, sp, true)
+	for k := 0; k < 4; k++ {
+		if b := bS[1][k]; b > 0 {
+			filterEdge(p.cb, off+4*across+2*k*along, across, along, 2, b, qcb, sp, true)
+			filterEdge(p.cr, off+4*across+2*k*along, across, along, 2, b, qcr, sp, true)
+		}
+	}
+}
+
+// interStrength is bS of the edge between 4x4 block bp of macroblock np
+// and 4x4 block bq of macroblock nq, both inter coded, in a frame
+// (8.7.2.1): 2 when either block has coefficients, 1 when they predict
+// from different pictures or by vectors 4 quarter samples apart or more,
+// 0 otherwise.
+func (p *picture) interStrength(np, bp, nq, bq int) int {
+	mp, mq := &p.mbs[np], &p.mbs[nq]
+	if coefficients(mp, bp) || coefficients(mq, bq) {
+		return 2
+	}
+	if p.motionDiffers(mp, bp, mq, bq) {
+		return 1
+	}
+	return 0
+}
+
+// coefficients reports whether the luma transform block holding 4x4 block
+// b4 of m has nonzero coefficients: the 8x8 block when m uses the 8x8
+// transform.
+func coefficients(m *mbInfo, b4 int) bool {
+	k := blkIdx(b4&3*4, b4>>2*4)
+	if m.t8x8 {
+		k &^= 3
+		return m.nz[k]|m.nz[k+1]|m.nz[k+2]|m.nz[k+3] != 0
+	}
+	return m.nz[k] != 0
+}
+
+// motionDiffers is the motion condition of bS 1 (8.7.2.1): the blocks use
+// different reference pictures or numbers of vectors, or vectors for the
+// same picture that differ by 4 quarter samples or more in either
+// component.
+func (p *picture) motionDiffers(mp *mbInfo, bp int, mq *mbInfo, bq int) bool {
+	rp0, rp1 := p.refKey(mp, bp, 0), p.refKey(mp, bp, 1)
+	rq0, rq1 := p.refKey(mq, bq, 0), p.refKey(mq, bq, 1)
+	mp0, mp1, mq0, mq1 := mp.mv[0][bp], mp.mv[1][bp], mq.mv[0][bq], mq.mv[1][bq]
+	far := func(a, b refpicMV) bool {
+		return abs32(int32(a.X)-int32(b.X)) >= 4 || abs32(int32(a.Y)-int32(b.Y)) >= 4
+	}
+	switch {
+	case rp0 != rp1 && rp0 == rq0 && rp1 == rq1:
+		return far(mp0, mq0) || far(mp1, mq1)
+	case rp0 != rp1 && rp0 == rq1 && rp1 == rq0:
+		return far(mp0, mq1) || far(mp1, mq0)
+	case rp0 != rp1:
+		return true
+	case rq0 != rq1 || rp0 != rq0:
+		return true
+	}
+	// Both blocks predict twice from the same picture.
+	return (far(mp0, mq0) || far(mp1, mq1)) && (far(mp0, mq1) || far(mp1, mq0))
+}
+
+// refKey identifies the picture 4x4 block b4 of m predicts from in list x,
+// -1 for none.
+func (p *picture) refKey(m *mbInfo, b4, x int) int64 {
+	r := int(m.refIdx[x][b4>>3<<1|b4&3>>1])
+	if r < 0 {
+		return -1
+	}
+	lists := p.slices[m.slice-1].lists[x]
+	if r >= len(lists) || lists[r].pic == nil {
+		return -2
+	}
+	return lists[r].serial<<2 | int64(lists[r].parity)
 }
 
 // deblockTop filters the top macroblock edge.
@@ -242,10 +335,19 @@ func (p *picture) deblockTop(addr int, m *mbInfo, sp *sliceParams) {
 			continue
 		}
 		py, pcb, pcr := p.mbQP(ps.n, sp)
-		filterEdge(p.y, off+ps.parity*lineY, ps.step*lineY, 1, 16, bS, (py+qy+1)>>1, sp, false)
-		if p.chroma {
-			filterEdge(p.cb, coff+ps.parity*lineC, ps.step*lineC, 1, 8, bS, (pcb+qcb+1)>>1, sp, true)
-			filterEdge(p.cr, coff+ps.parity*lineC, ps.step*lineC, 1, 8, bS, (pcr+qcr+1)>>1, sp, true)
+		for k := 0; k < 4; k++ {
+			b := bS
+			if !m.isIntra() && !p.mbs[ps.n].isIntra() {
+				b = p.interStrength(ps.n, b4Of(4*k, 15), addr, b4Of(4*k, 0))
+			}
+			if b == 0 {
+				continue
+			}
+			filterEdge(p.y, off+ps.parity*lineY+4*k, ps.step*lineY, 1, 4, b, (py+qy+1)>>1, sp, false)
+			if p.chroma {
+				filterEdge(p.cb, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcb+qcb+1)>>1, sp, true)
+				filterEdge(p.cr, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcr+qcr+1)>>1, sp, true)
+			}
 		}
 	}
 }
