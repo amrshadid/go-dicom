@@ -434,7 +434,12 @@ func writeElement(buf *bytes.Buffer, enc Encoding, t tag.Tag, vr dataelem.VR, da
 		return err
 	}
 
-	if !enc.ExplicitVR {
+	// Group FFFE holds the item and delimitation tags, which have a 4-byte
+	// length and no VR in every transfer syntax (PS3.5 7.5), and
+	// readElementHeader reads any tag of the group so. An element of that
+	// group a peer sent, written with a VR, read back as a length of "UN\0\0".
+	// filewriter's writeHeader does the same.
+	if !enc.ExplicitVR || t.Group() == 0xFFFE {
 		if err := binary.Write(buf, order, uint32(len(data))); err != nil {
 			return err
 		}

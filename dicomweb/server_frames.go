@@ -353,12 +353,12 @@ func chooseForm(wants []frameWant, stored string) (FrameForm, bool) {
 func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	numbers, refused := frameList(target.frames)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	file, err := s.openInstance(r, target)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -370,14 +370,14 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 		return
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	for _, n := range numbers {
 		// A frame the image does not have is a resource that does not
 		// exist (PS3.18 10.4.3, Table 10.4.3-1).
 		if n > source.count() {
-			s.fail(w, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
+			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
 			return
 		}
 	}
@@ -404,7 +404,7 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	wants, accept := frameWantsOf(r)
 	form, encode, err := pickForm(wants, accept, source.syntax, source.lossy())
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	media, decode := form.Media, form.Decode
@@ -422,7 +422,7 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	}
 	first, err := frame(numbers[0])
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dcmstore"
 	"github.com/amrshadid/go-dicom/dicomweb"
 	"github.com/amrshadid/go-dicom/network"
@@ -102,9 +103,16 @@ func (f *webServeFlags) resolve() (address, token string, err error) {
 // to report. It answers Storage Commitment (PS3.18 13) from the store, as
 // the DIMSE side answers N-ACTION, with the defaults of
 // dicomweb.CommitmentOptions.
+//
+// What a client is not told, the cause of a 500 or why the store did not
+// keep an instance, goes to the command's logger (standard error, errors
+// and above unless GODICOM_LOG says otherwise), where the DIMSE side's
+// failures go too: the line report prints says only that the request
+// failed.
 func webHandler(store *dcmstore.Store, token string, report func(line string)) http.Handler {
 	commitments := dicomweb.NewCommitments(dcmstore.NewHandler(store), dicomweb.CommitmentOptions{})
-	server := dicomweb.NewServer(store, dicomweb.WithCommitments(commitments))
+	server := dicomweb.NewServer(store, dicomweb.WithCommitments(commitments),
+		dicomweb.WithLogger(config.GetLogger()))
 	return guardedWeb(server, server.WADOURI(), token, report)
 }
 

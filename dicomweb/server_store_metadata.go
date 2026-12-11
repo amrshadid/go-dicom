@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	raster "image"
 	"image/color"
@@ -11,6 +12,7 @@ import (
 	"image/gif"
 	"image/png"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -71,10 +73,16 @@ func metadataStore(kind string) bool {
 }
 
 // bulkPart is a part of bulk data, held until the request has been read.
+// tooLarge is a part larger than the part bound, of which nothing is held.
 type bulkPart struct {
 	media, syntax string
 	data          []byte
+	tooLarge      bool
 }
+
+// errBulkTooLarge is an instance whose bulk data was larger than the part
+// bound.
+var errBulkTooLarge = errors.New("a part of the bulk data is larger than the server holds")
 
 // storeMetadata reads a request of metadata and bulk data and keeps each
 // instance it describes. A part of application/dicom is kept as a Part 10
@@ -111,9 +119,29 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 			}
 			continue
 		}
-		data, err := io.ReadAll(part)
+		data, over, err := s.readPart(part)
 		if err != nil {
 			return nil, 0, err
+		}
+		if over {
+			data = nil
+		}
+		switch {
+		case over && (media == mediaDICOMJSON || media == mediaDICOMXML):
+			// Metadata larger than the bound names no instance that can
+			// be listed.
+			s.log(r, slog.LevelWarn, "dicomweb: metadata larger than the part bound was not read",
+				"bound", s.partBound())
+			unreadable++
+			continue
+		case over:
+			if location := part.Header.Get("Content-Location"); location != "" {
+				key := bulkLocation(r, location)
+				bulk[key] = append(bulk[key], bulkPart{media: media, tooLarge: true})
+			} else {
+				unreadable++
+			}
+			continue
 		}
 		switch media {
 		case mediaDICOMJSON:
@@ -204,10 +232,15 @@ func (s *Server) storeDescribed(r *http.Request, target storeTarget, ds *dataset
 	switch {
 	case target.refuses(outcome):
 		outcome.reason = reasonDoesNotMatch
-	case assembleInstance(r, ds, bulk) != nil:
-		outcome.reason = reasonCannotUnderstand
-	case s.backend.Put(r.Context(), ds) != nil:
-		outcome.reason = reasonProcessingFailure
+	default:
+		if err := assembleInstance(r, ds, bulk); err != nil {
+			outcome.reason = reasonCannotUnderstand
+			if errors.Is(err, errBulkTooLarge) {
+				outcome.reason = reasonOutOfResources
+			}
+		} else if err := s.backend.Put(r.Context(), ds); err != nil {
+			s.notKept(r, &outcome, err)
+		}
 	}
 	return outcome, true
 }
@@ -224,6 +257,11 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 		parts := bulk[bulkLocation(r, ref.uri)]
 		if len(parts) == 0 {
 			return fmt.Errorf("no part holds %s", ref.uri)
+		}
+		for _, part := range parts {
+			if part.tooLarge {
+				return fmt.Errorf("%s: %w", ref.uri, errBulkTooLarge)
+			}
 		}
 		top := len(ref.path) == 1
 		if top && ref.path[0].tag == tagPixelData && parts[0].media != mediaOctetStream {

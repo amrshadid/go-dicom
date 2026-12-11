@@ -300,7 +300,7 @@ func TestBulkDataHookIsGivenThePathOfANestedValue(t *testing.T) {
 // What the package promises, that a program using it does not link the codecs,
 // has to include the writer: the closure of the package lists the JSON
 // implementation, and none of dataset, dataelem or the codecs. The test of
-// the closure itself is TestTheCodecsAreNotLinked.
+// the closure itself is rule 9 in arch_test.go at the module root.
 func TestTheJSONWriterIsInsideTheCodecFreeClosure(t *testing.T) {
 	const module = "github.com/amrshadid/go-dicom/"
 	out, err := exec.Command("go", "list", "-deps", module+"filereader/attributes").CombinedOutput()

@@ -58,7 +58,7 @@ func metadataMedia(r *http.Request, what string) (string, *requestError) {
 // sent, so memory holds one data set's at a time, and a failure before the
 // first is answered as a failure; one after it ends the response, since the
 // status has been sent.
-func (s *Server) writeDataSets(w http.ResponseWriter, media string, n int, next func(i int) (*dataset.Dataset, error)) {
+func (s *Server) writeDataSets(w http.ResponseWriter, r *http.Request, media string, n int, next func(i int) (*dataset.Dataset, error)) {
 	if media != mediaDICOMXML {
 		results := make([]map[string]dataset.DICOMJSONElement, 0, n)
 		for i := range n {
@@ -70,11 +70,11 @@ func (s *Server) writeDataSets(w http.ResponseWriter, media string, n int, next 
 				}
 			}
 			if err != nil {
-				s.fail(w, err)
+				s.fail(w, r, err)
 				return
 			}
 		}
-		writeJSON(w, s, media, http.StatusOK, results)
+		writeJSON(w, r, s, media, http.StatusOK, results)
 		return
 	}
 
@@ -95,7 +95,7 @@ func (s *Server) writeDataSets(w http.ResponseWriter, media string, n int, next 
 		return ds.WriteDICOMXML(&document, dataset.DICOMXMLOptions{})
 	}
 	if err := render(0); err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	body := multipart.NewWriter(w)
@@ -121,19 +121,19 @@ func (s *Server) writeDataSets(w http.ResponseWriter, media string, n int, next 
 
 // writeDataSet answers with one data set, with status, in the form media
 // names: a JSON object or a Native DICOM Model document.
-func (s *Server) writeDataSet(w http.ResponseWriter, media string, status int, ds *dataset.Dataset) {
+func (s *Server) writeDataSet(w http.ResponseWriter, r *http.Request, media string, status int, ds *dataset.Dataset) {
 	if media != mediaDICOMXML {
 		answer, err := ds.ToDICOMJSON()
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
-		writeJSON(w, s, media, status, answer)
+		writeJSON(w, r, s, media, status, answer)
 		return
 	}
 	document, err := ds.ToDICOMXML()
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", mediaDICOMXML)
@@ -143,10 +143,10 @@ func (s *Server) writeDataSet(w http.ResponseWriter, media string, status int, d
 }
 
 // writeJSON writes v as the JSON body of a response.
-func writeJSON(w http.ResponseWriter, s *Server, contentType string, status int, v any) {
+func writeJSON(w http.ResponseWriter, r *http.Request, s *Server, contentType string, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
