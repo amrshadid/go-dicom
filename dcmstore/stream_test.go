@@ -82,6 +82,7 @@ func TestAStreamedInstanceIsKeptAsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	h := dcmstore.NewHandler(store)
 	in := instance{"P1", "SMITH^JOHN", "1.2.1", "20240115", "1.2.1.1", "CT", "1.2.1.1.1", "1"}
 	body, err := network.EncodeDataset(in.dataset(), network.ImplicitVRLittleEndianUID)
@@ -123,6 +124,7 @@ func TestAStreamedInstanceInAnUnknownSyntaxIsKeptByItsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	h := dcmstore.NewHandler(store)
 	body := []byte("bytes no reader can make a data set of, in a private syntax")
 	if status, err := streamStore(t, h, privateClass, "1.2.3.4", privateSyntax, bytes.NewReader(body)); err != nil || status != network.StatusSuccess {
@@ -143,10 +145,12 @@ func TestAStreamedInstanceInAnUnknownSyntaxIsKeptByItsCommand(t *testing.T) {
 	}
 
 	// Opened again, the store finds it from its file as it was indexed.
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(store.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	if err := reopened.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +167,7 @@ func TestAStreamedInstanceThatContradictsItsCommandIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	h := dcmstore.NewHandler(store)
 	in := instance{"P1", "SMITH^JOHN", "1.2.1", "20240115", "1.2.1.1", "CT", "1.2.1.1.1", "1"}
 	body, err := network.EncodeDataset(in.dataset(), network.ExplicitVRLittleEndianUID)
@@ -198,6 +203,7 @@ func TestAStreamedInstanceThatDoesNotArriveIsNotKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	h := dcmstore.NewHandler(store)
 	if _, err := streamStore(t, h, privateClass, "1.2.3.4", privateSyntax, &failingReader{n: 1000}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("error %v, want one for a data set that did not arrive", err)
@@ -252,6 +258,7 @@ func TestARetrievalSendsTheStoredBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	h := dcmstore.NewHandler(store)
 	in := instance{"P1", "SMITH^JOHN", "1.2.1", "20240115", "1.2.1.1", "CT", "1.2.1.1.1", "1"}
 	body, err := network.EncodeDataset(in.dataset(), network.ImplicitVRLittleEndianUID)

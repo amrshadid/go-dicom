@@ -297,6 +297,13 @@ func GenerateFragments(buffer io.Reader, endianness string) (<-chan []byte, <-ch
 // Returns: Two channels - one for FrameInfo and one for errors
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GenerateFragmentedFrames(
 	buffer io.ReadSeeker,
 	numberOfFrames int,
@@ -493,6 +500,13 @@ func generateFramesFromJPEGMarkers(
 // Returns: Two channels - one for complete frame data and one for errors
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GenerateFrames(
 	buffer io.ReadSeeker,
 	numberOfFrames int,
@@ -539,6 +553,13 @@ func GenerateFrames(
 // Returns: Complete frame data as bytes
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GetFrame(
 	buffer io.ReadSeeker,
 	index int,

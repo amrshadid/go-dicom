@@ -83,6 +83,7 @@ func storeLatin1(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.Store(context.Background(), latin1Instance()); err != nil {
 		t.Fatalf("Store: %v", err)
 	}
@@ -209,10 +210,12 @@ func TestAnIndexFromBeforeIsRebuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	again, ok := reopened.Instance("1.2.9.1.1")
 	if !ok {
 		t.Fatal("the instance is gone after reopening")

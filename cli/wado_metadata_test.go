@@ -26,6 +26,7 @@ func TestWadoMetadataPrintsWhatTheServerSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ds := dataset.NewDataset()
 	for _, e := range []struct {
 		tag   tag.Tag

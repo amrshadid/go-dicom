@@ -20,6 +20,7 @@ func TestStowStudyRefusalSaysWhy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	server := httptest.NewServer(dicomweb.NewServer(store))
 	defer server.Close()
 

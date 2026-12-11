@@ -97,6 +97,7 @@ store, err := dcmstore.Open(dir)
 if err != nil {
 	return err
 }
+defer store.Close()
 handler := dcmstore.NewHandler(store)
 handler.OnStored = func(ctx context.Context, inst *dcmstore.Instance) error {
 	log.Printf("stored %s at %s", inst.SOPInstanceUID, inst.Path)

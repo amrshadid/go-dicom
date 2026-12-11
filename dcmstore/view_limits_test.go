@@ -30,6 +30,7 @@ func patientsStore(t *testing.T, n, size int) (*dcmstore.Store, [][]*dataset.Dat
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	var all [][]*dataset.Dataset
 	for p := 0; p < n; p++ {
 		slices := testseries.Build(t, testseries.Spec{Modality: "CT", PatientID: fmt.Sprintf("P%03d", p),
@@ -195,6 +196,7 @@ func TestViewMakesPixelsWhenSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = other.Close() })
 	if _, err := other.Store(ctx, want); err != nil {
 		t.Fatal(err)
 	}
