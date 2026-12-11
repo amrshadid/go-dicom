@@ -47,23 +47,26 @@ import (
 
 const modulePath = "github.com/amrshadid/go-dicom"
 
-// Layer numbers. Inside L2 the model has an order of its own, dataelem at the
-// bottom, so that the element model does not grow a dependency on what is
-// built from elements: dataelem < waveforms < dataset. The fractional ranks
+// Layer numbers. Inside L2 the model has an order of its own: the model
+// leaves, then dataelem, then dataset. The element model depends only on
+// leaves, never on what is built from elements. A leaf is a model that
+// imports only L0 and other leaves: dicomjson, dicomxml, pixels and
+// waveforms, whose types (MultiplexGroup, Annotation and the rest) are named
+// in dataelem's exported waveform functions, so dataelem imports it and it
+// stays below dataelem (TestArchModelLeavesStayLeaves). The fractional ranks
 // say that, and the layer rules compare ranks.
 const (
 	l0 = 0.0
 	l1 = 1.0
 	// L2, in its own order.
-	l2Leaf     = 2.0 // codec-free model leaves: dicomjson, dicomxml, pixels
-	l2Element  = 2.1 // dataelem
-	l2Waveform = 2.2 // waveforms
-	l2Dataset  = 2.3 // dataset and what reads a data set without I/O
-	l3         = 3.0
-	l4         = 4.0
-	l5Network  = 5.0
-	l5Service  = 5.1 // dcmstore, dicomweb
-	l6         = 6.0
+	l2Leaf    = 2.0 // codec-free model leaves: dicomjson, dicomxml, pixels, waveforms
+	l2Element = 2.1 // dataelem
+	l2Dataset = 2.3 // dataset and what reads a data set without I/O
+	l3        = 3.0
+	l4        = 4.0
+	l5Network = 5.0
+	l5Service = 5.1 // dcmstore, dicomweb
+	l6        = 6.0
 	// lTop is the examples and the scripts' Go programs: programs, not
 	// library code, so no layer rule applies to them; rules 6 and 7 do.
 	lTop = 99.0
@@ -102,7 +105,7 @@ var layers = map[string]float64{
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,
 	"dataelem":           l2Element,
-	"waveforms":          l2Waveform,
+	"waveforms":          l2Leaf,
 	"dataset":            l2Dataset,
 	"internal/attrmatch": l2Dataset,
 
@@ -143,12 +146,6 @@ var layers = map[string]float64{
 // it when the code stops needing it, and nothing is added to it. A new upward
 // import is fixed by moving code, not by a line here.
 var layerExceptions = map[[2]string]string{
-	// F13 of the 1.13 architecture review removes this entry: the waveform
-	// item decoding moves out of dataelem, which then keeps no import of
-	// waveforms.
-	{"dataelem", "waveforms"}: "dataelem converts the Waveform Sequence to and from " +
-		"waveforms types (DataElement.WaveformSequenceToGroups, WaveformGroupsToSequence); " +
-		"moving them to waveforms would remove exported API, which 1.x does not allow",
 	{"internal/attrmatch", "filereader"}: "attribute matching decodes text under the " +
 		"Specific Character Set with filereader.TextEncodings and DecodeText, which " +
 		"wrap internal/filereader (also L3); the charset rules have one implementation " +
@@ -557,6 +554,27 @@ func TestArchRule10DicomwebUsesAgreedNetworkNames(t *testing.T) {
 	for _, name := range dicomwebUsesFromNetwork {
 		if !used[name] {
 			t.Errorf("dicomwebUsesFromNetwork lists network.%s, which dicomweb no longer uses: remove it", name)
+		}
+	}
+}
+
+// A model leaf imports only L0 and other leaves, so that dataelem,
+// which imports the leaves, can never be reached back from one. waveforms is
+// the one that matters: dataelem's exported waveform functions name its
+// types, so dataelem imports it, and an import of dataelem, dataset or
+// anything else above the leaves from waveforms would be a cycle or an upward edge
+// waiting to happen. Moving the waveform code out of dataelem instead would
+// remove those exported functions (F13 of the 1.13 review).
+func TestArchModelLeavesStayLeaves(t *testing.T) {
+	graph := moduleGraph(t)
+	for _, path := range sortedKeys(graph) {
+		if l, _ := layerOf(path); l != l2Leaf {
+			continue
+		}
+		for _, imp := range graph[path].Imports {
+			if l, _ := layerOf(imp); l > l2Leaf {
+				t.Errorf("model leaf %s imports %s: a leaf imports only L0 and other leaves", path, imp)
+			}
 		}
 	}
 }
