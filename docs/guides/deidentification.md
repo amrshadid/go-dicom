@@ -489,6 +489,19 @@ no loss is added, and the file grows. A data set read with its pixels left in
 the file (`GetDatasetWithValuesInFile`) is redacted frame by frame as it is
 written.
 
+To keep the compression, fill the regions with the data set's own method,
+`ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, regions...)`. It
+fills the pixels only: Burned In Annotation and the De-identification Method
+record are then yours to set (`anonymize.RecordDeidentificationMethod`). Each
+frame is decoded,
+filled and coded again in its own transfer syntax, losslessly, one frame at a
+time: RLE, JPEG-LS, JPEG Lossless, JPEG 2000 and HTJ2K reversible, JPEG XL
+and Deflated Image Frame Compression. A 200-frame RLE image holds a few
+frames' work beside the stored and coded images, where decoding it whole
+holds all 200. A lossy syntax (JPEG Baseline, JPEG 2000 irreversible) is
+not coded again, as that would add a second loss: it is left native, the
+same as `CleanPixelData` leaves it, and the method returns `false`.
+
 ### Let a detector find it
 
 ```go
