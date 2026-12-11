@@ -2,7 +2,7 @@ package mpeg2
 
 import "fmt"
 
-// component is the colour component of block i: 0 for Y, 1 for Cb, 2 for
+// component is the color component of block i: 0 for Y, 1 for Cb, 2 for
 // Cr (6.1.3).
 func component(i int) int {
 	if i < 4 {

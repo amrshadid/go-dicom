@@ -192,25 +192,6 @@ func mssgRaw(t *testing.T, path string) [][]byte {
 	}
 }
 
-// ffmpegRaw decodes a stream with ffmpeg as ffmpegMD5s does and gives each
-// frame raw, frames of size bytes.
-func ffmpegRaw(t *testing.T, path string, size int) [][]byte {
-	t.Helper()
-	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
-	cmd := exec.Command(ffmpeg, "-v", "error", "-cpuflags", "0", "-idct", "simple", "-i", path,
-		"-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
-	var out, errs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errs
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("ffmpeg: %v: %s", err, errs.String())
-	}
-	var frames [][]byte
-	for b := out.Bytes(); len(b) >= size && size > 0; b = b[size:] {
-		frames = append(frames, b[:size])
-	}
-	return frames
-}
-
 // sampleDiff counts the samples where two frames differ and the largest
 // difference.
 func sampleDiff(a, b []byte) (n, most int) {

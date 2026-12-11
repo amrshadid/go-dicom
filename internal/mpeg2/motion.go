@@ -47,7 +47,7 @@ func (d *decoder) form(dst, src views, x, y, w, h, dx, dy int, avg bool) {
 }
 
 // predict forms one block of prediction (7.6.4): each sample from the
-// reference at the integer part of the vector, averaged with its neighbours
+// reference at the integer part of the vector, averaged with its neighbors
 // for a half-sample part, rounded half up. A reference sample outside the
 // view is taken from its nearest edge; a conforming stream points at none.
 func predict(dst, src view, x, y, w, h, dx, dy int, avg bool) {

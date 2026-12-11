@@ -431,7 +431,7 @@ func (d *decoder) newFrame(field bool) error {
 		if d.leadingB && (d.gopBroken || d.fwd == nil && !d.gopClosed) {
 			missing = true
 		}
-		if d.fwd != nil && d.fwd.missing && !(d.leadingB && d.gopClosed) {
+		if d.fwd != nil && d.fwd.missing && (!d.leadingB || !d.gopClosed) {
 			missing = true
 		}
 		buf.missing = missing
