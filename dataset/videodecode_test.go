@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/internal/testvideo"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/video"
 )
 
 // videoFrameBytes is the size of a decoded frame of the test streams:
@@ -209,11 +211,83 @@ func TestDecodeVideoRefusals(t *testing.T) {
 		t.Errorf("32 rows said, 48 held: %v", err)
 	}
 	avc := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, "avc.ts"), 1)
-	if _, err := avc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) {
-		t.Errorf("H.264 with no decoder: %v", err)
+	if _, err := avc.DecodedPixelData(); !errors.Is(err, dataset.ErrUndecodedSyntax) ||
+		!errors.Is(err, video.ErrInterFrame) {
+		t.Errorf("H.264 with inter frames: %v", err)
 	}
 	if err := dataset.NewDataset().DecodeVideo(nil, 0, nil); !errors.Is(err, dataset.ErrNotVideo) {
 		t.Errorf("no video: %v", err)
+	}
+}
+
+// TestDecodeVideoNotDecodedCoding: an H.264 video in a coding the module's
+// decoder does not decode, 4:2:2 here, is refused from its headers as
+// ErrUndecodedSyntax and compress.ErrVideoNotDecoded, naming the coding.
+func TestDecodeVideoNotDecodedCoding(t *testing.T) {
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	path := filepath.Join(t.TempDir(), "422.264")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+		"-frames:v", "2", "-c:v", "libx264", "-pix_fmt", "yuv422p", "-profile:v", "high422",
+		"-x264-params", "keyint=1", "-f", "h264", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+	}
+	stream, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := testvideo.Instance(t, "1.2.3.6", testvideo.MPEG4HP41, stream, 1)
+	testvideo.SetInt(t, ds, tag.New(0x0028, 0x0008), 2)
+	_, err = ds.DecodedPixelData()
+	if !errors.Is(err, dataset.ErrUndecodedSyntax) || !errors.Is(err, compress.ErrVideoNotDecoded) ||
+		!strings.Contains(err.Error(), "chroma_format_idc 2") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TestDecodeVideoInterFrames: the intra frames of an H.264 video decode,
+// one at a time, to what ffmpeg decodes; each inter frame is refused with
+// an error that names it and the frames around it that decode, and the
+// frames after it still read.
+func TestDecodeVideoInterFrames(t *testing.T) {
+	for _, name := range []string{"avc.ts", "avc.mp4", "avc.264"} {
+		t.Run(name, func(t *testing.T) {
+			ds := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, name), 1)
+			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = frames.Close() }()
+			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
+			// IBPIBP in output order: frames 0 and 3 are intra.
+			inter := map[int][3]int{1: {'B', 0, 3}, 2: {'P', 0, 3}, 4: {'B', 3, -1}, 5: {'P', 3, -1}}
+			for i := 0; i < 6; i++ {
+				got, err := frames.ReadFrame(i)
+				w, isInter := inter[i]
+				if !isInter {
+					if err != nil {
+						t.Fatalf("frame %d: %v", i, err)
+					}
+					if d := maxLevelDiff(got, want[i]); d > 1 {
+						t.Errorf("frame %d differs from ffmpeg's by %d levels", i, d)
+					}
+					continue
+				}
+				var e *video.InterFrameError
+				if !errors.Is(err, video.ErrInterFrame) || !errors.Is(err, dataset.ErrUndecodedSyntax) ||
+					!errors.As(err, &e) {
+					t.Fatalf("frame %d: %v", i, err)
+				}
+				if e.Frame != i || int(e.Type) != w[0] || e.Previous != w[1] || e.Next != w[2] {
+					t.Errorf("frame %d: %+v, want type %c between %d and %d", i, *e, w[0], w[1], w[2])
+				}
+			}
+			n := 0
+			err = ds.DecodeVideo(nil, 0, func(int, []byte) error { n++; return nil })
+			if !errors.Is(err, video.ErrInterFrame) || n != 1 {
+				t.Errorf("DecodeVideo: %d frames, then %v", n, err)
+			}
+		})
 	}
 }
 

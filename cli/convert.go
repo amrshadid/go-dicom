@@ -398,7 +398,9 @@ VIDEO (--format mp4, mpg, h264 or h265):
   stream as it is held (elementary, program or transport stream). The
   stream is read where it lies in the file, so a long video is not held
   in memory. With --format png or jpeg and --frame N, a frame of an
-  MPEG-2 video is decoded and written as a picture, in RGB.
+  MPEG-2 video, or an intra frame of an H.264 video, is decoded and
+  written as a picture, in RGB; an H.264 frame predicted from other frames
+  is refused, naming the nearest frames that decode.
 
 EXAMPLES:
   go-dicom convert patient.dcm output.json

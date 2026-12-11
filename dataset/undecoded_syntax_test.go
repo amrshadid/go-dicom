@@ -18,13 +18,13 @@ import (
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
 // (whose frames in the HLG transfer function are still refused) and
 // compress_jpeg2000_part2_test.go, and MPEG-2 video until it had one
-// (videodecode_test.go). H.264 and HEVC video are what is left.
+// (videodecode_test.go), and H.264 video, whose inter frames are refused
+// by frame (TestDecodeVideoInterFrames). HEVC video is what is left.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
 var undecodedSyntaxes = map[string]string{
 	"1.2.840.10008.1.2.4.107": "HEVC/H.265 Main Profile / Level 5.1",
-	"1.2.840.10008.1.2.4.102": "MPEG-4 AVC/H.264 High Profile / Level 4.1",
 }
 
 // encapsulatedImage is a one-row 8-bit image of four pixels whose Pixel Data

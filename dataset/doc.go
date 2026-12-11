@@ -593,9 +593,10 @@
 // VideoFrames reads them one at a time as a FrameReader, with the data set
 // that describes them, decoding the stream once for frames read in order.
 // DecodedPixelData, DecompressInPlace, RenderFrame and RenderEachFrame use
-// the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2,
-// or one a program registered with compress.RegisterVideoDecoder. A stream
-// of another frame size or count than the data set says is refused.
+// the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2
+// and the intra frames of H.264, or one a program registered with
+// compress.RegisterVideoDecoder. A stream of another frame size or count
+// than the data set says is refused.
 //
 // ### ApplyWindowing
 //

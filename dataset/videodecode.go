@@ -25,10 +25,17 @@ import (
 // filereader's DICOMFile.VideoStream for a file read without its bulk
 // data; a nil stream is the one the data set's own Pixel Data holds. The
 // decoder is
-// compress.VideoDecoderFor's: this module decodes MPEG-2; a coding with no
-// decoder is refused with an error that is ErrUndecodedSyntax to
-// errors.Is. A frame of another size than Rows by Columns, and a stream of
-// more or fewer frames than Number of Frames, are refused.
+// compress.VideoDecoderFor's: this module decodes MPEG-2 and the intra
+// frames of H.264; a coding with no decoder, or one the stream's headers
+// say this module's decoder does not decode (compress.ErrVideoNotDecoded:
+// a 4:2:2 or 10-bit H.264 video, say), is refused with an error that is
+// ErrUndecodedSyntax to errors.Is. A frame the decoder leaves undecoded,
+// an H.264 frame predicted from other frames, stops it with an error that
+// is ErrUndecodedSyntax and video.ErrInterFrame to errors.Is, and a
+// *video.InterFrameError to errors.As, naming the frames around it that
+// decode; VideoFrames reads those. A frame of another size than Rows by
+// Columns, and a stream of more or fewer frames than Number of Frames, are
+// refused.
 func (ds *Dataset) DecodeVideo(stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error {
 	return ds.DecodeVideoContext(context.Background(), stream, size, use)
 }
@@ -38,6 +45,26 @@ func (ds *Dataset) DecodeVideo(stream io.ReaderAt, size int64, use func(frame in
 // errors.Is, and use is not called again.
 func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, size int64,
 	use func(frame int, samples []byte) error) error {
+	return ds.decodeVideo(ctx, stream, size, func(frame int, samples []byte, undecoded error) error {
+		if undecoded != nil {
+			return undecoded
+		}
+		return use(frame, samples)
+	})
+}
+
+// undecodedFrameError is a frame a video decoder leaves undecoded, which
+// is ErrUndecodedSyntax as well as what the decoder says.
+type undecodedFrameError struct{ err error }
+
+func (e undecodedFrameError) Error() string        { return "decode video: " + e.err.Error() }
+func (e undecodedFrameError) Unwrap() error        { return e.err }
+func (e undecodedFrameError) Is(target error) bool { return target == ErrUndecodedSyntax }
+
+// decodeVideo is DecodeVideoContext with every frame handed to use, those
+// the decoder does not decode with their error and no samples.
+func (ds *Dataset) decodeVideo(ctx context.Context, stream io.ReaderAt, size int64,
+	use func(frame int, samples []byte, undecoded error) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -74,6 +101,14 @@ func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, s
 		if count >= info.NumberOfFrames {
 			return fmt.Errorf("the stream holds more frames than Number of Frames, %d", info.NumberOfFrames)
 		}
+		if f.Err != nil {
+			count++
+			if err := use(f.Index, nil, undecodedFrameError{f.Err}); err != nil {
+				errUse = err
+				return err
+			}
+			return nil
+		}
 		if f.Width != info.Columns || f.Height != info.Rows {
 			return fmt.Errorf("frame %d is %dx%d and the data set says %d columns by %d rows",
 				f.Index, f.Width, f.Height, info.Columns, info.Rows)
@@ -87,7 +122,7 @@ func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, s
 				f.Index, len(f.Samples), f.BitsStored, info.BytesPerFrame, info.BitsAllocated)
 		}
 		count++
-		if err := use(f.Index, f.Samples); err != nil {
+		if err := use(f.Index, f.Samples, nil); err != nil {
 			errUse = err
 			return err
 		}
@@ -99,6 +134,9 @@ func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, s
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
+		}
+		if errors.Is(err, compress.ErrVideoNotDecoded) {
+			return undecodedCodingError{fmt.Errorf("decode video: %w", err)}
 		}
 		return fmt.Errorf("decode video: %w", err)
 	}
