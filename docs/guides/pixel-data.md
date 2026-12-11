@@ -310,7 +310,12 @@ The rules:
 - **Never a second loss.** Pixel data that has been lossily coded, as Lossy
   Image Compression `01` or a lossy source syntax says, is not coded lossily
   again. Decoding it, or coding it again losslessly, is allowed and keeps
-  `01`. Asking for the syntax it is already in changes nothing.
+  `01`; pixel data decoded from a lossy syntax gets `01` and the syntax's
+  method (`ISO_10918_1` for JPEG Baseline) when the data set does not say so,
+  as PS3.3 C.7.6.1.1.5 asks of every copy (`MarkLossyCompression`). A C-GET
+  or C-MOVE that re-encodes for its destination goes through `Transcode`, so
+  the instance it sends keeps the mark. Asking for the syntax it is already
+  in changes nothing.
   `Transcode` and the `Compress…InPlace` methods always hold to this. A
   caller that means a second loss, such as one that blanks burned-in text
   and codes the image again in its own syntax, sets

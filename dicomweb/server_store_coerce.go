@@ -68,23 +68,10 @@ var (
 // near-lossless at NEAR 0) holding a stream that says it is lossless
 // (stream, the syntax its first frame keeps) is not marked.
 func markLossy(ds *dataset.Dataset, syntax, stream string, changed *coercions) {
-	f, _ := uid.GetTransferSyntaxFacts(syntax)
-	if f.LossyMethod == "" {
-		return
-	}
-	if s, ok := uid.GetTransferSyntaxFacts(stream); ok && s.Lossless {
-		return
-	}
-	if text(ds, tagLossyCompression) == "01" {
-		return
-	}
 	before := snapshot(ds, tagLossyCompression)
-	ds.Remove(tagLossyCompression)
-	_ = ds.Add(dataelem.NewDataElement(tagLossyCompression, dataelem.CS, []byte("01")))
-	if !present(ds, tagLossyMethod) {
-		_ = ds.Add(dataelem.NewDataElement(tagLossyMethod, dataelem.CS, compress.PadToEven([]byte(f.LossyMethod))))
+	if ds.MarkLossyCompression(syntax, stream) {
+		changed.since(reasonCorrect, ds, before)
 	}
-	changed.since(reasonCorrect, ds, before)
 }
 
 // coercions are the attributes the server replaced or removed in an
