@@ -69,6 +69,13 @@ type RenderOptions struct {
 	// shown, put through no Presentation LUT and no inversion; 0, black, by
 	// default. Such a sample counts for no range.
 	NotANumber uint8
+	// Overlays, when set, burns the image's overlay planes (PS3.3 C.9.2,
+	// C.9.3) into the picture: those it names, at its level or in its color,
+	// over the picture as shown. Nil draws none, as before; pydicom's
+	// pixel_array draws none either. A multi-frame overlay is drawn on the
+	// frames it covers, and an overlay embedded in the samples' unused bits
+	// is read from them.
+	Overlays *OverlayOptions
 	// ColorSpace, when set, converts the picture from the image's ICC
 	// profile (PS3.3 C.11.15) into this color space, relative
 	// colorimetric, clipping what falls outside it: the RGB of a color
@@ -323,6 +330,9 @@ type renderer struct {
 	float   bool
 	padding *[2]float64
 
+	// overlays are the overlay planes RenderOptions.Overlays burns in.
+	overlays []renderOverlay
+
 	// frames, when set, is where the samples are read from, a frame or a
 	// band of rows at a time, and px holds only what was read last: pxFirst
 	// is the index its first sample has in the whole pixel data, and held
@@ -484,6 +494,9 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 	if r.toColorSpace, err = r.colorTransform(gray); err != nil {
 		return nil, err
 	}
+	if err := r.readOverlays(); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -619,7 +632,7 @@ func (r *renderer) painterFor(f int) (painter, error) {
 	if err != nil {
 		return p, err
 	}
-	return managed(p, r.toColorSpace), nil
+	return r.burn(f, managed(p, r.toColorSpace)), nil
 }
 
 // uncorrectedPainter is painterFor without the color conversion.
@@ -757,24 +770,33 @@ func floatSample(px []byte, i, width int) float64 {
 	return float64(math.Float32frombits(binary.LittleEndian.Uint32(px[i*4:])))
 }
 
+// rawSample is the whole word of integer sample i of px, every one of its
+// Bits Allocated bits, little endian: the stored value and whatever the
+// bits Bits Stored leaves unused hold, an embedded overlay among them
+// (PS3.3 C.9.2, retired).
+func rawSample(px []byte, i int, info *PixelDataInfo) uint64 {
+	switch width := info.BitsAllocated / 8; {
+	case info.BitsAllocated == 1:
+		// Packed from the low bit up, frame after frame with no padding
+		// between them (PS3.5 8.2): sample i is bit i of the whole value. A
+		// frame read alone starts at bit 0 of its first byte.
+		return uint64(px[i/8] >> (i % 8) & 1)
+	case width == 1:
+		return uint64(px[i])
+	case width == 2:
+		return uint64(binary.LittleEndian.Uint16(px[i*2:]))
+	default:
+		return uint64(binary.LittleEndian.Uint32(px[i*width:]))
+	}
+}
+
 // storedSample is integer sample i of px, samples of Bits Allocated bits
 // little endian, as a number: the Bits Stored bits below High Bit, with
 // their sign when Pixel Representation says the data is signed.
 func storedSample(px []byte, i int, info *PixelDataInfo) float64 {
+	raw := rawSample(px, i, info)
 	if info.BitsAllocated == 1 {
-		// Packed from the low bit up, frame after frame with no padding
-		// between them (PS3.5 8.2): sample i is bit i of the whole value. A
-		// frame read alone starts at bit 0 of its first byte.
-		return float64(px[i/8] >> (i % 8) & 1)
-	}
-	var raw uint64
-	switch width := info.BitsAllocated / 8; width {
-	case 1:
-		raw = uint64(px[i])
-	case 2:
-		raw = uint64(binary.LittleEndian.Uint16(px[i*2:]))
-	default:
-		raw = uint64(binary.LittleEndian.Uint32(px[i*width:]))
+		return float64(raw)
 	}
 	stored := info.BitsStored
 	if stored <= 0 || stored > info.BitsAllocated {
