@@ -23,6 +23,9 @@ type sliceDecoder struct {
 	// nonzero mb_qp_delta, for its CABAC context.
 	prevQPDelta bool
 	field       bool // the current macroblock is a field macroblock
+	// switching is set in an SP slice, whose QSY is qs.
+	switching bool
+	qs        int
 	// nextSkipped is mb_skip_flag of the bottom macroblock of an MBAFF
 	// pair, read with a skipped top one (CABAC).
 	nextSkipped bool
@@ -54,16 +57,32 @@ const (
 	sliceP = 0
 	sliceB = 1
 	sliceI = 2
+	// sliceSP is an SP slice: a P slice whose inter macroblocks decode
+	// by 8.6.1.
+	sliceSP = 3
 )
 
 // decode decodes slice h of picture p from rbsp.
 func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []byte) error {
+	s.switching = false
 	switch h.SliceType {
 	case sliceI, sliceP, sliceB:
-	case 4:
-		return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.index)
+	case sliceSP:
+		if h.SPForSwitch {
+			return fmt.Errorf("%w: an SP slice for switching (frame %d)", ErrUnsupported, p.index)
+		}
+		// Parsed and predicted as a P slice; its inter macroblocks
+		// decode as 8.6.1 says.
+		c := *h
+		c.SliceType = sliceP
+		h = &c
+		s.switching = true
+		s.qs = h.PPS.PicInitQS + h.QSDelta
+		if s.qs < 0 || s.qs > 51 {
+			return fmt.Errorf("h264: QSY %d is outside 0..51", s.qs)
+		}
 	default:
-		return fmt.Errorf("h264: frame %d has an SP slice in a picture it decodes", p.index)
+		return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.index)
 	}
 	if h.FieldPic != p.field || h.Bottom != p.bottom || h.MbaffFrame != p.mbaff || h.SPS != p.sps &&
 		(h.SPS.CodedWidth != p.sps.CodedWidth || h.SPS.CodedHeight != p.sps.CodedHeight) {
@@ -82,6 +101,9 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 	sp := sliceParams{disable: h.DisableDeblock, alphaOffset: h.AlphaOffset,
 		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset,
 		typ: h.SliceType}
+	if s.switching {
+		sp.typ = sliceSP
+	}
 	if h.SliceType != sliceI {
 		lists, err := d.buildLists(h, p.poc)
 		if err != nil {

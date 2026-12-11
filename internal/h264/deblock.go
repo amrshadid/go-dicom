@@ -136,7 +136,7 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 	for k := 0; k < 16; k++ {
 		n, xW, yW, _ := p.locate(addr, -1, k, 16)
 		bS[k] = 4
-		if !p.mbs[n].isIntra() && !p.mbs[addr].isIntra() {
+		if !p.strong(n) && !p.strong(addr) {
 			bS[k] = p.interStrength(n, b4Of(xW, yW), addr, b4Of(0, k))
 		}
 		if bS[k] == 0 || !p.filters(addr, n, sp) {
@@ -183,7 +183,7 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	for e := 4; e < 16; e += 4 {
 		for k := 0; k < 4; k++ {
 			bS[e/4-1][k] = 3
-			if !m.isIntra() {
+			if !p.strong(addr) {
 				bp, bq := b4Of(e-1, 4*k), b4Of(e, 4*k)
 				if horizontal {
 					bp, bq = b4Of(4*k, e-1), b4Of(4*k, e)
@@ -214,6 +214,14 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 			filterEdge(p.cr, off+4*across+2*k*along, across, along, 2, b, qcr, sp, true)
 		}
 	}
+}
+
+// strong reports whether the edges of macroblock n take the strengths of
+// an intra macroblock's, 3 or 4 (8.7.2.1): it is intra coded, or in an SP
+// slice.
+func (p *picture) strong(n int) bool {
+	m := &p.mbs[n]
+	return m.isIntra() || p.slices[m.slice-1].typ == sliceSP
 }
 
 // interStrength is bS of the edge between 4x4 block bp of macroblock np
@@ -364,7 +372,7 @@ func (p *picture) deblockTop(addr int, m *mbInfo, sp *sliceParams) {
 		py, pcb, pcr := p.mbQP(ps.n, sp)
 		for k := 0; k < 4; k++ {
 			b := bS
-			if !m.isIntra() && !p.mbs[ps.n].isIntra() {
+			if !p.strong(addr) && !p.strong(ps.n) {
 				b = p.interStrength(ps.n, b4Of(4*k, 15), addr, b4Of(4*k, 0))
 			}
 			if b == 0 {

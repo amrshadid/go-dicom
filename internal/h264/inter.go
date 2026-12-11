@@ -100,6 +100,9 @@ func (s *sliceDecoder) skipped(addr int, m *mbInfo) error {
 		}
 	}
 	s.interPredict(addr, m)
+	if s.switching {
+		s.spReconstruct(addr, m) // P_Skip too is quantized again with QSY
+	}
 	return nil
 }
 
@@ -149,7 +152,11 @@ func (s *sliceDecoder) interMB(addr int, m *mbInfo, t int) error {
 		return err
 	}
 	s.interPredict(addr, m)
-	s.interResidual(addr, m)
+	if s.switching {
+		s.spReconstruct(addr, m)
+	} else {
+		s.interResidual(addr, m)
+	}
 	return nil
 }
 

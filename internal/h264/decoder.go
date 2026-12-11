@@ -14,9 +14,8 @@
 // Streams this package does not decode are refused from their headers
 // with ErrUnsupported: a chroma format other than 4:2:0 and monochrome,
 // a bit depth above 8, separate color planes, lossless transform bypass,
-// data partitioning, and SI slices. An SP picture is not decoded: it, and
-// the frames predicted from it, come out with Inter set, in their place
-// in output order, so that the frames after them still decode.
+// data partitioning, SI slices and SP slices for switching. SP slices
+// otherwise decode (8.6.1).
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder of H.264.1's conformance
@@ -287,11 +286,6 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 		fd.poc = [2]int64{sp.BottomOrder, sp.BottomOrder}
 	}
 	d.curPic.POC = min(fd.poc[0], fd.poc[1])
-	// SP pictures are told as inter, though still marked.
-	if sp.Type != 'I' && sp.Switching {
-		fd.exact, fd.motion = false, false
-		return nil
-	}
 	d.cur = newPicture(d.curPic, h, sp.Frame)
 	d.cur.poc = d.curPic.POC
 	if h.FieldPic {

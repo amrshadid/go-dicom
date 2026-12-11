@@ -270,3 +270,68 @@ func FuzzInterpolation(f *testing.F) {
 		}
 	})
 }
+
+// FuzzSP: the decoding of an inter macroblock of an SP slice (8.6.1)
+// never panics whatever its prediction, levels, QP and QS, and its
+// forward transform is the matrix product Cf X Cf^T.
+func FuzzSP(f *testing.F) {
+	f.Add(uint8(28), uint8(30), int64(1), []byte{1, 0, 0xff, 3})
+	f.Add(uint8(51), uint8(0), int64(9), bytes.Repeat([]byte{0x80}, 40))
+	f.Add(uint8(0), uint8(51), int64(4), []byte{0x7f, 0x7f, 0x81})
+	f.Fuzz(func(t *testing.T, qp, qs uint8, seed int64, levels []byte) {
+		sps := &video.AVCSPS{PicWidthInMbs: 1, FrameHeightInMbs: 1, ChromaFormatIDC: 1}
+		pic := &refpic.Picture[uint8]{Y: refpic.Plane[uint8]{Pix: make([]uint8, 256), Width: 16, Height: 16, Stride: 16},
+			Cb: refpic.Plane[uint8]{Pix: make([]uint8, 64), Width: 8, Height: 8, Stride: 8},
+			Cr: refpic.Plane[uint8]{Pix: make([]uint8, 64), Width: 8, Height: 8, Stride: 8}}
+		pic.Data = &frameData{mbs: make([]mbInfo, 1)}
+		h := &video.AVCSlice{SPS: sps, PPS: &video.AVCPPS{ChromaQPIndexOffset: int(int8(seed)) % 13,
+			SecondChromaQPIndexOffset: int(int8(seed>>8)) % 13}}
+		p := newPicture(pic, h, 0)
+		v := uint64(seed)
+		for _, plane := range [][]uint8{p.y, p.cb, p.cr} {
+			for i := range plane {
+				v = v*6364136223846793005 + 1442695040888963407
+				plane[i] = uint8(v >> 56)
+			}
+		}
+		var s sliceDecoder
+		s.p, s.h, s.qs = p, h, int(qs)%52
+		m := &p.mbs[0]
+		m.qp = int8(int(qp) % 52)
+		for i, l := range levels {
+			lev := int32(int8(l)) << (i % 16)
+			switch i / 16 % 4 {
+			case 0:
+				s.coef[i%16][(i/64)%16] = lev
+			case 1:
+				s.ac[i%2][i/2%4][1+i%15] = lev
+			default:
+				s.dcC[i%2][i%4] = lev
+			}
+		}
+		want := naiveForward(p.y, 0, 16)
+		if got := forward4(p.y, 0, 16); got != want {
+			t.Fatalf("forward transform %v, want %v", got, want)
+		}
+		s.spReconstruct(0, m)
+	})
+}
+
+// naiveForward is Cf X Cf^T of the 4x4 block at src[off:] by the matrix
+// product.
+func naiveForward(src []uint8, off, pitch int) [16]int32 {
+	cf := [4][4]int32{{1, 1, 1, 1}, {2, 1, -1, -2}, {1, -1, -1, 1}, {1, -2, 2, -1}}
+	var out [16]int32
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 4; j++ {
+			var sum int32
+			for k := 0; k < 4; k++ {
+				for l := 0; l < 4; l++ {
+					sum += cf[i][k] * int32(src[off+k*pitch+l]) * cf[j][l]
+				}
+			}
+			out[4*i+j] = sum
+		}
+	}
+	return out
+}
