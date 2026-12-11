@@ -4,7 +4,7 @@
 # publishes for the Baseline, Main, Extended and High profiles, 8-bit 4:2:0,
 # where internal/h264's conformance test looks
 # (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, the
-# reference decoder's output and its trace: 1.3 GB in all, too large to
+# reference decoder's output and its trace: 2.4 GB in all, too large to
 # commit. The test reads the zips as they are.
 #
 # The list is not kept twice: it is read from conformanceStreams in
