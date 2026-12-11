@@ -286,11 +286,11 @@ func newRecord(recordType string, source recordKeySource) *Record {
 	// The four attributes every record carries. The offsets are written as
 	// four zero bytes so the second pass can fill them in without moving
 	// anything.
-	_ = ds.Add(dataelem.NewDataElement(tagNextRecordOffset, dataelem.UL, make([]byte, 4)))
-	_ = ds.Add(dataelem.NewDataElement(tagRecordInUseFlag, dataelem.US, []byte{0xFF, 0xFF}))
-	_ = ds.Add(dataelem.NewDataElement(tagLowerLevelEntityOffset, dataelem.UL, make([]byte, 4)))
+	_ = ds.Add(dataelem.NewDataElement(tagNextRecordOffset, dataelem.UL, ulValue(0)))
+	_ = ds.Add(dataelem.NewDataElement(tagRecordInUseFlag, dataelem.US, usValue(0xFFFF)))
+	_ = ds.Add(dataelem.NewDataElement(tagLowerLevelEntityOffset, dataelem.UL, ulValue(0)))
 	_ = ds.Add(dataelem.NewDataElement(tagDirectoryRecordType, dataelem.CS,
-		[]byte(evenLength(recordType))))
+		textValue(dataelem.CS, recordType)))
 
 	// PS3.3 F.3 makes Specific Character Set Type 1C in a record whose keys
 	// use an extended set. GetDataset gives text as UTF-8 and the set to
@@ -303,7 +303,7 @@ func newRecord(recordType string, source recordKeySource) *Record {
 		// The record follows its class's own definition, which the class's
 		// UID names (PS3.3 F.6.1, Table F.3-3).
 		class := keyString(source, tag.New(0x0008, 0x0016))
-		_ = ds.Add(dataelem.NewDataElement(tagPrivateRecordUID, dataelem.UI, []byte(evenLengthUID(class))))
+		_ = ds.Add(dataelem.NewDataElement(tagPrivateRecordUID, dataelem.UI, textValue(dataelem.UI, class)))
 	}
 
 	keys, ok := leafRecordKeys[recordType]
@@ -343,7 +343,7 @@ func newRecord(recordType string, source recordKeySource) *Record {
 		// A required key that the source lacks is written empty rather than
 		// omitted: PS3.3 requires the attribute to be present, and a type 2
 		// attribute with no value is exactly how DICOM says "not known".
-		_ = ds.Add(dataelem.NewDataElement(t, vr, []byte(padByVR(vr, value))))
+		_ = ds.Add(dataelem.NewDataElement(t, vr, textValue(vr, value)))
 	}
 
 	return &Record{Type: recordType, InUse: true, Dataset: ds}
@@ -372,7 +372,7 @@ func setReferencedFile(rec *Record, file *treeEntry, rootDir string, allowNonCon
 	// belongs to the media format, not to the file-set. Stored, they are one
 	// multi-valued attribute.
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedFileID, dataelem.CS,
-		[]byte(evenLength(strings.Join(components, "\\")))))
+		textValue(dataelem.CS, strings.Join(components, "\\"))))
 
 	sopClass := keyString(file.keys, tag.New(0x0008, 0x0016))
 	sopInstance := keyString(file.keys, tag.New(0x0008, 0x0018))
@@ -386,11 +386,11 @@ func setReferencedFile(rec *Record, file *treeEntry, rootDir string, allowNonCon
 	}
 
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedSOPClassUID, dataelem.UI,
-		[]byte(evenLengthUID(sopClass))))
+		textValue(dataelem.UI, sopClass)))
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedSOPInstanceUID, dataelem.UI,
-		[]byte(evenLengthUID(sopInstance))))
+		textValue(dataelem.UI, sopInstance)))
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedTransferSyntax, dataelem.UI,
-		[]byte(evenLengthUID(transferSyntax))))
+		textValue(dataelem.UI, transferSyntax)))
 	return nil
 }
 
@@ -507,11 +507,11 @@ func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error)
 
 	ds := dataset.NewDataset()
 	for _, e := range []*dataelem.DataElement{
-		dataelem.NewDataElement(tagFileSetID, dataelem.CS, []byte(evenLength(fileSetID))),
-		dataelem.NewDataElement(tagRootFirstRecordOffset, dataelem.UL, uint32Bytes(rootFirst)),
-		dataelem.NewDataElement(tagRootLastRecordOffset, dataelem.UL, uint32Bytes(rootLast)),
+		dataelem.NewDataElement(tagFileSetID, dataelem.CS, textValue(dataelem.CS, fileSetID)),
+		dataelem.NewDataElement(tagRootFirstRecordOffset, dataelem.UL, ulValue(rootFirst)),
+		dataelem.NewDataElement(tagRootLastRecordOffset, dataelem.UL, ulValue(rootLast)),
 		// File-set Consistency Flag: 0 means no known inconsistency.
-		dataelem.NewDataElement(tag.New(0x0004, 0x1212), dataelem.US, []byte{0x00, 0x00}),
+		dataelem.NewDataElement(tag.New(0x0004, 0x1212), dataelem.US, usValue(0)),
 		dataelem.NewDataElement(tagDirectoryRecordSequence, dataelem.SQ, sequence.NewFromItems(items...)),
 	} {
 		if err := ds.Add(e); err != nil {
@@ -554,43 +554,40 @@ const dicomdirUIDRoot = "1.2.826.0.1.3680043.10.511.5"
 // its position and its size.
 func setUint32(ds *dataset.Dataset, t tag.Tag, value uint32) {
 	if elem, ok := ds.Get(t); ok {
-		elem.SetValue(uint32Bytes(value))
+		elem.SetValue(ulValue(value))
 		return
 	}
-	_ = ds.Add(dataelem.NewDataElement(t, dataelem.UL, uint32Bytes(value)))
+	_ = ds.Add(dataelem.NewDataElement(t, dataelem.UL, ulValue(value)))
 }
 
-func uint32Bytes(v uint32) []byte {
-	out := make([]byte, 4)
-	binary.LittleEndian.PutUint32(out, v)
-	return out
-}
-
-// padByVR pads a value to an even length with the character its VR uses.
+// The values below are built by dataelem, as the file writer and the network
+// encoder build theirs: nothing here encodes a value of its own.
 //
-// PS3.5 6.2 pads a UI with a null byte and everything else with a space.
-// Padding a UID with a space puts a character in it that is not part of the
-// identifier, which dcmtk reports and strips and which makes a UID compare
-// unequal to the same UID written correctly.
-func padByVR(vr dataelem.VR, value string) string {
-	if vr == dataelem.UI {
-		return evenLengthUID(value)
-	}
-	return evenLength(value)
+// They are bytes rather than Go strings and numbers for two reasons. A
+// record's Dataset is the caller's to read, and a record built here holds
+// its values as one read from a file does. And a key copied from an
+// instance is in that instance's character set: held as a string, the
+// writer's text conversion would take it for UTF-8 and re-encode it.
+
+// textValue is a text value padded to an even length (PS3.5 7.1.1) by
+// dataelem.PadToEven: with a NUL for a UI and a space for any other text VR
+// (PS3.5 6.2). A UID padded with a space has a character in it that is not
+// part of the identifier, which dcmtk reports and strips, and which makes it
+// compare unequal to the same UID written correctly.
+func textValue(vr dataelem.VR, s string) []byte {
+	return dataelem.PadToEven(vr, []byte(s))
 }
 
-// evenLength pads a text value, as PS3.5 7.1.1 requires.
-func evenLength(s string) string {
-	if len(s)%2 == 1 {
-		return s + " "
-	}
-	return s
+// ulValue is a UL value's four bytes, from dataelem.ValueBytes. A uint32
+// always fits a UL, so there is no error to report.
+func ulValue(v uint32) []byte {
+	b, _ := dataelem.ValueBytes(dataelem.UL, v)
+	return b
 }
 
-// evenLengthUID pads a UID, which is padded with null rather than space.
-func evenLengthUID(s string) string {
-	if len(s)%2 == 1 {
-		return s + "\x00"
-	}
-	return s
+// usValue is a US value's two bytes, from dataelem.ValueBytes. A uint16
+// always fits a US.
+func usValue(v uint16) []byte {
+	b, _ := dataelem.ValueBytes(dataelem.US, v)
+	return b
 }
