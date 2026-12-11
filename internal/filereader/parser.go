@@ -65,6 +65,10 @@ type Reader struct {
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
 
+	// endsInsideAnElement is set when encapsulated Pixel Data ends with the
+	// stream, for File.EndsInsideAnElement.
+	endsInsideAnElement bool
+
 	// overrun is set when an element ran past its item, or an item past its
 	// sequence, for File.Overrun.
 	overrun bool
@@ -1145,23 +1149,6 @@ func (dfr *Reader) skip(n uint32) error {
 // but a 200-byte file declaring a 15 MiB element still allocated 15 MiB before
 // discovering the stream was short — cheap once, ruinous in a loop. The stream
 // size is measured once and cached, so the check costs nothing per element.
-// DroppedElementWarning begins the warning for a data set that ends inside
-// a top-level element, which is dropped, and UnclosedEncapsulationWarning
-// the one for encapsulated Pixel Data the stream ends inside, whose whole
-// fragments are kept. A sequence left open at the end is warned of in
-// other words: its items are whole. dscodec.Decode refuses the first two
-// (EndsInsideAnElement) and reads the third, as the network decoder did.
-const (
-	DroppedElementWarning        = "file is truncated"
-	UnclosedEncapsulationWarning = "encapsulated pixel data ends with the stream, without its delimiter"
-)
-
-// EndsInsideAnElement reports whether a reader's warning says the data set
-// ended inside an element: one dropped, or encapsulated Pixel Data.
-func EndsInsideAnElement(warning string) bool {
-	return strings.HasPrefix(warning, DroppedElementWarning) || strings.HasPrefix(warning, UnclosedEncapsulationWarning)
-}
-
 // errTruncatedValue marks a length that runs past the end of the stream, so a
 // caller can tell a file that was cut short from one whose bytes did not mean
 // what they claimed. The two call for different handling: the first loses what
@@ -1614,7 +1601,8 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
 				dfr.truncated = true
-				dfr.warn(UnclosedEncapsulationWarning+"; keeping its %d complete fragments",
+				dfr.endsInsideAnElement = true
+				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
 					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
 			}
@@ -2123,10 +2111,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 				dfr.logger().Warn("filereader: file is truncated; dropping the incomplete element",
 					"position", dfr.position, "err", err)
 				dicomFile.Warnings = append(dicomFile.Warnings,
-					fmt.Sprintf(DroppedElementWarning+" at position %d; the incomplete element was "+
+					fmt.Sprintf("file is truncated at position %d; the incomplete element was "+
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
 				dicomFile.Truncated = true
+				dicomFile.EndsInsideAnElement = true
 				break
 			}
 			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
@@ -2217,6 +2206,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.EndsInsideAnElement = dicomFile.EndsInsideAnElement || dfr.endsInsideAnElement
 	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
