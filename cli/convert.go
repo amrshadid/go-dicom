@@ -32,6 +32,11 @@ type ConvertCommand struct {
 	icc      string
 	overlays string
 	annotate string
+
+	// For --pstate.
+	state    string
+	viewport string
+	pitch    string
 }
 
 // NewConvertCommand creates a new convert command.
@@ -64,6 +69,9 @@ func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.overlays, "overlays", "none", "For png and jpeg: overlay planes to draw, all, none or groups such as 6000,6002")
 	fs.StringVar(&cc.annotate, "annotate", "", "For png and jpeg: text to burn in, patient, technique or patient,technique")
 	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
+	fs.StringVar(&cc.state, "pstate", "", "For png and jpeg: a presentation state file to show the image through")
+	fs.StringVar(&cc.viewport, "viewport", "", "With --pstate: the box the displayed area is shown in, as width,height")
+	fs.StringVar(&cc.pitch, "pixel-pitch", "", "With --pstate: the size of a display pixel in millimeters, for TRUE SIZE")
 }
 
 // Execute runs the convert command.
@@ -124,6 +132,9 @@ func (cc *ConvertCommand) Execute(args []string) error {
 	if !validFormats[cc.format] && !isVideoFormat(cc.format) {
 		return fmt.Errorf("convert: unsupported format: %s", cc.format)
 	}
+	if (cc.state != "" || cc.viewport != "" || cc.pitch != "") && cc.format != "png" && cc.format != "jpeg" {
+		return fmt.Errorf("convert: --pstate, --viewport and --pixel-pitch are for png and jpeg, not %s", cc.format)
+	}
 
 	// A video's stream, written out as it is or put in another container,
 	// never decoded.
@@ -159,10 +170,20 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		if cc.compressed {
 			return fmt.Errorf("convert: --compress does not apply to %s, which is compressed already", cc.format)
 		}
-		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
+		opts := imageOptions{
 			format: cc.format, window: cc.window, voi: cc.voi, frame: cc.frame, quality: cc.quality,
 			colorSpace: dataset.RenderColorSpace(cc.icc), overlays: cc.overlays, annotate: cc.annotate,
-		})
+		}
+		var written []string
+		var err error
+		if cc.state != "" {
+			written, err = writePresentation(cc.inputFile, cc.outputFile, opts,
+				stateOptions{state: cc.state, viewport: cc.viewport, pitch: cc.pitch})
+		} else if cc.viewport != "" || cc.pitch != "" {
+			err = fmt.Errorf("--viewport and --pixel-pitch go with --pstate")
+		} else {
+			written, err = convertToImages(cc.inputFile, cc.outputFile, opts)
+		}
 		if err != nil {
 			return fmt.Errorf("convert: %v", err)
 		}
@@ -387,6 +408,24 @@ IMAGES (--format png or jpeg):
                       and tone curve profiles are applied; one built from
                       lookup tables is refused.
 
+  --pstate <file>     Show the image through a presentation state (PS3.3
+                      A.33: grayscale, color, pseudo-color, XA/XRF or
+                      variable modality LUT) that refers to it: its lookup
+                      tables, mask subtraction, shutters, activated overlays,
+                      displayed area, rotation and flip, and graphic and
+                      text annotations, in the order of PS3.4 N.2. --frame
+                      chooses among the frames it names, all of them with
+                      "all". --window, --voi, --overlays and --annotate do
+                      not go with it. A Blending state, which needs two
+                      series registered, is refused.
+  --viewport <w,h>    With --pstate: the box the displayed area is shown
+                      in. SCALE TO FIT makes it as large as fits; MAGNIFY
+                      and TRUE SIZE are cut to it about the center. Default:
+                      the displayed area at one pixel an image column.
+  --pixel-pitch <mm>  With --pstate: the size of a display pixel, for TRUE
+                      SIZE. Without it TRUE SIZE is shown as SCALE TO FIT,
+                      with a warning.
+
   The image is what a viewer shows: through the file's lookup tables or its
   rescale and window, inverted where MONOCHROME1 or Presentation LUT Shape
   says, and color converted to RGB, at 8 bits. An image's ICC profile goes
@@ -421,6 +460,7 @@ EXAMPLES:
   go-dicom convert ct.dcm low.png --voi window:2
   go-dicom convert cine.dcm frame.jpg --format jpeg --frame all
   go-dicom convert slide.dcm slide.png --format png --icc srgb
+  go-dicom convert ct.dcm ct.png --pstate ps.dcm --viewport 512,512
   go-dicom convert endoscopy.dcm endoscopy.mp4
   go-dicom convert endoscopy.dcm endoscopy.265 --format h265
   go-dicom convert patient.dcm output.json.gz --compress
