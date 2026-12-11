@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/dscodec"
 	"github.com/amrshadid/go-dicom/internal/fuzzseed"
+	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
 
@@ -168,6 +169,37 @@ func firstDifference(a, b []byte) int {
 		}
 	}
 	return min(len(a), len(b))
+}
+
+// An element in group FFFE that is not an item or a delimiter is read with
+// the header of the group, a 4-byte length and no VR (PS3.5 7.5), since the
+// reader cannot tell it from an item before it has read it. The writer gave
+// it a VR, so a data set a peer sent with one was forwarded in a form that
+// read back as a length of "UN\0\0" (FuzzDecode found it). filewriter had
+// the same defect and writes the group so already.
+func TestGroupFFFEElementIsWrittenAsItIsRead(t *testing.T) {
+	ctx := context.Background()
+	ts := uid.ExplicitVRLittleEndian().String()
+	in := []byte{0xFE, 0xFF, 0x30, 0x30, 4, 0, 0, 0, 'a', 'b', 'c', 'd'} // (FFFE,3030), 4 bytes
+	ds, err := dscodec.Decode(ctx, in, ts)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	out, err := dscodec.Encode(ds, ts)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !bytes.Equal(out, in) {
+		t.Fatalf("Encode wrote % x, want % x", out, in)
+	}
+	again, err := dscodec.Decode(ctx, out, ts)
+	if err != nil {
+		t.Fatalf("decoding what Encode wrote: %v", err)
+	}
+	e, ok := again.Get(tag.New(0xFFFE, 0x3030))
+	if b, _ := e.Bytes(); !ok || string(b) != "abcd" {
+		t.Fatalf("(FFFE,3030) read back as %q", b)
+	}
 }
 
 // Decode and DecodeUNSequence read what an unauthenticated peer sends, before
