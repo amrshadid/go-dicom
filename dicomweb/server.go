@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -127,6 +129,9 @@ type Server struct {
 	msps    network.WorklistStreamer
 	mspsMax int
 	mpps    *network.MPPSHandler
+	// logger is what WithLogger gave, or nil for the logger each request's
+	// context carries.
+	logger *slog.Logger
 }
 
 // ServerOption configures a Server.
@@ -139,6 +144,28 @@ func WithMaxStoreBytes(n int64) ServerOption {
 		if n > 0 {
 			server.maxStore = n
 		}
+	}
+}
+
+// WithLogger gives the server a logger of its own. What a client is not
+// told goes there: the cause of every 500, each with the request's method,
+// path and status, at error level; why the archive did not keep an
+// instance a store request sent (answered 0110H, PS3.18 Table 10.5.3-1),
+// with its SOP Instance UID, at error level; and a refusal the archive's
+// own data caused, such as pixels held in a syntax the server does not
+// decode, at warning level. A refusal of the request itself, which is the
+// client's to change, is logged at debug level. The query string is never
+// logged, since a search can hold a patient's name.
+//
+// The logger also travels with each request, in its context
+// (config.WithLogger), so the Backend and the data set code it calls log
+// to it through config.LoggerFromContext, as a network server's handlers
+// do with SCPConfig.Logger. Without WithLogger, or with nil, the server
+// logs to the logger the request's context carries, which is
+// config.Logger when it carries none.
+func WithLogger(logger *slog.Logger) ServerOption {
+	return func(server *Server) {
+		server.logger = logger
 	}
 }
 
@@ -182,6 +209,7 @@ func refuse(status int, format string, args ...any) *requestError {
 
 // ServeHTTP answers one request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = s.carryLogger(r)
 	// A response is data for a program. A browser that guesses at its type
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -197,7 +225,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Here the base URI answers OPTIONS too, which Server.WADOURI's
 			// path of its own does not.
 			w.Header().Set("Allow", s.allowOf(r.URL.Path))
-			s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
+			s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
 			return
 		}
 		s.wadoURI(w, r)
@@ -222,12 +250,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.backend == nil {
 		// A server of the workflow services alone has no archive.
-		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 		return
 	}
 	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		s.nonPatient(w, r, category, instance)
@@ -239,7 +267,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		searched, err = searchTargetOf(r.URL.Path)
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	// The studies resource and a study are where instances are stored to
@@ -251,7 +279,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	case !isRetrieve:
 		s.search(w, r, searched)
 	case retrieved.metadata:
@@ -269,8 +297,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fail writes the answer to a request that was not served.
-func (s *Server) fail(w http.ResponseWriter, err error) {
+// carryLogger returns r with the server's logger in its context, when it
+// was given one, for the Backend and the data set code to log to.
+func (s *Server) carryLogger(r *http.Request) *http.Request {
+	if s.logger == nil {
+		return r
+	}
+	return r.WithContext(config.WithLogger(r.Context(), s.logger))
+}
+
+// log writes one line about request r: its method and path, never its
+// query, which can hold a patient's name.
+func (s *Server) log(r *http.Request, level slog.Level, msg string, args ...any) {
+	logger := s.logger
+	if logger == nil {
+		logger = config.LoggerFromContext(r.Context())
+	}
+	logger.Log(r.Context(), level, msg, append([]any{"method", r.Method, "path", r.URL.Path}, args...)...)
+}
+
+// fail writes the answer to a request that was not served, and logs what
+// the client is not told (WithLogger).
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *requestError
 	if !errors.As(err, &refused) && errors.Is(err, dataset.ErrUndecodedSyntax) {
 		// The instance is whole, in a syntax whose pixels this module does
@@ -278,11 +326,26 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		// request's to change (PS3.18 8.7.3.5), not the archive's fault.
 		refused = refuse(http.StatusNotAcceptable,
 			"the pixel data is held in a transfer syntax this server does not decode; ask for it as stored")
+		refused.cause = err
 	}
-	if refused == nil {
+	switch {
+	case refused == nil:
 		// What went wrong inside the archive may name its files. The client
-		// is told that it failed, not how.
+		// is told that it failed, not how; the operator is told how.
 		refused = refuse(http.StatusInternalServerError, "the archive could not answer the request")
+		s.log(r, slog.LevelError, "dicomweb: the archive could not answer the request",
+			"status", refused.status, "err", err.Error())
+	case refused.status >= http.StatusInternalServerError:
+		s.log(r, slog.LevelError, "dicomweb: the request was not served",
+			"status", refused.status, "err", refused.message)
+	case refused.cause != nil:
+		// A refusal the archive's own data caused: the client hears the
+		// refusal, the operator the cause.
+		s.log(r, slog.LevelWarn, "dicomweb: the request was refused for what the archive holds",
+			"status", refused.status, "err", refused.message, "cause", refused.cause.Error())
+	default:
+		s.log(r, slog.LevelDebug, "dicomweb: the request was refused",
+			"status", refused.status, "err", refused.message)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(refused.status)

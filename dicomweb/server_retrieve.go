@@ -262,25 +262,25 @@ func (s *Server) open(r *http.Request, uid string, wants []wanted) (*part, *requ
 func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	wants, refused := wantsOf(r)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	if target.instance == "" {
 		// The file alone is for one instance.
 		wants = slices.DeleteFunc(wants, func(w wanted) bool { return w.bare })
 		if len(wants) == 0 {
-			s.fail(w, refuse(http.StatusNotAcceptable,
+			s.fail(w, r, refuse(http.StatusNotAcceptable,
 				`several instances are retrieved as multipart/related; type="%s"`, mediaDICOM))
 			return
 		}
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, target.instance)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(uids) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "the archive holds no such instances"))
+		s.fail(w, r, refuse(http.StatusNotFound, "the archive holds no such instances"))
 		return
 	}
 
@@ -293,7 +293,7 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 		prepared, refused, err := s.open(r, uids[0], wants)
 		uids = uids[1:]
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		if refused != nil {
@@ -305,10 +305,10 @@ func (s *Server) retrieve(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	if first == nil {
 		if skipped == 1 {
-			s.fail(w, why)
+			s.fail(w, r, why)
 			return
 		}
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			"none of the instances can be sent in a form the request accepts (%q); the last refused: %s",
 			acceptText(r), why.message))
 		return
@@ -375,20 +375,20 @@ const metadataThreshold = 1 << 10
 func (s *Server) metadata(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	media, refused := metadataMedia(r, "metadata")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, target.instance)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(uids) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "the archive holds no such instances"))
+		s.fail(w, r, refuse(http.StatusNotFound, "the archive holds no such instances"))
 		return
 	}
 
-	s.writeDataSets(w, media, len(uids), func(i int) (*dataset.Dataset, error) {
+	s.writeDataSets(w, r, media, len(uids), func(i int) (*dataset.Dataset, error) {
 		return s.instanceMetadata(r, uids[i])
 	})
 }

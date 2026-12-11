@@ -52,6 +52,7 @@ HTTP alike.
 | [`Client.RetrieveWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveWADOURI), [`WADOURIRequest`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WADOURIRequest), [`ParseWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ParseWADOURI), [`Server.WADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server.WADOURI) | WADO-URI (PS3.18 9): the request, its client call, and the server's handler at a path of its own. |
 | [`NewServer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#NewServer), [`Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Server), [`Backend`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Backend) | The server and the archive it serves. |
 | [`WithMaxStoreBytes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithMaxStoreBytes), [`WithFrameEncoding`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithFrameEncoding) | Server limits and how frames are sent. |
+| [`WithLogger`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#WithLogger) | Where the server logs what a client is not told: the cause of a 500, why an instance was not kept. |
 | [`StatusError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#StatusError), [`ResponseTooLargeError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#ResponseTooLargeError) | HTTP failures and a response past the bound. |
 
 ## Example
@@ -143,6 +144,15 @@ instance's metadata.
   stored instance through `PutStream` as it arrives, byte for byte, so a
   request holds no more of an instance than its header (bounded by
   `WithMaxHeaderBytes`); any other backend is given a data set through `Put`.
+- A client is told a 500 happened, and that an instance was not kept
+  (0110H), never why. The cause goes to the logger `WithLogger` gives, at
+  error level, with the method, path and status of the request but not its
+  query (a search can hold a patient's name); a refusal the archive's own
+  data caused (pixels in a syntax the server does not decode) is logged at
+  warning level. Without `WithLogger` the lines go to the logger the
+  request's context carries, `config.Logger` when it carries none. The
+  logger also travels in each request's context, so a backend finds it with
+  `config.LoggerFromContext`.
 - `fuzzymatching`, `emptyvaluematching` and `multiplevaluematching`
   reach a backend that is a `MatchingBackend` (`*dcmstore.Store` is), with no
   Warning; any other backend matches as before and the response carries the

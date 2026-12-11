@@ -217,4 +217,14 @@
 // is given each instance as it arrives, byte for byte, read only as far as
 // its header first ([WithMaxHeaderBytes]); any other is given a data set
 // read whole.
+//
+// # What the client is not told
+//
+// A failure inside the archive is answered 500 with a generic message, and
+// an instance the archive did not keep is answered 0110H, so that nothing
+// of the archive's files or errors reaches a client. The cause goes to the
+// server's logger instead ([WithLogger]), with the request's method, path
+// and status, never its query. Without one it goes to the logger the
+// request's context carries (config.WithLogger), which is config.Logger
+// when it carries none.
 package dicomweb

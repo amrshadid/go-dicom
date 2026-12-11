@@ -109,12 +109,12 @@ func isBulkVR(vr string) bool {
 func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	path, refused := bulkPathOf(target.bulkdata)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	file, err := s.openInstance(r, target)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -125,7 +125,7 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 	if len(path.tags) == 1 && path.tags[0] == tagPixelData {
 		source, err := openFrames(file)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		numbers := make([]int, source.count())
@@ -142,24 +142,24 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 		uncompressed = uncompressed || want.media == ""
 	}
 	if !uncompressed {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			"bulk data other than Pixel Data is %s; the request accepts %q", mediaOctetStream, accept))
 		return
 	}
 	parsed, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: metadataThreshold})
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	element := path.find(parsed.DataElements)
 	if element == nil || element.UndefinedLength || element.VR == "SQ" || !isBulkVR(element.VR) {
-		s.fail(w, refuse(http.StatusNotFound, "the instance has no bulk value at %s", path))
+		s.fail(w, r, refuse(http.StatusNotFound, "the instance has no bulk value at %s", path))
 		return
 	}
 	value, err := bulkValue(file, parsed, path, element)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 

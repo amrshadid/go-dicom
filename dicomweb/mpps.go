@@ -89,12 +89,12 @@ func mppsOutcome(update bool, status uint16, err error) (int, string) {
 // servePerformedStep answers a request to the service.
 func (s *Server) servePerformedStep(w http.ResponseWriter, r *http.Request, segments []string) {
 	if len(segments) != 2 {
-		s.fail(w, refuse(http.StatusNotFound, "a performed procedure step is /%s/{mppsUID}", mppsSegment))
+		s.fail(w, r, refuse(http.StatusNotFound, "a performed procedure step is /%s/{mppsUID}", mppsSegment))
 		return
 	}
 	uid := segments[1]
 	if !validUID(uid) {
-		s.fail(w, refuse(http.StatusBadRequest, "%q is not a UID", uid))
+		s.fail(w, r, refuse(http.StatusBadRequest, "%q is not a UID", uid))
 		return
 	}
 	switch r.Method {
@@ -104,7 +104,7 @@ func (s *Server) servePerformedStep(w http.ResponseWriter, r *http.Request, segm
 		s.retrievePerformedStep(w, r, uid)
 	default:
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	}
 }
 
@@ -116,16 +116,16 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 	case "update":
 		update = true
 	default:
-		s.fail(w, refuse(http.StatusBadRequest, "the query is ?update, for an Update, or none, for a Create (PS3.18 15.4.1.2, 15.5.1.2)"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query is ?update, for an Update, or none, for a Create (PS3.18 15.4.1.2, 15.5.1.2)"))
 		return
 	}
 	ds, refused := readDataSetBody(r, DefaultMaxWorkitemBytes, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	if given := uidText(ds, tagSOPInstanceUID); given != "" && given != uid {
-		s.fail(w, refuse(http.StatusBadRequest, "the path names step %s and the payload %s", uid, given))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the path names step %s and the payload %s", uid, given))
 		return
 	}
 	ds.Remove(tagSOPInstanceUID)
@@ -152,7 +152,7 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 		if message == "" {
 			message = "the step was refused with DICOM status " + statusHex(status)
 		}
-		s.fail(w, refuse(code, "%s", message))
+		s.fail(w, r, refuse(code, "%s", message))
 		return
 	}
 	if network.IsWarning(status) {
@@ -173,12 +173,12 @@ func statusHex(status uint16) string {
 func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, uid string) {
 	media, refused := metadataMedia(r, "performed procedure steps")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	var include []tag.Tag
@@ -195,7 +195,7 @@ func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, u
 					}
 					path, refused := attributePath(field)
 					if refused != nil {
-						s.fail(w, refused)
+						s.fail(w, r, refused)
 						return
 					}
 					// A field inside a sequence returns the sequence.
@@ -204,22 +204,22 @@ func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, u
 			}
 		case parameterAccept, parameterCharset:
 		default:
-			s.fail(w, refuse(http.StatusBadRequest, "%q is not a parameter of a Retrieve (PS3.18 15.6.1.2)", name))
+			s.fail(w, r, refuse(http.StatusBadRequest, "%q is not a parameter of a Retrieve (PS3.18 15.6.1.2)", name))
 			return
 		}
 	}
 	if all && len(include) > 0 {
-		s.fail(w, refuse(http.StatusBadRequest, `includefield=all may not be given with other fields (PS3.18 15.6.1.2)`))
+		s.fail(w, r, refuse(http.StatusBadRequest, `includefield=all may not be given with other fields (PS3.18 15.6.1.2)`))
 		return
 	}
 
 	step, found, err := s.mpps.FindMPPS(r.Context(), uid)
 	if err != nil {
-		s.fail(w, refuse(http.StatusServiceUnavailable, "the step could not be read"))
+		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the step could not be read"))
 		return
 	}
 	if !found {
-		s.fail(w, refuse(http.StatusNotFound, "no performed procedure step %s is known", uid))
+		s.fail(w, r, refuse(http.StatusNotFound, "no performed procedure step %s is known", uid))
 		return
 	}
 	answer := dataset.NewDataset()
@@ -235,5 +235,5 @@ func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, u
 		}
 		answer = kept
 	}
-	s.writeDataSets(w, media, 1, func(int) (*dataset.Dataset, error) { return answer, nil })
+	s.writeDataSets(w, r, media, 1, func(int) (*dataset.Dataset, error) { return answer, nil })
 }

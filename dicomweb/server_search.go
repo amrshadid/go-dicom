@@ -574,17 +574,17 @@ func setAttribute(identifier *dataset.Dataset, path []tag.Tag, value string) {
 func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTarget) {
 	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	identifier, page, asked, refused := target.identifier(values)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 
@@ -603,7 +603,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 			// The client has gone, and there is nobody to answer.
 			return
 		}
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 
@@ -624,7 +624,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 		return
 	}
 	root := serviceRoot(r)
-	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) {
 		found := searchResult(matches[i])
 		if url := retrieveURL(root, found, target.level); url != "" {
 			_ = found.Add(dataelem.NewDataElement(tagRetrieveURL, dataelem.UR, url))

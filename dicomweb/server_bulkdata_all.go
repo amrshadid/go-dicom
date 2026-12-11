@@ -46,17 +46,17 @@ func (s *Server) allBulkData(w http.ResponseWriter, r *http.Request, target retr
 		}
 	}
 	if len(allowed) == 0 {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			`bulk data of several values is multipart/related; type="%s"; the request accepts %q`, mediaOctetStream, accept))
 		return
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, target.instance)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(uids) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "the archive holds no such instances"))
+		s.fail(w, r, refuse(http.StatusNotFound, "the archive holds no such instances"))
 		return
 	}
 
@@ -76,7 +76,7 @@ func (s *Server) allBulkData(w http.ResponseWriter, r *http.Request, target retr
 	for _, uid := range uids {
 		if err := s.instanceBulkData(r, uid, allowed, part); err != nil {
 			if body == nil {
-				s.fail(w, err)
+				s.fail(w, r, err)
 				return
 			}
 			panic(http.ErrAbortHandler)

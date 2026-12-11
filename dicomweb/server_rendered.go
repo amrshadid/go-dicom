@@ -331,28 +331,28 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	thumbnail := target.render == "thumbnail"
 	want, err := renderTargetOf(r, thumbnail)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	var numbers []int
 	var refused *requestError
 	if target.frames != "" {
 		if numbers, refused = frameList(target.frames); refused != nil {
-			s.fail(w, refused)
+			s.fail(w, r, refused)
 			return
 		}
 	}
 	if target.instance == "" && !thumbnail {
 		// A study or a series rendered is every frame of every instance in
 		// it, which this server does not compose.
-		s.fail(w, refuse(http.StatusNotImplemented,
+		s.fail(w, r, refuse(http.StatusNotImplemented,
 			"a study or a series is not rendered by this server; render its instances, or ask for its thumbnail"))
 		return
 	}
 
 	file, source, err := s.representative(r, target)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -367,7 +367,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	if want.colorSpace != "" {
 		var err error
 		if profile, err = iccProfileOf(file); err != nil {
-			s.fail(w, refuse(http.StatusBadRequest,
+			s.fail(w, r, refuse(http.StatusBadRequest,
 				"iccprofile=%s asks for the picture converted from the instance's ICC profile, which cannot be read: %v",
 				want.colorSpace, err))
 			return
@@ -375,7 +375,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	for _, n := range numbers {
 		if n > source.count() {
-			s.fail(w, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
+			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
 			return
 		}
 	}
@@ -391,7 +391,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		}
 	}
 	if len(numbers) > 1 && !want.multipart {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			"%d frames are rendered as multipart/related; type=%q, which the request does not accept; "+
 				"ask for one frame with frames/{n}/rendered", len(numbers), want.media))
 		return
@@ -401,7 +401,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	// cannot be rendered can still be answered with a status.
 	first, err := want.Picture(source.attributes, source.frames, numbers[0], profile)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	for _, warning := range want.Warnings() {

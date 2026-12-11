@@ -206,8 +206,10 @@ func (s *Server) storeDescribed(r *http.Request, target storeTarget, ds *dataset
 		outcome.reason = reasonDoesNotMatch
 	case assembleInstance(r, ds, bulk) != nil:
 		outcome.reason = reasonCannotUnderstand
-	case s.backend.Put(r.Context(), ds) != nil:
-		outcome.reason = reasonProcessingFailure
+	default:
+		if err := s.backend.Put(r.Context(), ds); err != nil {
+			s.notKept(r, &outcome, err)
+		}
 	}
 	return outcome, true
 }

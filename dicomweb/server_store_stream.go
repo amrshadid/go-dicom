@@ -198,8 +198,7 @@ func (s *Server) storeStreamed(r *http.Request, target storeTarget, backend Stre
 		return stored{}, false, failed
 	}
 	if err != nil {
-		// Why is the archive's to know, and may name its files.
-		outcome.reason = reasonProcessingFailure
+		s.notKept(r, &outcome, err)
 	}
 	return outcome, true, nil
 }
