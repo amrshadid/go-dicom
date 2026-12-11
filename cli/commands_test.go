@@ -390,6 +390,7 @@ func TestAllCommandsIsWhatTheBinaryRegisters(t *testing.T) {
 // the CLI's own closing instruction, "Use 'go-dicom help <command>' for more
 // information on a specific command", was told the command did not exist.
 func TestHelpWorksForEveryCommand(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 
 	for _, name := range advertisedCommands(t, binary) {
@@ -421,6 +422,7 @@ func TestHelpWorksForEveryCommand(t *testing.T) {
 // page left out --limit and --output, which the command has (#242). help now
 // runs the command's -h for all of them, so there is one text to keep right.
 func TestHelpIsEachCommandsOwn(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	for _, name := range advertisedCommands(t, binary) {
 		if name == "help" || name == "version" {
@@ -544,8 +546,10 @@ func TestTheTwoTopLevelHelpListingsAgree(t *testing.T) {
 // Built under two different names here, because the name comes from argv and nothing
 // short of a real exec exercises that.
 func TestHelpNamesTheBinaryItWasInvokedAs(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"dicom", "go-dicom", "dcmtool"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			binary := buildCLINamed(t, name)
 
 			// Both listings, and a per-command page, since each is rendered separately.
