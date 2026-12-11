@@ -390,7 +390,8 @@ VIDEO (--format mp4, mpg, h264 or h265):
   MP4 form here. h264 and h265 are the Annex B stream, mpg the MPEG-2
   stream as it is held (elementary, program or transport stream). The
   stream is read where it lies in the file, so a long video is not held
-  in memory.
+  in memory. With --format png or jpeg and --frame N, a frame of an
+  MPEG-2 video is decoded and written as a picture, in RGB.
 
 EXAMPLES:
   go-dicom convert patient.dcm output.json

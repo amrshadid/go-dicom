@@ -147,6 +147,17 @@ for another codec than the file's is refused. The stream is read where it
 lies in the file, so a long video is not held in memory. The extensions
 `.mp4`, `.mpg`, `.264` and `.265` choose the format by themselves.
 
+### A frame of a video, as a picture
+
+```bash
+go-dicom convert endoscopy.dcm frame.png --frame 120
+```
+
+A frame of an MPEG-2 video is decoded and written as `png` or `jpeg` like a
+frame of any image: the stream is decoded from its start up to the frame,
+and its samples, YBR_PARTIAL_420, are converted to RGB. A frame of an H.264
+or HEVC video is refused as a syntax not decoded here.
+
 ### A smaller listing
 
 ```bash

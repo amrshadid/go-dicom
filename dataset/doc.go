@@ -550,6 +550,22 @@
 // decoder in the same way. A decoder a caller registered without a context
 // variant is looked at only between frames.
 //
+// ### Decoding a video
+//
+//	func (ds *Dataset) DecodeVideo(stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size int64) (*VideoFrames, error)
+//
+// A video's Pixel Data is one stream for all frames. DecodeVideo hands its
+// decoded frames to use in order, RGB for YBR_PARTIAL_420 (the data set
+// says RGB once decoded, PS3.5 8.2.7 note) or the luma for MONOCHROME2;
+// VideoFrames reads them one at a time as a FrameReader, with the data set
+// that describes them, decoding the stream once for frames read in order.
+// DecodedPixelData, DecompressInPlace, RenderFrame and RenderEachFrame use
+// the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2,
+// or one a program registered with compress.RegisterVideoDecoder. A stream
+// of another frame size or count than the data set says is refused.
+//
 // ### ApplyWindowing
 //
 //	func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error)
