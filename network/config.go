@@ -31,8 +31,12 @@ const (
 	// DefaultNetworkTimeout is the default TCP connection timeout.
 	DefaultNetworkTimeout = 30 * time.Second
 
-	// MaxMaxPDUSize is the absolute maximum PDU size allowed.
-	MaxMaxPDUSize = 0 // 0 means no limit (per DICOM standard, negotiated)
+	// MaxMaxPDUSize was meant as the largest PDU size allowed, and is zero:
+	// it never bounded anything.
+	//
+	// Deprecated: a PDU received is bounded by MaxPDULengthLimit, and by the
+	// Maximum Length the receiver advertised (NetworkConfig.MaxPDUSize).
+	MaxMaxPDUSize = 0
 
 	// MinPDUSize is the minimum PDU size required by the standard.
 	MinPDUSize = 4096

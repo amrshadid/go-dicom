@@ -326,6 +326,18 @@
 // with dataset.Add rather than AddWithContext(ctx, ...). DecodeDataset and
 // DecodeCommandDataset, called directly, log to config.Logger as before.
 //
+// # Low-level protocol
+//
+// The Upper Layer itself is exported for tools that test or inspect it, not
+// for building services: the PDUs (PDU, AssociateRQ, AssociateAC,
+// AssociateRJ, PDataTF, PDVItem, ReleaseRQ, ReleaseRP, AbortPDU and their
+// items), DecodePDU, EncodePDU and PDUTypeString, Transport, Dial, Listener
+// and Listen, and Association. An SCU, an SCP or a Server reads and writes
+// them for you, with the state machine, the bounds and the timers of PS3.8;
+// code that drives a Transport itself has none of these unless it applies
+// them. Within the 1.x promise these keep their names and meaning, but new
+// behavior arrives in the services above them first.
+//
 // # Limitations
 //
 //   - As an SCP, operations of one association are performed one at a time
