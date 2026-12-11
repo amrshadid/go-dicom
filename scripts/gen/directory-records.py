@@ -34,6 +34,12 @@ does with one.
 Table F.4-1 gives the record types of the root directory entity, and the Note
 beneath it the record types retired with the classes they indexed.
 
+Each F.5 definition's table (Tables F.5-1 to F.5-49) gives its record type's
+keys. Those of Type 1, 1C, 2 and 2C at the top level of the table are
+written out, with those of the macros its top-level Include rows name
+(Table 10-12, Content Identification; Table C.38.2-1, Scope of Inventory),
+read the same way. A row of a form this does not read stops the run.
+
     python3 scripts/gen/directory-records.py part03.xml part04.xml | gofmt > fileset/gen_record_types.go
 
 scripts/gen/standard.sh <edition> runs it with the other generators over one edition.
@@ -145,6 +151,55 @@ def record_definitions(ids3):
     return defs
 
 
+TAG = re.compile(r"\(([0-9A-F]{4}),([0-9A-F]{4})\)")
+
+
+def table_keys(ids3, table, seen=()):
+    """The top-level Attributes of a key table, with those of the macros its
+    top-level Include rows name, as (tag, type, name). Rows inside a
+    sequence (">") are not keys of their own: the sequence is copied whole."""
+    assert table.get(XML_ID) not in seen, ("an Include loops", table.get(XML_ID))
+    seen = seen + (table.get(XML_ID),)
+    keys = []
+    for tr in table.find(DB + "tbody"):
+        tds = tr.findall(DB + "td")
+        first = text(tds[0]) if tds else ""
+        if first.startswith(">"):
+            continue
+        if first.startswith("Include"):
+            links = [x.get("linkend") for x in tr.iter(DB + "xref") if (x.get("linkend") or "").startswith("table_")]
+            assert len(links) == 1, ("an Include row that names no one table", table.get(XML_ID), first)
+            keys += table_keys(ids3, ids3[links[0]], seen)
+            continue
+        if first.startswith("Any ") or len(tds) < 3:
+            continue
+        m = TAG.fullmatch(text(tds[1]))
+        assert m, ("a key row with no tag", table.get(XML_ID), first, text(tds[1]))
+        kind = text(tds[2])
+        assert kind in ("1", "1C", "2", "2C", "3"), ("a key of no Type", table.get(XML_ID), first, kind)
+        if kind != "3":
+            keys.append(("0x%s, 0x%s" % (m.group(1), m.group(2)), kind, first))
+    return keys
+
+
+def record_keys(ids3):
+    """The keys of each record type that is not retired, from its F.5 table."""
+    out = []
+    n = 1
+    while "sect_F.5.%d" % n in ids3:
+        sec = ids3["sect_F.5.%d" % n]
+        n += 1
+        title = text(sec.find(DB + "title"))
+        if "(Retired)" in title:
+            continue
+        body = " ".join(text(p) for p in sec.findall(DB + "para"))
+        rtype = re.search(r'Directory Record Type \(0004,1430\) of Value "([A-Z ]+)"', body).group(1)
+        tables = list(sec.iter(DB + "table"))
+        assert len(tables) == 1, ("a record definition with %d key tables" % len(tables), title)
+        out.append((rtype, tables[0].get(XML_ID), table_keys(ids3, tables[0])))
+    return out
+
+
 def table_f41(ids3):
     table = ids3["table_F.4-1"]
     root = []
@@ -247,6 +302,7 @@ def main():
     out.write("// (the DocBook XML NEMA publishes). DO NOT EDIT.\n")
     out.write("// DICOM edition: %s\n\n" % edition)
     out.write("package fileset\n\n")
+    out.write('import "github.com/amrshadid/go-dicom/tag"\n\n')
     out.write("// generatedRecordTypes gives each Storage SOP Class of PS3.4 Tables B.5-1 and\n")
     out.write("// GG.3-1 the Directory Record Type whose PS3.3 F.5 definition references its\n")
     out.write("// IOD, or \"\" when none does. %d classes.\n" % len(rows))
@@ -259,7 +315,17 @@ def main():
     out.write("var generatedRootRecordTypes = []string{%s}\n\n" % ", ".join('"%s"' % t for t in root))
     out.write("// generatedRetiredRecordTypes are the record types the Note to PS3.3 Table F.4-1\n")
     out.write("// says were retired.\n")
-    out.write("var generatedRetiredRecordTypes = []string{%s}\n" % ", ".join('"%s"' % t for t in retired))
+    out.write("var generatedRetiredRecordTypes = []string{%s}\n\n" % ", ".join('"%s"' % t for t in retired))
+    out.write("// generatedRecordKeys are the keys of each record type's table in PS3.3 F.5\n")
+    out.write("// of Type 1, 1C, 2 and 2C, with those of the macros the table includes. The\n")
+    out.write("// Attributes within a sequence are not listed: the sequence is copied whole.\n")
+    out.write("var generatedRecordKeys = map[string][]recordKey{\n")
+    for rtype, table, keys in record_keys(ids3):
+        out.write('\t"%s": { // %s\n' % (rtype, table.replace("table_", "Table ")))
+        for t, kind, name in keys:
+            out.write('\t\t{tag.New(%s), "%s"}, // %s\n' % (t, kind, name))
+        out.write("\t},\n")
+    out.write("}\n")
     for uid, name, iod in unreferenced:
         print("no record type references %s %s (IOD %s)" % (uid, name, iod), file=sys.stderr)
     print("%d classes, %d with no record type; %d definitions; retired %s" % (len(rows), len(unreferenced), len(defs), retired), file=sys.stderr)

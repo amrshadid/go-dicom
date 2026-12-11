@@ -19,14 +19,18 @@ type InterFrameError struct {
 	// Type is the coding of its first picture that is not intra, 'P' or
 	// 'B': of an I field paired with a P field, 'P'.
 	Type byte
+	// Switching is set when that picture is an H.264 SP picture, which
+	// predicts like a P picture with the switching slices of the Extended
+	// profile (H.264 7.4.3, 8.6.1).
+	Switching bool
 	// Previous and Next are the indexes of the nearest decodable frames
 	// before and after it, -1 for none.
 	Previous, Next int
 }
 
 func (e *InterFrameError) Error() string {
-	s := fmt.Sprintf("frame %d (counted from 0) is a %c frame, predicted from other frames, and is not decoded",
-		e.Frame, e.Type)
+	s := fmt.Sprintf("frame %d (counted from 0) is %s frame, predicted from other frames, and is not decoded",
+		e.Frame, e.Coding())
 	switch {
 	case e.Previous >= 0 && e.Next >= 0:
 		s += fmt.Sprintf("; the nearest frames that decode are %d and %d", e.Previous, e.Next)
@@ -38,6 +42,15 @@ func (e *InterFrameError) Error() string {
 		s += "; no frame of the video decodes"
 	}
 	return s
+}
+
+// Coding names the frame's coding with its article: "a P", "a B", or
+// "an SP" for an H.264 SP picture.
+func (e *InterFrameError) Coding() string {
+	if e.Switching && e.Type == 'P' {
+		return "an SP"
+	}
+	return fmt.Sprintf("a %c", e.Type)
 }
 
 // Is makes the error ErrInterFrame to errors.Is.
@@ -96,6 +109,9 @@ type AVCSlice struct {
 	// redundant coded picture, which a decoder skips when the primary one
 	// is there.
 	RedundantPicCnt int
+	// SliceGroupChangeCycle is slice_group_change_cycle, for slice group
+	// map types 3 to 5.
+	SliceGroupChangeCycle int
 	// DataBit is the bit of the RBSP the slice data begins at.
 	DataBit int
 
@@ -151,11 +167,12 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	if h.pps.NumSliceGroups > 1 && h.pps.SliceGroupMapType >= 3 && h.pps.SliceGroupMapType <= 5 {
 		units := h.sps.PicWidthInMbs * h.sps.PicHeightInMapUnits
 		rate := h.pps.SliceGroupChangeRate
-		b.skip(ceilLog2((units+rate-1)/rate + 1)) // slice_group_change_cycle, Ceil(Log2(units ÷ rate + 1))
+		// slice_group_change_cycle, Ceil(Log2(units ÷ rate + 1)) bits.
+		s.SliceGroupChangeCycle = int(b.u(ceilLog2((units+rate-1)/rate + 1)))
 	}
 	if b.err != nil {
 		return nil, fmt.Errorf("H.264 slice header: %w", b.err)
 	}
-	s.DataBit = b.pos
+	s.DataBit = b.pos()
 	return s, nil
 }

@@ -51,11 +51,11 @@ func buildVLC(bits int, codes []vlcCode) vlcTable {
 // read decodes one code from r. ok is false for bits that begin no code of
 // the table; nothing is read then.
 func (t *vlcTable) read(r *reader) (value int, ok bool) {
-	e := t.entries[r.peek(t.bits)]
+	e := t.entries[r.Peek(t.bits)]
 	if e&0xFF == 0 {
 		return 0, false
 	}
-	r.skip(int(e & 0xFF))
+	r.Skip(int(e & 0xFF))
 	return int(e >> 8), true
 }
 

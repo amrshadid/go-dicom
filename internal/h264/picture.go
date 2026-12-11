@@ -64,6 +64,9 @@ type picture struct {
 	yPitch, cPitch int
 	stride         int // the frame's luma stride
 	decoded        int
+	// groups is the slice group map of the current slice's picture
+	// parameter set, nil for one slice group.
+	groups *sliceGroups
 }
 
 func newPicture(f *frameBuf, h *video.AVCSlice) *picture {

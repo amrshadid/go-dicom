@@ -3,6 +3,8 @@ package video
 import (
 	"errors"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/bitread"
 )
 
 // errBitsEnd is a syntax element that runs past the end of its payload.
@@ -10,21 +12,30 @@ var errBitsEnd = errors.New("the payload ends inside a syntax element")
 
 // bits reads a bitstream payload most significant bit first, as every syntax
 // table of ISO/IEC 13818-2, ITU-T H.264 and ITU-T H.265 is written: u(n),
-// ue(v) and se(v) (H.264 7.2 and 9.1, H.265 7.2 and 9.2).
+// ue(v) and se(v) (H.264 7.2 and 9.1, H.265 7.2 and 9.2), on
+// internal/bitread.
 //
 // It never panics and never reads past the payload: the first element that
 // would sets err, every later read returns 0, and the parser checks err once
 // it is done.
 type bits struct {
-	data []byte
-	pos  int // in bits
-	err  error
+	r   bitread.Reader
+	err error
 }
 
-func newBits(data []byte) *bits { return &bits{data: data} }
+func newBits(data []byte) *bits { return &bits{r: bitread.New(data)} }
 
 // left is how many bits remain.
-func (b *bits) left() int { return len(b.data)*8 - b.pos }
+func (b *bits) left() int { return b.r.Left() }
+
+// pos is the position of the next bit.
+func (b *bits) pos() int { return b.r.Pos() }
+
+// end sets err and moves to the end of the payload.
+func (b *bits) end(err error) {
+	b.err = err
+	b.r.SetPos(len(b.r.Data()) * 8)
+}
 
 // u reads n bits, at most 32, as an unsigned number.
 func (b *bits) u(n int) uint32 {
@@ -32,16 +43,10 @@ func (b *bits) u(n int) uint32 {
 		return 0
 	}
 	if n > b.left() {
-		b.err = errBitsEnd
-		b.pos = len(b.data) * 8
+		b.end(errBitsEnd)
 		return 0
 	}
-	var v uint32
-	for i := 0; i < n; i++ {
-		v = v<<1 | uint32(b.data[b.pos>>3]>>(7-b.pos&7)&1)
-		b.pos++
-	}
-	return v
+	return b.r.U(n)
 }
 
 // flag reads one bit as a boolean.
@@ -53,11 +58,10 @@ func (b *bits) skip(n int) {
 		return
 	}
 	if n < 0 || n > b.left() {
-		b.err = errBitsEnd
-		b.pos = len(b.data) * 8
+		b.end(errBitsEnd)
 		return
 	}
-	b.pos += n
+	b.r.Skip(n)
 }
 
 // ue reads an Exp-Golomb coded unsigned number (H.264 9.1). A code longer
@@ -67,21 +71,16 @@ func (b *bits) ue() uint32 {
 	if b.err != nil {
 		return 0
 	}
-	zeros := 0
-	for !b.flag() {
-		if b.err != nil {
-			return 0
-		}
-		zeros++
-		if zeros > 31 {
-			b.err = fmt.Errorf("an Exp-Golomb code with %d leading zero bits", zeros)
-			return 0
-		}
-	}
-	if zeros == 0 {
+	if b.r.LeadingZeros() > 31 && b.left() >= 32 {
+		b.end(errors.New("an Exp-Golomb code with 32 leading zero bits"))
 		return 0
 	}
-	return (1<<zeros - 1) + b.u(zeros)
+	v := b.r.UE()
+	if b.r.Over() {
+		b.end(errBitsEnd)
+		return 0
+	}
+	return v
 }
 
 // se reads a signed Exp-Golomb number (H.264 9.1.1).
@@ -112,22 +111,7 @@ func (b *bits) ueMax(max uint32, name string) uint32 {
 // moreRBSPData is more_rbsp_data() (H.264 7.2): whether anything but the
 // rbsp_stop_one_bit and the zero bits after it remains.
 func (b *bits) moreRBSPData() bool {
-	if b.err != nil || b.left() <= 0 {
-		return false
-	}
-	last := len(b.data) - 1
-	for last >= 0 && b.data[last] == 0 {
-		last--
-	}
-	if last < 0 {
-		return false
-	}
-	// The stop bit is the last 1 bit of the payload.
-	stop := last*8 + 7
-	for v := b.data[last]; v&1 == 0; v >>= 1 {
-		stop--
-	}
-	return b.pos < stop
+	return b.err == nil && b.left() > 0 && b.r.MoreRBSPData()
 }
 
 // unescape removes the emulation prevention bytes of a NAL unit payload,

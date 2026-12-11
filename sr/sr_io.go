@@ -79,12 +79,12 @@ func WriteSRFile(filename string, report *StructuredReport) error {
 	}
 
 	// The library's own Implementation Class UID, which the writer supplies.
-	// The one written here was under a root this project does not own.
-	meta := &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    report.SOPClassUID,
-		MediaStorageSOPInstanceUID: report.SOPInstanceUID,
-		TransferSyntaxUID:          uid.ExplicitVRLittleEndian().String(),
-	}
+	// The one written here was under a root this project does not own. A
+	// report is made from its fields, not read, so there is no file whose
+	// meta to carry.
+	meta := filewriter.MetaForDataset(nil, ds)
+	meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID = report.SOPClassUID, report.SOPInstanceUID
+	meta.TransferSyntaxUID = uid.ExplicitVRLittleEndian().String()
 	// filewriter.WriteFile writes sequences with their items and every value
 	// of a list (the conversion it replaced kept the first value and wrote
 	// sequences empty, #216), and replaces the file whole or not at all.

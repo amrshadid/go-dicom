@@ -13,7 +13,8 @@
 // Streams this package does not decode are refused from their headers
 // with ErrUnsupported: a chroma format other than 4:2:0 and monochrome,
 // a bit depth above 8, separate color planes, lossless transform bypass,
-// slice groups (FMO), data partitioning, and SP and SI slices.
+// data partitioning, and SI slices. Slice groups (FMO) are decoded; an
+// SP picture is predicted like a P picture, and is told as inter.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder of H.264.1's conformance
@@ -241,9 +242,6 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 	}
 	if err := supported(h.SPS, d.maxSamples); err != nil {
 		return err
-	}
-	if h.PPS.NumSliceGroups > 1 {
-		return fmt.Errorf("%w: slice groups (FMO)", ErrUnsupported)
 	}
 	f := d.frames[fi]
 	if f == nil {

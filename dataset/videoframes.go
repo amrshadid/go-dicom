@@ -84,7 +84,7 @@ func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size
 }
 
 // FrameError tells, before anything is decoded, that frame i will not
-// decode: for a frame of an H.264 video predicted from other frames, which
+// decode: for a frame of an H.264 or H.265 video predicted from other frames, which
 // this module's decoder leaves undecoded, it is the error ReadFrame would
 // return (ErrUndecodedSyntax and video.ErrInterFrame to errors.Is). It is
 // nil for a frame that decodes, and when the decoder does not tell, as a
@@ -119,7 +119,7 @@ func (v *VideoFrames) Frames() int { return v.count }
 
 // ReadFrame returns decoded frame i, counted from 0. The bytes are v's and
 // are valid until the next read or Close. A frame the decoder does not
-// decode, an H.264 frame predicted from other frames, is an error that is
+// decode, an H.264 or H.265 frame predicted from other frames, is an error that is
 // ErrUndecodedSyntax and video.ErrInterFrame to errors.Is; the frames
 // after it still read.
 func (v *VideoFrames) ReadFrame(i int) ([]byte, error) {

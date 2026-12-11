@@ -1,4 +1,4 @@
-package network
+package service
 
 import (
 	"context"
@@ -14,13 +14,13 @@ type UPSChannelNotifier interface {
 	Holds(aet string) bool
 }
 
-// UPSNotifiers delivers each event over every transport a UPS SCP serves,
-// as PS3.4 CC.2.4.3 asks of an SCP that is also a UPS-RS origin server: to
-// an AE with an open channel through the notifier that holds it (a
-// UPSChannelNotifier), and to any other through the first notifier that is
-// not one and delivers it (DIMSE, through *SCP or *Server, which opens an
-// association to the AE's address). An event no notifier delivers is an
-// error, which UPSService reports through OnEventReportError.
+// UPSNotifiers delivers each event over every transport a UPS SCP serves, as
+// PS3.4 CC.2.4.3 asks of an SCP that is also a UPS-RS origin server: to an AE
+// with an open channel through the notifier that holds it (a
+// UPSChannelNotifier), and to any other through the first notifier that is not
+// one and delivers it (DIMSE, through network's *SCP or *Server, which opens an
+// association to the AE's address). An event no notifier delivers is an error,
+// which UPSService reports through OnEventReportError.
 type UPSNotifiers []UPSEventNotifier
 
 // ErrNoUPSChannel is the error of an event to an AE that no notifier can

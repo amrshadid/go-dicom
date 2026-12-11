@@ -245,14 +245,68 @@ func TestDecodeVideoNotDecodedCoding(t *testing.T) {
 	}
 }
 
-// TestDecodeVideoInterFrames: the intra frames of an H.264 video decode,
+// TestDecodeVideoHEVCMain10: an H.265 video in HEVC/H.265 Main 10 Profile,
+// whose data set says 16 bits allocated and 10 stored (PS3.5 8.2.11),
+// decodes to 10-bit RGB, two bytes a sample, whether its stream is 10-bit
+// or 8-bit, as the Main profile it allows too.
+func TestDecodeVideoHEVCMain10(t *testing.T) {
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	path := filepath.Join(t.TempDir(), "10.265")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+		"-frames:v", "2", "-pix_fmt", "yuv420p10le", "-c:v", "libx265",
+		"-x265-params", "log-level=error:keyint=1", "-f", "hevc", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+	}
+	ten, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const main10 = "1.2.840.10008.1.2.4.108"
+	for name, c := range map[string]struct {
+		stream []byte
+		frames int
+	}{"10-bit": {ten, 2}, "8-bit": {testvideo.Stream(t, "hevc.265"), 6}} {
+		ds := testvideo.Instance(t, "1.2.3.9", main10, c.stream, 1)
+		testvideo.SetInt(t, ds, tag.New(0x0028, 0x0008), c.frames)
+		testvideo.SetInt(t, ds, tag.New(0x0028, 0x0100), 16)
+		testvideo.SetInt(t, ds, tag.New(0x0028, 0x0101), 10)
+		testvideo.SetInt(t, ds, tag.New(0x0028, 0x0102), 9)
+		n := 0
+		err := ds.DecodeVideo(nil, 0, func(i int, samples []byte) error {
+			n++
+			if len(samples) != 64*48*3*2 {
+				t.Fatalf("%s: frame %d is %d bytes", name, i, len(samples))
+			}
+			high := 0
+			for j := 0; j < len(samples); j += 2 {
+				v := int(samples[j]) | int(samples[j+1])<<8
+				if v > 1023 {
+					t.Fatalf("%s: frame %d: a sample of %d", name, i, v)
+				}
+				high = max(high, v)
+			}
+			if high < 1000 {
+				t.Errorf("%s: frame %d: the brightest sample is %d, not near 1023", name, i, high)
+			}
+			return nil
+		})
+		if c.frames == 2 && (err != nil || n != 2) || c.frames == 6 && (!errors.Is(err, video.ErrInterFrame) || n != 1) {
+			t.Errorf("%s: %d frames, then %v", name, n, err)
+		}
+	}
+}
+
+// TestDecodeVideoInterFrames: the intra frames of an H.264 or H.265 video decode,
 // one at a time, to what ffmpeg decodes; each inter frame is refused with
 // an error that names it and the frames around it that decode, and the
 // frames after it still read.
 func TestDecodeVideoInterFrames(t *testing.T) {
-	for _, name := range []string{"avc.ts", "avc.mp4", "avc.264"} {
+	for name, syntax := range map[string]string{"avc.ts": testvideo.MPEG4HP41, "avc.mp4": testvideo.MPEG4HP41,
+		"avc.264": testvideo.MPEG4HP41, "hevc.ts": testvideo.HEVCMP51, "hevc.mp4": testvideo.HEVCMP51,
+		"hevc.265": testvideo.HEVCMP51} {
 		t.Run(name, func(t *testing.T) {
-			ds := testvideo.Instance(t, "1.2.3.5", testvideo.MPEG4HP41, testvideo.Stream(t, name), 1)
+			ds := testvideo.Instance(t, "1.2.3.5", syntax, testvideo.Stream(t, name), 1)
 			frames, err := ds.OpenVideoFrames(context.Background(), nil, 0)
 			if err != nil {
 				t.Fatal(err)

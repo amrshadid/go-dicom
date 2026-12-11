@@ -173,5 +173,7 @@ func transcodeInstance(file io.Reader, syntax string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	return encodeFileIn(out, syntax)
+	// The stored file's meta goes with it: what it said about where the
+	// instance came from is not the transcoding's to drop.
+	return encodeFileIn(parsed, out, syntax)
 }
