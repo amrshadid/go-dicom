@@ -1,6 +1,7 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -71,7 +72,15 @@ func (d *JPEG2000Decompressor) CanDecompress(data []byte) bool {
 // Pixel Representation may disagree with the codestream's; neither is visible
 // from here. DecompressFrame takes both and is what the pixel path calls.
 func (d *JPEG2000Decompressor) Decompress(data []byte) ([]byte, error) {
-	img, err := decodeJPEG2000(data)
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no samples (ContextDecompressor). The
+// decoder looks at it before each packet and code-block and every 64 lines
+// of the inverse wavelet transform; see jpeg2000.DecodeContext.
+func (d *JPEG2000Decompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	img, err := decodeJPEG2000(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +108,15 @@ func (d *JPEG2000Decompressor) Decompress(data []byte) ([]byte, error) {
 // rather than -2000 — a wrong window on a real image, not a rounding error.
 func (d *JPEG2000Decompressor) DecompressFrame(data []byte, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([]byte, error) {
+	return d.DecompressFrameContext(context.Background(), data, bitsAllocated, bitsStored, pixelRepresentation)
+}
 
-	img, err := decodeJPEG2000(data)
+// DecompressFrameContext is DecompressFrame under ctx, as DecompressContext
+// is Decompress (ContextFrameDecompressor).
+func (d *JPEG2000Decompressor) DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([]byte, error) {
+
+	img, err := decodeJPEG2000(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -116,11 +132,19 @@ func (d *JPEG2000Decompressor) DecompressFrame(data []byte, bitsAllocated, bitsS
 // whose components are not a whole number of frames is refused.
 func (d *JPEG2000Decompressor) DecompressVolume(data []byte, samplesPerPixel, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([][]byte, error) {
+	return d.DecompressVolumeContext(context.Background(), data, samplesPerPixel, bitsAllocated, bitsStored,
+		pixelRepresentation)
+}
+
+// DecompressVolumeContext is DecompressVolume under ctx, as
+// DecompressContext is Decompress.
+func (d *JPEG2000Decompressor) DecompressVolumeContext(ctx context.Context, data []byte, samplesPerPixel,
+	bitsAllocated, bitsStored, pixelRepresentation int) ([][]byte, error) {
 
 	if samplesPerPixel < 1 {
 		return nil, fmt.Errorf("jpeg2000: %d samples per pixel", samplesPerPixel)
 	}
-	img, err := decodeJPEG2000(data)
+	img, err := decodeJPEG2000(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -192,8 +216,8 @@ func (d *JPEG2000Decompressor) FrameHeader(data []byte) (FrameHeader, error) {
 	return header, nil
 }
 
-// decodeJPEG2000 parses and decodes one frame.
-func decodeJPEG2000(data []byte) (*jpeg2000.Image, error) {
+// decodeJPEG2000 parses and decodes one frame under ctx.
+func decodeJPEG2000(ctx context.Context, data []byte) (*jpeg2000.Image, error) {
 	if len(data) == 0 {
 		return nil, errEmptyJPEG2000Frame
 	}
@@ -216,7 +240,8 @@ func decodeJPEG2000(data []byte) (*jpeg2000.Image, error) {
 			return nil, errSubsampledJPEG2000(i, comp.DX, comp.DY)
 		}
 	}
-	return jpeg2000.Decode(codestream)
+	img, err := jpeg2000.DecodeContext(ctx, codestream)
+	return img, stopped(ctx, err)
 }
 
 // packJPEG2000 writes the decoded planes out interleaved, at the given width.

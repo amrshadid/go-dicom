@@ -20,9 +20,9 @@ native Pixel Data bytes.
 | Name | What it is for |
 |---|---|
 | [`DecodeConfig`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeConfig), [`Config`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Config) | The header alone: size, bit depth, channels, XYB, alpha. |
-| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Decode) | Decode to an `Image`. |
+| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Decode), [`DecodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#DecodeContext) | Decode to an `Image`; under a context, looked at before each frame, group and inverse transform. |
 | [`Image`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#Image) | Color planes then extra channels, `int32` samples; `Lossless` says whether they are exact. |
-| [`EncodeLossless`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLossless) | A bare Modular codestream, gray or RGB, 1 to 16 bits, that decodes exactly. |
+| [`EncodeLossless`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLossless), [`EncodeLosslessContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#EncodeLosslessContext) | A bare Modular codestream, gray or RGB, 1 to 16 bits, that decodes exactly. |
 | [`IsJPEGXL`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#IsJPEGXL) | Whether bytes start as a codestream or a container. |
 | [`UnsupportedError`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpegxl#UnsupportedError) | A feature that is not decoded, refused by name. |
 

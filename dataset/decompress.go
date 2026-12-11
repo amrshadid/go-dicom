@@ -38,9 +38,9 @@ func (ds *Dataset) DecompressInPlace() error {
 // DecompressInPlaceContext is DecompressInPlace under ctx, which can stop
 // it: once ctx is done it returns ctx's error and the data set is as it
 // was. ctx is looked at before each frame and given to a decoder that takes
-// one (compress.ContextFrameDecompressor, compress.ContextDecompressor); the
-// RLE decoder does, and stops a frame of any size within milliseconds. A
-// decoder that does not runs to the end of its frame.
+// one (compress.ContextFrameDecompressor, compress.ContextDecompressor); every
+// bundled decoder does, and stops a frame of any size within milliseconds. A
+// decoder a caller registered without one runs to the end of its frame.
 func (ds *Dataset) DecompressInPlaceContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -148,6 +148,19 @@ func decodesToRGB(syntax string) bool {
 // same decoders: pixel after pixel, little endian, chroma for every pixel,
 // a JPEG 2000 color transform undone.
 func (ds *Dataset) DecodeFrame(codestream []byte) ([]byte, error) {
+	return ds.DecodeFrameContext(context.Background(), codestream)
+}
+
+// DecodeFrameContext is DecodeFrame under ctx, which can stop it: once ctx
+// is done it returns an error that is ctx's to errors.Is, and no samples.
+// The frame's decoder is given ctx (compress.ContextFrameDecompressor) and
+// looks at it at its own grain, a code-block of JPEG 2000 or a line of
+// JPEG-LS; a decoder registered without a context variant runs to the end
+// of the frame.
+func (ds *Dataset) DecodeFrameContext(ctx context.Context, codestream []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
@@ -164,7 +177,7 @@ func (ds *Dataset) DecodeFrame(codestream []byte) ([]byte, error) {
 	if !encapsulated {
 		return nil, fmt.Errorf("decode frame: transfer syntax %q does not compress frames", ds.TransferSyntaxUID())
 	}
-	samples, err := decompressPixelFrame(compression, codestream, info)
+	samples, err := decompressPixelFrameContext(ctx, compression, codestream, info)
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
 	}

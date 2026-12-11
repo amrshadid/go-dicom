@@ -109,6 +109,10 @@ type wanted struct {
 	// bare asks for the file itself and not a multipart body holding it,
 	// which only a request for one instance can be given.
 	bare bool
+	// defaulted is set when transferSyntax is Explicit VR Little Endian
+	// because the request named no syntax, rather than because it named
+	// that one: a video is then sent as stored (chooseInstance).
+	defaulted bool
 }
 
 // wantsOf reads what a retrieve request accepts (PS3.18 8.7.3.5), in its
@@ -130,10 +134,11 @@ func wantsOf(r *http.Request) ([]wanted, *requestError) {
 		syntax := entry.params["transfer-syntax"]
 		switch media := entry.media; {
 		case media == "multipart/related" && strings.EqualFold(entry.params["type"], mediaDICOM):
-			if syntax == "" {
+			defaulted := syntax == ""
+			if defaulted {
 				syntax = explicitVRLittleEndian
 			}
-			wants = append(wants, wanted{transferSyntax: syntax})
+			wants = append(wants, wanted{transferSyntax: syntax, defaulted: defaulted})
 		case media == mediaDICOM:
 			if syntax == "" {
 				syntax = anyTransferSyntax

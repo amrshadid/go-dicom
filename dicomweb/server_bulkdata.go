@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -124,6 +125,12 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 	// or all of them uncompressed in one part.
 	if len(path.tags) == 1 && path.tags[0] == tagPixelData {
 		source, err := openFrames(file)
+		if errors.Is(err, filereader.ErrVideoFrames) && s.serveVideo(w, r, file, true, true, true) {
+			// The Pixel Data of a video is its stream, in its media type,
+			// bare or in a multipart body, and also when the request says
+			// nothing.
+			return
+		}
 		if err != nil {
 			s.fail(w, r, err)
 			return

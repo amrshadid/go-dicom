@@ -173,6 +173,7 @@ func registeredCommands(version string) []Command {
 		&GetSCUCommand{},
 		&QRSCPCommand{},
 		&WLMSCPCommand{},
+		&AccessCheckCommand{},
 
 		// DICOMweb commands.
 		&QidoCommand{},
@@ -335,24 +336,25 @@ func (c *CLI) ShowHelp() {
 
 	// Display commands in a specific order
 	fmt.Printf("  FILE COMMANDS:\n")
-	fileCommands := []string{"show", "info", "convert", "anonymize", "reidentify", "share", "diff", "dicomdir", "sr", "seg", "rtstruct", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "extract", "tag-doc", "codify"}
+	fileCommands := []string{"show", "info", "convert", "anonymize", "reidentify", "share", "diff", "dicomdir", "sr", "seg", "rtstruct", "waveform", "validate", "modify", "compress", "decompress", "convert-multiframe", "create", "extract", "tag-doc", "codify", "access-check"}
 	fileDescriptions := map[string]string{
-		"show":       "Display DICOM file contents",
-		"info":       "Show DICOM file metadata and information",
-		"validate":   "Check a file against what its SOP class requires (PS3.3)",
-		"convert":    "Convert DICOM files to other formats (JSON, CSV, NIfTI, PNG, JPEG)",
-		"modify":     "Set, insert or delete attributes of a DICOM file",
-		"anonymize":  "De-identify a DICOM file or directory (PS3.15 Annex E)",
-		"reidentify": "Restore what anonymize -encrypt-for kept for a certificate",
-		"share":      "Render an image as a PNG or JPEG that is safe to hand on",
-		"diff":       "Compare two DICOM files element by element",
-		"dicomdir":   "Write the DICOMDIR of a directory, or list one",
-		"sr":         "Print the content tree of a structured report",
-		"seg":        "Read a segmentation, export a segment as PNG or NIfTI, make one from a NIfTI mask",
-		"rtstruct":   "Read an RT Structure Set, export one of its ROIs as PNG or NIfTI",
-		"waveform":   "List the waveform groups and channels of a file, or export one as CSV",
-		"tag-doc":    "Generate documentation for DICOM tags",
-		"codify":     "Read a DICOM file and produce Go code to create it",
+		"show":         "Display DICOM file contents",
+		"info":         "Show DICOM file metadata and information",
+		"validate":     "Check a file against what its SOP class requires (PS3.3)",
+		"convert":      "Convert DICOM files to other formats (JSON, CSV, NIfTI, PNG, JPEG)",
+		"modify":       "Set, insert or delete attributes of a DICOM file",
+		"anonymize":    "De-identify a DICOM file or directory (PS3.15 Annex E)",
+		"reidentify":   "Restore what anonymize -encrypt-for kept for a certificate",
+		"share":        "Render an image as a PNG or JPEG that is safe to hand on",
+		"diff":         "Compare two DICOM files element by element",
+		"dicomdir":     "Write the DICOMDIR of a directory, or list one",
+		"sr":           "Print the content tree of a structured report",
+		"seg":          "Read a segmentation, export a segment as PNG or NIfTI, make one from a NIfTI mask",
+		"rtstruct":     "Read an RT Structure Set, export one of its ROIs as PNG or NIfTI",
+		"waveform":     "List the waveform groups and channels of a file, or export one as CSV",
+		"tag-doc":      "Generate documentation for DICOM tags",
+		"codify":       "Read a DICOM file and produce Go code to create it",
+		"access-check": "Check an access policy file for the servers and print what it admits",
 
 		"compress":           "Write a file's pixel data in RLE, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, JPEG or Deflated Image Frame",
 		"decompress":         "Write a file's pixel data uncompressed",

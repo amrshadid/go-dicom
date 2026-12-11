@@ -55,11 +55,19 @@ Starting DICOM Query/Retrieve SCP
 Listening for associations... (Ctrl+C to stop)
 ```
 
-Callers use the called AE title `QRSCP` unless `-aet` sets another.
+Callers use the called AE title `QRSCP` unless `-aet` sets another, or
+several (`-aet ARCHIVE,ARCHIVE_QR`), each answered on the one port. A
+C-MOVE's sub-operations call the destination under the title the C-MOVE
+was asked of, so a destination that admits `ARCHIVE_QR` admits them.
 `-move-dest` maps each C-MOVE destination's AE title to its host and port,
 comma separated; a destination not listed is refused with A801. `-allow`
 admits only the callers listed, here this machine; it works as for
 [storescp](storescp.md), with `-allow-file` for a list in a file.
+`-access access.json` grants services per caller instead: queries and
+retrieves to the workstations, storage to the modalities, and for each
+caller the C-MOVE destinations it may name (its own title unless a rule
+lists more; any other is answered A801, as an unknown one is). See
+[Access control](../guides/access-control.md).
 
 ### Fill it, then query it
 
@@ -155,7 +163,9 @@ that could not be opened, a store that could not keep an instance.
   qrscp opens use TLS too.
 - The DIMSE port listens on every interface of the machine, or on one
   address with `-bind`. The server runs
-  until interrupted (Ctrl+C or SIGTERM).
+  until interrupted (Ctrl+C or SIGTERM). Beyond the loopback it needs
+  `-allow`, `-access`, `-tls` or `-allow-any` to start, as
+  [storescp](storescp.md#refuses-to-start-open) does.
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 
 ## See also

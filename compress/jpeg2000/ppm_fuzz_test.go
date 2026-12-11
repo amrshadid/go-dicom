@@ -1,6 +1,9 @@
 package jpeg2000
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // FuzzPackedHeaders runs the parser, the packet reader and the decoder on
 // mutations of codestreams whose packet headers are packed into PPM or PPT
@@ -42,7 +45,7 @@ func FuzzPackedHeaders(f *testing.F) {
 			if tile >= 4 {
 				break
 			}
-			td, err := c.readTilePackets(tile, data2[tile], headers[tile])
+			td, err := c.readTilePackets(context.Background(), tile, data2[tile], headers[tile])
 			if err != nil {
 				continue
 			}

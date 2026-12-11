@@ -495,7 +495,10 @@ func (s *SCU) ReceiveStorageCommitmentResult(ctx context.Context) (*StorageCommi
 // With SCPConfig.ResolveOutbound the association is made as that resolver
 // says, given the association the context carries, if any: a handler's context
 // has it, and a deferred result keeps it by passing the handler's context on
-// or attaching it with ContextWithAssociationInfo.
+// or attaching it with ContextWithAssociationInfo. The same association
+// decides the calling AE title: the one the request called, so that an SCP
+// with several (SCPConfig.AETitles) reports as the AE that was asked, and
+// SCPConfig.AETitle when the context carries no association.
 //
 // The association proposes the SCP role for Storage Commitment (PS3.4 J.3.3).
 // A requestor that answers the report with a failure status has refused it,

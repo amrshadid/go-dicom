@@ -304,7 +304,7 @@ instance and a `*StatusError`.
 `/dicom-web`:
 
 ```console
-$ go-dicom qrscp -port 41003 -output archive -web 41080
+$ go-dicom qrscp -port 41003 -bind 127.0.0.1 -output archive -web 41080
 Starting DICOM Query/Retrieve SCP
   AE Title:  QRSCP
   Port:      41003
@@ -327,7 +327,7 @@ left out, since a search can carry a patient's name.
 | `0.0.0.0:41080`, or any other host | that address | required |
 
 ```console
-$ go-dicom qrscp -port 41004 -output archive -web 0.0.0.0:41081
+$ go-dicom qrscp -port 41004 -bind 127.0.0.1 -output archive -web 0.0.0.0:41081
 Error: -web 0.0.0.0:41081 can be reached from other machines, so it needs -web-token (or DICOMWEB_TOKEN): without one anybody who can reach the port can read the archive
 ```
 

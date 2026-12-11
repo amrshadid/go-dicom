@@ -18,8 +18,8 @@ type ValidateCommand struct {
 	help bool
 	// The checks beyond the module tables: each on unless turned off, and
 	// notInIOD off unless turned on (validate.Options).
-	vr, cid, consistency, retired, private, notInIOD bool
-	coverage                                         bool
+	vr, cid, consistency, video, retired, private, notInIOD bool
+	coverage                                                bool
 }
 
 // Name returns the command name.
@@ -38,6 +38,7 @@ func (vc *ValidateCommand) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&vc.vr, "vr", true, "Check the form of every value against its VR (PS3.5 6.2)")
 	fs.BoolVar(&vc.cid, "cid", true, "Check coded values against the context groups PS3.3 names (PS3.16)")
 	fs.BoolVar(&vc.consistency, "consistency", true, "Check the rules that tie one attribute to another")
+	fs.BoolVar(&vc.video, "video", true, "Check a video against its transfer syntax and its stream (PS3.5 8.2.5 to 8.2.11)")
 	fs.BoolVar(&vc.retired, "retired", true, "Warn of retired attributes (PS3.6)")
 	fs.BoolVar(&vc.private, "private", true, "Check private data elements and their creators (PS3.5 7.8.1)")
 	fs.BoolVar(&vc.notInIOD, "not-in-iod", false, "Warn of standard attributes the IOD does not name")
@@ -47,7 +48,7 @@ func (vc *ValidateCommand) AddFlags(fs *flag.FlagSet) {
 // options are the validate.Options the flags ask for.
 func (vc *ValidateCommand) options() validate.Options {
 	return validate.Options{SkipVR: !vc.vr, SkipContextGroups: !vc.cid, SkipConsistency: !vc.consistency,
-		SkipRetired: !vc.retired, SkipPrivate: !vc.private, NotInIOD: vc.notInIOD}
+		SkipVideo: !vc.video, SkipRetired: !vc.retired, SkipPrivate: !vc.private, NotInIOD: vc.notInIOD}
 }
 
 // Exit statuses of validate, by the worst finding. 1 is any command that
@@ -208,7 +209,11 @@ func printReport(path string, r *validate.Report) {
 		if f.Path != "" {
 			where = f.Path + " " + f.Name
 		}
-		fmt.Printf("  %-11s %s: %s: %s [%s; %s]\n", f.Severity, where, f.Rule, f.Message, f.Module, f.Reference)
+		rule := f.Rule
+		if f.Code != "" {
+			rule += " (" + f.Code + ")"
+		}
+		fmt.Printf("  %-11s %s: %s: %s [%s; %s]\n", f.Severity, where, rule, f.Message, f.Module, f.Reference)
 	}
 	fmt.Printf("%d error(s), %d warning(s), %d not checked\n",
 		r.Count(validate.Error), r.Count(validate.Warning), r.Count(validate.NotChecked))
@@ -235,7 +240,7 @@ func (vc *ValidateCommand) showHelp() {
 
 USAGE:
   go-dicom validate [--json] [-vr=false] [-cid=false] [-consistency=false]
-                    [-retired=false] [-private=false] [-not-in-iod] <file>
+                    [-video=false] [-retired=false] [-private=false] [-not-in-iod] <file>
   go-dicom validate -coverage
 
   The file's SOP Class UID names its IOD (PS3.4 Table B.5-1), and the IOD
@@ -279,6 +284,11 @@ USAGE:
       is defined by, a warning otherwise
     Consistency  rules that tie one attribute to another: Bits Stored and
       High Bit, Pixel Data's length, the file meta's UIDs
+    Video  for MPEG-2, H.264 and HEVC: the attributes the transfer syntax
+      fixes (PS3.5 8.2.5 to 8.2.11), and Rows, Columns, Number of Frames,
+      Frame Time, Cine Rate and Bits Stored against what the stream holds,
+      with its profile, level, chroma format and container against the
+      syntax; an error, each with a code such as video-rows-mismatch
     Retired  a warning for each retired attribute (PS3.6)
     Private  a private data element without the Private Creator of its
       block, and a Private Creator that is empty, not LO, repeated in its
@@ -296,6 +306,8 @@ OPTIONS:
   -vr=false          Leave out the value representation checks
   -cid=false         Leave out the context group checks
   -consistency=false Leave out the rules between attributes
+  -video=false       Leave out the checks of a video against its syntax and
+                     its stream
   -retired=false     Leave out the warnings for retired attributes
   -private=false     Leave out the checks of private data elements and
                      their creators (PS3.5 7.8.1)

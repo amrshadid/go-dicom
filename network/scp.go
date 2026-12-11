@@ -29,6 +29,15 @@ type SCP struct {
 	// which grow by the services the handler provides (servedByHandler).
 	defaultSyntaxes bool
 
+	// titles are the AE titles the SCP answers to (AETitle and AETitles),
+	// and titleOrder the same in the order configured, for log lines.
+	titles     map[string]bool
+	titleOrder []string
+
+	// accessCounts are the associations each caller holds, for the limits
+	// of SCPConfig.Access.
+	accessCounts accessCounts
+
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
 	assocSlots chan struct{}
@@ -82,6 +91,20 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
+	}
+	var badTitles []string
+	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
+	for _, t := range badTitles {
+		scp.log().Error("answering to no caller as %q: it is not an AE title (PS3.5 6.2)", t)
+	}
+	// A policy that cannot match or grant in places is served as it is,
+	// those places granting nothing, which refuses rather than admits; what
+	// they are is logged, so that a refused caller can be traced to them.
+	if err := config.Access.Check(); err != nil {
+		scp.log().Error("the access policy has parts that grant nothing: %v", err)
+	}
+	if err := config.Access.CheckAgainst(scp.config); err != nil {
+		scp.log().Error("the access policy has rules this SCP can never match: %v", err)
 	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
 	// library rather than refusing every association.
@@ -563,6 +586,17 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
 	}
+	// What the access policy grants this caller, which narrows the classes
+	// again and is kept for the second check, request by request.
+	access, rejection := s.grantAccess(transport, rq, identity, supportedAS, storageOnly)
+	if rejection != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
+		return
+	}
+	// The association's place in the policy's limits is held until the
+	// connection ends.
+	defer access.release()
+	supportedAS = access.supported
 
 	// The most operations this association may run at once, which the
 	// A-ASSOCIATE-AC's window is lowered to.
@@ -575,6 +609,8 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
 	assoc.storageOnly = storageOnly
+	assoc.grant = access.grant
+	assoc.getOnly = access.getOnly
 	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
 	assoc.userIdentity = identity
 	assoc.userIdentityAnswer = identityResponse(rq, identity)
@@ -1054,6 +1090,21 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 		moveDest = extractStringValue(elem)
 	}
 
+	// A destination the access policy does not let this caller send to is
+	// answered as one the SCP does not know, Move Destination Unknown (PS3.4
+	// Table C.4-2), before anything is matched: the caller cannot tell the
+	// two apart, so the destinations are not revealed, and a caller allowed
+	// to query cannot send a study to an AE of its choosing.
+	if !assoc.mayMoveTo(moveDest) {
+		s.log().Warn("refusing a C-MOVE from %q to %q: the access policy does not let it send there",
+			assoc.CallingAE(), moveDest)
+		assoc.transport.emitAccess(&AccessDecision{Stage: AccessStageMoveDestination, AbstractSyntax: sopClassUID,
+			Command: CommandCMoveRQ, Status: StatusMoveDestUnknown, MoveDestination: moveDest,
+			Reason: "the policy does not let it move to this destination"}, assoc.verifiedIdentity())
+		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusMoveDestUnknown, 0, 0, 0)
+		return
+	}
+
 	req := &CMoveRequest{
 		MessageID:        messageID,
 		AffectedSOPClass: sopClassUID,
@@ -1414,7 +1465,7 @@ func (s *SCP) sendCStoreSubOperation(ctx context.Context, assoc *Association, ct
 	// syntax was found out only after it had gone: the requestor, owed a data
 	// set, read the next sub-operation's C-STORE-RQ in its place and the
 	// whole retrieve ended there (#518). SCU.Store has always encoded first.
-	dataBytes, err := encodeDataset(ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
+	dataBytes, err := encodeDatasetContext(ctx, ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
 	if err != nil {
 		return fmt.Errorf("encode instance: %w", err)
 	}

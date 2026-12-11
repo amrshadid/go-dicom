@@ -1,9 +1,12 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // maxLosslessPixels bounds the frame a header may declare, so a corrupt or
@@ -29,8 +32,10 @@ const maxTrailingSlack = 4
 var errScanRanOut = errors.New("jpeglossless: entropy-coded data ends before the frame does; " +
 	"the frame is truncated and the samples past that point would be invented")
 
-// decodeLosslessJPEG parses a lossless JPEG stream and decodes its scans.
-func decodeLosslessJPEG(data []byte) (*losslessImage, error) {
+// decodeLosslessJPEGContext parses a lossless JPEG stream and decodes its
+// scans under ctx, looked at before each row.
+func decodeLosslessJPEGContext(ctx context.Context, data []byte) (*losslessImage, error) {
+	check := ctxcheck.New(ctx)
 	if len(data) < 2 || data[0] != 0xFF || data[1] != markerSOI {
 		return nil, fmt.Errorf("%w: missing SOI", errNotLosslessJPEG)
 	}
@@ -107,7 +112,7 @@ func decodeLosslessJPEG(data []byte) (*losslessImage, error) {
 			if img == nil {
 				return nil, fmt.Errorf("jpeglossless: scan before any frame header")
 			}
-			scanned, err := decodeLosslessScan(img, body, data[pos+segLen:], &dcTables, restart)
+			scanned, err := decodeLosslessScan(check, img, body, data[pos+segLen:], &dcTables, restart)
 			if err != nil {
 				return nil, err
 			}
@@ -224,7 +229,7 @@ func parseHuffmanTables(body []byte, tables *[4]*huffTable) error {
 
 // decodeLosslessScan decodes one scan and returns how many bytes of
 // entropy-coded data it consumed.
-func decodeLosslessScan(img *losslessImage, header, entropy []byte,
+func decodeLosslessScan(check *ctxcheck.Check, img *losslessImage, header, entropy []byte,
 	tables *[4]*huffTable, restart int) (int, error) {
 
 	if len(header) < 1 {
@@ -301,7 +306,7 @@ func decodeLosslessScan(img *losslessImage, header, entropy []byte,
 	}
 
 	reader := &bitReader{data: entropy}
-	if err := decodeLosslessSamples(img, scanComps, tables, reader,
+	if err := decodeLosslessSamples(check, img, scanComps, tables, reader,
 		predictor, pointTransform, restart); err != nil {
 		return 0, err
 	}
@@ -321,7 +326,7 @@ func decodeLosslessScan(img *losslessImage, header, entropy []byte,
 // sampling this decoder accepts means plain raster order across the row. A scan
 // naming a single component covers that component alone, which is how encoders
 // that write one scan per color plane lay a frame out.
-func decodeLosslessSamples(img *losslessImage, comps []*losslessComponent,
+func decodeLosslessSamples(check *ctxcheck.Check, img *losslessImage, comps []*losslessComponent,
 	tables *[4]*huffTable, r *bitReader, predictor, pointTransform, restart int) error {
 
 	// The value predicted for the very first sample of the scan, and again
@@ -338,6 +343,9 @@ func decodeLosslessSamples(img *losslessImage, comps []*losslessComponent,
 	sinceRestart := 0
 
 	for y := 0; y < height; y++ {
+		if err := check.Now(); err != nil {
+			return err
+		}
 		for x := 0; x < width; x++ {
 			for _, comp := range comps {
 				diff, err := decodeDifference(r, tables[comp.dcTable])

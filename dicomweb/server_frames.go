@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -220,13 +221,14 @@ func (f *frameSource) read(frame int) ([]byte, error) {
 }
 
 // frame returns frame n, counted from 1, as read, or decoded when decode
-// is set.
-func (f *frameSource) frame(n int, decode bool) ([]byte, error) {
+// is set, under ctx: a request's, so a client that goes away stops the
+// decode.
+func (f *frameSource) frame(ctx context.Context, n int, decode bool) ([]byte, error) {
 	data, err := f.read(n - 1)
 	if err != nil || !decode {
 		return data, err
 	}
-	return f.attributes.DecodeFrame(data)
+	return f.attributes.DecodeFrameContext(ctx, data)
 }
 
 // FrameForm is the form a request for frames is answered in.
@@ -255,7 +257,10 @@ type FrameForm struct {
 // not decoded here it is also dataset.ErrUndecodedSyntax to errors.Is, and
 // when storedSyntax is a video — MPEG-2, MPEG-4 AVC/H.264 or HEVC/H.265,
 // whose frames are one stream — it is filereader.ErrVideoFrames as well:
-// no frame of a video is served, as stored or otherwise.
+// no frame of a video is served alone. The server sends the whole stream
+// instead when the request accepts the video's own media type (video/mpeg,
+// video/mp4, video/H265); ChooseFrames chooses among the forms of a frame
+// only.
 func ChooseFrames(r *http.Request, storedSyntax string, lossy bool) (FrameForm, error) {
 	wants, accept := frameWantsOf(r)
 	form, _, err := pickForm(wants, accept, storedSyntax, lossy)
@@ -358,6 +363,11 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 	defer func() { _ = file.Close() }()
 
 	source, err := openFrames(file)
+	if errors.Is(err, filereader.ErrVideoFrames) && s.serveVideo(w, r, file, false, true, false) {
+		// The frames of a video are its one stream, sent once whatever
+		// frames are listed, when the request accepts its media type.
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -405,9 +415,9 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	// status.
 	frame := func(n int) ([]byte, error) {
 		if encode != "" {
-			return source.encode(n, encode, s.encoding)
+			return source.encode(r.Context(), n, encode, s.encoding)
 		}
-		return source.frame(n, decode)
+		return source.frame(r.Context(), n, decode)
 	}
 	first, err := frame(numbers[0])
 	if err != nil {

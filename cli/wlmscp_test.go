@@ -70,7 +70,7 @@ func startWlmscp(t *testing.T, binary, dir string, extra ...string) (string, *sy
 	port := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
 	_ = probe.Close()
 
-	server := exec.Command(binary, append([]string{"wlmscp", "-dir", dir, "-port", port, "-aet", "WLM"}, extra...)...)
+	server := exec.Command(binary, append([]string{"wlmscp", "-dir", dir, "-port", port, "-aet", "WLM", "-bind", "127.0.0.1"}, extra...)...)
 	out := &syncBuffer{}
 	server.Stdout, server.Stderr = out, out
 	if err := server.Start(); err != nil {

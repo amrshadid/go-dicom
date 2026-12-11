@@ -47,7 +47,9 @@ func videoIn(t *testing.T, uid, syntax string, fragments int) []byte {
 // failing with an untyped error when there were fewer fragments than
 // frames and the server answering 500. Now every path refuses it typed:
 // filereader.ErrVideoFrames and dataset.ErrUndecodedSyntax, and the
-// server 406, whether the stream is one fragment or one per frame.
+// server 406, whether the stream is one fragment or one per frame, for
+// every form of a frame. The whole stream, asked for in its own media
+// type, is served (TestVideoIsServedWhole).
 func TestFramesOfAVideoAreRefusedTyped(t *testing.T) {
 	const uid = "1.2.3.7"
 	for _, syntax := range videoSyntaxes {
@@ -89,7 +91,6 @@ func TestFramesOfAVideoAreRefusedTyped(t *testing.T) {
 				"",
 				`multipart/related; type="application/octet-stream"`,
 				`multipart/related; type="application/octet-stream"; transfer-syntax=*`,
-				`multipart/related; type="video/mp4"`,
 			} {
 				r := httptest.NewRequest(http.MethodGet, "/x/frames/1", nil)
 				if accept != "" {

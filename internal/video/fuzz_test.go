@@ -1,0 +1,156 @@
+package video
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// The fuzz targets give every parser of the package bytes from anywhere: no
+// input may make one panic, hang or allocate past the sizes it declares.
+
+// seedStreams adds the test streams to a fuzz corpus.
+func seedStreams(f *testing.F) {
+	names, err := filepath.Glob(filepath.Join(testdataDir, "*"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, n := range names {
+		if b, err := os.ReadFile(n); err == nil && len(b) < 1<<16 {
+			f.Add(b)
+		}
+	}
+}
+
+// seedNALs adds the NAL units of the Annex B test streams, without their
+// headers, so that the header parsers start from real payloads.
+func seedNALs(f *testing.F, name string) {
+	for _, n := range nalsOf(readTestdata(f, name)) {
+		if len(n) > 2 {
+			f.Add(n)
+		}
+	}
+}
+
+func FuzzScan(f *testing.F) {
+	seedStreams(f)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s, err := Scan(bytes.NewReader(b), int64(len(b)))
+		if err == nil && len(s.Frames) > len(s.Pictures) {
+			t.Fatalf("%d frames of %d pictures", len(s.Frames), len(s.Pictures))
+		}
+	})
+}
+
+func FuzzRemuxMP4(f *testing.F) {
+	seedStreams(f)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_ = RemuxMP4(io.Discard, bytes.NewReader(b), int64(len(b)))
+	})
+}
+
+func FuzzWriteElementaryStream(f *testing.F) {
+	seedStreams(f)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_ = WriteElementaryStream(io.Discard, bytes.NewReader(b), int64(len(b)))
+	})
+}
+
+func FuzzTS(f *testing.F) {
+	for _, n := range []string{"mpeg2.ts", "avc.ts", "hevc.ts"} {
+		f.Add(readTestdata(f, n))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		l, ok := detectTS(b)
+		if !ok {
+			return
+		}
+		tables, err := readTSTables(bytes.NewReader(b), int64(len(b)), l)
+		if err != nil || len(tables.streams) == 0 {
+			return
+		}
+		sc := newStartScanner(func(unit) error { return nil })
+		_, _ = demuxTS(bytes.NewReader(b), int64(len(b)), l, tables.streams[0].pid, sc)
+	})
+}
+
+func FuzzPS(f *testing.F) {
+	f.Add(readTestdata(f, "mpeg2.mpg"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		sc := newStartScanner(func(unit) error { return nil })
+		_, _ = demuxPS(bytes.NewReader(b), int64(len(b)), sc, MaxUnit)
+	})
+}
+
+func FuzzMP4(f *testing.F) {
+	f.Add(readTestdata(f, "avc.mp4"))
+	f.Add(readTestdata(f, "hevc.mp4"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_, _ = readMP4(bytes.NewReader(b), int64(len(b)))
+	})
+}
+
+// FuzzAVCHeaders parses its input as each H.264 header in turn, the later
+// ones against the parameter sets the earlier ones found.
+func FuzzAVCHeaders(f *testing.F) {
+	seedNALs(f, "avc.264")
+	f.Fuzz(func(t *testing.T, nal []byte) {
+		if len(nal) < 2 {
+			return
+		}
+		rbsp := unescape(nal[1:])
+		var spss [avcMaxSPS]*AVCSPS
+		var ppss [avcMaxPPS]*AVCPPS
+		if sps, err := parseAVCSPS(rbsp); err == nil {
+			spss[sps.ID] = sps
+			_, _ = AVCProfileName(sps.ProfileIDC, sps.ConstraintFlags), AVCLevelName(sps.ProfileIDC, sps.ConstraintFlags, sps.LevelIDC)
+		}
+		if pps, err := parseAVCPPS(rbsp, &spss); err == nil {
+			ppss[pps.ID] = pps
+		}
+		_, _ = parseAVCSliceHeader(rbsp, int(nal[0]&0x1F), int(nal[0]>>5&3), &spss, &ppss)
+	})
+}
+
+// FuzzHEVCHeaders is FuzzAVCHeaders for H.265.
+func FuzzHEVCHeaders(f *testing.F) {
+	seedNALs(f, "hevc.265")
+	f.Fuzz(func(t *testing.T, nal []byte) {
+		if len(nal) < 3 {
+			return
+		}
+		rbsp := unescape(nal[2:])
+		var spss [hevcMaxSPS]*HEVCSPS
+		var ppss [hevcMaxPPS]*HEVCPPS
+		if sps, err := parseHEVCSPS(rbsp); err == nil {
+			spss[sps.ID] = sps
+			_, _ = HEVCProfileName(sps.PTL), HEVCLevelName(sps.PTL.LevelIDC)
+		}
+		if pps, err := parseHEVCPPS(rbsp); err == nil {
+			ppss[pps.ID] = pps
+		}
+		_, _ = parseHEVCSliceHeader(rbsp, int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
+	})
+}
+
+// FuzzMPEG2Headers parses its input as each MPEG-2 header and extension.
+func FuzzMPEG2Headers(f *testing.F) {
+	for _, u := range bytes.Split(readTestdata(f, "mpeg2.mpg"), []byte{0, 0, 1}) {
+		if len(u) > 1 && len(u) < 256 {
+			f.Add(u[1:])
+		}
+	}
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		if s, err := parseMPEG2Sequence(payload); err == nil {
+			_ = s.extend(payload)
+			_, _ = s.FrameRate()
+			_, _ = s.CodedSize()
+			_, _ = s.Profile(), s.Level()
+		}
+		if p, err := parseMPEG2Picture(payload); err == nil {
+			_ = p.extend(payload)
+		}
+	})
+}

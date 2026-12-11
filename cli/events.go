@@ -110,6 +110,7 @@ type eventRecord struct {
 	Contexts []contextRecord `json:"presentationContexts,omitempty"`
 	DIMSE    *dimseRecord    `json:"dimse,omitempty"`
 	Stored   *storedRecord   `json:"stored,omitempty"`
+	Access   *accessRecord   `json:"access,omitempty"`
 
 	Description string `json:"description,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -122,6 +123,30 @@ type eventRecord struct {
 	// opening record, and a line without event and time is not a line of this
 	// log.
 	SchemaVersion int `json:"schemaVersion"`
+}
+
+// accessRecord is what a server's access policy decided, on an
+// EVT_ACCESS_GRANTED or EVT_ACCESS_REFUSED line (network.AccessDecision).
+type accessRecord struct {
+	Stage              string           `json:"stage"`
+	Granted            bool             `json:"granted"`
+	Reason             string           `json:"reason,omitempty"`
+	Rules              []string         `json:"rules,omitempty"`
+	Rejection          *rejectionRecord `json:"rejection,omitempty"`
+	AbstractSyntax     string           `json:"abstractSyntax,omitempty"`
+	CommandField       *int             `json:"commandField,omitempty"`
+	Status             *int             `json:"status,omitempty"`
+	MoveDestination    string           `json:"moveDestination,omitempty"`
+	CertificateSubject string           `json:"certificateSubject,omitempty"`
+	IdentitySubject    string           `json:"identitySubject,omitempty"`
+}
+
+// rejectionRecord is an A-ASSOCIATE-RJ's result, source and reason (PS3.8
+// Table 9-21).
+type rejectionRecord struct {
+	Result int `json:"result"`
+	Source int `json:"source"`
+	Reason int `json:"reason"`
 }
 
 // eventsSchemaVersion is the version of the -events line format that
@@ -274,6 +299,21 @@ func (w *eventWriter) event(e *network.Event) {
 			dimse.MessageID = number(&c.MessageID)
 		}
 		record.DIMSE = dimse
+	}
+	if d := e.Access; d != nil {
+		access := &accessRecord{
+			Stage: string(d.Stage), Granted: d.Granted, Reason: d.Reason, Rules: d.Rules,
+			AbstractSyntax: d.AbstractSyntax, MoveDestination: d.MoveDestination,
+			CertificateSubject: d.CertificateSubject, IdentitySubject: d.IdentitySubject,
+		}
+		if r := d.Rejection; r != nil {
+			access.Rejection = &rejectionRecord{Result: int(r.Result), Source: int(r.Source), Reason: int(r.Reason)}
+		}
+		if d.Stage == network.AccessStageRequest || d.Stage == network.AccessStageMoveDestination {
+			command, status := int(d.Command), int(d.Status)
+			access.CommandField, access.Status = &command, &status
+		}
+		record.Access = access
 	}
 	w.write(record)
 }

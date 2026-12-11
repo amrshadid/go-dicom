@@ -169,7 +169,7 @@ C-FIND, C-MOVE and C-GET from it, answers storage commitment, and with `-web`
 serves the same store over DICOMweb ([DICOMweb server](dicomweb-server.md)).
 
 ```console
-$ go-dicom qrscp -port 41003 -output archive -move-dest STORESCP=127.0.0.1:41002 -web 41080
+$ go-dicom qrscp -port 41003 -bind 127.0.0.1 -output archive -move-dest STORESCP=127.0.0.1:41002 -web 41080
 Starting DICOM Query/Retrieve SCP
   AE Title:  QRSCP
   Port:      41003
@@ -270,7 +270,7 @@ the Scheduled Procedure Step Sequence, matched as a sequence (PS3.4 K.6.1.2).
 at every query:
 
 ```console
-$ go-dicom wlmscp -dir wlist -port 41006
+$ go-dicom wlmscp -dir wlist -port 41006 -bind 127.0.0.1
 Starting DICOM Modality Worklist SCP
   AE Title:  WLMSCP
   Port:      41006
