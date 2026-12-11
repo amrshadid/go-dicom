@@ -326,15 +326,23 @@ func newRecord(recordType string, source recordKeySource) *Record {
 			}
 			continue
 		}
+		if dataelem.OffersVRChoice(string(vr)) || vr == "" {
+			vr = dataelem.LO
+		}
 		if raw, ok := source.raw(t); ok {
+			if !dataelem.IsTextVR(vr) {
+				// A number: its bytes are the value, and a trailing 00 or
+				// 20 byte is part of it, not padding. A few keys are
+				// numbers (Rows of a SPECTROSCOPY record, Number of Priors
+				// Referenced of a HANGING PROTOCOL record).
+				_ = ds.Add(dataelem.NewDataElement(t, vr, raw))
+				continue
+			}
 			value = strings.TrimRight(string(raw), " \x00")
 		}
 		// A required key that the source lacks is written empty rather than
 		// omitted: PS3.3 requires the attribute to be present, and a type 2
 		// attribute with no value is exactly how DICOM says "not known".
-		if dataelem.OffersVRChoice(string(vr)) || vr == "" {
-			vr = dataelem.LO
-		}
 		_ = ds.Add(dataelem.NewDataElement(t, vr, []byte(padByVR(vr, value))))
 	}
 
