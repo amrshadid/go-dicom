@@ -47,8 +47,9 @@
 // custom and default dequantization tables, chroma from luma, adaptive LF
 // smoothing, coefficient orders and progressive passes. And the frame
 // pipeline still images need: chroma upsampling, Gaborish, the
-// edge-preserving filter, 2x, 4x and 8x upsampling, photon noise, LF
-// frames, and the XYB and YCbCr color transforms. XYB is returned in the
+// edge-preserving filter, 2x, 4x and 8x upsampling, photon noise, splines
+// (§K.4, drawn after the patches and before upsampling), LF frames, and the
+// XYB and YCbCr color transforms. XYB is returned in the
 // image's color encoding: its primaries and white point (Bradford
 // adaptation), its transfer function including PQ and HLG (with HLG's
 // inverse OOTF at the intensity target), or its ICC profile when that is a
@@ -65,9 +66,9 @@
 //
 // # What is not
 //
-// Splines, chroma subsampling in a Modular frame, a gray XYB image with a
-// white point other than D65, and an ICC profile built on lookup tables are
-// refused with an *UnsupportedError rather than decoded wrongly.
+// Chroma subsampling in a Modular frame, a gray XYB image with a white point
+// other than D65, and an ICC profile built on lookup tables are refused
+// with an *UnsupportedError rather than decoded wrongly.
 //
 // # Hostile input
 //

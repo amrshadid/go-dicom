@@ -111,6 +111,12 @@ type encImage struct {
 	// Scratch kept from one group to the next.
 	vals []encValue
 	syms []encSymbol
+	// flags are the frame header's flags (§F.2), and lfGlobalHead writes
+	// what they add to LfGlobal ahead of the dequantization weights
+	// (patches, splines, noise; §G.1). The encoders set neither; tests
+	// make frames with those features from them.
+	flags        uint64
+	lfGlobalHead func(*encBitWriter)
 }
 
 // codestream returns the complete codestream.
@@ -233,7 +239,7 @@ func (e *encImage) writeFrameHeader(bw *encBitWriter) {
 	bw.writeBool(false)                                                                      // all_default
 	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encVal(2), encVal(3)})                   // regular frame
 	bw.writeBool(true)                                                                       // modular
-	bw.writeU64Zero()                                                                        // flags
+	bw.writeU64(e.flags)                                                                     // flags
 	bw.writeBool(false)                                                                      // do_YCbCr
 	bw.writeU32(1, [4]encDist{encVal(1), encVal(2), encVal(4), encVal(8)})                   // upsampling
 	bw.write(2, 1)                                                                           // group_size_shift: 256
@@ -253,6 +259,9 @@ func (e *encImage) writeFrameHeader(bw *encBitWriter) {
 // writeLfGlobalStart writes what LfGlobal holds before its modular stream
 // (§G.1): the default LF dequantization weights and no global MA tree.
 func (e *encImage) writeLfGlobalStart(bw *encBitWriter) {
+	if e.lfGlobalHead != nil {
+		e.lfGlobalHead(bw)
+	}
 	bw.writeBool(true)  // LF dequantization: all default
 	bw.writeBool(false) // no global tree
 }

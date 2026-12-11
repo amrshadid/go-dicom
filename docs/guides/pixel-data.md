@@ -349,7 +349,7 @@ reason matches either.
   `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
   that decode; it is never decoded wrongly. Redacting a video's pixels is
   refused for every coding.
-- **Some JPEG XL features** are not decoded: splines, chroma subsampling in a
+- **Some JPEG XL features** are not decoded: chroma subsampling in a
   Modular frame, a gray XYB image with a white point other than D65, and an
   ICC profile built on lookup tables. A frame of floating point samples is
   refused too, as Pixel Data holds integers (PS3.5 8.1.1);

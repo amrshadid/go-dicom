@@ -158,6 +158,7 @@ func sectionReaders(br *bitReader, cs []byte, fh *frameHeader) ([]*bitReader, er
 type frameDecoder struct {
 	st      *decodeState
 	patches []patch
+	splines []quantSpline
 	hd      *header
 	fh      *frameHeader
 	global  globalTree
@@ -173,7 +174,7 @@ type frameDecoder struct {
 // cannot keep its integer samples.
 func needsFloat(hd *header, fh *frameHeader) bool {
 	if !fh.modular || hd.xybEncoded || fh.doYCbCr || fh.upsampling != 1 ||
-		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&flagNoise != 0 ||
+		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&(flagNoise|flagSplines) != 0 ||
 		hd.depth.floatSample {
 		return true
 	}
@@ -189,9 +190,6 @@ func needsFloat(hd *header, fh *frameHeader) bool {
 // the frame is decoded, and makes the color output of an XYB image.
 func checkFrame(st *decodeState, fh *frameHeader) error {
 	hd := st.hd
-	if fh.flags&flagSplines != 0 {
-		return unsupported("splines")
-	}
 	if fh.modular && fh.doYCbCr && (fh.maxHShift != 0 || fh.maxVShift != 0) {
 		return unsupported("chroma subsampling in a modular frame")
 	}
@@ -357,6 +355,12 @@ func (d *frameDecoder) lfGlobal(br *bitReader) error {
 	if fh.flags&flagPatches != 0 {
 		var err error
 		if d.patches, err = readPatches(br, d.st, fh); err != nil {
+			return err
+		}
+	}
+	if fh.flags&flagSplines != 0 {
+		var err error
+		if d.splines, err = readSplines(br, fh); err != nil {
 			return err
 		}
 	}
@@ -596,6 +600,18 @@ func (d *frameDecoder) render() (*frameImage, error) {
 	}
 	if err := d.applyPatchesFloat(planes); err != nil {
 		return nil, err
+	}
+	if d.splines != nil {
+		// Splines are drawn with the frame's chroma from luma factors
+		// (§K.4.1): VarDCT's own, else the defaults, X from Y 0 and B
+		// from Y 1.
+		ytox, ytob := float32(0), float32(1)
+		if d.vd != nil {
+			ytox, ytob = d.vd.baseX, d.vd.baseB
+		}
+		if err := drawSplines(planes, d.splines, ytox, ytob); err != nil {
+			return nil, err
+		}
 	}
 	if fh.upsampling != 1 {
 		s := int(ceilLog2(fh.upsampling))

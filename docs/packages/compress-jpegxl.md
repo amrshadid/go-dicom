@@ -104,9 +104,13 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
   on images cjxl wrote: exact for lossless frames, within one level for lossy
   ones. The alpha-weighted patch modes follow libjxl's blending code, with no
   sample from cjxl to check them against.
+- Splines, which cjxl does not write, are checked against djxl on a frame
+  this package's encoder writes with splines added (within one level), and
+  against the 60 frames of the libjxl conformance suite's
+  `animation_spline` case.
 
 > [!NOTE]
-> Not decoded, and refused with an `*UnsupportedError`: splines, chroma
+> Not decoded, and refused with an `*UnsupportedError`: chroma
 > subsampling in a Modular frame, a gray XYB image with a white point other
 > than D65, and an ICC profile built on lookup tables. Through the data set
 > these, and floating point samples (which Pixel Data cannot hold), are
