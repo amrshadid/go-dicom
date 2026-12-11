@@ -284,13 +284,22 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // was given is canceled, which ends them where they stand.
 func (s *SCP) Shutdown(ctx context.Context) error {
 	s.mu.RLock()
-	cancel := s.stopServing
+	cancel, loopDone := s.stopServing, s.acceptLoopDone
 	s.mu.RUnlock()
 	if cancel == nil {
 		cancel = func() {}
 	}
 	s.log().Info("SCP %s stopping: no new associations, waiting for those in progress", s.config.AETitle)
-	return s.shutdown(ctx, cancel, s.wg.Wait)
+	return s.shutdown(ctx, cancel, func() {
+		// The accept loop first: a connection it accepted just before the
+		// listener closed is added to wg after that, and wg.Wait may not
+		// run beside an Add from zero (sync.WaitGroup). The race detector
+		// caught it, and the connection could go unwaited for.
+		if loopDone != nil {
+			<-loopDone
+		}
+		s.wg.Wait()
+	})
 }
 
 // shutdown is the drain of Server.Shutdown and SCP.Shutdown. cancel ends
