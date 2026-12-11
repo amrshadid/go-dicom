@@ -18,14 +18,14 @@ import (
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
 // (whose frames in the HLG transfer function are still refused) and
 // compress_jpeg2000_part2_test.go, and MPEG-2 video until it had one
-// (videodecode_test.go), and H.264 video, whose inter frames are refused
-// by frame (TestDecodeVideoInterFrames). HEVC video is what is left.
+// (videodecode_test.go), and H.264 and HEVC video, whose inter frames are
+// refused by frame (TestDecodeVideoInterFrames). None is left; a coding
+// a video decoder here refuses from its headers is tested in
+// TestDecodeVideoNotDecodedCoding.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
-var undecodedSyntaxes = map[string]string{
-	"1.2.840.10008.1.2.4.107": "HEVC/H.265 Main Profile / Level 5.1",
-}
+var undecodedSyntaxes = map[string]string{}
 
 // encapsulatedImage is a one-row 8-bit image of four pixels whose Pixel Data
 // is encapsulated: an empty Basic Offset Table and one fragment of bytes that
@@ -46,6 +46,9 @@ func encapsulatedImage(syntax string) *dataset.Dataset {
 // decompressing and redacting each refuse an image in such a syntax with the
 // syntax's name and UID, and the data set is left as it was.
 func TestUndecodedSyntaxIsRefusedByName(t *testing.T) {
+	if len(undecodedSyntaxes) == 0 {
+		t.Skip("no transfer syntax is carried undecoded; see TestDecodeVideoNotDecodedCoding")
+	}
 	for syntax, name := range undecodedSyntaxes {
 		for job, run := range map[string]func(*dataset.Dataset) error{
 			"RenderFrame": func(ds *dataset.Dataset) error { _, err := ds.RenderFrame(0, nil); return err },
