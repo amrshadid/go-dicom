@@ -36,6 +36,7 @@ func negotiatedStore(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	add := func(name, study, series, sop, modality, date, clock, zone string) {
 		ds := dataset.NewDataset()
 		for _, a := range []struct {

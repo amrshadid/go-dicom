@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/fileutil"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/multiframe"
 	"github.com/amrshadid/go-dicom/network"
 )
@@ -132,8 +133,11 @@ func (c *GetSCUCommand) Execute(args []string) error {
 			},
 			// C-GET sends the instances back on this same association as
 			// C-STORE sub-operations. Each is written as the bytes the
-			// archive sent, as storescp writes, so an instance is kept as
-			// it was whatever its class or syntax.
+			// archive sent, after File Meta Information made from the
+			// C-STORE command, as storescp writes one. Taking it decoded
+			// (OnCStore) and writing it again lost how it was encoded: the
+			// network decoder keeps no length forms, so every sequence of
+			// undefined length came back with an explicit one.
 			OnCStoreStream: func(ctx context.Context, sopClassUID, sopInstanceUID, transferSyntax string,
 				data io.Reader) uint16 {
 				// The UID comes from the archive we queried, so it decides the
@@ -144,7 +148,8 @@ func (c *GetSCUCommand) Execute(args []string) error {
 					return network.StatusUnableToProcess
 				}
 				req := &network.CStoreRequest{AffectedSOPClass: sopClassUID, AffectedSOPInstance: sopInstanceUID}
-				if err := writeReceivedFile(ctx, filename, req, transferSyntax, data); err != nil {
+				if err := writeReceivedFile(ctx, filename, atomicfile.Mode(filename, 0o644), req, transferSyntax,
+					data); err != nil {
 					fmt.Printf("Error writing %s: %v\n", filename, err)
 					return network.StatusUnableToProcess
 				}

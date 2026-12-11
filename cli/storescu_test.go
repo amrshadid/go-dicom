@@ -59,6 +59,7 @@ func TestStoreSCUSendsWhatTheDefaultSetLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	server, err := network.StartServer(ctx, network.SCPConfig{
 		AETitle: "ARCHIVE", Port: 0, BindAddress: "127.0.0.1",
 	}, dcmstore.NewHandler(store))

@@ -12,6 +12,10 @@ type DicomError interface {
 }
 
 // DicomException is the base DICOM exception type.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type DicomException struct {
 	Message string
 	Code    string
@@ -30,6 +34,10 @@ func (e *DicomException) Details() string {
 }
 
 // NewDicomException creates a new DicomException.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewDicomException(msg string) *DicomException {
 	return &DicomException{
 		Message: msg,
@@ -38,6 +46,10 @@ func NewDicomException(msg string) *DicomException {
 }
 
 // InvalidDicomError indicates an invalid DICOM file format.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type InvalidDicomError struct {
 	Message string
 	Reason  string
@@ -60,6 +72,10 @@ func (e *InvalidDicomError) Details() string {
 }
 
 // NewInvalidDicomError creates a new InvalidDicomError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewInvalidDicomError(msg, reason string) *InvalidDicomError {
 	return &InvalidDicomError{
 		Message: msg,
@@ -69,6 +85,10 @@ func NewInvalidDicomError(msg, reason string) *InvalidDicomError {
 }
 
 // InvalidVRError indicates an invalid Value Representation.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type InvalidVRError struct {
 	Tag     string
 	VR      string
@@ -89,6 +109,10 @@ func (e *InvalidVRError) Details() string {
 }
 
 // NewInvalidVRError creates a new InvalidVRError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewInvalidVRError(tag, vr, msg string) *InvalidVRError {
 	return &InvalidVRError{
 		Tag:     tag,
@@ -99,6 +123,10 @@ func NewInvalidVRError(tag, vr, msg string) *InvalidVRError {
 }
 
 // InvalidValueError indicates an invalid value for a DICOM element.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type InvalidValueError struct {
 	Tag     string
 	VR      string
@@ -122,6 +150,10 @@ func (e *InvalidValueError) Details() string {
 }
 
 // NewInvalidValueError creates a new InvalidValueError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewInvalidValueError(tag, vr string, value interface{}, msg string) *InvalidValueError {
 	return &InvalidValueError{
 		Tag:     tag,
@@ -133,6 +165,10 @@ func NewInvalidValueError(tag, vr string, value interface{}, msg string) *Invali
 }
 
 // DicomKeyError indicates a key was not found in the dataset.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type DicomKeyError struct {
 	Key     string
 	Message string
@@ -152,6 +188,10 @@ func (e *DicomKeyError) Details() string {
 }
 
 // NewDicomKeyError creates a new DicomKeyError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewDicomKeyError(key string) *DicomKeyError {
 	return &DicomKeyError{
 		Key:     key,
@@ -161,6 +201,10 @@ func NewDicomKeyError(key string) *DicomKeyError {
 }
 
 // DicomRepresentationError indicates an issue with value representation.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type DicomRepresentationError struct {
 	VR      string
 	Message string
@@ -180,6 +224,10 @@ func (e *DicomRepresentationError) Details() string {
 }
 
 // NewDicomRepresentationError creates a new DicomRepresentationError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewDicomRepresentationError(vr, msg string) *DicomRepresentationError {
 	return &DicomRepresentationError{
 		VR:      vr,
@@ -220,6 +268,10 @@ func NewDicomUnicodeDecodeError(encoding string, data []byte, msg string) *Dicom
 }
 
 // DicomBytesLengthError indicates an invalid byte length.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type DicomBytesLengthError struct {
 	Expected int
 	Actual   int
@@ -240,6 +292,10 @@ func (e *DicomBytesLengthError) Details() string {
 }
 
 // NewDicomBytesLengthError creates a new DicomBytesLengthError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewDicomBytesLengthError(expected, actual int, msg string) *DicomBytesLengthError {
 	return &DicomBytesLengthError{
 		Expected: expected,
@@ -250,6 +306,10 @@ func NewDicomBytesLengthError(expected, actual int, msg string) *DicomBytesLengt
 }
 
 // DicomInvalidTagError indicates an invalid tag format.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type DicomInvalidTagError struct {
 	Tag     string
 	Message string
@@ -269,6 +329,10 @@ func (e *DicomInvalidTagError) Details() string {
 }
 
 // NewDicomInvalidTagError creates a new DicomInvalidTagError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewDicomInvalidTagError(tag, msg string) *DicomInvalidTagError {
 	return &DicomInvalidTagError{
 		Tag:     tag,
@@ -278,6 +342,8 @@ func NewDicomInvalidTagError(tag, msg string) *DicomInvalidTagError {
 }
 
 // ExecuteErrorHook executes a hook for error operations.
+//
+// Deprecated: nothing in the library calls it; it only builds a map.
 func ExecuteErrorHook(errorType string, code string, message string) map[string]interface{} {
 	result := make(map[string]interface{})
 	result["error_type"] = errorType
@@ -288,6 +354,8 @@ func ExecuteErrorHook(errorType string, code string, message string) map[string]
 }
 
 // ExecuteValidationErrorHook executes a hook for validation errors.
+//
+// Deprecated: nothing in the library calls it; it only builds a map.
 func ExecuteValidationErrorHook(tag string, vr string, reason string) map[string]interface{} {
 	result := make(map[string]interface{})
 	result["error_type"] = "ValidationError"
@@ -298,6 +366,8 @@ func ExecuteValidationErrorHook(tag string, vr string, reason string) map[string
 }
 
 // ExecuteEncodingErrorHook executes a hook for encoding errors.
+//
+// Deprecated: nothing in the library calls it; it only builds a map.
 func ExecuteEncodingErrorHook(encoding string, dataLength int, reason string) map[string]interface{} {
 	result := make(map[string]interface{})
 	result["error_type"] = "EncodingError"
@@ -308,6 +378,8 @@ func ExecuteEncodingErrorHook(encoding string, dataLength int, reason string) ma
 }
 
 // ExecuteLengthErrorHook executes a hook for byte length errors.
+//
+// Deprecated: nothing in the library calls it; it only builds a map.
 func ExecuteLengthErrorHook(expected int, actual int, context string) map[string]interface{} {
 	result := make(map[string]interface{})
 	result["error_type"] = "LengthError"
@@ -319,6 +391,10 @@ func ExecuteLengthErrorHook(expected int, actual int, context string) map[string
 }
 
 // CompressionError indicates a compression/decompression failure.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 type CompressionError struct {
 	Method  string
 	Message string
@@ -338,6 +414,10 @@ func (e *CompressionError) Details() string {
 }
 
 // NewCompressionError creates a new CompressionError.
+//
+// Deprecated: nothing in the library returns it. Define the errors of your
+// own code in its own package, tested with the standard errors.Is and
+// errors.As.
 func NewCompressionError(method, msg string) *CompressionError {
 	return &CompressionError{
 		Method:  method,

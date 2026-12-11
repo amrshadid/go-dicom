@@ -140,16 +140,17 @@ Exit status 0: the count is the answer.
 
 - `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
   to the peer, as for [echoscu](echoscu.md#as-a-user).
-- Each instance is written as the bytes the archive sent, after File Meta
-  Information made from the C-STORE, in the transfer syntax it arrived in,
-  as [storescp](storescp.md) writes: nothing is decoded, so any class is
-  kept as it was sent.
 - When an instance still cannot be sent (a private class on an archive that
   does not say its classes, without `-class`), the C-GET fails and says how
   many instances did not arrive.
 - Exit status is 0 when every matching instance arrived, 1 when one did not,
   on another failure status, or on a failed association.
 - An instance received twice is written over.
+- Each instance is written as the bytes the archive sent, never decoded,
+  after File Meta Information made from its C-STORE, as
+  [storescp](storescp.md) writes one: sequence length forms, private and UN
+  elements and the character set stay as sent. It is in the transfer syntax
+  of the context it arrived on, which the archive chose.
 - `-timeout` is in seconds (default 120) and bounds the whole retrieval. The
   `-tls…` options are those of [echoscu](echoscu.md); `-events` records the
   association ([Events](../events.md)).

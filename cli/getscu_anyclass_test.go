@@ -57,6 +57,10 @@ func qrscpHolding(t *testing.T, binary string, instances ...*dataset.Dataset) st
 			t.Fatal(err)
 		}
 	}
+	// The store locks its directory until it is closed.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
 	_, address, _ := startServerProcess(t, binary, "qrscp", "-aet", "QR", "-allow-any", "-output", dir)
 	return address
 }

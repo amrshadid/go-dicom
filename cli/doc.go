@@ -1,7 +1,13 @@
-// Package cli provides a command-line interface framework for DICOM tools.
+// Package cli is the implementation of the go-dicom command line: its
+// commands, their flags and what they print. main is its only importer.
 //
-// This package implements a modular CLI system with command registration,
-// flag parsing, and file specification handling for DICOM file operations.
+// It is not part of the library's API. The 1.x compatibility promise covers
+// the library packages, not this one: its exported names exist for main and
+// for the command's tests, and may change or go in any release. What is
+// stable is the command itself, its flags and output, documented in docs/cli
+// and changed only as the CHANGELOG says. A program that needs what a command
+// does uses the library package the command is built on (dataset, filereader,
+// filewriter, network, dicomweb, dcmstore and the rest).
 //
 // # Core Components
 //

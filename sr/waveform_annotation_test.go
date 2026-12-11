@@ -438,6 +438,54 @@ func (fx *annotationFixture) waveformGroups(t testing.TB) []*waveforms.Multiplex
 	return g
 }
 
+// TestECGAnnotationClassificationIsRead proves an annotation classified as
+// (130866, DCM, "ECG Annotation") is read like the others. TID 3750 row 18
+// of PS3.16 2026d offers it as $AnnotationClassification beside the six of
+// CID 3047 (Waveform Annotation Classification), but CID 3047 itself lists
+// only those six, so codes.ContextGroup(3047) has not got it. The reader
+// takes the classification as the annotation's concept name and checks it
+// against no context group, so the omission costs nothing; the test also
+// pins the omission, so that an edition adding the code to CID 3047 is seen
+// and the sr documentation that records it is corrected.
+func TestECGAnnotationClassificationIsRead(t *testing.T) {
+	g, ok := codes.ContextGroup(3047)
+	if !ok {
+		t.Fatal("no CID 3047")
+	}
+	if g.Contains("DCM", "130866") {
+		t.Errorf("CID 3047 of PS3.16 %s lists 130866: update the note on it in sr's documentation", codes.Edition())
+	}
+	if len(g.Codes) != 6 {
+		t.Errorf("CID 3047 has %d codes, want the six of PS3.16 2026d", len(g.Codes))
+	}
+
+	fx := newAnnotationFixture(t)
+	ecg := sr.Code{Value: "130866", SchemeDesignator: "DCM", Meaning: "ECG Annotation"}
+	root := container("", groupCode(t, 3048, "130867"),
+		container(sr.RelationshipContains, annotationsConcept,
+			container(sr.RelationshipContains, groupConcept,
+				numItem(sr.RelationshipHasObsContext, groupNumberConcept, "7", noUnits),
+				codeValueItem(sr.RelationshipContains, ecg, firstOf(t, 3038),
+					waveformItem(sr.RelationshipInferredFrom, waveforms.GeneralECG.UID(), fx.waveformUID, 1, 1)))))
+	report := sr.NewStructuredReport("1.2.826.0.1.3680043.8.498.77", waveformAnnotationSRClass)
+	ds, err := report.ToDataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sr.WriteContentTree(ds, root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sr.ReadWaveformAnnotations(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ConceptName == nil || got[0].ConceptName.Value != "130866" ||
+		got[0].GroupNumber == nil || *got[0].GroupNumber != 7 ||
+		len(got[0].ReferencedChannels) != 1 || got[0].ReferencedChannels[0] != [2]int{1, 1} {
+		t.Errorf("ECG annotation read as %+v", got)
+	}
+}
+
 // TestWaveformAnnotationSRNotOne: a document that is not a Waveform Annotation
 // SR has no annotations, and a data set with no content tree is an error.
 func TestWaveformAnnotationSRNotOne(t *testing.T) {

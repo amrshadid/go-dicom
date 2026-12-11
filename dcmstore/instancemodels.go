@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -80,7 +81,7 @@ func (s *Store) eachNonPatient(ctx context.Context, sopClasses []string, identif
 		}
 		ds, err := s.Load(ctx, inst)
 		if err != nil {
-			storeLogger.Warn("dcmstore: skipping %s in a query: %v", inst.SOPInstanceUID, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: skipping %s in a query: %v", inst.SOPInstanceUID, err)
 			continue
 		}
 		if !id.MatchDataset(ds) {
@@ -142,7 +143,7 @@ func (h *Handler) retrieveIn(ctx context.Context, sopClass string, query *datase
 	if _, ok := matching.ModelOf(sopClass); !ok {
 		return h.retrieve(ctx, sopClass, query)
 	}
-	view, err := retrieveView(extended, query)
+	view, err := retrieveView(ctx, extended, query)
 	if err != nil || view == multiframe.DefaultView {
 		if err != nil {
 			return nil, err
