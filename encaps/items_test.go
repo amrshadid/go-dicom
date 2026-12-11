@@ -38,6 +38,12 @@ func TestItemRanges(t *testing.T) {
 		"not an item":   {0x08, 0x00, 0x16, 0x00, 0, 0, 0, 0},
 		"past the end":  item([]byte("abcd"))[:10],
 		"undefined len": {0xFE, 0xFF, 0x00, 0xE0, 0xFF, 0xFF, 0xFF, 0xFF},
+		// Fewer than 8 bytes after the last item: no room for an item
+		// header, and PS3.5 A.4 allows nothing but items there.
+		"stray bytes": append(item([]byte("ab")), 1, 2, 3),
+		"stray byte":  append(item(nil), 0),
+		"other E0DD":  {0x08, 0x00, 0xDD, 0xE0, 0, 0, 0, 0},
+		"item end":    {0xFE, 0xFF, 0x0D, 0xE0, 0, 0, 0, 0},
 	} {
 		if _, err := ItemRanges(bytes.NewReader(bad), 0, int64(len(bad))); err == nil {
 			t.Errorf("%s: no error", name)

@@ -11,22 +11,26 @@ import (
 // bytes at offset in src, the Basic Offset Table first, each as the bytes
 // that follow its 8-byte item header (PS3.5 A.4). The value is the items
 // from the first item's tag, without the Sequence Delimitation Item, which
-// ends the walk if it is there. An element other than an item, or an item
-// that runs past the value, is refused.
+// ends the walk if it is there. An element other than an item, an item
+// that runs past the value, or bytes after the last item too few for an item
+// header are refused: A.4 allows nothing in the value but items.
 func ItemRanges(src io.ReaderAt, offset, length int64) ([]Range, error) {
 	var items []Range
 	header := make([]byte, 8)
-	for at := int64(0); at+8 <= length; {
+	at := int64(0)
+	for at < length {
+		if at+8 > length {
+			return nil, fmt.Errorf("the Pixel Data ends with %d bytes after its last item, at offset %d",
+				length-at, offset+at)
+		}
 		if _, err := src.ReadAt(header, offset+at); err != nil {
 			return nil, fmt.Errorf("reading an item of the Pixel Data at offset %d: %w", offset+at, err)
 		}
 		group, element := binary.LittleEndian.Uint16(header), binary.LittleEndian.Uint16(header[2:])
-		if group != 0xFFFE || element == 0xE0DD {
-			// The delimiter, which the value does not include, or what is
-			// not an item at all.
-			if element == 0xE0DD {
-				break
-			}
+		if group == 0xFFFE && element == 0xE0DD {
+			break // the delimiter, which the value does not include
+		}
+		if group != 0xFFFE || element != 0xE000 {
 			return nil, fmt.Errorf("the Pixel Data holds (%04X,%04X) where an item should be, at offset %d",
 				group, element, offset+at)
 		}
