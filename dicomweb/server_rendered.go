@@ -334,7 +334,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		// A video rendered is its stream (PS3.18 Table 8.7.4-1).
 		file, err := s.openInstance(r, target)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		served := s.serveVideo(w, r, file, true, true, false)

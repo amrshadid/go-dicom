@@ -32,7 +32,7 @@ import (
 //	L0 foundation  tag, uid, codes, config, filebase, sequence, charset,
 //	               values, valuerep, errors and the internal leaves,
 //	               internal/filereader (the parser) among them
-//	L1 codecs      compress, compress/*, encaps
+//	L1 codecs      compress, compress/*, encaps, internal/video
 //	L2 model       dataelem, waveforms, dataset, pixels, internal/dicomjson,
 //	               internal/dicomxml, internal/attrmatch
 //	L3 I/O         filereader, filereader/attributes, filewriter, fileset,
@@ -77,7 +77,7 @@ var layers = map[string]float64{
 	"internal/ctxcheck": l0, "internal/inflate": l0, "internal/original": l0,
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
-	"internal/outsidetools": l0, "internal/video": l0,
+	"internal/outsidetools": l0,
 	// The parser under filereader and dataset reads bytes into elements of
 	// its own and imports only the foundation: a leaf, below the model that
 	// uses it, not a part of the I/O layer.
@@ -85,6 +85,11 @@ var layers = map[string]float64{
 
 	// L1 codecs.
 	"compress": l1, "compress/jpeg2000": l1, "compress/jpegxl": l1, "encaps": l1,
+	// The parser of the video elementary streams (H.264, HEVC, MPEG-2) that
+	// dataset, filereader and dicomweb read a video's frames and facts
+	// from: it works on the stream's bytes and imports only uid, so it is a
+	// codec, below the model that holds the stream.
+	"internal/video": l1,
 
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,
@@ -105,6 +110,12 @@ var layers = map[string]float64{
 	"sr": l4, "sr/tid1500": l4, "tractography": l4, "util": l4,
 	"validate": l4, "volume": l4, "internal/planemap": l4,
 	"internal/heldvalue": l4, "internal/testseries": l4,
+	// video is the public face of internal/video (stream facts, remuxing)
+	// for a caller with a video instance in hand: domain, like volume or sr.
+	"video": l4,
+	// The builder of Video Endoscopic instances for tests writes files with
+	// filewriter, so it sits above I/O.
+	"internal/testvideo": l4,
 
 	// L5 services.
 	"network":  l5Network,
@@ -149,7 +160,7 @@ var legacyImporters = map[string][]string{
 // program.
 var testOnly = []string{
 	"internal/testseries", "internal/icctest", "internal/heldvalue",
-	"internal/fuzzseed", "internal/outsidetools",
+	"internal/fuzzseed", "internal/outsidetools", "internal/testvideo",
 }
 
 // attributesNotLinked are the packages a reader of attributes must not link
