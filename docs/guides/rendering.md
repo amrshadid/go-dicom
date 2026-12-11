@@ -265,10 +265,23 @@ a refused series is yours to resample, or to report.
 
 ## Overlays
 
-The `overlays` package holds overlay groups, ROIs and graphics in memory
-(`overlays.NewOverlayManager`), and extracts and merges bit planes. It does not
-read overlays from a data set, and `RenderFrame` does not draw them: an
-overlay plane (60xx,3000) in a file is not in the rendered picture.
+`RenderOptions.Overlays` burns overlay planes (PS3.3 C.9, groups 6000 to
+601E) into the picture, after the window, the Presentation LUT and any color
+conversion: a set bit is white, or `Level`, or `Color` (which makes a gray
+picture a color one). `Groups` picks some; nil draws every one. A multi-frame
+overlay is drawn on the frames it belongs to, from Image Frame Origin
+(C.9.3.1.1), and a plane with no frame attributes on every frame. An overlay
+embedded in the unused high bits of the samples, a retired form, is drawn
+too. The pixels drawn are DCMTK's (`dcm2img +O 0 +Omr`) and the planes
+pydicom's `overlay_array`, both checked in the tests.
+
+```go
+img, err := ds.RenderFrame(0, &dataset.RenderOptions{Overlays: &dataset.OverlayOptions{}})
+```
+
+`Dataset.Overlays` lists the planes and `Dataset.OverlayPlane` gives one as
+an `*image.Alpha` in image coordinates; the `overlays` package reads them all
+with `overlays.FromDataset`.
 
 ## Limits and gotchas
 
@@ -291,7 +304,7 @@ overlay plane (60xx,3000) in a file is not in the rendered picture.
   (PS3.3 C.11.2.1.3); `LINEAR` keeps its width of at least 1.
 - **`ApplyWindowing` is not `RenderFrame`.** It reads samples as unsigned and
   applies no rescale.
-- **Overlays and burned-in text.** Overlay planes are not drawn; burned-in text
+- **Burned-in text.** Overlay planes are drawn when asked (above); burned-in text
   is part of the pixels and is rendered.
 
 What is applied and what is not is listed in

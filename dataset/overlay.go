@@ -12,9 +12,10 @@ import (
 // Overlay planes (PS3.3 C.9.2, Overlay Plane Module, and C.9.3, Multi-frame
 // Overlay Module): bit planes in the repeating groups 6000 to 601E, even,
 // drawn over an image. This file is the one reader of them: rendering burns
-// them in, the overlays package, presentation states (a bitmap shutter is an
-// overlay plane) and de-identification (an overlay embedded in the pixels)
-// read them here.
+// them in, and the overlays package, the DICOMweb server and presentation
+// states (a bitmap shutter is an overlay plane) read them here.
+// De-identification keeps its own, wider test for an embedded overlay, so
+// that it clears the bit of a group too incomplete to be drawn.
 
 // The elements of an overlay group, by element number.
 const (
@@ -127,9 +128,9 @@ func (ds *Dataset) Overlays() ([]Overlay, error) {
 	return out, nil
 }
 
-// overlayFrame is the frame of o, counted from 0, drawn on image frame f,
+// PlaneFrame is the frame of o, counted from 0, drawn on image frame f,
 // counted from 0, and false when o has none for it (C.9.3.1.1).
-func (o Overlay) overlayFrame(f int) (int, bool) {
+func (o Overlay) PlaneFrame(f int) (int, bool) {
 	if o.AllFrames {
 		return 0, true
 	}
@@ -165,7 +166,7 @@ func (ds *Dataset) overlayPlaneBits(o Overlay) ([]byte, error) {
 // (PS3.3 C.9.3.1.1). An embedded overlay is read from the bit of frame f's
 // samples, decoded first when the pixel data is compressed.
 func (ds *Dataset) OverlayPlane(o Overlay, f int) (*image.Alpha, bool, error) {
-	k, ok := o.overlayFrame(f)
+	k, ok := o.PlaneFrame(f)
 	if !ok || f < 0 {
 		return nil, false, nil
 	}
@@ -293,7 +294,7 @@ func (r *renderer) burn(f int, p painter) painter {
 	}
 	var planes []plane
 	for _, o := range r.overlays {
-		if k, ok := o.o.overlayFrame(f); ok {
+		if k, ok := o.o.PlaneFrame(f); ok {
 			planes = append(planes, plane{o, k})
 		}
 	}

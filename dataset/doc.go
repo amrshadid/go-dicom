@@ -525,6 +525,20 @@
 // at RenderOptions.NotANumber. ValueRange is that range, for drawing an
 // image a frame at a time over one scale (RenderOptions.Range).
 //
+// ### Overlay planes
+//
+//	func (ds *Dataset) Overlays() ([]Overlay, error)
+//	func (ds *Dataset) OverlayPlane(o Overlay, f int) (*image.Alpha, bool, error)
+//	func (o Overlay) PlaneFrame(f int) (int, bool)
+//
+// Overlays lists the overlay planes (PS3.3 C.9, groups 6000 to 601E) with
+// their size, origin, type, label and frames; an overlay embedded in the
+// unused high bits of the samples, a retired form, is listed as Embedded.
+// OverlayPlane gives the plane drawn on image frame f as a mask in image
+// coordinates, false when a multi-frame overlay has none for it (C.9.3.1.1).
+// RenderOptions.Overlays burns them into a rendered picture, white by
+// default, after the window and the Presentation LUT.
+//
 // ### PixelArrayInterpreted
 //
 //	func (ds *Dataset) PixelArrayInterpreted() (interface{}, error)

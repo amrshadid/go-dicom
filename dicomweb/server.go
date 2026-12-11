@@ -127,6 +127,9 @@ type Server struct {
 	msps    network.WorklistStreamer
 	mspsMax int
 	mpps    *network.MPPSHandler
+	// noRenderedOverlays leaves overlay planes out of rendered pictures
+	// (WithRenderedOverlays).
+	noRenderedOverlays bool
 }
 
 // ServerOption configures a Server.
@@ -140,6 +143,14 @@ func WithMaxStoreBytes(n int64) ServerOption {
 			server.maxStore = n
 		}
 	}
+}
+
+// WithRenderedOverlays says whether rendered pictures and thumbnails, and
+// WADO-URI pictures, draw the instance's overlay planes (PS3.3 C.9) in white
+// over the image. They do by default; WithRenderedOverlays(false) leaves
+// them out (Render.SetOverlays).
+func WithRenderedOverlays(on bool) ServerOption {
+	return func(server *Server) { server.noRenderedOverlays = !on }
 }
 
 // NewServer returns a server over backend.

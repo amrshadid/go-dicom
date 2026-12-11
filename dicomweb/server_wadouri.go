@@ -774,7 +774,8 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 			}
 		}
 		draw = func(n int) (raster.Image, error) {
-			return renderAlone(r.Context(), source.attributes, source.frames, n, window, scale, "", nil)
+			return renderAlone(r.Context(), source.attributes, source.frames, n, window, scale, "", nil,
+				!s.noRenderedOverlays)
 		}
 	}
 
