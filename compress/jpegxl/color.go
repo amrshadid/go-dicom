@@ -14,7 +14,11 @@ import (
 // in the color encoding its header names, as libjxl does: through XYZ to the
 // named primaries and white point (both adapted to D50 by Bradford, as ICC
 // matrix profiles are), or to an ICC profile's colorants, and then through
-// the transfer function, or the profile's tone curves.
+// the transfer function, or the profile's tone curves; or, for an ICC
+// profile of lookup tables, through D50 XYZ and the profile's PCS to device
+// table (B2A1 or B2A0), pixel by pixel. libjxl puts such an image in linear
+// sRGB instead, labeled so, when its color management engine is asked for
+// no other space.
 
 // colorOut takes linear sRGB to the image's color encoding.
 type colorOut struct {
@@ -26,6 +30,10 @@ type colorOut struct {
 	hlg *hlgOOTF
 	// encode is the transfer function of each channel.
 	encode [3]func(float32) float32
+	// profile is an ICC profile of lookup tables each pixel goes through,
+	// from PCS XYZ, which toPCS takes linear sRGB to; nil otherwise.
+	profile *icc.Profile
+	toPCS   [3][3]float64
 }
 
 // srgbD50 is linear sRGB to D50 XYZ.
@@ -65,17 +73,28 @@ func newColorOut(hd *header) (*colorOut, error) {
 			}
 			return nil, fmt.Errorf("jpegxl: the image's ICC profile: %w", err)
 		}
-		if !p.Gray {
+		if !p.Destination() {
+			return nil, unsupported("XYB image with an ICC profile of lookup tables from the device only (no B2A0)")
+		}
+		switch {
+		case p.Gray:
+			// Luminance, under the PCS white as relative colorimetric
+			// has it, to the profile's gray.
+			enc := tabulate(func(y float64) float64 {
+				return p.FromXYZ([3]float64{y * icc.D50[0], y * icc.D50[1], y * icc.D50[2]})[0]
+			})
+			co.encode = [3]func(float32) float32{enc, enc, enc}
+		case p.FromTable():
+			co.profile = p
+			co.toPCS = srgbD50()
+		default:
 			if co.matrix, err = matrixFrom(icc.Between(srgbD50(), p.Matrix)); err != nil {
 				return nil, err
 			}
-		}
-		for c := 0; c < 3; c++ {
-			curve := p.TRC[0]
-			if !p.Gray {
-				curve = p.TRC[c]
+			for c := 0; c < 3; c++ {
+				curve := p.TRC[c]
+				co.encode[c] = tabulate(curve.Inverse)
 			}
-			co.encode[c] = inverseCurve(&curve)
 		}
 		return co, nil
 	}
@@ -113,6 +132,19 @@ func newColorOut(hd *header) (*colorOut, error) {
 // apply converts three planes of linear sRGB in place.
 func (co *colorOut) apply(planes []*fplane) {
 	r, g, b := planes[0].pix, planes[1].pix, planes[2].pix
+	if p := co.profile; p != nil {
+		m := &co.toPCS
+		for i := range r {
+			x, y, z := float64(r[i]), float64(g[i]), float64(b[i])
+			dev := p.FromXYZ([3]float64{
+				m[0][0]*x + m[0][1]*y + m[0][2]*z,
+				m[1][0]*x + m[1][1]*y + m[1][2]*z,
+				m[2][0]*x + m[2][1]*y + m[2][2]*z,
+			})
+			r[i], g[i], b[i] = float32(dev[0]), float32(dev[1]), float32(dev[2])
+		}
+		return
+	}
 	if m := co.matrix; m != nil {
 		for i := range r {
 			x, y, z := r[i], g[i], b[i]
@@ -132,14 +164,14 @@ func (co *colorOut) apply(planes []*fplane) {
 	}
 }
 
-// inverseCurve returns a profile tone curve's inverse, from linear light to
-// the device value, tabulated: Curve.Inverse searches the curve, too slow
-// for every sample.
-func inverseCurve(c *icc.Curve) func(float32) float32 {
+// tabulate returns f, from linear light to the device value, as a table
+// over 0 to 1 interpolated linearly: a profile's inverse tone curve, which
+// Curve.Inverse searches, is too slow for every sample.
+func tabulate(f func(float64) float64) func(float32) float32 {
 	const n = 4096
 	table := make([]float32, n+1)
 	for i := range table {
-		table[i] = float32(c.Inverse(float64(i) / n))
+		table[i] = float32(f(float64(i) / n))
 	}
 	return func(v float32) float32 {
 		if !(v > 0) {

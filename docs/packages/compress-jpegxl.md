@@ -111,9 +111,16 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
 
 > [!NOTE]
 > Not decoded, and refused with an `*UnsupportedError`: chroma
-> subsampling in a Modular frame and an ICC profile built on lookup tables. Through the data set
-> these, and floating point samples (which Pixel Data cannot hold), are
-> `dataset.ErrUndecodedSyntax`.
+> subsampling in a Modular frame, and an XYB image whose ICC profile has no
+> table into it (lookup tables of the device to the PCS only, or of floating
+> point only). Through the data set these, and floating point samples (which
+> Pixel Data cannot hold), are `dataset.ErrUndecodedSyntax`.
+>
+> An XYB image with an ICC profile of lookup tables is put in that profile
+> through its PCS to device table (B2A1, or B2A0), as Little CMS evaluates
+> it. djxl writes such an image in linear sRGB, labeled so, unless asked
+> for an enumerated space; the tests check against djxl's linear output
+> converted into the profile by Little CMS's `transicc`.
 
 ## See also
 

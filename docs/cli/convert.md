@@ -236,7 +236,8 @@ written gzipped without `--compress`.
 - `--icc srgb` (or `adobergb`, `rommrgb`, `displayp3`) converts the picture
   through the image's ICC profile and embeds the target profile. Without it,
   an image's own ICC profile is embedded as it is and the samples are not
-  converted. A profile built from lookup tables is refused.
+  converted. Profiles of colorants and tone curves and profiles of lookup
+  tables are applied; one of floating point tables only is refused.
 - A file with no image (a structured report, say) cannot be written as PNG,
   JPEG or NIfTI: `Error: convert: the instance has no image to convert`.
   NIfTI also refuses color images at more than 8 bits per sample.

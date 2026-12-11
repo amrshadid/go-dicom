@@ -19,7 +19,8 @@ import (
 // space's profile, RGB in a color picture and gray in a grayscale one,
 // as PNG and as JPEG; the PNG's pixels are those RenderFrame draws with
 // RenderOptions.ColorSpace, which differ from the samples. A profile of
-// lookup tables is refused, and so is a color space not built in.
+// floating point lookup tables only is refused, and so is a color space not
+// built in.
 func TestConvertIntoAColorSpace(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -68,12 +69,12 @@ func TestConvertIntoAColorSpace(t *testing.T) {
 		}
 	}
 
-	lut := bytes.Replace(icctest.Profile("RGB ", "tables"), []byte("rXYZ"), []byte("A2B0"), 1)
+	lut := bytes.Replace(icctest.Profile("RGB ", "tables"), []byte("rXYZ"), []byte("D2B0"), 1)
 	in := filepath.Join(dir, "lut.dcm")
 	writeImageWithProfile(t, in, true, lut)
 	err := runConvert(in, filepath.Join(dir, "lut.png"), "--format", "png", "--icc", "displayp3")
 	if err == nil || !strings.Contains(err.Error(), "lookup tables") {
-		t.Errorf("a profile of lookup tables: %v", err)
+		t.Errorf("a profile of floating point lookup tables: %v", err)
 	}
 	if err := runConvert(in, filepath.Join(dir, "x.png"), "--format", "png", "--icc", "cmyk"); err == nil {
 		t.Error("--icc cmyk was taken")

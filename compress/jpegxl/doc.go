@@ -66,8 +66,10 @@
 //
 // # What is not
 //
-// Chroma subsampling in a Modular frame and an ICC profile built on lookup
-// tables are refused with an *UnsupportedError rather than decoded wrongly.
+// Chroma subsampling in a Modular frame, and an XYB image whose ICC profile
+// has no way into it (lookup tables of the device to the PCS only, or of
+// floating point only), are refused with an *UnsupportedError rather than
+// decoded wrongly.
 //
 // # Hostile input
 //

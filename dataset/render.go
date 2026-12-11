@@ -89,9 +89,11 @@ type RenderOptions struct {
 	// colorimetric, clipping what falls outside it: the RGB of a color
 	// picture after any YBR or palette conversion, and the gray of a
 	// grayscale one after the Presentation LUT, which stays grayscale in
-	// the color space's tone curve. A matrix and tone curve profile is
-	// applied, RGB or gray, version 2 or 4; a profile of lookup tables, or
-	// one that is malformed, is an *ICCProfileError. An image with no
+	// the color space's tone curve. A profile of colorants and tone curves
+	// or of lookup tables (lut8Type, lut16Type, lutAtoBType), RGB or gray,
+	// input, display, output or color space, version 2 or 4, is applied; a
+	// profile of floating point tables only, or one that is malformed, is
+	// an *ICCProfileError. An image with no
 	// profile is taken to be in the space its Color Space (0028,2002)
 	// names, and without one, to be sRGB. RenderColorSpace.ICCProfile is
 	// the profile for the picture to carry.

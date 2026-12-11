@@ -37,8 +37,8 @@ type spaceDef struct {
 	curve     []byte // the curv tag data
 }
 
-// The PCS illuminant, D50, as ICC.1 7.2.16 gives it.
-var d50 = [3]float64{0.9642, 1.0, 0.8249}
+// D50 is the PCS illuminant and white, XYZ, as ICC.1 7.2.16 gives it.
+var D50 = [3]float64{0.9642, 1.0, 0.8249}
 
 var (
 	srgbCurve = srgbTable()
@@ -95,7 +95,7 @@ func adaptation(white [3]float64) [3][3]float64 {
 	for i := range 3 {
 		for k := range 3 {
 			src[i] += bradford[i][k] * white[k]
-			dst[i] += bradford[i][k] * d50[k]
+			dst[i] += bradford[i][k] * D50[k]
 		}
 	}
 	var scale [3][3]float64
@@ -202,22 +202,93 @@ func Builtin(space Space, gray bool) []byte {
 	return b
 }
 
-// buildProfile lays out a version 2.1 display profile by ICC.1:2001-04: a
-// 128-byte header, the tag table, and the tags at offsets a multiple of
-// four, the three tone curves sharing one.
-func buildProfile(def spaceDef, gray bool) []byte {
-	fixed := func(v float64) []byte {
-		b := make([]byte, 4)
-		binary.BigEndian.PutUint32(b, uint32(int32(math.Round(v*65536))))
-		return b
+// Fixed is v as an s15Fixed16Number, the ICC's fixed point number.
+func Fixed(v float64) []byte {
+	b := make([]byte, 4)
+	binary.BigEndian.PutUint32(b, uint32(int32(math.Round(v*65536))))
+	return b
+}
+
+// XYZTag is an XYZType tag of one value.
+func XYZTag(v [3]float64) []byte {
+	out := []byte("XYZ \x00\x00\x00\x00")
+	for _, c := range v {
+		out = append(out, Fixed(c)...)
 	}
-	xyz := func(v [3]float64) []byte {
-		out := []byte("XYZ \x00\x00\x00\x00")
-		for _, c := range v {
-			out = append(out, fixed(c)...)
+	return out
+}
+
+// ParaTag is a parametricCurveType of function type fn and its parameters
+// (ICC.1 10.18).
+func ParaTag(fn uint16, params ...float64) []byte {
+	b := []byte("para\x00\x00\x00\x00\x00\x00\x00\x00")
+	binary.BigEndian.PutUint16(b[8:], fn)
+	for _, p := range params {
+		b = append(b, Fixed(p)...)
+	}
+	return b
+}
+
+// Tag is a tag of a profile Assemble lays out: its signature and its data.
+type Tag struct {
+	Sig  string
+	Data []byte
+}
+
+// Assemble lays out a profile by ICC.1 7: a 128-byte header of version
+// (0x02100000 for 2.1), class, data color space and PCS, relative
+// colorimetric, its illuminant D50; the tag table; and the tags at offsets
+// a multiple of four, a tag of the same bytes as one before it sharing
+// that one's.
+func Assemble(version uint32, class, space, pcs string, tags []Tag) []byte {
+	offset := 128 + 4 + 12*len(tags)
+	var table, data bytes.Buffer
+	_ = binary.Write(&table, binary.BigEndian, uint32(len(tags)))
+	for i, t := range tags {
+		for (offset+data.Len())%4 != 0 {
+			data.WriteByte(0)
 		}
-		return out
+		at := -1
+		for j := range i {
+			if bytes.Equal(tags[j].Data, t.Data) {
+				at = int(binary.BigEndian.Uint32(table.Bytes()[4+12*j+4:]))
+				break
+			}
+		}
+		if at < 0 {
+			at = offset + data.Len()
+			data.Write(t.Data)
+		}
+		table.WriteString(t.Sig)
+		_ = binary.Write(&table, binary.BigEndian, uint32(at))
+		_ = binary.Write(&table, binary.BigEndian, uint32(len(t.Data)))
 	}
+	for data.Len()%4 != 0 {
+		data.WriteByte(0)
+	}
+
+	header := make([]byte, 128)
+	size := 128 + table.Len() + data.Len()
+	binary.BigEndian.PutUint32(header[0:], uint32(size))
+	binary.BigEndian.PutUint32(header[8:], version)
+	copy(header[12:], class)
+	copy(header[16:], space)
+	copy(header[20:], pcs)
+	binary.BigEndian.PutUint16(header[24:], 2026)
+	binary.BigEndian.PutUint16(header[26:], 1)
+	binary.BigEndian.PutUint16(header[28:], 1)
+	copy(header[36:], "acsp")
+	binary.BigEndian.PutUint32(header[64:], 1) // relative colorimetric
+	copy(header[68:], Fixed(D50[0]))
+	copy(header[72:], Fixed(D50[1]))
+	copy(header[76:], Fixed(D50[2]))
+	return append(append(header, table.Bytes()...), data.Bytes()...)
+}
+
+// buildProfile lays out a version 2.1 display profile by ICC.1:2001-04, the
+// three tone curves sharing one.
+func buildProfile(def spaceDef, gray bool) []byte {
+	xyz := XYZTag
 	desc := func(text string) []byte {
 		var b bytes.Buffer
 		b.WriteString("desc\x00\x00\x00\x00")
@@ -230,12 +301,9 @@ func buildProfile(def spaceDef, gray bool) []byte {
 	m, chad := colorants(def)
 	sf32 := []byte("sf32\x00\x00\x00\x00")
 	for i := range 9 {
-		sf32 = append(sf32, fixed(chad[i/3][i%3])...)
+		sf32 = append(sf32, Fixed(chad[i/3][i%3])...)
 	}
-	type tagData struct {
-		sig  string
-		data []byte
-	}
+	type tagData = Tag
 	name := def.desc
 	if gray {
 		name += " gray"
@@ -243,7 +311,7 @@ func buildProfile(def spaceDef, gray bool) []byte {
 	tags := []tagData{
 		{"desc", desc(name)},
 		{"cprt", append([]byte("text\x00\x00\x00\x00"), "No copyright, use freely\x00"...)},
-		{"wtpt", xyz(d50)},
+		{"wtpt", xyz(D50)},
 	}
 	if gray {
 		tags = append(tags, tagData{"kTRC", def.curve})
@@ -256,50 +324,9 @@ func buildProfile(def spaceDef, gray bool) []byte {
 			tagData{"rTRC", def.curve}, tagData{"gTRC", def.curve}, tagData{"bTRC", def.curve})
 	}
 
-	offset := 128 + 4 + 12*len(tags)
-	var table, data bytes.Buffer
-	_ = binary.Write(&table, binary.BigEndian, uint32(len(tags)))
-	curveAt := -1
-	for _, t := range tags {
-		for (offset+data.Len())%4 != 0 {
-			data.WriteByte(0)
-		}
-		at := offset + data.Len()
-		shared := len(t.sig) == 4 && t.sig[1:] == "TRC" && t.sig != "kTRC"
-		if shared && curveAt >= 0 {
-			at = curveAt
-		} else {
-			data.Write(t.data)
-			if shared {
-				curveAt = at
-			}
-		}
-		table.WriteString(t.sig)
-		_ = binary.Write(&table, binary.BigEndian, uint32(at))
-		_ = binary.Write(&table, binary.BigEndian, uint32(len(t.data)))
-	}
-	for data.Len()%4 != 0 {
-		data.WriteByte(0)
-	}
-
-	header := make([]byte, 128)
-	size := 128 + table.Len() + data.Len()
-	binary.BigEndian.PutUint32(header[0:], uint32(size))
-	binary.BigEndian.PutUint32(header[8:], 0x02100000) // version 2.1
-	copy(header[12:], "mntr")
+	space := "RGB "
 	if gray {
-		copy(header[16:], "GRAY")
-	} else {
-		copy(header[16:], "RGB ")
+		space = "GRAY"
 	}
-	copy(header[20:], "XYZ ")
-	binary.BigEndian.PutUint16(header[24:], 2026)
-	binary.BigEndian.PutUint16(header[26:], 1)
-	binary.BigEndian.PutUint16(header[28:], 1)
-	copy(header[36:], "acsp")
-	binary.BigEndian.PutUint32(header[64:], 1) // relative colorimetric
-	copy(header[68:], fixed(d50[0]))
-	copy(header[72:], fixed(d50[1]))
-	copy(header[76:], fixed(d50[2]))
-	return append(append(header, table.Bytes()...), data.Bytes()...)
+	return Assemble(0x02100000, "mntr", space, "XYZ ", tags)
 }
