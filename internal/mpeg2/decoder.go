@@ -88,6 +88,9 @@ const (
 type decoder struct {
 	ctx  context.Context
 	emit func(*Frame) error
+	// maxSamples bounds a frame's luma samples: MaxSamples, or less in a
+	// test.
+	maxSamples int
 
 	seq      *video.MPEG2Sequence
 	mpeg1    bool
@@ -153,7 +156,7 @@ func newDecoder(ctx context.Context, fn func(*Frame) error) *decoder {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &decoder{ctx: ctx, emit: fn, put: idctPut, add: idctAdd}
+	return &decoder{ctx: ctx, emit: fn, maxSamples: MaxSamples, put: idctPut, add: idctAdd}
 }
 
 // unit acts on one start code unit.
@@ -269,9 +272,9 @@ func (d *decoder) sequence(p []byte) error {
 // setSize takes the picture size and chroma format of the sequence.
 func (d *decoder) setSize(seq *video.MPEG2Sequence) error {
 	w, h := seq.CodedSize()
-	if w*h > MaxSamples {
+	if w*h > d.maxSamples {
 		return fmt.Errorf("mpeg2: a frame of %dx%d, more than the %d samples this decoder holds", seq.Width,
-			seq.Height, MaxSamples)
+			seq.Height, d.maxSamples)
 	}
 	chroma := seq.ChromaFormat
 	if chroma < 1 || chroma > 3 {
