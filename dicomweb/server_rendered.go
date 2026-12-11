@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	raster "image"
-	"image/color"
 	imagedraw "image/draw"
 	"image/jpeg"
 	"image/png"
@@ -27,6 +26,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	shapes "github.com/amrshadid/go-dicom/internal/draw"
 	"github.com/amrshadid/go-dicom/internal/iccembed"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -474,6 +474,14 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		}
 	}
 	want, err := renderTargetOf(r, thumbnail)
+	var refusedMedia *requestError
+	if err != nil && target.instance == "" && !thumbnail &&
+		errors.As(err, &refusedMedia) && refusedMedia.status == http.StatusNotAcceptable {
+		// A study or a series may still have parts of other types, a
+		// document or text, that the request accepts.
+		s.renderedSet(w, r, target, nil)
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -489,14 +497,22 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	if target.instance == "" && !thumbnail {
 		// A study or a series rendered is every frame of every instance in
-		// it, which this server does not compose.
-		s.fail(w, r, refuse(http.StatusNotImplemented,
-			"a study or a series is not rendered by this server; render its instances, or ask for its thumbnail"))
+		// it (PS3.18 10.4.1.1.3).
+		s.renderedSet(w, r, target, want)
 		return
 	}
 
 	file, source, err := s.representative(r, target)
 	if err != nil {
+		if !thumbnail && errors.Is(err, errNoFrames) {
+			// An instance without Pixel Data may be a presentation state,
+			// whose rendered resource is the images it refers to with it
+			// applied (PS3.18 8.3.5.1).
+			if state := s.isPresentationState(r, target); state != nil {
+				s.renderedState(w, r, target, want, state)
+				return
+			}
+		}
 		s.fail(w, r, err)
 		return
 	}
@@ -605,7 +621,9 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 				// Rendering is for images. Anything else, a report or a
 				// document, is a SOP Class this server does not render, and
 				// that is what 501 is for in DICOM (PS3.18 8.5).
-				return nil, nil, refuse(http.StatusNotImplemented, "the instance has no Pixel Data, and is not rendered")
+				refused := refuse(http.StatusNotImplemented, "the instance has no Pixel Data, and is not rendered")
+				refused.cause = errNoFrames
+				return nil, nil, refused
 			}
 			return nil, nil, err
 		}
@@ -721,7 +739,14 @@ func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, 
 			want.warn(w)
 		}
 	}
+	return want.encode(img, profile)
+}
 
+// encode writes a picture in the request's media type and quality, with
+// the profile of its color space (ColorSpace) embedded, or else profile
+// when the request asked for the instance's own (ICCProfile).
+func (want *Render) encode(img raster.Image, profile []byte) ([]byte, error) {
+	var err error
 	var out bytes.Buffer
 	var encoder io.Writer = &out
 	if want.colorSpace != "" {
@@ -1020,41 +1045,5 @@ func fit(img raster.Image, boxWidth, boxHeight int, enlarge bool) raster.Image {
 	}
 	outW := max(1, int(math.Round(float64(width)*scale)))
 	outH := max(1, int(math.Round(float64(height)*scale)))
-	_, gray := img.(*raster.Gray)
-	var out draw
-	if gray {
-		out = raster.NewGray(raster.Rect(0, 0, outW, outH))
-	} else {
-		out = raster.NewNRGBA(raster.Rect(0, 0, outW, outH))
-	}
-	for y := 0; y < outH; y++ {
-		y0 := y * height / outH
-		y1 := max(y0+1, (y+1)*height/outH)
-		for x := 0; x < outW; x++ {
-			x0 := x * width / outW
-			x1 := max(x0+1, (x+1)*width/outW)
-			var sum [4]uint64
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					c := color.NRGBAModel.Convert(img.At(bounds.Min.X+sx, bounds.Min.Y+sy)).(color.NRGBA)
-					sum[0] += uint64(c.R)
-					sum[1] += uint64(c.G)
-					sum[2] += uint64(c.B)
-					sum[3] += uint64(c.A)
-				}
-			}
-			count := uint64((y1 - y0) * (x1 - x0))
-			out.Set(x, y, color.NRGBA{
-				R: uint8((sum[0] + count/2) / count), G: uint8((sum[1] + count/2) / count),
-				B: uint8((sum[2] + count/2) / count), A: uint8((sum[3] + count/2) / count),
-			})
-		}
-	}
-	return out
-}
-
-// draw is a picture that can be drawn on.
-type draw interface {
-	raster.Image
-	Set(x, y int, c color.Color)
+	return shapes.Resize(img, outW, outH)
 }

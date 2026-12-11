@@ -140,6 +140,12 @@ type Server struct {
 	// results of one search.
 	maxPart   int64
 	maxSearch int
+	// renderFrames and renderBytes bound a rendered study, series or
+	// presentation state (WithRenderLimit); renderText makes the text part
+	// of an instance that is no image (WithRenderText).
+	renderFrames int
+	renderBytes  int64
+	renderText   RenderText
 }
 
 // ServerOption configures a Server.
@@ -225,7 +231,8 @@ func WithMaxSearchResults(n int) ServerOption {
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
 	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
-		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults}
+		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults,
+		renderFrames: DefaultRenderFrames, renderBytes: DefaultRenderBytes}
 	for _, option := range options {
 		option(server)
 	}
