@@ -31,6 +31,8 @@ type picture struct {
 
 	w, h      int // pic_width/height_in_luma_samples
 	chroma    bool
+	cat       int // ChromaArrayType
+	sw, sh    int // log2 of SubWidthC and SubHeightC
 	bdY, bdC  int
 	ctbLog2   int
 	ctbSize   int
@@ -47,6 +49,7 @@ type picture struct {
 	// Per 4x4 luma block, row after row of w4.
 	w4, h4    int
 	intraMode []uint8 // IntraPredModeY, INTRA_DC for PCM
+	modeC     []uint8 // IntraPredModeC
 	qp        []int8  // QpY of the coding unit
 	ctDepth   []uint8 // CtDepth
 	noFilter  []bool  // pcm with pcm_loop_filter_disabled_flag, or cu_transquant_bypass_flag
@@ -75,11 +78,12 @@ func newPicture(f *frameBuf, sps *video.HEVCSPS, pps *video.HEVCPPS, old *pictur
 		p = &picture{}
 	}
 	*p = picture{frame: f, sps: sps, pps: pps, w: sps.PicWidth, h: sps.PicHeight,
-		chroma: sps.ChromaFormatIDC != 0, bdY: sps.BitDepthLuma, bdC: sps.BitDepthChroma,
+		chroma: sps.ChromaFormatIDC != 0, cat: sps.ChromaFormatIDC, sw: sps.SubWidthC >> 1, sh: sps.SubHeightC >> 1,
+		bdY: sps.BitDepthLuma, bdC: sps.BitDepthChroma,
 		ctbLog2: sps.Log2CtbSize, ctbSize: sps.CtbSize, wCtb: sps.PicWidthInCtbs, hCtb: sps.PicHeightInCtbs,
 		minTbLog2: sps.Log2MinTbSize,
 		rsToTs:    p.rsToTs[:0], tsToRs: p.tsToRs[:0], tileID: p.tileID[:0], zs: p.zs[:0],
-		intraMode: p.intraMode, qp: p.qp, ctDepth: p.ctDepth, noFilter: p.noFilter, edgeV: p.edgeV,
+		intraMode: p.intraMode, modeC: p.modeC, qp: p.qp, ctDepth: p.ctDepth, noFilter: p.noFilter, edgeV: p.edgeV,
 		edgeH: p.edgeH, intra: p.intra, skip: p.skip, cbfY: p.cbfY, pus: p.pus, ctbSlice: p.ctbSlice, sao: p.sao,
 		slices: p.slices[:0], refs: p.refs[:0], addrRs: p.addrRs[:0], bsBuf: p.bsBuf}
 	if err := p.tiles(); err != nil {
@@ -88,6 +92,7 @@ func newPicture(f *frameBuf, sps *video.HEVCSPS, pps *video.HEVCPPS, old *pictur
 	p.w4, p.h4 = p.w>>2, p.h>>2
 	n := p.w4 * p.h4
 	p.intraMode = resize(p.intraMode, n)
+	p.modeC = resize(p.modeC, n)
 	p.qp = resize(p.qp, n)
 	p.ctDepth = resize(p.ctDepth, n)
 	p.noFilter = resize(p.noFilter, n)

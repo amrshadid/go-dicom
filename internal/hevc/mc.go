@@ -36,7 +36,7 @@ func (s *sliceDec) predictInter(xPb, yPb, w, h int, m *puInfo) {
 	for c := range comps {
 		x0, y0, bw, bh := xPb, yPb, w, h
 		if c > 0 {
-			x0, y0, bw, bh = xPb/2, yPb/2, w/2, h/2
+			x0, y0, bw, bh = xPb>>p.sw, yPb>>p.sh, w>>p.sw, h>>p.sh
 		}
 		bd := p.depth(c)
 		for l := range 2 {
@@ -53,8 +53,9 @@ func (s *sliceDec) predictInter(xPb, yPb, w, h int, m *puInfo) {
 				if c == 2 {
 					plane = &ref.Cr
 				}
-				s.chromaSamples(s.inter.pred[l][:bw*bh], plane, x0+int(mv.X>>3), y0+int(mv.Y>>3),
-					int(mv.X&7), int(mv.Y&7), bw, bh, bd)
+				// The vector in eighths of a chroma sample (8-228, 8-229).
+				mx, my := int(mv.X)<<(1-p.sw), int(mv.Y)<<(1-p.sh)
+				s.chromaSamples(s.inter.pred[l][:bw*bh], plane, x0+mx>>3, y0+my>>3, mx&7, my&7, bw, bh, bd)
 			}
 		}
 		s.weighted(c, x0, y0, bw, bh, m)
@@ -121,8 +122,8 @@ func (s *sliceDec) lumaSamples(dst []int16, ref *refpic.Plane[uint16], xInt, yIn
 	}
 }
 
-// chromaSamples is the chroma sample interpolation process (8.5.3.3.3.2)
-// of a 4:2:0 picture, the fraction in eighths of a chroma sample.
+// chromaSamples is the chroma sample interpolation process (8.5.3.3.3.2),
+// the fraction in eighths of a chroma sample.
 func (s *sliceDec) chromaSamples(dst []int16, ref *refpic.Plane[uint16], xInt, yInt, xFrac, yFrac, w, h, bd int) {
 	shift1, shift3 := uint(min(4, bd-8)), uint(14-bd)
 	src := s.inter.src[:]

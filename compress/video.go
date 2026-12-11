@@ -247,7 +247,9 @@ func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 		if bd > 8 {
 			yuv16ToSamples(out, f, spp, bd)
 		} else {
-			cw, ch := (f.Width+1)/2, (f.Height+1)/2
+			format := max(f.ChromaFormat, 1)
+			sx, sy := chromaShifts(format)
+			cw, ch := (f.Width+sx)>>sx, (f.Height+sy)>>sy
 			y8 = narrow(y8, f.Y, f.YStride, f.Width, f.Height, 0)
 			if f.ChromaFormat == 0 {
 				cb8 = narrow(cb8, nil, 0, cw, ch, 128)
@@ -256,7 +258,7 @@ func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 				cb8 = narrow(cb8, f.Cb, f.CStride, cw, ch, 0)
 				cr8 = narrow(cr8, f.Cr, f.CStride, cw, ch, 0)
 			}
-			yuvToSamples(out, f.Width, f.Height, spp, y8, f.Width, cb8, cr8, cw, 1, true)
+			yuvToSamples(out, f.Width, f.Height, spp, y8, f.Width, cb8, cr8, cw, format, true)
 		}
 		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
@@ -285,7 +287,19 @@ func narrow(buf []uint8, plane []uint16, stride, w, h int, fill uint8) []uint8 {
 	return buf
 }
 
-// yuv16ToSamples writes a 4:2:0 or monochrome frame into out at bit depth
+// chromaShifts gives log2 of the horizontal and vertical chroma
+// subsampling of chroma_format_idc 1 (4:2:0), 2 (4:2:2) or 3 (4:4:4).
+func chromaShifts(format int) (sx, sy int) {
+	switch format {
+	case 1:
+		return 1, 1
+	case 2:
+		return 1, 0
+	}
+	return 0, 0
+}
+
+// yuv16ToSamples writes a 4:2:0, 4:2:2, 4:4:4 or monochrome frame into out at bit depth
 // bd, above 8, as samplesPerPixel samples a pixel, two bytes each, little
 // endian: the luma alone, or RGB. Samples of a lower bit depth than bd are
 // scaled up to it first.
@@ -293,6 +307,7 @@ func yuv16ToSamples(out []byte, f *hevc.Frame, samplesPerPixel, bd int) {
 	put := func(i int, v uint16) { out[2*i], out[2*i+1] = byte(v), byte(v>>8) }
 	mid := int32(1) << (bd - 1)
 	upY, upC := bd-f.BitDepth, max(bd-f.BitDepthChroma, 0)
+	sx, sy := chromaShifts(f.ChromaFormat)
 	for row := range f.Height {
 		ys := f.Y[row*f.YStride : row*f.YStride+f.Width]
 		if samplesPerPixel == 1 {
@@ -304,7 +319,7 @@ func yuv16ToSamples(out []byte, f *hevc.Frame, samplesPerPixel, bd int) {
 		for x, l := range ys {
 			cb, cr := mid, mid
 			if f.ChromaFormat != 0 {
-				i := (row>>1)*f.CStride + x>>1
+				i := (row>>sy)*f.CStride + x>>sx
 				cb, cr = int32(f.Cb[i])<<upC, int32(f.Cr[i])<<upC
 			}
 			r, g, b := partialToRGBDepth(int32(l)<<upY, cb, cr, bd)

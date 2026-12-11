@@ -61,7 +61,8 @@ type Frame struct {
 	Type byte
 	// Width and Height are the frame's size after the conformance window.
 	Width, Height int
-	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0.
+	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0, 2
+	// for 4:2:2 and 3 for 4:4:4.
 	ChromaFormat int
 	// BitDepth and BitDepthChroma are the bit depths of the samples.
 	BitDepth, BitDepthChroma int
@@ -119,11 +120,8 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 	switch {
 	case sps.SeparateColorPlane:
 		return fmt.Errorf("%w: a separate plane for each color component", ErrUnsupported)
-	case sps.ChromaFormatIDC > 1:
-		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0 and monochrome are decoded)",
-			ErrUnsupported, sps.ChromaFormatIDC)
-	case sps.BitDepthLuma > 10 || sps.BitDepthChroma > 10 && sps.ChromaFormatIDC != 0:
-		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 10 are decoded",
+	case sps.BitDepthLuma > 16 || sps.BitDepthChroma > 16 && sps.ChromaFormatIDC != 0:
+		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 16 are decoded",
 			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
 	case sps.TransformSkipRotation || sps.TransformSkipContext || sps.ImplicitRDPCM || sps.ExplicitRDPCM ||
 		sps.ExtendedPrecision || sps.IntraSmoothingDisabled || sps.HighPrecisionOffsets ||
@@ -375,6 +373,12 @@ func (d *decoder) decodeSlice(h *video.HEVCSlice, rbsp []byte) error {
 	}
 	var refs *sliceRefs
 	if !h.Intra() {
+		if p.bdY > 12 || p.chroma && p.bdC > 12 {
+			// The 16-bit intermediates this decoder predicts with (8.5.3.3)
+			// do not hold the samples of a deeper picture. The profiles
+			// above 12 bits that the conformance streams cover are intra.
+			return fmt.Errorf("%w: a P or B slice of samples deeper than 12 bits", ErrUnsupported)
+		}
 		if h.Dependent && len(p.refs) > 0 {
 			refs = p.refs[len(p.refs)-1]
 		} else if refs = d.rps.lists(h, p.frame.pic.POC); refs == nil {
@@ -478,8 +482,8 @@ func (b *frameBuf) frame() *Frame {
 	x, y := sps.SubWidthC*sps.ConfWinLeft, sps.SubHeightC*sps.ConfTop
 	f.Y = b.y[y*b.yStride+x:]
 	if sps.ChromaFormatIDC != 0 {
-		f.Cb = b.cb[y/2*b.cStride+x/2:]
-		f.Cr = b.cr[y/2*b.cStride+x/2:]
+		f.Cb = b.cb[y/sps.SubHeightC*b.cStride+x/sps.SubWidthC:]
+		f.Cr = b.cr[y/sps.SubHeightC*b.cStride+x/sps.SubWidthC:]
 	}
 	return f
 }

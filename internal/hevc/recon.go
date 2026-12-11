@@ -33,9 +33,9 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 	n := 1 << log2
 	plane, stride := p.plane(c)
 	bd := p.depth(c)
-	shift := 0
+	sw, sh := 0, 0
 	if c > 0 {
-		shift = 1
+		sw, sh = p.sw, p.sh
 	}
 	// ref holds p[-1][2n-1] up to p[-1][0], then p[-1][-1], then p[0][-1]
 	// to p[2n-1][-1]: the order of the substitution of 8.4.4.2.2.
@@ -43,7 +43,7 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 	var have [4*32 + 1]bool
 	last := 4 * n
 	found := false
-	xCur, yCur := xT<<shift, yT<<shift
+	xCur, yCur := xT<<sw, yT<<sh
 	for k := 0; k <= last; k++ {
 		var x, y int
 		switch {
@@ -54,8 +54,8 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 		default:
 			x, y = xT+k-2*n-1, yT-1
 		}
-		if p.available(xCur, yCur, x<<shift, y<<shift) &&
-			(!p.pps.ConstrainedIntraPred || p.intra[p.at4(x<<shift, y<<shift)]) {
+		if p.available(xCur, yCur, x<<sw, y<<sh) &&
+			(!p.pps.ConstrainedIntraPred || p.intra[p.at4(x<<sw, y<<sh)]) {
 			ref[k], have[k], found = int32(plane[y*stride+x]), true, true
 		}
 	}
@@ -79,7 +79,7 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 		}
 	}
 	// 8.4.4.2.3: filtering of neighboring samples.
-	if c == 0 && mode != 1 && n != 4 {
+	if (c == 0 || p.cat == 3) && mode != 1 && n != 4 {
 		dist := min(abs(mode-26), abs(mode-10))
 		thres := 0 // intraHorVerDistThres[nTbS]
 		switch n {
@@ -91,7 +91,7 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 		if dist > thres {
 			corner, bottom, right := ref[2*n], ref[0], ref[last]
 			thr := int32(1) << (bd - 5)
-			if p.sps.StrongIntraSmooth && n == 32 && abs32(corner+right-2*ref[3*n]) < thr &&
+			if p.sps.StrongIntraSmooth && c == 0 && n == 32 && abs32(corner+right-2*ref[3*n]) < thr &&
 				abs32(corner+bottom-2*ref[n]) < thr {
 				filt[0], filt[2*n], filt[last] = bottom, corner, right
 				for i := range 63 {
@@ -244,7 +244,11 @@ func (s *sliceDec) residual(xT, yT, log2, c, predMode int) error {
 			off = pps.CrQPOffset + s.h.CrQPOffset
 		}
 		qpi := min(max(s.cuQP+off, -s.qpBdC), 57)
-		qp = chromaQP(qpi) + s.qpBdC
+		if p.cat == 1 {
+			qp = chromaQP(qpi) + s.qpBdC
+		} else {
+			qp = min(qpi, 51) + s.qpBdC
+		}
 	}
 	n := 1 << log2
 	co := s.coeff[:n*n]
@@ -359,12 +363,13 @@ func newScalingFactors(l *video.HEVCScalingList) *scalingFactors {
 		n := 4 << size
 		for c := range 6 {
 			list, dc := l.List[size][c], l.DC[size][c]
-			if size == 3 && c%3 > 0 {
-				continue // a 32x32 chroma block needs 4:4:4
-			}
 			coded, rep := scans[2][0], 1 // 4x4 lists in 4x4 diagonal order
 			if size > 0 {
 				coded, rep = scans[3][0], n/8
+			}
+			if size == 3 && c%3 > 0 {
+				// A 32x32 chroma block, of 4:4:4: the 16x16 list (7.4.5).
+				list, dc = l.List[2][c], l.DC[2][c]
 			}
 			for i, pos := range coded {
 				for j := range rep {
@@ -415,7 +420,7 @@ func (s *sliceDec) residualCoding(log2, c, predMode int) (bool, error) {
 	}
 	lastX, lastY := last(px), last(py)
 	scanIdx := 0
-	if s.intra && (log2 == 2 || log2 == 3 && c == 0) {
+	if s.intra && (log2 == 2 || log2 == 3 && (c == 0 || s.p.cat == 3)) {
 		switch {
 		case predMode >= 6 && predMode <= 14:
 			scanIdx = 2

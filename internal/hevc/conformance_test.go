@@ -19,18 +19,35 @@ import (
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
-// TestConformanceStreams: every picture of every H.265.1 bitstream, intra
-// or inter, decodes to the reference decoder's output, sample for sample:
-// the MD5 of all the frames a stream decodes to is the one its zip gives
-// for the reference decoder's whole output. No frame may be left
-// undecoded.
+// TestConformanceStreams: every picture of every H.265.1 bitstream of
+// version 1, intra or inter, decodes to the reference decoder's output,
+// sample for sample: the MD5 of all the frames a stream decodes to is the
+// one its zip gives for the reference decoder's whole output. No frame may
+// be left undecoded.
 func TestConformanceStreams(t *testing.T) {
+	streams, frames, inter, refused := runConformance(t, conformanceStreams)
+	t.Logf("%d streams: %d frames match the reference decoder's, %d of them P or B; %d streams refused",
+		streams, frames, inter, refused)
+}
+
+// TestConformanceRExtStreams is TestConformanceStreams for the bitstreams
+// of the range extensions.
+func TestConformanceRExtStreams(t *testing.T) {
+	streams, frames, inter, refused := runConformance(t, conformanceRExtStreams)
+	t.Logf("%d RExt streams: %d frames match the reference decoder's, %d of them P or B; %d streams refused",
+		streams, frames, inter, refused)
+}
+
+// runConformance decodes each stream of list from the directory
+// conformanceVar names and compares the MD5 of its frames with the
+// reference decoder's. It counts the streams that match, their frames,
+// how many of those are P or B, and the streams refused as unsupported.
+func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string }) (streams, frames, inter, refused int) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.265.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, frames, inter, refused int
-	for _, c := range conformanceStreams {
+	for _, c := range list {
 		name := strings.TrimSuffix(c.zip, ".zip")
 		t.Run(name, func(t *testing.T) {
 			stream := conformanceStream(t, filepath.Join(dir, c.zip), c.stream, c.sha256)
@@ -65,14 +82,12 @@ func TestConformanceStreams(t *testing.T) {
 			inter += m
 		})
 	}
-	t.Logf("%d streams: %d frames match the reference decoder's, %d of them P or B; %d streams refused",
-		streams, frames, inter, refused)
+	return streams, frames, inter, refused
 }
 
 // rawFrame is a frame's samples as a decoder writes them to a file: Y,
-// then Cb and Cr, a byte a sample at 8 bits and two, little endian, above.
-// A monochrome frame is given 4:2:0 chroma at the middle value, as the
-// reference decoder writes it.
+// then Cb and Cr, a byte a sample at 8 bits and two, little endian, above;
+// a monochrome frame has Y alone, as the reference decoder writes 4:0:0.
 func rawFrame(f *Frame) []byte {
 	var out []byte
 	put := func(plane []uint16, stride, w, h, bd int) {
@@ -87,18 +102,17 @@ func rawFrame(f *Frame) []byte {
 		}
 	}
 	put(f.Y, f.YStride, f.Width, f.Height, f.BitDepth)
-	cw, ch := (f.Width+1)/2, (f.Height+1)/2
-	if f.ChromaFormat == 1 {
-		put(f.Cb, f.CStride, cw, ch, f.BitDepthChroma)
-		put(f.Cr, f.CStride, cw, ch, f.BitDepthChroma)
-	} else {
-		mid := make([]uint16, cw*ch)
-		for i := range mid {
-			mid[i] = 1 << (f.BitDepth - 1)
-		}
-		put(mid, cw, cw, ch, f.BitDepth)
-		put(mid, cw, cw, ch, f.BitDepth)
+	cw, ch := f.Width, f.Height
+	switch f.ChromaFormat {
+	case 0:
+		return out
+	case 1:
+		cw, ch = (f.Width+1)/2, (f.Height+1)/2
+	case 2:
+		cw = (f.Width + 1) / 2
 	}
+	put(f.Cb, f.CStride, cw, ch, f.BitDepthChroma)
+	put(f.Cr, f.CStride, cw, ch, f.BitDepthChroma)
 	return out
 }
 

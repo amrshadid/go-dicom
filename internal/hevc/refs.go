@@ -246,5 +246,8 @@ func maxLumaPs(level int) int {
 func dpbSamples(sps *video.HEVCSPS, maxSamples int) int {
 	ps := max(maxLumaPs(sps.PTL.LevelIDC), sps.PicWidth*sps.PicHeight)
 	ps = min(ps, maxSamples)
-	return 7 * ps * 3 / 2
+	if sps.ChromaFormatIDC != 0 {
+		ps += 2 * ps / (sps.SubWidthC * sps.SubHeightC)
+	}
+	return 7 * ps
 }

@@ -42,12 +42,12 @@ func (p *picture) deblock() {
 		// Chroma: the 8x8 grid of chroma samples, an edge four chroma
 		// samples long taking the bS of the luma edge it starts at; only
 		// an edge of bS 2 is filtered (8.7.2.5.5).
-		for y := 0; y < p.h; y += 8 {
-			for x := 0; x < p.w; x += 8 {
-				if dir && x%16 != 0 || !dir && y%16 != 0 || bs[p.at4(x, y)] != 2 {
+		for yc := 0; yc < p.h>>p.sh; yc += 4 {
+			for xc := 0; xc < p.w>>p.sw; xc += 4 {
+				if dir && xc%8 != 0 || !dir && yc%8 != 0 || bs[p.at4(xc<<p.sw, yc<<p.sh)] != 2 {
 					continue
 				}
-				p.chromaEdge(x>>1, y>>1, dir)
+				p.chromaEdge(xc, yc, dir)
 			}
 		}
 	}
@@ -207,7 +207,7 @@ func (p *picture) chromaEdge(x, y int, vertical bool) {
 	f := p.frame
 	stride := f.cStride
 	across, along := stride, 1
-	lx, ly := 2*x, 2*y
+	lx, ly := x<<p.sw, y<<p.sh
 	px, py := lx, ly-1
 	if vertical {
 		across, along = 1, stride
@@ -222,7 +222,12 @@ func (p *picture) chromaEdge(x, y int, vertical bool) {
 		if c == 1 {
 			s = f.cr
 		}
-		qpc := chromaQP(((qpQ + qpP + 1) >> 1) + off)
+		qpc := ((qpQ + qpP + 1) >> 1) + off
+		if p.cat == 1 {
+			qpc = chromaQP(qpc)
+		} else {
+			qpc = min(qpc, 51)
+		}
 		tc := tcTable[min(max(qpc+2+tcOff, 0), 53)] * (1 << (p.bdC - 8))
 		q0 := y*stride + x
 		for k := range 4 {
@@ -313,15 +318,16 @@ func (p *picture) applySAO(src *[3][]uint16) {
 			if sp.typ == 0 || c == 0 && !h.SAOLuma || c > 0 && !h.SAOChroma {
 				continue
 			}
-			shift := 0
+			sw, sh := 0, 0
 			if c > 0 {
-				shift = 1
+				sw, sh = p.sw, p.sh
 			}
 			plane, stride := p.plane(c)
 			in := src[c]
-			size := p.ctbSize >> shift
-			x0, y0 := rx*size, ry*size
-			w, h := min(size, p.w>>shift-x0), min(size, p.h>>shift-y0)
+			sizeW, sizeH := p.ctbSize>>sw, p.ctbSize>>sh
+			x0, y0 := rx*sizeW, ry*sizeH
+			pw, ph := p.w>>sw, p.h>>sh
+			w, h := min(sizeW, pw-x0), min(sizeH, ph-y0)
 			bd := p.depth(c)
 			maxV := int32(1)<<bd - 1
 			var band [32]uint8
@@ -333,7 +339,7 @@ func (p *picture) applySAO(src *[3][]uint16) {
 			nb := saoNeighbours[sp.class]
 			for y := range h {
 				for x := range w {
-					if p.noFilter[p.at4((x0+x)<<shift, (y0+y)<<shift)] {
+					if p.noFilter[p.at4((x0+x)<<sw, (y0+y)<<sh)] {
 						continue
 					}
 					i := (y0+y)*stride + x0 + x
@@ -349,16 +355,15 @@ func (p *picture) applySAO(src *[3][]uint16) {
 							dx, dy := 0, 0
 							if xn < 0 {
 								dx = -1
-							} else if xn >= size {
+							} else if xn >= sizeW {
 								dx = 1
 							}
 							if yn < 0 {
 								dy = -1
-							} else if yn >= size {
+							} else if yn >= sizeH {
 								dy = 1
 							}
-							if (dx != 0 || dy != 0) && !cross[dy+1][dx+1] || x0+xn >= p.w>>shift ||
-								y0+yn >= p.h>>shift {
+							if (dx != 0 || dy != 0) && !cross[dy+1][dx+1] || x0+xn >= pw || y0+yn >= ph {
 								skip = true
 								break
 							}

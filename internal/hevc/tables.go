@@ -123,6 +123,11 @@ func chromaQP(qpi int) int {
 	return [14]int{29, 30, 31, 32, 33, 33, 34, 34, 35, 35, 36, 36, 37, 37}[qpi-30]
 }
 
+// modes422 is Table 8-3: the chroma intra prediction mode of a 4:2:2
+// picture by the mode of Table 8-2.
+var modes422 = [35]uint8{0, 1, 2, 2, 2, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 18, 19, 20, 21, 22, 23, 23, 24, 24,
+	25, 25, 26, 27, 27, 28, 28, 29, 29, 30, 31}
+
 // levelScale is 8-309's levelScale[].
 var levelScale = [6]int32{40, 45, 51, 57, 64, 72}
 
