@@ -4,6 +4,7 @@ package jpegxl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/internal/ctxcheck"
@@ -40,6 +41,9 @@ type Config struct {
 	// XYB reports that the image is coded in the XYB color space, which is
 	// only used for lossy coding.
 	XYB bool
+	// Features is what the frames use, from their headers (DecodeConfig
+	// reads them; Decode leaves it empty).
+	Features Features
 }
 
 // Image is a decoded image: integer samples, one plane per channel, rows
@@ -57,17 +61,23 @@ type Image struct {
 	Lossless bool
 }
 
-// DecodeConfig reads the image header of a codestream or container.
+// DecodeConfig reads the image header of a codestream or container, and
+// the header of every frame for Features. A frame header that cannot be
+// read, or a frame cut short, is an error, with the image header's fields
+// still set.
 func DecodeConfig(data []byte) (Config, error) {
 	cs, err := codestream(data)
 	if err != nil {
 		return Config{}, err
 	}
-	hd, err := readHeader(newBitReader(cs))
+	br := newBitReader(cs)
+	hd, err := readHeader(br)
 	if err != nil {
 		return Config{}, err
 	}
-	return hd.config(), nil
+	c := hd.config()
+	c.Features, err = readFeatures(br, cs, hd)
+	return c, err
 }
 
 func (hd *header) config() Config {
@@ -100,25 +110,95 @@ func Decode(data []byte) (*Image, error) {
 // of the cancel. An image of one group, 1024 by 1024 samples at most, is
 // looked at only around it.
 func DecodeContext(ctx context.Context, data []byte) (*Image, error) {
+	return DecodeWith(ctx, data, DecodeOptions{})
+}
+
+// DecodeOptions chooses what DecodeWith decodes.
+type DecodeOptions struct {
+	// Frame is the shown frame to decode, counted from 0: an animation
+	// shows each frame that has a duration, and every image shows its last
+	// frame (Features.Frames counts them). Frames that are not shown are
+	// layers, drawn into the next one shown. 0, the first, is what Decode
+	// gives.
+	Frame int
+}
+
+// ErrFloatSamples is returned by Decode for an image whose samples are
+// floating point: they have no integer form. DecodeFloat decodes them.
+var ErrFloatSamples = errors.New("jpegxl: the samples are floating point; DecodeFloat decodes them")
+
+// DecodeWith is DecodeContext with options: an animation's frame other than
+// the first. A Frame past the last shown is an error.
+func DecodeWith(ctx context.Context, data []byte, opts DecodeOptions) (*Image, error) {
+	st, cfg, err := decode(ctx, data, opts, false)
+	if err != nil {
+		return nil, err
+	}
+	img, err := st.output()
+	if err != nil {
+		return nil, err
+	}
+	img.Config = cfg
+	return img, nil
+}
+
+// FloatImage is a decoded image as floating point samples, one plane per
+// channel, rows top to bottom: ColorChannels color planes, then the extra
+// channels. Samples coded as floating point are as coded (ISO/IEC 18181-1
+// keeps their bit patterns in lossless frames); integer samples are scaled
+// to 0..1 by their maximum; a lossy frame gives the values its color
+// transform ends with, not clamped.
+type FloatImage struct {
+	Config
+	Planes [][]float32
+}
+
+// DecodeFloat decodes a codestream or container to floating point samples:
+// an image coded with floating point samples (from a PFM or OpenEXR
+// source), which Decode refuses with ErrFloatSamples, or any other.
+func DecodeFloat(data []byte) (*FloatImage, error) {
+	return DecodeFloatWith(context.Background(), data, DecodeOptions{})
+}
+
+// DecodeFloatWith is DecodeFloat under ctx and with options, as DecodeWith
+// is Decode.
+func DecodeFloatWith(ctx context.Context, data []byte, opts DecodeOptions) (*FloatImage, error) {
+	st, cfg, err := decode(ctx, data, opts, true)
+	if err != nil {
+		return nil, err
+	}
+	planes, err := st.outputFloat()
+	if err != nil {
+		return nil, err
+	}
+	return &FloatImage{Config: cfg, Planes: planes}, nil
+}
+
+// decode decodes frames up to the one opts asks for and leaves it in the
+// state's canvas. float lets an image of floating point samples through.
+func decode(ctx context.Context, data []byte, opts DecodeOptions, float bool) (*decodeState, Config, error) {
+	if opts.Frame < 0 {
+		return nil, Config{}, fmt.Errorf("jpegxl: frame %d asked for; frames count from 0", opts.Frame)
+	}
 	check := ctxcheck.New(ctx)
 	if err := check.Now(); err != nil {
-		return nil, err
+		return nil, Config{}, err
 	}
 	cs, err := codestream(data)
 	if err != nil {
-		return nil, err
+		return nil, Config{}, err
 	}
 	br := newBitReader(cs)
 	hd, err := readHeader(br)
 	if err != nil {
-		return nil, err
+		return nil, Config{}, err
 	}
-	if hd.depth.floatSample {
-		return nil, unsupported("floating point samples")
+	if hd.depth.floatSample && !float {
+		return nil, Config{}, ErrFloatSamples
 	}
 	cfg := hd.config()
 	if uint64(cfg.ColorChannels+cfg.ExtraChannels)*uint64(hd.width)*uint64(hd.height) > maxSamples {
-		return nil, fmt.Errorf("jpegxl: image of %d x %d with %d channels is too large", hd.width, hd.height, cfg.ColorChannels+cfg.ExtraChannels)
+		return nil, Config{}, fmt.Errorf("jpegxl: image of %d x %d with %d channels is too large", hd.width, hd.height, cfg.ColorChannels+cfg.ExtraChannels)
 	}
 	br.zeroPadToByte()
 	if hd.havePreview {
@@ -126,42 +206,37 @@ func DecodeContext(ctx context.Context, data []byte) (*Image, error) {
 		// skipped through the TOC.
 		fh, err := readFrameHeader(br, hd, hd.previewW, hd.previewH)
 		if err != nil {
-			return nil, err
+			return nil, Config{}, err
 		}
 		if _, err := sectionReaders(br, cs, fh); err != nil {
-			return nil, err
+			return nil, Config{}, err
 		}
 	}
-	st := &decodeState{hd: hd, check: check}
+	st := &decodeState{hd: hd, check: check, want: opts.Frame}
 	for frames := 0; ; frames++ {
 		if frames >= maxFrames {
-			return nil, fmt.Errorf("jpegxl: more than %d frames", maxFrames)
+			return nil, Config{}, fmt.Errorf("jpegxl: more than %d frames", maxFrames)
 		}
 		if err := check.Now(); err != nil {
-			return nil, err
+			return nil, Config{}, err
 		}
 		fh, err := readFrameHeader(br, hd, hd.width, hd.height)
 		if err != nil {
-			return nil, err
+			return nil, Config{}, err
 		}
 		fr, err := decodeFrame(br, cs, st, fh)
 		if err != nil {
 			if check.Err() != nil {
-				return nil, check.Err()
+				return nil, Config{}, check.Err()
 			}
-			return nil, err
+			return nil, Config{}, err
 		}
 		done, err := st.compose(fh, fr)
 		if err != nil {
-			return nil, err
+			return nil, Config{}, err
 		}
 		if done {
-			img, err := st.output()
-			if err != nil {
-				return nil, err
-			}
-			img.Config = cfg
-			return img, nil
+			return st, cfg, nil
 		}
 		br.zeroPadToByte()
 	}

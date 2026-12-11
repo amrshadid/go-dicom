@@ -40,6 +40,7 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		compress.JPEGExtended:                  {true, dataset.EncoderParamJPEGQuality},
 		compress.DeflatedImageFrameCompression: {false, dataset.EncoderParamNone},
 		compress.JPEGXLLossless:                {false, dataset.EncoderParamNone},
+		compress.JPEGXL:                        {true, dataset.EncoderParamJPEGXLDistance},
 	}
 	encoders := dataset.PixelEncoders()
 	if len(encoders) != len(want) {
@@ -61,7 +62,7 @@ func TestPixelEncodersAreTheCoders(t *testing.T) {
 		delete(want, e.UID)
 	}
 	for _, syntax := range []string{"1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.1.99",
-		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.112", "1.2.840.10008.1.2.4.111", ""} {
+		"1.2.840.10008.1.2.2", "1.2.840.10008.1.2.4.111", ""} {
 		e, ok := dataset.PixelEncoderFor(syntax)
 		if ok {
 			t.Errorf("PixelEncoderFor(%q) = %s, want none", syntax, e.Name)
@@ -103,7 +104,8 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 	if dir == "" {
 		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
 	}
-	params := dataset.EncoderParams{JPEGQuality: 80, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}}
+	params := dataset.EncoderParams{JPEGQuality: 80, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10},
+		JPEGXLDistance: 2}
 	methods := map[string]func(*dataset.Dataset) error{
 		compress.RLELossless:                   (*dataset.Dataset).CompressRLELosslessInPlace,
 		compress.JPEGLSLossless:                (*dataset.Dataset).CompressJPEGLSLosslessInPlace,
@@ -112,6 +114,7 @@ func TestPixelEncoderWritesWhatItsMethodWrites(t *testing.T) {
 		compress.JPEGLossless:                  (*dataset.Dataset).CompressJPEGLosslessSV1InPlace,
 		compress.DeflatedImageFrameCompression: (*dataset.Dataset).CompressDeflatedImageFrameInPlace,
 		compress.JPEGXLLossless:                (*dataset.Dataset).CompressJPEGXLLosslessInPlace,
+		compress.JPEGXL:                        func(ds *dataset.Dataset) error { return ds.CompressJPEGXLInPlace(params.JPEGXLDistance) },
 		compress.JPEGLSNearLossless: func(ds *dataset.Dataset) error {
 			return ds.CompressJPEGLSNearLosslessInPlace(params.JPEGLSNear)
 		},

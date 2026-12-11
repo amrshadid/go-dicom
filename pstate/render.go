@@ -7,11 +7,11 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
+	"github.com/amrshadid/go-dicom/internal/draw"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -43,9 +43,10 @@ type RenderOptions struct {
 //
 // The displayed area is not scaled: SCALE TO FIT, TRUE SIZE and MAGNIFY say how
 // to fit a screen, and what a screen is is the caller's to say. The text of
-// annotations is drawn in a 5x7 font of capital letters and digits; lower case
-// is drawn as capitals. INTERPOLATED graphics are drawn as polylines, and
-// MATRIX units are not drawn.
+// annotations is drawn in the misc-fixed bitmap font, 15 pixels a line, cut
+// to its bounding box; a character the font lacks is drawn as a box.
+// INTERPOLATED graphics are drawn as a Catmull-Rom curve through their points,
+// and MATRIX units are not drawn.
 //
 // The image must be one the state refers to (and the frame one it names, when it
 // names frames).
@@ -330,23 +331,22 @@ func (s *Shutter) inside(c, r, width int) bool {
 	return true
 }
 
-// inPolygon is the even-odd rule, with the points of the boundary inside.
+// inPolygon is the even-odd rule (draw.EvenOdd), with the points of the
+// boundary inside: a shutter's vertices are pixel numbers, and the pixels
+// on its edge are shown.
 func inPolygon(x, y float64, poly [][2]int) bool {
-	in := false
-	n := len(poly)
-	for i, j := 0, n-1; i < n; j, i = i, i+1 {
-		xi, yi := float64(poly[i][0]), float64(poly[i][1])
-		xj, yj := float64(poly[j][0]), float64(poly[j][1])
-		// On an edge.
+	pts := make([][2]float64, len(poly))
+	for i, q := range poly {
+		pts[i] = [2]float64{float64(q[0]), float64(q[1])}
+	}
+	for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
+		xi, yi, xj, yj := pts[i][0], pts[i][1], pts[j][0], pts[j][1]
 		if cross := (x-xi)*(yj-yi) - (y-yi)*(xj-xi); cross == 0 &&
 			x >= math.Min(xi, xj) && x <= math.Max(xi, xj) && y >= math.Min(yi, yj) && y <= math.Max(yi, yj) {
 			return true
 		}
-		if (yi > y) != (yj > y) && x < (xj-xi)*(y-yi)/(yj-yi)+xi {
-			in = !in
-		}
 	}
-	return in
+	return draw.EvenOdd(x, y, pts)
 }
 
 func crop(img *image.RGBA, a *DisplayedArea) *image.RGBA {
@@ -488,129 +488,58 @@ func (p *PresentationState) drawAnnotations(img *image.RGBA, instance string, fr
 	}
 }
 
-func plot(img *image.RGBA, x, y float64, c color.RGBA) {
-	px, py := int(math.Floor(x)), int(math.Floor(y))
-	if image.Pt(px, py).In(img.Bounds()) {
-		img.SetRGBA(px, py, c)
-	}
-}
-
-func line(img *image.RGBA, x0, y0, x1, y1 float64, c color.RGBA) {
-	n := int(math.Ceil(math.Max(math.Abs(x1-x0), math.Abs(y1-y0)) * 2))
-	if n == 0 {
-		plot(img, x0, y0, c)
-		return
-	}
-	for i := 0; i <= n; i++ {
-		t := float64(i) / float64(n)
-		plot(img, x0+(x1-x0)*t, y0+(y1-y0)*t, c)
-	}
-}
-
+// drawGraphic draws one graphic in pixel coordinates of img (PS3.3
+// C.10.5.1.2): a POINT, a POLYLINE (filled when closed and asked),
+// INTERPOLATED as the curve through its points, a CIRCLE from its center
+// and a point on it, or an ELLIPSE from the ends of its two axes.
 func drawGraphic(img *image.RGBA, typ string, pts [][2]float64, filled bool, c color.RGBA) {
+	style := draw.Style{Color: c}
+	closed := len(pts) > 2 && pts[0] == pts[len(pts)-1]
 	switch typ {
 	case "POINT":
 		if len(pts) == 1 {
-			plot(img, pts[0][0], pts[0][1], c)
+			draw.Point(img, pts[0][0], pts[0][1], style)
 		}
 	case "POLYLINE", "INTERPOLATED":
-		for i := 0; i+1 < len(pts); i++ {
-			line(img, pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], c)
+		if typ == "INTERPOLATED" {
+			pts = draw.Spline(pts, false)
 		}
-		if filled && len(pts) > 2 && pts[0] == pts[len(pts)-1] {
-			fill(img, c, func(x, y float64) bool {
-				in := false
-				for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
-					if (pts[i][1] > y) != (pts[j][1] > y) && x < (pts[j][0]-pts[i][0])*(y-pts[i][1])/(pts[j][1]-pts[i][1])+pts[i][0] {
-						in = !in
-					}
-				}
-				return in
-			})
+		if filled && closed {
+			draw.Polygon(img, pts[:len(pts)-1], true, style)
+			return
 		}
+		draw.Polyline(img, pts, style)
 	case "CIRCLE":
 		if len(pts) == 2 {
 			r := math.Hypot(pts[1][0]-pts[0][0], pts[1][1]-pts[0][1])
-			ellipse(img, pts[0][0], pts[0][1], r, r, 0, filled, c)
+			draw.Ellipse(img, pts[0][0], pts[0][1], r, r, 0, filled, style)
 		}
 	case "ELLIPSE":
 		if len(pts) == 4 {
 			cx, cy := (pts[0][0]+pts[1][0])/2, (pts[0][1]+pts[1][1])/2
 			a := math.Hypot(pts[1][0]-pts[0][0], pts[1][1]-pts[0][1]) / 2
 			b := math.Hypot(pts[3][0]-pts[2][0], pts[3][1]-pts[2][1]) / 2
-			ellipse(img, cx, cy, a, b, math.Atan2(pts[1][1]-pts[0][1], pts[1][0]-pts[0][0]), filled, c)
+			draw.Ellipse(img, cx, cy, a, b, math.Atan2(pts[1][1]-pts[0][1], pts[1][0]-pts[0][0]), filled, style)
 		}
 	}
 }
 
-func ellipse(img *image.RGBA, cx, cy, a, b, theta float64, filled bool, c color.RGBA) {
-	n := int(math.Ceil(2*math.Pi*math.Max(a, b))) * 2
-	if n < 16 {
-		n = 16
-	}
-	cos, sin := math.Cos(theta), math.Sin(theta)
-	for i := 0; i < n; i++ {
-		t := 2 * math.Pi * float64(i) / float64(n)
-		x, y := a*math.Cos(t), b*math.Sin(t)
-		plot(img, cx+x*cos-y*sin, cy+x*sin+y*cos, c)
-	}
-	if filled {
-		fill(img, c, func(px, py float64) bool {
-			dx, dy := px-cx, py-cy
-			u, v := dx*cos+dy*sin, -dx*sin+dy*cos
-			return (u*u)/(a*a)+(v*v)/(b*b) <= 1
-		})
-	}
-}
-
-// fill colors every pixel whose center the shape holds.
-func fill(img *image.RGBA, c color.RGBA, in func(x, y float64) bool) {
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if in(float64(x)+0.5, float64(y)+0.5) {
-				img.SetRGBA(x, y, c)
-			}
-		}
-	}
-}
-
-// drawText writes the text in its box, or at its anchor when it has no box, and
-// a line from the box to a visible anchor.
+// drawText writes the text in its box, justified and cut to it, or from its
+// anchor when it has no box, and a line from the box to a visible anchor.
 func drawText(img *image.RGBA, t *Text, pt func(x, y float32) (float64, float64), c color.RGBA) {
-	x, y := 0.0, 0.0
-	if t.Box != nil {
-		x0, y0 := pt(t.Box[0], t.Box[1])
-		x1, y1 := pt(t.Box[2], t.Box[3])
-		width := x1 - x0
-		textWidth := float64(6 * len([]rune(t.Value)))
-		x, y = x0, y0
-		switch t.Justify {
-		case "RIGHT":
-			x = x1 - textWidth
-		case "CENTER":
-			x = x0 + (width-textWidth)/2
-		}
-		if t.Anchor != nil && t.AnchorVisible {
-			ax, ay := pt(t.Anchor[0], t.Anchor[1])
-			line(img, (x0+x1)/2, (y0+y1)/2, ax, ay, c)
-		}
-	} else {
-		x, y = pt(t.Anchor[0], t.Anchor[1])
+	style := draw.TextStyle{Color: c, Justify: t.Justify}
+	if t.Box == nil {
+		x, y := pt(t.Anchor[0], t.Anchor[1])
+		draw.TextAt(img, int(math.Floor(x)), int(math.Floor(y)), t.Value, style)
+		return
 	}
-	for _, line := range strings.Split(t.Value, "\n") {
-		cx := x
-		for _, r := range line {
-			rows := glyphRows(r)
-			for dy, row := range rows {
-				for dx := 0; dx < 5; dx++ {
-					if row>>(4-uint(dx))&1 == 1 {
-						plot(img, cx+float64(dx), y+float64(dy), c)
-					}
-				}
-			}
-			cx += 6
-		}
-		y += 8
+	x0, y0 := pt(t.Box[0], t.Box[1])
+	x1, y1 := pt(t.Box[2], t.Box[3])
+	if t.Anchor != nil && t.AnchorVisible {
+		ax, ay := pt(t.Anchor[0], t.Anchor[1])
+		draw.Line(img, (x0+x1)/2, (y0+y1)/2, ax, ay, draw.Style{Color: c})
 	}
+	box := image.Rect(int(math.Floor(math.Min(x0, x1))), int(math.Floor(math.Min(y0, y1))),
+		int(math.Ceil(math.Max(x0, x1))), int(math.Ceil(math.Max(y0, y1))))
+	draw.Text(img, box, t.Value, style)
 }

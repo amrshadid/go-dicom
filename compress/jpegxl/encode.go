@@ -57,6 +57,12 @@ func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples 
 // returns ctx's error, as errors.Is reports it, and writes nothing. It looks
 // before each group of 256 by 256 samples, and an image of one group once.
 func EncodeLosslessContext(ctx context.Context, w io.Writer, width, height, channels, bitDepth int, samples []uint16) error {
+	return encodeModular(ctx, w, width, height, channels, bitDepth, samples, 1)
+}
+
+// encodeModular writes one Modular frame whose residuals are coded divided
+// by step, 1 for lossless.
+func encodeModular(ctx context.Context, w io.Writer, width, height, channels, bitDepth int, samples []uint16, step int32) error {
 	check := ctxcheck.New(ctx)
 	if err := check.Now(); err != nil {
 		return err
@@ -84,7 +90,7 @@ func EncodeLosslessContext(ctx context.Context, w io.Writer, width, height, chan
 			return fmt.Errorf("jpegxl: sample %d is %d, which does not fit in %d bits", i, s, bitDepth)
 		}
 	}
-	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples, check: check}
+	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples, check: check, step: step}
 	data, err := e.codestream()
 	if err != nil {
 		return err
@@ -99,6 +105,9 @@ type encImage struct {
 	samples        []uint16
 	// check is the context of the encode, looked at before each group.
 	check *ctxcheck.Check
+	// step divides every residual (the MA tree leaves' multiplier, §H.4):
+	// 1 codes losslessly, more quantizes (EncodeLossy).
+	step int32
 	// Scratch kept from one group to the next.
 	vals []encValue
 	syms []encSymbol
@@ -195,7 +204,7 @@ func (e *encImage) writeImageHeader(bw *encBitWriter) {
 	bw.writeU32(uint32(e.bits), [4]encDist{encVal(8), encVal(10), encVal(12), encBitsOff(6, 1)})
 	// modular_16_bit_buffer_sufficient: the YCoCg chroma and the residuals
 	// of 12-bit samples still fit in 16 bits.
-	bw.writeBool(e.bits <= 12)
+	bw.writeBool(e.bits <= 12 && e.step < 64)
 	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encBitsOff(4, 2), encBitsOff(12, 1)}) // extra channels
 	bw.writeBool(false)                                                                   // xyb_encoded
 	// ColourEncoding.
@@ -276,7 +285,7 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 	ctxOf := e.writeTree(bw)
 	st := &encStream{numCtx: e.ch, rle: true, vals: e.vals[:0], syms: e.syms[:0]}
 	for c, p := range planes {
-		encGradientResiduals(st, ctxOf[c], p, w, h)
+		encGradientResiduals(st, ctxOf[c], p, w, h, e.step)
 	}
 	ctxMap := make([]int, e.ch)
 	for i := range ctxMap {
@@ -327,9 +336,9 @@ func (e *encImage) writeTree(bw *encBitWriter) []int {
 	leaf := func() {
 		st.add(0, 0) // property 0: a leaf
 		st.add(0, predGradientEnc)
-		st.add(0, 0) // offset 0
-		st.add(0, 0) // multiplier log
-		st.add(0, 0) // multiplier bits
+		st.add(0, 0)                // offset 0
+		st.add(0, 0)                // multiplier log
+		st.add(0, uint32(e.step-1)) // multiplier bits: the multiplier is step
 	}
 	var ctxOf []int
 	if e.ch == 1 {
@@ -367,8 +376,11 @@ func encPackSigned(v int32) uint32 {
 }
 
 // encGradientResiduals adds each sample's residual against the clamped gradient
-// predictor to the stream, with the decoder's edge rules (§H.4.1).
-func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int) {
+// predictor to the stream, with the decoder's edge rules (§H.4.1). With a
+// step above 1 the residual is coded divided by step, rounded to nearest,
+// and p is overwritten with what the decoder will rebuild, which the
+// samples after it are predicted from.
+func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int, step int32) {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			var left, top, topleft int32
@@ -395,7 +407,16 @@ func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int) {
 			} else if g > mx {
 				g = mx
 			}
-			st.add(ctx, encPackSigned(p[y*w+x]-g))
+			r := p[y*w+x] - g
+			if step > 1 {
+				q := (r + step/2) / step
+				if r < 0 {
+					q = -((-r + step/2) / step)
+				}
+				p[y*w+x] = g + q*step
+				r = q
+			}
+			st.add(ctx, encPackSigned(r))
 		}
 	}
 }

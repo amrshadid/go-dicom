@@ -102,6 +102,27 @@ multi-frame overlay is drawn on the frames it belongs to (C.9.3.1.1). A
 group the file does not have is refused. The overlay pixels are the ones
 DCMTK's `dcm2img +O 0 +Omr` draws.
 
+### Patient and technique text in the corners
+
+```bash
+go-dicom convert mr.dcm mr.png --annotate patient,technique
+```
+
+```
+Wrote mr.png
+```
+
+`--annotate` burns text into the picture, as DICOMweb's `annotation`
+parameter does (PS3.18 8.3.5.1.1): `patient` puts the patient's name, ID,
+birth date and sex top left; `technique` puts the modality, study date and
+series and instance number top right, the frame and the window drawn
+through bottom left, and slice thickness and location (and kVp and mAs for
+CR, DX and CT) bottom right. The text is white with a black shadow, in a
+public-domain fixed font that grows with the picture. A picture less than
+64 pixels on a side is left as it is; lines that do not fit are left out
+from the bottom of each corner up. The picture then carries the patient's
+identity, so `share` has no such option.
+
 ### DICOM JSON, to read back later
 
 ```bash

@@ -269,11 +269,12 @@ func TestRenderedRefusals(t *testing.T) {
 		t.Errorf("POST to a study's thumbnail: status %d", response.StatusCode)
 	}
 
-	// annotation is understood and not drawn: the picture, and a warning
-	// that says so (PS3.18 8.3.5.1.1).
+	// annotation on a picture too small to hold it: the picture, and a
+	// warning that says no text was drawn.
 	response, _ := get(t, backend, frame+"?annotation=patient,technique")
-	if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Warning"), "299 ") {
-		t.Errorf("annotation: status %d, Warning %q", response.StatusCode, response.Header.Get("Warning"))
+	if warning := response.Header.Get("Warning"); response.StatusCode != http.StatusOK || !strings.HasPrefix(warning, "299 ") ||
+		!strings.Contains(warning, "less than 64 pixels") {
+		t.Errorf("annotation: status %d, Warning %q", response.StatusCode, warning)
 	}
 }
 

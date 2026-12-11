@@ -54,7 +54,7 @@ type storeTarget struct {
 func (c *StoreSCUCommand) readTarget(fs *flag.FlagSet) (*storeTarget, error) {
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	lossyFlags := []string{"quality", "near", "ratio", "psnr", "chroma"}
+	lossyFlags := []string{"quality", "near", "ratio", "psnr", "distance", "chroma"}
 	if c.syntax == "" {
 		for _, name := range lossyFlags {
 			if given[name] {
@@ -86,8 +86,8 @@ func (c *StoreSCUCommand) readTarget(fs *flag.FlagSet) (*storeTarget, error) {
 	if err != nil {
 		return nil, fmt.Errorf("-syntax: %w", err)
 	}
-	params := compressParams{quality: c.quality, near: c.near, ratio: c.ratio, psnr: c.psnr}
-	if err := checkParams(coder, params, given["near"]); err != nil {
+	params := compressParams{quality: c.quality, near: c.near, ratio: c.ratio, psnr: c.psnr, distance: c.dist}
+	if err := checkParams(coder, params, given["near"], given["distance"]); err != nil {
 		return nil, err
 	}
 	if params.chroma422, err = checkChroma(coder, c.chroma); err != nil {

@@ -31,6 +31,7 @@ type ConvertCommand struct {
 	quality  int
 	icc      string
 	overlays string
+	annotate string
 }
 
 // NewConvertCommand creates a new convert command.
@@ -61,6 +62,7 @@ func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
 	fs.StringVar(&cc.overlays, "overlays", "none", "For png and jpeg: overlay planes to draw, all, none or groups such as 6000,6002")
+	fs.StringVar(&cc.annotate, "annotate", "", "For png and jpeg: text to burn in, patient, technique or patient,technique")
 	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
 }
 
@@ -159,7 +161,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		}
 		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
 			format: cc.format, window: cc.window, voi: cc.voi, frame: cc.frame, quality: cc.quality,
-			colorSpace: dataset.RenderColorSpace(cc.icc), overlays: cc.overlays,
+			colorSpace: dataset.RenderColorSpace(cc.icc), overlays: cc.overlays, annotate: cc.annotate,
 		})
 		if err != nil {
 			return fmt.Errorf("convert: %v", err)
@@ -373,6 +375,11 @@ IMAGES (--format png or jpeg):
                       such as 6000,6002 (default: none). Overlays embedded
                       in the pixel data's unused bits are drawn too; a group
                       the file does not have is refused.
+  --annotate <which>  Burn text into the picture's corners: patient (name,
+                      ID, birth date, sex), technique (modality, study
+                      date, series and instance, frame, window, slice,
+                      kVp and mAs), or patient,technique. A picture under
+                      64 pixels on a side gets none.
   --icc <space>       Convert the picture through the image's ICC profile
                       into srgb, adobergb, rommrgb or displayp3, and embed
                       that color space's profile instead of the image's. An

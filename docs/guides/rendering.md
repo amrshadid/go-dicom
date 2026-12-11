@@ -283,6 +283,39 @@ img, err := ds.RenderFrame(0, &dataset.RenderOptions{Overlays: &dataset.OverlayO
 an `*image.Alpha` in image coordinates; the `overlays` package reads them all
 with `overlays.FromDataset`.
 
+## Annotation
+
+`RenderOptions.Annotate` burns text into the corners of the picture, after
+the overlays, as DICOMweb's `annotation` parameter asks (PS3.18 8.3.5.1.1,
+which leaves the look to the renderer):
+
+| Corner | `AnnotatePatient` | `AnnotateTechnique` |
+|---|---|---|
+| top left | Patient's Name, Patient ID, Birth Date and Sex | |
+| top right | | Modality, Study Date, Series and Instance Number |
+| bottom left | | the frame of how many, the window (or VOI LUT) drawn through |
+| bottom right | | Slice Thickness, Slice Location; kVp and mAs for CR, DX and CT |
+
+```go
+img, err := ds.RenderFrame(0, &dataset.RenderOptions{
+	Annotate: dataset.AnnotatePatient | dataset.AnnotateTechnique,
+})
+```
+
+Values are read in the file's character set. The text is white with a
+black shadow one font pixel down and right, in the public-domain X11 misc-fixed font (Latin,
+Greek, Cyrillic, Hebrew, Arabic, kana and kanji; a character it has no glyph
+for, such as Hangul, is drawn as a box), scaled with the picture: one font
+pixel for every 256 picture pixels of its shorter side, up to four.
+
+`Dataset.AnnotatePicture` draws the same text into a picture you already
+have, such as one resized to a viewport, and says what it could not do in an
+`AnnotationReport`: a picture less than 64 pixels on a side is not touched
+(`TooSmall`), lines that do not fit are left out from the bottom of each
+corner up (`Dropped`), and characters with no glyph are counted (`Missing`).
+Give it the `RenderOptions` the picture was drawn with, so the window line
+says which window; with nil it is left out.
+
 ## Limits and gotchas
 
 - **8 bits out.** Rendering is for display. For measurements use the samples

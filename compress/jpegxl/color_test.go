@@ -1,0 +1,205 @@
+// Copyright 2026 Go DICOM authors. See LICENSE file for details.
+
+package jpegxl
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/icc"
+)
+
+// colorCase is a lossy (XYB) image coded by cjxl in a color encoding other
+// than sRGB: enumerated by -x color_space, or from an ICC profile by -x
+// icc_pathname.
+type colorCase struct {
+	name  string
+	gray  bool
+	space string    // an enumerated encoding, or ""
+	icc   icc.Space // a built-in profile to attach, or ""
+	// refused is a case Decode reports as an *UnsupportedError.
+	refused bool
+	// djxlSpace asks djxl for the image's own encoding, which it does not
+	// give for an ICC profile by default.
+	djxlSpace string
+}
+
+var colorCases = []colorCase{
+	{name: "rgb_hlg", space: "Rec2100HLG"},
+	{name: "gray_hlg", gray: true, space: "Gra_D65_Rel_HLG"},
+	{name: "rgb_pq", space: "Rec2100PQ"},
+	{name: "rgb_p3", space: "DisplayP3"},
+	{name: "rgb_adobe", space: "Adobe98"},
+	{name: "rgb_prophoto", space: "ProPhoto"},
+	{name: "rgb_icc_romm", icc: icc.ROMMRGB, djxlSpace: "ProPhoto"},
+	// cjxl codes a gray profile with a D50 white as an enumerated gray of
+	// that white, which libjxl decodes in a way not reproduced here.
+	{name: "gray_d50", gray: true, icc: icc.DisplayP3, refused: true},
+}
+
+// colorSource writes a smooth 64 x 48 picture as a PPM or PGM.
+func colorSource(path string, gray bool) error {
+	w, h := 64, 48
+	magic := "P6"
+	if gray {
+		magic = "P5"
+	}
+	out := []byte(fmt.Sprintf("%s\n%d %d\n255\n", magic, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if gray {
+				out = append(out, byte(127+120*math.Sin(float64(x+y)/9)))
+				continue
+			}
+			out = append(out, byte(127+120*math.Sin(float64(x)/7)), byte(127+120*math.Cos(float64(y)/5)), byte((x*4+y*2)%256))
+		}
+	}
+	return os.WriteFile(path, out, 0o644)
+}
+
+// codeColorCase codes a case with cjxl into out and returns the file and
+// djxl's decode of it.
+func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (string, *pnm) {
+	t.Helper()
+	src := filepath.Join(dir, c.name+".ppm")
+	if err := colorSource(src, c.gray); err != nil {
+		t.Fatal(err)
+	}
+	jxl := filepath.Join(out, c.name+".jxl")
+	args := []string{src, jxl, "-d", "1"}
+	if c.space != "" {
+		args = append(args, "-x", "color_space="+c.space)
+	} else {
+		profile := filepath.Join(dir, c.name+".icc")
+		if err := os.WriteFile(profile, icc.Builtin(c.icc, c.gray), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "-x", "icc_pathname="+profile)
+	}
+	if msg, err := exec.Command(cjxl, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%s: cjxl: %v\n%s", c.name, err, msg)
+	}
+	channels := 3
+	if c.gray {
+		channels = 1
+	}
+	var extra []string
+	if c.djxlSpace != "" {
+		extra = []string{"--color_space=" + c.djxlSpace}
+	}
+	ref, err := djxlReference(djxl, dir, jxl, fixture{name: c.name, w: 64, h: 48, channels: channels, bits: 8}, extra...)
+	if err != nil {
+		t.Fatalf("%s: %v", c.name, err)
+	}
+	return jxl, ref
+}
+
+// checkColorCase decodes data and compares it with ref, within one level
+// at 8 bits, or checks that it is refused.
+func checkColorCase(t *testing.T, c colorCase, data []byte, ref *pnm) {
+	t.Helper()
+	cfg, err := DecodeConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := Decode(data)
+	if c.refused {
+		var unsup *UnsupportedError
+		if !errors.As(err, &unsup) {
+			t.Errorf("%s: %v, want an *UnsupportedError", c.name, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Errorf("%s: %v", c.name, err)
+		return
+	}
+	worst, psnr, err := compareWithin(img, ref, 1)
+	t.Logf("%s (transfer %q, ICC %v): largest difference %d, PSNR %.1f dB", c.name, cfg.Features.Transfer, cfg.Features.ICCProfile, worst, psnr)
+	if err != nil {
+		t.Errorf("%s: %v", c.name, err)
+	}
+}
+
+// TestReferenceColor codes each case with the installed cjxl and compares
+// Decode with djxl's output in the same encoding, within one level at 8
+// bits.
+func TestReferenceColor(t *testing.T) {
+	cjxl, djxl := libjxlTools(t)
+	dir := t.TempDir()
+	for _, c := range colorCases {
+		jxl, ref := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		data, err := os.ReadFile(jxl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkColorCase(t, c, data, ref)
+	}
+}
+
+// TestColorFixtures decodes the committed color fixtures (color_<name>.jxl)
+// and compares each with djxl's output recorded when it was made, stored as
+// a lossless file beside it (color_<name>_ref.jxl).
+func TestColorFixtures(t *testing.T) {
+	for _, c := range colorCases {
+		data, err := os.ReadFile(filepath.Join("testdata", "color_"+c.name+".jxl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ref *pnm
+		if !c.refused {
+			refData, err := os.ReadFile(filepath.Join("testdata", "color_"+c.name+"_ref.jxl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			refImg, err := Decode(refData)
+			if err != nil || !refImg.Lossless {
+				t.Fatalf("%s: reference: %v", c.name, err)
+			}
+			ref = &pnm{w: refImg.Width, h: refImg.Height, ch: len(refImg.Planes), maxval: 255}
+			ref.samples = make([]int32, ref.w*ref.h*ref.ch)
+			for k, p := range refImg.Planes {
+				for i, v := range p {
+					ref.samples[i*ref.ch+k] = v
+				}
+			}
+		}
+		checkColorCase(t, c, data, ref)
+	}
+}
+
+// TestRegenerateColorFixtures rewrites the color fixtures and their
+// references. It runs only when JXL_REGENERATE_COLOR is set.
+func TestRegenerateColorFixtures(t *testing.T) {
+	if os.Getenv("JXL_REGENERATE_COLOR") == "" {
+		t.Skip("set JXL_REGENERATE_COLOR to rewrite the color fixtures")
+	}
+	cjxl, djxl := libjxlTools(t)
+	dir := t.TempDir()
+	for _, c := range colorCases {
+		jxl, ref := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		data, err := os.ReadFile(jxl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join("testdata", "color_"+c.name+".jxl"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if c.refused {
+			continue
+		}
+		pam := filepath.Join(dir, c.name+"_ref.pam")
+		if err := os.WriteFile(pam, pamBytes(ref), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join("testdata", "color_"+c.name+"_ref.jxl")
+		if msg, err := exec.Command(cjxl, pam, out, "-d", "0", "-e", "1").CombinedOutput(); err != nil {
+			t.Fatalf("%s: cjxl reference: %v\n%s", c.name, err, msg)
+		}
+	}
+}

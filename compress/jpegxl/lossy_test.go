@@ -131,13 +131,14 @@ func encodeLossy(t *testing.T, cjxl, djxl, dir string, f fixture) ([]byte, *pnm,
 
 // djxlReference decodes a file with djxl: the color channels as floating
 // point, rounded to the fixture's depth, and any extra channel as integers.
-func djxlReference(djxl, dir, jxl string, f fixture) (*pnm, error) {
+// args are given to djxl too.
+func djxlReference(djxl, dir, jxl string, f fixture, args ...string) (*pnm, error) {
 	color := 1
 	if f.channels >= 3 {
 		color = 3
 	}
 	out := filepath.Join(dir, filepath.Base(jxl)+".pfm")
-	if msg, err := exec.Command(djxl, jxl, out).CombinedOutput(); err != nil {
+	if msg, err := exec.Command(djxl, append([]string{jxl, out}, args...)...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("djxl cannot write PFM: %v\n%s", err, msg)
 	}
 	data, err := os.ReadFile(out)
@@ -154,7 +155,7 @@ func djxlReference(djxl, dir, jxl string, f fixture) (*pnm, error) {
 	var extra *pnm
 	if f.channels != color {
 		out := filepath.Join(dir, filepath.Base(jxl)+".pam")
-		if msg, err := exec.Command(djxl, jxl, out).CombinedOutput(); err != nil {
+		if msg, err := exec.Command(djxl, append([]string{jxl, out}, args...)...).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("djxl cannot write PAM: %v\n%s", err, msg)
 		}
 		data, err := os.ReadFile(out)

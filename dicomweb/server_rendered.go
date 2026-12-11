@@ -8,6 +8,7 @@ import (
 	"fmt"
 	raster "image"
 	"image/color"
+	imagedraw "image/draw"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -92,6 +93,48 @@ type Render struct {
 	// noOverlays leaves the instance's overlay planes out of the picture
 	// (SetOverlays); they are drawn by default.
 	noOverlays bool
+	// annotate is the annotation keywords asked for (PS3.18 8.3.5.1.1).
+	annotate dataset.Annotation
+}
+
+// Annotation is the text the request's annotation parameter asks to burn
+// in: patient, technique, both, or 0 for none.
+func (t *Render) Annotation() dataset.Annotation { return t.annotate }
+
+// annotateKeywords is the annotation keywords and what each draws.
+var annotateKeywords = map[string]dataset.Annotation{
+	"patient":   dataset.AnnotatePatient,
+	"technique": dataset.AnnotateTechnique,
+}
+
+// annotatePicture burns which into img, frame n, counted from 1, of the
+// instance whose attributes are attrs, after the picture is fitted, so the
+// text follows its size. opts is how it was drawn, nil when through a
+// presentation state. What could not be drawn is returned as warnings
+// (PS3.18 8.3.5.1.1 lets the server choose the annotation's look).
+func annotatePicture(img raster.Image, attrs *dataset.Dataset, n int, which dataset.Annotation,
+	opts *dataset.RenderOptions) (raster.Image, []string) {
+	if which == 0 {
+		return img, nil
+	}
+	canvas, ok := img.(imagedraw.Image)
+	if !ok {
+		copied := raster.NewNRGBA(raster.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
+		imagedraw.Draw(copied, copied.Rect, img, img.Bounds().Min, imagedraw.Src)
+		img, canvas = copied, copied
+	}
+	report := attrs.AnnotatePicture(canvas, n-1, which, opts)
+	var warnings []string
+	if report.TooSmall {
+		warnings = append(warnings, "annotation: the picture is less than 64 pixels on a side, so no annotation is drawn")
+	}
+	if report.Dropped > 0 {
+		warnings = append(warnings, fmt.Sprintf("annotation: %d lines do not fit the picture and are left out", report.Dropped))
+	}
+	if report.Missing > 0 {
+		warnings = append(warnings, fmt.Sprintf("annotation: %d characters have no glyph in this server's font and are drawn as boxes", report.Missing))
+	}
+	return img, warnings
 }
 
 // SetOverlays says whether the pictures Picture makes draw the instance's
@@ -313,13 +356,12 @@ func renderTargetOf(r *http.Request, thumbnail bool) (*Render, error) {
 	}
 	if values, ok := query["annotation"]; ok {
 		for _, keyword := range strings.Split(values[0], ",") {
-			if keyword != "patient" && keyword != "technique" {
+			which, known := annotateKeywords[keyword]
+			if !known {
 				return nil, refuse(http.StatusBadRequest, "annotation=%q; it is patient, technique or both", values[0])
 			}
+			target.annotate |= which
 		}
-		// Understood, and not drawn: the standard has the server say so
-		// and go on (PS3.18 8.3.5.1.1).
-		target.warnings = append(target.warnings, "annotation is not applied by this server")
 	}
 	if values, ok := query["iccprofile"]; ok {
 		// PS3.18 8.3.5.1.5. yes is the instance's own profile with the
@@ -624,6 +666,10 @@ type FrameReader interface {
 // with a *RequestError of status 400. A frame held in a transfer syntax this
 // module does not decode (a JPEG XL frame using a feature compress/jpegxl does not decode) is refused with one of
 // status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
+//
+// The text the annotation parameter asks for is burned in after the
+// viewport (dataset.Dataset.AnnotatePicture); a picture too small for it,
+// lines left out and characters with no glyph are added to Warnings.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
 	return want.PictureContext(context.Background(), attrs, frames, n, profile)
 }
@@ -667,6 +713,13 @@ func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, 
 		img = fit(img, port.width, port.height, true)
 	} else if want.thumbnail {
 		img = fit(img, thumbnailSize, thumbnailSize, false)
+	}
+	if want.annotate != 0 {
+		var warnings []string
+		img, warnings = annotatePicture(img, attrs, n, want.annotate, &dataset.RenderOptions{Window: want.window})
+		for _, w := range warnings {
+			want.warn(w)
+		}
 	}
 
 	var out bytes.Buffer

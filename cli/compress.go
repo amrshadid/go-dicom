@@ -4,9 +4,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/compress/jpegxl"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/tag"
@@ -21,6 +23,7 @@ type CompressCommand struct {
 	near    int
 	ratio   float64
 	psnr    float64
+	dist    float64
 	chroma  string
 	inPlace bool
 	help    bool
@@ -39,6 +42,7 @@ type compressParams struct {
 	near      int
 	ratio     float64
 	psnr      float64
+	distance  float64
 	chroma422 bool
 }
 
@@ -49,6 +53,7 @@ const (
 	paramQuality = "-quality"
 	paramNear    = "-near"
 	paramRate    = "-ratio or -psnr"
+	paramDist    = "-distance"
 )
 
 // compressTarget is a syntax this library writes: an entry of the library's
@@ -62,10 +67,11 @@ type compressTarget struct {
 
 // paramFlags are the flags of each parameter a coder takes.
 var paramFlags = map[dataset.EncoderParam]string{
-	dataset.EncoderParamNone:         paramNone,
-	dataset.EncoderParamJPEGQuality:  paramQuality,
-	dataset.EncoderParamJPEGLSNear:   paramNear,
-	dataset.EncoderParamJPEG2000Rate: paramRate,
+	dataset.EncoderParamNone:           paramNone,
+	dataset.EncoderParamJPEGQuality:    paramQuality,
+	dataset.EncoderParamJPEGLSNear:     paramNear,
+	dataset.EncoderParamJPEG2000Rate:   paramRate,
+	dataset.EncoderParamJPEGXLDistance: paramDist,
 }
 
 // targetOf is the target of an encoder.
@@ -76,7 +82,7 @@ func targetOf(e dataset.PixelEncoder) compressTarget {
 // encoderParams are p as the data set's coders take them.
 func (p compressParams) encoderParams() dataset.EncoderParams {
 	return dataset.EncoderParams{JPEGQuality: p.quality, JPEGChroma422: p.chroma422, JPEGLSNear: p.near,
-		JPEG2000Rate: compress.JPEG2000Rate{Ratio: p.ratio, PSNR: p.psnr}}
+		JPEG2000Rate: compress.JPEG2000Rate{Ratio: p.ratio, PSNR: p.psnr}, JPEGXLDistance: p.distance}
 }
 
 // compress codes ds's pixel data in the target's syntax.
@@ -85,8 +91,9 @@ func (t compressTarget) compress(ds *dataset.Dataset, p compressParams) error {
 }
 
 // lossy reports whether coding with p loses anything. JPEG-LS Near-Lossless
-// with an allowed error of 0 is lossless; every other target with a parameter
-// is lossy at every value of it.
+// with an allowed error of 0, and JPEG XL at a distance below 0.5, are
+// lossless; every other target with a parameter is lossy at every value of
+// it.
 func (t compressTarget) lossy(p compressParams) bool {
 	return t.encoder.Loses(p.encoderParams())
 }
@@ -123,6 +130,9 @@ var compressKeywords = map[string]string{
 	"jpeg-xl":              "JPEGXLLossless",
 	"jpegxl":               "JPEGXLLossless",
 	"jxl":                  "JPEGXLLossless",
+	"jpeg-xl-lossy":        "JPEGXL",
+	"jpegxl-lossy":         "JPEGXL",
+	"jxl-lossy":            "JPEGXL",
 	// Not "deflate": that reads as Deflated Explicit VR Little Endian, which
 	// deflates the data set and is no compressed pixel syntax.
 	"deflated-frame":       "DeflatedImageFrameCompression",
@@ -167,12 +177,12 @@ func findTarget(given string) (compressTarget, error) {
 // targetNames lists the targets by their main names.
 func targetNames() string {
 	return "rle, jpeg-ls, jpeg-ls-near (with -near), jpeg2000, jpeg2000-lossy (with -ratio or -psnr), " +
-		"jpeg2000-part2, jpeg2000-part2-lossy (with -ratio or -psnr), htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, deflated-frame, jpeg-xl, jpeg and jpeg-extended (lossy, with -quality)"
+		"jpeg2000-part2, jpeg2000-part2-lossy (with -ratio or -psnr), htj2k, htj2k-rpcl, htj2k-lossy (with -ratio or -psnr), jpeg-lossless, jpeg-lossless-sv1, deflated-frame, jpeg-xl, jpeg-xl-lossy (with -distance), jpeg and jpeg-extended (lossy, with -quality)"
 }
 
 // checkParams says whether the parameters given are the ones target takes:
 // a lossy target's own, given and in range, and no other.
-func checkParams(target compressTarget, p compressParams, nearGiven bool) error {
+func checkParams(target compressTarget, p compressParams, nearGiven, distGiven bool) error {
 	given := []struct {
 		param string
 		set   bool
@@ -180,6 +190,7 @@ func checkParams(target compressTarget, p compressParams, nearGiven bool) error 
 		{paramQuality, p.quality != 0},
 		{paramNear, nearGiven},
 		{paramRate, p.ratio != 0 || p.psnr != 0},
+		{paramDist, distGiven},
 	}
 	for _, g := range given {
 		if param := g.param; g.set && param != target.param {
@@ -204,6 +215,13 @@ func checkParams(target compressTarget, p compressParams, nearGiven bool) error 
 		}
 		if p.near < 0 || p.near > 255 {
 			return fmt.Errorf("-near %d; it runs from 0 to 255", p.near)
+		}
+	case paramDist:
+		if !distGiven {
+			return fmt.Errorf("%s takes the distance, how much it may lose; give -distance, 0 for nothing", target.name)
+		}
+		if math.IsNaN(p.distance) || p.distance < 0 || p.distance > jpegxl.MaxDistance {
+			return fmt.Errorf("-distance %g; it runs from 0 to %d", p.distance, jpegxl.MaxDistance)
 		}
 	case paramRate:
 		switch {
@@ -262,6 +280,7 @@ func (cc *CompressCommand) AddFlags(fs *flag.FlagSet) {
 	fs.IntVar(&cc.near, "near", 0, "For jpeg-ls-near: the error allowed on each sample, 0 to 255 (0 is lossless)")
 	fs.Float64Var(&cc.ratio, "ratio", 0, "For jpeg2000-lossy, jpeg2000-part2-lossy and htj2k-lossy: the compression ratio to meet, such as 10")
 	fs.Float64Var(&cc.psnr, "psnr", 0, "For jpeg2000-lossy, jpeg2000-part2-lossy and htj2k-lossy: the PSNR to meet, in decibels, such as 45")
+	fs.Float64Var(&cc.dist, "distance", 0, "For jpeg-xl-lossy: how much may be lost, 0 to 25 (below 0.5 is lossless)")
 	fs.StringVar(&cc.chroma, "chroma", "", "For jpeg: 422 halves color resolution across (YBR_FULL_422); 444, the default, keeps it (YBR_FULL)")
 	fs.BoolVar(&cc.inPlace, "in-place", false, "Write over the input instead of to a new file")
 }
@@ -283,16 +302,20 @@ func (cc *CompressCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
-	// -near 0 is a value, lossless JPEG-LS Near-Lossless, so whether it was
-	// given is asked of the flag set and not of the value.
-	nearGiven := false
+	// -near 0 is a value, lossless JPEG-LS Near-Lossless, and -distance 0
+	// lossless JPEG XL, so whether they were given is asked of the flag set
+	// and not of the value.
+	nearGiven, distGiven := false, false
 	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "near" {
+		switch f.Name {
+		case "near":
 			nearGiven = true
+		case "distance":
+			distGiven = true
 		}
 	})
-	params := compressParams{quality: cc.quality, near: cc.near, ratio: cc.ratio, psnr: cc.psnr}
-	if err := checkParams(target, params, nearGiven); err != nil {
+	params := compressParams{quality: cc.quality, near: cc.near, ratio: cc.ratio, psnr: cc.psnr, distance: cc.dist}
+	if err := checkParams(target, params, nearGiven, distGiven); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	if params.chroma422, err = checkChroma(target, cc.chroma); err != nil {
@@ -317,7 +340,10 @@ func (cc *CompressCommand) Execute(args []string) error {
 	if err := target.compress(ds, params); err != nil {
 		return fmt.Errorf("compress: %s: %s", input, withoutPrefix(err))
 	}
-	lossy := target.lossy(params)
+	// A JPEG XL distance can round to no loss below 8 bits, which only the
+	// coder knows: it records a loss in Lossy Image Compression, and a
+	// lossy coder refuses pixel data that has one already.
+	lossy := target.lossy(params) && lossyRecorded(ds)
 	if lossy {
 		// PS3.3 C.7.6.1.1.5: a lossily compressed image is a new instance.
 		// The coder records the loss; the identity is the command's to give,
@@ -337,6 +363,11 @@ func (cc *CompressCommand) Execute(args []string) error {
 			meta.MediaStorageSOPInstanceUID)
 	}
 	return nil
+}
+
+// lossyRecorded reports whether Lossy Image Compression (0028,2110) is 01.
+func lossyRecorded(ds *dataset.Dataset) bool {
+	return strings.TrimSpace(ds.TextOrEmpty(tag.New(0x0028, 0x2110))) == "01"
 }
 
 func (cc *CompressCommand) showHelp() { printHelp(compressHelp) }
@@ -369,6 +400,9 @@ SYNTAXES:
     (deflated-image-frame)  Compression, any image,
                             1-bit segmentations too
   jpeg-xl (jpegxl, jxl)   JPEG XL Lossless              1.2.840.10008.1.2.4.110
+  jpeg-xl-lossy           JPEG XL, -distance            1.2.840.10008.1.2.4.112
+    (jpegxl-lossy,
+    jxl-lossy)
   jpeg (jpeg-baseline)    JPEG Baseline, lossy,         1.2.840.10008.1.2.4.50
                             -quality
   jpeg-extended           JPEG Extended (12-bit),       1.2.840.10008.1.2.4.51
@@ -388,6 +422,12 @@ OPTIONS:
                        chroma, YBR_FULL.
   -near <0-255>        For jpeg-ls-near, and required with it: every sample
                        comes back within this much of its value. 0 is lossless.
+  -distance <0-25>     For jpeg-xl-lossy, and required with it: how much may
+                       be lost. A gray sample comes back within half a
+                       quantization step of its value, a color one within
+                       two; the step is 3 at distance 1 for 8 bits, and
+                       scales with the bit depth.
+                       Below 0.5 is lossless. Not cjxl's perceptual scale.
   -ratio <r>           For jpeg2000-lossy, jpeg2000-part2-lossy and
                        htj2k-lossy: the compression ratio to meet, the
                        codestream no larger than the samples over r.
@@ -402,12 +442,12 @@ WHAT CHANGES:
   lossy JPEG 2000 (Part 1 or 2) and HTJ2K YBR_ICT, and in JPEG Baseline and Extended YBR_FULL; lossless JPEG and JPEG-LS keep
   RGB. JPEG Baseline takes 8-bit unsigned grayscale and color; JPEG Extended
   takes those and unsigned grayscale of up to 12 bits stored; JPEG-LS with
-  -near above 0 takes unsigned images. Lossy JPEG 2000 and HTJ2K take signed
+  -near above 0 and JPEG XL with a -distance that loses take unsigned images. Lossy JPEG 2000 and HTJ2K take signed
   images too.
   Lossless: the SOP Instance UID is kept, and so is any record of a loss
   made before.
   Lossy: Lossy Image Compression becomes 01, its ratio and method
-  (ISO_10918_1, ISO_14495_1, ISO_15444_1 or ISO_15444_15) are added to any recorded, and the
+  (ISO_10918_1, ISO_14495_1, ISO_15444_1, ISO_15444_15 or ISO_18181_1) are added to any recorded, and the
   instance is given a new SOP Instance UID, since a lossy copy is a different
   instance (PS3.3 C.7.6.1.1.5). Pixel data that has been through a lossy
   coding already (Lossy Image Compression 01, or a lossy syntax) is refused:

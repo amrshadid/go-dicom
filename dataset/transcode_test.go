@@ -120,7 +120,7 @@ func TestTranscodeLossyOnlyWhenAllowed(t *testing.T) {
 // pixel data changes only its syntax.
 func TestTranscodeRefusals(t *testing.T) {
 	ds, _ := nativeImage(8, 8, 1, 1, 8, 8, false, "MONOCHROME2", 0)
-	for _, syntax := range []string{"1.2.840.10008.1.2.4.112", "1.2.840.10008.1.2.4.111", "1.2.3.4"} {
+	for _, syntax := range []string{"1.2.840.10008.1.2.4.111", "1.2.3.4"} {
 		_, err := ds.Transcode(syntax, dataset.TranscodeOptions{})
 		if !errors.Is(err, dataset.ErrNoEncoder) || errors.Is(err, dataset.ErrLossyNotAllowed) {
 			t.Errorf("to %s: %v, want ErrNoEncoder", syntax, err)
@@ -130,10 +130,10 @@ func TestTranscodeRefusals(t *testing.T) {
 		t.Error("no target syntax was accepted")
 	}
 
-	hlg := jpegXLImage(t, jpegXLFixture(t, "hlg_gray"), "1.2.840.10008.1.2.4.112", 8, false)
+	floats := jpegXLImage(t, jpegXLFixture(t, "float_gray"), "1.2.840.10008.1.2.4.112", 32, false)
 	for _, target := range []string{compress.ExplicitVRLittleEndian, compress.RLELossless} {
-		if _, err := hlg.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
-			t.Errorf("JPEG XL in the HLG transfer function to %s: %v, want ErrUndecodedSyntax", target, err)
+		if _, err := floats.Transcode(target, dataset.TranscodeOptions{}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
+			t.Errorf("JPEG XL of floating point samples to %s: %v, want ErrUndecodedSyntax", target, err)
 		}
 	}
 
