@@ -108,7 +108,7 @@ func newSliceGroups(p *picture, h *video.AVCSlice) *sliceGroups {
 }
 
 // boxOut fills units with the box-out map of 8.2.2.4: the first inGroup0
-// map units, spiralling out from the middle, are slice group 0.
+// map units, spiraling out from the middle, are slice group 0.
 func boxOut(units []uint8, w, h, inGroup0, dir int) {
 	for i := range units {
 		units[i] = 1
