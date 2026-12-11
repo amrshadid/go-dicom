@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -29,6 +30,11 @@ import (
 // Lossy Image Compression and the SOP Instance UID are not touched. An image
 // already in this syntax is left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressDeflatedImageFrameInPlace() error {
+	return ds.compressDeflatedImageFrame(context.Background())
+}
+
+// compressDeflatedImageFrame is CompressDeflatedImageFrameInPlace under ctx.
+func (ds *Dataset) compressDeflatedImageFrame(ctx context.Context) error {
 	const syntax = compress.DeflatedImageFrameCompression
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
@@ -38,7 +44,7 @@ func (ds *Dataset) CompressDeflatedImageFrameInPlace() error {
 	if ds.TransferSyntaxUID() == syntax {
 		return nil
 	}
-	source, err := ds.decodedForCompression(elem)
+	source, err := ds.decodedForCompressionContext(ctx, elem)
 	if err != nil {
 		return err
 	}
@@ -65,7 +71,10 @@ func (ds *Dataset) CompressDeflatedImageFrameInPlace() error {
 
 	frames := make([][]byte, info.NumberOfFrames)
 	for f := range frames {
-		if frames[f], err = compress.DeflateFrame(nativeFrame(samples, f, frameBits)); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if frames[f], err = compress.DeflateFrameContext(ctx, nativeFrame(samples, f, frameBits)); err != nil {
 			return fmt.Errorf("compress: Deflated Image Frame Compression frame %d: %w", f, err)
 		}
 	}

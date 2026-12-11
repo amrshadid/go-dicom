@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -220,13 +221,14 @@ func (f *frameSource) read(frame int) ([]byte, error) {
 }
 
 // frame returns frame n, counted from 1, as read, or decoded when decode
-// is set.
-func (f *frameSource) frame(n int, decode bool) ([]byte, error) {
+// is set, under ctx: a request's, so a client that goes away stops the
+// decode.
+func (f *frameSource) frame(ctx context.Context, n int, decode bool) ([]byte, error) {
 	data, err := f.read(n - 1)
 	if err != nil || !decode {
 		return data, err
 	}
-	return f.attributes.DecodeFrame(data)
+	return f.attributes.DecodeFrameContext(ctx, data)
 }
 
 // FrameForm is the form a request for frames is answered in.
@@ -413,9 +415,9 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 	// status.
 	frame := func(n int) ([]byte, error) {
 		if encode != "" {
-			return source.encode(n, encode, s.encoding)
+			return source.encode(r.Context(), n, encode, s.encoding)
 		}
-		return source.frame(n, decode)
+		return source.frame(r.Context(), n, decode)
 	}
 	first, err := frame(numbers[0])
 	if err != nil {

@@ -149,6 +149,60 @@ inflates it. A native frame comes out little endian whatever the file's byte
 order; `ReadFrameBytes` reads part of one. `DecodedFrameSize(ds)` is the size
 of one decoded frame.
 
+### Frames from your own index
+
+An archive that keeps its own table of byte ranges can still decode and draw
+every native frame from the stored bytes alone, with `LayoutOf` at ingest and
+`NativeFrame` later. Three layouts need more than the bytes of a frame's range:
+a big endian file, whose samples are reversed in units counted from the start
+of the value (an 8-bit image in OW with an odd frame length shares a pair with
+the next frame); a 1-bit image, whose frames are packed with no padding
+(PS3.5 8.1.1) and may begin inside a byte; and a deflated file, whose
+positions count the inflated data set. The layout says what to read and how to
+turn it into what `FrameReader.ReadFrame` gives, which is built on the same
+two functions:
+
+```go
+// At ingest, with the file at hand: keep each frame's layout in the index.
+df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
+	filereader.ReadOptions{SkipBulkData: true})
+if err != nil {
+	return err
+}
+layout, err := df.LayoutOf(0)
+if err != nil {
+	return err
+}
+fmt.Printf("read %d bytes at %d, reversed in %d-byte units\n",
+	layout.Length, layout.Offset, layout.SwapWidth)
+
+// Later, from the index: read those bytes and lay them out.
+stored := make([]byte, layout.Length)
+if _, err := f.ReadAt(stored, layout.Offset); err != nil {
+	return err
+}
+frame, err := filereader.NativeFrame(stored, layout)
+if err != nil {
+	return err
+}
+fmt.Printf("frame 0: %d bytes, little endian, first sample %d\n",
+	len(frame), uint16(frame[0])|uint16(frame[1])<<8)
+```
+
+```
+read 8192 bytes at 1516, reversed in 2-byte units
+frame 0: 8192 bytes, little endian, first sample 905
+```
+
+That is pydicom's `MR_small_bigendian.dcm`, whose first sample pydicom also
+reads as 905. For a deflated file `layout.Inflated` is set and the offsets
+count the inflated data set: read them from `df.ValueSource(f)`, or use
+`df.FrameReader(df.ValueSource(f))`, which inflates the stream forward as the
+frames are asked for in order and starts it again only for a frame behind the
+last one read. An encapsulated frame has `layout.Encapsulated` set; its
+fragments are where `FrameRanges` says, and `NativeFrame` passes its codestream
+through.
+
 ### Frames and offset tables
 
 `FrameRanges` says where each frame's fragments lie in the file. It finds them

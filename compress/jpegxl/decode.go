@@ -3,7 +3,10 @@
 package jpegxl
 
 import (
+	"context"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // UnsupportedError reports a valid JPEG XL feature this decoder does not
@@ -87,6 +90,20 @@ func (hd *header) config() Config {
 // Decode decodes a JPEG XL codestream or container (ISO/IEC 18181-1 and -2)
 // to integer samples.
 func Decode(data []byte) (*Image, error) {
+	return DecodeContext(context.Background(), data)
+}
+
+// DecodeContext is Decode, stopped once ctx is done: it returns ctx's error,
+// as errors.Is reports it, and no image. It looks before each frame, each
+// LF group and each pass group, between the inverse modular transforms, and
+// before a frame is rendered, so a large image stops within a group's time
+// of the cancel. An image of one group, 1024 by 1024 samples at most, is
+// looked at only around it.
+func DecodeContext(ctx context.Context, data []byte) (*Image, error) {
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return nil, err
+	}
 	cs, err := codestream(data)
 	if err != nil {
 		return nil, err
@@ -115,10 +132,13 @@ func Decode(data []byte) (*Image, error) {
 			return nil, err
 		}
 	}
-	st := &decodeState{hd: hd}
+	st := &decodeState{hd: hd, check: check}
 	for frames := 0; ; frames++ {
 		if frames >= maxFrames {
 			return nil, fmt.Errorf("jpegxl: more than %d frames", maxFrames)
+		}
+		if err := check.Now(); err != nil {
+			return nil, err
 		}
 		fh, err := readFrameHeader(br, hd, hd.width, hd.height)
 		if err != nil {
@@ -126,6 +146,9 @@ func Decode(data []byte) (*Image, error) {
 		}
 		fr, err := decodeFrame(br, cs, st, fh)
 		if err != nil {
+			if check.Err() != nil {
+				return nil, check.Err()
+			}
 			return nil, err
 		}
 		done, err := st.compose(fh, fr)

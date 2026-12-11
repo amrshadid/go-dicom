@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -124,7 +125,7 @@ func (s *Server) instanceBulkData(r *http.Request, uid string, wants []frameWant
 			return fmt.Errorf("%s: %s is not in the instance", uid, path)
 		}
 		if len(path.tags) == 1 && element.Tag == tagPixelData {
-			if err := sendPixelsAsBulkData(file, wants, base, location, part); err != nil {
+			if err := sendPixelsAsBulkData(r.Context(), file, wants, base, location, part); err != nil {
 				return err
 			}
 			continue
@@ -153,7 +154,7 @@ func (s *Server) instanceBulkData(r *http.Request, uid string, wants []frameWant
 // stored, a part a frame in the frames' own type, each at its frame's
 // resource (PS3.18 10.4.1.1.6). A frame is read and written before the
 // next is read, so the pixels cost one frame.
-func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location string,
+func sendPixelsAsBulkData(ctx context.Context, file io.ReadSeeker, wants []frameWant, base, location string,
 	part func(textproto.MIMEHeader) (io.Writer, error)) error {
 	// The file has been read for its attributes; the frames are found by
 	// reading it again from the start.
@@ -180,7 +181,7 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		// Read before its part is begun, so the first frame of the first
 		// instance that cannot be read or decoded is still answered with a
 		// status.
-		frame, err := source.frame(n, decode)
+		frame, err := source.frame(ctx, n, decode)
 		if err != nil {
 			return err
 		}

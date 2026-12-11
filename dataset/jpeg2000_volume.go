@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -57,7 +58,7 @@ func part2Codestreams(fragments [][]byte) ([][]byte, error) {
 // hold several frames each, and returns the frames' samples in order. It
 // returns nil, nil when each frame is a codestream of its own, which the
 // ordinary frame path decodes.
-func part2VolumeFrames(encData *compress.EncapsulatedData, info *PixelDataInfo) ([]byte, error) {
+func part2VolumeFrames(ctx context.Context, encData *compress.EncapsulatedData, info *PixelDataInfo) ([]byte, error) {
 	if encData == nil || info.NumberOfFrames <= 1 {
 		return nil, nil
 	}
@@ -94,7 +95,7 @@ func part2VolumeFrames(encData *compress.EncapsulatedData, info *PixelDataInfo) 
 			return nil, fmt.Errorf("the pixel data's JPEG 2000 codestreams hold more than its %d frames",
 				info.NumberOfFrames)
 		}
-		decoded, err := decoder.DecompressVolume(stream, info.SamplesPerPixel, info.BitsAllocated,
+		decoded, err := decoder.DecompressVolumeContext(ctx, stream, info.SamplesPerPixel, info.BitsAllocated,
 			info.BitsStored, info.PixelRepresentation)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode JPEG 2000 codestream %d: %w", i, err)

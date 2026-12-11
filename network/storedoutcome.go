@@ -123,11 +123,11 @@ func reencodeStored(ctx context.Context, r io.Reader, source, target string, con
 	if err != nil {
 		return nil, fmt.Errorf("reading the stored bytes in %s: %w", source, err)
 	}
-	ds, err = transcodePixelData(ds, target, config)
+	ds, err = transcodePixelData(ctx, ds, target, config)
 	if err != nil {
 		return nil, err
 	}
-	return encodeDataset(ds, target, config)
+	return encodeDatasetContext(ctx, ds, target, config)
 }
 
 // openForContext opens an item's bytes ready to send in syntax: as stored,

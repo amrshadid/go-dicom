@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -24,7 +25,7 @@ const (
 // The coding is exact: decoding returns every sample as it was. See
 // CompressJPEGLosslessSV1InPlace for what it accepts and what changes.
 func (ds *Dataset) CompressJPEGLosslessInPlace() error {
-	return ds.compressJPEGLossless(jpegLosslessSyntax, 0)
+	return ds.compressJPEGLossless(context.Background(), jpegLosslessSyntax, 0)
 }
 
 // CompressJPEGLosslessSV1InPlace replaces the Pixel Data with lossless JPEG
@@ -55,11 +56,11 @@ func (ds *Dataset) CompressJPEGLosslessInPlace() error {
 // that was lossily compressed before is still one that was. An image already
 // in the syntax is left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEGLosslessSV1InPlace() error {
-	return ds.compressJPEGLossless(jpegLosslessSV1Syntax, 1)
+	return ds.compressJPEGLossless(context.Background(), jpegLosslessSV1Syntax, 1)
 }
 
 // compressJPEGLossless is both methods: predictor 0 chooses for each frame.
-func (ds *Dataset) compressJPEGLossless(syntax string, predictor int) error {
+func (ds *Dataset) compressJPEGLossless(ctx context.Context, syntax string, predictor int) error {
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
 	if !ok {
@@ -71,16 +72,9 @@ func (ds *Dataset) compressJPEGLossless(syntax string, predictor int) error {
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source := ds
-	if stored, err := extractBytesValue(elem); err == nil {
-		if info, err := ds.GetPixelDataInfo(); err == nil {
-			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
-				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
-					return fmt.Errorf("compress: %w", err)
-				}
-			}
-		}
+	source, err := ds.decodedForCompressionContext(ctx, elem)
+	if err != nil {
+		return err
 	}
 	info, err := source.GetPixelDataInfo()
 	if err != nil {
@@ -121,7 +115,10 @@ func (ds *Dataset) compressJPEGLossless(syntax string, predictor int) error {
 
 	frames := make([][]byte, info.NumberOfFrames)
 	for f := range frames {
-		frames[f], err = compress.EncodeJPEGLossless(samples[f*frameLen:(f+1)*frameLen],
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		frames[f], err = compress.EncodeJPEGLosslessContext(ctx, samples[f*frameLen:(f+1)*frameLen],
 			info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, predictor)
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)

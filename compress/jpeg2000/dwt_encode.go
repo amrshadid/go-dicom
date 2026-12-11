@@ -1,5 +1,7 @@
 package jpeg2000
 
+import "github.com/amrshadid/go-dicom/internal/ctxcheck"
+
 // The forward discrete wavelet transform, PS 15444-1 Annex F.4, for the
 // reversible 5/3 filter and the irreversible 9/7: the other half of dwt.go.
 //
@@ -20,12 +22,13 @@ package jpeg2000
 // whole numbers. The result is what inverseDWT takes: bands[r][t] is the band
 // of type t at resolution r, and resolution 0 holds the LL band alone.
 func forwardDWT(tc TileComponent, samples []float32) (map[int]map[int]*subbandGrid, error) {
-	return forwardDWTFilter(tc, samples, false)
+	return forwardDWTFilter(nil, tc, samples, false)
 }
 
 // forwardDWTFilter is forwardDWT with either filter: the irreversible 9/7
-// when irreversible is set, for any real-valued samples.
-func forwardDWTFilter(tc TileComponent, samples []float32, irreversible bool) (map[int]map[int]*subbandGrid, error) {
+// when irreversible is set, for any real-valued samples. check, which may be
+// nil, is looked at every synthesisLines rows or columns.
+func forwardDWTFilter(check *ctxcheck.Check, tc TileComponent, samples []float32, irreversible bool) (map[int]map[int]*subbandGrid, error) {
 	levels := len(tc.Resolutions) - 1
 	if levels < 0 {
 		return nil, errorf("a tile-component with no resolutions")
@@ -38,7 +41,9 @@ func forwardDWTFilter(tc TileComponent, samples []float32, irreversible bool) (m
 	bands := make(map[int]map[int]*subbandGrid, levels+1)
 
 	for r := levels; r >= 1; r-- {
-		analyze2D(current, irreversible)
+		if err := analyze2D(check, current, irreversible); err != nil {
+			return nil, err
+		}
 
 		bands[r] = make(map[int]*subbandGrid, 3)
 		for _, band := range tc.Resolutions[r].Bands {
@@ -80,10 +85,10 @@ func deinterleave(src *subbandGrid, x0, y0, x1, y1, band int) *subbandGrid {
 
 // analyze2D is 2D_SD (F.4.2): the columns filtered, then the rows, which is
 // the inverse's order backwards.
-func analyze2D(g *subbandGrid, irreversible bool) {
+func analyze2D(check *ctxcheck.Check, g *subbandGrid, irreversible bool) error {
 	w, h := g.width(), g.height()
 	if w <= 0 || h <= 0 {
-		return
+		return nil
 	}
 
 	var buf []int32
@@ -97,6 +102,11 @@ func analyze2D(g *subbandGrid, irreversible bool) {
 	}
 	column := make([]float32, h)
 	for x := 0; x < w; x++ {
+		if x%synthesisLines == 0 {
+			if err := check.Now(); err != nil {
+				return err
+			}
+		}
 		for y := 0; y < h; y++ {
 			column[y] = g.values[y*w+x]
 		}
@@ -106,8 +116,14 @@ func analyze2D(g *subbandGrid, irreversible bool) {
 		}
 	}
 	for y := 0; y < h; y++ {
+		if y%synthesisLines == 0 {
+			if err := check.Now(); err != nil {
+				return err
+			}
+		}
 		line(g.values[y*w:(y+1)*w], g.x0, g.x1)
 	}
+	return nil
 }
 
 // analyze97 is 1D_SD with the irreversible 9/7 filter (F.4.8.2): the four

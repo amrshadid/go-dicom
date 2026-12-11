@@ -40,6 +40,28 @@ the data when there is none. The picture is what a viewer shows: lookup
 tables or rescale and window applied, MONOCHROME1 inverted, color converted
 to RGB, at 8 bits.
 
+### One of the file's own windows
+
+```bash
+go-dicom convert ramp.dcm low.png --voi window:2
+go-dicom convert ramp.dcm x.png --voi 9
+```
+
+```
+Wrote low.png
+Error: convert: --voi is "9" and the image has 3: 1 (window:1) 2048,4096 FULL; 2 (window:2) 1000.5,500 LOW; 3 (window:3) 3000,1201.25 HIGH
+```
+
+An image may hold several windows and several VOI LUT Sequence items, as
+alternative views for the user to choose among (PS3.3 C.11.2). `--voi` picks
+one: `window:N` or `table:N`, or a bare `N` for the Nth of all of them,
+tables first, counted from 1. `window:N` is the file's own Nth window; a
+window whose values are not numbers, or whose width is below 1, is not
+offered. A choice the file does not have is refused with the list of those
+it has and their explanations. Without `--voi` the first
+table is used, else the first window, as before. `--window` and `--voi`
+cannot be given together.
+
 ### Every frame, or a JPEG
 
 ```bash

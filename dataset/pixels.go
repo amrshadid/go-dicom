@@ -299,11 +299,19 @@ func (ds *Dataset) RawPixelData() ([]byte, error) {
 // available for the syntax, because bytes that are not pixels are worse than an
 // error to whatever receives them.
 func (ds *Dataset) DecodedPixelData() ([]byte, error) {
+	return ds.DecodedPixelDataContext(context.Background())
+}
+
+// DecodedPixelDataContext is DecodedPixelData under ctx, which can stop it:
+// once ctx is done it returns an error that is ctx's to errors.Is, and no
+// bytes. It is looked at before each frame and given to each frame's
+// decoder (compress.ContextFrameDecompressor).
+func (ds *Dataset) DecodedPixelDataContext(ctx context.Context) ([]byte, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, err
 	}
-	return ds.pixelBytesForDecoding(info)
+	return ds.pixelBytesForDecodingContext(ctx, info)
 }
 
 // ExtractEncapsulatedFrames extracts individual frames from encapsulated (compressed) pixel data.
@@ -776,7 +784,7 @@ func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *Pixel
 	// A JPEG 2000 Part 2 codestream may hold several frames as its
 	// components (PS3.5 A.4.4); see part2VolumeFrames.
 	if isJPEG2000Part2(ds.TransferSyntaxUID()) {
-		if out, err := part2VolumeFrames(encData, info); err != nil || out != nil {
+		if out, err := part2VolumeFrames(ctx, encData, info); err != nil || out != nil {
 			return out, err
 		}
 	}
@@ -1084,7 +1092,7 @@ func decompressPixelFrame(compression compress.CompressionType, fragment []byte,
 // the decoder.
 func decompressPixelFrameContext(ctx context.Context, compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	if compression == compress.DEFLATED_IMAGE_FRAME {
-		return inflatePixelFrame(fragment, info)
+		return inflatePixelFrame(ctx, fragment, info)
 	}
 	frame, err := decodePixelFrame(ctx, compression, fragment, info)
 	if err != nil {
@@ -1107,7 +1115,7 @@ func decompressPixelFrameContext(ctx context.Context, compression compress.Compr
 // here has already undone. So it is held to the native frame's length, and
 // then given the corrections native data gets. A single-bit frame is packed
 // by itself from bit 0, and is a whole number of bytes, rounded up.
-func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
+func inflatePixelFrame(ctx context.Context, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	one := *info
 	one.NumberOfFrames = 1
 	pixels := info.Rows * info.Columns
@@ -1117,7 +1125,7 @@ func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
 		// Two luminance samples and one chroma pair for every two pixels.
 		size = pixels * 2
 	}
-	frame, err := compress.InflateFrame(fragment, size)
+	frame, err := compress.InflateFrameContext(ctx, fragment, size)
 	if err != nil {
 		return nil, err
 	}
@@ -1145,7 +1153,7 @@ func decodePixelFrame(ctx context.Context, compression compress.CompressionType,
 		if err := checkFrameHeader(decoder, fragment, info); err != nil {
 			return nil, err
 		}
-		return decoder.DecompressFrame(fragment, info.BitsAllocated, info.BitsStored, info.PixelRepresentation)
+		return decoder.DecompressFrameContext(ctx, fragment, info.BitsAllocated, info.BitsStored, info.PixelRepresentation)
 	}
 
 	// Everything else goes through the registry. JPEG-LS, JPEG Lossless and

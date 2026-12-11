@@ -2,6 +2,7 @@ package compress
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -27,6 +28,14 @@ import (
 // back into the signed sample. Without it, a sample of depth bits or more is
 // an error, as it would be for any lossless coder.
 func EncodeJPEGXLLossless(samples []byte, width, height, components, bitsAllocated, depth int,
+	signed bool) ([]byte, error) {
+	return EncodeJPEGXLLosslessContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed)
+}
+
+// EncodeJPEGXLLosslessContext is EncodeJPEGXLLossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// group of 256 by 256 samples (jpegxl.EncodeLosslessContext).
+func EncodeJPEGXLLosslessContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
 	signed bool) ([]byte, error) {
 	if bitsAllocated != 8 && bitsAllocated != 16 {
 		return nil, fmt.Errorf("jpegxl: Bits Allocated is %d; samples of 8 and 16 bits are encoded", bitsAllocated)
@@ -68,7 +77,7 @@ func EncodeJPEGXLLossless(samples []byte, width, height, components, bitsAllocat
 		coded[i] = uint16(v & mask)
 	}
 	var out bytes.Buffer
-	if err := jpegxl.EncodeLossless(&out, width, height, components, depth, coded); err != nil {
+	if err := jpegxl.EncodeLosslessContext(ctx, &out, width, height, components, depth, coded); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

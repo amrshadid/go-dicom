@@ -1,9 +1,12 @@
 package compress
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // JPEG Extended (1.2.840.10008.1.2.4.51) allows 8-bit and 12-bit sample
@@ -69,15 +72,25 @@ type sequentialDecoder struct {
 	restart       int
 	hMax, vMax    int
 	progressive   bool
+
+	// check is the context of the decode, looked at every unitsPerLook
+	// units of a scan.
+	check *ctxcheck.Check
 }
 
-// decodeSequentialJPEG decodes an 8- or 12-bit sequential DCT frame.
-func decodeSequentialJPEG(data []byte) (*losslessImage, error) {
+// unitsPerLook is how many MCUs, or blocks of a one-component scan, the
+// sequential decoder decodes between looks at its context: a few rows of a
+// large frame's MCUs.
+const unitsPerLook = 64
+
+// decodeSequentialJPEGContext decodes an 8- or 12-bit sequential DCT frame
+// under ctx.
+func decodeSequentialJPEGContext(ctx context.Context, data []byte) (*losslessImage, error) {
 	if len(data) < 4 || data[0] != 0xFF || data[1] != markerSOI {
 		return nil, errNotSequentialJPEG
 	}
 
-	d := &sequentialDecoder{}
+	d := &sequentialDecoder{check: ctxcheck.New(ctx)}
 	pos := 2
 
 	for pos+1 < len(data) {
@@ -363,6 +376,11 @@ func (d *sequentialDecoder) walk(r *bitReader, units int, step func(int) error) 
 		interval = units
 	}
 	for n := 0; n < units; n++ {
+		if n%unitsPerLook == 0 {
+			if err := d.check.Now(); err != nil {
+				return err
+			}
+		}
 		if n > 0 && n%interval == 0 {
 			r.reset()
 			for _, c := range d.components {
