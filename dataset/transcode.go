@@ -158,9 +158,9 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 // TranscodeContext is Transcode under ctx, which can stop it: once ctx is
 // done it returns ctx's error and no data set, and ds is untouched as it
 // always is. The decode looks at ctx as DecompressInPlaceContext does, and
-// the coding as PixelEncoder.EncodeInPlaceContext does: within milliseconds
-// for RLE, and between frames, or before the coding starts, for a codec
-// that does not take a context yet.
+// the coding as PixelEncoder.EncodeInPlaceContext does: within a line, a
+// code-block or a group of the frame being coded or decoded, whatever the
+// codec.
 func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, opts TranscodeOptions) (*Dataset, error) {
 	if ctx == nil {
 		ctx = context.Background()

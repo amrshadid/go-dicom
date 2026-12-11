@@ -2,6 +2,7 @@ package jpeg2000
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -83,7 +84,7 @@ func packHeaders(t testing.TB, cs []byte, ppm bool, chunk int) []byte {
 			continue
 		}
 		var spans []packetSpan
-		if _, err := c.readTilePacketsTraced(tile, data, nil, func(s packetSpan) { spans = append(spans, s) }); err != nil {
+		if _, err := c.readTilePacketsTraced(context.Background(), tile, data, nil, func(s packetSpan) { spans = append(spans, s) }); err != nil {
 			t.Fatal(err)
 		}
 		k, end := 0, 0

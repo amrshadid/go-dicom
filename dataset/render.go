@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -106,7 +107,17 @@ type RenderOptions struct {
 // managing. Samples of 64 bits and a Presentation LUT Shape other than
 // IDENTITY or INVERSE are refused.
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
-	r, err := ds.newRenderer(opts)
+	return ds.RenderFrameContext(context.Background(), frame, opts)
+}
+
+// RenderFrameContext is RenderFrame under ctx, which can stop it: once ctx
+// is done it returns an error that is ctx's to errors.Is, and no picture.
+// It is looked at as the pixel data is decoded, at the grain of each
+// codec (compress.ContextFrameDecompressor), before the range of an image
+// with no window is found over each frame, and before each band of rows is
+// drawn.
+func (ds *Dataset) RenderFrameContext(ctx context.Context, frame int, opts *RenderOptions) (image.Image, error) {
+	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -141,11 +152,23 @@ func (ds *Dataset) RenderFrames(opts *RenderOptions) ([]image.Image, error) {
 // image once per frame, and finds the range of an image with no window
 // once per frame, over all of them.
 func (ds *Dataset) RenderEachFrame(opts *RenderOptions, use func(frame int, img image.Image) error) error {
-	r, err := ds.newRenderer(opts)
+	return ds.RenderEachFrameContext(context.Background(), opts, use)
+}
+
+// RenderEachFrameContext is RenderEachFrame under ctx, which can stop it
+// as it stops RenderFrameContext, and before each frame: once ctx is done
+// it returns an error that is ctx's to errors.Is, and use is not called
+// again.
+func (ds *Dataset) RenderEachFrameContext(ctx context.Context, opts *RenderOptions,
+	use func(frame int, img image.Image) error) error {
+	r, err := ds.newRenderer(ctx, opts)
 	if err != nil {
 		return err
 	}
 	for f := 0; f < r.info.NumberOfFrames; f++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		img, err := r.frame(f)
 		if err != nil {
 			return err
@@ -199,7 +222,17 @@ type FrameReader interface {
 // compressed image is decoded twice.
 func (ds *Dataset) RenderFramesFrom(frames FrameReader, list []int, opts *RenderOptions,
 	use func(frame int, img image.Image) error) error {
-	r, err := ds.newRendererFrom(frames, opts)
+	return ds.RenderFramesFromContext(context.Background(), frames, list, opts, use)
+}
+
+// RenderFramesFromContext is RenderFramesFrom under ctx, which can stop it
+// as it stops RenderFrameContext, and before each frame of list is read:
+// once ctx is done it returns an error that is ctx's to errors.Is, and use
+// is not called again. A server rendering for a client gives the request's
+// context, so a client that goes away stops the decode.
+func (ds *Dataset) RenderFramesFromContext(ctx context.Context, frames FrameReader, list []int, opts *RenderOptions,
+	use func(frame int, img image.Image) error) error {
+	r, err := ds.newRendererFrom(ctx, frames, opts)
 	if err != nil {
 		return err
 	}
@@ -210,6 +243,9 @@ func (ds *Dataset) RenderFramesFrom(frames FrameReader, list []int, opts *Render
 		}
 	}
 	for _, f := range list {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		p, err := r.painterFor(f)
 		if err != nil {
 			return err
@@ -243,6 +279,9 @@ var renderBandBytes = 1 << 20
 
 // renderer holds what every frame of one image shares.
 type renderer struct {
+	// ctx is the context of the rendering, looked at before each band of
+	// rows is read or drawn and given to the decoders.
+	ctx   context.Context
 	ds    *Dataset
 	info  *PixelDataInfo
 	px    []byte // samples by pixel, little endian, decompressed
@@ -282,7 +321,7 @@ type renderer struct {
 	toColorSpace *icc.Transform
 }
 
-func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
+func (ds *Dataset) newRenderer(ctx context.Context, opts *RenderOptions) (*renderer, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
@@ -292,7 +331,7 @@ func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
 	default:
 		return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
 	}
-	px, err := ds.pixelBytesForDecoding(info)
+	px, err := ds.pixelBytesForDecodingContext(ctx, info)
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
 	}
@@ -302,11 +341,11 @@ func (ds *Dataset) newRenderer(opts *RenderOptions) (*renderer, error) {
 	if need := (bits + 7) / 8; len(px) < need {
 		return nil, fmt.Errorf("render: the pixel data holds %d bytes and the image needs %d", len(px), need)
 	}
-	return ds.setUpRenderer(&renderer{ds: ds, info: info, px: px, bandRows: info.Rows}, opts)
+	return ds.setUpRenderer(&renderer{ctx: ctx, ds: ds, info: info, px: px, bandRows: info.Rows}, opts)
 }
 
 // newRendererFrom is newRenderer for samples read from frames.
-func (ds *Dataset) newRendererFrom(frames FrameReader, opts *RenderOptions) (*renderer, error) {
+func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts *RenderOptions) (*renderer, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("render: %w", err)
@@ -328,7 +367,7 @@ func (ds *Dataset) newRendererFrom(frames FrameReader, opts *RenderOptions) (*re
 	if err != nil && encapsulated {
 		return nil, fmt.Errorf("render: %w", ds.undecodedSyntax())
 	}
-	r := &renderer{ds: ds, info: info, frames: frames, held: [3]int{-1, 0, 0},
+	r := &renderer{ctx: ctx, ds: ds, info: info, frames: frames, held: [3]int{-1, 0, 0},
 		encapsulated: encapsulated, compression: compression, bandRows: info.Rows}
 	// A band is a run of whole rows as the frame stores them, which is so
 	// when every sample of a pixel is beside the others and each pixel has
@@ -553,6 +592,9 @@ func (r *renderer) paintRows(f int, p painter, y0, y1 int, pix []byte) error {
 	}
 	base := f * r.info.Rows * columns
 	for y := y0; y < y1; {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 		first := y / r.bandRows * r.bandRows
 		end := min(first+r.bandRows, r.info.Rows)
 		if err := r.load(f, first, end); err != nil {
@@ -610,7 +652,7 @@ func (r *renderer) load(f, y0, y1 int) error {
 	if r.encapsulated {
 		// Decoded as pixelBytesForDecoding decodes each frame, and refused
 		// in its words.
-		decoded, err := decompressPixelFrame(r.compression, data, info)
+		decoded, err := decompressPixelFrameContext(r.ctx, r.compression, data, info)
 		if err != nil {
 			return fmt.Errorf("render: failed to decode %s frame %d: %w", r.compression, f, err)
 		}
@@ -779,6 +821,9 @@ func (r *renderer) outputRange() (low, high float64, err error) {
 	for f := 0; f < r.info.NumberOfFrames; f++ {
 		modality := r.modality(f)
 		for y := 0; y < r.info.Rows; y += r.bandRows {
+			if err := r.ctx.Err(); err != nil {
+				return 0, 0, err
+			}
 			end := min(y+r.bandRows, r.info.Rows)
 			if err := r.load(f, y, end); err != nil {
 				return 0, 0, err

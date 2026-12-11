@@ -278,7 +278,7 @@ func (v *vardct) decodeLF(d *frameDecoder, br *bitReader, g int) error {
 	if _, err := decodeModular(br, img, 1+g, streamOptions{}, &d.global, d.budget); err != nil {
 		return err
 	}
-	if err := undoTransforms(img); err != nil {
+	if err := undoTransforms(nil, img); err != nil {
 		return err
 	}
 	if len(img.channels) != 3 {
@@ -362,7 +362,7 @@ func (v *vardct) decodeACMetadata(d *frameDecoder, br *bitReader, g int) error {
 	if _, err := decodeModular(br, img, 1+2*v.fh.numLFGroups+g, streamOptions{}, &d.global, d.budget); err != nil {
 		return err
 	}
-	if err := undoTransforms(img); err != nil {
+	if err := undoTransforms(nil, img); err != nil {
 		return err
 	}
 	if len(img.channels) != 4 {
@@ -650,7 +650,7 @@ func (v *vardct) readQuantTables(d *frameDecoder, br *bitReader) error {
 			if _, err := decodeModular(br, img, 1+3*v.fh.numLFGroups+t, streamOptions{}, &d.global, d.budget); err != nil {
 				return err
 			}
-			if err := undoTransforms(img); err != nil {
+			if err := undoTransforms(nil, img); err != nil {
 				return err
 			}
 			if len(img.channels) != 3 {

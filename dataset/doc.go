@@ -533,6 +533,23 @@
 // Window Center and Width pair of a frame (PS3.3 C.11.2), for
 // RenderOptions.VOI to render with one.
 //
+// ### Decoding and rendering under a context
+//
+//	func (ds *Dataset) DecodeFrameContext(ctx context.Context, codestream []byte) ([]byte, error)
+//	func (ds *Dataset) DecodedPixelDataContext(ctx context.Context) ([]byte, error)
+//	func (ds *Dataset) RenderFrameContext(ctx context.Context, frame int, opts *RenderOptions) (image.Image, error)
+//	func (ds *Dataset) RenderEachFrameContext(ctx context.Context, opts *RenderOptions, use func(int, image.Image) error) error
+//	func (ds *Dataset) RenderFramesFromContext(ctx context.Context, frames FrameReader, list []int, opts *RenderOptions, use func(int, image.Image) error) error
+//
+// Each is its plain counterpart, which calls it with context.Background(),
+// stopped once ctx is done with an error that is ctx's to errors.Is. The
+// context goes to each frame's decoder (compress.ContextFrameDecompressor),
+// which looks at it inside the frame, and is looked at before each frame
+// and each band of rows drawn. PixelEncoder.EncodeInPlaceContext,
+// TranscodeContext and DecompressInPlaceContext give it to every coder and
+// decoder in the same way. A decoder a caller registered without a context
+// variant is looked at only between frames.
+//
 // ### ApplyWindowing
 //
 //	func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error)

@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -46,11 +47,11 @@ const jpeglsNearLosslessSyntax = compress.JPEGLSNearLossless
 // to errors.Is, as Transcode's is. At near 0 the coding is lossless and
 // allowed.
 func (ds *Dataset) CompressJPEGLSNearLosslessInPlace(near int) error {
-	return ds.compressJPEGLSNear(near, false)
+	return ds.compressJPEGLSNear(context.Background(), near, false)
 }
 
 // compressJPEGLSNear is CompressJPEGLSNearLosslessInPlace; allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGLSNear(ctx context.Context, near int, allowFurtherLoss bool) error {
 	if near < 0 || near > 255 {
 		return fmt.Errorf("compress: NEAR %d; it runs from 0 to 255", near)
 	}
@@ -75,7 +76,7 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 		if info, err := ds.GetPixelDataInfo(); err == nil {
 			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
 				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
+				if err := source.DecompressInPlaceContext(ctx); err != nil {
 					return fmt.Errorf("compress: %w", err)
 				}
 			}
@@ -133,7 +134,10 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 	frames := make([][]byte, info.NumberOfFrames)
 	compressed := 0
 	for f := range frames {
-		frames[f], err = compress.EncodeJPEGLSNearLossless(samples[f*frameLen:(f+1)*frameLen],
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		frames[f], err = compress.EncodeJPEGLSNearLosslessContext(ctx, samples[f*frameLen:(f+1)*frameLen],
 			info.Columns, info.Rows, info.SamplesPerPixel, depth, near)
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)

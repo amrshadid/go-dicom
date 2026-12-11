@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -37,7 +38,12 @@ import (
 // the SOP Instance UID are not touched. An image already in this syntax is
 // left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEGXLLosslessInPlace() error {
-	return ds.compressFramesInPlace(compress.JPEGXLLossless, "JPEG XL Lossless",
+	return ds.compressJPEGXLLossless(context.Background())
+}
+
+// compressJPEGXLLossless is CompressJPEGXLLosslessInPlace under ctx.
+func (ds *Dataset) compressJPEGXLLossless(ctx context.Context) error {
+	return ds.compressFramesInPlaceContext(ctx, compress.JPEGXLLossless, "JPEG XL Lossless",
 		func(info *PixelDataInfo, samples []byte) (frameCoder, error) {
 			if info.BitsAllocated != 8 && info.BitsAllocated != 16 {
 				return nil, fmt.Errorf("JPEG XL is written for 8 and 16 bits allocated, and the image is %d",
@@ -57,7 +63,7 @@ func (ds *Dataset) CompressJPEGXLLosslessInPlace() error {
 				depth = 9
 			}
 			return func(frame []byte) ([]byte, error) {
-				return compress.EncodeJPEGXLLossless(frame, info.Columns, info.Rows, info.SamplesPerPixel,
+				return compress.EncodeJPEGXLLosslessContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel,
 					info.BitsAllocated, depth, signed)
 			}, nil
 		})

@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -51,11 +52,11 @@ const jpegExtendedSyntax = compress.JPEGExtended
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
-	return ds.compressJPEGExtended(quality, false)
+	return ds.compressJPEGExtended(context.Background(), quality, false)
 }
 
 // compressJPEGExtended is CompressJPEGExtendedInPlace; allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -78,7 +79,7 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 		if info, err := ds.GetPixelDataInfo(); err == nil {
 			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
 				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
+				if err := source.DecompressInPlaceContext(ctx); err != nil {
 					return fmt.Errorf("compress: %w", err)
 				}
 			}
@@ -140,11 +141,14 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 	frames := make([][]byte, info.NumberOfFrames)
 	compressed := 0
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
 			frame = rgbToYBR(frame)
 		}
-		frames[f], err = compress.EncodeJPEGExtended(frame, info.Columns, info.Rows, info.SamplesPerPixel,
+		frames[f], err = compress.EncodeJPEGExtendedContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel,
 			precision, quality)
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)

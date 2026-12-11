@@ -770,7 +770,7 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 			window = &dataset.Window{Center: *q.WindowCenter, Width: *q.WindowWidth, Function: "LINEAR"}
 		}
 		draw = func(n int) (raster.Image, error) {
-			return renderAlone(source.attributes, source.frames, n, window, "", nil)
+			return renderAlone(r.Context(), source.attributes, source.frames, n, window, "", nil)
 		}
 	}
 

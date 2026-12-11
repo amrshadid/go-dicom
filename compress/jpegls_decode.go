@@ -1,8 +1,11 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // maxJPEGLSTrailingSlack is how many bytes past the end of the entropy-coded
@@ -55,8 +58,10 @@ type jpeglsScan struct {
 	pointTrans int
 }
 
-// decodeJPEGLS parses a JPEG-LS stream and decodes its scans.
-func decodeJPEGLS(data []byte) (*jpeglsImage, error) {
+// decodeJPEGLSContext parses a JPEG-LS stream and decodes its scans under
+// ctx, looked at before each line.
+func decodeJPEGLSContext(ctx context.Context, data []byte) (*jpeglsImage, error) {
+	check := ctxcheck.New(ctx)
 	if len(data) < 2 || data[0] != 0xFF || data[1] != markerSOI {
 		return nil, fmt.Errorf("%w: missing SOI", errNotJPEGLS)
 	}
@@ -151,7 +156,7 @@ func decodeJPEGLS(data []byte) (*jpeglsImage, error) {
 				return nil, err
 			}
 
-			consumed, err := decodeJPEGLSScan(img, scan, &scanParams, data[pos+segLen:], restartInterval)
+			consumed, err := decodeJPEGLSScan(check, img, scan, &scanParams, data[pos+segLen:], restartInterval)
 			if err != nil {
 				return nil, nameLegacyThresholds(err, params, scanParams, img.precision)
 			}
@@ -354,6 +359,9 @@ func parseJPEGLSScanHeader(body []byte, compIDs []byte) (*jpeglsScan, error) {
 
 // jpeglsDecoder holds the state one scan decodes with.
 type jpeglsDecoder struct {
+	// check is the context of the decode, looked at before each line.
+	check *ctxcheck.Check
+
 	img    *jpeglsImage
 	params *jpeglsParams
 	reader *jpeglsBitReader
@@ -405,10 +413,11 @@ type jpeglsDecoder struct {
 
 // decodeJPEGLSScan decodes one scan and reports the bytes it consumed.
 // restartInterval is Ri from the DRI segment in force, zero for none.
-func decodeJPEGLSScan(img *jpeglsImage, scan *jpeglsScan, params *jpeglsParams,
+func decodeJPEGLSScan(check *ctxcheck.Check, img *jpeglsImage, scan *jpeglsScan, params *jpeglsParams,
 	entropy []byte, restartInterval int) (int, error) {
 
 	d := &jpeglsDecoder{
+		check:           check,
 		img:             img,
 		params:          params,
 		reader:          &jpeglsBitReader{data: entropy},
@@ -436,7 +445,7 @@ func decodeJPEGLSScan(img *jpeglsImage, scan *jpeglsScan, params *jpeglsParams,
 		err = d.decodeSampleInterleaved(scan)
 	}
 	if err != nil {
-		if d.restartFailed {
+		if d.restartFailed || check.Err() != nil {
 			return 0, err
 		}
 		return 0, d.nameStrayRestart(err)
@@ -598,6 +607,9 @@ func (d *jpeglsDecoder) decodePlane(comp int) error {
 	plane := d.img.planes[comp]
 
 	for y := 0; y < height; y++ {
+		if err := d.check.Now(); err != nil {
+			return err
+		}
 		d.startLine(0)
 		if err := d.decodeRow(0, y); err != nil {
 			return err
@@ -632,6 +644,9 @@ func (d *jpeglsDecoder) decodeLineInterleaved(scan *jpeglsScan) error {
 	d.runIndexes = make([]int, len(scan.components))
 
 	for y := 0; y < height; y++ {
+		if err := d.check.Now(); err != nil {
+			return err
+		}
 		for i, comp := range scan.components {
 			d.runIndex = d.runIndexes[i]
 			d.startLine(i)
@@ -662,6 +677,9 @@ func (d *jpeglsDecoder) decodeSampleInterleaved(scan *jpeglsScan) error {
 	n := len(scan.components)
 
 	for y := 0; y < height; y++ {
+		if err := d.check.Now(); err != nil {
+			return err
+		}
 		for i := range scan.components {
 			d.startLine(i)
 		}
