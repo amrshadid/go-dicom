@@ -238,10 +238,10 @@ func (s *SCP) decideAdmission(ctx context.Context, transport *Transport, rq *Ass
 	if r := s.admit(ctx, transport, req); r != nil {
 		return r
 	}
-	if policy := s.config.Access; policy != nil && policy.grantFor(req) == nil {
+	if policy := s.config.Access; policy != nil && policy.grantFor(req, false) == nil {
 		r, why := policy.refusalFor(req)
-		s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: %s (SCPConfig.Access); %s",
-			req.CallingAE, req.CalledAE, req.RemoteAddr, why, r)
+		s.refusing(transport, LogLevelInfo, "refusing %s: %s (SCPConfig.Access); %s", describeCaller(req), why, r)
+		transport.emitAccess(&AccessDecision{Stage: AccessStageAssociation, Reason: why, Rejection: r}, nil)
 		return r
 	}
 	// AcceptAnyCalledAE hands the called title to Admit, and only to Admit:

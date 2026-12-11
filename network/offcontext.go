@@ -84,6 +84,9 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 		if sopClass == "" {
 			sopClass = pc.AbstractSyntax
 		}
+		assoc.transport.emitAccess(&AccessDecision{Stage: AccessStageRequest, AbstractSyntax: pc.AbstractSyntax,
+			Command: commandField, Status: status, Reason: "the policy does not grant it this request"},
+			assoc.verifiedIdentity())
 	default:
 		return false, true
 	}
@@ -117,6 +120,19 @@ func (a *Association) permitted(abstractSyntax string, commandField uint16, cmdD
 	}
 	actionType, _ := getUSValue(cmdDS, tagActionTypeID)
 	return grant.permits(abstractSyntax, commandField, actionType, storageOnly)
+}
+
+// mayMoveTo reports whether the access policy, when there is one, lets the
+// caller send a C-MOVE's instances to dest (AccessRule.MoveDestinations).
+func (a *Association) mayMoveTo(dest string) bool {
+	a.mu.RLock()
+	grant := a.grant
+	a.mu.RUnlock()
+	if grant == nil {
+		return true
+	}
+	calling, _ := cleanAETitle(a.CallingAE())
+	return grant.mayMoveTo(dest, calling)
 }
 
 // offContextResponse is the response with status to a request of

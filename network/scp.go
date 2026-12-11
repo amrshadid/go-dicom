@@ -34,6 +34,10 @@ type SCP struct {
 	titles     map[string]bool
 	titleOrder []string
 
+	// accessCounts are the associations each caller holds, for the limits
+	// of SCPConfig.Access.
+	accessCounts accessCounts
+
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
 	assocSlots chan struct{}
@@ -98,6 +102,9 @@ func NewSCP(config SCPConfig) *SCP {
 	// they are is logged, so that a refused caller can be traced to them.
 	if err := config.Access.Check(); err != nil {
 		scp.log().Error("the access policy has parts that grant nothing: %v", err)
+	}
+	if err := config.Access.checkAgainst(&scp.config, scp.titles); err != nil {
+		scp.log().Error("the access policy has rules this SCP can never match: %v", err)
 	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
 	// library rather than refusing every association.
@@ -581,11 +588,15 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	}
 	// What the access policy grants this caller, which narrows the classes
 	// again and is kept for the second check, request by request.
-	grant, getOnly, supportedAS, rejection := s.grantAccess(transport, rq, identity, supportedAS, storageOnly)
+	access, rejection := s.grantAccess(transport, rq, identity, supportedAS, storageOnly)
 	if rejection != nil {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
 	}
+	// The association's place in the policy's limits is held until the
+	// connection ends.
+	defer access.release()
+	supportedAS = access.supported
 
 	// The most operations this association may run at once, which the
 	// A-ASSOCIATE-AC's window is lowered to.
@@ -598,8 +609,8 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
 	assoc.storageOnly = storageOnly
-	assoc.grant = grant
-	assoc.getOnly = getOnly
+	assoc.grant = access.grant
+	assoc.getOnly = access.getOnly
 	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
 	assoc.userIdentity = identity
 	assoc.userIdentityAnswer = identityResponse(rq, identity)
@@ -1077,6 +1088,21 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	moveDest := ""
 	if elem, ok := cmdDS.Get(tagMoveDestination); ok {
 		moveDest = extractStringValue(elem)
+	}
+
+	// A destination the access policy does not let this caller send to is
+	// answered as one the SCP does not know, Move Destination Unknown (PS3.4
+	// Table C.4-2), before anything is matched: the caller cannot tell the
+	// two apart, so the destinations are not revealed, and a caller allowed
+	// to query cannot send a study to an AE of its choosing.
+	if !assoc.mayMoveTo(moveDest) {
+		s.log().Warn("refusing a C-MOVE from %q to %q: the access policy does not let it send there",
+			assoc.CallingAE(), moveDest)
+		assoc.transport.emitAccess(&AccessDecision{Stage: AccessStageMoveDestination, AbstractSyntax: sopClassUID,
+			Command: CommandCMoveRQ, Status: StatusMoveDestUnknown, MoveDestination: moveDest,
+			Reason: "the policy does not let it move to this destination"}, assoc.verifiedIdentity())
+		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusMoveDestUnknown, 0, 0, 0)
+		return
 	}
 
 	req := &CMoveRequest{

@@ -1,8 +1,11 @@
 package network
 
 import (
+	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
@@ -223,6 +226,12 @@ type AccessRule struct {
 	// not compared.
 	Description string `json:"description,omitempty"`
 
+	// CalledAE are the AE titles of this SCP the rule applies to: a caller
+	// that called another of them (SCPConfig.AETitles) is not matched by
+	// it, so that each title can have callers and services of its own.
+	// Compared as CallingAE is. Empty applies to every title.
+	CalledAE []string `json:"calledAE,omitempty"`
+
 	// CallingAE are the calling AE titles the rule matches, compared without
 	// their insignificant spaces and with their case (PS3.5 6.2). Empty
 	// matches every title.
@@ -232,10 +241,59 @@ type AccessRule struct {
 	// every address.
 	Address []AddressRange `json:"address,omitempty"`
 
+	// CertificateSubject and CertificateDNSName bind the rule to the TLS
+	// client certificate the handshake verified (AssociationRequest.
+	// VerifiedChains, never a certificate presented and not verified): the
+	// subject of the leaf as crypto/x509 prints it, in the RFC 4514 form
+	// "CN=prisma1.hospital,O=Hospital", compared exactly; and a DNS name of
+	// its subject alternative names, compared without case. Either set, a
+	// caller without a verified certificate is not matched. Unlike a title
+	// or an address, this is proof of who is calling (PS3.15 B.9 to B.13).
+	CertificateSubject []string `json:"certificateSubject,omitempty"`
+	CertificateDNSName []string `json:"certificateDNSName,omitempty"`
+
+	// Identity, IdentityTypes and IdentityClaims bind the rule to the user
+	// SCPConfig.VerifyIdentity verified from the User Identity negotiation
+	// (PS3.7 D.3.3.7): its subject is one of Identity, its type one of
+	// IdentityTypes (PS3.7 Table D.3-14, 1 to 5), and each claim of
+	// IdentityClaims is among its claims with that value, as a string or as
+	// one string of a list. With no IdentityTypes a user name alone (type 1)
+	// does not match: PS3.15 B.4 lets an SCP take it unverified, so it is
+	// accepted only when listed. Any of them set, a caller whose identity
+	// was not verified is not matched.
+	Identity       []string          `json:"identity,omitempty"`
+	IdentityTypes  []int             `json:"identityTypes,omitempty"`
+	IdentityClaims map[string]string `json:"identityClaims,omitempty"`
+
 	// Services are what the matched callers may use: AccessService names,
 	// or SOP class UIDs. A name the package does not define grants nothing,
 	// and AccessPolicy.Check reports it.
 	Services []AccessService `json:"services"`
+
+	// MoveDestinations are the AE titles a rule that grants C-MOVE lets its
+	// callers move to, "*" being every destination the SCP can reach. Empty
+	// is the caller's own calling AE title only, or, for a rule granting
+	// AccessAll, every destination. A destination no matched rule allows is
+	// answered Move Destination Unknown (A801H, PS3.4 Table C.4-2), as one
+	// the SCP does not know, so the destinations are not revealed.
+	MoveDestinations []string `json:"moveDestinations,omitempty"`
+
+	// MaxAssociations, above zero, is the most associations the callers the
+	// rule matches may hold at once, all of them together. A caller matching
+	// a rule at its limit is refused rejected-transient, local limit
+	// exceeded (PS3.8 Table 9-21), whichever other rules it matches.
+	MaxAssociations int `json:"maxAssociations,omitempty"`
+}
+
+// AccessLimits bound the associations of each caller, beside
+// SCPConfig.MaxAssociations, so that one caller cannot take every slot. Zero
+// is no limit. A caller over one is refused rejected-transient,
+// service-provider (presentation), local-limit-exceeded (PS3.8 Table 9-21).
+type AccessLimits struct {
+	// PerCallingAE is the most associations one calling AE title may hold.
+	PerCallingAE int `json:"perCallingAE,omitempty"`
+	// PerAddress is the most associations one IP address may hold.
+	PerAddress int `json:"perAddress,omitempty"`
 }
 
 // AccessPolicy says who may associate with an SCP and which services each
@@ -257,6 +315,9 @@ type AccessRule struct {
 type AccessPolicy struct {
 	// Rules are the grants, in no particular order.
 	Rules []AccessRule `json:"rules"`
+
+	// Limits bound the associations of each caller.
+	Limits AccessLimits `json:"limits,omitzero"`
 }
 
 // Check reports what in the policy can never match or grant, all of it in
@@ -286,6 +347,11 @@ func (p *AccessPolicy) Check() error {
 					where, s, serviceNames()))
 			}
 		}
+		for _, title := range rule.CalledAE {
+			if _, ok := cleanAETitle(title); !ok {
+				problems = append(problems, fmt.Errorf("%s: called AE title %q is not an AE title (PS3.5 6.2)", where, title))
+			}
+		}
 		for _, title := range rule.CallingAE {
 			if _, ok := cleanAETitle(title); !ok {
 				problems = append(problems, fmt.Errorf("%s: calling AE title %q is not an AE title (PS3.5 6.2)", where, title))
@@ -296,8 +362,87 @@ func (p *AccessPolicy) Check() error {
 				problems = append(problems, fmt.Errorf("%s: an address range is empty", where))
 			}
 		}
+		for _, t := range rule.IdentityTypes {
+			if t < int(UserIdentityUsername) || t > int(UserIdentityJWT) {
+				problems = append(problems, fmt.Errorf("%s: identity type %d is not one of PS3.7 Table D.3-14 (1 to 5)", where, t))
+			}
+		}
+		for _, dest := range rule.MoveDestinations {
+			if _, ok := cleanAETitle(dest); !ok && dest != "*" {
+				problems = append(problems, fmt.Errorf("%s: move destination %q is neither an AE title (PS3.5 6.2) nor *", where, dest))
+			}
+		}
+		if len(rule.MoveDestinations) > 0 && !rule.grantsMove() {
+			problems = append(problems, fmt.Errorf("%s names move destinations and grants no C-MOVE", where))
+		}
+		if rule.MaxAssociations < 0 {
+			problems = append(problems, fmt.Errorf("%s: maxAssociations %d is below zero", where, rule.MaxAssociations))
+		}
+	}
+	if p.Limits.PerCallingAE < 0 || p.Limits.PerAddress < 0 {
+		problems = append(problems, errors.New("a limit is below zero"))
 	}
 	return errors.Join(problems...)
+}
+
+// checkAgainst reports the rules an SCP so configured can never match: one
+// scoped to a called title the SCP does not answer to, and one asking for a
+// verified identity with no SCPConfig.VerifyIdentity to verify it. A rule
+// asking for a client certificate is not checked: the listener given to
+// Serve may do TLS itself.
+func (p *AccessPolicy) checkAgainst(config *SCPConfig, titles map[string]bool) error {
+	if p == nil {
+		return nil
+	}
+	var problems []error
+	for i := range p.Rules {
+		rule := &p.Rules[i]
+		where := p.ruleNames([]int{i})[0]
+		if !config.AcceptAnyCalledAE {
+			for _, t := range rule.CalledAE {
+				if cleaned, ok := cleanAETitle(t); ok && !titles[cleaned] {
+					problems = append(problems, fmt.Errorf("%s: this SCP does not answer to %q", where, cleaned))
+				}
+			}
+		}
+		if rule.asksIdentity() && config.VerifyIdentity == nil {
+			problems = append(problems, fmt.Errorf("%s asks for a verified identity and SCPConfig.VerifyIdentity is not set", where))
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// grantsMove reports whether the rule grants a C-MOVE class.
+func (r *AccessRule) grantsMove() bool {
+	for _, s := range r.Services {
+		if s == AccessAll || s == AccessMove || queryClasses()[string(s)] == AccessMove {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadAccessPolicy reads a policy written in JSON, as AccessPolicy's field
+// tags name it: {"rules": [{"callingAE": ["CT1"], "services": ["storage"]}]}.
+// A field it does not know is an error, not ignored, so a misnamed
+// "callingTitle" cannot leave a rule matching every caller; so is anything
+// after the policy. Field names are matched without case, as encoding/json
+// matches them. The policy read is then checked (AccessPolicy.Check),
+// and any part that grants nothing is an error too.
+func ReadAccessPolicy(r io.Reader) (*AccessPolicy, error) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	var p AccessPolicy
+	if err := dec.Decode(&p); err != nil {
+		return nil, fmt.Errorf("network: reading the access policy: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("network: reading the access policy: more follows the policy")
+	}
+	if err := p.Check(); err != nil {
+		return nil, fmt.Errorf("network: the access policy: %w", err)
+	}
+	return &p, nil
 }
 
 // knownService reports whether s is a named service or reads as a UID.
@@ -321,20 +466,123 @@ func serviceNames() string {
 	return strings.Join(names, ", ")
 }
 
-// matches reports whether the rule matches the caller.
-func (r *AccessRule) matches(req *AssociationRequest) bool {
+// matches reports whether the rule matches the caller. final is false
+// before the caller's identity is verified: a rule that asks for one is then
+// taken to match a caller that sent a User Identity item of a type it
+// allows, and the identity itself is compared once verified.
+func (r *AccessRule) matches(req *AssociationRequest, final bool) bool {
+	if !r.appliesTo(req.CalledAE) {
+		return false
+	}
 	if len(r.CallingAE) > 0 && !r.namesTitle(req.CallingAE) {
 		return false
 	}
-	return len(r.Address) == 0 || r.addressMatches(req.RemoteAddr)
+	if len(r.Address) > 0 && !r.addressMatches(req.RemoteAddr) {
+		return false
+	}
+	return r.certificateMatches(req.VerifiedChains) && r.identityMatches(req, final)
 }
 
-// namesTitle reports whether the rule names a calling AE title, compared as
-// PS3.5 6.2 has it: without the insignificant spaces, with the case.
-func (r *AccessRule) namesTitle(title string) bool {
-	for _, t := range r.CallingAE {
+// appliesTo reports whether the rule applies to a call to the called title.
+func (r *AccessRule) appliesTo(called string) bool {
+	return len(r.CalledAE) == 0 || titleIn(r.CalledAE, called)
+}
+
+// namesTitle reports whether the rule names a calling AE title.
+func (r *AccessRule) namesTitle(title string) bool { return titleIn(r.CallingAE, title) }
+
+// titleIn reports whether a list holds an AE title, compared as PS3.5 6.2
+// has it: without the insignificant spaces, with the case.
+func titleIn(list []string, title string) bool {
+	for _, t := range list {
 		if cleaned, ok := cleanAETitle(t); ok && cleaned == title {
 			return true
+		}
+	}
+	return false
+}
+
+// certificateMatches reports whether the leaf of a verified chain has a
+// subject or a DNS name the rule asks for, or the rule asks for none.
+func (r *AccessRule) certificateMatches(chains [][]*x509.Certificate) bool {
+	if len(r.CertificateSubject) == 0 && len(r.CertificateDNSName) == 0 {
+		return true
+	}
+	leaf := verifiedLeaf(chains)
+	if leaf == nil {
+		return false
+	}
+	if len(r.CertificateSubject) > 0 && !slices.Contains(r.CertificateSubject, leaf.Subject.String()) {
+		return false
+	}
+	if len(r.CertificateDNSName) > 0 && !slices.ContainsFunc(leaf.DNSNames, func(name string) bool {
+		return slices.ContainsFunc(r.CertificateDNSName, func(want string) bool { return strings.EqualFold(want, name) })
+	}) {
+		return false
+	}
+	return true
+}
+
+// verifiedLeaf is the caller's certificate as the handshake verified it, nil
+// without one.
+func verifiedLeaf(chains [][]*x509.Certificate) *x509.Certificate {
+	if len(chains) == 0 || len(chains[0]) == 0 {
+		return nil
+	}
+	return chains[0][0]
+}
+
+// asksIdentity reports whether the rule asks for a verified identity.
+func (r *AccessRule) asksIdentity() bool {
+	return len(r.Identity) > 0 || len(r.IdentityTypes) > 0 || len(r.IdentityClaims) > 0
+}
+
+// identityTypeAllowed reports whether the rule takes an identity of a type:
+// one it lists, or with none listed any type but a user name alone.
+func (r *AccessRule) identityTypeAllowed(t UserIdentityType) bool {
+	if len(r.IdentityTypes) == 0 {
+		return t != UserIdentityUsername
+	}
+	return slices.Contains(r.IdentityTypes, int(t))
+}
+
+// identityMatches reports whether the caller's identity is one the rule
+// asks for, or the rule asks for none. Before verification (final false)
+// only the type of the item the caller sent is compared.
+func (r *AccessRule) identityMatches(req *AssociationRequest, final bool) bool {
+	if !r.asksIdentity() {
+		return true
+	}
+	if !final && req.Identity == nil {
+		return req.UserIdentity != nil && r.identityTypeAllowed(req.UserIdentity.Type)
+	}
+	id := req.Identity
+	if id == nil || !r.identityTypeAllowed(id.Type) {
+		return false
+	}
+	if len(r.Identity) > 0 && !slices.Contains(r.Identity, id.Subject) {
+		return false
+	}
+	for claim, want := range r.IdentityClaims {
+		if !claimHolds(id.Claims[claim], want) {
+			return false
+		}
+	}
+	return true
+}
+
+// claimHolds reports whether a claim's value is want, or a list holding it.
+func claimHolds(value any, want string) bool {
+	switch v := value.(type) {
+	case string:
+		return v == want
+	case []string:
+		return slices.Contains(v, want)
+	case []any:
+		for _, e := range v {
+			if s, ok := e.(string); ok && s == want {
+				return true
+			}
 		}
 	}
 	return false
@@ -354,20 +602,31 @@ type accessGrant struct {
 	all      bool
 	services map[AccessService]bool
 	classes  map[string]bool
+
+	// Where a C-MOVE may send: anywhere, the caller's own title, or the
+	// titles listed.
+	anyDestination bool
+	ownDestination bool
+	destinations   map[string]bool
+
+	// rules are the indexes of the rules matched, for the limits and the
+	// events.
+	rules []int
 }
 
 // grantFor is what the policy grants the caller, or nil when no rule
-// matches it.
-func (p *AccessPolicy) grantFor(req *AssociationRequest) *accessGrant {
+// matches it. final is as AccessRule.matches has it.
+func (p *AccessPolicy) grantFor(req *AssociationRequest, final bool) *accessGrant {
 	var g *accessGrant
 	for i := range p.Rules {
 		rule := &p.Rules[i]
-		if !rule.matches(req) {
+		if !rule.matches(req, final) {
 			continue
 		}
 		if g == nil {
-			g = &accessGrant{services: map[AccessService]bool{}, classes: map[string]bool{}}
+			g = &accessGrant{services: map[AccessService]bool{}, classes: map[string]bool{}, destinations: map[string]bool{}}
 		}
+		g.rules = append(g.rules, i)
 		for _, s := range rule.Services {
 			switch {
 			case s == AccessAll:
@@ -378,8 +637,44 @@ func (p *AccessPolicy) grantFor(req *AssociationRequest) *accessGrant {
 				g.classes[string(s)] = true
 			}
 		}
+		if !rule.grantsMove() {
+			continue
+		}
+		switch {
+		case len(rule.MoveDestinations) == 0 && slices.Contains(rule.Services, AccessAll):
+			g.anyDestination = true
+		case len(rule.MoveDestinations) == 0:
+			g.ownDestination = true
+		}
+		for _, dest := range rule.MoveDestinations {
+			if dest == "*" {
+				g.anyDestination = true
+			} else if cleaned, ok := cleanAETitle(dest); ok {
+				g.destinations[cleaned] = true
+			}
+		}
 	}
 	return g
+}
+
+// mayMoveTo reports whether a caller with this grant may send a C-MOVE's
+// instances to dest. calling is the caller's own title.
+func (g *accessGrant) mayMoveTo(dest, calling string) bool {
+	dest = strings.Trim(dest, " ")
+	return g.anyDestination || g.destinations[dest] || (g.ownDestination && dest == calling)
+}
+
+// ruleNames names the rules of a grant for a log line or an event: each by
+// its description, or by its number.
+func (p *AccessPolicy) ruleNames(indexes []int) []string {
+	names := make([]string, len(indexes))
+	for i, n := range indexes {
+		names[i] = fmt.Sprintf("rule %d", n+1)
+		if d := p.Rules[n].Description; d != "" {
+			names[i] = d
+		}
+	}
+	return names
 }
 
 // Refusal is how an SCP with this policy answers a caller before anything
@@ -395,8 +690,15 @@ func (p *AccessPolicy) grantFor(req *AssociationRequest) *accessGrant {
 // reason for an address. The address comes first, so a caller from a place
 // no rule admits learns nothing about which titles are known, and a title
 // some rule names is never called unrecognized.
+//
+// Only the rules that apply to the title called (AccessRule.CalledAE) are
+// compared. A rule asking for a verified identity is taken to match a caller
+// that sent a User Identity item of a type it allows when req.Identity is
+// nil, as before verification; the SCP compares the identity once it is
+// verified, and refuses no-reason-given a caller whose identity no rule
+// takes.
 func (p *AccessPolicy) Refusal(req *AssociationRequest) (*AssociationRejection, string) {
-	if p.grantFor(req) != nil {
+	if p.grantFor(req, false) != nil {
 		return nil, ""
 	}
 	return p.refusalFor(req)
@@ -409,6 +711,9 @@ func (p *AccessPolicy) refusalFor(req *AssociationRequest) (*AssociationRejectio
 	named := false
 	for i := range p.Rules {
 		rule := &p.Rules[i]
+		if !rule.appliesTo(req.CalledAE) {
+			continue
+		}
 		if rule.namesTitle(req.CallingAE) {
 			named = true
 		}
@@ -515,31 +820,61 @@ func refusedStatus(command uint16) uint16 {
 // never let through.
 var testHookGrant func(*accessGrant) *accessGrant
 
-// grantAccess applies SCPConfig.Access to a caller that has been admitted:
-// it returns what the policy grants it, the storage classes it may only be
-// sent for a C-GET, and the abstract syntaxes it may negotiate, or the
-// refusal to send. Without a policy it changes nothing.
+// accessAdmission is what SCPConfig.Access lets an admitted caller do on its
+// association.
+type accessAdmission struct {
+	// grant is what the policy grants it, nil without a policy.
+	grant *accessGrant
+	// getOnly are the storage classes it may only be sent for a C-GET.
+	getOnly map[string]bool
+	// supported are the abstract syntaxes it may negotiate.
+	supported map[string]bool
+	// release gives back the association's place in the limits; it is
+	// never nil.
+	release func()
+}
+
+// grantAccess applies SCPConfig.Access to a caller that has been admitted
+// and whose identity has been verified: it returns what the caller may do,
+// or the refusal to send. Without a policy it changes nothing.
 //
-// A caller left with no proposed context it may use is refused whole,
-// rejected-permanent, service-user, no-reason-given (PS3.8 Table 9-21): it
-// learns at association time, before it builds anything, and learns no more
-// than a caller no rule matches. The table has no reason for a service, and
-// calling-AE-title-not-recognized would be untrue of a title a rule names.
+// The rules are matched again, the identity a rule asks for now compared
+// with the one verified; a caller no rule takes is refused no-reason-given.
+// A caller over a limit (AccessPolicy.Limits, AccessRule.MaxAssociations) is
+// refused rejected-transient, service-provider (presentation),
+// local-limit-exceeded (PS3.8 Table 9-21), as SCPConfig.MaxAssociations
+// refuses. A caller left with no proposed context it may use is refused
+// whole, rejected-permanent, service-user, no-reason-given (PS3.8 Table
+// 9-21): it learns at association time, before it builds anything, and
+// learns no more than a caller no rule matches. The table has no reason for
+// a service, and calling-AE-title-not-recognized would be untrue of a title
+// a rule names.
 func (s *SCP) grantAccess(transport *Transport, rq *AssociateRQ, identity *VerifiedIdentity,
-	supported, storageOnly map[string]bool) (*accessGrant, map[string]bool, map[string]bool, *AssociationRejection) {
+	supported, storageOnly map[string]bool) (*accessAdmission, *AssociationRejection) {
 
 	policy := s.config.Access
 	if policy == nil {
-		return nil, nil, supported, nil
+		return &accessAdmission{supported: supported, release: func() {}}, nil
 	}
 	req := cleanedRequest(transport, rq)
 	req.Identity = identity
-	grant := policy.grantFor(req)
+	refuse := func(r *AssociationRejection, rules []string, why string) (*accessAdmission, *AssociationRejection) {
+		s.refusing(transport, LogLevelInfo, "refusing %s: %s (SCPConfig.Access); %s", describeCaller(req), why, r)
+		transport.emitAccess(&AccessDecision{Stage: AccessStageAssociation, Reason: why, Rules: rules, Rejection: r}, identity)
+		return nil, r
+	}
+	noReason := &AssociationRejection{RJResultRejectedPermanent, RJSourceServiceUser, RJReasonUserNoReason}
+	grant := policy.grantFor(req, true)
 	if grant == nil {
-		r, why := policy.refusalFor(req)
-		s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: %s (SCPConfig.Access); %s",
-			req.CallingAE, req.CalledAE, req.RemoteAddr, why, r)
-		return nil, nil, nil, r
+		// Admitted before verification, so some rule took the caller then:
+		// its verified identity is what no rule takes now.
+		return refuse(noReason, nil, "no rule takes its verified identity")
+	}
+	rules := policy.ruleNames(grant.rules)
+	release, over := s.accessCounts.acquire(policy, req, grant)
+	if over != "" {
+		return refuse(&AssociationRejection{RJResultRejectedTransient, RJSourceServiceProviderPresentation,
+			RJReasonLocalLimitExceeded}, rules, over)
 	}
 
 	scpRoleProposed := map[string]bool{}
@@ -569,20 +904,44 @@ func (s *SCP) grantAccess(transport *Transport, rq *AssociateRQ, identity *Verif
 	}
 
 	usable := false
+	var refused []string
 	for _, pc := range rq.PresentationContexts {
-		if narrowed[pc.AbstractSyntax] {
+		switch {
+		case narrowed[pc.AbstractSyntax]:
 			usable = true
-			break
+		case supported[pc.AbstractSyntax] && !slices.Contains(refused, pc.AbstractSyntax):
+			refused = append(refused, pc.AbstractSyntax)
 		}
 	}
 	if !usable {
-		r := &AssociationRejection{RJResultRejectedPermanent, RJSourceServiceUser, RJReasonUserNoReason}
-		s.refusing(transport, LogLevelInfo, "refusing %q calling %q from %s: the access policy grants it "+
-			"none of the services it proposed; %s", req.CallingAE, req.CalledAE, req.RemoteAddr, r)
-		return nil, nil, nil, r
+		release()
+		return refuse(noReason, rules, "the policy grants it none of the services it proposed")
 	}
+	if len(refused) > 0 {
+		s.log().Info("access policy: %s may not use %d proposed abstract syntax(es), rejected as not supported: %s",
+			describeCaller(req), len(refused), strings.Join(refused, ", "))
+	}
+	for _, syntax := range refused {
+		transport.emitAccess(&AccessDecision{Stage: AccessStageContext, AbstractSyntax: syntax, Rules: rules,
+			Reason: "the policy does not grant it this abstract syntax"}, identity)
+	}
+	transport.emitAccess(&AccessDecision{Stage: AccessStageAssociation, Granted: true, Rules: rules,
+		Reason: "admitted by " + strings.Join(rules, ", ")}, identity)
 	if testHookGrant != nil {
 		grant = testHookGrant(grant)
 	}
-	return grant, getOnly, narrowed, nil
+	return &accessAdmission{grant: grant, getOnly: getOnly, supported: narrowed, release: release}, nil
+}
+
+// describeCaller names a caller for a log line: its titles and address, and
+// the certificate and user it proved, when it proved either.
+func describeCaller(req *AssociationRequest) string {
+	out := fmt.Sprintf("%q calling %q from %s", req.CallingAE, req.CalledAE, req.RemoteAddr)
+	if leaf := verifiedLeaf(req.VerifiedChains); leaf != nil {
+		out += fmt.Sprintf(" with certificate %q", leaf.Subject.String())
+	}
+	if req.Identity != nil {
+		out += fmt.Sprintf(" as user %q", req.Identity.Subject)
+	}
+	return out
 }
