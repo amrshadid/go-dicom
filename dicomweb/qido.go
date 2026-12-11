@@ -114,7 +114,8 @@ func (c *Client) searchResponse(ctx context.Context, q Query, segments ...string
 	}
 	u.RawQuery = query
 
-	// No match is 204 with no body (PS3.18 10.6.3).
+	// No match is 200 with an empty list (PS3.18 10.6.3 after CP-2473); a
+	// server written before it answers 204 with no body, which means the same.
 	return c.do(ctx, http.MethodGet, u, c.metadataAccept(), "", nil, http.StatusOK, http.StatusNoContent,
 		http.StatusPartialContent)
 }
