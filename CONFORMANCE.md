@@ -418,6 +418,8 @@ are using that package.
 | High-Throughput JPEG 2000 (`.201`, `.202`, `.203`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG XL (`.110`, `.111`, `.112`) | read/write | **yes**, in pure Go, frames in Modular (lossless) and VarDCT (lossy) mode, recompressed JPEG; `.110` encoded |
+| MPEG-2 video (`.100` to `.101.1`) | read/write | **yes**, in pure Go, every frame (§8.6) |
+| MPEG-4 AVC/H.264 video (`.102` to `.106.1`), HEVC/H.265 video (`.107`, `.108`) | read/write | intra frames, in pure Go; a frame predicted from other frames is told and refused, never decoded wrongly (§8.6) |
 
 Values in a big endian file are normalized to little endian while parsing and
 converted back on write, so byte order does not reach code above the reader.
@@ -1543,8 +1545,11 @@ how decoded samples are shaped and coloured, and the one tolerance.
   §3.2 but JPEG 2000 Part 2 and JPEG XL decode here, so an instance stored
   under any of the others can be transcoded onto whichever context a peer
   accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
-  as they are, and refused for decoding with `ErrUndecodedSyntax`; JPIP carries
-  no pixel data. Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
+  as they are. Decoding a video, as a transcode onto an uncompressed context
+  does, works for MPEG-2 and for an H.264 or HEVC video whose frames are all
+  intra coded; one with a frame predicted from other frames is refused with
+  `ErrUndecodedSyntax` and `video.ErrInterFrame` (§8.6). JPIP carries no
+  pixel data. Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
   read and written: each frame's native bytes deflated by themselves (RFC
   1951), inflated to no more than one byte past the frame's size so that a
   small fragment cannot stand for gigabytes. JPEG Baseline is written at full
@@ -1931,11 +1936,83 @@ overflow is `ErrPixelSizeOverflow`. Checked against the decoders on nine
 pydicom files.
 
 The frames of a video (MPEG-2, MPEG-4 AVC/H.264, HEVC/H.265) are one
-bitstream and are not read one by one: `FrameReader` and `FrameRanges`
-refuse them with an error matching `filereader.ErrVideoFrames` and
-`dataset.ErrUndecodedSyntax`, and DICOMweb answers 406 for their frames,
-rendered frames and Pixel Data bulk data, where it answered 500. The stream
-is not offered whole as bulk data (`video/mp4`, `video/mpeg`).
+bitstream and are not read one by one from the file: `FrameReader` and
+`FrameRanges` refuse them with an error matching `filereader.ErrVideoFrames`
+and `dataset.ErrUndecodedSyntax`. They are decoded from the stream instead,
+in pure Go, by `dataset.DecodeVideo` and `dataset.VideoFrames`, which
+`DecodedPixelData`, `DecompressInPlace`, rendering, DICOMweb and
+`convert --frame` use, to RGB for YBR_PARTIAL_420 (the data set says RGB
+once decoded) or to the luma for MONOCHROME2:
+
+- MPEG-2 (`.100` to `.101.1`), and the MPEG-1 video it includes: every
+  frame, I, P and B, frame and field pictures, every prediction mode, in
+  4:2:0, 4:2:2 and 4:4:4. The scalable extensions (ISO/IEC 13818-2 7.7 to
+  7.11), which no profile DICOM names uses, are refused.
+- H.264 (`.102` to `.106.1`): the intra frames, IDR and I pictures, of the
+  Baseline, Extended, Main and High profiles, 8-bit 4:2:0 or monochrome,
+  frame, field or MBAFF coded, CAVLC and CABAC, with flexible macroblock
+  ordering (slice groups), arbitrary slice order and the 8x8 transform. A
+  redundant picture is skipped and its primary picture decoded (H.264
+  8.2.1). An SP picture is told from a P picture; both are predicted from
+  other pictures. Of a stereo stream (`.105`, `.106`) the base view is
+  decoded and the NAL units of the second view are kept.
+- HEVC (`.107`, `.108`): the intra pictures, those whose slices are all I
+  slices, of the Main, Main 10 and Main Still Picture profiles, 4:2:0 or
+  monochrome at 8 to 10 bits: tiles, wavefront parallel processing,
+  dependent slice segments, PCM, transform skip, transquant bypass,
+  scaling lists, the deblocking filter and sample adaptive offset. A frame
+  deeper than 8 bits is two bytes a sample, at its own depth; in `.108`,
+  whose data set says 16 bits allocated and 10 stored, an 8-bit stream is
+  given at 10 bits.
+
+A frame predicted from other frames, a P, B or SP frame of H.264 or a
+picture with a P or B slice of HEVC, is never decoded wrongly: it is
+refused with an error that is `dataset.ErrUndecodedSyntax` and
+`video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
+that decode, and the frames after it still read; `VideoFrames.FrameError`
+tells it before anything is decoded. A stream whose headers show a coding
+these decoders do not decode is refused before any frame, with an error
+that is `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded` naming it:
+for H.264 a profile above High, 4:2:2 or 4:4:4, more than 8 bits, separate
+color planes, transform bypass, data partitioning (H.264 7.3.2.9) and SI
+slices (8.6.2); for HEVC 4:2:2 or 4:4:4, more than 10 bits, separate color
+planes, and the range, multilayer, 3D and screen content extensions. A
+decoder registered with `compress.RegisterVideoDecoder` (a cgo binding, an
+ffmpeg process) takes the place of this module's and decodes what it can.
+Before a frame is allocated, its size is checked against a bound no
+smaller than the largest picture the codec's levels allow (level 6.2 for
+H.264 and H.265), and a stream of another frame size or count than the
+data set says is refused.
+
+DICOMweb serves a video whole, in the media type of PS3.18 Table 8.7.3-5
+(`video/mpeg`, `video/mp4`, `video/H265`) as its Pixel Data bulk data, its
+frames and its rendered resource for a video `Accept`. Any other form of a
+frame is made from the decoded frames; a frame that does not decode is 406
+before anything is sent, naming the nearest frames that decode.
+
+*Verified* against the reference decoders' output of the conformance
+suites, sample for sample, and against ffmpeg (CI's video job runs every
+check below, and fails if a suite was skipped):
+
+- MPEG-2: 41 streams of ISO/IEC 13818-4, 1379 frames, as ffmpeg decodes
+  them, and 42 generated streams, 462 frames.
+- H.264: all 170 8-bit 4:2:0 streams of H.264.1 for the Baseline,
+  Extended, Main and High profiles: 1511 intra frames and 156 I fields
+  match the JM reference decoder's output, and 17644 inter frames (78 of
+  them SP) are told; 108 streams libx264 writes, 840 intra frames, match
+  ffmpeg's. No stream of the suite uses data partitioning, SI slices or
+  redundant pictures.
+- HEVC: 146 of the 147 streams of H.265.1 version 1: 448 intra frames match
+  the HM reference decoder's output (by the MD5 each zip gives when every
+  frame is intra, otherwise frame by frame against ffmpeg once ffmpeg's
+  whole output has matched that MD5, or, for SAODBLK_A and SAODBLK_B, which
+  ffmpeg 9.0.1 decodes wrongly, against Apple VideoToolbox's frames, whose
+  whole output matches it), and 8747 inter frames are told; none is
+  refused. The 147th, TSUNEQBD_A_MAIN10_Technicolor_2 (luma at 10 bits,
+  chroma at 9), decodes, but its only reference is the MD5 of all eight
+  frames, seven of them inter, and no other decoder here gives its intra
+  frame. Streams libx265 writes, at 8 and 10 bits, monochrome, odd sizes,
+  several slices, WPP and lossless, match ffmpeg's frame for frame.
 
 ### 8.7 Validation against the IOD
 

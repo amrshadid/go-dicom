@@ -96,7 +96,11 @@ type HEVCSPS struct {
 	TransformSkipRotation, TransformSkipContext, ImplicitRDPCM, ExplicitRDPCM,
 	ExtendedPrecision, IntraSmoothingDisabled, HighPrecisionOffsets,
 	PersistentRiceAdaptation, CabacBypassAlignment bool
-	OtherExtensions bool // sps_multilayer, 3d, scc or extension_4bits set
+	// OtherExtensions is set when sps_multilayer_extension_flag,
+	// sps_3d_extension_flag or sps_scc_extension_flag is. The
+	// sps_extension_data_flag bits that sps_extension_4bits announces are
+	// ignored, as 7.4.3.2.1 tells decoders to.
+	OtherExtensions bool
 
 	SubWidthC, SubHeightC int
 	CtbSize               int
@@ -324,7 +328,8 @@ func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) {
 	}
 	if b.flag() { // sps_extension_present_flag
 		s.RangeExtension = b.flag()
-		s.OtherExtensions = b.u(7) != 0
+		s.OtherExtensions = b.u(3) != 0
+		b.skip(4) // sps_extension_4bits
 		if s.RangeExtension {
 			s.TransformSkipRotation = b.flag()
 			s.TransformSkipContext = b.flag()
@@ -607,7 +612,9 @@ type HEVCPPS struct {
 	CbQPOffsetList, CrQPOffsetList []int
 	Log2SAOOffsetScaleLuma         int
 	Log2SAOOffsetScaleChroma       int
-	OtherExtensions                bool
+	// OtherExtensions is set when pps_multilayer_extension_flag,
+	// pps_3d_extension_flag or pps_scc_extension_flag is.
+	OtherExtensions bool
 }
 
 // parseHEVCPPS reads a picture parameter set from its RBSP.
@@ -668,7 +675,8 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 	p.SliceHeaderExtension = b.flag()
 	if b.flag() { // pps_extension_present_flag
 		p.RangeExtension = b.flag()
-		p.OtherExtensions = b.u(7) != 0
+		p.OtherExtensions = b.u(3) != 0
+		b.skip(4) // pps_extension_4bits: what it announces is ignored (7.4.3.3.1)
 		if p.RangeExtension {
 			if p.TransformSkip {
 				p.Log2MaxTransformSkipSize = 2 + int(b.ueMax(3, "log2_max_transform_skip_block_size_minus2"))
@@ -693,68 +701,6 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 		return nil, fmt.Errorf("H.265 picture parameter set: a QP or chroma QP offset out of range")
 	}
 	return p, nil
-}
-
-// hevcSliceHeader is the start of a slice segment header (H.265 7.3.6.1), up
-// to slice_pic_order_cnt_lsb.
-type hevcSliceHeader struct {
-	nalType, temporalID int
-	firstInPic          bool
-	ppsID               int
-	dependent           bool
-	address             int
-	sliceType           int // 0 B, 1 P, 2 I
-	picOutput           bool
-	pocLsb              int
-	sps                 *HEVCSPS
-	pps                 *HEVCPPS
-}
-
-// parseHEVCSliceHeader reads the start of a slice segment header. rbsp is
-// the payload after the two-byte NAL unit header.
-func parseHEVCSliceHeader(rbsp []byte, nalType, temporalID int, spss *[hevcMaxSPS]*HEVCSPS,
-	ppss *[hevcMaxPPS]*HEVCPPS) (*hevcSliceHeader, error) {
-	b := newBits(rbsp)
-	h := &hevcSliceHeader{nalType: nalType, temporalID: temporalID, picOutput: true}
-	h.firstInPic = b.flag()
-	if nalType >= hevcBLAWLP && nalType <= hevcIRAPMax {
-		b.skip(1) // no_output_of_prior_pics_flag
-	}
-	h.ppsID = int(b.ueMax(hevcMaxPPS-1, "slice_pic_parameter_set_id"))
-	if b.err != nil {
-		return nil, fmt.Errorf("H.265 slice segment header: %w", b.err)
-	}
-	if h.pps = ppss[h.ppsID]; h.pps == nil {
-		return nil, fmt.Errorf("H.265 slice segment header: picture parameter set %d has not been sent", h.ppsID)
-	}
-	if h.sps = spss[h.pps.SPSID]; h.sps == nil {
-		return nil, fmt.Errorf("H.265 slice segment header: sequence parameter set %d has not been sent", h.pps.SPSID)
-	}
-	if !h.firstInPic {
-		if h.pps.DependentSliceSegments {
-			h.dependent = b.flag()
-		}
-		h.address = int(b.u(ceilLog2(h.sps.PicWidthInCtbs * h.sps.PicHeightInCtbs)))
-	}
-	if h.dependent {
-		// The rest is the independent segment's that comes before it.
-		return h, b.err
-	}
-	b.skip(h.pps.NumExtraSliceHeaderBits)
-	h.sliceType = int(b.ueMax(2, "slice_type"))
-	if h.pps.OutputFlagPresent {
-		h.picOutput = b.flag()
-	}
-	if h.sps.SeparateColorPlane {
-		b.skip(2)
-	}
-	if nalType != hevcIDRWRADL && nalType != hevcIDRNLP {
-		h.pocLsb = int(b.u(h.sps.Log2MaxPOCLsb))
-	}
-	if b.err != nil {
-		return nil, fmt.Errorf("H.265 slice segment header: %w", b.err)
-	}
-	return h, nil
 }
 
 // HEVCProfileName names a general_profile_idc, or the first profile its

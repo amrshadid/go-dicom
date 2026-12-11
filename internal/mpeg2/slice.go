@@ -31,7 +31,7 @@ var errSyntax = errors.New("the slice data breaks the syntax of ISO/IEC 13818-2 
 // bytes after the start code are p.
 func (d *decoder) decodeSlice(code int, p []byte) error {
 	r := &d.r
-	r.data, r.pos = p, 0
+	r.Reset(p, 0)
 	pic := d.pic
 	mbRows := d.mbH
 	if pic.Structure != video.MPEG2FramePicture {
@@ -39,23 +39,23 @@ func (d *decoder) decodeSlice(code int, p []byte) error {
 	}
 	row := code - 1
 	if d.height > 2800 {
-		row += int(r.u(3)) << 7 // slice_vertical_position_extension
+		row += int(r.U(3)) << 7 // slice_vertical_position_extension
 	}
 	if row >= mbRows {
 		return fmt.Errorf("a slice in macroblock row %d of %d", row+1, mbRows)
 	}
-	qcode := int(r.u(5))
-	if !d.mpeg1 && r.peek(1) == 1 {
-		r.skip(1 + 1 + 7) // intra_slice_flag, intra_slice, reserved_bits
-		for r.flag() {
-			r.skip(8) // extra_information_slice
+	qcode := int(r.U(5))
+	if !d.mpeg1 && r.Peek(1) == 1 {
+		r.Skip(1 + 1 + 7) // intra_slice_flag, intra_slice, reserved_bits
+		for r.Flag() {
+			r.Skip(8) // extra_information_slice
 		}
 	} else if d.mpeg1 {
-		for r.flag() {
-			r.skip(8)
+		for r.Flag() {
+			r.Skip(8)
 		}
 	} else {
-		r.skip(1) // extra_bit_slice
+		r.Skip(1) // extra_bit_slice
 	}
 	if qcode == 0 {
 		return fmt.Errorf("%w: quantiser_scale_code 0", errSyntax)
@@ -107,10 +107,10 @@ func (d *decoder) decodeSlice(code int, p []byte) error {
 		if err := d.macroblock(addr); err != nil {
 			return err
 		}
-		if r.over() {
+		if r.Over() {
 			return fmt.Errorf("%w: the slice ends inside macroblock %d", errSyntax, addr)
 		}
-		if r.nextStartCodeAhead() {
+		if nextStartCodeAhead(r) {
 			return nil
 		}
 	}
@@ -192,7 +192,7 @@ func (d *decoder) macroblock(addr int) error {
 		if frame && pic.FramePredFrameDCT {
 			motion = mcFrame
 		} else {
-			code := int(r.u(2))
+			code := int(r.U(2))
 			switch {
 			case code == 0:
 				return fmt.Errorf("%w: motion_type 0 is reserved", errSyntax)
@@ -208,10 +208,10 @@ func (d *decoder) macroblock(addr int) error {
 	}
 	fieldDCT := false
 	if frame && !pic.FramePredFrameDCT && typ&(mbIntra|mbPattern) != 0 {
-		fieldDCT = r.flag()
+		fieldDCT = r.Flag()
 	}
 	if typ&mbQuant != 0 {
-		code := int(r.u(5))
+		code := int(r.U(5))
 		if code == 0 {
 			return fmt.Errorf("%w: quantiser_scale_code 0", errSyntax)
 		}
@@ -230,7 +230,7 @@ func (d *decoder) macroblock(addr int) error {
 		if err := d.motionVectors(0, cm); err != nil {
 			return err
 		}
-		r.skip(1) // marker_bit
+		r.Skip(1) // marker_bit
 	} else {
 		if typ&mbForward != 0 {
 			if err := d.motionVectors(0, motion); err != nil {
@@ -269,9 +269,9 @@ func (d *decoder) macroblock(addr int) error {
 		cbp = v
 		switch d.chroma {
 		case 2:
-			cbp = cbp<<2 | int(r.u(2))
+			cbp = cbp<<2 | int(r.U(2))
 		case 3:
-			cbp = cbp<<6 | int(r.u(6))
+			cbp = cbp<<6 | int(r.U(6))
 		}
 	}
 	s.mbType, s.motion = typ, motion
@@ -307,7 +307,7 @@ func (d *decoder) macroblock(addr int) error {
 			d.add(b, dst, stride)
 		}
 	}
-	if d.picType == 'D' && !r.flag() {
+	if d.picType == 'D' && !r.Flag() {
 		return fmt.Errorf("%w: end_of_macroblock", errSyntax)
 	}
 	return nil
@@ -333,7 +333,7 @@ func (d *decoder) motionVectors(s, motion int) error {
 	scale := fieldFormat && frame
 	if count == 1 {
 		if fieldFormat && !dmv {
-			st.fieldSelect[0][s] = int(r.u(1))
+			st.fieldSelect[0][s] = int(r.U(1))
 			st.fieldSelect[1][s] = st.fieldSelect[0][s]
 		}
 		if err := d.motionVector(0, s, dmv, scale); err != nil {
@@ -343,7 +343,7 @@ func (d *decoder) motionVectors(s, motion int) error {
 		return nil
 	}
 	for v := 0; v < 2; v++ {
-		st.fieldSelect[v][s] = int(r.u(1))
+		st.fieldSelect[v][s] = int(r.U(1))
 		if err := d.motionVector(v, s, false, scale); err != nil {
 			return err
 		}
@@ -367,12 +367,12 @@ func (d *decoder) motionVector(rr, s int, dmv, scale bool) error {
 			return fmt.Errorf("%w: motion_code", errSyntax)
 		}
 		code := mag
-		if mag != 0 && r.flag() {
+		if mag != 0 && r.Flag() {
 			code = -mag
 		}
 		residual := 0
 		if rsize != 0 && code != 0 {
-			residual = int(r.u(rsize))
+			residual = int(r.U(rsize))
 		}
 		pred := &st.pmv[rr][s][c]
 		if c == 1 && scale {
@@ -384,9 +384,9 @@ func (d *decoder) motionVector(rr, s int, dmv, scale bool) error {
 		}
 		if dmv {
 			switch {
-			case !r.flag():
+			case !r.Flag():
 				st.dmvector[c] = 0
-			case r.flag():
+			case r.Flag():
 				st.dmvector[c] = -1
 			default:
 				st.dmvector[c] = 1

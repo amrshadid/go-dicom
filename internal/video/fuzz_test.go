@@ -131,7 +131,7 @@ func FuzzHEVCHeaders(f *testing.F) {
 		if pps, err := parseHEVCPPS(rbsp); err == nil {
 			ppss[pps.ID] = pps
 		}
-		_, _ = parseHEVCSliceHeader(rbsp, int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
+		_, _ = ParseHEVCSlice(rbsp, int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
 	})
 }
 

@@ -97,14 +97,17 @@ func main() {
 - Memory is bounded by the largest NAL unit, sample or table, not by the
   stream; every length a stream declares is checked against what remains.
 - This package decodes no picture. MPEG-2 frames and the intra frames of
-  H.264 are decoded by `dataset.DecodeVideo` and `dataset.VideoFrames`
-  through `compress.VideoDecoderFor`; H.264 inter frames and HEVC frames
-  only through a decoder registered with `compress.RegisterVideoDecoder`.
-  An H.264 frame that is not decoded is told by `ErrInterFrame`, an
+  H.264 and HEVC are decoded by `dataset.DecodeVideo` and
+  `dataset.VideoFrames` through `compress.VideoDecoderFor`; H.264 and HEVC
+  inter frames only through a decoder registered with
+  `compress.RegisterVideoDecoder`. An H.264 or HEVC frame that is not
+  decoded is told by `ErrInterFrame`, an
   `*InterFrameError` naming the nearest frames that decode: the frames whose
   every picture is intra coded, so not the pair of an IDR field and a P
   field, which `Info.IntraFrames` lists since it decodes without other
-  frames.
+  frames. Its `Coding` says "a P", "a B" or "an SP": an SP picture of the
+  Extended profile is predicted like a P picture, and `Switching` marks
+  it.
 
 ## See also
 

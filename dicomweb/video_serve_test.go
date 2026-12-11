@@ -123,20 +123,30 @@ func TestVideoIsServedWhole(t *testing.T) {
 	}
 }
 
-// TestVideoFramesRefusedNameTheStream: a request for frames of a video
-// whose frames are not decoded here (HEVC) in a form no video is given in
-// (uncompressed, the default, another video type) is 406, and the refusal
-// names where the stream is.
-func TestVideoFramesRefusedNameTheStream(t *testing.T) {
+// TestVideoFramesRefused: a request for an inter frame of a
+// video, which is not decoded here, uncompressed (the default or named) is
+// 406, and the refusal names the frame and the nearest that decode; its intra
+// frame is sent. A video asked for in another video type is 406.
+func TestVideoFramesRefused(t *testing.T) {
 	backend, instance, _ := videoHeld(t, "hevc.ts", testvideo.HEVCMP51, 1)
 	for _, accept := range []string{
 		"",
 		`multipart/related; type="application/octet-stream"`,
-		`multipart/related; type="video/H264"`,
 	} {
-		response, body := get(t, backend, instance+"/frames/1", "Accept", accept)
-		if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, instance+"/bulkdata/7FE00010") {
-			t.Errorf("%q: %d %s", accept, response.StatusCode, body)
+		response, body := get(t, backend, instance+"/frames/2", "Accept", accept)
+		if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, "frames 1 and 4, the nearest to it") {
+			t.Errorf("frame 2 %q: %d %s", accept, response.StatusCode, body)
+		}
+		if response, body := get(t, backend, instance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusOK {
+			t.Errorf("frame 1 %q: %d %s", accept, response.StatusCode, body)
+		}
+	}
+	for _, accept := range []string{
+		`multipart/related; type="video/H264"`,
+		`multipart/related; type="video/mp4"; transfer-syntax=1.2.840.10008.1.2.4.102`,
+	} {
+		if response, body := get(t, backend, instance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusNotAcceptable {
+			t.Errorf("H.264 asked of H.265 %q: %d %s", accept, response.StatusCode, body)
 		}
 	}
 	// An H.264 video asked for in another video type is refused; the

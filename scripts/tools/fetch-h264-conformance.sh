@@ -4,12 +4,12 @@
 # publishes for the Baseline, Main, Extended and High profiles, 8-bit 4:2:0,
 # where internal/h264's conformance test looks
 # (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, the
-# reference decoder's output and its trace: 1.3 GB in all, too large to
+# reference decoder's output and its trace: 2.4 GB in all, too large to
 # commit. The test reads the zips as they are.
 #
 # The list is not kept twice: it is read from conformanceStreams in
-# internal/h264/conformance_test.go, which pins each zip by its SHA-256,
-# and every zip fetched is checked against it.
+# internal/h264/conformance_streams_test.go, which pins each zip by its
+# SHA-256, and every zip fetched is checked against it.
 #
 # Usage: scripts/tools/fetch-h264-conformance.sh [dir]
 #   dir defaults to ./.tools/h264-conformance.
@@ -19,7 +19,7 @@ set -euo pipefail
 
 BASE="https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance"
 here=$(cd "$(dirname "$0")/../.." && pwd)
-manifest="$here/internal/h264/conformance_test.go"
+manifest="$here/internal/h264/conformance_streams_test.go"
 
 dir=${1:-./.tools/h264-conformance}
 mkdir -p "$dir"

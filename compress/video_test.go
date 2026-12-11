@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 const testMPEG2Syntax = "1.2.840.10008.1.2.4.100"
@@ -76,8 +79,8 @@ func TestVideoDecoderFor(t *testing.T) {
 	if d, ok := VideoDecoderFor("1.2.840.10008.1.2.4.102"); !ok || d != (VideoDecoder)(h264VideoDecoder{}) {
 		t.Fatal("no H.264 decoder")
 	}
-	if _, ok := VideoDecoderFor("1.2.840.10008.1.2.4.107"); ok {
-		t.Fatal("an HEVC decoder where none is registered")
+	if d, ok := VideoDecoderFor("1.2.840.10008.1.2.4.107"); !ok || d != (VideoDecoder)(hevcVideoDecoder{}) {
+		t.Fatal("no HEVC decoder")
 	}
 	if err := RegisterVideoDecoder(ExplicitVRLittleEndian, mpeg2VideoDecoder{}); err == nil {
 		t.Fatal("registered a decoder for a syntax that is not video")
@@ -145,5 +148,92 @@ func TestMPEG2VideoDecoder(t *testing.T) {
 	cancel()
 	if err := d.DecodeVideo(ctx, s, func(VideoFrame) error { return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a done context gave %v", err)
+	}
+}
+
+// TestPartialToRGBDepth: at 8 bits it is partialToRGB, and at 10 the same
+// conversion with every level scaled by four.
+func TestPartialToRGBDepth(t *testing.T) {
+	for y := 0; y < 256; y += 3 {
+		for c := 0; c < 256; c += 5 {
+			r, g, b := partialToRGB(uint8(y), uint8(c), uint8(255-c))
+			r16, g16, b16 := partialToRGBDepth(int32(y), int32(c), int32(255-c), 8)
+			if uint16(r) != r16 || uint16(g) != g16 || uint16(b) != b16 {
+				t.Fatalf("%d %d: %d %d %d at 8 bits, partialToRGB %d %d %d", y, c, r16, g16, b16, r, g, b)
+			}
+			r10, g10, b10 := partialToRGBDepth(int32(y)<<2, int32(c)<<2, int32(255-c)<<2, 10)
+			for _, p := range [][2]int{{int(r), int(r10)}, {int(g), int(g10)}, {int(b), int(b10)}} {
+				if d := p[1] - 4*p[0]; d < -4 || d > 4 || p[1] > 1023 {
+					t.Fatalf("%d %d: %d %d %d at 10 bits, %d %d %d at 8", y, c, r10, g10, b10, r, g, b)
+				}
+			}
+		}
+	}
+}
+
+// TestHEVCVideoDecoder decodes the H.265 test stream to RGB and to luma,
+// telling its inter frames, and a 10-bit stream to two bytes a sample.
+func TestHEVCVideoDecoder(t *testing.T) {
+	const syntax = "1.2.840.10008.1.2.4.107"
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "video", "hevc.265"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := VideoDecoderFor(syntax)
+	for _, mono := range []bool{false, true} {
+		s := VideoStream{TransferSyntax: syntax, Data: bytes.NewReader(data), Size: int64(len(data)), Monochrome: mono}
+		spp := 3
+		if mono {
+			spp = 1
+		}
+		n, intra := 0, 0
+		err := d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
+			defer func() { n++ }()
+			if f.Index != n {
+				t.Fatalf("frame %d came as %d", n, f.Index)
+			}
+			if f.Err != nil {
+				return nil
+			}
+			intra++
+			if f.Width != 64 || f.Height != 48 || f.SamplesPerPixel != spp ||
+				f.BitsStored != 8 || len(f.Samples) != 64*48*spp {
+				t.Fatalf("frame %d: %+v", n, f)
+			}
+			return nil
+		})
+		if err != nil || n != 6 || intra != 2 {
+			t.Fatalf("monochrome %v: %d frames, %d intra, %v", mono, n, intra, err)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "10.hevc")
+	cmd := exec.Command(outsidetools.FFmpeg(t, "ffmpeg"), "-v", "error", "-y", "-f", "lavfi",
+		"-i", "testsrc2=size=64x48:rate=25", "-frames:v", "1", "-pix_fmt", "yuv420p10le",
+		"-c:v", "libx265", "-x265-params", "log-level=error", "-f", "hevc", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+	}
+	if data, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, spp := range []int{1, 3} {
+		s := VideoStream{TransferSyntax: syntax, Data: bytes.NewReader(data), Size: int64(len(data)), Monochrome: spp == 1}
+		n := 0
+		err := d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
+			n++
+			if f.Err != nil || f.BitsStored != 10 || f.SamplesPerPixel != spp || len(f.Samples) != 64*48*spp*2 {
+				t.Fatalf("%d samples a pixel: %+v", spp, f.Err)
+			}
+			for i := 0; i < len(f.Samples); i += 2 {
+				if v := int(f.Samples[i]) | int(f.Samples[i+1])<<8; v > 1023 {
+					t.Fatalf("sample %d is %d", i/2, v)
+				}
+			}
+			return nil
+		})
+		if err != nil || n != 1 {
+			t.Fatalf("%d frames, %v", n, err)
+		}
 	}
 }

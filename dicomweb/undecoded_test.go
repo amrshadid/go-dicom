@@ -5,9 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
+	"github.com/amrshadid/go-dicom/internal/testvideo"
 )
 
 // undecodedSyntaxes are the transfer syntaxes whose Pixel Data this module
@@ -103,15 +108,24 @@ func TestUndecodedSyntaxIsNotAcceptable(t *testing.T) {
 	}
 }
 
-// TestRenderFrameOfAnUndecodedSyntax: the error is dataset.ErrUndecodedSyntax
-// to errors.Is, and its text still names the syntax.
+// TestRenderFrameOfAnUndecodedSyntax: a video in a coding the module's
+// decoders refuse from its headers, 4:2:2 HEVC here, is refused with an
+// error that is dataset.ErrUndecodedSyntax to errors.Is.
 func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
-	ds := multiFrame(t, "1.2.3.7", 1, 16, 16)
-	if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	path := filepath.Join(t.TempDir(), "422.265")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+		"-frames:v", "1", "-c:v", "libx265", "-pix_fmt", "yuv422p",
+		"-x265-params", "log-level=error:keyint=1", "-f", "hevc", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+	}
+	stream, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.107")
-	_, err := ds.RenderFrame(0, nil)
+	ds := testvideo.Instance(t, "1.2.3.7", testvideo.HEVCMP51, stream, 1)
+	_, err = ds.RenderFrame(0, nil)
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Fatalf("RenderFrame: %v", err)
 	}

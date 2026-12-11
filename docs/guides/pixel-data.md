@@ -55,7 +55,7 @@ transform undone.
 | Deflated Image Frame Compression | `1.2.840.10008.1.2.8.1` | yes | `CompressDeflatedImageFrameInPlace` | no |
 | MPEG-2 | `1.2.840.10008.1.2.4.100`, `.100.1`, `.101`, `.101.1` | yes, to RGB | no | yes |
 | MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
-| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | with a registered decoder | no | yes |
+| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
 
 The encoders are listed at run time by `dataset.PixelEncoders()`, and one is
 found by `dataset.PixelEncoderFor(uid)`. Each encoder accepts only some
@@ -338,17 +338,21 @@ reason matches either.
 
 ## What is refused
 
-- **HEVC video, and the inter frames of H.264 video,** are read, stored,
+- **The inter frames of H.264 and HEVC video** are read, stored,
   de-identified and sent as they are. Decoding, rendering and frame access
-  fail with `ErrUndecodedSyntax` unless a decoder is registered with
+  fail for them unless a decoder is registered with
   `compress.RegisterVideoDecoder`. MPEG-2 video is decoded, and so are the
   intra frames of H.264 (IDR and I pictures; High profile and below, 8-bit
-  4:2:0 or monochrome, frame, field or MBAFF coded), to RGB, as the data set
-  says once decoded. A frame of an H.264 video predicted from other frames is
-  refused with an error that is `ErrUndecodedSyntax` and
-  `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
-  that decode; it is never decoded wrongly. Redacting a video's pixels is
-  refused for every coding.
+  4:2:0 or monochrome, frame, field or MBAFF coded) and of HEVC (pictures
+  of I slices; Main, Main 10 and Main Still Picture, 4:2:0 or monochrome, 8
+  to 10 bits), to RGB, as the data set says once decoded; a 10-bit frame is
+  two bytes a sample. A frame predicted from other frames is refused with an
+  error that is `ErrUndecodedSyntax` and `video.ErrInterFrame`, a
+  `*video.InterFrameError` naming the nearest frames that decode; it is
+  never decoded wrongly. A stream whose headers show a coding the decoders
+  do not decode (4:2:2 or 10-bit H.264, 4:2:2 HEVC, say) is refused with
+  `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a
+  video's pixels is refused for every coding.
 - **Some JPEG XL features** are not decoded: splines, chroma subsampling in a
   Modular frame, a gray XYB image with a white point other than D65, and an
   ICC profile built on lookup tables. A frame of floating point samples is

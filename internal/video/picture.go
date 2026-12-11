@@ -13,6 +13,11 @@ type Picture struct {
 	// otherwise. For MPEG-2 it is picture_coding_type ('D' for an MPEG-1
 	// D-picture).
 	Type byte
+	// Switching is set for an H.264 picture with an SP or SI slice, the
+	// switching slices of the Extended profile (H.264 7.4.3): an SP slice
+	// is predicted from a reference picture like a P slice, an SI slice
+	// from its own picture like an I slice, so Type stays 'P' or 'I'.
+	Switching bool
 	// Key is set for a picture decoding can start at: an IDR picture of
 	// H.264, an IRAP picture of H.265, an I-picture of MPEG-2.
 	Key bool
@@ -241,7 +246,11 @@ func (a *avcAssembler) slice(h *avcSliceHeader) {
 		a.begin(h)
 	}
 	p := &a.s.Pictures[len(a.s.Pictures)-1]
-	switch t := h.sliceType % 5; {
+	t := h.sliceType % 5
+	if t == 3 || t == 4 {
+		p.Switching = true
+	}
+	switch {
 	case t == 1:
 		p.Type = 'B'
 	case (t == 0 || t == 3) && p.Type != 'B':
@@ -360,6 +369,11 @@ func (a *avcAssembler) begin(h *avcSliceHeader) {
 		}
 		a.prevFrameNumOffset = frameNumOffset
 		a.prevFrameNum = h.frameNum
+		if h.mmco5 {
+			// The picture is inferred to have had frame_num 0 once its
+			// memory_management_control_operation 5 is done (7.4.3).
+			a.prevFrameNum = 0
+		}
 	}
 	switch p.Field {
 	case 0:
@@ -429,6 +443,18 @@ type hevcAssembler struct {
 	prevTid0  int64
 	unread    int
 	layered   int
+	dpb       []hevcDPBPicture
+}
+
+// hevcDPBPicture is a picture in the decoded picture buffer of the output
+// process of H.265 C.5.2: whether it waits for output, whether it is used
+// for reference, and its PicLatencyCount.
+type hevcDPBPicture struct {
+	pic     int // index in Stream.Pictures
+	poc     int64
+	output  bool
+	ref     bool
+	latency int
 }
 
 func newHEVCAssembler(s *Stream, w *warnings) *hevcAssembler {
@@ -490,7 +516,7 @@ func (a *hevcAssembler) unit(u unit) error {
 		if nalType > hevcIRAPMax || (nalType > 9 && nalType < hevcBLAWLP) {
 			return nil // reserved VCL types: ignored (7.4.2.2)
 		}
-		h, err := parseHEVCSliceHeader(unescape(u.data[2:]), nalType, tid, &a.spss, &a.ppss)
+		h, err := parseHEVCSliceStart(newBits(unescape(u.data[2:])), nalType, tid, &a.spss, &a.ppss)
 		if err != nil {
 			if a.unread == 0 {
 				a.w.add("%v", err)
@@ -503,15 +529,15 @@ func (a *hevcAssembler) unit(u unit) error {
 	return nil
 }
 
-func (a *hevcAssembler) slice(h *hevcSliceHeader) {
-	if h.firstInPic || len(a.s.Pictures) == 0 {
+func (a *hevcAssembler) slice(h *HEVCSlice) {
+	if h.FirstInPic || len(a.s.Pictures) == 0 {
 		a.begin(h)
 	}
-	if h.dependent {
+	if h.Dependent {
 		return
 	}
 	p := &a.s.Pictures[len(a.s.Pictures)-1]
-	switch h.sliceType {
+	switch h.SliceType {
 	case 0:
 		p.Type = 'B'
 	case 1:
@@ -522,21 +548,21 @@ func (a *hevcAssembler) slice(h *hevcSliceHeader) {
 }
 
 // begin starts a picture, working out its PicOrderCntVal (8.3.1).
-func (a *hevcAssembler) begin(h *hevcSliceHeader) {
-	irap := h.nalType >= hevcBLAWLP && h.nalType <= hevcIRAPMax
-	idr := h.nalType == hevcIDRWRADL || h.nalType == hevcIDRNLP
+func (a *hevcAssembler) begin(h *HEVCSlice) {
+	irap := h.NALType >= hevcBLAWLP && h.NALType <= hevcIRAPMax
+	idr := h.NALType == hevcIDRWRADL || h.NALType == hevcIDRNLP
 	p := Picture{Type: 'I', Key: irap, Pos: a.pendPos}
 	if a.havePend {
 		p.Time = *a.pending
 	}
 	a.havePend, a.pending = false, nil
-	noRaslOutput := irap && (idr || h.nalType < hevcIDRWRADL || a.first)
+	noRaslOutput := irap && (idr || h.NALType < hevcIDRWRADL || a.first)
 	if irap {
 		a.first = false
 		a.craStarts = noRaslOutput
 	}
-	maxLsb := int64(1) << h.sps.Log2MaxPOCLsb
-	lsb := int64(h.pocLsb)
+	maxLsb := int64(1) << h.SPS.Log2MaxPOCLsb
+	lsb := int64(h.POCLsb)
 	var msb int64
 	if !irap || !noRaslOutput {
 		prevLsb := a.prevTid0 & (maxLsb - 1)
@@ -554,24 +580,145 @@ func (a *hevcAssembler) begin(h *hevcSliceHeader) {
 	if irap && noRaslOutput {
 		a.seq++
 	}
+	decoded := true
 	if a.seq < 0 {
 		// Pictures before the first IRAP cannot be decoded (8.1.3) and
 		// are not output.
-		p.NoOutput = true
+		p.NoOutput, decoded = true, false
 		a.seq = 0
 	}
-	rasl := h.nalType == hevcRASLN || h.nalType == hevcRASLR
-	radl := h.nalType == 6 || h.nalType == 7
-	subLayerNonRef := h.nalType < 16 && h.nalType%2 == 0
-	if h.temporalID == 0 && !rasl && !radl && !subLayerNonRef {
+	rasl := h.NALType == hevcRASLN || h.NALType == hevcRASLR
+	radl := h.NALType == 6 || h.NALType == 7
+	subLayerNonRef := h.NALType < 16 && h.NALType%2 == 0
+	if h.TemporalID == 0 && !rasl && !radl && !subLayerNonRef {
 		a.prevTid0 = poc
 	}
-	if (rasl && a.craStarts) || !h.picOutput {
+	if rasl && a.craStarts {
+		p.NoOutput, decoded = true, false
+	}
+	if !h.PicOutput {
 		p.NoOutput = true
 	}
 	p.Order = poc
 	p.Sequence = a.seq
+	if decoded {
+		a.removeFromDPB(h, poc, irap && noRaslOutput)
+	}
 	a.s.Pictures = append(a.s.Pictures, p)
+	if decoded {
+		a.storeInDPB(h.SPS, len(a.s.Pictures)-1, poc, !p.NoOutput)
+	}
+}
+
+// removeFromDPB is the output and removal of pictures from the DPB before
+// a picture with PicOrderCntVal poc is decoded (H.265 C.5.2.2). Only its
+// outcome is kept: the pictures an IRAP picture with
+// NoOutputOfPriorPicsFlag set discards before they are output, which are
+// not output at all. The others are output in order of PicOrderCntVal,
+// which is how the stream's frames are ordered.
+func (a *hevcAssembler) removeFromDPB(h *HEVCSlice, poc int64, irapNoRasl bool) {
+	if irapNoRasl {
+		// A CRA picture discards them whatever its
+		// no_output_of_prior_pics_flag says.
+		if h.NALType == hevcCRA || h.NoOutputOfPriorPics {
+			for _, d := range a.dpb {
+				if d.output {
+					a.s.Pictures[d.pic].NoOutput = true
+				}
+			}
+		}
+		a.dpb = a.dpb[:0]
+		return
+	}
+	// 8.3.2: every picture outside the current picture's reference
+	// picture set is no longer used for reference.
+	maxLsb := int64(1) << h.SPS.Log2MaxPOCLsb
+	for i := range a.dpb {
+		d := &a.dpb[i]
+		d.ref = false
+		if r := h.ShortTerm; r != nil {
+			for _, delta := range append(r.DeltaPOCS0[:len(r.DeltaPOCS0):len(r.DeltaPOCS0)], r.DeltaPOCS1...) {
+				if d.poc == poc+int64(delta) {
+					d.ref = true
+				}
+			}
+		}
+		for _, lt := range h.LongTerm {
+			if lt.MSBPresent && d.poc == poc-int64(lt.DeltaMSB)*maxLsb-(int64(h.POCLsb)-int64(lt.POCLsb)) ||
+				!lt.MSBPresent && d.poc&(maxLsb-1) == int64(lt.POCLsb) {
+				d.ref = true
+			}
+		}
+	}
+	a.dropUnused()
+	sps, top := h.SPS, h.SPS.MaxSubLayers-1
+	for a.mustBump(sps) || len(a.dpb) >= sps.MaxDecPicBuffering[top] {
+		if !a.bump() {
+			break
+		}
+	}
+}
+
+// storeInDPB stores the picture just decoded (C.5.2.3).
+func (a *hevcAssembler) storeInDPB(sps *HEVCSPS, pic int, poc int64, output bool) {
+	if output {
+		for i := range a.dpb {
+			if a.dpb[i].output && a.dpb[i].poc > poc {
+				a.dpb[i].latency++
+			}
+		}
+	}
+	a.dpb = append(a.dpb, hevcDPBPicture{pic: pic, poc: poc, output: output, ref: true})
+	for a.mustBump(sps) {
+		if !a.bump() {
+			break
+		}
+	}
+}
+
+// mustBump tells whether the DPB holds more pictures waiting for output
+// than sps allows, or one that has waited too long.
+func (a *hevcAssembler) mustBump(sps *HEVCSPS) bool {
+	top := sps.MaxSubLayers - 1
+	waiting, late := 0, false
+	latency := sps.MaxNumReorder[top] + sps.MaxLatencyIncrease[top] - 1 // SpsMaxLatencyPictures
+	for _, d := range a.dpb {
+		if d.output {
+			waiting++
+			late = late || sps.MaxLatencyIncrease[top] != 0 && d.latency >= latency
+		}
+	}
+	return waiting > sps.MaxNumReorder[top] || late
+}
+
+// bump is the "bumping" process (C.5.2.4): the picture waiting for output
+// with the lowest PicOrderCntVal is output. It reports false when none
+// waits.
+func (a *hevcAssembler) bump() bool {
+	at := -1
+	for i, d := range a.dpb {
+		if d.output && (at < 0 || d.poc < a.dpb[at].poc) {
+			at = i
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	a.dpb[at].output = false
+	a.dropUnused()
+	return true
+}
+
+// dropUnused empties the buffers of the pictures neither waiting for output
+// nor used for reference.
+func (a *hevcAssembler) dropUnused() {
+	keep := a.dpb[:0]
+	for _, d := range a.dpb {
+		if d.output || d.ref {
+			keep = append(keep, d)
+		}
+	}
+	a.dpb = keep
 }
 
 func (a *hevcAssembler) end() {

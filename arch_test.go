@@ -78,6 +78,8 @@ var layers = map[string]float64{
 	"internal/ctxcheck": l0, "internal/inflate": l0, "internal/original": l0,
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
+	"internal/bitread":      l0,
+	"internal/cabac":        l0,
 	"internal/outsidetools": l0,
 	// Lines, shapes and the bitmap font that pstate and dataset draw with:
 	// the standard library's image packages alone. fontgen is the program
@@ -97,7 +99,7 @@ var layers = map[string]float64{
 	"internal/video": l1,
 	// The video decoders, which compress gives through VideoDecoderFor:
 	// they read the stream through internal/video.
-	"internal/mpeg2": l1, "internal/h264": l1,
+	"internal/mpeg2": l1, "internal/h264": l1, "internal/hevc": l1,
 
 	// L2 model.
 	"internal/dicomjson": l2Leaf, "internal/dicomxml": l2Leaf, "pixels": l2Leaf,
