@@ -1,0 +1,188 @@
+package compress
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/amrshadid/go-dicom/internal/mpeg2"
+	"github.com/amrshadid/go-dicom/internal/video"
+)
+
+// VideoDecoder decodes the stream of a video transfer syntax (PS3.5 8.2.5
+// to 8.2.11), whose Pixel Data is one bitstream for all frames, into its
+// frames. It is the hook through which a program adds a decoder of its own,
+// a cgo binding or an ffmpeg process, for a coding this module does not
+// decode; RegisterVideoDecoder installs one. The pixel path of the dataset
+// package, its renderer, DICOMweb and the command line use the decoder
+// registered for a syntax wherever they need a video's frames.
+type VideoDecoder interface {
+	// DecodeVideo decodes s and hands each frame to use, in output
+	// (display) order, Index counted from 0. It stops when ctx is done,
+	// returning an error that is ctx's to errors.Is, and when use returns an
+	// error, returning that error as it is. The frame's Samples may be
+	// reused once use returns.
+	DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error
+}
+
+// VideoStream is what a VideoDecoder is given: the stream as the Pixel
+// Data holds it, its fragments joined, in whatever container PS3.5 allows
+// for the syntax (an MPEG-2 Program or Transport Stream, MP4, or an
+// elementary stream).
+type VideoStream struct {
+	// TransferSyntax is the UID of the data set's transfer syntax.
+	TransferSyntax string
+	// Data holds the stream, Size bytes from offset 0.
+	Data io.ReaderAt
+	Size int64
+	// Monochrome is set when the data set says MONOCHROME2: each frame is
+	// then wanted as its luma alone, one sample a pixel.
+	Monochrome bool
+}
+
+// VideoFrame is one decoded frame of a video.
+type VideoFrame struct {
+	// Index is the frame's place in output order, from 0: the frame
+	// number of the data set, less one.
+	Index int
+	// Width and Height are the frame's size in pixels, which the data set
+	// gives as Columns and Rows.
+	Width, Height int
+	// Samples are the frame's samples, pixel after pixel, row after row:
+	// R, G and B for a color frame, or the luma alone for a monochrome
+	// one, as VideoStream.Monochrome asks. A sample is one byte when
+	// BitsStored is 8 or less, otherwise two, little endian.
+	Samples []byte
+	// SamplesPerPixel is 3 for RGB or 1 for luma.
+	SamplesPerPixel int
+	// BitsStored is the bit depth of a sample.
+	BitsStored int
+}
+
+// videoDecoders are the registered decoders by transfer syntax UID.
+var videoDecoders = struct {
+	sync.RWMutex
+	m map[string]VideoDecoder
+}{m: map[string]VideoDecoder{}}
+
+// RegisterVideoDecoder makes d the decoder of the video transfer syntax
+// whose UID is syntax, in place of any decoder it had, this module's own
+// included; a nil d takes back the one registered, leaving the syntax this
+// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6) is decoded by
+// this module without anything registered. It is safe to call from
+// several goroutines.
+func RegisterVideoDecoder(syntax string, d VideoDecoder) error {
+	if !video.IsSyntax(syntax) {
+		return fmt.Errorf("register video decoder: %q is not a video transfer syntax", syntax)
+	}
+	videoDecoders.Lock()
+	defer videoDecoders.Unlock()
+	if d == nil {
+		delete(videoDecoders.m, syntax)
+		return nil
+	}
+	videoDecoders.m[syntax] = d
+	return nil
+}
+
+// VideoDecoderFor returns the decoder of the video transfer syntax syntax:
+// the one registered for it, or this module's own, and false when there is
+// none.
+func VideoDecoderFor(syntax string) (VideoDecoder, bool) {
+	videoDecoders.RLock()
+	d, ok := videoDecoders.m[syntax]
+	videoDecoders.RUnlock()
+	if ok {
+		return d, true
+	}
+	if video.CodecOfSyntax(syntax) == video.MPEG2 {
+		return mpeg2VideoDecoder{}, true
+	}
+	return nil, false
+}
+
+// mpeg2VideoDecoder is this module's decoder of MPEG-2 and MPEG-1 video,
+// internal/mpeg2, giving frames as VideoDecoder says.
+type mpeg2VideoDecoder struct{}
+
+func (mpeg2VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
+	var out []byte
+	return mpeg2.Decode(ctx, s.Data, s.Size, func(f *mpeg2.Frame) error {
+		if f.Missing {
+			return fmt.Errorf("mpeg2: frame %d is predicted from a picture the stream does not hold "+
+				"(an open GOP at its start, or a broken link)", f.Index)
+		}
+		spp := 3
+		if s.Monochrome {
+			spp = 1
+		}
+		n := f.Width * f.Height * spp
+		if cap(out) < n {
+			out = make([]byte, n)
+		}
+		out = out[:n]
+		yuvToSamples(out, f.Width, f.Height, spp, f.Y, f.YStride, f.Cb, f.Cr, f.CStride,
+			f.ChromaFormat, f.Progressive)
+		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
+			Samples: out, SamplesPerPixel: spp, BitsStored: 8})
+	})
+}
+
+// yuvToSamples writes a frame of 8-bit Y, Cb and Cr planes into out as
+// samplesPerPixel samples a pixel: the luma alone, or RGB.
+//
+// The chroma of a 4:2:0 or 4:2:2 frame is repeated over the pixels it
+// covers. In an interlaced frame (progressive false) the chroma rows of
+// 4:2:0 belong to the two fields in turn (ISO/IEC 13818-2 6.1.1.8), so a
+// luma row takes its chroma from a row of its own field.
+//
+// The color conversion is the inverse of PS3.3 C.7.6.3.1.2's YBR_PARTIAL
+// equations (ITU-R BT.601, Y from 16 to 235, Cb and Cr from 16 to 240),
+// in 16-bit fixed point, rounded to nearest and clamped to 0..255.
+func yuvToSamples(out []byte, width, height, samplesPerPixel int, y []uint8, yStride int,
+	cb, cr []uint8, cStride, chromaFormat int, progressive bool) {
+	for row := 0; row < height; row++ {
+		ys := y[row*yStride : row*yStride+width]
+		if samplesPerPixel == 1 {
+			copy(out[row*width:], ys)
+			continue
+		}
+		crow := row
+		if chromaFormat == 1 {
+			crow = row >> 1
+			if !progressive {
+				crow = (row>>2)<<1 | row&1
+			}
+		}
+		cbs, crs := cb[crow*cStride:], cr[crow*cStride:]
+		o := out[row*width*3:]
+		for x, l := range ys {
+			cx := x
+			if chromaFormat != 3 {
+				cx = x >> 1
+			}
+			o[3*x], o[3*x+1], o[3*x+2] = partialToRGB(l, cbs[cx], crs[cx])
+		}
+	}
+}
+
+// The terms of partialToRGB: 255/219 and the BT.601 chroma factors scaled
+// to 255/224, times 2^16.
+const (
+	partialY   = 76309  // 1.164383
+	partialCrR = 104597 // 1.596027
+	partialCbG = 25675  // 0.391762
+	partialCrG = 53279  // 0.812968
+	partialCbB = 132201 // 2.017232
+	partialRnd = 1 << 15
+)
+
+// partialToRGB converts one YBR_PARTIAL sample to RGB.
+func partialToRGB(y, cb, cr uint8) (r, g, b uint8) {
+	l := partialY * (int32(y) - 16)
+	u, v := int32(cb)-128, int32(cr)-128
+	return clampByte((l + partialCrR*v + partialRnd) >> 16),
+		clampByte((l - partialCbG*u - partialCrG*v + partialRnd) >> 16),
+		clampByte((l + partialCbB*u + partialRnd) >> 16)
+}

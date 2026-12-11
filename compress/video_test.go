@@ -1,0 +1,146 @@
+package compress
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const testMPEG2Syntax = "1.2.840.10008.1.2.4.100"
+
+func TestPartialToRGB(t *testing.T) {
+	for _, c := range []struct {
+		y, cb, cr uint8
+		r, g, b   uint8
+	}{
+		{16, 128, 128, 0, 0, 0},
+		{235, 128, 128, 255, 255, 255},
+		{126, 128, 128, 128, 128, 128},
+		// PS3.3 C.7.6.3.1.2's equations of pure red, green and blue,
+		// rounded: Y 82, Cb 90, Cr 240 and so on.
+		{82, 90, 240, 255, 0, 0},
+		{145, 54, 34, 0, 255, 0},
+		{41, 240, 110, 0, 0, 255},
+		// Out of range both ways is clamped.
+		{0, 128, 128, 0, 0, 0},
+		{255, 128, 128, 255, 255, 255},
+	} {
+		r, g, b := partialToRGB(c.y, c.cb, c.cr)
+		if absDiff(r, c.r) > 1 || absDiff(g, c.g) > 1 || absDiff(b, c.b) > 1 {
+			t.Errorf("partialToRGB(%d, %d, %d) = %d %d %d, want %d %d %d within 1",
+				c.y, c.cb, c.cr, r, g, b, c.r, c.g, c.b)
+		}
+	}
+}
+
+func absDiff(a, b uint8) uint8 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+// TestYUVToSamplesInterlaced: a luma row of an interlaced 4:2:0 frame takes
+// its chroma from a chroma row of its own field.
+func TestYUVToSamplesInterlaced(t *testing.T) {
+	const w, h = 2, 8
+	y := bytes.Repeat([]byte{126}, w*h)
+	cb := make([]byte, 1*4)
+	cr := make([]byte, 1*4)
+	for i := range cb {
+		cb[i], cr[i] = 128, byte(100+10*i)
+	}
+	want := map[bool][]int{
+		true:  {0, 0, 1, 1, 2, 2, 3, 3},
+		false: {0, 1, 0, 1, 2, 3, 2, 3},
+	}
+	for _, progressive := range []bool{true, false} {
+		out := make([]byte, w*h*3)
+		yuvToSamples(out, w, h, 3, y, w, cb, cr, 1, 1, progressive)
+		for row, c := range want[progressive] {
+			r, _, _ := partialToRGB(126, 128, cr[c])
+			if out[row*w*3] != r {
+				t.Errorf("progressive %v: row %d has the chroma of another row", progressive, row)
+			}
+		}
+	}
+}
+
+func TestVideoDecoderFor(t *testing.T) {
+	if _, ok := VideoDecoderFor(testMPEG2Syntax); !ok {
+		t.Fatal("no MPEG-2 decoder")
+	}
+	if _, ok := VideoDecoderFor("1.2.840.10008.1.2.4.102"); ok {
+		t.Fatal("an H.264 decoder where none is registered")
+	}
+	if err := RegisterVideoDecoder(ExplicitVRLittleEndian, mpeg2VideoDecoder{}); err == nil {
+		t.Fatal("registered a decoder for a syntax that is not video")
+	}
+	const syntax = "1.2.840.10008.1.2.4.101"
+	t.Cleanup(func() {
+		videoDecoders.Lock()
+		delete(videoDecoders.m, syntax)
+		videoDecoders.Unlock()
+	})
+	mine := stubVideoDecoder{}
+	if err := RegisterVideoDecoder(syntax, mine); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := VideoDecoderFor(syntax); !ok || d != (VideoDecoder)(mine) {
+		t.Fatal("the registered decoder is not the one used")
+	}
+	if err := RegisterVideoDecoder(syntax, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := VideoDecoderFor(syntax); !ok || d != (VideoDecoder)(mpeg2VideoDecoder{}) {
+		t.Fatal("taking the registered decoder back did not leave this module's")
+	}
+}
+
+type stubVideoDecoder struct{}
+
+func (stubVideoDecoder) DecodeVideo(context.Context, VideoStream, func(VideoFrame) error) error {
+	return nil
+}
+
+// TestMPEG2VideoDecoder decodes the MPEG-2 test stream to RGB and to luma,
+// and stops when the callback says so.
+func TestMPEG2VideoDecoder(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "video", "mpeg2.mpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := VideoDecoderFor(testMPEG2Syntax)
+	for _, mono := range []bool{false, true} {
+		s := VideoStream{TransferSyntax: testMPEG2Syntax, Data: bytes.NewReader(data), Size: int64(len(data)), Monochrome: mono}
+		n := 0
+		err := d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
+			spp := 3
+			if mono {
+				spp = 1
+			}
+			if f.Index != n || f.Width != 64 || f.Height != 48 || f.SamplesPerPixel != spp ||
+				f.BitsStored != 8 || len(f.Samples) != 64*48*spp {
+				t.Fatalf("frame %d: %+v", n, f)
+			}
+			n++
+			return nil
+		})
+		if err != nil || n != 6 {
+			t.Fatalf("monochrome %v: %d frames, %v", mono, n, err)
+		}
+	}
+	stop := errors.New("stop")
+	s := VideoStream{TransferSyntax: testMPEG2Syntax, Data: bytes.NewReader(data), Size: int64(len(data))}
+	if err := d.DecodeVideo(context.Background(), s, func(VideoFrame) error { return stop }); err != stop {
+		t.Fatalf("the callback's error came back as %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := d.DecodeVideo(ctx, s, func(VideoFrame) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a done context gave %v", err)
+	}
+}
