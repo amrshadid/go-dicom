@@ -16,22 +16,22 @@ import (
 	"testing"
 )
 
-// TestConformanceStreams: every intra picture of every bitstream decodes
-// to the reference decoder's output, sample for sample: each intra frame,
-// and each I field of a frame whose other field is predicted (most often
-// the second field of an IDR picture, a P field), which Decode does not
-// give but tells as inter coded, as it tells every other frame.
+// TestConformanceStreams: every frame Decode gives of every bitstream is
+// the reference decoder's output, sample for sample, intra and inter
+// alike; and so is each I field of a frame Decode tells as not decoded
+// (most often an IDR field paired with a P field, while field inter
+// prediction is not decoded).
 func TestConformanceStreams(t *testing.T) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.264.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, intra, fields, inter, sp int
+	var streams, intra, predicted, fields, inter, sp int
 	for _, c := range conformanceStreams {
 		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
 		t.Run(name, func(t *testing.T) {
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
-			n, nf, m, nsp, out := 0, 0, 0, 0, 0
+			n, np, nf, m, nsp, out := 0, 0, 0, 0, 0, 0
 			err := decode(context.Background(), bytes.NewReader(stream), int64(len(stream)),
 				options{intraFields: true, maxSamples: MaxSamples}, func(f *Frame) error {
 					if f.Index != out {
@@ -48,8 +48,10 @@ func TestConformanceStreams(t *testing.T) {
 							return nil
 						}
 						nf += bits.OnesCount8(rows)
-					} else {
+					} else if f.Type == 'I' {
 						n++
+					} else {
+						np++
 					}
 					size := f.Width * f.Height * 3 / 2
 					at := f.Index * size
@@ -67,20 +69,21 @@ func TestConformanceStreams(t *testing.T) {
 			if err != nil {
 				t.Fatalf("after %d frames: %v", out, err)
 			}
-			if n+nf == 0 {
-				t.Fatalf("no intra picture among %d frames", out)
+			if n+np+nf == 0 {
+				t.Fatalf("no picture decoded among %d frames", out)
 			}
 			if !t.Failed() {
 				streams++
 				intra += n
+				predicted += np
 				fields += nf
 				inter += m
 				sp += nsp
 			}
 		})
 	}
-	t.Logf("%d streams: %d intra frames and %d I fields match the reference decoder's; "+
-		"%d inter frames told, %d of them SP", streams, intra, fields, inter, sp)
+	t.Logf("%d streams: %d intra frames, %d inter frames and %d I fields match the reference decoder's; "+
+		"%d frames told inter, not decoded, %d of them SP", streams, intra, predicted, fields, inter, sp)
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
