@@ -13,8 +13,7 @@ import (
 
 // generatedStreams are libx264 settings that reach the coding tools one by
 // one. Every stream is made of intra frames (keyint 1) unless it says
-// otherwise, and every frame decoded is compared with ffmpeg's decoding;
-// every frame of a progressive stream must decode.
+// otherwise, and every frame must decode to what ffmpeg decodes.
 var generatedStreams = []struct {
 	name   string
 	params string // -x264-params
@@ -74,6 +73,17 @@ var generatedStreams = []struct {
 	{"intra refresh", "keyint=30:bframes=0:intra-refresh=1", nil},
 	{"wide motion", "keyint=30:bframes=2:me=umh:merange=64:subme=9", nil},
 	{"inter gray", "keyint=30:bframes=2", []string{"-pix_fmt", "gray"}},
+	{"mbaff b pyramid", "keyint=30:bframes=3:b-pyramid=normal:ref=4:interlaced=1", nil},
+	{"mbaff bff inter", "keyint=30:bframes=2:interlaced=1:bff=1", nil},
+	{"mbaff cavlc inter", "keyint=30:bframes=2:interlaced=1:cabac=0", nil},
+	{"mbaff spatial direct", "keyint=30:bframes=3:direct=spatial:interlaced=1", nil},
+	{"mbaff temporal direct", "keyint=30:bframes=3:direct=temporal:interlaced=1", nil},
+	{"mbaff temporal cavlc", "keyint=30:bframes=3:direct=temporal:interlaced=1:cabac=0", nil},
+	{"mbaff weighted p", "keyint=30:bframes=0:weightp=2:ref=3:interlaced=1", nil},
+	{"mbaff implicit b", "keyint=30:bframes=3:weightb=1:interlaced=1", nil},
+	{"mbaff inter slices", "keyint=30:bframes=2:slices=3:interlaced=1", nil},
+	{"mbaff constrained intra", "keyint=30:bframes=0:constrained-intra=1:interlaced=1", nil},
+	{"mbaff 4x4 inter", "keyint=30:bframes=2:partitions=all:8x8dct=0:interlaced=1", nil},
 }
 
 // generatedSizes are the frame sizes the streams are made at: one
@@ -81,8 +91,8 @@ var generatedStreams = []struct {
 // a whole number of macroblocks high.
 var generatedSizes = []string{"16x16", "98x76", "352x288", "1920x1080"}
 
-// TestGeneratedStreams: every intra frame of every generated stream
-// decodes to what ffmpeg decodes, sample for sample.
+// TestGeneratedStreams: every frame of every generated stream decodes to
+// what ffmpeg decodes, sample for sample.
 func TestGeneratedStreams(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
 	dir := t.TempDir()
@@ -120,7 +130,7 @@ func TestGeneratedStreams(t *testing.T) {
 				if compared == 0 {
 					t.Fatal("no frame decoded")
 				}
-				if !strings.Contains(c.params, "interlaced") && compared != len(got) {
+				if compared != len(got) {
 					t.Errorf("%d of %d frames decoded", compared, len(got))
 				}
 				if !t.Failed() {

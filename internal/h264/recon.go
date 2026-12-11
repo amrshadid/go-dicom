@@ -32,7 +32,23 @@ func (s *sliceDecoder) avail(addr, x, y, cur, size int) bool {
 	n, _, _, ok := s.p.locate(addr, x, y, 16)
 	// With constrained_intra_pred_flag, intra prediction does not read
 	// the samples of inter macroblocks (8.3.1.2 and the like).
-	return ok && (!s.h.PPS.ConstrainedIntraPred || s.p.mbs[n].isIntra())
+	ok = ok && (!s.h.PPS.ConstrainedIntraPred || s.p.mbs[n].isIntra())
+	if ok && x < 0 && y >= 0 && y < 16 && s.p.mbaff && s.h.PPS.ConstrainedIntraPred {
+		// A frame macroblock's rows on the left alternate between the
+		// two macroblocks of a field pair: a block's left samples are
+		// there only when both macroblocks' are.
+		n2, _, _, _ := s.p.locate(addr, x, y^1, 16)
+		ok = s.p.mbs[n2].isIntra()
+	}
+	return ok
+}
+
+// leftHalves reports whether the left samples of the upper and the lower
+// half of macroblock addr are there for intra prediction: in an MBAFF
+// frame with constrained_intra_pred_flag, a field macroblock beside a
+// frame pair takes them from two macroblocks, one of which may be inter.
+func (s *sliceDecoder) leftHalves(addr int) (upper, lower bool) {
+	return s.avail(addr, -1, 0, 0, 4), s.avail(addr, -1, 15, 0, 4)
 }
 
 // reconstruct predicts macroblock m and adds its residual (8.3, 8.5).
@@ -44,7 +60,8 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	var e edge
 	switch m.kind {
 	case mbI16x16:
-		e.hasLeft = s.avail(addr, -1, 0, 0, 4)
+		upper, lower := s.leftHalves(addr)
+		e.hasLeft = upper && lower
 		e.hasTop = s.avail(addr, 0, -1, 0, 4)
 		e.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
 		e.load(p.y, off, pitch, 16, 16, 0)
@@ -102,7 +119,8 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	}
 	coff, cpitch := p.chromaPos(addr)
 	var ce edge
-	ce.hasLeft = s.avail(addr, -1, 0, 0, 4)
+	upper, lower := s.leftHalves(addr)
+	ce.hasLeft, ce.leftHalf = upper && lower, [2]bool{upper, lower}
 	ce.hasTop = s.avail(addr, 0, -1, 0, 4)
 	ce.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
 	for _, plane := range [2][]uint8{p.cb, p.cr} {

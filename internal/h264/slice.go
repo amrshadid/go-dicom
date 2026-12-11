@@ -23,6 +23,9 @@ type sliceDecoder struct {
 	// nonzero mb_qp_delta, for its CABAC context.
 	prevQPDelta bool
 	field       bool // the current macroblock is a field macroblock
+	// nextSkipped is mb_skip_flag of the bottom macroblock of an MBAFF
+	// pair, read with a skipped top one (CABAC).
+	nextSkipped bool
 	intra       bool // the current macroblock is intra coded
 	scan4       *[16]uint8
 	scan8       *[64]uint8
@@ -80,7 +83,7 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset,
 		typ: h.SliceType}
 	if h.SliceType != sliceI {
-		lists, err := d.buildLists(h, p.pic.POC)
+		lists, err := d.buildLists(h, p.poc)
 		if err != nil {
 			return fmt.Errorf("h264: frame %d: %w", p.index, err)
 		}
@@ -129,8 +132,10 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		*m = mbInfo{slice: s.num}
 		s.field = p.field
 		if p.mbaff {
+			// The pair's flag until it is read: inferred for the top
+			// macroblock, the top's for the bottom one.
 			if addr&1 == 0 {
-				m.field = s.readFieldFlag(addr)
+				m.field = s.inferField(addr)
 			} else {
 				m.field = p.mbs[addr-1].field
 			}
@@ -139,7 +144,11 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		skip := false
 		if h.SliceType != sliceI {
 			if s.isCAB {
-				skip = s.skipFlag(addr)
+				if p.mbaff && addr&1 == 1 && p.mbs[addr-1].skip {
+					skip = s.nextSkipped // read with the top macroblock
+				} else {
+					skip = s.skipFlag(addr)
+				}
 			} else {
 				if skipRun < 0 {
 					skipRun = int(s.r.UE())
@@ -156,6 +165,9 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 					skipRun = -1
 				}
 			}
+		}
+		if p.mbaff && addr&1 == 0 {
+			s.pairField(addr, m, skip, skipRun)
 		}
 		var err error
 		if skip {
@@ -190,6 +202,45 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 			return nil
 		}
 	}
+}
+
+// pairField reads mb_field_decoding_flag where the top macroblock addr of
+// an MBAFF pair has it (7.3.4): before the top macroblock's layer when it
+// is coded, and otherwise before the bottom one's when that is coded. A
+// skipped top macroblock takes the flag read for the bottom one, so the
+// bottom's mb_skip_flag is read first, with the inferred flag.
+func (s *sliceDecoder) pairField(addr int, m *mbInfo, skip bool, skipRun int) {
+	switch {
+	case !skip:
+		m.field = s.readFieldFlag(addr)
+	case s.isCAB:
+		m.skip = true
+		b := &s.p.mbs[addr+1]
+		*b = mbInfo{slice: s.num, field: m.field}
+		s.nextSkipped = s.skipFlag(addr + 1)
+		*b = mbInfo{}
+		if !s.nextSkipped {
+			m.field = s.readFieldFlag(addr)
+		}
+	case skipRun == 0:
+		m.field = s.readFieldFlag(addr) // the run ends with the top macroblock
+	}
+	s.field = m.field
+}
+
+// inferField is the mb_field_decoding_flag inferred for the pair whose
+// top macroblock is addr when neither macroblock has it (7.4.4): the left
+// pair's, else the pair above's, when in the same slice, else frame.
+func (s *sliceDecoder) inferField(addr int) bool {
+	p := s.p
+	pair := addr >> 1
+	if pair%p.w > 0 && p.mbs[addr-2].slice == s.num {
+		return p.mbs[addr-2].field
+	}
+	if pair >= p.w && p.mbs[addr-2*p.w].slice == s.num {
+		return p.mbs[addr-2*p.w].field
+	}
+	return false
 }
 
 // readFieldFlag reads mb_field_decoding_flag for the pair whose top

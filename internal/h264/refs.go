@@ -127,43 +127,130 @@ func (d *decoder) refFrames(m refpic.Marking) []*refpic.Picture[uint8] {
 	return out
 }
 
-// initLists builds the initial reference picture lists of a slice of a
-// frame picture (8.2.4.2.1, 8.2.4.2.3), each as long as the stream has
-// pictures for it.
+// anyFields lists the frames of the buffer with a field marked m, the
+// frames the reference lists of a field picture take (8.2.4.2.2,
+// 8.2.4.2.4): a frame or complementary field pair counts when one or both
+// of its fields are references, the first field of the current frame
+// among them.
+func (d *decoder) anyFields(m refpic.Marking) []*refpic.Picture[uint8] {
+	var out []*refpic.Picture[uint8]
+	for _, p := range d.dpb.Pics {
+		if fd := fdata(p); fd.mark[0] == m || fd.mark[1] == m {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fieldEntry is the list entry of field q (0 top, 1 bottom) of frame pic.
+func fieldEntry(pic *refpic.Picture[uint8], q int) refEntry {
+	fd := fdata(pic)
+	return refEntry{pic: pic, serial: fd.serial, parity: uint8(q + 1), long: fd.mark[q] == refpic.LongTerm,
+		poc: fd.poc[q], exact: fd.exactFields>>q&1 == 1 && !fd.nonExisting}
+}
+
+// curParity is the parity of the current field picture h, 0 for the top.
+func curParity(h *video.AVCSlice) int { return boolInt(h.Bottom) }
+
+// currPicNum is CurrPicNum and MaxPicNum of slice h (7.4.3): frame_num
+// for a frame, 2*frame_num+1 for a field, which counts fields.
+func currPicNum(h *video.AVCSlice) (cur, maxPicNum int) {
+	maxFrameNum := 1 << h.SPS.Log2MaxFrameNum
+	if h.FieldPic {
+		return 2*h.FrameNum + 1, 2 * maxFrameNum
+	}
+	return h.FrameNum, maxFrameNum
+}
+
+// shortPic finds the short-term reference picture whose PicNum is num
+// (8.2.4.1): a frame, by FrameNumWrap, when h is a frame picture; a field,
+// 2*FrameNumWrap+1 for the current parity and 2*FrameNumWrap for the
+// other, when it is a field. It returns the frame and the fields it means,
+// a mask with bit 0 for the top.
+func (d *decoder) shortPic(h *video.AVCSlice, num int) (*refpic.Picture[uint8], uint8) {
+	maxFrameNum := 1 << h.SPS.Log2MaxFrameNum
+	if !h.FieldPic {
+		for _, p := range d.refFrames(refpic.ShortTerm) {
+			if frameNumWrap(p.FrameNum, h.FrameNum, maxFrameNum) == num {
+				return p, 3
+			}
+		}
+		return nil, 0
+	}
+	cp := curParity(h)
+	for _, p := range d.anyFields(refpic.ShortTerm) {
+		fd := fdata(p)
+		w := frameNumWrap(p.FrameNum, h.FrameNum, maxFrameNum)
+		for q := 0; q < 2; q++ {
+			if fd.mark[q] == refpic.ShortTerm && 2*w+boolInt(q == cp) == num {
+				return p, 1 << q
+			}
+		}
+	}
+	return nil, 0
+}
+
+// longPic is shortPic for the long-term picture whose LongTermPicNum is
+// num: LongTermFrameIdx for a frame, 2*LongTermFrameIdx+1 for a field of
+// the current parity and 2*LongTermFrameIdx for the other.
+func (d *decoder) longPic(h *video.AVCSlice, num int) (*refpic.Picture[uint8], uint8) {
+	if !h.FieldPic {
+		for _, p := range d.refFrames(refpic.LongTerm) {
+			if p.LongTermIdx == num {
+				return p, 3
+			}
+		}
+		return nil, 0
+	}
+	cp := curParity(h)
+	for _, p := range d.anyFields(refpic.LongTerm) {
+		fd := fdata(p)
+		for q := 0; q < 2; q++ {
+			if fd.mark[q] == refpic.LongTerm && 2*p.LongTermIdx+boolInt(q == cp) == num {
+				return p, 1 << q
+			}
+		}
+	}
+	return nil, 0
+}
+
+// entryOf is the list entry of the fields mask of frame p: the frame for
+// 3, else the one field.
+func entryOf(p *refpic.Picture[uint8], mask uint8) refEntry {
+	switch mask {
+	case 1:
+		return fieldEntry(p, 0)
+	case 2:
+		return fieldEntry(p, 1)
+	}
+	return frameEntry(p)
+}
+
+// initLists builds the initial reference picture lists of a slice
+// (8.2.4.2), each as long as the stream has pictures for it.
 func (d *decoder) initLists(h *video.AVCSlice, curPOC int64) (l0, l1 []refEntry) {
+	if h.FieldPic {
+		return d.initFieldLists(h, curPOC)
+	}
 	maxFrameNum := 1 << h.SPS.Log2MaxFrameNum
 	short := d.refFrames(refpic.ShortTerm)
 	long := d.refFrames(refpic.LongTerm)
 	slices.SortStableFunc(long, func(a, b *refpic.Picture[uint8]) int { return a.LongTermIdx - b.LongTermIdx })
-	if h.SliceType != 1 {
-		// P and SP: descending PicNum, which is FrameNumWrap.
+	if h.SliceType != sliceB {
+		// P and SP: descending PicNum, which is FrameNumWrap (8.2.4.2.1).
 		slices.SortStableFunc(short, func(a, b *refpic.Picture[uint8]) int {
 			return frameNumWrap(b.FrameNum, h.FrameNum, maxFrameNum) - frameNumWrap(a.FrameNum, h.FrameNum, maxFrameNum)
 		})
-		for _, p := range short {
-			l0 = append(l0, frameEntry(p))
-		}
-		for _, p := range long {
-			l0 = append(l0, frameEntry(p))
+		for _, set := range [][]*refpic.Picture[uint8]{short, long} {
+			for _, p := range set {
+				l0 = append(l0, frameEntry(p))
+			}
 		}
 		return l0, nil
 	}
 	// B: by order count, those before the current picture first in list
-	// 0 and those after first in list 1.
-	var before, after []*refpic.Picture[uint8]
-	for _, p := range short {
-		if frameEntry(p).poc <= curPOC {
-			before = append(before, p)
-		} else {
-			after = append(after, p)
-		}
-	}
-	slices.SortStableFunc(before, func(a, b *refpic.Picture[uint8]) int {
-		return cmpInt64(frameEntry(b).poc, frameEntry(a).poc)
-	})
-	slices.SortStableFunc(after, func(a, b *refpic.Picture[uint8]) int {
-		return cmpInt64(frameEntry(a).poc, frameEntry(b).poc)
-	})
+	// 0 and those after first in list 1 (8.2.4.2.3).
+	before, after := byOrder(short, curPOC, func(p *refpic.Picture[uint8]) int64 { return frameEntry(p).poc })
 	for _, set := range [][]*refpic.Picture[uint8]{before, after, long} {
 		for _, p := range set {
 			l0 = append(l0, frameEntry(p))
@@ -174,10 +261,94 @@ func (d *decoder) initLists(h *video.AVCSlice, curPOC int64) (l0, l1 []refEntry)
 			l1 = append(l1, frameEntry(p))
 		}
 	}
-	if len(l1) > 1 && slices.EqualFunc(l0, l1, func(a, b refEntry) bool { return a.serial == b.serial }) {
+	return l0, swapSame(l0, l1)
+}
+
+// byOrder splits the frames ps at order count cur: those at or before it
+// in descending order, and those after it in ascending order.
+func byOrder(ps []*refpic.Picture[uint8], cur int64, poc func(*refpic.Picture[uint8]) int64) (before, after []*refpic.Picture[uint8]) {
+	for _, p := range ps {
+		if poc(p) <= cur {
+			before = append(before, p)
+		} else {
+			after = append(after, p)
+		}
+	}
+	slices.SortStableFunc(before, func(a, b *refpic.Picture[uint8]) int { return cmpInt64(poc(b), poc(a)) })
+	slices.SortStableFunc(after, func(a, b *refpic.Picture[uint8]) int { return cmpInt64(poc(a), poc(b)) })
+	return before, after
+}
+
+// swapSame swaps the first two entries of list 1 when it has more than
+// one and equals list 0 (8.2.4.2.3, 8.2.4.2.4).
+func swapSame(l0, l1 []refEntry) []refEntry {
+	if len(l1) > 1 && slices.EqualFunc(l0, l1, func(a, b refEntry) bool {
+		return a.serial == b.serial && a.parity == b.parity
+	}) {
 		l1[0], l1[1] = l1[1], l1[0]
 	}
-	return l0, l1
+	return l1
+}
+
+// initFieldLists is initLists for a field picture: the frames ordered as
+// for a frame, by FrameNumWrap for P (8.2.4.2.2) and by the order counts
+// of their reference fields for B (8.2.4.2.4), then their fields taken in
+// turn from each parity (8.2.4.2.5).
+func (d *decoder) initFieldLists(h *video.AVCSlice, curPOC int64) (l0, l1 []refEntry) {
+	maxFrameNum := 1 << h.SPS.Log2MaxFrameNum
+	cp := curParity(h)
+	short := d.anyFields(refpic.ShortTerm)
+	long := d.anyFields(refpic.LongTerm)
+	slices.SortStableFunc(long, func(a, b *refpic.Picture[uint8]) int { return a.LongTermIdx - b.LongTermIdx })
+	longFields := alternate(long, cp, refpic.LongTerm)
+	if h.SliceType != sliceB {
+		slices.SortStableFunc(short, func(a, b *refpic.Picture[uint8]) int {
+			return frameNumWrap(b.FrameNum, h.FrameNum, maxFrameNum) - frameNumWrap(a.FrameNum, h.FrameNum, maxFrameNum)
+		})
+		return append(alternate(short, cp, refpic.ShortTerm), longFields...), nil
+	}
+	// The order count of a frame is that of its short-term fields, the
+	// smaller when both are.
+	poc := func(p *refpic.Picture[uint8]) int64 {
+		fd := fdata(p)
+		switch {
+		case fd.mark[0] != refpic.ShortTerm:
+			return fd.poc[1]
+		case fd.mark[1] != refpic.ShortTerm:
+			return fd.poc[0]
+		}
+		return min(fd.poc[0], fd.poc[1])
+	}
+	before, after := byOrder(short, curPOC, poc)
+	l0 = append(alternate(append(before, after...), cp, refpic.ShortTerm), longFields...)
+	l1 = append(alternate(append(after, before...), cp, refpic.ShortTerm), longFields...)
+	return l0, swapSame(l0, l1)
+}
+
+// alternate makes a list of fields from the ordered frames ps (8.2.4.2.5):
+// fields marked m taken alternately from each parity, the current one,
+// cp, first, and the rest of one parity once the other runs out.
+func alternate(ps []*refpic.Picture[uint8], cp int, m refpic.Marking) []refEntry {
+	var out []refEntry
+	idx := [2]int{}
+	next := func(q int) bool { // q is 0 for the current parity
+		par := cp ^ q
+		for ; idx[q] < len(ps); idx[q]++ {
+			if fdata(ps[idx[q]]).mark[par] == m {
+				out = append(out, fieldEntry(ps[idx[q]], par))
+				idx[q]++
+				return true
+			}
+		}
+		return false
+	}
+	for q := 0; ; q ^= 1 {
+		if !next(q) {
+			for next(q ^ 1) {
+			}
+			return out
+		}
+	}
 }
 
 func cmpInt64(a, b int64) int {
@@ -190,9 +361,8 @@ func cmpInt64(a, b int64) int {
 	return 0
 }
 
-// buildLists makes RefPicList0 and RefPicList1 of slice h of a frame
-// picture: the initial lists cut or padded to num_ref_idx_lX_active and
-// then modified (8.2.4).
+// buildLists makes RefPicList0 and RefPicList1 of slice h: the initial
+// lists cut or padded to num_ref_idx_lX_active and then modified (8.2.4).
 func (d *decoder) buildLists(h *video.AVCSlice, curPOC int64) ([2][]refEntry, error) {
 	var lists [2][]refEntry
 	init0, init1 := d.initLists(h, curPOC)
@@ -212,10 +382,9 @@ func (d *decoder) buildLists(h *video.AVCSlice, curPOC int64) ([2][]refEntry, er
 }
 
 // modifyList applies ref_pic_list_modification() to list l, one entry
-// longer than num_ref_idx_lX_active (8.2.4.3), for a frame picture.
+// longer than num_ref_idx_lX_active (8.2.4.3).
 func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRefListMod) error {
-	maxPicNum := 1 << h.SPS.Log2MaxFrameNum
-	cur := h.FrameNum
+	cur, maxPicNum := currPicNum(h)
 	pred := cur
 	n := len(l) - 1
 	for refIdx, m := range mods {
@@ -223,8 +392,8 @@ func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRe
 			return fmt.Errorf("h264: a reference list modification of %d operations for %d entries", len(mods), n)
 		}
 		var e refEntry
-		var long bool
-		var num int
+		var p *refpic.Picture[uint8]
+		var mask uint8
 		switch m.Idc {
 		case 0, 1:
 			diff := m.Value + 1
@@ -242,32 +411,25 @@ func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRe
 				}
 			}
 			pred = noWrap
-			num = noWrap
+			num := noWrap
 			if num > cur {
 				num -= maxPicNum
 			}
-			for _, p := range d.refFrames(refpic.ShortTerm) {
-				if frameNumWrap(p.FrameNum, cur, maxPicNum) == num {
-					e = frameEntry(p)
-				}
-			}
+			p, mask = d.shortPic(h, num)
 		case 2:
-			long, num = true, m.Value
-			for _, p := range d.refFrames(refpic.LongTerm) {
-				if p.LongTermIdx == num {
-					e = frameEntry(p)
-				}
-			}
+			p, mask = d.longPic(h, m.Value)
 		default:
 			return fmt.Errorf("%w: modification_of_pic_nums_idc %d outside a multiview stream", ErrUnsupported, m.Idc)
+		}
+		if p != nil {
+			e = entryOf(p, mask)
 		}
 		copy(l[refIdx+1:], l[refIdx:n])
 		l[refIdx] = e
 		k := refIdx + 1
 		for c := refIdx + 1; c <= n; c++ {
 			q := l[c]
-			same := q.pic != nil && q.long == long && q.pic == e.pic
-			if !same {
+			if q.pic == nil || q.long != e.long || q.pic != e.pic || q.parity != e.parity {
 				l[k] = q
 				k++
 			}
@@ -276,91 +438,113 @@ func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRe
 	return nil
 }
 
-// markFrame does the reference marking of a decoded frame picture (8.2.5):
-// for an IDR picture every other picture becomes unused; otherwise the
-// memory management control operations or the sliding window apply, and
-// the frame is then short-term unless one made it long-term.
+// setMark marks the fields mask (bit 0 the top) of frame p m, and keeps
+// the frame's Marking the strongest of its fields', so that refpic keeps a
+// frame while either field is a reference.
+func setMark(p *refpic.Picture[uint8], mask uint8, m refpic.Marking) {
+	fd := fdata(p)
+	for q := 0; q < 2; q++ {
+		if mask>>q&1 == 1 {
+			fd.mark[q] = m
+		}
+	}
+	switch {
+	case fd.mark[0] == refpic.LongTerm || fd.mark[1] == refpic.LongTerm:
+		p.Marking = refpic.LongTerm
+	case fd.mark[0] == refpic.ShortTerm || fd.mark[1] == refpic.ShortTerm:
+		p.Marking = refpic.ShortTerm
+	default:
+		p.Marking = refpic.Unused
+	}
+}
+
+// markFrame does the reference marking of a decoded picture, a frame or a
+// field of pic (8.2.5): for an IDR picture every other picture becomes
+// unused; otherwise the memory management control operations or the
+// sliding window apply, and the picture is then short-term unless one
+// made it long-term.
 func (d *decoder) markFrame(h *video.AVCSlice, pic *refpic.Picture[uint8]) error {
 	fd := fdata(pic)
 	sps := h.SPS
-	maxFrameNum := 1 << sps.Log2MaxFrameNum
 	if h.NALRefIDC == 0 {
 		return nil
 	}
-	setMark := func(p *refpic.Picture[uint8], m refpic.Marking) {
-		q := fdata(p)
-		q.mark = [2]refpic.Marking{m, m}
-		p.Marking = m
+	bits := uint8(3)
+	if h.FieldPic {
+		bits = 1 << curParity(h)
 	}
+	other := 3 &^ bits // the other field of a field picture
+	// second is set for the second field of a frame whose first field is
+	// a reference.
+	second := h.FieldPic && fd.mark[curParity(h)^1] != refpic.Unused
 	if h.NALType == video.AVCNALIDR {
 		for _, p := range d.dpb.Pics {
-			setMark(p, refpic.Unused)
+			if p != pic {
+				setMark(p, 3, refpic.Unused)
+			}
 		}
 		if h.LongTermReference {
-			setMark(pic, refpic.LongTerm)
+			setMark(pic, bits, refpic.LongTerm)
 			pic.LongTermIdx = 0
 			d.refs.maxLongTermIdx = 0
 		} else {
-			setMark(pic, refpic.ShortTerm)
+			setMark(pic, bits, refpic.ShortTerm)
 			d.refs.maxLongTermIdx = -1
 		}
 		d.refs.prevRefFrameNum = h.FrameNum
 		return nil
 	}
+	cur, _ := currPicNum(h)
 	long := false
 	if h.AdaptiveRefPicMarking {
 		for _, m := range h.MMCOs {
 			switch m.Op {
 			case 1:
-				num := h.FrameNum - m.DiffPicNums
-				for _, p := range d.refFrames(refpic.ShortTerm) {
-					if frameNumWrap(p.FrameNum, h.FrameNum, maxFrameNum) == num {
-						setMark(p, refpic.Unused)
-					}
+				if p, mask := d.shortPic(h, cur-m.DiffPicNums); p != nil {
+					setMark(p, mask, refpic.Unused)
 				}
 			case 2:
-				for _, p := range d.refFrames(refpic.LongTerm) {
-					if p.LongTermIdx == m.LongTermPicNum {
-						setMark(p, refpic.Unused)
-					}
+				if p, mask := d.longPic(h, m.LongTermPicNum); p != nil {
+					setMark(p, mask, refpic.Unused)
 				}
 			case 3:
-				num := h.FrameNum - m.DiffPicNums
-				var target *refpic.Picture[uint8]
-				for _, p := range d.refFrames(refpic.ShortTerm) {
-					if frameNumWrap(p.FrameNum, h.FrameNum, maxFrameNum) == num {
-						target = p
-					}
-				}
-				d.freeLongTermIdx(m.LongTermFrameIdx, target)
-				if target != nil {
-					setMark(target, refpic.LongTerm)
-					target.LongTermIdx = m.LongTermFrameIdx
+				p, mask := d.shortPic(h, cur-m.DiffPicNums)
+				d.freeLongTermIdx(m.LongTermFrameIdx, p)
+				if p != nil {
+					setMark(p, mask, refpic.LongTerm)
+					p.LongTermIdx = m.LongTermFrameIdx
 				}
 			case 4:
 				d.refs.maxLongTermIdx = m.MaxLongTermFrameIdx
 				for _, p := range d.dpb.Pics {
-					if fdata(p).mark[0] == refpic.LongTerm && p.LongTermIdx > m.MaxLongTermFrameIdx {
-						setMark(p, refpic.Unused)
+					if p.Marking == refpic.LongTerm && p.LongTermIdx > m.MaxLongTermFrameIdx {
+						setMark(p, 3, refpic.Unused)
 					}
 				}
 			case 5:
 				for _, p := range d.dpb.Pics {
-					setMark(p, refpic.Unused)
+					setMark(p, 3, refpic.Unused)
 				}
 				d.refs.maxLongTermIdx = -1
 			case 6:
-				d.freeLongTermIdx(m.LongTermFrameIdx, nil)
-				setMark(pic, refpic.LongTerm)
+				d.freeLongTermIdx(m.LongTermFrameIdx, pic)
+				setMark(pic, bits, refpic.LongTerm)
 				pic.LongTermIdx = m.LongTermFrameIdx
 				long = true
 			}
 		}
-	} else {
-		d.slidingWindow(sps, h.FrameNum)
+	} else if !second || fd.mark[curParity(h)^1] != refpic.ShortTerm {
+		// The second field of a pair whose first is short-term takes no
+		// sliding window (8.2.5.3).
+		d.slidingWindow(sps, h.FrameNum, pic)
 	}
 	if !long {
-		setMark(pic, refpic.ShortTerm)
+		if h.FieldPic && fd.mark[curParity(h)^1] == refpic.LongTerm && other != 0 && second {
+			// The second field of a long-term first field joins it.
+			setMark(pic, bits, refpic.LongTerm)
+		} else {
+			setMark(pic, bits, refpic.ShortTerm)
+		}
 	}
 	if d.mmco5(h) {
 		// The picture counts as frame_num 0 from here on (7.4.3), and its
@@ -393,27 +577,27 @@ func (d *decoder) mmco5(h *video.AVCSlice) bool {
 	return false
 }
 
-// freeLongTermIdx marks unused the long-term frame that has LongTermFrameIdx
-// idx, unless it is keep.
+// freeLongTermIdx marks unused the long-term frame or fields that have
+// LongTermFrameIdx idx, unless they are of frame keep: the other field of
+// the pair the index goes to keeps it (8.2.5.4.3, 8.2.5.4.6).
 func (d *decoder) freeLongTermIdx(idx int, keep *refpic.Picture[uint8]) {
 	for _, p := range d.dpb.Pics {
-		if fd := fdata(p); p != keep && p.Marking == refpic.LongTerm && p.LongTermIdx == idx {
-			fd.mark = [2]refpic.Marking{}
-			p.Marking = refpic.Unused
+		if p != keep && p.Marking == refpic.LongTerm && p.LongTermIdx == idx {
+			setMark(p, 3, refpic.Unused)
 		}
 	}
 }
 
 // slidingWindow is the sliding window marking (8.2.5.3): when the buffer
-// holds max_num_ref_frames reference frames, the short-term one with the
-// smallest FrameNumWrap becomes unused.
-func (d *decoder) slidingWindow(sps *video.AVCSPS, frameNum int) {
+// holds max_num_ref_frames frames with a reference field, cur aside, the
+// short-term one with the smallest FrameNumWrap becomes unused.
+func (d *decoder) slidingWindow(sps *video.AVCSPS, frameNum int, cur *refpic.Picture[uint8]) {
 	maxFrameNum := 1 << sps.Log2MaxFrameNum
 	var short, n int
 	var oldest *refpic.Picture[uint8]
 	for _, p := range d.dpb.Pics {
 		fd := fdata(p)
-		if !p.Ref() {
+		if !p.Ref() || p == cur {
 			continue
 		}
 		n++
@@ -426,8 +610,7 @@ func (d *decoder) slidingWindow(sps *video.AVCSPS, frameNum int) {
 		}
 	}
 	if n >= max(sps.MaxNumRefFrames, 1) && short > 0 {
-		fdata(oldest).mark = [2]refpic.Marking{}
-		oldest.Marking = refpic.Unused
+		setMark(oldest, 3, refpic.Unused)
 	}
 }
 
@@ -443,7 +626,7 @@ func (d *decoder) fillGap(h *video.AVCSlice) error {
 	}
 	for fn := (prev + 1) % maxFrameNum; fn != h.FrameNum; fn = (fn + 1) % maxFrameNum {
 		d.dpb.RemoveUnused()
-		d.slidingWindow(sps, fn)
+		d.slidingWindow(sps, fn, nil)
 		d.dpb.RemoveUnused()
 		p, err := d.dpb.New()
 		if err != nil {
@@ -454,8 +637,7 @@ func (d *decoder) fillGap(h *video.AVCSlice) error {
 		fd.nonExisting, fd.index = true, -1
 		fd.fields = 3
 		p.FrameNum = fn
-		fd.mark = [2]refpic.Marking{refpic.ShortTerm, refpic.ShortTerm}
-		p.Marking = refpic.ShortTerm
+		setMark(p, 3, refpic.ShortTerm)
 		if err := d.dpb.Store(p); err != nil {
 			return err
 		}

@@ -1,20 +1,22 @@
-// Package h264 decodes the intra pictures of ITU-T H.264 (ISO/IEC
-// 14496-10) video: the IDR and I pictures of the profiles PS3.5 8.2.7 to
-// 8.2.11 name (High, Stereo High, and the Main and constrained Baseline
-// streams those decoders read too), in 4:2:0 or monochrome at 8 bits.
+// Package h264 decodes ITU-T H.264 (ISO/IEC 14496-10) video: the
+// profiles PS3.5 8.2.7 to 8.2.11 name (High, Stereo High, and the Main and
+// constrained Baseline streams those decoders read too), in 4:2:0 or
+// monochrome at 8 bits.
 //
-// It decodes CAVLC and CABAC slices, every intra macroblock type (Intra
-// 4x4, Intra 8x8, Intra 16x16 and I_PCM), scaling matrices, frame and
-// field pictures and macroblock-adaptive frame/field (MBAFF) frames, the
-// deblocking filter and frame cropping. A frame predicted from other
-// frames, P or B, is not decoded: it comes out with Inter set, in its
-// place in output order, so that the intra frames after it still decode.
+// It decodes I, P and B slices in CAVLC and CABAC: every macroblock type,
+// motion vector prediction, spatial and temporal direct prediction,
+// quarter-sample interpolation, explicit and implicit weighted prediction,
+// long-term references and memory management control operations, scaling
+// matrices, frame and field pictures and macroblock-adaptive frame/field
+// (MBAFF) frames, the deblocking filter and frame cropping. Slice groups
+// (FMO) are decoded too.
 //
 // Streams this package does not decode are refused from their headers
 // with ErrUnsupported: a chroma format other than 4:2:0 and monochrome,
 // a bit depth above 8, separate color planes, lossless transform bypass,
-// data partitioning, and SI slices. Slice groups (FMO) are decoded; an
-// SP picture is predicted like a P picture, and is told as inter.
+// data partitioning, and SI slices. An SP picture is not decoded: it, and
+// the frames predicted from it, come out with Inter set, in their place
+// in output order, so that the frames after them still decode.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder of H.264.1's conformance
@@ -159,10 +161,6 @@ type decoder struct {
 	dpbSPS *video.AVCSPS
 	refs   refState
 	serial int64
-	// fieldsSeen is set once a field picture or an MBAFF frame follows the
-	// last IDR picture: the inter pictures of such a stream are told, not
-	// decoded, until field inter prediction is.
-	fieldsSeen bool
 	// waiting are the frames decoded whole, by output index, until their
 	// turn to be output comes.
 	waiting map[int]*refpic.Picture[uint8]
@@ -251,12 +249,6 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 			return err
 		}
 	}
-	if idr {
-		d.fieldsSeen = false
-	}
-	if h.FieldPic || h.MbaffFrame {
-		d.fieldsSeen = true
-	}
 	// The second field of a frame goes into the frame of the first.
 	second := h.FieldPic && d.pair != nil && sp.Frame >= 0 && fdata(d.pair).index == sp.Frame &&
 		fdata(d.pair).fields&(1<<boolInt(h.Bottom)) == 0
@@ -295,13 +287,16 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 		fd.poc = [2]int64{sp.BottomOrder, sp.BottomOrder}
 	}
 	d.curPic.POC = min(fd.poc[0], fd.poc[1])
-	// An inter picture is decoded only in a stream of frame pictures; the
-	// others are told as inter, though still marked.
-	if sp.Type != 'I' && (d.fieldsSeen || sp.Switching) {
+	// SP pictures are told as inter, though still marked.
+	if sp.Type != 'I' && sp.Switching {
 		fd.exact, fd.motion = false, false
 		return nil
 	}
 	d.cur = newPicture(d.curPic, h, sp.Frame)
+	d.cur.poc = d.curPic.POC
+	if h.FieldPic {
+		d.cur.poc = fd.poc[boolInt(h.Bottom)]
+	}
 	return nil
 }
 

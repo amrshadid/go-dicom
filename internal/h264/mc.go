@@ -79,11 +79,11 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 			continue
 		}
 		use |= 1 << x
-		if refs[x] >= len(s.sp.lists[x]) || s.sp.lists[x][refs[x]].pic == nil {
+		e := s.entry(addr, x, refs[x])
+		if e.pic == nil {
 			p.exact = false
 			continue
 		}
-		e := s.sp.lists[x][refs[x]]
 		entries[x] = e
 		if !e.exact {
 			p.exact = false
@@ -104,14 +104,23 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 			continue
 		}
 		mv := m.mv[x][b4]
-		pb.lumaBlock(pb.y[x][:], 16, &e.pic.Y, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv)
+		ly := fieldPlane(&e.pic.Y, e.parity)
+		pb.lumaBlock(pb.y[x][:], 16, &ly, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv)
 		if p.chroma {
 			cx, cy := (mbx+pt.x)/2, (mby+pt.y)/2
-			pb.chromaBlock(pb.c[x][0][:], 8, &e.pic.Cb, cx, cy, pt.w/2, pt.h/2, int(mv.X), int(mv.Y))
-			pb.chromaBlock(pb.c[x][1][:], 8, &e.pic.Cr, cx, cy, pt.w/2, pt.h/2, int(mv.X), int(mv.Y))
+			cmy := int(mv.Y)
+			if e.parity != 0 {
+				// A field predicted from a field of the other parity
+				// moves its chroma vector by a quarter of a chroma row
+				// (Table 8-9).
+				cmy += 2 * (s.parity(addr) - int(e.parity-1))
+			}
+			cb, cr := fieldPlane(&e.pic.Cb, e.parity), fieldPlane(&e.pic.Cr, e.parity)
+			pb.chromaBlock(pb.c[x][0][:], 8, &cb, cx, cy, pt.w/2, pt.h/2, int(mv.X), cmy)
+			pb.chromaBlock(pb.c[x][1][:], 8, &cr, cx, cy, pt.w/2, pt.h/2, int(mv.X), cmy)
 		}
 	}
-	w := s.weightsOf(refs, entries, use)
+	w := s.weightsOf(addr, refs, entries, use)
 	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma)
 	if p.chroma {
 		coff, cpitch := p.chromaPos(addr)
@@ -121,11 +130,66 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 	}
 }
 
+// fieldPlane is the plane of the field parity (1 top, 2 bottom) of a
+// frame's plane pl, or pl itself for parity 0, the frame.
+func fieldPlane(pl *refpic.Plane[uint8], parity uint8) refpic.Plane[uint8] {
+	if parity == 0 {
+		return *pl
+	}
+	return refpic.Plane[uint8]{Pix: pl.Pix[int(parity-1)*pl.Stride:], Width: pl.Width,
+		Height: pl.Height / 2, Stride: 2 * pl.Stride}
+}
+
+// parity is the parity of the field macroblock addr, 1 for the bottom: of
+// its field picture, or of its place in an MBAFF macroblock pair.
+func (s *sliceDecoder) parity(addr int) int {
+	if s.p.mbaff {
+		return addr & 1
+	}
+	return boolInt(s.p.bottom)
+}
+
 // mbOrigin is where macroblock addr's top left luma sample is in the
-// picture's own rows.
+// picture's own rows, or for a field macroblock of an MBAFF frame in the
+// rows of its field.
 func (s *sliceDecoder) mbOrigin(addr int) (x, y int) {
 	p := s.p
-	return addr % p.w * 16, addr / p.w * 16
+	if !p.mbaff {
+		return addr % p.w * 16, addr / p.w * 16
+	}
+	pair := addr >> 1
+	if p.mbs[addr].field {
+		return pair % p.w * 16, pair / p.w * 16
+	}
+	return pair % p.w * 16, pair/p.w*32 + addr&1*16
+}
+
+// entry is reference index ref of list x for macroblock addr, the entry
+// with no picture when the list has none there. A field macroblock of an
+// MBAFF frame refers to fields (8.4.2.1): index 2i is the field of entry
+// i of the same parity as the macroblock, 2i+1 the other one.
+func (s *sliceDecoder) entry(addr, x, ref int) refEntry {
+	l := s.sp.lists[x]
+	if !s.p.mbaff || !s.p.mbs[addr].field {
+		if ref >= len(l) {
+			return refEntry{}
+		}
+		return l[ref]
+	}
+	if ref>>1 >= len(l) || l[ref>>1].pic == nil {
+		return refEntry{}
+	}
+	return fieldEntry(l[ref>>1].pic, addr&1^ref&1)
+}
+
+// curPOC is PicOrderCnt of the current picture as macroblock addr sees
+// it: its field's for a field macroblock of an MBAFF frame (8.4.1.2.3,
+// 8.4.2.3.1).
+func (s *sliceDecoder) curPOC(addr int) int64 {
+	if s.p.mbaff && s.p.mbs[addr].field {
+		return s.p.fd.poc[addr&1]
+	}
+	return s.p.poc
 }
 
 // weight is how a block's predictions are combined: logWD, the weights
@@ -146,7 +210,7 @@ type blockWeights struct {
 
 // weightsOf is the weighting of a block with reference indices refs of the
 // lists in use (8.4.2.3).
-func (s *sliceDecoder) weightsOf(refs [2]int, entries [2]refEntry, use int) blockWeights {
+func (s *sliceDecoder) weightsOf(addr int, refs [2]int, entries [2]refEntry, use int) blockWeights {
 	var bw blockWeights
 	sp := s.sp
 	switch {
@@ -171,7 +235,7 @@ func (s *sliceDecoder) weightsOf(refs [2]int, entries [2]refEntry, use int) bloc
 			bw.chroma[c].explicit, bw.chroma[c].logWD = true, pw.ChromaLog2Denom
 		}
 	case sp.implicit && use == 3:
-		w0, w1 := implicitWeights(s.p.pic.POC, entries[0], entries[1])
+		w0, w1 := implicitWeights(s.curPOC(addr), entries[0], entries[1])
 		bw.luma = weight{explicit: true, logWD: 5, w: [2]int{w0, w1}}
 		bw.chroma = [2]weight{bw.luma, bw.luma}
 	}

@@ -7,6 +7,9 @@ type edge struct {
 	left                  [16]int32
 	hasTop, hasLeft       bool
 	hasTopLeft, hasTopRgt bool
+	// leftHalf tells the chroma DC prediction of each half that its left
+	// samples are there when hasLeft is not set for all of them.
+	leftHalf [2]bool
 }
 
 // load reads the samples around the w by h block at off of plane, rows
@@ -31,7 +34,7 @@ func (e *edge) load(plane []uint8, off, pitch, w, h, tr int) {
 	if e.hasTopLeft {
 		e.top[0] = int32(plane[off-pitch-1])
 	}
-	if e.hasLeft {
+	if e.hasLeft || e.leftHalf[0] || e.leftHalf[1] {
 		for y := 0; y < h; y++ {
 			e.left[y] = int32(plane[off+y*pitch-1])
 		}
@@ -432,7 +435,7 @@ func predChroma(dst []uint8, off, pitch, mode int, e *edge) {
 					sl += l[4*by+i]
 				}
 				v := int32(128)
-				top, left := e.hasTop, e.hasLeft
+				top, left := e.hasTop, e.hasLeft || e.leftHalf[by]
 				switch {
 				case bx == by && top && left:
 					v = (st + sl + 4) >> 3

@@ -98,6 +98,9 @@ type picture struct {
 	yPitch, cPitch int
 	stride         int // the frame's luma stride
 	decoded        int
+	// poc is PicOrderCnt of the picture: the frame's smaller order count,
+	// or the field's own (8.2.1).
+	poc int64
 	// exact is cleared when a macroblock is predicted from a picture that
 	// was not decoded exactly, or from none.
 	exact bool

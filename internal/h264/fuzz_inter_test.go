@@ -13,7 +13,7 @@ import (
 
 // interSeeds are the streams in testdata that the inter fuzz targets start
 // from: P and B slices of every partition size, CAVLC and CABAC.
-var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264"}
+var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.

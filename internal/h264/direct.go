@@ -8,49 +8,120 @@ type directMB struct {
 	spatial bool
 	col     refEntry
 	colFD   *frameData
-	// usable is set when the colocated picture's motion can be read: it
-	// was decoded as a frame, its motion was read, and it is there.
+	// usable is set when the colocated picture's motion can be read: its
+	// motion was read, and it is there.
 	usable bool
+	// colParity is the field of a colocated frame a frame macroblock
+	// takes when the colocated macroblock is a field one (Table 8-6): the
+	// one nearer in order, the bottom one when both are as near.
+	colParity int
+	// fieldOff moves a field picture from the field of its own parity to
+	// the other of a frame decoded as two fields, when RefPicList1[0] is
+	// that one.
+	fieldOff int
 }
+
+// The values of vertMvScale (8.4.1.2.1).
+const (
+	oneToOne = iota
+	frmToFld
+	fldToFrm
+)
 
 // begin sets up the direct prediction of the slice s decodes.
 func (dm *directMB) begin(s *sliceDecoder) error {
-	dm.spatial = s.h.DirectSpatialMVPred
-	dm.col, dm.colFD, dm.usable = refEntry{}, nil, false
+	*dm = directMB{spatial: s.h.DirectSpatialMVPred}
 	if len(s.sp.lists[1]) == 0 || s.sp.lists[1][0].pic == nil {
 		return nil
 	}
 	dm.col = s.sp.lists[1][0]
 	dm.colFD = fdata(dm.col.pic)
 	fd := dm.colFD
-	dm.usable = fd.motion && !fd.nonExisting && !fd.fieldCoded && !fd.mbaff && fd.serial == dm.col.serial &&
-		len(fd.mbs) == len(s.p.mbs)
+	p := s.p
+	dm.usable = fd.motion && !fd.nonExisting && fd.serial == dm.col.serial &&
+		len(fd.mbs) == p.w*p.sps.FrameHeightInMbs
+	cur := p.poc
+	top, bot := fd.poc[0]-cur, fd.poc[1]-cur
+	dm.colParity = boolInt(max(top, -top) >= max(bot, -bot))
+	if p.field && fd.fieldCoded {
+		dm.fieldOff = int(dm.col.parity) - 1 - boolInt(p.bottom)
+	}
 	return nil
 }
 
-// colocated is the motion of the colocated 4x4 block b4 of macroblock addr
-// (8.4.1.2.1): its vector and reference index, the list they come from,
-// and whether its macroblock is intra coded (refIdxCol -1).
-func (s *sliceDecoder) colocated(addr, b4 int) (mv refpicMV, ref, list int) {
+// colAt is the macroblock of the colocated frame in column x and row r of
+// macroblocks counted as in a frame, a field macroblock's row being twice
+// its row in its field plus its parity, as an MBAFF pair has them; and
+// whether it is a field macroblock.
+func (dm *directMB) colAt(w, x, r int) (*mbInfo, bool) {
+	fd := dm.colFD
+	switch {
+	case fd.fieldCoded:
+		return &fd.mbs[r&1*len(fd.mbs)/2+r>>1*w+x], true
+	case fd.mbaff:
+		m := &fd.mbs[2*(r>>1*w+x)+r&1]
+		return m, m.field
+	}
+	return &fd.mbs[r*w+x], false
+}
+
+// colocated is the motion of the colocated 4x4 block of 4x4 block b4 of
+// macroblock addr (8.4.1.2.1, Tables 8-6 and 8-8): its vector, unscaled,
+// its reference index and the list they come from, -1 when its
+// macroblock is intra coded; the macroblock, its parity when it is a field
+// macroblock of an MBAFF frame (-1 otherwise), and vertMvScale.
+func (s *sliceDecoder) colocated(addr, b4 int) (mv refpicMV, ref, list int, cm *mbInfo, colPar, scale int) {
 	dm := &s.direct
 	if !dm.usable {
 		s.p.exact = false
-		return refpicMV{}, -1, 0
+		return refpicMV{}, -1, 0, nil, -1, oneToOne
 	}
+	xCol, yCol := b4&3*4, b4>>2*4
 	if s.h.SPS.Direct8x8Inference {
-		// The corner 4x4 block of the 8x8 block (8-185).
-		x, y := b4&3, b4>>2
-		b4 = (y>>1*3)<<2 | x>>1*3
+		// The corner 4x4 block of the 8x8 block (8-185); frame_mbs_only
+		// is 0 only with this inference.
+		xCol, yCol = xCol>>3*12, yCol>>3*12
 	}
-	cm := &dm.colFD.mbs[addr]
+	p := s.p
+	// The current macroblock's column and row counted as colAt does.
+	x, r := addr%p.w, addr/p.w
+	switch {
+	case p.mbaff:
+		x, r = addr>>1%p.w, addr>>1/p.w*2+addr&1
+	case p.field:
+		r = 2*r + boolInt(p.bottom)
+	}
+	curField := p.field || p.mbaff && p.mbs[addr].field
+	yM := yCol
+	cm, colField := dm.colAt(p.w, x, r)
+	switch {
+	case colField && !curField:
+		// A frame macroblock from a field: of the field nearer in order.
+		yM, scale = 8*(r&1)+4*(yCol/8), fldToFrm
+		r = r&^1 + dm.colParity
+		cm, _ = dm.colAt(p.w, x, r)
+	case colField:
+		r += dm.fieldOff
+		cm, _ = dm.colAt(p.w, x, r)
+	case curField:
+		// A field macroblock from the frame macroblocks of a pair.
+		r = r&^1 + yCol/8
+		cm, _ = dm.colAt(p.w, x, r)
+		yM, scale = 2*yCol%16, frmToFld
+	}
+	colPar = -1
+	if dm.colFD.mbaff && cm.field {
+		colPar = r & 1
+	}
 	if cm.isIntra() {
-		return refpicMV{}, -1, 0
+		return refpicMV{}, -1, 0, cm, colPar, scale
 	}
-	b8 := b4>>3<<1 | b4&3>>1
+	b4 = yM>>2<<2 | xCol>>2
+	b8 := yM>>3<<1 | xCol>>3
 	if r := cm.refIdx[0][b8]; r >= 0 {
-		return cm.mv[0][b4], int(r), 0
+		return cm.mv[0][b4], int(r), 0, cm, colPar, scale
 	}
-	return cm.mv[1][b4], int(cm.refIdx[1][b8]), 1
+	return cm.mv[1][b4], int(cm.refIdx[1][b8]), 1, cm, colPar, scale
 }
 
 // predictDirect works out the motion of the 8x8 blocks of macroblock m in
@@ -113,7 +184,7 @@ func (s *sliceDecoder) spatialDirect(addr int, m *mbInfo, mask uint8) {
 			var out [2]refpicMV
 			if !zero {
 				out = mvs
-				colMV, colRef, _ := s.colocated(addr, b4)
+				colMV, colRef, _, _, _, _ := s.colocated(addr, b4)
 				if l1Short && colRef == 0 && colMV.X >= -1 && colMV.X <= 1 && colMV.Y >= -1 && colMV.Y <= 1 {
 					// colZeroFlag
 					for x := 0; x < 2; x++ {
@@ -145,23 +216,28 @@ func (s *sliceDecoder) spatialDirect(addr int, m *mbInfo, mask uint8) {
 // the distances of the current picture and its reference from the
 // colocated picture.
 func (s *sliceDecoder) temporalDirect(addr int, m *mbInfo, mask uint8) {
-	l0, l1 := s.sp.lists[0], s.sp.lists[1]
-	cur := s.p.pic.POC
+	cur := s.curPOC(addr)
+	p1 := s.entry(addr, 1, 0)
 	for b8 := 0; b8 < 4; b8++ {
 		if mask>>b8&1 == 0 {
 			continue
 		}
 		for k := 0; k < 4; k++ {
 			b4 := b4In(b8, k)
-			colMV, colRef, colList := s.colocated(addr, b4)
+			colMV, colRef, colList, cm, colPar, scale := s.colocated(addr, b4)
 			ref0 := 0
 			if colRef >= 0 {
-				ref0 = s.mapColToList0(addr, colRef, colList)
+				ref0 = s.mapColToList0(addr, cm, colPar, colRef, colList)
+			}
+			switch scale {
+			case frmToFld:
+				colMV.Y /= 2
+			case fldToFrm:
+				colMV.Y *= 2
 			}
 			m.refIdx[0][b8], m.refIdx[1][b8] = int8(ref0), 0
 			var mv0, mv1 refpicMV
-			if ref0 < len(l0) && len(l1) > 0 {
-				p0, p1 := l0[ref0], l1[0]
+			if p0 := s.entry(addr, 0, ref0); p0.pic != nil && p1.pic != nil {
 				td := p1.poc - p0.poc
 				if p0.long || td == 0 {
 					mv0 = colMV
@@ -177,24 +253,46 @@ func (s *sliceDecoder) temporalDirect(addr int, m *mbInfo, mask uint8) {
 	}
 }
 
-// mapColToList0 is refIdxL0 for the colocated block's reference index ref
-// in its list x: the lowest index of the current list 0 that refers to the
-// same frame (8.4.1.2.3). The picture is not exact when there is none.
-func (s *sliceDecoder) mapColToList0(addr, ref, x int) int {
+// mapColToList0 is refIdxL0 for reference index ref in list x of the
+// colocated macroblock cm, of parity colPar when it is a field macroblock
+// of an MBAFF frame: the lowest index of the current list 0 that refers to
+// the picture refPicCol it refers to (8.4.1.2.3). A field, or a field
+// macroblock, takes the field of the current parity of a frame refPicCol,
+// and a frame macroblock the frame of a field refPicCol. The picture is not
+// exact when there is none.
+func (s *sliceDecoder) mapColToList0(addr int, cm *mbInfo, colPar, ref, x int) int {
 	fd := s.direct.colFD
-	cm := &fd.mbs[addr]
 	if cm.slice < 1 || int(cm.slice) > len(fd.slices) {
 		s.p.exact = false
 		return 0
 	}
 	lists := fd.slices[cm.slice-1].lists[x]
-	if ref >= len(lists) || lists[ref].pic == nil {
+	i := ref
+	if colPar >= 0 {
+		i = ref >> 1
+	}
+	if i >= len(lists) || lists[i].pic == nil {
 		s.p.exact = false
 		return 0
 	}
-	want := lists[ref].serial
+	want, parity := lists[i].serial, lists[i].parity
+	if colPar >= 0 {
+		parity = uint8(1 + (colPar ^ ref&1))
+	}
+	p := s.p
+	fieldMB := p.mbaff && p.mbs[addr].field
+	switch {
+	case !p.field && !fieldMB:
+		parity = 0
+	case parity == 0:
+		parity = uint8(1 + s.parity(addr))
+	}
 	for i, e := range s.sp.lists[0] {
-		if e.pic != nil && e.serial == want {
+		switch {
+		case e.pic == nil || e.serial != want:
+		case fieldMB:
+			return 2*i + boolInt(int(parity)-1 != addr&1)
+		case e.parity == parity:
 			return i
 		}
 	}

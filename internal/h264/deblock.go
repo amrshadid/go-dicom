@@ -151,12 +151,21 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 	off, pitch = p.chromaPos(addr)
 	for k := 0; k < 8; k++ {
 		n, _, _, _ := p.locate(addr, -1, k, 8)
-		if bS[2*k] == 0 || !p.filters(addr, n, sp) {
+		// A chroma line takes bS of a luma line of its own parity, which
+		// in a frame macroblock beside a field pair of an MBAFF frame is
+		// another macroblock's than the line twice as far down: an odd
+		// line takes the luma line above that one. Elsewhere both lines
+		// meet the same block.
+		l := 2 * k
+		if !p.mbs[addr].field {
+			l -= k & 1
+		}
+		if bS[l] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
 		_, pcb, pcr := p.mbQP(n, sp)
-		filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[2*k], (pcb+qcb+1)>>1, sp, true)
-		filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[2*k], (pcr+qcr+1)>>1, sp, true)
+		filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[l], (pcb+qcb+1)>>1, sp, true)
+		filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[l], (pcr+qcr+1)>>1, sp, true)
 	}
 }
 
@@ -209,15 +218,16 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 
 // interStrength is bS of the edge between 4x4 block bp of macroblock np
 // and 4x4 block bq of macroblock nq, both inter coded, in a frame
-// (8.7.2.1): 2 when either block has coefficients, 1 when they predict
-// from different pictures or by vectors 4 quarter samples apart or more,
-// 0 otherwise.
+// (8.7.2.1): 2 when either block has coefficients, 1 across a field and
+// a frame macroblock of an MBAFF frame (mixedModeEdgeFlag) or when they
+// predict from different pictures or by vectors 4 quarter frame samples
+// apart or more, 0 otherwise.
 func (p *picture) interStrength(np, bp, nq, bq int) int {
 	mp, mq := &p.mbs[np], &p.mbs[nq]
 	if coefficients(mp, bp) || coefficients(mq, bq) {
 		return 2
 	}
-	if p.motionDiffers(mp, bp, mq, bq) {
+	if mp.field != mq.field || p.motionDiffers(np, bp, nq, bq) {
 		return 1
 	}
 	return 0
@@ -237,14 +247,21 @@ func coefficients(m *mbInfo, b4 int) bool {
 
 // motionDiffers is the motion condition of bS 1 (8.7.2.1): the blocks use
 // different reference pictures or numbers of vectors, or vectors for the
-// same picture that differ by 4 quarter samples or more in either
+// same picture that differ by 4 quarter frame samples or more in either
 // component.
-func (p *picture) motionDiffers(mp *mbInfo, bp int, mq *mbInfo, bq int) bool {
-	rp0, rp1 := p.refKey(mp, bp, 0), p.refKey(mp, bp, 1)
-	rq0, rq1 := p.refKey(mq, bq, 0), p.refKey(mq, bq, 1)
+func (p *picture) motionDiffers(np, bp, nq, bq int) bool {
+	mp, mq := &p.mbs[np], &p.mbs[nq]
+	rp0, rp1 := p.refKey(np, bp, 0), p.refKey(np, bp, 1)
+	rq0, rq1 := p.refKey(nq, bq, 0), p.refKey(nq, bq, 1)
 	mp0, mp1, mq0, mq1 := mp.mv[0][bp], mp.mv[1][bp], mq.mv[0][bq], mq.mv[1][bq]
+	// Field vectors count vertically in quarters of field rows, two frame
+	// rows apart: 4 quarter frame samples are 2 of them.
+	limY := int32(4)
+	if p.field || mq.field {
+		limY = 2
+	}
 	far := func(a, b refpicMV) bool {
-		return abs32(int32(a.X)-int32(b.X)) >= 4 || abs32(int32(a.Y)-int32(b.Y)) >= 4
+		return abs32(int32(a.X)-int32(b.X)) >= 4 || abs32(int32(a.Y)-int32(b.Y)) >= limY
 	}
 	switch {
 	case rp0 != rp1 && rp0 == rq0 && rp1 == rq1:
@@ -260,18 +277,28 @@ func (p *picture) motionDiffers(mp *mbInfo, bp int, mq *mbInfo, bq int) bool {
 	return (far(mp0, mq0) || far(mp1, mq1)) && (far(mp0, mq1) || far(mp1, mq0))
 }
 
-// refKey identifies the picture 4x4 block b4 of m predicts from in list x,
-// -1 for none.
-func (p *picture) refKey(m *mbInfo, b4, x int) int64 {
+// refKey identifies the picture 4x4 block b4 of macroblock n predicts from
+// in list x, -1 for none: a field for a field macroblock of an MBAFF frame,
+// whose indices refer to fields (8.4.2.1).
+func (p *picture) refKey(n, b4, x int) int64 {
+	m := &p.mbs[n]
 	r := int(m.refIdx[x][b4>>3<<1|b4&3>>1])
 	if r < 0 {
 		return -1
 	}
 	lists := p.slices[m.slice-1].lists[x]
-	if r >= len(lists) || lists[r].pic == nil {
+	field := p.mbaff && m.field
+	i := r
+	if field {
+		i = r >> 1
+	}
+	if i >= len(lists) || lists[i].pic == nil {
 		return -2
 	}
-	return lists[r].serial<<2 | int64(lists[r].parity)
+	if field {
+		return lists[i].serial<<2 | int64(1+(n&1^r&1))
+	}
+	return lists[i].serial<<2 | int64(lists[i].parity)
 }
 
 // deblockTop filters the top macroblock edge.
