@@ -7,6 +7,13 @@ the standard `errors.Is` and `errors.As`.
 
 `import "github.com/amrshadid/go-dicom/errors"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/errors)
 
+> [!WARNING]
+> **Legacy.** Nothing new is added here, and new code should not use it for
+> its own errors: define them in your own package, as each package of the
+> library does. Every type and function that nothing in the library returns
+> or calls is deprecated. `DicomUnicodeDecodeError` and `EncapsulationError`
+> are not: charset and encaps return them.
+
 ## When to use it
 
 - Tell a character set failure from charset (`*DicomUnicodeDecodeError`) or an
@@ -25,6 +32,12 @@ The common ones:
 | [dicomweb](dicomweb.md) | `*StatusError`, `ErrResponseTooLarge`, `ErrPartTooLarge` |
 | [volume](volume.md) | `*Error` with a `Kind` |
 | [fileset](fileset.md) | `ErrNotDICOM`, `ErrNoFileMeta`, `ErrInvalidFileID`, `ErrTooManyRecords` |
+
+Two names appear in two packages each, for different things:
+`network.StatusError` is a DIMSE status a handler answers with, and
+`dicomweb.StatusError` an HTTP response a client did not want;
+`pmap.MappingError` and `seg.MappingError` are each writer's refusal of a
+plane, the second with a `Kind`. They are not merged.
 
 ## Key types and functions
 
