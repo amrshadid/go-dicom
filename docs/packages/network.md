@@ -163,7 +163,10 @@ prints `C-ECHO ok`, the SCP's line and `C-STORE ok`.
 > DICOM over TCP is unauthenticated and unencrypted. A called AE title is a
 > name, not a password. On a reachable network use TLS with client
 > certificates, `SCPConfig.Admit`, `SCPConfig.Access` or
-> `SCPConfig.VerifyIdentity`, and set `SCPConfig.MaxAssociations`.
+> `SCPConfig.VerifyIdentity`, and set `SCPConfig.MaxAssociations`. An
+> `AccessPolicy` grants services per caller, by called and calling AE title,
+> address, verified certificate and user, with C-MOVE destinations and
+> limits per caller; see [Access control](../guides/access-control.md).
 
 ## See also
 

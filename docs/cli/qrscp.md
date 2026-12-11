@@ -63,6 +63,11 @@ was asked of, so a destination that admits `ARCHIVE_QR` admits them.
 comma separated; a destination not listed is refused with A801. `-allow`
 admits only the callers listed, here this machine; it works as for
 [storescp](storescp.md), with `-allow-file` for a list in a file.
+`-access access.json` grants services per caller instead: queries and
+retrieves to the workstations, storage to the modalities, and for each
+caller the C-MOVE destinations it may name (its own title unless a rule
+lists more; any other is answered A801, as an unknown one is). See
+[Access control](../guides/access-control.md).
 
 ### Fill it, then query it
 
@@ -152,7 +157,9 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   qrscp opens use TLS too.
 - The DIMSE port listens on every interface of the machine, or on one
   address with `-bind`. The server runs
-  until interrupted (Ctrl+C or SIGTERM).
+  until interrupted (Ctrl+C or SIGTERM). Beyond the loopback it needs
+  `-allow`, `-access`, `-tls` or `-allow-any` to start, as
+  [storescp](storescp.md#refuses-to-start-open) does.
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 
 ## See also

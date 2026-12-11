@@ -9,7 +9,7 @@ JSON Schema (draft 2020-12) for **one line**, not for the file.
 
 ```
 go-dicom storescu -aec ARCHIVE -events association.jsonl 127.0.0.1:11112 ct.dcm
-go-dicom qrscp -events - -output received          # to standard output
+go-dicom qrscp -events - -output received -bind 127.0.0.1   # to standard output
 ```
 
 - `-events <file>` appends to the file, creating it; a client and a server, or

@@ -45,6 +45,7 @@ const sidebar = [
   'guides/dicomweb-client',
   'guides/dicomweb-server',
   'guides/tls-and-security',
+  'guides/access-control',
   '---Coming from other tools---',
   'coming-from-pydicom',
   'coming-from-dcmtk',
