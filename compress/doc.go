@@ -78,20 +78,40 @@
 //		log.Fatal(err)
 //	}
 //
-//	// Access complete frames (multiple fragments combined)
-//	frames, errs := compress.GenerateFrames(reader, numberOfFrames, "<")
-//	for frame := range frames {
-//		fmt.Printf("Frame: %d bytes\n", len(frame))
-//	}
-//	if err := <-errs; err != nil {
-//		log.Fatal(err)
-//	}
+// Frames, each the fragments that make it joined into one codestream, come
+// from package encaps, which the rest of the library uses:
 //
-//	// Random access to specific frame
-//	frame, err := compress.GetFrame(reader, frameIndex, 10, "<")
+//	enc, err := encaps.NewParser(bytes.NewReader(pixelData), true).ParseEncapsulatedData()
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	frames, err := encaps.Frames(enc, numberOfFrames)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	for _, frame := range frames {
+//		fmt.Printf("Frame: %d bytes\n", len(frame))
+//	}
+//
+// To reach one frame without holding all the pixel data, find the items and
+// the frames' ranges in the file, and read only that frame's:
+//
+//	items, err := encaps.ItemRanges(file, valueOffset, valueLength)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	ranges, err := encaps.FrameRanges(file, items, extendedOffsets, numberOfFrames)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	joined := encaps.Join(file, ranges[frameIndex])
+//	frame := make([]byte, joined.Size())
+//	if _, err := joined.ReadAt(frame, 0); err != nil && err != io.EOF {
+//		log.Fatal(err)
+//	}
+//
+// GenerateFrames, GenerateFragmentedFrames and GetFrame, which did this here,
+// are deprecated.
 //
 // ## Decompression
 //
@@ -491,7 +511,11 @@
 // Access specific frames without parsing the entire dataset:
 //
 //	// Get frame 5 without reading frames 0-4
-//	frame, _ := compress.GetFrame(bytes.NewReader(encapsulatedData), 5, 100, "<")
+//	items, _ := encaps.ItemRanges(file, valueOffset, valueLength)
+//	ranges, _ := encaps.FrameRanges(file, items, nil, 100)
+//	joined := encaps.Join(file, ranges[5])
+//	frame := make([]byte, joined.Size())
+//	_, _ = joined.ReadAt(frame, 0)
 //	pixels, _ := decompressor.Decompress(frame, width, height, bits)
 //
 // # Performance Characteristics
@@ -499,7 +523,7 @@
 // ## Time Complexity
 //   - ParseBasicOffsets: O(n) where n is number of frames
 //   - GenerateFragments: O(1) per fragment (streaming)
-//   - GetFrame: O(1) with BOT, O(n) without BOT
+//   - encaps.FrameRanges: O(1) per frame with an offset table, O(n) without
 //   - Decompress: Varies by format (JPEG ~10-50ms, DEFLATE ~1-5ms)
 //
 // ## Space Complexity
