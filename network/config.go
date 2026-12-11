@@ -31,6 +31,24 @@ const (
 	// DefaultNetworkTimeout is the default TCP connection timeout.
 	DefaultNetworkTimeout = 30 * time.Second
 
+	// DefaultMaxAssociations is the most associations an SCP serves at once
+	// when SCPConfig.MaxAssociations is zero.
+	DefaultMaxAssociations = 32
+
+	// DefaultMaxDataSetSize is the largest data set of one message an SCP
+	// takes when NetworkConfig.MaxDataSetSize is zero: 2 GiB, above any one
+	// uncompressed image but a modest whole-slide level.
+	DefaultMaxDataSetSize = 2 << 30
+
+	// DefaultWriteTimeout is how long an SCP gives each PDU to be written
+	// when NetworkConfig.WriteTimeout is zero.
+	DefaultWriteTimeout = 60 * time.Second
+
+	// Unlimited, set as SCPConfig.MaxAssociations, NetworkConfig.MaxDataSetSize
+	// or NetworkConfig.WriteTimeout, removes the bound an SCP otherwise
+	// applies by default.
+	Unlimited = -1
+
 	// MaxMaxPDUSize was meant as the largest PDU size allowed, and is zero:
 	// it never bounded anything.
 	//
@@ -69,7 +87,8 @@ type NetworkConfig struct {
 	// peer that stops reading fills the connection's buffers and holds the
 	// write for as long as it likes; with this set the write fails instead.
 	// When the context of the call has a deadline too, the earlier of the two
-	// applies. Zero, the default, is no bound.
+	// applies. On an SCP zero is DefaultWriteTimeout; on an SCU zero is no
+	// bound. Less than zero (Unlimited) is no bound.
 	WriteTimeout time.Duration
 
 	// JPEGQuality allows an image to be sent as JPEG Baseline or JPEG
@@ -106,9 +125,11 @@ type NetworkConfig struct {
 	JPEG2000Rate compress.JPEG2000Rate
 
 	// MaxDataSetSize bounds the data set of one message, which is held in
-	// memory whole while it arrives. A peer sending more is aborted. Zero is
-	// no limit. A C-STORE given to a CStoreStreamer is not held whole; the
-	// bound still applies to it, counted as its bytes are read.
+	// memory whole while it arrives. A peer sending more is aborted. On an
+	// SCP zero is DefaultMaxDataSetSize; on an SCU zero is no limit. Less than
+	// zero (Unlimited) is no limit. A C-STORE given to a CStoreStreamer is not
+	// held whole; the bound still applies to it, counted as its bytes are
+	// read.
 	MaxDataSetSize int64
 
 	// MaxNonStoreDataSetSize bounds, on an SCP, the data set of every request
@@ -271,10 +292,12 @@ type SCPConfig struct {
 	// Network holds low-level network settings.
 	Network NetworkConfig
 
-	// MaxAssociations is the maximum number of concurrent associations. 0 means unlimited.
+	// MaxAssociations is the maximum number of concurrent associations.
+	// Zero is DefaultMaxAssociations; less than zero (Unlimited) is no limit.
 	// A caller over the limit is refused rejected-transient, by the
 	// service-provider (presentation related function), local-limit-exceeded
-	// (PS3.8 Table 9-21), so it knows to try again later.
+	// (PS3.8 Table 9-21), so it knows to try again later. At most 16 such
+	// refusals run at once; a caller past them is closed unanswered.
 	MaxAssociations int
 
 	// MaxOperationsPerformed is how many operations of one association the
@@ -604,5 +627,16 @@ func (c *SCPConfig) applyDefaults() {
 	}
 	if c.Network.NetworkTimeout == 0 {
 		c.Network.NetworkTimeout = DefaultNetworkTimeout
+	}
+	// The bounds a server needs against a peer that misbehaves, on unless
+	// set to Unlimited (an SCP had none by default).
+	if c.MaxAssociations == 0 {
+		c.MaxAssociations = DefaultMaxAssociations
+	}
+	if c.Network.MaxDataSetSize == 0 {
+		c.Network.MaxDataSetSize = DefaultMaxDataSetSize
+	}
+	if c.Network.WriteTimeout == 0 {
+		c.Network.WriteTimeout = DefaultWriteTimeout
 	}
 }

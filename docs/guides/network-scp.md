@@ -33,6 +33,11 @@ There are two ways to run one:
 | `NewSCP(config)` then `scp.ListenAndServe(ctx)` | yes | canceling `ctx`, `scp.Close()` (the listener only), or `scp.Shutdown(ctx)` | 11112 (`DefaultPort`) |
 | `StartServer(ctx, config, handler)` | no; returns a [`*Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#Server) | `Stop()` or `Shutdown(ctx)` | any free port; `Addr()` says which |
 
+An SCP is bounded by default: `DefaultMaxAssociations` (32) at once,
+`DefaultMaxDataSetSize` (2 GiB) for one received data set, and
+`DefaultWriteTimeout` (60 s) for each PDU written. Set a field to
+`network.Unlimited` to remove its bound.
+
 `BindAddress` empty listens on every interface. `StartServerOn` and
 `scp.Serve` take a listener you made yourself; see
 [Your own listener](#your-own-listener).

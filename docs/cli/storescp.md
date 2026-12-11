@@ -172,6 +172,11 @@ lines, including a record of each file stored; see [Events](../events.md).
   30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
   On every interface, or any address but the loopback, it needs `-allow`,
   `-access`, `-tls` or `-allow-any` to start (see above).
+- It serves at most 32 associations at once (`-max-associations`; a caller
+  over it is refused rejected-transient, local-limit-exceeded, and tries
+  later), takes a data set of at most 2 GiB (`-max-dataset-size`, in bytes;
+  a peer sending more is aborted), and gives each PDU a minute to be written
+  (`-write-timeout`). `-1` (`-1ns` for the timeout) removes a bound.
 - See [CONFORMANCE.md, SOP classes supported as SCP](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#22-sop-classes-supported-as-scp)
   and [Security and enforced limits](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 

@@ -163,6 +163,8 @@ token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
   Beyond the loopback it needs
   `-allow`, `-access`, `-tls` or `-allow-any` to start, as
   [storescp](storescp.md#refuses-to-start-open) does.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 - What the DICOMweb side serves: [CONFORMANCE.md, DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb).
 
 ## See also

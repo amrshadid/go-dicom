@@ -213,8 +213,9 @@
 // covers the associations an SCP opens itself. Checking the called AE title is a
 // naming convention, not authentication — anything reachable on the port can
 // claim any calling AE title unless TLS with client certificates or user
-// identity negotiation is in use. Set SCPConfig.MaxAssociations to bound
-// concurrency on an exposed server.
+// identity negotiation is in use. An SCP is bounded by default:
+// DefaultMaxAssociations at once, DefaultMaxDataSetSize for one data set and
+// DefaultWriteTimeout for each PDU written; Unlimited removes a bound.
 //
 // SCPConfig.Admit decides who may associate, before anything is negotiated:
 // it is given the calling and called AE titles, the remote address and, over

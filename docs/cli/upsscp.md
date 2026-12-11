@@ -79,6 +79,8 @@ are held in memory and end with the command.
   `-tls` or `-allow-any` to start. A policy can grant each UPS SOP class
   apart (`ups-push`, `ups-pull`, `ups-watch`, `ups-event`, `ups-query`),
   each with the DIMSE services PS3.4 Tables CC.2-1 to CC.2-5 give it.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 - What is served, transaction by transaction: [CONFORMANCE.md,
   DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb)
   and [Service classes](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#85-service-classes).

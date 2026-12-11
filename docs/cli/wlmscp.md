@@ -122,6 +122,8 @@ with `offset` and `limit`. `-web` and `-web-token` work as for
   11112), or on one address with `-bind`, and runs until interrupted, then lets the associations in an operation finish (up to 30 seconds). `-tls`, `-access`, `-allow-any` and `-events` work as for
   [storescp](storescp.md); beyond the loopback it needs `-allow`, `-access`,
   `-tls` or `-allow-any` to start.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 
 ## See also
 
