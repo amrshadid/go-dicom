@@ -16,7 +16,7 @@ import (
 type QRSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
-	allow     allowFlag
+	access    accessFlags
 	accept    acceptUnknownFlags
 	web       webServeFlags
 	aeTitles  aeTitlesFlag
@@ -36,7 +36,7 @@ func (c *QRSCPCommand) Description() string { return "DICOM Query/Retrieve SCP (
 func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	c.allow.add(fs)
+	c.access.add(fs)
 	c.accept.add(fs)
 	c.web.add(fs)
 	c.aeTitles = newAETitles("QRSCP")
@@ -150,7 +150,6 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		Port:             c.port,
 		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
-		Admit:            c.allow.admission(printRefusal),
 		// What the archive's matching and retrieval do, agreed to when
 		// asked: see dcmstore.QueryNegotiation and RetrieveNegotiation.
 		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
@@ -158,6 +157,9 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		MaxOperationsPerformed: c.maxOps,
 	}
 	c.accept.apply(&cfg)
+	if err := c.access.apply(&cfg); err != nil {
+		return err
+	}
 	scp := network.NewSCP(cfg)
 
 	handler := dcmstore.NewHandler(store)
@@ -190,9 +192,7 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	fmt.Printf("  Storage:   %s\n", c.outputDir)
-	if allowed := c.allow.describe(); allowed != "" {
-		fmt.Printf("  Allow:     %s\n", allowed)
-	}
+	c.access.print(11)
 	if accepted := c.accept.describe(); accepted != "" {
 		fmt.Printf("  Accept:    %s\n", accepted)
 	}

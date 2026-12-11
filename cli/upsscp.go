@@ -30,7 +30,7 @@ import (
 type UPSSCPCommand struct {
 	tls         tlsFlags
 	events      eventsFlag
-	allow       allowFlag
+	access      accessFlags
 	web         webServeFlags
 	aeTitles    aeTitlesFlag
 	port        int
@@ -48,7 +48,7 @@ func (c *UPSSCPCommand) Description() string {
 func (c *UPSSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	c.allow.add(fs)
+	c.access.add(fs)
 	c.web.add(fs)
 	c.aeTitles = newAETitles("UPSSCP")
 	c.aeTitles.add(fs)
@@ -114,16 +114,19 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 		},
 		FallbackAEs: slices.Sorted(maps.Keys(subscribers)),
 	}
-	scp := network.NewSCP(network.SCPConfig{
+	cfg := network.SCPConfig{
 		TLS:                  tlsCfg,
 		Events:               events,
 		AETitle:              c.aeTitles.primary(),
 		AETitles:             c.aeTitles.others(),
 		Port:                 c.port,
 		BindAddress:          bindHost(c.bind),
-		Admit:                c.allow.admission(printRefusal),
 		CommitmentRequestors: subscribers,
-	})
+	}
+	if err := c.access.apply(&cfg); err != nil {
+		return err
+	}
+	scp := network.NewSCP(cfg)
 	scp.SetHandler(&network.UPSHandler{Service: svc})
 	// UPS Event too: a subscriber may associate on it to hear events on
 	// its own association; this SCP sends them on one it opens.
@@ -183,9 +186,7 @@ func (c *UPSSCPCommand) Execute(args []string) error {
 	fmt.Printf("  AE Title:  %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
-	if allowed := c.allow.describe(); allowed != "" {
-		fmt.Printf("  Allow:     %s\n", allowed)
-	}
+	c.access.print(11)
 	fmt.Printf("  Services:  Verification, UPS Push, Pull, Watch, Query\n")
 	if webURL != "" {
 		fmt.Printf("  UPS-RS:    %s/workitems, events at %s/subscribers/{AE}%s\n", webURL, webURL, webNote)

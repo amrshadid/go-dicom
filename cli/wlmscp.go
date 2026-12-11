@@ -33,7 +33,7 @@ import (
 type WLMSCPCommand struct {
 	tls      tlsFlags
 	events   eventsFlag
-	allow    allowFlag
+	access   accessFlags
 	web      webServeFlags
 	aeTitles aeTitlesFlag
 	port     int
@@ -49,7 +49,7 @@ func (c *WLMSCPCommand) Description() string {
 func (c *WLMSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	c.allow.add(fs)
+	c.access.add(fs)
 	c.web.add(fs)
 	c.aeTitles = newAETitles("WLMSCP")
 	c.aeTitles.add(fs)
@@ -100,15 +100,18 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 		return err
 	}
 
-	scp := network.NewSCP(network.SCPConfig{
+	cfg := network.SCPConfig{
 		TLS:         tlsCfg,
 		Events:      events,
 		AETitle:     c.aeTitles.primary(),
 		AETitles:    c.aeTitles.others(),
 		Port:        c.port,
 		BindAddress: bindHost(c.bind),
-		Admit:       c.allow.admission(printRefusal),
-	})
+	}
+	if err := c.access.apply(&cfg); err != nil {
+		return err
+	}
+	scp := network.NewSCP(cfg)
 	scp.SetHandler(&network.WorklistHandler{
 		OnWorklist: func(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
 			return source.answer(ctx, query)
@@ -153,9 +156,7 @@ func (c *WLMSCPCommand) Execute(args []string) error {
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	fmt.Printf("  Worklist:  %s (%d entries)\n", c.dir, len(entries))
-	if allowed := c.allow.describe(); allowed != "" {
-		fmt.Printf("  Allow:     %s\n", allowed)
-	}
+	c.access.print(11)
 	if webURL != "" {
 		fmt.Printf("  DICOMweb:  %s/modality-scheduled-procedure-steps%s\n", webURL, webNote)
 	}

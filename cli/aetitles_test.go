@@ -41,7 +41,7 @@ func TestServersAnswerToEveryTitleOfAet(t *testing.T) {
 	binary := buildCLI(t)
 	for _, command := range []string{"storescp", "qrscp"} {
 		t.Run(command, func(t *testing.T) {
-			address, output := startAllowServer(t, binary, command, "-aet", "ARCH,ARCH_QR")
+			address, output := startAllowServer(t, binary, command, "-aet", "ARCH,ARCH_QR", "-bind", "127.0.0.1")
 			for _, called := range []string{"ARCH", "ARCH_QR"} {
 				if err := echoCalling(address, called); err != nil {
 					t.Errorf("calling %s: %v", called, err)

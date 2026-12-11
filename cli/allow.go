@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -265,27 +264,3 @@ func (a *allowFlag) policy() *network.AccessPolicy {
 	}
 	return p
 }
-
-// admission returns the function for SCPConfig.Admit, or nil when the list is
-// empty, so that a server started without -allow is what it always was. It
-// refuses as the library's access policy does (AccessPolicy.Refusal), which
-// is what the list is. Each refusal is reported to report: a command prints
-// its own lines and not the library's log (#283), so without it a refused
-// scanner would leave no trace on the server's side.
-func (a *allowFlag) admission(report func(format string, args ...any)) func(context.Context, *network.AssociationRequest) *network.AssociationRejection {
-	policy := a.policy()
-	if policy == nil {
-		return nil
-	}
-	return func(_ context.Context, req *network.AssociationRequest) *network.AssociationRejection {
-		rejection, why := policy.Refusal(req)
-		if rejection != nil {
-			report("Refused %q from %s: %s on -allow\n", req.CallingAE, req.RemoteAddr, why)
-		}
-		return rejection
-	}
-}
-
-// printRefusal is the report a command gives admission: its refusals on its
-// own output, among the lines for what it received.
-func printRefusal(format string, args ...any) { fmt.Printf(format, args...) }
