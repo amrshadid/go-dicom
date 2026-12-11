@@ -4,6 +4,30 @@
 // by tag for efficient access. All Dataset operations are thread-safe using sync.RWMutex, supporting
 // concurrent reads and exclusive writes.
 //
+// # What it is responsible for
+//
+// The package is the library's model of a data set, and the operations that
+// need the whole of one:
+//
+//   - holding elements by tag in order, with sequences of nested data sets,
+//     and finding them by tag, keyword, group, VR or private creator;
+//   - reading values: as text, numbers or bytes, and text in its Specific
+//     Character Set (GetTextValue, GetPersonName);
+//   - pixel data: its description (GetPixelDataInfo), its frames, decoding
+//     and encoding them through the compress codecs (PixelArray, Transcode),
+//     and rendering a frame to an image with the Modality LUT, VOI LUT or
+//     window, presentation LUT and ICC profile;
+//   - the DICOM JSON Model and Native DICOM Model forms of a data set
+//     (ToDICOMJSON, FromDICOMJSON, ToDICOMXML, FromDICOMXML);
+//   - checks of values against their VR, and differences between two data
+//     sets.
+//
+// It does not read or write files (filereader, filewriter), and it does not
+// talk to the network. Which accessor to use for a value is tabled in
+// docs/packages/dataset.md: Text, Values, Floats and Ints by tag,
+// GetStringByKeyword by keyword, GetTextValue and GetPersonName for text in
+// its character set.
+//
 // # Core Concepts
 //
 // ## Dataset
