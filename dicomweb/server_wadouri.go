@@ -616,16 +616,26 @@ func (s *Server) uriRendered(w http.ResponseWriter, r *http.Request, q *WADOURIR
 		out = buf.Bytes()
 		media += "; charset=utf-8"
 	default:
-		out, err = s.uriPicture(r, q, data, attrs, media, category)
+		var warnings []string
+		out, warnings, err = s.uriPicture(r, q, data, attrs, media, category)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if len(q.Annotation) > 0 {
+		var unsupported []string
+		for _, keyword := range q.Annotation {
+			if _, ok := annotateKeywords[keyword]; !ok {
+				unsupported = append(unsupported, keyword)
+			}
+		}
+		if len(unsupported) > 0 {
 			// PS3.18 8.3.5.1.1: unsupported values are ignored, with this
-			// warning; this server draws none.
+			// warning.
 			w.Header().Add("Warning", `299 `+warningAgent(r)+`: The following annotation values are not supported: `+
-				strings.Join(q.Annotation, ","))
+				strings.Join(unsupported, ","))
+		}
+		for _, warning := range warnings {
+			w.Header().Add("Warning", `299 `+warningAgent(r)+` "`+warning+`"`)
 		}
 	}
 	w.Header().Set("Content-Type", media)
@@ -723,10 +733,10 @@ const maxGIFPixels = maxPicturePixels
 // cut to its region, fitted to its rows and columns (PS3.18 9.5.2), and
 // encoded as media.
 func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, attrs *filereader.DICOMFile,
-	media string, category uriCategory) ([]byte, error) {
+	media string, category uriCategory) ([]byte, []string, error) {
 	source, err := openFrames(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	numbers := []int{max(q.FrameNumber, 1)}
 	if category == categoryMultiFrame {
@@ -737,22 +747,23 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	}
 	if q.FrameNumber > source.count() {
 		// 9.5.2.1: "less than or equal to the number of Frames".
-		return nil, refuse(http.StatusBadRequest, "frameNumber=%d; the instance has %d frames", q.FrameNumber, source.count())
+		return nil, nil, refuse(http.StatusBadRequest, "frameNumber=%d; the instance has %d frames", q.FrameNumber, source.count())
 	}
 	if pixels := int64(len(numbers)) * int64(number(source.attributes, tagRows)) * int64(number(source.attributes, tagColumns)); pixels > maxGIFPixels {
-		return nil, refuse(http.StatusNotAcceptable, "the %d frames are more than the %d pixels an animated picture holds; ask for one with frameNumber",
+		return nil, nil, refuse(http.StatusNotAcceptable, "the %d frames are more than the %d pixels an animated picture holds; ask for one with frameNumber",
 			len(numbers), int64(maxGIFPixels))
 	}
 
 	var draw func(n int) (raster.Image, error)
+	var window *dataset.Window
 	if q.PresentationUID != "" {
 		state, err := s.presentationState(r, q)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		full, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(data)))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		draw = func(n int) (raster.Image, error) {
 			img, err := pstate.Render(state, full.GetDataset(), n, pstate.RenderOptions{})
@@ -762,7 +773,6 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 			return img, nil
 		}
 	} else {
-		var window *dataset.Window
 		if q.WindowCenter != nil {
 			window = &dataset.Window{Center: *q.WindowCenter, Width: *q.WindowWidth, Function: "LINEAR"}
 		}
@@ -770,7 +780,7 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 		if window == nil {
 			var err error
 			if scale, err = floatScale(r.Context(), source.attributes, source.frames); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		draw = func(n int) (raster.Image, error) {
@@ -779,13 +789,26 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 		}
 	}
 
+	var annotate dataset.Annotation
+	for _, keyword := range q.Annotation {
+		annotate |= annotateKeywords[keyword]
+	}
+	var drawnWith *dataset.RenderOptions
+	if q.PresentationUID == "" {
+		drawnWith = &dataset.RenderOptions{Window: window}
+	}
+	var warnings []string
 	pictures := make([]raster.Image, 0, len(numbers))
 	for _, n := range numbers {
 		img, err := draw(n)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		pictures = append(pictures, viewRegion(img, q))
+		img, said := annotatePicture(viewRegion(img, q), source.attributes, n, annotate, drawnWith)
+		if len(warnings) == 0 {
+			warnings = said
+		}
+		pictures = append(pictures, img)
 	}
 	quality := defaultQuality
 	if q.ImageQuality > 0 {
@@ -800,7 +823,7 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	default:
 		err = jpeg.Encode(&out, pictures[0], &jpeg.Options{Quality: quality})
 	}
-	return out.Bytes(), err
+	return out.Bytes(), warnings, err
 }
 
 // viewRegion cuts a picture to the request's region, which is fractions of

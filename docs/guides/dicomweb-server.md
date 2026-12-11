@@ -398,6 +398,16 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   (groups 6000 to 6006) in white (`overlayGrayscaleValue` `0xffff`), and
   neither path changes it. Orthanc's behaviour was not confirmed.
   `WithRenderedOverlays(false)` gives the other choice.
+- **`annotation=patient,technique` is burned in** (PS3.18 8.3.5.1.1) on
+  rendered pictures, thumbnails and WADO-URI pictures, after the viewport,
+  so the text is the same size whatever the picture is scaled from. Patient
+  information goes top left, technique information in the other corners; see
+  [Rendering](rendering.md#annotation) for what each holds. A value that is
+  not one of the two keywords gets 400. A picture less than 64 pixels on a
+  side is sent without text and with a `Warning: 299` saying so; lines that
+  do not fit, and characters the font has no glyph for (drawn as boxes),
+  are reported the same way. `Render.Annotation` gives what a request asked
+  for, to a caller that answers with `ParseRender`.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not

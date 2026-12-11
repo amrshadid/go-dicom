@@ -539,6 +539,17 @@
 // RenderOptions.Overlays burns them into a rendered picture, white by
 // default, after the window and the Presentation LUT.
 //
+// ### Annotation
+//
+//	func (ds *Dataset) AnnotatePicture(img draw.Image, f int, which Annotation, opts *RenderOptions) AnnotationReport
+//
+// RenderOptions.Annotate burns patient and technique text into the corners
+// of a rendered picture, as DICOMweb's annotation parameter asks (PS3.18
+// 8.3.5.1.1), after the overlays. AnnotatePicture draws the same text into
+// a picture already resized; its report says which lines did not fit, how
+// many characters had no glyph, and whether the picture was too small (less
+// than 64 pixels on a side) to annotate.
+//
 // ### PixelArrayInterpreted
 //
 //	func (ds *Dataset) PixelArrayInterpreted() (interface{}, error)

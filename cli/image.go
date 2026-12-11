@@ -41,6 +41,9 @@ type imageOptions struct {
 	// overlays is which overlay planes are drawn: "all", "none" (or
 	// empty) or a list of groups such as "6000,6002".
 	overlays string
+	// annotate is the text burned in: "patient", "technique", both
+	// joined by a comma, or empty for none.
+	annotate string
 }
 
 // convertToImages renders the frames asked for and writes them, returning the
@@ -202,6 +205,16 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 			options = &dataset.RenderOptions{}
 		}
 		options.Overlays = overlays
+	}
+	annotate, err := parseAnnotate(opts.annotate)
+	if err != nil {
+		return nil, err
+	}
+	if annotate != 0 {
+		if options == nil {
+			options = &dataset.RenderOptions{}
+		}
+		options.Annotate = annotate
 	}
 
 	var pending imageFiles
@@ -417,6 +430,26 @@ func parseWindow(value string) (*dataset.RenderOptions, error) {
 		return nil, fmt.Errorf("--window has a width of %v; it has to be at least 1", width)
 	}
 	return &dataset.RenderOptions{Window: &dataset.Window{Center: center, Width: width}}, nil
+}
+
+// parseAnnotate reads --annotate: patient, technique or both, joined by a
+// comma, as DICOMweb's annotation parameter is (PS3.18 8.3.5.1.1).
+func parseAnnotate(value string) (dataset.Annotation, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, nil
+	}
+	var which dataset.Annotation
+	for _, keyword := range strings.Split(value, ",") {
+		switch strings.ToLower(strings.TrimSpace(keyword)) {
+		case "patient":
+			which |= dataset.AnnotatePatient
+		case "technique":
+			which |= dataset.AnnotateTechnique
+		default:
+			return 0, fmt.Errorf("--annotate is %q; it is patient, technique or both, such as patient,technique", value)
+		}
+	}
+	return which, nil
 }
 
 // parseOverlays reads --overlays: "all", "none" or groups such as
