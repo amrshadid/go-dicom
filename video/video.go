@@ -87,7 +87,9 @@ type Info struct {
 	// H.265, I-frames of MPEG-2. IntraFrames lists every frame coded
 	// without reference to another, which decodes on its own: the
 	// random-access frames and, for H.264 and H.265, I-frames that are not
-	// IDR or IRAP.
+	// IDR or IRAP. Of an H.264 field pair, the pair of an IDR field is
+	// intra; a non-IDR I field paired with a P field is not, as the P field
+	// may refer to other frames.
 	RandomAccess []int
 	IntraFrames  []int
 	// AudioStreams counts the audio streams or tracks of the container

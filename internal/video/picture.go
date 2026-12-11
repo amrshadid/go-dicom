@@ -45,8 +45,10 @@ type Frame struct {
 	// Pictures are the indexes in Stream.Pictures of its one or two
 	// pictures, in decoding order.
 	Pictures []int
-	// Intra is set when every picture of the frame is intra coded, so
-	// the frame decodes without any other.
+	// Intra is set when the frame decodes without any other: every picture
+	// of it is intra coded, or, in H.264, it is the field pair of an IDR
+	// picture. A non-IDR I field paired with a P field is not Intra, since
+	// the P field may refer to other frames.
 	Intra bool
 	// Key is set when its first picture is a Key picture.
 	Key bool
@@ -399,6 +401,15 @@ func (a *avcAssembler) end() {
 		// frame_num, the second neither IDR nor resetting the counts.
 		return a.frameNum[i] == a.frameNum[j] && !a.idr[j] && !a.mmco5[j]
 	})
+	// The second field of an IDR picture's pair decodes from that field
+	// alone: the IDR marks every other reference picture unused (8.2.5.1),
+	// so the pair is a frame that decodes on its own, whatever the second
+	// field's slice type.
+	for i := range a.s.Frames {
+		if f := &a.s.Frames[i]; len(f.Pictures) == 2 && a.idr[f.Pictures[0]] {
+			f.Intra = true
+		}
+	}
 }
 
 func (a *avcAssembler) result() *Stream { return a.s }
