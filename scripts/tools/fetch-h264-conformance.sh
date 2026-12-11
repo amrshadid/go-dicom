@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Fetches the H.264.1 (ISO/IEC 14496-4) conformance bitstreams the JVT
+# publishes for the Baseline, Main, Extended and High profiles, 8-bit 4:2:0,
+# where internal/h264's conformance test looks
+# (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, the
+# reference decoder's output and its trace: 1.3 GB in all, too large to
+# commit. The test reads the zips as they are.
+#
+# The list is not kept twice: it is read from conformanceStreams in
+# internal/h264/conformance_test.go, which pins each zip by its SHA-256,
+# and every zip fetched is checked against it.
+#
+# Usage: scripts/tools/fetch-h264-conformance.sh [dir]
+#   dir defaults to ./.tools/h264-conformance.
+#
+# Needs: curl, sed, and sha256sum or shasum.
+set -euo pipefail
+
+BASE="https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+manifest="$here/internal/h264/conformance_test.go"
+
+dir=${1:-./.tools/h264-conformance}
+mkdir -p "$dir"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sum() { sha256sum "$1" | cut -d' ' -f1; }
+else
+  sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+fi
+
+lines=$(sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "[^"]*", "[^"]*", "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$manifest")
+if [ -z "$lines" ]; then
+  echo "no stream found in $manifest" >&2
+  exit 1
+fi
+
+n=0
+while read -r path want; do
+  out="$dir/$path"
+  if [ -f "$out" ] && [ "$(sum "$out")" = "$want" ]; then
+    n=$((n + 1))
+    continue
+  fi
+  mkdir -p "$(dirname "$out")"
+  curl -fsSL --retry 3 -o "$out.part" "$BASE/$path"
+  got=$(sum "$out.part")
+  if [ "$got" != "$want" ]; then
+    rm -f "$out.part"
+    echo "checksum mismatch for $path: got $got, want $want" >&2
+    exit 1
+  fi
+  mv "$out.part" "$out"
+  n=$((n + 1))
+done <<EOF
+$lines
+EOF
+echo "$n zips in $dir"
