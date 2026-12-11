@@ -254,7 +254,11 @@ func TestParseKinds(t *testing.T) {
 	}
 
 	for name, data := range map[string][]byte{
-		"float tables":   build(4, "scnr", "RGB ", "Lab ", [2]any{"D2B0", []byte("mpet\x00\x00\x00\x00")}),
+		// A floating point table of an element type ICC.1 10.15 does not
+		// have.
+		"float element": build(4, "scnr", "RGB ", "XYZ ", [2]any{"D2B0", []byte("mpet\x00\x00\x00\x00" +
+			"\x00\x03\x00\x03\x00\x00\x00\x01\x00\x00\x00\x18\x00\x00\x00\x0c" +
+			"abcd\x00\x00\x00\x00\x00\x03\x00\x03")}),
 		"CMYK":           build(2, "prtr", "CMYK", "Lab "),
 		"output CMYK":    build(2, "mntr", "CMYK", "Lab "),
 		"device link":    build(4, "link", "RGB ", "RGB "),

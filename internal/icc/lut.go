@@ -35,6 +35,9 @@ type lutStep interface {
 type lutPipe struct {
 	in, out int
 	steps   []lutStep
+	// pcsOut says the outputs are PCS values of a floating point table,
+	// XYZ or L*a*b* as they are, which are not clamped.
+	pcsOut bool
 }
 
 // eval runs the pipeline on v (its first p.in values) and returns its p.out
@@ -45,6 +48,9 @@ type lutPipe struct {
 func (p *lutPipe) eval(v [3]float64) [3]float64 {
 	for _, s := range p.steps {
 		s.apply(&v)
+	}
+	if p.pcsOut {
+		return v
 	}
 	for i := range p.out {
 		v[i] = clamp01(v[i])
@@ -105,11 +111,23 @@ func newCLUT(grid []int, out int, data []float64) *clutStep {
 }
 
 func (s *clutStep) apply(x *[3]float64) {
+	var out [3]float64
+	s.eval(x[:len(s.grid)], out[:s.out])
+	*x = out
+}
+
+// eval interpolates the table at in, one value an input, into out, one an
+// output, as Little CMS does: each input clamped to 0 to 1; one or two
+// inputs linearly; three tetrahedrally, or trilinearly when multilinear
+// is set; more than three linearly along the first input between two
+// tables of one input fewer.
+func (s *clutStep) eval(in, out []float64) {
 	n := len(s.grid)
-	var frac [3]float64
+	var fracs [maxChannels]float64
+	frac := fracs[:n]
 	base := 0
 	for d := range n {
-		pos := clamp01(x[d]) * float64(s.grid[d]-1)
+		pos := clamp01(in[d]) * float64(s.grid[d]-1)
 		i := int(pos)
 		if i >= s.grid[d]-1 {
 			i = s.grid[d] - 2
@@ -117,33 +135,49 @@ func (s *clutStep) apply(x *[3]float64) {
 		frac[d] = pos - float64(i)
 		base += i * s.stride[d]
 	}
-	var out [3]float64
-	if n == 3 && !s.multilinear {
-		s.tetrahedral(base, frac, &out)
-	} else {
+	s.interp(0, base, frac, out)
+}
+
+// interp interpolates the inputs from d on at the cell whose first entry
+// is at base.
+func (s *clutStep) interp(d, base int, frac []float64, out []float64) {
+	switch left := len(s.grid) - d; {
+	case left == 3 && !s.multilinear:
+		s.tetrahedral(base, s.stride[d:], frac[d:], out)
+	case left > 3:
+		var lo, hi [maxChannels]float64
+		s.interp(d+1, base, frac, lo[:s.out])
+		s.interp(d+1, base+s.stride[d], frac, hi[:s.out])
+		for o := range out {
+			out[o] = lo[o] + (hi[o]-lo[o])*frac[d]
+		}
+	default:
 		// Multilinear: every corner of the cell, weighted.
-		for corner := 0; corner < 1<<n; corner++ {
+		for o := range out {
+			out[o] = 0
+		}
+		for corner := 0; corner < 1<<left; corner++ {
 			w, at := 1.0, base
-			for d := range n {
-				if corner&(1<<d) != 0 {
-					w *= frac[d]
-					at += s.stride[d]
+			for k := range left {
+				if corner&(1<<k) != 0 {
+					w *= frac[d+k]
+					at += s.stride[d+k]
 				} else {
-					w *= 1 - frac[d]
+					w *= 1 - frac[d+k]
 				}
 			}
-			for o := range s.out {
+			for o := range out {
 				out[o] += w * s.data[at+o]
 			}
 		}
 	}
-	*x = out
 }
 
-// tetrahedral interpolates a cell of a three-input table in the tetrahedron
-// the point falls in (the six of a cube split along its diagonal).
-func (s *clutStep) tetrahedral(base int, f [3]float64, out *[3]float64) {
-	sx, sy, sz := s.stride[0], s.stride[1], s.stride[2]
+// tetrahedral interpolates a cell of three inputs, of the given strides,
+// in the tetrahedron the point falls in (the six of a cube split along its
+// diagonal).
+func (s *clutStep) tetrahedral(base int, stride []int, f, out []float64) {
+	sx, sy, sz := stride[0], stride[1], stride[2]
 	// The corners walked from the origin to the far corner, each step
 	// along the input of the largest remaining fraction.
 	var a, b int
@@ -163,7 +197,7 @@ func (s *clutStep) tetrahedral(base int, f [3]float64, out *[3]float64) {
 		a, b, fa, fb, fc = sz, sz+sy, f[2], f[1], f[0]
 	}
 	c := sx + sy + sz
-	for o := range s.out {
+	for o := range out {
 		v0 := s.data[base+o]
 		va, vb, vc := s.data[base+a+o], s.data[base+b+o], s.data[base+c+o]
 		out[o] = v0 + (va-v0)*fa + (vb-va)*fb + (vc-vb)*fc
@@ -428,17 +462,24 @@ func readEmbeddedCurve(v []byte, name string) (Curve, uint64, error) {
 // encoding in a lut16Type (L* 100 at 0xFF00, a* and b* 0 at 0x8000), and
 // in the version 4 encoding in the others (L* 100 at 0xFFFF, a* and b* 0
 // at 0x8080) (ICC.1 6.3.4.2, Tables 12 and 13; Annex A.2).
+// A floating point table (mpet) holds the PCS values as they are.
 type pcsEncoding struct {
-	lab, legacy bool
+	lab, legacy, float bool
 }
 
 // encodingOf is the PCS encoding of a lookup table tag.
 func encodingOf(tag []byte, lab bool) pcsEncoding {
-	return pcsEncoding{lab: lab, legacy: lab && string(tag[0:4]) == "mft2"}
+	return pcsEncoding{lab: lab, legacy: lab && string(tag[0:4]) == "mft2", float: string(tag[0:4]) == "mpet"}
 }
 
 // toXYZ decodes a table's PCS values to XYZ under D50.
 func (e pcsEncoding) toXYZ(v [3]float64) [3]float64 {
+	if e.float {
+		if e.lab {
+			return LabToXYZ(v)
+		}
+		return v
+	}
 	if !e.lab {
 		const k = 65535.0 / 32768
 		return [3]float64{v[0] * k, v[1] * k, v[2] * k}
@@ -454,6 +495,12 @@ func (e pcsEncoding) toXYZ(v [3]float64) [3]float64 {
 
 // fromXYZ encodes XYZ under D50 as a table's PCS input.
 func (e pcsEncoding) fromXYZ(xyz [3]float64) [3]float64 {
+	if e.float {
+		if e.lab {
+			return XYZToLab(xyz)
+		}
+		return xyz
+	}
 	if !e.lab {
 		const k = 32768.0 / 65535
 		return [3]float64{xyz[0] * k, xyz[1] * k, xyz[2] * k}

@@ -10,8 +10,9 @@
 // profile has both (ICC.1 8.2). Of the tables, the colorimetric ones (A2B1,
 // B2A1) are used, or the perceptual ones (A2B0, B2A0) when those are
 // absent, as ICC.1 Table 25 has for relative colorimetric. The floating
-// point tables of ICC.1 10.14 (D2B0 and the others) are not read; a profile
-// that has only those is reported as unsupported, not approximated.
+// point tables of ICC.1 10.15 (D2Bx and B2Dx, multiProcessElementsType) are
+// read too, and go before the others of their intent, as ICC.1 Table 25
+// has.
 //
 // The profile comes from a file nobody vouches for, so every count, offset
 // and length is checked against the bytes there are before it is used, and
@@ -26,9 +27,9 @@ import (
 )
 
 // ErrUnsupported is a profile that is well formed and of a kind this
-// package does not apply: one of floating point tables only, of another
-// color space than RGB or gray, of another class (a device link, an
-// abstract or a named color profile), or of another version than 2 or 4.
+// package does not apply: one of another color space than RGB or gray, of
+// another class (a device link, an abstract or a named color profile), or
+// of another version than 2 or 4.
 var ErrUnsupported = errors.New("icc: the profile is of a kind not applied here")
 
 // MaxSize is the largest profile read. A matrix and tone curve profile is
@@ -310,21 +311,36 @@ func (p *Profile) readTables(tags map[string][]byte) error {
 		}
 		return "", nil
 	}
-	if sig, v := first("A2B1", "A2B0"); v != nil {
-		pipe, err := readLUT(v, sig, dev, 3, false)
+	// The floating point tables go before the others of the same intent
+	// (ICC.1 Table 25).
+	if sig, v := first("D2B1", "A2B1", "D2B0", "A2B0"); v != nil {
+		var pipe *lutPipe
+		var err error
+		if sig[0] == 'D' {
+			pipe, err = readMPE(v, sig, dev, 3)
+			if pipe != nil {
+				pipe.pcsOut = true
+			}
+		} else {
+			pipe, err = readLUT(v, sig, dev, 3, false)
+		}
 		if err != nil {
 			return err
 		}
 		p.toPCS, p.toEnc = pipe, encodingOf(v, p.labPCS)
-	} else if sig, _ := first("D2B1", "D2B0"); sig != "" {
-		return unsupported("the profile's lookup tables are of floating point (%s) only", sig)
 	}
-	if sig, v := first("B2A1", "B2A0"); v != nil {
-		pipe, err := readLUT(v, sig, 3, dev, !p.labPCS)
+	if sig, v := first("B2D1", "B2A1", "B2D0", "B2A0"); v != nil {
+		var pipe *lutPipe
+		var err error
+		if sig[0] == 'B' && sig[2] == 'D' {
+			pipe, err = readMPE(v, sig, 3, dev)
+		} else {
+			pipe, err = readLUT(v, sig, 3, dev, !p.labPCS)
+		}
 		if err != nil {
 			return err
 		}
-		if p.labPCS {
+		if p.labPCS && sig[2] != 'D' {
 			for _, s := range pipe.steps {
 				if c, ok := s.(*clutStep); ok {
 					c.multilinear = true

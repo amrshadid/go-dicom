@@ -361,8 +361,9 @@ reason matches either.
   `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a
   video's pixels is refused for every coding.
 - **Some JPEG XL images** are not decoded: an XYB image whose ICC profile
-  has no table into it (lookup tables of the device to the PCS only, or of
-  floating point only). A frame of floating point samples is refused too, as Pixel Data holds integers (PS3.5 8.1.1);
+  has no table into it (lookup tables of the device to the PCS only, which
+  no color management system converts into). A frame of floating point
+  samples is refused too, as Pixel Data holds integers (PS3.5 8.1.1);
   `compress/jpegxl.DecodeFloat` decodes it. The error is
   `ErrUndecodedSyntax` and names the feature. An animated JPEG XL frame
   decodes to its first frame shown.
