@@ -46,7 +46,7 @@ then carry as a bearer token.
 ### Tell DIMSE subscribers where to hear
 
 ```bash
-go-dicom upsscp -port 11931 -subscriber WATCHER=10.0.0.7:11115
+go-dicom upsscp -port 11931 -subscriber WATCHER=10.0.0.7:11115 -allow 10.0.0.0/24
 ```
 
 The SCP sends a DIMSE subscriber its event reports on an association it
@@ -73,8 +73,12 @@ are held in memory and end with the command.
 - Each AE holds at most 1024 subscriptions and 4 notification connections; a
   connection that falls 256 events behind is closed (1008) and may connect
   again.
-- `-tls`, `-allow` and `-events` work as for [storescp](storescp.md); under
-  `-tls` UPS-RS is HTTPS with the same certificate.
+- `-tls`, `-allow`, `-access`, `-allow-any` and `-events` work as for
+  [storescp](storescp.md); under `-tls` UPS-RS is HTTPS with the same
+  certificate. Beyond the loopback the DIMSE port needs `-allow`, `-access`,
+  `-tls` or `-allow-any` to start. A policy can grant each UPS SOP class
+  apart (`ups-push`, `ups-pull`, `ups-watch`, `ups-event`, `ups-query`),
+  each with the DIMSE services PS3.4 Tables CC.2-1 to CC.2-5 give it.
 - What is served, transaction by transaction: [CONFORMANCE.md,
   DICOMweb](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#41-dicomweb)
   and [Service classes](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#85-service-classes).

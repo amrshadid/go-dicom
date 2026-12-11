@@ -363,7 +363,7 @@ func (s *UPSService) Subscribe(ctx context.Context, aet, uid string, lock bool, 
 	if status, err := s.checkSubscriptionLimit(ctx, aet, uid); status != StatusSuccess || err != nil {
 		return status, err
 	}
-	sub := &UPSSubscription{ReceivingAE: aet, SOPInstanceUID: uid, DeletionLock: lock}
+	sub := &UPSSubscription{ReceivingAE: aet, SOPInstanceUID: uid, DeletionLock: lock, CalledAE: callingAEFor(ctx)}
 	if uid == UPSFilteredGlobalSubscriptionInstanceUID {
 		sub.MatchKeys = filter
 	}
@@ -469,7 +469,7 @@ func (s *UPSService) notifySubscribers(ctx context.Context, step *UPSStep, event
 		return
 	}
 	for _, sub := range subs {
-		if err := s.notifier().ReportUPSEvent(ctx, sub.ReceivingAE, event); err != nil &&
+		if err := s.notifier().ReportUPSEvent(withUPSCallingAE(ctx, sub.CalledAE), sub.ReceivingAE, event); err != nil &&
 			s.onEventReportError() != nil {
 			s.onEventReportError()(ctx, sub, event, err)
 		}

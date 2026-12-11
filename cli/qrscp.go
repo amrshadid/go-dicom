@@ -16,10 +16,10 @@ import (
 type QRSCPCommand struct {
 	tls       tlsFlags
 	events    eventsFlag
-	allow     allowFlag
+	access    accessFlags
 	accept    acceptUnknownFlags
 	web       webServeFlags
-	aeTitle   string
+	aeTitles  aeTitlesFlag
 	port      int
 	bind      string
 	outputDir string
@@ -36,10 +36,11 @@ func (c *QRSCPCommand) Description() string { return "DICOM Query/Retrieve SCP (
 func (c *QRSCPCommand) AddFlags(fs *flag.FlagSet) {
 	addServerTLSFlags(fs, &c.tls)
 	c.events.add(fs)
-	c.allow.add(fs)
+	c.access.add(fs)
 	c.accept.add(fs)
 	c.web.add(fs)
-	fs.StringVar(&c.aeTitle, "aet", "QRSCP", "AE title")
+	c.aeTitles = newAETitles("QRSCP")
+	c.aeTitles.add(fs)
 	fs.IntVar(&c.port, "port", 11112, "Listen port")
 	addBindFlag(fs, &c.bind)
 	fs.StringVar(&c.outputDir, "output", "./received", "Storage directory for received instances")
@@ -144,11 +145,11 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		TLS:              tlsCfg,
 		Events:           events,
 		OutboundTLS:      outboundTLS,
-		AETitle:          c.aeTitle,
+		AETitle:          c.aeTitles.primary(),
+		AETitles:         c.aeTitles.others(),
 		Port:             c.port,
 		BindAddress:      bindHost(c.bind),
 		MoveDestinations: moveDests,
-		Admit:            c.allow.admission(printRefusal),
 		// What the archive's matching and retrieval do, agreed to when
 		// asked: see dcmstore.QueryNegotiation and RetrieveNegotiation.
 		AnswerSOPClassExtended: network.AnswerQueryRetrieveNegotiation(dcmstore.QueryNegotiation(),
@@ -156,6 +157,9 @@ func (c *QRSCPCommand) Execute(args []string) error {
 		MaxOperationsPerformed: c.maxOps,
 	}
 	c.accept.apply(&cfg)
+	if err := c.access.apply(&cfg); err != nil {
+		return err
+	}
 	scp := network.NewSCP(cfg)
 
 	handler := dcmstore.NewHandler(store)
@@ -184,13 +188,11 @@ func (c *QRSCPCommand) Execute(args []string) error {
 	defer cancel()
 
 	fmt.Printf("Starting DICOM Query/Retrieve SCP\n")
-	fmt.Printf("  AE Title:  %s\n", c.aeTitle)
+	fmt.Printf("  AE Title:  %s\n", c.aeTitles.describe())
 	fmt.Printf("  Port:      %d\n", c.port)
 	printBind("Address:   ", c.bind)
 	fmt.Printf("  Storage:   %s\n", c.outputDir)
-	if allowed := c.allow.describe(); allowed != "" {
-		fmt.Printf("  Allow:     %s\n", allowed)
-	}
+	c.access.print(11)
 	if accepted := c.accept.describe(); accepted != "" {
 		fmt.Printf("  Accept:    %s\n", accepted)
 	}

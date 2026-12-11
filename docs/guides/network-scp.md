@@ -422,7 +422,7 @@ accepts every storage class in all 41 transfer syntaxes and writes each
 instance to `-output` as `<SOP Instance UID>.dcm`:
 
 ```console
-$ go-dicom echoscp -port 41001
+$ go-dicom echoscp -port 41001 -bind 127.0.0.1
 Starting DICOM Echo SCP
   AE Title: ECHOSCP
   Port:     41001

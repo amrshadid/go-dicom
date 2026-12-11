@@ -97,6 +97,13 @@ type Association struct {
 	// (AcceptAsStorage); any other request on their contexts is answered
 	// 0211H.
 	storageOnly map[string]bool
+	// grant is what SCPConfig.Access granted the caller, checked again for
+	// each request (refuseOffContext); nil without a policy.
+	grant *accessGrant
+	// getOnly holds the storage classes accepted for a C-GET's
+	// sub-operations alone, whose role selection is answered with the
+	// requestor's SCU role refused (PS3.7 D.3.3.4).
+	getOnly map[string]bool
 	// userIdentity is who SCPConfig.VerifyIdentity found the caller to be,
 	// and userIdentityAnswer the User Identity sub-item the A-ASSOCIATE-AC
 	// carries for it; both nil on an SCU and for a caller let in without one.
@@ -576,10 +583,20 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			a.mu.Unlock()
 		}
 	}
+	a.mu.RLock()
+	getOnly := a.getOnly
+	a.mu.RUnlock()
 	for _, rs := range rq.UserInformation.RoleSelections {
 		// Only confirm roles for SOP Classes actually supported; a role for an
 		// unsupported abstract syntax is meaningless.
 		if supportedAbstractSyntaxes[rs.SOPClassUID] {
+			// A class the caller may only be sent, for its C-GET, is agreed
+			// with the requestor as SCP alone: the acceptor answers 0 for a
+			// role it does not agree to (PS3.7 D.3.3.4), so the caller is
+			// not given the SCU role it would store with.
+			if getOnly[rs.SOPClassUID] {
+				rs.SCURole = false
+			}
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}
 	}

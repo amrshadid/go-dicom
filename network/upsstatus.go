@@ -158,8 +158,11 @@ func (s *UPSService) ReportSCPStatus(ctx context.Context, change UPSSCPStatusCha
 		}
 	}
 	sort.Strings(receivers)
+	// Under the SCP's AETitle: a status change is about the SCP, not about a
+	// request, and the subscriber list names receivers alone.
+	reportCtx := withUPSCallingAE(ctx, "")
 	for _, ae := range receivers {
-		if err := s.notifier().ReportUPSEvent(ctx, ae, event); err != nil && s.onEventReportError() != nil {
+		if err := s.notifier().ReportUPSEvent(reportCtx, ae, event); err != nil && s.onEventReportError() != nil {
 			s.onEventReportError()(ctx, &UPSSubscription{ReceivingAE: ae}, event, err)
 		}
 	}

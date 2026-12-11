@@ -39,7 +39,10 @@ Received: 1.3.6.1.4.1.5962.1.1.4.1.1.20040826185059.5457 (SOP Class: 1.2.840.100
 
 `-allow` here admits callers from this machine only (see below). Senders
 must call it by its AE title, `STORESCP` unless `-aet` sets
-another. The output directory is made if it is not there (default: the
+another. `-aet` takes several, comma separated or repeated
+(`-aet ARCHIVE,ARCHIVE_QR`), and the server answers to each on the one
+port; a caller calling any other title is refused with reason 7, called
+AE title not recognized. The output directory is made if it is not there (default: the
 current directory).
 
 ### Admit only known callers
@@ -50,7 +53,7 @@ go-dicom storescp -port 11112 -output received -allow CT01@10.0.0.5
 
 ```
 …
-Refused "STORESCU" from 10.0.0.5:50253: the calling AE title is not on -allow
+Refused "STORESCU" from 10.0.0.5:50253: no rule names its calling AE title on -allow
 Received: 1.3.6.1.4.1.5962.1.1.1.1.1.20040119072730.12322 (SOP Class: 1.2.840.10008.5.1.4.1.1.2) -> …
 ```
 
@@ -59,16 +62,59 @@ Received: 1.3.6.1.4.1.5962.1.1.1.1.1.20040119072730.12322 (SOP Class: 1.2.840.10
 from a file, one to a line, `#` for comments. Any other caller is refused
 before anything is negotiated: an unknown title with reason 3 (calling AE
 title not recognized), an unknown address with no reason given. A host name
-is not resolved; it is read as an AE title.
+is not resolved; it is read as an AE title. A caller `-allow` admits may use
+every service the server offers.
 
-> [!TIP]
-> Without `-allow` every caller is admitted. On a network you do not fully
-> control, list the modalities by `TITLE@ADDRESS`.
+### Grant services per caller
+
+```bash
+go-dicom storescp -port 11112 -output received -aet ARCHIVE,ARCHIVE_QR -access access.json
+```
+
+```
+Starting DICOM Store SCP
+  AE Title: ARCHIVE, ARCHIVE_QR
+  Port:     11112
+  Output:   received
+  Access:   access.json
+Listening for associations... (Ctrl+C to stop)
+```
+
+`-access` reads an access policy, a JSON file of rules: each names its
+callers (by called and calling AE title, address, verified client
+certificate) and the services they may use (`storage`, `verification`,
+`find`, `move`, ...), with C-MOVE destinations and limits per caller. A
+caller no rule matches is refused before anything is negotiated; a context
+for a service it is not granted is rejected; and a request outside its grant
+is refused before it reaches the handler. Its rules and those of `-allow`
+grant together. [Access control](../guides/access-control.md) describes the
+file, and [access-check](access-check.md) prints what one admits before a
+server is started with it.
+
+### Refuses to start open
+
+A server reachable from other machines over plain TCP, with neither
+`-allow` nor `-access`, would admit anyone who names its AE title, so it
+does not start:
+
+```bash
+go-dicom storescp -port 11112 -output received
+```
+
+```
+Error: listening on every interface over plain TCP with neither -allow nor -access, anyone who can reach the port may associate; give -allow or -access, -tls, -bind 127.0.0.1, or -allow-any to start open anyway
+```
+
+`-bind 127.0.0.1` (this machine only), `-tls`, `-allow` or `-access` each
+let it start; `-allow-any` starts it open on purpose, and the banner says so
+(`Open:     -allow-any: any caller that names an AE title may associate`).
+Every server command (`echoscp`, `storescp`, `qrscp`, `wlmscp`, `upsscp`)
+behaves the same.
 
 ### Keep classes and syntaxes it does not know
 
 ```bash
-go-dicom storescp -port 11112 -output received -accept-unknown-classes -accept-unknown-syntaxes
+go-dicom storescp -port 11112 -bind 127.0.0.1 -output received -accept-unknown-classes -accept-unknown-syntaxes
 ```
 
 ```
@@ -103,7 +149,7 @@ PS3.15 Annex B, as DCMTK's `+pm` (or `+pg`) does.
 ### Log what arrives, as data
 
 ```bash
-go-dicom storescp -port 11112 -output received -events received.jsonl
+go-dicom storescp -port 11112 -bind 127.0.0.1 -output received -events received.jsonl
 ```
 
 `-events` appends every PDU, association event and DIMSE message as JSON
@@ -122,6 +168,8 @@ lines, including a record of each file stored; see [Events](../events.md).
   sender sent. A file appears whole or not at all.
 - The server listens on every interface of the machine, on `-port` (default
   11112), or on one address with `-bind`, and runs until interrupted (Ctrl+C or SIGTERM).
+  On every interface, or any address but the loopback, it needs `-allow`,
+  `-access`, `-tls` or `-allow-any` to start (see above).
 - See [CONFORMANCE.md, SOP classes supported as SCP](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#22-sop-classes-supported-as-scp)
   and [Security and enforced limits](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 
@@ -129,5 +177,6 @@ lines, including a record of each file stored; see [Events](../events.md).
 
 - [storescu](storescu.md), [qrscp](qrscp.md), [movescu](movescu.md), [echoscp](echoscp.md)
 - [Running an SCP](../guides/network-scp.md)
-- [TLS and security](../guides/tls-and-security.md)
+- [TLS and security](../guides/tls-and-security.md), [Access control](../guides/access-control.md)
+- [access-check](access-check.md)
 - [Examples](../examples.md)

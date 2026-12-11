@@ -164,7 +164,7 @@ func (s *UPSService) initialReports(ctx context.Context, aet string, sub *UPSSub
 	}
 	report := func(step *UPSStep) {
 		event := upsStateReportEvent(step)
-		if err := notifier.ReportUPSEvent(ctx, aet, event); err != nil && s.onEventReportError() != nil {
+		if err := notifier.ReportUPSEvent(withUPSCallingAE(ctx, sub.CalledAE), aet, event); err != nil && s.onEventReportError() != nil {
 			s.onEventReportError()(ctx, sub, event, err)
 		}
 	}
