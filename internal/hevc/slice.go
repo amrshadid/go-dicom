@@ -45,7 +45,8 @@ type sliceDec struct {
 	initType   int
 	refs       *sliceRefs // the reference picture lists of a P or B slice
 	inter      interScratch
-	filterLeft bool // filterLeftCbEdgeFlag of the current coding unit
+	deep       *deepScratch // made for the first block deeper than 12 bits
+	filterLeft bool         // filterLeftCbEdgeFlag of the current coding unit
 	filterTop  bool
 
 	scaling *scalingFactors

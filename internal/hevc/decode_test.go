@@ -67,8 +67,8 @@ func TestDecodeTestdata(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, inter := decodeRaw(t, data)
-		if len(got) != 8 || inter != 7 || !weighted(t, data) {
-			t.Fatalf("%d frames, %d inter, weighted %v", len(got), inter, weighted(t, data))
+		if len(got) != 8 || inter != 7 || !codesWeights(t, data) {
+			t.Fatalf("%d frames, %d inter, weighted %v", len(got), inter, codesWeights(t, data))
 		}
 		compareFFmpegFile(t, path, got, "")
 	})
@@ -193,7 +193,7 @@ func TestDecodeX265(t *testing.T) {
 			if len(got) != c.frames || inter < c.inter {
 				t.Fatalf("%d frames, %d P or B; %d and at least %d expected", len(got), inter, c.frames, c.inter)
 			}
-			if strings.Contains(c.params, "weightp=1") && !weighted(t, data) {
+			if strings.Contains(c.params, "weightp=1") && !codesWeights(t, data) {
 				t.Fatalf("no slice codes pred_weight_table()")
 			}
 			compareFFmpegFile(t, path, got, "")
@@ -201,9 +201,44 @@ func TestDecodeX265(t *testing.T) {
 	}
 }
 
-// weighted tells whether a slice of the stream data codes
+// TestDecodeDeepIntermediates decodes inter streams of x265Cases with the
+// int32 intermediates that bit depths above 12 take, to ffmpeg's output.
+// The Monochrome 16, High Throughput 4:4:4 14 and Screen-Extended High
+// Throughput 4:4:4 14 profiles of Annex A allow P and B slices deeper
+// than 12 bits, but no encoder at hand writes them and no conformance
+// stream has them, so this checks that path's arithmetic where it must
+// agree with the int16 one.
+func TestDecodeDeepIntermediates(t *testing.T) {
+	deepFrom = 0
+	t.Cleanup(func() { deepFrom = 13 })
+	for _, c := range x265Cases {
+		switch c.name {
+		case "B frames", "weighted prediction", "10-bit weighted", "4:4:4 12-bit", "monochrome 12-bit", "4:2:2 10-bit":
+		default:
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			src := c.src
+			if c.size != "" {
+				src += "=size=" + c.size + ":rate=25"
+			}
+			path := x265LavfiStream(t, src, c.pixFmt, c.params, c.frames)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, inter := decodeRaw(t, data)
+			if len(got) != c.frames || inter < c.inter {
+				t.Fatalf("%d frames, %d P or B", len(got), inter)
+			}
+			compareFFmpegFile(t, path, got, "")
+		})
+	}
+}
+
+// codesWeights tells whether a slice of the stream data codes
 // pred_weight_table().
-func weighted(t *testing.T, data []byte) bool {
+func codesWeights(t *testing.T, data []byte) bool {
 	t.Helper()
 	var spss [video.HEVCMaxSPS]*video.HEVCSPS
 	var ppss [video.HEVCMaxPPS]*video.HEVCPPS

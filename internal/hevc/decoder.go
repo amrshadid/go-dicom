@@ -373,12 +373,6 @@ func (d *decoder) decodeSlice(h *video.HEVCSlice, rbsp []byte) error {
 	}
 	var refs *sliceRefs
 	if !h.Intra() {
-		if p.bdY > 12 || p.chroma && p.bdC > 12 {
-			// The 16-bit intermediates this decoder predicts with (8.5.3.3)
-			// do not hold the samples of a deeper picture. The profiles
-			// above 12 bits that the conformance streams cover are intra.
-			return fmt.Errorf("%w: a P or B slice of samples deeper than 12 bits", ErrUnsupported)
-		}
 		if h.Dependent && len(p.refs) > 0 {
 			refs = p.refs[len(p.refs)-1]
 		} else if refs = d.rps.lists(h, p.frame.pic.POC); refs == nil {
