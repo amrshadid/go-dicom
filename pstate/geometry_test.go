@@ -38,6 +38,30 @@ func renderOf(t testing.TB, p *pstate.PresentationState, opts pstate.RenderOptio
 	return img
 }
 
+// TestBitmapShutterReadsBack: a bitmap shutter written as an overlay plane
+// is read back bit for bit, through the data set's overlay reader.
+func TestBitmapShutterReadsBack(t *testing.T) {
+	p, _ := plainState(t, 2)
+	const r, c = 7, 9
+	b := &pstate.Bitmap{Rows: r, Columns: c, Bits: make([]bool, r*c)}
+	for i := range b.Bits {
+		b.Bits[i] = i%5 == 0 || i%7 == 3
+	}
+	zero := uint16(0)
+	p.Shutter = &pstate.Shutter{Bitmap: b, Value: &zero}
+	ds, err := p.ToDataset(ctImages(t, 2), equipment())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pstate.Read(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Shutter == nil || !reflect.DeepEqual(got.Shutter.Bitmap, b) {
+		t.Fatalf("the bitmap read back is %+v, want %+v", got.Shutter, b)
+	}
+}
+
 // TestShutters: the pixels inside a shutter are those of the picture and the
 // others are the shutter's value; the pixel counted from 1 at column c, row r is
 // inside a rectangle when its edges include it, inside a circle when its center

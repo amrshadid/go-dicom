@@ -38,7 +38,10 @@ Wrote ct.png
 units for CT). Without it the file's own window is used, or the full range of
 the data when there is none. The picture is what a viewer shows: lookup
 tables or rescale and window applied, MONOCHROME1 inverted, color converted
-to RGB, at 8 bits.
+to RGB, at 8 bits. A Parametric Map or any image of Float or Double Float
+Pixel Data is drawn too: without a window over the range its Real World
+Value Mapping declares, or else over its values, with NaN, infinities and
+padding values black.
 
 ### One of the file's own windows
 
@@ -78,6 +81,26 @@ Wrote rgb.jpg
 `--frame` counts from 1. With `all`, each frame goes beside the output name
 as `name-0001.png`, `name-0002.png` and so on. `--quality` applies to JPEG
 (default 90); PNG is lossless.
+
+### Overlays drawn over the picture
+
+```bash
+go-dicom convert mr.dcm mr.png --overlays all
+go-dicom convert mr.dcm mr.png --overlays 6000,6002
+```
+
+```
+Wrote mr.png
+Wrote mr.png
+```
+
+`--overlays` draws the file's overlay planes (PS3.3 C.9), such as the
+annotations or regions of interest a modality marked, in white over the
+picture: `all`, `none` (the default), or groups listed in hexadecimal. The
+retired form held in the pixel data's unused high bits is drawn as well. A
+multi-frame overlay is drawn on the frames it belongs to (C.9.3.1.1). A
+group the file does not have is refused. The overlay pixels are the ones
+DCMTK's `dcm2img +O 0 +Omr` draws.
 
 ### DICOM JSON, to read back later
 

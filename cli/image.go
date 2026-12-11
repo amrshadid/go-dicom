@@ -22,7 +22,6 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/iccembed"
-	"github.com/amrshadid/go-dicom/tag"
 )
 
 // imageOptions are what convert takes for --format png and jpeg.
@@ -40,6 +39,9 @@ type imageOptions struct {
 	// colorSpace, when set, is the color space the pictures are converted
 	// into through the image's ICC profile, and whose profile they carry.
 	colorSpace dataset.RenderColorSpace
+	// overlays is which overlay planes are drawn: "all", "none" (or
+	// empty) or a list of groups such as "6000,6002".
+	overlays string
 }
 
 // convertToImages renders the frames asked for and writes them, returning the
@@ -85,9 +87,9 @@ func convertToImages(input, output string, opts imageOptions) ([]string, error) 
 // and a reader of its frames by position. It returns a nil reader for a
 // file whose frames are not read that way, which is then read whole: one that
 // names no transfer syntax, or one with no decoder here, whose refusal is
-// the whole read's; Float or Double Float Pixel Data, which is not
-// rendered; and one whose structure does not read, so that the error is
-// the one the whole read gives.
+// the whole read's, and one whose structure does not read, so that the
+// error is the one the whole read gives. Float and Double Float Pixel Data
+// are read by frame as Pixel Data is.
 //
 // A video whose syntax has a decoder (compress.VideoDecoderFor) is read
 // through dataset.VideoFrames: its stream is read where it lies in the
@@ -101,7 +103,7 @@ func openFramesInFile(f *os.File) (*dataset.Dataset, dataset.FrameReader) {
 	if err != nil {
 		return nil, nil
 	}
-	if pixels := df.PixelDataElement(); pixels == nil || pixels.Tag != tag.New(0x7FE0, 0x0010) {
+	if df.PixelDataElement() == nil {
 		return nil, nil
 	}
 	ds := df.GetDataset()
@@ -212,6 +214,16 @@ func writeRendered(ds *dataset.Dataset, output string, opts imageOptions, render
 			return nil, err
 		}
 		options = &dataset.RenderOptions{VOI: choice}
+	}
+	overlays, err := parseOverlays(opts.overlays)
+	if err != nil {
+		return nil, err
+	}
+	if overlays != nil {
+		if options == nil {
+			options = &dataset.RenderOptions{}
+		}
+		options.Overlays = overlays
 	}
 
 	var pending imageFiles
@@ -427,6 +439,26 @@ func parseWindow(value string) (*dataset.RenderOptions, error) {
 		return nil, fmt.Errorf("--window has a width of %v; it has to be at least 1", width)
 	}
 	return &dataset.RenderOptions{Window: &dataset.Window{Center: center, Width: width}}, nil
+}
+
+// parseOverlays reads --overlays: "all", "none" or groups such as
+// "6000,6002", in hexadecimal. None draws no overlay and gives nil.
+func parseOverlays(value string) (*dataset.OverlayOptions, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "none":
+		return nil, nil
+	case "all":
+		return &dataset.OverlayOptions{}, nil
+	}
+	var groups []uint16
+	for _, part := range strings.Split(value, ",") {
+		g, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(part)), "0x"), 16, 16)
+		if err != nil || g < 0x6000 || g > 0x601E || g%2 != 0 {
+			return nil, fmt.Errorf("--overlays is %q; it is all, none or groups from 6000 to 601E, even, such as 6000,6002", value)
+		}
+		groups = append(groups, uint16(g))
+	}
+	return &dataset.OverlayOptions{Groups: groups}, nil
 }
 
 // parseVOI reads --voi: "N", "window:N" or "table:N", N counted from 1. kind

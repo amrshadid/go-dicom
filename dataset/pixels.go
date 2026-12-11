@@ -178,6 +178,9 @@ func (ds *Dataset) pixelDescription() (*PixelDataInfo, error) {
 //   - For 8-bit: returns [][][]uint8 (frames, rows, cols) for grayscale or [][][][][]uint8 (frames, rows, cols, samples)
 //   - For 16-bit: returns [][][]uint16 (frames, rows, cols) for grayscale
 //   - For 32-bit: returns [][][]uint32 (frames, rows, cols) for grayscale
+//   - For Float Pixel Data (7FE0,0008): returns [][][]float32, and for
+//     Double Float Pixel Data (7FE0,0009) [][][]float64, every value as
+//     stored, NaN and the infinities included (PS3.3 C.7.6.24, C.7.6.25)
 //
 // The type follows Bits Allocated alone. (0028,0103) Pixel Representation is
 // not consulted, so a signed image comes back in an unsigned type and a sample
@@ -192,6 +195,9 @@ func (ds *Dataset) PixelArray() (interface{}, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, err
+	}
+	if bits := ds.floatSamples(); bits != 0 {
+		return ds.floatPixelArray(info, bits, false)
 	}
 
 	pixelBytes, err := ds.pixelBytesForDecoding(info)
@@ -1217,7 +1223,8 @@ func checkFrameHeader(decoder compress.Decompressor, fragment []byte, info *Pixe
 // dimension, matching the shape PixelDataShape reports.
 //
 // Like PixelArray, its type follows Bits Allocated and not Pixel
-// Representation; see PixelArrayInterpreted for signed samples.
+// Representation; see PixelArrayInterpreted for signed samples. Float and
+// Double Float Pixel Data come back as float32 and float64, as there.
 //
 // For multi-sample data the result is [frames][rows][columns][samples]; for
 // single-sample data it is [frames][rows][columns], the same as PixelArray.
@@ -1238,6 +1245,9 @@ func (ds *Dataset) PixelArrayBySample() (interface{}, error) {
 
 	if info.SamplesPerPixel <= 1 {
 		return ds.PixelArray()
+	}
+	if bits := ds.floatSamples(); bits != 0 {
+		return ds.floatPixelArray(info, bits, true)
 	}
 
 	pixelBytes, err := ds.pixelBytesForDecoding(info)

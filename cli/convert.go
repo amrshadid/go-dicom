@@ -25,11 +25,12 @@ type ConvertCommand struct {
 	help       bool
 
 	// For --format png and jpeg.
-	window  string
-	voi     string
-	frame   string
-	quality int
-	icc     string
+	window   string
+	voi      string
+	frame    string
+	quality  int
+	icc      string
+	overlays string
 }
 
 // NewConvertCommand creates a new convert command.
@@ -59,6 +60,7 @@ func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.voi, "voi", "", "For png and jpeg: the file's own window or VOI LUT to use, as N, window:N or table:N, from 1")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
+	fs.StringVar(&cc.overlays, "overlays", "none", "For png and jpeg: overlay planes to draw, all, none or groups such as 6000,6002")
 	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
 }
 
@@ -157,7 +159,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 		}
 		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
 			format: cc.format, window: cc.window, voi: cc.voi, frame: cc.frame, quality: cc.quality,
-			colorSpace: dataset.RenderColorSpace(cc.icc),
+			colorSpace: dataset.RenderColorSpace(cc.icc), overlays: cc.overlays,
 		})
 		if err != nil {
 			return fmt.Errorf("convert: %v", err)
@@ -366,6 +368,11 @@ IMAGES (--format png or jpeg):
                       "all", each frame is written beside the output name as
                       name-0001.png, name-0002.png and so on.
   --quality <1-100>   JPEG quality (default: 90). PNG is lossless.
+  --overlays <which>  Draw the file's overlay planes (PS3.3 C.9) in white
+                      over the picture: all, none, or groups in hexadecimal
+                      such as 6000,6002 (default: none). Overlays embedded
+                      in the pixel data's unused bits are drawn too; a group
+                      the file does not have is refused.
   --icc <space>       Convert the picture through the image's ICC profile
                       into srgb, adobergb, rommrgb or displayp3, and embed
                       that color space's profile instead of the image's. An

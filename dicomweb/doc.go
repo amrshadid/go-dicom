@@ -234,5 +234,23 @@
 // [WithMaxStoreBytes] says otherwise. A backend that is a [StreamBackend]
 // is given each instance as it arrives, byte for byte, read only as far as
 // its header first ([WithMaxHeaderBytes]); any other is given a data set
-// read whole.
+// read whole, and a part it holds whole is bounded on its own
+// ([DefaultMaxPartBytes], [WithMaxPartBytes]): an instance larger than the
+// bound, or whose bulk data is, is refused A700H and the request read on.
+//
+// A search of studies, series or instances answers at most
+// [DefaultMaxSearchResults] results unless [WithMaxSearchResults] says
+// otherwise, whatever limit the request gives; when there were more, the
+// answer carries the Warning of PS3.18 8.3.4.4 and the client pages on with
+// offset.
+//
+// # What the client is not told
+//
+// A failure inside the archive is answered 500 with a generic message, and
+// an instance the archive did not keep is answered 0110H, so that nothing
+// of the archive's files or errors reaches a client. The cause goes to the
+// server's logger instead ([WithLogger]), with the request's method, path
+// and status, never its query. Without one it goes to the logger the
+// request's context carries (config.WithLogger), which is config.Logger
+// when it carries none.
 package dicomweb

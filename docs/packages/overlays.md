@@ -8,15 +8,17 @@ planes back, and keep graphics and regions of interest next to them.
 ## When to use it
 
 When you need the mask of an overlay as a grid of booleans, or want to build
-overlay data from one. The package does not read a data set: you copy Overlay
-Rows, Columns, Type and Data from group 60xx into an `OverlayGroup` yourself,
-as the example does.
+overlay data from one. `FromDataset` reads every overlay plane of a data set
+into an `OverlayManager`, embedded ones included; a group can also be built by
+hand. To draw overlays over a picture, use `dataset.RenderOptions.Overlays`;
+to read one plane as an image mask, `dataset.Dataset.OverlayPlane`.
 
 ## Key types and functions
 
 | Name | What it is for |
 |---|---|
 | [`OverlayGroup`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#OverlayGroup) | One overlay: group, rows, columns, type, bit position, data, label. |
+| [`FromDataset`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#FromDataset) | Every overlay plane of a data set, by its group (0x6000 to 0x601E), with origin and frames. |
 | [`NewOverlayManager`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#NewOverlayManager), [`OverlayManager`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#OverlayManager) | Overlays by group number. |
 | [`OverlayManager.AddOverlay`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#OverlayManager.AddOverlay), [`OverlayManager.GetOverlay`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#OverlayManager.GetOverlay) | Add one; look one up. |
 | [`OverlayManager.ExtractBitPlane`](https://pkg.go.dev/github.com/amrshadid/go-dicom/overlays#OverlayManager.ExtractBitPlane) | The packed bits as `[row][column]bool`. |
@@ -28,31 +30,18 @@ as the example does.
 ## Example
 
 ```go
-// Copy the first overlay plane of a file into an OverlayManager and count
-// the pixels it marks.
+// Read the overlay planes of a file and count the pixels each marks.
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 	"log"
 	"os"
 
-	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/overlays"
-	"github.com/amrshadid/go-dicom/tag"
 )
-
-func us(ds *dataset.Dataset, t tag.Tag) int {
-	if e, ok := ds.Get(t); ok {
-		if b, ok := e.Bytes(); ok && len(b) >= 2 {
-			return int(binary.LittleEndian.Uint16(b))
-		}
-	}
-	return 0
-}
 
 func main() {
 	f, err := os.Open(os.Args[1])
@@ -64,51 +53,45 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ds := df.GetDataset()
-
-	// The package does not read data sets: the overlay's attributes are
-	// copied from group 6000 by hand.
-	group := &overlays.OverlayGroup{
-		GroupNumber:          0x6000,
-		OverlayRows:          us(ds, tag.New(0x6000, 0x0010)),
-		OverlayColumns:       us(ds, tag.New(0x6000, 0x0011)),
-		OverlayData:          ds.GetValue(tag.New(0x6000, 0x3000)),
-		OverlayType:          "G",
-		OverlayBitsAllocated: 1,
-	}
-	om := overlays.NewOverlayManager()
-	if err := om.AddOverlay(group); err != nil {
-		log.Fatal(err)
-	}
-	plane, err := om.ExtractBitPlane(0x6000, 0)
+	om, err := overlays.FromDataset(df.GetDataset())
 	if err != nil {
 		log.Fatal(err)
 	}
-	marked := 0
-	for _, row := range plane {
-		for _, on := range row {
-			if on {
-				marked++
+	for _, group := range om.GetAllOverlays() {
+		plane, err := om.ExtractBitPlane(group.GroupNumber, 0)
+		if err != nil {
+			log.Fatal(err)
+		}
+		marked := 0
+		for _, row := range plane {
+			for _, on := range row {
+				if on {
+					marked++
+				}
 			}
 		}
+		fmt.Printf("%04X: %dx%d overlay at row %d, column %d, %d pixels marked\n", group.GroupNumber,
+			group.OverlayColumns, group.OverlayRows, group.OriginRow, group.OriginColumn, marked)
 	}
-	fmt.Printf("%dx%d overlay, %d pixels marked\n", group.OverlayColumns, group.OverlayRows, marked)
 }
 ```
 
 On pydicom's `examples_overlay.dcm` it prints
-`484x300 overlay, 222 pixels marked`, the same count pydicom gives.
+`6000: 484x300 overlay at row 1, column 1, 222 pixels marked`, the same count
+pydicom's `overlay_array` gives.
 
 ## Notes
 
-- It works on the Overlay Data (60xx,3000) bytes you give it; it does not
-  look in Pixel Data for overlays stored in its unused high bits.
-- `dataset.RenderFrame` does not draw overlays.
+- `FromDataset` reads through `dataset.Dataset.Overlays` and `OverlayPlane`,
+  the module's one reader of overlay planes. An overlay embedded in Pixel
+  Data's unused high bits (a retired form) is unpacked into 1-bit Overlay Data,
+  one frame for each image frame. A multi-frame overlay keeps its frames, one
+  after another, and `ExtractBitPlane` reads the first.
+- `dataset.RenderFrame` draws overlays when `RenderOptions.Overlays` asks;
+  `go-dicom convert --overlays` and the DICOMweb server's rendered pictures
+  use it.
 - How [validate](validate.md) checks overlay groups against the IOD is in
   [CONFORMANCE.md §8.7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#87-validation-against-the-iod).
-
-> [!NOTE]
-> This is a thin, standalone package: no other package in the module uses it.
 
 ## See also
 
