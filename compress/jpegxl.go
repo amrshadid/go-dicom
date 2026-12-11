@@ -28,12 +28,19 @@ var errEmptyJPEGXLFrame = errors.New("jpegxl: the frame is empty")
 
 // ErrJPEGXLNotDecoded is wrapped by the refusal of a JPEG XL frame coded
 // with a part of the standard compress/jpegxl does not decode, which it
-// reports as a *jpegxl.UnsupportedError: floating point samples, the HLG
-// transfer function, splines and the few others its documentation lists.
-// Lossless (Modular) and lossy (VarDCT) frames, and recompressed JPEG files,
-// decode. dataset reports it as dataset.ErrUndecodedSyntax, so such a frame
-// is carried and served as stored.
+// reports as a *jpegxl.UnsupportedError (splines, chroma subsampling in a
+// Modular frame, and the few others its documentation lists), and of a
+// frame of floating point samples, which compress/jpegxl decodes
+// (jpegxl.DecodeFloat) but an integer Pixel Data cannot hold (PS3.5
+// 8.1.1). Lossless (Modular) and lossy (VarDCT) frames, layered and
+// animated images, every color encoding and recompressed JPEG files decode.
+// dataset reports it as dataset.ErrUndecodedSyntax, so such a frame is
+// carried and served as stored.
 var ErrJPEGXLNotDecoded = errors.New("the JPEG XL frame uses coding this package does not decode")
+
+// errJPEGXLFloat refuses a JPEG XL frame of float samples: DICOM's
+// encapsulated Pixel Data holds integers only.
+var errJPEGXLFloat = fmt.Errorf("%w: float samples in an integer Pixel Data", ErrJPEGXLNotDecoded)
 
 // JPEGXLDecompressor decodes JPEG XL frames. It needs no C library.
 type JPEGXLDecompressor struct{}
@@ -119,6 +126,13 @@ func (d *JPEGXLDecompressor) FrameHeader(data []byte) (FrameHeader, error) {
 		return FrameHeader{}, errEmptyJPEGXLFrame
 	}
 	cfg, err := jpegxl.DecodeConfig(data)
+	if cfg.FloatSamples {
+		// Refused here and not by the caller's size check, so it sees
+		// the coding it cannot decode rather than a 32-bit frame that
+		// does not fit Bits Allocated. The image header's fields are set
+		// even when a later frame header fails.
+		return FrameHeader{}, errJPEGXLFloat
+	}
 	if err != nil {
 		return FrameHeader{}, err
 	}
@@ -140,6 +154,12 @@ func decodeJPEGXL(ctx context.Context, data []byte) (*jpegxl.Image, error) {
 	if err != nil {
 		if done := ctxcheck.Poll(ctx); done != nil {
 			return nil, done
+		}
+		if errors.Is(err, jpegxl.ErrFloatSamples) {
+			// Pixel Data holds integers (PS3.5 8.1.1 keeps floating point
+			// samples to Float Pixel Data, which is never encapsulated):
+			// the data set cannot describe these samples.
+			return nil, errJPEGXLFloat
 		}
 		var unsup *jpegxl.UnsupportedError
 		if errors.As(err, &unsup) {

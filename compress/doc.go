@@ -184,9 +184,10 @@
 //   - JPEG_2000: JPEG 2000, .90 and .91, both wavelets, tiled and layered,
 //     and High-Throughput JPEG 2000, .201, .202 and .203
 //   - JPEG_XL: JPEG XL, .110, .111 and .112, lossless (Modular) and lossy
-//     (VarDCT) frames and recompressed JPEG files, through package
-//     compress/jpegxl; the few features it does not decode are refused
-//     with ErrJPEGXLNotDecoded
+//     (VarDCT) frames, layers, animations (the first frame shown) and
+//     recompressed JPEG files, through package compress/jpegxl; the few
+//     features it does not decode, and float samples, are refused with
+//     ErrJPEGXLNotDecoded
 //
 // ## Substituting your own decoder
 //
@@ -215,14 +216,16 @@
 // bits, its Huffman tables built for each frame; Deflated Image Frame
 // Compression through DeflateFrame — lossless, any image, a frame's native
 // bytes deflated by themselves, which InflateFrame decodes, held to the
-// frame's size; and JPEG XL Lossless through EncodeJPEGXLLossless — Modular
+// frame's size; JPEG XL Lossless through EncodeJPEGXLLossless — Modular
 // mode, a bare codestream, gray or RGB at 1 to 16 bits, the coder being
-// jpegxl.EncodeLossless. Decoding is broader than
+// jpegxl.EncodeLossless; and JPEG XL (.112) through EncodeJPEGXL — the same
+// frame with each residual quantized at the caller's distance
+// (jpegxl.EncodeLossy), lossless at distance 0. Decoding is broader than
 // encoding, and a request to compress to any other syntax fails rather than
 // producing bytes described as something they are not.
 //
 // How much error to accept belongs to the caller, so nothing here chooses a
-// NEAR or a quality.
+// NEAR, a quality or a distance.
 //
 // JPEG-LS frames are coded and decoded with the default thresholds of T.87
 // C.2.4.1.1, which are CharLS's since 2.1 and libjpeg's. dcmtk bundles an older

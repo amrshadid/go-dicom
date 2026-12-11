@@ -70,6 +70,7 @@ func (ds *Dataset) compressDeflatedImageFrame(ctx context.Context) error {
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	for f := range frames {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -77,16 +78,22 @@ func (ds *Dataset) compressDeflatedImageFrame(ctx context.Context) error {
 		if frames[f], err = compress.DeflateFrameContext(ctx, nativeFrame(samples, f, frameBits)); err != nil {
 			return fmt.Errorf("compress: Deflated Image Frame Compression frame %d: %w", f, err)
 		}
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)

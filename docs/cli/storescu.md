@@ -133,7 +133,7 @@ resolution.
 
 > [!WARNING]
 > `-syntax jpeg`, `jpeg-extended`, `jpeg-ls-near`, `jpeg2000-lossy`,
-> `htj2k-lossy` and `-jpeg-quality` lose detail. Unlike
+> `htj2k-lossy`, `jpeg-xl-lossy` and `-jpeg-quality` lose detail. Unlike
 > [compress](compress.md), which gives a lossy copy a new SOP Instance UID,
 > `storescu` keeps the UID, so the peer holds a lossy instance under the
 > original's UID.

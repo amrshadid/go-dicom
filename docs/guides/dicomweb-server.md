@@ -72,7 +72,7 @@ A client with the token stored and searched. A client without it got
 |---|---|
 | `WithMaxStoreBytes(n)` | Bounds the body of one STOW request. Past it the server answers 413. Default 4 GiB (`DefaultMaxStoreBytes`). |
 | `WithMaxHeaderBytes(n)` | Bounds what is held of a part streamed to a `StreamBackend` before its SOP Instance UID, study and series have been read. A part whose identifying attributes lie past it is refused, unlisted. Default 64 MiB (`DefaultMaxHeaderBytes`). |
-| `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1. |
+| `WithFrameEncoding(e)` | How much a frame encoded on request into a lossy syntax may lose. Default `DefaultFrameEncoding`: JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 at 10:1, JPEG XL (`image/jxl` with 1.2.840.10008.1.2.4.112) at distance 1. |
 
 A backend that is also a `StreamBackend` (`*dcmstore.Store` is) is given
 each stored instance as its bytes arrive: the server reads a part as far as
@@ -376,6 +376,39 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   does the same for a caller that answers with `ParseRender`. An overlay
   whose data cannot be read with the instance's attributes (malformed, or
   longer than 1 MiB) is left out rather than failing the picture.
+
+  Why they are on by default. PS3.18 (2026e) does not name overlays among
+  the rendered parameters. Its §8.3.5.1 says: "The set of transformations
+  specified by the parameters in this section shall be applied to the images
+  as if the parameters were a Presentation State", and "Presentation State
+  transformations are applied using the appropriate rendering pipeline
+  specified in Section N.2 "Pixel Transformation Sequence" in PS3.4". PS3.4
+  N.2 says: "The Referenced Image Storage SOP Instance may also contain
+  bit-mapped overlays. The Softcopy Presentation State Storage SOP Classes
+  specify a mechanism for turning these on or off (i.e., displaying them or
+  not)." A real presentation state must decide for each overlay of the image
+  (PS3.3 C.11.7, Overlay Activation Layer (60xx,1001), Type 2C, "Required if
+  Group 60xx is present in the referenced image(s)"), so the pipeline has no
+  default for a request without one. The standard does not settle it.
+
+  They are drawn because an overlay plane is content the modality or a
+  reader put there on purpose: annotations, regions of interest, marks. A
+  picture without them can show less than the image holds. dcm4chee-arc
+  draws them too: its WADO-RS and WADO-URI rendering uses dcm4che's
+  `DicomImageReadParam`, whose `overlayActivationMask` defaults to `0xf`
+  (groups 6000 to 6006) in white (`overlayGrayscaleValue` `0xffff`), and
+  neither path changes it. Orthanc's behaviour was not confirmed.
+  `WithRenderedOverlays(false)` gives the other choice.
+- **`annotation=patient,technique` is burned in** (PS3.18 8.3.5.1.1) on
+  rendered pictures, thumbnails and WADO-URI pictures, after the viewport,
+  so the text is the same size whatever the picture is scaled from. Patient
+  information goes top left, technique information in the other corners; see
+  [Rendering](rendering.md#annotation) for what each holds. A value that is
+  not one of the two keywords gets 400. A picture less than 64 pixels on a
+  side is sent without text and with a `Warning: 299` saying so; lines that
+  do not fit, and characters the font has no glyph for (drawn as boxes),
+  are reported the same way. `Render.Annotation` gives what a request asked
+  for, to a caller that answers with `ParseRender`.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not

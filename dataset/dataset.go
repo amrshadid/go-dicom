@@ -559,6 +559,13 @@ func (ds *Dataset) GetValue(t tag.Tag) []byte {
 // settles it ("US or SS" by Pixel Representation, Pixel Data by Bits
 // Allocated). A tag the dictionary does not know is created as OB.
 func (ds *Dataset) SetValue(t tag.Tag, value []byte) error {
+	return ds.setValueOwned(t, copyBytes(value))
+}
+
+// setValueOwned is SetValue for a value the data set may keep as it is: one
+// made for it and shared with nothing else, such as a coder's encapsulated
+// Pixel Data, which a copy would hold twice for a moment.
+func (ds *Dataset) setValueOwned(t tag.Tag, value []byte) error {
 	tagVal := uint32(t)
 	if ds.setExisting(tagVal, value) {
 		return nil
@@ -575,11 +582,11 @@ func (ds *Dataset) SetValue(t tag.Tag, value []byte) error {
 	defer ds.mu.Unlock()
 	if elem, exists := ds.elements[tagVal]; exists {
 		// Added by someone else since the check above: keep its VR.
-		elem.SetValue(copyBytes(value))
+		elem.SetValue(value)
 		return nil
 	}
 	ds.order = append(ds.order, tagVal)
-	ds.elements[tagVal] = dataelem.NewDataElement(t, vr, copyBytes(value))
+	ds.elements[tagVal] = dataelem.NewDataElement(t, vr, value)
 	return nil
 }
 
@@ -590,7 +597,7 @@ func (ds *Dataset) setExisting(tagVal uint32, value []byte) bool {
 	defer ds.mu.Unlock()
 	elem, exists := ds.elements[tagVal]
 	if exists {
-		elem.SetValue(copyBytes(value))
+		elem.SetValue(value)
 	}
 	return exists
 }

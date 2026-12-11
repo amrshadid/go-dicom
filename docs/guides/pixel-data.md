@@ -51,7 +51,7 @@ transform undone.
 | HTJ2K | `1.2.840.10008.1.2.4.203` | yes | `CompressHTJ2KInPlace(rate)` | yes |
 | JPEG XL Lossless | `1.2.840.10008.1.2.4.110` | yes | `CompressJPEGXLLosslessInPlace` | no |
 | JPEG XL JPEG Recompression | `1.2.840.10008.1.2.4.111` | yes | no | no |
-| JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | no | yes |
+| JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | `CompressJPEGXLInPlace(distance)` | above distance 0.5 |
 | Deflated Image Frame Compression | `1.2.840.10008.1.2.8.1` | yes | `CompressDeflatedImageFrameInPlace` | no |
 | MPEG-2 | `1.2.840.10008.1.2.4.100`, `.100.1`, `.101`, `.101.1` | yes, to RGB | no | yes |
 | MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
@@ -62,7 +62,7 @@ found by `dataset.PixelEncoderFor(uid)`. Each encoder accepts only some
 images: JPEG Baseline takes 8-bit unsigned grayscale and color; JPEG Extended
 takes those and unsigned grayscale of up to 12 bits stored; JPEG-LS above NEAR
 0 takes unsigned images only; JPEG XL Lossless takes gray or RGB at 8 or 16
-bits allocated. An image an encoder does not take is refused with an error.
+bits allocated, and JPEG XL the same, unsigned only when the distance loses. An image an encoder does not take is refused with an error.
 
 The details, decoder by decoder and feature by feature, are in
 [CONFORMANCE.md §3.2](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#32-transfer-syntaxes-supported-for-files)
@@ -257,8 +257,9 @@ err := enc.EncodeInPlace(ds, params)
 ```
 
 `EncoderParams` carries the one parameter a lossy coder takes: `JPEGQuality`
-(1 to 100), `JPEGChroma422`, `JPEGLSNear`, or `JPEG2000Rate`
-(`compress.JPEG2000Rate{Ratio: 10}` or `{PSNR: 45}`, exactly one set).
+(1 to 100), `JPEGChroma422`, `JPEGLSNear`, `JPEG2000Rate`
+(`compress.JPEG2000Rate{Ratio: 10}` or `{PSNR: 45}`, exactly one set), or
+`JPEGXLDistance` (0 to 25).
 
 ## Transcode
 
@@ -304,11 +305,18 @@ The rules:
 - **No loss without consent.** `TranscodeOptions{}` allows none. Each lossy
   syntax is allowed by its own field: `JPEGQuality` for JPEG Baseline and
   Extended, `JPEGLSNear` above 0 for JPEG-LS Near-Lossless, `JPEG2000Rate` for
-  lossy JPEG 2000 and HTJ2K.
+  lossy JPEG 2000 and HTJ2K, `JPEGXLDistance` of 0.5 or more for JPEG XL.
+  JPEG-LS Near-Lossless and JPEG XL with no parameter are coded losslessly,
+  which their syntaxes include.
 - **Never a second loss.** Pixel data that has been lossily coded, as Lossy
   Image Compression `01` or a lossy source syntax says, is not coded lossily
   again. Decoding it, or coding it again losslessly, is allowed and keeps
-  `01`. Asking for the syntax it is already in changes nothing.
+  `01`; pixel data decoded from a lossy syntax gets `01` and the syntax's
+  method (`ISO_10918_1` for JPEG Baseline) when the data set does not say so,
+  as PS3.3 C.7.6.1.1.5 asks of every copy (`MarkLossyCompression`). A C-GET
+  or C-MOVE that re-encodes for its destination goes through `Transcode`, so
+  the instance it sends keeps the mark. Asking for the syntax it is already
+  in changes nothing.
   `Transcode` and the `Compress…InPlace` methods always hold to this. A
   caller that means a second loss, such as one that blanks burned-in text
   and codes the image again in its own syntax, sets
@@ -345,10 +353,13 @@ reason matches either.
   do not decode (4:2:2 or 10-bit H.264, 4:2:2 HEVC, say) is refused with
   `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a
   video's pixels is refused for every coding.
-- **Some JPEG XL features** are not decoded: splines, blended or cropped
-  frames, floating point samples, some patch modes, the HLG transfer function,
-  and XYB images with an ICC profile or primaries other than sRGB's. The error
-  is `ErrUndecodedSyntax` and names the feature.
+- **Some JPEG XL features** are not decoded: splines, chroma subsampling in a
+  Modular frame, a gray XYB image with a white point other than D65, and an
+  ICC profile built on lookup tables. A frame of floating point samples is
+  refused too, as Pixel Data holds integers (PS3.5 8.1.1);
+  `compress/jpegxl.DecodeFloat` decodes it. The error is
+  `ErrUndecodedSyntax` and names the feature. An animated JPEG XL frame
+  decodes to its first frame shown.
 - **JPEG 2000 features outside the decoder's set** (Part 2 extensions other
   than the multiple component transformations, deeper than 16 bits, subsampled
   components in a DICOM frame, and others) are refused by name rather than
@@ -401,6 +412,7 @@ The `-syntax` names:
 | `jpeg-lossless-sv1` | JPEG Lossless, Selection Value 1 | |
 | `deflated-frame` (`deflated-image-frame`) | Deflated Image Frame Compression | |
 | `jpeg-xl` (`jpegxl`, `jxl`) | JPEG XL Lossless | |
+| `jpeg-xl-lossy` (`jpegxl-lossy`, `jxl-lossy`) | JPEG XL | `-distance` |
 | `jpeg` (`jpeg-baseline`) | JPEG Baseline | `-quality`, `-chroma 422` |
 | `jpeg-extended` (`jpeg-12bit`) | JPEG Extended | `-quality` |
 

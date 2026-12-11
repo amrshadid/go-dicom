@@ -108,11 +108,19 @@ func adaptation(white [3]float64) [3][3]float64 {
 // colorants returns the D50 colorant matrix of a space, its columns red,
 // green and blue, and its chromatic adaptation.
 func colorants(def spaceDef) (m, chad [3][3]float64) {
+	p, white := primariesXYZ(def.primaries, def.white)
+	chad = adaptation(white)
+	return mul3(chad, p), chad
+}
+
+// primariesXYZ returns the matrix from linear RGB of the primaries to XYZ
+// under their own white, its columns red, green and blue, and that white's
+// XYZ.
+func primariesXYZ(primaries [3][2]float64, whiteXY [2]float64) (p [3][3]float64, white [3]float64) {
 	xyz := func(x, y float64) [3]float64 { return [3]float64{x / y, 1, (1 - x - y) / y} }
-	white := xyz(def.white[0], def.white[1])
-	var p [3][3]float64
+	white = xyz(whiteXY[0], whiteXY[1])
 	for c := range 3 {
-		v := xyz(def.primaries[c][0], def.primaries[c][1])
+		v := xyz(primaries[c][0], primaries[c][1])
 		for row := range 3 {
 			p[row][c] = v[row]
 		}
@@ -130,8 +138,29 @@ func colorants(def spaceDef) (m, chad [3][3]float64) {
 			p[row][c] *= k[c]
 		}
 	}
-	chad = adaptation(white)
-	return mul3(chad, p), chad
+	return p, white
+}
+
+// XYZ returns the matrix from linear RGB of the given primaries (the CIE
+// xy of red, green and blue) to XYZ under their white point (CIE xy). Its
+// middle row is the luminance of each primary.
+func XYZ(primaries [3][2]float64, white [2]float64) [3][3]float64 {
+	p, _ := primariesXYZ(primaries, white)
+	return p
+}
+
+// XYZD50 is XYZ adapted to D50 by the Bradford transform: the colorant
+// matrix an ICC profile of those primaries holds (Profile.Matrix).
+func XYZD50(primaries [3][2]float64, white [2]float64) [3][3]float64 {
+	m, _ := colorants(spaceDef{primaries: primaries, white: white})
+	return m
+}
+
+// Between returns the matrix that takes linear RGB of the space whose D50
+// colorant matrix is src into linear RGB of the one whose matrix is dst,
+// through XYZ, as a matrix profile to matrix profile transform does.
+func Between(src, dst [3][3]float64) [3][3]float64 {
+	return mul3(inv3(dst), src)
 }
 
 // builtKey names a built profile.

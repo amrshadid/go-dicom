@@ -81,6 +81,10 @@ var layers = map[string]float64{
 	"internal/bitread":      l0,
 	"internal/cabac":        l0,
 	"internal/outsidetools": l0,
+	// Lines, shapes and the bitmap font that pstate and dataset draw with:
+	// the standard library's image packages alone. fontgen is the program
+	// that writes the font's glyph data, run by go generate, not linked.
+	"internal/draw": l0, "internal/draw/fontgen": lTop,
 	// The parser under filereader and dataset reads bytes into elements of
 	// its own and imports only the foundation: a leaf, below the model that
 	// uses it, not a part of the I/O layer.

@@ -223,7 +223,8 @@ type recordKeySource interface {
 	raw(t tag.Tag) ([]byte, bool)
 
 	// element returns a key that is copied whole: a sequence, or a Type 1C
-	// key copied only when present.
+	// or 2C key, as conditionalKey gives it, false when its condition does
+	// not hold.
 	element(t tag.Tag) (*dataelem.DataElement, bool)
 
 	// transferSyntax is the instance's Transfer Syntax UID, or "".
@@ -250,7 +251,9 @@ func (d datasetKeys) raw(t tag.Tag) ([]byte, bool) {
 	return elem.Bytes()
 }
 
-func (d datasetKeys) element(t tag.Tag) (*dataelem.DataElement, bool) { return d.ds.Get(t) }
+func (d datasetKeys) element(t tag.Tag) (*dataelem.DataElement, bool) {
+	return conditionalKey(d.ds, t)
+}
 
 func (d datasetKeys) transferSyntax() string { return d.ds.TransferSyntaxUID() }
 
@@ -317,18 +320,22 @@ func keySetOf(leafType string) (raw []tag.Tag, whole []tag.Tag) {
 			}
 		}
 	}
-	for _, t := range conditionalRecordKeys[leafType] {
-		seen[t] = true
-		whole = append(whole, t)
-	}
 	addRaw(tagSpecificCharacterSet, tag.New(0x0008, 0x0016), tag.New(0x0008, 0x0018))
-	addRaw(requiredRecordKeys[RecordPatient]...)
-	addRaw(requiredRecordKeys[RecordStudy]...)
-	addRaw(requiredRecordKeys[RecordSeries]...)
-	if keys, ok := leafRecordKeys[leafType]; ok {
-		addRaw(keys...)
-	} else {
-		addRaw(requiredRecordKeys[leafType]...)
+	recordTypes := []string{RecordPatient, RecordStudy, RecordSeries, leafType}
+	// A Type 1C or 2C key is kept as conditionalKey gives it, which for some
+	// is made from the instance rather than copied from it.
+	for _, recordType := range recordTypes {
+		for _, k := range recordKeysOf(recordType) {
+			if k.conditional() && !seen[k.tag] {
+				seen[k.tag] = true
+				whole = append(whole, k.tag)
+			}
+		}
+	}
+	for _, recordType := range recordTypes {
+		for _, k := range recordKeysOf(recordType) {
+			addRaw(k.tag)
+		}
 	}
 	sort.Slice(raw, func(i, j int) bool { return raw[i] < raw[j] })
 	return raw, whole
@@ -356,7 +363,7 @@ func extractRecordKeys(header *dataset.Dataset, path, transferSyntax string) *co
 		c.keys = append(c.keys, packedKey{tag: uint32(t), end: uint32(sb.Len())})
 	}
 	for _, t := range wholeTags {
-		if elem, ok := header.Get(t); ok {
+		if elem, ok := src.element(t); ok {
 			c.elements = append(c.elements, deepCopyElement(t, elem))
 		}
 	}

@@ -4,6 +4,7 @@ package jpegxl
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/amrshadid/go-dicom/internal/ctxcheck"
@@ -38,22 +39,19 @@ func (f *frameImage) toFloat(hd *header) []*fplane {
 		return f.fplanes
 	}
 	var out []*fplane
-	conv := func(p []int32, bits uint32) *fplane {
+	conv := func(p []int32, depth bitDepth) *fplane {
 		fp := newFPlane(f.w, f.h)
-		k := float32(1 / float64(uint64(1)<<bits-1))
-		for i, v := range p {
-			fp.pix[i] = float32(v) * k
-		}
+		sampleToFloat(p, fp.pix, depth)
 		return fp
 	}
 	for c := 0; c < f.nbColor; c++ {
-		out = append(out, conv(f.planes[c], hd.depth.bits))
+		out = append(out, conv(f.planes[c], hd.depth))
 	}
 	for len(out) < 3 {
 		out = append(out, out[0])
 	}
 	for i, ec := range hd.extra {
-		out = append(out, conv(f.planes[f.nbColor+i], ec.depth.bits))
+		out = append(out, conv(f.planes[f.nbColor+i], ec.depth))
 	}
 	return out
 }
@@ -67,6 +65,9 @@ type decodeState struct {
 	canvas   *frameImage
 	lossless bool
 	anyFrame bool
+	// quantized is set once a Modular stream was coded with residuals
+	// multiplied (globalTree.quantized): the image is not lossless.
+	quantized bool
 	// visible counts the frames shown so far, the current one included,
 	// and invisible the frames since the last shown one; they seed the
 	// noise generator.
@@ -74,6 +75,11 @@ type decodeState struct {
 
 	// check is the context of the decode (DecodeContext).
 	check *ctxcheck.Check
+	// want is the shown frame to stop at (DecodeOptions.Frame), and shown
+	// the frames shown before the current one.
+	want, shown int
+	// color takes an XYB image's linear sRGB to its color encoding.
+	color *colorOut
 }
 
 // compose places a decoded frame: saves references, puts it on the canvas
@@ -86,28 +92,38 @@ func (st *decodeState) compose(fh *frameHeader, fr *frameImage) (bool, error) {
 		st.lossless = true
 		st.anyFrame = true
 	}
-	if fr.isFloat() {
+	if fr.isFloat() || st.quantized {
 		st.lossless = false
 	}
 	if fh.frameType == frameReferenceOnly {
 		st.refs[fh.saveAsRef] = fr
 		return false, nil
 	}
-	if fh.haveCrop || fh.blend.mode != blendReplace {
-		return false, unsupported("cropped or blended frames")
+	canvas, err := st.coalesce(fh, fr)
+	if err != nil {
+		return false, err
 	}
-	for _, b := range fh.ecBlend {
-		if b.mode != blendReplace {
-			return false, unsupported("blended extra channels")
-		}
+	if canvas.isFloat() {
+		st.lossless = false
 	}
-	st.canvas = fr
+	st.canvas = canvas
 	// A floating point frame saved before its color transform was stored
-	// by render.
+	// by render; it covers the image and replaces, so it is the canvas.
 	if !fh.isLast && (fh.duration == 0 || fh.saveAsRef != 0) && (!fr.isFloat() || !fh.saveBeforeCT) {
-		st.refs[fh.saveAsRef] = fr
+		st.refs[fh.saveAsRef] = canvas
 	}
-	return fh.isLast, nil
+	// A frame is shown when it is the last or has a duration; the others
+	// are layers of the next one shown.
+	if fh.isLast || fh.duration > 0 {
+		if st.shown == st.want {
+			return true, nil
+		}
+		st.shown++
+	}
+	if fh.isLast {
+		return false, fmt.Errorf("jpegxl: frame %d was asked for, and the image shows %d", st.want, st.shown)
+	}
+	return false, nil
 }
 
 // sectionReaders returns a reader for each TOC section, in decoding order,
@@ -157,11 +173,12 @@ type frameDecoder struct {
 // cannot keep its integer samples.
 func needsFloat(hd *header, fh *frameHeader) bool {
 	if !fh.modular || hd.xybEncoded || fh.doYCbCr || fh.upsampling != 1 ||
-		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&flagNoise != 0 {
+		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&flagNoise != 0 ||
+		hd.depth.floatSample {
 		return true
 	}
 	for i, u := range fh.ecUpsampling {
-		if u != 1<<hd.extra[i].dimShift || hd.extra[i].dimShift != 0 {
+		if u != 1<<hd.extra[i].dimShift || hd.extra[i].dimShift != 0 || hd.extra[i].depth.floatSample {
 			return true
 		}
 	}
@@ -169,8 +186,9 @@ func needsFloat(hd *header, fh *frameHeader) bool {
 }
 
 // checkFrame refuses the features this decoder leaves out, before any of
-// the frame is decoded.
-func checkFrame(hd *header, fh *frameHeader) error {
+// the frame is decoded, and makes the color output of an XYB image.
+func checkFrame(st *decodeState, fh *frameHeader) error {
+	hd := st.hd
 	if fh.flags&flagSplines != 0 {
 		return unsupported("splines")
 	}
@@ -178,18 +196,20 @@ func checkFrame(hd *header, fh *frameHeader) error {
 		return unsupported("chroma subsampling in a modular frame")
 	}
 	if hd.xybEncoded && fh.frameType != frameReferenceOnly {
-		if hd.wantICC {
-			return unsupported("XYB image with an ICC profile")
+		return st.colorOutput()
+	}
+	return nil
+}
+
+// colorOutput makes, once, how the image's XYB samples reach its color
+// encoding.
+func (st *decodeState) colorOutput() error {
+	if st.color == nil {
+		co, err := newColorOut(st.hd)
+		if err != nil {
+			return err
 		}
-		if hd.colorSpace != csGrey && hd.colorSpace != csRGB {
-			return unsupported("XYB image in color space %d", hd.colorSpace)
-		}
-		if hd.whitePoint != wpD65 || (hd.colorSpace == csRGB && hd.primaries != primSRGB) {
-			return unsupported("XYB image with other primaries or white point than sRGB's")
-		}
-		if transferFunc(hd) == nil {
-			return unsupported("transfer function %d", hd.transfer)
-		}
+		st.color = co
 	}
 	return nil
 }
@@ -197,7 +217,7 @@ func checkFrame(hd *header, fh *frameHeader) error {
 // decodeFrame decodes a frame's sections and renders it.
 func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*frameImage, error) {
 	hd := st.hd
-	if err := checkFrame(hd, fh); err != nil {
+	if err := checkFrame(st, fh); err != nil {
 		return nil, err
 	}
 	readers, err := sectionReaders(br, cs, fh)
@@ -220,6 +240,11 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 		st.invisible++
 	}
 	d := &frameDecoder{st: st, hd: hd, fh: fh, lfQuant: defaultLFQuant}
+	defer func() {
+		if d.global.quantized {
+			st.quantized = true
+		}
+	}()
 	if !fh.modular {
 		d.vd = newVarDCT(hd, fh)
 	}
@@ -310,7 +335,8 @@ func decodeFrame(br *bitReader, cs []byte, st *decodeState, fh *frameHeader) (*f
 		fr := &frameImage{w: fh.width, h: fh.height, nbColor: d.nbColor}
 		for _, c := range d.full.channels {
 			if c.w != fh.width || c.h != fh.height {
-				return nil, unsupported("extra channel at a different resolution")
+				// needsFloat sends a channel of another size to render.
+				return nil, errBadTransform
 			}
 			fr.planes = append(fr.planes, c.pix)
 		}
@@ -510,12 +536,9 @@ func (d *frameDecoder) render() (*frameImage, error) {
 			}
 			planes = append(planes, x, y, b)
 		} else {
-			k := float32(1 / float64(uint64(1)<<hd.depth.bits-1))
 			for c := 0; c < d.nbColor; c++ {
 				p := newFPlane(fh.width, fh.height)
-				for i, s := range chans[c].pix {
-					p.pix[i] = float32(s) * k
-				}
+				sampleToFloat(chans[c].pix, p.pix, hd.depth)
 				planes = append(planes, p)
 			}
 			for len(planes) < 3 {
@@ -527,14 +550,8 @@ func (d *frameDecoder) render() (*frameImage, error) {
 	}
 	for i, ec := range hd.extra {
 		ch := d.full.channels[d.nbColor+i]
-		if ec.depth.floatSample {
-			return nil, unsupported("floating point extra channel")
-		}
-		k := float32(1 / float64(uint64(1)<<ec.depth.bits-1))
 		p := newFPlane(ch.w, ch.h)
-		for j, s := range ch.pix {
-			p.pix[j] = float32(s) * k
-		}
+		sampleToFloat(ch.pix, p.pix, ec.depth)
 		planes = append(planes, p)
 	}
 	// Chroma upsampling (§J.2), then every color channel is frame sized.
@@ -623,20 +640,14 @@ func (d *frameDecoder) render() (*frameImage, error) {
 	}
 	switch {
 	case hd.xybEncoded:
+		// checkFrame lets a reference-only frame through, which needs the
+		// transform only when it is saved after it.
+		if err := d.st.colorOutput(); err != nil {
+			return nil, err
+		}
 		op := newOpsinParams(hd)
 		xybToLinear(planes, &op)
-		tf := transferFunc(hd)
-		if tf == nil {
-			// checkFrame lets a reference-only frame through, which needs
-			// the transform only when it is saved after it.
-			return nil, unsupported("transfer function %d", hd.transfer)
-		}
-		for c := 0; c < 3; c++ {
-			px := planes[c].pix
-			for i, v := range px {
-				px[i] = tf(v)
-			}
-		}
+		d.st.color.apply(planes)
 	case fh.doYCbCr:
 		ycbcrToRGB(planes)
 	}
@@ -717,10 +728,86 @@ func (st *decodeState) output() (*Image, error) {
 	}
 	for i, ec := range hd.extra {
 		if ec.depth.floatSample {
-			return nil, unsupported("floating point extra channel")
+			// It has no integer form; DecodeFloat gives it.
+			img.Planes = append(img.Planes, nil)
+			img.ExtraBitDepth = append(img.ExtraBitDepth, 0)
+			continue
 		}
 		img.Planes = append(img.Planes, plane(base+i, ec.depth.bits))
 		img.ExtraBitDepth = append(img.ExtraBitDepth, int(ec.depth.bits))
 	}
 	return img, nil
+}
+
+// outputFloat turns the canvas into floating point planes: the color
+// channels (one for gray) then the extra channels.
+func (st *decodeState) outputFloat() ([][]float32, error) {
+	hd := st.hd
+	fr := st.canvas
+	if fr == nil || fr.w != int(hd.width) || fr.h != int(hd.height) {
+		return nil, errors.New("jpegxl: no frame covers the image")
+	}
+	planes := fr.toFloat(hd)
+	nbColor := 3
+	if hd.colorSpace == csGrey {
+		nbColor = 1
+	}
+	var out [][]float32
+	for c := 0; c < nbColor; c++ {
+		out = append(out, planes[c].pix)
+	}
+	for i := range hd.extra {
+		out = append(out, planes[3+i].pix)
+	}
+	return out, nil
+}
+
+// sampleToFloat converts decoded modular samples to floating point: an
+// integer sample scaled by its maximum to 0..1, a floating point one from
+// its bit pattern as libjxl's int_to_float does (ISO/IEC 18181-1 keeps the
+// sign, exponent and mantissa bits of each sample in the integer channel).
+func sampleToFloat(in []int32, out []float32, depth bitDepth) {
+	if !depth.floatSample {
+		k := float32(1 / float64(uint64(1)<<depth.bits-1))
+		for i, s := range in {
+			out[i] = float32(s) * k
+		}
+		return
+	}
+	bits, expBits := int(depth.bits), int(depth.expBits)
+	if bits == 32 {
+		for i, s := range in {
+			out[i] = math.Float32frombits(uint32(s))
+		}
+		return
+	}
+	bias := 1<<(expBits-1) - 1
+	signShift := bits - 1
+	mantBits := bits - expBits - 1
+	mantShift := 23 - mantBits
+	for i, s := range in {
+		f := uint32(s)
+		sign := (f >> signShift) & 1
+		f &= 1<<signShift - 1
+		if f == 0 {
+			out[i] = math.Float32frombits(sign << 31)
+			continue
+		}
+		exp := int(f >> mantBits)
+		mant := (f & (1<<mantBits - 1)) << mantShift
+		if exp == 0 && expBits < 8 {
+			// A subnormal number: normalize it.
+			for mant&0x800000 == 0 {
+				mant <<= 1
+				exp--
+			}
+			exp++
+			mant &= 0x7fffff
+		}
+		exp += 127 - bias
+		if exp < 0 {
+			exp = 0
+		}
+		out[i] = math.Float32frombits(sign<<31 | uint32(exp)<<23 | mant)
+	}
 }

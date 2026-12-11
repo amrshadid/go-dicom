@@ -77,7 +77,7 @@ var (
 		{name: "quality", style: "query", kind: "xs:int", doc: "JPEG quality, 1 to 100"},
 		{name: "window", style: "query", doc: "center,width,function (linear, linear-exact or sigmoid)"},
 		{name: "viewport", style: "query", doc: "vw,vh[,sx,sy,sw,sh]"},
-		{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "understood and not drawn; answered with Warning 299"},
+		{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "burned in: patient name, ID, birth date and sex; technique: modality, study date, series and instance, frame, window, slice and exposure"},
 		{name: "iccprofile", style: "query", options: []string{"no", "yes", "srgb", "adobergb", "rommrgb", "displayp3"}},
 	}
 	renderMedia    = []string{mediaJPEG, mediaPNG, `multipart/related; type="` + mediaJPEG + `"`, `multipart/related; type="` + mediaPNG + `"`}
@@ -200,7 +200,7 @@ func (s *Server) routes() *route {
 				{name: "studyUID", style: "query"}, {name: "seriesUID", style: "query"}, {name: "objectUID", style: "query"},
 				{name: "contentType", style: "query"}, {name: "charset", style: "query"},
 				{name: "anonymize", style: "query", options: []string{"yes"}},
-				{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "understood and not drawn"},
+				{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "burned in"},
 				{name: "transferSyntax", style: "query"},
 				{name: "frameNumber", style: "query", kind: "xs:int"}, {name: "rows", style: "query", kind: "xs:int"},
 				{name: "columns", style: "query", kind: "xs:int"}, {name: "region", style: "query"},

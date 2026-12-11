@@ -118,6 +118,7 @@ func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsam
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
 		if err := ctx.Err(); err != nil {
@@ -136,16 +137,22 @@ func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsam
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
 		compressed += len(frames[f])
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpegBaselineSyntax)
@@ -180,23 +187,17 @@ func rgbToYBR(rgb []byte) []byte {
 	return out
 }
 
-// encapsulateFrames builds an encapsulated Pixel Data value: the Basic
-// Offset Table and one fragment per frame (PS3.5 A.4). Each table entry is
-// where its frame's item starts, counted from the first fragment's item tag,
-// item headers included.
+// encapsulatedValue is the encapsulated Pixel Data value enc has written
+// (PS3.5 A.4), one fragment per frame. Each table entry is where its frame's
+// item starts, counted from the first fragment's item tag. A table entry is
+// 32 bits: where the frames run past that the table is left empty, which is
+// allowed, as a wrong entry is worse than a reader finding the frames itself.
 //
 // The sequence delimiter that closes the element is not part of the value:
 // the file writer and the network encoder each write it, and one here as
 // well made a file dcmtk refused for having two.
-func encapsulateFrames(frames [][]byte) ([]byte, error) {
-	// A table entry is 32 bits. Where the frames run past that the table is
-	// left empty, which is allowed: a wrong entry is worse than a reader
-	// finding the frames itself.
-	var size uint64
-	for _, frame := range frames {
-		size += 8 + uint64(len(frame)) + uint64(len(frame)%2)
-	}
-	return compress.EncapsulateFrames(frames, 1, size <= math.MaxUint32)
+func encapsulatedValue(enc *compress.FrameEncapsulator) ([]byte, error) {
+	return enc.Bytes(enc.Size() <= math.MaxUint32)
 }
 
 // lossyMethod is the Lossy Image Compression Method (0028,2114) of a lossy

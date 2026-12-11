@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
+	imagedraw "image/draw"
 	"math"
 	"strings"
 
@@ -76,6 +77,13 @@ type RenderOptions struct {
 	// frames it covers, and an overlay embedded in the samples' unused bits
 	// is read from them.
 	Overlays *OverlayOptions
+	// Annotate burns patient or technique text into the picture, after
+	// everything else (Dataset.AnnotatePicture). It is drawn at the size of
+	// the frame; to have text the size of a picture scaled for display,
+	// scale first and call AnnotatePicture. RenderFramesFrom paints a whole
+	// frame at a time when it is set, its samples still read a band at a
+	// time.
+	Annotate Annotation
 	// ColorSpace, when set, converts the picture from the image's ICC
 	// profile (PS3.3 C.11.15) into this color space, relative
 	// colorimetric, clipping what falls outside it: the RGB of a color
@@ -303,12 +311,12 @@ func (ds *Dataset) RenderFramesFromContext(ctx context.Context, frames FrameRead
 		if err != nil {
 			return err
 		}
-		if !r.banded {
+		if !r.banded || r.opts.Annotate != 0 {
 			img, err := r.paintFrame(f, p)
 			if err != nil {
 				return err
 			}
-			if err := use(f, img); err != nil {
+			if err := use(f, r.annotate(f, img)); err != nil {
 				return err
 			}
 			continue
@@ -633,7 +641,22 @@ func (r *renderer) frame(f int) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.paintFrame(f, p)
+	img, err := r.paintFrame(f, p)
+	if err != nil {
+		return img, err
+	}
+	return r.annotate(f, img), nil
+}
+
+// annotate burns RenderOptions.Annotate into img, a painted frame f.
+func (r *renderer) annotate(f int, img image.Image) image.Image {
+	if r.opts.Annotate == 0 {
+		return img
+	}
+	if canvas, ok := img.(imagedraw.Image); ok {
+		r.ds.AnnotatePicture(canvas, f, r.opts.Annotate, &r.opts)
+	}
+	return img
 }
 
 // painter draws the pixels of one frame of a picture: pixel(i, out) draws
@@ -1115,30 +1138,12 @@ func rescaleOf(ds *Dataset, f int) (slope, intercept float64) {
 // a table, or neither when the image has none and the caller gave none. A
 // caller's window names its own function, linear when it names none.
 func (r *renderer) voi(f int) (*Window, string, *lut, error) {
-	if w := r.opts.Window; w != nil {
-		if w.Function == "" {
-			return w, "LINEAR", nil, nil
-		}
-		return w, strings.ToUpper(w.Function), nil, nil
+	pick, err := pickVOI(r.ds, f, &r.opts)
+	if err != nil || pick.table < 0 {
+		return pick.window, pick.function, nil, err
 	}
-	src := r.holder(f, tagFrameVOILUT, tagWindowWidth, tagVOILUTSequence)
-	if c := r.opts.VOI; c != nil {
-		return r.chosenVOI(f, src, *c)
-	}
-	if src == nil {
-		return nil, "", nil, nil
-	}
-	if r.opts.PreferWindow {
-		if w, function, err := imageWindow(src, 0); w != nil || err != nil {
-			return w, function, nil, err
-		}
-	}
-	if item := nthItem(src, tagVOILUTSequence, 0); item != nil {
-		t, err := r.voiTable(f, src, 0, item)
-		return nil, "", t, err
-	}
-	w, function, err := imageWindow(src, 0)
-	return w, function, nil, err
+	t, err := r.voiTable(f, pick.src, pick.table, nthItem(pick.src, tagVOILUTSequence, pick.table))
+	return nil, "", t, err
 }
 
 // voiKey names a VOI LUT Sequence item: the data set holding the sequence,
@@ -1148,37 +1153,77 @@ type voiKey struct {
 	item int
 }
 
-// chosenVOI is the VOI LUT RenderOptions.VOI chooses for frame f, read from
-// src, the data set that holds frame f's VOI attributes.
-func (r *renderer) chosenVOI(f int, src *Dataset, c VOIChoice) (*Window, string, *lut, error) {
-	if c.Kind == VOITable {
-		var items []*Dataset
+// voiPick is the VOI LUT stage a frame is drawn through: a window and its
+// function, or item table of src's VOI LUT Sequence, or neither (table -1
+// and no window).
+type voiPick struct {
+	window   *Window
+	function string
+	src      *Dataset
+	table    int
+}
+
+// pickVOI chooses frame f's VOI LUT stage as RenderFrame does: the window
+// opts gives, the choice opts.VOI names, the image's first window when
+// PreferWindow asks, else its first table, else its first window. It reads
+// no table's data.
+func pickVOI(ds *Dataset, f int, opts *RenderOptions) (voiPick, error) {
+	none := voiPick{table: -1}
+	if opts == nil {
+		opts = &RenderOptions{}
+	}
+	if w := opts.Window; w != nil {
+		if w.Function == "" {
+			return voiPick{window: w, function: "LINEAR", table: -1}, nil
+		}
+		return voiPick{window: w, function: strings.ToUpper(w.Function), table: -1}, nil
+	}
+	src := frameHolder(ds, f, tagFrameVOILUT, tagWindowWidth, tagVOILUTSequence)
+	window := func(i int) (voiPick, error) {
+		w, function, err := imageWindow(src, i)
+		return voiPick{window: w, function: function, table: -1}, err
+	}
+	if c := opts.VOI; c != nil {
+		if c.Kind == VOITable {
+			var items []*Dataset
+			if src != nil {
+				items = src.Items(tagVOILUTSequence)
+			}
+			if c.Index >= len(items) {
+				return none, fmt.Errorf("render: VOI LUT Sequence item %d was chosen and frame %d has %d, counted from 0",
+					c.Index, f, len(items))
+			}
+			return voiPick{src: src, table: c.Index}, nil
+		}
+		var count int
 		if src != nil {
-			items = src.Items(tagVOILUTSequence)
+			windows, err := windowsOf(src)
+			if err != nil {
+				return none, fmt.Errorf("render: %w", err)
+			}
+			count = len(windows)
 		}
-		if c.Index >= len(items) {
-			return nil, "", nil, fmt.Errorf("render: VOI LUT Sequence item %d was chosen and frame %d has %d, counted from 0",
-				c.Index, f, len(items))
+		if c.Index >= count {
+			return none, fmt.Errorf("render: window %d was chosen and frame %d has %d, counted from 0", c.Index, f, count)
 		}
-		t, err := r.voiTable(f, src, c.Index, items[c.Index])
-		return nil, "", t, err
-	}
-	var count int
-	if src != nil {
-		windows, err := windowsOf(src)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("render: %w", err)
+		pick, err := window(c.Index)
+		if err == nil && pick.window == nil {
+			err = fmt.Errorf("render: the image's window %d is not two numbers", c.Index)
 		}
-		count = len(windows)
+		return pick, err
 	}
-	if c.Index >= count {
-		return nil, "", nil, fmt.Errorf("render: window %d was chosen and frame %d has %d, counted from 0", c.Index, f, count)
+	if src == nil {
+		return none, nil
 	}
-	w, function, err := imageWindow(src, c.Index)
-	if err == nil && w == nil {
-		err = fmt.Errorf("render: the image's window %d is not two numbers", c.Index)
+	if opts.PreferWindow {
+		if pick, err := window(0); pick.window != nil || err != nil {
+			return pick, err
+		}
 	}
-	return w, function, nil, err
+	if nthItem(src, tagVOILUTSequence, 0) != nil {
+		return voiPick{src: src, table: 0}, nil
+	}
+	return window(0)
 }
 
 // voiTable reads item i of src's VOI LUT Sequence, once.
@@ -1223,16 +1268,11 @@ func imageWindow(src *Dataset, i int) (*Window, string, error) {
 	return &Window{Center: center, Width: width}, function, nil
 }
 
-// holder returns the data set that holds any of attrs for a frame: the
-// frame's own functional group, the shared one, or the image itself. An
-// enhanced multi-frame image keeps its rescale, window and VOI LUT in the
+// frameHolder returns the data set that holds any of attrs for frame f of
+// ds: the frame's own functional group, the shared one, or the image itself.
+// An enhanced multi-frame image keeps its rescale, window and VOI LUT in the
 // first two. The nearest wins, so a frame's own window is not passed over
 // for a table the whole image has.
-func (r *renderer) holder(f int, group tag.Tag, attrs ...tag.Tag) *Dataset {
-	return frameHolder(r.ds, f, group, attrs...)
-}
-
-// frameHolder is holder for a data set that is not being rendered.
 func frameHolder(ds *Dataset, f int, group tag.Tag, attrs ...tag.Tag) *Dataset {
 	holds := func(ds *Dataset) bool {
 		for _, attr := range attrs {

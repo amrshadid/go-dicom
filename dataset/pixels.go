@@ -1003,8 +1003,9 @@ func (ds *Dataset) undecodedSyntax() error {
 // decompressing pixel data reports, through errors.Is, when the data is
 // encapsulated in a transfer syntax this module has no decoder for, and for
 // a JPEG XL frame that uses a feature compress/jpegxl does not decode
-// (floating point samples, the HLG transfer function, splines and the few
-// others compress/jpegxl's documentation lists). Such a file is read, stored and sent as it is; only
+// (splines and the few others compress/jpegxl's documentation lists) or
+// holds floating point samples, which an integer Pixel Data cannot. Such a
+// file is read, stored and sent as it is; only
 // its pixels cannot be had. A server answers
 // a request that needs them with 406 Not Acceptable, as dicomweb's does.
 var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")

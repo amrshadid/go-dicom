@@ -138,7 +138,8 @@ func checkFilled(info *dataset.PixelDataInfo, regions []dataset.PixelRegion, dec
 
 // TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole: for every image
 // of pydicom's corpus that can be cleaned, the file written after cleaning is
-// the same bytes however the image was held: whole, as it was until now (the
+// the same bytes however the image was held (decoded, where cleaning in
+// memory kept a lossless syntax): whole, as it was until now (the
 // image decoded and the regions filled in it with DecompressInPlace and
 // RedactPixelRegions), or left in the file and filled, and decoded if it was
 // compressed, a frame at a time as the output is written. The regions are
@@ -157,7 +158,7 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 	}
 	a := anonymize.NewAnonymizer(anonymize.BasicProfile)
 
-	equal, refused, leftInFile, filesCleaned := 0, 0, 0, map[string]bool{}
+	equal, refused, leftInFile, kept, filesCleaned := 0, 0, 0, 0, map[string]bool{}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
@@ -222,6 +223,20 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 				continue
 			}
 			syntax := syntaxToWrite(want, "1.2.840.10008.1.2.1")
+			// Held in memory, a syntax with a lossless coder is kept
+			// (RecompressRedactingRegionsWith); decoded, it is the image
+			// filled whole.
+			if heldSyntax := held.TransferSyntaxUID(); heldSyntax != syntax {
+				if heldSyntax != whole.TransferSyntaxUID() {
+					t.Errorf("%s: cleaning in memory changed the syntax to %s", label, heldSyntax)
+					continue
+				}
+				if err := held.DecompressInPlace(); err != nil {
+					t.Errorf("%s: decoding the image cleaned in memory: %v", label, err)
+					continue
+				}
+				kept++
+			}
 			wantFile, err := writeFileOf(t, want, nil, true, syntax)
 			if err != nil {
 				t.Errorf("%s: writing the image cleaned whole: %v", label, err)
@@ -282,8 +297,8 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 			equal++
 		}
 	}
-	t.Logf("%d files cleaned; %d combinations of file and regions written equal three ways; %d refused alike",
-		len(filesCleaned), equal, refused)
+	t.Logf("%d files cleaned; %d combinations of file and regions written equal three ways (%d of them kept their syntax in memory); %d refused alike",
+		len(filesCleaned), equal, kept, refused)
 	if equal == 0 || leftInFile == 0 {
 		t.Errorf("nothing compared: %d equal, %d left in the file", equal, leftInFile)
 	}

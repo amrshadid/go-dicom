@@ -52,8 +52,11 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
   C.11.12-1), each at black when not given; a Grayscale state holds the gray
   value only and refuses a CIELab one. A layer's gray and CIELab values are
   both optional in any kind (Table C.10-7).
-- **Text** is drawn in a small built-in font of capitals and digits.
-  INTERPOLATED graphics are drawn as polylines and MATRIX units are not drawn.
+- **Text** is drawn in the X11 misc-fixed bitmap font (Latin, Greek,
+  Cyrillic, Hebrew, Arabic, Thai, kana and CJK ideographs; Hangul and other
+  missing characters as boxes), 15 pixels a line, cut to its bounding box,
+  in logical order with no shaping. INTERPOLATED graphics are drawn as a
+  Catmull-Rom curve through their points, and MATRIX units are not drawn.
 - **Checked against** `dciodvfy` and DCMTK `dcmpschk` (the written states are
   accepted), and against DCMTK `dcmp2pgm`: the same picture within one level for
   windows, LUTs, inverse, rotation and flip (DCMTK truncates a window to 8 bits,
