@@ -168,7 +168,7 @@ func TestProseIsReportedAsNotChecked(t *testing.T) {
 	}
 	all := strings.Join(said, "\n")
 	for _, want := range []string{
-		"RT Brachy Application Setups||Usage C|absent; whether it is required was not checked: Required if exists and Number of Brachy",
+		"RT Brachy Application Setups||Usage C|absent; whether it is required was not checked: Required if RT Fraction Scheme Module exists and Number of Brachy",
 		"Patient|(0010,2293)|Type 2C|absent; whether it is required was not checked: Required if the Patient is a non-human organism",
 		"CT Image|(0028,1054)|Type 1C|absent; whether it is required was not checked: Required if the Rescale Type is not HU",
 	} {
