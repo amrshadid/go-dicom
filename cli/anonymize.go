@@ -503,13 +503,19 @@ func writeLikeInput(output string, df *filereader.DICOMFile, ds *dataset.Dataset
 		syntax = filewriter.StorageTransferSyntax(ds)
 	}
 
+	// The meta every command starts from, less what says where the file
+	// came from: the AE titles name the nodes it passed through and Private
+	// Information is anyone's to fill, which a de-identified file does not
+	// carry (FileMetaInfo.StripOrigin). reidentify writes through here too,
+	// and the file it restores was a de-identified one.
+	meta := filewriter.MetaForDataset(df, ds)
+	meta.StripOrigin()
+	meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID, meta.TransferSyntaxUID = sopClass, instance, syntax
+
 	// writeDICOMInstance, as the other commands write: a partial file
 	// would pass for a de-identified one, and none is left.
-	return writeDICOMInstance(output, &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClass,
-		MediaStorageSOPInstanceUID: instance,
-		TransferSyntaxUID:          syntax,
-	}, ds, filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian, Preserve: true})
+	return writeDICOMInstance(output, meta, ds,
+		filewriter.WriteOptions{Source: source, SourceBigEndian: !df.IsLittleEndian, Preserve: true})
 }
 
 // removeJPEGText takes the comment and application segments of JPEG, the COM

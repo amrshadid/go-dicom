@@ -666,12 +666,16 @@ const instanceFileMode os.FileMode = 0o600
 // error, through filewriter.Write. What a data set read from a file did
 // not change is kept as it was read (WriteOptions.Preserve) when the
 // syntax it is stored in is the one it was read in.
+//
+// Store is given a data set, which holds no File Meta Information, so the
+// meta is filewriter.MetaForDataset's for a data set with no file. An
+// instance whose meta is to be kept as it came, AE titles and Private
+// Information included, is stored through PutStream, which keeps the file
+// as it was sent; the DIMSE handler stores that way (HandleCStoreStream),
+// with the association's AE titles in the meta.
 func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-	meta := &filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClassUID,
-		MediaStorageSOPInstanceUID: sopInstanceUID,
-		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
-	}
+	meta := filewriter.MetaForDataset(nil, ds)
+	meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID = sopClassUID, sopInstanceUID
 	if err := filewriter.Write(context.Background(), file, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
 		return fmt.Errorf("writing %q: %w", path, err)
 	}
