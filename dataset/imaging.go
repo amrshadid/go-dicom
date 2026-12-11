@@ -3,8 +3,6 @@ package dataset
 import (
 	"fmt"
 	"math"
-	"strconv"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -32,30 +30,27 @@ func (ds *Dataset) GetWindowingParameters() *WindowingParams {
 	return &WindowingParams{Center: 40, Width: 400}
 }
 
-// ownWindow is the data set's own window, or nil when it gives no usable one.
+// ownWindow is the data set's own window, rounded to whole numbers, or nil
+// when it gives no usable one. The width is checked after rounding, as it
+// always has been.
 func (ds *Dataset) ownWindow() *WindowingParams {
-	center, okCenter := ds.firstWindowValue(tag.New(0x0028, 0x1050))
-	width, okWidth := ds.firstWindowValue(tag.New(0x0028, 0x1051))
+	center, okCenter := firstWindowValue(ds, tagWindowCenter)
+	width, okWidth := firstWindowValue(ds, tagWindowWidth)
 	if !okCenter || !okWidth || width < 1 {
 		return nil
 	}
 	return &WindowingParams{Center: center, Width: width}
 }
 
-// firstWindowValue reads the first value of a DS window element, rounded to
-// an int32.
-func (ds *Dataset) firstWindowValue(t tag.Tag) (int32, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
+// firstWindowValue reads the first value of a window element, rounded to an
+// int32.
+func firstWindowValue(ds *Dataset, t tag.Tag) (int32, bool) {
+	values := ds.Values(t)
+	if len(values) == 0 {
 		return 0, false
 	}
-	val, err := extractStringValue(elem)
-	if err != nil {
-		return 0, false
-	}
-	first, _, _ := strings.Cut(val, "\\")
-	f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimRight(first, "\x00")), 64)
-	if err != nil || math.IsNaN(f) || f < math.MinInt32 || f > math.MaxInt32 {
+	f, ok := decimalNumber(values[0])
+	if !ok || f < math.MinInt32 || f > math.MaxInt32 {
 		return 0, false
 	}
 	return int32(math.Round(f)), true

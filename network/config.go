@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -239,8 +240,22 @@ type CStoreSubOperationFunc func(ctx context.Context, sopClassUID, sopInstanceUI
 
 // SCPConfig holds configuration for a Service Class Provider (server).
 type SCPConfig struct {
-	// AETitle is the AE title of this SCP.
+	// AETitle is the AE title of this SCP. It is the title the SCP calls out
+	// as when an association it opens has no request to answer for, and the
+	// one it is known by in its log.
 	AETitle string
+
+	// AETitles are more AE titles this SCP answers to on the same port, as
+	// one SCP may have several (PS3.8 7.1.1.4: the called title is "its (or
+	// one of its)" names). A caller is admitted for AETitle or any of these;
+	// a called title outside them is refused rejected-permanent,
+	// service-user, called-AE-title-not-recognized (PS3.8 Table 9-21). The
+	// A-ASSOCIATE-AC echoes the title that was called (PS3.8 Table 9-17),
+	// handlers see it in AssociationInfo.CalledAE, and the associations the
+	// SCP opens for a request call out under it (see ResolveOutbound). With
+	// AETitle empty the first of these is AETitle. Each must be well formed
+	// (PS3.5 6.2); one that is not is logged and answered to by no one.
+	AETitles []string
 
 	// Port is the TCP port to listen on. NewSCP reads 0 as DefaultPort;
 	// StartServer and StartServerTLS read it as any free port.
@@ -317,11 +332,24 @@ type SCPConfig struct {
 	Admit func(ctx context.Context, req *AssociationRequest) *AssociationRejection
 
 	// AcceptAnyCalledAE leaves the called AE title to Admit: the SCP does
-	// not refuse a title other than AETitle by itself, so one SCP can answer
-	// to several. Admit then refuses the titles it does not answer to, with
-	// RejectCalledAE. It has no effect without Admit: an SCP with no
-	// admission function answers only to AETitle.
+	// not refuse a title other than AETitle or AETitles by itself. Admit
+	// then refuses the titles it does not answer to, with RejectCalledAE. It
+	// has no effect without Admit: an SCP with no admission function answers
+	// only to AETitle and AETitles.
 	AcceptAnyCalledAE bool
+
+	// Access, when set, says who may associate and which services each
+	// caller may use (see AccessPolicy). Admit, when set, is asked first and
+	// still applies. A caller no rule matches is refused next, before the
+	// called title is compared, so it is told the same thing whichever title
+	// it asked for, and before anything is negotiated. What the rules grant
+	// is then intersected with NarrowAbstractSyntaxes. A request whose AE
+	// titles are not well formed (PS3.5 6.2) is refused before either is
+	// asked, as with Admit. Nil keeps today's behavior: any caller that
+	// names one of the SCP's titles may use every service the SCP supports.
+	// Rules that can never match or grant are logged when the SCP is made,
+	// and grant nothing (AccessPolicy.Check finds them first).
+	Access *AccessPolicy
 
 	// NarrowAbstractSyntaxes, when set, chooses the SOP classes a caller may
 	// negotiate, after Admit has admitted it and before its presentation
@@ -552,6 +580,9 @@ func (c *SCUConfig) applyDefaults() {
 
 // applyDefaults fills in any zero-valued config fields with defaults.
 func (c *SCPConfig) applyDefaults() {
+	if c.AETitle == "" && len(c.AETitles) > 0 {
+		c.AETitle = strings.Trim(c.AETitles[0], " ")
+	}
 	if c.AETitle == "" {
 		c.AETitle = DefaultAETitle
 	}

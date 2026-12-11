@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	raster "image"
@@ -412,7 +413,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 
 	// The first picture is made before anything is written, so one that
 	// cannot be rendered can still be answered with a status.
-	first, err := want.Picture(source.attributes, source.frames, numbers[0], profile)
+	first, err := want.PictureContext(r.Context(), source.attributes, source.frames, numbers[0], profile)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -435,7 +436,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	for i, n := range numbers {
 		data := first
 		if i > 0 {
-			if data, err = want.Picture(source.attributes, source.frames, n, profile); err != nil {
+			if data, err = want.PictureContext(r.Context(), source.attributes, source.frames, n, profile); err != nil {
 				panic(http.ErrAbortHandler)
 			}
 		}
@@ -539,7 +540,17 @@ type FrameReader interface {
 // module does not decode (a JPEG XL frame using a feature compress/jpegxl does not decode) is refused with one of
 // status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
-	img, err := renderAlone(attrs, frames, n, want.window, want.colorSpace, profile)
+	return want.PictureContext(context.Background(), attrs, frames, n, profile)
+}
+
+// PictureContext is Picture under ctx, which can stop it: once ctx is done
+// it returns an error that is ctx's to errors.Is, and no picture. The frame's
+// decode and the rendering look at it (dataset.Dataset.RenderFrameContext);
+// a server gives the request's context, so that a client that goes away
+// does not leave a large frame being decoded.
+func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int,
+	profile []byte) ([]byte, error) {
+	img, err := renderAlone(ctx, attrs, frames, n, want.window, want.colorSpace, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +625,7 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 // converted into colorSpace from profile when one is named. A frame number
 // below 1, and a profile that cannot be applied, are refused with 400; a
 // frame in a syntax this module does not decode with 406.
-func renderAlone(attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
+func renderAlone(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
 	colorSpace dataset.RenderColorSpace, profile []byte) (raster.Image, error) {
 	if n < 1 {
 		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
@@ -632,7 +643,7 @@ func renderAlone(attrs *dataset.Dataset, frames FrameReader, n int, window *data
 	if colorSpace != "" {
 		options.ICCProfile = profile
 	}
-	img, err := ds.RenderFrame(0, options)
+	img, err := ds.RenderFrameContext(ctx, 0, options)
 	var profileErr *dataset.ICCProfileError
 	if errors.As(err, &profileErr) {
 		refused := refuse(http.StatusBadRequest,

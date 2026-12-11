@@ -303,6 +303,25 @@
 //		FrameHeader(data []byte) (FrameHeader, error)
 //	}
 //
+// ## Stopping a decode or a coding
+//
+// A decoder that satisfies ContextFrameDecompressor or ContextDecompressor
+// takes a context and returns its error, and no samples, once it is done;
+// the dataset package hands it the context of the call, so a frame of a
+// gigabyte stops within milliseconds when a request is canceled. Every
+// bundled decoder is one, looking at the context at its own grain: before
+// each line of JPEG-LS and JPEG Lossless, every 64 blocks of 12-bit JPEG,
+// before each packet and code-block and every 64 lines of the wavelet
+// transform of JPEG 2000 and HTJ2K, before each group of JPEG XL, every 64
+// KiB of deflate, and once a segment and a megabyte of RLE. An 8-bit JPEG
+// frame is decoded by image/jpeg, which takes no context, and is looked at
+// before and after it: at most one frame runs on after a cancel.
+//
+// Each coder has a Context variant (EncodeJPEGLSContext,
+// EncodeJPEG2000LosslessContext, DeflateFrameContext and the others) that
+// looks at the context at the same grain, and every row of blocks of JPEG
+// Baseline and Extended.
+//
 // ## Compressor Interface
 //
 // Implement this interface to create custom compressors:

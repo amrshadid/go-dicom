@@ -12,8 +12,11 @@ package jpeg2000
 // belong to which code-block, so tier-1 can be handed one block's data.
 
 import (
+	"context"
 	"fmt"
 	"slices"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // CodeBlockData is everything one code-block contributed across the layers of
@@ -124,7 +127,7 @@ func (c *Codestream) ReadTilePackets(tile int) (*TileData, error) {
 			}
 		}
 	}
-	return c.readTilePackets(tile, data, headers)
+	return c.readTilePackets(context.Background(), tile, data, headers)
 }
 
 // tileData concatenates every tile's parts in one pass over them. Decode
@@ -150,13 +153,14 @@ func (c *Codestream) tileData() (data, headers [][]byte) {
 
 // readTilePackets is ReadTilePackets given the tile's data, and its packed
 // packet headers when they are not in the data (nil then).
-func (c *Codestream) readTilePackets(tile int, data, headers []byte) (*TileData, error) {
-	return c.readTilePacketsTraced(tile, data, headers, nil)
+func (c *Codestream) readTilePackets(ctx context.Context, tile int, data, headers []byte) (*TileData, error) {
+	return c.readTilePacketsTraced(ctx, tile, data, headers, nil)
 }
 
 // readTilePacketsTraced is readTilePackets calling trace, when it is not
-// nil, with where each packet of headers in the data lies.
-func (c *Codestream) readTilePacketsTraced(tile int, data, headers []byte, trace func(packetSpan)) (*TileData, error) {
+// nil, with where each packet of headers in the data lies. It stops with
+// ctx's error, looked at before each packet, once ctx is done.
+func (c *Codestream) readTilePacketsTraced(ctx context.Context, tile int, data, headers []byte, trace func(packetSpan)) (*TileData, error) {
 	cur := &packetCursor{head: data, body: data, trace: trace}
 	if headers != nil {
 		cur = &packetCursor{head: headers, body: data, packed: true}
@@ -208,6 +212,9 @@ func (c *Codestream) readTilePacketsTraced(tile int, data, headers []byte, trace
 			// bounds the walk: every packet header takes at least a byte,
 			// in the data or in the packed headers.
 			return false, nil
+		}
+		if err := ctxcheck.Poll(ctx); err != nil {
+			return false, err
 		}
 		if err := c.readPacket(cur, tile, step, states, out, work); err != nil {
 			return false, err

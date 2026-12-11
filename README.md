@@ -339,8 +339,10 @@ go build -o go-dicom .
 # go-dicom's included, refuse the default ANY-SCP
 ./go-dicom echoscu -aec PACS pacs.hospital.com:11112
 
-# Answer verification requests
-./go-dicom echoscp -port 11112
+# Answer verification requests. A server with no -allow, -access or TLS
+# listens on this machine only (-bind 127.0.0.1) or refuses to start;
+# -allow-any opens it to every caller on purpose
+./go-dicom echoscp -port 11112 -bind 127.0.0.1
 
 # Send DICOM files (.dcm, .ima, any DICOM format), or every DICOM file in a directory
 ./go-dicom storescu -aec PACS pacs:11112 study/*.dcm
@@ -350,9 +352,10 @@ go build -o go-dicom .
 ./go-dicom storescu -aec PACS -jpeg-quality 90 pacs:11112 us/*.dcm
 ./go-dicom storescu -aec PACS -syntax jpeg-ls pacs:11112 ct/*.dcm   # Any syntax the library writes, by compress's names
 
-# Start a storage server (receive files); -bind listens on one address only
-./go-dicom storescp -port 11112 -output ./received/
+# Start a storage server (receive files): on this machine only, or for the
+# callers listed
 ./go-dicom storescp -port 11112 -bind 127.0.0.1 -output ./received/
+./go-dicom storescp -port 11112 -allow MODALITY1,10.20.0.0/16 -output ./received/
 
 # Query for patients/studies
 ./go-dicom findscu -aec PACS -patient-name "Smith*" -level STUDY pacs:11112
@@ -361,7 +364,7 @@ go build -o go-dicom .
 ./go-dicom findscu -worklist -modality MR -date today -aec RIS ris:104
 
 # Serve a worklist: one file per scheduled exam, read again at every query
-./go-dicom wlmscp -dir ./worklist -aet RIS -port 104
+./go-dicom wlmscp -dir ./worklist -aet RIS -port 104 -allow MR1,CT1
 
 # Retrieve studies to a destination
 ./go-dicom movescu -aec PACS -dest MY_SCP -study 1.2.3.4 pacs:11112
@@ -396,16 +399,16 @@ go build -o go-dicom .
 # A storage and query/retrieve archive in one command: stores what it is
 # sent, indexes it, answers C-FIND, C-MOVE and C-GET against it, and
 # commits what it holds (commitscu above works against it)
-./go-dicom qrscp -port 11112 -output ./archive/
+./go-dicom qrscp -port 11112 -bind 127.0.0.1 -output ./archive/
 
 # The same archive over HTTP as well: DICOMweb search, retrieve and store at
 # http://127.0.0.1:8080/dicom-web, on this machine only. To be reached from
 # other machines it must be given an address and a token
-./go-dicom qrscp -port 11112 -output ./archive/ -web 8080
+./go-dicom qrscp -port 11112 -bind 127.0.0.1 -output ./archive/ -web 8080
 ./go-dicom qido -match "PatientName=smith*" http://127.0.0.1:8080/dicom-web
 ./go-dicom wado -study 1.2.3.4 http://127.0.0.1:8080/dicom-web ./retrieved/
 ./go-dicom stow http://127.0.0.1:8080/dicom-web study/
-DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -web 0.0.0.0:8080
+DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -allow PRISMA1 -web 0.0.0.0:8080
 
 # Admit only the callers listed: these AE titles, from these addresses. Any
 # other is refused before anything is negotiated
@@ -413,6 +416,10 @@ DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -web 0.0.0.0:8080
 # A title admitted only from its own address, and the list kept in a file
 # (one entry to a line, # for comments)
 ./go-dicom qrscp -port 11112 -output ./archive/ -allow PRISMA1@10.20.1.5 -allow-file modalities.txt
+# Per-service rules, move destinations and limits in a JSON policy, and a
+# check of what it admits before the server uses it
+./go-dicom access-check -access policy.json -aet ARCHIVE
+./go-dicom qrscp -port 11112 -aet ARCHIVE -output ./archive/ -access policy.json
 
 # Any network command over TLS. With -tls-ca a server requires a client
 # certificate from that CA and a client verifies the server against it

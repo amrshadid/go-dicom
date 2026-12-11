@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -42,7 +43,7 @@ const jpegBaselineSyntax = compress.JPEGBaseline
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
-	return ds.compressJPEGBaseline(quality, false, false)
+	return ds.compressJPEGBaseline(context.Background(), quality, false, false)
 }
 
 // CompressJPEGBaseline422InPlace is CompressJPEGBaselineInPlace with the
@@ -58,12 +59,12 @@ func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
 // other's signature cannot change; the coders' table reaches it through
 // EncoderParams.JPEGChroma422.
 func (ds *Dataset) CompressJPEGBaseline422InPlace(quality int) error {
-	return ds.compressJPEGBaseline(quality, true, false)
+	return ds.compressJPEGBaseline(context.Background(), quality, true, false)
 }
 
 // compressJPEGBaseline is both JPEG Baseline methods; subsample halves the
 // chroma of a color image, and allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsample, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -81,7 +82,7 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source, err := ds.decodedForCompression(elem)
+	source, err := ds.decodedForCompressionContext(ctx, elem)
 	if err != nil {
 		return err
 	}
@@ -119,14 +120,17 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 	frames := make([][]byte, info.NumberOfFrames)
 	compressed := 0
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
 			frame = rgbToYBR(frame)
 		}
 		if subsample && info.SamplesPerPixel == 3 {
-			frames[f], err = compress.EncodeJPEGBaseline422(frame, info.Columns, info.Rows, quality)
+			frames[f], err = compress.EncodeJPEGBaseline422Context(ctx, frame, info.Columns, info.Rows, quality)
 		} else {
-			frames[f], err = compress.EncodeJPEGBaseline(frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
+			frames[f], err = compress.EncodeJPEGBaselineContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
 		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)

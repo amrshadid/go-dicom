@@ -1,11 +1,13 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress/jpegxl"
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // JPEG XL (ISO/IEC 18181) decoding, for DICOM's 1.2.840.10008.1.2.4.110
@@ -52,7 +54,14 @@ func (d *JPEGXLDecompressor) CanDecompress(data []byte) bool {
 // codestream's own depth: one byte a sample at 8 bits or fewer, two above
 // (little endian), four above 16.
 func (d *JPEGXLDecompressor) Decompress(data []byte) ([]byte, error) {
-	img, err := decodeJPEGXL(data)
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no samples (ContextDecompressor). The
+// decoder looks at it before each group; see jpegxl.DecodeContext.
+func (d *JPEGXLDecompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	img, err := decodeJPEGXL(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -76,8 +85,15 @@ func (d *JPEGXLDecompressor) Decompress(data []byte) ([]byte, error) {
 // disagree: the bits stay, their meaning changes.
 func (d *JPEGXLDecompressor) DecompressFrame(data []byte, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([]byte, error) {
+	return d.DecompressFrameContext(context.Background(), data, bitsAllocated, bitsStored, pixelRepresentation)
+}
 
-	img, err := decodeJPEGXL(data)
+// DecompressFrameContext is DecompressFrame under ctx, as DecompressContext
+// is Decompress (ContextFrameDecompressor).
+func (d *JPEGXLDecompressor) DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([]byte, error) {
+
+	img, err := decodeJPEGXL(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -114,14 +130,17 @@ func (d *JPEGXLDecompressor) FrameHeader(data []byte) (FrameHeader, error) {
 	}, nil
 }
 
-// decodeJPEGXL decodes one frame, reporting coding the codec does not
-// implement as ErrJPEGXLNotDecoded.
-func decodeJPEGXL(data []byte) (*jpegxl.Image, error) {
+// decodeJPEGXL decodes one frame under ctx, reporting coding the codec does
+// not implement as ErrJPEGXLNotDecoded.
+func decodeJPEGXL(ctx context.Context, data []byte) (*jpegxl.Image, error) {
 	if len(data) == 0 {
 		return nil, errEmptyJPEGXLFrame
 	}
-	img, err := jpegxl.Decode(data)
+	img, err := jpegxl.DecodeContext(ctx, data)
 	if err != nil {
+		if done := ctxcheck.Poll(ctx); done != nil {
+			return nil, done
+		}
 		var unsup *jpegxl.UnsupportedError
 		if errors.As(err, &unsup) {
 			return nil, fmt.Errorf("%w: %v", ErrJPEGXLNotDecoded, err)

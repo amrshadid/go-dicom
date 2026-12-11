@@ -84,25 +84,19 @@ func TestAllowDecides(t *testing.T) {
 		if err := a.Set(c.allow); err != nil {
 			t.Fatal(err)
 		}
-		var reported []string
-		admit := a.admission(func(format string, args ...any) { reported = append(reported, fmt.Sprintf(format, args...)) })
-		got := admit(context.Background(), &network.AssociationRequest{CallingAE: c.calling, CalledAE: "ARCH", RemoteAddr: c.from})
+		got, _ := a.policy().Refusal(&network.AssociationRequest{CallingAE: c.calling, CalledAE: "ARCH", RemoteAddr: c.from})
 		name := fmt.Sprintf("-allow %s, %q from %v", c.allow, c.calling, c.from)
 		switch {
 		case c.want == nil && got != nil:
 			t.Errorf("%s: refused, %s", name, got)
 		case c.want != nil && (got == nil || *got != *c.want):
 			t.Errorf("%s: got %v, want %s", name, got, c.want)
-		case c.want != nil && len(reported) != 1:
-			t.Errorf("%s: refused with %d lines reported, want 1", name, len(reported))
-		case c.want == nil && len(reported) != 0:
-			t.Errorf("%s: admitted, and reported %q", name, reported)
 		}
 	}
 
 	var none allowFlag
-	if none.admission(printRefusal) != nil {
-		t.Error("without -allow the server was given an admission function")
+	if none.policy() != nil {
+		t.Error("without -allow the server was given an access policy")
 	}
 }
 
@@ -267,32 +261,24 @@ func TestAllowDecidesPairs(t *testing.T) {
 		if err := a.Set(c.allow); err != nil {
 			t.Fatal(err)
 		}
-		var reported []string
-		admit := a.admission(func(format string, args ...any) { reported = append(reported, fmt.Sprintf(format, args...)) })
-		got := admit(context.Background(), &network.AssociationRequest{CallingAE: c.calling, CalledAE: "ARCH", RemoteAddr: tcp(c.from)})
+		got, _ := a.policy().Refusal(&network.AssociationRequest{CallingAE: c.calling, CalledAE: "ARCH", RemoteAddr: tcp(c.from)})
 		name := fmt.Sprintf("-allow %s, %q from %s", c.allow, c.calling, c.from)
 		switch {
 		case c.want == nil && got != nil:
 			t.Errorf("%s: refused, %s", name, got)
 		case c.want != nil && (got == nil || *got != *c.want):
 			t.Errorf("%s: got %v, want %s", name, got, c.want)
-		case c.want != nil && len(reported) != 1:
-			t.Errorf("%s: refused with %d lines reported, want 1", name, len(reported))
-		case c.want == nil && len(reported) != 0:
-			t.Errorf("%s: admitted, and reported %q", name, reported)
 		}
 	}
 
-	// What the server prints says why.
+	// The words the server prints say why.
 	var a allowFlag
 	if err := a.Set("PRISMA1@10.0.0.5"); err != nil {
 		t.Fatal(err)
 	}
-	var reported string
-	a.admission(func(format string, args ...any) { reported = fmt.Sprintf(format, args...) })(context.Background(),
-		&network.AssociationRequest{CallingAE: "PRISMA1", RemoteAddr: tcp("10.0.0.6")})
-	if want := `Refused "PRISMA1" from 10.0.0.6:40000: the address is not one "PRISMA1" is admitted from on -allow`; !strings.Contains(reported, want) {
-		t.Errorf("reported %q, want it to say %q", reported, want)
+	_, why := a.policy().Refusal(&network.AssociationRequest{CallingAE: "PRISMA1", RemoteAddr: tcp("10.0.0.6")})
+	if want := "no rule admits that title from its address"; why != want {
+		t.Errorf("the refusal says %q, want %q", why, want)
 	}
 }
 
@@ -386,7 +372,7 @@ func TestStorescpAndQrscpAdmitByPairAndFile(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			if got := output.String(); !strings.Contains(got, want) ||
-				!strings.Contains(got, `is not one "ELSEWHERE" is admitted from`) ||
+				!strings.Contains(got, `no rule admits that title from its address on -allow`) ||
 				!strings.Contains(got, "titles from addresses PRISMA1@127.0.0.1/32, ELSEWHERE@10.0.0.5/32") {
 				t.Errorf("%s did not print its list and the refusal:\n%s", command, got)
 			}

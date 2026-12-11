@@ -26,6 +26,7 @@ type ConvertCommand struct {
 
 	// For --format png and jpeg.
 	window  string
+	voi     string
 	frame   string
 	quality int
 	icc     string
@@ -55,6 +56,7 @@ func (cc *ConvertCommand) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cc.format, "format", "json", "Output format: json, dicom-json, dicom-xml, csv, nifti, png, jpeg, and for a video mp4, mpg, h264, h265 (default: from the output's extension, else json)")
 	fs.BoolVar(&cc.compressed, "compress", false, "Write the output gzipped (json, csv, nifti); a name ending in .gz is written so too")
 	fs.StringVar(&cc.window, "window", "", "For png and jpeg: window as center,width (default: the file's)")
+	fs.StringVar(&cc.voi, "voi", "", "For png and jpeg: the file's own window or VOI LUT to use, as N, window:N or table:N, from 1")
 	fs.StringVar(&cc.frame, "frame", "", "For png and jpeg: a frame number from 1, or all (default: 1)")
 	fs.IntVar(&cc.quality, "quality", 90, "For jpeg: quality from 1 to 100")
 	fs.StringVar(&cc.icc, "icc", "", "For png and jpeg: convert into srgb, adobergb, rommrgb or displayp3 through the image's ICC profile")
@@ -154,7 +156,7 @@ func (cc *ConvertCommand) Execute(args []string) error {
 			return fmt.Errorf("convert: --compress does not apply to %s, which is compressed already", cc.format)
 		}
 		written, err := convertToImages(cc.inputFile, cc.outputFile, imageOptions{
-			format: cc.format, window: cc.window, frame: cc.frame, quality: cc.quality,
+			format: cc.format, window: cc.window, voi: cc.voi, frame: cc.frame, quality: cc.quality,
 			colorSpace: dataset.RenderColorSpace(cc.icc),
 		})
 		if err != nil {
@@ -353,6 +355,13 @@ IMAGES (--format png or jpeg):
   --window <c,w>      Window center and width, in the image's output units
                       (Hounsfield units for CT). Default: the file's own
                       window, or the full range of the data when it has none.
+  --voi <choice>      Which of the file's own windows and VOI LUTs to use,
+                      when it has several (PS3.3 C.11.2): N for the Nth of
+                      all of them, its VOI LUT Sequence items first and then
+                      its windows, or window:N or table:N, counted from 1.
+                      Default: the first VOI LUT, else the first window. A
+                      choice the file does not have is refused with the list
+                      of those it has.
   --frame <n|all>     The frame to write, counted from 1 (default: 1). With
                       "all", each frame is written beside the output name as
                       name-0001.png, name-0002.png and so on.
@@ -392,6 +401,7 @@ EXAMPLES:
   go-dicom convert patient.dcm image.nii --format nifti
   go-dicom convert patient.dcm image.nii.gz
   go-dicom convert ct.dcm ct.png --format png --window 40,400
+  go-dicom convert ct.dcm low.png --voi window:2
   go-dicom convert cine.dcm frame.jpg --format jpeg --frame all
   go-dicom convert slide.dcm slide.png --format png --icc srgb
   go-dicom convert endoscopy.dcm endoscopy.mp4

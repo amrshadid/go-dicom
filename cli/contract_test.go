@@ -125,6 +125,18 @@ func TestEventLogLinesAreWhatTheSchemaSays(t *testing.T) {
 	abort.OnAny(flagged.writer.event)
 	abort.Emit(&network.Event{Type: network.EVTAssocAborted, PDU: &network.AbortPDU{Source: 2, Reason: 1},
 		Detail: &network.EventDetail{PDUBytes: []byte{7, 0, 0, 0, 0, 4, 0, 0, 2, 1}}})
+	// What an access policy decides: a caller admitted, one refused, and a
+	// C-MOVE destination refused.
+	abort.Emit(&network.Event{Type: network.EVTAccessGranted, RemoteAE: "CT1", Access: &network.AccessDecision{
+		Stage: network.AccessStageAssociation, Granted: true, Reason: "admitted by the CT", Rules: []string{"the CT"},
+		CertificateSubject: "CN=ct1", IdentitySubject: "alice"}})
+	abort.Emit(&network.Event{Type: network.EVTAccessRefused, RemoteAE: "CT2", Access: &network.AccessDecision{
+		Stage: network.AccessStageAssociation, Reason: "no rule names its calling AE title",
+		Rejection: network.RejectCallingAE()}})
+	abort.Emit(&network.Event{Type: network.EVTAccessRefused, RemoteAE: "CT1", Access: &network.AccessDecision{
+		Stage: network.AccessStageMoveDestination, Reason: "the policy does not let it move to this destination",
+		AbstractSyntax: "1.2.840.10008.5.1.4.1.2.2.2", Command: network.CommandCMoveRQ,
+		Status: network.StatusMoveDestUnknown, MoveDestination: "ELSEWHERE"}})
 
 	schema := loadSchema(t, "events.schema.json")
 	seen := map[string]bool{}
@@ -156,10 +168,19 @@ func TestEventLogLinesAreWhatTheSchemaSays(t *testing.T) {
 	for _, event := range []string{
 		"EVT_CONN_OPEN", "EVT_CONN_CLOSE", "EVT_REQUESTED", "EVT_ACCEPTED", "EVT_ESTABLISHED", "EVT_REJECTED",
 		"EVT_RELEASED", "EVT_ABORTED", "EVT_PDU_SENT", "EVT_PDU_RECV", "EVT_DIMSE_SENT", "EVT_DIMSE_RECV",
-		"EVT_C_STORE", "EVT_C_ECHO", "EVT_C_FIND", "STORED",
+		"EVT_C_STORE", "EVT_C_ECHO", "EVT_C_FIND", "STORED", "EVT_ACCESS_GRANTED", "EVT_ACCESS_REFUSED",
 	} {
 		if !seen[event] {
 			t.Errorf("no %s line was among the %d checked", event, lines)
+		}
+	}
+	for _, want := range []string{
+		`"access":{"stage":"association","granted":false,"reason":"no rule names its calling AE title","rejection":{"result":1,"source":1,"reason":3}}`,
+		`"access":{"stage":"move-destination","granted":false,"reason":"the policy does not let it move to this destination","abstractSyntax":"1.2.840.10008.5.1.4.1.2.2.2","commandField":33,"status":43009,"moveDestination":"ELSEWHERE"}`,
+		`"certificateSubject":"CN=ct1","identitySubject":"alice"`,
+	} {
+		if !strings.Contains(other.String(), want) {
+			t.Errorf("no line holds %s:\n%s", want, other.String())
 		}
 	}
 }
