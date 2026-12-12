@@ -397,3 +397,27 @@ func TestReadFindsWhatIsWrongAndGoesOn(t *testing.T) {
 		t.Errorf("a CT image read as a structure set: %v", err)
 	}
 }
+
+// A volume of more voxels than RasterOptions.MaxVoxels, 1<<31 by default,
+// is refused before the mask is allocated: a header of 65535 by 65535
+// pixels and a thousand slices would otherwise ask for 4 TB.
+func TestRasterizeRefusesAVolumeTooLarge(t *testing.T) {
+	v, err := volume.Orthogonal([3]float64{}, [6]float64{1, 0, 0, 0, 1, 0}, [2]float64{1, 1}, 1, 1000, 65535, 65535)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roi := rtstruct.ROI{Number: 1}
+	if _, err := roi.Rasterize(v, rtstruct.RasterOptions{}); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("65535 by 65535 by 1000: %v", err)
+	}
+	small, err := volume.Orthogonal([3]float64{}, [6]float64{1, 0, 0, 0, 1, 0}, [2]float64{1, 1}, 1, 2, 4, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roi.Rasterize(small, rtstruct.RasterOptions{MaxVoxels: 31}); err == nil {
+		t.Error("32 voxels under MaxVoxels 31 were not refused")
+	}
+	if _, err := roi.Rasterize(small, rtstruct.RasterOptions{MaxVoxels: 32}); err != nil {
+		t.Errorf("32 voxels under MaxVoxels 32: %v", err)
+	}
+}
