@@ -555,7 +555,9 @@ to `errors.Is`, naming the syntax and the feature.
 
 Supported in both directions: asynchronous operations window, SCP/SCU role
 selection, user identity negotiation, and SOP Class Extended Negotiation. The
-window defaults to one.
+window defaults to one. As an SCP, the window agreed is at most
+`SCPConfig.MaxOperationsPerformed`, and 1 for an SCP that performs one
+operation at a time (the default).
 
 As a C-GET SCP, this library sends its C-STORE sub-operations on any storage
 context the requestor proposed and it accepted, whether or not the requestor

@@ -312,7 +312,7 @@ type SCPConfig struct {
 	// MaxOperationsPerformed is how many operations of one association the
 	// SCP performs at once, for a requestor that negotiated an asynchronous
 	// operations window (PS3.7 D.3.3.3). 0 and 1 perform them one at a
-	// time, in the order received, as before.
+	// time, in the order received, and agree a window of 1.
 	//
 	// Above 1, the window the A-ASSOCIATE-AC agrees is lowered to it, and
 	// C-ECHO, C-FIND, C-MOVE and the N-services other than storage

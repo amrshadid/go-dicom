@@ -569,7 +569,13 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		a.mu.Lock()
 		window := a.performWindow
 		a.mu.Unlock()
-		if window > 1 {
+		if window <= 1 {
+			// One operation at a time: the window is 1, 1 (PS3.7 D.3.3.3,
+			// Figure D.3-6). Echoed as offered, it told the requestor it
+			// could have several outstanding, which then queued unread,
+			// a C-CANCEL behind the operation it names.
+			userInfo.AsyncOperations = &AsynchronousOperationsWindow{MaxOperationsInvoked: 1, MaxOperationsPerformed: 1}
+		} else {
 			// The requestor may invoke as many operations as it offered, but
 			// no more than this SCP performs at once: an operation beyond
 			// that would wait unread, with a C-CANCEL for one in progress

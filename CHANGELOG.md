@@ -1133,6 +1133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **An SCP performing one operation at a time agrees a window of 1.** It
+  echoed the asynchronous operations window a requestor offered (5/5, or
+  0/0 for unlimited), which told the requestor it could have several
+  operations outstanding while they waited unread, a C-CANCEL behind the
+  operation it named (PS3.7 D.3.3.3).
 - **An SCP rejects an association request in another protocol.** An
   A-ASSOCIATE-RQ whose Protocol-version lacks bit 0 is rejected
   protocol-version-not-supported (PS3.8 9.3.2), and one naming an
