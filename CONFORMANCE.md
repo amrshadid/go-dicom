@@ -1242,7 +1242,8 @@ how decoded samples are shaped and coloured, and the one tolerance.
 - **`RenderFrame` renders for display, within what it knows.** It applies the
   sign of the samples, the Modality LUT Sequence or Rescale Slope and
   Intercept, the VOI LUT Sequence or a window (LINEAR, LINEAR_EXACT or
-  SIGMOID) or the range of the data, the Presentation LUT Sequence or
+  SIGMOID) or the range of the data (its Pixel Padding Value and Range Limit
+  left out, PS3.3 C.7.5.1.1.2), the Presentation LUT Sequence or
   Presentation LUT Shape, MONOCHROME1 inversion, the YBR to RGB conversion
   and the Palette Color tables, at 8 bits (PS3.3 C.11). Where a data set has
   both a VOI LUT Sequence and a window, which C.11.2 leaves to the viewer, the

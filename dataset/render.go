@@ -51,7 +51,8 @@ type RenderOptions struct {
 	// and is given none, over the range its Bits Stored can hold, put
 	// through its Modality LUT or rescale: the identity VOI LUT of PS3.3
 	// C.11.2.1.2.2. Without it such an image spans the range of the values
-	// it holds. The stored range is the same for every frame and every image
+	// it holds, its Pixel Padding Value and Range Limit (PS3.3 C.7.5.1.1.2)
+	// left out. The stored range is the same for every frame and every image
 	// of the same kind, and is found without reading a pixel. Float and
 	// Double Float Pixel Data have no stored range, and keep the range
 	// ValueRange describes.
@@ -391,6 +392,12 @@ type renderer struct {
 	float   bool
 	padding *[2]float64
 
+	// storedPadding is the range of an integer image's Pixel Padding Value
+	// and Range Limit, in stored values, nil for none. Those pixels are
+	// outside the image (PS3.3 C.7.5.1.1.2), so they count for no range;
+	// they are drawn as any other value.
+	storedPadding *[2]float64
+
 	// overlays are the overlay planes RenderOptions.Overlays burns in.
 	overlays []renderOverlay
 
@@ -522,6 +529,12 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 	r.width = info.BitsAllocated / 8
 	if bits := ds.floatSamples(); bits != 0 {
 		r.float, r.padding = true, ds.floatPadding(bits)
+	} else if v, l, ok := ds.PixelPadding(); ok {
+		low, high := v, v
+		if l != nil {
+			low, high = min(v, *l), max(v, *l)
+		}
+		r.storedPadding = &[2]float64{float64(low), float64(high)}
 	}
 	if opts != nil {
 		r.opts = *opts
@@ -1006,6 +1019,11 @@ func (r *renderer) void(s float64) bool {
 // over all frames, so the frames of one image share one scale. Samples read
 // from a FrameReader are read for it a band or a frame at a time.
 //
+// Pixels whose stored value is the image's Pixel Padding Value, or between
+// it and its Range Limit, are left out: they are outside the image (PS3.3
+// C.7.5.1.1.2), and a CT padded with -2000 would otherwise squeeze its
+// tissue into a narrow band of gray.
+//
 // Floating point pixels have no range their bits set, as integers do. Their
 // range is the one their Real World Value Mapping declares, First to Last
 // Value Mapped, when every frame has the same one item (mappedRange); else
@@ -1036,6 +1054,9 @@ func (r *renderer) outputRange() (low, high float64, err error) {
 			for i := f*perFrame + y*columns; i < f*perFrame+end*columns; i++ {
 				s := r.sample(i)
 				if r.float && r.void(s) {
+					continue
+				}
+				if p := r.storedPadding; p != nil && s >= p[0] && s <= p[1] {
 					continue
 				}
 				x := modality(s)
@@ -1079,8 +1100,9 @@ func (r *renderer) mappedRange() (low, high float64, ok bool) {
 // the Modality LUT produces: the lowest and highest value over all frames,
 // or for floating point pixels, the range their Real World Value Mapping
 // declares when every frame has the same one item. NaN, the infinities and
-// the padding values of floating point pixels are left out; an image with
-// no value left is 0 to 0.
+// the padding values are left out: Pixel Padding Value and Range Limit
+// (PS3.3 C.7.5.1.1.2) for integer pixels, their float pairs for floating
+// point ones. An image with no value left is 0 to 0.
 //
 // It is for drawing an image a frame at a time with one scale: a frame
 // alone has its own range, so give this as RenderOptions.Range. frames is

@@ -546,6 +546,12 @@
 // at RenderOptions.NotANumber. ValueRange is that range, for drawing an
 // image a frame at a time over one scale (RenderOptions.Range).
 //
+//	func (ds *Dataset) PixelPadding() (value int64, limit *int64, ok bool)
+//
+// PixelPadding reads Pixel Padding Value and Range Limit (PS3.3
+// C.7.5.1.1.2), signed when the pixels are. Those pixels are outside the
+// image, and an integer image's range for display leaves them out as well.
+//
 // ### Overlay planes
 //
 //	func (ds *Dataset) Overlays() ([]Overlay, error)

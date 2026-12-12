@@ -616,6 +616,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **With no window, `RenderFrame` leaves padding out of the range it
+  stretches.** Pixels whose stored value is the image's Pixel Padding Value,
+  or between it and Pixel Padding Range Limit, are outside the image (PS3.3
+  C.7.5.1.1.2); they counted toward the lowest value, so a CT padded with
+  -2000 had its tissue squeezed into a narrow band of gray. `ValueRange`
+  leaves them out too. They are still drawn, as any other value. New
+  `Dataset.PixelPadding` reads the pair, signed when the pixels are.
 - **The older display methods draw what `RenderFrame` draws.**
   `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
   `ApplyVOILUTToPixelData` and `ApplyPresentationLUT` read signed samples as

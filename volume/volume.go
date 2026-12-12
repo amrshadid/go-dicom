@@ -39,7 +39,6 @@ import (
 	"math"
 	"sort"
 
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -536,19 +535,11 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 	var found *PixelPadding
 	var from int
 	for i, ds := range series {
-		elem, ok := ds.Get(tag.New(0x0028, 0x0120))
+		value, limit, ok := ds.PixelPadding()
 		if !ok {
 			continue
 		}
-		signed := false
-		if r, ok := ds.Uint(tag.New(0x0028, 0x0103)); ok {
-			signed = r == 1
-		}
-		p := &PixelPadding{Value: binaryOf(elem, signed)}
-		if limit, ok := ds.Get(tag.New(0x0028, 0x0121)); ok {
-			v := binaryOf(limit, signed)
-			p.RangeLimit = &v
-		}
+		p := &PixelPadding{Value: value, RangeLimit: limit}
 		if found == nil {
 			found, from = p, i
 			continue
@@ -559,21 +550,6 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 		}
 	}
 	return found, nil
-}
-
-// binaryOf reads a US or SS value, as signed when the pixel data is. The value
-// is read through dataelem.DataElement.Bytes, so it is the same whether it is
-// held as the bytes of a file or as a Go number of any type.
-func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
-	b, ok := elem.Bytes()
-	if !ok || len(b) < 2 {
-		return 0
-	}
-	u := uint16(b[0]) | uint16(b[1])<<8
-	if signed {
-		return int64(int16(u))
-	}
-	return int64(u)
 }
 
 // listOf is the numbers of a decimal string value, nil when it is absent or
