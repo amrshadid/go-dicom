@@ -69,6 +69,7 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	}
 	p.Layers = r.layers(ds)
 	p.Texts, p.Graphics = r.annotations(ds)
+	p.Overlays = r.overlays(ds)
 	if b, ok := ds.Get(tagICCProfile); ok {
 		if raw, ok := b.Bytes(); ok {
 			p.ICCProfile = append([]byte(nil), raw...)
@@ -278,31 +279,57 @@ func (r *reader) shutter(item *dataset.Dataset) *Shutter {
 // shutter overlay's group number is 0x6000 + n for the group the value gives
 // (0x6000 to 0x601E).
 func (r *reader) bitmap(group int) *Bitmap {
-	g := uint16(group)
-	for _, e := range []uint16{0x0010, 0x0011, 0x0040, 0x0050, 0x0100, 0x0102, 0x3000, 0x1001, 0x0015, 0x0022} {
+	b, _ := r.plane(uint16(group))
+	return b
+}
+
+// plane reads the first plane of overlay group g of the state and its
+// Overlay Origin (row, column), nil when the state holds none, and marks
+// the group's attributes used.
+func (r *reader) plane(g uint16) (*Bitmap, [2]int) {
+	for _, e := range []uint16{0x0010, 0x0011, 0x0040, 0x0045, 0x0050, 0x0051, 0x0100, 0x0102, 0x3000, 0x1001,
+		0x0015, 0x0022, 0x1500} {
 		r.used[tag.New(g, e)] = true
 	}
 	// The plane is read as every overlay is (Dataset.Overlays and
 	// OverlayPlane); one that cannot be read is no bitmap.
 	list, err := r.ds.Overlays()
 	if err != nil {
-		return nil
+		return nil, [2]int{}
 	}
 	for _, o := range list {
 		if o.Group != g || o.Embedded || uint64(o.Rows)*uint64(o.Columns) > 1<<28 {
 			continue
 		}
-		plane, ok, err := r.ds.OverlayPlane(o, 0)
+		plane, ok, err := r.ds.OverlayPlane(o, o.FirstFrame-1)
 		if err != nil || !ok {
-			return nil
+			return nil, [2]int{}
 		}
 		b := &Bitmap{Rows: o.Rows, Columns: o.Columns, Bits: make([]bool, len(plane.Pix))}
 		for i, a := range plane.Pix {
 			b.Bits[i] = a != 0
 		}
-		return b
+		return b, o.Origin
 	}
-	return nil
+	return nil, [2]int{}
+}
+
+// overlays reads the Overlay Activation module (C.11.7): each group that
+// names a layer, with its plane when the state holds one.
+func (r *reader) overlays(ds *dataset.Dataset) []OverlayActivation {
+	var out []OverlayActivation
+	for g := uint16(0x6000); g <= 0x601E; g += 2 {
+		if !ds.Contains(tag.New(g, 0x1001)) {
+			continue
+		}
+		a := OverlayActivation{Group: g, Layer: strings.TrimSpace(ds.TextOrEmpty(tag.New(g, 0x1001)))}
+		if ds.Contains(tag.New(g, 0x3000)) {
+			a.Plane, a.Origin = r.plane(g)
+		}
+		r.used[tag.New(g, 0x1001)] = true
+		out = append(out, a)
+	}
+	return out
 }
 
 func (r *reader) displayedAreas(ds *dataset.Dataset) []DisplayedArea {
@@ -458,12 +485,36 @@ func (r *reader) masks(ds *dataset.Dataset) []Mask {
 	r.use(tagMaskSeq)
 	var out []Mask
 	for _, it := range ds.Items(tagMaskSeq) {
-		out = append(out, Mask{
-			Applies:    r.applies(it),
-			Operation:  strings.TrimSpace(it.TextOrEmpty(tagMaskOperation)),
-			FrameRange: it.Ints(tagMaskFrameRange),
-			MaskFrames: it.Ints(tagMaskFrames),
-		})
+		m := Mask{
+			Applies:      r.applies(it),
+			Operation:    strings.TrimSpace(it.TextOrEmpty(tagMaskOperation)),
+			FrameRange:   it.Ints(tagMaskFrameRange),
+			MaskFrames:   it.Ints(tagMaskFrames),
+			TIDOffset:    1,
+			IntensityLUT: it.Contains(tagIntensityLUTSeq),
+		}
+		if v := it.Ints(tagContrastAveraging); len(v) == 1 {
+			m.ContrastAveraging = v[0]
+		}
+		if v := it.Ints(tagTIDOffset); len(v) == 1 {
+			m.TIDOffset = v[0]
+		}
+		for _, shift := range it.Items(tagPixelShiftSeq) {
+			ps := PixelShift{FrameRange: shift.Ints(tagPixelShiftRange)}
+			for _, region := range shift.Items(tagRegionShiftSeq) {
+				var g dataset.MaskShiftRegion
+				if v := region.Floats(tagMaskShift); len(v) == 2 {
+					g.Shift = [2]float64{v[0], v[1]}
+				}
+				v := region.Floats(tagRegionVertices)
+				for i := 0; i+1 < len(v); i += 2 {
+					g.Vertices = append(g.Vertices, [2]float64{v[i], v[i+1]})
+				}
+				ps.Regions = append(ps.Regions, g)
+			}
+			m.PixelShifts = append(m.PixelShifts, ps)
+		}
+		out = append(out, m)
 	}
 	return out
 }

@@ -69,12 +69,12 @@ func TestConvertIntoAColorSpace(t *testing.T) {
 		}
 	}
 
-	lut := bytes.Replace(icctest.Profile("RGB ", "tables"), []byte("rXYZ"), []byte("D2B0"), 1)
-	in := filepath.Join(dir, "lut.dcm")
-	writeImageWithProfile(t, in, true, lut)
-	err := runConvert(in, filepath.Join(dir, "lut.png"), "--format", "png", "--icc", "displayp3")
-	if err == nil || !strings.Contains(err.Error(), "lookup tables") {
-		t.Errorf("a profile of floating point lookup tables: %v", err)
+	cmyk := icctest.WithColorSpace(icctest.Profile("RGB ", "tables"), "CMYK")
+	in := filepath.Join(dir, "cmyk.dcm")
+	writeImageWithProfile(t, in, true, cmyk)
+	err := runConvert(in, filepath.Join(dir, "cmyk.png"), "--format", "png", "--icc", "displayp3")
+	if err == nil || !strings.Contains(err.Error(), "color space") {
+		t.Errorf("a profile of the CMYK color space: %v", err)
 	}
 	if err := runConvert(in, filepath.Join(dir, "x.png"), "--format", "png", "--icc", "cmyk"); err == nil {
 		t.Error("--icc cmyk was taken")

@@ -25,6 +25,9 @@ var tableProfiles = []struct {
 	{name: "lut8 XYZ", data: icctest.Lut8XYZ},
 	{name: "modular XYZ", data: icctest.ModularXYZ, pulled: true},
 	{name: "modular gray Lab", data: icctest.GrayLab, gray: true},
+	{name: "float XYZ", data: icctest.FloatXYZ, pulled: true},
+	{name: "float Lab", data: icctest.FloatLab},
+	{name: "float gray Lab", data: icctest.FloatGrayLab, gray: true},
 }
 
 // TestTablesAgreeWithTheMatrix: each profile of lookup tables takes device

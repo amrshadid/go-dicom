@@ -115,7 +115,8 @@ It prints `32 x 16 3 channels at 8 bits` and `lossless: true same samples: true`
 > [!NOTE]
 > Not decoded, and refused with an `*UnsupportedError`: an XYB image whose
 > ICC profile has no table into it (lookup tables of the device to the PCS
-> only, or of floating point only). Through the data set it, and floating
+> only, which no color management system converts into). Through the data
+> set it, and floating
 > point samples (which Pixel Data cannot hold), are
 > `dataset.ErrUndecodedSyntax`.
 >

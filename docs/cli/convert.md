@@ -123,6 +123,27 @@ public-domain fixed font that grows with the picture. A picture less than
 from the bottom of each corner up. The picture then carries the patient's
 identity, so `share` has no such option.
 
+### Through a presentation state
+
+```bash
+go-dicom convert ct.dcm ct.png --pstate ps.dcm --viewport 512,512
+```
+
+```
+Wrote ct.png
+```
+
+`--pstate` shows the image as the presentation state says (PS3.3 A.33):
+its lookup tables, mask subtraction, shutters, activated overlays,
+displayed area, rotation and flip, and graphic and text annotations.
+`--viewport` is the box the displayed area is shown in: SCALE TO FIT makes
+it as large as fits, MAGNIFY and TRUE SIZE are cut to it about the center.
+`--pixel-pitch` is the size of a screen pixel in millimeters, which TRUE
+SIZE needs; without it TRUE SIZE is shown as SCALE TO FIT, with a warning.
+`--frame` chooses among the frames the state is for. `--window`, `--voi`,
+`--overlays` and `--annotate` do not go with it, since the state says what
+those say. A Blending state, which needs two series registered, is refused.
+
 ### DICOM JSON, to read back later
 
 ```bash
@@ -236,7 +257,7 @@ written gzipped without `--compress`.
   through the image's ICC profile and embeds the target profile. Without it,
   an image's own ICC profile is embedded as it is and the samples are not
   converted. Profiles of colorants and tone curves and profiles of lookup
-  tables are applied; one of floating point tables only is refused.
+  tables, floating point ones included, are applied.
 - A file with no image (a structured report, say) cannot be written as PNG,
   JPEG or NIfTI: `Error: convert: the instance has no image to convert`.
   NIfTI also refuses color images at more than 8 bits per sample.

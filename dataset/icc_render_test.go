@@ -98,19 +98,22 @@ func TestRenderThroughTheImageProfile(t *testing.T) {
 	}
 }
 
-// TestRenderThroughAProfileOfTables: a profile of lookup tables (here of
-// CIELAB connection space, in lut16Type tags) is applied, and gives within
-// a few levels what the matrix profile of the device it describes gives.
+// TestRenderThroughAProfileOfTables: a profile of lookup tables (of
+// CIELAB connection space in lut16Type tags, and of floating point tables,
+// ICC.1 10.15) is applied, and gives within a few levels what the matrix
+// profile of the device it describes gives.
 func TestRenderThroughAProfileOfTables(t *testing.T) {
 	px := []byte{200, 40, 90, 30, 160, 220, 128, 128, 128}
-	tables := renderColors(t, rgbPicture(icctest.Lut16Lab(), px...), &dataset.RenderOptions{ColorSpace: dataset.RenderSRGB})
 	matrix := renderColors(t, rgbPicture(icctest.Matrix(), px...), &dataset.RenderOptions{ColorSpace: dataset.RenderSRGB})
-	for i := range matrix {
-		a, b := tables[i], matrix[i]
-		for _, d := range []int{int(a.R) - int(b.R), int(a.G) - int(b.G), int(a.B) - int(b.B)} {
-			if d < -3 || d > 3 {
-				t.Errorf("pixel %d through the tables is %v; through the matrix %v", i, a, b)
-				break
+	for _, profile := range [][]byte{icctest.Lut16Lab(), icctest.FloatLab()} {
+		tables := renderColors(t, rgbPicture(profile, px...), &dataset.RenderOptions{ColorSpace: dataset.RenderSRGB})
+		for i := range matrix {
+			a, b := tables[i], matrix[i]
+			for _, d := range []int{int(a.R) - int(b.R), int(a.G) - int(b.G), int(a.B) - int(b.B)} {
+				if d < -3 || d > 3 {
+					t.Errorf("pixel %d through the tables is %v; through the matrix %v", i, a, b)
+					break
+				}
 			}
 		}
 	}
@@ -174,15 +177,15 @@ func evenLength(b []byte) []byte {
 	return b
 }
 
-// TestRenderRefusesAProfileItCannotApply: a profile of floating point
-// lookup tables only (D2B0, ICC.1 10.14) is an
-// *ICCProfileError that is ErrUnsupportedICCProfile; a malformed one is an
+// TestRenderRefusesAProfileItCannotApply: a profile of the CMYK color space
+// on an RGB picture is an *ICCProfileError that is
+// ErrUnsupportedICCProfile; a malformed one is an
 // *ICCProfileError that is not; a gray profile on a color picture is
 // unsupported; and a color space not built in is an error. Without
 // ColorSpace none of them matters.
 func TestRenderRefusesAProfileItCannotApply(t *testing.T) {
 	good := icctest.Profile("RGB ", "tables")
-	lut := bytes.Replace(good, []byte("rXYZ"), []byte("D2B0"), 1)
+	cmyk := icctest.WithColorSpace(good, "CMYK")
 	broken := append([]byte(nil), good...)
 	binary.BigEndian.PutUint32(broken[128:], 0x7FFFFFFF)
 	cases := []struct {
@@ -190,7 +193,7 @@ func TestRenderRefusesAProfileItCannotApply(t *testing.T) {
 		profile     []byte
 		unsupported bool
 	}{
-		{"floating point lookup tables", lut, true},
+		{"CMYK profile", cmyk, true},
 		{"tag count", broken, false},
 		{"gray profile", icctest.Profile("GRAY", "g"), true},
 	}

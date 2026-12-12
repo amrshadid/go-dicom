@@ -52,6 +52,10 @@ var colorCases = []colorCase{
 	{name: "rgb_icc_lut8", iccData: icctest.Lut8XYZ},
 	{name: "rgb_icc_modular", iccData: icctest.ModularXYZ},
 	{name: "gray_icc_modular", gray: true, iccData: icctest.GrayLab},
+	// Profiles of floating point tables (multiProcessElementsType).
+	{name: "rgb_icc_float", iccData: icctest.FloatXYZ},
+	{name: "rgb_icc_float_lab", iccData: icctest.FloatLab},
+	{name: "gray_icc_float", gray: true, iccData: icctest.FloatGrayLab},
 }
 
 // colorSource writes a smooth 64 x 48 picture as a PPM or PGM.

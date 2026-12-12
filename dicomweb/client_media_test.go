@@ -210,11 +210,12 @@ func TestClientRetrievesRenderedFromServer(t *testing.T) {
 		t.Errorf("the study's thumbnail into 8x8: %v", err)
 	}
 
-	// A study rendered whole is what the server does not do: 501.
-	_, err = client.RetrieveRendered(ctx(t), "1.2.3.100", "", "", nil, RenderedOptions{})
-	var status *StatusError
-	if !errors.As(err, &status) || status.StatusCode != http.StatusNotImplemented {
-		t.Errorf("a study rendered: %v, want a 501 StatusError", err)
+	// A study rendered whole is every frame of its images (PS3.18
+	// 10.4.1.1.3).
+	if study, err := client.RetrieveRendered(ctx(t), "1.2.3.100", "", "", nil, RenderedOptions{}); err != nil {
+		t.Errorf("a study rendered: %v", err)
+	} else if len(study) < 2 {
+		t.Errorf("a study rendered: %d pictures", len(study))
 	}
 }
 

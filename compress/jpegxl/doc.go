@@ -68,8 +68,8 @@
 // # What is not
 //
 // An XYB image whose ICC profile has no way into it (lookup tables of the
-// device to the PCS only, or of floating point only) is refused with an
-// *UnsupportedError rather than decoded wrongly.
+// device to the PCS only, which no color management system converts into)
+// is refused with an *UnsupportedError rather than decoded wrongly.
 //
 // # Hostile input
 //
