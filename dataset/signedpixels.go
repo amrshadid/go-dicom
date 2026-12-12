@@ -1,6 +1,10 @@
 package dataset
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/render"
+)
 
 // Reading pixel samples as the data set says they are signed.
 //
@@ -57,51 +61,19 @@ func (ds *Dataset) PixelArrayInterpreted() (interface{}, error) {
 
 	switch samples := unsigned.(type) {
 	case [][][]uint8:
-		return mapSamples(samples, func(v uint8) int8 {
-			return int8(signExtendSample(uint64(v), bits))
+		return render.MapSamples(samples, func(v uint8) int8 {
+			return int8(render.SignExtendSample(uint64(v), bits))
 		}), nil
 	case [][][]uint16:
-		return mapSamples(samples, func(v uint16) int16 {
-			return int16(signExtendSample(uint64(v), bits))
+		return render.MapSamples(samples, func(v uint16) int16 {
+			return int16(render.SignExtendSample(uint64(v), bits))
 		}), nil
 	case [][][]uint32:
-		return mapSamples(samples, func(v uint32) int32 {
-			return int32(signExtendSample(uint64(v), bits))
+		return render.MapSamples(samples, func(v uint32) int32 {
+			return int32(render.SignExtendSample(uint64(v), bits))
 		}), nil
 	default:
 		return nil, fmt.Errorf("pixel data of %T cannot be read as signed samples; "+
 			"Bits Allocated is %d", unsigned, info.BitsAllocated)
 	}
-}
-
-// signExtendSample reads the low `bits` of value as a two's complement number.
-//
-// It is the same rule pixels.Accessor.signExtend applies, and the reason a Go
-// conversion will not do: the sign bit sits at Bits Stored, which may be well
-// below the width of the word the sample is stored in.
-func signExtendSample(value uint64, bits int) int64 {
-	if bits <= 0 || bits >= 64 {
-		return int64(value)
-	}
-	sign := uint64(1) << uint(bits-1)
-	value &= (uint64(1) << uint(bits)) - 1
-	if value&sign != 0 {
-		return int64(value) - int64(uint64(1)<<uint(bits))
-	}
-	return int64(value)
-}
-
-// mapSamples rebuilds a frames/rows/columns array with each sample converted.
-func mapSamples[In any, Out any](in [][][]In, convert func(In) Out) [][][]Out {
-	out := make([][][]Out, len(in))
-	for f, frame := range in {
-		out[f] = make([][]Out, len(frame))
-		for r, row := range frame {
-			out[f][r] = make([]Out, len(row))
-			for c, v := range row {
-				out[f][r][c] = convert(v)
-			}
-		}
-	}
-	return out
 }
