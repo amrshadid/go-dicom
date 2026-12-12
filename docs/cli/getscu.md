@@ -55,7 +55,10 @@ directory).
 go-dicom getscu -aec QRSCP -level SERIES -study 1.3.6.1.4.1.5962.1.2.4.20040826185059.5457 -series 1.3.6.1.4.1.5962.1.3.4.1.20040826185059.5457 -output retrieved pacs:11112
 ```
 
-At `SERIES` level give both `-study` and `-series`.
+At `SERIES` level give both `-study` and `-series`. A retrieve names the unique key
+of its level (PS3.4 C.4.2.2.1): `-study` at `STUDY`, `-series` at `SERIES`,
+`-instance` at `IMAGE`. Without it the command stops before connecting and
+says which flag is missing; a peer would refuse it with A900.
 
 ### Another model, or some frames
 

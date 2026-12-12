@@ -656,6 +656,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one, was answered 409 with an empty answer; it is now 400, bad syntax
   (PS3.18 Table 10.5.3-1), with the reason. A part refused for a bound of
   the server is still counted under 409 or 202 as before.
+- `getscu` and `movescu` at `STUDY`, `SERIES` or `IMAGE` level need
+  `-study`, `-series` or `-instance`, the unique key of the level (PS3.4
+  C.4.2.2.1), and stop before connecting without it; a peer, `qrscp` among
+  them, refuses such a retrieval with A900.
 - **A retrieval from `dcmstore` names what it retrieves.** A C-MOVE or
   C-GET whose identifier gives no value for the unique key of its level
   (only `QueryRetrieveLevel=STUDY`, an empty Study Instance UID, or a

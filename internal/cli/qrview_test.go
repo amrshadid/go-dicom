@@ -95,7 +95,7 @@ func TestQueryRetrieveViewFlags(t *testing.T) {
 	if err == nil || !strings.Contains(out, "did not agree") {
 		t.Errorf("findscu -view on a peer that does not agree: %v\n%s", err, out)
 	}
-	out, err = run("getscu", "-aec", "ARCHIVE", "-timeout", "20", "-view", "sideways", addr)
+	out, err = run("getscu", "-aec", "ARCHIVE", "-timeout", "20", "-view", "sideways", "-study", qrViewBase+".2", addr)
 	if err == nil || !strings.Contains(out, "classic or enhanced") {
 		t.Errorf("getscu -view sideways: %v\n%s", err, out)
 	}
@@ -140,5 +140,24 @@ func TestMovescuNamesTheView(t *testing.T) {
 	}
 	if got := strings.TrimRight(asked.TextOrEmpty(tag.New(0x0008, 0x0053)), "\x00 "); got != "CLASSIC" {
 		t.Errorf("Query/Retrieve View is %q", got)
+	}
+}
+
+// TestARetrieveNamesItsLevel: getscu and movescu at a level whose unique key
+// was not given say which flag names it, before any association, where a
+// peer answered A900 (PS3.4 C.4.2.2.1).
+func TestARetrieveNamesItsLevel(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"getscu", "-level", "STUDY", "127.0.0.1:1"}, "-study"},
+		{[]string{"getscu", "-level", "SERIES", "-study", "1.2", "127.0.0.1:1"}, "-series"},
+		{[]string{"movescu", "-level", "STUDY", "-dest", "X", "127.0.0.1:1"}, "-study"},
+	} {
+		out, err := exec.Command(buildCLI(t), c.args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), c.want+" names") {
+			t.Errorf("%v: %v\n%s", c.args, err, out)
+		}
 	}
 }
