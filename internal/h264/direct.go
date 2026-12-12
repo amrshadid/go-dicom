@@ -8,6 +8,10 @@ type directMB struct {
 	spatial bool
 	col     refEntry
 	colFD   *frameData
+	// colMbs and colSlices are the macroblocks and slices of the colocated
+	// frame, of the current color plane.
+	colMbs    []mbInfo
+	colSlices []sliceParams
 	// usable is set when the colocated picture's motion can be read: its
 	// motion was read, and it is there.
 	usable bool
@@ -38,8 +42,12 @@ func (dm *directMB) begin(s *sliceDecoder) error {
 	dm.colFD = fdata(dm.col.pic)
 	fd := dm.colFD
 	p := s.p
+	// The colocated macroblocks of a color plane are those of the same
+	// plane of the colocated frame (7.4.3).
+	mbs, slices := fd.planeOf(p.cp)
+	dm.colMbs, dm.colSlices = *mbs, *slices
 	dm.usable = fd.motion && !fd.nonExisting && fd.serial == dm.col.serial &&
-		len(fd.mbs) == p.w*p.sps.FrameHeightInMbs
+		len(dm.colMbs) == p.w*p.sps.FrameHeightInMbs
 	cur := p.poc
 	top, bot := fd.poc[0]-cur, fd.poc[1]-cur
 	dm.colParity = boolInt(max(top, -top) >= max(bot, -bot))
@@ -54,15 +62,15 @@ func (dm *directMB) begin(s *sliceDecoder) error {
 // its row in its field plus its parity, as an MBAFF pair has them; and
 // whether it is a field macroblock.
 func (dm *directMB) colAt(w, x, r int) (*mbInfo, bool) {
-	fd := dm.colFD
+	fd, mbs := dm.colFD, dm.colMbs
 	switch {
 	case fd.fieldCoded:
-		return &fd.mbs[r&1*len(fd.mbs)/2+r>>1*w+x], true
+		return &mbs[r&1*len(mbs)/2+r>>1*w+x], true
 	case fd.mbaff:
-		m := &fd.mbs[2*(r>>1*w+x)+r&1]
+		m := &mbs[2*(r>>1*w+x)+r&1]
 		return m, m.field
 	}
-	return &fd.mbs[r*w+x], false
+	return &mbs[r*w+x], false
 }
 
 // colocated is the motion of the colocated 4x4 block of 4x4 block b4 of
@@ -261,12 +269,12 @@ func (s *sliceDecoder) temporalDirect(addr int, m *mbInfo, mask uint8) {
 // and a frame macroblock the frame of a field refPicCol. The picture is not
 // exact when there is none.
 func (s *sliceDecoder) mapColToList0(addr int, cm *mbInfo, colPar, ref, x int) int {
-	fd := s.direct.colFD
-	if cm.slice < 1 || int(cm.slice) > len(fd.slices) {
+	slices := s.direct.colSlices
+	if cm.slice < 1 || int(cm.slice) > len(slices) {
 		s.p.exact = false
 		return 0
 	}
-	lists := fd.slices[cm.slice-1].lists[x]
+	lists := slices[cm.slice-1].lists[x]
 	i := ref
 	if colPar >= 0 {
 		i = ref >> 1

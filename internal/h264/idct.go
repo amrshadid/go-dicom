@@ -12,6 +12,53 @@ func clip(v, hi int32) uint16 {
 	return uint16(v)
 }
 
+// The directions of the residual DPCM of transform bypass (8.5.15).
+const (
+	dpcmNone = iota
+	dpcmVertical
+	dpcmHorizontal
+)
+
+// dpcmOf is the DPCM of a block predicted with Intra4x4PredMode,
+// Intra8x8PredMode or Intra16x16PredMode mode: vertical for 0, horizontal
+// for 1.
+func dpcmOf(mode int) int {
+	switch mode {
+	case 0:
+		return dpcmVertical
+	case 1:
+		return dpcmHorizontal
+	}
+	return dpcmNone
+}
+
+// bypassAdd adds the w by h residual r of a block in transform bypass
+// (8.5.12.1 and the like: the levels as they are), rows w apart, to the
+// prediction at dst[off:], rows pitch apart, clipped to 0..hi; with dpcm
+// the residual is first summed down the columns or along the rows
+// (8.5.15). r is cleared.
+func bypassAdd(dst []uint16, off, pitch int, r []int32, w, h, dpcm int, hi int32) {
+	switch dpcm {
+	case dpcmVertical:
+		for i := w; i < w*h; i++ {
+			r[i] += r[i-w]
+		}
+	case dpcmHorizontal:
+		for y := 0; y < h; y++ {
+			for x := 1; x < w; x++ {
+				r[y*w+x] += r[y*w+x-1]
+			}
+		}
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := off + y*pitch + x
+			dst[i] = clip(int32(dst[i])+r[y*w+x], hi)
+		}
+	}
+	clear(r[:w*h])
+}
+
 // idct4Add transforms the scaled 4x4 block d (H.264 8.5.12.2) and adds it
 // to the prediction at dst[off:], rows pitch apart (8.5.14), clipped to
 // 0..hi. d is cleared.

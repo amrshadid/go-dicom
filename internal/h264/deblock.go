@@ -74,26 +74,30 @@ func filterLine(plane []uint16, q, d int, bS int, alpha, beta, tc0, hi int32, ch
 	}
 }
 
-// mbQP returns the QPY of macroblock n as the filter sees it, 0 for I_PCM,
-// and its QPC for Cb and Cr.
+// mbQP returns the QPY of macroblock n as the filter sees it, 0 for I_PCM
+// and for a lossless macroblock (qpprime_y_zero_transform_bypass_flag and
+// QP'Y 0, 8.7.2.2), and its QPC for Cb and Cr.
 func (p *picture) mbQP(n int, sp *sliceParams) (y, cb, cr int) {
 	m := &p.mbs[n]
-	if m.kind != mbPCM {
+	if m.kind != mbPCM && (!p.sps.TransformBypass || int(m.qp)+p.qpOffY != 0) {
 		y = int(m.qp)
 	}
 	return y, chromaQP(y, sp.cbOffset, p.qpOffC), chromaQP(y, sp.crOffset, p.qpOffC)
 }
 
-// filterEdge filters n lines of an edge of a plane: q0 of line k is at
-// plane[q + k*along], p0 at q - across. The thresholds of Tables 8-16 and
-// 8-17 scale with the bit depth (8-460, 8-461, 8-469).
-func (p *picture) filterEdge(plane []uint16, q, across, along, n, bS, qp int, sp *sliceParams, chroma bool) {
+// filterEdge filters n lines of an edge of the plane of component comp: q0
+// of line k is at plane[q + k*along], p0 at q - across. The thresholds of
+// Tables 8-16 and 8-17 scale with the bit depth (8-460, 8-461, 8-469).
+// Chroma is filtered as chroma but in 4:4:4, where it is filtered as luma
+// (chromaStyleFilteringFlag, 8.7.2.3).
+func (p *picture) filterEdge(plane []uint16, q, across, along, n, bS, qp int, sp *sliceParams, comp int) {
 	ia := min(max(qp+sp.alphaOffset, 0), 51)
 	ib := min(max(qp+sp.betaOffset, 0), 51)
 	bd, hi := p.bdY, p.maxY
-	if chroma {
+	if comp > 0 {
 		bd, hi = p.bdC, p.maxC
 	}
+	chroma := comp > 0 && p.comps == 1
 	alpha, beta := int32(alphaTable[ia])<<(bd-8), int32(betaTable[ib])<<(bd-8)
 	var tc0 int32
 	if bS < 4 {
@@ -147,8 +151,12 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 		if bS[k] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
-		py, _, _ := p.mbQP(n, sp)
-		p.filterEdge(p.y, off+k*pitch, 1, pitch, 1, bS[k], (py+qy+1)>>1, sp, false)
+		py, pcb, pcr := p.mbQP(n, sp)
+		p.filterEdge(p.y, off+k*pitch, 1, pitch, 1, bS[k], (py+qy+1)>>1, sp, 0)
+		if p.comps == 3 {
+			p.filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[k], (pcb+qcb+1)>>1, sp, 1)
+			p.filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[k], (pcr+qcr+1)>>1, sp, 2)
+		}
 	}
 	if !p.chroma {
 		return
@@ -172,8 +180,8 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 			continue
 		}
 		_, pcb, pcr := p.mbQP(n, sp)
-		p.filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[l], (pcb+qcb+1)>>1, sp, true)
-		p.filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[l], (pcr+qcr+1)>>1, sp, true)
+		p.filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[l], (pcb+qcb+1)>>1, sp, 1)
+		p.filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[l], (pcr+qcr+1)>>1, sp, 2)
 	}
 }
 
@@ -203,8 +211,13 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 			continue
 		}
 		for k := 0; k < 4; k++ {
-			if bS[e/4-1][k] > 0 {
-				p.filterEdge(p.y, off+e*across+4*k*along, across, along, 4, bS[e/4-1][k], qy, sp, false)
+			if b := bS[e/4-1][k]; b > 0 {
+				at := off + e*across + 4*k*along
+				p.filterEdge(p.y, at, across, along, 4, b, qy, sp, 0)
+				if p.comps == 3 {
+					p.filterEdge(p.cb, at, across, along, 4, b, qcb, sp, 1)
+					p.filterEdge(p.cr, at, across, along, 4, b, qcr, sp, 2)
+				}
 			}
 		}
 	}
@@ -237,8 +250,8 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 		for k := 0; k < 4; k++ {
 			if b := bS[le][k]; b > 0 {
 				at := off + 4*(e+1)*across + lines*k*along
-				p.filterEdge(p.cb, at, across, along, lines, b, qcb, sp, true)
-				p.filterEdge(p.cr, at, across, along, lines, b, qcr, sp, true)
+				p.filterEdge(p.cb, at, across, along, lines, b, qcb, sp, 1)
+				p.filterEdge(p.cr, at, across, along, lines, b, qcr, sp, 2)
 			}
 		}
 	}
@@ -406,10 +419,15 @@ func (p *picture) deblockTop(addr int, m *mbInfo, sp *sliceParams) {
 			if b == 0 {
 				continue
 			}
-			p.filterEdge(p.y, off+ps.parity*lineY+4*k, ps.step*lineY, 1, 4, b, (py+qy+1)>>1, sp, false)
+			p.filterEdge(p.y, off+ps.parity*lineY+4*k, ps.step*lineY, 1, 4, b, (py+qy+1)>>1, sp, 0)
+			if p.comps == 3 {
+				at := off + ps.parity*lineY + 4*k
+				p.filterEdge(p.cb, at, ps.step*lineY, 1, 4, b, (pcb+qcb+1)>>1, sp, 1)
+				p.filterEdge(p.cr, at, ps.step*lineY, 1, 4, b, (pcr+qcr+1)>>1, sp, 2)
+			}
 			if p.chroma {
-				p.filterEdge(p.cb, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcb+qcb+1)>>1, sp, true)
-				p.filterEdge(p.cr, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcr+qcr+1)>>1, sp, true)
+				p.filterEdge(p.cb, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcb+qcb+1)>>1, sp, 1)
+				p.filterEdge(p.cr, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcr+qcr+1)>>1, sp, 2)
 			}
 		}
 	}

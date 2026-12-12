@@ -14,7 +14,8 @@ import (
 // interSeeds are the streams in testdata that the inter fuzz targets start
 // from: P and B slices of every partition size, CAVLC and CABAC.
 var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264",
-	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264"}
+	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264", "inter-high444.264", "inter-lossless.264",
+	"inter-separate.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.
@@ -290,7 +291,7 @@ func FuzzSP(f *testing.F) {
 		pic.Data = &frameData{mbs: make([]mbInfo, 1)}
 		h := &video.AVCSlice{SPS: sps, PPS: &video.AVCPPS{ChromaQPIndexOffset: int(int8(seed)) % 13,
 			SecondChromaQPIndexOffset: int(int8(seed>>8)) % 13}}
-		p := newPicture(pic, h, 0)
+		p := newPicture(pic, h, 0, 0)
 		v := uint64(seed)
 		for _, plane := range [][]uint16{p.y, p.cb, p.cr} {
 			for i := range plane {

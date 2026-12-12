@@ -2,7 +2,8 @@ package h264
 
 import "errors"
 
-// Values of ctxBlockCat (H.264 Table 9-42).
+// Values of ctxBlockCat (H.264 Table 9-42). The Cb and Cr blocks of 4:4:4
+// are coded like luma's, in categories 6 to 13.
 const (
 	catLumaDC  = iota // Intra16x16DCLevel
 	catLumaAC         // Intra16x16ACLevel
@@ -10,13 +11,39 @@ const (
 	catChromaDC
 	catChromaAC
 	catLuma8x8 // LumaLevel8x8
+	catCbDC
+	catCbAC
+	catCb4x4
+	catCb8x8
+	catCrDC
+	catCrAC
+	catCr4x4
+	catCr8x8
 )
 
-// The context offsets of each ctxBlockCat (Table 9-40).
+// compCats are the ctxBlockCat of the DC, AC, 4x4 and 8x8 blocks of each
+// component coded like luma.
+var compCats = [3][4]int{
+	{catLumaDC, catLumaAC, catLuma4x4, catLuma8x8},
+	{catCbDC, catCbAC, catCb4x4, catCb8x8},
+	{catCrDC, catCrAC, catCr4x4, catCr8x8},
+}
+
+// lumaCat is the luma ctxBlockCat a category is coded like.
+var lumaCat = [14]int{0, 1, 2, 3, 4, 5, 0, 1, 2, 5, 0, 1, 2, 5}
+
+// catComp is the component of a block of a category coded like luma.
+var catComp = [14]int{0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2}
+
+// The first ctxIdx of coded_block_flag, significant_coeff_flag (frame and
+// field coded), last_significant_coeff_flag (frame and field) and
+// coeff_abs_level_minus1 of each ctxBlockCat: ctxIdxOffset (Table 9-34)
+// plus ctxBlockCatOffset (Table 9-40).
 var (
-	cbfCatOffset = [5]int{0, 4, 8, 12, 16}
-	sigCatOffset = [5]int{0, 15, 29, 44, 47}
-	absCatOffset = [5]int{0, 10, 20, 30, 39}
+	cbfCtx      = [14]int{85, 89, 93, 97, 101, 1012, 460, 464, 468, 1016, 472, 476, 480, 1020}
+	sigCtx      = [2][14]int{{105, 120, 134, 149, 152, 402, 484, 499, 513, 660, 528, 543, 557, 718}, {277, 292, 306, 321, 324, 436, 776, 791, 805, 675, 820, 835, 849, 733}}
+	lastCtx     = [2][14]int{{166, 181, 195, 210, 213, 417, 572, 587, 601, 690, 616, 631, 645, 748}, {338, 353, 367, 382, 385, 451, 864, 879, 893, 699, 908, 923, 937, 757}}
+	absLevelCtx = [14]int{227, 237, 247, 257, 266, 426, 952, 962, 972, 708, 982, 992, 1002, 766}
 )
 
 // pos8Frame and pos8Field place coefficient k of the 4x4 part i of a
@@ -42,61 +69,12 @@ var (
 // coefficient arrays of s.
 func (s *sliceDecoder) residual(addr int, m *mbInfo) error {
 	s.coded, s.dcCoded = [3]uint32{}, 0
-	cbpL, cbpC := m.cbp&15, m.cbp>>4
-	if m.kind == mbI16x16 {
-		n, err := s.block(addr, m, catLumaDC, 0, s.dc[0][:], s.scan4[:], 16)
-		if err != nil {
+	for c := 0; c < s.p.comps; c++ {
+		if err := s.residualLuma(addr, m, c); err != nil {
 			return err
 		}
-		if n > 0 {
-			m.cbf |= 1 << cbfDC
-		}
 	}
-	for b8 := 0; b8 < 4; b8++ {
-		if cbpL>>b8&1 == 0 {
-			continue
-		}
-		if m.t8x8 {
-			s.coded[0] |= 1 << b8
-			if s.isCAB {
-				n, err := s.cabacBlock(catLuma8x8, 0, s.coef8[0][b8][:], s.scan8[:], 64)
-				if err != nil {
-					return err
-				}
-				m.cbf |= 15 << (4 * b8) // coded_block_flag of an 8x8 block is 1 (7.4.5.3.3)
-				for i := 0; i < 4; i++ {
-					m.nz[4*b8+i] = uint8(n)
-				}
-				continue
-			}
-			pos := &pos8Frame
-			if s.field {
-				pos = &pos8Field
-			}
-			for i := 0; i < 4; i++ {
-				if _, err := s.block(addr, m, catLuma4x4, 4*b8+i, s.coef8[0][b8][:], pos[i][:], 16); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		for i := 0; i < 4; i++ {
-			blk := 4*b8 + i
-			var n int
-			var err error
-			if m.kind == mbI16x16 {
-				n, err = s.block(addr, m, catLumaAC, blk, s.coef[0][blk][:], s.scan4[1:], 15)
-			} else {
-				n, err = s.block(addr, m, catLuma4x4, blk, s.coef[0][blk][:], s.scan4[:], 16)
-			}
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				s.coded[0] |= 1 << (4 + blk)
-			}
-		}
-	}
+	cbpC := m.cbp >> 4
 	if !s.p.chroma || cbpC == 0 {
 		return nil
 	}
@@ -131,9 +109,85 @@ func (s *sliceDecoder) residual(addr int, m *mbInfo) error {
 	return nil
 }
 
-// block reads one residual block of ctxBlockCat cat: idx is its
-// luma4x4BlkIdx, the component of a chroma DC block (1 or 2), or 16 *
-// component + chroma4x4BlkIdx of a chroma AC block. Coefficient k goes to out[pos[k]].
+// residualLuma reads residual_luma() (7.3.5.3) of component c: luma, or Cb
+// or Cr of 4:4:4.
+func (s *sliceDecoder) residualLuma(addr int, m *mbInfo, c int) error {
+	cats := &compCats[c]
+	cbpL := m.cbp & 15
+	if m.kind == mbI16x16 {
+		n, err := s.block(addr, m, cats[0], 16*c, s.dc[c][:], s.scan4[:], 16)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			m.cbf |= 1 << (cbfDC + c)
+			s.dcCoded |= 1 << c
+		}
+	}
+	for b8 := 0; b8 < 4; b8++ {
+		if cbpL>>b8&1 == 0 {
+			continue
+		}
+		if m.t8x8 {
+			s.coded[c] |= 1 << b8
+			if s.isCAB {
+				// An 8x8 block has a coded_block_flag in 4:4:4 alone;
+				// elsewhere it is 1 (7.4.5.3.3).
+				inc := 0
+				if s.p.comps == 3 {
+					for dir := 0; dir < 2; dir++ {
+						if s.cbfCond(addr, cats[3], 16*c+4*b8, dir) {
+							inc += 1 << dir
+						}
+					}
+				}
+				n, err := s.cabacBlock(cats[3], inc, s.coef8[c][b8][:], s.scan8[:], 64)
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					m.cbf |= 15 << (16*c + 4*b8)
+				}
+				for i := 0; i < 4; i++ {
+					m.nz[16*c+4*b8+i] = uint8(n)
+				}
+				continue
+			}
+			pos := &pos8Frame
+			if s.field {
+				pos = &pos8Field
+			}
+			for i := 0; i < 4; i++ {
+				if _, err := s.block(addr, m, cats[2], 16*c+4*b8+i, s.coef8[c][b8][:], pos[i][:], 16); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		for i := 0; i < 4; i++ {
+			blk := 4*b8 + i
+			var n int
+			var err error
+			if m.kind == mbI16x16 {
+				n, err = s.block(addr, m, cats[1], 16*c+blk, s.coef[c][blk][:], s.scan4[1:], 15)
+			} else {
+				n, err = s.block(addr, m, cats[2], 16*c+blk, s.coef[c][blk][:], s.scan4[:], 16)
+			}
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				s.coded[c] |= 1 << (4 + blk)
+			}
+		}
+	}
+	return nil
+}
+
+// block reads one residual block of ctxBlockCat cat: idx is 16 * component
+// + its luma4x4BlkIdx (of component 0, Cb or Cr coded like luma, the DC
+// block's that of block 0), the component of a chroma DC block (1 or 2),
+// or 16 * component + chroma4x4BlkIdx of a chroma AC block. Coefficient k goes to out[pos[k]].
 // It records the block's TotalCoeff and coded_block_flag in m.
 func (s *sliceDecoder) block(addr int, m *mbInfo, cat, idx int, out []int32, pos []uint8, maxNum int) (int, error) {
 	if s.isCAB {
@@ -185,7 +239,7 @@ func (s *sliceDecoder) block(addr int, m *mbInfo, cat, idx int, out []int32, pos
 
 // record keeps TotalCoeff n of a block, and its coded_block_flag.
 func (s *sliceDecoder) record(m *mbInfo, cat, idx, n int) {
-	switch cat {
+	switch lumaCat[cat] {
 	case catLumaAC, catLuma4x4, catChromaAC:
 		m.nz[idx] = uint8(n)
 		if n > 0 {
@@ -210,8 +264,9 @@ func (s *sliceDecoder) neighborBlock(addr, cat, idx, dir int) (n, k int, ok bool
 		n, xW, yW, ok := s.neighbor(addr, b&1*4, b>>1*4, dir, 8)
 		return n, 16*c + yW>>2<<1 | xW>>2, ok
 	}
-	n, xW, yW, ok := s.neighbor(addr, blkX[idx], blkY[idx], dir, 16)
-	return n, blkIdx(xW, yW), ok
+	c, b := idx>>4, idx&15
+	n, xW, yW, ok := s.neighbor(addr, blkX[b], blkY[b], dir, 16)
+	return n, 16*c + blkIdx(xW, yW), ok
 }
 
 // cbfCond is condTermFlagN of coded_block_flag (9.3.3.1.1.9) for block
@@ -222,13 +277,28 @@ func (s *sliceDecoder) neighborBlock(addr, cat, idx, dir int) (n, k int, ok bool
 func (s *sliceDecoder) cbfCond(addr, cat, idx, dir int) bool {
 	var n, bit int
 	var ok bool
-	switch cat {
+	switch lumaCat[cat] {
 	case catLumaDC:
 		n, _, _, ok = s.neighbor(addr, 0, 0, dir, 16)
-		bit = cbfDC
+		bit = cbfDC + catComp[cat]
 	case catChromaDC:
 		n, _, _, ok = s.neighbor(addr, 0, 0, dir, 16)
 		bit = cbfDC + idx
+	case catLuma8x8:
+		// The 8x8 block beside counts only when it is coded as one:
+		// in a macroblock with the 8x8 transform and its
+		// coded_block_pattern bit set (9.3.3.1.1.9).
+		n, bit, ok = s.neighborBlock(addr, cat, idx, dir)
+		if !ok {
+			return s.intra
+		}
+		nm := &s.p.mbs[n]
+		if nm.kind == mbPCM {
+			return true
+		}
+		if !nm.t8x8 || nm.skip || nm.cbp>>(bit&15>>2)&1 == 0 {
+			return false
+		}
 	default:
 		n, bit, ok = s.neighborBlock(addr, cat, idx, dir)
 	}
@@ -241,27 +311,22 @@ func (s *sliceDecoder) cbfCond(addr, cat, idx, dir int) bool {
 var errLevel = errors.New("h264: coeff_abs_level_minus1 out of range")
 
 // cabacBlock reads residual_block_cabac() (7.3.5.3.3) of ctxBlockCat cat
-// with ctxIdxInc inc for coded_block_flag; an 8x8 block of 4:2:0 has none.
+// with ctxIdxInc inc for coded_block_flag; an 8x8 block has none but in
+// 4:4:4.
 func (s *sliceDecoder) cabacBlock(cat, inc int, out []int32, pos []uint8, maxNum int) (int, error) {
 	c := &s.c
-	if cat != catLuma8x8 && c.decision(85+cbfCatOffset[cat]+inc) == 0 {
+	kind := lumaCat[cat]
+	if (kind != catLuma8x8 || s.p.comps == 3) && c.decision(cbfCtx[cat]+inc) == 0 {
 		return 0, nil
 	}
 	fld := boolInt(s.field)
-	var sigBase, lastBase, absBase int
-	if cat == catLuma8x8 {
-		sigBase, lastBase, absBase = 402+34*fld, 417+34*fld, 426
-	} else {
-		sigBase = 105 + 172*fld + sigCatOffset[cat]
-		lastBase = 166 + 172*fld + sigCatOffset[cat]
-		absBase = 227 + absCatOffset[cat]
-	}
+	sigBase, lastBase, absBase := sigCtx[fld][cat], lastCtx[fld][cat], absLevelCtx[cat]
 	var idx [64]uint8
 	n := 0
 	last := false
 	for i := 0; i < maxNum-1; i++ {
 		si, li := i, i
-		switch cat {
+		switch kind {
 		case catChromaDC:
 			// Min(numDecodAbsLevel / NumC8x8, 2) (9.3.3.1.3).
 			si = min(i/(s.p.cblk/4), 2)
@@ -284,7 +349,7 @@ func (s *sliceDecoder) cabacBlock(cat, inc int, out []int32, pos []uint8, maxNum
 	}
 	gt1, eq1 := 0, 0
 	gtMax := 4
-	if cat == catChromaDC {
+	if kind == catChromaDC {
 		gtMax = 3
 	}
 	for j := n - 1; j >= 0; j-- {

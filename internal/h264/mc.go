@@ -11,7 +11,7 @@ import (
 // reference samples the interpolation reads.
 type predBuf struct {
 	y   [2][256]uint16    // luma, rows 16 apart
-	c   [2][2][128]uint16 // Cb and Cr, rows 8 apart
+	c   [2][2][256]uint16 // Cb and Cr, rows 8 apart, or 16 in 4:4:4
 	ref [21 * 21]uint16   // a block and the samples its filter reaches
 	h   [21 * 16]int32    // the horizontal half-sample sums of every row
 }
@@ -104,7 +104,7 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 			continue
 		}
 		mv := m.mv[x][b4]
-		ly := fieldPlane(&e.pic.Y, e.parity)
+		ly := fieldPlane(refPlane(e.pic, p.cp), e.parity)
 		pb.lumaBlock(pb.y[x][:], 16, &ly, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv, p.maxY)
 		if p.chroma {
 			cx, cy, ch := (mbx+pt.x)/2, (mby+pt.y)/2, pt.h/2
@@ -125,6 +125,13 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 			pb.chromaBlock(pb.c[x][0][:], 8, &cb, cx, cy, pt.w/2, ch, int(mv.X), cmy)
 			pb.chromaBlock(pb.c[x][1][:], 8, &cr, cx, cy, pt.w/2, ch, int(mv.X), cmy)
 		}
+		if p.comps == 3 {
+			// 4:4:4 chroma is interpolated as luma is, with the luma
+			// vector (8.4.2.2).
+			cb, cr := fieldPlane(&e.pic.Cb, e.parity), fieldPlane(&e.pic.Cr, e.parity)
+			pb.lumaBlock(pb.c[x][0][:], 16, &cb, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv, p.maxC)
+			pb.lumaBlock(pb.c[x][1][:], 16, &cr, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv, p.maxC)
+		}
 	}
 	w := s.weightsOf(addr, refs, entries, use)
 	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma, p.maxY)
@@ -134,6 +141,11 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 		at := coff + cy*cpitch + pt.x/2
 		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, ch, use, w.chroma[0], p.maxC)
 		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, ch, use, w.chroma[1], p.maxC)
+	}
+	if p.comps == 3 {
+		at := off + pt.y*pitch + pt.x
+		weigh(p.cb, at, pitch, pb.c[0][0][:], pb.c[1][0][:], 16, pt.w, pt.h, use, w.chroma[0], p.maxC)
+		weigh(p.cr, at, pitch, pb.c[0][1][:], pb.c[1][1][:], 16, pt.w, pt.h, use, w.chroma[1], p.maxC)
 	}
 }
 
@@ -424,25 +436,40 @@ func (pb *predBuf) chromaBlock(dst []uint16, stride int, ref *refpic.Plane[uint1
 }
 
 // interResidual adds the residual of inter macroblock m to its prediction
-// (8.5), with the inter scaling lists.
+// (8.5), with the inter scaling lists: of luma, and of Cb and Cr, coded
+// like luma in 4:4:4 or as chroma otherwise.
 func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 	p := s.p
-	qp := int(m.qp) + p.qpOffY // QP'Y (7-38)
 	off, pitch := p.lumaPos(addr)
-	if m.t8x8 {
-		ls := &s.sc.l8[1][qp%6]
-		for b8 := 0; b8 < 4; b8++ {
-			if s.coded[0]>>b8&1 == 1 {
-				scale8(&s.coef8[0][b8], ls, qp)
-				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[0][b8], p.maxY)
+	byp := s.bypass(m)
+	for c := 0; c < p.comps; c++ {
+		qp := s.compQP(m, c)
+		y, hi := p.plane(c)
+		if m.t8x8 {
+			ls := &s.sc.l8[2*c+1][qp%6]
+			for b8 := 0; b8 < 4; b8++ {
+				o := off + b8>>1*8*pitch + b8&1*8
+				switch {
+				case s.coded[c]>>b8&1 == 0:
+				case byp:
+					bypassAdd(y, o, pitch, s.coef8[c][b8][:], 8, 8, dpcmNone, hi)
+				default:
+					scale8(&s.coef8[c][b8], ls, qp)
+					idct8Add(y, o, pitch, &s.coef8[c][b8], hi)
+				}
 			}
+			continue
 		}
-	} else {
-		ls := &s.sc.l4[3][qp%6]
+		ls := &s.sc.l4[3+c][qp%6]
 		for blk := 0; blk < 16; blk++ {
-			if s.coded[0]>>(4+blk)&1 == 1 {
-				scale4(&s.coef[0][blk], ls, qp, false)
-				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[0][blk], p.maxY)
+			o := off + blkY[blk]*pitch + blkX[blk]
+			switch {
+			case s.coded[c]>>(4+blk)&1 == 0:
+			case byp:
+				bypassAdd(y, o, pitch, s.coef[c][blk][:], 4, 4, dpcmNone, hi)
+			default:
+				scale4(&s.coef[c][blk], ls, qp, false)
+				idct4Add(y, o, pitch, &s.coef[c][blk], hi)
 			}
 		}
 	}
@@ -456,15 +483,36 @@ func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 // intra, 4 for inter.
 func (s *sliceDecoder) chromaResidual(addr int, m *mbInfo, list int) {
 	p := s.p
-	qp := int(m.qp)
 	coff, cpitch := p.chromaPos(addr)
-	for c := 0; c < 2; c++ {
-		plane := p.cb
-		offset := s.h.PPS.ChromaQPIndexOffset
-		if c == 1 {
-			plane, offset = p.cr, s.h.PPS.SecondChromaQPIndexOffset
+	if s.bypass(m) {
+		// The DC levels are those of each block as they are (8.5.11.1),
+		// and intra chroma predicted horizontally or vertically has the
+		// DPCM of 8.5.15 over the whole macroblock.
+		dpcm := dpcmNone
+		if list == 1 && m.chromaPred == 1 {
+			dpcm = dpcmHorizontal
+		} else if list == 1 && m.chromaPred == 2 {
+			dpcm = dpcmVertical
 		}
-		qpc := chromaQP(qp, offset, p.qpOffC) + p.qpOffC // QP'C (8-314)
+		for c := 1; c < 3; c++ {
+			plane, _ := p.plane(c)
+			var r [8 * 16]int32
+			for b := 0; b < p.cblk; b++ {
+				d := &s.coef[c][b]
+				d[0] = s.dc[c][b]
+				for i, v := range d {
+					r[(b>>1*4+i>>2)*8+b&1*4+i&3] = v
+				}
+				*d = [16]int32{}
+			}
+			s.dc[c] = [16]int32{}
+			bypassAdd(plane, coff, cpitch, r[:], 8, p.mbHC, dpcm, p.maxC)
+		}
+		return
+	}
+	for c := 0; c < 2; c++ {
+		plane, _ := p.plane(1 + c)
+		qpc := s.compQP(m, 1+c)
 		ls := &s.sc.l4[list+c][qpc%6]
 		if s.dcCoded>>(1+c)&1 == 1 {
 			if p.cblk == 8 {

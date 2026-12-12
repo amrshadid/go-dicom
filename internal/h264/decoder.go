@@ -1,7 +1,8 @@
 // Package h264 decodes ITU-T H.264 (ISO/IEC 14496-10) video: the
 // profiles PS3.5 8.2.7 to 8.2.11 name (High, Stereo High, and the Main and
-// constrained Baseline streams those decoders read too), and the High 10
-// and High 4:2:2 profiles, in 4:2:0, 4:2:2 or monochrome at 8 to 14 bits.
+// constrained Baseline streams those decoders read too), and the High 10,
+// High 4:2:2 and High 4:4:4 profiles, Intra ones included, in every chroma
+// format at 8 to 14 bits.
 //
 // It decodes I, P and B slices in CAVLC and CABAC: every macroblock type,
 // motion vector prediction, spatial and temporal direct prediction,
@@ -9,12 +10,12 @@
 // long-term references and memory management control operations, scaling
 // matrices, frame and field pictures and macroblock-adaptive frame/field
 // (MBAFF) frames, the deblocking filter and frame cropping. Slice groups
-// (FMO) are decoded too.
+// (FMO) are decoded too, and 4:4:4 coded as separate color planes, each
+// plane a monochrome picture of its own (7.4.2.1.1, 7.4.3).
 //
 // Streams this package does not decode are refused from their headers
-// with ErrUnsupported: 4:4:4,
-// separate color planes, lossless transform bypass, data partitioning, SI
-// slices and SP slices for switching. SP slices otherwise decode (8.6.1).
+// with ErrUnsupported: data partitioning, SI slices and SP slices for
+// switching. SP slices otherwise decode (8.6.1).
 // Samples deeper than 8 bits come out as they are, in 16 bits.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
@@ -53,7 +54,7 @@ type Frame struct {
 	// Width and Height are the frame's size after cropping.
 	Width, Height int
 	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0,
-	// 2 for 4:2:2.
+	// 2 for 4:2:2, 3 for 4:4:4.
 	ChromaFormat int
 	// BitDepth and BitDepthChroma are the bit depths of the samples.
 	BitDepth, BitDepthChroma int
@@ -123,13 +124,6 @@ func supported(sps *video.AVCSPS, maxSamples int) error {
 		return fmt.Errorf("%w: profile_idc %d", ErrUnsupported, sps.ProfileIDC)
 	}
 	switch {
-	case sps.SeparateColorPlane:
-		return fmt.Errorf("%w: a separate plane for each color component", ErrUnsupported)
-	case sps.ChromaFormatIDC > 2:
-		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0, 4:2:2 and monochrome are decoded)",
-			ErrUnsupported, sps.ChromaFormatIDC)
-	case sps.TransformBypass:
-		return fmt.Errorf("%w: qpprime_y_zero_transform_bypass_flag", ErrUnsupported)
 	case sps.CodedWidth*sps.CodedHeight > maxSamples:
 		return fmt.Errorf("%w: a coded frame of %dx%d, above %d samples", ErrUnsupported,
 			sps.CodedWidth, sps.CodedHeight, maxSamples)
@@ -152,6 +146,10 @@ type decoder struct {
 	cur    *picture
 	curPic *refpic.Picture[uint16]
 	curH   *video.AVCSlice
+	// planes are the pictures of the current picture's color planes when
+	// the SPS codes them separately (7.4.3), planes[0] being cur; cur
+	// alone otherwise.
+	planes []*picture
 	// pair is the frame whose first field was the previous picture, until
 	// its second field comes.
 	pair *refpic.Picture[uint16]
@@ -220,7 +218,12 @@ func (d *decoder) unit(u []byte) error {
 		if nalType == avcNALPartitionA {
 			return fmt.Errorf("%w: data partitioning (frame %d)", ErrUnsupported, d.cur.index)
 		}
-		return d.slice.decode(d, d.cur, h, rbsp)
+		// A slice of separate color planes codes plane ColorPlane; 3 is
+		// reserved (7.4.3).
+		if h.SPS.SeparateColorPlane != d.cur.sps.SeparateColorPlane || h.ColorPlane >= len(d.planes) {
+			return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its color planes", d.cur.index)
+		}
+		return d.slice.decode(d, d.planes[h.ColorPlane], h, rbsp)
 	}
 	return nil
 }
@@ -286,11 +289,20 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 		fd.poc = [2]int64{sp.BottomOrder, sp.BottomOrder}
 	}
 	d.curPic.POC = min(fd.poc[0], fd.poc[1])
-	d.cur = newPicture(d.curPic, h, sp.Frame)
-	d.cur.poc = d.curPic.POC
-	if h.FieldPic {
-		d.cur.poc = fd.poc[boolInt(h.Bottom)]
+	planes := 1
+	if sps.SeparateColorPlane {
+		planes = 3
 	}
+	d.planes = d.planes[:0]
+	for cp := range planes {
+		p := newPicture(d.curPic, h, sp.Frame, cp)
+		p.poc = d.curPic.POC
+		if h.FieldPic {
+			p.poc = fd.poc[boolInt(h.Bottom)]
+		}
+		d.planes = append(d.planes, p)
+	}
+	d.cur = d.planes[0]
 	return nil
 }
 
@@ -331,13 +343,20 @@ func (d *decoder) endPicture() error {
 		bits = 1 << boolInt(h.Bottom)
 	}
 	if p != nil {
-		if p.decoded != len(p.mbs) {
-			return fmt.Errorf("h264: frame %d: the slices cover %d of the picture's %d macroblocks",
-				p.index, p.decoded, len(p.mbs))
+		exact := true
+		for _, p := range d.planes {
+			if p.decoded != len(p.mbs) {
+				return fmt.Errorf("h264: frame %d: the slices cover %d of the picture's %d macroblocks",
+					p.index, p.decoded, len(p.mbs))
+			}
+			// Each color plane is deblocked on its own, as a monochrome
+			// picture is (8.7).
+			p.deblock()
+			_, slices := fd.planeOf(p.cp)
+			*slices = p.slices
+			exact = exact && p.exact
 		}
-		p.deblock()
-		fd.slices = p.slices
-		if p.exact {
+		if exact {
 			fd.exactFields |= bits
 		} else {
 			fd.exact = false
@@ -452,9 +471,15 @@ func frameOf(pic *refpic.Picture[uint16], interlaced bool) *Frame {
 	f := &Frame{Index: fd.index, Width: sps.Width, Height: sps.Height,
 		ChromaFormat: sps.ChromaFormatIDC, BitDepth: sps.BitDepthLuma, BitDepthChroma: sps.BitDepthChroma,
 		Interlaced: interlaced, YStride: pic.Y.Stride}
+	// Separate color planes are each decoded as luma, at its bit depth:
+	// bit_depth_chroma_minus8 is not used when ChromaArrayType is 0
+	// (7.4.2.1.1).
+	if sps.SeparateColorPlane {
+		f.BitDepthChroma = sps.BitDepthLuma
+	}
 	// CropUnitX and CropUnitY (7-19 to 7-22).
 	unitX, unitY := 1, 2-boolInt(sps.FrameMbsOnly)
-	if sps.ChromaFormatIDC != 0 {
+	if sps.ChromaArrayType != 0 {
 		unitX, unitY = sps.SubWidthC, sps.SubHeightC*unitY
 	}
 	x, y := sps.CropLeft*unitX, sps.CropTop*unitY

@@ -87,9 +87,17 @@ type picture struct {
 	// mbHC is MbHeightC, the rows of a macroblock's chroma: 8 in 4:2:0,
 	// 16 in 4:2:2; cblk the chroma AC blocks of each component.
 	mbHC, cblk int
-	w, h       int // in macroblocks
-	mbs        []mbInfo
-	slices     []sliceParams
+	// comps is the components coded like luma: 3 in 4:4:4, whose Cb and
+	// Cr are (8.3.4.5, 8.5.5), 1 otherwise.
+	comps int
+	// cp is the slices' ColorPlane when the SPS has SeparateColorPlane:
+	// the picture is then one color plane of the frame, decoded as a
+	// monochrome picture is (7.4.2.1.1, 7.4.3), into plane cp of the
+	// frame, with macroblocks of its own.
+	cp     int
+	w, h   int // in macroblocks
+	mbs    []mbInfo
+	slices []sliceParams
 	// The planes and where the picture's rows are in them: row r of the
 	// picture begins at off + r*pitch.
 	y, cb, cr      []uint16
@@ -116,28 +124,34 @@ type picture struct {
 	groups *sliceGroups
 }
 
-func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index int) *picture {
+// newPicture is the picture of frame pic whose first slice is h: color
+// plane cp of it when the SPS codes the planes separately, cp 0 otherwise.
+func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index, cp int) *picture {
 	sps := h.SPS
 	fd := fdata(pic)
+	mbs, slices := fd.planeOf(cp)
 	p := &picture{sps: sps, pic: pic, fd: fd, index: index, field: h.FieldPic, bottom: h.Bottom,
-		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1 || sps.ChromaFormatIDC == 2,
+		mbaff: h.MbaffFrame, chroma: sps.ChromaArrayType == 1 || sps.ChromaArrayType == 2, cp: cp,
 		w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
-		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
+		y: refPlane(pic, cp).Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: *slices, exact: true}
 	p.bdY, p.bdC = uint(sps.BitDepthLuma), uint(sps.BitDepthChroma)
 	p.maxY, p.maxC = int32(1)<<p.bdY-1, int32(1)<<p.bdC-1
 	p.qpOffY, p.qpOffC = 6*int(p.bdY-8), 6*int(p.bdC-8)
-	p.mbHC, p.cblk = 8, 4
-	if sps.ChromaFormatIDC == 2 {
+	p.mbHC, p.cblk, p.comps = 8, 4, 1
+	switch {
+	case sps.ChromaFormatIDC == 2:
 		p.mbHC, p.cblk = 16, 8
+	case sps.ChromaFormatIDC == 3 && !sps.SeparateColorPlane:
+		p.cblk, p.comps = 0, 3
 	}
-	p.yPitch, p.cPitch = p.stride, p.stride/2
-	p.mbs = fd.mbs
+	p.yPitch, p.cPitch = p.stride, pic.Cb.Stride
+	p.mbs = *mbs
 	if p.field {
 		p.h /= 2
-		p.mbs = fd.mbs[:p.w*p.h]
+		p.mbs = (*mbs)[:p.w*p.h]
 		if p.bottom {
 			p.yOff, p.cOff = p.yPitch, p.cPitch
-			p.mbs = fd.mbs[p.w*p.h:]
+			p.mbs = (*mbs)[p.w*p.h:]
 		}
 		p.yPitch *= 2
 		p.cPitch *= 2
@@ -146,8 +160,35 @@ func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index int) *pict
 	return p
 }
 
+// refPlane is color plane cp of frame pic: Y, Cb or Cr. A picture of
+// separate color planes is predicted from the same plane of its
+// reference frames, each plane being a monochrome picture of its own
+// (7.4.3: no plane's decoding depends on another's).
+func refPlane(pic *refpic.Picture[uint16], cp int) *refpic.Plane[uint16] {
+	switch cp {
+	case 1:
+		return &pic.Cb
+	case 2:
+		return &pic.Cr
+	}
+	return &pic.Y
+}
+
+// plane is the plane of component c (0 luma, 1 Cb, 2 Cr) and its largest
+// sample.
+func (p *picture) plane(c int) ([]uint16, int32) {
+	switch c {
+	case 1:
+		return p.cb, p.maxC
+	case 2:
+		return p.cr, p.maxC
+	}
+	return p.y, p.maxY
+}
+
 // lumaPos returns where macroblock addr's top left luma sample is in the
-// luma plane, and its row pitch.
+// luma plane, and its row pitch: in the Cb and Cr planes too in 4:4:4,
+// whose planes are laid out as luma's.
 func (p *picture) lumaPos(addr int) (off, pitch int) {
 	if !p.mbaff {
 		return p.yOff + addr/p.w*16*p.yPitch + addr%p.w*16, p.yPitch

@@ -36,9 +36,22 @@ type frameData struct {
 	nonExisting bool
 	// index is the frame's place in output order, -1 when it is not output.
 	index int
-	// mbs and slices are the frame's macroblocks and slices as decoded.
-	mbs    []mbInfo
-	slices []sliceParams
+	// mbs and slices are the frame's macroblocks and slices as decoded;
+	// planeMbs and planeSlices those of color planes 1 and 2 when the
+	// SPS codes the planes separately, each with macroblocks of its own.
+	mbs         []mbInfo
+	slices      []sliceParams
+	planeMbs    [2][]mbInfo
+	planeSlices [2][]sliceParams
+}
+
+// planeOf is the macroblocks and the slices of color plane cp of the
+// frame, 0 when the planes are not coded separately.
+func (fd *frameData) planeOf(cp int) (*[]mbInfo, *[]sliceParams) {
+	if cp == 0 {
+		return &fd.mbs, &fd.slices
+	}
+	return &fd.planeMbs[cp-1], &fd.planeSlices[cp-1]
 }
 
 // fdata is the frameData of a picture of the buffer.
@@ -654,10 +667,20 @@ func (d *decoder) initData(p *refpic.Picture[uint16], sps *video.AVCSPS) *frameD
 		p.Data = fd
 	}
 	n := sps.PicWidthInMbs * sps.FrameHeightInMbs
-	mbs := fd.mbs
-	if cap(mbs) < n {
-		mbs = make([]mbInfo, n)
+	planes := 1
+	if sps.SeparateColorPlane {
+		planes = 3
 	}
-	*fd = frameData{serial: d.serial, mbs: mbs[:n], slices: fd.slices[:0], index: -1, sps: sps}
+	old := *fd
+	*fd = frameData{serial: d.serial, index: -1, sps: sps}
+	for cp := range planes {
+		mbs, slices := old.planeOf(cp)
+		m := *mbs
+		if cap(m) < n {
+			m = make([]mbInfo, n)
+		}
+		nm, ns := fd.planeOf(cp)
+		*nm, *ns = m[:n], (*slices)[:0]
+	}
 	return fd
 }

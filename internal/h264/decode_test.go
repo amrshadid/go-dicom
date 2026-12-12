@@ -149,7 +149,7 @@ func compareMD5s(t *testing.T, got, want []string) int {
 func TestDecodeTestdata(t *testing.T) {
 	for _, name := range []string{"avc.264", "avc.ts", "avc.mp4", "inter-cavlc.264", "inter-cabac.264",
 		"inter-mbaff.264", "inter-mbaff-cavlc.264", "inter-high10.264",
-		"inter-high422.264", "inter-high422-cavlc.264"} {
+		"inter-high422.264", "inter-high422-cavlc.264", "inter-high444.264", "inter-lossless.264"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "testdata", "video", name)
 			if strings.HasPrefix(name, "inter-") {
@@ -167,5 +167,31 @@ func TestDecodeTestdata(t *testing.T) {
 				t.Fatalf("%d of %d frames decoded", n, len(got))
 			}
 		})
+	}
+}
+
+// TestDecodeSeparatePlanes: a stream of separate color planes decodes to
+// what ffmpeg gives for each plane coded as a monochrome stream (see
+// testdata/MANIFEST): ffmpeg does not decode separate planes itself. The
+// MD5 is of every frame's Y, Cb and Cr in turn.
+func TestDecodeSeparatePlanes(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "inter-separate.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, n := md5.New(), 0
+	err = Decode(context.Background(), bytes.NewReader(data), int64(len(data)), func(f *Frame) error {
+		if f.Inter != nil {
+			return f.Inter
+		}
+		writeFrame(h, f)
+		n++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("after %d frames: %v", n, err)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); n != 12 || got != "17a4b783b24bec1792344d13b63be4f5" {
+		t.Fatalf("%d frames, MD5 %s", n, got)
 	}
 }

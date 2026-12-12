@@ -34,6 +34,7 @@ type sliceDecoder struct {
 	scan8       *[64]uint8
 	sc          *scales
 	scPPS       *video.AVCPPS
+	scPlane     int
 
 	// The residual of the current macroblock by component (0 luma, 1 Cb,
 	// 2 Cr), at raster positions: the DC levels, the 4x4 blocks (the
@@ -125,8 +126,8 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 	p.slices = append(p.slices, sp)
 	s.sp = &p.slices[len(p.slices)-1]
 	s.num = int32(len(p.slices))
-	if s.scPPS != h.PPS {
-		s.sc, s.scPPS = newScales(h.SPS, h.PPS), h.PPS
+	if s.scPPS != h.PPS || s.scPlane != p.cp {
+		s.sc, s.scPPS, s.scPlane = newScales(h.SPS, h.PPS, p.cp), h.PPS, p.cp
 	}
 	s.qp = h.PPS.PicInitQP + h.QPDelta
 	if s.qp < -p.qpOffY || s.qp > 51 {
@@ -740,8 +741,11 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	// pcm_sample_luma and pcm_sample_chroma, BitDepthY and BitDepthC bits
 	// each (7.3.5).
 	n := 256 * int(p.bdY)
-	if p.chroma {
+	switch {
+	case p.chroma:
 		n += 2 * 8 * p.mbHC * int(p.bdC)
+	case p.comps == 3:
+		n += 2 * 256 * int(p.bdC)
 	}
 	if s.r.Left() < n {
 		return errOver
@@ -750,6 +754,15 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	for y := 0; y < 16; y++ {
 		for x := 0; x < 16; x++ {
 			p.y[off+y*pitch+x] = uint16(s.r.U(int(p.bdY)))
+		}
+	}
+	if p.comps == 3 {
+		for _, plane := range [2][]uint16{p.cb, p.cr} {
+			for y := 0; y < 16; y++ {
+				for x := 0; x < 16; x++ {
+					plane[off+y*pitch+x] = uint16(s.r.U(int(p.bdC)))
+				}
+			}
 		}
 	}
 	if p.chroma {
