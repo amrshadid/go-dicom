@@ -1,6 +1,7 @@
 package filewriter
 
 import (
+	"context"
 	"slices"
 	"unicode/utf8"
 
@@ -39,10 +40,10 @@ func (s *textScope) preserve(declaration *dataelem.DataElement, declared bool) {
 
 // unpreserve gives up the file's character set for the scope, which is
 // then written from what the data set declares in memory.
-func (s *textScope) unpreserve() {
+func (s *textScope) unpreserve(ctx context.Context) {
 	s.preserved, s.memoryUTF8 = false, false
 	s.terms = s.memoryTerms
-	s.encodings = encodingsFor(s.terms)
+	s.encodings = encodingsFor(ctx, s.terms)
 	s.misfit = false
 }
 
@@ -65,9 +66,10 @@ func isUTF8Terms(terms []string) bool {
 }
 
 // encodingsFor is what charset.ConvertEncodings makes of a declaration, or
-// the default repertoire for none or one it does not know.
-func encodingsFor(terms []string) []string {
-	encodings, err := charset.ConvertEncodings(terms)
+// the default repertoire for none or one it does not know. What it warns of
+// goes to the logger ctx carries.
+func encodingsFor(ctx context.Context, terms []string) []string {
+	encodings, err := charset.ConvertEncodingsWithContext(ctx, terms)
 	if err != nil || len(encodings) == 0 {
 		return []string{charset.DefaultEncoding}
 	}

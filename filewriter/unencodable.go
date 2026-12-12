@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
@@ -104,7 +105,13 @@ type WriteOptions struct {
 // item; an item without one is in its parent's (PS3.5 7.5). No declaration
 // at the top level is the default repertoire, ASCII (PS3.5 6.1.2.2).
 func ElementsFromDatasetWithOptions(ds *dataset.Dataset, opts WriteOptions) ([]*DataElement, error) {
-	c := &textConverter{opts: opts, scopes: map[*dataset.Dataset]*textScope{}}
+	return elementsFromDatasetContext(context.Background(), ds, opts)
+}
+
+// elementsFromDatasetContext is ElementsFromDatasetWithOptions logging to
+// the logger ctx carries (config.WithLogger), as Write does.
+func elementsFromDatasetContext(ctx context.Context, ds *dataset.Dataset, opts WriteOptions) ([]*DataElement, error) {
+	c := &textConverter{ctx: ctx, opts: opts, scopes: map[*dataset.Dataset]*textScope{}}
 	if ds != nil {
 		c.plan(ds, nil)
 		if err := c.decide(); err != nil {
@@ -144,9 +151,18 @@ type textScope struct {
 
 // textConverter carries the scopes of one data set from plan to write.
 type textConverter struct {
+	ctx    context.Context // its logger is the one warnings go to
 	opts   WriteOptions
 	scopes map[*dataset.Dataset]*textScope
 	order  []*textScope
+}
+
+// logger is the logger of the converter's context, the package's for none.
+func (c *textConverter) logger() *slog.Logger {
+	if c == nil || c.ctx == nil {
+		return config.GetLogger()
+	}
+	return config.LoggerFromContext(c.ctx)
 }
 
 // plan finds the scope of ds and its items and notes, for each, the first
@@ -163,7 +179,7 @@ func (c *textConverter) plan(ds *dataset.Dataset, parent *textScope) {
 		if c.opts.Preserve {
 			scope.preserve(elem, ok)
 		}
-		scope.encodings = encodingsFor(scope.terms)
+		scope.encodings = encodingsFor(c.ctx, scope.terms)
 		c.order = append(c.order, scope)
 	}
 	c.scopes[ds] = scope
@@ -214,7 +230,7 @@ func (c *textConverter) decide() error {
 				// written as it would be without Preserve: in what the data
 				// set declares in memory, which for decoded text is ISO_IR
 				// 192 and holds anything. Any other is re-declared, as here.
-				scope.unpreserve()
+				scope.unpreserve(c.ctx)
 				if len(scope.terms) == 1 && scope.terms[0] == utf8Term {
 					continue
 				}
@@ -222,7 +238,7 @@ func (c *textConverter) decide() error {
 			scope.upgrade = true
 			// The message names the attribute and never repeats its text,
 			// which is the patient's.
-			config.GetLogger().Warn("filewriter: text the declared character set cannot hold; "+
+			c.logger().Warn("filewriter: text the declared character set cannot hold; "+
 				"the scope is re-declared ISO_IR 192 and its text written in UTF-8",
 				"tag", scope.first.String(), "declared", declared)
 		}

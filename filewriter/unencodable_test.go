@@ -2,6 +2,8 @@ package filewriter
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -250,4 +252,39 @@ func writtenValue(t *testing.T, elements []*DataElement, want tag.Tag) []byte {
 	}
 	t.Fatalf("%s is not written", want)
 	return nil
+}
+
+// TestWriteLogsToTheLoggerOfItsContext: what Write warns of, an unknown
+// character set term and text the declared set cannot hold, goes to the
+// logger its context carries (config.WithLogger), and none to the package's.
+func TestWriteLogsToTheLoggerOfItsContext(t *testing.T) {
+	global := captureLog(t)
+	var own bytes.Buffer
+	ctx := config.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&own, nil)))
+	ds := textDataset(t, "€uro^Ann")
+	item := dataset.NewDataset()
+	for _, e := range []*dataelem.DataElement{
+		dataelem.NewDataElement(tagCharset, dataelem.CS, []byte("ISO_IR 999")),
+		dataelem.NewDataElement(tagPatientName, dataelem.PN, "Doe^Jane"),
+	} {
+		if err := item.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seq := sequence.New()
+	if err := seq.Append(item); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.Add(dataelem.NewDataElement(tagOtherIDs, dataelem.SQ, seq)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(ctx, io.Discard, nil, ds, WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(own.String(), "Unknown encoding") || !strings.Contains(own.String(), "(0010,0010)") {
+		t.Errorf("the context's logger has %q, want the unknown term and the unencodable attribute", own.String())
+	}
+	if global.Len() != 0 {
+		t.Errorf("the package's logger has %q, want nothing", global.String())
+	}
 }
