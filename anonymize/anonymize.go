@@ -200,6 +200,14 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 // file could otherwise make unbounded.
 const maxAnonymizeDepth = 64
 
+// hasCustomAction reports whether the caller set an action for t.
+func (a *Anonymizer) hasCustomAction(t tag.Tag) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	_, ok := a.customActions[t]
+	return ok
+}
+
 // anonymizeDataset applies the profile to one data set and everything nested
 // inside it.
 //
@@ -229,6 +237,13 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) e
 	for _, t := range tags {
 		elem, ok := ds.Get(t)
 		if !ok {
+			continue
+		}
+		if t.Group() == 0x0004 && !w.directory && !a.hasCustomAction(t) {
+			// "All Data Elements with a Group Number of 0004 shall be
+			// removed from any SOP Instance or DICOM File other than a
+			// DICOMDIR File" (PS3.15 E.1.1), whatever the table says.
+			ds.Remove(t)
 			continue
 		}
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
@@ -517,7 +532,13 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action, 
 		}
 		// Each value of a list on its own: mapped as one string, a list of
 		// two UIDs became one UID that matched neither instance it named.
-		newUID, err := a.remapUIDs(string(raw))
+		value := string(raw)
+		if unlistedInstanceUID(t) && registeredUIDs(value) {
+			// A UID the standard registers names a definition (a well-known
+			// frame of reference, a palette), not an instance (E.1.1).
+			return nil
+		}
+		newUID, err := a.remapUIDs(value)
 		if err != nil {
 			return fmt.Errorf("replacing UID for %s: %w", t.String(), err)
 		}

@@ -349,6 +349,9 @@ type walk struct {
 	// choice is where the walk is in the data set, nil when it has no SOP
 	// class (choices.go).
 	choice *choiceContext
+	// directory is true for a DICOMDIR, whose group 0004 is its content;
+	// anywhere else the group is removed (PS3.15 E.1.1).
+	directory bool
 }
 
 // inside is the walk for the items of a sequence of ds: an item with its own
@@ -365,7 +368,8 @@ func (w *walk) inside(item *dataset.Dataset) *walk {
 // newWalk returns the walk of ds, taken before anything in ds changes. The
 // identifiers are collected only for a cleaner that reads them.
 func (a *Anonymizer) newWalk(ds *dataset.Dataset, days int) *walk {
-	w := &walk{days: days, cs: ds.GetCharacterSet(), choice: a.choiceStart(ds)}
+	_, directory := ds.Get(tag.New(0x0004, 0x1220)) // Directory Record Sequence
+	w := &walk{days: days, cs: ds.GetCharacterSet(), choice: a.choiceStart(ds), directory: directory}
 	if _, replaces := a.text.(replaceText); !replaces {
 		w.known = a.collectKnown(ds, w.cs, days)
 	}

@@ -1117,6 +1117,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **De-identification protects the references Table E.1-1 does not list,
+  and removes group 0004.** PS3.15 E.1.1 asks, over and above the table,
+  that "all references to other SOP Instances" be protected and that every
+  element of group 0004 be removed from anything but a DICOMDIR. An
+  attribute the table does not list was kept, so Multi-frame Source SOP
+  Instance UID (0008,1167), SOP Instance UID of Concatenation Source
+  (0020,0242), the Volume, Table, Target and Equipment Frame of Reference
+  UIDs and others kept the original UIDs, and Referenced File ID
+  (0004,1500) kept a file path. Such a UID is now remapped (U) unless Retain
+  UIDs is selected or the value is one the standard registers; a UID that
+  names a definition (a class, transfer syntax, coding scheme, template) is
+  kept; group 0004 is removed from anything but a DICOMDIR.
 - **A Photometric Interpretation with a leading space is recognized.** The
   pixel description trimmed only the end of CS and IS values, so an image
   whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for

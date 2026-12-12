@@ -2471,8 +2471,15 @@ is not implemented and is never recorded.
 **Which code applies.** For each attribute, at every depth of sequence items
 (up to 64): a caller's own action (`SetCustomAction`, a template,
 `SetPrivateAction`) first; then the selected options' codes, where C wins over
-K when two options disagree; then the Basic Profile; an attribute the table
-does not list is kept. Private attributes are removed unless Retain Safe
+K when two options disagree; then the Basic Profile. Two rules of E.1.1 that
+the table does not carry come before the table: every element of group 0004
+is removed from a data set that is not a DICOMDIR (has no Directory Record
+Sequence), and an attribute of VR UI the table does not list, that can name an instance
+or a frame of reference (not a class, transfer syntax, coding scheme, context
+group, template, mapping resource or software version), is remapped as a U
+row is, a UID the standard registers kept, since "all references to other SOP
+Instances" are protected; Retain UIDs keeps them. Any other attribute the
+table does not list is kept. Private attributes are removed unless Retain Safe
 Private keeps them (Table E.3.10-1, looked up by group, creator and element in
 whichever block the creator reserved, PS3.5 7.8.1) or the caller keeps them.
 A kept private element keeps its Private Creator.

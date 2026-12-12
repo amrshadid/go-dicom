@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -337,7 +338,17 @@ type Decision struct {
 //  5. an attribute the table does not list is kept, except one of an overlay
 //     group (6000 to 601E) whose Overlay Data is removed: it takes the
 //     decision of that Overlay Data row, because a plane without its data is
-//     not one.
+//     not one; and a UID that can name an instance or a frame of reference,
+//     which is remapped (U) unless Retain UIDs is selected or the standard
+//     registers the value, since E.1.1 protects "all references to other
+//     SOP Instances" whether the table lists them or not.
+//
+// One rule depends on the data set and not on the tag, so Explain does not
+// report it: in a data set that is not a DICOMDIR (has no Directory Record
+// Sequence), every element of group 0004 is removed, (0004,1511) too,
+// unless a custom action names it, since E.1.1 says "All Data Elements with
+// a Group Number of 0004 shall be removed from any SOP Instance or DICOM
+// File other than a DICOMDIR File". In a DICOMDIR the table's codes apply.
 //
 // K or C on a sequence keeps the sequence, and its items are de-identified
 // by the same rules, so an identifier inside a kept sequence of references
@@ -429,10 +440,44 @@ func (a *Anonymizer) decide(t tag.Tag) Decision {
 	if listed {
 		return Decision{Code: row.codes[ColumnBasic], Column: ColumnBasic, Action: basicAction(t, row)}
 	}
+	// "All references to other SOP Instances" are protected, whether the
+	// table lists them or not (E.1.1): an instance or Frame of Reference UID
+	// it does not name is remapped, as its U rows are, unless Retain UIDs
+	// keeps them. A registered UID is kept (applyAction), since it names a
+	// definition, not an instance.
+	if unlistedInstanceUID(t) && !a.opts.RetainUIDs {
+		return Decision{Code: "U", Column: ColumnBasic, Action: ActionUID}
+	}
 	// An attribute the profile does not name is left alone. The profile is a
 	// floor, and discarding data it did not ask about is its own kind of wrong.
 	return Decision{Action: ActionKeep}
 }
+
+// unlistedInstanceUID reports whether t is a public attribute of VR UI that
+// Table E.1-1 does not list and that can name an instance or a frame of
+// reference: not a class, a transfer syntax, a coding scheme, a context
+// group, a template, a mapping resource or a software version, whose values
+// are definitions and identify no one. File meta (group 0002) is decided
+// with the file meta information.
+func unlistedInstanceUID(t tag.Tag) bool {
+	if t.IsPrivate() || t.Group() == 0x0002 {
+		return false
+	}
+	if _, listed := lookupRow(t); listed {
+		return false
+	}
+	info := tag.GlobalDictionary().Get(t)
+	if info == nil || info.VR != "UI" {
+		return false
+	}
+	return !definitionUID.MatchString(info.Keyword)
+}
+
+// definitionUID matches the keywords of UI attributes whose values name a
+// definition (PS3.6 Table 6-1): SOP classes, transfer syntaxes, coding
+// schemes and context groups, templates, mapping resources, software
+// versions, and the Selector UI Value of a hanging protocol.
+var definitionUID = regexp.MustCompile(`Class|ClassesIn|ClassesSupported|Syntax|CodingScheme|ContextGroupExtensionCreator|^ContextUID$|MappingResource|CreatorVersion|Template|^SelectorUIValue$`)
 
 // optionDecision is the decision the selected options make for a row, and
 // whether they make one.

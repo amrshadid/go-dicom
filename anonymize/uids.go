@@ -252,6 +252,17 @@ func (a *Anonymizer) remapUIDs(value string) (string, error) {
 	return strings.Join(values, `\`), nil
 }
 
+// registeredUIDs reports whether every UID of a value is one the standard
+// registers (PS3.6 Annex A).
+func registeredUIDs(value string) bool {
+	for _, v := range strings.Split(value, `\`) {
+		if v = strings.Trim(v, "\x00 "); v != "" && uid.GetUIDInfo(v) == nil {
+			return false
+		}
+	}
+	return true
+}
+
 // SeedUIDMapping seeds the map the Anonymizer keeps its UIDs in, as
 // [UIDMap.Seed] does. It is an error when the Anonymizer's mapper is not a
 // [UIDMap], such as one from [NewKeyedUIDs], which has no map to seed.
