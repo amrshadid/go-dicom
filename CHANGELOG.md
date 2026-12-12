@@ -1123,6 +1123,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A Latin character under a declaration that starts with the default
+  repertoire gets its escape.** With (0008,0005) `\ISO 2022 IR 100` or
+  `ISO 2022 IR 6\ISO 2022 IR 100`, the default repertoire was taken as
+  ISO-8859-1, so "Müller" was written as a bare 0xFC with no `ESC - A`, in
+  a G1 no set had been designated into, which DCMTK refuses to read. The
+  file writer wrote such values, and `anonymize` turned a valid input with
+  the escape into an output without it. The default repertoire as the first
+  of several values is now ASCII alone, and `ConvertEncodings` names it
+  `US-ASCII` there (it is still `ISO-8859-1` alone, and either is read as
+  ISO-8859-1, so files that wrote the bare byte still read).
 - **`Anonymizer.AnonymizeFileMeta` clears the AE titles.** It changed only
   the Media Storage SOP Instance UID, so a file written the way the package
   documentation showed kept the Source, Sending and Receiving AE titles,

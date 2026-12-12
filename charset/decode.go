@@ -263,7 +263,7 @@ func getDecoder(encodingName string) *encoding.Decoder {
 		enc = unicode.UTF8
 
 	// Western European (ISO-8859-1 through ISO-8859-4)
-	case "ISO-8859-1":
+	case "ISO-8859-1", codeExtensionASCII:
 		enc = charmap.ISO8859_1
 	case "ISO-8859-2":
 		enc = charmap.ISO8859_2
