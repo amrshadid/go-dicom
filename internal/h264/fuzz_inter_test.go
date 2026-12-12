@@ -13,7 +13,9 @@ import (
 
 // interSeeds are the streams in testdata that the inter fuzz targets start
 // from: P and B slices of every partition size, CAVLC and CABAC.
-var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264"}
+var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264",
+	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264", "inter-high444.264", "inter-lossless.264",
+	"inter-separate.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.
@@ -161,14 +163,14 @@ func checkPlanes(t *testing.T, fr *Frame) {
 // lumaReference is a luma sample of 8.4.2.2.1 as the standard writes it,
 // one sample at a time: the integer sample at (xInt, yInt) of ref and the
 // fraction (xFrac, yFrac) in quarter samples.
-func lumaReference(ref *refpic.Plane[uint8], xInt, yInt, xFrac, yFrac int) uint8 {
+func lumaReference(ref *refpic.Plane[uint16], xInt, yInt, xFrac, yFrac int, hi int32) uint16 {
 	at := func(x, y int) int32 {
 		x = min(max(x, 0), ref.Width-1)
 		y = min(max(y, 0), ref.Height-1)
 		return int32(ref.Pix[y*ref.Stride+x])
 	}
 	tap := func(e, f, g, h, i, j int32) int32 { return e - 5*f + 20*g + 20*h - 5*i + j }
-	clip := func(v int32) int32 { return min(max(v, 0), 255) }
+	clip := func(v int32) int32 { return min(max(v, 0), hi) }
 	b1 := func(x, y int) int32 { // between (x, y) and (x+1, y)
 		return tap(at(x-2, y), at(x-1, y), at(x, y), at(x+1, y), at(x+2, y), at(x+3, y))
 	}
@@ -183,14 +185,14 @@ func lumaReference(ref *refpic.Plane[uint8], xInt, yInt, xFrac, yFrac int) uint8
 	m := clip((h1(x+1, y) + 16) >> 5)
 	j1 := tap(b1(x, y-2), b1(x, y-1), b1(x, y), b1(x, y+1), b1(x, y+2), b1(x, y+3))
 	j := clip((j1 + 512) >> 10)
-	avg := func(p, q int32) uint8 { return uint8((p + q + 1) >> 1) }
+	avg := func(p, q int32) uint16 { return uint16((p + q + 1) >> 1) }
 	switch [2]int{xFrac, yFrac} {
 	case [2]int{0, 0}:
-		return uint8(G)
+		return uint16(G)
 	case [2]int{0, 1}:
 		return avg(G, h)
 	case [2]int{0, 2}:
-		return uint8(h)
+		return uint16(h)
 	case [2]int{0, 3}:
 		return avg(M, h)
 	case [2]int{1, 0}:
@@ -202,11 +204,11 @@ func lumaReference(ref *refpic.Plane[uint8], xInt, yInt, xFrac, yFrac int) uint8
 	case [2]int{1, 3}:
 		return avg(h, s)
 	case [2]int{2, 0}:
-		return uint8(b)
+		return uint16(b)
 	case [2]int{2, 1}:
 		return avg(b, j)
 	case [2]int{2, 2}:
-		return uint8(j)
+		return uint16(j)
 	case [2]int{2, 3}:
 		return avg(j, s)
 	case [2]int{3, 0}:
@@ -221,7 +223,8 @@ func lumaReference(ref *refpic.Plane[uint8], xInt, yInt, xFrac, yFrac int) uint8
 
 // FuzzInterpolation: the luma and chroma prediction of every block size,
 // at every position and fraction, inside the reference picture or far
-// outside it, is what 8.4.2.2.1 and 8.4.2.2.2 give sample by sample.
+// outside it, at bit depths 8 to 14, is what 8.4.2.2.1 and 8.4.2.2.2 give
+// sample by sample.
 func FuzzInterpolation(f *testing.F) {
 	f.Add(uint8(20), uint8(12), int16(5), int16(-3), int16(13), int16(-7), uint8(0), int64(1))
 	f.Add(uint8(3), uint8(40), int16(-40), int16(90), int16(-1), int16(2), uint8(5), int64(7))
@@ -232,18 +235,20 @@ func FuzzInterpolation(f *testing.F) {
 		bw, bh := sizes[int(size)%len(sizes)][0], sizes[int(size)%len(sizes)][1]
 		bx, by := int(x)%80, int(y)%80
 		mv := refpicMV{X: mvx % 1024, Y: mvy % 1024}
-		plane := refpic.Plane[uint8]{Pix: make([]uint8, (w8+2)*h8), Width: w8, Height: h8, Stride: w8 + 2}
+		plane := refpic.Plane[uint16]{Pix: make([]uint16, (w8+2)*h8), Width: w8, Height: h8, Stride: w8 + 2}
+		bd := 8 + int(size>>4)%7
+		hi := int32(1)<<bd - 1
 		v := uint64(seed)
 		for i := range plane.Pix {
 			v = v*6364136223846793005 + 1442695040888963407
-			plane.Pix[i] = uint8(v >> 56)
+			plane.Pix[i] = uint16(v>>48) & uint16(hi)
 		}
 		var pb predBuf
-		var got [256]uint8
-		pb.lumaBlock(got[:], 16, &plane, bx, by, bw, bh, mv)
+		var got [256]uint16
+		pb.lumaBlock(got[:], 16, &plane, bx, by, bw, bh, mv, hi)
 		for j := 0; j < bh; j++ {
 			for i := 0; i < bw; i++ {
-				want := lumaReference(&plane, bx+i+int(mv.X>>2), by+j+int(mv.Y>>2), int(mv.X&3), int(mv.Y&3))
+				want := lumaReference(&plane, bx+i+int(mv.X>>2), by+j+int(mv.Y>>2), int(mv.X&3), int(mv.Y&3), hi)
 				if got[j*16+i] != want {
 					t.Fatalf("luma (%d, %d) of a %dx%d block at (%d, %d), vector %v: %d, want %d",
 						i, j, bw, bh, bx, by, mv, got[j*16+i], want)
@@ -252,7 +257,7 @@ func FuzzInterpolation(f *testing.F) {
 		}
 		// Chroma of 4:2:0: an eighth-sample bilinear filter.
 		cw, ch := bw/2, bh/2
-		var gotC [64]uint8
+		var gotC [64]uint16
 		pb.chromaBlock(gotC[:], 8, &plane, bx/2, by/2, cw, ch, int(mv.X), int(mv.Y))
 		at := func(x, y int) int32 {
 			return int32(plane.Pix[min(max(y, 0), h8-1)*plane.Stride+min(max(x, 0), w8-1)])
@@ -261,7 +266,7 @@ func FuzzInterpolation(f *testing.F) {
 		for j := 0; j < ch; j++ {
 			for i := 0; i < cw; i++ {
 				xi, yi := bx/2+i+int(mv.X>>3), by/2+j+int(mv.Y>>3)
-				want := uint8(((8-xf)*(8-yf)*at(xi, yi) + xf*(8-yf)*at(xi+1, yi) +
+				want := uint16(((8-xf)*(8-yf)*at(xi, yi) + xf*(8-yf)*at(xi+1, yi) +
 					(8-xf)*yf*at(xi, yi+1) + xf*yf*at(xi+1, yi+1) + 32) >> 6)
 				if gotC[j*8+i] != want {
 					t.Fatalf("chroma (%d, %d) of a %dx%d block, vector %v: %d, want %d", i, j, cw, ch, mv, gotC[j*8+i], want)
@@ -269,4 +274,69 @@ func FuzzInterpolation(f *testing.F) {
 			}
 		}
 	})
+}
+
+// FuzzSP: the decoding of an inter macroblock of an SP slice (8.6.1)
+// never panics whatever its prediction, levels, QP and QS, and its
+// forward transform is the matrix product Cf X Cf^T.
+func FuzzSP(f *testing.F) {
+	f.Add(uint8(28), uint8(30), int64(1), []byte{1, 0, 0xff, 3})
+	f.Add(uint8(51), uint8(0), int64(9), bytes.Repeat([]byte{0x80}, 40))
+	f.Add(uint8(0), uint8(51), int64(4), []byte{0x7f, 0x7f, 0x81})
+	f.Fuzz(func(t *testing.T, qp, qs uint8, seed int64, levels []byte) {
+		sps := &video.AVCSPS{PicWidthInMbs: 1, FrameHeightInMbs: 1, ChromaFormatIDC: 1, BitDepthLuma: 8, BitDepthChroma: 8}
+		pic := &refpic.Picture[uint16]{Y: refpic.Plane[uint16]{Pix: make([]uint16, 256), Width: 16, Height: 16, Stride: 16},
+			Cb: refpic.Plane[uint16]{Pix: make([]uint16, 64), Width: 8, Height: 8, Stride: 8},
+			Cr: refpic.Plane[uint16]{Pix: make([]uint16, 64), Width: 8, Height: 8, Stride: 8}}
+		pic.Data = &frameData{mbs: make([]mbInfo, 1)}
+		h := &video.AVCSlice{SPS: sps, PPS: &video.AVCPPS{ChromaQPIndexOffset: int(int8(seed)) % 13,
+			SecondChromaQPIndexOffset: int(int8(seed>>8)) % 13}}
+		p := newPicture(pic, h, 0, 0)
+		v := uint64(seed)
+		for _, plane := range [][]uint16{p.y, p.cb, p.cr} {
+			for i := range plane {
+				v = v*6364136223846793005 + 1442695040888963407
+				plane[i] = uint16(v >> 56)
+			}
+		}
+		var s sliceDecoder
+		s.p, s.h, s.qs = p, h, int(qs)%52
+		m := &p.mbs[0]
+		m.qp = int8(int(qp) % 52)
+		for i, l := range levels {
+			lev := int32(int8(l)) << (i % 16)
+			switch i / 16 % 4 {
+			case 0:
+				s.coef[0][i%16][(i/64)%16] = lev
+			case 1:
+				s.coef[1+i%2][i/2%4][1+i%15] = lev
+			default:
+				s.dc[1+i%2][i%4] = lev
+			}
+		}
+		want := naiveForward(p.y, 0, 16)
+		if got := forward4(p.y, 0, 16); got != want {
+			t.Fatalf("forward transform %v, want %v", got, want)
+		}
+		s.spReconstruct(0, m)
+	})
+}
+
+// naiveForward is Cf X Cf^T of the 4x4 block at src[off:] by the matrix
+// product.
+func naiveForward(src []uint16, off, pitch int) [16]int32 {
+	cf := [4][4]int32{{1, 1, 1, 1}, {2, 1, -1, -2}, {1, -1, -1, 1}, {1, -2, 2, -1}}
+	var out [16]int32
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 4; j++ {
+			var sum int32
+			for k := 0; k < 4; k++ {
+				for l := 0; l < 4; l++ {
+					sum += cf[i][k] * int32(src[off+k*pitch+l]) * cf[j][l]
+				}
+			}
+			out[4*i+j] = sum
+		}
+	}
+	return out
 }

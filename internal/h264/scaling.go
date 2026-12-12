@@ -4,10 +4,11 @@ import "github.com/amrshadid/go-dicom/internal/video"
 
 // scales are LevelScale4x4 and LevelScale8x8 of a picture parameter set
 // (H.264 8.5.9): by scaling list (Intra Y, Cb, Cr, Inter Y, Cb, Cr for
-// 4x4; Intra Y, Inter Y for 8x8), qP % 6 and raster position.
+// 4x4; Intra Y, Inter Y, Intra Cb, Inter Cb, Intra Cr, Inter Cr for 8x8,
+// the last four 4:4:4's), qP % 6 and raster position.
 type scales struct {
 	l4 [6][6][16]int32
-	l8 [2][6][64]int32
+	l8 [6][6][64]int32
 }
 
 // normAdjust4x4 and normAdjust8x8 are v of H.264 (8-315) and (8-318).
@@ -55,7 +56,7 @@ var norm4, norm8 = func() (a [16]uint8, b [64]uint8) {
 
 // scalingLists returns the scaling lists in force for pps, in coded order,
 // after the fall-back rules of H.264 Table 7-2.
-func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [2][64]uint8) {
+func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [6][64]uint8) {
 	flat4, flat8 := [16]uint8{}, [64]uint8{}
 	for i := range flat4 {
 		flat4[i] = 16
@@ -67,7 +68,9 @@ func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [2]
 	for i := range l4 {
 		l4[i] = flat4
 	}
-	l8 = [2][64]uint8{flat8, flat8}
+	for i := range l8 {
+		l8[i] = flat8
+	}
 	if sps.ScalingMatrixPresent {
 		for i := 0; i < 6; i++ {
 			switch {
@@ -81,12 +84,16 @@ func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [2]
 				l4[i] = l4[i-1]
 			}
 		}
-		for i := 0; i < 2; i++ {
+		// The Cb and Cr lists of 4:4:4 fall back to the list two
+		// before (rule A).
+		for i := 0; i < 6; i++ {
 			switch {
 			case sps.ScalingListPresent[6+i] && !sps.ScalingDefault[6+i]:
 				l8[i] = sps.ScalingList8x8[i]
+			case sps.ScalingListPresent[6+i] || i < 2:
+				l8[i] = defaultScaling8[i%2]
 			default:
-				l8[i] = defaultScaling8[i]
+				l8[i] = l8[i-2]
 			}
 		}
 	}
@@ -108,12 +115,14 @@ func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [2]
 			l4[i] = l4[i-1]
 		}
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 6; i++ {
 		switch {
 		case pps.Transform8x8Mode && pps.ScalingListPresent[6+i] && pps.ScalingDefault[6+i]:
-			l8[i] = defaultScaling8[i]
+			l8[i] = defaultScaling8[i%2]
 		case pps.Transform8x8Mode && pps.ScalingListPresent[6+i]:
 			l8[i] = pps.ScalingList8x8[i]
+		case i >= 2: // rule B for the Cb and Cr lists of 4:4:4
+			l8[i] = l8[i-2]
 		case sps.ScalingMatrixPresent:
 			l8[i] = seq8[i]
 		default:
@@ -123,9 +132,17 @@ func scalingLists(sps *video.AVCSPS, pps *video.AVCPPS) (l4 [6][16]uint8, l8 [2]
 	return l4, l8
 }
 
-// newScales works out LevelScale4x4 and LevelScale8x8 for pps.
-func newScales(sps *video.AVCSPS, pps *video.AVCPPS) *scales {
+// newScales works out LevelScale4x4 and LevelScale8x8 for pps, for
+// color plane cp. A plane of separate color planes is decoded as luma
+// with the lists of its own component (8.5.9: iYCbCr is the color plane id),
+// so plane cp's lists take the place of luma's: the 4x4 lists cp and 3+cp,
+// the 8x8 lists 2*cp and 2*cp+1.
+func newScales(sps *video.AVCSPS, pps *video.AVCPPS, cp int) *scales {
 	l4, l8 := scalingLists(sps, pps)
+	if cp > 0 {
+		l4[0], l4[3] = l4[cp], l4[3+cp]
+		l8[0], l8[1] = l8[2*cp], l8[2*cp+1]
+	}
 	s := &scales{}
 	for l := range l4 {
 		for k := 0; k < 16; k++ {

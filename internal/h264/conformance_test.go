@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,19 +19,33 @@ import (
 
 // TestConformanceStreams: every frame Decode gives of every bitstream is
 // the reference decoder's output, sample for sample, intra and inter
-// alike; and so is each I field of a frame Decode tells as not decoded
-// (most often an IDR field paired with a P field, while field inter
-// prediction is not decoded).
+// alike; and so is each I field of a frame Decode tells as not decoded.
+// A zip without the reference output (the professional profiles') is
+// checked against the MD5 of the whole output, every frame decoded, as
+// ffmpeg gives it. A stream no independent decoder here decodes has a
+// regression pin instead, the MD5 of this package's own output, counted
+// apart: it guards against change, it does not show conformance.
 func TestConformanceStreams(t *testing.T) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.264.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, intra, predicted, fields, inter, sp int
+	var streams, failed, skipped, intra, predicted, fields, inter, sp int
+	var regressions, regressionFrames int
 	for _, c := range conformanceStreams {
-		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
+		name := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
 		t.Run(name, func(t *testing.T) {
+			defer func() {
+				switch {
+				case t.Failed():
+					failed++
+				case t.Skipped():
+					skipped++
+				}
+			}()
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
+			sum, pinned, regression := pinOf(c.yuv)
+			whole := md5.New()
 			n, np, nf, m, nsp, out := 0, 0, 0, 0, 0, 0
 			err := decode(context.Background(), bytes.NewReader(stream), int64(len(stream)),
 				options{intraFields: true, maxSamples: MaxSamples}, func(f *Frame) error {
@@ -38,6 +53,18 @@ func TestConformanceStreams(t *testing.T) {
 						return fmt.Errorf("frame %d came out as frame %d", out, f.Index)
 					}
 					out++
+					if pinned {
+						if f.Inter != nil {
+							return fmt.Errorf("frame %d told inter, not decoded: %w", f.Index, f.Inter)
+						}
+						writeFrame(whole, f)
+						if f.Type == 'I' {
+							n++
+						} else {
+							np++
+						}
+						return nil
+					}
 					rows := uint8(3)
 					if f.Inter != nil {
 						m++
@@ -53,7 +80,7 @@ func TestConformanceStreams(t *testing.T) {
 					} else {
 						np++
 					}
-					size := f.Width * f.Height * 3 / 2
+					size := yuvSize(f)
 					at := f.Index * size
 					if at+size > len(yuv) {
 						return fmt.Errorf("frame %d: past the end of the reference output", f.Index)
@@ -72,7 +99,15 @@ func TestConformanceStreams(t *testing.T) {
 			if n+np+nf == 0 {
 				t.Fatalf("no picture decoded among %d frames", out)
 			}
-			if !t.Failed() {
+			if got := hex.EncodeToString(whole.Sum(nil)); pinned && got != sum {
+				t.Errorf("the MD5 of the output of %d frames is %s, want %s", out, got, sum)
+			}
+			switch {
+			case t.Failed():
+			case regression:
+				regressions++
+				regressionFrames += out
+			default:
 				streams++
 				intra += n
 				predicted += np
@@ -82,12 +117,33 @@ func TestConformanceStreams(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("%d streams: %d intra frames, %d inter frames and %d I fields match the reference decoder's; "+
-		"%d frames told inter, not decoded, %d of them SP", streams, intra, predicted, fields, inter, sp)
+	// CI checks the counts of failed and skipped streams, so that the
+	// workflow need not know how many streams the list holds.
+	t.Logf("%d of %d streams, %d failed, %d skipped: %d intra frames, %d inter frames and %d I fields match "+
+		"the reference decoder's; %d frames told inter, not decoded, %d of them SP; %d streams of %d frames "+
+		"unchanged against a regression pin, no independent oracle",
+		streams+regressions, len(conformanceStreams), failed, skipped, intra, predicted, fields, inter, sp,
+		regressions, regressionFrames)
+}
+
+// regressionPin marks a stream pinned by the MD5 of this package's own
+// output: no decoder here but this one decodes it, so the pin guards
+// against change and shows no conformance. An independent oracle, when
+// one is allowed, replaces it.
+const regressionPin = "regression-md5:"
+
+// pinOf reads the yuv field of a stream of the list: the MD5 of the whole
+// output when it is pinned so, and whether that is a regression pin.
+func pinOf(yuv string) (sum string, pinned, regression bool) {
+	if sum, ok := strings.CutPrefix(yuv, regressionPin); ok {
+		return sum, true, true
+	}
+	sum, pinned = strings.CutPrefix(yuv, "md5:")
+	return sum, pinned, false
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
-// pinned zip.
+// pinned zip, or the bitstream alone from a pinned .bits file.
 func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []byte) {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -95,7 +151,10 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 		t.Skipf("not there (%v); fetch it with scripts/tools/fetch-h264-conformance.sh", err)
 	}
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != sum {
-		t.Fatalf("not the pinned zip")
+		t.Fatalf("not the pinned file")
+	}
+	if strings.HasSuffix(path, ".bits") {
+		return data, nil
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -113,41 +172,66 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 		}
 		return b
 	}
+	if _, pinned, _ := pinOf(yuv); pinned {
+		return read(stream), nil
+	}
 	return read(stream), read(yuv)
 }
 
-// compareYUV tells how the rows of a frame differs from a 4:2:0 frame of
-// the reference output, "" when they do not: the rows of the fields in the
-// bits of rows, bit 0 the top field. A monochrome frame's chroma is 128
-// there.
+// compareYUV tells how the rows of a frame differs from a frame of the
+// reference output, "" when they do not: the rows of the fields in the
+// bits of rows, bit 0 the top field. The reference has a byte a sample at
+// 8 bits and two little-endian bytes deeper; a monochrome frame's chroma
+// is the middle of the range there.
 func compareYUV(f *Frame, want []byte, rows uint8) string {
-	cw, ch := (f.Width+1)/2, (f.Height+1)/2
+	cw, ch := chromaSize(f)
 	type plane struct {
 		name         string
-		data         []byte
+		data         []uint16
 		stride, w, h int
 	}
 	planes := []plane{{"Y", f.Y, f.YStride, f.Width, f.Height}}
-	if f.ChromaFormat == 1 {
+	if f.ChromaFormat != 0 {
 		planes = append(planes, plane{"Cb", f.Cb, f.CStride, cw, ch}, plane{"Cr", f.Cr, f.CStride, cw, ch})
 	} else {
-		gray := bytes.Repeat([]byte{128}, cw*ch)
+		gray := make([]uint16, cw*ch)
+		for i := range gray {
+			gray[i] = 1 << (f.BitDepth - 1)
+		}
 		planes = append(planes, plane{"Cb", gray, cw, cw, ch}, plane{"Cr", gray, cw, cw, ch})
 	}
+	size := frameBytes(f)
 	at := 0
 	for _, p := range planes {
 		for y := 0; y < p.h; y++ {
-			got, ref := p.data[y*p.stride:y*p.stride+p.w], want[at:at+p.w]
-			at += p.w
-			if rows>>(y&1)&1 == 0 {
-				continue
-			}
+			got := p.data[y*p.stride : y*p.stride+p.w]
 			for x := range got {
-				if got[x] != ref[x] {
-					return fmt.Sprintf("%s differs first at (%d, %d): %d, want %d", p.name, x, y, got[x], ref[x])
+				var ref uint16
+				if size == 1 {
+					ref = uint16(want[at+x])
+				} else {
+					ref = uint16(want[at+2*x]) | uint16(want[at+2*x+1])<<8
+				}
+				if rows>>(y&1)&1 == 1 && got[x] != ref {
+					return fmt.Sprintf("%s differs first at (%d, %d): %d, want %d", p.name, x, y, got[x], ref)
 				}
 			}
+			at += p.w * size
 		}
 	}
 	return ""
+}
+
+// frameBytes is the bytes a sample of f takes in the reference output.
+func frameBytes(f *Frame) int {
+	if f.BitDepth > 8 || f.ChromaFormat != 0 && f.BitDepthChroma > 8 {
+		return 2
+	}
+	return 1
+}
+
+// yuvSize is the size of a frame of f in the reference output.
+func yuvSize(f *Frame) int {
+	cw, ch := chromaSize(f)
+	return (f.Width*f.Height + 2*cw*ch) * frameBytes(f)
 }

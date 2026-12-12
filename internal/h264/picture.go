@@ -25,13 +25,14 @@ type mbInfo struct {
 	cbp        uint8
 	chromaPred uint8
 	modes      [16]int8 // Intra4x4PredMode by luma4x4BlkIdx; an Intra8x8PredMode on its four
-	// nz is TotalCoeff(coeff_token) of each 4x4 block: luma by
-	// luma4x4BlkIdx, then Cb and Cr AC by chroma4x4BlkIdx.
-	nz [24]uint8
-	// cbf is coded_block_flag of each block, in the bits of cbfLuma,
-	// cbfCb, cbfCr and the DC bits below: 0 where the block is not
-	// coded at all (its coded_block_pattern bit is 0).
-	cbf uint32
+	// nz is TotalCoeff(coeff_token) of each 4x4 block, at 16*c + blk
+	// for component c (0 luma, 1 Cb, 2 Cr): luma4x4BlkIdx, or the
+	// chroma4x4BlkIdx of the AC blocks of 4:2:0 and 4:2:2.
+	nz [48]uint8
+	// cbf is coded_block_flag of each block, bit 16*c + blk as in nz and
+	// bit cbfDC + c for the DC block of component c: 0 where the block
+	// is not coded at all (its coded_block_pattern bit is 0).
+	cbf uint64
 
 	// The inter prediction of the macroblock. skip is set for P_Skip and
 	// B_Skip, direct16 for B_Skip and B_Direct_16x16, and direct has a bit
@@ -54,14 +55,9 @@ func (m *mbInfo) bDirect16() bool { return m.direct16 }
 // isIntra reports whether a decoded macroblock is intra coded.
 func (m *mbInfo) isIntra() bool { return m.kind != mbInter }
 
-// The bits of mbInfo.cbf.
-const (
-	cbfCbAC   = 16 // Cb AC blocks, 16 to 19
-	cbfCrAC   = 20 // Cr AC blocks, 20 to 23
-	cbfLumaDC = 24
-	cbfCbDC   = 25
-	cbfCrDC   = 26
-)
+// cbfDC is the bit of mbInfo.cbf for the DC block of luma; Cb's and Cr's
+// follow it.
+const cbfDC = 48
 
 // sliceParams are what the deblocking filter and later pictures need of a
 // slice: its filter parameters, its type and its reference picture lists.
@@ -81,23 +77,45 @@ type sliceParams struct {
 // decoded picture buffer.
 type picture struct {
 	sps    *video.AVCSPS
-	pic    *refpic.Picture[uint8]
+	pic    *refpic.Picture[uint16]
 	fd     *frameData
 	index  int  // the frame's place in output order
 	field  bool // a field picture
 	bottom bool
 	mbaff  bool
-	chroma bool // ChromaArrayType 1
-	w, h   int  // in macroblocks
+	chroma bool // ChromaArrayType 1 or 2: chroma coded as DC and AC blocks
+	// mbHC is MbHeightC, the rows of a macroblock's chroma: 8 in 4:2:0,
+	// 16 in 4:2:2; cblk the chroma AC blocks of each component.
+	mbHC, cblk int
+	// comps is the components coded like luma: 3 in 4:4:4, whose Cb and
+	// Cr are (8.3.4.5, 8.5.5), 1 otherwise.
+	comps int
+	// cp is the slices' ColorPlane when the SPS has SeparateColorPlane:
+	// the picture is then one color plane of the frame, decoded as a
+	// monochrome picture is (7.4.2.1.1, 7.4.3), into plane cp of the
+	// frame, with macroblocks of its own.
+	cp     int
+	w, h   int // in macroblocks
 	mbs    []mbInfo
 	slices []sliceParams
 	// The planes and where the picture's rows are in them: row r of the
 	// picture begins at off + r*pitch.
-	y, cb, cr      []uint8
+	y, cb, cr      []uint16
 	yOff, cOff     int
 	yPitch, cPitch int
 	stride         int // the frame's luma stride
 	decoded        int
+	// bdY and bdC are the bit depths of luma and chroma, maxY and maxC
+	// the largest sample of each.
+	bdY, bdC   uint
+	maxY, maxC int32
+	// qpOffY and qpOffC are QpBdOffsetY and QpBdOffsetC, 6 * (BitDepth -
+	// 8): QPY runs from -qpOffY to 51 and the scaling uses QPY + qpOffY
+	// (7.4.2.1.1).
+	qpOffY, qpOffC int
+	// poc is PicOrderCnt of the picture: the frame's smaller order count,
+	// or the field's own (8.2.1).
+	poc int64
 	// exact is cleared when a macroblock is predicted from a picture that
 	// was not decoded exactly, or from none.
 	exact bool
@@ -106,20 +124,34 @@ type picture struct {
 	groups *sliceGroups
 }
 
-func newPicture(pic *refpic.Picture[uint8], h *video.AVCSlice, index int) *picture {
+// newPicture is the picture of frame pic whose first slice is h: color
+// plane cp of it when the SPS codes the planes separately, cp 0 otherwise.
+func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index, cp int) *picture {
 	sps := h.SPS
 	fd := fdata(pic)
+	mbs, slices := fd.planeOf(cp)
 	p := &picture{sps: sps, pic: pic, fd: fd, index: index, field: h.FieldPic, bottom: h.Bottom,
-		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1, w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
-		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
-	p.yPitch, p.cPitch = p.stride, p.stride/2
-	p.mbs = fd.mbs
+		mbaff: h.MbaffFrame, chroma: sps.ChromaArrayType == 1 || sps.ChromaArrayType == 2, cp: cp,
+		w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
+		y: refPlane(pic, cp).Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: *slices, exact: true}
+	p.bdY, p.bdC = uint(sps.BitDepthLuma), uint(sps.BitDepthChroma)
+	p.maxY, p.maxC = int32(1)<<p.bdY-1, int32(1)<<p.bdC-1
+	p.qpOffY, p.qpOffC = 6*int(p.bdY-8), 6*int(p.bdC-8)
+	p.mbHC, p.cblk, p.comps = 8, 4, 1
+	switch {
+	case sps.ChromaFormatIDC == 2:
+		p.mbHC, p.cblk = 16, 8
+	case sps.ChromaFormatIDC == 3 && !sps.SeparateColorPlane:
+		p.cblk, p.comps = 0, 3
+	}
+	p.yPitch, p.cPitch = p.stride, pic.Cb.Stride
+	p.mbs = *mbs
 	if p.field {
 		p.h /= 2
-		p.mbs = fd.mbs[:p.w*p.h]
+		p.mbs = (*mbs)[:p.w*p.h]
 		if p.bottom {
 			p.yOff, p.cOff = p.yPitch, p.cPitch
-			p.mbs = fd.mbs[p.w*p.h:]
+			p.mbs = (*mbs)[p.w*p.h:]
 		}
 		p.yPitch *= 2
 		p.cPitch *= 2
@@ -128,8 +160,35 @@ func newPicture(pic *refpic.Picture[uint8], h *video.AVCSlice, index int) *pictu
 	return p
 }
 
+// refPlane is color plane cp of frame pic: Y, Cb or Cr. A picture of
+// separate color planes is predicted from the same plane of its
+// reference frames, each plane being a monochrome picture of its own
+// (7.4.3: no plane's decoding depends on another's).
+func refPlane(pic *refpic.Picture[uint16], cp int) *refpic.Plane[uint16] {
+	switch cp {
+	case 1:
+		return &pic.Cb
+	case 2:
+		return &pic.Cr
+	}
+	return &pic.Y
+}
+
+// plane is the plane of component c (0 luma, 1 Cb, 2 Cr) and its largest
+// sample.
+func (p *picture) plane(c int) ([]uint16, int32) {
+	switch c {
+	case 1:
+		return p.cb, p.maxC
+	case 2:
+		return p.cr, p.maxC
+	}
+	return p.y, p.maxY
+}
+
 // lumaPos returns where macroblock addr's top left luma sample is in the
-// luma plane, and its row pitch.
+// luma plane, and its row pitch: in the Cb and Cr planes too in 4:4:4,
+// whose planes are laid out as luma's.
 func (p *picture) lumaPos(addr int) (off, pitch int) {
 	if !p.mbaff {
 		return p.yOff + addr/p.w*16*p.yPitch + addr%p.w*16, p.yPitch
@@ -142,18 +201,19 @@ func (p *picture) lumaPos(addr int) (off, pitch int) {
 	return (y+16*bot)*p.stride + x, p.stride
 }
 
-// chromaPos is lumaPos for the chroma planes of 4:2:0.
+// chromaPos is lumaPos for the chroma planes of 4:2:0 and 4:2:2, whose
+// macroblocks are 8 samples wide and mbHC high.
 func (p *picture) chromaPos(addr int) (off, pitch int) {
-	cs := p.stride / 2
+	cs, hc := p.stride/2, p.mbHC
 	if !p.mbaff {
-		return p.cOff + addr/p.w*8*p.cPitch + addr%p.w*8, p.cPitch
+		return p.cOff + addr/p.w*hc*p.cPitch + addr%p.w*8, p.cPitch
 	}
 	pair, bot := addr>>1, addr&1
-	x, y := pair%p.w*8, pair/p.w*16
+	x, y := pair%p.w*8, pair/p.w*2*hc
 	if p.mbs[addr].field {
 		return (y+bot)*cs + x, 2 * cs
 	}
-	return (y+8*bot)*cs + x, cs
+	return (y+hc*bot)*cs + x, cs
 }
 
 // floorDiv is x / n rounded down, for n > 0.

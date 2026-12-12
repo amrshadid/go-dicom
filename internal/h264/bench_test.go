@@ -11,7 +11,7 @@ import (
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
-// benchStream makes a 1280x720 stream of intra frames with libx264.
+// benchStream makes a 1280x720 stream of eight frames with libx264.
 func benchStream(b *testing.B, params string) []byte {
 	b.Helper()
 	ffmpeg := outsidetools.FFmpeg(b, "ffmpeg")
@@ -44,3 +44,9 @@ func benchDecode(b *testing.B, data []byte) {
 // frames, coded with each entropy coder.
 func BenchmarkDecodeCABAC(b *testing.B) { benchDecode(b, benchStream(b, "keyint=1:qp=22")) }
 func BenchmarkDecodeCAVLC(b *testing.B) { benchDecode(b, benchStream(b, "keyint=1:qp=22:cabac=0")) }
+
+// BenchmarkDecodeInter decodes an I frame and seven P and B frames of
+// 720p, CABAC, with B pyramids and weighted prediction.
+func BenchmarkDecodeInter(b *testing.B) {
+	benchDecode(b, benchStream(b, "keyint=8:qp=22:bframes=3:b-pyramid=normal:weightp=2:ref=3"))
+}

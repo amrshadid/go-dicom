@@ -1071,6 +1071,33 @@ var chromaDCTokenLen = [20]uint8{2, 0, 0, 0, 6, 1, 0, 0, 6, 6, 3, 0, 6, 7, 7, 6,
 
 var chromaDCTokenBits = [20]uint8{1, 0, 0, 0, 7, 1, 0, 0, 4, 6, 1, 0, 3, 3, 2, 5, 2, 3, 2, 0}
 
+// chroma422TokenLen and chroma422TokenBits are coeff_token for nC == -2,
+// the chroma DC of 4:2:2 (H.264 Table 9-5), by 4*TotalCoeff +
+// TrailingOnes.
+var chroma422TokenLen = [36]uint8{
+	1, 0, 0, 0,
+	7, 2, 0, 0,
+	7, 7, 3, 0,
+	9, 7, 7, 5,
+	9, 9, 7, 6,
+	10, 10, 9, 7,
+	11, 11, 10, 7,
+	12, 12, 11, 10,
+	13, 12, 12, 11,
+}
+
+var chroma422TokenBits = [36]uint8{
+	1, 0, 0, 0,
+	15, 1, 0, 0,
+	14, 13, 1, 0,
+	7, 12, 11, 1,
+	6, 5, 10, 1,
+	7, 6, 4, 9,
+	7, 6, 5, 8,
+	7, 6, 5, 4,
+	7, 5, 4, 4,
+}
+
 // totalZerosLen and totalZerosBits are total_zeros of a block of up to 16
 // coefficients (H.264 Tables 9-7 and 9-8), by TotalCoeff-1 and total_zeros.
 var totalZerosLen = [16][16]uint8{
@@ -1123,6 +1150,28 @@ var chromaDCZerosBits = [3][4]uint8{
 	{1, 1, 1, 0},
 	{1, 1, 0, 0},
 	{1, 0, 0, 0},
+}
+
+// chroma422ZerosLen and chroma422ZerosBits are total_zeros of the 4:2:2
+// chroma DC (H.264 Table 9-9b), by TotalCoeff-1 and total_zeros.
+var chroma422ZerosLen = [7][8]uint8{
+	{1, 3, 3, 4, 4, 4, 5, 5},
+	{3, 2, 3, 3, 3, 3, 3},
+	{3, 3, 2, 2, 3, 3},
+	{3, 2, 2, 2, 3},
+	{2, 2, 2, 2},
+	{2, 2, 1},
+	{1, 1},
+}
+
+var chroma422ZerosBits = [7][8]uint8{
+	{1, 2, 3, 2, 3, 1, 1, 0},
+	{0, 1, 1, 4, 5, 6, 7},
+	{0, 1, 1, 2, 6, 7},
+	{6, 0, 1, 2, 7},
+	{0, 1, 2, 3},
+	{0, 1, 1},
+	{0, 1},
 }
 
 // runLen and runBits are run_before (H.264 Table 9-10), by

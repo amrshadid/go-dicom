@@ -7,12 +7,17 @@ type edge struct {
 	left                  [16]int32
 	hasTop, hasLeft       bool
 	hasTopLeft, hasTopRgt bool
+	// hi is the largest sample, (1 << BitDepth) - 1.
+	hi int32
+	// leftHalf tells the chroma DC prediction of each half that its left
+	// samples are there when hasLeft is not set for all of them.
+	leftHalf [2]bool
 }
 
 // load reads the samples around the w by h block at off of plane, rows
 // pitch apart; tr is how many samples right of the block the top row
 // takes when they are available.
-func (e *edge) load(plane []uint8, off, pitch, w, h, tr int) {
+func (e *edge) load(plane []uint16, off, pitch, w, h, tr int) {
 	if e.hasTop {
 		row := off - pitch
 		for x := 0; x < w; x++ {
@@ -31,7 +36,7 @@ func (e *edge) load(plane []uint8, off, pitch, w, h, tr int) {
 	if e.hasTopLeft {
 		e.top[0] = int32(plane[off-pitch-1])
 	}
-	if e.hasLeft {
+	if e.hasLeft || e.leftHalf[0] || e.leftHalf[1] {
 		for y := 0; y < h; y++ {
 			e.left[y] = int32(plane[off+y*pitch-1])
 		}
@@ -39,7 +44,7 @@ func (e *edge) load(plane []uint8, off, pitch, w, h, tr int) {
 }
 
 // pred4x4 predicts a 4x4 luma block with Intra4x4PredMode mode (8.3.1.2).
-func pred4x4(dst []uint8, off, pitch, mode int, e *edge) {
+func pred4x4(dst []uint16, off, pitch, mode int, e *edge) {
 	t := e.top[1:]
 	l := e.left[:]
 	tl := e.top[0]
@@ -53,7 +58,7 @@ func pred4x4(dst []uint8, off, pitch, mode int, e *edge) {
 		}
 		return l[y]
 	}
-	set := func(x, y int, v int32) { dst[off+y*pitch+x] = uint8(v) }
+	set := func(x, y int, v int32) { dst[off+y*pitch+x] = uint16(v) }
 	switch mode {
 	case 0: // Vertical
 		for y := 0; y < 4; y++ {
@@ -77,7 +82,7 @@ func pred4x4(dst []uint8, off, pitch, mode int, e *edge) {
 		case e.hasTop:
 			v = (t[0] + t[1] + t[2] + t[3] + 2) >> 2
 		default:
-			v = 128
+			v = (e.hi + 1) >> 1
 		}
 		for y := 0; y < 4; y++ {
 			for x := 0; x < 4; x++ {
@@ -172,7 +177,7 @@ func pred4x4(dst []uint8, off, pitch, mode int, e *edge) {
 
 // pred8x8 predicts an 8x8 luma block with Intra8x8PredMode mode, after
 // filtering the reference samples (8.3.2.2).
-func pred8x8(dst []uint8, off, pitch, mode int, e *edge) {
+func pred8x8(dst []uint16, off, pitch, mode int, e *edge) {
 	// The filtered samples p'.
 	var t [17]int32 // t[0] is p'[-1,-1], t[1+x] is p'[x,-1]
 	var l [8]int32
@@ -222,7 +227,7 @@ func pred8x8(dst []uint8, off, pitch, mode int, e *edge) {
 		}
 		return l[y]
 	}
-	set := func(x, y int, v int32) { dst[off+y*pitch+x] = uint8(v) }
+	set := func(x, y int, v int32) { dst[off+y*pitch+x] = uint16(v) }
 	switch mode {
 	case 0:
 		for y := 0; y < 8; y++ {
@@ -251,7 +256,7 @@ func pred8x8(dst []uint8, off, pitch, mode int, e *edge) {
 		case e.hasTop:
 			v = (st + 4) >> 3
 		default:
-			v = 128
+			v = (e.hi + 1) >> 1
 		}
 		for y := 0; y < 8; y++ {
 			for x := 0; x < 8; x++ {
@@ -344,10 +349,10 @@ func pred8x8(dst []uint8, off, pitch, mode int, e *edge) {
 	}
 }
 
-// pred16x16 predicts a 16x16 luma block with Intra16x16PredMode mode
-// (8.3.3), or, with n 8, an 8x8 chroma block of 4:2:0 with the plane
-// mode (8.3.4.4).
-func predPlane(dst []uint8, off, pitch, n int, e *edge) {
+// predPlane predicts a w by h block with the plane mode: 16x16 luma
+// (8.3.3.4), or the chroma of 4:2:0 (8x8) or 4:2:2 (8x16) (8.3.4.4,
+// where xCF and yCF are w/2 - 4 and h/2 - 4).
+func predPlane(dst []uint16, off, pitch, w, h int, e *edge) {
 	t, l, tl := e.top[1:], e.left[:], e.top[0]
 	P := func(x, y int) int32 {
 		if y < 0 {
@@ -361,34 +366,38 @@ func predPlane(dst []uint8, off, pitch, n int, e *edge) {
 		}
 		return 0
 	}
-	half := n / 2
+	hw, hh := w/2, h/2
 	var H, V int32
-	for i := 0; i < half; i++ {
-		H += int32(i+1) * (P(half+i, -1) - P(half-2-i, -1))
-		V += int32(i+1) * (P(-1, half+i) - P(-1, half-2-i))
+	for i := 0; i < hw; i++ {
+		H += int32(i+1) * (P(hw+i, -1) - P(hw-2-i, -1))
 	}
-	a := 16 * (l[n-1] + t[n-1])
-	var b, c int32
-	if n == 16 {
-		b, c = (5*H+32)>>6, (5*V+32)>>6
-	} else {
-		b, c = (34*H+32)>>6, (34*V+32)>>6
+	for i := 0; i < hh; i++ {
+		V += int32(i+1) * (P(-1, hh+i) - P(-1, hh-2-i))
 	}
-	mid := int32(half - 1)
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			dst[off+y*pitch+x] = clip1((a + b*(int32(x)-mid) + c*(int32(y)-mid) + 16) >> 5)
+	a := 16 * (l[h-1] + t[w-1])
+	// The factor is 5 across 16 samples, 34 across 8.
+	factor := func(n int) int32 {
+		if n == 16 {
+			return 5
+		}
+		return 34
+	}
+	b, c := (factor(w)*H+32)>>6, (factor(h)*V+32)>>6
+	mx, my := int32(hw-1), int32(hh-1)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dst[off+y*pitch+x] = clip((a+b*(int32(x)-mx)+c*(int32(y)-my)+16)>>5, e.hi)
 		}
 	}
 }
 
 // pred16x16 predicts a 16x16 luma block with Intra16x16PredMode mode.
-func pred16x16(dst []uint8, off, pitch, mode int, e *edge) {
+func pred16x16(dst []uint16, off, pitch, mode int, e *edge) {
 	t, l := e.top[1:], e.left[:]
 	fill := func(f func(x, y int) int32) {
 		for y := 0; y < 16; y++ {
 			for x := 0; x < 16; x++ {
-				dst[off+y*pitch+x] = uint8(f(x, y))
+				dst[off+y*pitch+x] = uint16(f(x, y))
 			}
 		}
 	}
@@ -403,7 +412,7 @@ func pred16x16(dst []uint8, off, pitch, mode int, e *edge) {
 			st += t[i]
 			sl += l[i]
 		}
-		v := int32(128)
+		v := (e.hi + 1) >> 1
 		switch {
 		case e.hasTop && e.hasLeft:
 			v = (st + sl + 16) >> 5
@@ -414,57 +423,57 @@ func pred16x16(dst []uint8, off, pitch, mode int, e *edge) {
 		}
 		fill(func(_, _ int) int32 { return v })
 	case 3:
-		predPlane(dst, off, pitch, 16, e)
+		predPlane(dst, off, pitch, 16, 16, e)
 	}
 }
 
-// predChroma predicts the 8x8 chroma block of 4:2:0 with
-// intra_chroma_pred_mode mode (8.3.4).
-func predChroma(dst []uint8, off, pitch, mode int, e *edge) {
+// predChroma predicts the chroma block of 4:2:0 (8x8) or 4:2:2 (8x16, h
+// 16) with intra_chroma_pred_mode mode (8.3.4).
+func predChroma(dst []uint16, off, pitch, mode, h int, e *edge) {
 	t, l := e.top[1:], e.left[:]
 	switch mode {
-	case 0: // DC, for each 4x4 block
-		for by := 0; by < 2; by++ {
+	case 0: // DC, for each 4x4 block (8.3.4.1 to 8.3.4.3)
+		for by := 0; by < h/4; by++ {
 			for bx := 0; bx < 2; bx++ {
 				var st, sl int32
 				for i := 0; i < 4; i++ {
 					st += t[4*bx+i]
 					sl += l[4*by+i]
 				}
-				v := int32(128)
-				top, left := e.hasTop, e.hasLeft
+				v := (e.hi + 1) >> 1
+				top, left := e.hasTop, e.hasLeft || e.leftHalf[8*by/h]
 				switch {
-				case bx == by && top && left:
+				case (bx == 0) == (by == 0) && top && left:
 					v = (st + sl + 4) >> 3
-				case bx == by && left, bx == 0 && by == 1 && left:
+				case (bx == 0) == (by == 0) && left, bx == 0 && left:
 					v = (sl + 2) >> 2
-				case bx == by && top, bx == 1 && by == 0 && top:
+				case (bx == 0) == (by == 0) && top, by == 0 && top:
 					v = (st + 2) >> 2
-				case bx == 1 && by == 0 && left:
+				case by == 0 && left:
 					v = (sl + 2) >> 2
-				case bx == 0 && by == 1 && top:
+				case bx == 0 && top:
 					v = (st + 2) >> 2
 				}
 				for y := 0; y < 4; y++ {
 					for x := 0; x < 4; x++ {
-						dst[off+(4*by+y)*pitch+4*bx+x] = uint8(v)
+						dst[off+(4*by+y)*pitch+4*bx+x] = uint16(v)
 					}
 				}
 			}
 		}
 	case 1: // Horizontal
-		for y := 0; y < 8; y++ {
+		for y := 0; y < h; y++ {
 			for x := 0; x < 8; x++ {
-				dst[off+y*pitch+x] = uint8(l[y])
+				dst[off+y*pitch+x] = uint16(l[y])
 			}
 		}
 	case 2: // Vertical
-		for y := 0; y < 8; y++ {
+		for y := 0; y < h; y++ {
 			for x := 0; x < 8; x++ {
-				dst[off+y*pitch+x] = uint8(t[x])
+				dst[off+y*pitch+x] = uint16(t[x])
 			}
 		}
 	case 3:
-		predPlane(dst, off, pitch, 8, e)
+		predPlane(dst, off, pitch, 8, h, e)
 	}
 }

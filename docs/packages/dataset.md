@@ -198,7 +198,7 @@ Run on pydicom's `CT_small.dcm` it prints the patient name, `Rows element: US
 
 Several getters read the same thing; use the first one named in each row.
 Those marked *redundant* do what the preferred one does with less, and stay
-only because programs use them.
+only because programs use them; their documentation marks them Deprecated.
 
 | To read | Use | Also there |
 |---|---|---|

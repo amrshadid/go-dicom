@@ -26,17 +26,24 @@ func TestSupported(t *testing.T) {
 	if err := supported(&gray, MaxSamples); err != nil {
 		t.Errorf("monochrome, whatever its chroma bit depth: %v", err)
 	}
+	sep := ok
+	sep.ChromaFormatIDC, sep.SeparateColorPlane, sep.ChromaArrayType = 3, true, 0
+	if err := supported(&sep, MaxSamples); err != nil {
+		t.Errorf("separate color planes: %v", err)
+	}
+	for _, f := range []int{2, 3} {
+		deep := ok
+		deep.ChromaFormatIDC, deep.BitDepthLuma, deep.BitDepthChroma = f, 14, 10
+		deep.TransformBypass = f == 3
+		if err := supported(&deep, MaxSamples); err != nil {
+			t.Errorf("chroma_format_idc %d, 14-bit luma, 10-bit chroma: %v", f, err)
+		}
+	}
 	for _, c := range []struct {
 		name string
 		edit func(*video.AVCSPS)
 	}{
 		{"an unknown profile", func(s *video.AVCSPS) { s.ProfileIDC = 99 }},
-		{"4:2:2", func(s *video.AVCSPS) { s.ChromaFormatIDC = 2 }},
-		{"4:4:4", func(s *video.AVCSPS) { s.ChromaFormatIDC = 3 }},
-		{"separate color planes", func(s *video.AVCSPS) { s.ChromaFormatIDC, s.SeparateColorPlane = 3, true }},
-		{"10-bit luma", func(s *video.AVCSPS) { s.BitDepthLuma = 10 }},
-		{"10-bit chroma", func(s *video.AVCSPS) { s.BitDepthChroma = 10 }},
-		{"transform bypass", func(s *video.AVCSPS) { s.TransformBypass = true }},
 		{"a frame too large", func(s *video.AVCSPS) { s.CodedWidth, s.CodedHeight = 16384, 16384 }},
 	} {
 		s := ok
@@ -47,14 +54,18 @@ func TestSupported(t *testing.T) {
 	}
 }
 
-// TestRefusedStreams: streams of a format this package does not decode
-// are refused as ErrUnsupported, and no frame is given.
+// TestRefusedStreams: streams of a profile this package does not decode
+// are refused as ErrUnsupported, and no frame is given: libx264's High
+// and High 4:4:4 streams with profile_idc 138 and 139 (the Multiview
+// Depth profiles), whose sequence parameter sets read as High's.
 func TestRefusedStreams(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
-	for _, c := range []struct{ name, pixFmt, profile string }{
-		{"high10", "yuv420p10le", "high10"},
-		{"high422", "yuv422p", "high422"},
-		{"high444", "yuv444p", "high444"},
+	for _, c := range []struct {
+		name, pixFmt, profile string
+		idc                   byte
+	}{
+		{"high", "yuv420p", "high", 138},
+		{"high444", "yuv444p", "high444", 139},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), c.name+".264")
@@ -68,6 +79,11 @@ func TestRefusedStreams(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			at := bytes.Index(data, []byte{0, 0, 1, 0x67})
+			if at < 0 {
+				t.Fatal("no sequence parameter set")
+			}
+			data[at+4] = c.idc // profile_idc
 			err = Decode(context.Background(), bytes.NewReader(data), int64(len(data)), func(*Frame) error {
 				t.Fatal("a frame was given")
 				return nil

@@ -44,6 +44,9 @@ func parseHex16(s string) (uint16, bool) {
 //
 // Returns nil if either component is not valid hexadecimal, rather than
 // silently treating it as zero.
+//
+// Deprecated: use [Dataset.Get] with [tag.New], which takes the numbers
+// rather than their hexadecimal spelling.
 func (ds *Dataset) GetByTag(groupHex, elemHex string) *dataelem.DataElement {
 	tagVal, ok := parseTagHex(groupHex, elemHex)
 	if !ok {
@@ -84,6 +87,8 @@ func (ds *Dataset) GetLast() *dataelem.DataElement {
 }
 
 // HasTag checks if a tag exists by group/element hex values.
+//
+// Deprecated: use [Dataset.Contains] with [tag.New].
 func (ds *Dataset) HasTag(groupHex, elemHex string) bool {
 	elem := ds.GetByTag(groupHex, elemHex)
 	return elem != nil

@@ -23,21 +23,30 @@ type sliceDecoder struct {
 	// nonzero mb_qp_delta, for its CABAC context.
 	prevQPDelta bool
 	field       bool // the current macroblock is a field macroblock
+	// switching is set in an SP slice, whose QSY is qs.
+	switching bool
+	qs        int
+	// nextSkipped is mb_skip_flag of the bottom macroblock of an MBAFF
+	// pair, read with a skipped top one (CABAC).
+	nextSkipped bool
 	intra       bool // the current macroblock is intra coded
 	scan4       *[16]uint8
 	scan8       *[64]uint8
 	sc          *scales
 	scPPS       *video.AVCPPS
+	scPlane     int
 
-	// The residual of the current macroblock, at raster positions.
-	dcY   [16]int32
-	coef  [16][16]int32
-	coef8 [4][64]int32
-	dcC   [2][4]int32
-	ac    [2][4][16]int32
-	// coded marks the blocks of coef/coef8 and ac that hold levels.
-	coded   uint32
-	chromaC uint8 // bit c: the chroma DC of component c holds levels
+	// The residual of the current macroblock by component (0 luma, 1 Cb,
+	// 2 Cr), at raster positions: the DC levels, the 4x4 blocks (the
+	// chroma AC blocks of 4:2:0 and 4:2:2 among them) and the 8x8 blocks.
+	dc    [3][16]int32
+	coef  [3][16][16]int32
+	coef8 [3][4][64]int32
+	// coded marks, for each component, the 8x8 blocks (bits 0 to 3) and
+	// the 4x4 blocks (bits 4 and up) that hold levels; dcCoded the
+	// components whose DC block does.
+	coded   [3]uint32
+	dcCoded uint8
 
 	// The inter prediction of the current macroblock.
 	direct directMB
@@ -51,16 +60,38 @@ const (
 	sliceP = 0
 	sliceB = 1
 	sliceI = 2
+	// sliceSP is an SP slice: a P slice whose inter macroblocks decode
+	// by 8.6.1.
+	sliceSP = 3
 )
 
 // decode decodes slice h of picture p from rbsp.
 func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []byte) error {
+	s.switching = false
 	switch h.SliceType {
 	case sliceI, sliceP, sliceB:
-	case 4:
-		return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.index)
+	case sliceSP:
+		if h.SPForSwitch {
+			return fmt.Errorf("%w: an SP slice for switching (frame %d), %s", ErrUnsupported, p.index, noOracle)
+		}
+		// SP slices are Extended profile only, whose samples are 8-bit
+		// 4:2:0 (A.2.3): 8.6.1 has no rule for others.
+		if p.bdY != 8 || p.bdC != 8 || p.cblk != 4 {
+			return fmt.Errorf("%w: an SP slice with samples deeper than 8 bits or chroma other than 4:2:0 (frame %d)",
+				ErrUnsupported, p.index)
+		}
+		// Parsed and predicted as a P slice; its inter macroblocks
+		// decode as 8.6.1 says.
+		c := *h
+		c.SliceType = sliceP
+		h = &c
+		s.switching = true
+		s.qs = h.PPS.PicInitQS + h.QSDelta
+		if s.qs < 0 || s.qs > 51 {
+			return fmt.Errorf("h264: QSY %d is outside 0..51", s.qs)
+		}
 	default:
-		return fmt.Errorf("h264: frame %d has an SP slice in a picture it decodes", p.index)
+		return fmt.Errorf("%w: an SI slice (frame %d), %s", ErrUnsupported, p.index, noOracle)
 	}
 	if h.FieldPic != p.field || h.Bottom != p.bottom || h.MbaffFrame != p.mbaff || h.SPS != p.sps &&
 		(h.SPS.CodedWidth != p.sps.CodedWidth || h.SPS.CodedHeight != p.sps.CodedHeight) {
@@ -79,8 +110,11 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 	sp := sliceParams{disable: h.DisableDeblock, alphaOffset: h.AlphaOffset,
 		betaOffset: h.BetaOffset, cbOffset: h.PPS.ChromaQPIndexOffset, crOffset: h.PPS.SecondChromaQPIndexOffset,
 		typ: h.SliceType}
+	if s.switching {
+		sp.typ = sliceSP
+	}
 	if h.SliceType != sliceI {
-		lists, err := d.buildLists(h, p.pic.POC)
+		lists, err := d.buildLists(h, p.poc)
 		if err != nil {
 			return fmt.Errorf("h264: frame %d: %w", p.index, err)
 		}
@@ -92,12 +126,12 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 	p.slices = append(p.slices, sp)
 	s.sp = &p.slices[len(p.slices)-1]
 	s.num = int32(len(p.slices))
-	if s.scPPS != h.PPS {
-		s.sc, s.scPPS = newScales(h.SPS, h.PPS), h.PPS
+	if s.scPPS != h.PPS || s.scPlane != p.cp {
+		s.sc, s.scPPS, s.scPlane = newScales(h.SPS, h.PPS, p.cp), h.PPS, p.cp
 	}
 	s.qp = h.PPS.PicInitQP + h.QPDelta
-	if s.qp < 0 || s.qp > 51 {
-		return fmt.Errorf("h264: SliceQPY %d is outside 0..51", s.qp)
+	if s.qp < -p.qpOffY || s.qp > 51 {
+		return fmt.Errorf("h264: SliceQPY %d is outside %d..51", s.qp, -p.qpOffY)
 	}
 	s.prevQPDelta = false
 	if h.SliceType == sliceB {
@@ -129,8 +163,10 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		*m = mbInfo{slice: s.num}
 		s.field = p.field
 		if p.mbaff {
+			// The pair's flag until it is read: inferred for the top
+			// macroblock, the top's for the bottom one.
 			if addr&1 == 0 {
-				m.field = s.readFieldFlag(addr)
+				m.field = s.inferField(addr)
 			} else {
 				m.field = p.mbs[addr-1].field
 			}
@@ -139,7 +175,11 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		skip := false
 		if h.SliceType != sliceI {
 			if s.isCAB {
-				skip = s.skipFlag(addr)
+				if p.mbaff && addr&1 == 1 && p.mbs[addr-1].skip {
+					skip = s.nextSkipped // read with the top macroblock
+				} else {
+					skip = s.skipFlag(addr)
+				}
 			} else {
 				if skipRun < 0 {
 					skipRun = int(s.r.UE())
@@ -156,6 +196,9 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 					skipRun = -1
 				}
 			}
+		}
+		if p.mbaff && addr&1 == 0 {
+			s.pairField(addr, m, skip, skipRun)
 		}
 		var err error
 		if skip {
@@ -190,6 +233,45 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 			return nil
 		}
 	}
+}
+
+// pairField reads mb_field_decoding_flag where the top macroblock addr of
+// an MBAFF pair has it (7.3.4): before the top macroblock's layer when it
+// is coded, and otherwise before the bottom one's when that is coded. A
+// skipped top macroblock takes the flag read for the bottom one, so the
+// bottom's mb_skip_flag is read first, with the inferred flag.
+func (s *sliceDecoder) pairField(addr int, m *mbInfo, skip bool, skipRun int) {
+	switch {
+	case !skip:
+		m.field = s.readFieldFlag(addr)
+	case s.isCAB:
+		m.skip = true
+		b := &s.p.mbs[addr+1]
+		*b = mbInfo{slice: s.num, field: m.field}
+		s.nextSkipped = s.skipFlag(addr + 1)
+		*b = mbInfo{}
+		if !s.nextSkipped {
+			m.field = s.readFieldFlag(addr)
+		}
+	case skipRun == 0:
+		m.field = s.readFieldFlag(addr) // the run ends with the top macroblock
+	}
+	s.field = m.field
+}
+
+// inferField is the mb_field_decoding_flag inferred for the pair whose
+// top macroblock is addr when neither macroblock has it (7.4.4): the left
+// pair's, else the pair above's, when in the same slice, else frame.
+func (s *sliceDecoder) inferField(addr int) bool {
+	p := s.p
+	pair := addr >> 1
+	if pair%p.w > 0 && p.mbs[addr-2].slice == s.num {
+		return p.mbs[addr-2].field
+	}
+	if pair >= p.w && p.mbs[addr-2*p.w].slice == s.num {
+		return p.mbs[addr-2*p.w].field
+	}
+	return false
 }
 
 // readFieldFlag reads mb_field_decoding_flag for the pair whose top
@@ -616,7 +698,7 @@ func (s *sliceDecoder) qpDelta() error {
 			k = 1
 			for ctx := 62; s.c.decision(ctx) == 1; ctx = 63 {
 				k++
-				if k > 2*52 {
+				if k > 2*(52+48) {
 					return errors.New("mb_qp_delta out of range")
 				}
 			}
@@ -629,11 +711,14 @@ func (s *sliceDecoder) qpDelta() error {
 	} else {
 		d = int(s.r.SE())
 	}
-	if d < -26 || d > 25 {
-		return fmt.Errorf("mb_qp_delta %d is outside -26..25", d)
+	// mb_qp_delta is in -(26 + QpBdOffsetY/2)..25 + QpBdOffsetY/2 and
+	// QPY wraps within -QpBdOffsetY..51 (7-37).
+	off := s.p.qpOffY
+	if d < -(26+off/2) || d > 25+off/2 {
+		return fmt.Errorf("mb_qp_delta %d is outside %d..%d", d, -(26 + off/2), 25+off/2)
 	}
 	s.prevQPDelta = d != 0
-	s.qp = (s.qp + d + 52) % 52
+	s.qp = (s.qp+d+52+2*off)%(52+off) - off
 	return nil
 }
 
@@ -644,7 +729,7 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	m.qp = int8(s.qp)
 	m.cbp = 0x2f
 	m.chromaPred = 0
-	m.cbf = 1<<27 - 1
+	m.cbf = 1<<(cbfDC+3) - 1
 	for i := range m.nz {
 		m.nz[i] = 16
 	}
@@ -653,25 +738,41 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	}
 	s.prevQPDelta = false
 	s.r.Align()
-	n := 256
-	if p.chroma {
-		n += 128
+	// pcm_sample_luma and pcm_sample_chroma, BitDepthY and BitDepthC bits
+	// each (7.3.5).
+	n := 256 * int(p.bdY)
+	switch {
+	case p.chroma:
+		n += 2 * 8 * p.mbHC * int(p.bdC)
+	case p.comps == 3:
+		n += 2 * 256 * int(p.bdC)
 	}
-	at := s.r.Pos() >> 3
-	if at+n > len(s.r.Data()) {
+	if s.r.Left() < n {
 		return errOver
 	}
-	data := s.r.Data()[at : at+n]
-	s.r.Skip(8 * n)
 	off, pitch := p.lumaPos(addr)
 	for y := 0; y < 16; y++ {
-		copy(p.y[off+y*pitch:off+y*pitch+16], data[16*y:])
+		for x := 0; x < 16; x++ {
+			p.y[off+y*pitch+x] = uint16(s.r.U(int(p.bdY)))
+		}
+	}
+	if p.comps == 3 {
+		for _, plane := range [2][]uint16{p.cb, p.cr} {
+			for y := 0; y < 16; y++ {
+				for x := 0; x < 16; x++ {
+					plane[off+y*pitch+x] = uint16(s.r.U(int(p.bdC)))
+				}
+			}
+		}
 	}
 	if p.chroma {
 		off, pitch = p.chromaPos(addr)
-		for y := 0; y < 8; y++ {
-			copy(p.cb[off+y*pitch:off+y*pitch+8], data[256+8*y:])
-			copy(p.cr[off+y*pitch:off+y*pitch+8], data[320+8*y:])
+		for _, plane := range [2][]uint16{p.cb, p.cr} {
+			for y := 0; y < p.mbHC; y++ {
+				for x := 0; x < 8; x++ {
+					plane[off+y*pitch+x] = uint16(s.r.U(int(p.bdC)))
+				}
+			}
 		}
 	}
 	if s.isCAB {

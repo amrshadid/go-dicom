@@ -1,19 +1,68 @@
 package h264
 
-// clip1 is Clip1Y and Clip1C for 8-bit samples.
-func clip1(v int32) uint8 {
+// clip is Clip1Y and Clip1C (5-47, 5-48): v clipped to 0..hi, hi being
+// (1 << BitDepth) - 1 of the component.
+func clip(v, hi int32) uint16 {
 	if v < 0 {
 		return 0
 	}
-	if v > 255 {
-		return 255
+	if v > hi {
+		return uint16(hi)
 	}
-	return uint8(v)
+	return uint16(v)
+}
+
+// The directions of the residual DPCM of transform bypass (8.5.15).
+const (
+	dpcmNone = iota
+	dpcmVertical
+	dpcmHorizontal
+)
+
+// dpcmOf is the DPCM of a block predicted with Intra4x4PredMode,
+// Intra8x8PredMode or Intra16x16PredMode mode: vertical for 0, horizontal
+// for 1.
+func dpcmOf(mode int) int {
+	switch mode {
+	case 0:
+		return dpcmVertical
+	case 1:
+		return dpcmHorizontal
+	}
+	return dpcmNone
+}
+
+// bypassAdd adds the w by h residual r of a block in transform bypass
+// (8.5.12.1 and the like: the levels as they are), rows w apart, to the
+// prediction at dst[off:], rows pitch apart, clipped to 0..hi; with dpcm
+// the residual is first summed down the columns or along the rows
+// (8.5.15). r is cleared.
+func bypassAdd(dst []uint16, off, pitch int, r []int32, w, h, dpcm int, hi int32) {
+	switch dpcm {
+	case dpcmVertical:
+		for i := w; i < w*h; i++ {
+			r[i] += r[i-w]
+		}
+	case dpcmHorizontal:
+		for y := 0; y < h; y++ {
+			for x := 1; x < w; x++ {
+				r[y*w+x] += r[y*w+x-1]
+			}
+		}
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := off + y*pitch + x
+			dst[i] = clip(int32(dst[i])+r[y*w+x], hi)
+		}
+	}
+	clear(r[:w*h])
 }
 
 // idct4Add transforms the scaled 4x4 block d (H.264 8.5.12.2) and adds it
-// to the prediction at dst[off:], rows pitch apart (8.5.14). d is cleared.
-func idct4Add(dst []uint8, off, pitch int, d *[16]int32) {
+// to the prediction at dst[off:], rows pitch apart (8.5.14), clipped to
+// 0..hi. d is cleared.
+func idct4Add(dst []uint16, off, pitch int, d *[16]int32, hi int32) {
 	for y := 0; y < 4; y++ {
 		r := d[4*y : 4*y+4 : 4*y+4]
 		e0, e1 := r[0]+r[2], r[0]-r[2]
@@ -26,14 +75,14 @@ func idct4Add(dst []uint8, off, pitch int, d *[16]int32) {
 		h := [4]int32{g0 + g3, g1 + g2, g1 - g2, g0 - g3}
 		for y := 0; y < 4; y++ {
 			i := off + y*pitch + x
-			dst[i] = clip1(int32(dst[i]) + (h[y]+32)>>6)
+			dst[i] = clip(int32(dst[i])+(h[y]+32)>>6, hi)
 		}
 	}
 	*d = [16]int32{}
 }
 
 // idct8Add is idct4Add for an 8x8 block (8.5.13.2).
-func idct8Add(dst []uint8, off, pitch int, d *[64]int32) {
+func idct8Add(dst []uint16, off, pitch int, d *[64]int32, hi int32) {
 	var t [64]int32
 	idct8Row := func(in func(int) int32, out func(int, int32)) {
 		d0, d1, d2, d3, d4, d5, d6, d7 := in(0), in(1), in(2), in(3), in(4), in(5), in(6), in(7)
@@ -61,7 +110,7 @@ func idct8Add(dst []uint8, off, pitch int, d *[64]int32) {
 	for x := 0; x < 8; x++ {
 		idct8Row(func(k int) int32 { return t[8*k+x] }, func(k int, v int32) {
 			i := off + k*pitch + x
-			dst[i] = clip1(int32(dst[i]) + (v+32)>>6)
+			dst[i] = clip(int32(dst[i])+(v+32)>>6, hi)
 		})
 	}
 	*d = [64]int32{}
@@ -141,6 +190,34 @@ func lumaDC(c *[16]int32, ls int32, qp int) {
 	rnd := int32(1) << (sh - 1)
 	for i := range f {
 		c[i] = (f[i]*ls + rnd) >> sh
+	}
+}
+
+// chromaDC422 transforms and scales the chroma DC levels c of 4:2:2, the
+// 4x2 array c of (8-330) at c[2*row+column], with LevelScale4x4 ls and
+// QP'C,DC qp, QP'C + 3 (8-331 to 8-333); it leaves dcC in c by
+// chroma4x4BlkIdx.
+func chromaDC422(c *[8]int32, ls int32, qp int) {
+	var t [8]int32
+	for r := 0; r < 4; r++ {
+		t[2*r], t[2*r+1] = c[2*r]+c[2*r+1], c[2*r]-c[2*r+1]
+	}
+	for j := 0; j < 2; j++ {
+		t0, t1, t2, t3 := t[j], t[2+j], t[4+j], t[6+j]
+		c[j] = t0 + t1 + t2 + t3
+		c[2+j] = t0 + t1 - t2 - t3
+		c[4+j] = t0 - t1 - t2 + t3
+		c[6+j] = t0 - t1 + t2 - t3
+	}
+	if qp >= 36 {
+		for i := range c {
+			c[i] = c[i] * ls << uint(qp/6-6)
+		}
+		return
+	}
+	sh := uint(6 - qp/6)
+	for i := range c {
+		c[i] = (c[i]*ls + 1<<(sh-1)) >> sh
 	}
 }
 
