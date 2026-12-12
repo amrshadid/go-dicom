@@ -43,7 +43,52 @@
 # references), its PPS made PPS 1 on it, and each of its slices a coded
 # slice extension (nal_unit_type 20) of view_id 1 using PPS 1, after the
 # base view's slices of the same access unit. Its base view is pinned by
-# ffmpeg's decoding, which is that of the first stream alone.
+# ffmpeg's decoding, which is that of the first stream alone; its view 1
+# by JM's decoding (below), `ldecod -p InputFile=mvc.264 -p
+# OutputFile=jm.yuv -p DecodeAllLayers=1`, view 1 written to
+# jm_ViewId0001.yuv. JMVC 8.5 writes no picture of this stream (its log
+# ends after the banner), so JM alone checks it.
+#
+# The extended-*.264 streams are Extended profile, made by the encoder of
+# JM 19.1 (https://vcgit.hhi.fraunhofer.de/jvet/JM, commit
+# 8b34eee1576952dc2a04cd2fdb52febfde4030b2) from sixteen 176x144 frames of
+# testsrc2 (src.yuv) and the same flipped left to right (src2.yuv):
+#
+#   $F -f lavfi -i testsrc2=size=176x144:rate=25 -frames:v 16 [-vf hflip] -pix_fmt yuv420p -f rawvideo src.yuv
+#   E="lencod -d cfg/encoder_extended.cfg -p InputFile=src.yuv -p FramesToBeEncoded=16 -p SourceWidth=176 -p SourceHeight=144 -p OutputFile=N.264 -p ReconFile=N.rec.yuv -p StatsFile=N.stats"
+#   $E -p PartitionMode=1 -p SliceMode=1 -p SliceArgument=33 -p NumberBFrames=1 -p IntraPeriod=8                      (dp)
+#   $E -p PartitionMode=1 -p PicInterlace=2 -p MbInterlace=2 -p ReferenceReorder=0 -p PocMemoryManagement=0 -p UseConstrainedIntraPred=1 -p NumberBFrames=1 -p IntraPeriod=8   (dpfield)
+#   $E -p SPPicturePeriodicity=4 -p SI_FRAMES=1 -p NumberBFrames=0                                                     (si)
+#   $E -p SPPicturePeriodicity=3 -p SI_FRAMES=1 -p NumberBFrames=0 -p UseConstrainedIntraPred=1 -p SliceMode=1 -p SliceArgument=40   (sicip)
+#   $E -p SPPicturePeriodicity=4 -p SP_output=1 -p SP_output_name=sphi.dat -p NumberBFrames=0 -p QPPSlice=24 -p QPSPSlice=24   (sphi, not kept)
+#   $E -p InputFile=src2.yuv -p SPPicturePeriodicity=4 -p SP_output=1 -p SP_output_name=splo.dat -p NumberBFrames=0 -p QPPSlice=32 -p QPSPSlice=32   (splo, not kept)
+#   $E -p SPPicturePeriodicity=4 -p SP2_FRAMES=1 -p SP2_input_name1=sphi.dat -p SP2_input_name2=splo.dat -p NumberBFrames=0 -p QPPSlice=24 -p QPSPSlice=24   (spsw)
+#
+# each N.264 then renamed extended-N.264: data partitions A, B and C in
+# frames, and in field and MBAFF pictures with constrained intra
+# prediction; SI pictures; switching SP pictures. Each frame is pinned
+# below by the MD5 (Y, Cb, Cr) of JM 19.1's decoder, `ldecod -i N.264 -o
+# N.yuv`. JM was built without its CMake files, which stop on warnings
+# made errors: `cc -O2 -w -DTRACE=0 -I source/app/ldecod -I
+# source/lib/lcommon -o ldecod source/app/ldecod/*.c source/lib/lcommon/*.c
+# -lm`, and lencod the same way. A copy of ldecod with the chroma DC of
+# itrans_sp_cr in block.c indexed as cof[n1<<2][n2<<2] (JM adds each
+# chroma DC level to the transposed prediction coefficient, which shows
+# on SP1_BT_A and sp2_bt_b of the conformance suite) gives the same MD5s
+# for these five. The encoder's reconstruction equals the decoder's for
+# dp, dpfield and spsw; for si and sicip it differs in luma from the SI
+# pictures on, and the decoder's output is pinned.
+#
+# JMVC 8.5 (https://vcgit.hhi.fraunhofer.de/jvet/jmvc, commit
+# 0d7ff39008943c1b2450c22f88e95d6318dd4a75), the reference decoder of
+# Annex H, checks the views of the MVC conformance streams
+# (conformance_mvc_test.go): `jmvcdec stream.264 out.yuv <views>`, built
+# with -DMSYS_LINUX -DMSYS_UNIX_LARGEFILE -D_LARGEFILE64_SOURCE
+# -D_FILE_OFFSET_BITS=64 -DMERL_VIEW -DNDEBUG -std=gnu++98 -w, after a copy
+# of its include directory in which MyList's calls to its base class
+# (insert, push_back, push_front in H264AVCCommonIf.h) are made through
+# `this->`, which current compilers require. JM decodes the stereo
+# streams' second view too, and agrees with JMVC on all of them.
 66fc6ed8a14ec62c8e43948be44e5c8c4e04d02fb2bdeba99f2bd4d959a5e0d0  inter-cabac.264
 2e17cfee6226518a6eff058addfa8937e204cc2eb67bca6dc413d62d736c63e7  inter-cavlc.264
 60a832546b1d59c3edbcb4d2fce27f5d21f9f7957dd68823903ef60153191b53  inter-high10.264
@@ -55,3 +100,17 @@ f7c8891ac256f707e7bdf4267ffe6c2e5631983f25888495e28a6095f79f16f7  inter-separate
 d937572d8320a2b96ae29ffaa0125dcb3e0b122254d0228e788ac3f9eb5267f4  inter-mbaff-cavlc.264
 05d65100b1d9ec108009587678c3d702008537567107919e7096d4eb2b9c7bc0  inter-mbaff.264
 b0c9e01da4b930ed9a580cd609871307e9c1335cfe88b98a44a7f2654f0858b9  mvc.264
+885971b7840d0fc36d17c473958359486d884916de735e05b1009d425ea8b327  extended-dp.264
+33e3621b133dba5f3ab084e88cf7e25ec2f8cbc96365ad14d2e693afac4167c2  extended-dpfield.264
+cebac521b3efdf8a2056ebb3b86fda062bb7724607b8f8cbf8488dc0e544238b  extended-si.264
+d64980e26bbcf1b232c67f6d9b2638e0dadeeb6f64508675e5e962f93bdca981  extended-sicip.264
+e6453ce287132115ee1e9dc33f119695fa075ee66a5a8712d9dc14a6e33eba14  extended-spsw.264
+#
+# The MD5s of JM's decoding, a line a stream (name:view for a view other
+# than the base), one MD5 a frame in output order, Y then Cb then Cr:
+ldecod-md5 mvc.264:1 78fed7e181e063f743a1c6808f067a74 78b29e5dc0fcfb2f89664b07098d061a 78b29e5dc0fcfb2f89664b07098d061a 512a16c04fc7e9b9e11a71f857131c82 0aa95a792b53354689fb66a2a82bb946 0aa95a792b53354689fb66a2a82bb946 86871b7f6ee68cafbe7d189bf0fe0259 5531a4a872b5c8d8595b21fb81d00344 742250d324da87149fc66f42321f6903 019eeb63932579ce9212b2a40bc25574
+ldecod-md5 extended-dp.264 23287626de6e9f812ed3522c6e898ec7 85b2ce7b9249258c3ebaafcd7eefb3dd 6174030eda0f7b42eda3efd9e9e2f077 21197edba30a02ce0ff79d47f788ff5b 778da1d452643f080e7e516e8179277c 36f49ff3fa89f6641e0bc80d6590ebbd 5d608301e5162e5a52bd143443d13838 ebed8b2060a88606a6d90f57ce185a48 364bcc5cc2ff4892f7b5508a7ab3634e 6075b6e1974256c6786cfe276a06a306 74a9ea3af1cdc91dd2b37ced21edb0c6 2352c3ddb066e942ac06bd50885682cf 5f7be42b60ed5cee06a540aaeae2ffb5 acf619d070d2b02bdc7c2d551823b28e 3bd2a9cb22e0399411100facac704670 7a49ba7042d1cf03dd413756760a5bc6
+ldecod-md5 extended-dpfield.264 1011b4960fe31dac267a3a561546a566 23411d6eb670c9c305dbbd7ddf0b2ddb 65d96ebfa88479feb3210e4cb419e6a8 f14ff9fc8929b61f944b46f9b0a08251 b7c2b1e993046a6a293065b8c538bc39 62fb7d5b84a2e891fe43f1776f37c169 5ee854379e9d81de87054e0644b69a40 18f8270ac514187e52983d76712b5c04 22c39beca529225f62a8602715cd26ca 26426467e57a1068c29d21ee65fa8f82 e784e907a6192714557d98d2f9c53c43 4e6001e60eb15dd6cfb72569a51eca7c 241d15bf07613b1c448d4a7e7355b45c 10cc302f34813bc59950d2e747433859 44143664550d30516d0d71093c5ad19c d06c65e3e2d65a5e9b123512a4a5aaf4
+ldecod-md5 extended-si.264 4a0f03c96e2faa07c1e8d3c251fc9365 adc8000b04f4afe6e713fe347bb5a425 e52406386f745c48f40038c8c3d7b99b 6f521779094cd56fe469d855a5b598b1 329bd0cfead4ef924e94badc69843a02 9e3a64e290886d7be00c683caf2a4ddd 4cd34b768ca4f3f645f92253627b1acc 303e7282fbbe010f9fd4ae2621ea333e 88d490f1facf09c3f96d09f4350ff3bb e1ad571f8303870a6cee4c66aaa7fad7 15e7e259ee726695ff1e04fdacb382f4 609bb97c24ce0e76fdc9e481320438d3 6feb841c411e62c477001d61153e398f 344e2d14dc9c302d6f1159cffe1b0ffd 49e03756c0a628d9c3e96b61457bda85 08566f6c3965f4fefb66cbdea9fac927
+ldecod-md5 extended-sicip.264 80b432ab3f289646900543bed6f79934 20d77274e09934c68ba7a697f6cbba79 c6a226ccf5c7e566a43813831ef9354f 302dc30b2de0acaaf79595ac6ac9876f ed40b5d923ada3a7f3ca702b3ddcf717 94be3c99ad6954117a7e0540ad59724c f6d14860f2ffa26c0ed667675509a467 f14bfe1225312759c67f5bb638ff1144 0b394357259808ec96017f40dfd07781 b85245445c2bd8db28796ddda8180878 eb2125175d41813e73f2fc97c4858c4d a1c4ec0f589a92c0e59959b4fe5b0a34 4b055e27e9f6d592b1e8e6b87d6c8f43 c65a445176ec44304a2e829d82eeafaa c45037bb372aee55a09c6021d1807b7c 311ef764d712593e80141fd4955bdba0
+ldecod-md5 extended-spsw.264 4a0f03c96e2faa07c1e8d3c251fc9365 66c01966b5a3bacbf4f1a8442b5de6cc 940b37615ec1db1a1ee7fcd4164afc5e 8a2cc026252c0679bc46fda390b188d5 9af9bf5202f195be5f4b91eb1b02116c 5963ff65975aba30600e7364d9eb389e e4dfbc3ce0167ba553add4653b8c17b2 95f3ef356992f460d9c10a0bbfd793e5 7897dbfa467bc7e69468a3f63d96686d 8fc60fc5f0805c05a6003538587157b3 4bed8533e8a29e585c3acd10976e22be 4fdaedae99beaadfeb1dd2fa4871d4bb af063e6ef52d4137bcd3df2608d2f09c 56ae87b6863e0d8af2836c2d89086681 4429b6ff99e4475ad58b4074aa259c84 f56468a174d3e58c34275bac94a66944

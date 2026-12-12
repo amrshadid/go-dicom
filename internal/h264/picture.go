@@ -21,6 +21,7 @@ type mbInfo struct {
 	kind       uint8
 	field      bool // a field macroblock of an MBAFF frame
 	t8x8       bool // transform_size_8x8_flag
+	si         bool // the SI macroblock of an SI slice
 	qp         int8 // QPY
 	cbp        uint8
 	chromaPred uint8

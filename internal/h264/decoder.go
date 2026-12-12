@@ -13,16 +13,22 @@
 // (FMO) are decoded too, and 4:4:4 coded as separate color planes, each
 // plane a monochrome picture of its own (7.4.2.1.1, 7.4.3).
 //
+// The Extended profile's tools decode too: slice data partitioning
+// (7.3.2.8, 7.3.2.9), SP and SI slices, switching or not (8.6.1, 8.6.2).
+// So do the views of an MVC stream (Annex H), with DecodeLayers.
+//
 // Streams this package does not decode are refused with ErrUnsupported: a
-// profile_idc it does not know, from the headers; data partitioning, SI
-// slices and SP slices for switching, at the first slice that uses them,
-// since no decoder it may be checked against decodes them. SP slices
-// otherwise decode (8.6.1).
+// profile_idc it does not know, from the headers; and, at the first slice
+// that uses them, the few cases no reference decoder's output checks (an
+// intra macroblock beside an SI macroblock in an SI slice with
+// constrained intra prediction, and a B slice of a view that predicts from
+// another view with temporal direct prediction or implicit weights).
 // Samples deeper than 8 bits come out as they are, in 16 bits.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder of H.264.1's conformance
-// streams and ffmpeg on the streams the tests compare.
+// streams, JM's and JMVC's decoders and ffmpeg on the streams the tests
+// compare.
 package h264
 
 import (
@@ -166,6 +172,11 @@ type decoder struct {
 	next    int // the next frame to output
 	units   int
 	slice   sliceDecoder
+	// view is set when the decoder decodes one view of an MVC stream.
+	view *view
+	// part is the slice of the last slice data partition A, decoded once
+	// the partitions B and C that follow it are in (7.3.2.9).
+	part *partition
 	options
 }
 
@@ -188,55 +199,110 @@ func (d *decoder) unit(u []byte) error {
 		return nil
 	}
 	nalType, refIDC := int(u[0]&0x1F), int(u[0]>>5&3)
+	if d.part != nil {
+		if nalType == avcNALPartitionB || nalType == avcNALPartitionC {
+			d.part.add(nalType, video.Unescape(u[1:]))
+			return nil
+		}
+		if err := d.flushPartition(); err != nil {
+			return err
+		}
+	}
+	var rbsp []byte
 	switch nalType {
 	case video.AVCNALSPS:
+		if d.view.nonBase() {
+			return nil // a view other than the base has subset SPSs
+		}
 		sps, err := video.ParseAVCSPS(video.Unescape(u[1:]))
 		if err == nil {
 			d.spss[sps.ID] = sps
 		}
+		return nil
+	case avcNALSubsetSPS:
+		if !d.view.nonBase() {
+			return nil
+		}
+		sps, err := video.ParseAVCSubsetSPS(video.Unescape(u[1:]))
+		if err == nil && sps.MVC != nil {
+			d.spss[sps.ID] = sps
+		}
+		return nil
 	case video.AVCNALPPS:
+		// A view reads the stream's PPSs against its own SPSs: the subset
+		// SPSs for a view other than the base (H.7.4.2.2).
 		pps, err := video.ParseAVCPPS(video.Unescape(u[1:]), &d.spss)
 		if err == nil {
 			d.ppss[pps.ID] = pps
 		}
-	case video.AVCNALSlice, video.AVCNALIDR, avcNALPartitionA:
-		rbsp := video.Unescape(u[1:])
-		h, err := video.ParseAVCSlice(rbsp, nalType, refIDC, &d.spss, &d.ppss)
-		if err != nil || h.RedundantPicCnt > 0 {
-			return nil // as Scan does: a slice that does not read, or a redundant picture
-		}
-		if h.NewPicture(d.prev) {
-			if err := d.endPicture(); err != nil {
-				return err
-			}
-			if err := d.beginPicture(h); err != nil {
-				return err
+		return nil
+	case avcNALPrefix:
+		if d.view != nil && !d.view.nonBase() {
+			if hdr, ok := video.ParseAVCMVCHeader(u); ok {
+				d.view.prefix = &hdr
 			}
 		}
-		d.prev = h
-		if d.cur == nil {
+		return nil
+	case avcNALSliceExt:
+		if !d.view.nonBase() {
 			return nil
 		}
-		if nalType == avcNALPartitionA {
-			return fmt.Errorf("%w: data partitioning (frame %d), %s", ErrUnsupported, d.cur.index, noOracle)
+		hdr, ok := video.ParseAVCMVCHeader(u)
+		if !ok || hdr.ViewID != d.view.id {
+			return nil
 		}
-		// A slice of separate color planes codes plane ColorPlane; 3 is
-		// reserved (7.4.3).
-		if h.SPS.SeparateColorPlane != d.cur.sps.SeparateColorPlane || h.ColorPlane >= len(d.planes) {
-			return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its color planes", d.cur.index)
+		d.view.pending = hdr
+		nalType = video.AVCNALSlice
+		if !hdr.NonIDR {
+			nalType = video.AVCNALIDR
 		}
-		return d.slice.decode(d, d.planes[h.ColorPlane], h, rbsp)
+		rbsp = video.Unescape(u[4:])
+	case video.AVCNALSlice, video.AVCNALIDR, avcNALPartitionA:
+		if d.view.nonBase() {
+			return nil
+		}
+		if d.view != nil {
+			d.view.pending = defaultHdr
+			if d.view.prefix != nil {
+				d.view.pending, d.view.prefix = *d.view.prefix, nil
+			}
+		}
+		rbsp = video.Unescape(u[1:])
+	default:
+		return nil
 	}
-	return nil
+	return d.sliceNAL(nalType, refIDC, rbsp)
 }
 
-// avcNALPartitionA is nal_unit_type 2, slice data partition A.
-const avcNALPartitionA = 2
-
-// noOracle says why data partitioning, SI slices and SP slices for
-// switching are refused: no decoder this package may be checked against
-// decodes them (ffmpeg does not), so a picture could not be shown exact.
-const noOracle = "not decoded until a reference decoder can check it"
+// sliceNAL decodes the slice, or keeps the partition A, of nal_unit_type
+// nalType with RBSP rbsp.
+func (d *decoder) sliceNAL(nalType, refIDC int, rbsp []byte) error {
+	h, err := video.ParseAVCSlice(rbsp, nalType, refIDC, &d.spss, &d.ppss)
+	if err != nil || h.RedundantPicCnt > 0 {
+		return nil // as Scan does: a slice that does not read, or a redundant picture
+	}
+	if h.NewPicture(d.prev) {
+		if err := d.endPicture(); err != nil {
+			return err
+		}
+		if err := d.beginPicture(h); err != nil {
+			return err
+		}
+	}
+	d.prev = h
+	if d.cur == nil {
+		return nil
+	}
+	// A slice of separate color planes codes plane ColorPlane; 3 is
+	// reserved (7.4.3).
+	if h.SPS.SeparateColorPlane != d.cur.sps.SeparateColorPlane || h.ColorPlane >= len(d.planes) {
+		return fmt.Errorf("h264: the slices of a picture of frame %d disagree on its color planes", d.cur.index)
+	}
+	if nalType == avcNALPartitionA {
+		return d.beginPartition(h, rbsp)
+	}
+	return d.slice.decode(d, d.planes[h.ColorPlane], h, rbsp, nil)
+}
 
 // beginPicture starts the picture whose first slice is h: it finds the
 // frame the picture goes into, and decides whether it is decoded.
@@ -250,6 +316,14 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 	sps := h.SPS
 	if err := supported(sps, d.maxSamples); err != nil {
 		return err
+	}
+	if d.view != nil {
+		d.view.hdr = d.view.pending
+		if d.view.nonBase() {
+			if err := d.finishRefs(); err != nil {
+				return err
+			}
+		}
 	}
 	idr := h.NALType == video.AVCNALIDR
 	if d.dpbSPS == nil || d.dpbSPS.CodedWidth != sps.CodedWidth || d.dpbSPS.CodedHeight != sps.CodedHeight ||
@@ -275,7 +349,7 @@ func (d *decoder) beginPicture(h *video.AVCSlice) error {
 		if err != nil {
 			return err
 		}
-		d.serial++
+		d.nextSerial()
 		fd := d.initData(pic, sps)
 		fd.index, fd.exact, fd.motion = sp.Frame, true, true
 		fd.fieldCoded, fd.mbaff = h.FieldPic, h.MbaffFrame
@@ -376,6 +450,9 @@ func (d *decoder) endPicture() error {
 	if err := d.markFrame(h, pic); err != nil {
 		return err
 	}
+	if d.view != nil {
+		d.keepLast(pic, h)
+	}
 	pictures := 0
 	if fd.index >= 0 {
 		pictures = len(d.scan.Frames[fd.index].Pictures)
@@ -449,6 +526,11 @@ func (d *decoder) interError(fi int) *video.InterFrameError {
 
 // finish ends the stream.
 func (d *decoder) finish() error {
+	if d.part != nil {
+		if err := d.flushPartition(); err != nil {
+			return err
+		}
+	}
 	if err := d.endPicture(); err != nil {
 		return err
 	}

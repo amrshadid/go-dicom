@@ -42,8 +42,9 @@ func FuzzDecode(f *testing.F) {
 	})
 }
 
-// FuzzDecodeLayers: no stream makes the decoding of its views panic; a
-// picture of a view other than the base comes with Err and no samples.
+// FuzzDecodeLayers: no stream makes the decoding of its views panic, run
+// past a frame buffer or give a picture whose planes are not the size it
+// says.
 func FuzzDecodeLayers(f *testing.F) {
 	for _, name := range interSeeds {
 		b, err := os.ReadFile(filepath.Join("testdata", name))
@@ -55,12 +56,7 @@ func FuzzDecodeLayers(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_ = decodeLayers(context.Background(), bytes.NewReader(b), int64(len(b)), []int{0, 1},
 			options{maxSamples: fuzzMaxSamples}, func(fr *LayerFrame) error {
-				if fr.Layer != 0 && (fr.Err == nil || fr.Y != nil) {
-					t.Fatalf("view %d handed out: %+v", fr.Layer, fr.Err)
-				}
-				if fr.Err == nil {
-					checkPlanes(t, &fr.Frame)
-				}
+				checkPlanes(t, &fr.Frame)
 				return nil
 			})
 	})

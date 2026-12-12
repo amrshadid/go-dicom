@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"github.com/amrshadid/go-dicom/internal/video"
@@ -36,17 +37,7 @@ type LayerFrame struct {
 	// POC is its PicOrderCnt: of the frame, or of the field pair, the
 	// smaller of its fields' (8.2.1).
 	POC int64
-	// Err is set for a picture of a non-base view, which is not decoded
-	// (errViewNotDecoded); its samples are then nil.
-	Err error
 }
-
-// errViewNotDecoded is the Err of every picture of a non-base view: no
-// decoder this package may be checked against decodes those views (the
-// JVT publishes no reference output for its MVC streams), so none is
-// given as decoded.
-var errViewNotDecoded = fmt.Errorf("%w: a view of an MVC stream other than its base view, %s",
-	ErrUnsupported, noOracle)
 
 // mvcHeaders reads the stream's first SPS, its first subset SPS with an
 // MVC extension, and the view_ids that have coded slice extensions.
@@ -148,12 +139,13 @@ func layersOf(sps, subset *video.AVCSPS, views map[int]bool) []Layer {
 // DecodeLayers decodes the views of the H.264 stream of src whose VOIdx
 // are in layers, and gives fn their pictures in output order: the
 // pictures of one access unit together, in increasing VOIdx. The base
-// view's pictures are Decode's frames. A picture of another view comes
-// with Err set, errViewNotDecoded, and no samples. The pictures held for
-// all the views asked for and those they are predicted from never take
-// more than Decode may hold for one view at the largest level; a stream
-// that needs more is refused before anything is decoded, with
-// ErrUnsupported.
+// view's pictures are Decode's frames; another view's are decoded as
+// Decode decodes a stream, its inter frames that are not decoded with
+// Inter set, and with inter-view prediction from the views it lists
+// (H.8), which are decoded too. The pictures held for all the views asked
+// for and those they are predicted from never take more than Decode may
+// hold for one view at the largest level; a stream that needs more is
+// refused before anything is decoded, with ErrUnsupported.
 func DecodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int, fn func(*LayerFrame) error) error {
 	return decodeLayers(ctx, src, size, layers, options{maxSamples: MaxSamples}, fn)
 }
@@ -225,70 +217,152 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 	if err != nil {
 		return err
 	}
-	// others holds, by frame of the base view, the frames of the other
-	// views asked for in the same access unit, in increasing VOIdx.
-	others := make([][]*LayerFrame, len(base.Frames)+1)
-	ids := make([]int, 0, len(asked))
-	for id := range asked {
+	n := 1
+	if subset != nil {
+		n = len(subset.MVC.ViewIDs)
+	}
+	decs := make([]*decoder, n)
+	g := &grouper{fn: fn, want: make([]int, len(base.Frames)+1), got: make([][]*LayerFrame, len(base.Frames)+1)}
+	serial := new(int64)
+	for _, id := range slices.Sorted(maps.Keys(needed)) {
+		s, viewID := base, -1
+		if subset != nil {
+			viewID = subset.MVC.ViewIDs[id]
+		}
 		if id > 0 {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		vs, err := video.ScanAVCView(src, size, subset.MVC.ViewIDs[id])
-		if err != nil {
-			return err
-		}
-		// A picture whose access unit has no output frame of the base view
-		// goes with the frame before it, or after the last when none is.
-		slot := len(base.Frames)
-		for _, f := range vs.Frames {
-			p := vs.Pictures[f.Pictures[0]]
-			idx := accessUnitFrame(base, p.Pos)
-			if idx >= 0 {
-				slot = idx
-			}
-			others[slot] = append(others[slot], &LayerFrame{Frame: Frame{Index: idx}, Layer: id,
-				POC: framePOC(vs, f), Err: errViewNotDecoded})
-		}
-	}
-	give := func(fi int) error {
-		for _, o := range others[fi] {
-			if err := fn(o); err != nil {
+			if s, err = video.ScanAVCView(src, size, viewID); err != nil {
 				return err
+			}
+		}
+		var slots []int
+		if asked[id] {
+			slots = g.slotsOf(base, s, id)
+		}
+		d := newDecoder(ctx, s, g.emitter(s, id, slots))
+		d.options = opts
+		if subset != nil {
+			d.view = &view{voIdx: id, id: viewID, mvc: subset.MVC, all: decs, base: base, serial: serial}
+		}
+		decs[id] = d
+	}
+	if _, err := video.EachUnit(src, size, func(u []byte) error {
+		for _, d := range decs {
+			if d != nil {
+				if err := d.unit(u); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
+	}); err != nil {
+		return err
 	}
-	if asked[0] {
-		err = decode(ctx, src, size, opts, func(f *Frame) error {
-			lf := &LayerFrame{Frame: *f, Layer: 0}
-			if f.Index >= 0 && f.Index < len(base.Frames) {
-				lf.POC = framePOC(base, base.Frames[f.Index])
-			}
-			if err := fn(lf); err != nil {
+	for _, d := range decs {
+		if d != nil {
+			if err := d.finish(); err != nil {
 				return err
-			}
-			if f.Index < 0 || f.Index >= len(base.Frames) {
-				return nil
-			}
-			return give(f.Index)
-		})
-	} else {
-		for fi := range base.Frames {
-			if err = ctx.Err(); err != nil {
-				break
-			}
-			if err = give(fi); err != nil {
-				break
 			}
 		}
 	}
-	if err != nil {
-		return err
+	return g.flush()
+}
+
+// grouper gives the pictures of the views in access units: each picture
+// has a slot, the frame of the base view of its access unit, and a slot's
+// pictures go out together once all have come and the slots before have
+// gone. A picture that cannot go out when it comes is copied, as its
+// planes are the decoder's.
+type grouper struct {
+	fn   func(*LayerFrame) error
+	want []int // the pictures of each slot
+	got  [][]*LayerFrame
+	next int
+}
+
+// slotsOf is the slot of each frame of view id, whose scan is s, and
+// counts them in. A frame of another view than the base whose access unit
+// has no output frame of the base view goes with the frame before it, or
+// after the last when none is.
+func (g *grouper) slotsOf(base, s *video.Stream, id int) []int {
+	slots := make([]int, len(s.Frames))
+	slot := len(base.Frames)
+	for fi, f := range s.Frames {
+		if id == 0 {
+			slot = fi
+		} else if a := accessUnitFrame(base, s.Pictures[f.Pictures[0]].Pos); a >= 0 {
+			slot = a
+		}
+		slots[fi] = slot
+		g.want[slot]++
 	}
-	return give(len(base.Frames))
+	return slots
+}
+
+// emitter is the callback of the decoder of view id, whose scan is s and
+// whose frames go in slots; nil slots for a view decoded only for the
+// views that predict from it.
+func (g *grouper) emitter(s *video.Stream, id int, slots []int) func(*Frame) error {
+	return func(f *Frame) error {
+		if slots == nil || f.Index < 0 || f.Index >= len(slots) {
+			return nil
+		}
+		slot := slots[f.Index]
+		lf := &LayerFrame{Frame: *f, Layer: id, POC: framePOC(s, s.Frames[f.Index])}
+		if id > 0 {
+			lf.Index = -1
+			if slot < len(g.want)-1 {
+				lf.Index = slot
+			}
+		}
+		if slot == g.next && len(g.got[slot])+1 == g.want[slot] {
+			g.got[slot] = append(g.got[slot], lf)
+			return g.drain()
+		}
+		g.got[slot] = append(g.got[slot], lf.clone())
+		return nil
+	}
+}
+
+// clone copies f's planes.
+func (f *LayerFrame) clone() *LayerFrame {
+	c := *f
+	c.Y, c.Cb, c.Cr = slices.Clone(f.Y), slices.Clone(f.Cb), slices.Clone(f.Cr)
+	return &c
+}
+
+// drain gives fn the slots that are whole, in order.
+func (g *grouper) drain() error {
+	for g.next < len(g.want) && len(g.got[g.next]) >= g.want[g.next] {
+		if err := g.give(g.next); err != nil {
+			return err
+		}
+		g.next++
+	}
+	return nil
+}
+
+// give gives fn slot i's pictures in increasing VOIdx.
+func (g *grouper) give(i int) error {
+	ps := g.got[i]
+	slices.SortStableFunc(ps, func(a, b *LayerFrame) int { return a.Layer - b.Layer })
+	g.got[i] = nil
+	for _, p := range ps {
+		if err := g.fn(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// flush gives fn what is left once the stream ends: the slots some of
+// whose pictures never came, in order.
+func (g *grouper) flush() error {
+	for ; g.next < len(g.want); g.next++ {
+		if err := g.give(g.next); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // accessUnitFrame is the frame of the base view whose access unit holds
@@ -296,19 +370,11 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 // it (H.7.4.1.2.3; in MP4 a sample holds the access unit, and pos is its
 // index), -1 when there is none or it is not output.
 func accessUnitFrame(base *video.Stream, pos int64) int {
-	i, _ := slices.BinarySearchFunc(base.Pictures, pos+1, func(p video.Picture, pos int64) int {
-		switch {
-		case p.Pos < pos:
-			return -1
-		case p.Pos > pos:
-			return 1
-		}
-		return 0
-	})
-	if i == 0 {
+	i := accessUnit(base, pos)
+	if i < 0 {
 		return -1
 	}
-	return base.Pictures[i-1].Frame
+	return base.Pictures[i].Frame
 }
 
 // framePOC is PicOrderCnt of frame f of s: the smaller order count of its

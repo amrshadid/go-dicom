@@ -231,21 +231,14 @@ func (h264VideoDecoder) VideoLayers(ctx context.Context, s VideoStream) ([]Video
 	return out, nil
 }
 
-// DecodeVideoLayers decodes views of an H.264 video. The pictures of an
-// MVC stream's views other than its base view come with Err wrapping
-// ErrVideoNotDecoded: no reference decoder here decodes them, so none is
-// given as decoded.
+// DecodeVideoLayers decodes views of an H.264 video: the base view and the
+// other views of an MVC stream (Annex H), each with its pictures and the
+// pictures of the views it is predicted from.
 func (h264VideoDecoder) DecodeVideoLayers(ctx context.Context, s VideoStream, layers []int,
 	use func(VideoLayerPicture) error) error {
 	var c h264Samples
 	return notDecoded(h264.ErrUnsupported, h264.DecodeLayers(ctx, s.Data, s.Size, layers, func(f *h264.LayerFrame) error {
-		var v VideoFrame
-		if f.Err != nil {
-			v = VideoFrame{Index: f.Index, Err: notDecoded(h264.ErrUnsupported, f.Err)}
-		} else {
-			v = c.frame(s, &f.Frame)
-		}
-		return use(VideoLayerPicture{VideoFrame: v, Layer: f.Layer, POC: int(f.POC)})
+		return use(VideoLayerPicture{VideoFrame: c.frame(s, &f.Frame), Layer: f.Layer, POC: int(f.POC)})
 	}))
 }
 

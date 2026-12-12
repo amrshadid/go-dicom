@@ -34,19 +34,22 @@ func TestLayersMVC(t *testing.T) {
 }
 
 // TestDecodeLayersMVC: the base view decodes as Decode decodes it, frame
-// for frame what ffmpeg gives; each picture of the other view follows
-// the base frame of its access unit with Err set, as not decoded, and no
-// samples.
+// for frame what ffmpeg gives; each picture of the other view follows the
+// base frame of its access unit, with the same Index and POC, and is what
+// JM gives (testdata/MANIFEST). View 1 is predicted from no other view, so
+// it is also the flipped stream decoded alone.
 func TestDecodeLayersMVC(t *testing.T) {
 	data := readTestdata(t, "mvc.264")
 	want := ffmpegMD5s(t, filepath.Join("testdata", "mvc.264"))
 	var got []*LayerFrame
-	var sums []string
+	var sums, views []string
 	err := DecodeLayers(context.Background(), bytes.NewReader(data), int64(len(data)), []int{1, 0},
 		func(f *LayerFrame) error {
 			c := *f
 			if f.Layer == 0 {
 				sums = append(sums, frameMD5(&f.Frame))
+			} else {
+				views = append(views, frameMD5(&f.Frame))
 			}
 			c.Y, c.Cb, c.Cr = nil, nil, nil
 			got = append(got, &c)
@@ -58,30 +61,38 @@ func TestDecodeLayersMVC(t *testing.T) {
 	if n := compareMD5s(t, sums, want); n != 10 || len(sums) != 10 {
 		t.Fatalf("%d of %d base frames match ffmpeg's", n, len(sums))
 	}
+	if n := compareMD5s(t, views, jmMD5s(t, "mvc.264:1")); n != 10 || len(views) != 10 {
+		t.Fatalf("%d of %d frames of view 1 match JM's", n, len(views))
+	}
 	if len(got) != 20 {
 		t.Fatalf("%d pictures, want 20", len(got))
 	}
 	for i := 0; i < 20; i += 2 {
 		b, v := got[i], got[i+1]
 		switch {
-		case b.Layer != 0 || b.Err != nil || b.Index != i/2:
+		case b.Layer != 0 || b.Inter != nil || b.Index != i/2:
 			t.Fatalf("picture %d: %+v", i, b)
-		case v.Layer != 1 || !errors.Is(v.Err, ErrUnsupported) || v.Index != i/2 || v.POC != b.POC:
+		case v.Layer != 1 || v.Inter != nil || v.Index != i/2 || v.POC != b.POC:
 			t.Fatalf("picture %d: %+v, of base POC %d", i+1, v, b.POC)
 		}
 	}
 	// The other view alone; an ID the stream does not have is an error.
+	var alone []string
 	n := 0
 	err = DecodeLayers(context.Background(), bytes.NewReader(data), int64(len(data)), []int{1},
 		func(f *LayerFrame) error {
-			if f.Layer != 1 || f.Index != n || f.Err == nil {
+			if f.Layer != 1 || f.Index != n {
 				t.Errorf("%+v", f)
 			}
+			alone = append(alone, frameMD5(&f.Frame))
 			n++
 			return nil
 		})
 	if err != nil || n != 10 {
 		t.Fatalf("%d pictures, %v", n, err)
+	}
+	if !reflect.DeepEqual(alone, views) {
+		t.Error("view 1 alone differs from view 1 with the base view")
 	}
 	if err := DecodeLayers(context.Background(), bytes.NewReader(data), int64(len(data)), []int{2},
 		func(*LayerFrame) error { return nil }); err == nil {
