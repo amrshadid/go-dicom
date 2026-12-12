@@ -616,6 +616,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **DICOMweb rendered pictures have square pixels.** A frame whose pixels
+  are not square, by Pixel Spacing, Imager or Nominal Scanned Pixel Spacing,
+  a frame's Pixel Measures or Pixel Aspect Ratio (PS3.3 C.7.6.3.1.7), was
+  drawn one picture pixel per image pixel, so the anatomy came out
+  stretched. The rendered and thumbnail resources now stretch it along its
+  longer side, after the viewport's region is cut and before the picture is
+  fitted, as dcmtk's dcm2img does; WADO-URI does the same. `RenderFrame` is
+  unchanged; new `Dataset.PixelAspect` gives the ratio.
 - **With no window, `RenderFrame` leaves padding out of the range it
   stretches.** Pixels whose stored value is the image's Pixel Padding Value,
   or between it and Pixel Padding Range Limit, are outside the image (PS3.3

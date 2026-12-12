@@ -183,6 +183,10 @@ type RenderOptions struct {
 // their values; NaN, the infinities and the image's padding values count
 // for none and are drawn at RenderOptions.NotANumber. The Real World Value
 // Mapping itself is not applied (RealWorldValues gives those values).
+//
+// The picture has one pixel for each pixel of the image, whatever their
+// shape: an image whose pixels are not square (PixelAspect) is shown
+// undistorted by scaling the picture's height by that ratio.
 func (ds *Dataset) RenderFrame(frame int, opts *RenderOptions) (image.Image, error) {
 	return ds.RenderFrameContext(context.Background(), frame, opts)
 }

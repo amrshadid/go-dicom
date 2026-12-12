@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -57,5 +59,34 @@ func TestPixelPaddingIsReadSignedForSignedPixels(t *testing.T) {
 	v, l, ok := ds.PixelPadding()
 	if !ok || v != -2000 || l == nil || *l != -1000 {
 		t.Fatalf("got %d, %v, %v; want -2000, -1000, true", v, l, ok)
+	}
+}
+
+// PixelAspect reads the frame's Pixel Measures before the image's Pixel
+// Spacing, and Pixel Aspect Ratio last (PS3.3 C.7.6.3.1.7).
+func TestPixelAspect(t *testing.T) {
+	ds := rescaledCTRow("MONOCHROME2")
+	if got := ds.PixelAspect(0); got != 1 {
+		t.Errorf("no spacing: %v, want 1", got)
+	}
+	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0034), dataelem.IS, []string{"4", "3"}))
+	if got := ds.PixelAspect(0); got != 4.0/3 {
+		t.Errorf("Pixel Aspect Ratio 4\\3: %v", got)
+	}
+	_ = ds.Add(dataelem.NewDataElement(tag.New(0x0018, 0x1164), dataelem.DS, []string{"0.2", "0.1"}))
+	if got := ds.PixelAspect(0); got != 2 {
+		t.Errorf("Imager Pixel Spacing 0.2\\0.1: %v, want 2", got)
+	}
+	measures := dataset.NewDataset()
+	_ = measures.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0030), dataelem.DS, []string{"0.1", "0.4"}))
+	inner := sequence.New()
+	_ = inner.Append(measures)
+	shared := dataset.NewDataset()
+	_ = shared.Add(dataelem.NewDataElement(tag.New(0x0028, 0x9110), dataelem.SQ, inner))
+	outer := sequence.New()
+	_ = outer.Append(shared)
+	_ = ds.Add(dataelem.NewDataElement(tag.New(0x5200, 0x9229), dataelem.SQ, outer))
+	if got := ds.PixelAspect(0); got != 0.25 {
+		t.Errorf("shared Pixel Measures 0.1\\0.4: %v, want 0.25", got)
 	}
 }

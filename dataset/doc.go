@@ -552,6 +552,13 @@
 // C.7.5.1.1.2), signed when the pixels are. Those pixels are outside the
 // image, and an integer image's range for display leaves them out as well.
 //
+//	func (ds *Dataset) PixelAspect(f int) float64
+//
+// PixelAspect is the height of a pixel over its width (Pixel Measures, Pixel
+// Spacing, Imager or Nominal Scanned Pixel Spacing, else Pixel Aspect Ratio,
+// PS3.3 C.7.6.3.1.7). RenderFrame draws one picture pixel per image pixel;
+// scale the picture's height by this ratio to show it undistorted.
+//
 // ### Overlay planes
 //
 //	func (ds *Dataset) Overlays() ([]Overlay, error)

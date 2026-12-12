@@ -738,9 +738,11 @@ func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, 
 			}
 			img = crop(img, region)
 		}
-		img = fit(img, port.width, port.height, true)
+		img = fit(squarePixels(img, attrs.PixelAspect(n-1)), port.width, port.height, true)
 	} else if want.thumbnail {
-		img = fit(img, thumbnailSize, thumbnailSize, false)
+		img = fit(squarePixels(img, attrs.PixelAspect(n-1)), thumbnailSize, thumbnailSize, false)
+	} else {
+		img = squarePixels(img, attrs.PixelAspect(n-1))
 	}
 	if want.annotate != 0 {
 		var warnings []string
@@ -1040,6 +1042,28 @@ func crop(img raster.Image, region raster.Rectangle) raster.Image {
 		}
 	}
 	return out
+}
+
+// squarePixels stretches a picture of pixels aspect times as high as they
+// are wide (dataset.Dataset.PixelAspect) so that its pixels are square and
+// the anatomy is not distorted (PS3.3 C.7.6.3.1.7), as dcmtk's dcm2img does
+// by default. The side made longer is stretched, so no detail is lost.
+func squarePixels(img raster.Image, aspect float64) raster.Image {
+	if aspect == 1 || !(aspect > 0) || math.IsInf(aspect, 0) {
+		return img
+	}
+	bounds := img.Bounds()
+	width, height := float64(bounds.Dx()), float64(bounds.Dy())
+	if aspect > 1 {
+		height *= aspect
+	} else {
+		width /= aspect
+	}
+	outW, outH := int(math.Round(width)), int(math.Round(height))
+	if outW == bounds.Dx() && outH == bounds.Dy() {
+		return img
+	}
+	return shapes.Resize(img, outW, outH)
 }
 
 // fit scales a picture to the largest size that fits a box without being
