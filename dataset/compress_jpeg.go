@@ -7,7 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/internal/render"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -127,7 +127,7 @@ func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsam
 		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
-			frame = rgbToYBR(frame)
+			frame = pixelcodec.RGBToYBRFull(frame)
 		}
 		if subsample && info.SamplesPerPixel == 3 {
 			frames[f], err = compress.EncodeJPEGBaseline422Context(ctx, frame, info.Columns, info.Rows, quality)
@@ -173,19 +173,6 @@ func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsam
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
 	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpegBaselineSyntax))
 	return nil
-}
-
-// rgbToYBR converts interleaved RGB samples to YBR_FULL by the equations of
-// PS3.3 C.7.6.3.1.2.
-func rgbToYBR(rgb []byte) []byte {
-	out := make([]byte, len(rgb))
-	for i := 0; i+2 < len(rgb); i += 3 {
-		r, g, b := float64(rgb[i]), float64(rgb[i+1]), float64(rgb[i+2])
-		out[i] = render.Clamp8(0.299*r + 0.587*g + 0.114*b)
-		out[i+1] = render.Clamp8(-0.168736*r - 0.331264*g + 0.5*b + 128)
-		out[i+2] = render.Clamp8(0.5*r - 0.418688*g - 0.081312*b + 128)
-	}
-	return out
 }
 
 // encapsulatedValue is the encapsulated Pixel Data value enc has written

@@ -94,6 +94,9 @@ var layers = map[string]float64{
 	// review): the standard library alone, so dataset can call it and it
 	// can never reach dataset back.
 	"internal/render": l0,
+	// The codec steps that need neither a data set nor its image attributes
+	// (F9 of the 1.13 review): the standard library and internal/render.
+	"internal/pixelcodec": l0,
 	// The parser under filereader and dataset reads bytes into elements of
 	// its own and imports only the foundation: a leaf, below the model that
 	// uses it, not a part of the I/O layer.
