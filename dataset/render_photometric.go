@@ -32,8 +32,8 @@ import (
 
 // hsv converts one HSV pixel of 8-bit samples to RGB, a hue of 256 being
 // the color wheel once round, as DCMTK's DiHSVPixelTemplate divides it
-// (hue over the maximum plus one). ConvertColorSpace divides by 255, as
-// Python's colorsys on samples scaled to 0..1 does.
+// (hue over the maximum plus one), the one hue scale of the module:
+// ConvertColorSpace holds hue in the same 256 steps.
 func hsv(hue, saturation, value float64) (float64, float64, float64) {
 	r, g, b := pixelcodec.HSVToRGB(hue/256, saturation/255, value/255)
 	return r * 255, g * 255, b * 255

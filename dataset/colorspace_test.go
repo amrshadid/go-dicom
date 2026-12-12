@@ -56,13 +56,14 @@ var colorPixels = []byte{
 }
 
 // The expected values were computed with Python: the T.871 equations
-// rounded to the nearest level for YCbCr, and colorsys with each of hue,
-// saturation and value scaled from 0..1 to 0..255 for HSV.
+// rounded to the nearest level for YCbCr, and colorsys for HSV with hue
+// scaled from 0..1 to 256 steps (round(h × 256) mod 256, and h = hue / 256
+// back) and saturation and value to 0..255.
 var (
 	colorAsYBR = []byte{76, 85, 255, 150, 44, 21, 29, 255, 107, 77, 128, 128, 132, 109, 42, 150, 45, 199}
-	colorAsHSV = []byte{0, 255, 255, 85, 255, 255, 170, 255, 255, 0, 0, 77, 105, 240, 200, 22, 252, 250}
+	colorAsHSV = []byte{0, 255, 255, 85, 255, 255, 171, 255, 255, 0, 0, 77, 105, 240, 200, 22, 252, 250}
 	ybrAsRGB   = []byte{254, 0, 0, 0, 255, 1, 0, 0, 254, 77, 77, 77, 11, 200, 98, 250, 128, 3}
-	hsvAsRGB   = []byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 77, 77, 77, 12, 200, 100, 250, 131, 3}
+	hsvAsRGB   = []byte{255, 0, 0, 2, 255, 0, 2, 0, 255, 77, 77, 77, 12, 200, 99, 250, 130, 3}
 )
 
 func TestConvertColorSpaceRGBToYCbCr(t *testing.T) {
@@ -90,6 +91,34 @@ func TestConvertColorSpaceHSVToRGB(t *testing.T) {
 	got := converted(t, colorImage(2, 3, "RGB", colorAsHSV), dataset.ColorSpaceHSV, dataset.ColorSpaceRGB)
 	if !slices.Equal(got, hsvAsRGB) {
 		t.Errorf("HSV to RGB is %v; want %v", got, hsvAsRGB)
+	}
+}
+
+// TestHSVHueIsA256thOfATurn: every hue, at full saturation and value,
+// converts to RGB as RenderFrame draws an HSV image (the one hue scale of
+// the library, DCMTK's); hue 255 is not red again; and a red just short of
+// a full turn comes back as hue 0, the hue modulo 256.
+func TestHSVHueIsA256thOfATurn(t *testing.T) {
+	var px []byte
+	for h := range 256 {
+		px = append(px, byte(h), 255, 255)
+	}
+	got := converted(t, colorImage(16, 16, "RGB", px), dataset.ColorSpaceHSV, dataset.ColorSpaceRGB)
+	img, err := colorImage(16, 16, "HSV", px).RenderFrame(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 256 {
+		r, g, b, _ := img.At(i%16, i/16).RGBA()
+		if want := []byte{byte(r >> 8), byte(g >> 8), byte(b >> 8)}; !slices.Equal(got[3*i:3*i+3], want) {
+			t.Errorf("hue %d: ConvertColorSpace %v, RenderFrame %v", i, got[3*i:3*i+3], want)
+		}
+	}
+	if last := got[3*255 : 3*255+3]; slices.Equal(last, []byte{255, 0, 0}) {
+		t.Errorf("hue 255 is red, the color of hue 0")
+	}
+	if hsv := converted(t, colorImage(1, 1, "RGB", []byte{255, 0, 1}), dataset.ColorSpaceRGB, dataset.ColorSpaceHSV); hsv[0] != 0 {
+		t.Errorf("a red just short of a turn has hue %d, want 0", hsv[0])
 	}
 }
 

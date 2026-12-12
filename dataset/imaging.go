@@ -157,9 +157,11 @@ const (
 // between color spaces, and returns [][][]uint8 indexed by frame, row and
 // sample, as PixelArray gives them. It converts RGB to and from YCbCr, which
 // is YBR_FULL (PS3.3 C.7.6.3.1.2, rounded as T.871 7 does), and RGB to and
-// from HSV, as Python's colorsys does, with hue, saturation and value each
-// scaled from 0..1 to 0..255 (a hue of 255 is 360 degrees). Every result is
-// rounded to the nearest level.
+// from HSV by the sectors Python's colorsys uses, with saturation and value
+// scaled from 0..1 to 0..255 and hue to 256 steps of a turn (a hue of 256
+// would be 360 degrees, so hue 255 is not red again), as DCMTK draws the
+// HSV photometric interpretation and RenderFrame does. Every result is
+// rounded to the nearest level, hue modulo 256.
 func (ds *Dataset) ConvertColorSpace(fromSpace, toSpace ColorSpace) (interface{}, error) {
 	// Get current pixel array
 	pixelArray, err := ds.PixelArray()
@@ -224,8 +226,8 @@ func convertYCbCrToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8
 }
 
 // convertRGBToHSV converts each row of interleaved RGB samples to HSV, as
-// Python's colorsys.rgb_to_hsv does, with each of hue, saturation and value
-// scaled from 0..1 to 0..255: a hue of 255 is a full turn, 360 degrees.
+// Python's colorsys.rgb_to_hsv does, saturation and value scaled from 0..1
+// to 0..255 and hue to 256 steps of a turn: round(h × 256) mod 256.
 func convertRGBToHSV(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
@@ -233,19 +235,20 @@ func convertRGBToHSV(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, 
 	}
 	return mapColorRows(pixelData8, func(r, g, b float64) (float64, float64, float64) {
 		h, s, v := pixelcodec.RGBToHSV(r/255, g/255, b/255)
-		return h * 255, s * 255, v * 255
+		return math.Mod(math.Round(h*256), 256), s * 255, v * 255
 	}), nil
 }
 
 // convertHSVToRGB is the inverse of convertRGBToHSV, as Python's
-// colorsys.hsv_to_rgb, on the same 0..255 scales.
+// colorsys.hsv_to_rgb, on the same scales: hue over 256, saturation and
+// value over 255.
 func convertHSVToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("HSV to RGB requires 8-bit pixel data")
 	}
 	return mapColorRows(pixelData8, func(h, s, v float64) (float64, float64, float64) {
-		r, g, b := pixelcodec.HSVToRGB(h/255, s/255, v/255)
+		r, g, b := pixelcodec.HSVToRGB(h/256, s/255, v/255)
 		return r * 255, g * 255, b * 255
 	}), nil
 }
