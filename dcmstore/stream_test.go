@@ -330,3 +330,28 @@ func TestRetrievalReEncodesUnlessToldNotTo(t *testing.T) {
 		t.Errorf("with SendAsStored, plan %+v, %v", plan, err)
 	}
 }
+
+// TestAnUnreadableInstanceInAKnownSyntaxIsRefused: a data set that does not
+// parse in a transfer syntax the library knows is refused with C000
+// (cannot understand, PS3.4 B.2.3) and nothing is kept. It was answered
+// Success and filed by its command, so the requestor could delete its copy,
+// Storage Commitment committed it, and a query found a study with no Study
+// Instance UID.
+func TestAnUnreadableInstanceInAKnownSyntaxIsRefused(t *testing.T) {
+	store, err := dcmstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	h := dcmstore.NewHandler(store)
+	// (0008,0018) announcing 0x7FFFFFFF bytes, followed by three.
+	body := []byte{0x08, 0x00, 0x18, 0x00, 'U', 'N', 0, 0, 0xFF, 0xFF, 0xFF, 0x7F, '1', '.', '2'}
+	status, err := streamStore(t, h, "1.2.840.10008.5.1.4.1.1.2", "1.2.3.4.8", network.ExplicitVRLittleEndianUID, bytes.NewReader(body))
+	if err != nil || status != network.StatusUnableToProcess {
+		t.Errorf("status 0x%04X, %v; want 0xC000", status, err)
+	}
+	if _, ok := store.Instance("1.2.3.4.8"); ok {
+		t.Error("the unreadable instance was kept")
+	}
+	noSpool(t, store)
+}

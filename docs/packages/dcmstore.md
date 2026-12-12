@@ -127,8 +127,9 @@ if err := scp.ListenAndServe(ctx); err != nil {
   transfer syntax it was sent in, after File Meta Information made from the
   C-STORE command, and indexed from its header; `Instance.TransferSyntaxUID`
   records the syntax. A data set whose own SOP Class or Instance UID is not
-  its command's is refused with A900. One the library cannot read, in a
-  private syntax, is kept and indexed by its command's UIDs alone, so it is
+  its command's is refused with A900, and one that does not parse in a
+  syntax the library knows is refused with C000 and not kept. One the
+  library cannot read, in a private syntax, is kept and indexed by its command's UIDs alone, so it is
   retrieved by its SOP Instance UID and found by no other key.
 - A C-GET or C-MOVE sends each instance's stored bytes in its own syntax
   when the peer accepts it, and re-encodes it otherwise, as the decoding

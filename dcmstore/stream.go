@@ -37,6 +37,10 @@ const maxHeaderBytes = 256 << 20
 // UID is not its command's.
 var errDataSetMismatch = errors.New("the data set's SOP Class or Instance UID is not the command's")
 
+// errUnreadable is a received data set that does not parse in the transfer
+// syntax it arrived in, one the library knows.
+var errUnreadable = errors.New("the data set cannot be read in its transfer syntax")
+
 // HandleCStoreStream stores a C-STORE as the bytes the peer sent, in the
 // transfer syntax it arrived in, and indexes it from its header. The SCP
 // calls it in place of HandleCStore.
@@ -48,7 +52,10 @@ var errDataSetMismatch = errors.New("the data set's SOP Class or Instance UID is
 // SOP Class UID or SOP Instance UID is not the command's, in a transfer
 // syntax the library knows, is refused with A900, Data Set does not match
 // SOP Class, as DCMTK's storescp refuses it: the file would name one
-// instance and hold another. An instance the library cannot read, in a
+// instance and hold another. One that does not parse in such a syntax is
+// refused with C000, cannot understand (PS3.4 B.2.3), and not kept: kept
+// and answered Success, it would be committed by Storage Commitment while
+// no query could find it. An instance the library cannot read, in a
 // private syntax with an encoding it cannot judge, is still kept, filed and
 // indexed by the command's SOP Class and Instance UIDs alone: it is
 // retrieved by its SOP Instance UID, and a query by any other attribute
@@ -179,13 +186,18 @@ func (s *Store) spoolInstance(ctx context.Context, write func(*os.File) error,
 }
 
 // receivedIdentity reads the header of a spooled instance and returns the
-// data set to index it by. One whose UIDs contradict the command, in a
-// syntax the library knows, is errDataSetMismatch. One the library could not
-// read, or read in a private syntax as another instance, is indexed by the
-// command's UIDs alone.
+// data set to index it by. In a syntax the library knows, one whose UIDs
+// contradict the command is errDataSetMismatch and one that cannot be read
+// is errUnreadable. One the library could not read in a private syntax, or
+// read there as another instance, is indexed by the command's UIDs alone.
 func (s *Store) receivedIdentity(ctx context.Context, file *os.File, req *network.CStoreRequest, syntax string) (*dataset.Dataset, error) {
 	header, err := readHeader(file)
 	var ds *dataset.Dataset
+	if err == nil && header.Truncated {
+		// An element announced past the end: what was sent is not the data
+		// set it began.
+		err = errors.New("an element runs past the end of the data set")
+	}
 	if err == nil {
 		ds = header.GetDataset()
 	}
@@ -197,6 +209,8 @@ func (s *Store) receivedIdentity(ctx context.Context, file *os.File, req *networ
 	case disagrees && known:
 		return nil, fmt.Errorf("%w: it holds %s of %s and the command names %s of %s", errDataSetMismatch,
 			instance, class, req.AffectedSOPInstance, req.AffectedSOPClass)
+	case err != nil && known:
+		return nil, fmt.Errorf("%w: %v", errUnreadable, err)
 	case err != nil:
 		logf(ctx, slog.LevelWarn, "dcmstore: %s could not be read (%v); kept as received, indexed by its command",
 			req.AffectedSOPInstance, err)
