@@ -687,7 +687,7 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			return file, source, nil
 		}
 		_ = file.Close()
-		if err != nil && !errors.Is(err, errNoFrames) {
+		if !errors.Is(err, errNoFrames) {
 			return nil, nil, err
 		}
 	}
