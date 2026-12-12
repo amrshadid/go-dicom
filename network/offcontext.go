@@ -62,7 +62,15 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 	switch {
 	case !ok:
 		return false, true
-	case sopClass != "" && !classFitsContext(sopClass, pc.AbstractSyntax):
+	case sopClass == "":
+		// The Affected (or Requested) SOP Class UID is mandatory in every
+		// request (PS3.7 Tables 9.3-1 to 10.3-12): one without it names no
+		// class this SCP supports, and was served as if it named the
+		// context's.
+		s.log().Warn("refusing a request (command 0x%04X) on presentation context %d that names no SOP class",
+			commandField, ctxID)
+		sopClass = pc.AbstractSyntax
+	case !classFitsContext(sopClass, pc.AbstractSyntax):
 		s.log().Warn("refusing a request (command 0x%04X) for %s sent on presentation context %d, "+
 			"which was accepted for %s", commandField, sopClass, ctxID, pc.AbstractSyntax)
 	case commandField != CommandCStoreRQ && assoc.storageOnlyContext(ctxID):

@@ -1141,6 +1141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A request that names no SOP class is refused.** A C-FIND, C-ECHO or
+  any other request without its Affected (or Requested) SOP Class UID,
+  which PS3.7 makes mandatory, was served as if it named its context's
+  class; it is now answered 0122H and the handler is not asked.
 - **Presentation-context IDs are checked.** A context proposed under an
   even ID is refused no-reason (PS3.8 9.3.2.2), and a request proposing two
   contexts under one ID is aborted, invalid-PDU-parameter. Both were
