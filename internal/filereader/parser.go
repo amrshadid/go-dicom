@@ -178,11 +178,11 @@ type ReadOptions struct {
 	// allocated. A value SkipBulkData leaves in the file costs its element
 	// and nothing more.
 	//
-	// The count is a bound on the tree, within a small factor of what it
-	// takes, and not an exact measure. Read with SkipBulkData, it is how
-	// large a header may be, and with both options memory stays within
-	// about MaxHeaderBytes however the file is built. Zero is no bound, as
-	// before it existed.
+	// The count is a bound on what the read leaves held, the parsed tree and
+	// the data set GetDataset builds from it, and not an exact measure. Read
+	// with SkipBulkData, it is how large a header may be, and with both
+	// options memory stays within about MaxHeaderBytes however the file is
+	// built. Zero is no bound, as before it existed.
 	MaxHeaderBytes int64
 
 	// Visit, when set, is shown each data element as it is read, at any
@@ -305,10 +305,15 @@ func (dfr *Reader) readItemsOf(t tag.Tag, explicitVR bool, depth int,
 }
 
 // ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
-// data element and for a sequence item, besides the bytes of its value.
+// data element and for a sequence item, besides the bytes of its value: what
+// one takes in the parsed tree and in the data set GetDataset builds from it,
+// measured on 64-bit Go (about 200 and 310 bytes for an element, 65 and 240
+// for an empty item) and rounded up. At 64 and 32 the count was a quarter to
+// a tenth of the memory, and a 12 MB file of empty items held 450 MB under a
+// bound of 64 MiB.
 const (
-	ElementCost = 64
-	ItemCost    = 32
+	ElementCost = 512
+	ItemCost    = 320
 )
 
 // ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes

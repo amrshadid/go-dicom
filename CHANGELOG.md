@@ -1044,6 +1044,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when no window is given; thumbnails no longer skip them.
 - A VOI LUT Function of LINEAR_EXACT or SIGMOID takes any Window Width above
   0 (PS3.3 C.11.2.1.3); LINEAR still needs 1 or more.
+- **`MaxHeaderBytes` counts what a header holds.** `filereader.ElementCost`
+  is 512 and `ItemCost` 320, where they were 64 and 32: measured, an element
+  takes about 510 bytes and an empty item about 300 once the read and
+  `GetDataset` are done, so the count was a quarter to a tenth of the memory
+  and a 12 MB file of empty items held 450 MB under a bound of 64 MiB. With
+  `SkipBulkData` the memory now stays within about the bound, as the option
+  says; a header refused is one with about an eighth as many elements as
+  before for the same bound. `dcmstore`'s bound of 256 MiB takes about half
+  a million elements.
 - **Privacy: rendered pictures can carry the patient's identity in their
   pixels.** DICOMweb's rendered pictures, thumbnails and WADO-URI pictures
   draw `annotation=patient` (Patient's Name, ID, Birth Date and Sex) and
