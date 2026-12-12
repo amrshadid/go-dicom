@@ -160,7 +160,8 @@ Wrote j2k.json: DICOM JSON, 151 top-level elements
 This is the PS3.18 Annex F model DICOMweb serves, binary values as
 `InlineBinary`. JSON carries no transfer syntax, so for compressed pixel data
 the command prints the `-syntax` that `create` needs to rebuild the file.
-Text is written as UTF-8, and Specific Character Set says `ISO_IR 192`.
+Text is written as UTF-8, and Specific Character Set says what the file
+declared, as PS3.18 F.2 has it: the character set of the source.
 
 ### DICOM XML
 

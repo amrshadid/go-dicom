@@ -75,6 +75,9 @@ type DICOMJSONOptions struct {
 }
 
 // ToDICOMJSON converts the data set to the DICOM JSON Model of PS3.18 Annex F.
+// Text is UTF-8; Specific Character Set (0008,0005) says what the source was
+// in (PS3.18 F.2): for a data set read from a file, what the file declared,
+// unless it was set since.
 func (ds *Dataset) ToDICOMJSON() (map[string]DICOMJSONElement, error) {
 	return ds.ToDICOMJSONWithOptions(DICOMJSONOptions{})
 }
@@ -148,9 +151,25 @@ func (ds *Dataset) jsonItem() (*dicomjson.Item, error) {
 				return dataelem.ValueBytes(dataelem.VR(vr), value)
 			}
 		}
+		if t == specificCharacterSet {
+			a.Shown = ds.sourceCharacterSet()
+		}
 		attrs = append(attrs, a)
 	}
 	return dicomjson.NewItem(attrs), nil
+}
+
+// sourceCharacterSet is the Specific Character Set the file the data set
+// was read from declared, for DICOM JSON and XML to carry as the source's
+// (PS3.18 F.2, PS3.19 A.1): the reader decodes text to UTF-8 and relabels
+// the data set ISO_IR 192. nil for a data set not read from a file, one
+// whose file declared none, or one whose declaration was set since.
+func (ds *Dataset) sourceCharacterSet() []byte {
+	src, ok := ds.SourceEncoding()
+	if !ok || len(src.CharacterSet) == 0 || ds.IsModified(specificCharacterSet) {
+		return nil
+	}
+	return []byte(strings.Join(src.CharacterSet, `\`))
 }
 
 // ToDICOMJSONString renders the data set as DICOM JSON Model text.

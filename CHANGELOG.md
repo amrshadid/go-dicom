@@ -651,6 +651,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **DICOM JSON and XML say the source's character set.** A data set read
+  from a file holds its text as UTF-8 and says ISO_IR 192; the JSON and XML
+  writers wrote that, so a file in ISO_IR 100 came out declaring ISO_IR 192.
+  PS3.18 F.2 and PS3.19 A.1 have Specific Character Set say what the source
+  was in: they write the file's declaration, the text still UTF-8, as
+  dcm2xml does. A declaration set since is written as set, and the readers
+  still take the text as UTF-8.
 - **`tag.Tag.IsPrivate` leaves out the groups PS3.5 7.1.1 reserves.**
   (0001,eeee), (0003,eeee), (0005,eeee), (0007,eeee) and (FFFF,eeee) are odd
   but not private, so `IsPrivate` and `IsPrivateCreator` are false for them

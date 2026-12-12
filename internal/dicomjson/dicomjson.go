@@ -112,6 +112,12 @@ type Attribute struct {
 	// was held elsewhere. It is written in place of a value only while the
 	// element has none: a value fetched or set since is the value.
 	BulkDataURI string
+	// Shown, when set, is written in place of Value's text. It is the
+	// Specific Character Set (0008,0005) the source file declared, which the
+	// model carries (PS3.18 F.2, PS3.19 A.1), where the data set now says
+	// ISO_IR 192 for the UTF-8 it decoded the text to; the rules and the
+	// conversion of text still read Value.
+	Shown []byte
 }
 
 // bytes is what the VR rules may read of the attribute.
@@ -298,6 +304,9 @@ func convertAttribute(item *Item, a *Attribute, opts Options, outers []vr.Scope,
 		return out, true, nil
 	}
 
+	if a.Shown != nil {
+		raw = a.Shown
+	}
 	values, err := renderValues(resolved, raw)
 	if err != nil {
 		return out, false, fmt.Errorf("%s %s: %w", Key(a.Tag), resolved, err)

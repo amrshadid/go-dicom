@@ -81,7 +81,9 @@ func (ds *Dataset) ToDICOMXMLWithOptions(opts DICOMXMLOptions) ([]byte, error) {
 // Set (0008,0005) the data set, or an item, declares, and the declaration is
 // written as it is: PS3.19 has it say what the source was in, not what the
 // XML is in. A data set read from a file already holds its text in UTF-8 and
-// declares ISO_IR 192, so nothing is converted twice.
+// declares ISO_IR 192, so nothing is converted twice; the declaration
+// written is the one the file had (SourceEncoding.CharacterSet), unless it
+// was set since.
 func (ds *Dataset) WriteDICOMXML(w io.Writer, opts DICOMXMLOptions) error {
 	var bulk func(dicomjson.BulkValue) dicomxml.BulkDecision
 	if opts.BulkDataThreshold > 0 && (opts.BulkDataURIFunc != nil || opts.BulkDataUUIDFunc != nil) {
