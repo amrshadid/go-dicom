@@ -951,10 +951,11 @@ jobs:
           "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -version | head -1
           "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -encoders | grep -E "libx264|libx265"
 
-      # The H.264.1 conformance bitstreams, 2.6 GB of zips: fetched from the
-      # ITU once and cached by the hash of the pinned list, the one file that
-      # holds it. A changed list restores the last cache and fetches only the
-      # zips it lacks: the script keeps every zip whose SHA-256 is pinned.
+      # The H.264.1 conformance bitstreams, 3.8 GB of zips and plain .bits
+      # files: fetched from the ITU once and cached by the hash of the pinned
+      # list, the one file that holds it. A changed list restores the last
+      # cache and fetches only the files it lacks: the script keeps every
+      # file whose SHA-256 is pinned.
       - name: Cache the H.264.1 conformance bitstreams
         uses: actions/cache@v4
         with:

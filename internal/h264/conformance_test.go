@@ -29,7 +29,7 @@ func TestConformanceStreams(t *testing.T) {
 	}
 	var streams, failed, skipped, intra, predicted, fields, inter, sp int
 	for _, c := range conformanceStreams {
-		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
+		name := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				switch {
@@ -116,7 +116,7 @@ func TestConformanceStreams(t *testing.T) {
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
-// pinned zip.
+// pinned zip, or the bitstream alone from a pinned .bits file.
 func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []byte) {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -124,7 +124,10 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 		t.Skipf("not there (%v); fetch it with scripts/tools/fetch-h264-conformance.sh", err)
 	}
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != sum {
-		t.Fatalf("not the pinned zip")
+		t.Fatalf("not the pinned file")
+	}
+	if strings.HasSuffix(path, ".bits") {
+		return data, nil
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
