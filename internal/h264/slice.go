@@ -72,7 +72,7 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 	case sliceI, sliceP, sliceB:
 	case sliceSP:
 		if h.SPForSwitch {
-			return fmt.Errorf("%w: an SP slice for switching (frame %d)", ErrUnsupported, p.index)
+			return fmt.Errorf("%w: an SP slice for switching (frame %d), %s", ErrUnsupported, p.index, noOracle)
 		}
 		// SP slices are Extended profile only, whose samples are 8-bit
 		// 4:2:0 (A.2.3): 8.6.1 has no rule for others.
@@ -91,7 +91,7 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 			return fmt.Errorf("h264: QSY %d is outside 0..51", s.qs)
 		}
 	default:
-		return fmt.Errorf("%w: an SI slice (frame %d)", ErrUnsupported, p.index)
+		return fmt.Errorf("%w: an SI slice (frame %d), %s", ErrUnsupported, p.index, noOracle)
 	}
 	if h.FieldPic != p.field || h.Bottom != p.bottom || h.MbaffFrame != p.mbaff || h.SPS != p.sps &&
 		(h.SPS.CodedWidth != p.sps.CodedWidth || h.SPS.CodedHeight != p.sps.CodedHeight) {

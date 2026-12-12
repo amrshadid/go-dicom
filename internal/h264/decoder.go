@@ -13,9 +13,11 @@
 // (FMO) are decoded too, and 4:4:4 coded as separate color planes, each
 // plane a monochrome picture of its own (7.4.2.1.1, 7.4.3).
 //
-// Streams this package does not decode are refused from their headers
-// with ErrUnsupported: data partitioning, SI slices and SP slices for
-// switching. SP slices otherwise decode (8.6.1).
+// Streams this package does not decode are refused with ErrUnsupported: a
+// profile_idc it does not know, from the headers; data partitioning, SI
+// slices and SP slices for switching, at the first slice that uses them,
+// since no decoder it may be checked against decodes them. SP slices
+// otherwise decode (8.6.1).
 // Samples deeper than 8 bits come out as they are, in 16 bits.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
@@ -216,7 +218,7 @@ func (d *decoder) unit(u []byte) error {
 			return nil
 		}
 		if nalType == avcNALPartitionA {
-			return fmt.Errorf("%w: data partitioning (frame %d)", ErrUnsupported, d.cur.index)
+			return fmt.Errorf("%w: data partitioning (frame %d), %s", ErrUnsupported, d.cur.index, noOracle)
 		}
 		// A slice of separate color planes codes plane ColorPlane; 3 is
 		// reserved (7.4.3).
@@ -230,6 +232,11 @@ func (d *decoder) unit(u []byte) error {
 
 // avcNALPartitionA is nal_unit_type 2, slice data partition A.
 const avcNALPartitionA = 2
+
+// noOracle says why data partitioning, SI slices and SP slices for
+// switching are refused: no decoder this package may be checked against
+// decodes them (ffmpeg does not), so a picture could not be shown exact.
+const noOracle = "not decoded until a reference decoder can check it"
 
 // beginPicture starts the picture whose first slice is h: it finds the
 // frame the picture goes into, and decides whether it is decoded.
