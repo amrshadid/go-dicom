@@ -11,6 +11,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -29,33 +30,10 @@ const (
 	CommandCCancelRQ uint16 = 0x0FFF
 )
 
-// DICOM status values.
-const (
-	StatusSuccess        uint16 = 0x0000
-	StatusCancel         uint16 = 0xFE00
-	StatusPending        uint16 = 0xFF00
-	StatusPendingWarning uint16 = 0xFF01
-	StatusWarning        uint16 = 0x0001 // Coercion of Data Elements warning
-	StatusOutOfResources uint16 = 0xA700
-	// StatusOutOfResourcesSubOperations is A702, Refused: Out of resources -
-	// Unable to perform sub-operations (PS3.4 C.4.2.1.5): the failure status of
-	// a retrieval whose every sub-operation failed.
-	StatusOutOfResourcesSubOperations uint16 = 0xA702
-	StatusUnableToProcess             uint16 = 0xC000
-	StatusDataSetNotMatch             uint16 = 0xA900
-	StatusMoveDestUnknown             uint16 = 0xA801
-	StatusClassNotSupported           uint16 = 0x0122
-	StatusDuplicateSOPInstance        uint16 = 0x0111
-
-	// StatusGetWarningPartial reports that a C-GET or C-MOVE completed but one
-	// or more sub-operations failed (PS3.4 Annex C.4.3.1.4).
-	StatusGetWarningPartial uint16 = 0xB000
-)
-
 // Data set tags referenced when transferring instances.
 var (
-	tagSOPClassUID    = tag.New(0x0008, 0x0016)
-	tagSOPInstanceUID = tag.New(0x0008, 0x0018)
+	tagSOPClassUID    = servicecore.SOPClassUID
+	tagSOPInstanceUID = servicecore.SOPInstanceUID
 )
 
 // DICOM command dataset type values.
@@ -622,9 +600,4 @@ func BuildCCancelRQ(messageIDBeingRespondedTo uint16) *dataset.Dataset {
 	addUSElement(ds, tagMessageIDBeingRespondedTo, messageIDBeingRespondedTo)
 	addUSElement(ds, tagCommandDataSetType, CommandDataSetTypeNull)
 	return ds
-}
-
-// IsPending returns true if the status indicates more results to follow.
-func IsPending(status uint16) bool {
-	return status == StatusPending || status == StatusPendingWarning
 }

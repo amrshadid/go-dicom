@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/compress/jpegxl"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -85,8 +86,9 @@ func decodeAs(t *testing.T, syntax string, codestream []byte) []byte {
 
 // TestFramesEncodedOnRequest checks that a frame held uncompressed is
 // encoded into each syntax a request names, lossless ones to the frame's
-// samples exactly and JPEG-LS near-lossless within the NEAR it is coded
-// at, each part labeled with its type and syntax.
+// samples exactly, JPEG-LS near-lossless within the NEAR it is coded at
+// and JPEG XL within half the step of its distance, each part labeled with
+// its type and syntax.
 func TestFramesEncodedOnRequest(t *testing.T) {
 	for syntax, media := range map[string]string{
 		compress.RLELossless: "image/dicom-rle", compress.JPEGLSLossless: "image/jls",
@@ -94,7 +96,7 @@ func TestFramesEncodedOnRequest(t *testing.T) {
 		compress.JPEGLossless: "image/jpeg", compress.JPEGLSNearLossless: "image/jls",
 		compress.JPEG2000Lossy: "image/jp2", compress.JPEGBaseline: "image/jpeg", compress.JPEGExtended: "image/jpeg",
 		compress.JPEG2000Part2MCLossless: "image/jpx", compress.JPEG2000Part2MC: "image/jpx",
-		compress.JPEGXLLossless: "image/jxl",
+		compress.JPEGXLLossless: "image/jxl", compress.JPEGXL: "image/jxl",
 	} {
 		accept := `multipart/related; type="` + media + `"; transfer-syntax=` + syntax
 		bodies, types, frames, status := encodedFrames(t, accept)
@@ -114,6 +116,7 @@ func TestFramesEncodedOnRequest(t *testing.T) {
 				worst = max(worst, int(got[j])-int(frames[n-1][j]), int(frames[n-1][j])-int(got[j]))
 			}
 			allowed := map[string]int{compress.JPEGLSNearLossless: DefaultFrameEncoding.JPEGLSNear,
+				compress.JPEGXL:        jpegxl.LossyOptions{Distance: DefaultFrameEncoding.JPEGXLDistance}.Step(8) / 2,
 				compress.JPEG2000Lossy: 255, compress.JPEG2000Part2MC: 255, compress.JPEGBaseline: 255, compress.JPEGExtended: 255}[syntax]
 			if worst > allowed {
 				t.Errorf("%s frame %d: a sample off by %d, %d allowed", syntax, n, worst, allowed)
@@ -170,13 +173,13 @@ func TestFrameEncodingIsTheServers(t *testing.T) {
 }
 
 // TestFramesNotEncoded checks what is refused, 406 with the reason: a
-// syntax that is not of the type named, one no encoder here writes (lossy JPEG
-// XL), an image a coder does not take (16 bits to JPEG Baseline),
+// syntax that is not of the type named, one no encoder here writes (JPEG XL
+// JPEG Recompression), an image a coder does not take (16 bits to JPEG Baseline),
 // and a frame held lossy, which is not coded again.
 func TestFramesNotEncoded(t *testing.T) {
 	for _, c := range []struct{ accept, reason string }{
 		{`multipart/related; type="image/jls"; transfer-syntax=` + compress.JPEG2000Lossless, "not a transfer syntax of image/jls"},
-		{`multipart/related; type="image/jxl"; transfer-syntax=` + compress.JPEGXL, "does not encode 1.2.840.10008.1.2.4.112"},
+		{`multipart/related; type="image/jxl"; transfer-syntax=` + compress.JPEGXLJPEGRecompression, "does not encode 1.2.840.10008.1.2.4.111"},
 	} {
 		request := httpGet(heldInstances+"1.2.3.7/frames/1", c.accept)
 		ds := multiFrame(t, "1.2.3.7", 2, 4, 4)

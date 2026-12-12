@@ -2,11 +2,8 @@ package network
 
 import (
 	"context"
-	"strings"
 
-	"github.com/amrshadid/go-dicom/dataelem"
-	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
 // Unified Procedure Step (PS3.4 Annex CC).
@@ -29,10 +26,6 @@ import (
 // by giving the handler a UPSSubscriptionStore; without one, subscription
 // actions are answered as unsupported rather than silently accepted.
 
-// tagProcedureStepState is (0074,1000). The Transaction UID tag is shared with
-// storage commitment, which uses the same attribute for the same purpose.
-var tagProcedureStepState = tag.New(0x0074, 0x1000)
-
 // UPS N-ACTION action type IDs, PS3.4 Table CC.2.1-1 and CC.3.1-1.
 const (
 	UPSActionChangeState   uint16 = 1
@@ -41,51 +34,6 @@ const (
 	UPSActionUnsubscribe   uint16 = 4
 	UPSActionSuspendGlobal uint16 = 5
 )
-
-// UPSState is the Procedure Step State (0074,1000).
-type UPSState string
-
-// The four states a Unified Procedure Step can be in, PS3.4 CC.1.1.
-const (
-	UPSScheduled  UPSState = "SCHEDULED"
-	UPSInProgress UPSState = "IN PROGRESS"
-	UPSCompleted  UPSState = "COMPLETED"
-	UPSCanceled   UPSState = "CANCELED"
-)
-
-// IsFinal reports whether no further transition is possible.
-func (s UPSState) IsFinal() bool {
-	return s == UPSCompleted || s == UPSCanceled
-}
-
-// UPSStep is one procedure step as the SCP knows it.
-type UPSStep struct {
-	// SOPInstanceUID identifies the step.
-	SOPInstanceUID string
-
-	// State is the Procedure Step State.
-	State UPSState
-
-	// TransactionUID is the lock held by whoever set the step IN PROGRESS. It is
-	// empty while the step is SCHEDULED, and every later update has to present
-	// it.
-	TransactionUID string
-
-	// Attributes are the step's contents.
-	Attributes *dataset.Dataset
-}
-
-// UPSStore is the storage a UPS SCP is built on.
-//
-// Only the operations the state machine needs, so an implementation is a thin
-// layer over an existing worklist rather than a second copy of one. Returning
-// found=false from Find is not an error; it is answered with
-// StatusUPSNoSuchProcedureStep.
-type UPSStore interface {
-	FindUPS(ctx context.Context, sopInstanceUID string) (step *UPSStep, found bool, err error)
-	CreateUPS(ctx context.Context, step *UPSStep) error
-	UpdateUPS(ctx context.Context, step *UPSStep) error
-}
 
 // UPSHandler serves the Unified Procedure Step Push and Watch SOP classes
 // over DIMSE.
@@ -128,6 +76,11 @@ type UPSHandler struct {
 	// Separate from Subscriptions because the two can fail independently: an SCP
 	// may record subscriptions and let the application deliver events itself. A
 	// nil Notifier means subscriptions are kept and nothing is sent.
+	//
+	// Set after the server has started, as when the server is the notifier,
+	// call the server's SetHandler with this handler again afterwards: the
+	// field is not locked, and SetHandler is what orders the write before
+	// the requests that read it.
 	Notifier UPSEventNotifier
 
 	// OnEventReportError, if set, is called when reporting an event to one
@@ -143,10 +96,19 @@ func (h *UPSHandler) service() *UPSService {
 	if h.Service != nil {
 		return h.Service
 	}
-	// The fields are read when they are used, as they were before the
-	// service existed: a Notifier set after the server has started (it is
-	// often the server itself) is not read by every request.
-	return &UPSService{handler: h}
+	// Built for each request, so the fields are read when a request uses
+	// them: a Notifier set after the server has started (it is often the
+	// server itself) is read by the requests that follow, once the handler
+	// has been handed to the server again with SetHandler, whose lock orders
+	// the write before them.
+	return &UPSService{
+		Store:              h.Store,
+		OnStateChange:      h.OnStateChange,
+		OnCancelRequested:  h.OnCancelRequested,
+		Subscriptions:      h.Subscriptions,
+		Notifier:           h.Notifier,
+		OnEventReportError: h.OnEventReportError,
+	}
 }
 
 // HandleNCreate creates a procedure step.
@@ -162,7 +124,7 @@ func (h *UPSHandler) HandleNCreate(ctx context.Context, req *NCreateRequest) (*N
 // Transaction UID the data set carries (UPSService.Update).
 func (h *UPSHandler) HandleNSet(ctx context.Context, req *NSetRequest) (*NSetResponse, error) {
 	status, err := h.service().Update(ctx, req.RequestedSOPInstance,
-		textValue(req.DataSet, tagTransactionUID), req.DataSet)
+		servicecore.TextValue(req.DataSet, tagTransactionUID), req.DataSet)
 	if err != nil {
 		return nil, err
 	}
@@ -179,31 +141,11 @@ func (h *UPSHandler) HandleNGet(ctx context.Context, req *NGetRequest) (*NGetRes
 	return &NGetResponse{Status: status, DataSet: ds}, nil
 }
 
-// selectAttributes returns the attributes of ds that list names, or ds itself
-// when list is empty, which asks for every attribute (PS3.7 10.1.2.1.4). An
-// attribute named but absent is left out. Specific Character Set goes with
-// the selection whenever ds has it, so the text values keep their meaning.
-func selectAttributes(ds *dataset.Dataset, list []tag.Tag) *dataset.Dataset {
-	if len(list) == 0 || ds == nil {
-		return ds
-	}
-	selected := dataset.NewDataset()
-	for _, t := range append([]tag.Tag{dataset.SpecificCharacterSetTag}, list...) {
-		if _, done := selected.Get(t); done {
-			continue
-		}
-		if elem, ok := ds.Get(t); ok {
-			_ = selected.Add(elem)
-		}
-	}
-	return selected
-}
-
 // HandleNAction changes a step's state, requests its cancellation, or
 // subscribes, unsubscribes and suspends global subscriptions.
 func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*NActionResponse, error) {
 	svc := h.service()
-	if svc.store() == nil {
+	if svc.Store == nil {
 		return &NActionResponse{Status: StatusProcessingFailure}, nil
 	}
 
@@ -211,13 +153,11 @@ func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*N
 	var err error
 	switch req.ActionTypeID {
 	case UPSActionChangeState:
-		status, err = svc.changeState(ctx, req.RequestedSOPInstance,
-			UPSState(textValue(req.DataSet, tagProcedureStepState)),
-			textValue(req.DataSet, tagTransactionUID), req.DataSet != nil)
+		status, err = changeUPSState(ctx, svc, req)
 	case UPSActionRequestCancel:
 		status, err = svc.RequestCancel(ctx, req.RequestedSOPInstance, req.DataSet)
 	case UPSActionSubscribe, UPSActionUnsubscribe, UPSActionSuspendGlobal:
-		if svc.subscriptions() == nil {
+		if svc.Subscriptions == nil {
 			// Answered rather than accepted: a subscription this SCP never keeps
 			// would leave the requestor waiting for reports that cannot arrive.
 			return &NActionResponse{Status: StatusUPSEventReportsNotSupported}, nil
@@ -232,92 +172,21 @@ func (h *UPSHandler) HandleNAction(ctx context.Context, req *NActionRequest) (*N
 	return &NActionResponse{Status: status}, nil
 }
 
-// upsTransition decides whether a state change is allowed, and with what status.
-//
-// Separated from the handler because it is the part worth reading and the part
-// worth testing: every rule in PS3.4 CC.1.1 is here and nowhere else. The second
-// return says whether to apply the change; the status is what to answer either
-// way, since two of the legal outcomes are warnings rather than plain success.
-func upsTransition(step *UPSStep, requested UPSState, presentedTransactionUID string) (uint16, bool) {
-	switch requested {
-	case UPSScheduled:
-		// A step is only ever scheduled by being created.
-		return StatusUPSMayOnlyBeScheduledByCreate, false
-	case UPSInProgress, UPSCompleted, UPSCanceled:
-	default:
-		return StatusInvalidArgumentValue, false
-	}
-
-	switch step.State {
-	case UPSCompleted:
-		if requested == UPSCompleted {
-			return StatusUPSAlreadyInStateCompleted, false
+// changeUPSState is the N-ACTION Change State: the service's ChangeState,
+// except that a request with no data set is answered StatusMissingAttribute
+// when the step exists.
+func changeUPSState(ctx context.Context, svc *UPSService, req *NActionRequest) (uint16, error) {
+	if req.DataSet == nil {
+		_, found, err := svc.Store.FindUPS(ctx, req.RequestedSOPInstance)
+		if err != nil {
+			return 0, err
 		}
-		return StatusUPSAlreadyCompleted, false
-
-	case UPSCanceled:
-		if requested == UPSCanceled {
-			return StatusUPSAlreadyCanceled, false
+		if !found {
+			return StatusUPSNoSuchProcedureStep, nil
 		}
-		return StatusUPSNotUpdatable, false
-
-	case UPSScheduled:
-		if requested != UPSInProgress {
-			// A step cannot finish without having started: there would be no
-			// Transaction UID, so nothing established who did the work.
-			return StatusUPSNotInProgress, false
-		}
-		if presentedTransactionUID == "" {
-			// Starting a step is where the lock is taken, so the requestor has
-			// to supply one.
-			return StatusUPSTransactionUIDMissing, false
-		}
-		return StatusSuccess, true
-
-	case UPSInProgress:
-		if requested == UPSInProgress {
-			return StatusUPSAlreadyInProgress, false
-		}
-		if presentedTransactionUID == "" || presentedTransactionUID != step.TransactionUID {
-			// The lock. Without this check any peer could finish or cancel work
-			// another one is performing, and both would think they owned it.
-			return StatusUPSTransactionUIDMissing, false
-		}
-		return StatusSuccess, true
+		return StatusMissingAttribute, nil
 	}
-
-	return StatusUnableToProcess, false
-}
-
-// textValue reads a string value, without its padding or leading spaces, or
-// "" when absent. UPS, MPPS and Instance Availability Notification read
-// their attributes with it.
-func textValue(ds *dataset.Dataset, t tag.Tag) string {
-	if ds == nil {
-		return ""
-	}
-	elem, ok := ds.Get(t)
-	if !ok {
-		return ""
-	}
-	value, ok := elem.Text()
-	if !ok {
-		return ""
-	}
-	// Text keeps a leading space, which is not significant in the CS, UI, DA, TM,
-	// LO and SH values read here (PS3.5 Table 6.2-1), so it is dropped.
-	return strings.TrimLeft(value, " \x00")
-}
-
-// setUPSState writes the Procedure Step State so a later N-GET reports it.
-func setUPSState(ds *dataset.Dataset, state UPSState) {
-	if ds == nil {
-		return
-	}
-	value := string(state)
-	if len(value)%2 == 1 {
-		value += " "
-	}
-	ds.Remove(tagProcedureStepState)
-	_ = ds.Add(dataelem.NewDataElement(tagProcedureStepState, dataelem.CS, []byte(value)))
+	return svc.ChangeState(ctx, req.RequestedSOPInstance,
+		servicecore.TextValue(req.DataSet, tagTransactionUID),
+		UPSState(servicecore.TextValue(req.DataSet, tagProcedureStepState)))
 }

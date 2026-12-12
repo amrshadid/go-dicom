@@ -20,6 +20,8 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/tag"
+
+	"github.com/amrshadid/go-dicom/sequence"
 )
 
 // sentPart is one part of a store request of metadata and bulk data.
@@ -123,10 +125,15 @@ func reread(t *testing.T, ds *dataset.Dataset) *dataset.Dataset {
 	return back
 }
 
+// keptBy is the instance the server kept, its text checked for NUL padding
+// on the way: the values the server writes in it are text, padded to an
+// even length with a space (PS3.5 6.2), and a NUL there is a byte of the
+// value to every reader.
 func keptBy(t *testing.T, backend *recorder, uid string) *dataset.Dataset {
 	t.Helper()
 	for _, ds := range backend.put {
 		if text(ds, tagSOPInstance) == uid {
+			spacePadded(t, uid, ds)
 			return ds
 		}
 	}
@@ -409,4 +416,25 @@ func TestStoreMetadataBoundsPictures(t *testing.T) {
 	if status != http.StatusConflict || listed(answer, "00081198")["1.2.3.30"] != reasonCannotUnderstand {
 		t.Errorf("status %d: %s", status, raw)
 	}
+}
+
+// spacePadded fails the test for a NUL in the value of any text element of
+// ds or its items but a UI, which alone is padded with one (PS3.5 6.2).
+func spacePadded(t *testing.T, where string, ds *dataset.Dataset) {
+	t.Helper()
+	_ = ds.ForEach(func(e *dataelem.DataElement) error {
+		switch v := e.GetValue().(type) {
+		case *sequence.Sequence:
+			for _, item := range v.Items() {
+				if inner, ok := item.(*dataset.Dataset); ok {
+					spacePadded(t, where, inner)
+				}
+			}
+		case []byte:
+			if e.GetVR() != dataelem.UI && dataelem.IsTextVR(e.GetVR()) && bytes.IndexByte(v, 0) >= 0 {
+				t.Errorf("%s: %v %s %q holds a NUL", where, e.GetTag(), e.GetVR(), v)
+			}
+		}
+		return nil
+	})
 }

@@ -5,18 +5,19 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
-// textValue and extractStringValue read through DataElement.Text, the one
+// servicecore.TextValue and extractStringValue read through DataElement.Text, the one
 // text reader, so a value held as bytes, a string or a list reads alike. Leading
 // spaces are not significant in a CS, UI or LO (PS3.5 Table 6.2-1), so
-// textValue still drops them as it always did.
+// TextValue still drops them as it always did.
 func TestTextReadersReadEveryHeldForm(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		value any
 		vr    dataelem.VR
-		trim  string // textValue
+		trim  string // servicecore.TextValue
 		right string // extractStringValue
 	}{
 		{"bytes", []byte(" IN PROGRESS "), dataelem.CS, "IN PROGRESS", " IN PROGRESS"},
@@ -31,8 +32,8 @@ func TestTextReadersReadEveryHeldForm(t *testing.T) {
 			if err := ds.Add(dataelem.NewDataElement(tagProcedureStepState, c.vr, c.value)); err != nil {
 				t.Fatal(err)
 			}
-			if got := textValue(ds, tagProcedureStepState); got != c.trim {
-				t.Errorf("textValue = %q, want %q", got, c.trim)
+			if got := servicecore.TextValue(ds, tagProcedureStepState); got != c.trim {
+				t.Errorf("TextValue = %q, want %q", got, c.trim)
 			}
 			elem, _ := ds.Get(tagProcedureStepState)
 			if got := extractStringValue(elem); got != c.right {

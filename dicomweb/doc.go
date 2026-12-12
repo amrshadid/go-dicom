@@ -132,12 +132,15 @@
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	defer store.Close()
 //	http.Handle("/dicom-web/", http.StripPrefix("/dicom-web", dicomweb.NewServer(store)))
 //
 // A search names the attributes to match by keyword or by tag, as
 // /studies?PatientName=Doe*&StudyDate=20240101-20241231, with includefield,
 // limit and offset; an attribute inside a sequence is Sequence.Attribute. The
-// answer is DICOM JSON, or 204 when nothing matches. Each result holds the
+// answer is DICOM JSON, an empty list when nothing matches (200 and [], PS3.18
+// 10.6.3 as CP-2473 changed it; the client takes a 204 from an older server
+// as the same empty answer). Each result holds the
 // attributes PS3.18 10.6.3.3 lists for its level that the archive has a value
 // for, and any asked for with includefield.
 //
@@ -145,7 +148,9 @@
 // type="application/dicom". With transfer-syntax=*, or a request that
 // accepts anything, each instance is the file the archive holds, byte for
 // byte. A request that names no transfer syntax asks for Explicit VR Little
-// Endian, and an instance held compressed is decoded for it. Another native
+// Endian, and an instance held compressed is decoded for it; a video
+// (MPEG-2, H.264, H.265) is sent as stored instead, as PS3.18 8.7.3.1
+// allows for lossy pixel data no syntax asked for applies to. Another native
 // syntax, or a lossless compressed one the library codes, is made with
 // dataset.Dataset.Transcode; a lossy syntax is served only to the instances
 // already in it, since a lossy copy would need a new SOP Instance UID, and
@@ -177,6 +182,25 @@
 // Pixel Data there is its frames, joined in one part when uncompressed.
 // …/bulkdata of a study, a series or an instance sends every such value, a
 // part each whose Content-Location is the BulkDataURI metadata gives it.
+//
+// A video's Pixel Data is one stream for all frames, which is served whole
+// in the media type PS3.18 Table 8.7.3-5 gives its syntax, with the
+// transfer-syntax parameter: video/mpeg for MPEG-2 as stored, video/mp4 for
+// H.264 (remuxed from a transport or bare stream into a fragmented MP4,
+// every NAL unit unchanged), video/H265 for HEVC as its Annex B stream. Its
+// Pixel Data bulk data is the stream, bare or in a multipart body, and when
+// the request says nothing; its frames are the stream, sent once, when the
+// request accepts that type; its …/rendered is the stream for a video
+// Accept type (Table 8.7.4-1). Any other form of a frame of a video is
+// made from its decoded frames (dataset.VideoFrames), by this module's
+// decoders or one registered with compress.RegisterVideoDecoder:
+// uncompressed frames are RGB, as the data set says once decoded, and a
+// rendered frame or a thumbnail is drawn from them. A frame of an H.264
+// or H.265 video predicted from other frames, which this module does not
+// decode, is 406 before anything is sent, naming the nearest frames that
+// decode. A video whose stream uses coding no decoder here decodes is 406
+// for any other form, and the refusal names the bulk data URI where the
+// stream is.
 //
 // The fuzzymatching, emptyvaluematching and multiplevaluematching
 // parameters (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6) are applied by a backend that
@@ -216,5 +240,23 @@
 // [WithMaxStoreBytes] says otherwise. A backend that is a [StreamBackend]
 // is given each instance as it arrives, byte for byte, read only as far as
 // its header first ([WithMaxHeaderBytes]); any other is given a data set
-// read whole.
+// read whole, and a part it holds whole is bounded on its own
+// ([DefaultMaxPartBytes], [WithMaxPartBytes]): an instance larger than the
+// bound, or whose bulk data is, is refused A700H and the request read on.
+//
+// A search of studies, series or instances answers at most
+// [DefaultMaxSearchResults] results unless [WithMaxSearchResults] says
+// otherwise, whatever limit the request gives; when there were more, the
+// answer carries the Warning of PS3.18 8.3.4.4 and the client pages on with
+// offset.
+//
+// # What the client is not told
+//
+// A failure inside the archive is answered 500 with a generic message, and
+// an instance the archive did not keep is answered 0110H, so that nothing
+// of the archive's files or errors reaches a client. The cause goes to the
+// server's logger instead ([WithLogger]), with the request's method, path
+// and status, never its query. Without one it goes to the logger the
+// request's context carries (config.WithLogger), which is config.Logger
+// when it carries none.
 package dicomweb

@@ -78,20 +78,40 @@
 //		log.Fatal(err)
 //	}
 //
-//	// Access complete frames (multiple fragments combined)
-//	frames, errs := compress.GenerateFrames(reader, numberOfFrames, "<")
-//	for frame := range frames {
-//		fmt.Printf("Frame: %d bytes\n", len(frame))
-//	}
-//	if err := <-errs; err != nil {
-//		log.Fatal(err)
-//	}
+// Frames, each the fragments that make it joined into one codestream, come
+// from package encaps, which the rest of the library uses:
 //
-//	// Random access to specific frame
-//	frame, err := compress.GetFrame(reader, frameIndex, 10, "<")
+//	enc, err := encaps.NewParser(bytes.NewReader(pixelData), true).ParseEncapsulatedData()
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	frames, err := encaps.Frames(enc, numberOfFrames)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	for _, frame := range frames {
+//		fmt.Printf("Frame: %d bytes\n", len(frame))
+//	}
+//
+// To reach one frame without holding all the pixel data, find the items and
+// the frames' ranges in the file, and read only that frame's:
+//
+//	items, err := encaps.ItemRanges(file, valueOffset, valueLength)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	ranges, err := encaps.FrameRanges(file, items, extendedOffsets, numberOfFrames)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	joined := encaps.Join(file, ranges[frameIndex])
+//	frame := make([]byte, joined.Size())
+//	if _, err := joined.ReadAt(frame, 0); err != nil && err != io.EOF {
+//		log.Fatal(err)
+//	}
+//
+// GenerateFrames, GenerateFragmentedFrames and GetFrame, which did this here,
+// are deprecated.
 //
 // ## Decompression
 //
@@ -164,9 +184,10 @@
 //   - JPEG_2000: JPEG 2000, .90 and .91, both wavelets, tiled and layered,
 //     and High-Throughput JPEG 2000, .201, .202 and .203
 //   - JPEG_XL: JPEG XL, .110, .111 and .112, lossless (Modular) and lossy
-//     (VarDCT) frames and recompressed JPEG files, through package
-//     compress/jpegxl; the few features it does not decode are refused
-//     with ErrJPEGXLNotDecoded
+//     (VarDCT) frames, layers, animations (the first frame shown) and
+//     recompressed JPEG files, through package compress/jpegxl; the few
+//     features it does not decode, and float samples, are refused with
+//     ErrJPEGXLNotDecoded
 //
 // ## Substituting your own decoder
 //
@@ -195,14 +216,16 @@
 // bits, its Huffman tables built for each frame; Deflated Image Frame
 // Compression through DeflateFrame — lossless, any image, a frame's native
 // bytes deflated by themselves, which InflateFrame decodes, held to the
-// frame's size; and JPEG XL Lossless through EncodeJPEGXLLossless — Modular
+// frame's size; JPEG XL Lossless through EncodeJPEGXLLossless — Modular
 // mode, a bare codestream, gray or RGB at 1 to 16 bits, the coder being
-// jpegxl.EncodeLossless. Decoding is broader than
+// jpegxl.EncodeLossless; and JPEG XL (.112) through EncodeJPEGXL — the same
+// frame with each residual quantized at the caller's distance
+// (jpegxl.EncodeLossy), lossless at distance 0. Decoding is broader than
 // encoding, and a request to compress to any other syntax fails rather than
 // producing bytes described as something they are not.
 //
 // How much error to accept belongs to the caller, so nothing here chooses a
-// NEAR or a quality.
+// NEAR, a quality or a distance.
 //
 // JPEG-LS frames are coded and decoded with the default thresholds of T.87
 // C.2.4.1.1, which are CharLS's since 2.1 and libjpeg's. dcmtk bundles an older
@@ -302,6 +325,25 @@
 //		Decompressor
 //		FrameHeader(data []byte) (FrameHeader, error)
 //	}
+//
+// ## Stopping a decode or a coding
+//
+// A decoder that satisfies ContextFrameDecompressor or ContextDecompressor
+// takes a context and returns its error, and no samples, once it is done;
+// the dataset package hands it the context of the call, so a frame of a
+// gigabyte stops within milliseconds when a request is canceled. Every
+// bundled decoder is one, looking at the context at its own grain: before
+// each line of JPEG-LS and JPEG Lossless, every 64 blocks of 12-bit JPEG,
+// before each packet and code-block and every 64 lines of the wavelet
+// transform of JPEG 2000 and HTJ2K, before each group of JPEG XL, every 64
+// KiB of deflate, and once a segment and a megabyte of RLE. An 8-bit JPEG
+// frame is decoded by image/jpeg, which takes no context, and is looked at
+// before and after it: at most one frame runs on after a cancel.
+//
+// Each coder has a Context variant (EncodeJPEGLSContext,
+// EncodeJPEG2000LosslessContext, DeflateFrameContext and the others) that
+// looks at the context at the same grain, and every row of blocks of JPEG
+// Baseline and Extended.
 //
 // ## Compressor Interface
 //
@@ -472,7 +514,11 @@
 // Access specific frames without parsing the entire dataset:
 //
 //	// Get frame 5 without reading frames 0-4
-//	frame, _ := compress.GetFrame(bytes.NewReader(encapsulatedData), 5, 100, "<")
+//	items, _ := encaps.ItemRanges(file, valueOffset, valueLength)
+//	ranges, _ := encaps.FrameRanges(file, items, nil, 100)
+//	joined := encaps.Join(file, ranges[5])
+//	frame := make([]byte, joined.Size())
+//	_, _ = joined.ReadAt(frame, 0)
 //	pixels, _ := decompressor.Decompress(frame, width, height, bits)
 //
 // # Performance Characteristics
@@ -480,7 +526,7 @@
 // ## Time Complexity
 //   - ParseBasicOffsets: O(n) where n is number of frames
 //   - GenerateFragments: O(1) per fragment (streaming)
-//   - GetFrame: O(1) with BOT, O(n) without BOT
+//   - encaps.FrameRanges: O(1) per frame with an offset table, O(n) without
 //   - Decompress: Varies by format (JPEG ~10-50ms, DEFLATE ~1-5ms)
 //
 // ## Space Complexity

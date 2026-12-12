@@ -65,6 +65,10 @@ type Reader struct {
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
 
+	// endsInsideAnElement is set when encapsulated Pixel Data ends with the
+	// stream, for File.EndsInsideAnElement.
+	endsInsideAnElement bool
+
 	// overrun is set when an element ran past its item, or an item past its
 	// sequence, for File.Overrun.
 	overrun bool
@@ -216,6 +220,14 @@ type ReadOptions struct {
 	// in its values. What a program should act on is in File.Warnings
 	// as well; the log is for someone watching the read.
 	Logger *slog.Logger
+
+	// TransferSyntaxUID is the transfer syntax of a data set read with no
+	// preamble and no File Meta Information, as a DIMSE message's data set
+	// is, whose syntax the presentation context it came on says. Set, the
+	// read takes the data set to begin at once, encoded as the syntax
+	// says, and does not look for a preamble or guess the encoding from
+	// the first element. Empty, the read looks, as it always has.
+	TransferSyntaxUID string
 }
 
 // logger is where this reader logs: its read's logger, or config.Logger.
@@ -828,6 +840,28 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		element.UndefinedLength = length == UndefinedLength
 		element.Position.LengthOffset, element.Position.LengthSize = start+4, 4
 		element.Position.ValueOffset = dfr.position
+		// An element of the group that is not an item or a delimiter has
+		// the group's header too, and its value follows it as any element's
+		// does. It was left unread, and the value was read as the next
+		// element's header (FuzzDecode found it on a received data set).
+		if tagValue != tag.ItemTag && tagValue != tag.ItemDelimiterTag && tagValue != tag.SequenceDelimiterTag &&
+			!element.UndefinedLength && length > 0 {
+			if err := dfr.checkMaxValueLength(tagValue, uint64(length), start); err != nil {
+				return nil, err
+			}
+			if err := dfr.checkValueLength(length); err != nil {
+				return nil, fmt.Errorf("invalid length for tag %s: %w", tagValue.String(), err)
+			}
+			if err := dfr.charge(tagValue, ElementCost+int64(length), start); err != nil {
+				return nil, err
+			}
+			value, err := dfr.readValue(length)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read data element value for tag %s (claimed %d bytes): %w",
+					tagValue.String(), length, err)
+			}
+			element.Value = value
+		}
 		return element, nil
 	}
 
@@ -1509,8 +1543,11 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 			return item, nil
 		}
 		// A Sequence Delimitation Item here means the enclosing sequence ended
-		// without an explicit item delimiter; treat the item as complete.
+		// without an explicit item delimiter; treat the item as complete, and
+		// say so: the item was not closed as PS3.5 7.5.2 has it closed.
 		if elem.Tag == tag.SequenceDelimiterTag {
+			dfr.warn("sequence item closed at %d by a Sequence Delimitation Item, without its Item Delimitation Item",
+				elem.Position.Offset)
 			return item, nil
 		}
 
@@ -1564,6 +1601,7 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
 				dfr.truncated = true
+				dfr.endsInsideAnElement = true
 				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
 					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
@@ -1681,14 +1719,24 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	group := t.Group()
 	element := t.Element()
 
-	// Helper function to convert bytes to string and trim null terminators
+	// toString is a value as text, up to a NUL: a UI is padded with one
+	// (PS3.5 6.2), and some writers pad other values so.
 	toString := func(b []byte) string {
-		// Find and remove null terminator if present
 		s := string(b)
 		if idx := strings.Index(s, "\x00"); idx >= 0 {
 			return s[:idx]
 		}
 		return s
+	}
+	// padded is a value of a VR padded with spaces, AE and SH here, without
+	// its trailing spaces, which PS3.5 Table 6.2-1 makes non-significant: a
+	// title of odd length is read as it was given, not with the space that
+	// made it even. Leading spaces are kept. They are as non-significant,
+	// but the meta is written back from these fields, so a title read
+	// without them would be written without them; a trailing pad is put
+	// back by the writer as it was.
+	padded := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
 	}
 
 	switch {
@@ -1703,15 +1751,15 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	case group == 0x0002 && element == 0x0012:
 		metaInfo.ImplementationClassUID = toString(value)
 	case group == 0x0002 && element == 0x0013:
-		metaInfo.ImplementationVersionName = toString(value)
+		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
 	// range previously used here belongs to Private Information attributes.
 	case group == 0x0002 && element == 0x0016:
-		metaInfo.SourceApplicationEntityTitle = toString(value)
+		metaInfo.SourceApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0017:
-		metaInfo.SendingApplicationEntityTitle = toString(value)
+		metaInfo.SendingApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0018:
-		metaInfo.ReceivingApplicationEntityTitle = toString(value)
+		metaInfo.ReceivingApplicationEntityTitle = padded(value)
 	}
 
 	return nil
@@ -1879,9 +1927,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 	// DICM. A raw DICOM stream — as produced by some modalities, and what
 	// travels on the network — has neither and begins directly with the data
 	// set. Detect which this is rather than assuming.
-	hasPreamble, err := dfr.detectPreamble()
-	if err != nil {
-		return nil, kindErr(ReadErrorBadPreamble, err)
+	hasPreamble := false
+	if options.TransferSyntaxUID == "" {
+		if hasPreamble, err = dfr.detectPreamble(); err != nil {
+			return nil, kindErr(ReadErrorBadPreamble, err)
+		}
 	}
 	dicomFile.HasPreamble = hasPreamble
 	if hasPreamble {
@@ -1899,6 +1949,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 		dicomFile.MetaGroupLength = dfr.metaGroupLength
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings...)
 		metaWarningCount = len(dfr.metaWarnings)
+	} else if options.TransferSyntaxUID != "" {
+		// A data set whose syntax the caller knows, a DIMSE message's.
+		metaInfo = &FileMetaInfo{TransferSyntaxUID: options.TransferSyntaxUID}
+		dicomFile.FileMetaInfo = metaInfo
 	} else {
 		// Without a meta header there is no stated transfer syntax. Implicit VR
 		// Little Endian is the DICOM default (PS3.5 Section 10.1), but the first
@@ -2061,6 +2115,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
 				dicomFile.Truncated = true
+				dicomFile.EndsInsideAnElement = true
 				break
 			}
 			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
@@ -2151,6 +2206,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (fil
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.EndsInsideAnElement = dicomFile.EndsInsideAnElement || dfr.endsInsideAnElement
 	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil

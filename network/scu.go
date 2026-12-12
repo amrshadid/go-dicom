@@ -417,7 +417,7 @@ func (s *SCU) StoreWithResponse(ctx context.Context, ds *dataset.Dataset) (Store
 		return StoreResponse{}, fmt.Errorf("failed to encode C-STORE-RQ: %w", err)
 	}
 
-	dataBytes, err := encodeDataset(ds, syntax, s.config.Network)
+	dataBytes, err := encodeDatasetContext(ctx, ds, syntax, s.config.Network)
 	if err != nil {
 		return StoreResponse{}, fmt.Errorf("failed to encode dataset: %w", err)
 	}

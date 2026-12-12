@@ -88,7 +88,11 @@ hook are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 The API is kept compatible within 1.x: nothing is removed or changed
 incompatibly; what is superseded is marked `Deprecated:` with what to use
-instead.
+instead. The promise covers the library; package `cli` is the command's
+implementation and outside it. A function named `XContext` stops when its
+context is done; the older `XWithContext` names only read settings from their
+context, and no new one is added. [CONTRIBUTING.md](../CONTRIBUTING.md#api-compatibility)
+has both rules.
 
 ### Improve these docs
 

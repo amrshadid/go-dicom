@@ -409,8 +409,8 @@ go build -o go-dicom .
 # Send DICOM files (any format: .dcm, .ima, etc.)
 ./go-dicom storescu -aec PACS pacs:11112 study/*.dcm
 
-# Receive DICOM files
-./go-dicom storescp -port 11112 -output ./received/
+# Receive DICOM files, on this machine only (or name the callers with -allow)
+./go-dicom storescp -port 11112 -bind 127.0.0.1 -output ./received/
 
 # Query for studies
 ./go-dicom findscu -patient-name "Smith*" -level STUDY pacs:11112

@@ -1,7 +1,8 @@
 # compress
 
 Writes a file's pixel data in a compressed transfer syntax: RLE, JPEG-LS,
-JPEG 2000, HTJ2K, lossless or lossy JPEG, JPEG XL, or Deflated Image Frame
+JPEG 2000, HTJ2K, lossless or lossy JPEG, lossless or lossy JPEG XL, or
+Deflated Image Frame
 Compression. Everything else in the file is kept.
 
 ## When to use it
@@ -12,7 +13,8 @@ pixel data is decoded first, so a file moves from one syntax to another
 directly.
 
 The lossless syntaxes return every sample as it was. A lossy syntax is used
-only when you give its parameter (`-quality`, `-near`, `-ratio` or `-psnr`):
+only when you give its parameter (`-quality`, `-near`, `-ratio`, `-psnr` or
+`-distance`):
 what to lose is never chosen for you. To send files compressed without
 writing them first, [storescu](storescu.md) takes the same `-syntax` names.
 
@@ -78,6 +80,25 @@ Wrote mr-lossy.dcm: JPEG 2000 (1.2.840.10008.1.2.4.91)
 asks for a minimum PSNR in decibels instead. The same applies to
 `jpeg2000-part2-lossy` and `htj2k-lossy`.
 
+### JPEG XL at a distance
+
+```bash
+go-dicom compress -syntax jpeg-xl-lossy -distance 1 rgb.dcm rgb-jxl.dcm
+```
+
+```
+Wrote rgb-jxl.dcm: JPEG XL (1.2.840.10008.1.2.4.112)
+  lossy: Lossy Image Compression is 01, and the instance has a new SOP Instance UID, 2.25.141143212838619886802427417769101168041
+```
+
+`-distance` sets a quantization step: 3 at distance 1 for 8 bits, scaled with
+the bit depth. A gray sample comes back within half a step of its value, a
+color one within two steps. Below 0.5 nothing is lost, and the file is
+written in 1.2.840.10008.1.2.4.112 with its UID kept and no loss recorded.
+The scale is not cjxl's perceptual distance: on test images distance 4 here
+is about cjxl's `-m 1 -d 1`. The codestream is Modular, which every JPEG XL
+decoder reads.
+
 ### Segmentation or any image, deflated
 
 ```bash
@@ -120,8 +141,9 @@ Error: compress: ct-j2k.dcm: the pixel data has been through a lossy coding alre
 - What a syntax takes: JPEG Baseline takes 8-bit unsigned grayscale and
   color; JPEG Extended adds unsigned grayscale up to 12 bits; JPEG-LS with
   `-near` above 0 takes unsigned images only
-  (`Error: compress: ct.dcm: a signed image is coded as JPEG-LS only losslessly, at NEAR 0: …`);
-  lossy JPEG 2000 and HTJ2K take signed images too.
+  (`Error: compress: ct.dcm: a signed image is coded as JPEG-LS only losslessly, at NEAR 0: …`),
+  and so does JPEG XL with a `-distance` of 0.5 or more; lossy JPEG 2000 and
+  HTJ2K take signed images too.
 - An RGB image in lossless JPEG 2000 and HTJ2K is written as `YBR_RCT`, in
   their lossy forms as `YBR_ICT`; lossless JPEG and JPEG-LS keep `RGB`. Planar
   Configuration becomes 0.

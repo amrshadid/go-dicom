@@ -1,6 +1,7 @@
 package network
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -13,7 +14,7 @@ import (
 func (c NetworkConfig) transcodeOptions() dataset.TranscodeOptions {
 	return dataset.TranscodeOptions{
 		JPEGQuality: c.JPEGQuality, JPEGChroma422: c.JPEGChroma422, JPEGLSNear: c.JPEGLSNear,
-		JPEG2000Rate: c.JPEG2000Rate,
+		JPEG2000Rate: c.JPEG2000Rate, JPEGXLDistance: c.JPEGXLDistance,
 	}
 }
 
@@ -41,7 +42,7 @@ func (c NetworkConfig) transcodeOptions() dataset.TranscodeOptions {
 // needed and otherwise a copy: sending must not change the caller's data set,
 // which would matter to a C-MOVE sending one instance to more than one
 // destination.
-func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config NetworkConfig) (*dataset.Dataset, error) {
+func transcodePixelData(ctx context.Context, ds *dataset.Dataset, targetSyntax string, config NetworkConfig) (*dataset.Dataset, error) {
 	if ds == nil {
 		return ds, nil
 	}
@@ -61,7 +62,7 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 		return ds, nil
 	}
 
-	out, err := ds.Transcode(targetSyntax, config.transcodeOptions())
+	out, err := ds.TranscodeContext(ctx, targetSyntax, config.transcodeOptions())
 	switch {
 	case err == nil:
 		return out, nil
@@ -71,13 +72,13 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 		// could not detect.
 		return nil, &sendRefusal{kind: dataset.ErrNoEncoder, reason: fmt.Sprintf("cannot encode pixel data as %s: this library writes "+
 			"RLE Lossless (%s), JPEG-LS Lossless (%s), JPEG-LS Near-Lossless (%s), "+
-			"JPEG 2000 Lossless (%s), HTJ2K Lossless (%s, %s), JPEG Lossless (%s, %s), JPEG XL Lossless (%s) and "+
+			"JPEG 2000 Lossless (%s), HTJ2K Lossless (%s, %s), JPEG Lossless (%s, %s), JPEG XL Lossless (%s), JPEG XL (%s) and "+
 			"Deflated Image Frame Compression (%s), and "+
 			"JPEG Baseline (%s) and JPEG Extended (%s) when NetworkConfig.JPEGQuality is set, and "+
 			"JPEG 2000 (%s) and HTJ2K (%s) when NetworkConfig.JPEG2000Rate is",
 			targetSyntax, RLELosslessUID, JPEGLSLosslessUID, JPEGLSNearLosslessUID,
 			JPEG2000LosslessUID, HTJ2KLosslessUID, HTJ2KLosslessRPCLUID, JPEGLosslessProcess14UID,
-			JPEGLosslessSV1UID, JPEGXLLosslessUID, DeflatedImageFrameCompressionUID, JPEGBaselineUID, JPEGExtendedUID,
+			JPEGLosslessSV1UID, JPEGXLLosslessUID, JPEGXLUID, DeflatedImageFrameCompressionUID, JPEGBaselineUID, JPEGExtendedUID,
 			JPEG2000UID, HTJ2KUID)}
 	case errors.Is(err, ErrLossyNotAllowed):
 		// Lossy, so only for a sender that has said how much loss it accepts:
@@ -85,7 +86,7 @@ func transcodePixelData(ds *dataset.Dataset, targetSyntax string, config Network
 		// is dataset.ErrLossyNotAllowed, so the error matches as it is.
 		return nil, fmt.Errorf("cannot encode pixel data as %s: %w; nothing is sent lossy unasked: "+
 			"NetworkConfig.JPEGQuality allows JPEG Baseline and JPEG Extended, NetworkConfig.JPEG2000Rate "+
-			"lossy JPEG 2000 and HTJ2K, and pixel data coded lossily once is never coded so again",
+			"lossy JPEG 2000 and HTJ2K, NetworkConfig.JPEGXLDistance lossy JPEG XL, and pixel data coded lossily once is never coded so again",
 			targetSyntax, err)
 	case compress.IsEncapsulated(targetSyntax):
 		return nil, fmt.Errorf("cannot encode a %s instance as %s: %w", source, targetSyntax, err)

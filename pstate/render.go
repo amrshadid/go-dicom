@@ -7,45 +7,98 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"strings"
+	"sync"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
+	"github.com/amrshadid/go-dicom/internal/draw"
+	"github.com/amrshadid/go-dicom/internal/icc"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // RenderOptions are what Render can be told.
 type RenderOptions struct {
-	// NoAnnotations leaves out the graphic and text annotations.
+	// NoAnnotations leaves out what is drawn over the image: the graphic and
+	// text annotations and the overlays the state activates.
 	NoAnnotations bool
 	// WholeImage renders the whole image at its own size and applies neither
 	// the displayed area nor DISPLAY-unit annotations: the picture DCMTK's
 	// dcmp2pgm writes, with the shutter, flip and rotation applied.
 	WholeImage bool
+	// Width and Height are the box the picture is shown in, in display
+	// pixels: SCALE TO FIT makes the displayed area as large as fits it, and
+	// a MAGNIFY or TRUE SIZE picture larger than it is cut to it about its
+	// center (PS3.3 C.10.4). 0 and 0 is no box: SCALE TO FIT is then the
+	// displayed area at one display pixel an image column, its rows
+	// following the pixel aspect ratio.
+	Width, Height int
+	// DisplayPixelSpacing is the size of a display pixel in millimeters,
+	// (row, column), for TRUE SIZE, which shows the image's pixels at their
+	// Presentation Pixel Spacing. A library does not know the size of the
+	// screen's pixels; without it TRUE SIZE is shown as SCALE TO FIT and
+	// Warn is told.
+	DisplayPixelSpacing *[2]float64
+	// ColorSpace is the color space of the picture: a color state's ICC
+	// profile (C.11.15), or a pseudo-color state's, is converted into it,
+	// sRGB when it is empty; for a grayscale state it is passed on to
+	// [dataset.RenderOptions.ColorSpace], empty converting nothing.
+	ColorSpace dataset.RenderColorSpace
+	// Warn, when set, is told of what was shown otherwise than the state
+	// says, such as TRUE SIZE with no DisplayPixelSpacing.
+	Warn func(message string)
+	// MaxVoxels is the most voxels RenderBlend reads of a series it puts on
+	// the grid of the frame shown: the slices of it the frame passes
+	// through, with one more on either side, Rows by Columns each. A series
+	// past it, as its attributes describe it, is refused before a pixel is
+	// read, as is a frame shown of more pixels. 0 is 1<<26.
+	MaxVoxels int64
 }
 
+// maxRenderPixels is the most pixels a picture Render makes may have: a
+// MAGNIFY or TRUE SIZE area scaled past it is refused rather than drawn.
+const maxRenderPixels = 1 << 26
+
 // Render applies a presentation state to one frame of an image, counted from 1,
-// and returns what is to be shown at the image's own resolution:
+// in the order of PS3.4 N.2:
 //
-//  1. the Modality LUT, VOI LUT and Presentation LUT of the state replace the
-//     image's own, and the image goes through the pipeline of
-//     [dataset.Dataset.RenderFrame] (a pseudo-color state then colors the
-//     result with its palette);
+//  1. the Modality LUT (or the Variable Modality LUT that names the frame),
+//     the mask subtraction of an XA/XRF state, the VOI LUT and the
+//     Presentation LUT of the state replace the image's own, and the image
+//     goes through the pipeline of [dataset.Dataset.RenderFrame]; a
+//     pseudo-color state then colors the result with its palette, and a
+//     color state's ICC profile is applied (RenderOptions.ColorSpace);
 //  2. the shutter shows only the part of the image inside it and the rest as
-//     the shutter's value;
-//  3. PIXEL-unit annotations are drawn, in the image's pixel grid;
-//  4. the image is cut to the displayed area that applies to it, the area's
-//     corners being pixel numbers of the image before the flip and rotation;
-//  5. the rotation clockwise, then the flip (the order DCMTK applies them in);
-//  6. DISPLAY-unit annotations are drawn, as fractions of the displayed area
-//     as it is shown.
+//     the shutter's value, and an XA/XRF frame shutter that names the frame
+//     does the same;
+//  3. the overlays the state activates are drawn in their layers' colors;
+//  4. the image is cut to the displayed area that applies to it, its corners
+//     being pixel numbers of the image before the flip and rotation; what
+//     of the area is outside the image is black;
+//  5. the area is scaled by its Presentation Size Mode and pixel aspect
+//     ratio (RenderOptions.Width, Height and DisplayPixelSpacing): smaller
+//     by averaging the pixels each display pixel covers, larger by repeating
+//     them;
+//  6. the rotation clockwise, then the flip (the order DCMTK applies them in);
+//  7. the graphic and text annotations, PIXEL and MATRIX units mapped
+//     through the cut, the scale, the rotation and the flip, DISPLAY units
+//     as fractions of the displayed area as it is shown, in the order of
+//     their layers. Text stays upright (N.2.5).
 //
-// The displayed area is not scaled: SCALE TO FIT, TRUE SIZE and MAGNIFY say how
-// to fit a screen, and what a screen is is the caller's to say. The text of
-// annotations is drawn in a 5x7 font of capital letters and digits; lower case
-// is drawn as capitals. INTERPOLATED graphics are drawn as polylines, and
-// MATRIX units are not drawn.
+// The text of annotations is drawn in the misc-fixed bitmap font, 15 pixels
+// a line, cut to its bounding box; a character the font lacks is drawn as a
+// box. INTERPOLATED graphics are drawn as a Catmull-Rom curve through their
+// points.
+//
+// A state Render does not apply in full is refused by name, not shown
+// otherwise: a Blending or Advanced Blending state, which RenderBlend draws
+// from the series it blends (C.11.14, C.11.33), a Planar MPR state, which
+// RenderMPR draws (A.80.1), a rotation that is not a multiple of
+// 90 degrees, a Pixel Intensity Relationship LUT item with no table it can
+// use, and a Presentation LUT Shape other than IDENTITY, INVERSE or LIN OD.
+// LIN OD, a hardcopy shape C.11.6 does not list, is drawn as
+// [dataset.Dataset.RenderFrame] draws it, from the image's Min and Max
+// Density, and as IDENTITY with Warn told when the image has none.
 //
 // The image must be one the state refers to (and the frame one it names, when it
 // names frames).
@@ -57,39 +110,159 @@ func Render(ps *PresentationState, img *dataset.Dataset, frame int, opts RenderO
 	if !ps.refers(instance, frame) {
 		return nil, fmt.Errorf("pstate: the state does not refer to frame %d of %s", frame, instance)
 	}
-	gray, err := ps.pipeline(img, instance, frame)
+	if err := ps.renderable(instance, frame); err != nil {
+		return nil, err
+	}
+	warn := opts.Warn
+	if warn == nil {
+		warn = func(string) {}
+	}
+	gray, err := ps.pipeline(img, instance, frame, &opts)
 	if err != nil {
 		return nil, err
 	}
-	// The shutter, on the picture as 8-bit samples.
+	// The shutters, on the picture as 8-bit samples.
 	if ps.Shutter != nil {
 		ps.Shutter.apply(gray)
 	}
-	out := image.NewRGBA(gray.Bounds())
-	for y := 0; y < out.Bounds().Dy(); y++ {
-		for x := 0; x < out.Bounds().Dx(); x++ {
-			out.SetRGBA(x, y, gray.at(x, y))
+	for i := range ps.FrameShutters {
+		if fs := &ps.FrameShutters[i]; applies(fs.Applies, instance, frame) {
+			fs.Shutter.apply(gray)
 		}
 	}
-	layers := ps.layerColors()
+	pic := image.NewRGBA(gray.Bounds())
+	for y := 0; y < pic.Bounds().Dy(); y++ {
+		for x := 0; x < pic.Bounds().Dx(); x++ {
+			pic.SetRGBA(x, y, gray.at(x, y))
+		}
+	}
+	return ps.present(pic, img, instance, frame, &opts, warn)
+}
+
+// present draws the overlays on the picture of the frame, cuts and scales
+// it to the displayed area, turns and flips it, and draws the annotations:
+// steps 3 to 7 of Render.
+func (p *PresentationState) present(pic *image.RGBA, img *dataset.Dataset, instance string, frame int,
+	opts *RenderOptions, warn func(string)) (*image.RGBA, error) {
+	layers := p.layerColors()
 	if !opts.NoAnnotations {
-		ps.drawAnnotations(out, instance, frame, "PIXEL", layers, 0, 0)
-	}
-	if !opts.WholeImage {
-		if a := ps.areaFor(instance, frame); a != nil {
-			out = crop(out, a)
+		if err := p.drawOverlays(pic, img, frame, layers, warn); err != nil {
+			return nil, err
 		}
 	}
-	for i := 0; i < ps.Rotation/90; i++ {
-		out = rotate90(out)
+	v, err := p.viewOf(pic.Bounds(), instance, frame, opts, warn)
+	if err != nil {
+		return nil, err
 	}
-	if ps.Flip {
-		out = flipHorizontal(out)
-	}
-	if !opts.NoAnnotations && !opts.WholeImage {
-		ps.drawAnnotations(out, instance, frame, "DISPLAY", layers, out.Bounds().Dx(), out.Bounds().Dy())
+	out := v.show(pic)
+	if !opts.NoAnnotations {
+		p.drawAnnotations(out, img, instance, frame, layers, v)
 	}
 	return out, nil
+}
+
+// renderable refuses, by name, a state Render would not show as it says.
+func (p *PresentationState) renderable(instance string, frame int) error {
+	if p.Kind == GrayscalePlanarMPR || p.Kind == CompositingPlanarMPR {
+		return fmt.Errorf("pstate: a %s is a plane through a volume (PS3.3 A.80.1): RenderMPR draws it, given the series", p.Kind)
+	}
+	if p.Kind == Blending || p.Kind == AdvancedBlending {
+		return fmt.Errorf("pstate: a %s blends series, one registered and resampled onto the other (PS3.3 C.11.14, "+
+			"C.11.33): RenderBlend draws it, given the series", p.Kind)
+	}
+	if err := p.rotationError(); err != nil {
+		return err
+	}
+	for _, m := range p.Masks {
+		if !applies(m.Applies, instance, frame) {
+			continue
+		}
+		for _, l := range m.IntensityLUTs {
+			if l.LUT == nil || len(l.FrameRange)%2 != 0 {
+				return errors.New("pstate: a Pixel Intensity Relationship LUT Sequence item (PS3.3 C.11.19) " +
+					"without a LUT Descriptor and LUT Data that agree, or whose LUT Frame Range is not pairs")
+			}
+		}
+	}
+	return nil
+}
+
+// rotationError refuses an Image Rotation that is not a quarter turn.
+func (p *PresentationState) rotationError() error {
+	if p.Rotation%90 != 0 || p.Rotation < 0 || p.Rotation >= 360 {
+		return fmt.Errorf("pstate: an Image Rotation of %d; it is 0, 90, 180 or 270 (PS3.3 C.10.6)", p.Rotation)
+	}
+	return nil
+}
+
+// Applies says whether the state is for frame (counted from 1) of the image
+// whose SOP Instance UID is instance: the image is among its references,
+// and the frame among the image's frames when it names frames.
+func (p *PresentationState) Applies(instance string, frame int) bool {
+	return p.refers(instance, frame)
+}
+
+// Find returns the states, of those given, that refer to the image
+// (any of its frames), in the order given.
+func Find(states []*PresentationState, img *dataset.Dataset) []*PresentationState {
+	instance := img.TextOrEmpty(tagSOPInstance)
+	var out []*PresentationState
+	for _, p := range states {
+		if p == nil {
+			continue
+		}
+		for _, r := range p.References {
+			if r.SOPInstanceUID == instance {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Frames returns the frames, counted from 1, of an image of count frames
+// that the state is for, in order: those its reference to the instance
+// names that lie within 1 to count, each once, or all count of them when
+// the reference names none (or the state lists no images at all). It is
+// nil for an instance the state does not refer to.
+//
+// When frames are named the work and the result follow that list, not
+// count; when none are, the result has count entries, so a caller that
+// takes count from the image's Number of Frames bounds it first.
+func (p *PresentationState) Frames(instance string, count int) []int {
+	if count < 1 {
+		return nil
+	}
+	all := len(p.References) == 0
+	var named []int
+	if !all {
+		found := false
+		for _, r := range p.References {
+			if r.SOPInstanceUID == instance {
+				found, all, named = true, len(r.Frames) == 0, r.Frames
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	if all {
+		out := make([]int, count)
+		for i := range out {
+			out[i] = i + 1
+		}
+		return out
+	}
+	var out []int
+	for _, f := range named {
+		if f >= 1 && f <= count {
+			out = append(out, f)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // refers says whether the state is for the frame of the instance.
@@ -126,9 +299,15 @@ func named(list []derive.InstanceRef, instance string, frame int) bool {
 }
 
 func (p *PresentationState) voiFor(instance string, frame int) *VOI {
+	return voiAmong(p.VOIs, instance, frame)
+}
+
+// voiAmong is the item of a Softcopy VOI LUT Sequence for the frame: the
+// one that names it, or else the first for all, or else nil.
+func voiAmong(list []VOI, instance string, frame int) *VOI {
 	var general *VOI
-	for i := range p.VOIs {
-		v := &p.VOIs[i]
+	for i := range list {
+		v := &list[i]
 		if named(v.Applies, instance, frame) {
 			return v
 		}
@@ -171,38 +350,92 @@ func (s *samples) at(x, y int) color.RGBA {
 	return color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
 }
 
-// pipeline renders the frame with the state's LUTs in place of the image's.
-func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, frame int) (*samples, error) {
-	work := img
-	ropts := &dataset.RenderOptions{}
-	if p.Kind != Color {
-		work = img.Clone()
-		if m := p.ModalityLUT; m != nil {
-			for _, t := range []tag.Tag{tagModalityLUTSeq, tagRescaleIntercept, tagRescaleSlope, tagRescaleType} {
-				work.Remove(t)
-			}
-			w := &writer{ds: work}
-			w.modality(work, m)
-			if w.err != nil {
-				return nil, w.err
+// modalityFor is the Modality LUT of the frame: the Variable Modality LUT
+// item that names it, or else the one for all, or else the state's.
+func (p *PresentationState) modalityFor(instance string, frame int) *ModalityLUT {
+	var general *ModalityLUT
+	for i := range p.VariableModality {
+		v := &p.VariableModality[i]
+		if named(v.Applies, instance, frame) {
+			return &v.ModalityLUT
+		}
+		if len(v.Applies) == 0 && general == nil {
+			general = &v.ModalityLUT
+		}
+	}
+	if general != nil {
+		return general
+	}
+	return p.ModalityLUT
+}
+
+// subtraction is the state's mask subtraction for the image, as the
+// renderer takes it: an item a range of pixel shifts, then the item for
+// the frames no shift names.
+func (p *PresentationState) subtraction(instance string, frame int) []dataset.MaskSubtraction {
+	var out []dataset.MaskSubtraction
+	for _, m := range p.Masks {
+		if !applies(m.Applies, instance, frame) {
+			continue
+		}
+		item := dataset.MaskSubtraction{Operation: m.Operation, FrameRange: m.FrameRange, MaskFrames: m.MaskFrames,
+			ContrastAveraging: m.ContrastAveraging, TIDOffset: m.TIDOffset}
+		for _, l := range m.IntensityLUTs {
+			if l.LUT != nil {
+				item.IntensityLUTs = append(item.IntensityLUTs, dataset.MaskIntensityLUT{
+					FrameRange: l.FrameRange, FirstMapped: l.LUT.FirstMapped, Data: l.LUT.Data})
 			}
 		}
-		if v := p.voiFor(instance, frame); v != nil {
-			work.Remove(tagVOILUTSeq)
-			work.Remove(tagWindowCenter)
-			work.Remove(tagWindowWidth)
-			work.Remove(tagVOIFunction)
-			switch {
-			case v.Window != nil:
-				ropts.Window = &dataset.Window{Center: v.Window.Center, Width: v.Window.Width, Function: v.Window.Function}
-			case v.LUT != nil:
-				w := &writer{ds: work}
-				w.checkLUT(v.LUT, "VOI LUT")
-				w.seq(work, tagVOILUTSeq, lutItems(w, v.LUT, 0))
-				if w.err != nil {
-					return nil, w.err
-				}
+		for _, ps := range m.PixelShifts {
+			shifted := item
+			shifted.FrameRange = intersectRanges(m.FrameRange, ps.FrameRange)
+			if len(shifted.FrameRange) == 0 {
+				continue
 			}
+			shifted.Regions = ps.Regions
+			out = append(out, shifted)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// intersectRanges is the frames in both lists of (first, last) pairs, as
+// pairs; nil a is every frame.
+func intersectRanges(a, b []int) []int {
+	if len(a) == 0 {
+		return b
+	}
+	var out []int
+	for i := 0; i+1 < len(a); i += 2 {
+		for j := 0; j+1 < len(b); j += 2 {
+			if lo, hi := max(a[i], b[j]), min(a[i+1], b[j+1]); lo <= hi {
+				out = append(out, lo, hi)
+			}
+		}
+	}
+	return out
+}
+
+// pipeline renders the frame with the state's LUTs in place of the image's.
+func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, frame int, opts *RenderOptions) (*samples, error) {
+	work := img
+	ropts := &dataset.RenderOptions{ColorSpace: opts.ColorSpace, Warn: opts.Warn}
+	if p.Kind == Color && len(p.ICCProfile) > 0 {
+		ropts.ICCProfile = p.ICCProfile
+		if ropts.ColorSpace == "" {
+			ropts.ColorSpace = dataset.RenderSRGB
+		}
+	}
+	if p.Kind == PseudoColor {
+		// The palette is in the state's color space, converted after it.
+		ropts.ColorSpace = ""
+	}
+	if p.Kind != Color {
+		ropts.Subtraction = p.subtraction(instance, frame)
+		var err error
+		if work, err = withLUTs(img, p.modalityFor(instance, frame), p.voiFor(instance, frame), ropts); err != nil {
+			return nil, err
 		}
 		if pl := p.PresentationLUT; pl != nil {
 			work.Remove(tagPresLUTSeq)
@@ -232,9 +465,73 @@ func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, fram
 		s.color = im
 	}
 	if p.Kind == PseudoColor && p.Palette != nil && s.gray != nil {
-		return p.colorize(s)
+		if s, err = p.colorize(s); err != nil {
+			return nil, err
+		}
+		return s, p.manage(s, opts.ColorSpace)
 	}
 	return s, nil
+}
+
+// withLUTs is a copy of the image whose Modality LUT and VOI LUT are those
+// given, nil keeping the image's own; a window is put in ropts.
+func withLUTs(img *dataset.Dataset, m *ModalityLUT, v *VOI, ropts *dataset.RenderOptions) (*dataset.Dataset, error) {
+	work := img.Clone()
+	if m != nil {
+		for _, t := range []tag.Tag{tagModalityLUTSeq, tagRescaleIntercept, tagRescaleSlope, tagRescaleType} {
+			work.Remove(t)
+		}
+		w := &writer{ds: work}
+		w.modality(work, m)
+		if w.err != nil {
+			return nil, w.err
+		}
+	}
+	if v != nil {
+		work.Remove(tagVOILUTSeq)
+		work.Remove(tagWindowCenter)
+		work.Remove(tagWindowWidth)
+		work.Remove(tagVOIFunction)
+		switch {
+		case v.Window != nil:
+			ropts.Window = &dataset.Window{Center: v.Window.Center, Width: v.Window.Width, Function: v.Window.Function}
+		case v.LUT != nil:
+			w := &writer{ds: work}
+			w.checkLUT(v.LUT, "VOI LUT")
+			w.seq(work, tagVOILUTSeq, lutItems(w, v.LUT, 0))
+			if w.err != nil {
+				return nil, w.err
+			}
+		}
+	}
+	return work, nil
+}
+
+// manage converts a pseudo-color picture from the state's ICC profile into
+// the color space, sRGB when it is empty.
+func (p *PresentationState) manage(s *samples, space dataset.RenderColorSpace) error {
+	if len(p.ICCProfile) == 0 {
+		return nil
+	}
+	if space == "" {
+		space = dataset.RenderSRGB
+	}
+	profile, err := icc.Parse(p.ICCProfile)
+	if err != nil {
+		return fmt.Errorf("pstate: the state's ICC profile: %w", err)
+	}
+	t, err := icc.NewTransform(profile, icc.Space(space), false)
+	if err != nil {
+		return fmt.Errorf("pstate: the state's ICC profile into %s: %w", space, err)
+	}
+	if t.Identity() {
+		return nil
+	}
+	pic := s.color.(*image.RGBA)
+	for i := 0; i+3 < len(pic.Pix); i += 4 {
+		t.RGB(pic.Pix[i : i+3])
+	}
+	return nil
 }
 
 // colorize puts the gray of the rendering through the palette: the value 0 to
@@ -330,39 +627,15 @@ func (s *Shutter) inside(c, r, width int) bool {
 	return true
 }
 
-// inPolygon is the even-odd rule, with the points of the boundary inside.
+// inPolygon is the even-odd rule (draw.EvenOdd), with the points of the
+// boundary inside: a shutter's vertices are pixel numbers, and the pixels
+// on its edge are shown.
 func inPolygon(x, y float64, poly [][2]int) bool {
-	in := false
-	n := len(poly)
-	for i, j := 0, n-1; i < n; j, i = i, i+1 {
-		xi, yi := float64(poly[i][0]), float64(poly[i][1])
-		xj, yj := float64(poly[j][0]), float64(poly[j][1])
-		// On an edge.
-		if cross := (x-xi)*(yj-yi) - (y-yi)*(xj-xi); cross == 0 &&
-			x >= math.Min(xi, xj) && x <= math.Max(xi, xj) && y >= math.Min(yi, yj) && y <= math.Max(yi, yj) {
-			return true
-		}
-		if (yi > y) != (yj > y) && x < (xj-xi)*(y-yi)/(yj-yi)+xi {
-			in = !in
-		}
+	pts := make([][2]float64, len(poly))
+	for i, q := range poly {
+		pts[i] = [2]float64{float64(q[0]), float64(q[1])}
 	}
-	return in
-}
-
-func crop(img *image.RGBA, a *DisplayedArea) *image.RGBA {
-	b := img.Bounds()
-	x0, y0 := max(a.TLHC[0]-1, 0), max(a.TLHC[1]-1, 0)
-	x1, y1 := min(a.BRHC[0], b.Dx()), min(a.BRHC[1], b.Dy())
-	if x1 <= x0 || y1 <= y0 {
-		return img
-	}
-	out := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
-	for y := y0; y < y1; y++ {
-		for x := x0; x < x1; x++ {
-			out.SetRGBA(x-x0, y-y0, img.RGBAAt(x, y))
-		}
-	}
-	return out
+	return draw.Closed(x, y, pts)
 }
 
 func flipHorizontal(img *image.RGBA) *image.RGBA {
@@ -411,206 +684,82 @@ func (p *PresentationState) layerColors() map[string]layerColor {
 	return out
 }
 
+// srgbProfile is the built-in sRGB profile, the destination of CIELab colors.
+var srgbProfile = sync.OnceValue(func() *icc.Profile {
+	p, err := icc.Parse(icc.Builtin(icc.SRGB, false))
+	if err != nil {
+		panic("pstate: the built-in sRGB profile: " + err.Error())
+	}
+	return p
+})
+
 // cielabToRGB converts the DICOM CIELab encoding (PS3.3 C.10.7.1.1: 16-bit
-// L*, a*, b*) to sRGB under D50, as the standard describes.
+// L*, a*, b*, relative to D50) to sRGB, through PCS XYZ as an ICC color
+// management system does: the CIE formulas with their exact constants, then
+// the built-in sRGB profile, relative colorimetric.
 func cielabToRGB(v [3]uint16) color.RGBA {
-	l := float64(v[0]) * 100 / 65535
-	a := float64(v[1])*255/65535 - 128
-	b := float64(v[2])*255/65535 - 128
-	fy := (l + 16) / 116
-	fx, fz := fy+a/500, fy-b/200
-	inv := func(t float64) float64 {
-		if t*t*t > 0.008856 {
-			return t * t * t
-		}
-		return (t - 16.0/116) / 7.787
+	lab := [3]float64{
+		float64(v[0]) * 100 / 65535,
+		float64(v[1])*255/65535 - 128,
+		float64(v[2])*255/65535 - 128,
 	}
-	x, y, z := 0.9642*inv(fx), inv(fy), 0.8249*inv(fz)
-	// XYZ (D50) to linear sRGB, the Bradford-adapted matrix.
-	r := 3.1338561*x - 1.6168667*y - 0.4906146*z
-	g := -0.9787684*x + 1.9161415*y + 0.0334540*z
-	bl := 0.0719453*x - 0.2289914*y + 1.4052427*z
-	enc := func(c float64) uint8 {
-		c = math.Min(math.Max(c, 0), 1)
-		if c <= 0.0031308 {
-			c *= 12.92
-		} else {
-			c = 1.055*math.Pow(c, 1/2.4) - 0.055
-		}
-		return uint8(math.Round(c * 255))
-	}
-	return color.RGBA{enc(r), enc(g), enc(bl), 255}
+	d := srgbProfile().FromXYZ(icc.LabToXYZ(lab))
+	enc := func(c float64) uint8 { return uint8(math.Round(math.Min(math.Max(c, 0), 1) * 255)) }
+	return color.RGBA{enc(d[0]), enc(d[1]), enc(d[2]), 255}
 }
 
-// drawAnnotations draws the graphics and texts whose units are those given, in
-// the order of their layers. For DISPLAY units w and h are the size of the
-// picture shown.
-func (p *PresentationState) drawAnnotations(img *image.RGBA, instance string, frame int, units string, layers map[string]layerColor, w, h int) {
-	type item struct {
-		order int
-		draw  func()
-	}
-	var todo []item
-	// To pixel coordinates of img: PIXEL points are 1-based pixel corners.
-	pt := func(x, y float32) (float64, float64) {
-		if units == "PIXEL" {
-			return float64(x) - 1, float64(y) - 1
-		}
-		return float64(x) * float64(w), float64(y) * float64(h)
-	}
-	for _, g := range p.Graphics {
-		if g.Units != units || !applies(g.Applies, instance, frame) {
-			continue
-		}
-		g := g
-		lc := layers[g.Layer]
-		todo = append(todo, item{lc.order, func() {
-			pts := make([][2]float64, len(g.Points))
-			for i, q := range g.Points {
-				pts[i][0], pts[i][1] = pt(q[0], q[1])
-			}
-			drawGraphic(img, g.Type, pts, g.Filled, lc.rgba)
-		}})
-	}
-	for _, t := range p.Texts {
-		if !applies(t.Applies, instance, frame) {
-			continue
-		}
-		t := t
-		lc := layers[t.Layer]
-		if (t.Box != nil && t.BoxUnits == units) || (t.Box == nil && t.Anchor != nil && t.AnchorUnits == units) {
-			todo = append(todo, item{lc.order, func() { drawText(img, &t, pt, lc.rgba) }})
-		}
-	}
-	slices.SortStableFunc(todo, func(a, b item) int { return a.order - b.order })
-	for _, it := range todo {
-		it.draw()
-	}
-}
-
-func plot(img *image.RGBA, x, y float64, c color.RGBA) {
-	px, py := int(math.Floor(x)), int(math.Floor(y))
-	if image.Pt(px, py).In(img.Bounds()) {
-		img.SetRGBA(px, py, c)
-	}
-}
-
-func line(img *image.RGBA, x0, y0, x1, y1 float64, c color.RGBA) {
-	n := int(math.Ceil(math.Max(math.Abs(x1-x0), math.Abs(y1-y0)) * 2))
-	if n == 0 {
-		plot(img, x0, y0, c)
-		return
-	}
-	for i := 0; i <= n; i++ {
-		t := float64(i) / float64(n)
-		plot(img, x0+(x1-x0)*t, y0+(y1-y0)*t, c)
-	}
-}
-
+// drawGraphic draws one graphic in pixel coordinates of img (PS3.3
+// C.10.5.1.2): a POINT, a POLYLINE (filled when closed and asked),
+// INTERPOLATED as the curve through its points, a CIRCLE from its center
+// and a point on it, or an ELLIPSE from the ends of its two axes.
 func drawGraphic(img *image.RGBA, typ string, pts [][2]float64, filled bool, c color.RGBA) {
+	style := draw.Style{Color: c}
+	closed := len(pts) > 2 && pts[0] == pts[len(pts)-1]
 	switch typ {
 	case "POINT":
 		if len(pts) == 1 {
-			plot(img, pts[0][0], pts[0][1], c)
+			draw.Point(img, pts[0][0], pts[0][1], style)
 		}
 	case "POLYLINE", "INTERPOLATED":
-		for i := 0; i+1 < len(pts); i++ {
-			line(img, pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], c)
+		if typ == "INTERPOLATED" {
+			pts = draw.Spline(pts, false)
 		}
-		if filled && len(pts) > 2 && pts[0] == pts[len(pts)-1] {
-			fill(img, c, func(x, y float64) bool {
-				in := false
-				for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
-					if (pts[i][1] > y) != (pts[j][1] > y) && x < (pts[j][0]-pts[i][0])*(y-pts[i][1])/(pts[j][1]-pts[i][1])+pts[i][0] {
-						in = !in
-					}
-				}
-				return in
-			})
+		if filled && closed {
+			draw.Polygon(img, pts[:len(pts)-1], true, style)
+			return
 		}
+		draw.Polyline(img, pts, style)
 	case "CIRCLE":
 		if len(pts) == 2 {
 			r := math.Hypot(pts[1][0]-pts[0][0], pts[1][1]-pts[0][1])
-			ellipse(img, pts[0][0], pts[0][1], r, r, 0, filled, c)
+			draw.Ellipse(img, pts[0][0], pts[0][1], r, r, 0, filled, style)
 		}
 	case "ELLIPSE":
 		if len(pts) == 4 {
 			cx, cy := (pts[0][0]+pts[1][0])/2, (pts[0][1]+pts[1][1])/2
 			a := math.Hypot(pts[1][0]-pts[0][0], pts[1][1]-pts[0][1]) / 2
 			b := math.Hypot(pts[3][0]-pts[2][0], pts[3][1]-pts[2][1]) / 2
-			ellipse(img, cx, cy, a, b, math.Atan2(pts[1][1]-pts[0][1], pts[1][0]-pts[0][0]), filled, c)
+			draw.Ellipse(img, cx, cy, a, b, math.Atan2(pts[1][1]-pts[0][1], pts[1][0]-pts[0][0]), filled, style)
 		}
 	}
 }
 
-func ellipse(img *image.RGBA, cx, cy, a, b, theta float64, filled bool, c color.RGBA) {
-	n := int(math.Ceil(2*math.Pi*math.Max(a, b))) * 2
-	if n < 16 {
-		n = 16
+// drawText writes the text in its box, justified and cut to it, or from its
+// anchor when it has no box, and a line from the box to a visible anchor.
+func drawText(img *image.RGBA, t *Text, box, anchor func(x, y float32) (float64, float64), c color.RGBA) {
+	style := draw.TextStyle{Color: c, Justify: t.Justify}
+	if t.Box == nil {
+		x, y := anchor(t.Anchor[0], t.Anchor[1])
+		draw.TextAt(img, int(math.Floor(x)), int(math.Floor(y)), t.Value, style)
+		return
 	}
-	cos, sin := math.Cos(theta), math.Sin(theta)
-	for i := 0; i < n; i++ {
-		t := 2 * math.Pi * float64(i) / float64(n)
-		x, y := a*math.Cos(t), b*math.Sin(t)
-		plot(img, cx+x*cos-y*sin, cy+x*sin+y*cos, c)
+	x0, y0 := box(t.Box[0], t.Box[1])
+	x1, y1 := box(t.Box[2], t.Box[3])
+	if t.Anchor != nil && t.AnchorVisible && anchor != nil {
+		ax, ay := anchor(t.Anchor[0], t.Anchor[1])
+		draw.Line(img, (x0+x1)/2, (y0+y1)/2, ax, ay, draw.Style{Color: c})
 	}
-	if filled {
-		fill(img, c, func(px, py float64) bool {
-			dx, dy := px-cx, py-cy
-			u, v := dx*cos+dy*sin, -dx*sin+dy*cos
-			return (u*u)/(a*a)+(v*v)/(b*b) <= 1
-		})
-	}
-}
-
-// fill colors every pixel whose center the shape holds.
-func fill(img *image.RGBA, c color.RGBA, in func(x, y float64) bool) {
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if in(float64(x)+0.5, float64(y)+0.5) {
-				img.SetRGBA(x, y, c)
-			}
-		}
-	}
-}
-
-// drawText writes the text in its box, or at its anchor when it has no box, and
-// a line from the box to a visible anchor.
-func drawText(img *image.RGBA, t *Text, pt func(x, y float32) (float64, float64), c color.RGBA) {
-	x, y := 0.0, 0.0
-	if t.Box != nil {
-		x0, y0 := pt(t.Box[0], t.Box[1])
-		x1, y1 := pt(t.Box[2], t.Box[3])
-		width := x1 - x0
-		textWidth := float64(6 * len([]rune(t.Value)))
-		x, y = x0, y0
-		switch t.Justify {
-		case "RIGHT":
-			x = x1 - textWidth
-		case "CENTER":
-			x = x0 + (width-textWidth)/2
-		}
-		if t.Anchor != nil && t.AnchorVisible {
-			ax, ay := pt(t.Anchor[0], t.Anchor[1])
-			line(img, (x0+x1)/2, (y0+y1)/2, ax, ay, c)
-		}
-	} else {
-		x, y = pt(t.Anchor[0], t.Anchor[1])
-	}
-	for _, line := range strings.Split(t.Value, "\n") {
-		cx := x
-		for _, r := range line {
-			rows := glyphRows(r)
-			for dy, row := range rows {
-				for dx := 0; dx < 5; dx++ {
-					if row>>(4-uint(dx))&1 == 1 {
-						plot(img, cx+float64(dx), y+float64(dy), c)
-					}
-				}
-			}
-			cx += 6
-		}
-		y += 8
-	}
+	area := image.Rect(int(math.Floor(math.Min(x0, x1))), int(math.Floor(math.Min(y0, y1))),
+		int(math.Ceil(math.Max(x0, x1))), int(math.Ceil(math.Max(y0, y1))))
+	draw.Text(img, area, t.Value, style)
 }

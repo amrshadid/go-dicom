@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Builds dcmdump from DCMTK 3.7.0, the version `go-dicom show -format dcmdump`
-# follows, for the test that compares the two (cli/show_dcmdump_test.go).
+# follows, for the test that compares the two (internal/cli/show_dcmdump_test.go).
 # A distribution's DCMTK is often older, and may be built with the private tag
 # dictionary, so its dcmdump prints other names than 3.7.0's default build.
 #

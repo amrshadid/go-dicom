@@ -5,6 +5,8 @@ package jpegxl
 import (
 	"errors"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Modular transforms (ISO/IEC 18181-1 §H.6): their effect on the channel list
@@ -166,8 +168,11 @@ func metaSqueeze(img *modularImage, sp squeezeParams) error {
 }
 
 // undoTransforms inverts the image's transforms, last first.
-func undoTransforms(img *modularImage) error {
+func undoTransforms(check *ctxcheck.Check, img *modularImage) error {
 	for i := len(img.transforms) - 1; i >= 0; i-- {
+		if err := check.Now(); err != nil {
+			return err
+		}
 		t := &img.transforms[i]
 		var err error
 		switch t.id {

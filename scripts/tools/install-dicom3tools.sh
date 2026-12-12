@@ -5,7 +5,7 @@
 #
 # The pinned source snapshot below is downloaded, checked against its SHA-256
 # and built with imake, everywhere. A distribution package is not used: the
-# dciodvfy comparison and its exceptions (cli/testdata/dciodvfy) are recorded
+# dciodvfy comparison and its exceptions (internal/cli/testdata/dciodvfy) are recorded
 # against this snapshot, and another version reports other things.
 #
 # Pinned: dicom3tools_1.00.snapshot.20261125045859.tar.bz2

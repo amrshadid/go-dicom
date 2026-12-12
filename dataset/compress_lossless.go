@@ -74,7 +74,12 @@ func (ds *Dataset) compressRLELossless(ctx context.Context) error {
 // not touched. An image already in this syntax is left alone, and on an
 // error nothing is changed.
 func (ds *Dataset) CompressJPEGLSLosslessInPlace() error {
-	return ds.compressFramesInPlace(jpeglsLosslessSyntax, "JPEG-LS Lossless",
+	return ds.compressJPEGLSLossless(context.Background())
+}
+
+// compressJPEGLSLossless is CompressJPEGLSLosslessInPlace under ctx.
+func (ds *Dataset) compressJPEGLSLossless(ctx context.Context) error {
+	return ds.compressFramesInPlaceContext(ctx, jpeglsLosslessSyntax, "JPEG-LS Lossless",
 		func(info *PixelDataInfo, samples []byte) (frameCoder, error) {
 			if info.BitsAllocated != 8 && info.BitsAllocated != 16 {
 				return nil, fmt.Errorf("JPEG-LS is written for 8 and 16 bits allocated, and the image is %d",
@@ -90,7 +95,7 @@ func (ds *Dataset) CompressJPEGLSLosslessInPlace() error {
 				precision = 2 // T.87 starts at 2 bits
 			}
 			return func(frame []byte) ([]byte, error) {
-				return compress.EncodeJPEGLS(frame, info.Columns, info.Rows, info.SamplesPerPixel, precision)
+				return compress.EncodeJPEGLSContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel, precision)
 			}, nil
 		})
 }
@@ -98,19 +103,13 @@ func (ds *Dataset) CompressJPEGLSLosslessInPlace() error {
 // frameCoder codes one frame of pixel-interleaved, little endian samples.
 type frameCoder func(frame []byte) ([]byte, error)
 
-// compressFramesInPlace is the work the lossless coders share: decode a
-// compressed source, take its samples interleaved by pixel, code each frame,
-// and make the data set describe the result. plan sees the image and all of
-// its samples before any frame is coded, and refuses what its coder cannot
-// write.
-func (ds *Dataset) compressFramesInPlace(syntax, name string,
-	plan func(info *PixelDataInfo, samples []byte) (frameCoder, error)) error {
-	return ds.compressFramesInPlaceContext(context.Background(), syntax, name, plan)
-}
-
-// compressFramesInPlaceContext is compressFramesInPlace under ctx, which is
-// looked at before each frame is decoded or coded; once it is done the data
-// set is left as it was and ctx's error returned.
+// compressFramesInPlaceContext is the work the lossless coders share:
+// decode a compressed source, take its samples interleaved by pixel, code
+// each frame, and make the data set describe the result. plan sees the image
+// and all of its samples before any frame is coded, and refuses what its
+// coder cannot write. ctx is looked at before each frame is decoded or coded
+// and given to the coder; once it is done the data set is left as it was
+// and ctx's error returned.
 func (ds *Dataset) compressFramesInPlaceContext(ctx context.Context, syntax, name string,
 	plan func(info *PixelDataInfo, samples []byte) (frameCoder, error)) error {
 	if err := ctx.Err(); err != nil {
@@ -162,6 +161,7 @@ func (ds *Dataset) compressFramesInPlaceContext(ctx context.Context, syntax, nam
 		return fmt.Errorf("compress: %w", err)
 	}
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	for f := range frames {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -172,16 +172,22 @@ func (ds *Dataset) compressFramesInPlaceContext(ctx context.Context, syntax, nam
 			}
 			return fmt.Errorf("compress: %s frame %d: %w", name, f, err)
 		}
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)
@@ -189,15 +195,9 @@ func (ds *Dataset) compressFramesInPlaceContext(ctx context.Context, syntax, nam
 	return nil
 }
 
-// decodedForCompression returns the image to code: ds itself when its pixel
-// data is native, and a decoded copy when it is encapsulated, so that a
-// refusal later leaves the caller's data set alone.
-func (ds *Dataset) decodedForCompression(elem *dataelem.DataElement) (*Dataset, error) {
-	return ds.decodedForCompressionContext(context.Background(), elem)
-}
-
-// decodedForCompressionContext is decodedForCompression under ctx, which
-// the decode is given.
+// decodedForCompressionContext returns the image to code: ds itself when
+// its pixel data is native, and a copy decoded under ctx when it is
+// encapsulated, so that a refusal later leaves the caller's data set alone.
 func (ds *Dataset) decodedForCompressionContext(ctx context.Context, elem *dataelem.DataElement) (*Dataset, error) {
 	stored, err := extractBytesValue(elem)
 	if err != nil {

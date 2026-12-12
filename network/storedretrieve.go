@@ -67,8 +67,11 @@ type RetrievePlan struct {
 // RetrieveItem is one instance to send.
 type RetrieveItem struct {
 	// Request is the instance's identity and the transfer syntax its bytes are
-	// in: SOPClassUID, SOPInstanceUID and TransferSyntaxUID. Its DataSet is
-	// ignored; the SCP makes it from Open.
+	// in: SOPClassUID, SOPInstanceUID and TransferSyntaxUID. Its MaxBytes
+	// bounds the instance's re-encoding under RetrievePlan.Transcode, as it
+	// bounds StoreStream's: past it the instance fails its sub-operation
+	// alone, its outcome's Err matching ErrStoreStreamTooLarge, and the
+	// rest are sent. Its DataSet is ignored; the SCP makes it from Open.
 	Request StoreStreamRequest
 	// Open opens the stored bytes of the data set: what follows the File Meta
 	// Information of a Part 10 file, in the transfer syntax of the request.

@@ -22,16 +22,21 @@ pynetdicom's `python -m pynetdicom echoscp`.
 ### Listen for echoes
 
 ```bash
-go-dicom echoscp -port 11112
+go-dicom echoscp -port 11112 -allow 10.0.0.0/8
 ```
 
 ```
 Starting DICOM Echo SCP
   AE Title: ECHOSCP
   Port:     11112
+  Allow:    addresses 10.0.0.0/8
 Listening for verification requests... (Ctrl+C to stop)
 ```
 
+`-allow` admits callers from 10.0.0.0/8 only; without it, or `-access`,
+`-tls` or `-bind 127.0.0.1`, the server refuses to start, since anyone who
+can reach the port could associate (`-allow-any` starts it open on
+purpose). Both work as for [storescp](storescp.md#admit-only-known-callers).
 Ctrl+C stops it (`Shutting down...`). From another machine:
 
 ```bash
@@ -49,12 +54,13 @@ Releasing Association
 ### Answer to another AE title
 
 ```bash
-go-dicom echoscp -port 11112 -aet MYNODE
+go-dicom echoscp -port 11112 -bind 127.0.0.1 -aet MYNODE
 ```
 
-The server answers only to its own title (`ECHOSCP` unless `-aet` sets
-another). An association called with any other title is rejected with
-reason 7, called AE title not recognized.
+The server answers only to its own titles (`ECHOSCP` unless `-aet` sets
+others; `-aet A,B` or `-aet A -aet B` gives it two). An association called
+with any other title is rejected with reason 7, called AE title not
+recognized.
 
 ### TLS only
 
@@ -69,7 +75,7 @@ issued by one of its CAs (mutual TLS).
 ### See each association
 
 ```bash
-go-dicom echoscp -port 11112 -events -
+go-dicom echoscp -port 11112 -bind 127.0.0.1 -events -
 ```
 
 The console shows only the startup lines. `-events` writes every PDU, the
@@ -79,9 +85,15 @@ standard output for `-`; see [Events](../events.md).
 ## Notes
 
 - The server listens on every interface of the machine, on `-port` (default
-  11112); `-bind 127.0.0.1` (or any one address) listens on that address only. It has no caller list; [storescp](storescp.md), [qrscp](qrscp.md)
-  and [wlmscp](wlmscp.md) take `-allow`.
-- It runs until interrupted (Ctrl+C or SIGTERM).
+  11112); `-bind 127.0.0.1` (or any one address) listens on that address only.
+  `-allow`, `-allow-file`, `-access` and `-allow-any` work as for
+  [storescp](storescp.md); beyond the loopback one of them, or `-tls`, is
+  needed to start.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
+- It runs until interrupted (Ctrl+C or SIGTERM). On the first signal it
+  stops taking associations and lets those in an operation finish (up to
+  30 seconds; a second signal ends them at once), as `network.SCP.Shutdown` does.
 
 ## See also
 

@@ -444,5 +444,29 @@ func openEncryptedItem(item *dataset.Dataset, key crypto.Decrypter, cert *x509.C
 	if err != nil {
 		return nil, false, fmt.Errorf("the Encrypted Attributes Data Set has no Modified Attributes Sequence item: %w", err)
 	}
+	detachFromItem(modified)
 	return modified, true, nil
+}
+
+// detachFromItem gives every value in ds a copy of itself, in its items too.
+// The decoder records how each element was encoded in the Encrypted
+// Attributes Data Set, in that set's own character set; restored into a
+// file, an element so recorded would be written as those bytes by a writer
+// keeping the file as it was (filewriter.WriteOptions.Preserve), under the
+// file's declaration. A copy is a changed value (dataelem.DataElement.
+// Original), so the restored text is written from what it holds, in the
+// file's character set.
+func detachFromItem(ds *dataset.Dataset) {
+	for _, e := range ds.ElementsInTagOrder() {
+		switch v := e.GetValue().(type) {
+		case []byte:
+			e.SetValue(bytes.Clone(v))
+		case *sequence.Sequence:
+			for _, it := range v.Items() {
+				if item, ok := it.(*dataset.Dataset); ok {
+					detachFromItem(item)
+				}
+			}
+		}
+	}
 }

@@ -80,6 +80,7 @@ func openWithSteps(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	// Three instances. The third carries two steps, which is what makes the
 	// "any item matches" rule observable.
@@ -210,6 +211,7 @@ func TestAnInstanceWithoutTheSequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
 
 	plain := instance{
@@ -328,16 +330,19 @@ func TestSequencesSurviveAnIndexReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.Store(ctx, instanceWithSteps("1.2.1.1.1",
 		step{station: "CT_ROOM_1", startDate: "20240115", modality: "CT", stepID: "S1"})); err != nil {
 		t.Fatalf("Store: %v", err)
 	}
 
 	// Reopened from the index file.
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatalf("reopening: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	fromIndex, err := reopened.Query(ctx, querySequence("IMAGE", step{station: "CT_ROOM_1"}.dataset()))
 	if err != nil {
 		t.Fatalf("Query after reload: %v", err)

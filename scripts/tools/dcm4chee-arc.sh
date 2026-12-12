@@ -11,9 +11,9 @@
 # changes under a tag would change what the test means. Only the archive's
 # HTTP port is published, on 127.0.0.1 (DCM4CHEE_HTTP_PORT, default 8080), so
 # it clashes with nothing else the interop job runs. "start" returns only
-# once the WORKLIST AE's UPS-RS service answers a search and a Workitem can be
-# created there: the archive deploys for a minute or two after its port opens,
-# and a test run in that window times out.
+# once the WORKLIST AE's UPS-RS service answers a search: the archive deploys
+# for a minute or two after its port opens, and a test run in that window
+# times out.
 #
 # Needs: docker and curl.
 set -euo pipefail

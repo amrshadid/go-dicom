@@ -300,6 +300,7 @@ func TestWebStoreReachesTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	client := webClient(t, store)
 	ctx := context.Background()
 
@@ -341,6 +342,7 @@ func TestWebStoreKeepsTheBytesSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	client := webClient(t, store)
 	ctx := context.Background()
 	for _, name := range []string{"CT_small.dcm", "MR_small_bigendian.dcm", "JPEG2000.dcm", "image_dfl.dcm"} {
@@ -380,6 +382,7 @@ func TestWebStoreMetadataAndBulkData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	client := webClient(t, store)
 	ctx := context.Background()
 	gray := make([]byte, 32*24)

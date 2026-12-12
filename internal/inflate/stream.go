@@ -72,8 +72,8 @@ func Open(src io.ReadSeeker, compressedSize, absoluteMax int64) (*Stream, error)
 			compressedSize, limit)
 	}
 	s.end, s.measured = n, true
-	s.zr.Close()
-	s.zr = nil // the first read starts the stream again
+	_ = s.zr.Close() // a flate reader's Close only returns the error a read already gave
+	s.zr = nil       // the first read starts the stream again
 	return s, nil
 }
 

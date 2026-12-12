@@ -1,6 +1,7 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -24,11 +25,19 @@ import (
 // lossless, and the caller knows whether the bits above depth mean anything.
 func EncodeJPEG2000Lossless(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform bool) ([]byte, error) {
+	return EncodeJPEG2000LosslessContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform)
+}
+
+// EncodeJPEG2000LosslessContext is EncodeJPEG2000Lossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block and every 64 lines of the wavelet transform.
+func EncodeJPEG2000LosslessContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeWithOptions(img, jpeg2000.EncodeOptions{NoComponentTransform: !colorTransform})
+	return jpeg2000.EncodeWithOptionsContext(ctx, img, jpeg2000.EncodeOptions{NoComponentTransform: !colorTransform})
 }
 
 // JPEG2000Rate is how much a lossy JPEG 2000 encode may lose, given as one of
@@ -53,11 +62,20 @@ type JPEG2000Rate struct {
 // Photometric Interpretation YBR_ICT (PS3.5 8.2.4).
 func EncodeJPEG2000(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
+	return EncodeJPEG2000Context(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform, rate)
+}
+
+// EncodeJPEG2000Context is EncodeJPEG2000 under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block of every trial coding and every 64 lines of the wavelet
+// transform (jpeg2000.EncodeLossyContext).
+func EncodeJPEG2000Context(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeLossy(img, jpeg2000.LossyOptions{
+	return jpeg2000.EncodeLossyContext(ctx, img, jpeg2000.LossyOptions{
 		NoComponentTransform: !colorTransform, Ratio: rate.Ratio, PSNR: rate.PSNR,
 	})
 }
@@ -74,11 +92,19 @@ func EncodeJPEG2000(samples []byte, width, height, components, bitsAllocated, de
 // written.
 func EncodeJPEG2000Part2Lossless(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform bool) ([]byte, error) {
+	return EncodeJPEG2000Part2LosslessContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform)
+}
+
+// EncodeJPEG2000Part2LosslessContext is EncodeJPEG2000Part2Lossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block and every 64 lines of the wavelet transform.
+func EncodeJPEG2000Part2LosslessContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeWithOptions(img, jpeg2000.EncodeOptions{NoComponentTransform: !colorTransform, Part2: true})
+	return jpeg2000.EncodeWithOptionsContext(ctx, img, jpeg2000.EncodeOptions{NoComponentTransform: !colorTransform, Part2: true})
 }
 
 // EncodeJPEG2000Part2 encodes one frame as a lossy JPEG 2000 Part 2
@@ -91,11 +117,20 @@ func EncodeJPEG2000Part2Lossless(samples []byte, width, height, components, bits
 // the irreversible component transform make a data set YBR_ICT.
 func EncodeJPEG2000Part2(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
+	return EncodeJPEG2000Part2Context(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform, rate)
+}
+
+// EncodeJPEG2000Part2Context is EncodeJPEG2000Part2 under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block of every trial coding and every 64 lines of the wavelet
+// transform (jpeg2000.EncodeLossyContext).
+func EncodeJPEG2000Part2Context(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeLossy(img, jpeg2000.LossyOptions{
+	return jpeg2000.EncodeLossyContext(ctx, img, jpeg2000.LossyOptions{
 		NoComponentTransform: !colorTransform, Ratio: rate.Ratio, PSNR: rate.PSNR, Part2: true,
 	})
 }
@@ -112,11 +147,19 @@ func EncodeJPEG2000Part2(samples []byte, width, height, components, bitsAllocate
 // reader can take a lower resolution from the front of the frame.
 func EncodeHTJ2KLossless(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform, rpcl bool) ([]byte, error) {
+	return EncodeHTJ2KLosslessContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform, rpcl)
+}
+
+// EncodeHTJ2KLosslessContext is EncodeHTJ2KLossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block and every 64 lines of the wavelet transform.
+func EncodeHTJ2KLosslessContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform, rpcl bool) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeWithOptions(img, jpeg2000.EncodeOptions{
+	return jpeg2000.EncodeWithOptionsContext(ctx, img, jpeg2000.EncodeOptions{
 		NoComponentTransform: !colorTransform, HighThroughput: true, RPCL: rpcl,
 	})
 }
@@ -130,11 +173,20 @@ func EncodeHTJ2KLossless(samples []byte, width, height, components, bitsAllocate
 // the rate is met by the quantization step alone, in one quality layer.
 func EncodeHTJ2K(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
+	return EncodeHTJ2KContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, colorTransform, rate)
+}
+
+// EncodeHTJ2KContext is EncodeHTJ2K under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// code-block of every trial coding and every 64 lines of the wavelet
+// transform (jpeg2000.EncodeLossyContext).
+func EncodeHTJ2KContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed, colorTransform bool, rate JPEG2000Rate) ([]byte, error) {
 	img, err := jpeg2000Image(samples, width, height, components, bitsAllocated, depth, signed)
 	if err != nil {
 		return nil, err
 	}
-	return jpeg2000.EncodeLossy(img, jpeg2000.LossyOptions{
+	return jpeg2000.EncodeLossyContext(ctx, img, jpeg2000.LossyOptions{
 		NoComponentTransform: !colorTransform, Ratio: rate.Ratio, PSNR: rate.PSNR, HighThroughput: true,
 	})
 }

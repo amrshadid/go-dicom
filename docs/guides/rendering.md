@@ -54,7 +54,23 @@ each stage takes, in order of preference:
 |---|---|
 | Modality | Modality LUT Sequence; Rescale Slope and Intercept |
 | VOI | `RenderOptions.Window`; the first VOI LUT Sequence item; the first Window Center and Width, with its VOI LUT Function (LINEAR, LINEAR_EXACT, SIGMOID); the range of the values across all frames |
-| Presentation | Presentation LUT Sequence; Presentation LUT Shape (IDENTITY or INVERSE); MONOCHROME1 inverted |
+| Presentation | Presentation LUT Sequence; Presentation LUT Shape (IDENTITY, INVERSE or LIN OD); MONOCHROME1 inverted |
+
+A Presentation LUT Shape of LIN OD (PS3.3 C.11.4, a hardcopy shape) takes
+the VOI output as optical density, linear from Min Density (2010,0120) at 0
+to Max Density (2010,0130) at the top, sees it on a light box of
+Illumination (2010,015E) in a room adding Reflected Ambient Light
+(2010,0160), and takes that luminance to P-values by the Grayscale Standard
+Display Function (PS3.14). Without the two luminances, the 2000 and
+10 cd/m² PS3.4 H.4.2.2.1.1 recommends for transmissive film are used. The
+standard gives no default density, so without both densities the shape is
+drawn as IDENTITY and `RenderOptions.Warn` is told.
+
+Which input is which density is our reading: C.11.4 says only "input to
+Presentation LUT is in linear optical density over the range of Min Density
+(2010,0120) and Max Density", with no figure and no statement of direction.
+Input 0 is taken as Min Density, in the order the clause names the ends, so
+a higher value is denser and darker film.
 
 An enhanced multi-frame image takes its rescale, window and VOI LUT from the
 frame's functional group, then the shared one. Where a data set has both a VOI
@@ -69,12 +85,34 @@ used, as pydicom does; your `Window` wins over both.
 | `StoredRange` | For an image with no window and no VOI LUT: show the range Bits Stored can hold, put through the rescale, instead of the range the values reach. The same for every frame, found without reading a pixel |
 | `ColorSpace` | Convert through the image's ICC profile into `RenderSRGB`, `RenderAdobeRGB`, `RenderROMMRGB` or `RenderDisplayP3` |
 | `ICCProfile` | The profile to convert from, in place of the data set's, for a data set read without its binary values |
+| `ICCAbstract` | An abstract profile applied to the colors in the profile connection space on their way into `ColorSpace` |
+| `ICCDeviceLink` | A device link profile the picture goes through last: RGB to RGB for color, gray to gray for grayscale |
+| `Warn` | Told, once each, of what was drawn otherwise than the data set says: YBR_PARTIAL_420 outside a video, LIN OD without densities |
 
 ### Color
 
 `YBR_FULL` and `YBR_FULL_422` are converted to RGB by the standard's equations,
 and `PALETTE COLOR` through its tables (segmented ones expanded). Samples wider
 than 8 bits keep their most significant 8.
+
+The photometric interpretations the standard has retired are drawn by the
+edition that defined them, PS 3.3-1998 C.7.6.3.1.2:
+
+| Photometric | Drawn | Checked against |
+|---|---|---|
+| `HSV` | hue, saturation and value to RGB (the 1998 text gives no equations; Foley's, as DCMTK uses) | DCMTK `dcm2img`, within 1 level |
+| `ARGB` | where the alpha sample is above 0, the palette's color for it; elsewhere the red, green and blue samples | DCMTK where alpha is above 0, exactly (DCMTK draws black where it is 0, against the text) |
+| `CMYK` | multiplicative: R = 255 (1 − C/255)(1 − K/255), and so on | Pillow's CMYK to RGB, exactly |
+| `YBR_PARTIAL_422` | the inverse of the 1998 equations (Y 16 to 235, CB and CR 16 to 240), its chroma shared by pairs of pixels as `YBR_FULL_422`'s | DCMTK, within 2 levels (DCMTK truncates, with four-decimal constants) |
+
+`YBR_PARTIAL_420` outside a video, where PS3.5 8.2 does not have it, is
+drawn by the same equations from the samples as stored, and
+`RenderOptions.Warn` is told.
+
+Samples of any whole number of bytes up to 8 are read (24, 40, 48 and 56
+bits allocated as well as 8, 16, 32 and 64), signed or not, with the unused
+bits above and below the stored ones masked off, as numpy reads the same
+bytes.
 
 ### ICC profiles
 
@@ -93,11 +131,30 @@ if err != nil {
 profile, err := dataset.RenderSRGB.ICCProfile(false) // false: an RGB profile
 ```
 
-Matrix and tone curve profiles, RGB or gray, version 2 or 4, are applied. A
-profile built from lookup tables is refused with an `*ICCProfileError` that is
-`ErrUnsupportedICCProfile` to `errors.Is`; whole-slide images often carry one.
-An image with no profile is taken to be in the space its Color Space
-(0028,2002) names, otherwise sRGB.
+Profiles of colorants and tone curves and profiles of lookup tables (the
+`lut8Type`, `lut16Type` and `lutAtoBType` tags that whole-slide images often
+carry, and the floating point `multiProcessElementsType` of the D2Bx and
+B2Dx tags), RGB or gray, input, display, output or color space, version 2 or
+4, are applied, relative colorimetric: the colorimetric table (D2B1, then
+A2B1) when the profile has one, otherwise the perceptual one (D2B0, then
+A2B0), the floating point table first as ICC.1 Table 25 says. A table of
+three inputs is interpolated tetrahedrally, and the floating point elements
+are evaluated, as Little CMS does. An image's profile of another color
+space than RGB or gray, or of another class (a device link, which does not
+describe the image's colors), is an `*ICCProfileError` that is
+`ErrUnsupportedICCProfile` to `errors.Is`. An image with no profile is
+taken to be in the space its Color Space (0028,2002) names, otherwise sRGB.
+
+Device link and abstract profiles (ICC.1 8.8, 8.9), version 2 or 4, of
+`lut8Type`, `lut16Type` or `lutAtoBType`, go where the pipeline has a place
+for them. An abstract profile (`ICCAbstract`, XYZ or CIELAB to XYZ or
+CIELAB) edits the colors between the image's profile and `ColorSpace`, as a
+transform of three profiles does. A device link (`ICCDeviceLink`) takes the
+finished picture from the space it is in to a device's: after `ColorSpace`
+when that is set, alone when not. Both are checked against Little CMS's
+`transicc` through profiles its `linkicc` makes: a device link within 0.2
+of a level of 255, an abstract profile within 0.005 of a unit of L*a*b*, and
+a picture through either within a level.
 
 ## Render many frames
 
@@ -265,24 +322,81 @@ a refused series is yours to resample, or to report.
 
 ## Overlays
 
-The `overlays` package holds overlay groups, ROIs and graphics in memory
-(`overlays.NewOverlayManager`), and extracts and merges bit planes. It does not
-read overlays from a data set, and `RenderFrame` does not draw them: an
-overlay plane (60xx,3000) in a file is not in the rendered picture.
+`RenderOptions.Overlays` burns overlay planes (PS3.3 C.9, groups 6000 to
+601E) into the picture, after the window, the Presentation LUT and any color
+conversion: a set bit is white, or `Level`, or `Color` (which makes a gray
+picture a color one). `Groups` picks some; nil draws every one. A multi-frame
+overlay is drawn on the frames it belongs to, from Image Frame Origin
+(C.9.3.1.1), and a plane with no frame attributes on every frame. An overlay
+embedded in the unused high bits of the samples, a retired form, is drawn
+too. The pixels drawn are DCMTK's (`dcm2img +O 0 +Omr`) and the planes
+pydicom's `overlay_array`, both checked in the tests.
+
+```go
+img, err := ds.RenderFrame(0, &dataset.RenderOptions{Overlays: &dataset.OverlayOptions{}})
+```
+
+`Dataset.Overlays` lists the planes and `Dataset.OverlayPlane` gives one as
+an `*image.Alpha` in image coordinates; the `overlays` package reads them all
+with `overlays.FromDataset`.
+
+## Annotation
+
+`RenderOptions.Annotate` burns text into the corners of the picture, after
+the overlays, as DICOMweb's `annotation` parameter asks (PS3.18 8.3.5.1.1,
+which leaves the look to the renderer):
+
+| Corner | `AnnotatePatient` | `AnnotateTechnique` |
+|---|---|---|
+| top left | Patient's Name, Patient ID, Birth Date and Sex | |
+| top right | | Modality, Study Date, Series and Instance Number |
+| bottom left | | the frame of how many, the window (or VOI LUT) drawn through |
+| bottom right | | Slice Thickness, Slice Location; kVp and mAs for CR, DX and CT |
+
+```go
+img, err := ds.RenderFrame(0, &dataset.RenderOptions{
+	Annotate: dataset.AnnotatePatient | dataset.AnnotateTechnique,
+})
+```
+
+Values are read in the file's character set. The text is white with a
+black shadow one font pixel down and right, in the public-domain X11 misc-fixed font (Latin,
+Greek, Cyrillic, Hebrew, Arabic, kana, kanji and the 11,172 Hangul
+syllables; a character it has no glyph for, such as Tibetan, is drawn as a
+box), scaled with the picture: one font
+pixel for every 256 picture pixels of its shorter side, up to four.
+
+`Dataset.AnnotatePicture` draws the same text into a picture you already
+have, such as one resized to a viewport, and says what it could not do in an
+`AnnotationReport`: a picture less than 64 pixels on a side is not touched
+(`TooSmall`), lines that do not fit are left out from the bottom of each
+corner up (`Dropped`), and characters with no glyph are counted (`Missing`).
+Give it the `RenderOptions` the picture was drawn with, so the window line
+says which window; with nil it is left out.
 
 ## Limits and gotchas
 
 - **8 bits out.** Rendering is for display. For measurements use the samples
   ([Pixel data](pixel-data.md#read-the-samples)).
-- **Refused:** 64-bit samples, a Presentation LUT Shape other than IDENTITY or
-  INVERSE, an ICC profile of lookup tables when `ColorSpace` is set, and any
-  frame the library cannot decode (`ErrUndecodedSyntax`).
+- **Refused:** a Presentation LUT Shape other than IDENTITY, INVERSE or LIN
+  OD, a photometric interpretation no edition of PS3.3 defines, an ICC
+  profile of a kind not applied (see above) when `ColorSpace` is set, and
+  any frame the library cannot decode (`ErrUndecodedSyntax`).
 - **Without a window the range is the data's**, found across all frames. Two
-  series rendered that way are not on the same scale; use `Window` or
-  `StoredRange`.
+  series rendered that way are not on the same scale; use `Window`,
+  `StoredRange`, or `Range` with a range of your own.
+- **Floating point pixels** (Float and Double Float Pixel Data, a
+  Parametric Map's) are drawn. With no window their range is the one their
+  Real World Value Mapping declares when every frame has the same single
+  item, else their values'; NaN, infinities and the image's padding values
+  count for no range and are drawn at `NotANumber` (black by default).
+  `StoredRange` does not apply: floats have no stored range. Drawing one
+  frame at a time (a server does), give `Range` the image's `ValueRange`.
+- **A fractional window width** is allowed for `LINEAR_EXACT` and `SIGMOID`
+  (PS3.3 C.11.2.1.3); `LINEAR` keeps its width of at least 1.
 - **`ApplyWindowing` is not `RenderFrame`.** It reads samples as unsigned and
   applies no rescale.
-- **Overlays and burned-in text.** Overlay planes are not drawn; burned-in text
+- **Burned-in text.** Overlay planes are drawn when asked (above); burned-in text
   is part of the pixels and is rendered.
 
 What is applied and what is not is listed in

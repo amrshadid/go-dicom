@@ -3,9 +3,9 @@ package dataset
 import (
 	"fmt"
 	"math"
-	"strconv"
-	"strings"
 
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
+	"github.com/amrshadid/go-dicom/internal/render"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -32,30 +32,27 @@ func (ds *Dataset) GetWindowingParameters() *WindowingParams {
 	return &WindowingParams{Center: 40, Width: 400}
 }
 
-// ownWindow is the data set's own window, or nil when it gives no usable one.
+// ownWindow is the data set's own window, rounded to whole numbers, or nil
+// when it gives no usable one. The width is checked after rounding, as it
+// always has been.
 func (ds *Dataset) ownWindow() *WindowingParams {
-	center, okCenter := ds.firstWindowValue(tag.New(0x0028, 0x1050))
-	width, okWidth := ds.firstWindowValue(tag.New(0x0028, 0x1051))
+	center, okCenter := firstWindowValue(ds, tagWindowCenter)
+	width, okWidth := firstWindowValue(ds, tagWindowWidth)
 	if !okCenter || !okWidth || width < 1 {
 		return nil
 	}
 	return &WindowingParams{Center: center, Width: width}
 }
 
-// firstWindowValue reads the first value of a DS window element, rounded to
-// an int32.
-func (ds *Dataset) firstWindowValue(t tag.Tag) (int32, bool) {
-	elem, ok := ds.Get(t)
-	if !ok {
+// firstWindowValue reads the first value of a window element, rounded to an
+// int32.
+func firstWindowValue(ds *Dataset, t tag.Tag) (int32, bool) {
+	values := ds.Values(t)
+	if len(values) == 0 {
 		return 0, false
 	}
-	val, err := extractStringValue(elem)
-	if err != nil {
-		return 0, false
-	}
-	first, _, _ := strings.Cut(val, "\\")
-	f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimRight(first, "\x00")), 64)
-	if err != nil || math.IsNaN(f) || f < math.MinInt32 || f > math.MaxInt32 {
+	f, ok := decimalNumber(values[0])
+	if !ok || f < math.MinInt32 || f > math.MaxInt32 {
 		return 0, false
 	}
 	return int32(math.Round(f)), true
@@ -156,8 +153,15 @@ const (
 	ColorSpaceMonochrome ColorSpace = "MONOCHROME"
 )
 
-// ConvertColorSpace converts pixel data between color spaces.
-// Currently supports RGB ↔ YCbCr conversions (most common in DICOM).
+// ConvertColorSpace converts 8-bit pixel data of three interleaved samples
+// between color spaces, and returns [][][]uint8 indexed by frame, row and
+// sample, as PixelArray gives them. It converts RGB to and from YCbCr, which
+// is YBR_FULL (PS3.3 C.7.6.3.1.2, rounded as T.871 7 does), and RGB to and
+// from HSV by the sectors Python's colorsys uses, with saturation and value
+// scaled from 0..1 to 0..255 and hue to 256 steps of a turn (a hue of 256
+// would be 360 degrees, so hue 255 is not red again), as DCMTK draws the
+// HSV photometric interpretation and RenderFrame does. Every result is
+// rounded to the nearest level, hue modulo 256.
 func (ds *Dataset) ConvertColorSpace(fromSpace, toSpace ColorSpace) (interface{}, error) {
 	// Get current pixel array
 	pixelArray, err := ds.PixelArray()
@@ -190,207 +194,81 @@ func (ds *Dataset) ConvertColorSpace(fromSpace, toSpace ColorSpace) (interface{}
 	}
 }
 
-// RGB to YCbCr conversion (DICOM standard)
-// Uses ITU-R BT.601 formula
+// convertRGBToYCbCr converts each row of interleaved RGB samples to YBR_FULL
+// by the one conversion the JPEG encoders use (PS3.3 C.7.6.3.1.2, rounded
+// as T.871 7 does).
 func convertRGBToYCbCr(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("RGB to YCbCr requires 8-bit pixel data")
 	}
 
-	frames := len(pixelData8)
-	rows := len(pixelData8[0])
-	cols := len(pixelData8[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols*3)
-			for c := 0; c < cols; c++ {
-				baseIdx := c * 3
-
-				// Get RGB components (assume RGB storage)
-				red := float64(pixelData8[f][r][baseIdx])
-				green := float64(pixelData8[f][r][baseIdx+1])
-				blue := float64(pixelData8[f][r][baseIdx+2])
-
-				// ITU-R BT.601 formula
-				y := 0.299*red + 0.587*green + 0.114*blue
-				cb := 128.0 - (0.168736*red + 0.331264*green + 0.5*blue)
-				cr := 128.0 + (0.5*red - 0.418688*green - 0.081312*blue)
-
-				// Clamp to valid range
-				output[f][r][baseIdx] = uint8(math.Min(255, math.Max(0, y)))
-				output[f][r][baseIdx+1] = uint8(math.Min(255, math.Max(0, cb)))
-				output[f][r][baseIdx+2] = uint8(math.Min(255, math.Max(0, cr)))
-			}
+	output := make([][][]uint8, len(pixelData8))
+	for f, frame := range pixelData8 {
+		output[f] = make([][]uint8, len(frame))
+		for r, row := range frame {
+			output[f][r] = pixelcodec.RGBToYBRFull(row)
 		}
 	}
-
 	return output, nil
 }
 
-// YCbCr to RGB conversion (inverse of RGB→YCbCr)
+// convertYCbCrToRGB converts each row of interleaved YBR_FULL samples to RGB
+// by the T.871 equations the renderer uses, rounded to the nearest level.
 func convertYCbCrToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("YCbCr to RGB requires 8-bit pixel data")
 	}
-
-	frames := len(pixelData8)
-	rows := len(pixelData8[0])
-	cols := len(pixelData8[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols*3)
-			for c := 0; c < cols; c++ {
-				baseIdx := c * 3
-
-				// Get YCbCr components
-				y := float64(pixelData8[f][r][baseIdx])
-				cb := float64(pixelData8[f][r][baseIdx+1])
-				cr := float64(pixelData8[f][r][baseIdx+2])
-
-				// Inverse ITU-R BT.601 formula
-				red := y + 1.402*(cr-128.0)
-				green := y - 0.344136*(cb-128.0) - 0.714136*(cr-128.0)
-				blue := y + 1.772*(cb-128.0)
-
-				// Clamp to valid range
-				output[f][r][baseIdx] = uint8(math.Min(255, math.Max(0, red)))
-				output[f][r][baseIdx+1] = uint8(math.Min(255, math.Max(0, green)))
-				output[f][r][baseIdx+2] = uint8(math.Min(255, math.Max(0, blue)))
-			}
-		}
-	}
-
-	return output, nil
+	return mapColorRows(pixelData8, func(y, cb, cr float64) (float64, float64, float64) {
+		return pixelcodec.YBRFullToRGB(y, cb, cr)
+	}), nil
 }
 
-// RGB to HSV conversion (useful for certain medical imaging tasks)
+// convertRGBToHSV converts each row of interleaved RGB samples to HSV, as
+// Python's colorsys.rgb_to_hsv does, saturation and value scaled from 0..1
+// to 0..255 and hue to 256 steps of a turn: round(h × 256) mod 256.
 func convertRGBToHSV(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("RGB to HSV requires 8-bit pixel data")
 	}
-
-	frames := len(pixelData8)
-	rows := len(pixelData8[0])
-	cols := len(pixelData8[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols*3)
-			for c := 0; c < cols; c++ {
-				baseIdx := c * 3
-
-				// Get normalized RGB (0-1 range)
-				r_norm := float64(pixelData8[f][r][baseIdx]) / 255.0
-				g_norm := float64(pixelData8[f][r][baseIdx+1]) / 255.0
-				b_norm := float64(pixelData8[f][r][baseIdx+2]) / 255.0
-
-				// Calculate HSV
-				cmax := math.Max(r_norm, math.Max(g_norm, b_norm))
-				cmin := math.Min(r_norm, math.Min(g_norm, b_norm))
-				delta := cmax - cmin
-
-				// Hue (0-360°, scaled to 0-255)
-				var hue float64
-				if delta == 0 {
-					hue = 0
-				} else if cmax == r_norm {
-					hue = 60 * (math.Mod((g_norm-b_norm)/delta, 6))
-				} else if cmax == g_norm {
-					hue = 60 * ((b_norm-r_norm)/delta + 2)
-				} else {
-					hue = 60 * ((r_norm-g_norm)/delta + 4)
-				}
-				if hue < 0 {
-					hue += 360
-				}
-
-				// Saturation (0-1, scaled to 0-255)
-				saturation := 0.0
-				if cmax != 0 {
-					saturation = delta / cmax
-				}
-
-				// Value (0-1, scaled to 0-255)
-				value := cmax
-
-				output[f][r][baseIdx] = uint8((hue / 360.0) * 255.0)
-				output[f][r][baseIdx+1] = uint8(saturation * 255.0)
-				output[f][r][baseIdx+2] = uint8(value * 255.0)
-			}
-		}
-	}
-
-	return output, nil
+	return mapColorRows(pixelData8, func(r, g, b float64) (float64, float64, float64) {
+		h, s, v := pixelcodec.RGBToHSV(r/255, g/255, b/255)
+		return math.Mod(math.Round(h*256), 256), s * 255, v * 255
+	}), nil
 }
 
-// HSV to RGB conversion
+// convertHSVToRGB is the inverse of convertRGBToHSV, as Python's
+// colorsys.hsv_to_rgb, on the same scales: hue over 256, saturation and
+// value over 255.
 func convertHSVToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("HSV to RGB requires 8-bit pixel data")
 	}
+	return mapColorRows(pixelData8, func(h, s, v float64) (float64, float64, float64) {
+		r, g, b := pixelcodec.HSVToRGB(h/256, s/255, v/255)
+		return r * 255, g * 255, b * 255
+	}), nil
+}
 
-	frames := len(pixelData8)
-	rows := len(pixelData8[0])
-	cols := len(pixelData8[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols*3)
-			for c := 0; c < cols; c++ {
-				baseIdx := c * 3
-
-				// Get normalized HSV
-				h := (float64(pixelData8[f][r][baseIdx]) / 255.0) * 360.0
-				s := float64(pixelData8[f][r][baseIdx+1]) / 255.0
-				v := float64(pixelData8[f][r][baseIdx+2]) / 255.0
-
-				// Convert to RGB
-				c := v * s
-				x := c * (1 - math.Mod(h/60.0, 2) + 1)
-				m := v - c
-
-				var r_norm, g_norm, b_norm float64
-
-				if h >= 0 && h < 60 {
-					r_norm, g_norm, b_norm = c, x, 0
-				} else if h >= 60 && h < 120 {
-					r_norm, g_norm, b_norm = x, c, 0
-				} else if h >= 120 && h < 180 {
-					r_norm, g_norm, b_norm = 0, c, x
-				} else if h >= 180 && h < 240 {
-					r_norm, g_norm, b_norm = 0, x, c
-				} else if h >= 240 && h < 300 {
-					r_norm, g_norm, b_norm = x, 0, c
-				} else {
-					r_norm, g_norm, b_norm = c, 0, x
-				}
-
-				output[f][r][baseIdx] = uint8((r_norm + m) * 255.0)
-				output[f][r][baseIdx+1] = uint8((g_norm + m) * 255.0)
-				output[f][r][baseIdx+2] = uint8((b_norm + m) * 255.0)
+// mapColorRows applies convert to every sample of three interleaved
+// channels, row by row, each result rounded to the nearest level.
+func mapColorRows(frames [][][]uint8, convert func(a, b, c float64) (float64, float64, float64)) [][][]uint8 {
+	output := make([][][]uint8, len(frames))
+	for f, frame := range frames {
+		output[f] = make([][]uint8, len(frame))
+		for r, row := range frame {
+			out := make([]uint8, len(row))
+			for i := 0; i+2 < len(row); i += 3 {
+				a, b, c := convert(float64(row[i]), float64(row[i+1]), float64(row[i+2]))
+				out[i], out[i+1], out[i+2] = render.Clamp8(a), render.Clamp8(b), render.Clamp8(c)
 			}
+			output[f][r] = out
 		}
 	}
-
-	return output, nil
+	return output
 }
 
 // LUTSequence represents a DICOM Lookup Table sequence

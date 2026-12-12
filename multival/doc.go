@@ -4,6 +4,13 @@
 // using constructor functions. It offers both a generic ConstrainedList and
 // convenience types (StringList, IntList, FloatList) for common use cases.
 //
+// Deprecated: nothing else in the module uses this package, and no new code
+// should; data elements hold their values as strings, byte slices and
+// numbers. For the values of a multi-valued attribute, split
+// Dataset.GetStringByKeyword on a backslash, or use values.MultiString,
+// MultiStringInt and MultiStringFloat, or values.DecodeNumbers for binary
+// numbers. The package stays so that programs using it still build.
+//
 // # Core Concepts
 //
 // ## ConstrainedList

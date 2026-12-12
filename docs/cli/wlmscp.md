@@ -37,7 +37,8 @@ Listening for worklist queries... (Ctrl+C to stop)
   Query from FINDSCU: 1 of 2 entries matched
 ```
 
-Modalities call it with the AE title `WLMSCP` unless `-aet` sets another.
+Modalities call it with the AE title `WLMSCP` unless `-aet` sets another,
+or several, comma separated or repeated.
 `-allow` admits only the callers listed, here this machine; it takes AE
 titles, addresses, CIDR ranges and `TITLE@ADDRESS`, as for
 [storescp](storescp.md), and `-allow-file` reads them from a file.
@@ -91,7 +92,7 @@ Information Model, `1.2.840.10008.5.1.4.31`, serves.
 ### Over DICOMweb too
 
 ```bash
-go-dicom wlmscp -dir wl -port 11932 -web 18932
+go-dicom wlmscp -dir wl -port 11932 -bind 127.0.0.1 -web 18932
 ```
 
 ```
@@ -118,8 +119,11 @@ with `offset` and `limit`. `-web` and `-web-token` work as for
 - Matching follows PS3.4 K for the keys a query sends; see
   [CONFORMANCE.md, Service classes](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#85-service-classes).
 - The server listens on every interface of the machine, on `-port` (default
-  11112), or on one address with `-bind`, and runs until interrupted. `-tls` and `-events` work as for
-  [storescp](storescp.md).
+  11112), or on one address with `-bind`, and runs until interrupted, then lets the associations in an operation finish (up to 30 seconds). `-tls`, `-access`, `-allow-any` and `-events` work as for
+  [storescp](storescp.md); beyond the loopback it needs `-allow`, `-access`,
+  `-tls` or `-allow-any` to start.
+- `-max-associations`, `-max-dataset-size` and `-write-timeout` bound it as
+  they bound [storescp](storescp.md).
 
 ## See also
 

@@ -23,7 +23,10 @@
 // (filewriter.WriteOptions.Preserve), and each file is compared with its
 // source byte for byte: the count of identical files is printed, and each
 // one that differs with the offset of its first difference. The meta is the
-// source's either way (filewriter.MetaFromFile).
+// source's either way (filewriter.MetaFromFile). -preserve is not combined
+// with a re-encoding: that decodes the data set and encodes it again, as a
+// C-STORE in the new syntax does, and keeps none of the bytes it was read
+// with. One option at most is taken, and a second is refused.
 //
 // Usage: roundtrip-check [-preserve|-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R]
 // <source dir> <output dir>
@@ -45,13 +48,24 @@ import (
 	"github.com/amrshadid/go-dicom/tag"
 )
 
-func main() {
-	args := os.Args[1:]
-	target := ""
+// usage is the command's synopsis.
+const usage = "usage: roundtrip-check [-preserve|-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R] " +
+	"<source dir> <output dir>"
+
+// parseArgs reads the one option and the two directories. Options come
+// first, and one at most: -preserve keeps the bytes a file was read with,
+// and every other option re-encodes the pixel data in another transfer
+// syntax, which no byte of the source's encoding survives (the data set is
+// decoded and encoded again, as a C-STORE in that syntax is). Given both,
+// -preserve would have nothing to keep. An argument after the option that
+// looks like one is refused, not taken for the source directory: "-preserve
+// -rle a b" used to read the directory "-rle", find no file and report a
+// clean run of none.
+func parseArgs(args []string) (target string, preserveBytes bool, dirs []string, err error) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "-preserve":
-			preserve, args = true, args[1:]
+			preserveBytes, args = true, args[1:]
 		case "-rle":
 			target, args = network.RLELosslessUID, args[1:]
 		case "-jpeg2000":
@@ -60,28 +74,49 @@ func main() {
 			target, args = network.JPEGLosslessProcess14UID, args[1:]
 		case "-jpeg-lossless-sv1":
 			target, args = network.JPEGLosslessSV1UID, args[1:]
-		case "-jpegls-near":
-			if len(args) > 1 {
-				near, _ = strconv.Atoi(args[1])
-				target, args = network.JPEGLSNearLosslessUID, args[2:]
+		case "-jpegls-near", "-jpeg-extended", "-jpeg2000-ratio":
+			if len(args) < 2 {
+				return "", false, nil, fmt.Errorf("%s needs a value", args[0])
 			}
-		case "-jpeg-extended":
-			if len(args) > 1 {
-				quality, _ = strconv.Atoi(args[1])
-				target, args = network.JPEGExtendedUID, args[2:]
+			switch args[0] {
+			case "-jpegls-near":
+				near, err = strconv.Atoi(args[1])
+				target = network.JPEGLSNearLosslessUID
+			case "-jpeg-extended":
+				quality, err = strconv.Atoi(args[1])
+				target = network.JPEGExtendedUID
+			default:
+				ratio, err = strconv.ParseFloat(args[1], 64)
+				target = network.JPEG2000UID
 			}
-		case "-jpeg2000-ratio":
-			if len(args) > 1 {
-				ratio, _ = strconv.ParseFloat(args[1], 64)
-				target, args = network.JPEG2000UID, args[2:]
+			if err != nil {
+				return "", false, nil, fmt.Errorf("%s: %w", args[0], err)
 			}
+			args = args[2:]
 		}
 	}
-	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: roundtrip-check [-preserve|-rle|-jpeg2000|-jpeg-lossless|-jpeg-lossless-sv1|-jpegls-near N|-jpeg-extended Q|-jpeg2000-ratio R] "+
-			"<source dir> <output dir>")
+	for _, a := range args {
+		if len(a) > 1 && a[0] == '-' {
+			if preserveBytes {
+				return "", false, nil, fmt.Errorf("%s after -preserve: one option at most, and a re-encoding cannot keep the bytes -preserve keeps", a)
+			}
+			return "", false, nil, fmt.Errorf("%s: one option at most, before the directories", a)
+		}
+	}
+	if len(args) != 2 {
+		return "", false, nil, fmt.Errorf("want a source and an output directory")
+	}
+	return target, preserveBytes, args, nil
+}
+
+func main() {
+	target, p, args, err := parseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "roundtrip-check:", err)
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
+	preserve = p
 	corpus, out := args[0], args[1]
 	// The output directory is made if it is not there, as each file in it is.
 	if err := os.MkdirAll(out, 0o755); err != nil {

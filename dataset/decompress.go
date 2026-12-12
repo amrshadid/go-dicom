@@ -7,6 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -38,9 +39,9 @@ func (ds *Dataset) DecompressInPlace() error {
 // DecompressInPlaceContext is DecompressInPlace under ctx, which can stop
 // it: once ctx is done it returns ctx's error and the data set is as it
 // was. ctx is looked at before each frame and given to a decoder that takes
-// one (compress.ContextFrameDecompressor, compress.ContextDecompressor); the
-// RLE decoder does, and stops a frame of any size within milliseconds. A
-// decoder that does not runs to the end of its frame.
+// one (compress.ContextFrameDecompressor, compress.ContextDecompressor); every
+// bundled decoder does, and stops a frame of any size within milliseconds. A
+// decoder a caller registered without one runs to the end of its frame.
 func (ds *Dataset) DecompressInPlaceContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -118,6 +119,12 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 		} else if info.PhotometricInterpretation == "YBR_FULL_422" {
 			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("YBR_FULL"))
 		}
+	case "YBR_PARTIAL_420":
+		// Only a video is YBR_PARTIAL_420, and its frames are decoded to
+		// RGB (DecodeVideo).
+		if toRGB {
+			replaceElement(ds, tag.New(0x0028, 0x0004), dataelem.CS, []byte("RGB "))
+		}
 	case "YBR_RCT", "YBR_ICT", "XYB":
 		// XYB is JPEG XL's (PS3.5 8.2.15); its decoder hands back RGB, as
 		// JPEG 2000's undoes the RCT and ICT.
@@ -134,8 +141,12 @@ func describeDecompressed(ds *Dataset, info *PixelDataInfo) {
 // A JPEG XL Lossless frame (.110), as this module's encoder writes one,
 // carries no such transform: its three samples come back as they were coded,
 // YCbCr when the data set says so.
+//
+// A video's decoder (DecodeVideo) hands back RGB too, for the
+// YBR_PARTIAL_420 its data set says: the data set says RGB once
+// decompressed, as PS3.5 8.2.7's note has it for a video's frames.
 func decodesToRGB(syntax string) bool {
-	return syntax == compress.JPEGXLJPEGRecompression
+	return syntax == compress.JPEGXLJPEGRecompression || video.IsSyntax(syntax)
 }
 
 // DecodeFrame decodes one compressed frame of this image into its samples:
@@ -148,6 +159,19 @@ func decodesToRGB(syntax string) bool {
 // same decoders: pixel after pixel, little endian, chroma for every pixel,
 // a JPEG 2000 color transform undone.
 func (ds *Dataset) DecodeFrame(codestream []byte) ([]byte, error) {
+	return ds.DecodeFrameContext(context.Background(), codestream)
+}
+
+// DecodeFrameContext is DecodeFrame under ctx, which can stop it: once ctx
+// is done it returns an error that is ctx's to errors.Is, and no samples.
+// The frame's decoder is given ctx (compress.ContextFrameDecompressor) and
+// looks at it at its own grain, a code-block of JPEG 2000 or a line of
+// JPEG-LS; a decoder registered without a context variant runs to the end
+// of the frame.
+func (ds *Dataset) DecodeFrameContext(ctx context.Context, codestream []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
@@ -164,7 +188,7 @@ func (ds *Dataset) DecodeFrame(codestream []byte) ([]byte, error) {
 	if !encapsulated {
 		return nil, fmt.Errorf("decode frame: transfer syntax %q does not compress frames", ds.TransferSyntaxUID())
 	}
-	samples, err := decompressPixelFrame(compression, codestream, info)
+	samples, err := decompressPixelFrameContext(ctx, compression, codestream, info)
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
 	}

@@ -3,6 +3,7 @@ package dataset
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/tag"
@@ -13,10 +14,11 @@ import (
 // VR OD) are the pixel data of a Parametric Map and of any other image whose
 // samples are IEEE 754 numbers (PS3.3 C.7.6.24 and C.7.6.25). This file is the
 // one place they are set and read: the writers of the library (the pmap
-// package) call SetFloatPixelData32 and 64, the readers FloatFrame, and rendering
-// extends it rather than reading the bytes a second time. The bytes are made and
-// read by dataelem.ValueBytes and values.DecodeNumbers, the one conversion of
-// numbers.
+// package) call SetFloatPixelData32 and 64, the readers FloatFrame,
+// StoredValues and PixelArray, and rendering takes the bytes from
+// floatPixelBytes, reading one sample at a time as it draws. The bytes are
+// made and read by dataelem.ValueBytes and values.DecodeNumbers, the one
+// conversion of numbers.
 //
 // PS3.5 8.2 holds them to Native format in every Standard Transfer Syntax, and
 // the transfer syntaxes of encapsulated pixel data, Deflated Image Frame
@@ -147,10 +149,9 @@ func (ds *Dataset) FloatFrame(f int) ([]float64, error) {
 	if f < 0 || f >= info.NumberOfFrames {
 		return nil, fmt.Errorf("dataset: frame %d of %d does not exist", f+1, info.NumberOfFrames)
 	}
-	elem, _ := ds.Get(map[int]tag.Tag{32: tagFloatPixelData, 64: tagDoublePixelData}[bits])
-	raw, ok := elem.Bytes()
-	if !ok {
-		return nil, errors.New("dataset: the float pixel data is not held as bytes")
+	raw, err := ds.floatPixelBytes(bits)
+	if err != nil {
+		return nil, err
 	}
 	per := info.Rows * info.Columns * info.SamplesPerPixel
 	size := bits / 8
@@ -167,4 +168,122 @@ func (ds *Dataset) FloatFrame(f int) ([]float64, error) {
 		return nil, err
 	}
 	return n.Float, nil
+}
+
+// floatPixelBytes is the value of Float Pixel Data (bits 32) or Double Float
+// Pixel Data (bits 64), little endian.
+func (ds *Dataset) floatPixelBytes(bits int) ([]byte, error) {
+	elem, ok := ds.Get(map[int]tag.Tag{32: tagFloatPixelData, 64: tagDoublePixelData}[bits])
+	if !ok {
+		return nil, ErrNoFloatPixelData
+	}
+	raw, ok := elem.Bytes()
+	if !ok {
+		return nil, errors.New("dataset: the float pixel data is not held as bytes")
+	}
+	return raw, nil
+}
+
+// floatSamples is FloatPixelBits for a data set whose pixels are read as
+// floating point: 0 when it holds Pixel Data (7FE0,0010). An image has one
+// kind of pixel data; one that holds both is read by its Pixel Data, as it
+// was before floating point pixels were read.
+func (ds *Dataset) floatSamples() int {
+	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); ok {
+		return 0
+	}
+	return ds.FloatPixelBits()
+}
+
+// floatPixelArray is PixelArray, or with bySample PixelArrayBySample, for
+// Float Pixel Data, as float32, and Double Float Pixel Data, as float64:
+// every value as stored, NaN and the infinities among them.
+func (ds *Dataset) floatPixelArray(info *PixelDataInfo, bits int, bySample bool) (interface{}, error) {
+	raw, err := ds.floatPixelBytes(bits)
+	if err != nil {
+		return nil, err
+	}
+	need := info.Rows * info.Columns * info.SamplesPerPixel * info.NumberOfFrames * bits / 8
+	if len(raw) < need {
+		return nil, fmt.Errorf("dataset: float pixel data holds %d bytes and %d frames need %d",
+			len(raw), info.NumberOfFrames, need)
+	}
+	vr := "OF"
+	if bits == 64 {
+		vr = "OD"
+	}
+	n, err := values.DecodeNumbers(vr, raw[:need], true)
+	if err != nil {
+		return nil, err
+	}
+	if bits == 64 {
+		return shapeFloats(n.Float, info, bySample), nil
+	}
+	// Each was widened from a float32, so narrowing gives it back exactly.
+	narrow := make([]float32, len(n.Float))
+	for i, v := range n.Float {
+		narrow[i] = float32(v)
+	}
+	return shapeFloats(narrow, info, bySample), nil
+}
+
+// shapeFloats cuts the values of every frame into PixelArray's shape,
+// [frame][row][column*sample], or PixelArrayBySample's,
+// [frame][row][column][sample]. The rows share the memory of v.
+func shapeFloats[T float32 | float64](v []T, info *PixelDataInfo, bySample bool) interface{} {
+	rows, columns, samples := info.Rows, info.Columns, info.SamplesPerPixel
+	row := columns * samples
+	if !bySample {
+		out := make([][][]T, info.NumberOfFrames)
+		for f := range out {
+			out[f] = make([][]T, rows)
+			for y := range out[f] {
+				start := (f*rows + y) * row
+				out[f][y] = v[start : start+row : start+row]
+			}
+		}
+		return out
+	}
+	out := make([][][][]T, info.NumberOfFrames)
+	for f := range out {
+		out[f] = make([][][]T, rows)
+		for y := range out[f] {
+			out[f][y] = make([][]T, columns)
+			for x := range out[f][y] {
+				start := ((f*rows+y)*columns + x) * samples
+				out[f][y][x] = v[start : start+samples : start+samples]
+			}
+		}
+	}
+	return out
+}
+
+// The padding values of floating point pixels (PS3.3 C.7.6.24, C.7.6.25):
+// Float Pixel Padding Value and its Range Limit for Float Pixel Data, the
+// Double Float pair for Double Float Pixel Data.
+var (
+	tagFloatPaddingValue  = tag.New(0x0028, 0x0122)
+	tagDoublePaddingValue = tag.New(0x0028, 0x0123)
+	tagFloatPaddingLimit  = tag.New(0x0028, 0x0124)
+	tagDoublePaddingLimit = tag.New(0x0028, 0x0125)
+)
+
+// floatPadding is the padding values of the data set's floating point
+// pixels, as a range: the Padding Value alone, or with a Range Limit, every
+// value from the one to the other, inclusive, whichever is the lower. Nil
+// when it gives none.
+func (ds *Dataset) floatPadding(bits int) *[2]float64 {
+	value, limit := tagFloatPaddingValue, tagFloatPaddingLimit
+	if bits == 64 {
+		value, limit = tagDoublePaddingValue, tagDoublePaddingLimit
+	}
+	v, ok := numberOf(ds, value)
+	if !ok || math.IsNaN(v) {
+		return nil
+	}
+	l, ok := numberOf(ds, limit)
+	if !ok || math.IsNaN(l) {
+		l = v
+	}
+	return &[2]float64{math.Min(v, l), math.Max(v, l)}
 }

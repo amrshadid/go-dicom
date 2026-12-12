@@ -78,6 +78,15 @@ const (
 	// *TLSHandshakeError naming the check that failed; RemoteAddr says who.
 	// Declared after pynetdicom's names, which have none for it.
 	EVTTLSHandshakeFailed
+
+	// EVTAccessGranted is an SCP's access policy (SCPConfig.Access)
+	// admitting a caller, and EVTAccessRefused the policy refusing one: the
+	// association, a presentation context, a request or a C-MOVE
+	// destination. Event.Access says which, why, and who the caller proved
+	// to be, for an audit trail; the caller is told only what the standard
+	// lets it be told.
+	EVTAccessGranted
+	EVTAccessRefused
 )
 
 // Event carries information about a network event.
@@ -130,6 +139,10 @@ type Event struct {
 	// the peer sent, and on every other event. The PDU itself says only what
 	// PS3.8 Table 9-26 lets it say, which several causes share.
 	LocalAbort *LocalAbort
+
+	// Access is, on EVTAccessGranted and EVTAccessRefused, what the access
+	// policy decided and about whom; nil on every other event.
+	Access *AccessDecision
 
 	// refusal is, on the EVTAssocRejected of a refusal this side sent, the
 	// line the SCP logged for it; nil when it logged none. It is how
@@ -302,7 +315,7 @@ func (em *EventManager) On(eventType EventType, handler EventHandler) {
 func (em *EventManager) OnAny(handler EventHandler) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
-	for t := EVTConnOpen; t <= EVTTLSHandshakeFailed; t++ {
+	for t := EVTConnOpen; t <= EVTAccessRefused; t++ {
 		em.handlers[t] = append(em.handlers[t], handler)
 	}
 }
@@ -426,6 +439,10 @@ func EventTypeString(et EventType) string {
 		return "EVT_USER_ID"
 	case EVTTLSHandshakeFailed:
 		return "EVT_TLS_HANDSHAKE_FAILED"
+	case EVTAccessGranted:
+		return "EVT_ACCESS_GRANTED"
+	case EVTAccessRefused:
+		return "EVT_ACCESS_REFUSED"
 	default:
 		return "EVT_UNKNOWN"
 	}

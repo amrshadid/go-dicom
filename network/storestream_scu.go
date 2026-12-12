@@ -60,10 +60,16 @@ type StoreStreamRequest struct {
 	// Transcode.
 	Transcode bool
 
-	// MaxBytes bounds what Transcode reads into memory. A data set longer
-	// than MaxBytes is not sent, and the error matches
+	// MaxBytes bounds what Transcode holds in memory: the data set as
+	// stored, and its pixel data decoded, sized from the header before
+	// anything is decoded. A data set longer than MaxBytes, or whose pixels
+	// decode to more, is not sent, and the error matches
 	// ErrStoreStreamTooLarge. 0, or less, sets no bound. It is not read
 	// when the instance is streamed as stored.
+	//
+	// In a RetrieveItem's Request it bounds the instance's re-encoding under
+	// RetrievePlan.Transcode the same way: an instance past it fails its
+	// sub-operation alone, and the retrieval goes on.
 	MaxBytes int64
 }
 
@@ -83,7 +89,9 @@ type StoreStreamResponse struct {
 
 // ErrStoreStreamTooLarge is matched, through errors.Is, by the error of a
 // StoreStream that had to read the data set into memory to transcode it and
-// found it longer than StoreStreamRequest.MaxBytes. Nothing was sent.
+// found it, or its pixel data decoded, longer than StoreStreamRequest.MaxBytes.
+// Nothing was sent. A RetrieveOutcome's Err matches it for an instance of a
+// retrieval that was not re-encoded for the same reason.
 var ErrStoreStreamTooLarge = errors.New("network: the data set to transcode is longer than StoreStreamRequest.MaxBytes")
 
 // StoreStream sends one instance with C-STORE as the bytes it is held in,
@@ -232,22 +240,12 @@ func (s *SCU) storeStream(ctx context.Context, req StoreStreamRequest) (status u
 	return status, syntax, statusDetailOf(respDS), nil
 }
 
-// transcodeStream reads the data set of a request whole, up to its MaxBytes,
-// and re-encodes it in target as Store would: lossily only as the SCU's
-// NetworkConfig allows.
+// transcodeStream reads the data set of a request whole, within its
+// MaxBytes, and re-encodes it in target as Store would: lossily only as the
+// SCU's NetworkConfig allows.
 func (s *SCU) transcodeStream(ctx context.Context, req StoreStreamRequest, target string) ([]byte, error) {
-	r := req.DataSet
-	if req.MaxBytes > 0 {
-		r = io.LimitReader(r, req.MaxBytes+1)
-	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("network: reading the data set to transcode: %w", err)
-	}
-	if req.MaxBytes > 0 && int64(len(data)) > req.MaxBytes {
-		return nil, fmt.Errorf("%w: %s is longer than %d bytes", ErrStoreStreamTooLarge, req.SOPInstanceUID, req.MaxBytes)
-	}
-	out, err := reencodeStored(ctx, bytes.NewReader(data), req.TransferSyntaxUID, target, s.config.Network)
+	out, err := reencodeStored(ctx, req.DataSet, req.SOPInstanceUID, req.TransferSyntaxUID, target, req.MaxBytes,
+		s.config.Network)
 	if err != nil {
 		return nil, fmt.Errorf("network: re-encoding %s from %s in %s: %w",
 			req.SOPInstanceUID, req.TransferSyntaxUID, target, err)

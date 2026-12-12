@@ -8,6 +8,8 @@ import (
 	"context"
 	"io"
 	"sync"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Type Definitions
@@ -92,8 +94,9 @@ type Compressor interface {
 // DecompressContext is Decompress, and once ctx is done it returns ctx's
 // error (context.Canceled or context.DeadlineExceeded) instead of a frame.
 // How often it looks is the decoder's: often enough that a large frame stops
-// within milliseconds. The RLE decoder looks once a segment and once a
-// megabyte decoded. A decoder registered by the caller
+// within milliseconds. Every bundled decoder implements it: RLE looks once a
+// segment and a megabyte, JPEG-LS and JPEG Lossless once a line, JPEG 2000
+// once a code-block, JPEG XL once a group. A decoder registered by the caller
 // (GetExternalRegistry) is canceled only if it implements this.
 type ContextDecompressor interface {
 	DecompressContext(ctx context.Context, data []byte) ([]byte, error)
@@ -383,4 +386,16 @@ func GetCompressionInfo(compressionType CompressionType) CompressionInfo {
 		RequiresExternal: true,
 		Description:      "Unknown compression type",
 	}
+}
+
+// stopped is err, or ctx's error in its place once ctx is done: a decode a
+// cancel stopped part way fails on whatever it reached, and what the caller
+// needs to hear is why it stopped.
+func stopped(ctx context.Context, err error) error {
+	if err != nil {
+		if done := ctxcheck.Poll(ctx); done != nil {
+			return done
+		}
+	}
+	return err
 }

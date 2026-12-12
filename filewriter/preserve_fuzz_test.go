@@ -142,7 +142,7 @@ func FuzzPreserveWrite(f *testing.F) {
 	f.Add(part10(f, "1.2.840.10008.1.2", element(0x0010, 0x0010, "", []byte("Doe^John"))))
 	f.Add(part10(f, "1.2.840.10008.1.2.2", nil))
 	for _, data := range fuzzseed.Files(64<<10, "../dataset/testdata/lut/*.dcm", "../dataset/testdata/pixellayout/*.dcm",
-		"../sr/testdata/*.dcm", "../cli/testdata/diff/repeats/*.dcm") {
+		"../sr/testdata/*.dcm", "../internal/cli/testdata/diff/repeats/*.dcm") {
 		f.Add(data)
 	}
 

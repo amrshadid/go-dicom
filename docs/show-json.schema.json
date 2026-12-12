@@ -49,6 +49,33 @@
       "type": "array",
       "items": { "type": "string" },
       "description": "What the reader noticed about the file and recovered from."
+    },
+    "video": {
+      "type": "object",
+      "description": "For an MPEG-2, H.264 or HEVC file only: what its video stream holds (video.Probe).",
+      "required": ["codec", "container", "width", "height", "codedWidth", "codedHeight", "chromaFormat",
+        "bitDepth", "interlaced", "frames", "pictures", "randomAccess", "audioStreams"],
+      "properties": {
+        "codec": { "enum": ["MPEG-2", "H.264", "HEVC"] },
+        "container": { "enum": ["ES", "PES", "PS", "TS", "MP4"] },
+        "profile": { "type": "string" },
+        "level": { "type": "string" },
+        "tier": { "enum": ["Main", "High"] },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "codedWidth": { "type": "integer" },
+        "codedHeight": { "type": "integer" },
+        "chromaFormat": { "enum": ["4:0:0", "4:2:0", "4:2:2", "4:4:4"] },
+        "bitDepth": { "type": "integer" },
+        "interlaced": { "type": "boolean" },
+        "frameRate": { "type": "number", "description": "Frames a second; absent when nothing in the stream says." },
+        "frames": { "type": "integer", "description": "Frames a decoder outputs: two fields of a pair count once." },
+        "pictures": { "type": "integer", "description": "Coded pictures, fields one by one." },
+        "randomAccess": { "type": "array", "items": { "type": "integer" }, "description": "The frames, counted from 0 in output order, decoding can start at." },
+        "audioStreams": { "type": "integer" },
+        "dependentViewUnits": { "type": "integer" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
     }
   },
   "$defs": {

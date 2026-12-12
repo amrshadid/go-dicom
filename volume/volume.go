@@ -244,8 +244,30 @@ func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
 	if frame < 0 || frame >= len(slices) {
 		return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist; the data set has %d", frame, len(slices))
 	}
-	s := slices[frame]
-	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns, SliceThickness: s.thickness}, nil
+	return slices[frame].plane(), nil
+}
+
+// PlanesOf is PlaneOf for every frame of the data set at once, in frame
+// order: one plane for an image of its own, one a frame for an Enhanced or
+// Legacy Converted multi-frame image.
+func PlanesOf(ds *dataset.Dataset) ([]Plane, error) {
+	if ds == nil {
+		return nil, refuse(KindMissingGeometry, 0, "the data set is nil")
+	}
+	slices, err := slicesOf(ds, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Plane, len(slices))
+	for i := range slices {
+		out[i] = slices[i].plane()
+	}
+	return out, nil
+}
+
+// plane is the slice's geometry as a Plane.
+func (s *slice) plane() Plane {
+	return Plane{Position: s.position, Orientation: s.orientation, PixelSpacing: s.pixelSpacing, Rows: s.rows, Columns: s.columns, SliceThickness: s.thickness}
 }
 
 // slice is the geometry of one image, as read.

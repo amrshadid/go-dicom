@@ -881,6 +881,9 @@ func (s *streamWriter) put(p []byte) error {
 // byte order, and padding.
 func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool) error {
 	stream := elem.Stream
+	if stream.Encapsulated {
+		return dfw.writeStreamedItems(elem, forceExplicitVR)
+	}
 	if stream.WriteValue == nil || stream.Length < 0 || stream.Length >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: %s cannot be written as one value", elem.Tag.String(), stream)
 	}
@@ -933,6 +936,44 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 		dfw.position++
 	}
 	return nil
+}
+
+// writeStreamedItems writes encapsulated Pixel Data coded as it is
+// written (dataelem.StreamedValue.Encapsulated): undefined length, the
+// items as WriteValue makes them, and the Sequence Delimitation Item, as
+// copyValue writes encapsulated Pixel Data left in the file. The items are
+// little endian whatever the target, as encapsulated Pixel Data is (PS3.5
+// A.4). Measuring a group, the items are made and counted, since nothing
+// else says how long they are.
+func (dfw *DCMFileWriter) writeStreamedItems(elem *DataElement, forceExplicitVR bool) error {
+	stream := elem.Stream
+	if stream.WriteValue == nil {
+		return fmt.Errorf("element %s: %s has nothing to make it", elem.Tag.String(), stream)
+	}
+	if elem.Tag != pixelDataTag || !dfw.encapsulated {
+		return fmt.Errorf("element %s: %s, and the target transfer syntax does not encapsulate Pixel Data",
+			elem.Tag.String(), stream)
+	}
+	if err := dfw.writeHeader(elem.Tag, elementVR(elem), undefinedLength, dfw.explicitVR || forceExplicitVR); err != nil {
+		return err
+	}
+	if dfw.measuring {
+		counter := &streamSink{w: io.Discard}
+		if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, counter); err != nil {
+			return fmt.Errorf("element %s: making its value: %w", elem.Tag.String(), err)
+		}
+		dfw.skipped += counter.n
+		dfw.position += counter.n
+	} else {
+		out := &streamWriter{dfw: dfw}
+		if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, out); err != nil {
+			if out.err != nil {
+				return out.err
+			}
+			return fmt.Errorf("element %s: making its value: %w", elem.Tag.String(), err)
+		}
+	}
+	return dfw.writeSequenceDelimiter()
 }
 
 // writeValueSource writes an element whose value is read from a

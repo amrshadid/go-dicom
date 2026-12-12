@@ -67,6 +67,11 @@ type Finding struct {
 	// "Defined Terms", "Value Multiplicity", "Items", "Usage C".
 	Rule    string `json:"rule"`
 	Message string `json:"message"`
+	// Code names the finding for a program to test, for the rules that
+	// have one: the video rules' "video-rows-mismatch",
+	// "video-frames-mismatch" and the others Video lists. Empty for the
+	// rest.
+	Code string `json:"code,omitempty"`
 }
 
 // Report is what Dataset found for one instance.

@@ -103,6 +103,9 @@ func (ds *Dataset) AppendToSequence(t tag.Tag, item interface{}) error {
 }
 
 // GetSequenceItem retrieves a specific item from a sequence by index.
+//
+// Deprecated: use [Dataset.GetSequenceDataset], which returns the item as a
+// *Dataset rather than an interface{}.
 func (ds *Dataset) GetSequenceItem(t tag.Tag, index int) (interface{}, error) {
 	seq, err := ds.GetSequence(t)
 	if err != nil {

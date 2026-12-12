@@ -3,6 +3,8 @@ package network
 import (
 	"context"
 	"net"
+
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
 // AssociationInfo holds association-level information that is made available
@@ -53,6 +55,14 @@ type assocCtxKey struct{}
 
 // ContextWithAssociationInfo returns a new context with the given AssociationInfo attached.
 func ContextWithAssociationInfo(ctx context.Context, info *AssociationInfo) context.Context {
+	if info != nil {
+		// The service models read the titles without knowing associations.
+		called, ok := cleanAETitle(info.CalledAE)
+		if !ok {
+			called = ""
+		}
+		ctx = servicecore.WithAssociation(ctx, info.CallingAE, called)
+	}
 	return context.WithValue(ctx, assocCtxKey{}, info)
 }
 

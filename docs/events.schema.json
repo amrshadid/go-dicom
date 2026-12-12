@@ -36,6 +36,7 @@
     },
     "dimse": { "$ref": "#/$defs/dimse" },
     "stored": { "$ref": "#/$defs/stored" },
+    "access": { "$ref": "#/$defs/access" },
     "description": { "type": "string" },
     "error": { "type": "string", "description": "The error that ended or failed what the line reports." },
     "schemaVersion": {
@@ -147,6 +148,36 @@
         "completed": { "type": "integer", "minimum": 0 },
         "failed": { "type": "integer", "minimum": 0 },
         "warning": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "access": {
+      "type": "object",
+      "description": "On an EVT_ACCESS_GRANTED or EVT_ACCESS_REFUSED line: what a server's access policy (-allow, -access) decided. The caller is told only the standard's result; reason is for the log.",
+      "required": ["stage", "granted"],
+      "properties": {
+        "stage": {
+          "enum": ["association", "context", "request", "move-destination"],
+          "description": "association: the caller admitted, or refused with an A-ASSOCIATE-RJ (PS3.8 Table 9-21). context: a proposed presentation context rejected (PS3.8 9.3.3.2). request: a request refused before its handler (PS3.7 C.5.25, C.5.23). move-destination: a C-MOVE destination the caller may not send to (A801, PS3.4 Table C.4-2)."
+        },
+        "granted": { "type": "boolean", "description": "true on EVT_ACCESS_GRANTED." },
+        "reason": { "type": "string", "description": "Why, in words." },
+        "rules": { "type": "array", "items": { "type": "string" }, "description": "The rules the caller matched, by description or as rule N." },
+        "rejection": {
+          "type": "object",
+          "description": "The A-ASSOCIATE-RJ sent, at the association stage.",
+          "required": ["result", "source", "reason"],
+          "properties": {
+            "result": { "type": "integer" },
+            "source": { "type": "integer" },
+            "reason": { "type": "integer" }
+          }
+        },
+        "abstractSyntax": { "type": "string", "description": "The SOP class of a refused context or request." },
+        "commandField": { "type": "integer", "description": "The command field of a refused request or C-MOVE." },
+        "status": { "type": "integer", "description": "The status it was answered with." },
+        "moveDestination": { "type": "string", "description": "The destination of a refused C-MOVE." },
+        "certificateSubject": { "type": "string", "description": "The subject of the client certificate the TLS handshake verified." },
+        "identitySubject": { "type": "string", "description": "The user the server verified from the User Identity negotiation." }
       }
     },
     "stored": {

@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -36,13 +37,12 @@ var mediaDefault = map[string]string{
 // lossySyntaxes are the syntaxes that may lose detail. A frame stored in one
 // is not encoded into another compressed syntax: the copy would carry a loss
 // its syntax does not say, or add a second one. They are the lossy syntaxes
-// of the library's table of coders, and the ones it reads but does not
-// write: JPEG XL, which may be lossy (.112) or recompress a lossy JPEG
-// (.111).
+// of the library's table of coders, and the one it reads but does not
+// write: JPEG XL JPEG Recompression (.111), which recompresses a lossy
+// JPEG.
 var lossySyntaxes = func() map[string]bool {
 	lossy := map[string]bool{
 		compress.JPEGXLJPEGRecompression: true,
-		compress.JPEGXL:                  true,
 	}
 	for _, e := range dataset.PixelEncoders() {
 		if e.Lossy {
@@ -64,13 +64,20 @@ type FrameEncoding struct {
 	// JPEG2000Rate is the rate a frame encoded as lossy JPEG 2000 is to
 	// meet.
 	JPEG2000Rate compress.JPEG2000Rate
+	// JPEGXLDistance is the distance, 0 to jpegxl.MaxDistance, of a frame
+	// encoded as JPEG XL (1.2.840.10008.1.2.4.112); see
+	// dataset.Dataset.CompressJPEGXLInPlace. Below 0.5 nothing is lost.
+	JPEGXLDistance float64
 }
 
 // DefaultFrameEncoding is what a server loses when it is not told: JPEG at
 // quality 90, the quality a rendered JPEG has here when the request gives
-// none; JPEG-LS within 2 of each sample, dcmtk's dcmcjpls default; and JPEG
-// 2000 at a ratio of 10 to 1.
-var DefaultFrameEncoding = FrameEncoding{JPEGQuality: 90, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10}}
+// none; JPEG-LS within 2 of each sample, dcmtk's dcmcjpls default; JPEG
+// 2000 at a ratio of 10 to 1; and JPEG XL (1.2.840.10008.1.2.4.112) at
+// distance 1, a quantization step of 3 at 8 bits: a gray sample within 1
+// of its value, a color one within 6.
+var DefaultFrameEncoding = FrameEncoding{JPEGQuality: 90, JPEGLSNear: 2, JPEG2000Rate: compress.JPEG2000Rate{Ratio: 10},
+	JPEGXLDistance: 1}
 
 // WithFrameEncoding sets how much a frame encoded on request into a lossy
 // syntax may lose, in place of DefaultFrameEncoding.
@@ -89,7 +96,8 @@ func frameEncoder(syntax string) (dataset.PixelEncoder, bool) {
 
 // encoderParams are what a lossy coder is asked with: the server's encoding.
 func (e FrameEncoding) encoderParams() dataset.EncoderParams {
-	return dataset.EncoderParams{JPEGQuality: e.JPEGQuality, JPEGLSNear: e.JPEGLSNear, JPEG2000Rate: e.JPEG2000Rate}
+	return dataset.EncoderParams{JPEGQuality: e.JPEGQuality, JPEGLSNear: e.JPEGLSNear, JPEG2000Rate: e.JPEG2000Rate,
+		JPEGXLDistance: e.JPEGXLDistance}
 }
 
 // tagLossyImageCompression is Lossy Image Compression (0028,2110), "01"
@@ -132,20 +140,23 @@ func encodeTarget(want frameWant, stored string, lossy bool) (string, error) {
 // encode returns frame n, counted from 1, encoded into syntax: the frame
 // alone in a data set, decoded first when it is held compressed, given to
 // the syntax's coder, and its one fragment taken out.
-func (f *frameSource) encode(n int, syntax string, encoding FrameEncoding) ([]byte, error) {
+func (f *frameSource) encode(ctx context.Context, n int, syntax string, encoding FrameEncoding) ([]byte, error) {
 	ds, err := f.alone(n)
 	if err != nil {
 		return nil, err
 	}
 	if compress.IsEncapsulated(ds.TransferSyntaxUID()) {
-		if err := ds.DecompressInPlace(); err != nil {
+		if err := ds.DecompressInPlaceContext(ctx); err != nil {
 			return nil, err
 		}
 	}
 	// encodeTarget has found the coder; one that is not there refuses through
 	// EncodeInPlace rather than being called.
 	encoder, _ := frameEncoder(syntax)
-	if err := encoder.EncodeInPlace(ds, encoding.encoderParams()); err != nil {
+	if err := encoder.EncodeInPlaceContext(ctx, ds, encoding.encoderParams()); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, refuse(http.StatusNotAcceptable, "frame %d cannot be encoded as %s: %v", n, syntax, err)
 	}
 	return ds.GetEncapsulatedFrame(0)

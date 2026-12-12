@@ -257,7 +257,7 @@ func TestWADOURIRendered(t *testing.T) {
 	if picture, err := gif.Decode(strings.NewReader(body)); err != nil || picture.Bounds() != goimage.Rect(0, 0, 32, 16) {
 		t.Errorf("gif: %v", err)
 	}
-	if warning := response.Header.Get("Warning"); !strings.HasSuffix(warning, ": The following annotation values are not supported: patient,technique") ||
+	if warning := response.Header.Get("Warning"); !strings.Contains(warning, "less than 64 pixels") ||
 		!strings.HasPrefix(warning, "299 ") {
 		t.Errorf("Warning %q", warning)
 	}

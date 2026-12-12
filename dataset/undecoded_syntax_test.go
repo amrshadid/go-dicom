@@ -16,15 +16,17 @@ import (
 // image needs 8192") that named neither the syntax nor the reason.
 // High-Throughput JPEG 2000, JPEG XL and JPEG 2000 Part 2 were refused the
 // same way until they had decoders; see htj2k_test.go, jpegxl_test.go
-// (whose frames in the HLG transfer function are still refused) and
-// compress_jpeg2000_part2_test.go. The video syntaxes are what is left.
+// (whose frames of floating point samples are still refused) and
+// compress_jpeg2000_part2_test.go, and MPEG-2 video until it had one
+// (videodecode_test.go), HEVC video, whose every frame decodes
+// (TestDecodeVideoHEVCInterFrames), and H.264 video, whose inter frames
+// are refused by frame (TestDecodeVideoInterFrames). None is left; a coding
+// a video decoder here refuses from its headers is tested in
+// TestDecodeVideoNotDecodedCoding.
 
 // undecodedSyntaxes are the transfer syntaxes with encapsulated pixel data and
 // no decoder here, by the name the refusal has to give.
-var undecodedSyntaxes = map[string]string{
-	"1.2.840.10008.1.2.4.100": "MPEG2 Main Profile / Main Level",
-	"1.2.840.10008.1.2.4.102": "MPEG-4 AVC/H.264 High Profile / Level 4.1",
-}
+var undecodedSyntaxes = map[string]string{}
 
 // encapsulatedImage is a one-row 8-bit image of four pixels whose Pixel Data
 // is encapsulated: an empty Basic Offset Table and one fragment of bytes that
@@ -45,6 +47,9 @@ func encapsulatedImage(syntax string) *dataset.Dataset {
 // decompressing and redacting each refuse an image in such a syntax with the
 // syntax's name and UID, and the data set is left as it was.
 func TestUndecodedSyntaxIsRefusedByName(t *testing.T) {
+	if len(undecodedSyntaxes) == 0 {
+		t.Skip("no transfer syntax is carried undecoded; see TestDecodeVideoNotDecodedCoding")
+	}
 	for syntax, name := range undecodedSyntaxes {
 		for job, run := range map[string]func(*dataset.Dataset) error{
 			"RenderFrame": func(ds *dataset.Dataset) error { _, err := ds.RenderFrame(0, nil); return err },

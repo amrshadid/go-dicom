@@ -11,7 +11,7 @@ authentication.
 | Encryption | `SCUConfig.TLS`, `SCPConfig.TLS`, `SCPConfig.OutboundTLS` | your `*http.Client` (`WithHTTPClient`) and `http.Server.ServeTLS` |
 | Server proves who it is | its certificate, checked against `CAFile` or the system roots | the same, by the HTTP client |
 | Client proves who it is | a client certificate (`CAFile` on the server) and `Admit` | a token or Basic credentials, checked by your handler |
-| Who may connect | `SCPConfig.Admit`, or `-allow` on the commands | the handler you wrap the server in |
+| Who may connect, and to what | `SCPConfig.Access` (see [Access control](access-control.md)) or `SCPConfig.Admit`; `-allow` and `-access` on the commands | the handler you wrap the server in |
 
 ```mermaid
 sequenceDiagram

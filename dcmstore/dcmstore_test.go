@@ -56,6 +56,7 @@ func openWithCorpus(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, i := range corpus {
 		if _, err := store.Store(context.Background(), i.dataset()); err != nil {
 			t.Fatalf("Store(%s): %v", i.sopInstanceUID, err)
@@ -117,6 +118,7 @@ func TestStoreRefusesADataSetWithoutTheRequiredUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	cases := map[string]*dataset.Dataset{
 		"no SOP Class UID":    instance{sopInstanceUID: "1.2.3"}.dataset(),
@@ -140,6 +142,7 @@ func TestStoreRefusesUIDsThatWouldEscapeTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	for _, hostile := range []string{
 		"../../etc/cron.d/pwn",
@@ -395,6 +398,7 @@ func TestTheIndexIsRebuiltFromTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, i := range corpus {
 		if _, err := store.Store(context.Background(), i.dataset()); err != nil {
 			t.Fatalf("Store: %v", err)
@@ -406,10 +410,12 @@ func TestTheIndexIsRebuiltFromTheFiles(t *testing.T) {
 		t.Fatalf("removing the index: %v", err)
 	}
 
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatalf("reopening after losing the index: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	if got := reopened.Count(); got != len(corpus) {
 		t.Errorf("the rebuilt index holds %d instances, want %d", got, len(corpus))
 	}
@@ -433,6 +439,7 @@ func TestRebuildSkipsUnreadableFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, i := range corpus {
 		if _, err := store.Store(context.Background(), i.dataset()); err != nil {
 			t.Fatalf("Store: %v", err)
@@ -450,10 +457,12 @@ func TestRebuildSkipsUnreadableFiles(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(dir, "index.json"))
 
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatalf("reopening with a corrupt file present: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 
 	// The three readable instances survive.
 	if got := reopened.Count(); got != len(corpus)-1 {
@@ -495,6 +504,7 @@ func TestStoringTheSameInstanceTwiceReplacesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
 
 	first := instance{patientID: "P1", patientName: "SMITH^JOHN", studyUID: "1.2.1",
@@ -529,6 +539,7 @@ func TestConcurrentStoreAndQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
 
 	// An SCP handles each association in its own goroutine, so a store behind one
@@ -606,4 +617,41 @@ func TestModalitiesInStudyIsMatched(t *testing.T) {
 			t.Errorf("ModalitiesInStudy=%q matched studies %v, want %v", tc.value, got, tc.want)
 		}
 	}
+}
+
+// QueryOptions.Limit bounds the responses a query builds: the first Limit
+// in the store's order, the same as the head of the unbounded answer, and
+// no more held in memory than that. Zero is no bound.
+func TestAQueryCanBeBounded(t *testing.T) {
+	store := openWithCorpus(t)
+	ctx := context.Background()
+	identifier := query("IMAGE", map[tag.Tag]string{tag.New(0x0008, 0x0018): ""})
+	all, err := store.QueryWith(ctx, identifier, dcmstore.QueryOptions{})
+	if err != nil || len(all) != 4 {
+		t.Fatalf("unbounded: %d responses, %v", len(all), err)
+	}
+	for _, limit := range []int{1, 3, 4, 10} {
+		got, err := store.QueryWith(ctx, identifier, dcmstore.QueryOptions{Limit: limit})
+		if err != nil {
+			t.Fatalf("Limit %d: %v", limit, err)
+		}
+		want := min(limit, len(all))
+		if len(got) != want {
+			t.Fatalf("Limit %d: %d responses, want %d", limit, len(got), want)
+		}
+		for i := range got {
+			if a, b := valueAt(got[i], tag.New(0x0008, 0x0018)), valueAt(all[i], tag.New(0x0008, 0x0018)); a != b {
+				t.Errorf("Limit %d: response %d is %s, the unbounded answer's is %s", limit, i, a, b)
+			}
+		}
+	}
+}
+
+// valueAt is the value of t in ds as text, or "".
+func valueAt(ds *dataset.Dataset, t tag.Tag) string {
+	elem, ok := ds.Get(t)
+	if !ok {
+		return ""
+	}
+	return valueOf(elem)
 }

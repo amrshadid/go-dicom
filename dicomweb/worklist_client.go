@@ -19,7 +19,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/websocket"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // The user agent of the Worklist Service, UPS-RS (PS3.18 11).
@@ -188,7 +188,7 @@ func (c *Client) UpdateWorkitem(ctx context.Context, uid, transactionUID string,
 // with no payload as 11.7.3.3 says, or with a Status Report as Table
 // 11.7.3-1 says; either is accepted.
 func (c *Client) ChangeWorkitemState(ctx context.Context, uid, requester, transactionUID string,
-	state network.UPSState) (*WorkitemResult, error) {
+	state service.UPSState) (*WorkitemResult, error) {
 	if !validUID(uid) {
 		return nil, fmt.Errorf("dicomweb: %q is not a UID", uid)
 	}
@@ -232,8 +232,8 @@ type WorkitemSubscription struct {
 }
 
 // SubscribeToWorkitems subscribes aet to the events of a Workitem, of the
-// Worklist (network.UPSGlobalSubscriptionInstanceUID) or of the Filtered
-// Worklist (network.UPSFilteredGlobalSubscriptionInstanceUID) (PS3.18
+// Worklist (service.UPSGlobalSubscriptionInstanceUID) or of the Filtered
+// Worklist (service.UPSFilteredGlobalSubscriptionInstanceUID) (PS3.18
 // 11.10). The events come over the notification connection
 // OpenEventChannel opens; the result's ContentLocation is its URL.
 func (c *Client) SubscribeToWorkitems(ctx context.Context, uid, aet string, sub WorkitemSubscription) (*WorkitemResult, error) {
@@ -337,7 +337,7 @@ var ErrEventChannelClosed = errors.New("dicomweb: the notification connection is
 // Type ID and attributes, the command attributes taken out. It answers the
 // server's pings while it waits, and returns ctx's error when ctx ends, the
 // connection still open.
-func (e *EventChannel) Next(ctx context.Context) (*network.UPSEvent, error) {
+func (e *EventChannel) Next(ctx context.Context) (*service.UPSEvent, error) {
 	for {
 		kind, message, err := e.conn.Read(ctx)
 		if err != nil {
@@ -363,13 +363,13 @@ func (e *EventChannel) Next(ctx context.Context) (*network.UPSEvent, error) {
 // carries it (PS3.18 8.10.5, 11.13): a DICOM JSON data set with Affected
 // SOP Instance UID (0000,1000) and Event Type ID (0000,1002) beside the
 // event's attributes.
-func ParseUPSEvent(message []byte) (*network.UPSEvent, error) {
+func ParseUPSEvent(message []byte) (*service.UPSEvent, error) {
 	sets, err := metadataJSON(message)
 	if err != nil || len(sets) != 1 {
 		return nil, fmt.Errorf("dicomweb: the event is not one DICOM JSON data set: %v", err)
 	}
 	ds := sets[0]
-	event := &network.UPSEvent{
+	event := &service.UPSEvent{
 		SOPInstanceUID: uidText(ds, tagAffectedSOPInstanceUID),
 		EventTypeID:    number(ds, tagEventTypeID),
 	}

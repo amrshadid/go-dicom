@@ -27,7 +27,15 @@ import (
 // annotation model whichever way the file says it.
 
 // The concept names of TID 3750 that no context group lists, so codes has
-// them not (PS3.16 Annex D).
+// them not. They are standard codes, not local ones: TID 3750 rows 9 and 10
+// fix them as EV (130872, DCM, "Waveform Annotation Group") and EV (130873,
+// DCM, "Waveform Annotation Group Number"), and PS3.16 Annex D defines them.
+// A concept a template fixes by EV is in no context group by design.
+//
+// Likewise the classification (130866, DCM, "ECG Annotation"), which TID
+// 3750 row 18 offers as $AnnotationClassification, is not in CID 3047 in
+// PS3.16 2026d, which lists the other six. The reader checks a
+// classification against no context group, so it reads that one too.
 var (
 	codeAnnotationGroup       = Code{Value: "130872", SchemeDesignator: "DCM", Meaning: "Waveform Annotation Group"}
 	codeAnnotationGroupNumber = Code{Value: "130873", SchemeDesignator: "DCM", Meaning: "Waveform Annotation Group Number"}

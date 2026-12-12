@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,13 +87,12 @@ func describe(ds *dataset.Dataset, indent string, out *[]string) {
 
 // TestNetworkDecoderAgainstTheFileReader decodes one Explicit VR Little
 // Endian data set with network.DecodeDataset and with the file reader, and
-// lists where they part. It answers what a storage SCP keeping an instance
-// as received (WriteOptions.Preserve) would lose by building its data set
-// with the network decoder: the decoder keeps every element and every VR
-// sent, text as sent, but not the length form of sequences and items, nor
-// that a sequence came as UN, and its data set records no source encoding,
-// so a preserve write of it is a normalized one. The differences are
-// asserted, so that a change to either parser shows here.
+// holds them to the same result. The network decoder had a parser of its
+// own, which kept text as sent, a sequence's length form and UN nowhere, and
+// recorded no source encoding, so a storage SCP keeping an instance as
+// received (WriteOptions.Preserve) wrote a normalized one. It is the file
+// reader's parser now: the same elements, VRs, decoded text and length
+// forms, and a source encoding a preserve write keeps.
 func TestNetworkDecoderAgainstTheFileReader(t *testing.T) {
 	body := bytes.Join([][]byte{
 		explicitLE(0x0008, 0x0005, "CS", []byte("ISO_IR 100"), false),
@@ -127,53 +126,25 @@ func TestNetworkDecoderAgainstTheFileReader(t *testing.T) {
 	t.Logf("network decoder:\n%s", strings.Join(received, "\n"))
 	t.Logf("file reader:\n%s", strings.Join(file, "\n"))
 
-	if _, ok := fromNetwork.SourceEncoding(); ok {
-		t.Error("the network decoder records a source encoding now; preserve mode can keep what it read")
+	if _, ok := fromNetwork.SourceEncoding(); !ok {
+		t.Error("the network decoder records no source encoding; preserve mode cannot keep what it read")
 	}
 	if _, ok := fromFile.SourceEncoding(); !ok {
 		t.Error("the file reader records no source encoding")
 	}
-	// The same elements, in the same order, at every level.
-	tags := func(lines []string) []string {
-		var out []string
-		for _, l := range lines {
-			out = append(out, strings.Fields(l)[0])
-		}
-		return out
+	if a, b := strings.Join(received, "\n"), strings.Join(file, "\n"); a != b {
+		t.Errorf("the two read the data set differently:\nnetwork decoder:\n%s\nfile reader:\n%s", a, b)
 	}
-	if a, b := tags(received), tags(file); strings.Join(a, " ") != strings.Join(b, " ") {
-		t.Errorf("the two read different elements:\n network %v\n file    %v", a, b)
-	}
-
-	want := map[string][2]string{
-		// The network decoder keeps what was sent; the file reader decodes
-		// text to UTF-8 and reads a known UN as the dictionary's VR.
-		"(0008,0005)": {`CS "ISO_IR 100"`, `CS "ISO_IR 192" written CS undefined=false`},
-		"(0008,1030)": {`UN "CHEST "`, `LO "CHEST " written UN undefined=false`},
-		"(0010,0010)": {`PN "M\xfcller^J\xf6rg "`, `PN "Müller^Jörg " written PN undefined=false`},
-		// Sequences: the network decoder keeps neither the length form nor UN.
-		"(0008,2218)": {`SQ`, `SQ written SQ undefined=true`},
-		"(0009,1010)": {`SQ`, `SQ written UN undefined=true`},
-	}
-	got := map[string][2]string{}
-	for i, lines := range [][]string{received, file} {
-		for _, l := range lines {
-			fields := strings.SplitN(strings.TrimSpace(l), " ", 2)
-			if _, asked := want[fields[0]]; asked && !strings.HasPrefix(l, " ") {
-				v := got[fields[0]]
-				v[i] = fields[1]
-				got[fields[0]] = v
-			}
-		}
-	}
-	keys := make([]string, 0, len(want))
-	for k := range want {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if got[k] != want[k] {
-			t.Errorf("%s: network %q, file %q; want %q, %q", k, got[k][0], got[k][1], want[k][0], want[k][1])
+	// What the old network parser lost, each read as the file reader reads it.
+	for _, want := range []string{
+		`(0008,0005) CS "ISO_IR 192" written CS undefined=false`,
+		`(0008,1030) LO "CHEST " written UN undefined=false`,
+		`(0010,0010) PN "Müller^Jörg " written PN undefined=false`,
+		`(0008,2218) SQ written SQ undefined=true`,
+		`(0009,1010) SQ written UN undefined=true`,
+	} {
+		if !slices.Contains(received, want) {
+			t.Errorf("the network decoder did not read %s", want)
 		}
 	}
 }

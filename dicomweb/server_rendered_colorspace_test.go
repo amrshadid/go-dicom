@@ -97,12 +97,12 @@ func samePixels(a, b raster.Image) bool {
 	return true
 }
 
-// TestRenderedRefusesAProfileItCannotApply: an instance whose profile is
-// built from lookup tables, which takes a color management engine, asked
-// for in a color space is refused with 400 saying why; iccprofile=yes
-// still embeds that profile as it is.
+// TestRenderedRefusesAProfileItCannotApply: an instance whose profile is a
+// device link, which is not a profile of an image (PS3.3 C.11.15), asked for
+// in a color space is refused with 400 saying why; iccprofile=yes still
+// embeds that profile as it is.
 func TestRenderedRefusesAProfileItCannotApply(t *testing.T) {
-	lut := bytes.Replace(icctest.Profile("RGB ", "tables"), []byte("rXYZ"), []byte("A2B0"), 1)
+	lut := icctest.WithClass(icctest.Profile("RGB ", "tables"), "link")
 	ds := multiFrame(t, "1.2.3.33", 1, 8, 8)
 	withProfile(t, ds, lut, true)
 	file, err := encodeFile(ds)
@@ -113,8 +113,8 @@ func TestRenderedRefusesAProfileItCannotApply(t *testing.T) {
 	backend.hold("1.2.3.33", file)
 	frame := heldInstances + "1.2.3.33/frames/1/rendered"
 	response, body := get(t, backend, frame+"?iccprofile=srgb", "Accept", mediaPNG)
-	if response.StatusCode != http.StatusBadRequest || !strings.Contains(body, "lookup tables") {
-		t.Errorf("a profile of lookup tables into sRGB: status %d: %s", response.StatusCode, body)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(body, "profile class") {
+		t.Errorf("a device link profile into sRGB: status %d: %s", response.StatusCode, body)
 	}
 	response, body = get(t, backend, frame+"?iccprofile=yes", "Accept", mediaPNG)
 	if got, _ := icctest.Embedded([]byte(body)); response.StatusCode != http.StatusOK || !bytes.Equal(got, lut) {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // The user agent of the Storage Commitment (PS3.18 13), Modality Scheduled
@@ -29,18 +29,18 @@ type CommitmentResult struct {
 	// Result is the decision, for a 200: each instance asked for, committed
 	// or failed with its Failure Reason, whichever form the server named it
 	// in. Its TransactionUID is the one asked about.
-	Result *network.StorageCommitmentResult
+	Result *service.StorageCommitmentResult
 }
 
 // RequestStorageCommitment asks the server to commit to keeping instances
 // (PS3.18 13.4), under transactionUID, which must be new. A 202 is checked
 // later with CheckStorageCommitment.
 func (c *Client) RequestStorageCommitment(ctx context.Context, transactionUID string,
-	instances []network.SOPInstanceReference) (*CommitmentResult, error) {
+	instances []service.SOPInstanceReference) (*CommitmentResult, error) {
 	if !validUID(transactionUID) {
 		return nil, fmt.Errorf("dicomweb: %q is not a UID", transactionUID)
 	}
-	request, err := network.BuildStorageCommitmentRequest(&network.StorageCommitmentRequest{
+	request, err := service.BuildStorageCommitmentRequest(&service.StorageCommitmentRequest{
 		TransactionUID: transactionUID, Instances: instances})
 	if err != nil {
 		return nil, fmt.Errorf("dicomweb: %w", err)
@@ -93,19 +93,19 @@ func (c *Client) commitmentResult(response *http.Response, transactionUID string
 // Table J.2-1): the Referenced and Failed SOP Sequences, as an
 // N-EVENT-REPORT's are read, and the Referenced and Failed Study Sequences,
 // flattened.
-func ParseCommitmentResult(ds *dataset.Dataset) (*network.StorageCommitmentResult, error) {
-	result, err := network.ParseStorageCommitmentResult(ds)
+func ParseCommitmentResult(ds *dataset.Dataset) (*service.StorageCommitmentResult, error) {
+	result, err := service.ParseStorageCommitmentResult(ds)
 	if err != nil {
 		return nil, fmt.Errorf("dicomweb: %w", err)
 	}
 	for _, study := range items(ds, tagReferencedStudySequence) {
-		eachStudyInstance(study, func(ref network.SOPInstanceReference, _ *dataset.Dataset) {
+		eachStudyInstance(study, func(ref service.SOPInstanceReference, _ *dataset.Dataset) {
 			result.Successful = append(result.Successful, ref)
 		})
 	}
 	for _, study := range items(ds, tagFailedStudySequence) {
-		eachStudyInstance(study, func(ref network.SOPInstanceReference, item *dataset.Dataset) {
-			result.Failed = append(result.Failed, network.StorageCommitmentFailure{
+		eachStudyInstance(study, func(ref service.SOPInstanceReference, item *dataset.Dataset) {
+			result.Failed = append(result.Failed, service.StorageCommitmentFailure{
 				SOPInstanceReference: ref, Reason: number(item, tagFailureReason)})
 		})
 	}
@@ -114,12 +114,12 @@ func ParseCommitmentResult(ds *dataset.Dataset) (*network.StorageCommitmentResul
 
 // eachStudyInstance calls f with each instance of a study item: series, SOP
 // class, instance (Table J.2-1).
-func eachStudyInstance(study *dataset.Dataset, f func(network.SOPInstanceReference, *dataset.Dataset)) {
+func eachStudyInstance(study *dataset.Dataset, f func(service.SOPInstanceReference, *dataset.Dataset)) {
 	for _, series := range items(study, tagReferencedSeriesSequence) {
 		for _, class := range items(series, tagReferencedInstancesByClass) {
 			classUID := text(class, tagRefSOPClass)
 			for _, instance := range items(class, tagReferencedInstanceSequence) {
-				f(network.SOPInstanceReference{SOPClassUID: classUID, SOPInstanceUID: text(instance, tagRefSOPInstance)}, instance)
+				f(service.SOPInstanceReference{SOPClassUID: classUID, SOPInstanceUID: text(instance, tagRefSOPInstance)}, instance)
 			}
 		}
 	}
@@ -147,7 +147,7 @@ func BuildStudyCommitmentRequest(instances []StudyInstanceReference) (*dataset.D
 
 // StudyInstanceReference names an instance with its study and series.
 type StudyInstanceReference struct {
-	network.SOPInstanceReference
+	service.SOPInstanceReference
 	StudyInstanceUID, SeriesInstanceUID string
 }
 

@@ -127,7 +127,7 @@ func dataSetForm(r *http.Request, what string) (string, *requestError) {
 }
 
 // writeDataSetForm answers with one data set in form, with status 200.
-func (s *Server) writeDataSetForm(w http.ResponseWriter, form string, ds *dataset.Dataset) {
+func (s *Server) writeDataSetForm(w http.ResponseWriter, r *http.Request, form string, ds *dataset.Dataset) {
 	var media string
 	var document []byte
 	var err error
@@ -143,7 +143,7 @@ func (s *Server) writeDataSetForm(w http.ResponseWriter, form string, ds *datase
 		}
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if form == formMultipartJSON || form == formMultipartXML {
@@ -157,7 +157,7 @@ func (s *Server) writeDataSetForm(w http.ResponseWriter, form string, ds *datase
 			err = parts.Close()
 		}
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		media = `multipart/related; type="` + media + `"; boundary=` + parts.Boundary()

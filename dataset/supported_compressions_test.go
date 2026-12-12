@@ -41,7 +41,7 @@ func TestSupportedCompressionsListEveryCoder(t *testing.T) {
 			t.Errorf("IsCompressionSupported(%s) is false", native)
 		}
 	}
-	for _, not := range []string{"1.2.840.10008.1.2.4.100", "1.2.840.10008.1.2.4.112", "1.2.3.4", ""} {
+	for _, not := range []string{"1.2.840.10008.1.2.4.100", "1.2.840.10008.1.2.4.111", "1.2.3.4", ""} {
 		if dataset.IsCompressionSupported(not) {
 			t.Errorf("IsCompressionSupported(%q) is true; nothing writes it", not)
 		}

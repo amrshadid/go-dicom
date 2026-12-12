@@ -8,8 +8,12 @@ the records of an existing one.
 Use `dicomdir` to prepare a directory for media (a CD, DVD or USB stick a
 viewer reads with PS3.10 media rules), or to see what a DICOMDIR you were
 given holds. It writes one record for each patient, study, series and
-instance, and for an instance that is not an image the record type of its
-SOP class (an SR document, for example).
+instance, and for an instance that is not an image the record type PS3.3
+F.5 gives its SOP class: SR DOCUMENT, PRESENTATION, WAVEFORM, RT DOSE,
+ENCAP DOC, RADIOTHERAPY and the rest under its series; HANGING PROTOCOL,
+PALETTE, the IMPLANT types and INVENTORY at the top, where Table F.4-1
+puts them; and PRIVATE, naming the class in Private Record UID, for a
+private SOP class.
 
 A DICOMDIR names files by File IDs, which PS3.10 8.5 limits to at most eight
 components of at most eight characters from `A-Z`, `0-9` and `_`, with no

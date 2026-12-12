@@ -81,6 +81,33 @@ make lint
 - Handle errors explicitly
 - Write table-driven tests where appropriate
 
+## API Compatibility
+
+The library's API is kept compatible within 1.x: nothing exported is removed
+or changed incompatibly, and what is superseded is marked `Deprecated:` with
+what to use instead. `scripts/lib/sh/api-diff.sh` compares a change with the
+last release.
+
+The promise covers the library, not the command. Package `cli` is the
+implementation of the `go-dicom` command line, imported only by `main`; its
+exported names are not part of the 1.x API and may change in any release. The
+command's flags and output are documented in `docs/cli/` and change only as
+the CHANGELOG says.
+
+### Context in names
+
+Two suffixes say two different things about a `context.Context` argument:
+
+- `XContext(ctx, ...)` stops when `ctx` is done and returns its error
+  (`compress.DeflateFrameContext`, the decoders' `DecompressFrameContext`).
+  It reads the settings `ctx` carries as well.
+- `XWithContext(ctx, ...)` reads settings from `ctx` (the logger of
+  `config.WithLogger`, `config.StrictReading`) and does not watch it for
+  cancellation. These names exist and stay; no new one is added, and
+  `TestNoNewWithContextNames` fails on one. A new function that takes
+  settings from a context is named after what it does, or `XContext` if it
+  also stops when the context is done.
+
 ## Commit Messages
 
 This project follows [Conventional Commits](https://www.conventionalcommits.org/):

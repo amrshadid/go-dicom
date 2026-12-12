@@ -143,6 +143,7 @@ PresentationContexts = Private
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = refusing.Close() })
 	server := acceptingArchive(t, ctx, refusing, false, nil)
 	host, port, _ := net.SplitHostPort(server.Addr())
 	if out, err := send(host, port); err == nil &&
@@ -158,6 +159,7 @@ PresentationContexts = Private
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	server = acceptingArchive(t, ctx, store, true, map[string]string{"DCMTK_SCP": fmt.Sprintf("127.0.0.1:%d", destPort)})
 	host, port, _ = net.SplitHostPort(server.Addr())
 	if out, err := send(host, port); err != nil {
@@ -205,6 +207,7 @@ func TestARetiredClassIsStoredByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	server := acceptingArchive(t, ctx, store, false, nil)
 	host, port, _ := net.SplitHostPort(server.Addr())
 	if out, err := exec.CommandContext(ctx, storescu, "-R", "-aec", "GO_ARCHIVE", host, port, fixture).CombinedOutput(); err != nil {
@@ -256,6 +259,7 @@ func TestAPrivateSyntaxStoredAndGotWithPynetdicom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	server := acceptingArchive(t, ctx, store, true, nil)
 
 	script := filepath.Join(dir, "private.py")

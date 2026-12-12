@@ -1,11 +1,13 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 	"math"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -42,7 +44,7 @@ const jpegBaselineSyntax = compress.JPEGBaseline
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
-	return ds.compressJPEGBaseline(quality, false, false)
+	return ds.compressJPEGBaseline(context.Background(), quality, false, false)
 }
 
 // CompressJPEGBaseline422InPlace is CompressJPEGBaselineInPlace with the
@@ -58,12 +60,12 @@ func (ds *Dataset) CompressJPEGBaselineInPlace(quality int) error {
 // other's signature cannot change; the coders' table reaches it through
 // EncoderParams.JPEGChroma422.
 func (ds *Dataset) CompressJPEGBaseline422InPlace(quality int) error {
-	return ds.compressJPEGBaseline(quality, true, false)
+	return ds.compressJPEGBaseline(context.Background(), quality, true, false)
 }
 
 // compressJPEGBaseline is both JPEG Baseline methods; subsample halves the
 // chroma of a color image, and allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGBaseline(ctx context.Context, quality int, subsample, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -81,7 +83,7 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source, err := ds.decodedForCompression(elem)
+	source, err := ds.decodedForCompressionContext(ctx, elem)
 	if err != nil {
 		return err
 	}
@@ -117,31 +119,41 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
-			frame = rgbToYBR(frame)
+			frame = pixelcodec.RGBToYBRFull(frame)
 		}
 		if subsample && info.SamplesPerPixel == 3 {
-			frames[f], err = compress.EncodeJPEGBaseline422(frame, info.Columns, info.Rows, quality)
+			frames[f], err = compress.EncodeJPEGBaseline422Context(ctx, frame, info.Columns, info.Rows, quality)
 		} else {
-			frames[f], err = compress.EncodeJPEGBaseline(frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
+			frames[f], err = compress.EncodeJPEGBaselineContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel, quality)
 		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
 		compressed += len(frames[f])
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpegBaselineSyntax)
@@ -163,36 +175,17 @@ func (ds *Dataset) compressJPEGBaseline(quality int, subsample, allowFurtherLoss
 	return nil
 }
 
-// rgbToYBR converts interleaved RGB samples to YBR_FULL by the equations of
-// PS3.3 C.7.6.3.1.2.
-func rgbToYBR(rgb []byte) []byte {
-	out := make([]byte, len(rgb))
-	for i := 0; i+2 < len(rgb); i += 3 {
-		r, g, b := float64(rgb[i]), float64(rgb[i+1]), float64(rgb[i+2])
-		out[i] = clamp8(0.299*r + 0.587*g + 0.114*b)
-		out[i+1] = clamp8(-0.168736*r - 0.331264*g + 0.5*b + 128)
-		out[i+2] = clamp8(0.5*r - 0.418688*g - 0.081312*b + 128)
-	}
-	return out
-}
-
-// encapsulateFrames builds an encapsulated Pixel Data value: the Basic
-// Offset Table and one fragment per frame (PS3.5 A.4). Each table entry is
-// where its frame's item starts, counted from the first fragment's item tag,
-// item headers included.
+// encapsulatedValue is the encapsulated Pixel Data value enc has written
+// (PS3.5 A.4), one fragment per frame. Each table entry is where its frame's
+// item starts, counted from the first fragment's item tag. A table entry is
+// 32 bits: where the frames run past that the table is left empty, which is
+// allowed, as a wrong entry is worse than a reader finding the frames itself.
 //
 // The sequence delimiter that closes the element is not part of the value:
 // the file writer and the network encoder each write it, and one here as
 // well made a file dcmtk refused for having two.
-func encapsulateFrames(frames [][]byte) ([]byte, error) {
-	// A table entry is 32 bits. Where the frames run past that the table is
-	// left empty, which is allowed: a wrong entry is worse than a reader
-	// finding the frames itself.
-	var size uint64
-	for _, frame := range frames {
-		size += 8 + uint64(len(frame)) + uint64(len(frame)%2)
-	}
-	return compress.EncapsulateFrames(frames, 1, size <= math.MaxUint32)
+func encapsulatedValue(enc *compress.FrameEncapsulator) ([]byte, error) {
+	return enc.Bytes(enc.Size() <= math.MaxUint32)
 }
 
 // lossyMethod is the Lossy Image Compression Method (0028,2114) of a lossy

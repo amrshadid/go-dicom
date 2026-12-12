@@ -37,7 +37,8 @@ git -C "$root" worktree add --detach "$old" "$tag" >/dev/null 2>&1
 # a field removed from one struct is not hidden by the same line in another.
 # Runs of spaces and tabs are folded to one space, so gofmt realigning the
 # fields of a struct is not reported as a change. A constant's value is
-# dropped: it may change (rules: an exported const may change value).
+# dropped: it may change (rules: an exported const may change value), and so
+# is a variable's starting value.
 declarations() {
   awk '
     # go doc -all prints the package overview first, as unindented prose;
@@ -52,6 +53,16 @@ declarations() {
       # A constant may change value between releases (a count, a version);
       # its name and type are the API.
       if (line ~ /^const /) sub(/ = .*/, "", line)
+      # The starting value of a variable is not the API either; its name and type
+      # are. "var X = T{...}" keeps T, "var X T = v" keeps T, and
+      # "var X = f(...)" keeps only the name.
+      if (line ~ /^var [A-Za-z_]/) {
+        if (match(line, / = [A-Za-z_][A-Za-z0-9_.]*\{/)) {
+          line = substr(line, 1, RSTART + RLENGTH - 1) "...}"
+        } else {
+          sub(/ = .*/, "", line)
+        }
+      }
       if (line !~ /^[})]/) print line
       next
     }

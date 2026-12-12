@@ -3,7 +3,6 @@ package dicomweb
 import (
 	"time"
 
-	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -68,23 +67,10 @@ var (
 // near-lossless at NEAR 0) holding a stream that says it is lossless
 // (stream, the syntax its first frame keeps) is not marked.
 func markLossy(ds *dataset.Dataset, syntax, stream string, changed *coercions) {
-	f, _ := uid.GetTransferSyntaxFacts(syntax)
-	if f.LossyMethod == "" {
-		return
-	}
-	if s, ok := uid.GetTransferSyntaxFacts(stream); ok && s.Lossless {
-		return
-	}
-	if text(ds, tagLossyCompression) == "01" {
-		return
-	}
 	before := snapshot(ds, tagLossyCompression)
-	ds.Remove(tagLossyCompression)
-	_ = ds.Add(dataelem.NewDataElement(tagLossyCompression, dataelem.CS, []byte("01")))
-	if !present(ds, tagLossyMethod) {
-		_ = ds.Add(dataelem.NewDataElement(tagLossyMethod, dataelem.CS, compress.PadToEven([]byte(f.LossyMethod))))
+	if ds.MarkLossyCompression(syntax, stream) {
+		changed.since(reasonCorrect, ds, before)
 	}
-	changed.since(reasonCorrect, ds, before)
 }
 
 // coercions are the attributes the server replaced or removed in an
@@ -147,9 +133,9 @@ func (c *coercions) record(ds *dataset.Dataset, now time.Time) error {
 		for _, elem := range []*dataelem.DataElement{
 			dataelem.NewDataElement(tagSourceOfPreviousValues, dataelem.LO, []byte{}),
 			dataelem.NewDataElement(tagAttributeModificationTime, dataelem.DT,
-				compress.PadToEven([]byte(now.UTC().Format("20060102150405.000000-0700")))),
-			dataelem.NewDataElement(tagModifyingSystem, dataelem.LO, compress.PadToEven([]byte(uid.ImplementationVersionName))),
-			dataelem.NewDataElement(tagReasonForModification, dataelem.CS, compress.PadToEven([]byte(reason))),
+				dataelem.PadToEven(dataelem.DT, []byte(now.UTC().Format("20060102150405.000000-0700")))),
+			dataelem.NewDataElement(tagModifyingSystem, dataelem.LO, dataelem.PadToEven(dataelem.LO, []byte(uid.ImplementationVersionName))),
+			dataelem.NewDataElement(tagReasonForModification, dataelem.CS, dataelem.PadToEven(dataelem.CS, []byte(reason))),
 			// "Only a single Item shall be included in this Sequence."
 			dataelem.NewDataElement(tagModifiedAttributesSequence, dataelem.SQ, sequence.NewFromItems(c.given[reason])),
 		} {

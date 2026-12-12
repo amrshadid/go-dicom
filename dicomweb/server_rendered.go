@@ -2,10 +2,12 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	raster "image"
-	"image/color"
+	imagedraw "image/draw"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -24,6 +26,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	shapes "github.com/amrshadid/go-dicom/internal/draw"
 	"github.com/amrshadid/go-dicom/internal/iccembed"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -82,6 +85,135 @@ type Render struct {
 	// colorSpace is iccprofile=srgb, adobergb, rommrgb or displayp3: the
 	// pixels converted into it and its profile embedded.
 	colorSpace dataset.RenderColorSpace
+	// scale is the range every frame of a floating point image without a
+	// window is drawn over, found for the first picture and kept for the
+	// rest (scaled says it has been looked for); guarded by mu.
+	scale  *[2]float64
+	scaled bool
+	// noOverlays leaves the instance's overlay planes out of the picture
+	// (SetOverlays); they are drawn by default.
+	noOverlays bool
+	// annotate is the annotation keywords asked for (PS3.18 8.3.5.1.1).
+	annotate dataset.Annotation
+}
+
+// Annotation is the text the request's annotation parameter asks to burn
+// in: patient, technique, both, or 0 for none.
+func (t *Render) Annotation() dataset.Annotation { return t.annotate }
+
+// annotateKeywords is the annotation keywords and what each draws.
+var annotateKeywords = map[string]dataset.Annotation{
+	"patient":   dataset.AnnotatePatient,
+	"technique": dataset.AnnotateTechnique,
+}
+
+// annotatePicture burns which into img, frame n, counted from 1, of the
+// instance whose attributes are attrs, after the picture is fitted, so the
+// text follows its size. opts is how it was drawn, nil when through a
+// presentation state. What could not be drawn is returned as warnings
+// (PS3.18 8.3.5.1.1 lets the server choose the annotation's look).
+func annotatePicture(img raster.Image, attrs *dataset.Dataset, n int, which dataset.Annotation,
+	opts *dataset.RenderOptions) (raster.Image, []string) {
+	if which == 0 {
+		return img, nil
+	}
+	canvas, ok := img.(imagedraw.Image)
+	if !ok {
+		copied := raster.NewNRGBA(raster.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
+		imagedraw.Draw(copied, copied.Rect, img, img.Bounds().Min, imagedraw.Src)
+		img, canvas = copied, copied
+	}
+	report := attrs.AnnotatePicture(canvas, n-1, which, opts)
+	var warnings []string
+	if report.TooSmall {
+		warnings = append(warnings, "annotation: the picture is less than 64 pixels on a side, so no annotation is drawn")
+	}
+	if report.Dropped > 0 {
+		warnings = append(warnings, fmt.Sprintf("annotation: %d lines do not fit the picture and are left out", report.Dropped))
+	}
+	if report.Missing > 0 {
+		warnings = append(warnings, fmt.Sprintf("annotation: %d characters have no glyph in this server's font and are drawn as boxes", report.Missing))
+	}
+	return img, warnings
+}
+
+// SetOverlays says whether the pictures Picture makes draw the instance's
+// overlay planes (PS3.3 C.9), which ParseRender leaves on: in white, each on
+// the frames it belongs to, embedded ones included, as Dataset.RenderFrame
+// draws them with RenderOptions.Overlays. An overlay whose data cannot be
+// read is left out rather than refusing the picture.
+func (t *Render) SetOverlays(on bool) { t.noOverlays = !on }
+
+// Overlays reports whether the pictures draw the instance's overlay planes.
+func (t *Render) Overlays() bool { return !t.noOverlays }
+
+// scaleFor is the range the frames of the image of attrs share when it is
+// floating point, found once for the request (floatScale).
+func (t *Render) scaleFor(ctx context.Context, attrs *dataset.Dataset, frames FrameReader) (*[2]float64, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.scaled {
+		return t.scale, nil
+	}
+	scale, err := floatScale(ctx, attrs, frames)
+	if err != nil {
+		return nil, err
+	}
+	t.scale, t.scaled = scale, true
+	return scale, nil
+}
+
+// floatScale is the range every frame of an image of Float or Double Float
+// Pixel Data is drawn over when it has no window (RenderOptions.Range),
+// nil for an image of integers, which is drawn over its stored range
+// instead. A frame alone has a range of its own, and each frame drawn over
+// its own would show one value as a different gray in each, so the range
+// is the whole image's (Dataset.ValueRange): the one its Real World Value
+// Mapping declares, found without reading a pixel, or else that of the
+// values of every frame, read once.
+func floatScale(ctx context.Context, attrs *dataset.Dataset, frames FrameReader) (*[2]float64, error) {
+	if attrs.FloatPixelBits() == 0 {
+		return nil, nil
+	}
+	low, high, err := attrs.ValueRange(ctx, datasetFrames(frames))
+	if err != nil || !(high > low) {
+		return nil, err
+	}
+	return &[2]float64{low, high}, nil
+}
+
+// datasetFrames is frames as a dataset.FrameReader, which reads part of a
+// native frame as well: frames itself when it is one, as
+// *filereader.FrameReader is, else a reader that cuts the part from the
+// frame read whole.
+func datasetFrames(frames FrameReader) dataset.FrameReader {
+	if f, ok := frames.(dataset.FrameReader); ok {
+		return f
+	}
+	return &wholeFrames{FrameReader: frames, held: -1}
+}
+
+// wholeFrames reads part of a frame from the frame read whole, which it
+// keeps until another is asked for.
+type wholeFrames struct {
+	FrameReader
+	held int
+	data []byte
+}
+
+func (w *wholeFrames) ReadFrameBytes(i int, offset int64, p []byte) error {
+	if w.held != i {
+		data, err := w.ReadFrame(i)
+		if err != nil {
+			return err
+		}
+		w.held, w.data = i, data
+	}
+	if offset < 0 || offset+int64(len(p)) > int64(len(w.data)) {
+		return fmt.Errorf("frame %d holds %d bytes; bytes %d to %d were asked for", i, len(w.data), offset, offset+int64(len(p)))
+	}
+	copy(p, w.data[offset:])
+	return nil
 }
 
 // warn adds a warning once.
@@ -224,13 +356,12 @@ func renderTargetOf(r *http.Request, thumbnail bool) (*Render, error) {
 	}
 	if values, ok := query["annotation"]; ok {
 		for _, keyword := range strings.Split(values[0], ",") {
-			if keyword != "patient" && keyword != "technique" {
+			which, known := annotateKeywords[keyword]
+			if !known {
 				return nil, refuse(http.StatusBadRequest, "annotation=%q; it is patient, technique or both", values[0])
 			}
+			target.annotate |= which
 		}
-		// Understood, and not drawn: the standard has the server say so
-		// and go on (PS3.18 8.3.5.1.1).
-		target.warnings = append(target.warnings, "annotation is not applied by this server")
 	}
 	if values, ok := query["iccprofile"]; ok {
 		// PS3.18 8.3.5.1.5. yes is the instance's own profile with the
@@ -329,33 +460,65 @@ func viewportOf(value string, thumbnail bool) (*viewport, *requestError) {
 // rendered answers a request for rendered images or a thumbnail.
 func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	thumbnail := target.render == "thumbnail"
+	if !thumbnail && target.instance != "" && acceptsVideo(r) {
+		// A video rendered is its stream (PS3.18 Table 8.7.4-1).
+		file, err := s.openInstance(r, target)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		served := s.serveVideo(w, r, file, true, true, false)
+		_ = file.Close()
+		if served {
+			return
+		}
+	}
 	want, err := renderTargetOf(r, thumbnail)
-	if err != nil {
-		s.fail(w, err)
+	var refusedMedia *requestError
+	if err != nil && target.instance == "" && !thumbnail &&
+		errors.As(err, &refusedMedia) && refusedMedia.status == http.StatusNotAcceptable {
+		// A study or a series may still have parts of other types, a
+		// document or text, that the request accepts.
+		s.renderedSet(w, r, target, nil)
 		return
 	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	want.SetOverlays(!s.noRenderedOverlays)
 	var numbers []int
 	var refused *requestError
 	if target.frames != "" {
 		if numbers, refused = frameList(target.frames); refused != nil {
-			s.fail(w, refused)
+			s.fail(w, r, refused)
 			return
 		}
 	}
 	if target.instance == "" && !thumbnail {
 		// A study or a series rendered is every frame of every instance in
-		// it, which this server does not compose.
-		s.fail(w, refuse(http.StatusNotImplemented,
-			"a study or a series is not rendered by this server; render its instances, or ask for its thumbnail"))
+		// it (PS3.18 10.4.1.1.3).
+		s.renderedSet(w, r, target, want)
 		return
 	}
 
 	file, source, err := s.representative(r, target)
 	if err != nil {
-		s.fail(w, err)
+		if target.instance != "" && errors.Is(err, errNoFrames) {
+			// An instance without Pixel Data may be a presentation state,
+			// whose rendered resource is the images it refers to with it
+			// applied (PS3.18 8.3.5.1), and whose thumbnail is the first
+			// of those pictures.
+			if state := s.isPresentationState(r, target); state != nil {
+				s.renderedState(w, r, target, want, state)
+				return
+			}
+		}
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
+	defer source.close()
 	var profile []byte
 	if want.iccProfile {
 		var err error
@@ -367,7 +530,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	if want.colorSpace != "" {
 		var err error
 		if profile, err = iccProfileOf(file); err != nil {
-			s.fail(w, refuse(http.StatusBadRequest,
+			s.fail(w, r, refuse(http.StatusBadRequest,
 				"iccprofile=%s asks for the picture converted from the instance's ICC profile, which cannot be read: %v",
 				want.colorSpace, err))
 			return
@@ -375,7 +538,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	}
 	for _, n := range numbers {
 		if n > source.count() {
-			s.fail(w, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
+			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
 			return
 		}
 	}
@@ -386,12 +549,21 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	case thumbnail:
 		numbers = []int{1}
 	case len(numbers) == 0:
+		// Every frame, a picture each: held to WithRenderLimit before the
+		// list is made, as a video's count is only what its Number of
+		// Frames says.
+		if source.count() > s.renderFrames {
+			s.fail(w, r, refuse(http.StatusRequestEntityTooLarge,
+				"the instance's %d frames are more than the %d pictures this server renders in one response; "+
+					"ask for its frames a few at a time", source.count(), s.renderFrames))
+			return
+		}
 		for n := 1; n <= source.count(); n++ {
 			numbers = append(numbers, n)
 		}
 	}
 	if len(numbers) > 1 && !want.multipart {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			"%d frames are rendered as multipart/related; type=%q, which the request does not accept; "+
 				"ask for one frame with frames/{n}/rendered", len(numbers), want.media))
 		return
@@ -399,9 +571,9 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 
 	// The first picture is made before anything is written, so one that
 	// cannot be rendered can still be answered with a status.
-	first, err := want.Picture(source.attributes, source.frames, numbers[0], profile)
+	first, err := want.PictureContext(r.Context(), source.attributes, source.frames, numbers[0], profile)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	for _, warning := range want.Warnings() {
@@ -422,7 +594,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	for i, n := range numbers {
 		data := first
 		if i > 0 {
-			if data, err = want.Picture(source.attributes, source.frames, n, profile); err != nil {
+			if data, err = want.PictureContext(r.Context(), source.attributes, source.frames, n, profile); err != nil {
 				panic(http.ErrAbortHandler)
 			}
 		}
@@ -439,13 +611,6 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	}
 }
 
-// errFloatNotRendered is an image of Float or Double Float Pixel Data, whose
-// values the renderer does not draw: RenderFrame reads integer samples. Its
-// frames are served; a picture of it is a function this server lacks (PS3.18
-// 8.5).
-var errFloatNotRendered = refuse(http.StatusNotImplemented,
-	"the instance holds Float or Double Float Pixel Data, which this server does not render")
-
 // representative opens the instance a rendered or thumbnail resource is
 // drawn from: the one named, or, for the thumbnail of a study or a series,
 // the first of its instances, in the archive's order, that has frames it
@@ -458,18 +623,19 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 		}
 		source, err := openFrames(file)
 		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
+		if err != nil {
 			_ = file.Close()
 			if errors.Is(err, errNoFrames) {
 				// Rendering is for images. Anything else, a report or a
 				// document, is a SOP Class this server does not render, and
 				// that is what 501 is for in DICOM (PS3.18 8.5).
-				return nil, nil, refuse(http.StatusNotImplemented, "the instance has no Pixel Data, and is not rendered")
+				refused := refuse(http.StatusNotImplemented, "the instance has no Pixel Data, and is not rendered")
+				refused.cause = errNoFrames
+				return nil, nil, refused
 			}
 			return nil, nil, err
-		}
-		if source.float {
-			_ = file.Close()
-			return nil, nil, errFloatNotRendered
 		}
 		return file, source, nil
 	}
@@ -483,7 +649,10 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			return nil, nil, err
 		}
 		source, err := openFrames(file)
-		if err == nil && !source.float {
+		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
+		if err == nil {
 			return file, source, nil
 		}
 		_ = file.Close()
@@ -518,15 +687,36 @@ type FrameReader interface {
 // gray one for a grayscale picture (Dataset.RenderFrame with
 // RenderOptions.ColorSpace). A nil profile is then the one attrs holds,
 // and an instance with none is taken to be sRGB. A profile that cannot be
-// applied, one of lookup tables or a malformed one, is refused with a
+// applied, a link or named color profile or a malformed one, is refused with a
 // *RequestError of status 400 that says why.
 //
 // A frame number below 1, and a viewport region outside the frame, are refused
 // with a *RequestError of status 400. A frame held in a transfer syntax this
 // module does not decode (a JPEG XL frame using a feature compress/jpegxl does not decode) is refused with one of
 // status 406, which is also dataset.ErrUndecodedSyntax to errors.Is. A profile that cannot be embedded is a warning, not a refusal.
+//
+// The text the annotation parameter asks for is burned in after the
+// viewport (dataset.Dataset.AnnotatePicture); a picture too small for it,
+// lines left out and characters with no glyph are added to Warnings.
 func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, profile []byte) ([]byte, error) {
-	img, err := renderAlone(attrs, frames, n, want.window, want.colorSpace, profile)
+	return want.PictureContext(context.Background(), attrs, frames, n, profile)
+}
+
+// PictureContext is Picture under ctx, which can stop it: once ctx is done
+// it returns an error that is ctx's to errors.Is, and no picture. The frame's
+// decode and the rendering look at it (dataset.Dataset.RenderFrameContext);
+// a server gives the request's context, so that a client that goes away
+// does not leave a large frame being decoded.
+func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int,
+	profile []byte) ([]byte, error) {
+	var scale *[2]float64
+	if want.window == nil {
+		var err error
+		if scale, err = want.scaleFor(ctx, attrs, frames); err != nil {
+			return nil, err
+		}
+	}
+	img, err := renderAlone(ctx, attrs, frames, n, want.window, scale, want.colorSpace, profile, !want.noOverlays)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +742,21 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 	} else if want.thumbnail {
 		img = fit(img, thumbnailSize, thumbnailSize, false)
 	}
+	if want.annotate != 0 {
+		var warnings []string
+		img, warnings = annotatePicture(img, attrs, n, want.annotate, &dataset.RenderOptions{Window: want.window})
+		for _, w := range warnings {
+			want.warn(w)
+		}
+	}
+	return want.encode(img, profile)
+}
 
+// encode writes a picture in the request's media type and quality, with
+// the profile of its color space (ColorSpace) embedded, or else profile
+// when the request asked for the instance's own (ICCProfile).
+func (want *Render) encode(img raster.Image, profile []byte) ([]byte, error) {
+	var err error
 	var out bytes.Buffer
 	var encoder io.Writer = &out
 	if want.colorSpace != "" {
@@ -598,11 +802,14 @@ func (want *Render) Picture(attrs *dataset.Dataset, frames FrameReader, n int, p
 
 // renderAlone draws frame n, counted from 1, at its own size, through
 // Dataset.RenderFrame with the window given (nil for the image's own), and
-// converted into colorSpace from profile when one is named. A frame number
-// below 1, and a profile that cannot be applied, are refused with 400; a
-// frame in a syntax this module does not decode with 406.
-func renderAlone(attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
-	colorSpace dataset.RenderColorSpace, profile []byte) (raster.Image, error) {
+// converted into colorSpace from profile when one is named. scale is the
+// range of a floating point image without a window (floatScale), nil for
+// an image of integers. A frame number below 1, and a profile that cannot
+// be applied, are refused with 400; a frame in a syntax this module does
+// not decode with 406. overlays draws the overlay planes of frame n over
+// it (overlaysAlone).
+func renderAlone(ctx context.Context, attrs *dataset.Dataset, frames FrameReader, n int, window *dataset.Window,
+	scale *[2]float64, colorSpace dataset.RenderColorSpace, profile []byte, overlays bool) (raster.Image, error) {
 	if n < 1 {
 		return nil, refuse(http.StatusBadRequest, "frame %d does not exist; frames are counted from 1", n)
 	}
@@ -610,16 +817,23 @@ func renderAlone(attrs *dataset.Dataset, frames FrameReader, n int, window *data
 	if err != nil {
 		return nil, err
 	}
+	var drawn *dataset.OverlayOptions
+	if overlays {
+		drawn = overlaysAlone(ds, n)
+	}
 	// With no window asked for and none in the image, the VOI LUT stage is
 	// the identity (PS3.3 C.11.2.1.2.2), and the picture spans the range the
 	// stored bits can hold. The data set holds this frame alone, so the
 	// range of its values would be this frame's, and each frame of an image
 	// would be stretched to its own: the same gray a different value in each.
-	options := &dataset.RenderOptions{Window: window, StoredRange: true, ColorSpace: colorSpace}
+	// Floating point pixels have no stored range, and are drawn over the
+	// whole image's range, scale.
+	options := &dataset.RenderOptions{Window: window, StoredRange: true, Range: scale, ColorSpace: colorSpace,
+		Overlays: drawn}
 	if colorSpace != "" {
 		options.ICCProfile = profile
 	}
-	img, err := ds.RenderFrame(0, options)
+	img, err := ds.RenderFrameContext(ctx, 0, options)
 	var profileErr *dataset.ICCProfileError
 	if errors.As(err, &profileErr) {
 		refused := refuse(http.StatusBadRequest,
@@ -683,8 +897,18 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 	ds := attributes.Clone()
 	syntax := attributes.TransferSyntaxUID()
 	value := data
-	vr := dataelem.OB
-	if compress.IsEncapsulated(syntax) {
+	pixels, vr := tagPixelData, dataelem.OB
+	switch attributes.FloatPixelBits() {
+	case 32:
+		// Float pixels go back under their own tag, never encapsulated
+		// (PS3.5 8.2), and read has put them in little endian.
+		pixels, vr, syntax = tagFloatPixelData, dataelem.OF, explicitVRLittleEndian
+	case 64:
+		pixels, vr, syntax = tagDoubleFloatPixelData, dataelem.OD, explicitVRLittleEndian
+	}
+	switch {
+	case pixels != tagPixelData:
+	case compress.IsEncapsulated(syntax):
 		// One fragment after an empty Basic Offset Table, the form the
 		// decoders read, padded to an even length as every value is.
 		if len(data)%2 == 1 {
@@ -694,16 +918,17 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 		encapsulated := binary.LittleEndian.AppendUint32(append([]byte(nil), item...), 0)
 		encapsulated = binary.LittleEndian.AppendUint32(append(encapsulated, item...), uint32(len(data)))
 		value = append(encapsulated, data...)
-	} else {
+	default:
 		// read has put the samples in little endian.
 		syntax = explicitVRLittleEndian
 		if info, err := ds.GetPixelDataInfo(); err == nil && info.BitsAllocated > 8 {
 			vr = dataelem.OW
 		}
 	}
-	ds.Remove(tagPixelData)
-	ds.Remove(tagNumberOfFrames)
-	if err := ds.Add(dataelem.NewDataElement(tagPixelData, vr, value)); err != nil {
+	for _, t := range []tag.Tag{tagPixelData, tagFloatPixelData, tagDoubleFloatPixelData, tagNumberOfFrames} {
+		ds.Remove(t)
+	}
+	if err := ds.Add(dataelem.NewDataElement(pixels, vr, value)); err != nil {
 		return nil, err
 	}
 	if err := ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, "1")); err != nil {
@@ -723,6 +948,80 @@ func aloneOf(attributes *dataset.Dataset, frames FrameReader, n int) (*dataset.D
 	}
 	ds.SetTransferSyntaxUID(syntax)
 	return ds, nil
+}
+
+// overlaysAlone makes the overlay planes of ds, which holds frame n,
+// counted from 1, as its only frame (aloneOf), those of that frame: a
+// multi-frame overlay's plane for frame n becomes its one frame, and an
+// overlay with none for frame n is taken out (PS3.3 C.9.3.1.1). An overlay
+// that cannot be drawn, its data malformed or too long to have been read
+// with the attributes, is taken out too, so the picture is still made. It
+// returns the options that draw what is left, nil when nothing is.
+func overlaysAlone(ds *dataset.Dataset, n int) *dataset.OverlayOptions {
+	list, err := ds.Overlays()
+	if err != nil || len(list) == 0 {
+		return nil
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil
+	}
+	remove := func(g uint16) {
+		for _, t := range ds.Tags() {
+			if t.Group() == g {
+				ds.Remove(t)
+			}
+		}
+	}
+	var drawn []uint16
+	for _, o := range list {
+		if _, ok := o.PlaneFrame(n - 1); !ok {
+			remove(o.Group)
+			continue
+		}
+		if o.Embedded {
+			// In the bits of the frame's samples, which ds holds.
+			if info.SamplesPerPixel != 1 {
+				remove(o.Group)
+				continue
+			}
+		} else {
+			plane, ok, err := ds.OverlayPlane(o, n-1)
+			if err != nil || !ok {
+				remove(o.Group)
+				continue
+			}
+			if !o.AllFrames && (o.Frames != 1 || o.FirstFrame != 1) {
+				bits := make([]uint8, len(plane.Pix))
+				for i, a := range plane.Pix {
+					bits[i] = a >> 7
+				}
+				data := dataset.PackBits([][]uint8{bits}, o.Rows, o.Columns)
+				if len(data)%2 == 1 {
+					data = append(data, 0)
+				}
+				ds.Remove(tag.New(o.Group, 0x3000))
+				if ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x3000), dataelem.OW, data)) != nil {
+					remove(o.Group)
+					continue
+				}
+			}
+		}
+		if !o.AllFrames {
+			ds.Remove(tag.New(o.Group, 0x0015))
+			ds.Remove(tag.New(o.Group, 0x0051))
+			if ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x0015), dataelem.IS, "1")) != nil ||
+				ds.Add(dataelem.NewDataElement(tag.New(o.Group, 0x0051), dataelem.US, uint16(1))) != nil {
+				remove(o.Group)
+				continue
+			}
+		}
+		drawn = append(drawn, o.Group)
+	}
+	if len(drawn) == 0 {
+		return nil
+	}
+	return &dataset.OverlayOptions{Groups: drawn}
 }
 
 // crop returns the part of a picture inside region, with its origin at 0,0.
@@ -756,41 +1055,5 @@ func fit(img raster.Image, boxWidth, boxHeight int, enlarge bool) raster.Image {
 	}
 	outW := max(1, int(math.Round(float64(width)*scale)))
 	outH := max(1, int(math.Round(float64(height)*scale)))
-	_, gray := img.(*raster.Gray)
-	var out draw
-	if gray {
-		out = raster.NewGray(raster.Rect(0, 0, outW, outH))
-	} else {
-		out = raster.NewNRGBA(raster.Rect(0, 0, outW, outH))
-	}
-	for y := 0; y < outH; y++ {
-		y0 := y * height / outH
-		y1 := max(y0+1, (y+1)*height/outH)
-		for x := 0; x < outW; x++ {
-			x0 := x * width / outW
-			x1 := max(x0+1, (x+1)*width/outW)
-			var sum [4]uint64
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					c := color.NRGBAModel.Convert(img.At(bounds.Min.X+sx, bounds.Min.Y+sy)).(color.NRGBA)
-					sum[0] += uint64(c.R)
-					sum[1] += uint64(c.G)
-					sum[2] += uint64(c.B)
-					sum[3] += uint64(c.A)
-				}
-			}
-			count := uint64((y1 - y0) * (x1 - x0))
-			out.Set(x, y, color.NRGBA{
-				R: uint8((sum[0] + count/2) / count), G: uint8((sum[1] + count/2) / count),
-				B: uint8((sum[2] + count/2) / count), A: uint8((sum[3] + count/2) / count),
-			})
-		}
-	}
-	return out
-}
-
-// draw is a picture that can be drawn on.
-type draw interface {
-	raster.Image
-	Set(x, y int, c color.Color)
+	return shapes.Resize(img, outW, outH)
 }

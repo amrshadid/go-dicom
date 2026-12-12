@@ -52,10 +52,12 @@ func TestStoredFilesAreReadableByTheOwnerAlone(t *testing.T) {
 	}
 	check("written again")
 
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(store.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	if reopened.Count() != len(corpus) {
 		t.Errorf("reopened, the store holds %d instances, want %d", reopened.Count(), len(corpus))
 	}

@@ -338,6 +338,79 @@ func (m RealWorldValueMapping) MappingItem(integer, signed bool) (*Dataset, erro
 	return item, nil
 }
 
+// StoredValues returns the stored values of frame f, counted from 0, as
+// numbers: Rows*Columns*Samples per Pixel of them, pixel after pixel. Float
+// and Double Float Pixel Data give their values as they are, a float32
+// widened, which is exact (FloatFrame). Integer pixels give the Bits Stored
+// bits below High Bit, with their sign when Pixel Representation says so,
+// as rendering reads them, decoded first when they are compressed. No
+// Modality LUT, rescale or VOI is applied: these are the values a Real
+// World Value Mapping maps.
+func (ds *Dataset) StoredValues(f int) ([]float64, error) {
+	if ds.floatSamples() != 0 {
+		return ds.FloatFrame(f)
+	}
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil, err
+	}
+	if f < 0 || f >= info.NumberOfFrames {
+		return nil, fmt.Errorf("dataset: frame %d does not exist; the image has %d, counted from 0", f, info.NumberOfFrames)
+	}
+	switch info.BitsAllocated {
+	case 1, 8, 16, 32:
+	default:
+		return nil, fmt.Errorf("dataset: stored values of %d bits allocated are not read", info.BitsAllocated)
+	}
+	px, err := ds.pixelBytesForDecoding(info)
+	if err != nil {
+		return nil, err
+	}
+	per := info.Rows * info.Columns * info.SamplesPerPixel
+	// In bits, since a 1-bit image packs eight samples to a byte.
+	if need := ((f+1)*per*info.BitsAllocated + 7) / 8; len(px) < need {
+		return nil, fmt.Errorf("dataset: the pixel data holds %d bytes; frame %d needs %d", len(px), f, need)
+	}
+	out := make([]float64, per)
+	for i := range out {
+		out[i] = storedSample(px, f*per+i, info)
+	}
+	return out, nil
+}
+
+// RealWorldValues returns the real world values of frame f, counted from
+// 0, by item of the mappings RealWorldValueMappings gives for it, counted
+// from 0: each of StoredValues put through RealWorldValueMapping.Apply, and
+// NaN where a stored value has none (outside First to Last Value Mapped, or
+// NaN already). It reads integer and floating point pixels alike: an MR
+// image with a T1 map has one as a Parametric Map does. Rendering does not
+// apply it, since it is for measurement and is no step of the display
+// pipeline of PS3.4 N.2.
+func (ds *Dataset) RealWorldValues(f, item int) ([]float64, error) {
+	mappings, err := ds.RealWorldValueMappings(f)
+	if err != nil {
+		return nil, err
+	}
+	if item < 0 || item >= len(mappings) {
+		return nil, fmt.Errorf("dataset: Real World Value Mapping item %d of frame %d does not exist; it has %d, counted from 0",
+			item, f, len(mappings))
+	}
+	stored, err := ds.StoredValues(f)
+	if err != nil {
+		return nil, err
+	}
+	m := mappings[item]
+	out := make([]float64, len(stored))
+	for i, v := range stored {
+		r, ok := m.Apply(v)
+		if !ok {
+			r = math.NaN()
+		}
+		out[i] = r
+	}
+	return out, nil
+}
+
 // numberOf is the first value of a numeric attribute of any numeric VR.
 func numberOf(item *Dataset, t tag.Tag) (float64, bool) {
 	if v := item.Floats(t); len(v) > 0 {

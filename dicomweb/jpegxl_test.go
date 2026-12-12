@@ -57,7 +57,7 @@ func heldInJPEGXL(t *testing.T, uid, name, syntax string) ([]byte, []byte) {
 // TestJPEGXLFrames: frames held in JPEG XL are served decoded when the
 // request asks for them uncompressed, and rendered, and served as stored as
 // image/jxl, lossless (Modular) and lossy (VarDCT) frames alike. A frame
-// using a feature the codec does not decode (the HLG transfer function) is
+// the codec does not decode into the data set (floating point samples) is
 // still served as stored, and a request that needs it decoded is refused
 // with 406, as one for a syntax not decoded is, never 500.
 func TestJPEGXLFrames(t *testing.T) {
@@ -92,7 +92,7 @@ func TestJPEGXLFrames(t *testing.T) {
 	}
 
 	backend := &recorder{}
-	file, _ := heldInJPEGXL(t, uid, "hlg_gray", "1.2.840.10008.1.2.4.112")
+	file, _ := heldInJPEGXL(t, uid, "float_gray", "1.2.840.10008.1.2.4.112")
 	backend.hold(uid, file)
 	for _, c := range []struct {
 		path, accept string
@@ -103,7 +103,7 @@ func TestJPEGXLFrames(t *testing.T) {
 		{instance + "/frames/1", stored, http.StatusOK},
 	} {
 		if response, body := get(t, backend, c.path, "Accept", c.accept); response.StatusCode != c.status {
-			t.Errorf("HLG frame, %s with %q: status %d, want %d: %s", c.path, c.accept, response.StatusCode, c.status, body)
+			t.Errorf("float frame, %s with %q: status %d, want %d: %s", c.path, c.accept, response.StatusCode, c.status, body)
 		}
 	}
 }

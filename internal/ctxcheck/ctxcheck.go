@@ -10,7 +10,10 @@
 // the calls made without a context do exactly what they did before.
 package ctxcheck
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // Elements is how many elements pass between two looks at the context.
 const Elements = 256
@@ -87,4 +90,53 @@ func (c *Check) Copied(n int) error {
 		return c.Now()
 	}
 	return nil
+}
+
+// Poll is ctx's error when it is done, and nil otherwise or for a context
+// that can never be done. Unlike a Check it keeps no state and is safe to
+// call from several goroutines at once, so the codecs that decode on several
+// goroutines call it at points they reach often enough on their own, such as
+// a JPEG 2000 code-block.
+func Poll(ctx context.Context) error {
+	if ctx == nil || ctx.Done() == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+// ReadBytes is how much a Reader reads between looks at its context.
+const ReadBytes = 64 << 10
+
+// Reader is r under ctx: once ctx is done a read returns ctx's error. It
+// looks every ReadBytes read, so a decompressor reading from it, which
+// may expand a few bytes into a gigabyte, stops within 64 KiB of the cancel
+// it is reading, not at the end of its stream. For a context that can never
+// be done it is r itself.
+func Reader(ctx context.Context, r io.Reader) io.Reader {
+	check := New(ctx)
+	if check == nil {
+		return r
+	}
+	return &reader{r: r, check: check}
+}
+
+type reader struct {
+	r     io.Reader
+	check *Check
+	read  int
+}
+
+func (r *reader) Read(p []byte) (int, error) {
+	if err := r.check.Err(); err != nil {
+		return 0, err
+	}
+	if r.read >= ReadBytes {
+		r.read = 0
+		if err := r.check.Now(); err != nil {
+			return 0, err
+		}
+	}
+	n, err := r.r.Read(p)
+	r.read += n
+	return n, err
 }

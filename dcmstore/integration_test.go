@@ -29,6 +29,7 @@ func TestAnArchiveOverARealAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -117,6 +118,7 @@ func TestRetrievingAStudyWithCGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, i := range corpus {
 		if _, err := store.Store(ctx, i.dataset()); err != nil {
 			t.Fatalf("Store: %v", err)
@@ -180,6 +182,7 @@ func TestARefusedInstanceDoesNotEndTheAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -307,6 +310,7 @@ func TestAnArchiveAcceptsCompressedPixelData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -376,6 +380,7 @@ func TestACompressedInstanceIsStoredInItsOwnSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
 	})
@@ -462,6 +467,7 @@ func TestAnArchiveCommitsWhatItStored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
 	})

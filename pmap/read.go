@@ -3,7 +3,6 @@ package pmap
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
@@ -110,7 +109,7 @@ func Read(ds *dataset.Dataset) (*Map, error) {
 		} else {
 			issue("frame %d has no geometry: %v", i+1, err)
 		}
-		if mappings, err := frameMappings(item, shared); err == nil {
+		if mappings, err := ds.RealWorldValueMappings(i); err == nil {
 			f.Mappings = mappings
 		} else {
 			issue("frame %d: %v", i+1, err)
@@ -135,15 +134,6 @@ func Read(ds *dataset.Dataset) (*Map, error) {
 	return m, nil
 }
 
-func frameMappings(frame, shared *dataset.Dataset) ([]RWVM, error) {
-	for _, holder := range []*dataset.Dataset{frame, shared} {
-		if holder != nil && len(holder.Items(tag.New(0x0040, 0x9096))) > 0 {
-			return holder.RealWorldValueMappingItems()
-		}
-	}
-	return nil, dataset.ErrNoRealWorldValueMapping
-}
-
 func splitValues(v string) []string {
 	var out []string
 	start := 0
@@ -157,58 +147,25 @@ func splitValues(v string) []string {
 }
 
 // Stored returns the stored values of frame f, counted from 0: Rows*Columns
-// numbers, exact for every kind of pixel (a float32 is widened). Floating
-// point values come from [dataset.Dataset.FloatFrame], which is the one reader
-// of Float and Double Float Pixel Data.
+// numbers, exact for every kind of pixel (a float32 is widened). They come
+// from [dataset.Dataset.StoredValues], the one reader of stored values.
 func (m *Map) Stored(f int) ([]float64, error) {
 	if f < 0 || f >= len(m.Frames) {
 		return nil, fmt.Errorf("pmap: frame %d does not exist; the map has %d", f+1, len(m.Frames))
 	}
-	if m.ds.FloatPixelBits() != 0 {
-		return m.ds.FloatFrame(f)
-	}
-	if m.Sample != "uint16" && m.Sample != "int16" {
-		return nil, fmt.Errorf("pmap: pixels of %s are not read; a Parametric Map holds 16-bit integers or floating point", m.Sample)
-	}
-	raw, err := m.ds.DecodedPixelData()
-	if err != nil {
-		return nil, err
-	}
-	n := m.Rows * m.Columns
-	if (f+1)*n*2 > len(raw) {
-		return nil, fmt.Errorf("pmap: the pixel data holds %d bytes; frame %d needs %d", len(raw), f+1, (f+1)*n*2)
-	}
-	out := make([]float64, n)
-	for i := range out {
-		v := uint16(raw[(f*n+i)*2]) | uint16(raw[(f*n+i)*2+1])<<8
-		if m.Sample == "int16" {
-			out[i] = float64(int16(v))
-		} else {
-			out[i] = float64(v)
-		}
-	}
-	return out, nil
+	return m.ds.StoredValues(f)
 }
 
 // RealWorld returns the real world values of frame f by its first mapping:
 // NaN where a stored value has none (outside First to Last Value Mapped, or a
-// NaN already). A frame with no mapping is an error.
+// NaN already). A frame with no mapping is an error. It is
+// [dataset.Dataset.RealWorldValues] with item 0.
 func (m *Map) RealWorld(f int) ([]float64, error) {
-	stored, err := m.Stored(f)
-	if err != nil {
-		return nil, err
+	if f < 0 || f >= len(m.Frames) {
+		return nil, fmt.Errorf("pmap: frame %d does not exist; the map has %d", f+1, len(m.Frames))
 	}
 	if len(m.Frames[f].Mappings) == 0 {
 		return nil, fmt.Errorf("pmap: frame %d has no Real World Value Mapping", f+1)
 	}
-	mapping := m.Frames[f].Mappings[0]
-	out := make([]float64, len(stored))
-	for i, v := range stored {
-		r, ok := mapping.Apply(v)
-		if !ok {
-			r = math.NaN()
-		}
-		out[i] = r
-	}
-	return out, nil
+	return m.ds.RealWorldValues(f, 0)
 }

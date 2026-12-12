@@ -77,6 +77,7 @@ func TestAnInstanceHeldAsGoValuesIndexesAsTheFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = fromFile.Close() })
 		want, err := fromFile.Store(ctx, file)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -85,6 +86,7 @@ func TestAnInstanceHeldAsGoValuesIndexesAsTheFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = inMemory.Close() })
 		got, err := inMemory.Store(ctx, held)
 		if err != nil {
 			t.Fatalf("%s held as Go values: %v", name, err)

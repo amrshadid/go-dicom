@@ -35,6 +35,7 @@ func viewStore(t *testing.T) (*dcmstore.Store, []*dataset.Dataset) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	slices := testseries.Build(t, testseries.Spec{Modality: "CT", UIDBase: viewBase, Rows: 4, Columns: 4, Slices: 3,
 		PixelSpacing: 0.5, Gap: 2})
 	for _, ds := range slices {
@@ -210,6 +211,7 @@ func TestQueryRetrieveView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = other.Close() })
 	if _, err := other.Store(context.Background(), got); err != nil {
 		t.Fatal(err)
 	}

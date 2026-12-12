@@ -174,6 +174,12 @@ func readOverlayPlane(ds *dataset.Dataset, g uint16) (*overlayPlane, error) {
 	if !okR || !okC || rows == 0 || columns == 0 {
 		return nil, fmt.Errorf("anonymize: overlay %04X has no Overlay Rows and Columns", g)
 	}
+	// Number of Frames in Overlay is read here, not through
+	// dataset.Dataset.Overlays: that reads a value that does not parse, or is
+	// below 1, as one frame, which is right for drawing, but here it would
+	// leave the bits of the later frames uncleared. A plane whose frame count
+	// is unclear is refused instead. The plane is edited as bits, with no
+	// image frame to map, so Overlay.PlaneFrame has no part here either.
 	frames := 1
 	if v := strings.TrimSpace(ds.TextOrEmpty(tag.New(g, overlayFrames))); v != "" {
 		n, err := strconv.Atoi(v)

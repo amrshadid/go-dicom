@@ -20,11 +20,12 @@ The command line's `qrscp` is this package behind `network`.
 
 | Name | What it is for |
 |---|---|
-| [`Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Open), [`Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store) | Open or create an archive directory and load its index. |
+| [`Open`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Open), [`Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store) | Open or create an archive directory and load its index. The directory is locked: a second `Open` of it, in any process, fails with a `*LockedError` matching `ErrLocked`. |
+| [`Store.Close`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Close) | Release the directory; a closed store refuses changes with `ErrClosed`. |
 | [`Store.Store`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Store), [`Store.Put`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Put) | File a data set and index it. |
 | [`Store.PutStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.PutStream) | File a Part 10 file as it is read, byte for byte, spooled to disk; makes a store a `dicomweb.StreamBackend`. |
 | [`Store.Query`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.Query) | Answer a C-FIND identifier at its Query/Retrieve Level. |
-| [`Store.QueryWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryWith), [`QueryOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryOptions) | The same, with what the association agreed by extended negotiation applied, and in a Query/Retrieve View (`View`: the CLASSIC or ENHANCED view of PS3.4 C.4.1.2.2.2, each patient's made by `multiframe.ApplyView` from the instances' headers and kept until the store changes; the pixels of what it made are made when a retrieval sends it). |
+| [`Store.QueryWith`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryWith), [`QueryOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#QueryOptions) | The same, with what the association agreed by extended negotiation applied, at most `Limit` responses, and in a Query/Retrieve View (`View`: the CLASSIC or ENHANCED view of PS3.4 C.4.1.2.2.2, each patient's made by `multiframe.ApplyView` from the instances' headers and kept until the store changes; the pixels of what it made are made when a retrieval sends it). |
 | [`Store.SetViewLimits`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.SetViewLimits), [`ViewLimits`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#ViewLimits) | What a request in a Query/Retrieve View may cost: the instances whose headers it reads (`DefaultViewInstances`, 2000) and the bytes of headers it reads and the store keeps (`DefaultViewCacheBytes`, 256 MiB). Past them a C-FIND is refused with A700 and a C-MOVE or C-GET with A701, with an Error Comment that says to name a Patient ID or Study Instance UID. |
 | [`Store.QueryMatching`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.QueryMatching) | The same, with `matching.Options` given, as a DICOMweb search asks; makes a store a `dicomweb.MatchingBackend`. |
 | [`Store.MatchingInstances`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Store.MatchingInstances), [`Instance`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dcmstore#Instance) | The instances a query names, as index entries. |
@@ -63,6 +64,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer store.Close()
 
 	for _, path := range os.Args[2:] {
 		f, err := os.Open(path)
@@ -150,13 +152,17 @@ if err := scp.ListenAndServe(ctx); err != nil {
   A missing or unreadable index is rebuilt from the files at `Open`.
 - Only the keys PS3.4 C.6.1.1 and C.6.2.1 define, and those a DICOMweb search
   returns, are indexed. A query on any other attribute is not matched on.
-- A `Store` is safe for concurrent use within one process.
+- A `Store` is safe for concurrent use within one process, and holds its
+  directory alone: `Open` locks it (flock on Unix, `LockFileEx` on Windows;
+  nothing on js, wasip1 and plan9) until `Close` or the process ends.
+- Each file renamed into place is followed by a sync of its directory (not
+  on Windows, which cannot sync one).
+- The index is in memory, one entry per instance. A query holds its whole
+  answer; `QueryOptions.Limit` bounds it.
+- What the store logs goes to the logger the context carries
+  (`config.WithLogger`), which a network or DICOMweb server sets to its own.
 - Matching is [matching](matching.md)'s, run against the index; what is
   supported is in [CONFORMANCE.md §2.7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#27-matching-in-the-archive).
-
-> [!WARNING]
-> Nothing locks the directory against a second process. Open each archive
-> directory from one process at a time.
 
 ## See also
 

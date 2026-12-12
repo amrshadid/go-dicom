@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // AssociationState represents the state of a DICOM association.
@@ -97,6 +98,13 @@ type Association struct {
 	// (AcceptAsStorage); any other request on their contexts is answered
 	// 0211H.
 	storageOnly map[string]bool
+	// grant is what SCPConfig.Access granted the caller, checked again for
+	// each request (refuseOffContext); nil without a policy.
+	grant *accessGrant
+	// getOnly holds the storage classes accepted for a C-GET's
+	// sub-operations alone, whose role selection is answered with the
+	// requestor's SCU role refused (PS3.7 D.3.3.4).
+	getOnly map[string]bool
 	// userIdentity is who SCPConfig.VerifyIdentity found the caller to be,
 	// and userIdentityAnswer the User Identity sub-item the A-ASSOCIATE-AC
 	// carries for it; both nil on an SCU and for a caller let in without one.
@@ -576,10 +584,20 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			a.mu.Unlock()
 		}
 	}
+	a.mu.RLock()
+	getOnly := a.getOnly
+	a.mu.RUnlock()
 	for _, rs := range rq.UserInformation.RoleSelections {
 		// Only confirm roles for SOP Classes actually supported; a role for an
 		// unsupported abstract syntax is meaningless.
 		if supportedAbstractSyntaxes[rs.SOPClassUID] {
+			// A class the caller may only be sent, for its C-GET, is agreed
+			// with the requestor as SCP alone: the acceptor answers 0 for a
+			// role it does not agree to (PS3.7 D.3.3.4), so the caller is
+			// not given the SCU role it would store with.
+			if getOnly[rs.SOPClassUID] {
+				rs.SCURole = false
+			}
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}
 	}
@@ -961,15 +979,27 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 				fmt.Sprintf("command set over %d bytes", maxCommandSetSize))
 		}
 		if !isCommand && maxDataSet > 0 && int64(len(assembled)) > maxDataSet {
+			if h := testHookDataSetHeld.Load(); h != nil {
+				(*h)(len(assembled))
+			}
 			return 0, nil, false, a.abortReceive(ctx, abortInvalidPDUParameter,
 				fmt.Sprintf("data set over the %d bytes %s allows", maxDataSet, boundName))
 		}
 
 		if pdv.IsLast {
+			if h := testHookDataSetHeld.Load(); h != nil && !isCommand {
+				(*h)(len(assembled))
+			}
 			return contextID, assembled, isCommand, nil
 		}
 	}
 }
+
+// testHookDataSetHeld, when a test sets it, is told the size of each data
+// set a receive assembled in memory, whole or up to the bound it was aborted
+// at: what a request held, measured where it is held rather than by the
+// process heap, which other work moves.
+var testHookDataSetHeld atomic.Pointer[func(n int)]
 
 // discardDataSet reads the data set that follows a command on contextID and
 // keeps none of it, for a request refused before its data set is read: the

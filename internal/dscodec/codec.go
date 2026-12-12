@@ -13,10 +13,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
+	internalfilereader "github.com/amrshadid/go-dicom/internal/filereader"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -47,18 +51,9 @@ func newErrorf(code, format string, args ...interface{}) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// maxDatasetElementLength bounds a single declared element length when decoding
-// a received data set. The length field is peer-controlled, so it is checked
-// against the bytes actually remaining before any allocation is made.
-const maxDatasetElementLength = 1 << 30
-
 // undefinedLength is the DICOM sentinel marking an element whose extent is
 // delimited rather than stated (PS3.5 Section 7.1).
 const undefinedLength uint32 = 0xFFFFFFFF
-
-// maxSequenceDepth bounds nesting while decoding, so a crafted data set cannot
-// drive unbounded recursion.
-const maxSequenceDepth = 64
 
 // Encoding describes how a data set is laid out on the wire for a
 // given transfer syntax.
@@ -70,18 +65,6 @@ type Encoding struct {
 	// Encapsulated means Pixel Data is carried as fragments, which PS3.5 A.4
 	// requires be sent with undefined length.
 	Encapsulated bool
-
-	// strict refuses what a received data set is forgiven: a sequence or item
-	// cut short, an undefined length with no delimiter before the end, and an
-	// element or item that runs past the length of what holds it. A received
-	// data set is read leniently, as it always was; DecodeUNSequence, which
-	// must tell items from bytes that only resemble them, reads strictly.
-	strict bool
-}
-
-// errTruncated is the strict reader's refusal of a value cut short.
-func errTruncated(what string) error {
-	return newErrorf("DECODE_DS", "%s; the value is not a whole sequence", what)
 }
 
 // ForTransferSyntax maps a transfer syntax UID onto its wire encoding.
@@ -158,217 +141,73 @@ func DecodeUNSequence(ctx context.Context, value []byte) (*sequence.Sequence, er
 	if len(value) < 8 || order.Uint16(value[0:]) != tag.ItemTag.Group() || order.Uint16(value[2:]) != tag.ItemTag.Element() {
 		return nil, newErrorf("DECODE_DS", "the value does not begin with an item (FFFE,E000); it is not a sequence")
 	}
-	r := bytes.NewReader(value)
-	seq, err := readSequence(ctx, r, Encoding{strict: true}, order, uint32(len(value)), 0)
-	if err != nil {
-		return nil, err
+	if uint64(len(value)) >= uint64(undefinedLength) {
+		return nil, newErrorf("DECODE_DS", "a value of %d bytes is longer than a defined length can say", len(value))
 	}
-	if r.Len() != 0 {
-		return nil, newErrorf("DECODE_DS", "%d bytes after the last item; the value is not a sequence", r.Len())
+	// The file reader's parser reads it, as the value of a sequence of
+	// defined length in an Implicit VR Little Endian data set: a sequence
+	// tag the dictionary knows, its length, then the value. What it would
+	// read leniently and warn of (an item cut short or running past its
+	// sequence, an undefined length with no delimiter, a delimiter in the
+	// wrong place) is refused, as the value must be items and nothing else.
+	wrapped := make([]byte, 8, 8+len(value))
+	order.PutUint16(wrapped[0:], unSequenceCarrier.Group())
+	order.PutUint16(wrapped[2:], unSequenceCarrier.Element())
+	order.PutUint32(wrapped[4:], uint32(len(value)))
+	wrapped = append(wrapped, value...)
+	df, err := filereader.ReadContext(ctx, filebase.NewFileReader(bytes.NewReader(wrapped)),
+		filereader.ReadOptions{TransferSyntaxUID: implicitVRLittleEndian, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		return nil, newErrorf("DECODE_DS", "%v; the value is not a whole sequence", err)
+	}
+	if len(df.Warnings) > 0 {
+		return nil, newErrorf("DECODE_DS", "%s; the value is not a whole sequence", df.Warnings[0])
+	}
+	seq, err := df.GetDataset().GetSequence(unSequenceCarrier)
+	if err != nil {
+		return nil, newErrorf("DECODE_DS", "the value is not a sequence: %v", err)
 	}
 	return seq, nil
 }
+
+// unSequenceCarrier is the tag DecodeUNSequence reads a value under:
+// Referenced Series Sequence (0008,1115), which the dictionary says is SQ,
+// so an Implicit VR reader takes its value as items.
+var unSequenceCarrier = tag.New(0x0008, 0x1115)
 
 // Decode parses a data set body encoded with the given transfer syntax (no
 // preamble, no File Meta Information), inflating it first when the syntax is
 // Deflated Explicit VR Little Endian. The validation warnings building it
 // raises go to the logger ctx carries (config.WithLogger).
-func Decode(ctx context.Context, data []byte, transferSyntax string) (*dataset.Dataset, error) {
-	enc := ForTransferSyntax(transferSyntax)
-
-	if enc.Deflated {
-		inflated, err := Inflate(data)
-		if err != nil {
-			return nil, newErrorf("DECODE_DS", "failed to inflate deflated data set: %v", err)
-		}
-		data = inflated
-	}
-
-	// The data set records the syntax it arrived in, as the file reader's does.
-	// Whether Pixel Data holds pixels or encapsulated fragments, and which codec
-	// made them, is a property of the syntax and nothing else. Without it a
-	// received JPEG instance looked uncompressed: storescp and qrscp wrote its
-	// fragments into files declaring Explicit VR Little Endian, and forwarding it
-	// over an uncompressed context would have sent them as pixels.
-	ds := dataset.NewDataset()
-	ds.SetTransferSyntaxUID(transferSyntax)
-	r := bytes.NewReader(data)
-	order := enc.byteOrder()
-
-	for r.Len() > 0 {
-		t, vr, length, err := readElementHeader(r, enc, order)
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return nil, err
-		}
-
-		if err := readElementValue(ctx, ds, r, enc, order, t, vr, length, 0); err != nil {
-			return nil, err
-		}
-	}
-
-	return ds, nil
-}
-
-// readElementValue reads the value of the element whose header was just read,
-// and adds it to ds. A data set's own elements and those of a sequence item
-// are read here alike: the item reader used to have rules of its own, and an
-// undefined-length element inside an item silently ended the item.
 //
-// depth is the nesting of the sequence a sequence value would open.
-func readElementValue(ctx context.Context, ds *dataset.Dataset, r *bytes.Reader, enc Encoding,
-	order binary.ByteOrder, t tag.Tag, vr dataelem.VR, length uint32, depth int) error {
-
-	// Sequences hold nested data sets and are parsed recursively, so the
-	// items survive rather than being flattened into an opaque value.
-	//
-	// An undefined length on anything but pixel data is a sequence too,
-	// whatever the VR says (PS3.5 6.2.2 Note 5, CP-246). In Implicit VR a
-	// private tag has no dictionary VR, and an undefined length is the only
-	// sign that it holds items; pynetdicom and most modalities send a vendor's
-	// private sequence so. It was read as encapsulated pixel data, which fails
-	// at the first item of undefined length, and the C-STORE was refused with
-	// 0110. The file reader asks tag.Tag.IsPixelData the same question.
-	if vr == dataelem.SQ || (length == undefinedLength && !t.IsPixelData()) {
-		// The value of an element sent as UN is Implicit VR Little Endian,
-		// whatever the syntax around it (PS3.5 6.2.2): the sender did not know
-		// the VRs inside either.
-		itemEnc := enc
-		if vr == dataelem.UN && enc.ExplicitVR {
-			itemEnc = Encoding{strict: enc.strict}
-		}
-		seq, err := readSequence(ctx, r, itemEnc, itemEnc.byteOrder(), length, depth)
-		if err != nil {
-			return err
-		}
-		_ = ds.AddSequenceWithContext(ctx, t, seq)
-		return nil
+// It is the file reader's parser that reads it (filereader.ReadOptions.
+// TransferSyntaxUID), so a received data set is read as a file's is, with
+// the same leniency and bounds, and keeps how each element was encoded: a
+// preserve write of it (filewriter.WriteOptions.Preserve) is the data set
+// the peer sent. Its numbers are held little endian whatever the syntax, as
+// a file's are, and Encode writes them back in the syntax's order. It had a
+// parser of its own, which held a big endian data set's numbers as they
+// came and kept nothing of the original encoding.
+func Decode(ctx context.Context, data []byte, transferSyntax string) (*dataset.Dataset, error) {
+	df, err := filereader.ReadContext(ctx, filebase.NewFileReader(bytes.NewReader(data)),
+		filereader.ReadOptions{TransferSyntaxUID: transferSyntax})
+	if err != nil {
+		return nil, newErrorf("DECODE_DS", "%v", err)
 	}
-
-	// An undefined length on pixel data means encapsulated pixel data: items,
-	// closed by a Sequence Delimitation Item (PS3.5 A.4). The value is the
-	// items alone, as the file reader holds it.
-	//
-	// This used to take the rest of the data set as the value. That kept the
-	// peer's delimiter inside it, so a file written from it closed the
-	// sequence twice and dcmtk refused it, and it swallowed any element after
-	// Pixel Data.
-	if length == undefinedLength {
-		value, err := readEncapsulated(r, order)
-		if err != nil {
-			return err
-		}
-		_ = ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, value))
-		return nil
+	// A message's data set arrives whole, so one that ends inside an element
+	// was not encoded as the syntax says (a private syntax is read as Explicit
+	// VR Little Endian) or was cut by its sender. The file reader drops the
+	// element, or keeps the whole fragments of encapsulated Pixel Data, and
+	// warns; the data set is refused instead, as the old parser refused it, so
+	// a retrieve converting it counts a failed sub-operation rather than
+	// sending what came before. A sequence left open at the end is read as far
+	// as it goes, as it was.
+	if internalfilereader.EndsInsideAnElementOf(df) {
+		return nil, newErrorf("DECODE_DS", "the data set ends inside an element; it is not encoded in %s as stated", transferSyntax)
 	}
-
-	if uint64(length) > uint64(r.Len()) {
-		return newErrorf("DECODE_DS",
-			"element %s declares %d bytes but only %d remain", t.String(), length, r.Len())
-	}
-	if length > maxDatasetElementLength {
-		return newErrorf("DECODE_DS",
-			"element %s length %d exceeds maximum %d", t.String(), length, maxDatasetElementLength)
-	}
-
-	value := make([]byte, length)
-	if _, err := io.ReadFull(r, value); err != nil {
-		return newErrorf("DECODE_DS", "failed to read value for %s: %v", t.String(), err)
-	}
-	_ = ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, value))
-	return nil
-}
-
-// readEncapsulated reads encapsulated pixel data up to and including its
-// Sequence Delimitation Item, and returns the items without the delimiter.
-func readEncapsulated(r *bytes.Reader, order binary.ByteOrder) ([]byte, error) {
-	var value bytes.Buffer
-	for {
-		var group, element uint16
-		var length uint32
-		if err := binary.Read(r, order, &group); err != nil {
-			return nil, newError("DECODE_DS", "encapsulated pixel data has no sequence delimiter")
-		}
-		if err := binary.Read(r, order, &element); err != nil {
-			return nil, newError("DECODE_DS", "truncated item tag in encapsulated pixel data")
-		}
-		if err := binary.Read(r, order, &length); err != nil {
-			return nil, newError("DECODE_DS", "truncated item length in encapsulated pixel data")
-		}
-
-		switch tag.New(group, element) {
-		case tag.SequenceDelimiterTag:
-			return value.Bytes(), nil
-		case tag.ItemTag:
-			if uint64(length) > uint64(r.Len()) {
-				return nil, newErrorf("DECODE_DS",
-					"a pixel data fragment declares %d bytes but only %d remain", length, r.Len())
-			}
-			_ = binary.Write(&value, order, group)
-			_ = binary.Write(&value, order, element)
-			_ = binary.Write(&value, order, length)
-			if _, err := io.CopyN(&value, r, int64(length)); err != nil {
-				return nil, newErrorf("DECODE_DS", "reading a pixel data fragment: %v", err)
-			}
-		default:
-			return nil, newErrorf("DECODE_DS",
-				"unexpected tag %s in encapsulated pixel data", tag.New(group, element).String())
-		}
-	}
-}
-
-// readElementHeader reads one element's tag, VR, and value length.
-func readElementHeader(r *bytes.Reader, enc Encoding, order binary.ByteOrder) (tag.Tag, dataelem.VR, uint32, error) {
-	var group, element uint16
-	if err := binary.Read(r, order, &group); err != nil {
-		return 0, "", 0, io.EOF
-	}
-	if err := binary.Read(r, order, &element); err != nil {
-		return 0, "", 0, newError("DECODE_DS", "truncated element tag")
-	}
-	t := tag.New(group, element)
-
-	// Item and delimitation items always use implicit-style headers.
-	if group == 0xFFFE {
-		var length uint32
-		if err := binary.Read(r, order, &length); err != nil {
-			return 0, "", 0, newError("DECODE_DS", "truncated item length")
-		}
-		return t, dataelem.UN, length, nil
-	}
-
-	if !enc.ExplicitVR {
-		var length uint32
-		if err := binary.Read(r, order, &length); err != nil {
-			return 0, "", 0, newError("DECODE_DS", "truncated element length")
-		}
-		return t, dataelem.VR(t.GetVR()), length, nil
-	}
-
-	vrBytes := make([]byte, 2)
-	if _, err := io.ReadFull(r, vrBytes); err != nil {
-		return 0, "", 0, newError("DECODE_DS", "truncated VR")
-	}
-	vr := dataelem.VR(vrBytes)
-
-	if isLongFormVR(vr) {
-		if _, err := r.Seek(2, io.SeekCurrent); err != nil { // reserved
-			return 0, "", 0, newError("DECODE_DS", "truncated reserved bytes")
-		}
-		var length uint32
-		if err := binary.Read(r, order, &length); err != nil {
-			return 0, "", 0, newError("DECODE_DS", "truncated element length")
-		}
-		return t, vr, length, nil
-	}
-
-	var shortLen uint16
-	if err := binary.Read(r, order, &shortLen); err != nil {
-		return 0, "", 0, newError("DECODE_DS", "truncated element length")
-	}
-	return t, vr, uint32(shortLen), nil
+	ds := df.GetDataset()
+	ds.SetTransferSyntaxUID(transferSyntax)
+	return ds, nil
 }
 
 // writeEncapsulated writes Pixel Data held as fragments: OB, undefined length,
@@ -434,7 +273,12 @@ func writeElement(buf *bytes.Buffer, enc Encoding, t tag.Tag, vr dataelem.VR, da
 		return err
 	}
 
-	if !enc.ExplicitVR {
+	// Group FFFE holds the item and delimitation tags, which have a 4-byte
+	// length and no VR in every transfer syntax (PS3.5 7.5), and
+	// readElementHeader reads any tag of the group so. An element of that
+	// group a peer sent, written with a VR, read back as a length of "UN\0\0".
+	// filewriter's writeHeader does the same.
+	if !enc.ExplicitVR || t.Group() == 0xFFFE {
 		if err := binary.Write(buf, order, uint32(len(data))); err != nil {
 			return err
 		}
@@ -583,6 +427,19 @@ func encodeDatasetBody(ds *dataset.Dataset, enc Encoding, enclosing []*dataset.D
 				"element %s: %v; refusing to send the data set without it", t.String(), err)
 		}
 
+		// A data set holds its numbers little endian, read from a big endian
+		// file or message or not (dataelem.SwapByteOrder), so they are
+		// reversed for a big endian syntax, as filewriter does; Pixel Data
+		// at the width of its samples.
+		if enc.BigEndian && dataelem.IsByteOrderSensitive(vr) {
+			width := dataelem.PixelDataSwapWidth(vr, 0)
+			if t == pixelDataTag {
+				width = dataelem.PixelDataSwapWidth(vr, bitsAllocated(ds))
+			}
+			data = append([]byte(nil), data...)
+			dataelem.SwapBytes(data, width)
+		}
+
 		// Only the top level: pixel data inside an item, such as an icon, is
 		// native whatever the syntax (PS3.5 A.4).
 		if enc.Encapsulated && t == pixelDataTag && enclosing == nil && len(data) > 0 {
@@ -598,141 +455,6 @@ func encodeDatasetBody(ds *dataset.Dataset, enc Encoding, enclosing []*dataset.D
 	}
 
 	return buf.Bytes(), nil
-}
-
-// readSequence parses the items of a Sequence (SQ) element. A declaredLength of
-// 0xFFFFFFFF means the sequence is delimited rather than sized.
-func readSequence(ctx context.Context, r *bytes.Reader, enc Encoding, order binary.ByteOrder,
-	declaredLength uint32, depth int) (*sequence.Sequence, error) {
-
-	if depth > maxSequenceDepth {
-		return nil, newErrorf("DECODE_DS",
-			"sequence nesting exceeds maximum depth %d", maxSequenceDepth)
-	}
-
-	seq := sequence.New()
-	undefined := declaredLength == undefinedLength
-
-	if !undefined {
-		if uint64(declaredLength) > uint64(r.Len()) {
-			return nil, newErrorf("DECODE_DS",
-				"sequence declares %d bytes but only %d remain", declaredLength, r.Len())
-		}
-	}
-	start := r.Len()
-
-	for {
-		read := start - r.Len()
-		if !undefined && read >= int(declaredLength) {
-			if enc.strict && read > int(declaredLength) {
-				return nil, errTruncated(fmt.Sprintf("an item runs %d bytes past the sequence's length %d",
-					read-int(declaredLength), declaredLength))
-			}
-			return seq, nil
-		}
-		if r.Len() < 8 {
-			if enc.strict && (r.Len() > 0 || undefined) {
-				if undefined && r.Len() == 0 {
-					return nil, errTruncated("a sequence of undefined length ends with no Sequence Delimitation Item")
-				}
-				return nil, errTruncated(fmt.Sprintf("%d bytes are left, too few for an item header", r.Len()))
-			}
-			return seq, nil
-		}
-
-		itemTag, itemLen, err := readItemHeader(r, order)
-		if err != nil {
-			if enc.strict {
-				return nil, errTruncated("an item header is cut short")
-			}
-			return seq, nil //nolint:nilerr // a truncated item ends the sequence
-		}
-
-		if itemTag == tag.SequenceDelimiterTag {
-			return seq, nil
-		}
-		if itemTag != tag.ItemTag {
-			return nil, newErrorf("DECODE_DS",
-				"unexpected tag %s inside sequence (expected item or delimiter)", itemTag)
-		}
-
-		child, err := readSequenceItem(ctx, r, enc, order, itemLen, depth)
-		if err != nil {
-			return nil, err
-		}
-		_ = seq.Append(child)
-	}
-}
-
-// readSequenceItem parses the elements of one sequence item into a Dataset.
-func readSequenceItem(ctx context.Context, r *bytes.Reader, enc Encoding, order binary.ByteOrder,
-	declaredLength uint32, depth int) (*dataset.Dataset, error) {
-
-	child := dataset.NewDataset()
-	undefined := declaredLength == undefinedLength
-
-	if !undefined && uint64(declaredLength) > uint64(r.Len()) {
-		return nil, newErrorf("DECODE_DS",
-			"sequence item declares %d bytes but only %d remain", declaredLength, r.Len())
-	}
-	start := r.Len()
-
-	for {
-		read := start - r.Len()
-		if !undefined && read >= int(declaredLength) {
-			if enc.strict && read > int(declaredLength) {
-				return nil, errTruncated(fmt.Sprintf("an element runs %d bytes past the item's length %d",
-					read-int(declaredLength), declaredLength))
-			}
-			return child, nil
-		}
-		if r.Len() == 0 {
-			if enc.strict && undefined {
-				return nil, errTruncated("an item of undefined length ends with no Item Delimitation Item")
-			}
-			return child, nil
-		}
-
-		t, vr, length, err := readElementHeader(r, enc, order)
-		if err != nil {
-			if enc.strict {
-				return nil, errTruncated("an element header inside an item is cut short")
-			}
-			return child, nil //nolint:nilerr // a truncated element ends the item
-		}
-
-		// An Item Delimitation Item closes an undefined-length item.
-		if t == tag.ItemDelimiterTag {
-			return child, nil
-		}
-		if t == tag.SequenceDelimiterTag {
-			if enc.strict {
-				return nil, errTruncated("a Sequence Delimitation Item inside an item")
-			}
-			return child, nil
-		}
-
-		if err := readElementValue(ctx, child, r, enc, order, t, vr, length, depth+1); err != nil {
-			return nil, err
-		}
-	}
-}
-
-// readItemHeader reads an item or delimitation item: a tag and a 4-byte length,
-// with no VR regardless of the transfer syntax.
-func readItemHeader(r *bytes.Reader, order binary.ByteOrder) (tag.Tag, uint32, error) {
-	var group, element uint16
-	if err := binary.Read(r, order, &group); err != nil {
-		return 0, 0, err
-	}
-	if err := binary.Read(r, order, &element); err != nil {
-		return 0, 0, err
-	}
-	var length uint32
-	if err := binary.Read(r, order, &length); err != nil {
-		return 0, 0, err
-	}
-	return tag.New(group, element), length, nil
 }
 
 // isLongFormVR reports whether a VR uses the 12-byte explicit header
@@ -800,4 +522,18 @@ func Inflate(data []byte) ([]byte, error) {
 			len(data), limit)
 	}
 	return out, nil
+}
+
+// bitsAllocated is the Bits Allocated (0028,0100) of ds, the data set that
+// holds Pixel Data, 0 when it has none.
+func bitsAllocated(ds *dataset.Dataset) int {
+	elem, ok := ds.Get(tag.New(0x0028, 0x0100))
+	if !ok {
+		return 0
+	}
+	b, err := dataelem.ValueBytes(dataelem.US, elem.GetValue())
+	if err != nil || len(b) < 2 {
+		return 0
+	}
+	return int(binary.LittleEndian.Uint16(b))
 }

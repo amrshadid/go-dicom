@@ -3,9 +3,12 @@
 package jpegxl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Lossless encoding: one Modular frame (ISO/IEC 18181-1 Annex H) in a bare
@@ -47,6 +50,23 @@ const (
 // pattern and says so where the format has a place for it (in DICOM, Pixel
 // Representation).
 func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples []uint16) error {
+	return EncodeLosslessContext(context.Background(), w, width, height, channels, bitDepth, samples)
+}
+
+// EncodeLosslessContext is EncodeLossless, stopped once ctx is done: it
+// returns ctx's error, as errors.Is reports it, and writes nothing. It looks
+// before each group of 256 by 256 samples, and an image of one group once.
+func EncodeLosslessContext(ctx context.Context, w io.Writer, width, height, channels, bitDepth int, samples []uint16) error {
+	return encodeModular(ctx, w, width, height, channels, bitDepth, samples, 1)
+}
+
+// encodeModular writes one Modular frame whose residuals are coded divided
+// by step, 1 for lossless.
+func encodeModular(ctx context.Context, w io.Writer, width, height, channels, bitDepth int, samples []uint16, step int32) error {
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return err
+	}
 	if width < 1 || height < 1 {
 		return fmt.Errorf("jpegxl: cannot encode an image of %d x %d", width, height)
 	}
@@ -70,7 +90,7 @@ func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples 
 			return fmt.Errorf("jpegxl: sample %d is %d, which does not fit in %d bits", i, s, bitDepth)
 		}
 	}
-	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples}
+	e := &encImage{w: width, h: height, ch: channels, bits: bitDepth, samples: samples, check: check, step: step}
 	data, err := e.codestream()
 	if err != nil {
 		return err
@@ -83,9 +103,28 @@ func EncodeLossless(w io.Writer, width, height, channels, bitDepth int, samples 
 type encImage struct {
 	w, h, ch, bits int
 	samples        []uint16
+	// check is the context of the encode, looked at before each group.
+	check *ctxcheck.Check
+	// step divides every residual (the MA tree leaves' multiplier, §H.4):
+	// 1 codes losslessly, more quantizes (EncodeLossy).
+	step int32
 	// Scratch kept from one group to the next.
 	vals []encValue
 	syms []encSymbol
+	// flags are the frame header's flags (§F.2), and lfGlobalHead writes
+	// what they add to LfGlobal ahead of the dequantization weights
+	// (patches, splines, noise; §G.1). The encoders set neither; tests
+	// make frames with those features from them.
+	flags        uint64
+	lfGlobalHead func(*encBitWriter)
+	// chroma, when set, codes the three channels as Cb, Y and Cr of the
+	// frame's YCbCr (§F.2 do_YCbCr) with these jpeg_upsampling modes,
+	// each channel subsampled by taking the sample at the top left of its
+	// cell. Like flags, the encoders leave it unset; tests use it, for an
+	// image of one group or one whose every channel is wider than a group
+	// (a channel that fits a group belongs in the global stream, which is
+	// not written so).
+	chroma *[3]uint32
 }
 
 // codestream returns the complete codestream.
@@ -103,7 +142,7 @@ func (e *encImage) codestream() ([]byte, error) {
 		// One section: LfGlobal with every channel in its modular stream.
 		sw := &encBitWriter{}
 		e.writeLfGlobalStart(sw)
-		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3, true)
+		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3 && e.chroma == nil, true)
 		sections = append(sections, sw.bytes())
 	} else {
 		// LfGlobal carries the transform and no samples, since the
@@ -112,7 +151,7 @@ func (e *encImage) codestream() ([]byte, error) {
 		// HfGlobal, and a section for each group.
 		sw := &encBitWriter{}
 		e.writeLfGlobalStart(sw)
-		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3, false)
+		e.writeStream(sw, 0, 0, e.w, e.h, e.ch == 3 && e.chroma == nil, false)
 		sections = append(sections, sw.bytes())
 		lfDim := encGroupDim * 8
 		numLF := ((e.w + lfDim - 1) / lfDim) * ((e.h + lfDim - 1) / lfDim)
@@ -120,6 +159,9 @@ func (e *encImage) codestream() ([]byte, error) {
 			sections = append(sections, nil)
 		}
 		for g := 0; g < numGroups; g++ {
+			if err := e.check.Now(); err != nil {
+				return nil, err
+			}
 			x0, y0 := (g%groupsX)*encGroupDim, (g/groupsX)*encGroupDim
 			gw, gh := min(encGroupDim, e.w-x0), min(encGroupDim, e.h-y0)
 			gwr := &encBitWriter{}
@@ -176,7 +218,7 @@ func (e *encImage) writeImageHeader(bw *encBitWriter) {
 	bw.writeU32(uint32(e.bits), [4]encDist{encVal(8), encVal(10), encVal(12), encBitsOff(6, 1)})
 	// modular_16_bit_buffer_sufficient: the YCoCg chroma and the residuals
 	// of 12-bit samples still fit in 16 bits.
-	bw.writeBool(e.bits <= 12)
+	bw.writeBool(e.bits <= 12 && e.step < 64)
 	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encBitsOff(4, 2), encBitsOff(12, 1)}) // extra channels
 	bw.writeBool(false)                                                                   // xyb_encoded
 	// ColourEncoding.
@@ -202,11 +244,16 @@ const csGreyEnc = 1
 // in Modular mode, the last, with the loop filters off: Gaborish and the
 // edge-preserving filter are on by default and would change the samples.
 func (e *encImage) writeFrameHeader(bw *encBitWriter) {
-	bw.writeBool(false)                                                                      // all_default
-	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encVal(2), encVal(3)})                   // regular frame
-	bw.writeBool(true)                                                                       // modular
-	bw.writeU64Zero()                                                                        // flags
-	bw.writeBool(false)                                                                      // do_YCbCr
+	bw.writeBool(false)                                                    // all_default
+	bw.writeU32(0, [4]encDist{encVal(0), encVal(1), encVal(2), encVal(3)}) // regular frame
+	bw.writeBool(true)                                                     // modular
+	bw.writeU64(e.flags)                                                   // flags
+	bw.writeBool(e.chroma != nil)                                          // do_YCbCr
+	if e.chroma != nil && e.flags&flagUseLFFrame == 0 {
+		for _, m := range e.chroma {
+			bw.write(2, uint64(m))
+		}
+	}
 	bw.writeU32(1, [4]encDist{encVal(1), encVal(2), encVal(4), encVal(8)})                   // upsampling
 	bw.write(2, 1)                                                                           // group_size_shift: 256
 	bw.writeU32(1, [4]encDist{encVal(1), encVal(2), encVal(3), encBitsOff(3, 4)})            // passes
@@ -225,6 +272,9 @@ func (e *encImage) writeFrameHeader(bw *encBitWriter) {
 // writeLfGlobalStart writes what LfGlobal holds before its modular stream
 // (§G.1): the default LF dequantization weights and no global MA tree.
 func (e *encImage) writeLfGlobalStart(bw *encBitWriter) {
+	if e.lfGlobalHead != nil {
+		e.lfGlobalHead(bw)
+	}
 	bw.writeBool(true)  // LF dequantization: all default
 	bw.writeBool(false) // no global tree
 }
@@ -247,8 +297,8 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 		return
 	}
 	// The channels' residuals, gathered first so the histograms can lead.
-	planes := e.rect(x0, y0, w, h)
-	if e.ch == 3 {
+	planes, sizes := e.rect(x0, y0, w, h)
+	if e.ch == 3 && e.chroma == nil {
 		// The RCT is in this stream's header or, for a frame of several
 		// groups, in the global one: either way these are the samples
 		// coded.
@@ -257,7 +307,7 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 	ctxOf := e.writeTree(bw)
 	st := &encStream{numCtx: e.ch, rle: true, vals: e.vals[:0], syms: e.syms[:0]}
 	for c, p := range planes {
-		encGradientResiduals(st, ctxOf[c], p, w, h)
+		encGradientResiduals(st, ctxOf[c], p, sizes[c][0], sizes[c][1], e.step)
 	}
 	ctxMap := make([]int, e.ch)
 	for i := range ctxMap {
@@ -268,20 +318,32 @@ func (e *encImage) writeStream(bw *encBitWriter, x0, y0, w, h int, rct, data boo
 	e.vals, e.syms = st.vals, st.syms
 }
 
-// rect copies a rectangle of the image into a plane per channel.
-func (e *encImage) rect(x0, y0, w, h int) [][]int32 {
+// rect copies a rectangle of the image into a plane per channel and
+// returns each plane's width and height: the rectangle's, or for a
+// subsampled chroma channel the rectangle's halved where it is subsampled.
+func (e *encImage) rect(x0, y0, w, h int) ([][]int32, [][2]int) {
 	planes := make([][]int32, e.ch)
+	sizes := make([][2]int, e.ch)
 	for c := range planes {
-		p := make([]int32, w*h)
-		for y := 0; y < h; y++ {
-			row := (y0+y)*e.w + x0
-			for x := 0; x < w; x++ {
-				p[y*w+x] = int32(e.samples[(row+x)*e.ch+c])
+		hs, vs := 0, 0
+		if e.chroma != nil {
+			maxH, maxV := 0, 0
+			for _, m := range e.chroma {
+				maxH, maxV = max(maxH, chromaHShift[m]), max(maxV, chromaVShift[m])
+			}
+			hs, vs = maxH-chromaHShift[e.chroma[c]], maxV-chromaVShift[e.chroma[c]]
+		}
+		cw, chh := (w+1<<hs-1)>>hs, (h+1<<vs-1)>>vs
+		p := make([]int32, cw*chh)
+		for y := 0; y < chh; y++ {
+			row := (y0+y<<vs)*e.w + x0
+			for x := 0; x < cw; x++ {
+				p[y*cw+x] = int32(e.samples[(row+x<<hs)*e.ch+c])
 			}
 		}
-		planes[c] = p
+		planes[c], sizes[c] = p, [2]int{cw, chh}
 	}
-	return planes
+	return planes, sizes
 }
 
 // encForwardYCoCg applies YCoCg-R, the inverse of the decoder's RCT type 6
@@ -308,9 +370,9 @@ func (e *encImage) writeTree(bw *encBitWriter) []int {
 	leaf := func() {
 		st.add(0, 0) // property 0: a leaf
 		st.add(0, predGradientEnc)
-		st.add(0, 0) // offset 0
-		st.add(0, 0) // multiplier log
-		st.add(0, 0) // multiplier bits
+		st.add(0, 0)                // offset 0
+		st.add(0, 0)                // multiplier log
+		st.add(0, uint32(e.step-1)) // multiplier bits: the multiplier is step
 	}
 	var ctxOf []int
 	if e.ch == 1 {
@@ -348,8 +410,11 @@ func encPackSigned(v int32) uint32 {
 }
 
 // encGradientResiduals adds each sample's residual against the clamped gradient
-// predictor to the stream, with the decoder's edge rules (§H.4.1).
-func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int) {
+// predictor to the stream, with the decoder's edge rules (§H.4.1). With a
+// step above 1 the residual is coded divided by step, rounded to nearest,
+// and p is overwritten with what the decoder will rebuild, which the
+// samples after it are predicted from.
+func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int, step int32) {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			var left, top, topleft int32
@@ -376,7 +441,16 @@ func encGradientResiduals(st *encStream, ctx int, p []int32, w, h int) {
 			} else if g > mx {
 				g = mx
 			}
-			st.add(ctx, encPackSigned(p[y*w+x]-g))
+			r := p[y*w+x] - g
+			if step > 1 {
+				q := (r + step/2) / step
+				if r < 0 {
+					q = -((-r + step/2) / step)
+				}
+				p[y*w+x] = g + q*step
+				r = q
+			}
+			st.add(ctx, encPackSigned(r))
 		}
 	}
 }

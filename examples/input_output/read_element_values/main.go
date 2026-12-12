@@ -60,17 +60,25 @@ func parseIntValue(str string) (int64, error) {
 	return strconv.ParseInt(str, 10, 64)
 }
 
+// orNotSet stands in for a value the file does not give.
+func orNotSet(s string) string {
+	if s == "" {
+		return "(not set)"
+	}
+	return s
+}
+
 // extractPatientInfo extracts patient demographics from DICOM dataset using native keyword API
 func extractPatientInfo(ds *dataset.Dataset) PatientInfo {
 	info := PatientInfo{}
 
 	// Use native Dataset keyword methods to access elements
-	info.PatientName = ds.GetStringByKeywordWithDefault("PatientName", "")
-	info.PatientID = ds.GetStringByKeywordWithDefault("PatientID", "")
-	info.PatientBirthDate = ds.GetStringByKeywordWithDefault("PatientBirthDate", "")
-	info.PatientAge = ds.GetStringByKeywordWithDefault("PatientAge", "")
-	info.PatientSex = ds.GetStringByKeywordWithDefault("PatientSex", "")
-	info.PatientWeight = ds.GetStringByKeywordWithDefault("PatientWeight", "")
+	info.PatientName = ds.GetStringByKeyword("PatientName")
+	info.PatientID = ds.GetStringByKeyword("PatientID")
+	info.PatientBirthDate = ds.GetStringByKeyword("PatientBirthDate")
+	info.PatientAge = ds.GetStringByKeyword("PatientAge")
+	info.PatientSex = ds.GetStringByKeyword("PatientSex")
+	info.PatientWeight = ds.GetStringByKeyword("PatientWeight")
 
 	return info
 }
@@ -80,11 +88,11 @@ func extractStudyInfo(ds *dataset.Dataset) StudyInfo {
 	info := StudyInfo{}
 
 	// Use native Dataset keyword methods to access elements
-	info.StudyDescription = ds.GetStringByKeywordWithDefault("StudyDescription", "")
-	info.StudyDate = ds.GetStringByKeywordWithDefault("StudyDate", "")
-	info.StudyTime = ds.GetStringByKeywordWithDefault("StudyTime", "")
-	info.StudyInstanceUID = ds.GetStringByKeywordWithDefault("StudyInstanceUID", "")
-	info.Modality = ds.GetStringByKeywordWithDefault("Modality", "")
+	info.StudyDescription = ds.GetStringByKeyword("StudyDescription")
+	info.StudyDate = ds.GetStringByKeyword("StudyDate")
+	info.StudyTime = ds.GetStringByKeyword("StudyTime")
+	info.StudyInstanceUID = ds.GetStringByKeyword("StudyInstanceUID")
+	info.Modality = ds.GetStringByKeyword("Modality")
 
 	return info
 }
@@ -113,9 +121,9 @@ func extractImageInfo(ds *dataset.Dataset) ImageInfo {
 	}
 
 	// Get string values
-	info.SeriesDescription = ds.GetStringByKeywordWithDefault("SeriesDescription", "")
-	info.SeriesInstanceUID = ds.GetStringByKeywordWithDefault("SeriesInstanceUID", "")
-	info.PhotometricInterp = ds.GetStringByKeywordWithDefault("PhotometricInterpretation", "")
+	info.SeriesDescription = ds.GetStringByKeyword("SeriesDescription")
+	info.SeriesInstanceUID = ds.GetStringByKeyword("SeriesInstanceUID")
+	info.PhotometricInterp = ds.GetStringByKeyword("PhotometricInterpretation")
 
 	return info
 }
@@ -166,22 +174,22 @@ func main() {
 	fmt.Println("─────────────────────────────────────────")
 
 	// Access elements using native Dataset keyword API
-	fmt.Printf("Patient Name (PatientName):     %s\n", ds.GetStringByKeywordWithDefault("PatientName", "(not set)"))
-	fmt.Printf("Patient ID (PatientID):         %s\n", ds.GetStringByKeywordWithDefault("PatientID", "(not set)"))
-	fmt.Printf("Birth Date (PatientBirthDate):  %s\n", ds.GetStringByKeywordWithDefault("PatientBirthDate", "(not set)"))
-	fmt.Printf("Sex (PatientSex):               %s\n", ds.GetStringByKeywordWithDefault("PatientSex", "(not set)"))
-	fmt.Printf("Age (PatientAge):               %s\n", ds.GetStringByKeywordWithDefault("PatientAge", "(not set)"))
-	fmt.Printf("Weight (PatientWeight):         %s kg\n", ds.GetStringByKeywordWithDefault("PatientWeight", "(not set)"))
+	fmt.Printf("Patient Name (PatientName):     %s\n", orNotSet(ds.GetStringByKeyword("PatientName")))
+	fmt.Printf("Patient ID (PatientID):         %s\n", orNotSet(ds.GetStringByKeyword("PatientID")))
+	fmt.Printf("Birth Date (PatientBirthDate):  %s\n", orNotSet(ds.GetStringByKeyword("PatientBirthDate")))
+	fmt.Printf("Sex (PatientSex):               %s\n", orNotSet(ds.GetStringByKeyword("PatientSex")))
+	fmt.Printf("Age (PatientAge):               %s\n", orNotSet(ds.GetStringByKeyword("PatientAge")))
+	fmt.Printf("Weight (PatientWeight):         %s kg\n", orNotSet(ds.GetStringByKeyword("PatientWeight")))
 
 	// Extract and display study information
 	fmt.Println()
 	fmt.Println("Study Information (Using Keywords):")
 	fmt.Println("─────────────────────────────────────────")
 
-	fmt.Printf("Modality (Modality):                   %s\n", ds.GetStringByKeywordWithDefault("Modality", "(not set)"))
-	fmt.Printf("Study Description (StudyDescription): %s\n", ds.GetStringByKeywordWithDefault("StudyDescription", "(not set)"))
-	fmt.Printf("Series Description (SeriesDescription): %s\n", ds.GetStringByKeywordWithDefault("SeriesDescription", "(not set)"))
-	fmt.Printf("Study Date (StudyDate):               %s\n", ds.GetStringByKeywordWithDefault("StudyDate", "(not set)"))
+	fmt.Printf("Modality (Modality):                   %s\n", orNotSet(ds.GetStringByKeyword("Modality")))
+	fmt.Printf("Study Description (StudyDescription): %s\n", orNotSet(ds.GetStringByKeyword("StudyDescription")))
+	fmt.Printf("Series Description (SeriesDescription): %s\n", orNotSet(ds.GetStringByKeyword("SeriesDescription")))
+	fmt.Printf("Study Date (StudyDate):               %s\n", orNotSet(ds.GetStringByKeyword("StudyDate")))
 
 	// Extract and display image information
 	fmt.Println()
@@ -212,7 +220,7 @@ func main() {
 		fmt.Printf("Samples per Pixel (SamplesPerPixel): (not set)\n")
 	}
 
-	fmt.Printf("Photometric (PhotometricInterpretation): %s\n", ds.GetStringByKeywordWithDefault("PhotometricInterpretation", "(not set)"))
+	fmt.Printf("Photometric (PhotometricInterpretation): %s\n", orNotSet(ds.GetStringByKeyword("PhotometricInterpretation")))
 
 	// Method 2: Use helper functions for bulk extraction
 	fmt.Println()
@@ -295,7 +303,7 @@ func main() {
 	fmt.Println("Key Takeaways - Using Native Dataset Keyword API:")
 	fmt.Println("  1. Use GetStringByKeyword(keyword) to get text values by name")
 	fmt.Println("  2. Use GetValueByKeyword(keyword) to get raw byte values")
-	fmt.Println("  3. Use GetStringByKeywordWithDefault() to provide fallback values")
+	fmt.Println("  3. Use Text(tag) when an absent element must be told from an empty one")
 	fmt.Println("  4. Use HasKeyword() or ContainsByKeyword() to check existence")
 	fmt.Println("  5. Use RemoveByKeyword() to remove elements for anonymization")
 	fmt.Println("  6. Use SetStringByKeyword() to modify values (see modify_dicom example)")

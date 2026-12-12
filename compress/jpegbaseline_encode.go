@@ -1,9 +1,12 @@
 package compress
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"math"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // A JPEG Baseline (Process 1) encoder: sequential DCT, Huffman coded, 8-bit
@@ -158,7 +161,14 @@ var dctCosine = func() (table [8][8]float64) {
 // Annex K as libjpeg does. The coding is lossy at every quality, 100
 // included.
 func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) ([]byte, error) {
-	return encodeJPEGBaseline(samples, width, height, components, quality, false)
+	return EncodeJPEGBaselineContext(context.Background(), samples, width, height, components, quality)
+}
+
+// EncodeJPEGBaselineContext is EncodeJPEGBaseline under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// row of minimum coded units.
+func EncodeJPEGBaselineContext(ctx context.Context, samples []byte, width, height, components, quality int) ([]byte, error) {
+	return encodeJPEGBaseline(ctx, samples, width, height, components, quality, false)
 }
 
 // EncodeJPEGBaseline422 encodes one frame of Y, Cb and Cr as a JPEG
@@ -173,12 +183,19 @@ func EncodeJPEGBaseline(samples []byte, width, height, components, quality int) 
 // chroma makes the stream smaller for the same quality, at the cost of
 // color detail finer than two pixels.
 func EncodeJPEGBaseline422(samples []byte, width, height, quality int) ([]byte, error) {
-	return encodeJPEGBaseline(samples, width, height, 3, quality, true)
+	return EncodeJPEGBaseline422Context(context.Background(), samples, width, height, quality)
+}
+
+// EncodeJPEGBaseline422Context is EncodeJPEGBaseline422 under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// row of minimum coded units.
+func EncodeJPEGBaseline422Context(ctx context.Context, samples []byte, width, height, quality int) ([]byte, error) {
+	return encodeJPEGBaseline(ctx, samples, width, height, 3, quality, true)
 }
 
 // encodeJPEGBaseline is both encoders; subsample codes chroma at half the
 // horizontal resolution.
-func encodeJPEGBaseline(samples []byte, width, height, components, quality int, subsample bool) ([]byte, error) {
+func encodeJPEGBaseline(ctx context.Context, samples []byte, width, height, components, quality int, subsample bool) ([]byte, error) {
 	if components != 1 && components != 3 {
 		return nil, fmt.Errorf("jpeg baseline: %d components; this encoder codes 1 or 3", components)
 	}
@@ -201,10 +218,16 @@ func encodeJPEGBaseline(samples []byte, width, height, components, quality int, 
 	// top to bottom. A block that reaches past an edge repeats the edge.
 	var previousDC [3]int
 	var block [64]float64
+	check := ctxcheck.New(ctx)
 	if subsample {
-		e.subsampledScan(samples, width, height)
+		if err := e.subsampledScan(check, samples, width, height); err != nil {
+			return nil, err
+		}
 	}
 	for by := 0; by < height && !subsample; by += 8 {
+		if err := check.Now(); err != nil {
+			return nil, err
+		}
 		for bx := 0; bx < width; bx += 8 {
 			for c := 0; c < components; c++ {
 				for y := 0; y < 8; y++ {
@@ -290,13 +313,16 @@ func (e *baselineEncoder) header(width, height, components, quality int, subsamp
 // of each chroma component covering both. A block that reaches past an edge
 // repeats the edge, and the chroma is averaged after the repeat, as the
 // samples a decoder will crop away are.
-func (e *baselineEncoder) subsampledScan(samples []byte, width, height int) {
+func (e *baselineEncoder) subsampledScan(check *ctxcheck.Check, samples []byte, width, height int) error {
 	var previousDC [3]int
 	var block [64]float64
 	at := func(x, y, c int) float64 {
 		return float64(samples[(min(y, height-1)*width+min(x, width-1))*3+c])
 	}
 	for by := 0; by < height; by += 8 {
+		if err := check.Now(); err != nil {
+			return err
+		}
 		for bx := 0; bx < width; bx += 16 {
 			for half := 0; half < 2; half++ {
 				for y := 0; y < 8; y++ {
@@ -317,6 +343,7 @@ func (e *baselineEncoder) subsampledScan(samples []byte, width, height int) {
 			}
 		}
 	}
+	return nil
 }
 
 // scaledQuantization scales a base table for a quality, as libjpeg's

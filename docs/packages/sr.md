@@ -45,7 +45,7 @@ lists a Waveform Annotation SR against the waveform it refers to.
 | [`ResolveWaveformAnnotations`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ResolveWaveformAnnotations) | The annotations that refer to one waveform instance, looked up in its multiplex groups: the channels by label and the samples and seconds they mark (`waveforms.ResolveAnnotations`). |
 | [`RenderText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderText), [`RenderHTML`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderHTML), [`RenderOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#RenderOptions) | A content tree as indented text or as HTML, for a person to read: every item with its relationship, concept name and value of any type, the children nested, by-reference items resolved to the item they name. HTML is escaped; the stylesheet (`DefaultStylesheet`) is minimal and replaceable. No HTTP code: the caller writes to any `io.Writer`. |
 | [`SetEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetEvidence), [`ReadEvidence`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#ReadEvidence), [`SetContentTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/sr#SetContentTemplate) | The Current Requested Procedure Evidence Sequence arranged by study and series from a list of instances, read back, and the Content Template Sequence of a document. |
-| [`sr/tid1500`](tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
+| [`sr/tid1500`](sr-tid1500.md) | Build and read an Imaging Measurement Report (TID 1500). |
 
 ## Example
 
@@ -168,6 +168,15 @@ On pydicom's `test-SR.dcm` it prints `items: 29` and the tree:
   no annotation groups gives no annotations, and an SR about another
   instance resolves to none. A reference to a channel the waveform does not
   have is an error wrapping `waveforms.ErrAnnotationReference`.
+- The annotation group and its number are found by the concept names TID
+  3750 fixes, (130872, DCM, "Waveform Annotation Group") and (130873, DCM,
+  "Waveform Annotation Group Number"). They are codes of the standard
+  (PS3.16 Annex D), not local ones; a concept a template fixes by EV is in
+  no context group, so `codes` does not list them.
+- An annotation's classification is not checked against a context group.
+  TID 3750 offers seven, but CID 3047 (Waveform Annotation Classification)
+  of PS3.16 2026d lists six: (130866, DCM, "ECG Annotation"), row 18 of the
+  template, is missing from it. An ECG annotation is read like the others.
 
 ## See also
 

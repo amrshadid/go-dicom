@@ -8,6 +8,13 @@ import (
 )
 
 // DatasetEventType represents the type of dataset event
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 type DatasetEventType int
 
 const (
@@ -42,6 +49,13 @@ func (et DatasetEventType) String() string {
 }
 
 // DatasetEvent contains information about a dataset event
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 type DatasetEvent struct {
 	EventType    DatasetEventType
 	Dataset      *Dataset
@@ -53,10 +67,24 @@ type DatasetEvent struct {
 
 // DatasetHookFunc is a callback function for dataset events
 // Return nil to allow the operation, or an error to block it (for pre-events)
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 type DatasetHookFunc func(event *DatasetEvent) error
 
 // DatasetEventHooks manages dataset-level event hooks
 // Different from parsing-level hooks in the hooks package
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 type DatasetEventHooks struct {
 	beforeAdd    []DatasetHookFunc
 	afterAdd     []DatasetHookFunc
@@ -70,6 +98,13 @@ type DatasetEventHooks struct {
 }
 
 // NewDatasetEventHooks creates a new dataset event hooks manager
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 func NewDatasetEventHooks() *DatasetEventHooks {
 	return &DatasetEventHooks{
 		beforeAdd:    make([]DatasetHookFunc, 0),
@@ -295,9 +330,23 @@ func (dh *DatasetEventHooks) HasHooks() bool {
 }
 
 // GlobalDatasetEventHooks is the global dataset event hooks instance
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 var GlobalDatasetEventHooks = NewDatasetEventHooks()
 
 // RegisterDatasetHook registers a hook in the global dataset event hooks
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 func RegisterDatasetHook(eventType DatasetEventType, position string, fn DatasetHookFunc) error {
 	if fn == nil {
 		return fmt.Errorf("hook function cannot be nil")
@@ -343,11 +392,25 @@ func RegisterDatasetHook(eventType DatasetEventType, position string, fn Dataset
 }
 
 // ClearDatasetHooks clears all global dataset event hooks
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 func ClearDatasetHooks() {
 	GlobalDatasetEventHooks.RemoveAllHooks()
 }
 
 // GetDatasetHookCount returns the total number of global hooks
+//
+// Deprecated: nothing in this library fires dataset events: no Dataset
+// method calls these hooks, so one registered here never runs. They are kept
+// so that programs using them still build. To act on a change, make it
+// through a function of your own that calls Dataset.Add or Remove and does
+// the work around it; to check or change elements as a file is written, use
+// a hooks.HookChain (filewriter.DCMFileWriter.RegisterHook).
 func GetDatasetHookCount() int {
 	return GlobalDatasetEventHooks.HookCount()
 }

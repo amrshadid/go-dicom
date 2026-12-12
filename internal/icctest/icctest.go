@@ -11,6 +11,23 @@ import (
 	"math"
 )
 
+// WithColorSpace is a copy of a profile whose header names another data
+// color space (four characters, "CMYK" say): one that does not describe
+// the pixels it is attached to.
+func WithColorSpace(profile []byte, space string) []byte {
+	out := append([]byte(nil), profile...)
+	copy(out[16:20], space)
+	return out
+}
+
+// WithClass is a copy of a profile whose header names another profile
+// class ("link" for a device link, say).
+func WithClass(profile []byte, class string) []byte {
+	out := append([]byte(nil), profile...)
+	copy(out[12:16], class)
+	return out
+}
+
 // Embedded returns the ICC profile a PNG (its iCCP chunk) or a JPEG (its
 // APP2 ICC_PROFILE segments, joined in order) carries, nil when it carries
 // none. It reads only as far as it needs and checks nothing else.

@@ -51,7 +51,7 @@ type TransferSyntaxFacts struct {
 	// encodings.
 	MultiFrame bool
 	// Video is true when Pixel Data is one video bitstream for all frames
-	// (MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265, PS3.5 8.2.5 to 8.2.8 and
+	// (MPEG-2, MPEG-4 AVC/H.264 and HEVC/H.265, PS3.5 8.2.5 to 8.2.11 and
 	// A.4.5 to A.4.10), fragmented with no regard to where a frame ends, so
 	// no frame can be read on its own.
 	Video bool

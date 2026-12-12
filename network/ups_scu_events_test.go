@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
 // eventReportingPeer accepts one association, answers each N-ACTION with
@@ -148,7 +149,7 @@ func TestUPSEventsOnTheSubscriptionAssociation(t *testing.T) {
 			if event.EventTypeID != want || event.SOPInstanceUID != "1.2.3.4" {
 				t.Errorf("event %d: type %d on %q, want %d on 1.2.3.4", i, event.EventTypeID, event.SOPInstanceUID, want)
 			}
-			if state := textValue(event.Attributes, tagProcedureStepState); state != "COMPLETED" {
+			if state := servicecore.TextValue(event.Attributes, tagProcedureStepState); state != "COMPLETED" {
 				t.Errorf("event %d reports state %q, want COMPLETED", i, state)
 			}
 		case <-ctx.Done():

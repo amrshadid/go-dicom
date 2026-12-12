@@ -28,7 +28,8 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Private tags typed from GDCM's private dictionary** (8,858 attributes across 423 private creators, see [THIRD_PARTY_NOTICES](./THIRD_PARTY_NOTICES)); one it does not know, or whose value does not fit the listed VR, is kept as UN, byte for byte; add your own with `tag.RegisterPrivate`, `tag.LoadDictionary` (DCMTK's `.dic` format, its `private.dic` loads whole, or JSON) or, on the command line, `go-dicom -dict <file> <command>` and `GO_DICOM_DICT`
 - **De-identification / anonymization** per DICOM PS3.15 Annex E, including blacking out text burned into the pixels, compressed images too
 - **DICOMweb, client and server** — search (QIDO-RS), retrieve (WADO-RS: instances, metadata, frames, rendered images, thumbnails and bulk data, and metadata with its bulk data resolved into whole data sets) and store (STOW-RS) over HTTP, as a package and as `qido`, `wado` and `stow`; `dicomweb.Server`, and `qrscp -web` over the archive, answer the same three, with metadata, frames, rendered images, thumbnails and bulk data; and the workflow services of PS3.18, client and server: UPS-RS with its WebSocket event channel, Storage Commitment, and the Modality Scheduled and Performed Procedure Steps (`upsscp -web`, `upsscu -web`, `wlmscp -web`)
-- **Rendering for display** — a windowed PNG or JPEG of any frame, as a viewer shows it: the modality, VOI and presentation lookup tables or rescale and window, MONOCHROME1, YBR and palette color
+- **Rendering for display** — a windowed PNG or JPEG of any frame, as a viewer shows it: the modality, VOI and presentation lookup tables or rescale and window, MONOCHROME1, YBR and palette color, ICC profiles (matrix, lookup table and floating point), overlay planes, Float and Double Float pixel data; and presentation states applied whole (`pstate`, `convert --pstate`), blending and planar MPR states included
+- **Video decoded in pure Go** — MPEG-2, H.264 (every profile up to High 4:4:4, the Extended profile, and every view of an MVC stream) and HEVC (version 1, the range and screen content extensions, and the views and layers of MV-HEVC and SHVC), checked bit for bit against the reference decoders on their conformance suites; frames read one at a time (`dataset.VideoFrames`), rendered, served over DICOMweb and written out by `convert --frame`
 - **Inspection** — `show --json` gives every element with its byte offsets in the file, and `-events` on the network commands logs every PDU, presentation context and DIMSE message of an association as JSON lines. Both formats are written down, each with a JSON Schema: [`show --json`](docs/show-json.md) and [`-events`](docs/events.md)
 - **Pixel data extraction** with multi-frame and multi-bit-depth support
 - **Edits that change nothing else** — preserve mode (`filewriter.WriteOptions.Preserve`, and `modify` and `anonymize` by default) writes a changed file in the transfer syntax and character set it was read in, its file meta and every value it did not change byte for byte; every writer replaces its output whole, so a failed write leaves the file that was there
@@ -38,7 +39,7 @@ go-dicom is designed for healthcare IT systems, medical imaging applications, PA
 - **Codes and context groups** — the context groups and coding schemes of PS3.16, generated from the standard (`codes`)
 - **30+ international character encodings** (Japanese, Chinese, Korean, Arabic, etc.), read and written in the set a file declares; text the set cannot hold is re-declared `ISO_IR 192` by default (`filewriter.WriteOptions`, `-unencodable`)
 - **TLS support** for encrypted DICOM communication (HIPAA compliance)
-- **CLI tools** — 35 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `upsscp`, `ianscu`, `qrscp`, `wlmscp`), and DICOMweb (`qido`, `wado`, `stow`)
+- **CLI tools** — 39 commands: file inspection and conversion (`show`, `info`, `validate`, `diff`, `sr`, `seg`, `rtstruct`, `waveform`, `convert`, `codify`, `tag-doc`), making and editing a file (`create`, `modify`, `extract`), transfer syntax and form (`compress`, `decompress`, `convert-multiframe`), media (`dicomdir`), de-identification and sharing (`anonymize`, `reidentify`, `share`), the full network set (`echoscu`, `echoscp`, `storescu`, `storescp`, `findscu`, `movescu`, `getscu`, `commitscu`, `mppsscu`, `upsscu`, `upsscp`, `ianscu`, `qrscp`, `wlmscp`) with `access-check` for the servers' access policies, and DICOMweb (`qido`, `wado`, `stow`)
 
 ## Quick Start
 
@@ -339,8 +340,10 @@ go build -o go-dicom .
 # go-dicom's included, refuse the default ANY-SCP
 ./go-dicom echoscu -aec PACS pacs.hospital.com:11112
 
-# Answer verification requests
-./go-dicom echoscp -port 11112
+# Answer verification requests. A server with no -allow, -access or TLS
+# listens on this machine only (-bind 127.0.0.1) or refuses to start;
+# -allow-any opens it to every caller on purpose
+./go-dicom echoscp -port 11112 -bind 127.0.0.1
 
 # Send DICOM files (.dcm, .ima, any DICOM format), or every DICOM file in a directory
 ./go-dicom storescu -aec PACS pacs:11112 study/*.dcm
@@ -350,9 +353,10 @@ go build -o go-dicom .
 ./go-dicom storescu -aec PACS -jpeg-quality 90 pacs:11112 us/*.dcm
 ./go-dicom storescu -aec PACS -syntax jpeg-ls pacs:11112 ct/*.dcm   # Any syntax the library writes, by compress's names
 
-# Start a storage server (receive files); -bind listens on one address only
-./go-dicom storescp -port 11112 -output ./received/
+# Start a storage server (receive files): on this machine only, or for the
+# callers listed
 ./go-dicom storescp -port 11112 -bind 127.0.0.1 -output ./received/
+./go-dicom storescp -port 11112 -allow MODALITY1,10.20.0.0/16 -output ./received/
 
 # Query for patients/studies
 ./go-dicom findscu -aec PACS -patient-name "Smith*" -level STUDY pacs:11112
@@ -361,7 +365,7 @@ go build -o go-dicom .
 ./go-dicom findscu -worklist -modality MR -date today -aec RIS ris:104
 
 # Serve a worklist: one file per scheduled exam, read again at every query
-./go-dicom wlmscp -dir ./worklist -aet RIS -port 104
+./go-dicom wlmscp -dir ./worklist -aet RIS -port 104 -allow MR1,CT1
 
 # Retrieve studies to a destination
 ./go-dicom movescu -aec PACS -dest MY_SCP -study 1.2.3.4 pacs:11112
@@ -396,16 +400,16 @@ go build -o go-dicom .
 # A storage and query/retrieve archive in one command: stores what it is
 # sent, indexes it, answers C-FIND, C-MOVE and C-GET against it, and
 # commits what it holds (commitscu above works against it)
-./go-dicom qrscp -port 11112 -output ./archive/
+./go-dicom qrscp -port 11112 -bind 127.0.0.1 -output ./archive/
 
 # The same archive over HTTP as well: DICOMweb search, retrieve and store at
 # http://127.0.0.1:8080/dicom-web, on this machine only. To be reached from
 # other machines it must be given an address and a token
-./go-dicom qrscp -port 11112 -output ./archive/ -web 8080
+./go-dicom qrscp -port 11112 -bind 127.0.0.1 -output ./archive/ -web 8080
 ./go-dicom qido -match "PatientName=smith*" http://127.0.0.1:8080/dicom-web
 ./go-dicom wado -study 1.2.3.4 http://127.0.0.1:8080/dicom-web ./retrieved/
 ./go-dicom stow http://127.0.0.1:8080/dicom-web study/
-DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -web 0.0.0.0:8080
+DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -allow PRISMA1 -web 0.0.0.0:8080
 
 # Admit only the callers listed: these AE titles, from these addresses. Any
 # other is refused before anything is negotiated
@@ -413,6 +417,10 @@ DICOMWEB_TOKEN=... ./go-dicom qrscp -output ./archive/ -web 0.0.0.0:8080
 # A title admitted only from its own address, and the list kept in a file
 # (one entry to a line, # for comments)
 ./go-dicom qrscp -port 11112 -output ./archive/ -allow PRISMA1@10.20.1.5 -allow-file modalities.txt
+# Per-service rules, move destinations and limits in a JSON policy, and a
+# check of what it admits before the server uses it
+./go-dicom access-check -access policy.json -aet ARCHIVE
+./go-dicom qrscp -port 11112 -aet ARCHIVE -output ./archive/ -access policy.json
 
 # Any network command over TLS. With -tls-ca a server requires a client
 # certificate from that CA and a client verifies the server against it
@@ -448,12 +456,12 @@ The library is organized into focused packages, each handling a specific DICOM a
 | [dataset](./dataset/) | Thread-safe in-memory dataset with rich query API |
 | [dataelem](./dataelem/) | Data element representation with all 28+ VRs |
 | [tag](./tag/) | Tag definitions, dictionary (5,000+ standard tags) |
-| [element](./element/) | Value encoding, decoding, and conversion |
+| [element](./element/) | Value encoding, decoding, and conversion. Deprecated: use `values` and `valuerep` |
 | [sequence](./sequence/) | Thread-safe ordered sequence container |
 | [uid](./uid/) | UID management, validation, and classification |
 | [valuerep](./valuerep/) | Value representation validation and parsing |
 | [values](./values/) | Value conversion and encoding |
-| [multival](./multival/) | Type-safe multi-value lists |
+| [multival](./multival/) | Type-safe multi-value lists. Deprecated: use `values` |
 
 #### Networking (DICOM Upper Layer Protocol)
 | Package | Description |
@@ -466,7 +474,7 @@ The library is organized into focused packages, each handling a specific DICOM a
 | Package | Description |
 |---------|-------------|
 | [charset](./charset/) | 30+ encodings (ISO 2022, Unicode, CJK), applied automatically on read |
-| [compress](./compress/) | The pixel data coders, each read and written: DEFLATE, RLE Lossless, JPEG Baseline and Extended, JPEG Lossless, JPEG-LS lossless and near-lossless, and JPEG 2000 and HTJ2K through `compress/jpeg2000`; the limits on what a decode may cost, and the registry for a decoder of your own |
+| [compress](./compress/) | The pixel data coders, each read and written: DEFLATE, RLE Lossless, JPEG Baseline and Extended, JPEG Lossless, JPEG-LS lossless and near-lossless, JPEG 2000 and HTJ2K through `compress/jpeg2000`, and JPEG XL through `compress/jpegxl`; the MPEG-2, H.264 and HEVC video decoders (`VideoDecoderFor`, `VideoLayers`); the limits on what a decode may cost, and the registry for a decoder of your own |
 | [compress/jpeg2000](./compress/jpeg2000/) | JPEG 2000 Part 1 codestreams in pure Go, decoded and encoded, lossless and lossy; High-Throughput JPEG 2000 (Part 15) decoded and encoded too |
 | [encaps](./encaps/) | Encapsulated pixel data parsing and frame extraction |
 
@@ -474,8 +482,8 @@ The library is organized into focused packages, each handling a specific DICOM a
 | Package | Description |
 |---------|-------------|
 | [pixels](./pixels/) | Pixel data access and statistical analysis |
-| [overlays](./overlays/) | Overlay groups, ROI analysis, graphics |
-| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, with typed refusals for gaps, uneven spacing, tilt, mixed sizes, duplicates and missing geometry; one file per slice or Enhanced and Legacy Converted multi-frame |
+| [overlays](./overlays/) | Overlay groups, ROI analysis, graphics. Deprecated: `Dataset.Overlays` reads overlay planes |
+| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, tilted and unevenly spaced stacks with their true geometry, and typed refusals for slices off one line, mixed sizes, duplicates and missing geometry; one file per slice or Enhanced and Legacy Converted multi-frame |
 | [waveforms](./waveforms/) | The Waveform Module (PS3.3 C.10.9): multiplex groups and channels in every sample format, a channel in physical units, the limits of the 16 Waveform Storage IODs, annotations and presentation states |
 | [multiframe](./multiframe/) | Classic single-frame CT, MR and PET images to one Legacy Converted Enhanced image and back, and the Query/Retrieve View an archive presents |
 | [codes](./codes/) | The Code of a Code Sequence item, and the context groups and coding schemes of PS3.16, generated from the standard |
@@ -487,12 +495,12 @@ The library is organized into focused packages, each handling a specific DICOM a
 | Package | Description |
 |---------|-------------|
 | [dicomweb](./dicomweb/) | DICOMweb (PS3.18) over HTTP. `Client`: search (QIDO-RS), retrieve (WADO-RS) and store (STOW-RS). `Server`, an `http.Handler` over an archive: the same three, with metadata, frames, rendered images, thumbnails and bulk data. UPS-RS (`Worklist`), Storage Commitment (`Commitments`), Modality Scheduled and Performed Procedure Steps, each client and server |
-| [jsonrep](./jsonrep/) | A flat summary struct of common attributes, for feeding a web API. Not the DICOM JSON Model — see `dataset.ToDICOMJSON` for that |
+| [jsonrep](./jsonrep/) | A flat summary struct of common attributes, for feeding a web API. Not the DICOM JSON Model — see `dataset.ToDICOMJSON` for that. Deprecated |
 | [config](./config/) | Thread-safe global configuration |
 | [errors](./errors/) | DICOM-specific error types |
 | [hooks](./hooks/) | Extensible callback/plugin system |
-| [util](./util/) | General utilities (hex dump, dataset info) |
-| [cli](./cli/) | Command-line interface framework |
+| [util](./util/) | General utilities (hex dump, dataset info). Deprecated |
+| [cli](./cli/) | Command-line interface framework. Deprecated: the command's implementation is in `internal/cli`, and these names are aliases of it |
 
 ## Networking Features
 
@@ -542,7 +550,7 @@ Known gaps, stated plainly so you can judge fit before adopting:
 | **Move destination resolution** | A C-MOVE names its destination only by AE title, so the SCP must be told how to reach it via `SCPConfig.MoveDestinations` or `SCPConfig.ResolveMoveDestination`. An unresolvable title is answered with `StatusMoveDestUnknown` rather than guessed at. |
 | **Asynchronous operations** | Enforced as an SCU: a negotiated window bounds how many operations are outstanding, each matched to its response by Message ID. C-MOVE and C-GET take the association exclusively. As an SCP, `SCPConfig.MaxOperationsPerformed` above one performs that many of an association's operations at once (C-FIND, C-MOVE, C-ECHO, N-services; C-STORE read beside them; C-GET and storage commitment alone), lowering the window it agrees to; the default is one at a time. |
 | **Large result sets** | A C-FIND, C-GET or C-MOVE handler that returns a slice builds all of it before the first result goes out; its context is canceled on C-CANCEL. Implement `CFindStreamer`, `CGetStreamer` or `CMoveStreamer` to send results as they are found; sub-operations are abandoned on cancel either way. |
-| **Compressing pixel data** | Sixteen syntaxes are compressed *to*, on a send and in a data set: **RLE Lossless** (`Dataset.CompressRLELosslessInPlace`), **JPEG-LS Lossless** (`Dataset.CompressJPEGLSLosslessInPlace`), **JPEG-LS Near-Lossless** (`.81`, with the error allowed in `NetworkConfig.JPEGLSNear`, losslessly when none is, or `Dataset.CompressJPEGLSNearLosslessInPlace`), **JPEG 2000 Lossless** (`.90`, `Dataset.CompressJPEG2000LosslessInPlace`), **JPEG Lossless** (`.57` and `.70`, `Dataset.CompressJPEGLosslessInPlace` and `CompressJPEGLosslessSV1InPlace`), **JPEG Baseline** for 8-bit images and **JPEG Extended** (`.51`) for unsigned images of 8 or up to 12 bits, both when `NetworkConfig.JPEGQuality` is set (or with `Dataset.CompressJPEGBaselineInPlace` and `CompressJPEGExtendedInPlace`), **lossy JPEG 2000** (`.91`) at the ratio or PSNR in `NetworkConfig.JPEG2000Rate` (or with `Dataset.CompressJPEG2000InPlace`), **JPEG 2000 Part 2 Multi-component** lossless (`.92`, `Dataset.CompressJPEG2000Part2LosslessInPlace`) and lossy (`.93`) at the same rate (`Dataset.CompressJPEG2000Part2InPlace`), **HTJ2K Lossless** and **Lossless RPCL** (`.201`, `.202`, `Dataset.CompressHTJ2KLosslessInPlace` and `CompressHTJ2KLosslessRPCLInPlace`), **lossy HTJ2K** (`.203`) at the same rate (or with `Dataset.CompressHTJ2KInPlace`), **Deflated Image Frame Compression** (`.8.1`, lossless, any image including 1-bit segmentations, `Dataset.CompressDeflatedImageFrameInPlace`), and **JPEG XL Lossless** (`.110`, gray or RGB at 8 or 16 bits allocated, `Dataset.CompressJPEGXLLosslessInPlace`). JPEG Baseline codes a color image at full chroma (YBR_FULL), or halved across as YBR_FULL_422 with `NetworkConfig.JPEGChroma422` (`EncoderParams.JPEGChroma422`, `go-dicom compress -chroma 422`). `dataset.PixelEncoders` lists the sixteen, with whether each is lossy and what it takes. Every other compressed target fails rather than sending bytes described as something they are not, with `dataset.ErrNoEncoder`; a lossy target the `NetworkConfig` does not allow fails with `network.ErrLossyNotAllowed`. Nothing lossy is written unasked: JPEG Baseline and Extended need a quality, JPEG-LS Near-Lossless an allowed error, lossy JPEG 2000, JPEG 2000 Part 2 and HTJ2K a rate. |
+| **Compressing pixel data** | Seventeen syntaxes are compressed *to*, on a send and in a data set: **RLE Lossless** (`Dataset.CompressRLELosslessInPlace`), **JPEG-LS Lossless** (`Dataset.CompressJPEGLSLosslessInPlace`), **JPEG-LS Near-Lossless** (`.81`, with the error allowed in `NetworkConfig.JPEGLSNear`, losslessly when none is, or `Dataset.CompressJPEGLSNearLosslessInPlace`), **JPEG 2000 Lossless** (`.90`, `Dataset.CompressJPEG2000LosslessInPlace`), **JPEG Lossless** (`.57` and `.70`, `Dataset.CompressJPEGLosslessInPlace` and `CompressJPEGLosslessSV1InPlace`), **JPEG Baseline** for 8-bit images and **JPEG Extended** (`.51`) for unsigned images of 8 or up to 12 bits, both when `NetworkConfig.JPEGQuality` is set (or with `Dataset.CompressJPEGBaselineInPlace` and `CompressJPEGExtendedInPlace`), **lossy JPEG 2000** (`.91`) at the ratio or PSNR in `NetworkConfig.JPEG2000Rate` (or with `Dataset.CompressJPEG2000InPlace`), **JPEG 2000 Part 2 Multi-component** lossless (`.92`, `Dataset.CompressJPEG2000Part2LosslessInPlace`) and lossy (`.93`) at the same rate (`Dataset.CompressJPEG2000Part2InPlace`), **HTJ2K Lossless** and **Lossless RPCL** (`.201`, `.202`, `Dataset.CompressHTJ2KLosslessInPlace` and `CompressHTJ2KLosslessRPCLInPlace`), **lossy HTJ2K** (`.203`) at the same rate (or with `Dataset.CompressHTJ2KInPlace`), **Deflated Image Frame Compression** (`.8.1`, lossless, any image including 1-bit segmentations, `Dataset.CompressDeflatedImageFrameInPlace`), **JPEG XL Lossless** (`.110`, gray or RGB at 8 or 16 bits allocated, `Dataset.CompressJPEGXLLosslessInPlace`), and **JPEG XL** (`.112`) at the distance in `NetworkConfig.JPEGXLDistance` (or with `Dataset.CompressJPEGXLInPlace`). JPEG Baseline codes a color image at full chroma (YBR_FULL), or halved across as YBR_FULL_422 with `NetworkConfig.JPEGChroma422` (`EncoderParams.JPEGChroma422`, `go-dicom compress -chroma 422`). `dataset.PixelEncoders` lists the seventeen, with whether each is lossy and what it takes. Every other compressed target fails rather than sending bytes described as something they are not, with `dataset.ErrNoEncoder`; a lossy target the `NetworkConfig` does not allow fails with `network.ErrLossyNotAllowed`. Nothing lossy is written unasked: JPEG Baseline and Extended need a quality, JPEG-LS Near-Lossless an allowed error, lossy JPEG 2000, JPEG 2000 Part 2 and HTJ2K a rate; lossy JPEG XL a distance. |
 | **Concurrent use of one SCU** | Safe to share: several goroutines may use one `SCU`. As many operations overlap as the negotiated asynchronous operations window allows (one when none was negotiated), and the rest wait for a slot. C-MOVE and C-GET wait for the association to themselves. |
 
 ### Interoperability
@@ -827,7 +835,10 @@ which is enough for an archive or a router, and not enough for a viewer.
 | JPEG 2000 Lossless / Lossy (`.90`, `.91`) | Read/Write | **Yes** | Yes |
 | HTJ2K (`.201`-`.203`) | Read/Write | **Yes** | Yes |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | Read/Write | **Yes** | Yes |
-| JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, lossless (Modular) and lossy (VarDCT) frames, recompressed JPEG; `.110` encoded | Yes, as far as decoded |
+| JPEG XL (`.110`-`.112`) | Read/Write | **Yes**, lossless (Modular) and lossy (VarDCT) frames, recompressed JPEG; `.110` and `.112` encoded | Yes, as far as decoded |
+| MPEG-2 (`.100`-`.101.1`) | Read/Write | **Yes**, every frame | Yes |
+| MPEG-4 AVC/H.264 (`.102`-`.106.1`) | Read/Write | **Yes**, every frame, every view of an MVC stream | Yes |
+| HEVC/H.265 (`.107`, `.108`) | Read/Write | **Yes**, every frame, the views and layers of MV-HEVC and SHVC | Yes |
 
 Pixel data is returned in the color space the Photometric Interpretation names, so a
 `YBR_FULL` instance yields YBR rather than RGB — the same as pydicom — and a JPEG
@@ -862,13 +873,32 @@ decodes to the samples given. The coding is plain (the gradient predictor,
 YCoCg for RGB, prefix codes, runs as LZ77 copies) and its files are about
 the size of JPEG-LS's and of `cjxl -d 0 -e 1`'s.
 
-The few JPEG XL features not decoded (splines, blended or cropped frames,
-floating point samples, the HLG transfer function) leave such a file carried
-and not decoded. It is read, stored, de-identified and sent as it is;
+Lossy JPEG XL (`.112`) is encoded too (`Dataset.CompressJPEGXLInPlace`,
+`go-dicom compress -syntax jpeg-xl-lossy -distance N`): the same Modular
+frame with each residual quantized, a gray sample within half a step of its
+value. The distance sets the step and is not cjxl's perceptual scale; below
+0.5 nothing is lost.
+
+Every JPEG XL codestream feature decodes, splines, layers, animation, HLG
+and PQ and XYB with an ICC profile included. Two cases are carried and not
+decoded: floating point samples, which Pixel Data does not hold
+(`jpegxl.DecodeFloat` decodes them), and an XYB image whose ICC profile has no
+way into it. Such a file is read, stored, de-identified and sent as it is;
 decoding, rendering or redacting its pixels fails with an error that is
 `dataset.ErrUndecodedSyntax` to `errors.Is`, and the DICOMweb server answers
 406 where the pixels are needed and sends the frames as stored
 (`image/jxl`).
+
+MPEG-2, H.264 and HEVC video decode in pure Go, to RGB or to the luma:
+`dataset.DecodeVideo` and `VideoFrames` give the frames one at a time, and
+`DecodedPixelData`, rendering, DICOMweb and `convert --frame` use them.
+H.264 decodes in every profile up to High 4:4:4 and the Extended profile, at
+8 to 14 bits, and HEVC in version 1 and the range and screen content
+extensions, up to 16 bits; `DecodeVideoLayers` decodes every view of an MVC
+or MV-HEVC stream and the layers of SHVC. Each matches the reference
+decoder on its conformance suite, bit for bit. A frame predicted from one the
+stream does not hold is refused rather than decoded wrongly, and the frames
+after it still decode ([CONFORMANCE.md §8.6](./CONFORMANCE.md#86-media-key-object-selection-and-video)).
 
 JPEG 2000 decodes both wavelets at 1 to 16 bits, signed or unsigned, with any
 number of tiles and quality layers.

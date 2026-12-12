@@ -90,6 +90,11 @@
 //   - config.WARN: Invalid encodings use default with warnings
 //   - config.RAISE: Invalid encodings return errors
 //
+// The ...WithContext functions take the mode and the logger from their
+// context (config.WithReadingValidationMode, config.WithLogger); they do not
+// watch it for cancellation, which their work, bounded by the value given, has
+// no need of.
+//
 // # References
 //
 //   - DICOM PS3.5 Section 6.1: Character Sets and Person Name Component Groups

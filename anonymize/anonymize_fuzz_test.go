@@ -23,7 +23,7 @@ import (
 //	go test ./anonymize/ -run='^$' -fuzz='^FuzzAnonymize$' -fuzztime=60s
 func FuzzAnonymize(f *testing.F) {
 	for _, data := range fuzzseed.Files(64<<10, "../dataset/testdata/lut/*.dcm", "../sr/testdata/*.dcm",
-		"../cli/testdata/diff/repeats/*.dcm", "../examples/commonjobs/testdata/*.dcm") {
+		"../internal/cli/testdata/diff/repeats/*.dcm", "../examples/commonjobs/testdata/*.dcm") {
 		f.Add(data)
 	}
 	f.Add([]byte{})

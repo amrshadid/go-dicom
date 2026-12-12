@@ -96,8 +96,8 @@ func TestCapabilitiesOfAResource(t *testing.T) {
 	if len(resources) != 1 || resources[0].Path != "studies/1.2.3.100" {
 		t.Fatalf("the target resource is %+v", resources)
 	}
-	if got := len(resources[0].Resource); got != 5 {
-		t.Errorf("the study has %d resources under it, want metadata, thumbnail, bulkdata, series, instances", got)
+	if got := len(resources[0].Resource); got != 6 {
+		t.Errorf("the study has %d resources under it, want metadata, rendered, thumbnail, bulkdata, series, instances", got)
 	}
 	if response, _ := options(t, holding(t), "/patients"); response.StatusCode != http.StatusNotFound {
 		t.Errorf("OPTIONS /patients: status %d", response.StatusCode)

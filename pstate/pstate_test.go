@@ -87,6 +87,10 @@ func TestDCMTKAndDciodvfyAcceptTheState(t *testing.T) {
 	dir := t.TempDir()
 	p := basicGSPS(t, imgs)
 	p.Shutter = &pstate.Shutter{Circle: &pstate.Circle{Center: [2]int{16, 12}, Radius: 10}}
+	// An overlay of the image activated, and one the state holds (C.11.7).
+	p.Overlays = []pstate.OverlayActivation{{Group: 0x6002, Layer: "ANNOT"},
+		{Group: 0x6000, Layer: "ANNOT", Origin: [2]int{2, 3}, Plane: &pstate.Bitmap{Rows: 2, Columns: 8, Bits: make([]bool, 16)}}}
+	p.Overlays[1].Plane.Bits[3] = true
 	ds, err := p.ToDataset(imgs, equipment())
 	if err != nil {
 		t.Fatal(err)

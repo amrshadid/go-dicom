@@ -3,9 +3,12 @@ package compress
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Deflated Image Frame Compression (PS3.5 8.2.16 and A.4.13) is the plainest
@@ -25,13 +28,25 @@ import (
 // the syntax is lossless whatever the level, and a smaller stream at a much
 // higher cost is not what a general default should choose.
 func DeflateFrame(frame []byte) ([]byte, error) {
+	return DeflateFrameContext(context.Background(), frame)
+}
+
+// DeflateFrameContext is DeflateFrame under ctx, which can stop it: once ctx
+// is done it returns ctx's error and no stream. It looks before each 64 KiB
+// of the frame it codes.
+func DeflateFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w, err := flate.NewWriter(&buf, flate.DefaultCompression)
 	if err != nil {
 		return nil, fmt.Errorf("deflate: %w", err)
 	}
-	if _, err := w.Write(frame); err != nil {
-		return nil, fmt.Errorf("deflate: %w", err)
+	for at := 0; at < len(frame); at += ctxcheck.ReadBytes {
+		if err := ctxcheck.Poll(ctx); err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(frame[at:min(at+ctxcheck.ReadBytes, len(frame))]); err != nil {
+			return nil, fmt.Errorf("deflate: %w", err)
+		}
 	}
 	if err := w.Close(); err != nil {
 		return nil, fmt.Errorf("deflate: %w", err)
@@ -48,8 +63,18 @@ func DeflateFrame(frame []byte) ([]byte, error) {
 // hostile one costs. Anything after the end of the stream, such as the NUL
 // that pads an odd fragment, is not read.
 func InflateFrame(data []byte, size int) ([]byte, error) {
+	return InflateFrameContext(context.Background(), data, size)
+}
+
+// InflateFrameContext is InflateFrame under ctx, which can stop it: once ctx
+// is done it returns ctx's error and no bytes. It looks before it starts and
+// every 64 KiB inflated.
+func InflateFrameContext(ctx context.Context, data []byte, size int) ([]byte, error) {
 	if size < 0 {
 		return nil, fmt.Errorf("inflate: a frame of %d bytes", size)
+	}
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, err
 	}
 	r := flate.NewReader(bytes.NewReader(data))
 	defer func() { _ = r.Close() }()
@@ -58,7 +83,10 @@ func InflateFrame(data []byte, size int) ([]byte, error) {
 	// A stream cut short is an error of the reader's, io.ErrUnexpectedEOF,
 	// and not the end of the limit, so a truncated frame is refused even
 	// when what it held was the frame's length.
-	if _, err := out.ReadFrom(io.LimitReader(r, int64(size)+1)); err != nil {
+	if _, err := out.ReadFrom(ctxcheck.Reader(ctx, io.LimitReader(r, int64(size)+1))); err != nil {
+		if done := ctxcheck.Poll(ctx); done != nil {
+			return nil, done
+		}
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, fmt.Errorf("inflate: the deflate stream ends before its last block")
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/amrshadid/go-dicom/internal/video"
 	"math"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/encaps"
+	"github.com/amrshadid/go-dicom/internal/pixelsize"
 	"github.com/amrshadid/go-dicom/pixels"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -177,6 +179,9 @@ func (ds *Dataset) pixelDescription() (*PixelDataInfo, error) {
 //   - For 8-bit: returns [][][]uint8 (frames, rows, cols) for grayscale or [][][][][]uint8 (frames, rows, cols, samples)
 //   - For 16-bit: returns [][][]uint16 (frames, rows, cols) for grayscale
 //   - For 32-bit: returns [][][]uint32 (frames, rows, cols) for grayscale
+//   - For Float Pixel Data (7FE0,0008): returns [][][]float32, and for
+//     Double Float Pixel Data (7FE0,0009) [][][]float64, every value as
+//     stored, NaN and the infinities included (PS3.3 C.7.6.24, C.7.6.25)
 //
 // The type follows Bits Allocated alone. (0028,0103) Pixel Representation is
 // not consulted, so a signed image comes back in an unsigned type and a sample
@@ -191,6 +196,9 @@ func (ds *Dataset) PixelArray() (interface{}, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, err
+	}
+	if bits := ds.floatSamples(); bits != 0 {
+		return ds.floatPixelArray(info, bits, false)
 	}
 
 	pixelBytes, err := ds.pixelBytesForDecoding(info)
@@ -299,11 +307,19 @@ func (ds *Dataset) RawPixelData() ([]byte, error) {
 // available for the syntax, because bytes that are not pixels are worse than an
 // error to whatever receives them.
 func (ds *Dataset) DecodedPixelData() ([]byte, error) {
+	return ds.DecodedPixelDataContext(context.Background())
+}
+
+// DecodedPixelDataContext is DecodedPixelData under ctx, which can stop it:
+// once ctx is done it returns an error that is ctx's to errors.Is, and no
+// bytes. It is looked at before each frame and given to each frame's
+// decoder (compress.ContextFrameDecompressor).
+func (ds *Dataset) DecodedPixelDataContext(ctx context.Context) ([]byte, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, err
 	}
-	return ds.pixelBytesForDecoding(info)
+	return ds.pixelBytesForDecodingContext(ctx, info)
 }
 
 // ExtractEncapsulatedFrames extracts individual frames from encapsulated (compressed) pixel data.
@@ -765,6 +781,9 @@ func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *Pixel
 		return normalizeNativePixelBytes(pixelBytes, info), nil
 	}
 	if compression == "" {
+		if video.IsSyntax(ds.TransferSyntaxUID()) {
+			return ds.decodedVideo(ctx, info)
+		}
 		return nil, ds.undecodedSyntax()
 	}
 
@@ -776,7 +795,7 @@ func (ds *Dataset) pixelBytesForDecodingContext(ctx context.Context, info *Pixel
 	// A JPEG 2000 Part 2 codestream may hold several frames as its
 	// components (PS3.5 A.4.4); see part2VolumeFrames.
 	if isJPEG2000Part2(ds.TransferSyntaxUID()) {
-		if out, err := part2VolumeFrames(encData, info); err != nil || out != nil {
+		if out, err := part2VolumeFrames(ctx, encData, info); err != nil || out != nil {
 			return out, err
 		}
 	}
@@ -856,7 +875,7 @@ func normalizeNativePixelBytes(pixelBytes []byte, info *PixelDataInfo) []byte {
 // The chroma is replicated across the pair, which is what pydicom does and the
 // only choice that needs no filter.
 func upsampleYBR422(pixelBytes []byte, info *PixelDataInfo) []byte {
-	if info.PhotometricInterpretation != "YBR_FULL_422" || info.SamplesPerPixel != 3 {
+	if !pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, 8) {
 		return pixelBytes
 	}
 	if info.BitsAllocated != 8 {
@@ -985,8 +1004,9 @@ func (ds *Dataset) undecodedSyntax() error {
 // decompressing pixel data reports, through errors.Is, when the data is
 // encapsulated in a transfer syntax this module has no decoder for, and for
 // a JPEG XL frame that uses a feature compress/jpegxl does not decode
-// (floating point samples, the HLG transfer function, splines and the few
-// others compress/jpegxl's documentation lists). Such a file is read, stored and sent as it is; only
+// (splines and the few others compress/jpegxl's documentation lists) or
+// holds floating point samples, which an integer Pixel Data cannot. Such a
+// file is read, stored and sent as it is; only
 // its pixels cannot be had. A server answers
 // a request that needs them with 406 Not Acceptable, as dicomweb's does.
 var ErrUndecodedSyntax = errors.New("the pixel data is in a transfer syntax that is not decoded")
@@ -1084,7 +1104,7 @@ func decompressPixelFrame(compression compress.CompressionType, fragment []byte,
 // the decoder.
 func decompressPixelFrameContext(ctx context.Context, compression compress.CompressionType, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	if compression == compress.DEFLATED_IMAGE_FRAME {
-		return inflatePixelFrame(fragment, info)
+		return inflatePixelFrame(ctx, fragment, info)
 	}
 	frame, err := decodePixelFrame(ctx, compression, fragment, info)
 	if err != nil {
@@ -1107,17 +1127,17 @@ func decompressPixelFrameContext(ctx context.Context, compression compress.Compr
 // here has already undone. So it is held to the native frame's length, and
 // then given the corrections native data gets. A single-bit frame is packed
 // by itself from bit 0, and is a whole number of bytes, rounded up.
-func inflatePixelFrame(fragment []byte, info *PixelDataInfo) ([]byte, error) {
+func inflatePixelFrame(ctx context.Context, fragment []byte, info *PixelDataInfo) ([]byte, error) {
 	one := *info
 	one.NumberOfFrames = 1
 	pixels := info.Rows * info.Columns
 	size := (pixels*info.SamplesPerPixel*info.BitsAllocated + 7) / 8
-	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 &&
-		info.BitsAllocated == 8 && pixels%2 == 0 {
+	if pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, info.BitsAllocated) &&
+		pixels%2 == 0 {
 		// Two luminance samples and one chroma pair for every two pixels.
 		size = pixels * 2
 	}
-	frame, err := compress.InflateFrame(fragment, size)
+	frame, err := compress.InflateFrameContext(ctx, fragment, size)
 	if err != nil {
 		return nil, err
 	}
@@ -1145,7 +1165,7 @@ func decodePixelFrame(ctx context.Context, compression compress.CompressionType,
 		if err := checkFrameHeader(decoder, fragment, info); err != nil {
 			return nil, err
 		}
-		return decoder.DecompressFrame(fragment, info.BitsAllocated, info.BitsStored, info.PixelRepresentation)
+		return decoder.DecompressFrameContext(ctx, fragment, info.BitsAllocated, info.BitsStored, info.PixelRepresentation)
 	}
 
 	// Everything else goes through the registry. JPEG-LS, JPEG Lossless and
@@ -1205,7 +1225,8 @@ func checkFrameHeader(decoder compress.Decompressor, fragment []byte, info *Pixe
 // dimension, matching the shape PixelDataShape reports.
 //
 // Like PixelArray, its type follows Bits Allocated and not Pixel
-// Representation; see PixelArrayInterpreted for signed samples.
+// Representation; see PixelArrayInterpreted for signed samples. Float and
+// Double Float Pixel Data come back as float32 and float64, as there.
 //
 // For multi-sample data the result is [frames][rows][columns][samples]; for
 // single-sample data it is [frames][rows][columns], the same as PixelArray.
@@ -1226,6 +1247,9 @@ func (ds *Dataset) PixelArrayBySample() (interface{}, error) {
 
 	if info.SamplesPerPixel <= 1 {
 		return ds.PixelArray()
+	}
+	if bits := ds.floatSamples(); bits != 0 {
+		return ds.floatPixelArray(info, bits, true)
 	}
 
 	pixelBytes, err := ds.pixelBytesForDecoding(info)

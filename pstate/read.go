@@ -52,7 +52,7 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	r.use(tagContentLabel, tagContentDesc, tagContentCreator, tagCreationDate, tagCreationTime, tagInstanceNumber)
 
 	p.References = r.relationship(ds, true)
-	if kind != Blending {
+	if kind != Blending && kind != AdvancedBlending && kind != GrayscalePlanarMPR && kind != CompositingPlanarMPR {
 		p.ModalityLUT = r.modalityLUT(ds)
 		p.VOIs = r.vois(ds)
 		p.PresentationLUT = r.presentationLUT(ds)
@@ -69,6 +69,7 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	}
 	p.Layers = r.layers(ds)
 	p.Texts, p.Graphics = r.annotations(ds)
+	p.Overlays = r.overlays(ds)
 	if b, ok := ds.Get(tagICCProfile); ok {
 		if raw, ok := b.Bytes(); ok {
 			p.ICCProfile = append([]byte(nil), raw...)
@@ -81,6 +82,10 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	switch kind {
 	case Blending:
 		p.Blending = r.blending(ds)
+	case AdvancedBlending:
+		p.AdvancedBlending = r.advancedBlending(ds)
+	case GrayscalePlanarMPR, CompositingPlanarMPR:
+		p.PlanarMPR = r.planarMPR(ds)
 	case XAXRF:
 		p.FrameShutters = r.frameShutters(ds)
 		p.Masks = r.masks(ds)
@@ -278,26 +283,57 @@ func (r *reader) shutter(item *dataset.Dataset) *Shutter {
 // shutter overlay's group number is 0x6000 + n for the group the value gives
 // (0x6000 to 0x601E).
 func (r *reader) bitmap(group int) *Bitmap {
-	g := uint16(group)
-	rows, ok1 := r.ds.Uint(tag.New(g, 0x0010))
-	cols, ok2 := r.ds.Uint(tag.New(g, 0x0011))
-	elem, ok3 := r.ds.Get(tag.New(g, 0x3000))
-	for _, e := range []uint16{0x0010, 0x0011, 0x0040, 0x0050, 0x0100, 0x0102, 0x3000, 0x1001, 0x0015, 0x0022} {
+	b, _ := r.plane(uint16(group))
+	return b
+}
+
+// plane reads the first plane of overlay group g of the state and its
+// Overlay Origin (row, column), nil when the state holds none, and marks
+// the group's attributes used.
+func (r *reader) plane(g uint16) (*Bitmap, [2]int) {
+	for _, e := range []uint16{0x0010, 0x0011, 0x0040, 0x0045, 0x0050, 0x0051, 0x0100, 0x0102, 0x3000, 0x1001,
+		0x0015, 0x0022, 0x1500} {
 		r.used[tag.New(g, e)] = true
 	}
-	if !ok1 || !ok2 || !ok3 || rows == 0 || cols == 0 || uint64(rows)*uint64(cols) > 1<<28 {
-		return nil
+	// The plane is read as every overlay is (Dataset.Overlays and
+	// OverlayPlane); one that cannot be read is no bitmap.
+	list, err := r.ds.Overlays()
+	if err != nil {
+		return nil, [2]int{}
 	}
-	raw, _ := elem.Bytes()
-	n := int(rows) * int(cols)
-	if len(raw)*8 < n {
-		return nil
+	for _, o := range list {
+		if o.Group != g || o.Embedded || uint64(o.Rows)*uint64(o.Columns) > 1<<28 {
+			continue
+		}
+		plane, ok, err := r.ds.OverlayPlane(o, o.FirstFrame-1)
+		if err != nil || !ok {
+			return nil, [2]int{}
+		}
+		b := &Bitmap{Rows: o.Rows, Columns: o.Columns, Bits: make([]bool, len(plane.Pix))}
+		for i, a := range plane.Pix {
+			b.Bits[i] = a != 0
+		}
+		return b, o.Origin
 	}
-	b := &Bitmap{Rows: int(rows), Columns: int(cols), Bits: make([]bool, n)}
-	for i := range b.Bits {
-		b.Bits[i] = raw[i>>3]>>(uint(i)&7)&1 == 1
+	return nil, [2]int{}
+}
+
+// overlays reads the Overlay Activation module (C.11.7): each group that
+// names a layer, with its plane when the state holds one.
+func (r *reader) overlays(ds *dataset.Dataset) []OverlayActivation {
+	var out []OverlayActivation
+	for g := uint16(0x6000); g <= 0x601E; g += 2 {
+		if !ds.Contains(tag.New(g, 0x1001)) {
+			continue
+		}
+		a := OverlayActivation{Group: g, Layer: strings.TrimSpace(ds.TextOrEmpty(tag.New(g, 0x1001)))}
+		if ds.Contains(tag.New(g, 0x3000)) {
+			a.Plane, a.Origin = r.plane(g)
+		}
+		r.used[tag.New(g, 0x1001)] = true
+		out = append(out, a)
 	}
-	return b
+	return out
 }
 
 func (r *reader) displayedAreas(ds *dataset.Dataset) []DisplayedArea {
@@ -435,6 +471,148 @@ func (r *reader) blending(ds *dataset.Dataset) *BlendingDetails {
 	return b
 }
 
+// advancedBlending reads the Advanced Blending Presentation State and
+// Display modules (PS3.3 C.11.33, C.11.34).
+func (r *reader) advancedBlending(ds *dataset.Dataset) *AdvancedBlendingDetails {
+	r.use(tagAdvancedBlendSeq, tagBlendDisplaySeq, tagPixelPresentation, tagFrameOfReference)
+	b := &AdvancedBlendingDetails{FrameOfReferenceUID: ds.TextOrEmpty(tagFrameOfReference)}
+	for _, it := range ds.Items(tagAdvancedBlendSeq) {
+		in := AdvancedInput{StudyUID: it.TextOrEmpty(tagStudyUID), SeriesUID: it.TextOrEmpty(tagSeriesUID)}
+		if n, ok := it.Uint(tagBlendInputNumber); ok {
+			in.Number = int(n)
+		}
+		sub := &reader{ds: ds, study: in.StudyUID, seriesOf: map[string]string{}, used: map[tag.Tag]bool{}}
+		for _, img := range it.Items(tagRefImageSeq) {
+			uid := img.TextOrEmpty(tagRefSOPInstance)
+			sub.seriesOf[uid] = in.SeriesUID
+			in.References = append(in.References, derive.InstanceRef{
+				StudyUID: in.StudyUID, SeriesUID: in.SeriesUID,
+				SOPClassUID: img.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: uid, Frames: img.Ints(tagRefFrame),
+			})
+		}
+		if reg := it.FirstItem(tagRefRegistration); reg != nil {
+			in.Registration = &derive.InstanceRef{
+				SOPClassUID: reg.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: reg.TextOrEmpty(tagRefSOPInstance),
+			}
+		}
+		in.VOIs = sub.vois(it)
+		if pal := it.FirstItem(tagPaletteSeq); pal != nil {
+			in.Palette = sub.palette(pal)
+		}
+		for _, th := range it.Items(tagThresholdSeq) {
+			t := Threshold{Type: strings.TrimSpace(th.TextOrEmpty(tagThresholdType))}
+			for _, v := range th.Items(tagThresholdValueSeq) {
+				t.Values = append(t.Values, v.Floats(tagThresholdValue)...)
+			}
+			in.Thresholds = append(in.Thresholds, t)
+		}
+		in.TimeSeries = strings.TrimSpace(it.TextOrEmpty(tagTimeSeriesBlend)) == "TRUE"
+		in.GeometryForDisplay = strings.TrimSpace(it.TextOrEmpty(tagGeometryDisplay)) == "TRUE"
+		b.Inputs = append(b.Inputs, in)
+	}
+	for _, it := range ds.Items(tagBlendDisplaySeq) {
+		step := BlendStep{Mode: strings.TrimSpace(it.TextOrEmpty(tagBlendingMode))}
+		for _, in := range it.Items(tagBlendDisplayInput) {
+			if n, ok := in.Uint(tagBlendInputNumber); ok {
+				step.Inputs = append(step.Inputs, int(n))
+			}
+		}
+		if v := it.Floats(tagRelativeOpacity); len(v) == 1 {
+			step.RelativeOpacity = v[0]
+		}
+		if n, ok := it.Uint(tagBlendInputNumber); ok {
+			step.Output = int(n)
+		}
+		b.Steps = append(b.Steps, step)
+	}
+	return b
+}
+
+// planarMPR reads the modules of a Planar MPR Volumetric Presentation
+// State (PS3.3 A.80.1) that say what is drawn: the inputs (C.11.23), the
+// plane (C.11.26) and the display (C.11.27).
+func (r *reader) planarMPR(ds *dataset.Dataset) *PlanarMPRDetails {
+	r.use(tagVolInputSetSeq, tagVolInputSeq, tagGlobalCrop, tagGlobalCropIndex, tagMPRStyle, tagMPRThicknessType,
+		tagMPRSlabThickness, tagMPRTopLeft, tagMPRWidthDirection, tagMPRWidth, tagMPRHeightDir, tagMPRHeight,
+		tagPixelPresentation, tagPresLUTShape, tagFrameOfReference, tagRefSeriesSeq, tagOtherStudiesSeq)
+	m := &PlanarMPRDetails{
+		FrameOfReferenceUID:  ds.TextOrEmpty(tagFrameOfReference),
+		GlobalCrop:           strings.TrimSpace(ds.TextOrEmpty(tagGlobalCrop)) == "YES",
+		Style:                strings.TrimSpace(ds.TextOrEmpty(tagMPRStyle)),
+		ThicknessType:        strings.TrimSpace(ds.TextOrEmpty(tagMPRThicknessType)),
+		PixelPresentation:    strings.TrimSpace(ds.TextOrEmpty(tagPixelPresentation)),
+		PresentationLUTShape: strings.TrimSpace(ds.TextOrEmpty(tagPresLUTShape)),
+	}
+	if v := ds.Floats(tagMPRSlabThickness); len(v) == 1 {
+		m.SlabThickness = v[0]
+	}
+	for _, f := range []struct {
+		t   tag.Tag
+		out *[3]float64
+	}{{tagMPRTopLeft, &m.TopLeft}, {tagMPRWidthDirection, &m.WidthDirection}, {tagMPRHeightDir, &m.HeightDirection}} {
+		if v := ds.Floats(f.t); len(v) == 3 {
+			copy(f.out[:], v)
+		}
+	}
+	if v := ds.Floats(tagMPRWidth); len(v) == 1 {
+		m.Width = v[0]
+	}
+	if v := ds.Floats(tagMPRHeight); len(v) == 1 {
+		m.Height = v[0]
+	}
+	// The study and series of each instance, from the Common Instance
+	// Reference module (C.12.2).
+	type place struct{ study, series string }
+	where := map[string]place{}
+	note := func(study string, item *dataset.Dataset) {
+		for _, s := range item.Items(tagRefSeriesSeq) {
+			series := s.TextOrEmpty(tagSeriesUID)
+			for _, inst := range s.Items(tagRefInstanceSeq) {
+				where[inst.TextOrEmpty(tagRefSOPInstance)] = place{study, series}
+			}
+		}
+	}
+	note(r.study, ds)
+	for _, st := range ds.Items(tagOtherStudiesSeq) {
+		note(st.TextOrEmpty(tagStudyUID), st)
+	}
+	sets := map[string]*dataset.Dataset{}
+	for _, set := range ds.Items(tagVolInputSetSeq) {
+		sets[set.TextOrEmpty(tagVolInputSetUID)] = set
+	}
+	for _, it := range ds.Items(tagVolInputSeq) {
+		in := VolumeInput{
+			Crop:            strings.TrimSpace(it.TextOrEmpty(tagCrop)) == "YES",
+			RenderingMethod: strings.TrimSpace(it.TextOrEmpty(tagRenderingMethod)),
+		}
+		if n, ok := it.Uint(tagVolInputNumber); ok {
+			in.Number = int(n)
+		}
+		if set := sets[it.TextOrEmpty(tagVolInputSetUID)]; set != nil {
+			in.InputType = strings.TrimSpace(set.TextOrEmpty(tagVolInputType))
+			for _, img := range set.Items(tagRefImageSeq) {
+				uid := img.TextOrEmpty(tagRefSOPInstance)
+				at := where[uid]
+				if in.SeriesUID == "" {
+					in.StudyUID, in.SeriesUID = at.study, at.series
+				}
+				in.References = append(in.References, derive.InstanceRef{StudyUID: at.study, SeriesUID: at.series,
+					SOPClassUID: img.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: uid, Frames: img.Ints(tagRefFrame)})
+			}
+			if reg := set.FirstItem(tagRefRegistration); reg != nil {
+				in.Registration = &derive.InstanceRef{SOPClassUID: reg.TextOrEmpty(tagRefSOPClass),
+					SOPInstanceUID: reg.TextOrEmpty(tagRefSOPInstance)}
+			}
+		}
+		if v := r.voiItem(it); v.Window != nil || v.LUT != nil {
+			v.Applies = nil
+			in.VOI = &v
+		}
+		m.Inputs = append(m.Inputs, in)
+	}
+	return m
+}
+
 func (r *reader) frameShutters(ds *dataset.Dataset) []FrameShutter {
 	r.use(tagFrameShutterSeq)
 	var out []FrameShutter
@@ -453,12 +631,42 @@ func (r *reader) masks(ds *dataset.Dataset) []Mask {
 	r.use(tagMaskSeq)
 	var out []Mask
 	for _, it := range ds.Items(tagMaskSeq) {
-		out = append(out, Mask{
+		m := Mask{
 			Applies:    r.applies(it),
 			Operation:  strings.TrimSpace(it.TextOrEmpty(tagMaskOperation)),
 			FrameRange: it.Ints(tagMaskFrameRange),
 			MaskFrames: it.Ints(tagMaskFrames),
-		})
+			TIDOffset:  1,
+		}
+		for _, item := range it.Items(tagIntensityLUTSeq) {
+			m.IntensityLUTs = append(m.IntensityLUTs, IntensityLUT{
+				FrameRange: item.Ints(tagLUTFrameRange),
+				Function:   strings.TrimSpace(item.TextOrEmpty(tagLUTFunction)),
+				LUT:        lutOf(item, 0),
+			})
+		}
+		if v := it.Ints(tagContrastAveraging); len(v) == 1 {
+			m.ContrastAveraging = v[0]
+		}
+		if v := it.Ints(tagTIDOffset); len(v) == 1 {
+			m.TIDOffset = v[0]
+		}
+		for _, shift := range it.Items(tagPixelShiftSeq) {
+			ps := PixelShift{FrameRange: shift.Ints(tagPixelShiftRange)}
+			for _, region := range shift.Items(tagRegionShiftSeq) {
+				var g dataset.MaskShiftRegion
+				if v := region.Floats(tagMaskShift); len(v) == 2 {
+					g.Shift = [2]float64{v[0], v[1]}
+				}
+				v := region.Floats(tagRegionVertices)
+				for i := 0; i+1 < len(v); i += 2 {
+					g.Vertices = append(g.Vertices, [2]float64{v[i], v[i+1]})
+				}
+				ps.Regions = append(ps.Regions, g)
+			}
+			m.PixelShifts = append(m.PixelShifts, ps)
+		}
+		out = append(out, m)
 	}
 	return out
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -483,7 +484,7 @@ func TestProcedureCapabilities(t *testing.T) {
 	srv := httptest.NewServer(NewServer(nil,
 		WithCommitments(NewCommitments(&commitmentProvider{decide: committing(nil, nil)}, CommitmentOptions{})),
 		WithScheduledProcedureSteps(worklistEntries(t, &asked), 0),
-		WithPerformedProcedureSteps(&network.MPPSHandler{})))
+		WithPerformedProcedureStepService(&service.MPPSService{Store: service.NewMPPSMemoryStore()})))
 	t.Cleanup(srv.Close)
 	capabilities, err := worklistClient(t, srv).Capabilities(context.Background())
 	if err != nil {
@@ -505,5 +506,35 @@ func TestProcedureCapabilities(t *testing.T) {
 	}
 	if status, _, _ := rawRequest(t, http.MethodGet, srv.URL+"/studies", "", ""); status != http.StatusNotFound {
 		t.Errorf("GET /studies with no archive: %d, want 404", status)
+	}
+}
+
+// TestPerformedProcedureStepServiceSharedWithDIMSE: one service.MPPSService,
+// the Service of a network.MPPSHandler and the service of a DICOMweb
+// server, holds one set of steps. A step created over HTTP is completed by
+// an N-SET over DIMSE, and an update over HTTP then finds it final (409).
+func TestPerformedProcedureStepServiceSharedWithDIMSE(t *testing.T) {
+	svc := &service.MPPSService{Store: service.NewMPPSMemoryStore()}
+	handler := &network.MPPSHandler{Service: svc}
+	srv := httptest.NewServer(NewServer(nil, WithPerformedProcedureStepService(svc)))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	c := worklistClient(t, srv)
+	const uid = "2.25.502"
+	if got, err := c.CreatePerformedProcedureStep(ctx, uid, mppsCreate("IN PROGRESS")); err != nil || got.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %v, %+v", err, got)
+	}
+	rsp, err := handler.HandleNSet(ctx, &network.NSetRequest{
+		RequestedSOPClass: service.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: mppsCreate("COMPLETED")})
+	if err != nil || rsp.Status != service.StatusSuccess {
+		t.Fatalf("N-SET over DIMSE: %v, %+v", err, rsp)
+	}
+	if _, err := c.UpdatePerformedProcedureStep(ctx, uid, mppsCreate("DISCONTINUED")); statusOf(err) != http.StatusConflict {
+		t.Errorf("update of the step DIMSE completed: %v, want 409", err)
+	}
+	again, err := handler.HandleNSet(ctx, &network.NSetRequest{
+		RequestedSOPClass: service.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: mppsCreate("COMPLETED")})
+	if err != nil || again.Status != service.StatusProcessingFailure || again.Detail.ErrorID != service.MPPSErrorIDNotUpdatable {
+		t.Errorf("N-SET to the final step: %v, %+v; want 0110 with Error ID A710", err, again)
 	}
 }

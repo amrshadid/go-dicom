@@ -4,6 +4,30 @@
 // by tag for efficient access. All Dataset operations are thread-safe using sync.RWMutex, supporting
 // concurrent reads and exclusive writes.
 //
+// # What it is responsible for
+//
+// The package is the library's model of a data set, and the operations that
+// need the whole of one:
+//
+//   - holding elements by tag in order, with sequences of nested data sets,
+//     and finding them by tag, keyword, group, VR or private creator;
+//   - reading values: as text, numbers or bytes, and text in its Specific
+//     Character Set (GetTextValue, GetPersonName);
+//   - pixel data: its description (GetPixelDataInfo), its frames, decoding
+//     and encoding them through the compress codecs (PixelArray, Transcode),
+//     and rendering a frame to an image with the Modality LUT, VOI LUT or
+//     window, presentation LUT and ICC profile;
+//   - the DICOM JSON Model and Native DICOM Model forms of a data set
+//     (ToDICOMJSON, FromDICOMJSON, ToDICOMXML, FromDICOMXML);
+//   - checks of values against their VR, and differences between two data
+//     sets.
+//
+// It does not read or write files (filereader, filewriter), and it does not
+// talk to the network. Which accessor to use for a value is tabled in
+// docs/packages/dataset.md: Text, Values, Floats and Ints by tag,
+// GetStringByKeyword by keyword, GetTextValue and GetPersonName for text in
+// its character set.
+//
 // # Core Concepts
 //
 // ## Dataset
@@ -506,7 +530,49 @@
 //
 // Returns decompressed pixel array (may return [][][]uint16 or [][][]uint8).
 // The type follows Bits Allocated, not Pixel Representation, so a signed image
-// arrives in an unsigned type.
+// arrives in an unsigned type. Float Pixel Data and Double Float Pixel Data
+// arrive as [][][]float32 and [][][]float64, NaN and the infinities as stored.
+//
+// ### Floating point pixels and real world values
+//
+//	func (ds *Dataset) StoredValues(f int) ([]float64, error)
+//	func (ds *Dataset) RealWorldValues(f, item int) ([]float64, error)
+//	func (ds *Dataset) ValueRange(ctx context.Context, frames FrameReader) (low, high float64, err error)
+//
+// StoredValues is a frame's stored values as numbers, integers with Bits
+// Stored and their sign, floats as they are; RealWorldValues maps them by
+// one of the frame's Real World Value Mapping items (PS3.3 C.7.6.16.2.11),
+// for integer and floating point images alike. RenderFrame draws Float and
+// Double Float Pixel Data (PS3.3 C.7.6.24, C.7.6.25): with no window, over
+// the range a single Real World Value Mapping declares, else over the range
+// of the values, NaN, the infinities and padding values left out and drawn
+// at RenderOptions.NotANumber. ValueRange is that range, for drawing an
+// image a frame at a time over one scale (RenderOptions.Range).
+//
+// ### Overlay planes
+//
+//	func (ds *Dataset) Overlays() ([]Overlay, error)
+//	func (ds *Dataset) OverlayPlane(o Overlay, f int) (*image.Alpha, bool, error)
+//	func (o Overlay) PlaneFrame(f int) (int, bool)
+//
+// Overlays lists the overlay planes (PS3.3 C.9, groups 6000 to 601E) with
+// their size, origin, type, label and frames; an overlay embedded in the
+// unused high bits of the samples, a retired form, is listed as Embedded.
+// OverlayPlane gives the plane drawn on image frame f as a mask in image
+// coordinates, false when a multi-frame overlay has none for it (C.9.3.1.1).
+// RenderOptions.Overlays burns them into a rendered picture, white by
+// default, after the window and the Presentation LUT.
+//
+// ### Annotation
+//
+//	func (ds *Dataset) AnnotatePicture(img draw.Image, f int, which Annotation, opts *RenderOptions) AnnotationReport
+//
+// RenderOptions.Annotate burns patient and technique text into the corners
+// of a rendered picture, as DICOMweb's annotation parameter asks (PS3.18
+// 8.3.5.1.1), after the overlays. AnnotatePicture draws the same text into
+// a picture already resized; its report says which lines did not fit, how
+// many characters had no glyph, and whether the picture was too small (less
+// than 64 pixels on a side) to annotate.
 //
 // ### PixelArrayInterpreted
 //
@@ -521,6 +587,51 @@
 //	func (ds *Dataset) GetWindowingParameters() *WindowingParams
 //
 // Extracts window/level from dataset or returns defaults.
+//
+// ### WindowingParameters and VOIChoices
+//
+//	func (ds *Dataset) WindowingParameters() (Window, bool)
+//	func (ds *Dataset) VOIChoices(frame int) ([]VOIChoice, error)
+//
+// WindowingParameters is the first window as written, with its VOI LUT
+// Function, and false when there is none (GetWindowingParameters answers
+// 40/400 then). VOIChoices lists every VOI LUT Sequence item and every
+// Window Center and Width pair of a frame (PS3.3 C.11.2), for
+// RenderOptions.VOI to render with one.
+//
+// ### Decoding and rendering under a context
+//
+//	func (ds *Dataset) DecodeFrameContext(ctx context.Context, codestream []byte) ([]byte, error)
+//	func (ds *Dataset) DecodedPixelDataContext(ctx context.Context) ([]byte, error)
+//	func (ds *Dataset) RenderFrameContext(ctx context.Context, frame int, opts *RenderOptions) (image.Image, error)
+//	func (ds *Dataset) RenderEachFrameContext(ctx context.Context, opts *RenderOptions, use func(int, image.Image) error) error
+//	func (ds *Dataset) RenderFramesFromContext(ctx context.Context, frames FrameReader, list []int, opts *RenderOptions, use func(int, image.Image) error) error
+//
+// Each is its plain counterpart, which calls it with context.Background(),
+// stopped once ctx is done with an error that is ctx's to errors.Is. The
+// context goes to each frame's decoder (compress.ContextFrameDecompressor),
+// which looks at it inside the frame, and is looked at before each frame
+// and each band of rows drawn. PixelEncoder.EncodeInPlaceContext,
+// TranscodeContext and DecompressInPlaceContext give it to every coder and
+// decoder in the same way. A decoder a caller registered without a context
+// variant is looked at only between frames.
+//
+// ### Decoding a video
+//
+//	func (ds *Dataset) DecodeVideo(stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) DecodeVideoContext(ctx context.Context, stream io.ReaderAt, size int64, use func(frame int, samples []byte) error) error
+//	func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size int64) (*VideoFrames, error)
+//
+// A video's Pixel Data is one stream for all frames. DecodeVideo hands its
+// decoded frames to use in order, RGB for YBR_PARTIAL_420 (the data set
+// says RGB once decoded, PS3.5 8.2.7 note) or the luma for MONOCHROME2;
+// VideoFrames reads them one at a time as a FrameReader, with the data set
+// that describes them, decoding the stream once for frames read in order.
+// DecodedPixelData, DecompressInPlace, RenderFrame and RenderEachFrame use
+// the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2,
+// H.264 and the intra frames of H.265, or one a program registered with
+// compress.RegisterVideoDecoder. A stream of another frame size or count
+// than the data set says is refused.
 //
 // ### ApplyWindowing
 //

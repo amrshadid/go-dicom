@@ -196,6 +196,11 @@
 // memory. The bytes are little endian, as a data set holds them, and are
 // reversed for a big endian target. A value that does not come to its stated
 // length is an error, and a target that encapsulates Pixel Data refuses one.
+// Redacting an image held in a lossless compressed syntax and left in its file
+// (dataset.Dataset.RecompressRedactingRegionsWith, and so CleanPixelData)
+// makes an Encapsulated one instead: each frame is decoded, filled and coded
+// again as it is written, after an empty Basic Offset Table, and only a
+// target that encapsulates Pixel Data takes it.
 //
 // # Thread Safety
 //

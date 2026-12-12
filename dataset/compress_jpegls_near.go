@@ -1,11 +1,12 @@
 package dataset
 
 import (
-	"encoding/binary"
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -46,11 +47,11 @@ const jpeglsNearLosslessSyntax = compress.JPEGLSNearLossless
 // to errors.Is, as Transcode's is. At near 0 the coding is lossless and
 // allowed.
 func (ds *Dataset) CompressJPEGLSNearLosslessInPlace(near int) error {
-	return ds.compressJPEGLSNear(near, false)
+	return ds.compressJPEGLSNear(context.Background(), near, false)
 }
 
 // compressJPEGLSNear is CompressJPEGLSNearLosslessInPlace; allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGLSNear(ctx context.Context, near int, allowFurtherLoss bool) error {
 	if near < 0 || near > 255 {
 		return fmt.Errorf("compress: NEAR %d; it runs from 0 to 255", near)
 	}
@@ -70,16 +71,9 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source := ds
-	if stored, err := extractBytesValue(elem); err == nil {
-		if info, err := ds.GetPixelDataInfo(); err == nil {
-			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
-				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
-					return fmt.Errorf("compress: %w", err)
-				}
-			}
-		}
+	source, err := ds.decodedForCompressionContext(ctx, elem)
+	if err != nil {
+		return err
 	}
 	info, err := source.GetPixelDataInfo()
 	if err != nil {
@@ -124,16 +118,20 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 	if signed {
 		// A signed sample is coded as its two's complement bits, the low
 		// depth of them (PS3.5 8.2.3); the reader extends the sign again.
-		samples = lowBits(samples, info.BitsAllocated, depth)
+		samples = pixelcodec.LowBits(samples, info.BitsAllocated, depth)
 	}
 	if limit := (1<<uint(depth) - 1) / 2; near > limit {
 		return fmt.Errorf("compress: NEAR %d is more than half the largest sample of %d bits", near, depth)
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
-		frames[f], err = compress.EncodeJPEGLSNearLossless(samples[f*frameLen:(f+1)*frameLen],
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		frames[f], err = compress.EncodeJPEGLSNearLosslessContext(ctx, samples[f*frameLen:(f+1)*frameLen],
 			info.Columns, info.Rows, info.SamplesPerPixel, depth, near)
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
@@ -143,16 +141,22 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 			frames[f] = append(frames[f], 0x00)
 		}
 		compressed += len(frames[f])
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpeglsNearLosslessSyntax)
@@ -164,22 +168,4 @@ func (ds *Dataset) compressJPEGLSNear(near int, allowFurtherLoss bool) error {
 		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpeglsNearLosslessSyntax))
 	}
 	return nil
-}
-
-// lowBits keeps the low depth bits of each sample, little endian samples of
-// bitsAllocated bits, and clears the rest.
-func lowBits(samples []byte, bitsAllocated, depth int) []byte {
-	out := make([]byte, len(samples))
-	if bitsAllocated == 8 {
-		mask := byte(1<<uint(depth) - 1)
-		for i, v := range samples {
-			out[i] = v & mask
-		}
-		return out
-	}
-	mask := uint16(1<<uint(depth) - 1)
-	for i := 0; i+1 < len(samples); i += 2 {
-		binary.LittleEndian.PutUint16(out[i:], binary.LittleEndian.Uint16(samples[i:])&mask)
-	}
-	return out
 }

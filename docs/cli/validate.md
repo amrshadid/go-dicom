@@ -113,6 +113,24 @@ component that starts with a zero, which PS3.5 9.1 does not allow. The rule of s
 finding is the name of its check (`Consistency`, `Value Representation`), and
 its reference is the section of the standard.
 
+### A video
+
+For an MPEG-2, H.264 or HEVC file, `validate` checks the attributes its
+transfer syntax fixes (PS3.5 8.2.5 to 8.2.11: YBR_PARTIAL_420 and 3
+samples, 8 bits or 10 for Main 10, no Pixel Aspect Ratio, Stereo Pairs
+Present for the 3D and stereo syntaxes, the sizes of MP@HL and Table 8-4)
+and reads the stream to check Rows, Columns, Number of Frames, Bits Stored,
+Frame Time and Cine Rate against it, and its profile, level, chroma format
+and container against the syntax. Each finding has a code:
+
+```
+  error       (0028,0010) Rows: Video (video-rows-mismatch): Rows is 52; the stream's pictures are 48 high [Video; PS3.5 8.2.7]
+```
+
+The standard asks the attributes to agree with the stream, and says the
+stream rules when they do not; these are findings, and nothing refuses such
+a file. `-video=false` leaves them out.
+
 ### Private elements and retired attributes
 
 ```bash

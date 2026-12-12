@@ -484,10 +484,28 @@ if err := a.CleanPixelData(ds, dataset.PixelRegion{X: 0, Y: 0, Width: 320, Heigh
 `CleanPixelData` fills each rectangle with black in every frame, sets Burned
 In Annotation to NO and records the Clean Pixel Data option. Setting NO is a
 claim that the image now holds no text, so the regions have to cover all of
-it. A compressed image is decoded and stays native: nothing is coded again, so
-no loss is added, and the file grows. A data set read with its pixels left in
-the file (`GetDatasetWithValuesInFile`) is redacted frame by frame as it is
-written.
+it.
+
+A compressed image in a lossless transfer syntax keeps it: each frame is
+decoded, filled and coded again in that syntax, losslessly, one frame at a
+time (RLE, JPEG-LS, JPEG Lossless, JPEG 2000 and HTJ2K reversible, JPEG XL
+and Deflated Image Frame Compression). A 200-frame RLE image holds under two
+frames' work beside the stored and coded images, where decoding it whole
+holds all 200. An image in a lossy syntax (JPEG Baseline, JPEG 2000
+irreversible) is decoded and stays native: coding it again would add a
+second loss, and the file grows. A data set read with its pixels left in the
+file (`GetDatasetWithValuesInFile`) is redacted frame by frame as it is
+written: each frame is read, decoded, filled and, in a lossless syntax,
+coded again as the writer reaches it, about one frame's work in memory and
+neither the stored image nor the result. The file is the same bytes as when
+the image is held. The coded image has an empty Basic Offset Table either
+way, since a frame's offset is not known before it is coded; with one
+fragment a frame, readers find the frames without it (PS3.5 A.4).
+`RedactDetectedText` fills what it finds the same way.
+
+The fill alone, with no record, is the data set's own method:
+`ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, regions...)`,
+which reports whether the syntax was kept.
 
 ### Let a detector find it
 
@@ -567,7 +585,10 @@ A directory is walked and written under the output at the same relative
 paths; one run shares one UID mapping, so a study stays one study.
 `-uid-map` writes the mapping as JSON, with the same caution as above. Unless
 `-redact` is given, the pixels are copied from input to output as it is written
-and never held in memory.
+and never held in memory. With `-redact`, a compressed image is decoded,
+filled and, in a lossless syntax, coded again a frame at a time as it is
+written, so it keeps that syntax; a lossy one comes out native. The output is
+what `CleanPixelData` gives the image held in memory.
 
 An image that may hold burned-in text is refused until you say where the text
 is, or that there is none:

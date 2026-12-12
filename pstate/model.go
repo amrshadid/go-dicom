@@ -8,8 +8,9 @@
 // # Reading
 //
 // [Read] reads all of the presentation state IODs into one [PresentationState]:
-// the grayscale, color and pseudo-color ones, and the Blending, XA/XRF
-// Grayscale and Variable Modality LUT ones with their extra modules typed. What
+// the grayscale, color and pseudo-color ones, and the Blending, Advanced
+// Blending, XA/XRF Grayscale, Variable Modality LUT and Planar MPR ones with
+// their extra modules typed. What
 // the model does not cover is listed in [PresentationState.Unmodeled]. Every
 // item that names the images it applies to does so as a list of
 // [derive.InstanceRef]; an empty list means all the images the state refers to.
@@ -22,21 +23,32 @@
 //
 // # Rendering
 //
-// [Render] applies a state to one frame of an image: the Modality LUT, VOI LUT
-// and Presentation LUT through the pipeline of [dataset.Dataset.RenderFrame],
-// then the shutter, the flip and rotation, the displayed area and the graphic
-// annotations.
+// [Render] applies a state to one frame of an image: the Modality LUT, the
+// mask subtraction, the VOI LUT and Presentation LUT or palette through the
+// pipeline of [dataset.Dataset.RenderFrame], then the shutters, the activated
+// overlays, the displayed area scaled by its Presentation Size Mode, the
+// rotation and flip, and the annotations, which follow the view.
+// [RenderBlend] draws a Blending or Advanced Blending state: the other
+// series, registered and resampled onto the frame shown, blended with it.
+// [RenderMPR] draws the plane of a Grayscale Planar MPR state through its
+// input volume.
+// [Find],
+// [PresentationState.Applies] and [PresentationState.Frames] say which states
+// are for which images and frames.
 //
 // # Coordinates
 //
 // Graphic and text coordinates in PIXEL units are in the image's pixel grid
-// with (1, 1) at the top left corner of the top left pixel (PS3.3 C.10.5.1.2),
-// so the center of the top left pixel is (1.5, 1.5) and the point drawn on the
-// pixel at column c and row r, counted from 0, is (c+1.5, r+1.5). Displayed
-// Area corners are pixel numbers counted from 1, both inclusive.
+// with (0, 0) at the top left corner of the top left pixel and (1, 1) at its
+// bottom right corner (PS3.3 Table C.10-5), so the center of the top left
+// pixel is (0.5, 0.5) and the point drawn on the pixel at column c and row r,
+// counted from 0, is (c+0.5, r+0.5). MATRIX units are the same grid over a
+// tiled image's Total Pixel Matrix. Displayed Area corners and shutter edges
+// are pixel numbers counted from 1, both inclusive.
 package pstate
 
 import (
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -49,6 +61,10 @@ const (
 	BlendingSOPClass          = "1.2.840.10008.5.1.4.1.1.11.4"
 	XAXRFSOPClass             = "1.2.840.10008.5.1.4.1.1.11.5"
 	VariableModalityLUTSOPCls = "1.2.840.10008.5.1.4.1.1.11.12"
+	AdvancedBlendingSOPClass  = "1.2.840.10008.5.1.4.1.1.11.8"
+	// The Planar MPR Volumetric Presentation States (PS3.3 A.80.1).
+	GrayscalePlanarMPRSOPClass   = "1.2.840.10008.5.1.4.1.1.11.6"
+	CompositingPlanarMPRSOPClass = "1.2.840.10008.5.1.4.1.1.11.7"
 )
 
 // Kind is which presentation state IOD an object is.
@@ -62,6 +78,14 @@ const (
 	Blending
 	XAXRF
 	VariableModalityLUT
+	// AdvancedBlending is the Advanced Blending Presentation State (PS3.3
+	// A.33.7): any number of series blended, as RenderBlend draws them.
+	AdvancedBlending
+	// GrayscalePlanarMPR and CompositingPlanarMPR are the Planar MPR
+	// Volumetric Presentation States (PS3.3 A.80.1): a plane through a
+	// volume, as RenderMPR draws it.
+	GrayscalePlanarMPR
+	CompositingPlanarMPR
 )
 
 // String is the IOD's name.
@@ -79,6 +103,12 @@ func (k Kind) String() string {
 		return "XA/XRF Grayscale Softcopy Presentation State"
 	case VariableModalityLUT:
 		return "Variable Modality LUT Softcopy Presentation State"
+	case AdvancedBlending:
+		return "Advanced Blending Presentation State"
+	case GrayscalePlanarMPR:
+		return "Grayscale Planar MPR Volumetric Presentation State"
+	case CompositingPlanarMPR:
+		return "Compositing Planar MPR Volumetric Presentation State"
 	}
 	return "unknown presentation state"
 }
@@ -98,13 +128,19 @@ func (k Kind) SOPClassUID() string {
 		return XAXRFSOPClass
 	case VariableModalityLUT:
 		return VariableModalityLUTSOPCls
+	case AdvancedBlending:
+		return AdvancedBlendingSOPClass
+	case GrayscalePlanarMPR:
+		return GrayscalePlanarMPRSOPClass
+	case CompositingPlanarMPR:
+		return CompositingPlanarMPRSOPClass
 	}
 	return ""
 }
 
 // kindOf is the kind of a SOP class, 0 for none.
 func kindOf(uid string) Kind {
-	for k := Grayscale; k <= VariableModalityLUT; k++ {
+	for k := Grayscale; k <= CompositingPlanarMPR; k++ {
 		if k.SOPClassUID() == uid {
 			return k
 		}
@@ -289,6 +325,118 @@ type BlendingDetails struct {
 	Registrations []derive.InstanceRef
 }
 
+// AdvancedInput is one item of the Advanced Blending Sequence (PS3.3
+// C.11.33): a series, or the images of it named, and how it is made RGB
+// before it is blended.
+type AdvancedInput struct {
+	// Number is Blending Input Number (0070,1B02), how the Blending Display
+	// Sequence names the input.
+	Number              int
+	StudyUID, SeriesUID string
+	// References are the images of the series blended; empty is all of
+	// them.
+	References []derive.InstanceRef
+	// Registration is the Spatial Registration the input is put in the
+	// state's Frame of Reference by, nil for none.
+	Registration *derive.InstanceRef
+	VOIs         []VOI
+	// Palette colors a grayscale input; nil makes it gray, R = G = B.
+	Palette *Palette
+	// Thresholds are the Threshold Sequence (0070,1B11): a pixel no item
+	// shows is a padding pixel.
+	Thresholds []Threshold
+	// TimeSeries is Time Series Blending (0070,1B07) TRUE.
+	TimeSeries bool
+	// GeometryForDisplay is Geometry for Display (0070,1B08) TRUE: the
+	// blend is drawn on this input's grid.
+	GeometryForDisplay bool
+}
+
+// Threshold is one item of a Threshold Sequence (PS3.3 C.11.33.1.2).
+type Threshold struct {
+	// Type is RANGE_INCL, RANGE_EXCL, GREATER_OR_EQUAL, LESS_OR_EQUAL,
+	// GREATER_THAN or LESS_THAN.
+	Type string
+	// Values are the Threshold Values: two for a RANGE type, low then
+	// high, one for the others.
+	Values []float64
+}
+
+// BlendStep is one item of the Blending Display Sequence (PS3.3 C.11.34):
+// inputs blended into one picture.
+type BlendStep struct {
+	// Mode is FOREGROUND or EQUAL.
+	Mode string
+	// Inputs are the Blending Input Numbers blended, in order: for
+	// FOREGROUND the first is weighted by RelativeOpacity and the second
+	// by 1 - RelativeOpacity.
+	Inputs          []int
+	RelativeOpacity float64
+	// Output is the Blending Input Number later steps name the result by, 0
+	// for the step whose result is shown.
+	Output int
+}
+
+// AdvancedBlendingDetails is what an Advanced Blending state adds.
+type AdvancedBlendingDetails struct {
+	Inputs []AdvancedInput
+	Steps  []BlendStep
+	// FrameOfReferenceUID is the state's Frame of Reference (0020,0052),
+	// the one its inputs are registered into.
+	FrameOfReferenceUID string
+}
+
+// VolumeInput is one input of a volumetric presentation state (PS3.3
+// C.11.23): an item of the Volumetric Presentation State Input Sequence
+// with the input set it names.
+type VolumeInput struct {
+	// Number is Volumetric Presentation Input Number (0070,1207).
+	Number int
+	// StudyUID and SeriesUID are those of the images, as the Common
+	// Instance Reference module names them; "" when it does not.
+	StudyUID, SeriesUID string
+	// References are the images of the input set: the Referenced Image
+	// Sequence of its Volumetric Presentation Input Set Sequence item.
+	References []derive.InstanceRef
+	// Registration is the Spatial Registration that puts the input in the
+	// state's Frame of Reference, nil for none.
+	Registration *derive.InstanceRef
+	// VOI is the input's window or VOI LUT, nil for the images' own.
+	VOI *VOI
+	// Crop is Crop (0070,1204) YES; RenderingMethod is Rendering Method
+	// (0070,120D), for a slab.
+	Crop            bool
+	RenderingMethod string
+	// InputType is the input set's Presentation Input Type (0070,1202):
+	// VOLUME, or another the standard defines, such as SURFACE.
+	InputType string
+}
+
+// PlanarMPRDetails is what a Planar MPR Volumetric Presentation State adds
+// (PS3.3 C.11.23, C.11.26, C.11.27).
+type PlanarMPRDetails struct {
+	Inputs []VolumeInput
+	// FrameOfReferenceUID is the state's, the Volumetric Presentation
+	// State Reference Coordinate System its geometry is in.
+	FrameOfReferenceUID string
+	// GlobalCrop is Global Crop (0070,120B) YES.
+	GlobalCrop bool
+	// Style is Multi-Planar Reconstruction Style (0070,1501), PLANAR;
+	// ThicknessType is MPR Thickness Type (0070,1502), THIN or SLAB, and
+	// SlabThickness MPR Slab Thickness (0070,1503) in millimeters.
+	Style, ThicknessType string
+	SlabThickness        float64
+	// TopLeft is MPR Top Left Hand Corner (0070,1505); WidthDirection and
+	// HeightDirection the directions of the view's top row and left column
+	// (0070,1507), (0070,1511); Width and Height the view's size in
+	// millimeters (0070,1508), (0070,1512).
+	TopLeft, WidthDirection, HeightDirection [3]float64
+	Width, Height                            float64
+	// PixelPresentation is Pixel Presentation (0008,9205), MONOCHROME or
+	// TRUE_COLOR; PresentationLUTShape is IDENTITY or INVERSE.
+	PixelPresentation, PresentationLUTShape string
+}
+
 // FrameShutter is a shutter of an XA/XRF state for some images or frames.
 type FrameShutter struct {
 	Applies []derive.InstanceRef
@@ -302,6 +450,60 @@ type Mask struct {
 	Operation  string // AVG_SUB, TID, NONE ...
 	FrameRange []int  // Applicable Frame Range
 	MaskFrames []int  // Mask Frame Numbers
+	// ContrastAveraging is Contrast Frame Averaging (0028,6112), 0 when
+	// absent.
+	ContrastAveraging int
+	// TIDOffset is TID Offset (0028,6120); Read gives 1 for an empty one,
+	// as C.11.19 says.
+	TIDOffset int
+	// PixelShifts is the Pixel Shift Sequence (0028,9501): the shift of
+	// the mask for ranges of contrast frames.
+	PixelShifts []PixelShift
+	// IntensityLUTs is the Pixel Intensity Relationship LUT Sequence
+	// (0028,9422): tables that take the stored values of the frames they
+	// name into logarithmic space, where the mask is subtracted (PS3.4
+	// N.2.5.1). Render puts a frame one names through it in place of the
+	// Modality LUT.
+	IntensityLUTs []IntensityLUT
+}
+
+// IntensityLUT is one item of a Pixel Intensity Relationship LUT Sequence
+// (PS3.3 C.11.19).
+type IntensityLUT struct {
+	// FrameRange is LUT Frame Range (0028,9507): pairs of a first and a
+	// last frame, from 1, inclusive.
+	FrameRange []int
+	// Function is LUT Function (0028,9474), TO_LOG.
+	Function string
+	// LUT is the table; nil when the item has none Read could use.
+	LUT *LUT
+}
+
+// PixelShift is one item of a Pixel Shift Sequence (PS3.3 C.11.19): the
+// shifts of the mask for the contrast frames of FrameRange (pairs of first
+// and last frame, from 1, inclusive).
+type PixelShift struct {
+	FrameRange []int
+	// Regions are the Region Pixel Shift Sequence items in order: where
+	// regions overlap the last one that holds a pixel shifts it.
+	Regions []dataset.MaskShiftRegion
+}
+
+// OverlayActivation is an overlay a state shows (PS3.3 C.11.7): group
+// 60xx of the image, or of the state when the state holds the plane, drawn
+// on the layer Overlay Activation Layer (60xx,1001) names, in that layer's
+// color.
+type OverlayActivation struct {
+	// Group is the overlay's group, 0x6000 to 0x601E, even.
+	Group uint16
+	// Layer is the graphic layer it is drawn on.
+	Layer string
+	// Plane is the plane when the state holds it (an Overlay Plane module
+	// of the state, C.9.2), its first frame only; nil for the image's own.
+	Plane *Bitmap
+	// Origin is the Overlay Origin (row, column) of Plane, 1 and 1 for the
+	// image's top left pixel.
+	Origin [2]int
 }
 
 // VariableModality is a Modality LUT for some images, of a Variable Modality
@@ -353,8 +555,15 @@ type PresentationState struct {
 	// Palette is the pseudo-color palette.
 	Palette *Palette
 
+	// Overlays are the overlays the state shows (Overlay Activation,
+	// C.11.7). An overlay of the image that the state does not activate is
+	// not shown.
+	Overlays []OverlayActivation
+
 	// Read-only parts of the other kinds.
 	Blending         *BlendingDetails
+	AdvancedBlending *AdvancedBlendingDetails
+	PlanarMPR        *PlanarMPRDetails
 	FrameShutters    []FrameShutter
 	Masks            []Mask
 	VariableModality []VariableModality

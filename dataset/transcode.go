@@ -38,16 +38,22 @@ type TranscodeOptions struct {
 	// JPEG2000Rate allows lossy JPEG 2000 and lossy HTJ2K, coded to that
 	// ratio or PSNR.
 	JPEG2000Rate compress.JPEG2000Rate
+	// JPEGXLDistance is the distance of JPEG XL (1.2.840.10008.1.2.4.112),
+	// 0 to jpegxl.MaxDistance (Dataset.CompressJPEGXLInPlace). At 0, or
+	// below 0.5, that syntax is coded losslessly, which it includes, and
+	// needs nothing allowed.
+	JPEGXLDistance float64
 }
 
 // encoderParams are the options as a coder takes them. AllowFurtherLoss
 // stays false: Transcode never adds a second loss.
 func (o TranscodeOptions) encoderParams() EncoderParams {
 	return EncoderParams{
-		JPEGQuality:   o.JPEGQuality,
-		JPEGChroma422: o.JPEGChroma422,
-		JPEGLSNear:    o.JPEGLSNear,
-		JPEG2000Rate:  o.JPEG2000Rate,
+		JPEGQuality:    o.JPEGQuality,
+		JPEGChroma422:  o.JPEGChroma422,
+		JPEGLSNear:     o.JPEGLSNear,
+		JPEG2000Rate:   o.JPEG2000Rate,
+		JPEGXLDistance: o.JPEGXLDistance,
 	}
 }
 
@@ -72,12 +78,11 @@ func (e lossyRefusal) Error() string        { return e.reason }
 func (e lossyRefusal) Is(target error) bool { return target == ErrLossyNotAllowed }
 
 // lossyReadSyntaxes are the syntaxes that may hold pixels coded with loss
-// and that this library reads but does not write: JPEG XL, which may be
-// lossy (.112) or recompress a lossy JPEG (.111). The ones it writes are
-// known from their coders.
+// and that this library reads but does not write: JPEG XL JPEG
+// Recompression (.111), which recompresses a lossy JPEG. The ones it
+// writes are known from their coders.
 var lossyReadSyntaxes = map[string]bool{
 	compress.JPEGXLJPEGRecompression: true,
-	compress.JPEGXL:                  true,
 }
 
 // isLossySyntax reports whether pixel data in syntax may have lost detail.
@@ -139,7 +144,10 @@ func (ds *Dataset) refuseSecondLoss(prefix, name string, allowed bool) error {
 // never to pixel data that has been through a lossy coding already, which
 // Lossy Image Compression (0028,2110) "01" or a lossy source syntax says:
 // coding it again would add a second loss. Decoding lossy pixel data, or
-// coding it again losslessly, is allowed; it keeps (0028,2110) "01".
+// coding it again losslessly, is allowed; it keeps (0028,2110) "01", and
+// pixel data decoded from a lossy syntax is given it, with the syntax's
+// method, when the data set does not say so already
+// (MarkLossyCompression).
 //
 // The errors, through errors.Is: ErrNoEncoder for a target syntax this
 // library has no coder for, ErrUndecodedSyntax for pixel data held in a
@@ -158,9 +166,9 @@ func (ds *Dataset) Transcode(targetSyntax string, opts TranscodeOptions) (*Datas
 // TranscodeContext is Transcode under ctx, which can stop it: once ctx is
 // done it returns ctx's error and no data set, and ds is untouched as it
 // always is. The decode looks at ctx as DecompressInPlaceContext does, and
-// the coding as PixelEncoder.EncodeInPlaceContext does: within milliseconds
-// for RLE, and between frames, or before the coding starts, for a codec
-// that does not take a context yet.
+// the coding as PixelEncoder.EncodeInPlaceContext does: within a line, a
+// code-block or a group of the frame being coded or decoded, whatever the
+// codec.
 func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, opts TranscodeOptions) (*Dataset, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -187,6 +195,7 @@ func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, op
 			if err := out.DecompressInPlaceContext(ctx); err != nil {
 				return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 			}
+			ds.markLossySource(out, source)
 		}
 		out.SetTransferSyntaxUID(targetSyntax)
 		return out, nil
@@ -226,6 +235,7 @@ func (ds *Dataset) TranscodeContext(ctx context.Context, targetSyntax string, op
 		if err := out.DecompressInPlaceContext(ctx); err != nil {
 			return nil, transcodeErr(ctx, fmt.Errorf("transcode: decoding the %s pixel data: %w", source, err))
 		}
+		ds.markLossySource(out, source)
 	}
 	if err := encoder.EncodeInPlaceContext(ctx, out, params); err != nil {
 		return nil, transcodeErr(ctx, fmt.Errorf("transcode: coding the pixel data as %s: %w", encoder.Name, err))

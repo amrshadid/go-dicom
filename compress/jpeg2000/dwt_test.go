@@ -1,6 +1,7 @@
 package jpeg2000
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -203,7 +204,7 @@ func TestForwardTransformIsInvertedExactly(t *testing.T) {
 						size[0], size[1], x0, y0, levels, held, len(original))
 				}
 
-				rebuilt, err := inverseDWT(tc, bands, true)
+				rebuilt, err := inverseDWT(context.Background(), tc, bands, true)
 				if err != nil {
 					t.Fatalf("%dx%d at (%d,%d), %d levels: %v", size[0], size[1], x0, y0, levels, err)
 				}

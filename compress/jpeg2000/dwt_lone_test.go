@@ -1,6 +1,7 @@
 package jpeg2000
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,11 +66,11 @@ func TestIrreversibleTransformIsInverted(t *testing.T) {
 				for i := range original {
 					original[i] = next()
 				}
-				bands, err := forwardDWTFilter(tc, append([]float32(nil), original...), true)
+				bands, err := forwardDWTFilter(nil, tc, append([]float32(nil), original...), true)
 				if err != nil {
 					t.Fatal(err)
 				}
-				rebuilt, err := inverseDWT(tc, bands, false)
+				rebuilt, err := inverseDWT(context.Background(), tc, bands, false)
 				if err != nil {
 					t.Fatal(err)
 				}

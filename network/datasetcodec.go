@@ -56,6 +56,13 @@ func EncodeDataset(ds *dataset.Dataset, transferSyntax string) ([]byte, error) {
 // Baseline, and NetworkConfig.JPEGLSNear says the error allowed under JPEG-LS
 // Near-Lossless, when that is the syntax negotiated.
 func encodeDataset(ds *dataset.Dataset, transferSyntax string, config NetworkConfig) ([]byte, error) {
+	return encodeDatasetContext(context.Background(), ds, transferSyntax, config)
+}
+
+// encodeDatasetContext is encodeDataset under ctx, which stops a decode or
+// coding of the pixel data it needs: an association released or aborted, or
+// an operation canceled, does not leave a frame of a gigabyte being coded.
+func encodeDatasetContext(ctx context.Context, ds *dataset.Dataset, transferSyntax string, config NetworkConfig) ([]byte, error) {
 	if ds == nil {
 		return nil, nil
 	}
@@ -63,7 +70,7 @@ func encodeDataset(ds *dataset.Dataset, transferSyntax string, config NetworkCon
 	// Pixel data compressed under one syntax is not pixel data under another.
 	// Sending it unchanged puts encapsulated fragments on the wire described as
 	// native pixels, which the receiver cannot detect.
-	ds, err := transcodePixelData(ds, transferSyntax, config)
+	ds, err := transcodePixelData(ctx, ds, transferSyntax, config)
 	if err != nil {
 		return nil, &PDUError{Code: "ENCODE_DS", Message: err.Error(), Err: err}
 	}

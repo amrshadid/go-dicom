@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	raster "image"
+	"image/color"
 	"image/png"
 	"math"
 	"net/http"
@@ -68,6 +70,19 @@ func floatImage(t *testing.T, uid string, bits int, syntax string) (*dataset.Dat
 	return ds, want
 }
 
+// grayPixels is the gray level of each pixel of a decoded picture, row by
+// row.
+func grayPixels(img raster.Image) []byte {
+	b := img.Bounds()
+	out := make([]byte, 0, b.Dx()*b.Dy())
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			out = append(out, color.GrayModel.Convert(img.At(x, y)).(color.Gray).Y)
+		}
+	}
+	return out
+}
+
 // TestFramesOfFloatPixelData checks that the frames of Float and Double
 // Float Pixel Data are served, uncompressed by default and as stored, each
 // frame's floats little endian whether the file is little or big endian,
@@ -107,9 +122,24 @@ func TestFramesOfFloatPixelData(t *testing.T) {
 					}
 				}
 			}
-			response, body := get(t, backend, heldInstances+"1.2.3.71/frames/1/rendered")
-			if response.StatusCode != http.StatusNotImplemented || !bytes.Contains([]byte(body), []byte("Float")) {
-				t.Errorf("rendered: status %d: %s", response.StatusCode, body)
+			// Each frame is drawn alone and over the whole image's range, so
+			// it is the picture RenderFrame makes of it in the whole image.
+			for _, resource := range []string{"frames/3/rendered", "frames/3/thumbnail"} {
+				response, body := get(t, backend, heldInstances+"1.2.3.71/"+resource, "Accept", mediaPNG)
+				if response.StatusCode != http.StatusOK {
+					t.Fatalf("%s: status %d: %s", resource, response.StatusCode, body)
+				}
+				img, err := png.Decode(strings.NewReader(body))
+				if err != nil {
+					t.Fatalf("%s: %v", resource, err)
+				}
+				whole, err := ds.RenderFrame(2, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := grayPixels(img), whole.(*raster.Gray).Pix; !bytes.Equal(got, want) {
+					t.Errorf("%s: % x, want RenderFrame's % x", resource, got, want)
+				}
 			}
 		})
 	}

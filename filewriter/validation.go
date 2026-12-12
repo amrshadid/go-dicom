@@ -37,11 +37,19 @@ var validationMode = ValidationWarn
 //
 //	filewriter.SetValidationMode(filewriter.ValidationStrict)
 //	mode := filewriter.GetValidationMode() // ValidationStrict
+//
+// Deprecated: no writer reads the package-wide mode, so setting it changes
+// nothing that is written. Give the mode to NewDCMFileWriterWithValidation,
+// or set it on a writer with SetValidationModeInstance.
 func SetValidationMode(mode ValidationMode) {
 	validationMode = mode
 }
 
 // GetValidationMode returns the current validation mode.
+//
+// Deprecated: no writer reads the package-wide mode, so setting it changes
+// nothing that is written. Give the mode to NewDCMFileWriterWithValidation,
+// or set it on a writer with SetValidationModeInstance.
 func GetValidationMode() ValidationMode {
 	return validationMode
 }

@@ -1,9 +1,12 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // A JPEG Extended encoder, ITU-T T.81 Processes 2 and 4: sequential DCT,
@@ -32,6 +35,13 @@ import (
 // Annex K as libjpeg does, at either precision. The coding is lossy at every
 // quality, 100 included.
 func EncodeJPEGExtended(samples []byte, width, height, components, precision, quality int) ([]byte, error) {
+	return EncodeJPEGExtendedContext(context.Background(), samples, width, height, components, precision, quality)
+}
+
+// EncodeJPEGExtendedContext is EncodeJPEGExtended under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// row of blocks, as it transforms them and as it codes them.
+func EncodeJPEGExtendedContext(ctx context.Context, samples []byte, width, height, components, precision, quality int) ([]byte, error) {
 	if precision != 8 && precision != 12 {
 		return nil, fmt.Errorf("jpeg extended: a precision of %d bits; Processes 2 and 4 code 8 and 12", precision)
 	}
@@ -87,8 +97,12 @@ func EncodeJPEGExtended(samples []byte, width, height, components, precision, qu
 	var previousDC [3]int32
 	shift := float64(int(1) << uint(precision-1))
 	var block [64]float64
+	check := ctxcheck.New(ctx)
 	at := 0
 	for by := 0; by < blocksHigh; by++ {
+		if err := check.Now(); err != nil {
+			return nil, err
+		}
 		for bx := 0; bx < blocksWide; bx++ {
 			for c := 0; c < components; c++ {
 				for y := 0; y < 8; y++ {
@@ -170,6 +184,11 @@ func EncodeJPEGExtended(samples []byte, width, height, components, precision, qu
 	previousDC = [3]int32{}
 	at = 0
 	for i := 0; i < blocksWide*blocksHigh; i++ {
+		if i%blocksWide == 0 {
+			if err := check.Now(); err != nil {
+				return nil, err
+			}
+		}
 		for c := 0; c < components; c++ {
 			table := min(c, 1)
 			q := &coefficients[at]

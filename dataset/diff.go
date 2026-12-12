@@ -10,6 +10,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/encaps"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -374,20 +375,18 @@ func (d *differ) compareInFile(t tag.Tag, a, b *dataelem.DataElement, fa, fb dat
 type fragment struct{ offset, length int64 }
 
 // fragmentsOf lists the items of encapsulated Pixel Data left in a file: the
-// Basic Offset Table first, then the fragments (PS3.5 A.4).
+// Basic Offset Table first, then the fragments (encaps.ItemRanges).
 func fragmentsOf(src io.ReaderAt, v dataelem.ValueInFile) ([]fragment, error) {
 	if src == nil {
 		return nil, fmt.Errorf("the value is left in a file and no source was given to read it from")
 	}
-	var out []fragment
-	for at := v.Offset; at+8 <= v.Offset+v.Length; {
-		var head [8]byte
-		if _, err := src.ReadAt(head[:], at); err != nil {
-			return nil, err
-		}
-		n := int64(binary.LittleEndian.Uint32(head[4:]))
-		out = append(out, fragment{at + 8, n})
-		at += 8 + n
+	items, err := encaps.ItemRanges(src, v.Offset, v.Length)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fragment, len(items))
+	for i, item := range items {
+		out[i] = fragment{item.Offset, item.Length}
 	}
 	return out, nil
 }
