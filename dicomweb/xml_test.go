@@ -266,3 +266,33 @@ func TestClientAsksForXML(t *testing.T) {
 		}
 	}
 }
+
+// TestAnEmptyXMLSearchIsOneEmptyDocument: a search with no match, asked for
+// as XML, is one part holding an empty NativeDicomModel root element (PS3.18
+// 8.3.4.4, 10.6.3.3); it was a multipart body with no part at all (R4
+// review). The client reads that as no result, not as one empty result.
+func TestAnEmptyXMLSearchIsOneEmptyDocument(t *testing.T) {
+	backend := &recorder{}
+	response, body := get(t, backend, "/studies", "Accept", `multipart/related; type="application/dicom+xml"`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", response.StatusCode, body)
+	}
+	got := readXMLParts(t, response, body)
+	if len(got) != 1 || !got[0].IsEmpty() {
+		t.Fatalf("%d documents, want one empty NativeDicomModel: %s", len(got), body)
+	}
+	if !strings.Contains(body, "NativeDicomModel") {
+		t.Errorf("the part holds no NativeDicomModel: %s", body)
+	}
+
+	service := httptest.NewServer(NewServer(backend))
+	t.Cleanup(service.Close)
+	client, err := NewClient(service.URL, WithMetadataEncoding(EncodingXML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := client.SearchForStudies(ctx(t), Query{})
+	if err != nil || len(found) != 0 {
+		t.Errorf("the client read %d results, %v; want none", len(found), err)
+	}
+}

@@ -79,11 +79,10 @@ func (s *Server) writeDataSets(w http.ResponseWriter, r *http.Request, media str
 	}
 
 	if n == 0 {
-		body := multipart.NewWriter(w)
-		w.Header().Set("Content-Type", `multipart/related; type="`+mediaDICOMXML+`"; boundary=`+body.Boundary())
-		w.WriteHeader(http.StatusOK)
-		_ = body.Close()
-		return
+		// No data set is one part holding an empty NativeDicomModel root
+		// element (PS3.18 8.3.4.4, 10.6.3.3), not a multipart body with no
+		// part at all.
+		n, next = 1, func(int) (*dataset.Dataset, error) { return dataset.NewDataset(), nil }
 	}
 	var document bytes.Buffer
 	render := func(i int) error {

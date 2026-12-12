@@ -350,6 +350,20 @@ func eachXMLPart(body io.Reader, boundary string, maxPart int64, fn func(index i
 	}
 }
 
+// eachXMLDataset reads a multipart/related body of Native DICOM Model
+// documents, as eachXMLPart does, and hands fn each data set. A document
+// with nothing in it is passed over: an empty NativeDicomModel root element
+// is the answer of no result (PS3.18 8.3.4.4), not a result.
+func eachXMLDataset(body io.Reader, boundary string, maxPart int64, fn func(*dataset.Dataset) error) error {
+	return eachXMLPart(body, boundary, maxPart, func(index int, data []byte) error {
+		ds, err := xmlDataset(index, data)
+		if err != nil || ds.IsEmpty() {
+			return err
+		}
+		return fn(ds)
+	})
+}
+
 // xmlDataset parses one Native DICOM Model document, the indexth result.
 func xmlDataset(index int, data []byte) (*dataset.Dataset, error) {
 	ds := dataset.NewDataset()
@@ -369,12 +383,9 @@ func (c *Client) datasets(response *http.Response) ([]*dataset.Dataset, error) {
 	case isXML:
 		defer func() { _ = response.Body.Close() }()
 		var out []*dataset.Dataset
-		err := eachXMLPart(c.limited(response.Body), boundary, 0, func(index int, data []byte) error {
-			ds, err := xmlDataset(index, data)
-			if err == nil {
-				out = append(out, ds)
-			}
-			return err
+		err := eachXMLDataset(c.limited(response.Body), boundary, 0, func(ds *dataset.Dataset) error {
+			out = append(out, ds)
+			return nil
 		})
 		return out, err
 	case media == mediaDICOMXML:

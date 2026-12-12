@@ -255,13 +255,7 @@ func (c *Client) eachDataset(ctx context.Context, response *http.Response, maxBy
 		body = c.limited(body)
 	}
 	if boundary, isXML := xmlParts(response); isXML {
-		return eachXMLPart(body, boundary, maxBytes, func(index int, data []byte) error {
-			ds, err := xmlDataset(index, data)
-			if err != nil {
-				return err
-			}
-			return fn(ds)
-		})
+		return eachXMLDataset(body, boundary, maxBytes, fn)
 	}
 	budget := &matchBudget{r: body, bounded: maxBytes > 0}
 	reset := func() { budget.left = maxBytes + searchReadChunk }
