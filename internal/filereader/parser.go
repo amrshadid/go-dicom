@@ -2338,7 +2338,8 @@ func validateDataElement(elem *DataElementValue) error {
 	info := dict.Get(elem.Tag)
 
 	if info == nil {
-		if elem.Tag.IsPrivate() {
+		// Any odd group passes, private or one PS3.5 7.1.1 reserves.
+		if elem.Tag.Group()&1 == 1 {
 			return nil
 		}
 		// Group lengths, (gggg,0000), are standard but not enumerated in the

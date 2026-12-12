@@ -377,7 +377,7 @@ func (a *Anonymizer) dummyItem(ds *dataset.Dataset, depth int, w *walk) error {
 	defer a.noteIssuer(ds)()
 	for _, t := range ds.Tags() {
 		elem, ok := ds.Get(t)
-		if !ok || t.IsPrivate() || t == dataset.SpecificCharacterSetTag {
+		if !ok || oddGroup(t) || t == dataset.SpecificCharacterSetTag {
 			continue
 		}
 		d := a.decide(t)

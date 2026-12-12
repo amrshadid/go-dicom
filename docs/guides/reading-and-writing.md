@@ -407,7 +407,8 @@ fmt.Println(tag.GlobalDictionary().GetByKeyword("StudyInstanceUID")) // (0020,00
 
 `ParseTag` does not take `0010,0020` without the parentheses; the command line
 does. `t.IsPrivate()`, `t.IsPrivateCreator()` and `t.IsRetired()` classify a
-tag. The private dictionary (`tag.FindPrivateTagVendor`,
+tag; `IsPrivate` follows PS3.5 7.1.1, so the odd groups 0001, 0003, 0005,
+0007 and FFFF are not private. The private dictionary (`tag.FindPrivateTagVendor`,
 `tag.GetPrivateTagsByVendor`) is GDCM's, and supplies the VR of a private
 element read from an implicit VR file when it is written. `tag.RegisterPrivate`
 and `tag.LoadDictionary` (DCMTK's `.dic` format, `private.dic` included, or

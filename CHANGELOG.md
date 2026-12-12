@@ -651,6 +651,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **`tag.Tag.IsPrivate` leaves out the groups PS3.5 7.1.1 reserves.**
+  (0001,eeee), (0003,eeee), (0005,eeee), (0007,eeee) and (FFFF,eeee) are odd
+  but not private, so `IsPrivate` and `IsPrivateCreator` are false for them
+  and no Private Creator is looked for there. De-identification, the
+  validator and the data set's private-block helpers still treat every odd
+  group as they did: they test the group's parity.
 - **A STOW-RS request of which no part is an instance is 400.** A request
   whose parts could none be read as a DICOM instance, or as metadata naming
   one, was answered 409 with an empty answer; it is now 400, bad syntax

@@ -154,7 +154,7 @@ func resolveChoice(code string, typ validate.AttributeType, named bool) (Action,
 // Clean Descriptors cleans its value, which it does for a text.
 func (a *Anonymizer) ExplainIn(ds *dataset.Dataset, t tag.Tag) Decision {
 	d := a.Explain(t)
-	if ds != nil && t.IsPrivate() {
+	if ds != nil && oddGroup(t) {
 		return a.explainPrivate(ds, t, d)
 	}
 	if ds == nil {

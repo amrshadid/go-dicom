@@ -489,12 +489,12 @@ func (a *Anonymizer) collectFrom(ds *dataset.Dataset, cs *charset.CharacterSet, 
 			continue
 		}
 		var d Decision
-		if t.IsPrivate() {
+		if oddGroup(t) {
 			d = a.Explain(t)
 		} else {
 			d = a.decide(t)
 		}
-		elemGone := gone || goes(d.Action) || (t.IsPrivate() && d.Action != ActionKeep)
+		elemGone := gone || goes(d.Action) || (oddGroup(t) && d.Action != ActionKeep)
 		if seq, ok := elem.GetValue().(*sequence.Sequence); ok {
 			for i := 0; i < seq.Length(); i++ {
 				item, err := seq.Get(i)

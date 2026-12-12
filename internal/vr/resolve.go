@@ -88,7 +88,7 @@ func Resolve(t tag.Tag, vr string, sequence bool, raw []byte, rawOK bool, scope 
 // registered (tag.RegisterPrivate, tag.LoadDictionary) come before the
 // table's and are trusted further, as below.
 func PrivateVR(t tag.Tag, raw []byte, rawOK bool, scope Scope) string {
-	if t.Group()%2 == 0 {
+	if !t.IsPrivate() { // an even group, or one PS3.5 7.1.1 reserves
 		return ""
 	}
 

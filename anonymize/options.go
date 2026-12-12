@@ -389,7 +389,7 @@ type Decision struct {
 // its block. [Anonymizer.ExplainIn] reads the creator and the value, and
 // says which.
 func (a *Anonymizer) Explain(t tag.Tag) Decision {
-	if t.IsPrivate() {
+	if oddGroup(t) {
 		a.mu.RLock()
 		action, custom := a.customActions[t]
 		a.mu.RUnlock()
@@ -460,7 +460,7 @@ func (a *Anonymizer) decide(t tag.Tag) Decision {
 // are definitions and identify no one. File meta (group 0002) is decided
 // with the file meta information.
 func unlistedInstanceUID(t tag.Tag) bool {
-	if t.IsPrivate() || t.Group() == 0x0002 {
+	if oddGroup(t) || t.Group() == 0x0002 {
 		return false
 	}
 	if _, listed := lookupRow(t); listed {
