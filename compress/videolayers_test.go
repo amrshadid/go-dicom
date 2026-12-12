@@ -81,6 +81,55 @@ func TestDecodeVideoLayers(t *testing.T) {
 	}
 }
 
+// TestVideoLayersMVC: the two views of an H.264 MVC stream are listed; the
+// base view decodes as DecodeVideo gives it, and each picture of the other
+// view comes with Err wrapping ErrVideoNotDecoded and no samples.
+func TestVideoLayersMVC(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "internal", "h264", "testdata", "mvc.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := func() VideoStream {
+		return VideoStream{TransferSyntax: "1.2.840.10008.1.2.4.106", Data: bytes.NewReader(data), Size: int64(len(data))}
+	}
+	ls, err := VideoLayers(context.Background(), stream())
+	if err != nil || len(ls) != 2 {
+		t.Fatalf("%+v, %v", ls, err)
+	}
+	for i, kind := range []VideoLayerKind{LayerBase, LayerView} {
+		l := ls[i]
+		if l.ID != i || l.Kind != kind || l.ViewID != i || l.DependencyID != -1 || len(l.DependsOn) != 0 ||
+			l.Width != 64 || l.Height != 48 || l.SamplesPerPixel != 3 || l.BitsStored != 8 {
+			t.Errorf("layer %d: %+v", i, l)
+		}
+	}
+	d, _ := VideoDecoderFor(stream().TransferSyntax)
+	var frames [][]byte
+	if err := d.DecodeVideo(context.Background(), stream(), func(f VideoFrame) error {
+		frames = append(frames, bytes.Clone(f.Samples))
+		return f.Err
+	}); err != nil || len(frames) != 10 {
+		t.Fatalf("DecodeVideo: %d frames, %v", len(frames), err)
+	}
+	n := 0
+	err = DecodeVideoLayers(context.Background(), stream(), []int{0, 1}, func(p VideoLayerPicture) error {
+		if p.Index != n/2 || p.Layer != n%2 {
+			t.Fatalf("picture %d: frame %d, layer %d", n, p.Index, p.Layer)
+		}
+		switch {
+		case p.Layer == 0 && (p.Err != nil || !bytes.Equal(p.Samples, frames[p.Index])):
+			t.Fatalf("picture %d is not frame %d: %v", n, p.Index, p.Err)
+		case p.Layer == 1 && (!errors.Is(p.Err, ErrVideoNotDecoded) || p.Samples != nil):
+			t.Fatalf("picture %d of view 1: %v", n, p.Err)
+		}
+		n++
+		return nil
+	})
+	if err != nil || n != 20 {
+		t.Fatalf("%d pictures, %v", n, err)
+	}
+}
+
 // TestVideoLayersOfAnotherDecoder: a registered decoder that does not
 // decode layers lists the base layer alone, as its first frame says, and
 // decodes only it.

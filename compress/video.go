@@ -49,7 +49,9 @@ type VideoStream struct {
 // coding this module's video decoders do not decode: for H.264 a
 // profile_idc it does not know, read from the headers before any frame,
 // or data partitioning, SI slices or SP slices for switching, found at
-// the first slice that uses them; for H.265 a bit depth above 16,
+// the first slice that uses them, and, of the views DecodeVideoLayers
+// decodes, every view of an MVC stream but its base view, each of whose
+// pictures comes with Err wrapping it; for H.265 a bit depth above 16,
 // separate color planes, the tools of the screen content extension, or a
 // base layer outside the stream (vps_base_layer_internal_flag 0), and for
 // the layers above the base that DecodeVideoLayers decodes, inter-layer
@@ -179,22 +181,30 @@ func notDecoded(unsupported, err error) error {
 type h264VideoDecoder struct{}
 
 func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
-	var b sampleBuffers
+	var c h264Samples
 	return notDecoded(h264.ErrUnsupported, h264.Decode(ctx, s.Data, s.Size, func(f *h264.Frame) error {
-		if f.Inter != nil {
-			return use(VideoFrame{Index: f.Index, Err: f.Inter})
-		}
-		spp := 3
-		if s.Monochrome {
-			spp = 1
-		}
-		fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
-			bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
-			progressive: !f.Interlaced}
-		out, bd := b.samples(fr, spp, 8)
-		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
-			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
+		return use(c.frame(s, f))
 	}))
+}
+
+// h264Samples turns the frames of internal/h264 into VideoFrames, keeping
+// its buffers from one frame to the next.
+type h264Samples struct {
+	b sampleBuffers
+}
+
+// frame is f as VideoDecoder gives it for s.
+func (c *h264Samples) frame(s VideoStream, f *h264.Frame) VideoFrame {
+	if f.Inter != nil {
+		return VideoFrame{Index: f.Index, Err: f.Inter}
+	}
+	spp, least := videoSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
+	fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
+		bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
+		progressive: !f.Interlaced}
+	out, bd := c.b.samples(fr, spp, least)
+	return VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
+		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
 }
 
 // hevcMain10Syntax is HEVC/H.265 Main 10 Profile / Level 5.1.
@@ -225,7 +235,7 @@ func (c *hevcSamples) frame(s VideoStream, f *hevc.Frame) VideoFrame {
 	if f.Inter != nil {
 		return VideoFrame{Index: f.Index, Err: f.Inter}
 	}
-	spp, least := hevcSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
+	spp, least := videoSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
 	fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
 		bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
 		progressive: true}
@@ -234,10 +244,10 @@ func (c *hevcSamples) frame(s VideoStream, f *hevc.Frame) VideoFrame {
 		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
 }
 
-// hevcSampleFormat is the samples a pixel and the bit depth of the
+// videoSampleFormat is the samples a pixel and the bit depth of the
 // VideoFrames of s whose pictures have chroma format chroma and bit depths
-// bd and bdC.
-func hevcSampleFormat(s VideoStream, chroma, bd, bdC int) (spp, bits int) {
+// bd and bdC, for the H.264 and H.265 decoders.
+func videoSampleFormat(s VideoStream, chroma, bd, bdC int) (spp, bits int) {
 	spp = 3
 	if s.Monochrome {
 		spp = 1
