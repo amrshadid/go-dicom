@@ -486,8 +486,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Intra, at 8 to 14 bits; lossless transform bypass, separate color
     planes, slice groups, arbitrary slice order and redundant pictures; and
     the Extended profile whole: slice data partitioning, SP and SI slices,
-    switching or not. All 256 streams of H.264.1 decode bit for bit as JM
-    does (3900 intra and 21569 inter frames), five streams JM's own encoder
+    switching or not. All 256 streams of H.264.1 decode bit for bit as
+    their published reference output (3900 intra and 21569 inter frames),
+    and JM 19.1 agrees on every one (with a fix to its SP chroma DC, which
+    without it misses two); five streams JM's own encoder
     wrote for data partitioning, SI and switching SP agree with JM 19.1, and
     212 libx264 streams agree with ffmpeg.
   - HEVC (`.107`, `.108`): intra and inter pictures of version 1 (Main, Main
