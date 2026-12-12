@@ -464,6 +464,156 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   job runs every dcm4che test (STOW-RS, MPPS both ways, UPS with events) and
   the Worklist client against dcm4chee-arc 5.36.0, with a skip counted as a
   failure.
+- **Video decoding, in pure Go.** `Dataset.DecodeVideo`,
+  `DecodeVideoContext`, `OpenVideoFrames` and `VideoFrames` (`Dataset`,
+  `Frames`, `ReadFrame`, `ReadFrameBytes`, `Close`) decode the frames of an
+  MPEG-2, H.264 or HEVC instance, to RGB for YBR_PARTIAL_420 or to the luma
+  for MONOCHROME2; `DecodedPixelData`, `DecompressInPlace`, `RenderFrame`,
+  `RenderEachFrame`, the DICOMweb server and `convert --frame N` use them.
+  `compress.VideoDecoder`, `VideoStream`, `VideoFrame`, `RegisterVideoDecoder`
+  and `VideoDecoderFor` put a decoder of your own in place of this module's;
+  `compress.ErrVideoNotDecoded`, `video.ErrInterFrame` and
+  `video.InterFrameError` say why a stream or a frame was not decoded.
+  - MPEG-2 and the MPEG-1 video it includes (`.100` to `.101.1`): every
+    frame, I, P and B, frame and field pictures, 4:2:0, 4:2:2 and 4:4:4;
+    bit for bit as MSSG `mpeg2decode` (IEEE 1180 IDCT) decodes the 43
+    streams of ISO/IEC 13818-4, and as ffmpeg (simple IDCT) decodes 41 of
+    them. `scripts/tools/install-mpeg2decode.sh` and
+    `fetch-mpeg2-conformance.sh` set the check up.
+  - H.264 (`.102` to `.106.1`): I, P and B slices in CAVLC and CABAC; frame,
+    field and MBAFF pictures; the Baseline, Extended, Main, High, High 10,
+    High 4:2:2 and High 4:4:4 profiles, their Intra forms and CAVLC 4:4:4
+    Intra, at 8 to 14 bits; lossless transform bypass, separate color
+    planes, slice groups, arbitrary slice order and redundant pictures; and
+    the Extended profile whole: slice data partitioning, SP and SI slices,
+    switching or not. All 256 streams of H.264.1 decode bit for bit as
+    their published reference output (3900 intra and 21569 inter frames),
+    and JM 19.1 agrees on every one (with a fix to its SP chroma DC, which
+    without it misses two); five streams JM's own encoder
+    wrote for data partitioning, SI and switching SP agree with JM 19.1, and
+    212 libx264 streams agree with ffmpeg.
+  - HEVC (`.107`, `.108`): intra and inter pictures of version 1 (Main, Main
+    10, Main Still Picture), the range extensions (4:0:0 to 4:4:4, up to 16
+    bits, every tool of the range extension parameter sets) and the screen
+    content coding extensions (palette mode, intra block copy, adaptive
+    motion vector resolution, the adaptive color transform); every stream of
+    H.265.1 version 1 (147), of the range extensions (49) and of the screen
+    content extensions (15) matches the reference decoder's output.
+  - Multilayer video: `compress.VideoLayers` and `DecodeVideoLayers`, and
+    `Dataset.VideoLayers`, `VideoLayersContext`, `DecodeVideoLayers` and
+    `DecodeVideoLayersContext`, list and decode the views of an H.264 MVC
+    stream (Stereo High, Multiview High) and of MV-HEVC, the alpha and depth
+    layers, and the layers of SHVC, with their resampling (spatial and bit
+    depth scalability, reference layer offsets and phases), color gamut
+    scalability and picture order count resets (`VideoLayerKind`,
+    `VideoLayer`, `VideoLayerPicture`, `VideoLayerDecoder`). The 30 views
+    other than the base of the 20 MVC conformance streams match JMVC 8.5,
+    and the layers of the MV-HEVC and SHVC conformance streams match the
+    reference decoder's output but one, whose base layer is outside the
+    stream and is refused. `DecodeVideo` gives the base layer or view.
+- **Float pixel data rendered and read.** `Dataset.StoredValues`,
+  `RealWorldValues` and `ValueRange`; `RenderOptions.Range` and
+  `NotANumber`. A Float or Double Float Pixel Data image is drawn as
+  grayscale over the range its Real World Value Mapping declares, or the
+  range of its values, with NaN, the infinities and padding drawn at
+  `NotANumber`.
+- **Overlays.** `dataset.Overlay`, `Dataset.Overlays`, `Dataset.OverlayPlane`,
+  `Overlay.PlaneFrame` and `OverlayOptions` read overlay planes, separate,
+  embedded in unused bits of Pixel Data, and multi-frame (PS3.3 C.9);
+  `RenderOptions.Overlays` draws them. `dicomweb.WithRenderedOverlays`,
+  `Render.SetOverlays` and `Render.Overlays`. `go-dicom convert --overlays
+  all|none|6000,6002` (default none), checked against DCMTK `dcm2img +O`.
+- **Presentation states applied whole.** `pstate.Render` draws the Displayed
+  Area at SCALE TO FIT, MAGNIFY and TRUE SIZE (`RenderOptions.Width`,
+  `Height`, `DisplayPixelSpacing`), the overlays a state activates, XA/XRF
+  mask subtraction (AVG_SUB, TID and REV_TID, contrast frame averaging, pixel
+  shift and its regions, `Mask.IntensityLUTs` for a Pixel Intensity
+  Relationship LUT), frame shutters, the Variable Modality LUT, the ICC
+  profile of a Color Softcopy Presentation State (`RenderOptions.ColorSpace`)
+  and MATRIX and DISPLAY annotation units; INTERPOLATED graphics are drawn
+  as curves and text in a bitmap font, cut to its box (Hangul composed from
+  its jamo). `pstate.Find`, `Applies` and `Frames`; `RenderOptions.Warn`.
+  `dataset.RenderOptions.Subtraction` (`MaskSubtraction`) subtracts a mask
+  without a state. `go-dicom convert --pstate`, `--viewport` and
+  `--pixel-pitch`.
+- **Blending and Planar MPR drawn.** `pstate.RenderBlend` (`BlendSource`,
+  `MemorySource`, `PresentationState.BlendDrawnOn`) draws a Blending or an
+  Advanced Blending state (`AdvancedBlending`, `AdvancedBlendingSOPClass`,
+  `AdvancedBlendingDetails`, `AdvancedInput`, `Threshold`, `BlendStep`);
+  `pstate.RenderMPR` draws a Grayscale Planar MPR state (`GrayscalePlanarMPR`,
+  `CompositingPlanarMPR`, their SOP classes, `VolumeInput`,
+  `PlanarMPRDetails`, `PresentationState.PlanarMPR`), reading at most
+  `RenderOptions.MaxVoxels` voxels (2^26 by default). `volume.PlanesOf`.
+  What is drawn where the standard leaves it open, and what is refused, is
+  in CONFORMANCE.md §8.11.
+- **More of PS3.3 C.11 rendered.** ICC profiles of lookup tables (lut8,
+  lut16, mAB, mBA), of floating point tables (D2Bx, B2Dx: cvst, matf, clut)
+  and output profiles, in rendering and in JPEG XL; abstract and device link
+  profiles (`RenderOptions.ICCAbstract`, `ICCDeviceLink`). The retired
+  photometrics of PS 3.3-1998 (HSV, ARGB, CMYK, YBR_PARTIAL_422) and Samples
+  per Pixel 4; YBR_PARTIAL_420 outside a video, with a warning; any whole
+  number of bytes a sample up to 8, signed or unsigned; Presentation LUT
+  Shape LIN OD (C.11.4; PS3.4 H.4.2.2.1.1's defaults of 2000 and 10 for Max
+  Density and Illumination), drawn as IDENTITY with a warning when the image
+  has no densities.
+- **DICOMweb rendered study, series and presentation state** (PS3.18
+  10.4.1.1.3, 8.3.5.1): every frame of every instance in the order of PS3.18
+  8.3.5.1, a video as its stream or first frame, documents as themselves,
+  reports through `WithRenderText`, the rest counted in a Warning;
+  `WithRenderLimit` (`DefaultRenderFrames` 10,000 parts, `DefaultRenderBytes`
+  2 GiB). A presentation state's rendered resource and thumbnail, Blending
+  and Advanced Blending states included; Retrieve Capabilities describes the
+  rendered study and series.
+- **Annotation burned into rendered pictures** (PS3.18 8.3.5.1.1):
+  `dataset.Annotation` (`AnnotatePatient`, `AnnotateTechnique`),
+  `RenderOptions.Annotate`, `Dataset.AnnotatePicture` and
+  `AnnotationReport`; `dicomweb.Render.Annotation`. The DICOMweb rendered
+  resources and WADO-URI draw `annotation=patient,technique`.
+- **JPEG XL.** Lossy JPEG XL (`.112`) is written: `jpegxl.EncodeLossy`,
+  `EncodeLossyContext`, `LossyOptions` (`Distance`, `Step`, `MaxDistance`),
+  `compress.EncodeJPEGXL` and `EncodeJPEGXLContext`,
+  `Dataset.CompressJPEGXLInPlace`, `EncoderParamJPEGXLDistance`,
+  `EncoderParams.JPEGXLDistance` and `TranscodeOptions.JPEGXLDistance`,
+  `NetworkConfig.JPEGXLDistance`, `dicomweb.FrameEncoding.JPEGXLDistance`,
+  and `compress`/`storescu -syntax jpeg-xl-lossy -distance`. `PixelEncoders`
+  lists seventeen syntaxes. Decoded too: splines, layered and blended
+  frames, animation (`DecodeOptions`, `DecodeWith`), the HLG and PQ transfer
+  functions, other primaries and white points, XYB with an ICC profile, gray
+  XYB with a white point other than D65, Modular chroma subsampling and the
+  alpha-weighted patch modes. `jpegxl.Features` and `Config.Features` say
+  what a codestream uses; `DecodeFloat`, `DecodeFloatWith`, `FloatImage` and
+  `ErrFloatSamples` give floating point samples.
+- `Dataset.MarkLossyCompression` records a lossy coding (PS3.3
+  C.7.6.1.1.5); `Dataset.RecompressRedactingRegionsWith` redacts and
+  recodes with a coder of the caller's choice.
+- `compress.FrameEncapsulator`, `NewFrameEncapsulator` and
+  `NewFrameEncapsulatorTo` encapsulate frames as they are coded;
+  `dataelem.StreamedValue.Encapsulated`.
+- **Access, continued.** `SCP.Shutdown(ctx)` drains a server started with
+  `ListenAndServe` or `Serve`. `network.DefaultMaxAssociations`,
+  `DefaultMaxDataSetSize`, `DefaultWriteTimeout` and `Unlimited`. The CLI
+  servers (echoscp, storescp, qrscp, wlmscp, upsscp) take
+  `-max-associations`, `-max-dataset-size` and `-write-timeout`, and drain
+  on SIGTERM or Ctrl-C for up to 30 seconds; qrscp takes `-view-instances`
+  and `-view-cache-bytes`. `getscu -class`.
+- `fileset.Record…` constants for every record type of PS3.3 F.5 and the
+  root types, and `RecordPrivate`; `scripts/gen/directory-records.py`
+  generates the table of each SOP class's record type from PS3.3 and PS3.4.
+- `dicomweb.WithLogger`, `WithMaxPartBytes` (`DefaultMaxPartBytes`, 1 GiB)
+  and `WithMaxSearchResults`.
+- `dcmstore`: `Store.Close`, `ErrLocked`, `LockedError`, `ErrClosed` and
+  `QueryOptions.Limit`.
+- Package `service`: the service class models of PS3.4 (UPS, Storage
+  Commitment, Instance Availability Notification, Modality Worklist, MPPS,
+  the statuses) with no transport. Package `network` keeps every name it had
+  for them as an alias. `service.MPPSService`, `StatusDetail`,
+  `MPPSHandler.Service` and `PerformedProcedureSteps`, and
+  `dicomweb.WithPerformedProcedureStepService`, which shares one MPPS store
+  between DIMSE and DICOMweb.
+- `filewriter.MetaForDataset`, `FileMetaInfo.StripOrigin` and
+  `filereader.ReadOptions.TransferSyntaxUID`.
+- `overlays.FromDataset` and `OverlayGroup.OriginRow`, `OriginColumn`,
+  `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
 - **The CLI servers refuse to start open.** storescp, qrscp, wlmscp, upsscp
@@ -769,6 +919,162 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepts the UPS Event SOP Class.
 - `capture.FromJPEG` names the transfer syntax of a JPEG it refuses; a
   `StreamPart`'s Data fails when read after its function returned.
+- **Video pixel data is decoded.** MPEG-2, H.264 and HEVC instances
+  decode through `DecodedPixelData`, `DecompressInPlace`, `RenderFrame`,
+  `RenderEachFrame`, a transcode onto an uncompressed context and `convert
+  --frame`, where they were refused with `ErrUndecodedSyntax`. After
+  `DecompressInPlace` the data set is Explicit VR Little Endian, RGB with
+  Planar Configuration 0 (YBR_PARTIAL_420 converted with the inverse of PS3.3
+  C.7.6.3.1.2), or MONOCHROME2 luma; a frame deeper than 8 bits is two bytes
+  a sample at its own depth, and in `.108` an 8-bit stream comes out at 10
+  bits. What is still refused: a frame predicted from a frame the stream
+  does not hold (a stream that starts at a picture that is not a random
+  access point, an open GOP), with an error that is `ErrUndecodedSyntax` and
+  `video.ErrInterFrame` and the frames after it still read; and, with
+  `compress.ErrVideoNotDecoded`, the few codings CONFORMANCE.md §8.6 lists. A
+  stream whose frame size or count differs from Rows, Columns and Number of
+  Frames is refused for decoding, and still stored and served whole.
+- The DICOMweb server answers a video's frames, bulk data as
+  `application/octet-stream`, rendered resources and thumbnails with the
+  decoded frames (200), where it answered 406; an `Accept` of the video's own
+  media type still gets the stream as stored. A frame that does not decode is
+  406, with the nearest frames that do, before any part is sent; a video
+  whose Number of Frames is more than its stream holds is 406 for decoded
+  frames.
+- `PixelArray` and `PixelArrayBySample` return `[]float32` and `[]float64`
+  arrays for Float and Double Float Pixel Data, where they failed.
+  DICOMweb's rendered resources and thumbnails and WADO-URI render such
+  instances (200, where they answered 501), with one range for every frame
+  when no window is given; thumbnails no longer skip them.
+- A VOI LUT Function of LINEAR_EXACT or SIGMOID takes any Window Width above
+  0 (PS3.3 C.11.2.1.3); LINEAR still needs 1 or more.
+- DICOMweb's rendered pictures, thumbnails and WADO-URI pictures draw the
+  instance's overlay planes by default; `WithRenderedOverlays(false)` leaves
+  them out. `annotation` is drawn into the picture, where it was ignored with
+  a Warning; a Warning 299 now says what could not be drawn.
+- `RenderFrame` applies an ICC profile of lookup tables, where it refused it
+  with `ErrUnsupportedICCProfile`; it renders 64-bit samples, a Presentation
+  LUT Shape of LIN OD and the retired color photometrics, which it refused.
+  `go-dicom convert --icc` no longer says lookup-table profiles are refused.
+  `iccprofile=srgb` and the other spaces on a DICOMweb rendered resource are
+  400 only for a device link, abstract or named color profile, or a
+  malformed one.
+- The DICOMweb rendered study and series are rendered (200), where they were
+  501; a rendered instance of more frames than `WithRenderLimit` allows, and
+  a WADO-URI multi-frame picture past it, are 413.
+- `compress/jpegxl`: `Decode` returns the first frame shown of an animation,
+  as djxl does, where it returned the last; an image of floating point
+  samples gives `ErrFloatSamples`, where it gave an `*UnsupportedError`;
+  `DecodeConfig` reads every frame header and fails on a frame cut short;
+  `Image.Lossless` is false for a Modular frame whose residuals were
+  quantized. JPEG XL Pixel Data of floating point samples is refused with
+  `ErrUndecodedSyntax` (DICOMweb 406, where it was 500). `PixelEncoders`
+  lists `.112`, so a send or a DICOMweb frame request in `.112` is encoded,
+  and `GetSupportedCompressions` marks it lossless and lossy.
+- `Transcode`, and so a C-GET or C-MOVE that re-encodes an instance, sets
+  Lossy Image Compression to `01` with the method from
+  `uid.TransferSyntaxFacts.LossyMethod` when the pixels were decoded from a
+  lossy syntax (PS3.3 C.7.6.1.1.5).
+- `anonymize.CleanPixelData` and `RedactDetectedText`, and the `anonymize`
+  command, keep a lossless transfer syntax: the redacted frames are coded
+  again in it (JPEG-LS Near-Lossless at NEAR 0), where they were left
+  native. A recoded image has an empty Basic Offset Table (PS3.5 A.4). The
+  `Compress…InPlace` coders stream coded frames into the value, so their
+  peak memory falls (200 frames of 256 by 256 at 16 bits: RLE from 71-84 MB
+  to 56, JPEG-LS 68 to 52, JPEG Lossless 63-71 to 51, JPEG 2000 63 to 53).
+- **An SCP is bounded by default.** A zero `SCPConfig` serves at most 32
+  associations at once (`DefaultMaxAssociations`), takes a data set of at
+  most 2 GiB (`DefaultMaxDataSetSize`) and gives each PDU written 60 seconds
+  (`DefaultWriteTimeout`); it had no bound. `network.Unlimited` lifts one.
+  A caller over the association limit is refused rejected-transient, source
+  3, reason 2 (PS3.8 Table 9-21); at most 16 such refusals run at once, and
+  past that a connection is closed unanswered.
+- The CLI servers drain on SIGTERM or Ctrl-C, for up to 30 seconds, where
+  they stopped at once; a second signal stops them at once.
+- QIDO-RS and Non-Patient Instance searches that match nothing answer 200
+  and an empty list (an empty multipart body for XML), where they answered
+  204 (PS3.18 10.6.3, CP-2473). The client still accepts 204.
+- A QIDO-RS search answers at most 10,000 results (`WithMaxSearchResults`)
+  with the Warning of PS3.18 8.3.4.4 when there were more; there was no
+  bound. A STOW-RS part held whole (a backend that does not stream, or a
+  request of metadata and bulk data) over 1 GiB (`WithMaxPartBytes`) is
+  refused A700H, where anything under the 4 GiB request bound was taken.
+- A DICOMweb server without `WithLogger` logs the cause of every 500, and of
+  every instance not kept, to the logger the request's context carries
+  (`config.Logger` by default), and its refusals of requests at debug
+  level.
+- `dcmstore.Open` locks the directory: a second `Open` of it, in this
+  process or another, fails with `ErrLocked` until the first `Store` is
+  closed. `dcmstore` syncs the directory after each file renamed into place
+  (not on Windows), one more fsync a stored instance, and logs to the logger
+  of the context it is given, a server's own, so
+  `network.SetDefaultLogLevel` no longer sets its level. `qrscp` closes its
+  store, so a restart on the same directory works.
+- DICOMDIR records take the type PS3.3 F.5 gives their SOP class, from a
+  table generated from PS3.3 and PS3.4; a class outside those tables takes
+  the type its registry name names (Ultrasound Waveform Storage is
+  WAVEFORM, where it was IMAGE). A private class is PRIVATE with its class as
+  Private Record UID (0004,1432). HANGING PROTOCOL, PALETTE, IMPLANT,
+  IMPLANT ASSY, IMPLANT GROUP and INVENTORY records are at the root, without
+  a Study or Series. Each record carries every Type 1 and 2 key of its F.5
+  table, and its Type 1C and 2C keys when their condition holds: a STUDY
+  record gains Study Description (empty when absent), INVENTORY Scope of
+  Inventory Sequence, SR DOCUMENT Verification DateTime when VERIFIED, SR
+  DOCUMENT and KEY OBJECT DOC their Content Sequence (the root's HAS CONCEPT
+  MOD items).
+- `getscu` asks C-FIND for the SOP classes of what it retrieves, or proposes
+  every storage class of the registry over up to three associations, each
+  with the SCP role (PS3.7 D.3.3.4); it proposes the Study Root C-GET first,
+  and `-view` scopes that C-FIND too. It writes each instance as the bytes the archive
+  sent, the file meta from the C-STORE and the context's transfer syntax,
+  with mode 0644 (`storescp` writes 0600).
+- `StoreStream` with a transcode bounds the decoded pixel size by `MaxBytes`
+  too. A retrieval of stored bytes holds each instance to
+  `RetrieveItem.Request.MaxBytes`: one over it fails alone
+  (`ErrStoreStreamTooLarge`), and the final status is B000 with the counts.
+- A data set received in Explicit VR Big Endian holds its numbers little
+  endian, as one read from a file does, and `Encode` swaps byte-order
+  sensitive values, Pixel Data by its Bits Allocated, for a big-endian
+  syntax. Received text is decoded as the file reader decodes it (UTF-8 in
+  memory), with the bytes received kept for preserve writes. The parser's
+  leniency applies to received data sets, but for one that ends inside an
+  element, still refused. De-identified output drops the source's AE titles
+  and Private Information from its file meta.
+- `FileMetaInfo`'s AE titles and Implementation Version Name no longer end
+  in a pad space.
+- `filewriter.MetaFromFile` of a file with no meta fills Media Storage SOP
+  Class and Instance UID from the data set (PS3.10 7.1).
+- `validate`'s condition texts name the module, section or table they refer
+  to.
+- `roundtrip-check` refuses a second option.
+- `dataelem.GetVRInfo` reads a table built once; each call returns its own
+  copy.
+- DICOM JSON and XML read AT values alike, leniently (XML refused "10"); the
+  texts of their errors for AT values changed, and a number XML cannot read
+  says `"%q is not a value of VR %s"`.
+- The docs page `/docs/packages/tid1500` is now `/docs/packages/sr-tid1500`.
+
+### Deprecated
+- Package `cli`: the `go-dicom` command's implementation is in
+  `internal/cli`, and `cli`'s names are aliases of it, kept so that programs
+  using them still build. Commands added since 1.12 have no alias.
+- Packages `overlays`, `element`, `multival`, `util` and `jsonrep`: nothing
+  else in the module uses them; each package comment names what to use
+  instead (`Dataset.Overlays`, `values`, `valuerep`,
+  `Dataset.ToDICOMJSON`). The parts of package `errors` the library never
+  returns.
+- The data set event hooks, which nothing fires: `GlobalDatasetEventHooks`,
+  `RegisterDatasetHook`, `ClearDatasetHooks`, `GetDatasetHookCount`,
+  `NewDatasetEventHooks` and their types. `filewriter.SetValidationMode`
+  and `GetValidationMode`, which no writer reads.
+- `compress.GenerateFragmentedFrames`, `GenerateFrames` and `GetFrame`: use
+  package `encaps`.
+- `Dataset.GetByTag`, `HasTag`, `GetByKeywordWithDefault`,
+  `GetStringByKeywordWithDefault` and `GetSequenceItem`; each comment names
+  the accessor to use.
+- `dicomweb.WithPerformedProcedureSteps`: use
+  `WithPerformedProcedureStepService`.
+- `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
 - Encapsulating Pixel Data no longer writes into the caller's memory:
@@ -934,6 +1240,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an SCP's event association, which carried no role selection.
 - A data race between `serve` setting `SCPConfig.Events` and a UPS event, a
   deferred storage commitment result or a C-MOVE sub-operation reading it.
+- `Dataset.ConvertColorSpace` panicked on every image with pixels, in all
+  four directions (it indexed a row of Columns×3 bytes by c×3); it converts
+  now, RGB to YCbCr rounded as T.871 says where it truncated, and HSV to RGB
+  gives the right middle component.
+- DICOMDIR records copy numeric keys as they are: SPECTROSCOPY Rows,
+  Columns, Data Point Rows and Data Point Columns and HANGING PROTOCOL
+  Number of Priors Referenced were trimmed and space-padded as text.
+- A data set forwarded with an element of group FFFE was refused by
+  `DecodeDataset`: such an element is written without a VR.
+- The DICOMweb server answers 406, not 500, for pixel data larger than the
+  platform can address.
 
 ## [1.12.1] - 2026-12-04
 

@@ -417,9 +417,9 @@ are using that package.
 | JPEG Extended, Lossless, JPEG-LS, JPEG 2000 | read/write | **yes**, all in pure Go |
 | High-Throughput JPEG 2000 (`.201`, `.202`, `.203`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write | **yes**, in pure Go, decoded and encoded |
-| JPEG XL (`.110`, `.111`, `.112`) | read/write | **yes**, in pure Go, frames in Modular (lossless) and VarDCT (lossy) mode, recompressed JPEG; `.110` encoded |
+| JPEG XL (`.110`, `.111`, `.112`) | read/write | **yes**, in pure Go, frames in Modular (lossless) and VarDCT (lossy) mode, recompressed JPEG; `.110` and `.112` encoded |
 | MPEG-2 video (`.100` to `.101.1`) | read/write | **yes**, in pure Go, every frame (§8.6) |
-| MPEG-4 AVC/H.264 video (`.102` to `.106.1`), HEVC/H.265 video (`.107`, `.108`) | read/write | intra frames, in pure Go; a frame predicted from other frames is told and refused, never decoded wrongly (§8.6) |
+| MPEG-4 AVC/H.264 video (`.102` to `.106.1`), HEVC/H.265 video (`.107`, `.108`) | read/write | **yes**, in pure Go, intra and inter frames, every view and layer of a multilayer stream (§8.6) |
 
 Values in a big endian file are normalized to little endian while parsing and
 converted back on write, so byte order does not reach code above the reader.
@@ -517,15 +517,39 @@ and CI runs that check. Sizes are those of JPEG-LS and of `cjxl -d 0 -e 1`,
 within a few per cent either way: pydicom's `CT_small.dcm` codes to 13,878
 bytes, JPEG-LS 14,146, `cjxl -e 1` 14,773 and `cjxl -e 7` 13,340.
 
-Not decoded: splines, blended or cropped frames (animation and layers, which
-`cjxl` does not write for a still image), floating point samples, the
-alpha-weighted patch modes, the HLG transfer function and XYB images with an
-ICC profile or other primaries than sRGB's. A file using one is read, stored,
-de-identified and sent as it is, to a peer that accepts its syntax. Its pixel
-data is not decoded: rendering, reading the samples, redacting, and sending it
-over a context that needs it decoded are refused by an error that is
-`dataset.ErrUndecodedSyntax` to `errors.Is`, naming the syntax and the
-feature.
+JPEG XL (`.112`) is encoded in pure Go as well (`jpegxl.EncodeLossy`,
+`compress.EncodeJPEGXL`, `Dataset.CompressJPEGXLInPlace`, `go-dicom compress
+-syntax jpeg-xl-lossy -distance`): the same Modular frame as `.110`, each
+residual quantized, a near-lossless DPCM and not cjxl's VarDCT or Squeeze. Its
+one setting, the distance (0 to 25), is named after cjxl's but is not cjxl's
+perceptual distance nor on its scale: it sets the quantization step, 3 at
+distance 1 for 8 bits and growing with the bit depth, and below 0.5 nothing is
+lost. A gray sample decodes to within half a step of its value and a color one
+to within two steps; distance 1 keeps an 8-bit image above 45 dB PSNR. A signed
+image is coded only losslessly, since an error on its two's complement bits
+would carry a sample from one end of its range to the other. A coding that
+loses sets Lossy Image Compression `01` and adds the ratio and the method
+`ISO_18181_1`; pixel data coded lossily before is not coded again
+(`ErrLossyNotAllowed`). `djxl` decodes what it writes to what this decoder
+gives. On a send it is used only when `NetworkConfig.JPEGXLDistance` is set
+(zero codes losslessly under `.112`), and a DICOMweb frame asked for as `.112`
+at `dicomweb.FrameEncoding.JPEGXLDistance`, 1 by default. JPEG XL JPEG
+Recompression (`.111`) is not written.
+
+Every codestream feature is decoded: besides the above, splines, cropped,
+blended and layered frames, animation (the first frame shown, as `djxl`
+gives it, or any other through `jpegxl.DecodeWith`), the alpha-weighted
+patch modes, Modular chroma subsampling, the PQ and HLG transfer functions,
+primaries and white points other than sRGB's, and XYB images with an ICC
+profile, of colorants and tone curves or of lookup tables. One XYB image is
+refused rather than decoded wrongly: one whose ICC profile has no way into it
+(lookup tables from the device to the PCS only). Floating point samples
+decode in the codec (`jpegxl.DecodeFloat`), and are refused in Pixel Data,
+which holds integers (PS3.5 8.1.1). A file using one of these is read,
+stored, de-identified and sent as it is, to a peer that accepts its syntax;
+rendering, reading the samples, redacting, and sending it over a context that
+needs it decoded are refused by an error that is `dataset.ErrUndecodedSyntax`
+to `errors.Is`, naming the syntax and the feature.
 
 ### 3.3 Extended negotiation
 
@@ -703,11 +727,11 @@ As an origin server (`dicomweb.NewServer`, `qrscp -web`):
 
 | Service | Supported | Not supported |
 |---------|-----------|---------------|
-| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 204 when nothing matches. DICOM XML as `multipart/related; type="application/dicom+xml"` when asked for, for searches and metadata. `fuzzymatching=true` matches person names as section 2.7 says |  `includefield=all` asks the archive for every attribute of the levels returned, so the answer is bounded by what the archive indexes |
-| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1), JPEG XL Lossless or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG XL using a feature whose pixels are not decoded here (splines, blended frames, floating point samples, HLG), asked for decoded, encoded or rendered: 406. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, JPEG 2000 Part 2 Lossless or lossy, HTJ2K Lossless, Lossless RPCL or lossy, or JPEG XL Lossless; a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jpx` JPEG 2000 Part 2 Lossless, `image/jphc` HTJ2K Lossless, `image/jxl` JPEG XL Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for lossy JPEG XL (`.111`, `.112`, which are not encoded), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (lookup tables, malformed): 400 with the reason. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; a study or a series rendered whole, an instance with no Pixel Data: 501. `annotation`: the picture, not annotated, and `Warning: 299`. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. A Float or Double Float Pixel Data image rendered (501). |
-| STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, C000H for metadata and bulk data that do not make an instance, 0110H when the archive could not keep it. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond. Over a backend that streams (`dicomweb.StreamBackend`; `dcmstore.Store` is one), each part is read only as far as its SOP Class, SOP Instance, Study and Series Instance UIDs (64 MiB at most unless set; a part whose UIDs lie past it is refused unlisted), refused A900H there when of another study, and handed to the archive byte for byte as it arrives: three instances of 128 MiB are stored with the heap under 64 MiB, and `dcmstore` spools each to disk and renames it into place Metadata and separate bulk data (PS3.18 10.5.1.4), `type=` `application/dicom+json`, `application/dicom+xml`, `application/octet-stream` or a compressed bulk data type (Table 10.5.4-1): DICOM JSON (an array, or one object) and Native DICOM Model parts (one instance each), every value they hold by BulkDataURI taken from the part whose Content-Location resolves to the same URI (8.6.1.2, RFC 3986 5.1). Uncompressed values from `application/octet-stream`, parts under one URI joined; an Encapsulated Document from a part in its document's type; Group 0002 in the metadata dropped and File Meta Information made for the syntax. Compressed pixel data a part a frame (a video one part) in the types of Table 8.7.3-5 (also `image/jph` of Table 10.5.2-1 and `image/x-dicom-rle`, `image/x-jls`), encapsulated a fragment a frame as it came, a JP2 file's codestream taken out of it (PS3.5 A.4.4); its syntax the part's `transfer-syntax` parameter, else the one its stream is read to be in (`compress.DescribeFrame`: the JPEG process of its SOF and predictor, JPEG-LS NEAR, JPEG 2000 Part 1 or 2, HT, and the 9-7 wavelet, JPEG XL lossless only when it decodes losslessly here), else the type's default; the Image Pixel Description read from the first frame for any attribute the metadata leaves out (10.5.2), every frame held to it and to what the metadata gives, Number of Frames given or checked. `image/png` and `image/gif` made native pixels (Table 10.5.2-1 Transform): a palette made RGB, transparency dropped with a transparent pixel black, an animated GIF's frames drawn whole, at most 2^28 pixels an instance read from headers before decoding; the Palette Color Lookup Table (PS3.3 Table C.7-22a) removed, and on an RGB image Pixel Padding Value and Pixel Padding Range Limit too. Pixel Padding Value is not written for a transparent pixel made black (10.5.2 suggests it): a picture with transparency is made RGB, and PS3.3 C.7.5.1.1.2 gives a padding value only to MONOCHROME1, MONOCHROME2 and PALETTE COLOR. Whatever the metadata gave that the server replaced or removed is kept in an item of the Original Attributes Sequence (0400,0561), after any already there (10.5.2, PS3.3 C.12.1.1.9): Modified Attributes Sequence with the given values, Attribute Modification DateTime, Modifying System (the implementation version name), Source of Previous Values empty, and Reason for the Attribute Modification `COERCE` for the picture transform and `CORRECT` for a corrected Lossy Image Compression; metadata the server writes as given has no item. Pixel data kept in a syntax that may be lossy (`uid.TransferSyntaxFacts.LossyMethod`) is marked as PS3.3 C.7.6.1.1.5 has it, unless its stream says it is lossless (a reversible JPEG 2000 codestream sent as .91): Lossy Image Compression (0028,2110) absent becomes `01`, with Lossy Image Compression Method (0028,2114) the syntax's Defined Term of C.7.6.1.1.5.1 when the metadata gives none; `00` is corrected to `01` and recorded; `01` is kept; no Lossy Image Compression Ratio is written. Bits Allocated read from a stream is 8, 16 or 32, the least that holds its precision; a precision above 32 is refused C000H. Failure reason C000H for an instance whose bulk data is missing, of a type its element cannot hold, or does not fit its metadata. Held in memory until the request ends. Checked against dcm4che 5.35.2 `stowrs` sending a JPEG (with and without `--pixel-header`), a PNG and a PDF in JSON and XML | The Image Pixel Description of a video is not read from its stream: its metadata must give it (C000H otherwise). `application/octet-stream; transfer-syntax=1.2.840.10008.1.2.1.98` is taken as native. A Native DICOM Model BulkData named by uuid alone is not matched. A part that is not a DICOM file, or metadata naming no instance, has no UID to be listed under, and shows in the status alone |
-| Retrieve Capabilities (PS3.18 8.9) | OPTIONS on the base URI, and on any resource under it, answers 200 with a Capabilities Description of that resource and every resource under it (Annex H): one `application` element, one `resources` element whose `base` is the service's URL, and a `resource` for the target with its methods, each with its query parameters (a search's as B.26 lists them: `limit`, `offset`, `includefield`, the matching options and each attribute returned by default, by keyword and by tag), request and response media types and statuses. The resources are Table H-1's that the server answers: the studies tree (store, retrieve, metadata, rendered, thumbnail, bulk data, frames), the three search resources, the Non-Patient Instance categories (store; search and retrieve only when the archive is a `NonPatientBackend`), and the URI service on the base. `application/vnd.sun.wadl+xml` by default and for `*/*`, `application/json` in the JSON form of Annex G (attributes `@name`, unique elements objects, repeatable ones and `doc` arrays) when Accept asks for it, any other type 406 (8.9.4); an unknown resource 404. An ETag, and 304 for an If-None-Match naming it (8.9.3.1). The response's Allow header, and the Allow of every 405, is the resource's methods from the same table plus OPTIONS; a test sends every method of every resource to the server, so what is described is what is served. | The document is not checked against the WADL schema (no validator offline); it parses as XML and the client reads it back. Table H-1 names two categories `defined-procedure-protocol` and `hanging-protocol`, in the singular; the server describes them by the plural names it serves, Table 12.1.1-1's. Retrieve Rendered Study and Series, MPR, 3D and pixeldata are not served and not described. |
-| WADO-URI (PS3.18 9) | Answered on the server's base URI when `requestType` is given (9.1.1), and at a path of its own through `Server.WADOURI` (`qrscp -web`: `/wado`). Bad requests are 400 as chapter 9 lists them (`dicomweb.ParseWADOURI`): requestType absent or not `WADO`, a study, series or object UID absent or not a UID, any parameter given twice, a `contentType` with a `transfer-syntax` or `charset` parameter or naming `application/dicom` beside a rendered type (9.1.2.2.1), `anonymize` other than `yes`, `transferSyntax` not a UID, `frameNumber`, `rows` or `columns` not a positive integer (or past the instance's frames, 9.5.2.1, or a single-frame instance), `region` not four fractions with xmin < xmax and ymin < ymax, one of `windowCenter`/`windowWidth` alone or not decimal or with a presentation state or with `application/dicom` (9.5.1.2.6), one of the presentation UIDs alone, `imageQuality` outside 1 to 100, an empty or non-keyword `annotation`. An instance not held: 404. `contentType=application/dicom` (Retrieve DICOM Instance, 9.4): the file in the syntax `transferSyntax` names, else in Explicit VR Little Endian, the default of 9.4.2.4; with no `transferSyntax`, an instance held lossy or in a syntax not decoded here is sent as stored (8.7.3.5.2); a syntax that is not one, or one the instance cannot be given in losslessly, 406; the response's type is `application/dicom` with no parameter (9.1.3) and a Content-Location. `anonymize=yes` (9.4.2.3): package `anonymize`'s Basic Profile with a UID map of its own for each request, so the SOP Instance UID is new each time, and the comment and application segments of JPEG-family fragments removed; an image whose Burned In Annotation is not `NO` is refused 406, as the Clean Pixel Data Option cannot be met; an instance whose Patient Identity Removed is `YES` is sent as it is. A rendered type (Retrieve Rendered Instance, 9.5), chosen from `contentType`, else Accept, by the instance's Resource Category (Table 8.7.2-1) as Table 8.7.4-1's URI column lists: a single frame (or the frame `frameNumber` names) `image/jpeg`, the default, `image/png` or `image/gif`; several frames `image/gif`, every frame (2^28 pixels at most); a structured report `text/html`, the default, or `text/plain`, in UTF-8, through `sr.RenderHTML` and `sr.RenderText` (a `charset` without UTF-8: 406); an encapsulated document as itself in its MIME Type of Encapsulated Document, its padding byte removed. `windowCenter`/`windowWidth` linear; a presentation state (`presentationSeriesUID`, `presentationUID`, in the image's study) drawn by `pstate.Render`; then `region` as fractions of that picture (9.5.2.4), then `rows`/`columns` as a box the picture is made as large as fits, one alone the other in proportion (9.5.2.5); `imageQuality` the JPEG quality. `annotation`: the picture, not annotated, with `Warning: 299 {host}: The following annotation values are not supported: ...` (8.3.5.1.1); `imageAnnotation`, Table 9.5.1-1's name for it, is read too. Checked against pydicom over HTTP: a JPEG-LS file whose syntax and pixels it reads, a windowed PNG within 1 level of its `apply_windowing`, and an anonymized file with no Patient Name and a new SOP Instance UID | `anonymize` with a rendered type (400: it is a parameter of Retrieve DICOM Instance, and a picture is not de-identified here). `frameNumber` is accepted beside a presentation state, which 9.5.1.2.7 does not list. Video, `text/xml`, `image/jp2`, `image/jph` and `image/jxl` are not rendered (406). A request with no Accept header is taken as `*/*` (9.3). |
+| QIDO-RS | `/studies`, `/series`, `/instances` and the same within a study or a series. Matching is the archive's own (section 2.7), so a search matches what a C-FIND does: single value, wildcard, range, list of UID, and `Sequence.Attribute` for an attribute inside a sequence. `includefield`, `limit`, `offset`. Results as DICOM JSON in UTF-8, each with the attributes of PS3.18 10.6.3.3 the archive holds a value for; 200 and an empty list when nothing matches (PS3.18 10.6.3, CP-2473; an empty multipart body for XML). At most 10,000 results a search (`WithMaxSearchResults`), with the Warning of PS3.18 8.3.4.4 when there were more; the client asks for the rest with `offset`. DICOM XML as `multipart/related; type="application/dicom+xml"` when asked for, for searches and metadata. `fuzzymatching=true` matches person names as section 2.7 says |  `includefield=all` asks the archive for every attribute of the levels returned, so the answer is bounded by what the archive indexes |
+| WADO-RS | Study, series and instance as `multipart/related; type="application/dicom"`. `transfer-syntax=*`, or a request that accepts anything: each instance as the archive holds it, byte for byte. No transfer syntax named: Explicit VR Little Endian, an instance held compressed being decoded for it. Any other syntax, chosen per instance with `dicomweb.ChooseInstances`: an instance already in it as stored; otherwise a native syntax, or RLE, JPEG-LS Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K Lossless or RPCL, JPEG Lossless (Process 14 or SV1), JPEG XL Lossless or Deflated Image Frame Compression, transcoded losslessly (`Dataset.Transcode`); a lossy syntax only to instances already in it, since coding an instance lossily makes a new instance and the server gives no new SOP Instance UID, and pixels held lossy are not coded into another compressed syntax; an instance that cannot be given is left out, 206 when some are sent and 406 when none is, with the reason. One instance as `application/dicom`: the file itself. `/metadata` as DICOM JSON. Frames, `…/frames/{list}`: one part a frame, in the order asked; by default, or for `application/octet-stream`, uncompressed in Explicit VR Little Endian, a compressed frame decoded for it; for `application/octet-stream; transfer-syntax=*`, or the frame's own type (`image/jpeg`, `image/jls`, `image/jp2`, `image/jpx`, `image/jphc`, `image/jxl`, `image/dicom-rle`, `image/x-dicom-rle` accepted for it), as stored. A frame or instance in JPEG XL whose pixels are not decoded here (floating point samples, an XYB image whose ICC profile has no way into it), asked for decoded, encoded or rendered: 406. A video's frames, asked for as anything but the video's own media type, are its decoded frames (§8.6), a frame that does not decode 406 before any part, naming the nearest frames that do. Each frame read from the file by its position, through the Extended or Basic Offset Table, a frame over several fragments joined. Frames of Float and Double Float Pixel Data, their floats little endian. A frame of a 1-bit image that starts inside a byte (frames are packed with no padding between them, PS3.5 8.1.1) sent as a 1-bit frame on its own is laid out: from the lowest bit of its first byte, zero bits after its last. A frame number not in the image: 404; a list that is not frame numbers counted from 1: 400; a compressed type or syntax the frame is not held in: the frame encoded into it (PS3.18 8.7.3.3.2), into RLE Lossless, JPEG-LS Lossless or Near-Lossless, JPEG Lossless (Process 14 or SV1), JPEG Baseline or Extended, JPEG 2000 Lossless or lossy, JPEG 2000 Part 2 Lossless or lossy, HTJ2K Lossless, Lossless RPCL or lossy, or JPEG XL Lossless or lossy (`.112`, at `FrameEncoding.JPEGXLDistance`, 1 by default); a type named alone is its lossless default of Table 8.7.3-5 (`image/jpeg` JPEG Lossless SV1, `image/jls` JPEG-LS Lossless, `image/jp2` JPEG 2000 Lossless, `image/jpx` JPEG 2000 Part 2 Lossless, `image/jphc` HTJ2K Lossless, `image/jxl` JPEG XL Lossless, `image/dicom-rle` RLE), and a lossy syntax is used only when named, at what `dicomweb.WithFrameEncoding` sets (JPEG quality 90, JPEG-LS NEAR 2, JPEG 2000 and HTJ2K at 10:1 by default); 406 with the reason for JPEG XL JPEG Recompression (`.111`, which is not encoded), an image the coder does not take, and a frame held lossy, which is not coded again. Bulk data, `…/instances/{instance}/bulkdata/{tag}[/{item}/{tag}…]`: each value metadata leaves out (binary values over 1 KiB, Pixel Data at any length), read from the file by its position, as `application/octet-stream` in little endian; Pixel Data as its frames are sent, every frame in one part when uncompressed. `/metadata` gives a `BulkDataURI` for each, inside sequences too. The bulk data of a study, a series or an instance, `…/bulkdata` (PS3.18 Table 10.4.1.5-1): every value metadata names, a part each with its `BulkDataURI` as `Content-Location`, instance by instance in the archive's order; Pixel Data uncompressed in one part, or, for `transfer-syntax=*`, compressed frames as stored, a part a frame at its frame resource; only `multipart/related; type="application/octet-stream"` (406 otherwise), 204 when there is no bulk value. Rendered, `…/instances/{instance}/rendered` and `…/frames/{list}/rendered`, and thumbnails of an instance, frames, a series and a study (the first instance with an image, its first frame): `image/jpeg` (the default) or `image/png`, one picture bare, several in `multipart/related`; `window=center,width,function`, `viewport=vw,vh[,sx,sy,sw,sh]` and `quality` applied; a thumbnail fitted to 128 pixels when no viewport is given. `iccprofile=yes`: the instance's own ICC profile embedded, the pixels unchanged (PS3.3 C.11.15), with `Warning: 299` when it has none or the picture cannot carry it; no `iccprofile`, or `no`: none. `iccprofile=srgb`, `adobergb`, `rommrgb` or `displayp3`: the pixels converted from the instance's profile (from sRGB when it has none) and that space's profile embedded, gray for a grayscale picture; a profile that cannot be applied (a device link, an abstract or named color profile, malformed): 400 with the reason. The instance's overlay planes are drawn in white over the picture unless `WithRenderedOverlays(false)`. `annotation=patient,technique`: that text burned into the picture, the layout the server's (PS3.18 8.3.5.1.1), with `Warning: 299` for what could not be drawn (a picture under 64 pixels on a side, lines that do not fit, characters the font lacks). Float and Double Float Pixel Data is drawn as grayscale: with no `window`, over the range its Real World Value Mapping declares when every frame has the same one, else the range of its values, the same for every frame. A video's frames are its decoded frames. A presentation state's rendered resource (8.3.5.1) is every frame of every image it refers to with the state applied, in the order of its references and their frames unless they carry the keys 8.3.5.1 orders by; `viewport=vw,vh` alone, since its Displayed Area is the region; `window`, a viewport region or a frame list with a state: 400. A Blending or Advanced Blending state is drawn on the images it is drawn on (§8.11), 501 when the server does not hold a series or registration it names, 500 when the archive fails while it reads them; a Planar MPR state: 501. Its thumbnail is the first of those pictures. A study or a series rendered whole (10.4.1.1.3): every frame of every instance, ordered as 8.3.5.1 orders frames: by Dimension Index Values, then Image Position (Patient) along the normal, then Image Position (Volume), each key used only when every frame has it, then in the archive's order; a video as its stream when the request accepts its type, else its first frame; an encapsulated document as itself; a structured report as text through `WithRenderText`; any other instance left out and counted in a `Warning: 299`; nothing to render: 406. One of more parts than `WithRenderLimit` allows (10,000 frames and 2 GiB by default) is 413 before the first part, and a response is broken off past the bytes, or when the client goes away; a rendered instance, or a WADO-URI multi-frame picture, of more frames than the bound is 413 too. Refused: a malformed parameter, a flipped viewport region: 400; another media type: 406; an instance with no Pixel Data that is not a presentation state: 501. With no `window` and none in the image, a frame is drawn over the range its Bits Stored can hold through its rescale, the identity VOI LUT of PS3.3 C.11.2.1.2.2, the same for every frame (Orthanc 1.13 stretches each frame to its own values); an image whose values fill little of that range, such as 32-bit RT Dose, comes out dark, and `window` draws it otherwise | Frames sent outside a multipart body. |
+| STOW-RS | `application/dicom` parts in `multipart/related`, to `/studies` or into a study. Each instance kept or refused on its own: 200 when all were kept, 202 when some were, 409 when none was, with Referenced SOP Sequence and Failed SOP Sequence in the answer. Failure reasons: A900H for an instance sent into a study it is not of, C000H for metadata and bulk data that do not make an instance, 0110H when the archive could not keep it, A700H for a part the server holds whole (a Part 10 file to a backend that does not stream, any part of metadata and bulk data) larger than `WithMaxPartBytes`, 1 GiB by default, the other parts read on. A compressed instance is kept in the syntax it came in. A request is bounded (4 GiB unless set), 413 beyond. The cause of every 500 and of every instance not kept is logged at error level, to `WithLogger`'s logger or else the one the request's context carries (`config.Logger` by default), never with the query string. Over a backend that streams (`dicomweb.StreamBackend`; `dcmstore.Store` is one), each part is read only as far as its SOP Class, SOP Instance, Study and Series Instance UIDs (64 MiB at most unless set; a part whose UIDs lie past it is refused unlisted), refused A900H there when of another study, and handed to the archive byte for byte as it arrives: three instances of 128 MiB are stored with the heap under 64 MiB, and `dcmstore` spools each to disk and renames it into place Metadata and separate bulk data (PS3.18 10.5.1.4), `type=` `application/dicom+json`, `application/dicom+xml`, `application/octet-stream` or a compressed bulk data type (Table 10.5.4-1): DICOM JSON (an array, or one object) and Native DICOM Model parts (one instance each), every value they hold by BulkDataURI taken from the part whose Content-Location resolves to the same URI (8.6.1.2, RFC 3986 5.1). Uncompressed values from `application/octet-stream`, parts under one URI joined; an Encapsulated Document from a part in its document's type; Group 0002 in the metadata dropped and File Meta Information made for the syntax. Compressed pixel data a part a frame (a video one part) in the types of Table 8.7.3-5 (also `image/jph` of Table 10.5.2-1 and `image/x-dicom-rle`, `image/x-jls`), encapsulated a fragment a frame as it came, a JP2 file's codestream taken out of it (PS3.5 A.4.4); its syntax the part's `transfer-syntax` parameter, else the one its stream is read to be in (`compress.DescribeFrame`: the JPEG process of its SOF and predictor, JPEG-LS NEAR, JPEG 2000 Part 1 or 2, HT, and the 9-7 wavelet, JPEG XL lossless only when it decodes losslessly here), else the type's default; the Image Pixel Description read from the first frame for any attribute the metadata leaves out (10.5.2), every frame held to it and to what the metadata gives, Number of Frames given or checked. `image/png` and `image/gif` made native pixels (Table 10.5.2-1 Transform): a palette made RGB, transparency dropped with a transparent pixel black, an animated GIF's frames drawn whole, at most 2^28 pixels an instance read from headers before decoding; the Palette Color Lookup Table (PS3.3 Table C.7-22a) removed, and on an RGB image Pixel Padding Value and Pixel Padding Range Limit too. Pixel Padding Value is not written for a transparent pixel made black (10.5.2 suggests it): a picture with transparency is made RGB, and PS3.3 C.7.5.1.1.2 gives a padding value only to MONOCHROME1, MONOCHROME2 and PALETTE COLOR. Whatever the metadata gave that the server replaced or removed is kept in an item of the Original Attributes Sequence (0400,0561), after any already there (10.5.2, PS3.3 C.12.1.1.9): Modified Attributes Sequence with the given values, Attribute Modification DateTime, Modifying System (the implementation version name), Source of Previous Values empty, and Reason for the Attribute Modification `COERCE` for the picture transform and `CORRECT` for a corrected Lossy Image Compression; metadata the server writes as given has no item. Pixel data kept in a syntax that may be lossy (`uid.TransferSyntaxFacts.LossyMethod`) is marked as PS3.3 C.7.6.1.1.5 has it, unless its stream says it is lossless (a reversible JPEG 2000 codestream sent as .91): Lossy Image Compression (0028,2110) absent becomes `01`, with Lossy Image Compression Method (0028,2114) the syntax's Defined Term of C.7.6.1.1.5.1 when the metadata gives none; `00` is corrected to `01` and recorded; `01` is kept; no Lossy Image Compression Ratio is written. Bits Allocated read from a stream is 8, 16 or 32, the least that holds its precision; a precision above 32 is refused C000H. Failure reason C000H for an instance whose bulk data is missing, of a type its element cannot hold, or does not fit its metadata. Held in memory until the request ends. Checked against dcm4che 5.35.2 `stowrs` sending a JPEG (with and without `--pixel-header`), a PNG and a PDF in JSON and XML | The Image Pixel Description of a video is not read from its stream: its metadata must give it (C000H otherwise). `application/octet-stream; transfer-syntax=1.2.840.10008.1.2.1.98` is taken as native. A Native DICOM Model BulkData named by uuid alone is not matched. A part that is not a DICOM file, or metadata naming no instance, has no UID to be listed under, and shows in the status alone |
+| Retrieve Capabilities (PS3.18 8.9) | OPTIONS on the base URI, and on any resource under it, answers 200 with a Capabilities Description of that resource and every resource under it (Annex H): one `application` element, one `resources` element whose `base` is the service's URL, and a `resource` for the target with its methods, each with its query parameters (a search's as B.26 lists them: `limit`, `offset`, `includefield`, the matching options and each attribute returned by default, by keyword and by tag), request and response media types and statuses. The resources are Table H-1's that the server answers: the studies tree (store, retrieve, metadata, rendered, thumbnail, bulk data, frames), the three search resources, the Non-Patient Instance categories (store; search and retrieve only when the archive is a `NonPatientBackend`), and the URI service on the base. `application/vnd.sun.wadl+xml` by default and for `*/*`, `application/json` in the JSON form of Annex G (attributes `@name`, unique elements objects, repeatable ones and `doc` arrays) when Accept asks for it, any other type 406 (8.9.4); an unknown resource 404. An ETag, and 304 for an If-None-Match naming it (8.9.3.1). The response's Allow header, and the Allow of every 405, is the resource's methods from the same table plus OPTIONS; a test sends every method of every resource to the server, so what is described is what is served. | The document is not checked against the WADL schema (no validator offline); it parses as XML and the client reads it back. Table H-1 names two categories `defined-procedure-protocol` and `hanging-protocol`, in the singular; the server describes them by the plural names it serves, Table 12.1.1-1's. MPR, 3D and pixeldata are not served and not described. |
+| WADO-URI (PS3.18 9) | Answered on the server's base URI when `requestType` is given (9.1.1), and at a path of its own through `Server.WADOURI` (`qrscp -web`: `/wado`). Bad requests are 400 as chapter 9 lists them (`dicomweb.ParseWADOURI`): requestType absent or not `WADO`, a study, series or object UID absent or not a UID, any parameter given twice, a `contentType` with a `transfer-syntax` or `charset` parameter or naming `application/dicom` beside a rendered type (9.1.2.2.1), `anonymize` other than `yes`, `transferSyntax` not a UID, `frameNumber`, `rows` or `columns` not a positive integer (or past the instance's frames, 9.5.2.1, or a single-frame instance), `region` not four fractions with xmin < xmax and ymin < ymax, one of `windowCenter`/`windowWidth` alone or not decimal or with a presentation state or with `application/dicom` (9.5.1.2.6), one of the presentation UIDs alone, `imageQuality` outside 1 to 100, an empty or non-keyword `annotation`. An instance not held: 404. `contentType=application/dicom` (Retrieve DICOM Instance, 9.4): the file in the syntax `transferSyntax` names, else in Explicit VR Little Endian, the default of 9.4.2.4; with no `transferSyntax`, an instance held lossy or in a syntax not decoded here is sent as stored (8.7.3.5.2); a syntax that is not one, or one the instance cannot be given in losslessly, 406; the response's type is `application/dicom` with no parameter (9.1.3) and a Content-Location. `anonymize=yes` (9.4.2.3): package `anonymize`'s Basic Profile with a UID map of its own for each request, so the SOP Instance UID is new each time, and the comment and application segments of JPEG-family fragments removed; an image whose Burned In Annotation is not `NO` is refused 406, as the Clean Pixel Data Option cannot be met; an instance whose Patient Identity Removed is `YES` is sent as it is. A rendered type (Retrieve Rendered Instance, 9.5), chosen from `contentType`, else Accept, by the instance's Resource Category (Table 8.7.2-1) as Table 8.7.4-1's URI column lists: a single frame (or the frame `frameNumber` names) `image/jpeg`, the default, `image/png` or `image/gif`; several frames `image/gif`, every frame (2^28 pixels at most); a structured report `text/html`, the default, or `text/plain`, in UTF-8, through `sr.RenderHTML` and `sr.RenderText` (a `charset` without UTF-8: 406); an encapsulated document as itself in its MIME Type of Encapsulated Document, its padding byte removed. `windowCenter`/`windowWidth` linear; a presentation state (`presentationSeriesUID`, `presentationUID`, in the image's study) drawn by `pstate.Render`; then `region` as fractions of that picture (9.5.2.4), then `rows`/`columns` as a box the picture is made as large as fits, one alone the other in proportion (9.5.2.5); `imageQuality` the JPEG quality. `annotation=patient,technique`: that text burned into the picture as on the rendered resources, and any other value ignored with `Warning: 299 {host}: The following annotation values are not supported: ...` (8.3.5.1.1); overlay planes drawn as on the rendered resources; `imageAnnotation`, Table 9.5.1-1's name for it, is read too. Checked against pydicom over HTTP: a JPEG-LS file whose syntax and pixels it reads, a windowed PNG within 1 level of its `apply_windowing`, and an anonymized file with no Patient Name and a new SOP Instance UID | `anonymize` with a rendered type (400: it is a parameter of Retrieve DICOM Instance, and a picture is not de-identified here). `frameNumber` is accepted beside a presentation state, which 9.5.1.2.7 does not list. Video, `text/xml`, `image/jp2`, `image/jph` and `image/jxl` are not rendered (406). A request with no Accept header is taken as `*/*` (9.3). |
 | Non-Patient Instance (PS3.18 12) | Search, retrieve and store by resource category of Table 12.1.1-1 at `/{npi-name}` and `/{npi-name}/{uid}`, answered from the store (`dcmstore.Store.QueryNonPatient`): each instance read and matched whole, so any attribute is a key, sequences included. Retrieve as `application/dicom`, DICOM JSON (the default) or DICOM XML. An instance of another category is not found | A backend that does not implement `NonPatientBackend`: 404 |
 | UPS-RS, the Worklist Service (PS3.18 11) | `dicomweb.NewWorklist` over a `network.UPSService`, mounted with `WithWorklist` or served alone: the same store, rules and subscriptions as the DIMSE UPS SCP (section 8.5), so a Workitem created over one is claimed over the other. Create (`?{workitem}`, or the payload's SOP Instance UID; 201 and Location), Retrieve (without the Transaction UID), Update (`?{transaction}`), Change State (`PUT …/state`; success 200 with no payload, 11.7.3.3), Request Cancellation (202), Search (matching, `includefield`, `limit`, `offset`; 413 past `MaxSearchResults`), Subscribe (201, Content-Location the `ws`/`wss` URL of the connection), Unsubscribe, Suspend Global Subscription, and the Open Notification Connection (8.10.4) as a WebSocket at `/subscribers/{AE}`. The query forms are the bare UIDs of the text (`/workitems?1.2.3`), and `requester=` names the Requesting AE (11.7.1.2). Every DIMSE status is answered through one table, cited row by row to Tables 11.4.3-1 to 11.12.3-1, with the Warning texts the chapter fixes (`Warning: 299 {host}: "…"`); an unlisted warning is the transaction's success and an unlisted failure 500. JSON, and XML as `multipart/related; type="application/dicom+xml"` of one part, in requests and answers (Table 11.1.3-1). Events (8.10.5) are DICOM JSON text frames with Affected SOP Class (UPS Push: 11.13 sends them "as described in" PS3.4 CC.2.4.3, which names Push; the example in 11.13 shows the UPS Event class), Message ID, Affected SOP Instance and Event Type ID in group 0000. `network.UPSNotifiers{worklist, scp}` delivers to an AE with an open connection over it and to any other by N-EVENT-REPORT. `upsscp` serves one store over DIMSE and, with `-web`, UPS-RS, behind `-web-token` (the WebSocket upgrade included) and an Origin check (`-web-origin`). Checked against Python's requests and websockets as the user agent, and against pynetdicom on the same store in both directions | The SCP Status Change event (event type 4) goes over the WebSocket like the others (section 8.5). The chapter's standard errata (missing warn-codes in 11.8.3.2, no status for a per-AE bound) are answered as recorded in the source: 299 for every Warning, 403 for a bound. A browser cannot send a bearer token on a WebSocket upgrade, and no `access_token` query is read |
 | Storage Commitment (PS3.18 13) | `dicomweb.NewCommitments` over a `network.StorageCommitmentProvider`, the one that answers N-ACTION (`dcmstore.Handler`; `qrscp -web` answers it from its store), mounted with `WithCommitments`. Commit (`POST /commitment-requests/{TransactionUID}`): the Referenced SOP Sequence read as the N-ACTION's, or the Referenced Study Sequence flattened, both at once allowed, each instance once; 200 with the Storage Commitment Response Module in the form the request named each instance in (the Study Sequences regrouped by study, series and SOP class), every instance committed or failed, one the provider left out failed with 0110H (13.4.3.3), and no Transaction UID (13.4.1.1); 202, with Retry-After when `CommitmentOptions.RetryAfter` is set, for a result the provider defers, which `Commitments.Complete` later gives; 409 for a Transaction UID in use or remembered; 503 when the provider fails. Check Commit Result (`GET`): 200, 202, 404 for a Transaction UID never seen or forgotten, 410 for a result no longer kept. **A result is kept for `CommitmentOptions.Retention`, 24 hours by default, after it is decided (a commitment not decided is waited for as long), and at most `MaxResults`, 10,000 by default; past that the oldest decided result is dropped, and a new request when none is decided is 503 (13.2).** The Transaction UIDs of dropped results are remembered, as many again, for 410 and 409. `application/dicom+json` (the default), `application/dicom+xml`, and either as `multipart/related`, in requests and answers (Table 13.1.3-1); a payload is bounded at 16 MiB (413). The commitment itself is the provider's: `dcmstore` commits an instance it holds with the SOP Class asked, for as long as it holds it | No implementation of chapter 13 was found to check against; the payloads are checked against pydicom's DICOM JSON |
@@ -771,20 +795,20 @@ of, and does not name a file it could not read; both are counted as refused.
 
 | Setting | Where |
 |---|---|
-| AE title | `SCPConfig.AETitle`, `SCUConfig.CallingAE` / `CalledAE` |
+| AE title | `SCPConfig.AETitle` and `AETitles` (several titles on one port; the A-ASSOCIATE-AC echoes the title called), `SCUConfig.CallingAE` / `CalledAE`. The CLI servers' `-aet` takes a list |
 | Port and bind address | `SCPConfig.Port`, `SCPConfig.BindAddress`. A program that must decide how the socket is made (which of IPv4 and IPv6 a wildcard covers, a descriptor handed to it) binds it itself and gives it to `SCP.Serve(ctx, listener)` or `StartServerOn(ctx, config, handler, listener)`: Port and BindAddress are then not used, a TLS configuration wraps the listener as it does one the server made, and `Close`, `Stop` and the end of a `Shutdown` drain close it |
 | Maximum PDU size | `SCPConfig.Network.MaxPDUSize` |
-| Concurrent association limit | `SCPConfig.MaxAssociations`; a caller over it is refused rejected-transient, service-provider (presentation), local-limit-exceeded |
+| Concurrent association limit | `SCPConfig.MaxAssociations`, 32 when zero (`DefaultMaxAssociations`), `network.Unlimited` for none; a caller over it is refused rejected-transient, service-provider (presentation), local-limit-exceeded. At most 16 such refusals run at once; past that a connection is closed unanswered. `-max-associations` on the CLI servers |
 | After a rejection | An A-ASSOCIATE-RJ is followed by a wait for the caller to close the connection, up to `NetworkConfig.ARTIMTimeout` (PS3.8 9.2, AE-8 and AA-2); nothing that arrives meanwhile is answered |
 | Before an association | A connection whose first PDU is not an A-ASSOCIATE-RQ is answered as Sta2 answers it (PS3.8 Table 9-10, AA-1): an A-ABORT with the service-provider as source, reason 1 (unrecognized PDU) for a PDU type that is not defined, 2 (unexpected PDU) for an A-ASSOCIATE-AC, A-ASSOCIATE-RJ, P-DATA-TF, A-RELEASE-RQ or A-RELEASE-RP, and 6 (invalid PDU parameter value) for an A-ASSOCIATE-RQ whose items, length or fixed fields cannot be accepted. The same at the association limit. An A-ABORT received is not answered (AA-2). A PDU cut short by the connection closing, or never completed before ARTIM, gets nothing: there is no complete PDU to call invalid. dcmtk 3.7 `storescp` answers an A-ASSOCIATE-AC, P-DATA-TF or A-RELEASE-RQ with an A-ABORT (source 0, reason 0) and an unrecognized or malformed PDU with no PDU, leaving the connection open; pynetdicom 2.1 answers all of these with an A-ABORT (source 0, reason 0) |
 | After an abort | An A-ABORT this side sends is followed by up to one second in which the peer may close the connection, what arrives being read and dropped (PS3.8 9.2, AA-1, AA-6, AA-8); the standard's timer for this is ARTIM, and one second is kept so that a peer that does not close holds only the connection |
-| Who may associate | `SCPConfig.Admit`: called before anything is negotiated, with the calling and called AE titles, the remote address and the verified TLS chains; refuses with the result, source and reason it chooses (PS3.8 Table 9-21). A request whose calling or called AE title is not well formed (PS3.5 6.2) is refused before it is asked, and the called AE title must still be `AETitle` unless `SCPConfig.AcceptAnyCalledAE` is set. Without `Admit`, any caller asking for `AETitle` is admitted. On the command line, `storescp`, `qrscp` and `wlmscp` take `-allow` (calling AE titles, IP addresses, CIDR ranges, and `TITLE@ADDRESS` to admit a title only from an address) and `-allow-file` (the same entries, one to a line, `#` for comments) |
+| Who may associate | `SCPConfig.Access`, an access policy (section 7). `SCPConfig.Admit`: called before anything is negotiated, with the calling and called AE titles, the remote address and the verified TLS chains; refuses with the result, source and reason it chooses (PS3.8 Table 9-21). A request whose calling or called AE title is not well formed (PS3.5 6.2) is refused before it is asked, and the called AE title must still be `AETitle` unless `SCPConfig.AcceptAnyCalledAE` is set. Without `Admit`, any caller asking for `AETitle` is admitted. On the command line, `echoscp`, `storescp`, `qrscp`, `wlmscp` and `upsscp` take `-allow` (calling AE titles, IP addresses, CIDR ranges, and `TITLE@ADDRESS` to admit a title only from an address), `-allow-file` (the same entries, one to a line, `#` for comments) and `-access` (a JSON policy), which build `SCPConfig.Access`; `access-check` prints what a policy admits |
 | AE title padding | Leading and trailing spaces of the calling and called AE titles are not significant (PS3.8 Table 9-11) and are removed from both ends before a title is compared |
-| Stopping a server | `Server.Shutdown(ctx)`: connections are still accepted while it drains, and each A-ASSOCIATE-RQ, on a new connection or one already open, is refused rejected-transient, service-provider (presentation), temporary-congestion (PS3.8 Table 9-21), an association waiting for its next request is aborted at once (A-ABORT source 0, service-user), and one in an operation finishes it, has its next PDU waited for (an A-RELEASE-RQ is answered, anything else aborted unstarted), all until `ctx` ends; the listener is closed when no association is left, or at `ctx`, and what is left then is aborted and counted in the `*ShutdownError` returned. `Server.Stop` cancels at once |
+| Stopping a server | `Server.Shutdown(ctx)`, and `SCP.Shutdown(ctx)` for an SCP served by `ListenAndServe` or `Serve`: connections are still accepted while it drains, and each A-ASSOCIATE-RQ, on a new connection or one already open, is refused rejected-transient, service-provider (presentation), temporary-congestion (PS3.8 Table 9-21), an association waiting for its next request is aborted at once (A-ABORT source 0, service-user), and one in an operation finishes it, has its next PDU waited for (an A-RELEASE-RQ is answered, anything else aborted unstarted), all until `ctx` ends; the listener is closed when no association is left, or at `ctx`, and what is left then is aborted and counted in the `*ShutdownError` returned. `Server.Stop` cancels at once. The CLI servers drain this way on SIGTERM or Ctrl-C, for up to 30 seconds; a second signal stops them at once |
 | A failed TLS handshake | Reported to `SCPConfig.Events` as `EVTTLSHandshakeFailed`, with the client's address and a `*TLSHandshakeError` naming the check that failed; nothing of the client's certificate is carried |
 | A fault in a handler | A panic in a DIMSE handler ends that association with an A-ABORT (source 2, service-provider; reason 0) and is logged; no status is sent for the message in progress. Other associations are not affected |
 | Why this side aborted | The events of an A-ABORT this side sends carry `Event.LocalAbort`: the cause (`AbortCauseTimeout`, `AbortCauseProtocolViolation`, `AbortCauseHandlerPanic`, `AbortCauseStopping`, `AbortCauseRequested`) and the error behind it. The PDU is unchanged |
-| Timeouts | `NetworkConfig`: `ARTIMTimeout` (30 s) for association setup and release, `DIMSETimeout` (60 s) for each PDU after it; an SCP aborts an association idle for longer |
+| Timeouts | `NetworkConfig`: `ARTIMTimeout` (30 s) for association setup and release, `DIMSETimeout` (60 s) for each PDU after it; an SCP aborts an association idle for longer. `WriteTimeout` for each PDU written: 60 s on an SCP when zero (`DefaultWriteTimeout`), none on an SCU; `-write-timeout` on the CLI servers |
 | Supported SOP classes | `SCPConfig.AbstractSyntaxes`, read before the listener opens (nil keeps the defaults, which include query and retrieve; a non-nil list is used as given, so an empty one accepts nothing; `StorageAndVerificationSyntaxes()` is the storage-only list), or `SetSupportedAbstractSyntaxes` for associations from then on |
 | Supported transfer syntaxes | `SCPConfig.TransferSyntaxes`, the same way, or `SetSupportedTransferSyntaxes` |
 | C-MOVE destinations | `MoveDestinations`, `ResolveMoveDestination` |
@@ -892,7 +916,12 @@ advisory.
 | `network.MaxAssociatePDULength` | 1 MiB | An A-ASSOCIATE-RQ or -AC declaring a huge length, before the caller is known; the four-byte PDUs are held to four bytes |
 | The Maximum Length advertised in the A-ASSOCIATE-RQ or -AC | `NetworkConfig.MaxPDUSize` | A P-DATA-TF longer than the receiver agreed to; aborted (PS3.8 D.1) |
 | Command set being assembled | 1 MiB | Command fragments never marked last; aborted |
-| `NetworkConfig.MaxDataSetSize` | no limit unless set | A data set larger than the receiver will hold in memory, or will take from a stream; aborted |
+| `SCPConfig.MaxAssociations` | 32 (`DefaultMaxAssociations`); `network.Unlimited` (−1) for none | Associations held without end; a caller over it is refused A-ASSOCIATE-RJ rejected-transient, source 3, reason 2 (local-limit-exceeded, PS3.8 Table 9-21), at most 16 at once, and past that its connection is closed unanswered |
+| `SCPConfig.Access` limits: `perCallingAE`, `perAddress`, a rule's `maxAssociations` | none unless set | One caller holding every association slot; refused rejected-transient, source 3, reason 2 (local-limit-exceeded) |
+| Server commands (`echoscp`, `storescp`, `qrscp`, `wlmscp`, `upsscp`) on plain TCP beyond the loopback with no `-allow` or `-access` | refuse to start (`-allow-any` to open) | An SCP open to anyone who names its title |
+| `NetworkConfig.MaxDataSetSize` | 2 GiB on an SCP (`DefaultMaxDataSetSize`; `network.Unlimited` for none); no limit on an SCU unless set | A data set larger than the receiver will hold in memory, or will take from a stream; aborted |
+| `NetworkConfig.WriteTimeout` | 60 s on an SCP (`DefaultWriteTimeout`; `network.Unlimited` for none); none on an SCU unless set | A peer that stops reading, holding a PDU being written |
+| Draining a CLI server on SIGTERM or Ctrl-C | 30 s; a second signal stops at once | An association that never ends holding a shutdown |
 | `NetworkConfig.MaxNonStoreDataSetSize` | `MaxDataSetSize` unless set | On an SCP, the data set of a request other than a C-STORE (an identifier, an N-service attribute list), held whole before the handler runs: an SCP that admits large images need not admit a 256 MiB query; aborted once that much has arrived |
 | `NetworkConfig.ARTIMTimeout` / `DIMSETimeout` | 30 s / 60 s | A peer that connects and sends nothing, or stops partway through a PDU |
 | `network.MaxInflatedDatasetSize` | 256 MiB | Decompression bombs in a deflated data set received over an association |
@@ -914,14 +943,22 @@ advisory.
 | WebSocket message, idle time (`internal/websocket`) | 1 MiB (4 KiB on the event channel), 5 minutes | A frame or fragmented message declaring a huge length (closed 1009), a connection that sends nothing |
 | `dicomweb.CommitmentOptions.Retention` / `MaxResults` / `MaxBodyBytes` | 24 hours / 10,000 / 16 MiB | Storage Commitment results kept without end (dropped, then 410), a Commit larger than the server holds (413) |
 | `WithScheduledProcedureSteps` bound | 10,000 | A worklist search holding every match in memory (stopped, 413) |
+| `dicomweb.WithMaxSearchResults` | 10,000 | A QIDO-RS search answered whole; the rest is asked for with `offset` (Warning, PS3.18 8.3.4.4) |
+| `dicomweb.WithMaxPartBytes` | 1 GiB | A STOW-RS part held whole in memory (A700H) |
+| `dicomweb.WithRenderLimit` | 10,000 parts, 2 GiB | A rendered study, series or presentation state, or a rendered instance or WADO-URI picture of many frames (413 before the first part; broken off past the bytes) |
+| `dcmstore.Store.SetViewLimits` (`qrscp -view-instances`, `-view-cache-bytes`) | 2,000 instances, 256 MiB | A Query/Retrieve View made of a whole patient (A700 for C-FIND, A701 for C-MOVE and C-GET) |
+| `pstate.RenderOptions.MaxVoxels` | 2^26 voxels | A blended or MPR picture reading a whole series; refused before a pixel is read |
+| A video's frame size | the largest picture of the codec's levels (H.264 and H.265 level 6.2); the layers of a multilayer stream together within what one layer at that level may hold | A small stream describing huge pictures, or many layers |
 
 The parsers that consume untrusted input have fuzz targets: PDU, DIMSE command
 and data set decoding, file reading and writing, DICOM JSON and XML, DICOMweb
 requests and responses, DICOMDIR, character sets, matching, value
 representations, the codecs (JPEG 2000 and HTJ2K, JPEG XL, the others in
 `compress`), structured reports, waveforms, multi-frame conversion, the
-validator, the code tables, the anonymizer and the command line's CSV reader:
-74 targets in 30 packages. `scripts/lib/sh/fuzz-targets.sh` finds them, so a new one is
+validator, the code tables, the anonymizer, the video scanners and the MPEG-2,
+H.264 and HEVC decoders, the ICC profile reader, the presentation state,
+segmentation and structure set readers, and the command line's CSV reader:
+107 targets in 41 packages. `scripts/lib/sh/fuzz-targets.sh` finds them, so a new one is
 never left out. Every pull request into `develop` runs each for 30 seconds, in
 three shards that run side by side; a target's shard is a hash of its package
 and name, so adding one moves no other. Once a week (Sunday, 03:17 UTC) every
@@ -929,6 +966,24 @@ target runs for ten minutes on `develop`, in the same three shards; a crash
 uploads its input as an artifact of the run and opens an issue naming the
 target. That run is not a gate. An input that crashed a target is kept as one of
 its seeds once the defect is fixed.
+
+An access policy (`SCPConfig.Access`; `-allow`, `-allow-file` and `-access` on
+the command line) decides admission before the called AE title is compared and
+before anything is negotiated. A refused caller gets an A-ASSOCIATE-RJ,
+rejected-permanent from the service user, reason 3 (calling AE title not
+recognized) or 1 (no reason given), and is never told which rule failed. The
+services are checked at negotiation, a context not granted being rejected with
+result 3 (PS3.8 9.3.3.2), and again at each request before its handler, which
+is answered 0124H (Refused: Not Authorized), or 0211H for C-ECHO and
+N-EVENT-REPORT, whose status tables have no 0124H. A C-MOVE to a destination
+the rule does not allow is answered A801H (PS3.4 Table C.4-2) before anything is
+matched. Only a verified TLS client certificate or a verified user identity is
+proof of who a caller is; titles and addresses are labels. Every decision is an
+`EVTAccessGranted` or `EVTAccessRefused` event, and `-events` writes it as an
+`access` object. The CLI servers verify no user identity, so rules on
+`identity` take effect only through the library (`SCPConfig.VerifyIdentity`).
+[docs/guides/access-control.md](./docs/guides/access-control.md) explains the
+policy file.
 
 Vulnerability reporting is described in [SECURITY.md](./SECURITY.md).
 
@@ -1192,19 +1247,27 @@ how decoded samples are shaped and coloured, and the one tolerance.
   Sequence takes the VOI output range as its input range (C.11.4.1); pydicom
   scales by the image's lowest and highest values instead, which agrees when
   the image reaches both ends. `RenderOptions.ColorSpace` applies an ICC
-  Profile (C.11.15) of the matrix and tone curve kind, RGB or gray, version 2
-  or 4 (curv and all five para curve types), converting into sRGB, Adobe RGB
-  (1998), ROMM RGB or Display P3, relative colorimetric with clipping. An RGB
-  profile on a grayscale image converts that image's lightness, and the
-  picture stays grayscale. A profile built from lookup tables (A2B0 and the
-  others), which takes a color management engine, is refused with its reason
-  (`ErrUnsupportedICCProfile`), as are other color spaces, classes and
-  versions; whole-slide images, for which PS3.3 C.11.15.1.1 recommends lut16
-  input profiles, are often among them. An image without a profile is taken
-  to be in the space its Color Space (0028,2002) names, otherwise sRGB.
-  Checked against LittleCMS 2 (Pillow 10.4) on the system's matrix profiles:
-  within one level, except near black in Adobe RGB, where the results match
-  LittleCMS's unoptimized pipeline. `go-dicom convert --icc <space>` converts
+  Profile (C.11.15), RGB or gray, version 2 or 4, of an input, display,
+  output or color space class: of colorants and tone curves (curv and para
+  types 0 to 4), of lookup tables (lut8, lut16, mAB and mBA, A2B0 and the
+  others), whole-slide images' lut16 input profiles of C.11.15.1.1 among
+  them, or of floating point tables (D2Bx and B2Dx: the cvst, matf and clut
+  processing elements of mpet), converting into sRGB, Adobe RGB (1998), ROMM
+  RGB or Display P3, relative colorimetric with clipping.
+  `RenderOptions.ICCAbstract` and `ICCDeviceLink` put an abstract profile
+  (in XYZ or Lab) or an RGB-to-RGB or gray-to-gray device link in the path.
+  An RGB profile on a grayscale image converts that image's lightness, and
+  the picture stays grayscale. Other color spaces, classes (a named color
+  profile, a device link or abstract profile given as the image's) and
+  versions are refused with the reason (`ErrUnsupportedICCProfile`). An image
+  without a profile is taken to be in the space its Color Space (0028,2002)
+  names, otherwise sRGB. Checked against LittleCMS 2 (Pillow 10.4) on the
+  system's matrix profiles: within one level, except near black in Adobe
+  RGB, where the results match LittleCMS's unoptimized pipeline. Profiles of
+  lookup tables the tests build convert as their matrix profiles do, within
+  what their grids hold, and agree with LittleCMS through JPEG XL's color
+  check; profiles of floating point tables, and device links and an abstract
+  profile LittleCMS's `linkicc` makes, give what its `transicc` gives. `go-dicom convert --icc <space>` converts
   and embeds that space's profile. Without it, `go-dicom convert` writes
   the image's own profile into the PNG (iCCP) or JPEG (APP2), the samples
   unchanged, so that a viewer that manages color shows them as the image
@@ -1215,8 +1278,37 @@ how decoded samples are shaped and coloured, and the one tolerance.
   `apply_icc_profile` is called, through LittleCMS; dcmtk 3.7.0 and Orthanc
   1.13 neither apply nor embed one. Segmented palettes (PS3.3 C.7.9.2) are
   expanded, their discrete, linear and indirect segments held to the
-  descriptor's entries and to a bound on segments visited. It refuses 64-bit samples
-  and a Presentation LUT Shape other than IDENTITY or INVERSE by name.
+  descriptor's entries and to a bound on segments visited. Samples of any
+  whole number of bytes up to 8, signed or unsigned, are read. Presentation
+  LUT Shape LIN OD (C.11.4) is drawn through the Grayscale Standard Display
+  Function from the image's Min and Max Density, with PS3.4 H.4.2.2.1.1's
+  defaults of 2000 and 10 for Illumination and Reflected Ambient Light, and
+  as IDENTITY, with a warning (`RenderOptions.Warn`), when the image has no
+  densities; any other shape is refused by name. The retired color
+  photometrics of PS 3.3-1998 (HSV, ARGB, CMYK, YBR_PARTIAL_422) and Samples
+  per Pixel 4 are converted by that edition's definitions, HSV as Python's
+  `colorsys` scaled to 0 to 255, and YBR_PARTIAL_420 outside a video with a
+  warning.
+
+  Float Pixel Data and Double Float Pixel Data (C.7.6.24, C.7.6.25) are
+  drawn as grayscale: `PixelArray` and `PixelArrayBySample` give them as
+  `[]float32` and `[]float64`, `StoredValues` and `RealWorldValues` give the
+  stored and the mapped values of any image, and with no window the picture
+  spans the range the Real World Value Mapping declares when every frame has
+  the same one item, else the range of the values (`ValueRange`), NaN, the
+  infinities and the padding values drawn at `RenderOptions.NotANumber`.
+  The mapping itself is not applied to the picture. A VOI LUT Function of
+  LINEAR_EXACT or SIGMOID takes any width above 0 (C.11.2.1.3), LINEAR one of
+  1 or more.
+
+  Overlay planes (C.9) are read by `Dataset.Overlays`: in their own groups,
+  embedded in unused high bits of native Pixel Data (retired, and still
+  found), and multi-frame with Image Frame Origin; `RenderOptions.Overlays`
+  draws them, `go-dicom convert --overlays` chooses which (none by default),
+  and the DICOMweb server draws them on its rendered pictures by default.
+  Checked against DCMTK `dcm2img +O` and pydicom's `overlay_array`.
+  `RenderOptions.Subtraction` subtracts the masks of a Mask Subtraction
+  Sequence (C.7.6.10) after the Modality LUT (PS3.4 N.2.1).
   `go-dicom convert --format png|jpeg` is the same rendering, read from the
   file a frame at a time, and a native frame a band of rows at a time
   (`RenderFramesFrom`), a grayscale JPEG too, coded eight rows at a time
@@ -1241,11 +1333,11 @@ how decoded samples are shaped and coloured, and the one tolerance.
   slice or stream. `IsCanceled` tells a cancel apart from a failure, since a
   canceled retrieval is reported as status 0xFE00 with the number of
   sub-operations still outstanding.
-- **Sixteen syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
+- **Seventeen syntaxes are compressed *to*: RLE Lossless, JPEG-LS Lossless and
   Near-Lossless, JPEG 2000 Lossless, JPEG 2000 Part 2 Lossless, HTJ2K
   Lossless and Lossless RPCL, JPEG Lossless (`.57` and `.70`), Deflated Image
   Frame Compression, JPEG XL Lossless, and JPEG Baseline, JPEG Extended, lossy JPEG 2000, lossy
-  JPEG 2000 Part 2 and lossy HTJ2K when asked.** Pixel data is
+  JPEG 2000 Part 2, lossy HTJ2K and JPEG XL (`.112`, §3.2) when asked.** Pixel data is
   transcoded in both directions as the negotiated context requires.
 
   Sending over a context that negotiated an uncompressed syntax decodes the pixel
@@ -1541,19 +1633,58 @@ how decoded samples are shaped and coloured, and the one tolerance.
   decoder would only show the two agree — which is the failure mode the RLE
   encoder shipped with in 1.3.0.
 
-  Decoding has gaps of its own. Every compressed image syntax in the table of
-  §3.2 but JPEG 2000 Part 2 and JPEG XL decode here, so an instance stored
-  under any of the others can be transcoded onto whichever context a peer
-  accepts. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and carried
-  as they are. Decoding a video, as a transcode onto an uncompressed context
-  does, works for MPEG-2 and for an H.264 or HEVC video whose frames are all
-  intra coded; one with a frame predicted from other frames is refused with
-  `ErrUndecodedSyntax` and `video.ErrInterFrame` (§8.6). JPIP carries no
-  pixel data. Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
+  Every compressed image syntax in the table of §3.2 decodes here, so an
+  instance stored under any of them can be transcoded onto whichever context
+  a peer accepts, but for the few codestream features §3.2 and §8.1 name as
+  refused. The video syntaxes (MPEG-2, H.264, HEVC) are negotiated and
+  carried as they are, and decoded when a transcode onto an uncompressed
+  context asks for it (§8.6); a frame that does not decode fails the
+  transcode with `ErrUndecodedSyntax`. JPIP carries no pixel data.
+
+  A transcode that decodes pixels from a lossy syntax, a C-GET or C-MOVE
+  sub-operation re-encoding an instance for its context among them, records
+  it: Lossy Image Compression (0028,2110) `01` and the method of
+  `uid.TransferSyntaxFacts.LossyMethod` added to Lossy Image Compression
+  Method (PS3.3 C.7.6.1.1.5). Redacting regions of a compressed image
+  (`anonymize.CleanPixelData`, `RedactDetectedText`, the `anonymize`
+  command) codes the redacted frames again in the image's own syntax when it
+  is lossless, JPEG-LS Near-Lossless at NEAR 0, and leaves them native
+  otherwise; a recoded image has an empty Basic Offset Table (PS3.5 A.4). Deflated Image Frame Compression (`1.2.840.10008.1.2.8.1`) is
   read and written: each frame's native bytes deflated by themselves (RFC
   1951), inflated to no more than one byte past the frame's size so that a
   small fragment cannot stand for gigabytes. JPEG Baseline is written at full
   chroma as YBR_FULL, or with `JPEGChroma422` halved across as YBR_FULL_422.
+
+- **Several AE titles on one port** (`SCPConfig.AETitles`, `-aet A,B` on the
+  command line): the A-ASSOCIATE-AC echoes the title called, and an access
+  rule can name it (`CalledAE`). An SCP's own associations (C-MOVE
+  sub-operations, storage commitment reports, UPS events) call out under the
+  title the caller called when it is one of the SCP's own titles, and under
+  `AETitle` otherwise, `AcceptAnyCalledAE` having accepted a foreign one, so
+  a caller cannot choose the title the SCP calls a peer under (PS3.8
+  7.1.1.3).
+
+- **A retrieval re-encoding an instance holds to
+  `RetrieveItem.Request.MaxBytes`**, both the stored size and the decoded
+  size of its pixels; a retrieval of stored bytes holds each instance to it
+  too. An instance over it fails alone (`ErrStoreStreamTooLarge`), and the
+  final status is B000 with the failed count.
+
+- **`getscu` proposes what it will receive.** It asks C-FIND for the SOP
+  classes of what it retrieves and proposes those, with the SCP role for
+  each (PS3.7 D.3.3.4), the Study Root C-GET first; when the C-FIND cannot
+  say, it proposes every storage class of the registry, over up to three
+  associations. It keeps each instance as the bytes the archive sent: the
+  data set as received, with the file meta of the C-STORE and the
+  context's transfer syntax.
+
+- **`dcmstore` keeps a directory for one `Store` at a time.** `Open` locks it
+  (a `.lock` file, `flock` on Unix and `LockFileEx` on Windows; nothing on
+  js, wasip1 and plan9), and a second `Open`, in the same process or another,
+  fails with `ErrLocked` until the first is closed (`Store.Close`) or its
+  process ends. Each file renamed into place is followed by a sync of its
+  directory, so the rename survives a crash; Windows cannot sync a directory,
+  and leaves the rename to the file system.
 
 ### 8.3 Writing
 
@@ -1921,6 +2052,17 @@ errors. `ReadDICOMDIRWithOptions` bounds the records built
 (`ErrTooManyRecords`), and `Record.HasValidFileID` says whether a record's
 Referenced File ID is a valid File ID; `Record.Path` does not validate.
 
+Each record takes the Directory Record Type PS3.3 F.5 gives its SOP class,
+from a table generated from PS3.3 and PS3.4 (`scripts/gen/directory-records.py`);
+a class outside those tables (DICOS, DICONDE, a class newer than them)
+takes the type its registry name names, and only one whose name names no kind falls to the type most
+classes of its arc take. A private class is PRIVATE, with its class as Private
+Record UID (0004,1432). HANGING PROTOCOL, PALETTE, IMPLANT, IMPLANT ASSY,
+IMPLANT GROUP and INVENTORY records are at the root, with no STUDY or SERIES
+above them (Table F.4-1). Each record carries every Type 1 and 2 key of its
+F.5 table (2026d), and its Type 1C and 2C keys when their condition holds;
+numeric keys are copied as they are.
+
 `sr.ReadKeyObjectSelection` reads a Key Object Selection Document (TID 2010):
 its title, Document Title Modifiers, description, IMAGE, COMPOSITE and
 WAVEFORM references with frame and segment numbers, Current Requested
@@ -1941,78 +2083,131 @@ bitstream and are not read one by one from the file: `FrameReader` and
 and `dataset.ErrUndecodedSyntax`. They are decoded from the stream instead,
 in pure Go, by `dataset.DecodeVideo` and `dataset.VideoFrames`, which
 `DecodedPixelData`, `DecompressInPlace`, rendering, DICOMweb and
-`convert --frame` use, to RGB for YBR_PARTIAL_420 (the data set says RGB
-once decoded) or to the luma for MONOCHROME2:
+`convert --frame` use, to RGB for YBR_PARTIAL_420 (converted with the inverse
+of PS3.3 C.7.6.3.1.2, BT.601 limited range; the data set says RGB once
+decoded) or to the luma for MONOCHROME2. A frame deeper than 8 bits is two
+bytes a sample, at its own depth; in `.108`, whose data set says 16 bits
+allocated and 10 stored, an 8-bit stream is given at 10 bits.
 
 - MPEG-2 (`.100` to `.101.1`), and the MPEG-1 video it includes: every
   frame, I, P and B, frame and field pictures, every prediction mode, in
   4:2:0, 4:2:2 and 4:4:4. The scalable extensions (ISO/IEC 13818-2 7.7 to
   7.11), which no profile DICOM names uses, are refused.
-- H.264 (`.102` to `.106.1`): the intra frames, IDR and I pictures, of the
-  Baseline, Extended, Main and High profiles, 8-bit 4:2:0 or monochrome,
-  frame, field or MBAFF coded, CAVLC and CABAC, with flexible macroblock
-  ordering (slice groups), arbitrary slice order and the 8x8 transform. A
-  redundant picture is skipped and its primary picture decoded (H.264
-  8.2.1). An SP picture is told from a P picture; both are predicted from
-  other pictures. Of a stereo stream (`.105`, `.106`) the base view is
-  decoded and the NAL units of the second view are kept.
-- HEVC (`.107`, `.108`): the intra pictures, those whose slices are all I
-  slices, of the Main, Main 10 and Main Still Picture profiles, 4:2:0 or
-  monochrome at 8 to 10 bits: tiles, wavefront parallel processing,
-  dependent slice segments, PCM, transform skip, transquant bypass,
-  scaling lists, the deblocking filter and sample adaptive offset. A frame
-  deeper than 8 bits is two bytes a sample, at its own depth; in `.108`,
-  whose data set says 16 bits allocated and 10 stored, an 8-bit stream is
-  given at 10 bits.
+- H.264 (`.102` to `.106.1`): I, P and B slices, CAVLC and CABAC, every
+  macroblock type and partition, spatial and temporal direct prediction,
+  explicit and implicit weighted prediction, long-term references and memory
+  management, frame, field and MBAFF pictures, slice groups (FMO), arbitrary
+  slice order, the 8x8 transform and scaling matrices. The profiles PS3.5
+  names (Main, High, Stereo High, and the constrained Baseline streams
+  their decoders read) and those it does not: Extended, High 10, High 4:2:2 and High 4:4:4,
+  their Intra forms and CAVLC 4:4:4 Intra, in every chroma format at 8 to 14
+  bits, with lossless transform bypass and 4:4:4 coded as separate color
+  planes. The Extended profile decodes whole: slice data partitioning
+  (7.3.2.8, 7.3.2.9), SP and SI slices, switching or not (8.6.1, 8.6.2). A
+  redundant picture is skipped and its primary picture decoded (8.2.1).
+- The views of an H.264 MVC stream (Stereo High, Multiview High; Annex H):
+  `DecodeVideo` gives the base view, and `compress.VideoLayers` and
+  `DecodeVideoLayers` (and the `Dataset` methods of the same names) list and
+  decode every view.
+- HEVC (`.107`, `.108`): intra pictures and those predicted from others, P
+  and B slices, of version 1 (Main, Main 10, Main Still Picture), of the range
+  extensions (4:0:0 to 4:4:4, 8 to 16 bits, and every tool of the range
+  extension parameter sets: transform skip extensions, implicit and explicit
+  residual DPCM, extended precision, persistent Rice adaptation, CABAC bypass
+  alignment, cross-component prediction, chroma QP offset lists, intra
+  smoothing disabled, the SAO offset scale) and of the screen content coding
+  extensions (palette mode, intra block copy, adaptive motion vector
+  resolution, the adaptive color transform, YCgCo-R lossless included, intra
+  boundary filtering disabled). Tiles, wavefront parallel processing,
+  dependent slice segments, PCM, transform skip and bypass, scaling lists,
+  the deblocking filter and sample adaptive offset throughout.
+- Multilayer HEVC (MV-HEVC, SHVC, and the alpha and depth layers; Annexes F
+  to H): `DecodeVideo` gives the base layer, the NAL units of the other
+  layers passed over as 7.4.2.2 tells a decoder of Annex A's profiles to, and
+  `DecodeVideoLayers` decodes every layer, with the resampling of its
+  reference layers' pictures (spatial and bit depth scalability, reference
+  layer offsets and phases, H.8.1.4), the color mapping of color gamut
+  scalability (H.8.1.4.3), picture order count resets (F.8.3.1) and scaling
+  lists inferred from another layer. A stream with no picture of layer 0
+  gives its lowest independent layer as its frames.
 
-A frame predicted from other frames, a P, B or SP frame of H.264 or a
-picture with a P or B slice of HEVC, is never decoded wrongly: it is
-refused with an error that is `dataset.ErrUndecodedSyntax` and
-`video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
-that decode, and the frames after it still read; `VideoFrames.FrameError`
-tells it before anything is decoded. A stream whose headers show a coding
-these decoders do not decode is refused before any frame, with an error
-that is `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded` naming it:
-for H.264 a profile above High, 4:2:2 or 4:4:4, more than 8 bits, separate
-color planes, transform bypass, data partitioning (H.264 7.3.2.9) and SI
-slices (8.6.2); for HEVC 4:2:2 or 4:4:4, more than 10 bits, separate color
-planes, and the range, multilayer, 3D and screen content extensions. A
-decoder registered with `compress.RegisterVideoDecoder` (a cgo binding, an
+A frame predicted from a frame the stream does not hold (a stream that starts
+at a picture that is not a random access point, the leading pictures of an
+open GOP, a broken link) is never decoded wrongly: it is refused with an error
+that is `dataset.ErrUndecodedSyntax` and `video.ErrInterFrame`, a
+`*video.InterFrameError` naming the nearest frames that decode, and the frames
+after it still read. HEVC leading pictures before the first random access
+point, and RASL pictures skipped there, are not output (C.5.2), and so not
+reported as undecoded. A stream that uses a
+coding these decoders do not decode is refused with an error that is
+`ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded` naming it:
+
+- H.264: a `profile_idc` they do not know, from the headers; an SP or SI slice
+  deeper than 8 bits, in a chroma format other than 4:2:0 or in CABAC, which
+  the Extended profile never codes and 8.6 has no rule for; and, at the
+  first slice that uses them, two cases no reference decoder's output can
+  check: an intra macroblock beside an SI macroblock in an SI slice with
+  constrained intra prediction, and in a view of an MVC stream other than
+  its base, a B slice that predicts from another view with temporal direct
+  prediction or implicit weights.
+- HEVC: a bit depth above 16, separate color planes, and a base layer outside
+  the stream (`vps_base_layer_internal_flag` 0), with the layers predicted
+  from it. Of the layers `DecodeVideoLayers` decodes, two are refused because
+  no reference decoder decodes them, so nothing could check a decoding: a
+  layer predicted from a reference layer of another chroma format, and color
+  gamut scalability from a reference layer that is not 4:2:0. The HM-based
+  SHVC reference software (SHM 12.4) can neither write nor decode either: its
+  encoder takes one chroma format for every layer, its decoder never
+  resamples for a change of chroma format and scales chroma positions by the
+  luma factors, and its color mapping walks the chroma on a 4:2:0 grid
+  whatever the format. No H.265.1 stream has either.
+
+A decoder registered with `compress.RegisterVideoDecoder` (a cgo binding, an
 ffmpeg process) takes the place of this module's and decodes what it can.
-Before a frame is allocated, its size is checked against a bound no
-smaller than the largest picture the codec's levels allow (level 6.2 for
-H.264 and H.265), and a stream of another frame size or count than the
-data set says is refused.
+Before a frame is allocated, its size is checked against a bound no smaller
+than the largest picture the codec's levels allow (level 6.2 for H.264 and
+H.265), the layers of a multilayer stream together within what one layer at
+that level may hold, and a stream of another frame size or count than the
+data set says is refused for decoding (its bytes are still kept and served
+whole).
 
 DICOMweb serves a video whole, in the media type of PS3.18 Table 8.7.3-5
-(`video/mpeg`, `video/mp4`, `video/H265`) as its Pixel Data bulk data, its
+(`video/mpeg`, `video/mp4`, `video/H265`), as its Pixel Data bulk data, its
 frames and its rendered resource for a video `Accept`. Any other form of a
-frame is made from the decoded frames; a frame that does not decode is 406
-before anything is sent, naming the nearest frames that decode.
+frame (`application/octet-stream`, a rendered picture, a thumbnail) is made
+from the decoded frames; a frame that does not decode is 406 before anything
+is sent, naming the nearest frames that decode.
 
 *Verified* against the reference decoders' output of the conformance
 suites, sample for sample, and against ffmpeg (CI's video job runs every
 check below, and fails if a suite was skipped):
 
-- MPEG-2: 41 streams of ISO/IEC 13818-4, 1379 frames, as ffmpeg decodes
-  them, and 42 generated streams, 462 frames.
-- H.264: all 170 8-bit 4:2:0 streams of H.264.1 for the Baseline,
-  Extended, Main and High profiles: 1511 intra frames and 156 I fields
-  match the JM reference decoder's output, and 17644 inter frames (78 of
-  them SP) are told; 108 streams libx264 writes, 840 intra frames, match
-  ffmpeg's. No stream of the suite uses data partitioning, SI slices or
-  redundant pictures.
-- HEVC: 146 of the 147 streams of H.265.1 version 1: 448 intra frames match
-  the HM reference decoder's output (by the MD5 each zip gives when every
-  frame is intra, otherwise frame by frame against ffmpeg once ffmpeg's
-  whole output has matched that MD5, or, for SAODBLK_A and SAODBLK_B, which
-  ffmpeg 9.0.1 decodes wrongly, against Apple VideoToolbox's frames, whose
-  whole output matches it), and 8747 inter frames are told; none is
-  refused. The 147th, TSUNEQBD_A_MAIN10_Technicolor_2 (luma at 10 bits,
-  chroma at 9), decodes, but its only reference is the MD5 of all eight
-  frames, seven of them inter, and no other decoder here gives its intra
-  frame. Streams libx265 writes, at 8 and 10 bits, monochrome, odd sizes,
-  several slices, WPP and lossless, match ffmpeg's frame for frame.
+- MPEG-2: the 43 streams of ISO/IEC 13818-4, 1,475 frames, as the MSSG
+  reference decoder `mpeg2decode` decodes them (IEEE 1180 IDCT); 41 of them,
+  1,379 frames, as ffmpeg decodes them with its simple IDCT (the other two,
+  which ffmpeg decodes otherwise, only against `mpeg2decode`); and 42
+  generated streams, 462 frames.
+- H.264: all 256 streams of H.264.1, the Baseline, Extended, Main, High,
+  High 10, High 4:2:2 and High 4:4:4 profiles and MVC: 3,900 intra and 21,569
+  inter frames match the JM reference decoder's output, or for the
+  professional profiles' streams, which carry none, the MD5 of JM's or
+  ffmpeg's; JM 19.1, with a fix to the chroma DC of its SP slices,
+  gives the same output for every one. The 30 views other than the base
+  of the 20 MVC streams match JMVC 8.5 (15 of them JM too). Five streams JM's
+  own encoder wrote for slice data partitioning, SI slices and switching SP
+  slices, which no H.264.1 stream has, match JM 19.1 (`internal/h264/testdata`).
+  212 streams libx264 writes match ffmpeg's frame for frame.
+- HEVC: all 147 streams of H.265.1 version 1 (9,203 frames, 8,754 of them P
+  or B), all 49 of the range extensions and all 15 of the screen content
+  coding extensions (186 frames, against the MD5s of HM 16.21 with SCM 8.8;
+  ffmpeg 9.0.1 decodes none of them) match the HM reference decoder's
+  output, by the MD5 each zip gives or frame by frame against a decoder whose
+  whole output matched it. Of the MV-HEVC and SHVC conformance streams, 189
+  of their 190 layers, 2,477 pictures, match the reference decoder's MD5s;
+  the 190th belongs to a stream whose base layer is outside it, and is
+  refused. Streams libx265 writes,
+  at 8 and 10 bits, monochrome, odd sizes, several slices, WPP and lossless,
+  match ffmpeg's frame for frame.
 
 ### 8.7 Validation against the IOD
 
@@ -2082,13 +2277,13 @@ levels of one table. Pixel Data and other bulk values are checked for presence
 and length, not decoded.
 
 **Compared with dciodvfy.** `TestValidateAgreesWithDciodvfy`
-(`cli/validate_dciodvfy_test.go`) runs `go-dicom validate` and David Clunie's
+(`internal/cli/validate_dciodvfy_test.go`) runs `go-dicom validate` and David Clunie's
 dciodvfy (dicom3tools) over the same files: every file with a DICOM preamble in
 pydicom's test corpus and in this repository's `testdata`, 169 in all. It runs
 in continuous integration. What each reports is brought to one form (the path,
 the class of rule, the severity), and each finding of severity Error that one
 tool reports and the other does not must be explained in
-`cli/testdata/dciodvfy/exceptions.txt`, as dciodvfy wrong (citing the
+`internal/cli/testdata/dciodvfy/exceptions.txt`, as dciodvfy wrong (citing the
 standard), a difference of policy (both defensible, the line says how), a rule
 validate does not model yet, or validate wrong; a disagreement with no line
 fails the test. Warnings are counted, not gated: dciodvfy warns of much the
@@ -2436,24 +2631,74 @@ meaning. What each claims, and what it does not:
   value; `dsr2html` moves modifiers to footnotes and annexes, so the order is
   the library's own and is tested against itself.
 - **Presentation states (`pstate`).** Grayscale, Color and Pseudo-Color states
-  are written and read; Blending, XA/XRF and Variable Modality LUT states are
-  read (the objects are kept in a typed model, the rest named in `Unmodeled`).
-  `Render` applies a state to one frame: the Modality, VOI and Presentation
-  LUTs, the shutter, the displayed area, rotation then flip, and graphic
-  annotations. Checked: `dciodvfy` and DCMTK `dcmpschk` accept the written
-  states; DCMTK `dcmp2pgm` and `Render` give the same picture, each pixel within
-  one level (DCMTK truncates a window to eight bits where `Render` rounds) for
-  windows, VOI and Presentation LUTs, inverse, rotation and flip. The displayed
-  area was compared with `dcmpsprt`'s output by hand (it cuts a native-resolution
-  area, corners inclusive, as `Render` does); the tests check the cut against
-  the image. DCMTK's `dcmp2pgm` and `dcmpsprt` do not apply shutters or
-  annotations, so those are tested against hand-worked geometry: a PIXEL coordinate of (c+1.5, r+1.5) is the center of the pixel at
-  column c, row r (counted from 0). Not done: scaling to a screen (SCALE TO
-  FIT, TRUE SIZE and MAGNIFY are stored and read, the caller scales),
-  MATRIX-unit annotations, curves, and the Advanced Blending, Volume Rendering
-  and Segmented Volume Rendering states, which are not read. When more than one
-  VOI item applies to an image, the one that names the image wins over a
+  are written and read; Blending, Advanced Blending, XA/XRF, Variable
+  Modality LUT and Grayscale and Compositing Planar MPR states are read (the
+  objects are kept in a typed model, the rest named in `Unmodeled`). `Render`
+  applies a state to one frame in the order of PS3.4 N.2: the Modality LUT
+  or the Variable Modality LUT that names the frame, the mask subtraction of
+  an XA/XRF state (AVG_SUB, TID and REV_TID, contrast frame averaging, pixel
+  shift and its regions, a Pixel Intensity Relationship LUT applied before
+  the subtraction as N.2.5.1 says), the VOI and Presentation LUTs, a
+  pseudo-color palette and a Color state's ICC profile; the shutters, frame
+  shutters included; the overlays the state activates (60xx,1001); the
+  displayed area, scaled to a screen by its Presentation Size Mode (SCALE TO
+  FIT, MAGNIFY, TRUE SIZE through `RenderOptions.DisplayPixelSpacing`) and
+  the pixel aspect ratio; the rotation, then the flip; and the graphic and
+  text annotations in PIXEL, MATRIX and DISPLAY units, INTERPOLATED graphics
+  as a Catmull-Rom curve, text in a bitmap font cut to its box. A PIXEL
+  coordinate of (0,0) is the top left corner of the image, so (c+0.5,
+  r+0.5) is the center of the pixel at column c, row r, counted from 0 (PS3.3
+  Table C.10-5). Checked: `dciodvfy` and DCMTK `dcmpschk` accept the written
+  states; DCMTK `dcmp2pgm` and `Render` give the same picture, each pixel
+  within one level (DCMTK truncates a window to eight bits where `Render`
+  rounds) for windows, VOI and Presentation LUTs, inverse, rotation and flip.
+  The displayed area was compared with `dcmpsprt`'s output by hand (it cuts a
+  native-resolution area, corners inclusive, as `Render` does); the tests
+  check the cut against the image. DCMTK's `dcmp2pgm` and `dcmpsprt` do not
+  apply shutters or annotations, so those are tested against hand-worked
+  geometry, and the Pixel Intensity Relationship LUT against numpy. When more than one VOI
+  item applies to an image, the one that names the image wins over a
   general one (PS3.3 C.11.2.1.2); DCMTK takes the first in sequence order.
+  Refused by `Render`, by name: a rotation that is not a multiple of 90
+  degrees, a Pixel Intensity Relationship LUT item with no table it can use,
+  and a Presentation LUT Shape other than IDENTITY, INVERSE or LIN OD.
+
+  `RenderBlend` draws a Blending (C.11.14) or Advanced Blending (C.11.33,
+  C.11.34) state, and `RenderMPR` a Grayscale Planar MPR state (C.11.26).
+  Where the standard leaves a choice open, these are our readings:
+
+  - A Blending state is drawn on the grid of the UNDERLYING frame asked for;
+    C.11.14 does not say which input's grid the blend is drawn on. An
+    Advanced Blending state is drawn on the input whose Geometry for Display
+    is TRUE, as C.11.33 says, or else on input 1.
+  - A superimposed pixel outside its series is padding, and the underlying
+    image is shown alone there, as N.2.6 says for padding; C.11.14 says
+    nothing of it. A pixel padding in every input is black.
+  - Each input is taken at 8 bits after its Modality and VOI LUTs, as
+    `RenderFrame` draws it, before it is resampled and looked up in a
+    palette, so a palette of more than 256 entries is indexed in 256 steps;
+    the picture is 8-bit.
+  - An MPR view is drawn in pixels as fine as the finest Pixel Spacing of
+    the input's first image, or as many square pixels as fit
+    `RenderOptions.Width` by `Height`; C.11.26 gives the view in
+    millimeters and does not say in how many pixels. The pixels tile the
+    rectangle, their centers half a pixel in from its edges.
+
+  Every other input is put on the grid through the Spatial Registration the
+  state references for it, or is in the same Frame of Reference. Only the
+  slices the frame or plane passes through are read, at most
+  `RenderOptions.MaxVoxels` voxels as the headers describe them, and they are
+  resampled trilinearly. Refused, each naming its clause: Time Series
+  Blending; a Deformable Spatial Registration; two Frames of Reference no
+  referenced registration relates; an MPR slab (Thickness Type SLAB), a
+  reconstruction style other than PLANAR, cropping, more than one input, an
+  input that is not a VOLUME (a SURFACE), and a Compositing Planar MPR state
+  or TRUE_COLOR presentation. The Volume Rendering and Segmented Volume
+  Rendering states are not read, and curves and volumetric annotations are
+  not drawn. DCMTK draws neither blending nor MPR: the tests check the N.2.4.3
+  and N.2.6 arithmetic worked by hand, and the geometry against a linear
+  ramp, which trilinear interpolation reads exactly between voxels, on planes
+  shifted, turned, oblique, finer than the series and registered.
 - **Read-only objects (`registration`, `tractography`).** Spatial Registration,
   Deformable Spatial Registration, Spatial Fiducials and Tractography Results
   are read into typed models, with numbers as stored. Checked against objects
