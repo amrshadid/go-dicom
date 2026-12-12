@@ -19,7 +19,15 @@ A comprehensive, high-performance Go library for reading, writing, manipulating,
 
 ## Overview
 
-go-dicom is designed for healthcare IT systems, medical imaging applications, PACS systems, and clinical data management. It provides:
+go-dicom is designed for healthcare IT systems, medical imaging applications, PACS systems, and clinical data management.
+> **Not a medical device.** go-dicom is a general-purpose library, not a
+> medical device, and it carries no regulatory clearance. A product that uses
+> it in a clinical setting treats it as software of unknown provenance (SOUP,
+> IEC 62304) and validates it for its own intended use: the integrator is
+> responsible for that validation. [CONFORMANCE.md](./CONFORMANCE.md) states
+> what it does and does not do, and how each claim is checked.
+
+It provides:
 
 - **Complete DICOM file I/O** with support for all transfer syntaxes (.dcm, .ima, DICOMDIR, raw)
 - **DICOM networking** — SCU/SCP with C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET, and all N-DIMSE services
