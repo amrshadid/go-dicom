@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/internal/icc"
+	"github.com/amrshadid/go-dicom/internal/render"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -501,7 +502,7 @@ func (ds *Dataset) setUpRenderer(r *renderer, opts *RenderOptions) (*renderer, e
 		r.opts = *opts
 	}
 	if w := r.opts.Window; w != nil {
-		if err := checkWidth(w.Width, w.Function); err != nil {
+		if err := render.CheckWidth(w.Width, w.Function); err != nil {
 			return nil, fmt.Errorf("render: a window width of %v; %w", w.Width, err)
 		}
 	}
@@ -810,18 +811,9 @@ func (r *renderer) sample(i int) float64 {
 	// px may hold only part of the pixel data, from sample pxFirst.
 	i -= r.pxFirst
 	if r.float {
-		return floatSample(r.px, i, r.width)
+		return render.FloatSample(r.px, i, r.width)
 	}
 	return storedSample(r.px, i, r.info)
-}
-
-// floatSample is sample i of Float Pixel Data (width 4) or Double Float
-// Pixel Data (width 8), little endian.
-func floatSample(px []byte, i, width int) float64 {
-	if width == 8 {
-		return math.Float64frombits(binary.LittleEndian.Uint64(px[i*8:]))
-	}
-	return float64(math.Float32frombits(binary.LittleEndian.Uint32(px[i*4:])))
 }
 
 // rawSample is the whole word of integer sample i of px, every one of its
@@ -912,7 +904,7 @@ func (r *renderer) gray(f int) (painter, error) {
 		var y float64
 		switch {
 		case window != nil:
-			y = windowed(x, window.Center, window.Width, function)
+			y = render.Windowed(x, window.Center, window.Width, function)
 		case voiLUT != nil:
 			y = voiLUT.at(x) / voiLUT.top * 255
 		case high > low:
@@ -941,48 +933,6 @@ func (r *renderer) modality(f int) func(float64) float64 {
 	}
 	slope, intercept := r.rescale(f)
 	return func(x float64) float64 { return x*slope + intercept }
-}
-
-// checkWidth refuses a Window Width its VOI LUT Function does not allow:
-// below 1 for LINEAR (PS3.3 C.11.2.1.2.1), and 0 or below for LINEAR_EXACT
-// and SIGMOID (C.11.2.1.3.2, C.11.2.1.3.1), whose width may be a fraction,
-// as the window of a floating point image often is.
-func checkWidth(width float64, function string) error {
-	switch strings.ToUpper(function) {
-	case "LINEAR_EXACT", "SIGMOID":
-		if !(width > 0) {
-			return fmt.Errorf("it has to be above 0 for %s", strings.ToUpper(function))
-		}
-	default:
-		if !(width >= 1) {
-			return fmt.Errorf("it has to be at least 1")
-		}
-	}
-	return nil
-}
-
-// windowed maps x through a window to 0..255, by PS3.3 C.11.2.1.2.
-func windowed(x, center, width float64, function string) float64 {
-	switch function {
-	case "SIGMOID":
-		return 255 / (1 + math.Exp(-4*(x-center)/width))
-	case "LINEAR_EXACT":
-		switch {
-		case x <= center-width/2:
-			return 0
-		case x > center+width/2:
-			return 255
-		}
-		return ((x-center)/width + 0.5) * 255
-	}
-	// LINEAR, with the half-unit offsets that make a width of 1 a threshold.
-	switch {
-	case x <= center-0.5-(width-1)/2:
-		return 0
-	case x > center-0.5+(width-1)/2:
-		return 255
-	}
-	return ((x-(center-0.5))/(width-1) + 0.5) * 255
 }
 
 // storedRange is the range of output values the Modality LUT stage can give
@@ -1287,7 +1237,7 @@ func imageWindow(src *Dataset, i int) (*Window, string, error) {
 		return nil, "", nil
 	}
 	function := voiFunction(src)
-	if err := checkWidth(width, function); err != nil {
+	if err := render.CheckWidth(width, function); err != nil {
 		return nil, "", fmt.Errorf("render: the image's Window Width is %v; %w", width, err)
 	}
 	return &Window{Center: center, Width: width}, function, nil
@@ -1363,10 +1313,6 @@ func (r *renderer) channel(i int) float64 {
 	return v
 }
 
-func clamp8(v float64) uint8 {
-	return uint8(math.Round(math.Min(255, math.Max(0, v))))
-}
-
 func (r *renderer) color() (painter, error) {
 	var ybr bool
 	switch r.info.PhotometricInterpretation {
@@ -1397,7 +1343,7 @@ func (r *renderer) color() (painter, error) {
 			b = y - 0.344136*cb - 0.714136*cr
 			c = y + 1.772*cb
 		}
-		out[0], out[1], out[2], out[3] = clamp8(a), clamp8(b), clamp8(c), 255
+		out[0], out[1], out[2], out[3] = render.Clamp8(a), render.Clamp8(b), render.Clamp8(c), 255
 	}}, nil
 }
 
