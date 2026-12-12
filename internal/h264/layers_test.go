@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/video"
 )
 
 // TestLayersMVC: testdata/mvc.264 lists its two views, the base view first
@@ -111,6 +113,34 @@ func TestDecodeLayersMemoryBound(t *testing.T) {
 		})
 	if !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestViewsWithin: views that together hold far more than the budget are
+// over it, however their sum would wrap a 32-bit int: 1024 views of the
+// largest frame, 4:4:4 and 16 frames of DPB each, sum to 2^31 modulo
+// 2^32, which an int32 sum reads as negative.
+func TestViewsWithin(t *testing.T) {
+	big := &video.AVCSPS{PicWidthInMbs: 512, FrameHeightInMbs: 272, CodedWidth: 8192, CodedHeight: 4352,
+		ChromaFormatIDC: 3, SubWidthC: 1, SubHeightC: 1, MaxDecFrameBuffering: 16}
+	views := make([]*video.AVCSPS, 1024)
+	for i := range views {
+		views[i] = big
+	}
+	if per := int64(dpbFrames(big)+3) * 3 * 8192 * 4352; int32(per*1024) >= 0 {
+		t.Fatalf("the test's sum %d does not wrap an int32", per*1024)
+	}
+	budget := maxDpbSamples(MaxSamples)
+	if viewsWithin(views, budget) {
+		t.Fatal("1024 views of 8192x4352 4:4:4 are within the budget")
+	}
+	if viewsWithin(views[:1], budget) {
+		t.Fatal("one view of 8192x4352 4:4:4 with 16 frames is within the budget")
+	}
+	small := &video.AVCSPS{PicWidthInMbs: 4, FrameHeightInMbs: 3, CodedWidth: 64, CodedHeight: 48,
+		ChromaFormatIDC: 1, SubWidthC: 2, SubHeightC: 2, LevelIDC: 30}
+	if !viewsWithin([]*video.AVCSPS{small, small}, budget) {
+		t.Fatal("two views of 64x48 are over the budget")
 	}
 }
 

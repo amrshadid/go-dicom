@@ -194,7 +194,7 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 	// The memory bound, before anything is decoded: the decoded picture
 	// buffer of each view, the picture decoded, and those waiting for the
 	// other views of their access unit.
-	samples := 0
+	var spss []*video.AVCSPS
 	for id := range needed {
 		s := sps
 		if id > 0 {
@@ -203,15 +203,11 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 		if err := supported(s, opts.maxSamples); err != nil {
 			return err
 		}
-		n := s.CodedWidth * s.CodedHeight
-		if s.ChromaFormatIDC != 0 {
-			n += 2 * n / (s.SubWidthC * s.SubHeightC)
-		}
-		samples += (dpbFrames(s) + 3) * n
+		spss = append(spss, s)
 	}
-	if budget := maxDpbSamples(opts.maxSamples); samples > budget {
-		return fmt.Errorf("%w: the %d views decoded together hold %d samples, above the %d of one view",
-			ErrUnsupported, len(needed), samples, budget)
+	if budget := maxDpbSamples(opts.maxSamples); !viewsWithin(spss, budget) {
+		return fmt.Errorf("%w: the %d views decoded together hold more than the %d samples of one view",
+			ErrUnsupported, len(needed), budget)
 	}
 	base, err := video.Scan(src, size)
 	if err != nil {
@@ -385,4 +381,24 @@ func framePOC(s *video.Stream, f video.Frame) int64 {
 		poc = min(poc, s.Pictures[i].Order)
 	}
 	return poc
+}
+
+// viewsWithin reports whether the views of views, decoded together, hold
+// at most budget samples: for each, its decoded picture buffer, the
+// picture decoded and those waiting for the other views of their access
+// unit. The sum is 64-bit and stops once past budget: one view is up to
+// about 2^31 samples, and an MVC stream may have 1024 views, which would
+// wrap an int of 32 bits and pass the check.
+func viewsWithin(views []*video.AVCSPS, budget int) bool {
+	var total int64
+	for _, s := range views {
+		n := int64(s.CodedWidth) * int64(s.CodedHeight)
+		if s.ChromaFormatIDC != 0 {
+			n += 2 * n / int64(s.SubWidthC*s.SubHeightC)
+		}
+		if total += int64(dpbFrames(s)+3) * n; total > int64(budget) {
+			return false
+		}
+	}
+	return true
 }
