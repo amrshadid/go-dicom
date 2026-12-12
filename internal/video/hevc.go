@@ -108,10 +108,13 @@ type HEVCSPS struct {
 	PersistentRiceAdaptation, CabacBypassAlignment bool
 	// MultilayerExtension, Extension3D and SCCExtension are
 	// sps_multilayer_extension_flag, sps_3d_extension_flag and
-	// sps_scc_extension_flag; what they announce is not read. The
-	// sps_extension_data_flag bits that sps_extension_4bits announces are
-	// ignored, as 7.4.3.2.1 tells decoders to.
+	// sps_scc_extension_flag. Of what they announce only
+	// sps_scc_extension() is read, into SCC, and only when no 3D extension
+	// comes before it; SCC is nil otherwise, or when the extension does not
+	// read. The sps_extension_data_flag bits that sps_extension_4bits
+	// announces are ignored, as 7.4.3.2.1 tells decoders to.
 	MultilayerExtension, Extension3D, SCCExtension bool
+	SCC                                            *HEVCSPSSCC
 
 	SubWidthC, SubHeightC int
 	CtbSize               int
@@ -417,6 +420,18 @@ func ParseHEVCSPSLayer(rbsp []byte, layer int, vps *HEVCVPS) (*HEVCSPS, error) {
 			s.PersistentRiceAdaptation = b.flag()
 			s.CabacBypassAlignment = b.flag()
 		}
+		if s.MultilayerExtension {
+			b.skip(1) // inter_view_mv_vert_constraint_flag
+		}
+		if s.SCCExtension && !s.Extension3D && b.err == nil {
+			// The bits of a stream of version 2 may set the flag with other
+			// data after it (supportedSPS of internal/hevc): an extension
+			// that does not read is left unread.
+			if e := s.parseSCC(b); b.err == nil {
+				s.SCC = e
+			}
+			b.err = nil
+		}
 	}
 	if b.err != nil {
 		return nil, fmt.Errorf("H.265 sequence parameter set: %w", b.err)
@@ -690,8 +705,11 @@ type HEVCPPS struct {
 	Log2SAOOffsetScaleChroma       int
 	// MultilayerExtension, Extension3D and SCCExtension are
 	// pps_multilayer_extension_flag, pps_3d_extension_flag and
-	// pps_scc_extension_flag; what they announce is not read.
+	// pps_scc_extension_flag. pps_scc_extension() is read into SCC when no
+	// 3D extension comes before it; SCC is nil otherwise, or when the
+	// extension does not read.
 	MultilayerExtension, Extension3D, SCCExtension bool
+	SCC                                            *HEVCPPSSCC
 	// PocResetInfoPresent, InferScalingList and ScalingListRefLayer are
 	// poc_reset_info_present_flag, pps_infer_scaling_list_flag and
 	// pps_scaling_list_ref_layer_id of pps_multilayer_extension().
@@ -832,6 +850,12 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 		}
 		if p.MultilayerExtension {
 			p.parseMultilayer(b)
+		}
+		if p.SCCExtension && !p.Extension3D && b.err == nil {
+			if e := parseHEVCPPSSCC(b); b.err == nil {
+				p.SCC = e
+			}
+			b.err = nil
 		}
 	}
 	if b.err != nil {

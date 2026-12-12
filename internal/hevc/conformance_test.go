@@ -39,6 +39,14 @@ func TestConformanceRExtStreams(t *testing.T) {
 		streams, frames, inter, refused)
 }
 
+// TestConformanceSCCStreams is TestConformanceStreams for the bitstreams
+// of the screen content coding extensions.
+func TestConformanceSCCStreams(t *testing.T) {
+	streams, frames, inter, refused := runConformance(t, conformanceSCCStreams)
+	t.Logf("%d SCC streams: %d frames match the reference decoder's, %d of them P or B; %d streams refused",
+		streams, frames, inter, refused)
+}
+
 // TestConformanceMultilayerStreams is TestConformanceStreams for the base
 // layer of the bitstreams of the multiview and scalable extensions: what
 // Decode gives of them is their layer 0, sample for sample.
@@ -64,6 +72,7 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 		t.Run(name, func(t *testing.T) {
 			stream := conformanceStream(t, filepath.Join(dir, c.zip), c.stream, c.sha256)
 			var pictures map[string]int
+			sumWant, rgb := strings.CutPrefix(c.md5, "rgb:")
 			if log, ok := strings.CutPrefix(c.md5, "opl:"); ok {
 				pictures = outputPictureLog(t, conformanceStream(t, filepath.Join(dir, c.zip), log, c.sha256), 0)
 			}
@@ -88,6 +97,16 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 					}
 					pictures[sum]--
 				}
+				if rgb {
+					// The reference decoder's output of a GBR stream with
+					// --OutputColourSpaceConvert=GBRtoRGB: R, G and B.
+					if f.ChromaFormat != 3 || f.YStride != f.CStride {
+						return fmt.Errorf("frame %d is not 4:4:4 with planes alike", f.Index)
+					}
+					g := *f
+					g.Y, g.Cb, g.Cr = f.Cr, f.Y, f.Cb
+					f = &g
+				}
 				whole.Write(rawFrame(f))
 				return nil
 			})
@@ -110,8 +129,8 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 					t.Fatalf("%d pictures of the output picture log, MD5 %s, are not decoded", left, sum)
 				}
 			}
-			if got := hex.EncodeToString(whole.Sum(nil)); pictures == nil && got != c.md5 {
-				t.Fatalf("the MD5 of the %d frames is %s, the reference decoder's %s", n, got, c.md5)
+			if got := hex.EncodeToString(whole.Sum(nil)); pictures == nil && got != sumWant {
+				t.Fatalf("the MD5 of the %d frames is %s, the reference decoder's %s", n, got, sumWant)
 			}
 			streams++
 			frames += n

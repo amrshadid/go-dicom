@@ -59,11 +59,18 @@ type picture struct {
 	skip      []bool  // cu_skip_flag
 	cbfY      []bool  // the luma transform block holds a coefficient other than 0
 	pus       []puInfo
+	palette   []bool  // palette_mode_flag, whose samples the deblocking filter leaves
 	bsBuf     []uint8 // the boundary strengths of the edges of one direction
 
 	// Per CTB in raster scan.
 	ctbSlice []int32 // index of slices, -1 before the CTB is decoded
 	sao      [][3]saoParams
+
+	// spsSCC and ppsSCC are the screen content extensions of the SPS and
+	// PPS of a picture of layer 0, nil for one of a layer above 0, where
+	// their flags are bits version 2 ignores (supportedPPS).
+	spsSCC *video.HEVCSPSSCC
+	ppsSCC *video.HEVCPPSSCC
 
 	slices  []*video.HEVCSlice // the slice segment headers, dependent ones with their slice's values
 	refs    []*sliceRefs       // the reference picture lists of each, nil for an I slice
@@ -84,8 +91,12 @@ func newPicture(f *frameBuf, sps *video.HEVCSPS, pps *video.HEVCPPS, old *pictur
 		minTbLog2: sps.Log2MinTbSize,
 		rsToTs:    p.rsToTs[:0], tsToRs: p.tsToRs[:0], tileID: p.tileID[:0], zs: p.zs[:0],
 		intraMode: p.intraMode, modeC: p.modeC, qp: p.qp, ctDepth: p.ctDepth, noFilter: p.noFilter, edgeV: p.edgeV,
-		edgeH: p.edgeH, intra: p.intra, skip: p.skip, cbfY: p.cbfY, pus: p.pus, ctbSlice: p.ctbSlice, sao: p.sao,
+		edgeH: p.edgeH, intra: p.intra, skip: p.skip, cbfY: p.cbfY, pus: p.pus, palette: p.palette, ctbSlice: p.ctbSlice,
+		sao:    p.sao,
 		slices: p.slices[:0], refs: p.refs[:0], addrRs: p.addrRs[:0], bsBuf: p.bsBuf}
+	if f.layer == 0 {
+		p.spsSCC, p.ppsSCC = sps.SCC, pps.SCC
+	}
 	if err := p.tiles(); err != nil {
 		return nil, err
 	}
@@ -102,6 +113,8 @@ func newPicture(f *frameBuf, sps *video.HEVCSPS, pps *video.HEVCPPS, old *pictur
 	p.skip = resize(p.skip, n)
 	p.cbfY = resize(p.cbfY, n)
 	p.pus = resize(p.pus, n)
+	p.palette = resize(p.palette, n)
+	clear(p.palette)
 	clear(p.noFilter)
 	clear(p.edgeV)
 	clear(p.edgeH)

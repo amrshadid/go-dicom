@@ -64,6 +64,15 @@ type sliceDec struct {
 	dmLog2           int
 	resScale         int
 	resY             [32 * 32]int32
+
+	// The screen content extensions: the palette predictor, and its
+	// copies kept with wpp and ds; the room palette coding units are
+	// decoded in; tu_residual_act_flag of the transform unit being
+	// decoded, and its residuals, held for the inverse color transform.
+	pal, wppPal, dsPal palettePredictor
+	palBuf             *paletteScratch
+	act                bool
+	actRes             *[3][32 * 32]int32
 }
 
 // decode decodes slice segment h of p, whose RBSP is rbsp, h being p.slices
@@ -113,7 +122,7 @@ func (s *sliceDec) decode(p *picture, h *video.HEVCSlice, rbsp []byte, hi int) e
 		end := s.c.Terminate()
 		if pps.EntropyCodingSync && (rs%p.wCtb == 1 ||
 			rs > 1 && p.tileID[ts] != p.tileID[p.rsToTs[rs-2]]) {
-			s.wpp = s.ctx
+			s.wpp, s.wppPal = s.ctx, s.pal
 		}
 		if s.r.Over() {
 			return fmt.Errorf("%w: the slice segment data ends inside a CTU", errSyntax)
@@ -141,7 +150,7 @@ func (s *sliceDec) decode(p *picture, h *video.HEVCSlice, rbsp []byte, hi int) e
 		}
 	}
 	if pps.DependentSliceSegments {
-		s.ds = s.ctx
+		s.ds, s.dsPal = s.ctx, s.pal
 	}
 	return nil
 }
@@ -157,25 +166,51 @@ func (p *picture) substreamStart(ts int) bool {
 	return p.pps.EntropyCodingSync && (rs%p.wCtb == 0 || p.tileID[ts] != p.tileID[p.rsToTs[rs-1]])
 }
 
-// initContexts sets the context variables for the CTU at ts (9.3.2.1),
-// the first of its slice segment when segment is set.
+// initContexts sets the context variables and the palette predictor for
+// the CTU at ts (9.3.2.1), the first of its slice segment when segment is
+// set. At the start of a row of wavefront parallel processing whose CTU
+// above and right is not available, the reference decoder of the screen
+// content extensions (TDecSlice::decompressSlice) keeps the palette
+// predictor of the CTU before, or for the first CTU of a slice segment
+// takes it as that CTU would without wavefronts.
 func (s *sliceDec) initContexts(ts, rs int, segment bool) {
 	p := s.p
 	switch {
 	case ts == 0 || p.tileID[ts] != p.tileID[ts-1]:
 		s.resetContexts()
+		s.resetPalette()
 	case p.pps.EntropyCodingSync && (rs%p.wCtb == 0 || p.tileID[ts] != p.tileID[p.rsToTs[rs-1]]):
 		x, y := rs%p.wCtb<<p.ctbLog2, rs/p.wCtb<<p.ctbLog2
 		if p.available(x, y, x+p.ctbSize, y-p.ctbSize) {
-			s.ctx = s.wpp
-		} else {
-			s.resetContexts()
+			s.ctx, s.pal = s.wpp, s.wppPal
+			return
+		}
+		s.resetContexts()
+		switch {
+		case !segment:
+		case s.h.Dependent && p.tileWidth(rs) > 1:
+			s.pal = s.dsPal
+		default:
+			s.resetPalette()
 		}
 	case segment && s.h.Dependent:
-		s.ctx = s.ds
+		s.ctx, s.pal = s.ds, s.dsPal
 	default:
 		s.resetContexts()
+		s.resetPalette()
 	}
+}
+
+// tileWidth is the width in CTBs of the tile of the CTB at raster address
+// rs.
+func (p *picture) tileWidth(rs int) int {
+	x := rs % p.wCtb
+	for i := 1; i < len(p.colBd); i++ {
+		if x < p.colBd[i] {
+			return p.colBd[i] - p.colBd[i-1]
+		}
+	}
+	return p.wCtb
 }
 
 // resetContexts initializes every context variable for the slice QP
@@ -359,6 +394,16 @@ func (s *sliceDec) cu(x0, y0, log2, depth int) error {
 		if err := s.interCU(x0, y0, log2, skip); err != nil {
 			return err
 		}
+	} else if scc := p.spsSCC; scc != nil && scc.PaletteMode && log2 <= sps.Log2MaxTbSize &&
+		s.dec(ctxPaletteMode) == 1 {
+		s.part = part2Nx2N
+		fill4(p, p.pus, x0, y0, size, puInfo{ref: [2]int8{-1, -1}})
+		fill4(p, p.intraMode, x0, y0, size, 1) // INTRA_DC to the blocks after it (8.4.2)
+		fill4(p, p.palette, x0, y0, size, true)
+		if err := s.paletteCU(x0, y0, log2); err != nil {
+			return err
+		}
+		s.markEdges(x0, y0, log2)
 	} else {
 		s.part = part2Nx2N
 		nxn := log2 == sps.Log2MinCbSize && s.dec(ctxPartMode) == 0
@@ -659,47 +704,35 @@ func (s *sliceDec) transformTree(x0, y0, xBase, yBase, log2, depth, blk, maxDept
 // (8.4.4.1).
 func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bool, cbfCb, cbfCr,
 	parentCb, parentCr [2]bool) error {
-	p, pps := s.p, s.p.pps
+	p := s.p
 	cCb, cCr := cbfCb, cbfCr
 	if log2 == 2 && p.cat != 3 {
 		cCb, cCr = parentCb, parentCr
 	}
 	cbfChroma := p.chroma && (cCb[0] || cCr[0] || cCb[1] || cCr[1])
 	s.markEdges(x0, y0, log2)
-	if (cbfLuma || cbfChroma) && pps.CuQPDeltaEnabled && !s.deltaCoded {
-		v := 0
-		for v < 5 && s.dec(ctxCuQPDelta+min(v, 1)) == 1 {
-			v++
+	s.act = false
+	if cbfLuma || cbfChroma {
+		if scc := p.ppsSCC; scc != nil && scc.ACT && (!s.intra || s.part == part2Nx2N && s.dm[0] ||
+			s.part == partNxN && s.dm == [4]bool{true, true, true, true}) {
+			s.act = s.dec(ctxResidualACT) == 1
 		}
-		if v == 5 {
-			k := 0
-			for s.c.Bypass() == 1 {
-				if k++; k > 31 {
-					return fmt.Errorf("%w: cu_qp_delta_abs too long", errSyntax)
-				}
-			}
-			v += (1<<k - 1) + s.c.Bypasses(k)
+		if err := s.qpDeltaCoding(); err != nil {
+			return err
 		}
-		if v != 0 && s.c.Bypass() == 1 {
-			v = -v
-		}
-		if v < -(26+s.qpBdY/2) || v > 25+s.qpBdY/2 {
-			return fmt.Errorf("%w: CuQpDeltaVal %d", errSyntax, v)
-		}
-		s.deltaCoded, s.cuQPDelta = true, v
-		s.setQP()
 	}
-	if s.h.CuChromaQPOffset && cbfChroma && !s.bypass && !s.offsetCoded {
-		// cu_chroma_qp_offset_flag and cu_chroma_qp_offset_idx (7.4.9.14).
-		s.cuOffCb, s.cuOffCr = 0, 0
-		if s.dec(ctxChromaQPOffset) == 1 {
-			idx := 0
-			for idx < len(pps.CbQPOffsetList)-1 && s.dec(ctxChromaQPIdx) == 1 {
-				idx++
-			}
-			s.cuOffCb, s.cuOffCr = pps.CbQPOffsetList[idx], pps.CrQPOffsetList[idx]
+	if cbfChroma && !s.bypass {
+		s.chromaQPOffsetCoding()
+	}
+	if s.act {
+		// The residuals of the three components, held for the inverse
+		// color transform (8.6.8 of the screen content extensions).
+		if s.actRes == nil {
+			s.actRes = new([3][32 * 32]int32)
 		}
-		s.offsetCoded = true
+		for c := range s.actRes {
+			clear(s.actRes[c][:1<<(2*log2)])
+		}
 	}
 	lumaMode := int(p.intraMode[p.at4(x0, y0)])
 	if s.intra {
@@ -716,7 +749,13 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bo
 	}
 	switch {
 	case p.cat == 3:
-		return s.chromaBlocks(x0, y0, log2, cbfCb, cbfCr, cbfLuma)
+		if err := s.chromaBlocks(x0, y0, log2, cbfCb, cbfCr, cbfLuma); err != nil {
+			return err
+		}
+		if s.act {
+			s.inverseACT(x0, y0, log2)
+		}
+		return nil
 	case log2 > 2:
 		return s.chromaBlocks(x0, y0, log2-1, cbfCb, cbfCr, false)
 	case blk == 3:
@@ -724,6 +763,55 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bo
 		return s.chromaBlocks(xBase, yBase, 2, parentCb, parentCr, false)
 	}
 	return nil
+}
+
+// qpDeltaCoding decodes cu_qp_delta_abs and cu_qp_delta_sign_flag
+// (7.3.8.14) when the quantization group has none yet, and derives QpY.
+func (s *sliceDec) qpDeltaCoding() error {
+	if !s.p.pps.CuQPDeltaEnabled || s.deltaCoded {
+		return nil
+	}
+	v := 0
+	for v < 5 && s.dec(ctxCuQPDelta+min(v, 1)) == 1 {
+		v++
+	}
+	if v == 5 {
+		k := 0
+		for s.c.Bypass() == 1 {
+			if k++; k > 31 {
+				return fmt.Errorf("%w: cu_qp_delta_abs too long", errSyntax)
+			}
+		}
+		v += (1<<k - 1) + s.c.Bypasses(k)
+	}
+	if v != 0 && s.c.Bypass() == 1 {
+		v = -v
+	}
+	if v < -(26+s.qpBdY/2) || v > 25+s.qpBdY/2 {
+		return fmt.Errorf("%w: CuQpDeltaVal %d", errSyntax, v)
+	}
+	s.deltaCoded, s.cuQPDelta = true, v
+	s.setQP()
+	return nil
+}
+
+// chromaQPOffsetCoding decodes cu_chroma_qp_offset_flag and
+// cu_chroma_qp_offset_idx (7.3.8.14, 7.4.9.14) when the chroma
+// quantization group has none yet.
+func (s *sliceDec) chromaQPOffsetCoding() {
+	pps := s.p.pps
+	if !s.h.CuChromaQPOffset || s.offsetCoded {
+		return
+	}
+	s.cuOffCb, s.cuOffCr = 0, 0
+	if s.dec(ctxChromaQPOffset) == 1 {
+		idx := 0
+		for idx < len(pps.CbQPOffsetList)-1 && s.dec(ctxChromaQPIdx) == 1 {
+			idx++
+		}
+		s.cuOffCb, s.cuOffCr = pps.CbQPOffsetList[idx], pps.CrQPOffsetList[idx]
+	}
+	s.offsetCoded = true
 }
 
 // chromaBlocks predicts and reconstructs the chroma blocks of the

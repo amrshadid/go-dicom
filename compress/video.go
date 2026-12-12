@@ -50,8 +50,7 @@ type VideoStream struct {
 // profile_idc it does not know, read from the headers before any frame,
 // or data partitioning, SI slices or SP slices for switching, found at
 // the first slice that uses them; for H.265 a bit depth above 16,
-// separate color planes, the tools of the screen content extension, or a
-// base layer outside the stream (vps_base_layer_internal_flag 0), and for
+// separate color planes, or a base layer outside the stream (vps_base_layer_internal_flag 0), and for
 // the layers above the base that DecodeVideoLayers decodes, prediction
 // from a layer of another chroma format, and color gamut scalability from
 // one that is not 4:2:0; for MPEG-2 what internal/mpeg2 refuses. The text

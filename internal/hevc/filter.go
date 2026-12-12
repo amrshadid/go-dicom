@@ -139,7 +139,7 @@ func (p *picture) lumaEdge(x, y int, vertical bool, bs int) {
 		px, py = x-1, y
 	}
 	qpQ, qpP := int(p.qp[p.at4(x, y)]), int(p.qp[p.at4(px, py)])
-	noP, noQ := p.noFilter[p.at4(px, py)], p.noFilter[p.at4(x, y)]
+	noP, noQ := p.unfiltered(p.at4(px, py)), p.unfiltered(p.at4(x, y))
 	betaOff, tcOff := p.offsets(x, y)
 	qpL := (qpQ + qpP + 1) >> 1
 	scale := 1 << (p.bdY - 8)
@@ -214,7 +214,7 @@ func (p *picture) chromaEdge(x, y int, vertical bool) {
 		px, py = lx-1, ly
 	}
 	qpQ, qpP := int(p.qp[p.at4(lx, ly)]), int(p.qp[p.at4(px, py)])
-	noP, noQ := p.noFilter[p.at4(px, py)], p.noFilter[p.at4(lx, ly)]
+	noP, noQ := p.unfiltered(p.at4(px, py)), p.unfiltered(p.at4(lx, ly))
 	_, tcOff := p.offsets(lx, ly)
 	maxV := 1<<p.bdC - 1
 	for c, off := range [2]int{p.pps.CbQPOffset, p.pps.CrQPOffset} {
@@ -389,3 +389,8 @@ func (p *picture) applySAO(src *[3][]uint16) {
 	}
 	_ = f
 }
+
+// unfiltered tells whether the deblocking filter leaves the samples of 4x4
+// block i as they are: those of PCM with pcm_loop_filter_disabled_flag, of
+// transquant bypass, and of palette mode (8.7.2.5.7).
+func (p *picture) unfiltered(i int) bool { return p.noFilter[i] || p.palette[i] }

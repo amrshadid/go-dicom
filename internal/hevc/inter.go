@@ -176,6 +176,7 @@ func (s *sliceDec) predictionUnit(xCb, yCb, nCbS, xPb, yPb, w, h, partIdx int, s
 			}
 		}
 		m = s.mergeMotion(xCb, yCb, nCbS, xPb, yPb, w, h, partIdx, idx)
+		s.roundMerge(&m)
 	} else {
 		idc := predL0
 		if sh.SliceType == 0 {
@@ -212,9 +213,19 @@ func (s *sliceDec) predictionUnit(xCb, yCb, nCbS, xPb, yPb, w, h, partIdx int, s
 			}
 			c := s.mvpCandidates(xCb, yCb, nCbS, xPb, yPb, w, h, partIdx, x, int(m.ref[x]))
 			pred := c[mvp[x]]
-			// 8-198 to 8-201: the sum wraps to 16 bits.
-			m.mv[x] = refpic.MV{X: pred.X + mvd[x].X, Y: pred.Y + mvd[x].Y}
+			// 8-198 to 8-201: the sum wraps to 16 bits. A vector in whole
+			// samples (use_integer_mv_flag, or the current picture as
+			// the reference) adds the difference to the predictor's
+			// whole part.
+			if s.integerMV(x, int(m.ref[x])) {
+				m.mv[x] = refpic.MV{X: (pred.X>>2 + mvd[x].X) << 2, Y: (pred.Y>>2 + mvd[x].Y) << 2}
+			} else {
+				m.mv[x] = refpic.MV{X: pred.X + mvd[x].X, Y: pred.Y + mvd[x].Y}
+			}
 		}
+	}
+	if m.ref[0] >= 0 && m.ref[1] >= 0 && w <= 8 && h <= 8 && s.restrictBi8x8(&m) {
+		m.ref[1], m.mv[1] = -1, refpic.MV{}
 	}
 	for j := yPb; j < yPb+h; j += 4 {
 		row := p.pus[(j>>2)*p.w4+xPb>>2:]
@@ -224,6 +235,43 @@ func (s *sliceDec) predictionUnit(xCb, yCb, nCbS, xPb, yPb, w, h, partIdx int, s
 	}
 	s.predictInter(xPb, yPb, w, h, &m)
 	return merge, nil
+}
+
+// integerMV tells whether the vectors of list x that refer to picture
+// refIdx are in whole samples: use_integer_mv_flag, or a reference that is
+// the current picture (the screen content extensions).
+func (s *sliceDec) integerMV(x, refIdx int) bool {
+	return s.h.UseIntegerMV || s.refs.pic[x][refIdx] == s.p.frame
+}
+
+// roundMerge rounds the vectors of a merge candidate that are in whole
+// samples down to them, as the reference decoder of the screen content
+// extensions does (TComDataCU::roundMergeCandidates).
+func (s *sliceDec) roundMerge(m *puInfo) {
+	if s.p.spsSCC == nil {
+		return
+	}
+	for x := range 2 {
+		if r := m.ref[x]; r >= 0 && s.integerMV(x, int(r)) {
+			m.mv[x] = refpic.MV{X: m.mv[x].X >> 2 << 2, Y: m.mv[x].Y >> 2 << 2}
+		}
+	}
+}
+
+// restrictBi8x8 tells whether a bi-predicted block of at most 8x8 samples
+// predicts from list 0 alone: with pps_curr_pic_ref_enabled_flag and a
+// loop filter, when both vectors point between samples and they are not
+// the same vector of the same picture (8.5.3.2.2 of the screen content
+// extensions, TComDataCU::is8x8BipredRestriction).
+func (s *sliceDec) restrictBi8x8(m *puInfo) bool {
+	p := s.p
+	if p.ppsSCC == nil || !p.ppsSCC.CurrPicRef ||
+		!p.sps.SAO && p.pps.DeblockingDisabled && !p.pps.DeblockingOverrideEnabled {
+		return false
+	}
+	frac := func(v refpic.MV) bool { return v.X&3 != 0 || v.Y&3 != 0 }
+	same := m.mv[0] == m.mv[1] && s.refs.poc[0][m.ref[0]] == s.refs.poc[1][m.ref[1]]
+	return frac(m.mv[0]) && frac(m.mv[1]) && !same
 }
 
 // refIdx decodes ref_idx_lX, truncated rice with cMax (9.3.3.2): the first
