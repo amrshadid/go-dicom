@@ -80,7 +80,7 @@ func (s *Server) storeTooLarge(r *http.Request, target storeTarget, head []byte)
 	info, err := instanceHeader(&headReader{src: bytes.NewReader(head), max: int64(len(head)) + 1})
 	outcome := stored{class: info.class, instance: info.instance, study: info.study, series: info.series}
 	if err != nil || !validUID(outcome.class) || !validUID(outcome.instance) {
-		return stored{}, false
+		return stored{overBound: true}, false
 	}
 	outcome.reason = reasonOutOfResources
 	if target.refuses(outcome) {
@@ -96,6 +96,24 @@ type stored struct {
 	class, instance, study, series string
 	// reason is 0 for an instance that was kept.
 	reason uint16
+	// overBound marks a part not read as an instance because it was larger
+	// than a bound of the server, not because it was not one.
+	overBound bool
+}
+
+// partsNotRead counts the parts of a store request that could not be read
+// as instances: overBound of them for the server's bounds, the rest for
+// what they held.
+type partsNotRead struct {
+	count, overBound int
+}
+
+// add counts a part not read, as its outcome says.
+func (p *partsNotRead) add(outcome stored) {
+	p.count++
+	if outcome.overBound {
+		p.overBound++
+	}
 }
 
 // storeTarget is where a store request stores: the service, a study, or a
@@ -146,7 +164,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 	kind := strings.ToLower(parameters["type"])
 	reader := multipart.NewReader(http.MaxBytesReader(w, r.Body, s.maxStore), parameters["boundary"])
 	var outcomes []stored
-	var unreadable int
+	var unreadable partsNotRead
 	switch {
 	case kind == "" || kind == mediaDICOM:
 		outcomes, unreadable, err = s.storeInstances(r, target, reader)
@@ -170,8 +188,17 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 		s.fail(w, r, refuse(http.StatusBadRequest, "the request body is not well formed multipart"))
 		return
 	}
-	if len(outcomes) == 0 && unreadable == 0 {
+	if len(outcomes) == 0 && unreadable.count == 0 {
 		s.fail(w, r, refuse(http.StatusBadRequest, "the request holds no instances"))
+		return
+	}
+	if len(outcomes) == 0 && unreadable.overBound == 0 {
+		// No part could be read as an instance, and not for a bound of the
+		// server: there is no SOP Instance UID to list a failure under, and
+		// the request is one of bad syntax, 400 (PS3.18 Table 10.5.3-1),
+		// not a conflict, 409 with an empty answer, as it was.
+		s.fail(w, r, refuse(http.StatusBadRequest,
+			"none of the %d parts could be read as a DICOM instance, or as metadata naming one", unreadable.count))
 		return
 	}
 
@@ -187,7 +214,7 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 	switch {
 	case kept == 0:
 		status = http.StatusConflict
-	case kept < len(outcomes) || unreadable > 0:
+	case kept < len(outcomes) || unreadable.count > 0:
 		status = http.StatusAccepted
 	}
 
@@ -197,23 +224,23 @@ func (s *Server) store(w http.ResponseWriter, r *http.Request, target storeTarge
 // storeInstances keeps each part of a request of Part 10 files as it is
 // read. It reports what became of each instance, how many parts were not
 // instances at all, and a body that could not be read.
-func (s *Server) storeInstances(r *http.Request, target storeTarget, reader *multipart.Reader) ([]stored, int, error) {
+func (s *Server) storeInstances(r *http.Request, target storeTarget, reader *multipart.Reader) ([]stored, partsNotRead, error) {
 	var outcomes []stored
-	unreadable := 0
+	var unreadable partsNotRead
 	for {
 		part, err := reader.NextRawPart()
 		if err == io.EOF {
 			return outcomes, unreadable, nil
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, partsNotRead{}, err
 		}
 		outcome, ok, err := s.storePart(r, target, part)
 		if err != nil {
-			return nil, 0, err
+			return nil, partsNotRead{}, err
 		}
 		if !ok {
-			unreadable++
+			unreadable.add(outcome)
 			continue
 		}
 		outcomes = append(outcomes, outcome)

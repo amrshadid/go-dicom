@@ -138,7 +138,7 @@ var errBulkTooLarge = errors.New("a part of the bulk data is larger than the ser
 // file, as storeInstances keeps one. The first part, when it gives no type,
 // is of the type the request names for its root (8.6.1.2).
 func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *multipart.Reader,
-	kind string) ([]stored, int, error) {
+	kind string) ([]stored, partsNotRead, error) {
 	var outcomes []stored
 	var instances []*dataset.Dataset
 	bulk := map[string][]bulkPart{}
@@ -151,14 +151,14 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 			}
 		}
 	}()
-	unreadable := 0
+	var unreadable partsNotRead
 	for first := true; ; first = false {
 		part, err := reader.NextRawPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, partsNotRead{}, err
 		}
 		media, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
 		media = strings.ToLower(media)
@@ -168,12 +168,12 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 		if media == mediaDICOM {
 			outcome, ok, err := s.storePart(r, target, part)
 			if err != nil {
-				return nil, 0, err
+				return nil, partsNotRead{}, err
 			}
 			if ok {
 				outcomes = append(outcomes, outcome)
 			} else {
-				unreadable++
+				unreadable.add(outcome)
 			}
 			continue
 		}
@@ -183,14 +183,14 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 			location := part.Header.Get("Content-Location")
 			if location == "" {
 				if _, err := io.Copy(io.Discard, part); err != nil {
-					return nil, 0, err
+					return nil, partsNotRead{}, err
 				}
-				unreadable++
+				unreadable.count++
 				continue
 			}
 			spool, over, err := s.spoolPart(part)
 			if err != nil {
-				return nil, 0, err
+				return nil, partsNotRead{}, err
 			}
 			key := bulkLocation(r, location)
 			bulk[key] = append(bulk[key], bulkPart{media: media, syntax: params["transfer-syntax"], spool: spool, tooLarge: over})
@@ -198,28 +198,28 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 		}
 		data, over, err := s.readPart(part)
 		if err != nil {
-			return nil, 0, err
+			return nil, partsNotRead{}, err
 		}
 		if over {
 			// Metadata larger than the bound names no instance that can
 			// be listed.
 			s.log(r, slog.LevelWarn, "dicomweb: metadata larger than the part bound was not read",
 				"bound", s.partBound())
-			unreadable++
+			unreadable.add(stored{overBound: true})
 			continue
 		}
 		switch media {
 		case mediaDICOMJSON:
 			got, err := metadataJSON(data)
 			if err != nil {
-				unreadable++
+				unreadable.count++
 				continue
 			}
 			instances = append(instances, got...)
 		case mediaDICOMXML:
 			ds := dataset.NewDataset()
 			if err := ds.FromDICOMXML(data); err != nil {
-				unreadable++
+				unreadable.count++
 				continue
 			}
 			instances = append(instances, ds)
@@ -228,7 +228,7 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 	for _, ds := range instances {
 		outcome, ok := s.storeDescribed(r, target, ds, bulk)
 		if !ok {
-			unreadable++
+			unreadable.count++
 			continue
 		}
 		outcomes = append(outcomes, outcome)
