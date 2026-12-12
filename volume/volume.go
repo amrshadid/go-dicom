@@ -45,6 +45,9 @@ import (
 
 // DefaultSpacingTolerance and DefaultAngleTolerance are what Options uses for
 // a tolerance left at zero.
+//
+// A SpacingTolerance left at zero is a fifth of the series' finest pixel
+// spacing, and never less than DefaultSpacingTolerance.
 const (
 	DefaultSpacingTolerance = 0.01 // millimeters
 	DefaultAngleTolerance   = 0.1  // degrees
@@ -55,7 +58,9 @@ type Options struct {
 	// SpacingTolerance is in millimeters: how far the distance between two
 	// neighboring slices may be from the typical one, how far a slice may sit
 	// off the line through the others, and how close two slices have to be to
-	// be one position twice. Zero is DefaultSpacingTolerance.
+	// be one position twice. Zero is a fifth of the finest pixel spacing of
+	// the series, at least DefaultSpacingTolerance: positions are written
+	// rounded, often to a tenth of a millimeter.
 	SpacingTolerance float64
 	// AngleTolerance is in degrees: how far the Gantry/Detector Tilt of one
 	// slice may be from that of the others. Zero is DefaultAngleTolerance.
@@ -326,6 +331,14 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 	}
 	if len(slices) == 0 {
 		return nil, refuse(KindNoSlices, -1, "the series has no image")
+	}
+	if options.SpacingTolerance <= 0 {
+		// A fifth of the finest pixel spacing: positions written to one
+		// decimal, as many scanners write them, are off by up to 0.05 mm in
+		// each coordinate, and a misplacement of a fifth of a pixel is not
+		// one a reader could see.
+		finest := math.Min(slices[0].pixelSpacing[0], slices[0].pixelSpacing[1])
+		spacingTolerance = math.Max(DefaultSpacingTolerance, finest/5)
 	}
 
 	first := slices[0]

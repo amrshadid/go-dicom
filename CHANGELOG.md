@@ -622,6 +622,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **`volume.Assemble`'s default spacing tolerance follows the pixels.**
+  With `Options.SpacingTolerance` left at zero it is a fifth of the series'
+  finest pixel spacing, at least 0.01 mm, where it was 0.01 mm: an oblique
+  series whose positions are written to one decimal, as many scanners write
+  them, was refused as a tilt, and to two decimals came out irregular.
 - **DICOMweb rendered pictures have square pixels.** A frame whose pixels
   are not square, by Pixel Spacing, Imager or Nominal Scanned Pixel Spacing,
   a frame's Pixel Measures or Pixel Aspect Ratio (PS3.3 C.7.6.3.1.7), was

@@ -1,6 +1,8 @@
 package volume_test
 
 import (
+	"fmt"
+	"math"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -77,5 +79,36 @@ func TestPlaneOfReadsOneFrame(t *testing.T) {
 	}
 	if few, many := allocs(10), allocs(1000); many > few+1 {
 		t.Errorf("PlaneOf allocates %v times on 10 frames and %v on 1000", few, many)
+	}
+}
+
+// Positions as scanners write them, rounded to one or two decimals, place an
+// oblique series as a regular stack: the default tolerance is a tenth of the
+// pixel spacing, not 0.01 mm. Before 1.13 one decimal was refused as a tilt
+// (a slice 0.013 mm off the line) and two made the stack irregular.
+func TestRoundedPositionsOfAnObliqueSeriesAreARegularStack(t *testing.T) {
+	a := 20 * math.Pi / 180
+	row := [3]float64{1, 0, 0}
+	col := [3]float64{0, math.Cos(a), math.Sin(a)}
+	normal := [3]float64{0, -math.Sin(a), math.Cos(a)}
+	for _, decimals := range []float64{1, 2} {
+		scale := math.Pow(10, decimals)
+		var series []*dataset.Dataset
+		for k := range 40 {
+			g := axial()
+			g.spacing = `0.7\0.7`
+			g.orientation = fmt.Sprintf(`%g\%g\%g\%g\%g\%g`, row[0], row[1], row[2], col[0], col[1], col[2])
+			for c := range 3 {
+				g.position[c] = math.Round((10+float64(k)*2.5*normal[c])*scale) / scale
+			}
+			series = append(series, image(t, g))
+		}
+		v, err := volume.Assemble(series, volume.Options{})
+		if err != nil {
+			t.Fatalf("%g decimals: %v", decimals, err)
+		}
+		if !v.Regular || v.Sheared || math.Abs(v.Spacing-2.5) > 0.01 {
+			t.Errorf("%g decimals: regular %v, sheared %v, spacing %g", decimals, v.Regular, v.Sheared, v.Spacing)
+		}
 	}
 }
