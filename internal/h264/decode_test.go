@@ -148,7 +148,8 @@ func compareMD5s(t *testing.T, got, want []string) int {
 // decodes to what ffmpeg decodes.
 func TestDecodeTestdata(t *testing.T) {
 	for _, name := range []string{"avc.264", "avc.ts", "avc.mp4", "inter-cavlc.264", "inter-cabac.264",
-		"inter-mbaff.264", "inter-mbaff-cavlc.264", "inter-high10.264"} {
+		"inter-mbaff.264", "inter-mbaff-cavlc.264", "inter-high10.264",
+		"inter-high422.264", "inter-high422-cavlc.264"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "testdata", "video", name)
 			if strings.HasPrefix(name, "inter-") {

@@ -51,6 +51,7 @@ var fuzzBlocks = []struct{ maxNum, start, end, cat int }{
 	{16, 0, 15, catLuma4x4},
 	{4, 0, 3, catChromaDC},
 	{15, 0, 14, catChromaAC},
+	{8, 0, 7, catChromaDC}, // of 4:2:2
 	{64, 0, 63, catLuma8x8},
 }
 
@@ -65,7 +66,7 @@ func FuzzCAVLC(f *testing.F) {
 		k := fuzzBlocks[int(kind)%(len(fuzzBlocks)-1)] // CAVLC codes 8x8 blocks as four 4x4
 		n := int(nC)
 		if k.cat == catChromaDC {
-			n = -1
+			n = -k.maxNum / 4
 		} else if n < 0 {
 			n = -n
 		}
@@ -100,6 +101,10 @@ func FuzzCABAC(f *testing.F) {
 		r := bitread.New(b)
 		s.c.R = &r
 		s.field = field
+		s.p = &picture{cblk: 4}
+		if k.cat == catChromaDC {
+			s.p.cblk = k.maxNum
+		}
 		s.c.initContexts(int(kind>>4)%3, int(kind>>6)%3, int(qp)%52) // an I, P or B table
 		if s.c.start() != nil {
 			return

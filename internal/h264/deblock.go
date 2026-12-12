@@ -154,16 +154,19 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 		return
 	}
 	off, pitch = p.chromaPos(addr)
-	for k := 0; k < 8; k++ {
-		n, _, _, _ := p.locate(addr, -1, k, 8)
-		// A chroma line takes bS of a luma line of its own parity, which
-		// in a frame macroblock beside a field pair of an MBAFF frame is
-		// another macroblock's than the line twice as far down: an odd
-		// line takes the luma line above that one. Elsewhere both lines
-		// meet the same block.
-		l := 2 * k
-		if !p.mbs[addr].field {
-			l -= k & 1
+	for k := 0; k < p.mbHC; k++ {
+		n, _, _, _ := p.locate(addr, -1, k, p.mbHC)
+		// A chroma line of 4:2:2 is a luma line. One of 4:2:0 takes bS
+		// of a luma line of its own parity, which in a frame macroblock
+		// beside a field pair of an MBAFF frame is another macroblock's
+		// than the line twice as far down: an odd line takes the luma
+		// line above that one. Elsewhere both lines meet the same block.
+		l := k
+		if p.mbHC == 8 {
+			l = 2 * k
+			if !p.mbs[addr].field {
+				l -= k & 1
+			}
 		}
 		if bS[l] == 0 || !p.filters(addr, n, sp) {
 			continue
@@ -213,10 +216,30 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	if horizontal {
 		across, along = pitch, 1
 	}
-	for k := 0; k < 4; k++ {
-		if b := bS[1][k]; b > 0 {
-			p.filterEdge(p.cb, off+4*across+2*k*along, across, along, 2, b, qcb, sp, true)
-			p.filterEdge(p.cr, off+4*across+2*k*along, across, along, 2, b, qcr, sp, true)
+	// The chroma edges inside are 4 samples apart and take bS of the
+	// luma edge at the same place (8.7.2.1): the vertical one luma's
+	// edge 8; the horizontal one of 4:2:0 luma's edge 8 too, and those of
+	// 4:2:2 luma's edges 4, 8 and 12, which an 8x8 transform does not
+	// filter in luma.
+	edges, lines := 1, 2
+	if p.mbHC == 16 {
+		if horizontal {
+			edges = 3
+		} else {
+			lines = 4
+		}
+	}
+	for e := 0; e < edges; e++ {
+		le := 1
+		if edges == 3 {
+			le = e
+		}
+		for k := 0; k < 4; k++ {
+			if b := bS[le][k]; b > 0 {
+				at := off + 4*(e+1)*across + lines*k*along
+				p.filterEdge(p.cb, at, across, along, lines, b, qcb, sp, true)
+				p.filterEdge(p.cr, at, across, along, lines, b, qcr, sp, true)
+			}
 		}
 	}
 }

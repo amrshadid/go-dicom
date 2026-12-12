@@ -68,21 +68,21 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 		e.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
 		e.load(p.y, off, pitch, 16, 16, 0)
 		pred16x16(p.y, off, pitch, pred16, &e)
-		if m.cbf>>cbfLumaDC&1 == 1 {
-			lumaDC(&s.dcY, s.sc.l4[0][qp%6][0], qp)
+		if m.cbf>>cbfDC&1 == 1 {
+			lumaDC(&s.dc[0], s.sc.l4[0][qp%6][0], qp)
 		}
 		ls := &s.sc.l4[0][qp%6]
 		for blk := 0; blk < 16; blk++ {
-			d := &s.coef[blk]
-			dc := s.dcY[blkX[blk]>>2+blkY[blk]]
-			if s.coded>>(4+blk)&1 == 0 && dc == 0 {
+			d := &s.coef[0][blk]
+			dc := s.dc[0][blkX[blk]>>2+blkY[blk]]
+			if s.coded[0]>>(4+blk)&1 == 0 && dc == 0 {
 				continue
 			}
 			scale4(d, ls, qp, true)
 			d[0] = dc
 			idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, d, p.maxY)
 		}
-		s.dcY = [16]int32{}
+		s.dc[0] = [16]int32{}
 	case mbI4x4:
 		ls := &s.sc.l4[0][qp%6]
 		for blk := 0; blk < 16; blk++ {
@@ -94,9 +94,9 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 			o := off + y*pitch + x
 			e.load(p.y, o, pitch, 4, 4, 4)
 			pred4x4(p.y, o, pitch, int(m.modes[blk]), &e)
-			if s.coded>>(4+blk)&1 == 1 {
-				scale4(&s.coef[blk], ls, qp, false)
-				idct4Add(p.y, o, pitch, &s.coef[blk], p.maxY)
+			if s.coded[0]>>(4+blk)&1 == 1 {
+				scale4(&s.coef[0][blk], ls, qp, false)
+				idct4Add(p.y, o, pitch, &s.coef[0][blk], p.maxY)
 			}
 		}
 	case mbI8x8:
@@ -110,9 +110,9 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 			o := off + y*pitch + x
 			e.load(p.y, o, pitch, 8, 8, 8)
 			pred8x8(p.y, o, pitch, int(m.modes[4*b8]), &e)
-			if s.coded>>b8&1 == 1 {
-				scale8(&s.coef8[b8], ls, qp)
-				idct8Add(p.y, o, pitch, &s.coef8[b8], p.maxY)
+			if s.coded[0]>>b8&1 == 1 {
+				scale8(&s.coef8[0][b8], ls, qp)
+				idct8Add(p.y, o, pitch, &s.coef8[0][b8], p.maxY)
 			}
 		}
 	}
@@ -126,8 +126,8 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	ce.hasTop = s.avail(addr, 0, -1, 0, 4)
 	ce.hasTopLeft = s.avail(addr, -1, -1, 0, 4)
 	for _, plane := range [2][]uint16{p.cb, p.cr} {
-		ce.load(plane, coff, cpitch, 8, 8, 0)
-		predChroma(plane, coff, cpitch, int(m.chromaPred), &ce)
+		ce.load(plane, coff, cpitch, 8, p.mbHC, 0)
+		predChroma(plane, coff, cpitch, int(m.chromaPred), p.mbHC, &ce)
 	}
 	s.chromaResidual(addr, m, 1)
 }

@@ -2,7 +2,8 @@
 # the inter coding tools the fuzz targets start from: P and B slices,
 # every partition size, several reference frames, weighted prediction
 # (explicit in P, implicit in B), temporal and spatial direct, CAVLC and
-# CABAC, in progressive and MBAFF frames, and at 10 bits (High 10). Written
+# CABAC, in progressive and MBAFF frames, at 10 bits (High 10) and in 4:2:2
+# (High 4:2:2). Written
 # by ffmpeg 9.0.1 and pinned by SHA-256. They are generated test patterns,
 # free of any license.
 #
@@ -13,8 +14,12 @@
 #   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:interlaced=1:direct=temporal:weightp=2:no-scenecut=1 -f h264 inter-mbaff.264
 #   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:ref=3:interlaced=1:bff=1:direct=spatial:cabac=0:no-scenecut=1 -f h264 inter-mbaff-cavlc.264
 #   $F $S -c:v libx264 -preset medium -pix_fmt yuv420p10le -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:weightp=2:direct=temporal:partitions=all:qp=8:no-scenecut=1 -f h264 inter-high10.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv422p10le -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:interlaced=1:weightp=2:direct=spatial:partitions=all:qp=8:no-scenecut=1 -f h264 inter-high422.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv422p -x264-params keyint=8:bframes=2:ref=3:weightp=2:direct=temporal:partitions=all:8x8dct=0:cabac=0:no-scenecut=1 -f h264 inter-high422-cavlc.264
 66fc6ed8a14ec62c8e43948be44e5c8c4e04d02fb2bdeba99f2bd4d959a5e0d0  inter-cabac.264
 2e17cfee6226518a6eff058addfa8937e204cc2eb67bca6dc413d62d736c63e7  inter-cavlc.264
 60a832546b1d59c3edbcb4d2fce27f5d21f9f7957dd68823903ef60153191b53  inter-high10.264
+60c2229fdbe155cf5b11dd0703082dcc94198ac75e4604c283986372ead0e681  inter-high422-cavlc.264
+d6f5d2725db43983bbef142294fb0682bbb669b6160912bf73191745515944cb  inter-high422.264
 d937572d8320a2b96ae29ffaa0125dcb3e0b122254d0228e788ac3f9eb5267f4  inter-mbaff-cavlc.264
 05d65100b1d9ec108009587678c3d702008537567107919e7096d4eb2b9c7bc0  inter-mbaff.264

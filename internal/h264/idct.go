@@ -146,6 +146,34 @@ func lumaDC(c *[16]int32, ls int32, qp int) {
 	}
 }
 
+// chromaDC422 transforms and scales the chroma DC levels c of 4:2:2, the
+// 4x2 array c of (8-330) at c[2*row+column], with LevelScale4x4 ls and
+// QP'C,DC qp, QP'C + 3 (8-331 to 8-333); it leaves dcC in c by
+// chroma4x4BlkIdx.
+func chromaDC422(c *[8]int32, ls int32, qp int) {
+	var t [8]int32
+	for r := 0; r < 4; r++ {
+		t[2*r], t[2*r+1] = c[2*r]+c[2*r+1], c[2*r]-c[2*r+1]
+	}
+	for j := 0; j < 2; j++ {
+		t0, t1, t2, t3 := t[j], t[2+j], t[4+j], t[6+j]
+		c[j] = t0 + t1 + t2 + t3
+		c[2+j] = t0 + t1 - t2 - t3
+		c[4+j] = t0 - t1 - t2 + t3
+		c[6+j] = t0 - t1 + t2 - t3
+	}
+	if qp >= 36 {
+		for i := range c {
+			c[i] = c[i] * ls << uint(qp/6-6)
+		}
+		return
+	}
+	sh := uint(6 - qp/6)
+	for i := range c {
+		c[i] = (c[i]*ls + 1<<(sh-1)) >> sh
+	}
+}
+
 // chromaDC transforms and scales the 2x2 chroma DC levels c of 4:2:0
 // (8.5.11), leaving dcC in c.
 func chromaDC(c *[4]int32, ls int32, qp int) {

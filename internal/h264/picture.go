@@ -25,13 +25,14 @@ type mbInfo struct {
 	cbp        uint8
 	chromaPred uint8
 	modes      [16]int8 // Intra4x4PredMode by luma4x4BlkIdx; an Intra8x8PredMode on its four
-	// nz is TotalCoeff(coeff_token) of each 4x4 block: luma by
-	// luma4x4BlkIdx, then Cb and Cr AC by chroma4x4BlkIdx.
-	nz [24]uint8
-	// cbf is coded_block_flag of each block, in the bits of cbfLuma,
-	// cbfCb, cbfCr and the DC bits below: 0 where the block is not
-	// coded at all (its coded_block_pattern bit is 0).
-	cbf uint32
+	// nz is TotalCoeff(coeff_token) of each 4x4 block, at 16*c + blk
+	// for component c (0 luma, 1 Cb, 2 Cr): luma4x4BlkIdx, or the
+	// chroma4x4BlkIdx of the AC blocks of 4:2:0 and 4:2:2.
+	nz [48]uint8
+	// cbf is coded_block_flag of each block, bit 16*c + blk as in nz and
+	// bit cbfDC + c for the DC block of component c: 0 where the block
+	// is not coded at all (its coded_block_pattern bit is 0).
+	cbf uint64
 
 	// The inter prediction of the macroblock. skip is set for P_Skip and
 	// B_Skip, direct16 for B_Skip and B_Direct_16x16, and direct has a bit
@@ -54,14 +55,9 @@ func (m *mbInfo) bDirect16() bool { return m.direct16 }
 // isIntra reports whether a decoded macroblock is intra coded.
 func (m *mbInfo) isIntra() bool { return m.kind != mbInter }
 
-// The bits of mbInfo.cbf.
-const (
-	cbfCbAC   = 16 // Cb AC blocks, 16 to 19
-	cbfCrAC   = 20 // Cr AC blocks, 20 to 23
-	cbfLumaDC = 24
-	cbfCbDC   = 25
-	cbfCrDC   = 26
-)
+// cbfDC is the bit of mbInfo.cbf for the DC block of luma; Cb's and Cr's
+// follow it.
+const cbfDC = 48
 
 // sliceParams are what the deblocking filter and later pictures need of a
 // slice: its filter parameters, its type and its reference picture lists.
@@ -87,10 +83,13 @@ type picture struct {
 	field  bool // a field picture
 	bottom bool
 	mbaff  bool
-	chroma bool // ChromaArrayType 1
-	w, h   int  // in macroblocks
-	mbs    []mbInfo
-	slices []sliceParams
+	chroma bool // ChromaArrayType 1 or 2: chroma coded as DC and AC blocks
+	// mbHC is MbHeightC, the rows of a macroblock's chroma: 8 in 4:2:0,
+	// 16 in 4:2:2; cblk the chroma AC blocks of each component.
+	mbHC, cblk int
+	w, h       int // in macroblocks
+	mbs        []mbInfo
+	slices     []sliceParams
 	// The planes and where the picture's rows are in them: row r of the
 	// picture begins at off + r*pitch.
 	y, cb, cr      []uint16
@@ -121,11 +120,16 @@ func newPicture(pic *refpic.Picture[uint16], h *video.AVCSlice, index int) *pict
 	sps := h.SPS
 	fd := fdata(pic)
 	p := &picture{sps: sps, pic: pic, fd: fd, index: index, field: h.FieldPic, bottom: h.Bottom,
-		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1, w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
+		mbaff: h.MbaffFrame, chroma: sps.ChromaFormatIDC == 1 || sps.ChromaFormatIDC == 2,
+		w: sps.PicWidthInMbs, h: sps.FrameHeightInMbs,
 		y: pic.Y.Pix, cb: pic.Cb.Pix, cr: pic.Cr.Pix, stride: pic.Y.Stride, slices: fd.slices, exact: true}
 	p.bdY, p.bdC = uint(sps.BitDepthLuma), uint(sps.BitDepthChroma)
 	p.maxY, p.maxC = int32(1)<<p.bdY-1, int32(1)<<p.bdC-1
 	p.qpOffY, p.qpOffC = 6*int(p.bdY-8), 6*int(p.bdC-8)
+	p.mbHC, p.cblk = 8, 4
+	if sps.ChromaFormatIDC == 2 {
+		p.mbHC, p.cblk = 16, 8
+	}
 	p.yPitch, p.cPitch = p.stride, p.stride/2
 	p.mbs = fd.mbs
 	if p.field {
@@ -156,18 +160,19 @@ func (p *picture) lumaPos(addr int) (off, pitch int) {
 	return (y+16*bot)*p.stride + x, p.stride
 }
 
-// chromaPos is lumaPos for the chroma planes of 4:2:0.
+// chromaPos is lumaPos for the chroma planes of 4:2:0 and 4:2:2, whose
+// macroblocks are 8 samples wide and mbHC high.
 func (p *picture) chromaPos(addr int) (off, pitch int) {
-	cs := p.stride / 2
+	cs, hc := p.stride/2, p.mbHC
 	if !p.mbaff {
-		return p.cOff + addr/p.w*8*p.cPitch + addr%p.w*8, p.cPitch
+		return p.cOff + addr/p.w*hc*p.cPitch + addr%p.w*8, p.cPitch
 	}
 	pair, bot := addr>>1, addr&1
-	x, y := pair%p.w*8, pair/p.w*16
+	x, y := pair%p.w*8, pair/p.w*2*hc
 	if p.mbs[addr].field {
 		return (y+bot)*cs + x, 2 * cs
 	}
-	return (y+8*bot)*cs + x, cs
+	return (y+hc*bot)*cs + x, cs
 }
 
 // floorDiv is x / n rounded down, for n > 0.

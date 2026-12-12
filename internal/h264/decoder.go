@@ -1,7 +1,7 @@
 // Package h264 decodes ITU-T H.264 (ISO/IEC 14496-10) video: the
 // profiles PS3.5 8.2.7 to 8.2.11 name (High, Stereo High, and the Main and
 // constrained Baseline streams those decoders read too), and the High 10
-// profiles, in 4:2:0 or monochrome at 8 to 14 bits.
+// and High 4:2:2 profiles, in 4:2:0, 4:2:2 or monochrome at 8 to 14 bits.
 //
 // It decodes I, P and B slices in CAVLC and CABAC: every macroblock type,
 // motion vector prediction, spatial and temporal direct prediction,
@@ -12,7 +12,7 @@
 // (FMO) are decoded too.
 //
 // Streams this package does not decode are refused from their headers
-// with ErrUnsupported: a chroma format other than 4:2:0 and monochrome,
+// with ErrUnsupported: 4:4:4,
 // separate color planes, lossless transform bypass, data partitioning, SI
 // slices and SP slices for switching. SP slices otherwise decode (8.6.1).
 // Samples deeper than 8 bits come out as they are, in 16 bits.
@@ -52,7 +52,8 @@ type Frame struct {
 	Type byte
 	// Width and Height are the frame's size after cropping.
 	Width, Height int
-	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0.
+	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0,
+	// 2 for 4:2:2.
 	ChromaFormat int
 	// BitDepth and BitDepthChroma are the bit depths of the samples.
 	BitDepth, BitDepthChroma int
@@ -124,8 +125,8 @@ func supported(sps *video.AVCSPS, maxSamples int) error {
 	switch {
 	case sps.SeparateColorPlane:
 		return fmt.Errorf("%w: a separate plane for each color component", ErrUnsupported)
-	case sps.ChromaFormatIDC > 1:
-		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0 and monochrome are decoded)",
+	case sps.ChromaFormatIDC > 2:
+		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0, 4:2:2 and monochrome are decoded)",
 			ErrUnsupported, sps.ChromaFormatIDC)
 	case sps.TransformBypass:
 		return fmt.Errorf("%w: qpprime_y_zero_transform_bypass_flag", ErrUnsupported)
@@ -451,16 +452,17 @@ func frameOf(pic *refpic.Picture[uint16], interlaced bool) *Frame {
 	f := &Frame{Index: fd.index, Width: sps.Width, Height: sps.Height,
 		ChromaFormat: sps.ChromaFormatIDC, BitDepth: sps.BitDepthLuma, BitDepthChroma: sps.BitDepthChroma,
 		Interlaced: interlaced, YStride: pic.Y.Stride}
+	// CropUnitX and CropUnitY (7-19 to 7-22).
 	unitX, unitY := 1, 2-boolInt(sps.FrameMbsOnly)
 	if sps.ChromaFormatIDC != 0 {
-		unitX, unitY = 2, 2*unitY
+		unitX, unitY = sps.SubWidthC, sps.SubHeightC*unitY
 	}
 	x, y := sps.CropLeft*unitX, sps.CropTop*unitY
 	f.Y = pic.Y.Pix[y*f.YStride+x:]
 	if sps.ChromaFormatIDC != 0 {
 		f.CStride = pic.Cb.Stride
-		f.Cb = pic.Cb.Pix[y/2*f.CStride+x/2:]
-		f.Cr = pic.Cr.Pix[y/2*f.CStride+x/2:]
+		at := y/sps.SubHeightC*f.CStride + x/sps.SubWidthC
+		f.Cb, f.Cr = pic.Cb.Pix[at:], pic.Cr.Pix[at:]
 	}
 	return f
 }

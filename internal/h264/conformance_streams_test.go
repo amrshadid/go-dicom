@@ -15,8 +15,9 @@ const conformanceVar = "GODICOM_H264_CONFORMANCE"
 
 // conformanceStreams are the bitstreams of H.264.1 this package decodes:
 // all Baseline, Main, Extended and High profile 8-bit 4:2:0 ones (135 in
-// AVCv1, 42 in FRExt), slice groups and SP slices included, and the
-// professional profiles' after them. Each is the zip, the bitstream and
+// AVCv1, 42 in FRExt), slice groups and SP slices included, then the High
+// 4:2:2 ones of FRExt and the professional profiles' (High 10 Intra and
+// High 4:2:2 Intra). Each is the zip, the bitstream and
 // the reference decoder's output in it, and the SHA-256 of the zip.
 var conformanceStreams = []struct {
 	path, stream, yuv, sha256 string
@@ -199,6 +200,29 @@ var conformanceStreams = []struct {
 	{"FRExt/brcm_freh9.zip", "freh9.264", "Freh9_dec.yuv", "2a7d460a697accc862fd519ed375d1bede1cf74b521e18316313f1a417463d4a"},
 	{"FRExt/brcm_freh10.zip", "freh10.264", "Freh10_dec.yuv", "72126b95cade92e1e8b0589ce4bc8044846920a5a650cc6269c92b5c59c8af94"},
 	{"FRExt/brcm_freh11.zip", "freh11.264", "Freh11_dec.yuv", "4a06c9c663fcff104d416c0dd740cdc24fe8c7adbbb63ec8e23dbe192b631b8d"},
+	// High 4:2:2 (FRExt), 8 and 10 bits, intra and inter, frames and fields;
+	// the zips without a reference output are pinned as below.
+	{"FRExt/FREXT1_TANDBERG_A.zip", "FREXT1_TANDBERG_A.264", "FREXT1_TANDBERG_A.yuv", "b90fa06d0b498dcda5a16ac81857270543e5d0614c62387e649a559eda775bc5"},
+	{"FRExt/FREXT2_TANDBERG_A.zip", "FREXT2_TANDBERG_A.264", "FREXT2_TANDBERG_A.yuv", "fc87fbab0b9a242d2b25528d687300fd313d511b1d50667695c3a610b61001da"},
+	{"FRExt/FREXT3_TANDBERG_A.zip", "FREXT3_TANDBERG_A.264", "FREXT3_TANDBERG_A.yuv", "0c90c5a21bf70af92f128586f9d18f4633e25f0a01b9aa2617d4f1267a8743b1"},
+	{"FRExt/Hi422FR10_SONY_A.zip", "Hi422FR10_SONY_B.264", "Hi422FR10_SONY_B.yuv", "c5778e6b48561dcaad279f3a8e6b9a682847fbfad400c8156911c8035ada2b4f"},
+	{"FRExt/Hi422FR11_SONY_A.zip", "Hi422FR11_SONY_B.264", "Hi422FR11_SONY_B.yuv", "5a3afdaf48161a8103baef615a5c9aec74bebe8ed484d1a130c0bf9abeb4a2df"},
+	{"FRExt/Hi422FR12_SONY_A.zip", "Hi422FR12_SONY_B.264", "Hi422FR12_SONY_B.yuv", "b761bc972057bbff5b2f51d0bf28f117aea7007ba77cafffc3d96b9f4be39da3"},
+	{"FRExt/Hi422FR13_SONY_A.zip", "Hi422FR13_SONY_B.264", "Hi422FR13_SONY_B.yuv", "84930d5376caed4f1e518fafff559aed25e2f1950a42818e0fd3b8e03e56a85a"},
+	{"FRExt/Hi422FR14_SONY_A.zip", "Hi422FR14_SONY_B.264", "Hi422FR14_SONY_B.yuv", "6dd967910fff318588e16b551337f252b059a4c4e144bd6352c8ea04a9aef5e0"},
+	{"FRExt/Hi422FR15_SONY_A.zip", "Hi422FR15_SONY_B.264", "Hi422FR15_SONY_B.yuv", "4b1eb69f2623789440eff01f1fbd6c5218985d70ff1e6c682df161debd17fcd2"},
+	{"FRExt/Hi422FR1_SONY_A.zip", "Hi422FR1_SONY_A.jsv", "md5:e9828a1e3fdc1e3c1760e736ced80211", "00160408cfcb21e3636d47d1f17833cf1ebe7a4b8dc2c8fadef897f509fc1d81"},
+	{"FRExt/Hi422FR2_SONY_A.zip", "Hi422FR2_SONY_A.jsv", "md5:8da5d0e6233dfe33b251d32b68a775de", "8425a371fd15fad5c7b49db82100cd174886b3d524285b478bd3b988293e85b9"},
+	{"FRExt/Hi422FR3_SONY_A.zip", "Hi422FR3_SONY_A/Hi422FR3_SONY_A.jsv", "md5:58516c013ae18d56abac50e80b9c7d39", "797c2e759d9a0dc5bc10c03f942d7b7b481170d03ff0feeaab21d1f1a5a26c3c"},
+	{"FRExt/Hi422FR4_SONY_A.zip", "Hi422FR4_SONY_A.jsv", "md5:7faa9c7c38da168dff60eaf9528c9544", "9924d9f90332ce83602047526e3283ac22a7dcfa39c33d46ba9d40267967f91a"},
+	{"FRExt/Hi422FR6_SONY_A.zip", "Hi422FR6_SONY_A.jsv", "md5:9681ee446d3f9247553ad2b7ed34f562", "a2497e863383544c702404dff7bb208ecab6619f5281d25a09986f6043a7c9e3"},
+	{"FRExt/Hi422FR7_SONY_A.zip", "Hi422FR7_SONY_A.jsv", "md5:6c044824f67d9b06b26fa1e2bb9c7946", "2020b3843df72faebfe9d08e6fd058cb16d88ef4e8a092ca992094d92f806ac0"},
+	{"FRExt/Hi422FR8_SONY_A.zip", "Hi422FR8_SONY_A/Hi422FR8_SONY_A.jsv", "md5:facb28dec0ad67a1786a8e5d6735c77f", "679f4fb8d70274621b12c103818d88bbf5bcdd6d1d52b94e5990642bc34c9d0f"},
+	{"FRExt/Hi422FR9_SONY_A.zip", "Hi422FR9_SONY_A.jsv", "md5:80039bfe8c1d434d27743a3538bfb209", "25affc58032d9e011db6f5e8996ead1b73e83a4cef3ca01b710f0ee3eb974968"},
+	{"FRExt/Hi422FREXT16_SONY_A.zip", "Hi422FREXT16_SONY_A.264", "md5:7c05357a73524cff43a503b24738b1b7", "f736272b9e004aae95e55204979b1128959dd8e604d6d1817bff7950f942efcf"},
+	{"FRExt/Hi422FREXT17_SONY_A.zip", "Hi422FREXT17_SONY_A.264", "md5:f8db7da8040bb4d70a9443383215a9b8", "d35bc82a321dbc66d1d80c540f6ad12b5b1f7d5334f92e9c240d050fa555fd2b"},
+	{"FRExt/Hi422FREXT18_SONY_A.zip", "Hi422FREXT18_SONY_A.264", "md5:2d6d8e2651b15c2daa217aefc11bc3ea", "9c8c604384afea8ffc3a1b73c852a6f9558c3854ddb72bf8cbdf469aeb5a9368"},
+	{"FRExt/Hi422FREXT19_SONY_A.zip", "Hi422FREXT19_SONY_A.264", "md5:dd3bff803ddd05120e08b1034f390fcc", "92b16c31c1180a83ee9767991823ae156db0799729c25b58460729b8038ad3e2"},
 	// High 10 Intra (Professional_profiles). These zips carry no reference
 	// output: md5: pins the MD5 of the whole output, 10 frames, as
 	// `ffmpeg -i stream -f md5 -` gives it.
@@ -209,4 +233,12 @@ var conformanceStreams = []struct {
 	{"Professional_profiles/PPH10I5_Panasonic_A.zip", "PPH10I5_Panasonic_A.264", "md5:77a1bddad3a0c09b610e561911526343", "4115e3c9838c02d71f5ad86bea7b55ef7b24dc615babbcc1e6652566364f566e"},
 	{"Professional_profiles/PPH10I6_Panasonic_A.zip", "PPH10I6_Panasonic_A.264", "md5:babf354387538aa0faa16990f9dffad9", "cfc57cfd5791fb122520bcb179a315c7a3b7e34f241bcb2f7d5cc9c5d83fe8a4"},
 	{"Professional_profiles/PPH10I7_Panasonic_A.zip", "PPH10I7_Panasonic_A.264", "md5:08cf73bd866963965f5a1dd79ef6d058", "81e441e22bc74d5ce7f0ab5ed256c7cf92eebd1a7cf37e2aa66107a4861b0525"},
+	// High 4:2:2 Intra (Professional_profiles), pinned the same way.
+	{"Professional_profiles/PPH422I1_Panasonic_A.zip", "PPH422I1_Panasonic_A.264", "md5:1ac8535dd650c138d590951f7914b27d", "ec62a70d172a7920ef67a61dde2a8b1234fca4b2e85391ad0ec01b7d97677e20"},
+	{"Professional_profiles/PPH422I2_Panasonic_A.zip", "PPH422I2_Panasonic_A.264", "md5:fd1d90779487e37e117e6b1470de0883", "f36e345e8b644d95bcde2d40731772422a5a3db8ce92ff994f521f1e9d27f6c1"},
+	{"Professional_profiles/PPH422I3_Panasonic_A.zip", "PPH422I3_Panasonic_A.264", "md5:19006fed447cd2017e028beb91ebf0e2", "d4fdd9ede3fa6a3208d6e59e786304ecbff841733e3fdfc79c36f1f8b86f03a9"},
+	{"Professional_profiles/PPH422I4_Panasonic_A.zip", "PPH422I4_Panasonic_A.264", "md5:0f92db24eb5b64495712532257da55c1", "9b4df875b2226ab6f1a656d12c08a038c0bc697e918bd0d6fcd2d5fcd60864c3"},
+	{"Professional_profiles/PPH422I5_Panasonic_A.zip", "PPH422I5_Panasonic_A.264", "md5:70d580af451d845300a5c476ca8c871d", "6efb59390f39975ec0dd2bfb3e960877b0b47e99710ffb39e784c16a28fbbb1b"},
+	{"Professional_profiles/PPH422I6_Panasonic_A.zip", "PPH422I6_Panasonic_A.264", "md5:b0e2f06678bb37c7c0c048b9d2f62c1f", "19125722b206fa5aff5fb811afbc9a014f022d5042a664c3f326dc8c092607c1"},
+	{"Professional_profiles/PPH422I7_Panasonic_A.zip", "PPH422I7_Panasonic_A.264", "md5:9aafc5493e7e0d32bf118bc4a6174c2e", "3be45870141c084d802260ba7d98a59ebb5468624d2e3212b74de2c0d9ed972a"},
 }

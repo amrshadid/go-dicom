@@ -75,7 +75,7 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 	for blk := 0; blk < 16; blk++ {
 		o := off + blkY[blk]*pitch + blkX[blk]
 		c := forward4(p.y, o, pitch)
-		d := &s.coef[blk]
+		d := &s.coef[0][blk]
 		for i := range d {
 			d[i] = requantize(c[i], d[i], norm4[i], qp, qs, 0)
 		}
@@ -103,14 +103,14 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 		// transform of chroma DC, as the levels do (8-329).
 		p0, p1, p2, p3 := pred[0][0], pred[1][0], pred[2][0], pred[3][0]
 		dcp := [4]int32{p0 + p1 + p2 + p3, p0 - p1 + p2 - p3, p0 + p1 - p2 - p3, p0 - p1 - p2 + p3}
-		dc := &s.dcC[c]
+		dc := (*[4]int32)(s.dc[1+c][:4])
 		for i := range dc {
 			dc[i] = requantize(dcp[i], dc[i], 0, qpc, qsc, 1)
 		}
 		lsC := flat4(qsc)
 		chromaDC(dc, lsC[0], qsc)
 		for b := 0; b < 4; b++ {
-			d := &s.ac[c][b]
+			d := &s.coef[1+c][b]
 			for i := 1; i < 16; i++ {
 				d[i] = requantize(pred[b][i], d[i], norm4[i], qpc, qsc, 0)
 			}
@@ -122,6 +122,6 @@ func (s *sliceDecoder) spReconstruct(addr int, m *mbInfo) {
 			}
 			idct4Add(plane, o, cpitch, d, p.maxC)
 		}
-		s.dcC[c] = [4]int32{}
+		s.dc[1+c] = [16]int32{}
 	}
 }

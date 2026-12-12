@@ -10,10 +10,10 @@ import (
 // predBuf holds the predictions of one block from each list, and the
 // reference samples the interpolation reads.
 type predBuf struct {
-	y   [2][256]uint16   // luma, rows 16 apart
-	c   [2][2][64]uint16 // Cb and Cr of 4:2:0, rows 8 apart
-	ref [21 * 21]uint16  // a block and the samples its filter reaches
-	h   [21 * 16]int32   // the horizontal half-sample sums of every row
+	y   [2][256]uint16    // luma, rows 16 apart
+	c   [2][2][128]uint16 // Cb and Cr, rows 8 apart
+	ref [21 * 21]uint16   // a block and the samples its filter reaches
+	h   [21 * 16]int32    // the horizontal half-sample sums of every row
 }
 
 // setWeights sets the weighted prediction of slice h (8.4.2.3): explicit
@@ -107,26 +107,33 @@ func (s *sliceDecoder) predictBlock(addr int, m *mbInfo, pt part) {
 		ly := fieldPlane(&e.pic.Y, e.parity)
 		pb.lumaBlock(pb.y[x][:], 16, &ly, mbx+pt.x, mby+pt.y, pt.w, pt.h, mv, p.maxY)
 		if p.chroma {
-			cx, cy := (mbx+pt.x)/2, (mby+pt.y)/2
+			cx, cy, ch := (mbx+pt.x)/2, (mby+pt.y)/2, pt.h/2
 			cmy := int(mv.Y)
-			if e.parity != 0 {
+			switch {
+			case p.mbHC == 16:
+				// 4:2:2 chroma has the rows of luma: its vertical
+				// vector is in quarter rows, twice the eighths
+				// (8-229, 8-230), and has no field offset (8.4.1.4).
+				cy, ch, cmy = mby+pt.y, pt.h, 2*cmy
+			case e.parity != 0:
 				// A field predicted from a field of the other parity
 				// moves its chroma vector by a quarter of a chroma row
 				// (Table 8-9).
 				cmy += 2 * (s.parity(addr) - int(e.parity-1))
 			}
 			cb, cr := fieldPlane(&e.pic.Cb, e.parity), fieldPlane(&e.pic.Cr, e.parity)
-			pb.chromaBlock(pb.c[x][0][:], 8, &cb, cx, cy, pt.w/2, pt.h/2, int(mv.X), cmy)
-			pb.chromaBlock(pb.c[x][1][:], 8, &cr, cx, cy, pt.w/2, pt.h/2, int(mv.X), cmy)
+			pb.chromaBlock(pb.c[x][0][:], 8, &cb, cx, cy, pt.w/2, ch, int(mv.X), cmy)
+			pb.chromaBlock(pb.c[x][1][:], 8, &cr, cx, cy, pt.w/2, ch, int(mv.X), cmy)
 		}
 	}
 	w := s.weightsOf(addr, refs, entries, use)
 	weigh(p.y, off+pt.y*pitch+pt.x, pitch, pb.y[0][:], pb.y[1][:], 16, pt.w, pt.h, use, w.luma, p.maxY)
 	if p.chroma {
 		coff, cpitch := p.chromaPos(addr)
-		at := coff + pt.y/2*cpitch + pt.x/2
-		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, pt.h/2, use, w.chroma[0], p.maxC)
-		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, pt.h/2, use, w.chroma[1], p.maxC)
+		cy, ch := pt.y*p.mbHC/16, pt.h*p.mbHC/16
+		at := coff + cy*cpitch + pt.x/2
+		weigh(p.cb, at, cpitch, pb.c[0][0][:], pb.c[1][0][:], 8, pt.w/2, ch, use, w.chroma[0], p.maxC)
+		weigh(p.cr, at, cpitch, pb.c[0][1][:], pb.c[1][1][:], 8, pt.w/2, ch, use, w.chroma[1], p.maxC)
 	}
 }
 
@@ -425,17 +432,17 @@ func (s *sliceDecoder) interResidual(addr int, m *mbInfo) {
 	if m.t8x8 {
 		ls := &s.sc.l8[1][qp%6]
 		for b8 := 0; b8 < 4; b8++ {
-			if s.coded>>b8&1 == 1 {
-				scale8(&s.coef8[b8], ls, qp)
-				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[b8], p.maxY)
+			if s.coded[0]>>b8&1 == 1 {
+				scale8(&s.coef8[0][b8], ls, qp)
+				idct8Add(p.y, off+b8>>1*8*pitch+b8&1*8, pitch, &s.coef8[0][b8], p.maxY)
 			}
 		}
 	} else {
 		ls := &s.sc.l4[3][qp%6]
 		for blk := 0; blk < 16; blk++ {
-			if s.coded>>(4+blk)&1 == 1 {
-				scale4(&s.coef[blk], ls, qp, false)
-				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[blk], p.maxY)
+			if s.coded[0]>>(4+blk)&1 == 1 {
+				scale4(&s.coef[0][blk], ls, qp, false)
+				idct4Add(p.y, off+blkY[blk]*pitch+blkX[blk], pitch, &s.coef[0][blk], p.maxY)
 			}
 		}
 	}
@@ -459,19 +466,23 @@ func (s *sliceDecoder) chromaResidual(addr int, m *mbInfo, list int) {
 		}
 		qpc := chromaQP(qp, offset, p.qpOffC) + p.qpOffC // QP'C (8-314)
 		ls := &s.sc.l4[list+c][qpc%6]
-		if s.chromaC>>c&1 == 1 {
-			chromaDC(&s.dcC[c], ls[0], qpc)
+		if s.dcCoded>>(1+c)&1 == 1 {
+			if p.cblk == 8 {
+				chromaDC422((*[8]int32)(s.dc[1+c][:8]), s.sc.l4[list+c][(qpc+3)%6][0], qpc+3)
+			} else {
+				chromaDC((*[4]int32)(s.dc[1+c][:4]), ls[0], qpc)
+			}
 		}
-		for b := 0; b < 4; b++ {
-			dc := s.dcC[c][b]
-			if s.coded>>(20+4*c+b)&1 == 0 && dc == 0 {
+		for b := 0; b < p.cblk; b++ {
+			dc := s.dc[1+c][b]
+			if s.coded[1+c]>>(4+b)&1 == 0 && dc == 0 {
 				continue
 			}
-			d := &s.ac[c][b]
+			d := &s.coef[1+c][b]
 			scale4(d, ls, qpc, true)
 			d[0] = dc
 			idct4Add(plane, coff+(b>>1)*4*cpitch+(b&1)*4, cpitch, d, p.maxC)
 		}
-		s.dcC[c] = [4]int32{}
+		s.dc[1+c] = [16]int32{}
 	}
 }

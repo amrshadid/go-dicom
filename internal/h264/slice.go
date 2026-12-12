@@ -35,15 +35,17 @@ type sliceDecoder struct {
 	sc          *scales
 	scPPS       *video.AVCPPS
 
-	// The residual of the current macroblock, at raster positions.
-	dcY   [16]int32
-	coef  [16][16]int32
-	coef8 [4][64]int32
-	dcC   [2][4]int32
-	ac    [2][4][16]int32
-	// coded marks the blocks of coef/coef8 and ac that hold levels.
-	coded   uint32
-	chromaC uint8 // bit c: the chroma DC of component c holds levels
+	// The residual of the current macroblock by component (0 luma, 1 Cb,
+	// 2 Cr), at raster positions: the DC levels, the 4x4 blocks (the
+	// chroma AC blocks of 4:2:0 and 4:2:2 among them) and the 8x8 blocks.
+	dc    [3][16]int32
+	coef  [3][16][16]int32
+	coef8 [3][4][64]int32
+	// coded marks, for each component, the 8x8 blocks (bits 0 to 3) and
+	// the 4x4 blocks (bits 4 and up) that hold levels; dcCoded the
+	// components whose DC block does.
+	coded   [3]uint32
+	dcCoded uint8
 
 	// The inter prediction of the current macroblock.
 	direct directMB
@@ -71,10 +73,11 @@ func (s *sliceDecoder) decode(d *decoder, p *picture, h *video.AVCSlice, rbsp []
 		if h.SPForSwitch {
 			return fmt.Errorf("%w: an SP slice for switching (frame %d)", ErrUnsupported, p.index)
 		}
-		// SP slices are Extended profile only, whose samples are 8 bits
-		// (A.2.3): 8.6.1 has no rule for deeper ones.
-		if p.bdY != 8 || p.bdC != 8 {
-			return fmt.Errorf("%w: an SP slice with samples deeper than 8 bits (frame %d)", ErrUnsupported, p.index)
+		// SP slices are Extended profile only, whose samples are 8-bit
+		// 4:2:0 (A.2.3): 8.6.1 has no rule for others.
+		if p.bdY != 8 || p.bdC != 8 || p.cblk != 4 {
+			return fmt.Errorf("%w: an SP slice with samples deeper than 8 bits or chroma other than 4:2:0 (frame %d)",
+				ErrUnsupported, p.index)
 		}
 		// Parsed and predicted as a P slice; its inter macroblocks
 		// decode as 8.6.1 says.
@@ -725,7 +728,7 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	m.qp = int8(s.qp)
 	m.cbp = 0x2f
 	m.chromaPred = 0
-	m.cbf = 1<<27 - 1
+	m.cbf = 1<<(cbfDC+3) - 1
 	for i := range m.nz {
 		m.nz[i] = 16
 	}
@@ -738,7 +741,7 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	// each (7.3.5).
 	n := 256 * int(p.bdY)
 	if p.chroma {
-		n += 128 * int(p.bdC)
+		n += 2 * 8 * p.mbHC * int(p.bdC)
 	}
 	if s.r.Left() < n {
 		return errOver
@@ -752,7 +755,7 @@ func (s *sliceDecoder) pcm(addr int, m *mbInfo) error {
 	if p.chroma {
 		off, pitch = p.chromaPos(addr)
 		for _, plane := range [2][]uint16{p.cb, p.cr} {
-			for y := 0; y < 8; y++ {
+			for y := 0; y < p.mbHC; y++ {
 				for x := 0; x < 8; x++ {
 					plane[off+y*pitch+x] = uint16(s.r.U(int(p.bdC)))
 				}

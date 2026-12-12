@@ -14,7 +14,7 @@ import (
 // interSeeds are the streams in testdata that the inter fuzz targets start
 // from: P and B slices of every partition size, CAVLC and CABAC.
 var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264",
-	"inter-high10.264"}
+	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.
@@ -306,11 +306,11 @@ func FuzzSP(f *testing.F) {
 			lev := int32(int8(l)) << (i % 16)
 			switch i / 16 % 4 {
 			case 0:
-				s.coef[i%16][(i/64)%16] = lev
+				s.coef[0][i%16][(i/64)%16] = lev
 			case 1:
-				s.ac[i%2][i/2%4][1+i%15] = lev
+				s.coef[1+i%2][i/2%4][1+i%15] = lev
 			default:
-				s.dcC[i%2][i%4] = lev
+				s.dc[1+i%2][i%4] = lev
 			}
 		}
 		want := naiveForward(p.y, 0, 16)
