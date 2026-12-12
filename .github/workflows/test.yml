@@ -475,7 +475,7 @@ jobs:
       # is older and has its own private dictionary. Built from the pinned
       # source and cached by the script's hash; the test finds it through
       # GODICOM_DCMDUMP.
-      - name: Cache dcmdump 3.7.0
+      - name: Cache DCMTK 3.7.0
         uses: actions/cache@v4
         with:
           path: ~/.tools/dcmtk
@@ -485,6 +485,16 @@ jobs:
         run: |
           bash scripts/tools/install-dcmtk.sh "$HOME/.tools/dcmtk"
           echo "GODICOM_DCMDUMP=$HOME/.tools/dcmtk/bin/dcmdump" >> "$GITHUB_ENV"
+
+      # The distribution's DCMTK has no dcmencap or dcmdecap; 3.7.0's are
+      # built beside dcmdump. DCMTK_BIN names one directory for every DCMTK
+      # program, so it is set for these tests alone.
+      - name: Encapsulated documents against DCMTK 3.7.0
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+        run: |
+          DCMTK_BIN="$HOME/.tools/dcmtk/bin" go test ./encapdoc -count=1 -v \
+            -run 'TestDcmtkExtractsWhatWeWrote|TestWeExtractWhatDcmtkWrote'
 
       # The outside readers of what the authoring packages write (SEG,
       # parametric maps, RT structure sets, SR, presentation states):
@@ -649,6 +659,10 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           echo "corpus: $GODICOM_PYDICOM_DATA"
+          # A file of pydicom-data, which pydicom downloads into ~/.pydicom/data
+          # on first use, where anonymize's overlay test looks for it.
+          "$HOME/dicomvenv/bin/python" -c \
+            "from pydicom.data import get_testdata_file; print(get_testdata_file('MR-SIEMENS-DICOM-WithOverlays.dcm', download=True))"
           go test ./... -count=1
 
       # The Modified Dates shift is compared with pydicom deid's JITTER on the
@@ -1103,7 +1117,9 @@ jobs:
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
           # TestDicomwebClientRetrievesAVideo needs Python's dicomweb-client,
           # which the interoperability job installs; it runs there.
-          go test -count=1 -v -run 'Video|MPEG2|HEVC' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+          go test -count=1 -v -run 'Video|MPEG2|HEVC|UndecodedSyntax' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+            grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
+          go test -count=1 -v -run 'TestConvertFrameOfAVideoStreams' ./internal/cli |
             grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
           # The suites must have run, not skipped: every H.264.1 stream of
           # the pinned list (the test logs the count), and every H.265.1
@@ -1130,7 +1146,8 @@ jobs:
   # nothing while the run is green (the video job's dicomweb-client check, and
   # seven oracle tests, before 1.13). This lists every test that passed in no
   # job, and every test no job started, with the message it gave; those not
-  # in scripts/lib/sh/skips-allowed.txt need a job that runs them.
+  # in scripts/lib/sh/skips-allowed.txt need a job that runs them, and fail
+  # the audit, which CI Passed needs.
   skip-audit:
     name: Skip audit
     if: ${{ always() && github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -1162,6 +1179,10 @@ jobs:
             cat audit.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s outcomes/unexplained.tsv ]; then
+            echo "::error::tests ran in no job and are not in scripts/lib/sh/skips-allowed.txt; run them in a job or list them there with the reason"
+            exit 1
+          fi
 
       - name: Upload the audit
         if: always()
@@ -1188,6 +1209,7 @@ jobs:
       - build
       - module-check
       - docs
+      - skip-audit
       - release-check
     steps:
       # `needs` alone does not fail this job when a dependency fails, because

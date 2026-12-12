@@ -1,0 +1,33 @@
+# Tests that run in no CI job on purpose, one per line: package, test name,
+# then the reason. The skip audit (test-outcomes.sh report) lists every test
+# that passed in no job; one not named here fails it.
+#
+# Fixture writers and measurements, run by hand when asked for:
+./anonymize	TestWriteSentinelFile	writes the sentinel data set for the oracle (GODICOM_WRITE_SENTINEL)
+./compress/jpeg2000	TestWriteHTFixtures	writes the HTJ2K fixtures from OpenJPEG; run to regenerate
+./compress/jpegxl	TestRegenerateAlphaPatches	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateColorFixtures	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateFixtures	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateLayeredFixtures	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateLossyFixtures	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateModularChroma	writes JPEG XL fixtures with cjxl; run to regenerate
+./compress/jpegxl	TestRegenerateSplineFixture	writes JPEG XL fixtures with cjxl; run to regenerate
+./internal/cli	TestGoldenSecondaryCaptureFixtures	rewrites the golden files (GODICOM_UPDATE_GOLDEN=1); the comparison runs everywhere
+./filewriter	TestWriteFourGigabytesFromAValueSource	writes a 4 GB file (GODICOM_BIG=1), too large for a hosted runner's disk budget
+./dcmstore	TestMeasureIndexCost	a measurement, not a check (GODICOM_MEASURE_INDEX)
+#
+# Helpers run by another test:
+./dcmstore	TestLockHolderProcess	the child process of TestTheLockHoldsAcrossProcessesAndDiesWithThem
+#
+# Covered elsewhere:
+./anonymize	TestContentTableIsUpToDate	needs the PS3.15 XML; the table is regenerated with scripts/gen/standard.sh
+./compress/jpeg2000	TestHTCodestreamsMatchOpenJPEG	third-party conformance data; the committed HTJ2K fixtures carry the same check
+./compress/jpegxl	TestReferenceColor	needs the libjxl tools; TestColorFixtures holds every case to committed libjxl output
+#
+# Nothing to test until a transfer syntax is carried undecoded again (every
+# syntax is decoded since 1.13.0):
+./dataset	TestUndecodedSyntaxIsRefusedByName	no transfer syntax is carried undecoded
+./dicomweb	TestUndecodedSyntaxIsNotAcceptable	no transfer syntax is carried undecoded
+#
+# Blocked upstream:
+./pmap	TestDcmqiReadsTheFloatMap	dcmqi 1.5.7 crashes on a parametric map highdicom writes; recorded for its maintainers
