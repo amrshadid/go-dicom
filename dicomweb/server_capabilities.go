@@ -82,6 +82,10 @@ var (
 	}
 	renderMedia    = []string{mediaJPEG, mediaPNG, `multipart/related; type="` + mediaJPEG + `"`, `multipart/related; type="` + mediaPNG + `"`}
 	thumbnailMedia = []string{mediaJPEG, mediaPNG}
+	// renderSetMedia is what a study or series is rendered in: its pictures
+	// in a multipart body, with a part of a document, a video or text in
+	// its own type among them when the request accepts it.
+	renderSetMedia = renderMedia[2:]
 	// frameTypes is every type a frame is sent in: uncompressed, or one of
 	// frameMedia's.
 	frameTypes = func() []string {
@@ -178,6 +182,7 @@ func (s *Server) routes() *route {
 	}}
 	series := &route{segment: "{SeriesInstance}", methods: []routeMethod{retrieve("RetrieveSeries")}, children: []*route{
 		metadata("RetrieveSeriesMetadata"),
+		{segment: "rendered", methods: []routeMethod{getMethod("RetrieveRenderedSeries", renderParams, renderSetMedia)}},
 		thumbnail("RetrieveSeriesThumbnail"),
 		bulkdata("RetrieveSeriesBulkData"),
 		{segment: "instances", methods: []routeMethod{searchMethod("SearchForStudySeriesInstances",
@@ -186,6 +191,7 @@ func (s *Server) routes() *route {
 	study := &route{segment: "{StudyInstance}", methods: []routeMethod{retrieve("RetrieveStudy"), storeMethod("StoreStudyInstances")},
 		children: []*route{
 			metadata("RetrieveStudyMetadata"),
+			{segment: "rendered", methods: []routeMethod{getMethod("RetrieveRenderedStudy", renderParams, renderSetMedia)}},
 			thumbnail("RetrieveStudyThumbnail"),
 			bulkdata("RetrieveStudyBulkData"),
 			{segment: "series", methods: []routeMethod{searchMethod("SearchForStudySeries", searchTarget{level: levelSeries, study: "x"})},
