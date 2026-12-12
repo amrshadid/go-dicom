@@ -1182,6 +1182,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`charset.EncodePersonName` writes what the file writer writes.** It
+  encoded each component group with one set of its own: Japanese in the
+  alphabetic group under `\ISO 2022 IR 87` came out `??^??` with no error,
+  the Korean (IR 149) and Chinese (IR 58) components lacked the escape
+  PS3.5 Annexes I and K repeat in each, and under `ISO 2022 IR 13\ISO 2022
+  IR 87` a run closed with `ESC ( B` rather than `ESC ( J`. It now encodes
+  the whole value as `EncodeString` does, which gives the standard's
+  examples byte for byte; `DataElement.SetPersonNameValue` with it.
 - **DICOM JSON numbers are range checked.** A number of US, SS, UL or SL
   outside the VR's range, or with a fraction, was converted without a word:
   US 70000 stored as 4464, SS 40000 as -25536, UL 5000000000 as 705032704;

@@ -880,8 +880,9 @@ terms name: `ISO_IR 13` writes JIS X 0201 only (kanji need `ISO 2022 IR 87`),
 `ISO 2022 IR 149` writes KS X 1001 only, and `ISO 2022 IR 58` writes GB2312 as
 EUC-CN. Under `ISO 2022 IR 13\ISO 2022 IR 87`, Kanji and full-width kana are
 written as JIS X 0208 inside an `ESC $ B` run, with no escape repeated to a set
-that is already active, closed by `ESC ( B` only when the value ends in a JIS
-run (PS3.5 H.3).
+that is already active, each run returned to JIS X 0201 Roman with `ESC ( J`
+before a `^`, a `=` and the end of the value (PS3.5 6.1.2.5.3, H.3.1).
+`charset.EncodePersonName` writes a Person Name through the same encoder.
 
 Over 30 encodings are supported: the single-byte ISO_IR sets, and ISO 2022
 escape sequences for Japanese, Chinese and Korean. Measured against pydicom's
