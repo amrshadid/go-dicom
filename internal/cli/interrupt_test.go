@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -35,18 +35,24 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestCtrlCDuringAWriteLeavesNoFile interrupts modify while it writes an
-// image of 512 MiB. Killed where it stood, as it was, it left part of the
-// file at the output path, which passes for a whole one. The write now
-// stops on the interrupt and the partial file is removed; the program then
-// ends by SIGINT as before, printing nothing.
+// TestCtrlCDuringAWriteLeavesNoFile interrupts modify while it writes.
+// Killed where it stood, a command left part of the file behind, which
+// passes for a whole one. The write now stops on the interrupt, nothing is
+// left at the output path and the temporary file is removed; the program
+// then ends by SIGINT as before, printing nothing.
+//
+// The output goes to a temporary file renamed into place at the end
+// (filewriter.WriteFile), so the interrupt is sent once that file holds
+// something. The test waited for the output path itself, which appears only
+// after the write, and so never ran; a write that finishes before the signal
+// lands is tried again, and the test fails if none of the tries is caught.
 func TestCtrlCDuringAWriteLeavesNoFile(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes 1 GB")
 	}
 	binary := buildCLI(t)
 	dir := t.TempDir()
-	in, out := filepath.Join(dir, "in.dcm"), filepath.Join(dir, "out.dcm")
+	in := filepath.Join(dir, "in.dcm")
 
 	ds := dataset.NewDataset()
 	for _, e := range []*dataelem.DataElement{
@@ -62,6 +68,20 @@ func TestCtrlCDuringAWriteLeavesNoFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for try := range 5 {
+		out := filepath.Join(dir, fmt.Sprintf("out%d.dcm", try))
+		if interruptWrite(t, binary, in, out) {
+			return
+		}
+	}
+	t.Fatal("every write finished before the interrupt reached it")
+}
+
+// interruptWrite runs modify from in to out, interrupts it once its
+// temporary file holds something and checks what it leaves. It reports
+// false when the write was done before the interrupt came.
+func interruptWrite(t *testing.T, binary, in, out string) bool {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(binary, "modify", "-new-uid", in, out)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -71,20 +91,25 @@ func TestCtrlCDuringAWriteLeavesNoFile(t *testing.T) {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
-	// Interrupted once the output exists and holds something, so the
-	// interrupt falls inside the write.
+	temporary := filepath.Join(filepath.Dir(out), "."+filepath.Base(out)+".*.tmp")
 	deadline := time.Now().Add(30 * time.Second)
-	for {
-		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
-			break
-		}
+	for writing := false; !writing; {
 		select {
 		case err := <-exited:
-			t.Fatalf("modify ended before its output appeared: %v\n%s", err, stderr.String())
+			if err == nil {
+				return false
+			}
+			t.Fatalf("modify failed: %v\n%s", err, stderr.String())
 		default:
 		}
+		if names, _ := filepath.Glob(temporary); len(names) == 1 {
+			if info, err := os.Stat(names[0]); err == nil && info.Size() > 0 {
+				writing = true
+			}
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("the output did not appear within 30s")
+			_ = cmd.Process.Kill()
+			t.Fatal("no temporary output appeared within 30s")
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -97,24 +122,23 @@ func TestCtrlCDuringAWriteLeavesNoFile(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatal("modify did not end within 10s of the interrupt")
 	}
+	if cmd.ProcessState.Success() {
+		_ = os.Remove(out)
+		return false
+	}
 
 	status, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
-	if cmd.ProcessState.Success() {
-		t.Skip("the write finished before the interrupt reached it")
-	}
 	if !status.Signaled() || status.Signal() != syscall.SIGINT {
 		t.Errorf("modify ended with %v, want ended by SIGINT", cmd.ProcessState)
 	}
-	if info, err := os.Stat(out); err == nil {
-		// The interrupt may come after the last byte, when the file is
-		// whole and staying is right.
-		if df, err := filereader.ReadFile(context.Background(), out, filereader.ReadOptions{SkipBulkData: true}); err == nil &&
-			!df.Truncated && len(df.DataElements) > 0 && df.DataElements[len(df.DataElements)-1].Length == 512<<20 {
-			t.Skip("the interrupt came after the write was done")
-		}
-		t.Errorf("a partial output was left: %d bytes", info.Size())
+	if _, err := os.Stat(out); err == nil {
+		t.Error("a file was left at the output path")
+	}
+	if names, _ := filepath.Glob(temporary); len(names) != 0 {
+		t.Errorf("the temporary output was left: %v", names)
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("printed %q, %q; want nothing", stdout.String(), stderr.String())
 	}
+	return true
 }
