@@ -185,7 +185,7 @@ func withRangeExtensions(tb testing.TB, b []byte, v rangeExtensions) []byte {
 				w.flag(true)  // poc_reset_info_present_flag
 				w.flag(false) // pps_infer_scaling_list_flag
 				w.ue(0)       // num_ref_loc_offsets
-				w.flag(false) // colour_mapping_enabled_flag
+				w.flag(false) // color_mapping_enabled_flag
 			}
 			u = w.nal()
 		}
