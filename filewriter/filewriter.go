@@ -159,7 +159,10 @@ type SequenceItem struct {
 
 // DCMFileWriter writes DICOM files.
 type DCMFileWriter struct {
-	writer       filebase.Writer
+	writer filebase.Writer
+	// depth is how many items the elements written are inside: 0 for the
+	// data set, 1 in an item of one of its sequences.
+	depth        int
 	position     int64
 	explicitVR   bool
 	littleEndian bool
@@ -1147,6 +1150,12 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 // sequence can state its length. implicitLE encodes them in Implicit VR
 // Little Endian, as the items of a UN sequence are.
 func (dfw *DCMFileWriter) encodeSequenceItems(items []*SequenceItem, forceExplicitVR, implicitLE bool) ([]byte, error) {
+	// The reader refuses a sequence nested past MaxSequenceDepth; written,
+	// it was a file go-dicom could not read back.
+	if dfw.depth >= fileparse.MaxSequenceDepth {
+		return nil, fmt.Errorf("sequences nested more than %d deep, which filereader refuses to read (MaxSequenceDepth)",
+			fileparse.MaxSequenceDepth)
+	}
 	var out []byte
 	littleEndian := dfw.littleEndian || implicitLE
 
@@ -1195,6 +1204,7 @@ func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitV
 	}
 	nested := dfw.nested(buf, explicitVR, littleEndian)
 	nested.item = true
+	nested.depth = dfw.depth + 1
 	if err := nested.writeElements(elements, forceExplicitVR); err != nil {
 		return nil, err
 	}

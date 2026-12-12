@@ -1204,6 +1204,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **The writer nests no deeper than the reader reads.** A data set with
+  sequences nested past `filereader.MaxSequenceDepth` (64) was written, and
+  go-dicom then refused to read the file. The writer refuses it, as the
+  reader does.
 - **DICOM JSON member names are case-sensitive.** PS3.18 F.2 names an
   attribute's members `vr`, `Value`, `InlineBinary` and `BulkDataURI`; Go's
   decoder matched them in any case, so `{"VR":"LO","value":["x"]}` was read

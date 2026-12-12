@@ -139,7 +139,8 @@ The options:
 | `Logger` | `config.Logger` | Where this read, and the data set built from it, log |
 
 Some limits are always on: sequences nest at most `filereader.MaxSequenceDepth`
-(64) deep, a deflated data set may inflate to at most
+(64) deep, which the writer keeps to as well, refusing a data set nested
+deeper, a deflated data set may inflate to at most
 `filereader.MaxInflatedDatasetSize` (256 MiB), and no element may declare more
 bytes than the stream holds. A deflated data set from a file, or any source
 that can seek, is inflated twice, first only counting: one past the limit
