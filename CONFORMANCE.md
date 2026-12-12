@@ -2529,10 +2529,12 @@ ST, LT, UT, UC, PN) goes to a `TextCleaner`: by default `ReplaceText`, which
 writes `CLEANED` and keeps nothing; `ScrubKnownIdentifiers` keeps the text and
 replaces with `*` each name word, identifier, full date and place that the
 same data set holds in an attribute the profile removes or replaces, matched
-as whole words without regard to case, dates in five common forms. It does
-not find a name misspelled, abbreviated to an initial, transliterated or in a
-script written without spaces, a two-digit year, or a person the data set does
-not name elsewhere; no natural-language detection is done. An AE becomes
+as whole words without regard to case, a possessive ('s) with its name, and
+a name in Han, Kana or Hangul, which are written without spaces, as its run
+of characters wherever it stands (a one-character family name too); dates in
+five common forms. It does not find a name misspelled, abbreviated to an
+initial, transliterated or written in another script than its attribute, a
+two-digit year, or a person the data set does not name elsewhere; no natural-language detection is done. An AE becomes
 `DEIDENTIFIED`, or a keyed pseudonym with a key; a UID is replaced; another
 value gets its dummy; a sequence is kept and its items de-identified.
 

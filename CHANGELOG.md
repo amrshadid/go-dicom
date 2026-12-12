@@ -1127,6 +1127,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`ScrubKnownIdentifiers` finds a possessive and a name written without
+  spaces.** "Smith's" was read as the word SMITHS and kept; a Chinese,
+  Japanese or Korean name runs into the text around it (山田太郎, 홍길동) and
+  was kept whole, and a one-character family name (홍, 王) was never
+  collected, so `-clean-text scrub` left 홍길동 in a Study Description while
+  emptying Patient's Name. A word ending in 's now matches its name, and a
+  name in Han, Kana or Hangul is matched as its run of characters.
 - **A GBK or GB18030 character ending in 0x5C is not split.** `Dataset.Values`
   and the validator split raw bytes at every backslash, so under GBK a name
   holding 誠 (D5 5C) was counted as two values, reported as a Value

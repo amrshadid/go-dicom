@@ -36,9 +36,10 @@ type TextCleaner interface {
 // whose decision removes or replaces them (X, Z, D, U or a pseudonym), and
 // from everything inside a sequence that is removed or emptied.
 type KnownIdentifiers struct {
-	// Names are the words of the family, given and middle name components of
-	// every Person Name (PN), in all three component groups, that have two
-	// or more letters. Prefixes and suffixes are not collected.
+	// Names are the family, given and middle name components of every Person
+	// Name (PN), in all three component groups. A word of fewer than two
+	// letters is not matched, except in a script written without spaces.
+	// Prefixes and suffixes are not collected.
 	Names []string
 	// IDs are the values of identifiers: the text attributes whose keyword
 	// names an ID, a number, an identifier or an issuer, such as Patient ID,
@@ -66,7 +67,12 @@ type KnownIdentifiers struct {
 //
 // The text is read as words: runs of letters, digits and combining marks,
 // with an apostrophe between two letters part of the word (O'BRIEN is the
-// word OBRIEN). Each name word, and each ID and place as its sequence of
+// word OBRIEN), and a word ending in a possessive 'S matched with or
+// without it (Smith's is SMITH). Each character of Han, Hiragana, Katakana
+// and Hangul is a word of its own, since those scripts put no space between
+// words, and a name in them is matched as its run of characters, a
+// one-character family name too: 山田太郎 with Patient's Name 山田^太郎
+// becomes "**". Each name word, and each ID and place as its sequence of
 // words, is matched case-insensitively against whole words of the text,
 // with any separators between them, and the words matched are replaced with
 // one "*". An ID or place with fewer than two letters and digits in all is
@@ -108,10 +114,21 @@ var defaultTextCleaner TextCleaner = ReplaceText("CLEANED")
 type scrubKnown struct{}
 
 // word is one word of a text: its byte span and its letters and digits,
-// upper case.
+// upper case. possessive is the word without a final 'S, when it ends in
+// one: SMITH for Smith's.
 type word struct {
 	start, end int
 	text       string
+	possessive string
+	// unspaced is a character of a script written without spaces between
+	// words (Han, Hiragana, Katakana, Hangul), which is a word of its own.
+	unspaced bool
+}
+
+// unspacedScript reports whether r is of a script written without spaces
+// between words, where a name runs into the text around it.
+func unspacedScript(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
 // words splits s into its words (see ScrubKnownIdentifiers).
@@ -128,15 +145,24 @@ func words(s string) []word {
 	}
 	offsets[len(runes)] = off
 	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
+	possessive := -1 // where a final 's began, in runes
 	flush := func(end int) {
 		if start >= 0 {
-			out = append(out, word{start: offsets[start], end: offsets[end], text: b.String()})
+			w := word{start: offsets[start], end: offsets[end], text: b.String()}
+			if possessive == end-2 {
+				w.possessive = strings.TrimSuffix(w.text, "S")
+			}
+			out = append(out, w)
 			b.Reset()
 			start = -1
 		}
+		possessive = -1
 	}
 	for i, r := range runes {
 		switch {
+		case unspacedScript(r):
+			flush(i)
+			out = append(out, word{start: offsets[i], end: offsets[i+1], text: string(r), unspaced: true})
 		case isWord(r):
 			if start < 0 {
 				start = i
@@ -144,7 +170,11 @@ func words(s string) []word {
 			b.WriteString(strings.ToUpper(string(r)))
 		case (r == '\'' || r == '’') && start >= 0 && i+1 < len(runes) &&
 			unicode.IsLetter(runes[i-1]) && unicode.IsLetter(runes[i+1]):
-			// Inside the word, and not part of what it spells.
+			// Inside the word, and not part of what it spells; before a
+			// final S, the mark of a possessive.
+			if (runes[i+1] == 's' || runes[i+1] == 'S') && (i+2 == len(runes) || !isWord(runes[i+2])) {
+				possessive = i
+			}
 		default:
 			flush(i)
 		}
@@ -182,12 +212,12 @@ func patternKey(w string) string {
 }
 
 // matchWord reports whether a word of the text is the pattern's word w.
-func (p *pattern) matchWord(text, w string) bool {
-	if text == w {
+func (p *pattern) matchWord(text word, w string) bool {
+	if text.text == w || p.kind == patternText && text.possessive != "" && text.possessive == w {
 		return true
 	}
 	// A day or month written without its leading zero.
-	return p.kind == patternDate && len(w) == 2 && w[0] == '0' && text == w[1:]
+	return p.kind == patternDate && len(w) == 2 && w[0] == '0' && text.text == w[1:]
 }
 
 // patterns builds the patterns of known, indexed by the key of their first
@@ -199,10 +229,23 @@ func patterns(known KnownIdentifiers) map[string][]*pattern {
 		index[k] = append(index[k], p)
 	}
 	for _, n := range known.Names {
-		for _, w := range words(n) {
-			if letters(w.text) >= 2 {
-				add(&pattern{kind: patternText, words: []string{w.text}})
+		ws := words(n)
+		for i := 0; i < len(ws); i++ {
+			if !ws[i].unspaced {
+				if letters(ws[i].text) >= 2 {
+					add(&pattern{kind: patternText, words: []string{ws[i].text}})
+				}
+				continue
 			}
+			// A name in a script written without spaces is matched as its
+			// run of characters, one character long too: a family name of
+			// one syllable or character (홍, 王) is common.
+			run := []string{ws[i].text}
+			for i+1 < len(ws) && ws[i+1].unspaced && ws[i+1].start == ws[i].end {
+				i++
+				run = append(run, ws[i].text)
+			}
+			add(&pattern{kind: patternText, words: run})
 		}
 	}
 	for _, list := range [][]string{known.IDs, known.Places} {
@@ -279,13 +322,17 @@ func (scrubKnown) CleanText(value string, known KnownIdentifiers) (string, error
 
 // longestMatch is the longest pattern whose words begin ws, or nil.
 func longestMatch(index map[string][]*pattern, ws []word) *pattern {
-	for _, p := range index[patternKey(ws[0].text)] {
+	candidates := index[patternKey(ws[0].text)]
+	if ws[0].possessive != "" {
+		candidates = append(candidates[:len(candidates):len(candidates)], index[patternKey(ws[0].possessive)]...)
+	}
+	for _, p := range candidates {
 		if len(p.words) > len(ws) {
 			continue
 		}
 		ok := true
 		for j, w := range p.words {
-			if !p.matchWord(ws[j].text, w) {
+			if !p.matchWord(ws[j], w) {
 				ok = false
 				break
 			}
@@ -489,7 +536,12 @@ func (a *Anonymizer) collectFrom(ds *dataset.Dataset, cs *charset.CharacterSet, 
 					// Family, given and middle; not the prefix or suffix.
 					for _, comp := range components[:min(len(components), 3)] {
 						for _, w := range words(comp) {
-							if letters(w.text) >= 2 {
+							switch {
+							case w.unspaced:
+								// The run it is part of is matched whole
+								// (patterns); one character is a name too.
+								c.names[strings.TrimSpace(comp)] = true
+							case letters(w.text) >= 2:
 								c.names[comp[w.start:w.end]] = true
 							}
 						}
