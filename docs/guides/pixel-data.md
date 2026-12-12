@@ -54,8 +54,8 @@ transform undone.
 | JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | `CompressJPEGXLInPlace(distance)` | above distance 0.5 |
 | Deflated Image Frame Compression | `1.2.840.10008.1.2.8.1` | yes | `CompressDeflatedImageFrameInPlace` | no |
 | MPEG-2 | `1.2.840.10008.1.2.4.100`, `.100.1`, `.101`, `.101.1` | yes, to RGB | no | yes |
-| MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
-| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | intra frames, to RGB; inter frames with a registered decoder | no | yes |
+| MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | yes, to RGB; every view of an MVC stream with `DecodeVideoLayers` | no | yes |
+| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | yes, to RGB; the layers of MV-HEVC and SHVC with `DecodeVideoLayers` | no | yes |
 
 The encoders are listed at run time by `dataset.PixelEncoders()`, and one is
 found by `dataset.PixelEncoderFor(uid)`. Each encoder accepts only some
@@ -345,22 +345,22 @@ reason matches either.
 
 ## What is refused
 
-- **Some video frames** are read, stored, de-identified and sent as they
-  are, but not decoded unless a decoder is registered with
-  `compress.RegisterVideoDecoder`. MPEG-2 video is decoded whole. H.264 video
-  is decoded whole when it is coded as frames (I, P and B pictures; High
-  profile and below, 8-bit 4:2:0 or monochrome); of a field or MBAFF coded
-  H.264 video only the intra pictures are decoded so far, and SP pictures are
-  not. Of HEVC video the intra pictures are decoded (pictures of I slices;
-  Main, Main 10 and Main Still Picture, 4:2:0 or monochrome, 8 to 10 bits).
-  Frames come out as RGB, as the data set says once decoded; a frame deeper
-  than 8 bits is two bytes a sample. A frame not decoded is refused with an
-  error that is `ErrUndecodedSyntax` and `video.ErrInterFrame`, a
-  `*video.InterFrameError` naming the nearest frames that decode; it is never
-  decoded wrongly. A stream whose headers show a coding the decoders do not
-  decode (4:2:2 or 10-bit H.264, 4:2:2 HEVC, say) is refused with
-  `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`. Redacting a video's
-  pixels is refused for every coding.
+- **A few video frames and streams** are read, stored, de-identified and
+  sent as they are, but not decoded. MPEG-2, H.264 (every profile up to High
+  4:4:4, and the Extended profile) and HEVC (version 1, the range and screen
+  content extensions) are decoded whole; frames come out as RGB, as the data
+  set says once decoded, or as luma for MONOCHROME2, and a frame deeper than
+  8 bits is two bytes a sample. A frame predicted from one the stream does
+  not hold (a stream that starts at a picture that is not a random access
+  point) is refused with an error that is `ErrUndecodedSyntax` and
+  `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
+  that decode, and the frames after it still read; it is never decoded
+  wrongly. A stream that uses one of the few codings the decoders do not
+  decode (an HEVC bit depth above 16, separate color planes in HEVC, a base
+  layer outside the stream, and the cases CONFORMANCE.md §8.6 lists) is
+  refused with `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`; a
+  decoder registered with `compress.RegisterVideoDecoder` takes the place of
+  this module's. Redacting a video's pixels is refused for every coding.
 - **Some JPEG XL images** are not decoded: an XYB image whose ICC profile
   has no table into it (lookup tables of the device to the PCS only, which
   no color management system converts into). A frame of floating point

@@ -96,12 +96,11 @@ func main() {
   stream is served as `video/mpeg`, as PS3.18 says.
 - Memory is bounded by the largest NAL unit, sample or table, not by the
   stream; every length a stream declares is checked against what remains.
-- This package decodes no picture. MPEG-2 frames and the intra frames of
-  H.264 and HEVC are decoded by `dataset.DecodeVideo` and
-  `dataset.VideoFrames` through `compress.VideoDecoderFor`; H.264 and HEVC
-  inter frames only through a decoder registered with
-  `compress.RegisterVideoDecoder`. An H.264 or HEVC frame that is not
-  decoded is told by `ErrInterFrame`, an
+- This package decodes no picture. MPEG-2, H.264 and HEVC frames are
+  decoded by `dataset.DecodeVideo` and `dataset.VideoFrames` through
+  `compress.VideoDecoderFor`, every view and layer of a multilayer stream
+  by `dataset.DecodeVideoLayers`. A frame predicted from one the stream does
+  not hold is not decoded, and is told by `ErrInterFrame`, an
   `*InterFrameError` naming the nearest frames that decode: the frames whose
   every picture is intra coded, so not the pair of an IDR field and a P
   field, which `Info.IntraFrames` lists since it decodes without other

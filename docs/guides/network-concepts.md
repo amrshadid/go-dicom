@@ -193,7 +193,7 @@ Messages are cut into PDUs (protocol data units). The settings are in
 | `NetworkTimeout` | 30 s | Opening the TCP connection. |
 | `ARTIMTimeout` | 30 s | Association setup and release: the SCP waiting for the A-ASSOCIATE-RQ, the SCU for the -AC or the A-RELEASE-RP. |
 | `DIMSETimeout` | 60 s | Each PDU after the association is up. An SCP aborts an association idle for longer. |
-| `WriteTimeout` | none | Each PDU written, against a peer that stops reading. |
+| `WriteTimeout` | 60 s on an SCP, none on an SCU | Each PDU written, against a peer that stops reading. `network.Unlimited` removes an SCP's. |
 | `MaxPDUSize` | 16384 | The Maximum Length this side advertises: the largest P-DATA-TF the peer may send it. |
 
 Zero keeps the default; a negative `ARTIMTimeout` or `DIMSETimeout` is no
