@@ -1077,6 +1077,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **The release binaries are built with Go 1.26.12.** govulncheck under Go
+  1.26.11 reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
+  `net/http`, reachable from the `dicomweb` client and the WebSocket dial,
+  all fixed in Go 1.26.12. The toolchain in `go.mod`, the scan and the
+  release build now name it. `go.mod` still says `go 1.25.0`: a program
+  using the module builds it with its own Go and should take that Go's
+  latest patch release.
 - Encapsulating Pixel Data no longer writes into the caller's memory:
   `compress.FragmentFrame`, `compress.EncapsulateFrames` and
   `compress.EncapsulateExtended` padded an odd-length frame by appending to
