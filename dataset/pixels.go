@@ -709,11 +709,16 @@ func extractStringValue(elem *dataelem.DataElement) (string, error) {
 	// strconv.Atoi, so every multi-frame image silently reported one frame —
 	// and for a compressed image that means the frames after the first are
 	// dropped without an error.
+	//
+	// Leading spaces go too: every caller reads a CS, IS, DS or UI value, in
+	// which they are not significant either (PS3.5 6.2). Kept, a Photometric
+	// Interpretation of " MONOCHROME1" was not recognized and the image was
+	// drawn uninverted.
 	switch v := value.(type) {
 	case string:
-		return strings.TrimRight(v, " \x00"), nil
+		return strings.Trim(v, " \x00"), nil
 	case []byte:
-		return strings.TrimRight(string(v), " \x00"), nil
+		return strings.Trim(string(v), " \x00"), nil
 	case uint32, uint16, uint8, int, int64:
 		return fmt.Sprintf("%v", v), nil
 	default:

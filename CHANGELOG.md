@@ -1091,6 +1091,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A Photometric Interpretation with a leading space is recognized.** The
+  pixel description trimmed only the end of CS and IS values, so an image
+  whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
+  black, though a leading space is not significant (PS3.5 6.2). Both ends
+  are trimmed now.
 - **JPEG Lossless with a point transform decodes to the right values.** A
   frame of `.57` coded with a point transform Pt above 0 decoded with every
   sample 2^Pt times too small, and no error: the decoder used Pt for the

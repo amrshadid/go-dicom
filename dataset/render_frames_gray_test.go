@@ -76,3 +76,20 @@ func TestApplyWindowingRefusesColor(t *testing.T) {
 		t.Fatal("ApplyWindowing drew a color image as gray levels")
 	}
 }
+
+// A leading space in Photometric Interpretation is not significant (PS3.5
+// 6.2): " MONOCHROME1" is drawn inverted, as "MONOCHROME1" is.
+func TestPhotometricWithALeadingSpaceIsRecognised(t *testing.T) {
+	window := &dataset.RenderOptions{Window: &dataset.Window{Center: 40, Width: 400}}
+	plain, err := rescaledCTRow("MONOCHROME1").RenderFrame(0, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spaced, err := rescaledCTRow(" MONOCHROME1").RenderFrame(0, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := plain.(*image.Gray).Pix, spaced.(*image.Gray).Pix; string(a) != string(b) {
+		t.Fatalf("\" MONOCHROME1\" draws %v, \"MONOCHROME1\" %v", b, a)
+	}
+}
