@@ -1,13 +1,13 @@
 package h264
 
 // This file holds only the pinned list, so that its hash keys the CI cache
-// of the zips: a change to the tests does not fetch 2.7 GB again. The
+// of the zips: a change to the tests does not fetch 2.8 GB again. The
 // professional profiles' streams are listed and cached apart
 // (conformance_pro_streams_test.go).
 
 // conformanceVar names a directory holding the H.264.1 (ISO/IEC 14496-4)
 // conformance bitstreams the JVT publishes, each file under the path below.
-// They are too large to commit (3.8 GB in all with the professional
+// They are too large to commit (3.9 GB in all with the professional
 // profiles', much of it decoder traces), so each file is pinned by its
 // SHA-256. The JVT has them at
 //
@@ -27,8 +27,8 @@ type conformanceStream struct {
 // conformanceStreams are the bitstreams of H.264.1 this package decodes:
 // all Baseline, Main, Extended and High profile 8-bit 4:2:0 ones (135 in
 // AVCv1, 42 in FRExt), slice groups and SP slices included, then the High
-// 4:2:2 ones of FRExt. The professional profiles' are
-// conformanceProStreams.
+// 4:2:2 ones of FRExt, and the base views of the MVC streams. The
+// professional profiles' are conformanceProStreams.
 var conformanceStreams = []conformanceStream{
 	{"AVCv1/AUD_MW_E.zip", "AUD_MW_E.264", "AUD_MW_E_rec.qcif", "ecaed4a05d02c8ffc0ec7dd02a640f87ba9d9f8c2dab3273ef1d6da3d7f8568e"},
 	{"AVCv1/BA1_FT_C.zip", "BA1_FT_C.264", "BA1_FT_C.yuv", "f21e1b0b7b820ac6f078bc5e9aa3284e068d2fdf1192e6c5c42509a070b8bb84"},
@@ -231,4 +231,28 @@ var conformanceStreams = []conformanceStream{
 	{"FRExt/Hi422FREXT17_SONY_A.zip", "Hi422FREXT17_SONY_A.264", "md5:f8db7da8040bb4d70a9443383215a9b8", "d35bc82a321dbc66d1d80c540f6ad12b5b1f7d5334f92e9c240d050fa555fd2b"},
 	{"FRExt/Hi422FREXT18_SONY_A.zip", "Hi422FREXT18_SONY_A.264", "md5:2d6d8e2651b15c2daa217aefc11bc3ea", "9c8c604384afea8ffc3a1b73c852a6f9558c3854ddb72bf8cbdf469aeb5a9368"},
 	{"FRExt/Hi422FREXT19_SONY_A.zip", "Hi422FREXT19_SONY_A.264", "md5:dd3bff803ddd05120e08b1034f390fcc", "92b16c31c1180a83ee9767991823ae156db0799729c25b58460729b8038ad3e2"},
+	// The base views of the MVC (Multiview and Stereo High) streams,
+	// plain bitstreams without the reference decoder's output: pinned by
+	// the MD5 of ffmpeg's output, which is the base view alone. Their
+	// other views have no decoder to be checked against here.
+	{"MVC/MVCDS-4.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "b131f20cf93055fc4880c0ad7774e5a38790cfcde79cf29ebdf969f3c1201660"},
+	{"MVC/MVCDS-5.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "b25b804d3bd16c7b020845e337dd30b303aa575c3b4226f0c53a9499f002f86f"},
+	{"MVC/MVCDS-6.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "5765aeb76ff03aa498c0dbc9f0f75867b0647ab7e889dc1b128d48497e7dfa43"},
+	{"MVC/MVCDS1.264", "", "md5:4e93953a232fa6f4cd8b72339ce8a2f4", "145b8c0f4b9c758bcaacdb214062cecc53bd8c652e276a15d61a99dce30d7d2a"},
+	{"MVC/MVCDS2.264", "", "md5:3d279d41cf52d70ca9af8ee7e950b504", "44c5f766165e6fe0eadff13b9b9c1c36d9d8482d007de23becabf44915d64235"},
+	{"MVC/MVCDS3.264", "", "md5:505cb8ad90da9a59e42d0a08569806e9", "a86a3393f0260a6179dd1ceeedac074941695d032810a2b6f989d548f49f3c92"},
+	{"MVC/MVCICT-1.264", "", "md5:cfb27cf69ad9147bff1b6b528552fdb4", "53f4e2d298793359b04d18c025b819f1a747488e795ac649c0b42d354308cd5c"},
+	{"MVC/MVCICT-2.264", "", "md5:140bb029c34692b67d15d4c5c957df7b", "e7bbff59b2e0ca40a02920a32f92dd94021d0669fa9c56a8e908f64e6d001d75"},
+	{"MVC/MVCNV-2.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "9ec767b457c3a5da6be6691848e072869cfc6bcaef654f2b4eaa8c584b436e65"},
+	{"MVC/MVCNV-3.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "fe0dce3898df8231b2ebda3324c1e19e6df79b037731488f96410651b8fea87e"},
+	{"MVC/MVCNV1.264", "", "md5:3d279d41cf52d70ca9af8ee7e950b504", "91589955e0b4f7b3ac254ee62ea0262e2c791b1c376162593f7c0c782df4e1cc"},
+	{"MVC/MVCNV4.264", "", "md5:505cb8ad90da9a59e42d0a08569806e9", "f843d1cff418d97f7d8196c3d1b68ed7fc3942559100a87baa1812fbdb941413"},
+	{"MVC/MVCRP_1.264", "", "md5:1312ce1b578bdd66dbfaed67d3b13678", "5f084172d8c4f58134d9e0f082a58bdd52a81ad95b1d013811a2d585ddca1fc0"},
+	{"MVC/MVCRP_2.264", "", "md5:b89fdf72007d76e4611237ca113a9e47", "60927c1e201a487af797ebd71914c4fbe69f159e8f38e6db0002ed13ea765d9d"},
+	{"MVC/MVCRP_3.264", "", "md5:b89fdf72007d76e4611237ca113a9e47", "2ba384cdea1d37dab2d854e53377445c0e502e2c87af427261c65c5ec6211d33"},
+	{"MVC/MVCRP_4.264", "", "md5:198afdb2a23f707b36be0c3e6e1dde96", "1992da5f749a79c94f5d1a1c4d98b512334058d5dbd90d749ea11e6e44b9eb53"},
+	{"MVC/MVCRP_5.264", "", "md5:198afdb2a23f707b36be0c3e6e1dde96", "1992da5f749a79c94f5d1a1c4d98b512334058d5dbd90d749ea11e6e44b9eb53"},
+	{"MVC/MVCRP_6.264", "", "md5:b89fdf72007d76e4611237ca113a9e47", "2ba384cdea1d37dab2d854e53377445c0e502e2c87af427261c65c5ec6211d33"},
+	{"MVC/MVCSPS-1.264", "", "md5:3db35ab5bd1b052b456f2e7ea7f3fb74", "ef76663ef781ae5b57a8636de7af11e372f7d92784d1d16b9ceffca2303b3840"},
+	{"MVC/MVCSPS-2.264", "", "md5:3db35ab5bd1b052b456f2e7ea7f3fb74", "ebd860decd017e3b14e84c4502e5718ba164be3a20f321616c4d8ce8781c2a53"},
 }

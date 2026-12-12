@@ -145,7 +145,7 @@ func pinOf(yuv string) (sum string, pinned, regression bool) {
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
-// pinned zip, or the bitstream alone from a pinned .bits file.
+// pinned zip, or the bitstream alone from a pinned plain file.
 func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []byte) {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -155,8 +155,8 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != sum {
 		t.Fatalf("not the pinned file")
 	}
-	if strings.HasSuffix(path, ".bits") {
-		return data, nil
+	if !strings.HasSuffix(path, ".zip") {
+		return data, nil // a plain bitstream: .bits, or .264 for MVC
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
