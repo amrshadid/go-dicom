@@ -323,7 +323,8 @@ func TestBlendRegistration(t *testing.T) {
 
 // TestBlendHostileSeriesRefusedUnread: a superimposed image whose header
 // says 65535 by 65535 pixels and two billion frames is refused on its
-// header: no instance is read and next to nothing is allocated. A limit
+// header: no instance is read and next to nothing is allocated, and so is
+// one of two frames that size. A limit
 // of a caller's own holds too.
 func TestBlendHostileSeriesRefusedUnread(t *testing.T) {
 	under := values(t, "1.2.3.10", "1.2.3.99", 2, 2, 0, 100, 200, 255)
@@ -341,8 +342,29 @@ func TestBlendHostileSeriesRefusedUnread(t *testing.T) {
 	runtime.ReadMemStats(&before)
 	_, err := pstate.RenderBlend(state, under[0], 1, src, pstate.RenderOptions{WholeImage: true})
 	runtime.ReadMemStats(&after)
+	// Two billion frames with no functional groups are refused by volume:
+	// nothing places them.
+	if err == nil {
+		t.Fatal("a hostile header was drawn")
+	}
+	if src.instances != 0 {
+		t.Errorf("the hostile series was read: %d instances", src.instances)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 32<<20 {
+		t.Errorf("refusing it allocated %d bytes", grew)
+	}
+
+	// Two frames placed by a Grid Frame Offset Vector, of 65535 by 65535
+	// pixels each, are refused on their voxels, also unread.
+	testseries.Set(t, hostile, tag.New(0x0028, 0x0008), dataelem.IS, "2")
+	testseries.Set(t, hostile, tag.New(0x3004, 0x000C), dataelem.DS, `0\1`)
+	src = source(under, []*dataset.Dataset{hostile})
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err = pstate.RenderBlend(state, under[0], 1, src, pstate.RenderOptions{WholeImage: true})
+	runtime.ReadMemStats(&after)
 	if err == nil || !strings.Contains(err.Error(), "voxels") {
-		t.Fatalf("a hostile header: %v", err)
+		t.Fatalf("65535 by 65535 by 2: %v", err)
 	}
 	if src.instances != 0 {
 		t.Errorf("the hostile series was read: %d instances", src.instances)

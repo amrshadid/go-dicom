@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`Dataset.Item`, `Dataset.Rescale`.** `Item` reads one item of a
+  sequence without building the list of them, so a loop over the frames of
+  an Enhanced image reads each frame's functional groups once
+  (`FirstItem`, `volume.PlaneOf` and the renderer use it). `Rescale` is a
+  frame's Rescale Slope and Intercept as rendering applies them, from its
+  functional groups or the data set.
 - **An access policy for every SCP** (`SCPConfig.Access`, `network.AccessPolicy`).
   Rules grant services (verification, storage, find, move, get, worklist,
   commitment, mpps, ian, the UPS classes, or single SOP classes, all taken

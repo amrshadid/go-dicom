@@ -96,7 +96,14 @@ func Read(ds *dataset.Dataset) (*Map, error) {
 	perFrame := ds.Items(tagPerFrameGroups)
 	shared := ds.FirstItem(tagSharedGroups)
 	if len(perFrame) != 0 && len(perFrame) != frames {
-		issue("Number of Frames is %d and the Per-Frame Functional Groups Sequence has %d items", frames, len(perFrame))
+		issue("Number of Frames is %d and the Per-Frame Functional Groups Sequence has %d items; %d frames are read",
+			frames, len(perFrame), len(perFrame))
+		// PS3.3 C.7.6.16 has an item for every frame; a header's count
+		// alone allocates nothing.
+		frames = len(perFrame)
+	} else if len(perFrame) == 0 && frames > 1 {
+		issue("Number of Frames is %d and there is no Per-Frame Functional Groups Sequence; the first frame is read", frames)
+		frames = 1
 	}
 	for i := 0; i < frames; i++ {
 		f := Frame{Index: i}

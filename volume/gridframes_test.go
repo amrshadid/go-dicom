@@ -58,3 +58,24 @@ func TestClassicMultiFrameWithoutPlacesIsRefused(t *testing.T) {
 		t.Errorf("z coordinates on a coronal image: %v, want KindMissingGeometry", err)
 	}
 }
+
+// PlaneOf reads the one frame asked for: its cost does not grow with the
+// frames of the image, so a caller reading every frame reads each once.
+// Before 1.13 it read every frame each time, and 2000 frames took 6 s.
+func TestPlaneOfReadsOneFrame(t *testing.T) {
+	allocs := func(frames int) float64 {
+		zs := make([]float64, frames)
+		for i := range zs {
+			zs[i] = float64(i)
+		}
+		ds := enhanced(t, zs, true, true)
+		return testing.AllocsPerRun(20, func() {
+			if _, err := volume.PlaneOf(ds, frames-1); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if few, many := allocs(10), allocs(1000); many > few+1 {
+		t.Errorf("PlaneOf allocates %v times on 10 frames and %v on 1000", few, many)
+	}
+}

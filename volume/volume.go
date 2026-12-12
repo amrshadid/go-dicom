@@ -236,6 +236,23 @@ func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
 	if ds == nil {
 		return Plane{}, refuse(KindMissingGeometry, 0, "the data set is nil")
 	}
+	// Only the frame asked for is read, so that a caller going through the
+	// frames one by one reads each once.
+	if _, enhanced := ds.Get(tag.New(0x5200, 0x9230)); enhanced {
+		item := ds.Item(tag.New(0x5200, 0x9230), frame)
+		if item == nil {
+			return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist in the Per-Frame Functional Groups Sequence", frame)
+		}
+		rows, columns, err := sizeOf(ds, 0)
+		if err != nil {
+			return Plane{}, err
+		}
+		s, err := frameSlice(ds, item, ds.FirstItem(tag.New(0x5200, 0x9229)), frame, rows, columns, 0)
+		if err != nil {
+			return Plane{}, err
+		}
+		return s.plane(), nil
+	}
 	slices, err := slicesOf(ds, 0)
 	if err != nil {
 		return Plane{}, err
@@ -463,14 +480,13 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 
 // slicesOf reads the geometry of the images of one data set.
 func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
-	rows, okRows := ds.Uint(tag.New(0x0028, 0x0010))
-	columns, okColumns := ds.Uint(tag.New(0x0028, 0x0011))
-	if !okRows || !okColumns || rows == 0 || columns == 0 {
-		return nil, refuse(KindMissingGeometry, source, "Rows (0028,0010) or Columns (0028,0011) is missing")
+	rows, columns, err := sizeOf(ds, source)
+	if err != nil {
+		return nil, err
 	}
 	perFrame := ds.Items(tag.New(0x5200, 0x9230))
 	if perFrame == nil {
-		s := slice{source: source, rows: int(rows), columns: int(columns)}
+		s := slice{source: source, rows: rows, columns: columns}
 		if err := fillGeometry(&s, ds, ds, ds, source); err != nil {
 			return nil, err
 		}
@@ -485,30 +501,50 @@ func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
 	shared := ds.FirstItem(tag.New(0x5200, 0x9229))
 	out := make([]slice, 0, len(perFrame))
 	for i, item := range perFrame {
-		s := slice{source: source, frame: i, rows: int(rows), columns: int(columns)}
-		position := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9113))
-		orientation := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9116))
-		measures := dataset.FrameGroup(item, shared, tag.New(0x0028, 0x9110))
-		if position == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Plane Position (Patient) in its own or the shared functional groups", i)
-		}
-		if orientation == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Plane Orientation (Patient)", i)
-		}
-		if measures == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Pixel Measures", i)
-		}
-		if err := fillGeometry(&s, position, orientation, measures, source); err != nil {
+		s, err := frameSlice(ds, item, shared, i, rows, columns, source)
+		if err != nil {
 			return nil, err
-		}
-		if details := dataset.FrameGroup(item, shared, tag.New(0x0018, 0x9301)); details != nil {
-			s.tilt, _ = numbersOf(details, tag.New(0x0018, 0x1120))
-		} else if top, ok := numbersOf(ds, tag.New(0x0018, 0x1120)); ok {
-			s.tilt = top
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// sizeOf reads Rows and Columns.
+func sizeOf(ds *dataset.Dataset, source int) (rows, columns int, err error) {
+	r, okRows := ds.Uint(tag.New(0x0028, 0x0010))
+	c, okColumns := ds.Uint(tag.New(0x0028, 0x0011))
+	if !okRows || !okColumns || r == 0 || c == 0 {
+		return 0, 0, refuse(KindMissingGeometry, source, "Rows (0028,0010) or Columns (0028,0011) is missing")
+	}
+	return int(r), int(c), nil
+}
+
+// frameSlice reads the geometry of frame i of an Enhanced or Legacy
+// Converted image from its functional group item and the shared one.
+func frameSlice(ds, item, shared *dataset.Dataset, i, rows, columns, source int) (slice, error) {
+	s := slice{source: source, frame: i, rows: rows, columns: columns}
+	position := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9113))
+	orientation := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9116))
+	measures := dataset.FrameGroup(item, shared, tag.New(0x0028, 0x9110))
+	if position == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Plane Position (Patient) in its own or the shared functional groups", i)
+	}
+	if orientation == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Plane Orientation (Patient)", i)
+	}
+	if measures == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Pixel Measures", i)
+	}
+	if err := fillGeometry(&s, position, orientation, measures, source); err != nil {
+		return s, err
+	}
+	if details := dataset.FrameGroup(item, shared, tag.New(0x0018, 0x9301)); details != nil {
+		s.tilt, _ = numbersOf(details, tag.New(0x0018, 0x1120))
+	} else if top, ok := numbersOf(ds, tag.New(0x0018, 0x1120)); ok {
+		s.tilt = top
+	}
+	return s, nil
 }
 
 // gridFrames places the frames of a multi-frame image that has no functional

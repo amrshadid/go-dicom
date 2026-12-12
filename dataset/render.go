@@ -15,7 +15,6 @@ import (
 	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/internal/pixelsize"
 	"github.com/amrshadid/go-dicom/internal/render"
-	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -1346,22 +1345,7 @@ func frameHolder(ds *Dataset, f int, group tag.Tag, attrs ...tag.Tag) *Dataset {
 }
 
 // nthItem returns item n of a sequence, or nil.
-func nthItem(ds *Dataset, t tag.Tag, n int) *Dataset {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return nil
-	}
-	seq, ok := elem.GetValue().(*sequence.Sequence)
-	if !ok || n >= seq.Length() {
-		return nil
-	}
-	item, err := seq.Get(n)
-	if err != nil {
-		return nil
-	}
-	inner, _ := item.(*Dataset)
-	return inner
-}
+func nthItem(ds *Dataset, t tag.Tag, n int) *Dataset { return ds.Item(t, n) }
 
 // firstNumber reads the first value of a decimal string attribute.
 func firstNumber(ds *Dataset, t tag.Tag) (float64, bool) {

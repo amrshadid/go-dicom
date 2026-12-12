@@ -84,7 +84,7 @@ func (ds *Dataset) Items(t tag.Tag) []*Dataset {
 	if !ok {
 		return nil
 	}
-	out := []*Dataset{}
+	out := make([]*Dataset, 0, seq.Length())
 	for i := 0; i < seq.Length(); i++ {
 		item, err := seq.Get(i)
 		if err != nil {
@@ -100,12 +100,27 @@ func (ds *Dataset) Items(t tag.Tag) []*Dataset {
 }
 
 // FirstItem is the first item of the sequence at t, nil when there is none.
-func (ds *Dataset) FirstItem(t tag.Tag) *Dataset {
-	items := ds.Items(t)
-	if len(items) == 0 {
+func (ds *Dataset) FirstItem(t tag.Tag) *Dataset { return ds.Item(t, 0) }
+
+// Item is item n, counted from 0, of the sequence at t, nil when the data set
+// has no such sequence or the sequence has no item n. It reads that item
+// alone, so a loop over a frame's functional groups costs the same at any
+// number of frames.
+func (ds *Dataset) Item(t tag.Tag, n int) *Dataset {
+	elem, ok := ds.Get(t)
+	if !ok {
 		return nil
 	}
-	return items[0]
+	seq, ok := elem.GetValue().(*sequence.Sequence)
+	if !ok || n < 0 || n >= seq.Length() {
+		return nil
+	}
+	item, err := seq.Get(n)
+	if err != nil {
+		return nil
+	}
+	inner, _ := item.(*Dataset)
+	return inner
 }
 
 // FrameGroup is the first item of the functional group sequence at t for a

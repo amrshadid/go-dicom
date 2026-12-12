@@ -225,6 +225,10 @@ func (s *Segmentation) readReferences(ds *dataset.Dataset) {
 	}
 }
 
+// maxFramesWithoutItems bounds the frames a segmentation is read with that
+// have no item of their own in the Per-Frame Functional Groups Sequence.
+const maxFramesWithoutItems = 1 << 16
+
 // readFrames reads the functional groups of every frame.
 func (s *Segmentation) readFrames(ds *dataset.Dataset) {
 	perFrame := ds.Items(tagPerFrameGroups)
@@ -239,11 +243,20 @@ func (s *Segmentation) readFrames(ds *dataset.Dataset) {
 		s.find(0, "Number of Frames is missing; %d frames are taken from the Per-Frame Functional Groups Sequence", max(n, 1))
 		n = max(n, 1)
 	}
-	// A Number of Frames the Pixel Data cannot hold is not believed: the
-	// frames are the ones the data has, and the rest is a finding.
-	if limit, known := s.framesHeld(ds); known && n > limit && n > len(perFrame) {
-		s.find(0, "Number of Frames is %d and the Pixel Data holds at most %d; %d are read", n, limit, max(limit, len(perFrame)))
-		n = max(limit, len(perFrame))
+	// Frames beyond the Per-Frame Functional Groups Sequence's items are read
+	// only as far as the Pixel Data holds them, and no further than
+	// maxFramesWithoutItems: a header's Number of Frames alone allocates
+	// nothing. PS3.3 C.7.6.16 has an item for every frame.
+	if n > len(perFrame) {
+		limit, known := s.framesHeld(ds)
+		if !known {
+			limit = max(len(perFrame), 1)
+		}
+		limit = min(limit, len(perFrame)+maxFramesWithoutItems)
+		if n > limit {
+			s.find(0, "Number of Frames is %d and the Pixel Data and the Per-Frame Functional Groups Sequence describe at most %d; %d are read", n, limit, max(limit, len(perFrame)))
+			n = max(limit, len(perFrame))
+		}
 	}
 	for i := 0; i < n; i++ {
 		var item *dataset.Dataset
