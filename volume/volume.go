@@ -282,7 +282,10 @@ type slice struct {
 
 // Assemble puts the series in stack order and checks that it is a regular
 // stack. The data sets need not hold Pixel Data. An Enhanced or Legacy
-// Converted multi-frame image contributes a slice for each of its frames.
+// Converted multi-frame image contributes a slice for each of its frames, and
+// so does a multi-frame image with no functional groups that has a Grid
+// Frame Offset Vector, as an RT Dose has; any other multi-frame image with no
+// functional groups is refused, as its one position cannot place its frames.
 func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 	spacingTolerance := options.SpacingTolerance
 	if spacingTolerance <= 0 {
@@ -472,7 +475,11 @@ func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
 			return nil, err
 		}
 		s.tilt, _ = numbersOf(ds, tag.New(0x0018, 0x1120))
-		return []slice{s}, nil
+		frames, _ := numbersOf(ds, tag.New(0x0028, 0x0008))
+		if frames <= 1 {
+			return []slice{s}, nil
+		}
+		return gridFrames(ds, s, int(frames), source)
 	}
 
 	shared := ds.FirstItem(tag.New(0x5200, 0x9229))
@@ -500,6 +507,48 @@ func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
 			s.tilt = top
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// gridFrames places the frames of a multi-frame image that has no functional
+// groups, whose one Image Position (Patient) is that of its first frame. Only
+// Grid Frame Offset Vector (3004,000C) places the others, as an RT Dose has it
+// (PS3.3 C.8.8.3.2): distances along the normal from the first frame when its
+// first value is 0, else the z coordinates of the frames, which that section
+// allows only for an axial image. Any other such image is refused: one
+// position for many frames would make them one slice.
+func gridFrames(ds *dataset.Dataset, first slice, frames, source int) ([]slice, error) {
+	offsets := listOf(ds, tag.New(0x3004, 0x000C))
+	if len(offsets) == 0 {
+		return nil, refuse(KindMissingGeometry, source,
+			"the image has %d frames and no functional groups or Grid Frame Offset Vector (3004,000C) to place them; "+
+				"its one Image Position (Patient) is that of the first frame", frames)
+	}
+	if len(offsets) != frames {
+		return nil, refuse(KindMissingGeometry, source,
+			"Grid Frame Offset Vector (3004,000C) has %d values for %d frames", len(offsets), frames)
+	}
+	o := first.orientation
+	normal := cross([3]float64{o[0], o[1], o[2]}, [3]float64{o[3], o[4], o[5]})
+	relative := offsets[0] == 0
+	if !relative && !near(o[:], []float64{1, 0, 0, 0, 1, 0}, 1e-4) {
+		return nil, refuse(KindMissingGeometry, source,
+			"Grid Frame Offset Vector (3004,000C) gives z coordinates, which PS3.3 C.8.8.3.2 allows only for "+
+				"Image Orientation (Patient) 1\\0\\0\\0\\1\\0")
+	}
+	out := make([]slice, frames)
+	for k, d := range offsets {
+		s := first
+		s.frame = k
+		if relative {
+			for c := range 3 {
+				s.position[c] = first.position[c] + d*normal[c]
+			}
+		} else {
+			s.position[2] = d
+		}
+		out[k] = s
 	}
 	return out, nil
 }

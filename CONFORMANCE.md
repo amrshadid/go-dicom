@@ -2602,9 +2602,13 @@ meaning. What each claims, and what it does not:
   along the normal of the images, at equal or at unequal distances, a slice
   missing included. `Volume.Regular` says whether the distances are equal;
   `Volume.Intervals` gives them, `Grid.SliceAt` the slice at a position, and
-  `Resample` reads between the real positions. A series with slices off that
-  line (a gantry tilt, KindTilt), mixed orientations, or shapes is refused with
-  the reason; per-slice work needs no volume. `rtstruct export` and `seg export`
+  `Resample` reads between the real positions. A gantry-tilted series, whose
+  slices lie on one line that is not the normal, is a sheared volume
+  (`Volume.Sheared`, `Volume.Tilt`). A series with a slice off the line the
+  others lie on (KindTilt), mixed orientations, or shapes is refused with the
+  reason; per-slice work needs no volume. A multi-frame image with no
+  functional groups is placed by its Grid Frame Offset Vector, as an RT Dose
+  is (PS3.3 C.8.8.3.2), and refused without one. `rtstruct export` and `seg export`
   write NIfTI only for a regular volume, or with `-resample <mm>`.
 - **Segmentation (`seg`).** BINARY, FRACTIONAL and LABELMAP objects, every plane
   naming the source image it lies on or the position where it lies. Read: all

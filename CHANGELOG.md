@@ -1111,6 +1111,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
   black, though a leading space is not significant (PS3.5 6.2). Both ends
   are trimmed now.
+- **`volume.Assemble` places the frames of an RT Dose.** A multi-frame
+  image with no functional groups gives one Image Position (Patient) for
+  all its frames, and was assembled without error as one slice. Its frames
+  are now placed by Grid Frame Offset Vector (PS3.3 C.8.8.3.2), and such an
+  image without one is refused with KindMissingGeometry.
 - **A JPEG-LS frame with a mapping table decodes to the table's values.**
   The decoder skipped LSE segments of types 2 and 3 (T.87 C.2.4.1.2) and the
   scan's table selector, so such a frame decoded to its indices. Tables of one-
