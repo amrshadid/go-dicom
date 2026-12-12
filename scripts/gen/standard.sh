@@ -43,6 +43,8 @@ esac
 pydicom=v3.0.2
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib/sh/download.sh
+. "$repo/scripts/lib/sh/download.sh"
 sums=$repo/scripts/gen/standard.sha256
 cache=${STANDARD_CACHE:-${TMPDIR:-/tmp}/go-dicom-standard}
 mkdir -p "$cache/$edition"
@@ -62,7 +64,7 @@ fetch() {
 	want=$(awk -v n="$name" '$2 == n { print $1 }' "$sums")
 	if [ -z "$want" ] || [ ! -f "$file" ] || [ "$(sha256 "$file")" != "$want" ]; then
 		echo "downloading $url" >&2
-		curl -fsSL --retry 3 -o "$file.part" "$url"
+		download "$url" "$file.part"
 		mv "$file.part" "$file"
 	fi
 	got=$(sha256 "$file")

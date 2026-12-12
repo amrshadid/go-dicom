@@ -20,6 +20,8 @@
 #
 # Needs: curl, unzip, and sha256sum or shasum.
 set -euo pipefail
+# shellcheck source=scripts/lib/sh/download.sh
+. "$(cd "$(dirname "$0")/../.." && pwd)/scripts/lib/sh/download.sh"
 
 VERSION=9.1
 BASE="https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_$VERSION"
@@ -50,7 +52,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for pair in "ffmpeg $FFMPEG_SHA" "ffprobe $FFPROBE_SHA"; do
   read -r name want <<<"$pair"
-  curl -fsSL --retry 3 -o "$work/$name.zip" "$BASE/$name.zip"
+  download "$BASE/$name.zip" "$work/$name.zip"
   got=$(sum "$work/$name.zip")
   if [ "$got" != "$want" ]; then
     echo "checksum mismatch for $BASE/$name.zip: got $got, want $want" >&2

@@ -23,6 +23,8 @@ set -euo pipefail
 
 BASE="https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance"
 here=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib/sh/download.sh
+. "$here/scripts/lib/sh/download.sh"
 manifests=("$here/internal/h264/conformance_streams_test.go" "$here/internal/h264/conformance_pro_streams_test.go")
 
 dir=${1:-./.tools/h264-conformance}
@@ -48,7 +50,7 @@ while read -r path want; do
     continue
   fi
   mkdir -p "$(dirname "$out")"
-  curl -fsSL --retry 3 -o "$out.part" "$BASE/$path"
+  download "$BASE/$path" "$out.part"
   got=$(sum "$out.part")
   if [ "$got" != "$want" ]; then
     rm -f "$out.part"

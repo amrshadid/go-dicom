@@ -17,6 +17,8 @@ set -euo pipefail
 
 BASE="https://standards.iso.org/ittf/PubliclyAvailableStandards/ISO_IEC_13818-4_2004_Conformance_Testing/Video/bitstreams"
 here=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib/sh/download.sh
+. "$here/scripts/lib/sh/download.sh"
 manifest="$here/internal/mpeg2/conformance_test.go"
 
 dir=${1:-./.tools/mpeg2-conformance}
@@ -42,7 +44,9 @@ while read -r path source want; do
     continue
   fi
   mkdir -p "$(dirname "$out")"
-  curl -fsSL --retry 3 "$BASE/$source" | gzip -dc >"$out.part"
+  download "$BASE/$source" "$out.gz.part"
+  gzip -dc "$out.gz.part" >"$out.part"
+  rm -f "$out.gz.part"
   got=$(sum "$out.part")
   if [ "$got" != "$want" ]; then
     rm -f "$out.part"
