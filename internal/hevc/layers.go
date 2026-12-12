@@ -580,6 +580,21 @@ func (d *decoder) resampled(i int, f *frameBuf, r *resampling, sps *video.HEVCSP
 // depth is resampled (H.8.1.4), after the color mapping of color gamut
 // scalability when the PPS has it for the layer (H.8.1.4.3); a reference
 // layer of another chroma format is refused.
+//
+// The two refusals stand because no reference decoder decodes them, so
+// nothing could check a decoding of them. The H.265.1 conformance
+// streams have neither. SHM-12.4 cannot make one or decode one:
+//   - Its encoder takes one chroma format for every layer
+//     (TAppEncCfg.cpp, the layer loop of parseCfg).
+//   - Its decoder resamples only for a change of size, offsets, phase,
+//     bit depth or color mapping, never for a change of chroma format
+//     (TDecTop::xSetRequireResamplingFlag).
+//   - It scales chroma positions by the luma scale factors
+//     (TComUpsampleFilter::upsampleBasePic).
+//   - Its color mapping walks the chroma planes on a 4:2:0 grid for any
+//     format (TCom3DAsymLUT::colorMapping). It accepts color gamut
+//     scalability in 4:4:4, but writes only the top-left quarter of the
+//     chroma.
 func (d *decoder) interLayerRefs(h *video.HEVCSlice) error {
 	d.rps.il0, d.rps.il1 = d.rps.il0[:0], d.rps.il1[:0]
 	if len(h.RefLayers) == 0 {
