@@ -179,7 +179,11 @@ func (s *sliceDecoder) spatialDirect(addr int, m *mbInfo, mask uint8) {
 			}
 		}
 	}
-	l1Short := len(s.sp.lists[1]) > 0 && !s.sp.lists[1][0].long
+	// colZeroFlag needs RefPicList1[0] marked "used for short-term
+	// reference" (8.4.1.2.2). An inter-view reference is marked in its own
+	// view, not in the current one, so it never is: JMVC 8.5 decodes so,
+	// and MVCNV-2 checks it.
+	l1Short := len(s.sp.lists[1]) > 0 && !s.sp.lists[1][0].long && !s.sp.lists[1][0].view
 	for b8 := 0; b8 < 4; b8++ {
 		if mask>>b8&1 == 0 {
 			continue

@@ -48,10 +48,12 @@ type VideoStream struct {
 // ErrVideoNotDecoded is wrapped by the refusal of a video whose stream uses
 // coding this module's video decoders do not decode: for H.264 a
 // profile_idc it does not know, read from the headers before any frame,
-// or data partitioning, SI slices or SP slices for switching, found at
-// the first slice that uses them, and, of the views DecodeVideoLayers
-// decodes, every view of an MVC stream but its base view, each of whose
-// pictures comes with Err wrapping it; for H.265 a bit depth above 16,
+// and, found at the first slice that uses them, an intra macroblock that
+// borders an SI macroblock in an SI slice with constrained intra
+// prediction, and, in a view of an MVC stream other than its base view, a
+// B slice that predicts from another view with temporal direct prediction
+// or implicit weights, cases no reference decoder output checks; for
+// H.265 a bit depth above 16,
 // separate color planes, or a base layer outside the stream
 // (vps_base_layer_internal_flag 0), and for the layers above the base
 // that DecodeVideoLayers decodes, prediction from a layer of another

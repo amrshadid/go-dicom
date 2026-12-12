@@ -69,6 +69,9 @@ type refEntry struct {
 	long   bool
 	poc    int64 // PicOrderCnt of the frame or field
 	exact  bool
+	// view is set for an inter-view reference: a picture of another view
+	// of the same access unit (H.8.2.1).
+	view bool
 }
 
 // entry is the list entry of the frame pic.
@@ -379,6 +382,12 @@ func cmpInt64(a, b int64) int {
 func (d *decoder) buildLists(h *video.AVCSlice, curPOC int64) ([2][]refEntry, error) {
 	var lists [2][]refEntry
 	init0, init1 := d.initLists(h, curPOC)
+	if d.view.nonBase() {
+		init0 = d.interView(h, 0, init0)
+		if h.SliceType == sliceB {
+			init1 = d.interView(h, 1, init1)
+		}
+	}
 	for x, init := range [2][]refEntry{init0, init1} {
 		n := h.NumRefIdxActive[x]
 		if n == 0 {
@@ -386,7 +395,7 @@ func (d *decoder) buildLists(h *video.AVCSlice, curPOC int64) ([2][]refEntry, er
 		}
 		l := make([]refEntry, n+1)
 		copy(l, init[:min(len(init), n)])
-		if err := d.modifyList(h, l, h.RefListMods[x]); err != nil {
+		if err := d.modifyList(h, x, l, h.RefListMods[x]); err != nil {
 			return lists, err
 		}
 		lists[x] = l[:n]
@@ -394,11 +403,13 @@ func (d *decoder) buildLists(h *video.AVCSlice, curPOC int64) ([2][]refEntry, er
 	return lists, nil
 }
 
-// modifyList applies ref_pic_list_modification() to list l, one entry
-// longer than num_ref_idx_lX_active (8.2.4.3).
-func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRefListMod) error {
+// modifyList applies ref_pic_list_modification() to list x, l, one entry
+// longer than num_ref_idx_lX_active (8.2.4.3, and H.8.2.2.3 for the
+// inter-view references of a view other than the base).
+func (d *decoder) modifyList(h *video.AVCSlice, x int, l []refEntry, mods []video.AVCRefListMod) error {
 	cur, maxPicNum := currPicNum(h)
 	pred := cur
+	viewPred := -1 // picViewIdxLXPred
 	n := len(l) - 1
 	for refIdx, m := range mods {
 		if refIdx >= n {
@@ -431,8 +442,27 @@ func (d *decoder) modifyList(h *video.AVCSlice, l []refEntry, mods []video.AVCRe
 			p, mask = d.shortPic(h, num)
 		case 2:
 			p, mask = d.longPic(h, m.Value)
+		case 4, 5:
+			if !d.view.nonBase() {
+				return fmt.Errorf("h264: modification_of_pic_nums_idc %d outside a view of a multiview stream", m.Idc)
+			}
+			num := len(d.view.refViews(x))
+			if num == 0 || m.Value+1 > num {
+				return fmt.Errorf("h264: abs_diff_view_idx_minus1 %d of %d views", m.Value, num)
+			}
+			idx := viewPred - (m.Value + 1)
+			if m.Idc == 4 && idx < 0 {
+				idx += num
+			}
+			if m.Idc == 5 {
+				if idx = viewPred + m.Value + 1; idx >= num {
+					idx -= num
+				}
+			}
+			viewPred = idx
+			e, _ = d.interViewPic(h, x, idx)
 		default:
-			return fmt.Errorf("%w: modification_of_pic_nums_idc %d outside a multiview stream", ErrUnsupported, m.Idc)
+			return fmt.Errorf("h264: modification_of_pic_nums_idc %d", m.Idc)
 		}
 		if p != nil {
 			e = entryOf(p, mask)
@@ -645,7 +675,7 @@ func (d *decoder) fillGap(h *video.AVCSlice) error {
 		if err != nil {
 			return err
 		}
-		d.serial++
+		d.nextSerial()
 		fd := d.initData(p, sps)
 		fd.nonExisting, fd.index = true, -1
 		fd.fields = 3

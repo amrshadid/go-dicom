@@ -229,7 +229,7 @@ func (s *sliceDecoder) block(addr int, m *mbInfo, cat, idx int, out []int32, pos
 			nC = 0
 		}
 	}
-	n, err := cavlcBlock(&s.r, nC, out, pos, 0, maxNum-1, maxNum)
+	n, err := cavlcBlock(s.res(), nC, out, pos, 0, maxNum-1, maxNum)
 	if err != nil {
 		return 0, err
 	}

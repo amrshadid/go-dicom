@@ -12,10 +12,12 @@ import (
 )
 
 // interSeeds are the streams in testdata that the inter fuzz targets start
-// from: P and B slices of every partition size, CAVLC and CABAC.
+// from: P and B slices of every partition size, CAVLC and CABAC, and the
+// Extended profile's data partitions, SI and switching SP slices.
 var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264",
 	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264", "inter-high444.264", "inter-lossless.264",
-	"inter-separate.264", "mvc.264"}
+	"inter-separate.264", "mvc.264", "extended-dp.264", "extended-dpfield.264", "extended-si.264",
+	"extended-sicip.264", "extended-spsw.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.
@@ -276,8 +278,9 @@ func FuzzInterpolation(f *testing.F) {
 	})
 }
 
-// FuzzSP: the decoding of an inter macroblock of an SP slice (8.6.1)
-// never panics whatever its prediction, levels, QP and QS, and its
+// FuzzSP: the decoding of an inter macroblock of an SP slice (8.6.1), and
+// of a switching SP slice (8.6.2) when the seed's bit 16 is set, never
+// panics whatever its prediction, levels, QP and QS, and its
 // forward transform is the matrix product Cf X Cf^T.
 func FuzzSP(f *testing.F) {
 	f.Add(uint8(28), uint8(30), int64(1), []byte{1, 0, 0xff, 3})
@@ -300,7 +303,7 @@ func FuzzSP(f *testing.F) {
 			}
 		}
 		var s sliceDecoder
-		s.p, s.h, s.qs = p, h, int(qs)%52
+		s.p, s.h, s.qs, s.spSwitch = p, h, int(qs)%52, seed>>16&1 == 1
 		m := &p.mbs[0]
 		m.qp = int8(int(qp) % 52)
 		for i, l := range levels {

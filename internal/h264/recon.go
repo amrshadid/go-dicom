@@ -101,6 +101,14 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 	if !p.chroma {
 		return
 	}
+	s.predictChroma(addr, m)
+	s.chromaResidual(addr, m, 1)
+}
+
+// predictChroma predicts the chroma of intra macroblock m, in 4:2:0 and
+// 4:2:2 (8.3.4).
+func (s *sliceDecoder) predictChroma(addr int, m *mbInfo) {
+	p := s.p
 	coff, cpitch := p.chromaPos(addr)
 	ce := edge{hi: p.maxC}
 	upper, lower := s.leftHalves(addr)
@@ -111,7 +119,6 @@ func (s *sliceDecoder) reconstruct(addr int, m *mbInfo, pred16 int) {
 		ce.load(plane, coff, cpitch, 8, p.mbHC, 0)
 		predChroma(plane, coff, cpitch, int(m.chromaPred), p.mbHC, &ce)
 	}
-	s.chromaResidual(addr, m, 1)
 }
 
 // reconstructPlane predicts component c of macroblock m, luma or, in

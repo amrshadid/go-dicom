@@ -1011,7 +1011,8 @@ jobs:
             done
           ls "$dst"
 
-      # Every frame of the H.264.1 streams, every picture of the 147 H.265.1
+      # Every frame of the H.264.1 streams and every view of its MVC
+      # streams, every picture of the 147 H.265.1
       # streams of version 1, the 49 of the range extensions, the 15 of the
       # screen content coding extensions and the layers
       # of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the
@@ -1032,6 +1033,7 @@ jobs:
           # stream, each of whose frames, intra and inter, matches the
           # reference decoder's MD5.
           grep -q " streams, 0 failed, 0 skipped: " video.log
+          grep -q "20 MVC streams: 30 views, 4196 pictures match .*; 0 streams refused" video.log
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
           grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
           grep -q "15 SCC streams: 186 frames match .*; 0 streams refused" video.log

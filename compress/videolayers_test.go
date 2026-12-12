@@ -83,7 +83,8 @@ func TestDecodeVideoLayers(t *testing.T) {
 
 // TestVideoLayersMVC: the two views of an H.264 MVC stream are listed; the
 // base view decodes as DecodeVideo gives it, and each picture of the other
-// view comes with Err wrapping ErrVideoNotDecoded and no samples.
+// view decodes too (its samples are checked against JM's in
+// internal/h264).
 func TestVideoLayersMVC(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "internal", "h264", "testdata", "mvc.264"))
 	if err != nil {
@@ -119,7 +120,7 @@ func TestVideoLayersMVC(t *testing.T) {
 		switch {
 		case p.Layer == 0 && (p.Err != nil || !bytes.Equal(p.Samples, frames[p.Index])):
 			t.Fatalf("picture %d is not frame %d: %v", n, p.Index, p.Err)
-		case p.Layer == 1 && (!errors.Is(p.Err, ErrVideoNotDecoded) || p.Samples != nil):
+		case p.Layer == 1 && (p.Err != nil || len(p.Samples) != 64*48*3):
 			t.Fatalf("picture %d of view 1: %v", n, p.Err)
 		}
 		n++
