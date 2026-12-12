@@ -47,6 +47,12 @@ type RenderOptions struct {
 	// Warn, when set, is told of what was shown otherwise than the state
 	// says, such as TRUE SIZE with no DisplayPixelSpacing.
 	Warn func(message string)
+	// MaxVoxels is the most voxels RenderBlend reads of a series it puts on
+	// the grid of the frame shown: the slices of it the frame passes
+	// through, with one more on either side, Rows by Columns each. A series
+	// past it, as its attributes describe it, is refused before a pixel is
+	// read, as is a frame shown of more pixels. 0 is 1<<26.
+	MaxVoxels int64
 }
 
 // maxRenderPixels is the most pixels a picture Render makes may have: a
@@ -85,8 +91,9 @@ const maxRenderPixels = 1 << 26
 // points.
 //
 // A state Render does not apply in full is refused by name, not shown
-// otherwise: a Blending state (it needs two series registered and one
-// resampled onto the other, C.11.14), a rotation that is not a multiple of
+// otherwise: a Blending or Advanced Blending state, which RenderBlend draws
+// from the series it blends (C.11.14, C.11.33), a Planar MPR state, which
+// RenderMPR draws (A.80.1), a rotation that is not a multiple of
 // 90 degrees, a Pixel Intensity Relationship LUT item with no table it can
 // use, and a Presentation LUT Shape other than IDENTITY, INVERSE or LIN OD.
 // LIN OD, a hardcopy shape C.11.6 does not list, is drawn as
@@ -129,31 +136,42 @@ func Render(ps *PresentationState, img *dataset.Dataset, frame int, opts RenderO
 			pic.SetRGBA(x, y, gray.at(x, y))
 		}
 	}
-	layers := ps.layerColors()
+	return ps.present(pic, img, instance, frame, &opts, warn)
+}
+
+// present draws the overlays on the picture of the frame, cuts and scales
+// it to the displayed area, turns and flips it, and draws the annotations:
+// steps 3 to 7 of Render.
+func (p *PresentationState) present(pic *image.RGBA, img *dataset.Dataset, instance string, frame int,
+	opts *RenderOptions, warn func(string)) (*image.RGBA, error) {
+	layers := p.layerColors()
 	if !opts.NoAnnotations {
-		if err := ps.drawOverlays(pic, img, frame, layers, warn); err != nil {
+		if err := p.drawOverlays(pic, img, frame, layers, warn); err != nil {
 			return nil, err
 		}
 	}
-	v, err := ps.viewOf(pic.Bounds(), instance, frame, &opts, warn)
+	v, err := p.viewOf(pic.Bounds(), instance, frame, opts, warn)
 	if err != nil {
 		return nil, err
 	}
 	out := v.show(pic)
 	if !opts.NoAnnotations {
-		ps.drawAnnotations(out, img, instance, frame, layers, v)
+		p.drawAnnotations(out, img, instance, frame, layers, v)
 	}
 	return out, nil
 }
 
 // renderable refuses, by name, a state Render would not show as it says.
 func (p *PresentationState) renderable(instance string, frame int) error {
-	if p.Kind == Blending {
-		return errors.New("pstate: a Blending Softcopy Presentation State is not rendered: it blends two series, " +
-			"one registered and resampled onto the other (PS3.3 C.11.14)")
+	if p.Kind == GrayscalePlanarMPR || p.Kind == CompositingPlanarMPR {
+		return fmt.Errorf("pstate: a %s is a plane through a volume (PS3.3 A.80.1): RenderMPR draws it, given the series", p.Kind)
 	}
-	if p.Rotation%90 != 0 || p.Rotation < 0 || p.Rotation >= 360 {
-		return fmt.Errorf("pstate: an Image Rotation of %d; it is 0, 90, 180 or 270 (PS3.3 C.10.6)", p.Rotation)
+	if p.Kind == Blending || p.Kind == AdvancedBlending {
+		return fmt.Errorf("pstate: a %s blends series, one registered and resampled onto the other (PS3.3 C.11.14, "+
+			"C.11.33): RenderBlend draws it, given the series", p.Kind)
+	}
+	if err := p.rotationError(); err != nil {
+		return err
 	}
 	for _, m := range p.Masks {
 		if !applies(m.Applies, instance, frame) {
@@ -165,6 +183,14 @@ func (p *PresentationState) renderable(instance string, frame int) error {
 					"without a LUT Descriptor and LUT Data that agree, or whose LUT Frame Range is not pairs")
 			}
 		}
+	}
+	return nil
+}
+
+// rotationError refuses an Image Rotation that is not a quarter turn.
+func (p *PresentationState) rotationError() error {
+	if p.Rotation%90 != 0 || p.Rotation < 0 || p.Rotation >= 360 {
+		return fmt.Errorf("pstate: an Image Rotation of %d; it is 0, 90, 180 or 270 (PS3.3 C.10.6)", p.Rotation)
 	}
 	return nil
 }
@@ -273,9 +299,15 @@ func named(list []derive.InstanceRef, instance string, frame int) bool {
 }
 
 func (p *PresentationState) voiFor(instance string, frame int) *VOI {
+	return voiAmong(p.VOIs, instance, frame)
+}
+
+// voiAmong is the item of a Softcopy VOI LUT Sequence for the frame: the
+// one that names it, or else the first for all, or else nil.
+func voiAmong(list []VOI, instance string, frame int) *VOI {
 	var general *VOI
-	for i := range p.VOIs {
-		v := &p.VOIs[i]
+	for i := range list {
+		v := &list[i]
 		if named(v.Applies, instance, frame) {
 			return v
 		}
@@ -400,34 +432,10 @@ func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, fram
 		ropts.ColorSpace = ""
 	}
 	if p.Kind != Color {
-		work = img.Clone()
 		ropts.Subtraction = p.subtraction(instance, frame)
-		if m := p.modalityFor(instance, frame); m != nil {
-			for _, t := range []tag.Tag{tagModalityLUTSeq, tagRescaleIntercept, tagRescaleSlope, tagRescaleType} {
-				work.Remove(t)
-			}
-			w := &writer{ds: work}
-			w.modality(work, m)
-			if w.err != nil {
-				return nil, w.err
-			}
-		}
-		if v := p.voiFor(instance, frame); v != nil {
-			work.Remove(tagVOILUTSeq)
-			work.Remove(tagWindowCenter)
-			work.Remove(tagWindowWidth)
-			work.Remove(tagVOIFunction)
-			switch {
-			case v.Window != nil:
-				ropts.Window = &dataset.Window{Center: v.Window.Center, Width: v.Window.Width, Function: v.Window.Function}
-			case v.LUT != nil:
-				w := &writer{ds: work}
-				w.checkLUT(v.LUT, "VOI LUT")
-				w.seq(work, tagVOILUTSeq, lutItems(w, v.LUT, 0))
-				if w.err != nil {
-					return nil, w.err
-				}
-			}
+		var err error
+		if work, err = withLUTs(img, p.modalityFor(instance, frame), p.voiFor(instance, frame), ropts); err != nil {
+			return nil, err
 		}
 		if pl := p.PresentationLUT; pl != nil {
 			work.Remove(tagPresLUTSeq)
@@ -463,6 +471,40 @@ func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, fram
 		return s, p.manage(s, opts.ColorSpace)
 	}
 	return s, nil
+}
+
+// withLUTs is a copy of the image whose Modality LUT and VOI LUT are those
+// given, nil keeping the image's own; a window is put in ropts.
+func withLUTs(img *dataset.Dataset, m *ModalityLUT, v *VOI, ropts *dataset.RenderOptions) (*dataset.Dataset, error) {
+	work := img.Clone()
+	if m != nil {
+		for _, t := range []tag.Tag{tagModalityLUTSeq, tagRescaleIntercept, tagRescaleSlope, tagRescaleType} {
+			work.Remove(t)
+		}
+		w := &writer{ds: work}
+		w.modality(work, m)
+		if w.err != nil {
+			return nil, w.err
+		}
+	}
+	if v != nil {
+		work.Remove(tagVOILUTSeq)
+		work.Remove(tagWindowCenter)
+		work.Remove(tagWindowWidth)
+		work.Remove(tagVOIFunction)
+		switch {
+		case v.Window != nil:
+			ropts.Window = &dataset.Window{Center: v.Window.Center, Width: v.Window.Width, Function: v.Window.Function}
+		case v.LUT != nil:
+			w := &writer{ds: work}
+			w.checkLUT(v.LUT, "VOI LUT")
+			w.seq(work, tagVOILUTSeq, lutItems(w, v.LUT, 0))
+			if w.err != nil {
+				return nil, w.err
+			}
+		}
+	}
+	return work, nil
 }
 
 // manage converts a pseudo-color picture from the state's ICC profile into

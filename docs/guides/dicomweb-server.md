@@ -390,8 +390,15 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   image it refers to, drawn through it by `pstate.Render`: its displayed
   area fitted into the viewport's `vw,vh`, its annotations and activated
   overlays, its ICC profile applied. `window`, a viewport region, and a
-  frames resource are 400; a Blending state is 501. A state that cannot be
-  applied is 400 with the reason. Its thumbnail is the first of those
+  frames resource are 400. A Blending or Advanced Blending state is every
+  frame of the images it is drawn on (`pstate.PresentationState.BlendDrawnOn`),
+  blended by `pstate.RenderBlend` with the other series read from the
+  archive, headers first and only the slices the frame passes through
+  whole; a series or registration it names that the archive does not hold
+  is 501, a series of more instances than `WithRenderLimit`'s parts is 413
+  before any of it is opened, and a backend that fails while the series is
+  read is 500. A Planar MPR state is a plane through a volume, not frames
+  of the images it names, and is 501. A state that cannot be applied is 400 with the reason. Its thumbnail is the first of those
   pictures, fitted to 128 pixels or to the viewport's `vw,vh`, as any
   thumbnail is.
 - **An instance with no Pixel Data** that is not a presentation state gets
