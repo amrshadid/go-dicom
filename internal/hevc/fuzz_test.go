@@ -16,53 +16,66 @@ import (
 const fuzzMaxSamples = 256 * 256
 
 // FuzzDecode: no stream makes the decoder panic, run past a frame buffer or
-// give a frame whose planes are not the size it says. Besides the test
-// streams, the seeds hold them with the range extensions turned on in
-// their parameter sets, so that the fuzzer starts inside those coding
-// tools.
+// give a frame whose planes are not the size it says, whether Decode or
+// DecodeLayers decodes it. Besides the test streams, the seeds hold them
+// with the range extensions turned on in their parameter sets, so that the
+// fuzzer starts inside those coding tools, and hevc-layers.265, a stream
+// of two layers.
 func FuzzDecode(f *testing.F) {
 	for _, name := range []string{"hevc.265", "hevc.ts", "hevc.mp4", "hevc-inter.265", "hevc-sao-amp.265",
-		"hevc-444.265"} {
+		"hevc-444.265", "hevc-layers.265"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", name))
 		if err != nil {
 			f.Fatal(err)
 		}
 		f.Add(b)
 		f.Add(b[:len(b)/2])
-		if filepath.Ext(name) == ".265" {
+		if filepath.Ext(name) == ".265" && name != "hevc-layers.265" {
 			for _, v := range rangeExtensionVariants {
 				f.Add(withRangeExtensions(f, b, v))
 			}
 		}
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		_ = decode(context.Background(), bytes.NewReader(b), int64(len(b)), options{maxSamples: fuzzMaxSamples},
-			func(fr *Frame) error {
-				if fr.Inter != nil {
-					return nil
-				}
-				if fr.Width <= 0 || fr.Height <= 0 || len(fr.Y) < (fr.Height-1)*fr.YStride+fr.Width {
-					t.Fatalf("frame %d: a luma plane of %d for %dx%d", fr.Index, len(fr.Y), fr.Width, fr.Height)
-				}
-				cw, ch := fr.Width, fr.Height
-				switch fr.ChromaFormat {
-				case 1:
-					cw, ch = (fr.Width+1)/2, (fr.Height+1)/2
-				case 2:
-					cw = (fr.Width + 1) / 2
-				}
-				if fr.ChromaFormat != 0 && (len(fr.Cb) < (ch-1)*fr.CStride+cw || len(fr.Cr) < (ch-1)*fr.CStride+cw) {
-					t.Fatalf("frame %d: chroma planes of %d and %d for %dx%d", fr.Index, len(fr.Cb), len(fr.Cr), cw, ch)
-				}
-				top := uint16(1)<<fr.BitDepth - 1
-				for _, v := range fr.Y[:fr.Width] {
-					if v > top {
-						t.Fatalf("frame %d: a luma sample of %d at %d bits", fr.Index, v, fr.BitDepth)
-					}
-				}
+		opts := options{maxSamples: fuzzMaxSamples}
+		_ = decode(context.Background(), bytes.NewReader(b), int64(len(b)), opts, func(fr *Frame) error {
+			checkFrame(t, fr)
+			return nil
+		})
+		_ = decodeLayers(context.Background(), bytes.NewReader(b), int64(len(b)), []int{0, 1, 2}, opts,
+			func(fr *LayerFrame) error {
+				checkFrame(t, &fr.Frame)
 				return nil
 			})
 	})
+}
+
+// checkFrame fails t when the planes of fr are not the size it says, or
+// hold a luma sample above its bit depth.
+func checkFrame(t *testing.T, fr *Frame) {
+	t.Helper()
+	if fr.Inter != nil {
+		return
+	}
+	if fr.Width <= 0 || fr.Height <= 0 || len(fr.Y) < (fr.Height-1)*fr.YStride+fr.Width {
+		t.Fatalf("frame %d: a luma plane of %d for %dx%d", fr.Index, len(fr.Y), fr.Width, fr.Height)
+	}
+	cw, ch := fr.Width, fr.Height
+	switch fr.ChromaFormat {
+	case 1:
+		cw, ch = (fr.Width+1)/2, (fr.Height+1)/2
+	case 2:
+		cw = (fr.Width + 1) / 2
+	}
+	if fr.ChromaFormat != 0 && (len(fr.Cb) < (ch-1)*fr.CStride+cw || len(fr.Cr) < (ch-1)*fr.CStride+cw) {
+		t.Fatalf("frame %d: chroma planes of %d and %d for %dx%d", fr.Index, len(fr.Cb), len(fr.Cr), cw, ch)
+	}
+	top := uint16(1)<<fr.BitDepth - 1
+	for _, v := range fr.Y[:fr.Width] {
+		if v > top {
+			t.Fatalf("frame %d: a luma sample of %d at %d bits", fr.Index, v, fr.BitDepth)
+		}
+	}
 }
 
 // TestRangeExtensionSeeds: the parameter sets FuzzDecode's seeds rewrite

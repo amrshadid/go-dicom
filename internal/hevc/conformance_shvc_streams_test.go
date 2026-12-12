@@ -14,6 +14,9 @@ package hevc
 // frames one by one with the MD5s of the pictures of layer 0 that the
 // output picture log of output layer set 0 gives: the zip has no MD5 of
 // the base layer's output, or one of a file this test does not write.
+// Decode gives INBLD_A_NOKIA_2 its lowest independent layer, layer 2, in
+// place of a base layer it does not hold, and refuses HYBRID_A_QUALCOMM_1,
+// whose base layer is outside the stream: "refused" asserts that.
 var conformanceSHVCStreams = []struct {
 	zip, stream, md5, sha256 string
 }{
@@ -36,7 +39,9 @@ var conformanceSHVCStreams = []struct {
 	{"DISFLAG_A_QUALCOMM_1.zip", "DISFLAG_A_QUALCOMM_1.bit", "29cae9b7206426ad5353cda281be630c", "c77d7ab205908c945b37ba74d8cded93b9c68b99a6c7b8b0e73dc364942189d3"},
 	{"DPB_A_VIDYO_2.zip", "DPB_A_VIDYO_2.bit", "2bc5b6ef9bfd785d702585181be68be4", "9f1e8de941aa3ce9d22425dd0992fd75dd38ed54370c2050145a795d56c118ed"},
 	{"DPB_B_VIDYO_2.zip", "DPB_B_VIDYO_2.bit", "8114281b8b1d51407aa271ddca1fdbc2", "391e40e567c3a2c8d8495c2cab07adea2cd7f6afed5d8e2aeb6c5f4c3877108e"},
+	{"HYBRID_A_QUALCOMM_1.zip", "HYBRID_A_QUALCOMM_1.bit", "refused", "f22bee7b0fec0536df5a44983122d82e547625bdcdbf1ccd877142f1523a8962"},
 	{"INACTIVE_A_QCOM_1.zip", "INACTIVE_A_QCOM_1.bin", "ec7315877dcd000e45f6df555e5ac9df", "9cd143b84e217906551a4a5977f15e4daeb933b913286cabd4e5a8bb8a346e9d"},
+	{"INBLD_A_NOKIA_2.zip", "INBLD_A_NOKIA_2.bit", "885982379820707b4f9f8ad5458d043c", "42b5f2f0655f65156dfc43d9692d7ceed4135b13d8e6d33e0552040ac3e8e40e"},
 	{"LAYERID63_A_HHI_1.zip", "LAYERID63_A_HHI_1/LAYERID63_A_HHI_1.bin", "c147aa7ddf6c131ce134945b98b52d6d", "8ce227d51ee0d33ca565c781f387fec8b8a8645c5103a0aec6611a42e0ed4cef"},
 	{"LAYERID_A_NOKIA_2.zip", "LAYERID_A_NOKIA_2.bit", "79987245d4f6496beca13159ba677538", "059cb84d5351028cef15b744e5c7d8824314789227b42307958c42c3f969adfe"},
 	{"MAXTID_A_ETRI_2.zip", "MAXTID_A_ETRI_2.bit", "bed31cdbfa68e7fea99df9e36e317c7f", "2d16eae62662ef984e0e1b6016f10a7133eb598dce2b4fd9aeb71375b4da7072"},
