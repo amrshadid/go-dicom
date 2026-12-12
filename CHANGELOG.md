@@ -1077,6 +1077,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **JPEG Lossless with a point transform decodes to the right values.** A
+  frame of `.57` coded with a point transform Pt above 0 decoded with every
+  sample 2^Pt times too small, and no error: the decoder used Pt for the
+  first prediction and never shifted the samples back (T.81 H.1.1). A frame
+  dcmcjpeg codes with `+pt 2` now decodes as dcmdjpeg decodes it.
 - **The release binaries are built with Go 1.26.12.** govulncheck under Go
   1.26.11 reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
   `net/http`, reachable from the `dicomweb` client and the WebSocket dial,

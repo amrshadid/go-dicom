@@ -997,7 +997,7 @@ than none.
 ### 8.1 Pixel data
 
 RLE, JPEG Baseline, JPEG Lossless (`.57` and `.70`, every prediction selection
-value) and JPEG-LS (`.80` and `.81`, lossless and near-lossless, both interleave
+value and point transform) and JPEG-LS (`.80` and `.81`, lossless and near-lossless, both interleave
 modes, with or without restart intervals) all decode in pure Go, single or multi component,
 at 1, 8, 16, 32 and 64 bits, in either planar configuration, and with
 horizontally subsampled `YBR_FULL_422` expanded. A frame coded at fewer bits
