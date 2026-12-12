@@ -1133,6 +1133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **An SCP keeps the role it agreed.** A requestor that proposed a storage
+  class as SCP alone, and was agreed so, could still store on its context
+  when no access policy was set. Such a C-STORE is now answered 0124H
+  (PS3.7 D.3.3.4).
 - **An SCP performing one operation at a time agrees a window of 1.** It
   echoed the asynchronous operations window a requestor offered (5/5, or
   0/0 for unlimited), which told the requestor it could have several

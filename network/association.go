@@ -105,6 +105,10 @@ type Association struct {
 	// sub-operations alone, whose role selection is answered with the
 	// requestor's SCU role refused (PS3.7 D.3.3.4).
 	getOnly map[string]bool
+	// notSCU holds the classes whose role selection was agreed without the
+	// requestor's SCU role (PS3.7 D.3.3.4): it may not invoke on their
+	// contexts, a C-STORE among them, policy or none.
+	notSCU map[string]bool
 	// userIdentity is who SCPConfig.VerifyIdentity found the caller to be,
 	// and userIdentityAnswer the User Identity sub-item the A-ASSOCIATE-AC
 	// carries for it; both nil on an SCU and for a caller let in without one.
@@ -603,6 +607,14 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			// not given the SCU role it would store with.
 			if getOnly[rs.SOPClassUID] {
 				rs.SCURole = false
+			}
+			if !rs.SCURole {
+				a.mu.Lock()
+				if a.notSCU == nil {
+					a.notSCU = map[string]bool{}
+				}
+				a.notSCU[rs.SOPClassUID] = true
+				a.mu.Unlock()
 			}
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}

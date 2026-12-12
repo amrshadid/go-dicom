@@ -313,6 +313,40 @@ func TestAGetOnlyCallerIsSentButMayNotStore(t *testing.T) {
 	}
 }
 
+// TestARoleAgreedAsSCPAloneIsKeptWithoutAPolicy: a requestor that proposes
+// a storage class as SCP alone, and is agreed so, may not store on its
+// context, with no access policy as with one: the C-STORE is answered 0124H
+// and the handler is never asked. Without a policy it was stored (R4
+// review). Agreed both roles, it stores.
+func TestARoleAgreedAsSCPAloneIsKeptWithoutAPolicy(t *testing.T) {
+	ctx, cancel := timeout(t)
+	defer cancel()
+	handler := &accessHandler{}
+	server := startAccessServer(t, nil, handler)
+	store := func(scuRole bool) uint16 {
+		ext := &ExtendedNegotiation{RoleSelections: []SCPSCURoleSelection{
+			{SOPClassUID: CTImageStorageUID, SCURole: scuRole, SCPRole: true}}}
+		scu, err := associateWith(ctx, t, server, "VIEWER", "ARCHIVE", accessContexts(CTImageStorageUID), ext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = scu.Release(ctx) }()
+		if reply, ok := scu.Association().RoleSelectionFor(CTImageStorageUID); !ok || reply.SCURole != scuRole || !reply.SCPRole {
+			t.Fatalf("the role selection reply was %+v (%v), want SCU role %v and SCP role 1", reply, ok, scuRole)
+		}
+		return request(ctx, t, scu, 1, BuildCStoreRQ(1, CTImageStorageUID, "1.2.3.4", 0))
+	}
+	if status := store(false); status != StatusRefusedNotAuthorized {
+		t.Errorf("a C-STORE on the context agreed as SCP alone: 0x%04X, want 0124H", status)
+	}
+	if n := handler.calls.Load(); n != 0 {
+		t.Errorf("the handler was asked %d times", n)
+	}
+	if status := store(true); status != StatusSuccess {
+		t.Errorf("a C-STORE on the context agreed both roles: 0x%04X", status)
+	}
+}
+
 // TestUPSRequestsKeepToTheirSOPClass: a caller granted UPS Watch alone may
 // subscribe on its Watch context, and an N-CREATE it sends there, which
 // names the UPS Push SOP Class as every UPS request does (PS3.4 CC.3.1), is
