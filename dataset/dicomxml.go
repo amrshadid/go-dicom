@@ -380,7 +380,7 @@ func xmlNumbersToBytes(vrName dataelem.VR, values []string) ([]byte, error) {
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a %s value", v, vrName)
+			return nil, fmt.Errorf("%q is not a value of VR %s", v, vrName)
 		}
 	}
 	return buf, nil
