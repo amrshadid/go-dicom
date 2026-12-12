@@ -51,8 +51,13 @@ type VideoStream struct {
 // headers before any frame: for H.264 a profile above High, a chroma
 // format other than 4:2:0 and monochrome, a bit depth above 8, separate
 // color planes, transform bypass, data partitioning or SI slices; for
-// H.265 a bit depth above 16, separate color planes, or the tools of the
-// multilayer, 3D or screen content extensions; for MPEG-2
+// H.265 a bit depth above 16, separate color planes, the tools of the
+// screen content extension, or a base layer outside the stream
+// (vps_base_layer_internal_flag 0), and for the layers above the base
+// that DecodeVideoLayers decodes, inter-layer resampling (spatial, bit
+// depth or color gamut scalability, reference layer offsets), a picture
+// order count reset, and scaling lists inferred from another layer; for
+// MPEG-2
 // what internal/mpeg2 refuses. The text names what it is. A
 // decoder registered with RegisterVideoDecoder decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")
@@ -216,53 +221,71 @@ var hevcMain10Syntax = uid.MustTransferSyntaxUID("HEVCM10P51")
 type hevcVideoDecoder struct{}
 
 func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
-	var out []byte
-	var y8, cb8, cr8 []uint8
+	var c hevcSamples
 	return notDecoded(hevc.ErrUnsupported, hevc.Decode(ctx, s.Data, s.Size, func(f *hevc.Frame) error {
-		if f.Inter != nil {
-			return use(VideoFrame{Index: f.Index, Err: f.Inter})
-		}
-		spp := 3
-		if s.Monochrome {
-			spp = 1
-		}
-		bd := f.BitDepth
-		if f.ChromaFormat != 0 && spp == 3 {
-			bd = max(bd, f.BitDepthChroma)
-		}
-		if s.TransferSyntax == hevcMain10Syntax {
-			// PS3.5 8.2.11 has Bits Allocated 16 and Bits Stored 10 for
-			// the Main profile it allows too: 8-bit samples are scaled up.
-			bd = max(bd, 10)
-		}
-		width := 1
-		if bd > 8 {
-			width = 2
-		}
-		n := f.Width * f.Height * spp * width
-		if cap(out) < n {
-			out = make([]byte, n)
-		}
-		out = out[:n]
-		if bd > 8 {
-			yuv16ToSamples(out, f, spp, bd)
-		} else {
-			format := max(f.ChromaFormat, 1)
-			sx, sy := chromaShifts(format)
-			cw, ch := (f.Width+sx)>>sx, (f.Height+sy)>>sy
-			y8 = narrow(y8, f.Y, f.YStride, f.Width, f.Height, 0)
-			if f.ChromaFormat == 0 {
-				cb8 = narrow(cb8, nil, 0, cw, ch, 128)
-				cr8 = cb8
-			} else {
-				cb8 = narrow(cb8, f.Cb, f.CStride, cw, ch, 0)
-				cr8 = narrow(cr8, f.Cr, f.CStride, cw, ch, 0)
-			}
-			yuvToSamples(out, f.Width, f.Height, spp, y8, f.Width, cb8, cr8, cw, format, true)
-		}
-		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
-			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
+		return use(c.frame(s, f))
 	}))
+}
+
+// hevcSamples turns the frames of internal/hevc into VideoFrames, keeping
+// its buffers from one frame to the next.
+type hevcSamples struct {
+	out          []byte
+	y8, cb8, cr8 []uint8
+}
+
+// frame is f as VideoDecoder gives it for s.
+func (c *hevcSamples) frame(s VideoStream, f *hevc.Frame) VideoFrame {
+	if f.Inter != nil {
+		return VideoFrame{Index: f.Index, Err: f.Inter}
+	}
+	spp, bd := hevcSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
+	width := 1
+	if bd > 8 {
+		width = 2
+	}
+	n := f.Width * f.Height * spp * width
+	if cap(c.out) < n {
+		c.out = make([]byte, n)
+	}
+	out := c.out[:n]
+	if bd > 8 {
+		yuv16ToSamples(out, f, spp, bd)
+	} else {
+		format := max(f.ChromaFormat, 1)
+		sx, sy := chromaShifts(format)
+		cw, ch := (f.Width+sx)>>sx, (f.Height+sy)>>sy
+		c.y8 = narrow(c.y8, f.Y, f.YStride, f.Width, f.Height, 0)
+		if f.ChromaFormat == 0 {
+			c.cb8 = narrow(c.cb8, nil, 0, cw, ch, 128)
+			c.cr8 = c.cb8
+		} else {
+			c.cb8 = narrow(c.cb8, f.Cb, f.CStride, cw, ch, 0)
+			c.cr8 = narrow(c.cr8, f.Cr, f.CStride, cw, ch, 0)
+		}
+		yuvToSamples(out, f.Width, f.Height, spp, c.y8, f.Width, c.cb8, c.cr8, cw, format, true)
+	}
+	return VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
+		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
+}
+
+// hevcSampleFormat is the samples a pixel and the bit depth of the
+// VideoFrames of s whose pictures have chroma format chroma and bit depths
+// bd and bdC.
+func hevcSampleFormat(s VideoStream, chroma, bd, bdC int) (spp, bits int) {
+	spp = 3
+	if s.Monochrome {
+		spp = 1
+	}
+	if chroma != 0 && spp == 3 {
+		bd = max(bd, bdC)
+	}
+	if s.TransferSyntax == hevcMain10Syntax {
+		// PS3.5 8.2.11 has Bits Allocated 16 and Bits Stored 10 for
+		// the Main profile it allows too: 8-bit samples are scaled up.
+		bd = max(bd, 10)
+	}
+	return spp, bd
 }
 
 // narrow copies a w by h plane of 8-bit samples held in 16 bits into buf,

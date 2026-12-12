@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
-	"github.com/amrshadid/go-dicom/internal/video"
 )
 
 // DecodeVideo decodes the frames of a video, a data set in an MPEG-2,
@@ -69,33 +67,15 @@ func (ds *Dataset) decodeVideo(ctx context.Context, stream io.ReaderAt, size int
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	syntax := ds.TransferSyntaxUID()
-	if !video.IsSyntax(syntax) {
-		return fmt.Errorf("decode video: transfer syntax %q: %w", syntax, ErrNotVideo)
-	}
-	decoder, ok := compress.VideoDecoderFor(syntax)
-	if !ok {
-		return fmt.Errorf("decode video: %w", ds.undecodedSyntax())
-	}
-	info, err := ds.GetPixelDataInfo()
+	decoder, vs, info, err := ds.videoSource(stream, size)
 	if err != nil {
 		return fmt.Errorf("decode video: %w", err)
-	}
-	if info.BitsAllocated != 8 && info.BitsAllocated != 16 {
-		return fmt.Errorf("decode video: %d bits allocated; a video has 8 or 16", info.BitsAllocated)
-	}
-	mono := strings.HasPrefix(info.PhotometricInterpretation, "MONOCHROME")
-	if stream == nil {
-		if stream, size, err = ds.VideoStream(); err != nil {
-			return fmt.Errorf("decode video: %w", err)
-		}
 	}
 	// errUse carries an error of use through the decoder, so that it comes
 	// back as use returned it whatever the decoder wraps it in.
 	var errUse error
 	count := 0
-	err = decoder.DecodeVideo(ctx, compress.VideoStream{TransferSyntax: syntax, Data: stream, Size: size,
-		Monochrome: mono}, func(f compress.VideoFrame) error {
+	err = decoder.DecodeVideo(ctx, vs, func(f compress.VideoFrame) error {
 		if f.Index != count {
 			return fmt.Errorf("the decoder gave frame %d where frame %d was next", f.Index, count)
 		}
