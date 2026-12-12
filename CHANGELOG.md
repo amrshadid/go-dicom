@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`network.IsTransportError`.** Whether an error of `Store`,
+  `StoreStream`, `Move` or `Get` means no status was obtained (the
+  association, the connection or the context failed), as opposed to a
+  `*DIMSEError` carrying the peer's Failure or Cancel status.
 - **`dicomweb.WithRenderedAnnotation` and `Render.SetAnnotation`.** Which
   text the annotation parameter of rendered pictures, thumbnails and
   WADO-URI pictures may burn in: patient, technique, both (the default) or
@@ -795,6 +799,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2000, HTJ2K and JPEG XL (container boxes; a `.111` frame loses its JPEG
   reconstruction box) and pass deflated frames, where they returned
   `ErrJPEGSegmentsNotSearched`; it remains for video and a JP2 container.
+  A caller that routed by that error routes by transfer syntax.
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
   when it fits in 32 bits, so `NewDataElement(0x00100010, …)` makes an
   element with a tag. Before, such an element had none. `IsWaveformSequence`
@@ -961,7 +966,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value is now cleaned (see Fixed). `ExplainIn` reads the element's creator
   and value and says which applies to it.
 
-- `volume.Assemble` no longer refuses a series whose slices lie on one line
+- **`volume.Assemble` takes a stack with a slice missing or uneven
+  spacing.** It no longer refuses a series whose slices lie on one line
   at unequal distances (a slice missing, spacing that changes); the volume
   holds each slice's exact position (`Frame.Offset`, `Frame.Position`). New:
   `Volume.Regular`, `Volume.Intervals`, and `Grid.SliceAt` for an uneven
@@ -971,13 +977,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   off the line, mixed geometry and duplicate positions are still refused.
   `volume.Resample` reads between the real slice positions of an uneven
   source or target. A caller that took a successful Assemble to mean equal
-  spacing checks `Volume.Regular`.
+  spacing, or places slices at `Spacing` along `Normal`, checks
+  `Volume.Regular`: `Spacing` is 0 when it is false.
 - `rtstruct export` and `seg export` refuse a NIfTI of an uneven stack
   unless `-resample <mm>` is given, and `seg create` needs `-resample` for an
   uneven series: nothing is resampled unless asked.
 - Status 0107 (Attribute List Error) and 0116 (Attribute Value Out of Range)
   are warnings, not failures, with one rule for Store, StoreStream, Move and
   Get.
+- **`SCU.StoreStream` returns an error for a Failure or Cancel status.** It
+  returned the peer's status and nil; it now returns that status with a
+  `*DIMSEError` carrying it, as `Store` does. A caller that took any error
+  for a lost association, and sent the instance again, would retry an
+  instance the peer refuses (C000H, 0122H) for ever: `network.IsTransportError`
+  tells the two apart, true only when no status was obtained.
 - An SCP accepts the retired storage SOP classes by default.
 - `dcmstore` refuses a C-MOVE or C-GET at a level the information model
   lacks with A900, and checks the model per SOP class.
@@ -1027,10 +1040,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when no window is given; thumbnails no longer skip them.
 - A VOI LUT Function of LINEAR_EXACT or SIGMOID takes any Window Width above
   0 (PS3.3 C.11.2.1.3); LINEAR still needs 1 or more.
-- DICOMweb's rendered pictures, thumbnails and WADO-URI pictures draw the
-  instance's overlay planes by default; `WithRenderedOverlays(false)` leaves
-  them out. `annotation` is drawn into the picture, where it was ignored with
-  a Warning; a Warning 299 now says what could not be drawn.
+- **Privacy: rendered pictures can carry the patient's identity in their
+  pixels.** DICOMweb's rendered pictures, thumbnails and WADO-URI pictures
+  draw `annotation=patient` (Patient's Name, ID, Birth Date and Sex) and
+  `technique` (Study Date among it) into the picture, where the parameter
+  was ignored with a Warning; a Warning 299 now says what could not be
+  drawn. They also draw the instance's overlay planes by default, an overlay
+  embedded in the samples' unused bits included, and an overlay can hold
+  text. A server whose pictures go where identifiers must not gives
+  `WithRenderedAnnotation(dataset.AnnotateTechnique)` or `(0)` and
+  `WithRenderedOverlays(false)`.
 - `RenderFrame` applies an ICC profile of lookup tables, where it refused it
   with `ErrUnsupportedICCProfile`; it renders 64-bit samples, a Presentation
   LUT Shape of LIN OD and the retired color photometrics, which it refused.
@@ -1307,7 +1326,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encoders use it rather than a second copy of their own.
 - The PS3.15 Table E.1-1 view (`anonymize`) names 24 attributes without the
   zero width spaces the standard's text carries ("GPS Latitude Ref", not
-  "GPS Latitude\u200b Ref"). No tag, action or column changed.
+  "GPS Latitude\u200b Ref"). No tag, action or column changed, and the
+  edition is still 2026d; a checksum taken over the names changes.
 - `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
   WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
   Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the
