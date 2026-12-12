@@ -52,10 +52,9 @@ type VideoStream struct {
 // the first slice that uses them; for H.265 a bit depth above 16,
 // separate color planes, the tools of the screen content extension, or a
 // base layer outside the stream (vps_base_layer_internal_flag 0), and for
-// the layers above the base that DecodeVideoLayers decodes, inter-layer
-// resampling (spatial, bit depth or color gamut scalability, reference
-// layer offsets), a picture order count reset, and scaling lists inferred
-// from another layer; for MPEG-2 what internal/mpeg2 refuses. The text
+// the layers above the base that DecodeVideoLayers decodes, prediction
+// from a layer of another chroma format, and color gamut scalability from
+// one that is not 4:2:0; for MPEG-2 what internal/mpeg2 refuses. The text
 // names what it is. A decoder registered with RegisterVideoDecoder
 // decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")

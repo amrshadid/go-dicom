@@ -38,11 +38,19 @@ type HEVCSlice struct {
 	RefLayers []int
 	// POCResetIDC is poc_reset_idc of the slice segment header extension
 	// (F.7.4.7.1): the picture order counts of the layers are reset.
-	POCResetIDC int
-	SPS         *HEVCSPS
-	PPS         *HEVCPPS
-	FirstInPic  bool
-	Dependent   bool
+	// POCResetPeriod, FullPOCReset and POCLsbVal are poc_reset_period_id,
+	// full_poc_reset_flag and poc_lsb_val; POCMsbCycle is
+	// poc_msb_cycle_val, or -1 when it is not coded.
+	POCResetIDC    int
+	POCResetPeriod int
+	FullPOCReset   bool
+	POCLsbVal      int
+	POCMsbCycle    int
+
+	SPS        *HEVCSPS
+	PPS        *HEVCPPS
+	FirstInPic bool
+	Dependent  bool
 	// Address is slice_segment_address, in CTBs in raster scan.
 	Address int
 	// SliceType is 0 B, 1 P, 2 I.
@@ -91,6 +99,8 @@ type HEVCSlice struct {
 	// DataBit is the bit of the RBSP the slice segment data begins at,
 	// after byte_alignment().
 	DataBit int
+	// vps is the video parameter set the header was read with.
+	vps *HEVCVPS
 }
 
 // HEVCLongTermRef is a long-term picture of a reference picture set: the
@@ -158,7 +168,7 @@ func ParseHEVCLayerSlice(rbsp []byte, nalType, temporalID, layer int, vps *HEVCV
 // picture set, all that the scan of a stream needs.
 func parseHEVCSliceStart(b *bits, nalType, temporalID, layer int, vps *HEVCVPS, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
-	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, Layer: layer, PicOutput: true}
+	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, Layer: layer, PicOutput: true, POCMsbCycle: -1, vps: vps}
 	var vl *HEVCLayer
 	if layer > 0 {
 		if vps == nil {
@@ -467,6 +477,38 @@ func (s *HEVCSlice) parseWeights(b *bits, lists int, sps *HEVCSPS) {
 	}
 }
 
+// parsePOCReset reads the fields of the slice segment header extension
+// of a multilayer stream (F.7.3.6.1): those of a picture order count
+// reset, and poc_msb_cycle_val.
+func (s *HEVCSlice) parsePOCReset(b *bits) {
+	if s.PPS.PocResetInfoPresent {
+		s.POCResetIDC = int(b.u(2))
+	}
+	if s.POCResetIDC > 0 {
+		s.POCResetPeriod = int(b.u(6))
+	}
+	if s.POCResetIDC == 3 {
+		s.FullPOCReset = b.flag()
+		s.POCLsbVal = int(b.u(s.SPS.Log2MaxPOCLsb))
+	}
+	aligned, direct := false, 0
+	if s.vps != nil {
+		aligned = s.vps.PocLsbAligned
+		if l := s.vps.Layer(s.Layer); l != nil {
+			direct = len(l.RefLayers)
+		}
+	}
+	cra := s.NALType == hevcCRA || s.NALType >= hevcBLAWLP && s.NALType < hevcIDRWRADL
+	required := cra && (!aligned || direct == 0) // PocMsbValRequiredFlag (F-53)
+	present := required
+	if !required && aligned {
+		present = b.flag() // poc_msb_cycle_val_present_flag
+	}
+	if present {
+		s.POCMsbCycle = int(b.ueMax(1<<31-1, "poc_msb_cycle_val"))
+	}
+}
+
 // parseRest reads the rest of a slice segment header, through
 // byte_alignment().
 func (s *HEVCSlice) parseRest(b *bits) error {
@@ -524,9 +566,14 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 	}
 	if pps.SliceHeaderExtension {
 		n := int(b.ueMax(256, "slice_segment_header_extension_length"))
-		if n > 0 && pps.PocResetInfoPresent {
-			s.POCResetIDC = int(b.u(2)) // poc_reset_idc (F.7.3.6.1)
-			b.skip(8*n - 2)
+		if n > 0 && (s.Layer > 0 || pps.PocResetInfoPresent || s.vps != nil && len(s.vps.Layers) > 1) {
+			start := b.pos()
+			s.parsePOCReset(b)
+			used := b.pos() - start
+			if used > 8*n {
+				return fmt.Errorf("slice_segment_header_extension_length %d is shorter than its fields", n)
+			}
+			b.skip(8*n - used)
 		} else {
 			b.skip(8 * n)
 		}
