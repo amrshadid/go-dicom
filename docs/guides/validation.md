@@ -10,7 +10,7 @@ them and wants to know whether they are complete.
 The SOP Class UID names the IOD (PS3.4 Table B.5-1), the IOD names its modules
 (PS3.3 Annex A), and each module's table names its attributes (PS3.3 Annex C).
 Those tables are generated from the standard's DocBook XML, not written by
-hand; `validate.Edition()` says which edition (2026d on this branch).
+hand; `validate.Edition()` says which edition (2026e on this branch).
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,7 @@ fmt.Println(report.Count(validate.Error), "errors,", report.Count(validate.NotCh
 On pydicom's `rtdose.dcm`:
 
 ```
-RT Dose A.18 2026d
+RT Dose A.18 2026e
 error (0008,1070) Operators' Name Type 2 absent; a Type 2 attribute is required
 error (0008,0018) SOP Instance UID Value Representation VR UI: value 1: "1.9.999.999.99.9.9999.9999.20030818153516" is not under a root of ISO/IEC 9834-1: the first arc is 0, 1 or 2, below 0 the second is 0 to 5 or 9, and below 1 it is 0 to 3 (PS3.5 9.1, ITU-T X.660 Annex A)
 error (300C,0002)[1] (0008,1155) Referenced SOP Instance UID Value Representation VR UI: value 1: "1.2.123.456.78.9.0123.4567.89012345678901" is not in the format of VR UI (PS3.5 Table 6.2-1)
@@ -171,7 +171,7 @@ pixel spacing.
 
 An attribute or module whose condition holds and that is absent is an Error;
 one present where its condition does not hold is an Error too, unless PS3.3
-says it may be present otherwise. In 2026d that covers 1426 of the 1891 Type
+says it may be present otherwise. In 2026e that covers 1428 of the 1896 Type
 1C and 2C attributes, 233 of the 323 Conditional modules and 108 of the 171
 Conditional functional group macros (`go-dicom validate -coverage`,
 `validate.Coverage()`). A condition in a sequence item is
@@ -209,7 +209,7 @@ does not model; the table of the comparison is in
 
 ```console
 $ go-dicom validate rtdose.dcm
-rtdose.dcm: 1.2.840.10008.5.1.4.1.1.481.2, checked as the RT Dose IOD (PS3.3 A.18, 2026d)
+rtdose.dcm: 1.2.840.10008.5.1.4.1.1.481.2, checked as the RT Dose IOD (PS3.3 A.18, 2026e)
   error       (0002,0003) Media Storage SOP Instance UID: Consistency: 1.2.999.999.99.9.9999.9999.20030818153516, and SOP Instance UID (0008,0018) in the data set is 1.9.999.999.99.9.9999.9999.20030818153516 [Consistency; PS3.10 7.1]
   error       (0008,0018) SOP Instance UID: Value Representation: VR UI: value 1: "1.9.999.999.99.9.9999.9999.20030818153516" is not under a root of ISO/IEC 9834-1: the first arc is 0, 1 or 2, below 0 the second is 0 to 5 or 9, and below 1 it is 0 to 3 (PS3.5 9.1, ITU-T X.660 Annex A) [Value Representation; PS3.5 Table 6.2-1]
   error       (0008,1070) Operators' Name: Type 2: absent; a Type 2 attribute is required [RT Series; PS3.3 C.8.8.1 (RT Series Module Attributes)]
@@ -221,7 +221,7 @@ Error: validate: rtdose.dcm: 4 error(s), 0 warning(s)
 $ echo $?
 3
 $ go-dicom validate examples_overlay.dcm
-examples_overlay.dcm: 1.2.840.10008.5.1.4.1.1.4, checked as the MR Image IOD (PS3.3 A.4, 2026d)
+examples_overlay.dcm: 1.2.840.10008.5.1.4.1.1.4, checked as the MR Image IOD (PS3.3 A.4, 2026e)
   warning     (0018,0022) Scan Options: Defined Terms: value 1 is "SAT2"; the Defined Terms are PER, RG, CG, PPG, FC, PFF, PFP, SP, FS [MR Image; PS3.3 C.8.3.1 (MR Image Module Attributes)]
   warning     (0032,4000) Study Comments: Retired: a retired attribute (PS3.6); an instance made now does not use it [Retired; PS3.6]
 …
@@ -250,7 +250,7 @@ $ go-dicom validate --json examples_overlay.dcm
   "sopClassUID": "1.2.840.10008.5.1.4.1.1.4",
   "iod": "MR Image",
   "iodSection": "A.4",
-  "edition": "2026d",
+  "edition": "2026e",
   "findings": [
     {
       "severity": "warning",

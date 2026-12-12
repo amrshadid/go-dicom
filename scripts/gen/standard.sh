@@ -14,6 +14,7 @@
 #
 # An edition with no sums recorded yet is refused; STANDARD_RECORD=1 records
 # the sums of what was downloaded instead, for the commit that moves to it.
+# STANDARD_BASE replaces the download location of the parts (see below).
 # Downloads are kept in $STANDARD_CACHE (default: a directory under $TMPDIR)
 # and reused when their sums still match. The XML is not kept in the
 # repository.
@@ -82,7 +83,11 @@ fetch() {
 	fi
 }
 
-base=https://dicom.nema.org/medical/dicom/$edition/source/docbook
+# The newest edition is sometimes served only as "current" before its own
+# directory is published; STANDARD_BASE names that place. The sums recorded
+# for the edition still pin what is read, and each generator takes the
+# edition from the XML's own title.
+base=${STANDARD_BASE:-https://dicom.nema.org/medical/dicom/$edition/source/docbook}
 for part in 03 04 06 15 16; do
 	fetch "$edition/part$part.xml" "$base/part$part/part$part.xml"
 done

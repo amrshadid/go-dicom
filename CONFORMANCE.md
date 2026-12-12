@@ -20,7 +20,7 @@ the library falls short of the standard, that appears in
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
 | Documented against | `v1.12.1` |
 | Last verified | 2026-12-04 |
-| DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026d` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/gen/standard.sh <edition>` regenerates every table from one edition |
+| DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026e` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/gen/standard.sh <edition>` regenerates every table from one edition |
 
 ---
 
@@ -872,7 +872,7 @@ text that set cannot hold: `UpgradeToUTF8`, the default, re-declares the scope
 the declaration and writes "?" for each such character; `Fail` refuses the data
 set. `charset.CanEncode` reports whether text fits the sets a declaration names,
 and `charset.Terms` lists every defined term of PS3.3 C.12.1.1.2 (edition
-2026d). `go-dicom create` and `modify` take `-unencodable upgrade|replace|fail`.
+2026e). `go-dicom create` and `modify` take `-unencodable upgrade|replace|fail`.
 
 `ISO_IR 203` and `ISO 2022 IR 203` (Latin alphabet No. 9) are read and written,
 and `ISO 2022 IR 159` (JIS X 0212) is written. The encoders keep to the sets the
@@ -2075,7 +2075,7 @@ classes of its arc take. A private class is PRIVATE, with its class as Private
 Record UID (0004,1432). HANGING PROTOCOL, PALETTE, IMPLANT, IMPLANT ASSY,
 IMPLANT GROUP and INVENTORY records are at the root, with no STUDY or SERIES
 above them (Table F.4-1). Each record carries every Type 1 and 2 key of its
-F.5 table (2026d), and its Type 1C and 2C keys when their condition holds;
+F.5 table (2026e), and its Type 1C and 2C keys when their condition holds;
 numeric keys are copied as they are.
 
 `sr.ReadKeyObjectSelection` reads a Key Object Selection Document (TID 2010):
@@ -2263,11 +2263,11 @@ and
 the conditions on something the data set records only in what the condition
 is for ("Required if cardiac synchronization was applied"), which neither
 require nor forbid. `go-dicom validate -coverage` prints how many are
-evaluated in 2026d:
+evaluated in 2026e:
 
 ```
-Conditions of PS3.3 2026d evaluated:
-  Type 1C and 2C attributes     1426 of 1891 (75%), 160 of them by its own presence
+Conditions of PS3.3 2026e evaluated:
+  Type 1C and 2C attributes     1428 of 1896 (75%), 160 of them by its own presence
   Conditional modules            233 of  323 (72%), 188 of them by its own presence
   Conditional functional groups  108 of  171 (63%), 32 of them by its own presence
 ```
@@ -2470,7 +2470,7 @@ lists them.
 Package `anonymize` and `go-dicom anonymize` implement the Basic Application
 Level Confidentiality Profile and the ten options that are columns of PS3.15
 Table E.1-1, in any combination, and the Clean Pixel Data Option (E.3.1).
-Tables E.1-1, E.3.4-1 and E.3.10-1 are generated from the `2026d` edition
+Tables E.1-1, E.3.4-1 and E.3.10-1 are generated from the `2026e` edition
 (`anonymize.ProfileTableEdition`, `ContentItemTableEdition`,
 `SafePrivateEdition`). The Clean Recognizable Visual Features Option (E.3.2)
 is not implemented and is never recorded.

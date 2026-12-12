@@ -73,7 +73,7 @@
 // synchronization was applied"), which hold when that is there
 // (RecordedOnlyHere).
 //
-// Of the 1891 Type 1C and 2C attributes in the tables of PS3.3 2026d, 1426
+// Of the 1896 Type 1C and 2C attributes in the tables of PS3.3 2026e, 1428
 // have a Condition, 160 of them RecordedOnlyHere; of the 323 Conditional
 // modules of the IODs, 233 do, 188 of them RecordedOnlyHere; of the 171
 // Conditional Functional Group Macros, 108 do, 32 of them RecordedOnlyHere.

@@ -414,7 +414,7 @@ var (
 // deid 0.4.13) is a list of its own, which removes by keyword pattern and
 // keeps what it does not name. Its rows say where that list and Table
 // E.1-1 part. dicom-anonymizer 2.1.0 applies Table E.1-1 from the 2026c
-// table it carries; this package's is 2026d, and none of its rows differs
+// table it carries; this package's is 2026e, and none of its rows differs
 // for an attribute of the corpus.
 var expectedToolDifferences = []expectedDifference{
 	{

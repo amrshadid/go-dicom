@@ -38,7 +38,7 @@ go-dicom validate ct.dcm
 ```
 
 ```
-ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026d)
+ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026e)
   not checked (0008,0053) Query/Retrieve View: Type 1C: absent; whether it is required was not checked: Required if the Instance has ever been converted from its source form as the result of a C-MOVE operation with a specific view. [SOP Common; PS3.3 C.12.1 (SOP Common Module Attributes)]
   not checked (0010,0035) Patient's Alternative Calendar: Type 1C: absent; whether it is required was not checked: Required if either Patient's Birth Date in Alternative Calendar (0010,0033) or Patient's Alternative Death Date in Calendar (0010,0034) is present. [Patient; PS3.3 C.7.1.1 (Patient Module Attributes)]
   …
@@ -56,7 +56,7 @@ go-dicom validate broken.dcm
 ```
 
 ```
-broken.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026d)
+broken.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026e)
   error       (0008,0020) Study Date: Type 2: absent; a Type 2 attribute is required [General Study; PS3.3 C.7.2.1 (General Study Module Attributes)]
   error       (0008,0060) Modality: Type 1: absent; a Type 1 attribute is required [General Series; PS3.3 C.7.3.1 (General Series Module Attributes)]
   …
@@ -96,7 +96,7 @@ go-dicom validate rtdose.dcm
 ```
 
 ```
-rtdose.dcm: 1.2.840.10008.5.1.4.1.1.481.2, checked as the RT Dose IOD (PS3.3 A.18, 2026d)
+rtdose.dcm: 1.2.840.10008.5.1.4.1.1.481.2, checked as the RT Dose IOD (PS3.3 A.18, 2026e)
   error       (0002,0003) Media Storage SOP Instance UID: Consistency: 1.2.999.999.99.9.9999.9999.20030818153516, and SOP Instance UID (0008,0018) in the data set is 1.9.999.999.99.9.9999.9999.20030818153516 [Consistency; PS3.10 7.1]
   error       (0008,0018) SOP Instance UID: Value Representation: VR UI: value 1: "1.9.999.999.99.9.9999.9999.20030818153516" is not under a root of ISO/IEC 9834-1: the first arc is 0, 1 or 2, below 0 the second is 0 to 5 or 9, and below 1 it is 0 to 3 (PS3.5 9.1, ITU-T X.660 Annex A) [Value Representation; PS3.5 Table 6.2-1]
   error       (0008,1070) Operators' Name: Type 2: absent; a Type 2 attribute is required [RT Series; PS3.3 C.8.8.1 (RT Series Module Attributes)]
@@ -138,7 +138,7 @@ go-dicom validate ecg.dcm
 ```
 
 ```
-ecg.dcm: 1.2.840.10008.5.1.4.1.1.9.1.1, checked as the 12-Lead ECG IOD (PS3.3 A.34.3, 2026d)
+ecg.dcm: 1.2.840.10008.5.1.4.1.1.9.1.1, checked as the 12-Lead ECG IOD (PS3.3 A.34.3, 2026e)
   error       (7001,1131) Private: Private Data Elements: a private data element without its Private Creator (7001,0011) [Private Data Elements; PS3.5 7.8.1]
   error       (7001,1132) Private: Private Data Elements: a private data element without its Private Creator (7001,0011) [Private Data Elements; PS3.5 7.8.1]
   error       (7001,1153) Private: Private Data Elements: a private data element without its Private Creator (7001,0011) [Private Data Elements; PS3.5 7.8.1]
@@ -157,7 +157,7 @@ go-dicom validate -private=false ecg.dcm
 ```
 
 ```
-ecg.dcm: 1.2.840.10008.5.1.4.1.1.9.1.1, checked as the 12-Lead ECG IOD (PS3.3 A.34.3, 2026d)
+ecg.dcm: 1.2.840.10008.5.1.4.1.1.9.1.1, checked as the 12-Lead ECG IOD (PS3.3 A.34.3, 2026e)
   warning     (0010,1000) Other Patient IDs: Retired: a retired attribute (PS3.6); an instance made now does not use it [Retired; PS3.6]
   warning     (0032,1030) Reason for Study: Retired: a retired attribute (PS3.6); an instance made now does not use it [Retired; PS3.6]
   …
@@ -171,8 +171,8 @@ go-dicom validate -coverage
 ```
 
 ```
-Conditions of PS3.3 2026d evaluated:
-  Type 1C and 2C attributes     1426 of 1891 (75%), 160 of them by its own presence
+Conditions of PS3.3 2026e evaluated:
+  Type 1C and 2C attributes     1428 of 1896 (75%), 160 of them by its own presence
   Conditional modules            233 of  323 (72%), 188 of them by its own presence
   Conditional functional groups  108 of  171 (63%), 32 of them by its own presence
 A condition decided by its own presence asks about something only the module, macro or attribute
@@ -193,7 +193,7 @@ go-dicom validate --json broken.dcm
   "sopClassUID": "1.2.840.10008.5.1.4.1.1.2",
   "iod": "CT Image",
   "iodSection": "A.3",
-  "edition": "2026d",
+  "edition": "2026e",
   "findings": [
     {
       "severity": "error",

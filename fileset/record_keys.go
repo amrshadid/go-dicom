@@ -31,7 +31,7 @@ func (k recordKey) conditional() bool {
 //
 // Content Creator's Name (0070,0084) was Type 2 in the Content
 // Identification Macro the records include, and is Type 3 in the Content
-// Creator Macro (Table 10.9.3-1) that macro includes in 2026d.
+// Creator Macro (Table 10.9.3-1) that macro includes (2026d and 2026e).
 var keptType3Keys = func() map[string][]recordKey {
 	creator := []recordKey{{tag.New(0x0070, 0x0084), "3"}} // Content Creator's Name
 	m := map[string][]recordKey{}

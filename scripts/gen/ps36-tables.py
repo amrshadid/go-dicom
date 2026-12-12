@@ -174,6 +174,11 @@ def gen_uids(root, title, edition, out_path):
         description = ""
         if kind == "Transfer Syntax" and ": " in name:
             name, description = name.split(": ", 1)
+        # 2026e splits "SOP Class" into it, "Storage SOP Class" and "Image
+        # Storage SOP Class"; all three are SOP Classes, which is what Type
+        # says and IsSOPClass and its callers ask.
+        if kind in ("Storage SOP Class", "Image Storage SOP Class"):
+            kind = "SOP Class"
         entries[value] = dict(name=name, keyword=keyword, kind=kind.replace(" ", ""),
                               retired=retired, description=description)
     for cells in rows(root, "table_A-2"):

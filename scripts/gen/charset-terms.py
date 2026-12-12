@@ -76,6 +76,25 @@ def rows(table):
         yield dict(zip(head, row))
 
 
+# The number of characters of each set, as the tables gave it up to 2026d
+# ("942" being how 94 squared came out of the DocBook). 2026e dropped the
+# column; the number is the registration's, which does not change, and
+# TermInfo carries it.
+CHARACTERS = {
+    "ISO-IR 6": 94, "ISO-IR 13": 94, "ISO-IR 14": 94, "ISO-IR 58": 6763,
+    "ISO-IR 87": 942, "ISO-IR 100": 96, "ISO-IR 101": 96, "ISO-IR 109": 96,
+    "ISO-IR 110": 96, "ISO-IR 126": 96, "ISO-IR 127": 96, "ISO-IR 138": 96,
+    "ISO-IR 144": 96, "ISO-IR 148": 96, "ISO-IR 149": 942, "ISO-IR 159": 942,
+    "ISO-IR 166": 88, "ISO-IR 203": 96,
+}
+
+
+def characters(r):
+    if "Number of Characters" in r:
+        return int(r["Number of Characters"].replace(",", ""))
+    return CHARACTERS[r["ISO Registration Number"]]
+
+
 root = ET.parse(sys.argv[1]).getroot()
 edition = re.search(r"(\d{4}[a-z])", text(root.find(DB + "subtitle"))).group(1)
 terms = []  # (term, table, description, code extensions, multi-byte, elements)
@@ -87,7 +106,7 @@ for label in TABLES:
             term = ""
         element = None
         if "ISO Registration Number" in r:
-            element = (r["ISO Registration Number"], int(r["Number of Characters"].replace(",", "")),
+            element = (r["ISO Registration Number"], characters(r),
                        r["Code Element"], r.get("ESC Sequence", ""))
         if terms and terms[-1][0] == term and terms[-1][1] == label:
             terms[-1][5].append(element)

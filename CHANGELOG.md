@@ -117,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GO_DICOM_DICT` variable. Also `FindPrivateTagVendors`, `LookupPrivateVR`
   and `RegisteredPrivate`.
 - Every generated table names the edition of the Standard it comes from
-  (2026d) in a `// DICOM edition:` line and a constant: `tag.Edition`,
+  (2026e) in a `// DICOM edition:` line and a constant: `tag.Edition`,
   `uid.Edition`, `anonymize.Edition`, `charset.Edition`, and
   `tag.PrivateDictionarySource` for the private dictionary. A test fails
   when two tables come from different editions, and `scripts/gen/standard.sh
@@ -651,6 +651,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **The generated tables follow DICOM 2026e.** The dictionary, the UID
+  registry, the IOD tables, PS3.15 E.1-1, E.3.4-1 and E.3.10-1, the
+  character set terms, the waveform IODs, the PS3.16 context groups, the SR
+  relationships and the directory records are regenerated from 2026e, and
+  every `Edition` constant says so. New: Total Number of Frames in
+  Concatenation (0020,9168). Sex Parameters for Clinical Use Category
+  Reference, Wave Dimension Values Sequence and Data Streaming Protocol are
+  VM 1, not 1-n. Numeric Value is Type 2C, with a Numeric Value Qualifier
+  Code Sequence when it is empty, and the RT Assertions Sequence is new in
+  several modules; `validate` evaluates 1428 of 1896 Type 1C and 2C
+  attributes. Table E.1-1's rows are the same as in 2026d, so de-identification
+  does not change; a checksum over `anonymize.ProfileTableEdition` does.
+  2026e splits PS3.6's "SOP Class" into three UID types; all three are
+  `Type` "SOPClass", as before, so `uid.IsSOPClass` is unchanged. 2026e no
+  longer gives the number of characters of a character set; `TermInfo` keeps
+  it from the registration.
 - **DICOM JSON and XML say the source's character set.** A data set read
   from a file holds its text as UTF-8 and says ISO_IR 192; the JSON and XML
   writers wrote that, so a file in ISO_IR 100 came out declaring ISO_IR 192.

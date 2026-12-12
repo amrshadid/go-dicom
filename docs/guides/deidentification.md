@@ -423,7 +423,7 @@ if ok {
 	fmt.Println(e.Name, e.Basic(), e.Code(anonymize.ColumnRetainPatientCharacteristics)) // Patient's Sex Z K
 }
 vr, safe := anonymize.LookupSafePrivate(0x0019, "GEMS_ACQU_01", 0x23)
-fmt.Println(vr, safe, anonymize.ProfileTableEdition) // DS true 2026d
+fmt.Println(vr, safe, anonymize.ProfileTableEdition) // DS true 2026e
 ```
 
 `ProfileTable()` returns every row and `ProfileEntries()` iterates them; codes
