@@ -410,6 +410,16 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			"the pixel data is held in a transfer syntax this server does not decode; ask for it as stored")
 		refused.cause = err
 	}
+	if refused == nil && errors.Is(err, dataset.ErrPixelSizeOverflow) {
+		// The header describes more pixel data than this platform can
+		// address (a 32-bit build meets it first): like a syntax not
+		// decoded, it is the instance that cannot be made into the form
+		// asked for, not the archive failing, and it is still served as
+		// stored.
+		refused = refuse(http.StatusNotAcceptable,
+			"the pixel data is larger than this server can address; ask for it as stored")
+		refused.cause = err
+	}
 	switch {
 	case refused == nil:
 		// What went wrong inside the archive may name its files. The client

@@ -221,7 +221,7 @@ if [ -n "$PYNETDICOM_BIN" ] && [ -x "$PYNETDICOM_BIN/storescu" ]; then
   note "pynetdicom -> go-dicom"
   mkdir -p "$WORKDIR/go_recv"
   start_server "$WORKDIR" "$WORKDIR/go_scp.log" \
-    "$GODICOM" storescp -port 11150 -aet GODICOM -output "$WORKDIR/go_recv"
+    "$GODICOM" storescp -bind 127.0.0.1 -port 11150 -aet GODICOM -output "$WORKDIR/go_recv"
   go_scp_pid=$SERVER_PID
   if wait_for_port 11150; then
     if "$PY_ECHOSCU" 127.0.0.1 11150 -aec GODICOM >/dev/null 2>&1; then
@@ -332,7 +332,7 @@ PY
   note "C-GET: pynetdicom getscu -> go-dicom qrscp"
   mkdir -p "$WORKDIR/qr_store" "$WORKDIR/qr_got"
   start_server "$WORKDIR" "$WORKDIR/qr_scp.log" \
-    "$GODICOM" qrscp -port 11152 -aet GOQR -output "$WORKDIR/qr_store"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11152 -aet GOQR -output "$WORKDIR/qr_store"
   qr_scp_pid=$SERVER_PID
   if wait_for_port 11152; then
     # Seed the Q/R server, then retrieve what was seeded.
@@ -364,7 +364,7 @@ PY
     "$PY_STORESCP" 11155 -aet MVDEST -od .
   mv_dest_pid=$SERVER_PID
   start_server "$WORKDIR" "$WORKDIR/mv_src.log" \
-    "$GODICOM" qrscp -port 11156 -aet GOMOVE -output "$WORKDIR/mv_store" \
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11156 -aet GOMOVE -output "$WORKDIR/mv_store" \
     -move-dest "MVDEST=127.0.0.1:11155"
   mv_src_pid=$SERVER_PID
 
@@ -402,7 +402,7 @@ if [ -x "$DCMTK_BIN/storescu" ] && [ -x "$DCMTK_BIN/storescp" ]; then
   note "dcmtk -> go-dicom"
   mkdir -p "$WORKDIR/go_recv2"
   start_server "$WORKDIR" "$WORKDIR/go_scp2.log" \
-    "$GODICOM" storescp -port 11153 -aet GODICOM -output "$WORKDIR/go_recv2"
+    "$GODICOM" storescp -bind 127.0.0.1 -port 11153 -aet GODICOM -output "$WORKDIR/go_recv2"
   go_scp2_pid=$SERVER_PID
   if wait_for_port 11153; then
     if "$DCMTK_BIN/echoscu" -aec GODICOM 127.0.0.1 11153 >/dev/null 2>&1; then
@@ -577,7 +577,7 @@ shutil.copy(get_testdata_file('SC_rgb_jpeg_gdcm.dcm'), '$compressed')
 "
     patient_id=$(python3 -c "import pydicom, sys; print(pydicom.dcmread(sys.argv[1]).PatientID)" "$compressed")
     start_server "$WORKDIR" "$WORKDIR/qr_jpeg.log" \
-      "$GODICOM" qrscp -port 11157 -aet GOQRJ -output "$WORKDIR/qr_jpeg"
+      "$GODICOM" qrscp -bind 127.0.0.1 -port 11157 -aet GOQRJ -output "$WORKDIR/qr_jpeg"
     qr_jpeg_pid=$SERVER_PID
     if wait_for_port 11157 &&
       "$DCMTK_BIN/storescu" -xs -aec GOQRJ 127.0.0.1 11157 "$compressed" >/dev/null 2>&1; then
@@ -625,7 +625,7 @@ cli_port=11902
 cli_out="$WORKDIR/cli-getscu"
 mkdir -p "$cli_out"
 
-"$GODICOM" qrscp -port "$cli_port" > "$WORKDIR/cli-qrscp.log" 2>&1 &
+"$GODICOM" qrscp -bind 127.0.0.1 -port "$cli_port" > "$WORKDIR/cli-qrscp.log" 2>&1 &
 cli_qrscp_pid=$!
 
 if wait_for_port "$cli_port"; then
@@ -783,7 +783,7 @@ PYEOF
 
   mkdir -p "$WORKDIR/qr_commit"
   start_server "$WORKDIR" "$WORKDIR/qr_commit.log" \
-    "$GODICOM" qrscp -port 11703 -aet GOQRC -output "$WORKDIR/qr_commit"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11703 -aet GOQRC -output "$WORKDIR/qr_commit"
   qr_commit_pid=$SERVER_PID
   if wait_for_port 11703 &&
     "$GODICOM" storescu -aec GOQRC 127.0.0.1:11703 "$FIXTURE" >/dev/null 2>&1; then
@@ -1824,7 +1824,7 @@ PYEOF
 
   tls_dir="$WORKDIR/tls_in"
   mkdir -p "$tls_dir"
-  start_server "$tls_dir" "$WORKDIR/tls_storescp.log" "$GODICOM" storescp -port 11720 -output "$tls_dir" "${go_tls[@]}"
+  start_server "$tls_dir" "$WORKDIR/tls_storescp.log" "$GODICOM" storescp -bind 127.0.0.1 -port 11720 -output "$tls_dir" "${go_tls[@]}"
   tls_scp=$SERVER_PID
   if wait_for_port 11720; then
     if "$PYNETDICOM_BIN/python" "$tls_client_py" "$pki" 11720 "$FIXTURE" 1 > "$WORKDIR/tls_client.log" 2>&1; then
@@ -3066,10 +3066,10 @@ if python3 -c "import pydicom, pynetdicom, numpy" >/dev/null 2>&1; then
   RAN_ANY=1
   mkdir -p "$WORKDIR/webarc" "$WORKDIR/webarc_guarded" "$WORKDIR/webarc_back"
   start_server "$WORKDIR" "$WORKDIR/webarc.log" \
-    "$GODICOM" qrscp -port 11740 -web 18740 -output "$WORKDIR/webarc"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11740 -web 18740 -output "$WORKDIR/webarc"
   WEBARC_PID=$SERVER_PID
   start_server "$WORKDIR" "$WORKDIR/webarc_guarded.log" \
-    "$GODICOM" qrscp -port 11741 -web 18741 -web-token interop-token -output "$WORKDIR/webarc_guarded"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11741 -web 18741 -web-token interop-token -output "$WORKDIR/webarc_guarded"
   WEBARC_GUARDED_PID=$SERVER_PID
   if wait_for_port 11740 && wait_for_port 18740 && wait_for_port 18741; then
     if webarc=$(python3 - "${ORTHANC_URL:-}" "$GODICOM" "$WORKDIR/webarc_back" <<'PY'
@@ -3344,7 +3344,7 @@ PY
   stop_server "$WEBARC_PID"
   stop_server "$WEBARC_GUARDED_PID"
   # An address other machines can reach, with no token, is refused outright.
-  if "$GODICOM" qrscp -port 11742 -web 0.0.0.0:18742 -output "$WORKDIR/webarc" >"$WORKDIR/webarc_open.log" 2>&1; then
+  if "$GODICOM" qrscp -bind 127.0.0.1 -port 11742 -web 0.0.0.0:18742 -output "$WORKDIR/webarc" >"$WORKDIR/webarc_open.log" 2>&1; then
     fail "qrscp served an archive on every interface with no token"
   elif grep -q -- "-web-token" "$WORKDIR/webarc_open.log"; then
     pass "qrscp -web refuses to listen beyond this machine without a token"
@@ -3371,7 +3371,7 @@ if python3 -c "import pydicom, numpy" >/dev/null 2>&1; then
   RAN_ANY=1
   mkdir -p "$WORKDIR/webframes"
   start_server "$WORKDIR" "$WORKDIR/webframes.log" \
-    "$GODICOM" qrscp -port 11743 -web 18743 -output "$WORKDIR/webframes"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11743 -web 18743 -output "$WORKDIR/webframes"
   WEBFRAMES_PID=$SERVER_PID
   if wait_for_port 18743; then
     corpus=$(python3 -c "import os, pydicom.data; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
@@ -3717,7 +3717,7 @@ if python3 -c "import pydicom, numpy, libjpeg, openjpeg" >/dev/null 2>&1; then
   RAN_ANY=1
   mkdir -p "$WORKDIR/webencode"
   start_server "$WORKDIR" "$WORKDIR/webencode.log" \
-    "$GODICOM" qrscp -port 11745 -web 18745 -output "$WORKDIR/webencode"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11745 -web 18745 -output "$WORKDIR/webencode"
   WEBENCODE_PID=$SERVER_PID
   if wait_for_port 18745; then
     corpus=$(python3 -c "import os, pydicom.data; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
@@ -3930,7 +3930,7 @@ if python3 -c "import pydicom, numpy, PIL" >/dev/null 2>&1; then
   RAN_ANY=1
   mkdir -p "$WORKDIR/webrender"
   start_server "$WORKDIR" "$WORKDIR/webrender.log" \
-    "$GODICOM" qrscp -port 11744 -web 18744 -output "$WORKDIR/webrender"
+    "$GODICOM" qrscp -bind 127.0.0.1 -port 11744 -web 18744 -output "$WORKDIR/webrender"
   WEBRENDER_PID=$SERVER_PID
   if wait_for_port 18744; then
     corpus=$(python3 -c "import os, pydicom.data; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
@@ -4168,7 +4168,7 @@ if [ -x "$DCMTK_BIN/wlmscpfs" ] && [ -x "$DCMTK_BIN/dump2dcm" ] && [ -n "$wlistd
   start_server "$WORKDIR" "$WORKDIR/wlmscpfs.log" "$DCMTK_BIN/wlmscpfs" -dfp "$WORKDIR/wlistdb" 11760
   wlmscpfs_pid=$SERVER_PID
   start_server "$WORKDIR" "$WORKDIR/wlmscp.log" \
-    "$GODICOM" wlmscp -dir "$WORKDIR/wlistdb/OFFIS" -aet OFFIS -port 11761
+    "$GODICOM" wlmscp -bind 127.0.0.1 -dir "$WORKDIR/wlistdb/OFFIS" -aet OFFIS -port 11761
   wlmscp_pid=$SERVER_PID
   if wait_for_port 11760 && wait_for_port 11761; then
     if wl_out=$("$PYNETDICOM_BIN/python" - "$DCMTK_BIN/findscu" "$WORKDIR/wl_answers" <<'PY' 2>&1

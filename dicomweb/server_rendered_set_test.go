@@ -514,12 +514,15 @@ func TestRenderedSetBoundsNumberOfFrames(t *testing.T) {
 	}
 	// The state's thumbnail is one picture: it is not refused for the
 	// count, and no list is sized by the attribute. (The image is then
-	// refused for holding less than its attributes say.)
+	// refused for holding less than its attributes say, or, on a 32-bit
+	// platform, first for describing more than it can address.)
 	thumb := strings.TrimSuffix(statePath, "rendered") + "thumbnail"
 	var response *http.Response
 	var body string
 	grown := allocated(func() { response, body = get(t, backend, thumb, "Accept", "image/png") })
-	if response.StatusCode == http.StatusRequestEntityTooLarge || !strings.Contains(body, "pixel data holds") || grown > 32<<20 {
+	refusedForData := strings.Contains(body, "pixel data holds") ||
+		strings.Contains(body, "larger than this platform can address")
+	if response.StatusCode == http.StatusRequestEntityTooLarge || !refusedForData || grown > 32<<20 {
 		t.Errorf("%s: status %d, %d MiB allocated: %.300s", thumb, response.StatusCode, grown>>20, body)
 	}
 }
