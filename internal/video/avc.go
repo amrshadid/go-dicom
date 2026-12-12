@@ -78,10 +78,13 @@ type AVCSPS struct {
 	CodedWidth, CodedHeight   int // in luma samples, before cropping
 	Width, Height             int // after the cropping rectangle
 	PicStructPresent          bool
-	NalHRD, VclHRD            bool
-	CpbRemovalDelayLength     int // for picture timing SEI
-	DpbOutputDelayLength      int
-	TimeOffsetLength          int
+	// MVC is the MVC extension of a subset SPS (ParseAVCSubsetSPS), nil
+	// for a sequence parameter set.
+	MVC                   *AVCMVC
+	NalHRD, VclHRD        bool
+	CpbRemovalDelayLength int // for picture timing SEI
+	DpbOutputDelayLength  int
+	TimeOffsetLength      int
 }
 
 // VUI holds what this package reads of the video usability information of
@@ -111,6 +114,13 @@ var avcHighProfiles = map[int]bool{100: true, 110: true, 122: true, 244: true, 4
 // parseAVCSPS reads a sequence parameter set from its RBSP, the NAL unit
 // header removed.
 func parseAVCSPS(rbsp []byte) (*AVCSPS, error) {
+	s, _, err := parseAVCSPSData(rbsp)
+	return s, err
+}
+
+// parseAVCSPSData reads seq_parameter_set_data() from rbsp, and returns
+// the bits after it, as a subset SPS continues (H.7.3.2.1.3).
+func parseAVCSPSData(rbsp []byte) (*AVCSPS, *bits, error) {
 	b := newBits(rbsp)
 	s := &AVCSPS{ChromaFormatIDC: 1, BitDepthLuma: 8, BitDepthChroma: 8, MaxDecFrameBuffering: -1}
 	s.ProfileIDC = int(b.u(8))
@@ -179,9 +189,9 @@ func parseAVCSPS(rbsp []byte) (*AVCSPS, error) {
 		parseAVCVUI(b, s)
 	}
 	if b.err != nil {
-		return nil, fmt.Errorf("H.264 sequence parameter set: %w", b.err)
+		return nil, nil, fmt.Errorf("H.264 sequence parameter set: %w", b.err)
 	}
-	return s, s.derive()
+	return s, b, s.derive()
 }
 
 // derive works out the sizes of 7.4.2.1.1 and checks them.

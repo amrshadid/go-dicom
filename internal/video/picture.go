@@ -185,6 +185,11 @@ type avcAssembler struct {
 	seq                   int
 	sliceBeforeParameters int
 	dependentViewUnits    int
+	// view is set when the assembler scans view viewID of an MVC stream
+	// (ScanAVCView) rather than its base view: the subset SPSs stand in
+	// for the SPSs, and the view's coded slice extensions for the slices.
+	view   bool
+	viewID int
 }
 
 func newAVCAssembler(s *Stream, w *warnings) *avcAssembler {
@@ -204,6 +209,44 @@ func (a *avcAssembler) unit(u unit) error {
 	} else if !a.havePend {
 		a.pendPos = u.pos
 	}
+	if a.view {
+		switch nalType {
+		case avcSPS, avcSlice, avcSliceA, avcIDR:
+			return nil // the base view's
+		case avcSubsetSPS:
+			sps, err := ParseAVCSubsetSPS(unescape(u.data[1:]))
+			if err != nil {
+				a.w.add("%v", err)
+				return nil
+			}
+			if a.s.AVC == nil {
+				a.s.AVC = sps
+			}
+			a.spss[sps.ID] = sps
+			return nil
+		case avcSliceExt:
+			m, ok := ParseAVCMVCHeader(u.data)
+			if !ok || m.ViewID != a.viewID {
+				return nil
+			}
+			// The slice header after the extension reads as that of an
+			// IDR picture (5) or not (1), as IdrPicFlag says (H.7.4.1.1).
+			nalType = avcSlice
+			if !m.NonIDR {
+				nalType = avcIDR
+			}
+			h, err := parseAVCSliceHeader(unescape(u.data[4:]), nalType, refIDC, &a.spss, &a.ppss)
+			if err != nil {
+				if a.sliceBeforeParameters == 0 {
+					a.w.add("%v", err)
+				}
+				a.sliceBeforeParameters++
+				return nil
+			}
+			a.slice(h)
+			return nil
+		}
+	}
 	switch nalType {
 	case avcSPS:
 		sps, err := parseAVCSPS(unescape(u.data[1:]))
@@ -222,7 +265,9 @@ func (a *avcAssembler) unit(u unit) error {
 	case avcPPS:
 		pps, err := parseAVCPPS(unescape(u.data[1:]), &a.spss)
 		if err != nil {
-			a.w.add("%v", err)
+			if !a.view { // a view's scan skips the base view's PPSs
+				a.w.add("%v", err)
+			}
 			return nil
 		}
 		a.ppss[pps.ID] = pps
