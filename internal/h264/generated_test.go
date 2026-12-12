@@ -179,7 +179,9 @@ func TestGeneratedStreams(t *testing.T) {
 	streams, frames := 0, 0
 	for _, size := range generatedSizes {
 		for _, c := range generatedStreams {
-			if testing.Short() && size == "1920x1080" {
+			// 1080p streams take minutes under the race detector, which
+			// they add nothing to: the run without it decodes them.
+			if (testing.Short() || raceEnabled) && size == "1920x1080" {
 				continue
 			}
 			t.Run(size+"/"+c.name, func(t *testing.T) {
