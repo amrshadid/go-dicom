@@ -1178,6 +1178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A Transfer Syntax UID padded with a space names its syntax.** PS3.5
+  6.2 pads a UID with a NUL; one padded with a space named no syntax, so a
+  big endian data set was read as little endian and lost with no error. The
+  meta group's UIDs are read without trailing spaces, as pydicom and dcmdump
+  read them.
 - **A request that names no SOP class is refused.** A C-FIND, C-ECHO or
   any other request without its Affected (or Requested) SOP Class UID,
   which PS3.7 makes mandatory, was served as if it named its context's

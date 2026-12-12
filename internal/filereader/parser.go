@@ -1739,17 +1739,25 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 		return strings.TrimRight(toString(b), " ")
 	}
 
+	// uid is a UI value without its padding. PS3.5 6.2 pads a UID with a
+	// NUL, but writers pad with a space too, and a Transfer Syntax UID read
+	// with its space names no syntax: a big endian data set was then read as
+	// little endian and lost. pydicom and dcmdump read it.
+	uid := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
+	}
+
 	switch {
 	case group == 0x0002 && element == 0x0001:
 		metaInfo.FileMetaInformationVersion = value
 	case group == 0x0002 && element == 0x0002:
-		metaInfo.MediaStorageSOPClassUID = toString(value)
+		metaInfo.MediaStorageSOPClassUID = uid(value)
 	case group == 0x0002 && element == 0x0003:
-		metaInfo.MediaStorageSOPInstanceUID = toString(value)
+		metaInfo.MediaStorageSOPInstanceUID = uid(value)
 	case group == 0x0002 && element == 0x0010:
-		metaInfo.TransferSyntaxUID = toString(value)
+		metaInfo.TransferSyntaxUID = uid(value)
 	case group == 0x0002 && element == 0x0012:
-		metaInfo.ImplementationClassUID = toString(value)
+		metaInfo.ImplementationClassUID = uid(value)
 	case group == 0x0002 && element == 0x0013:
 		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
