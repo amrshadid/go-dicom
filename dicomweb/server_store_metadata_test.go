@@ -461,7 +461,10 @@ func (s *spoolCounter) Put(ctx context.Context, instance *dataset.Dataset) error
 // parts of 50 MB took a server from 35 MB to 802 MB (R4 review).
 func TestStoreMetadataSpoolsBulkData(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
+	// os.TempDir reads TMPDIR on Unix and TMP, then TEMP, on Windows.
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
 	a := instance(t, "1.2.3.1")
 	add(t, a, tag.New(0x0009, 0x0010), dataelem.LO, "EXAMPLE")
 	byReference(t, a, tag.New(0x0009, 0x1010), dataelem.OB, "bulk/a-private")
