@@ -1,4 +1,4 @@
-package main
+package repocheck
 
 import (
 	"os"
@@ -30,12 +30,12 @@ var binaryNamePatterns = []*regexp.Regexp{
 // exempt files where the old name is deliberate: the history in the CHANGELOG,
 // and the tests and comments that exist because the name must not be hardcoded.
 var exemptFromNameCheck = map[string]bool{
-	"CHANGELOG.md":                  true,
-	"naming_test.go":                true,
-	"main.go":                       true, // the comment explaining why the name is a variable
-	"internal/cli/help.go":          true, // the same
-	"internal/cli/cli_test.go":      true, // passes "dicom" to prove the name is not assumed
-	"internal/cli/commands_test.go": true, // runs the binary under three names on purpose
+	"CHANGELOG.md":                      true,
+	"internal/repocheck/naming_test.go": true,
+	"main.go":                           true, // the comment explaining why the name is a variable
+	"internal/cli/help.go":              true, // the same
+	"internal/cli/cli_test.go":          true, // passes "dicom" to prove the name is not assumed
+	"internal/cli/commands_test.go":     true, // runs the binary under three names on purpose
 }
 
 // TestTheBinaryIsCalledGoDicomEverywhere greps the tracked files. The CLI is one

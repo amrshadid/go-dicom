@@ -87,6 +87,7 @@ var layers = map[string]float64{
 	"internal/cabac":        l0,
 	"internal/refpic":       l0,
 	"internal/outsidetools": l0,
+	"internal/repocheck":    l0, // tests of the repository as a whole; nothing imports it
 	// Lines, shapes and the bitmap font that pstate and dataset draw with:
 	// the standard library's image packages alone. fontgen is the program
 	// that writes the font's glyph data, run by go generate, not linked.

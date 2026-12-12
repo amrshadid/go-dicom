@@ -9,7 +9,7 @@
 # and pydicom's source at the tag named below for the private dictionary,
 # checks each against the SHA-256 recorded in scripts/gen/standard.sha256, runs
 # every generator and gofmts what they wrote. Over the edition the files were
-# generated from, it reproduces them byte for byte; standard_edition_test.go
+# generated from, it reproduces them byte for byte; internal/repocheck/standard_edition_test.go
 # fails when the generated files do not all name one edition.
 #
 # An edition with no sums recorded yet is refused; STANDARD_RECORD=1 records
