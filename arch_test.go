@@ -81,6 +81,7 @@ var layers = map[string]float64{
 	"internal/vr": l0, "internal/atomicfile": l0, "internal/cms": l0,
 	"internal/ctxcheck": l0, "internal/inflate": l0, "internal/original": l0,
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
+	"internal/gsdf":    l0, // the Grayscale Standard Display Function, math alone
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
 	"internal/bitread":      l0,
 	"internal/cabac":        l0,

@@ -147,14 +147,17 @@ func TestReadTheOtherKinds(t *testing.T) {
 	if mk.Operation != "AVG_SUB" || len(mk.FrameRange) != 2 || mk.FrameRange[0] != 2 || mk.FrameRange[1] != 10 || len(mk.MaskFrames) != 1 || mk.MaskFrames[0] != 1 {
 		t.Errorf("mask: %+v", mk)
 	}
-	if mk.ContrastAveraging != 2 || len(mk.PixelShifts) != 1 || len(mk.PixelShifts[0].Regions) != 1 || mk.IntensityLUT {
+	if mk.ContrastAveraging != 2 || len(mk.PixelShifts) != 1 || len(mk.PixelShifts[0].Regions) != 1 || len(mk.IntensityLUTs) != 0 {
 		t.Errorf("mask averaging and shifts: %+v", mk)
 	} else if g := mk.PixelShifts[0].Regions[0]; g.Shift != [2]float64{0.5, -1.25} || len(g.Vertices) != 4 || g.Vertices[2] != [2]float64{40, 50} ||
 		len(mk.PixelShifts[0].FrameRange) != 2 {
 		t.Errorf("mask region: %+v", mk.PixelShifts[0])
 	}
-	if tid := xa.Masks[1]; tid.Operation != "TID" || tid.TIDOffset != 1 || !tid.IntensityLUT {
+	if tid := xa.Masks[1]; tid.Operation != "TID" || tid.TIDOffset != 1 || len(tid.IntensityLUTs) != 1 {
 		t.Errorf("TID mask with an empty offset and a TO_LOG table: %+v", tid)
+	} else if l := tid.IntensityLUTs[0]; l.Function != "TO_LOG" || len(l.FrameRange) != 2 || l.FrameRange[0] != 11 || l.FrameRange[1] != 20 ||
+		l.LUT == nil || len(l.LUT.Data) != 256 || l.LUT.Data[255] != 255 || l.LUT.Bits != 16 {
+		t.Errorf("the TO_LOG table: %+v", l)
 	}
 
 	vm := readFile(t, c)

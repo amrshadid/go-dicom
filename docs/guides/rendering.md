@@ -54,7 +54,17 @@ each stage takes, in order of preference:
 |---|---|
 | Modality | Modality LUT Sequence; Rescale Slope and Intercept |
 | VOI | `RenderOptions.Window`; the first VOI LUT Sequence item; the first Window Center and Width, with its VOI LUT Function (LINEAR, LINEAR_EXACT, SIGMOID); the range of the values across all frames |
-| Presentation | Presentation LUT Sequence; Presentation LUT Shape (IDENTITY or INVERSE); MONOCHROME1 inverted |
+| Presentation | Presentation LUT Sequence; Presentation LUT Shape (IDENTITY, INVERSE or LIN OD); MONOCHROME1 inverted |
+
+A Presentation LUT Shape of LIN OD (PS3.3 C.11.4, a hardcopy shape) takes
+the VOI output as optical density, linear from Min Density (2010,0120) at 0
+to Max Density (2010,0130) at the top, sees it on a light box of
+Illumination (2010,015E) in a room adding Reflected Ambient Light
+(2010,0160), and takes that luminance to P-values by the Grayscale Standard
+Display Function (PS3.14). Without the two luminances, the 2000 and
+10 cd/m² PS3.4 H.4.2.2.1.1 recommends for transmissive film are used. The
+standard gives no default density, so without both densities the shape is
+drawn as IDENTITY and `RenderOptions.Warn` is told.
 
 An enhanced multi-frame image takes its rescale, window and VOI LUT from the
 frame's functional group, then the shared one. Where a data set has both a VOI
@@ -69,12 +79,34 @@ used, as pydicom does; your `Window` wins over both.
 | `StoredRange` | For an image with no window and no VOI LUT: show the range Bits Stored can hold, put through the rescale, instead of the range the values reach. The same for every frame, found without reading a pixel |
 | `ColorSpace` | Convert through the image's ICC profile into `RenderSRGB`, `RenderAdobeRGB`, `RenderROMMRGB` or `RenderDisplayP3` |
 | `ICCProfile` | The profile to convert from, in place of the data set's, for a data set read without its binary values |
+| `ICCAbstract` | An abstract profile applied to the colors in the profile connection space on their way into `ColorSpace` |
+| `ICCDeviceLink` | A device link profile the picture goes through last: RGB to RGB for color, gray to gray for grayscale |
+| `Warn` | Told, once each, of what was drawn otherwise than the data set says: YBR_PARTIAL_420 outside a video, LIN OD without densities |
 
 ### Color
 
 `YBR_FULL` and `YBR_FULL_422` are converted to RGB by the standard's equations,
 and `PALETTE COLOR` through its tables (segmented ones expanded). Samples wider
 than 8 bits keep their most significant 8.
+
+The photometric interpretations the standard has retired are drawn by the
+edition that defined them, PS 3.3-1998 C.7.6.3.1.2:
+
+| Photometric | Drawn | Checked against |
+|---|---|---|
+| `HSV` | hue, saturation and value to RGB (the 1998 text gives no equations; Foley's, as DCMTK uses) | DCMTK `dcm2img`, within 1 level |
+| `ARGB` | where the alpha sample is above 0, the palette's color for it; elsewhere the red, green and blue samples | DCMTK where alpha is above 0, exactly (DCMTK draws black where it is 0, against the text) |
+| `CMYK` | multiplicative: R = 255 (1 − C/255)(1 − K/255), and so on | Pillow's CMYK to RGB, exactly |
+| `YBR_PARTIAL_422` | the inverse of the 1998 equations (Y 16 to 235, CB and CR 16 to 240), its chroma shared by pairs of pixels as `YBR_FULL_422`'s | DCMTK, within 2 levels (DCMTK truncates, with four-decimal constants) |
+
+`YBR_PARTIAL_420` outside a video, where PS3.5 8.2 does not have it, is
+drawn by the same equations from the samples as stored, and
+`RenderOptions.Warn` is told.
+
+Samples of any whole number of bytes up to 8 are read (24, 40, 48 and 56
+bits allocated as well as 8, 16, 32 and 64), signed or not, with the unused
+bits above and below the stored ones masked off, as numpy reads the same
+bytes.
 
 ### ICC profiles
 
@@ -101,11 +133,22 @@ B2Dx tags), RGB or gray, input, display, output or color space, version 2 or
 A2B1) when the profile has one, otherwise the perceptual one (D2B0, then
 A2B0), the floating point table first as ICC.1 Table 25 says. A table of
 three inputs is interpolated tetrahedrally, and the floating point elements
-are evaluated, as Little CMS does. A profile of another color space than RGB
-or gray, or of another class (a device link, say), is refused with an
-`*ICCProfileError` that is `ErrUnsupportedICCProfile` to `errors.Is`.
-An image with no profile is taken to be in the space its Color Space
-(0028,2002) names, otherwise sRGB.
+are evaluated, as Little CMS does. An image's profile of another color
+space than RGB or gray, or of another class (a device link, which does not
+describe the image's colors), is an `*ICCProfileError` that is
+`ErrUnsupportedICCProfile` to `errors.Is`. An image with no profile is
+taken to be in the space its Color Space (0028,2002) names, otherwise sRGB.
+
+Device link and abstract profiles (ICC.1 8.8, 8.9), version 2 or 4, of
+`lut8Type`, `lut16Type` or `lutAtoBType`, go where the pipeline has a place
+for them. An abstract profile (`ICCAbstract`, XYZ or CIELAB to XYZ or
+CIELAB) edits the colors between the image's profile and `ColorSpace`, as a
+transform of three profiles does. A device link (`ICCDeviceLink`) takes the
+finished picture from the space it is in to a device's: after `ColorSpace`
+when that is set, alone when not. Both are checked against Little CMS's
+`transicc` through profiles its `linkicc` makes: a device link within 0.2
+of a level of 255, an abstract profile within 0.005 of a unit of L*a*b*, and
+a picture through either within a level.
 
 ## Render many frames
 
@@ -329,9 +372,10 @@ says which window; with nil it is left out.
 
 - **8 bits out.** Rendering is for display. For measurements use the samples
   ([Pixel data](pixel-data.md#read-the-samples)).
-- **Refused:** 64-bit integer samples, a Presentation LUT Shape other than
-  IDENTITY or INVERSE, an ICC profile of lookup tables when `ColorSpace` is
-  set, and any frame the library cannot decode (`ErrUndecodedSyntax`).
+- **Refused:** a Presentation LUT Shape other than IDENTITY, INVERSE or LIN
+  OD, a photometric interpretation no edition of PS3.3 defines, an ICC
+  profile of a kind not applied (see above) when `ColorSpace` is set, and
+  any frame the library cannot decode (`ErrUndecodedSyntax`).
 - **Without a window the range is the data's**, found across all frames. Two
   series rendered that way are not on the same scale; use `Window`,
   `StoredRange`, or `Range` with a range of your own.

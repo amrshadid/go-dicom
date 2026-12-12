@@ -14,6 +14,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/encaps"
+	"github.com/amrshadid/go-dicom/internal/pixelsize"
 	"github.com/amrshadid/go-dicom/pixels"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -874,7 +875,7 @@ func normalizeNativePixelBytes(pixelBytes []byte, info *PixelDataInfo) []byte {
 // The chroma is replicated across the pair, which is what pydicom does and the
 // only choice that needs no filter.
 func upsampleYBR422(pixelBytes []byte, info *PixelDataInfo) []byte {
-	if info.PhotometricInterpretation != "YBR_FULL_422" || info.SamplesPerPixel != 3 {
+	if !pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, 8) {
 		return pixelBytes
 	}
 	if info.BitsAllocated != 8 {
@@ -1131,8 +1132,8 @@ func inflatePixelFrame(ctx context.Context, fragment []byte, info *PixelDataInfo
 	one.NumberOfFrames = 1
 	pixels := info.Rows * info.Columns
 	size := (pixels*info.SamplesPerPixel*info.BitsAllocated + 7) / 8
-	if info.PhotometricInterpretation == "YBR_FULL_422" && info.SamplesPerPixel == 3 &&
-		info.BitsAllocated == 8 && pixels%2 == 0 {
+	if pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, info.BitsAllocated) &&
+		pixels%2 == 0 {
 		// Two luminance samples and one chroma pair for every two pixels.
 		size = pixels * 2
 	}

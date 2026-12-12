@@ -104,4 +104,6 @@ var (
 	tagRegionShiftSeq    = tag.New(0x0028, 0x9502)
 	tagRegionVertices    = tag.New(0x0028, 0x9503)
 	tagPixelShiftRange   = tag.New(0x0028, 0x9506)
+	tagLUTFrameRange     = tag.New(0x0028, 0x9507)
+	tagLUTFunction       = tag.New(0x0028, 0x9474)
 )

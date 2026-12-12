@@ -25,12 +25,13 @@ func FrameBits(rows, columns, samples, bitsAllocated int) (int64, bool) {
 }
 
 // NativeSubsampled reports whether native pixel data of this description
-// stores chroma for every second pixel only: 8-bit YBR_FULL_422 of three
+// stores chroma for every second pixel only: 8-bit YBR_FULL_422 (or the
+// retired YBR_PARTIAL_422, PS 3.3-1998 C.7.6.3.1.2) of three
 // samples, laid out Y1 Y2 Cb Cr for each pair of pixels (PS3.5 8.2.1), so
 // a frame takes two thirds of the bits Samples per Pixel says. Decoding
 // gives every pixel its chroma, and takes the full count.
 func NativeSubsampled(photometric string, samples, bitsAllocated int) bool {
-	return photometric == "YBR_FULL_422" && samples == 3 && bitsAllocated == 8
+	return (photometric == "YBR_FULL_422" || photometric == "YBR_PARTIAL_422") && samples == 3 && bitsAllocated == 8
 }
 
 // Bytes is bits rounded up to whole bytes.

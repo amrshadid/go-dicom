@@ -75,8 +75,10 @@ func destinationOf(space Space) (*destination, error) {
 // channel, a 3x3 matrix to the destination's linear RGB, and the
 // destination's output table; or, from a profile of lookup tables, through
 // its device to PCS table, pixel by pixel, and the destination's matrix and
-// output table. A grayscale one goes through one table of 256 entries. It
-// is safe for concurrent use.
+// output table. A grayscale one goes through one table of 256 entries. An
+// abstract profile between source and destination, and a device link
+// after the destination, are evaluated pixel by pixel. It is safe for
+// concurrent use.
 type Transform struct {
 	gray     bool
 	grayLUT  [256]uint8
@@ -85,6 +87,10 @@ type Transform struct {
 	tables   *Profile // a source converted through its tables
 	dst      *destination
 	identity bool
+	// abstract is an abstract profile the PCS colors of tables go through.
+	abstract *Link
+	// link is a device link the destination's values go through.
+	link *Link
 }
 
 // NewTransform makes the transform from src into dst for a grayscale
@@ -93,16 +99,34 @@ type Transform struct {
 // lightness of equal red, green and blue is used (PS3.3 C.11.15.1.1 has
 // the profile RGB whatever the image's Photometric Interpretation).
 func NewTransform(src *Profile, dst Space, gray bool) (*Transform, error) {
+	return NewTransformThrough(src, nil, dst, gray)
+}
+
+// NewTransformThrough is NewTransform with the abstract profile abstract,
+// when it is not nil, applied to the PCS colors between src and dst, as a
+// transform of three profiles is made (ICC.1 8.9). Of a grayscale
+// picture's colors the luminance after it is kept.
+func NewTransformThrough(src *Profile, abstract *Link, dst Space, gray bool) (*Transform, error) {
 	d, err := destinationOf(dst)
 	if err != nil {
 		return nil, err
 	}
+	if abstract != nil && !abstract.Abstract {
+		return nil, unsupported("a device link where an abstract profile goes")
+	}
 	t := &Transform{gray: gray, dst: d}
+	pcs := func(v [3]float64) [3]float64 {
+		xyz := src.ToXYZ(v)
+		if abstract != nil {
+			xyz = abstract.XYZ(xyz)
+		}
+		return xyz
+	}
 	if gray {
 		for v := range 256 {
 			x := float64(v) / 255
 			// The luminance of the gray, or of equal red, green and blue.
-			y := src.ToXYZ([3]float64{x, x, x})[1]
+			y := pcs([3]float64{x, x, x})[1]
 			t.grayLUT[v] = d.encode(float32(y / d.whiteY))
 		}
 		t.identity = true
@@ -114,8 +138,8 @@ func NewTransform(src *Profile, dst Space, gray bool) (*Transform, error) {
 	if src.Gray {
 		return nil, unsupported("a gray profile for a color picture")
 	}
-	if src.toPCS != nil {
-		t.tables = src
+	if src.toPCS != nil || abstract != nil {
+		t.tables, t.abstract = src, abstract
 		for i := range 3 {
 			for j := range 3 {
 				t.m[i][j] = float32(d.inverse[i][j])
@@ -165,24 +189,64 @@ func NewTransform(src *Profile, dst Space, gray bool) (*Transform, error) {
 // Identity reports that the transform leaves every sample as it is, to
 // within the rounding of 8 bits: for a grayscale picture every level
 // comes back as it was, and for a color one the matrix is all but the
-// identity and each channel alone comes back as it was.
-func (t *Transform) Identity() bool { return t.identity }
+// identity and each channel alone comes back as it was. A transform with a
+// device link is not the identity.
+func (t *Transform) Identity() bool { return t.identity && t.link == nil }
+
+// Followed is t followed by the device link link, for a grayscale picture
+// (gray) or a color one, whose kind the link's must be; nil t is the
+// device link alone.
+func Followed(t *Transform, link *Link, gray bool) (*Transform, error) {
+	switch {
+	case link.Abstract:
+		return nil, unsupported("an abstract profile where a device link goes")
+	case link.Gray != gray && gray:
+		return nil, unsupported("a device link of RGB for a grayscale picture")
+	case link.Gray != gray:
+		return nil, unsupported("a device link of gray for a color picture")
+	}
+	var out Transform
+	if t != nil {
+		out = *t
+	} else {
+		out = Transform{gray: gray, identity: true}
+		for v := range 256 {
+			out.grayLUT[v] = uint8(v)
+		}
+	}
+	out.link = link
+	if gray {
+		// The link folds into the one table.
+		for v := range 256 {
+			out.grayLUT[v] = uint8(math.Round(link.Device([3]float64{float64(out.grayLUT[v]) / 255})[0] * 255))
+		}
+	}
+	return &out, nil
+}
 
 // Gray converts one grayscale sample.
 func (t *Transform) Gray(v uint8) uint8 { return t.grayLUT[v] }
 
 // RGB converts one pixel, its red, green and blue in p[0:3], in place.
 func (t *Transform) RGB(p []byte) {
-	if t.identity {
-		return
+	if !t.identity {
+		t.rgb(p)
 	}
-	t.rgb(p)
+	if t.link != nil {
+		v := t.link.Device([3]float64{float64(p[0]) / 255, float64(p[1]) / 255, float64(p[2]) / 255})
+		for c := range 3 {
+			p[c] = uint8(math.Round(v[c] * 255))
+		}
+	}
 }
 
 func (t *Transform) rgb(p []byte) {
 	var r, g, b float32
 	if t.tables != nil {
 		xyz := t.tables.ToXYZ([3]float64{float64(p[0]) / 255, float64(p[1]) / 255, float64(p[2]) / 255})
+		if t.abstract != nil {
+			xyz = t.abstract.XYZ(xyz)
+		}
 		r, g, b = float32(xyz[0]), float32(xyz[1]), float32(xyz[2])
 	} else {
 		r, g, b = t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]]

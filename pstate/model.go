@@ -317,10 +317,24 @@ type Mask struct {
 	// PixelShifts is the Pixel Shift Sequence (0028,9501): the shift of
 	// the mask for ranges of contrast frames.
 	PixelShifts []PixelShift
-	// IntensityLUT says the item has a Pixel Intensity Relationship LUT
-	// Sequence (0028,9422), tables that take the stored values of its frames
-	// into logarithmic space, which Render does not apply and so refuses.
-	IntensityLUT bool
+	// IntensityLUTs is the Pixel Intensity Relationship LUT Sequence
+	// (0028,9422): tables that take the stored values of the frames they
+	// name into logarithmic space, where the mask is subtracted (PS3.4
+	// N.2.5.1). Render puts a frame one names through it in place of the
+	// Modality LUT.
+	IntensityLUTs []IntensityLUT
+}
+
+// IntensityLUT is one item of a Pixel Intensity Relationship LUT Sequence
+// (PS3.3 C.11.19).
+type IntensityLUT struct {
+	// FrameRange is LUT Frame Range (0028,9507): pairs of a first and a
+	// last frame, from 1, inclusive.
+	FrameRange []int
+	// Function is LUT Function (0028,9474), TO_LOG.
+	Function string
+	// LUT is the table; nil when the item has none Read could use.
+	LUT *LUT
 }
 
 // PixelShift is one item of a Pixel Shift Sequence (PS3.3 C.11.19): the
