@@ -92,7 +92,10 @@ type AVCSlice struct {
 	PPS                *AVCPPS
 	FirstMb            int
 	// SliceType is slice_type modulo 5: 0 P, 1 B, 2 I, 3 SP, 4 SI.
-	SliceType        int
+	SliceType int
+	// ColorPlane is the color plane id of 7.4.3: the plane the slice codes
+	// when the SPS has SeparateColorPlane, 0 Y, 1 Cb, 2 Cr; 0 otherwise.
+	ColorPlane       int
 	FrameNum         int
 	FieldPic, Bottom bool
 	// MbaffFrame is MbaffFrameFlag: a frame of macroblock pairs, each
@@ -212,7 +215,7 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 		return nil, err
 	}
 	s := &AVCSlice{NALType: nalType, NALRefIDC: nalRefIDC, SPS: h.sps, PPS: h.pps, FirstMb: h.firstMb,
-		SliceType: h.sliceType % 5, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
+		SliceType: h.sliceType % 5, ColorPlane: h.colorPlane, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
 		RedundantPicCnt: h.redundantPicCnt, IDRPicID: h.idrPicID, PicOrderCntLsb: h.pocLsb,
 		DeltaPicOrderCntBottom: int(h.deltaPOCBottom), DeltaPicOrderCnt: [2]int{int(h.deltaPOC0), int(h.deltaPOC1)},
 		DirectSpatialMVPred: h.directSpatial, NumRefIdxActive: h.numRefIdx, RefListMods: h.listMods,
