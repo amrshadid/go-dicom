@@ -998,8 +998,8 @@ jobs:
           ls "$dst"
 
       # Every intra picture of the 170 H.264.1 streams, every picture of the
-      # 147 H.265.1 streams of version 1 and the 49 of the range extensions,
-      # and of the MPEG-2 streams against the reference decoders' output,
+      # 147 H.265.1 streams of version 1, the 49 of the range extensions and
+      # the layers of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the reference decoders' output,
       # and every frame of the generated streams against ffmpeg's.
       - name: Compare the video decoders
         run: |
@@ -1017,7 +1017,8 @@ jobs:
           grep -q "170 streams: " video.log
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
           grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
-          grep -q "77 multilayer streams: 1025 base layer frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 123 layers, 1893 pictures match .*; 67 layers refused" video.log
 
   ci-passed:
     name: CI Passed

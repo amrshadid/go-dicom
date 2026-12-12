@@ -65,6 +65,10 @@ type HEVCLayer struct {
 	RepFormat int
 	// PocLsbNotPresent is poc_lsb_not_present_flag.
 	PocLsbNotPresent bool
+	// MaxDecPicBuffering is the largest max_vps_dec_pic_buffering_minus1
+	// + 1 of the layer in dpb_size() (F.7.3.2.1.3), over the output layer
+	// sets and sub-layers, and 0 when dpb_size() gives none.
+	MaxDecPicBuffering int
 }
 
 // HEVCRepFormat is a rep_format() of the VPS (F.7.3.2.1.2): the format of
@@ -433,7 +437,7 @@ func (v *HEVCVPS) parseExtension(b *bits, maxLayers int, layerSets [][]int, base
 			v.Layers[i].PocLsbNotPresent = b.flag()
 		}
 	}
-	// dpb_size() (F.7.3.2.1.3), which is only read past.
+	// dpb_size() (F.7.3.2.1.3): the largest buffer each layer needs.
 	for i := 1; i < numOLS && b.err == nil; i++ {
 		ls := olsSets[i]
 		infoPresent := b.flag() // sub_layer_flag_info_present_flag
@@ -446,7 +450,10 @@ func (v *HEVCVPS) parseExtension(b *bits, maxLayers int, layerSets [][]int, base
 			}
 			for k, id := range layerSets[ls] {
 				if necessary[i][k] && (v.BaseLayerInternal || id != 0) {
-					b.ueMax(15, "max_vps_dec_pic_buffering_minus1")
+					n := int(b.ueMax(15, "max_vps_dec_pic_buffering_minus1")) + 1
+					if c, ok := idx[id]; ok {
+						v.Layers[c].MaxDecPicBuffering = max(v.Layers[c].MaxDecPicBuffering, n)
+					}
 				}
 			}
 			b.ueMax(15, "max_vps_num_reorder_pics")

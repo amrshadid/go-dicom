@@ -32,16 +32,29 @@
 // Streams this package does not decode are refused from their parameter
 // sets with ErrUnsupported: a bit depth above 16, separate color planes,
 // and the coding tools of the screen content extensions. Of a multilayer
-// stream (MV-HEVC, SHVC, 3D-HEVC: Annexes F to I) the base layer is
-// decoded: the NAL units of the other layers (nuh_layer_id above 0) are
+// stream (MV-HEVC, SHVC, 3D-HEVC: Annexes F to I) Decode gives the base
+// layer: the NAL units of the other layers (nuh_layer_id above 0) are
 // passed over, as 7.4.2.2 tells a decoder of the profiles of Annex A to,
 // and so are the multilayer and 3D extensions of the base layer's
-// parameter sets, which bear only on the decoding of the other layers.
+// parameter sets, which bear only on the decoding of the other layers. A
+// stream without pictures of layer 0 gives its lowest layer predicted
+// from no other in its place; one whose base layer is outside it
+// (vps_base_layer_internal_flag 0) is refused.
+//
+// Layers lists the layers of a multilayer stream and DecodeLayers decodes
+// them (F.8, G.8, H.8): the views of MV-HEVC, alpha and depth layers, and
+// the layers of SHVC whose reference layers have pictures of their own
+// size, sampling and bit depth, used for inter-layer prediction as they
+// are. The layers that need inter-layer resampling (spatial, bit depth or
+// color gamut scalability, reference layer offsets), a picture order
+// count reset, or a scaling list inferred from another layer are refused
+// with ErrUnsupported.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder's output of the H.265.1
 // conformance streams the tests compare: all those of version 1 and of the
-// range extensions.
+// range extensions, and every layer of the MV-HEVC and SHVC streams that
+// is not refused.
 package hevc
 
 import (
@@ -91,6 +104,11 @@ type Frame struct {
 	// from a picture that is not there or not decoded, and so is not
 	// decoded itself; it says which frames around it are intra coded.
 	Inter *video.InterFrameError
+
+	// au and poc are the access unit and PicOrderCntVal of the picture,
+	// for DecodeLayers.
+	au  int
+	poc int64
 }
 
 // Decode decodes the H.265 stream of src, in any container PS3.5 allows,
@@ -105,19 +123,34 @@ func Decode(ctx context.Context, src io.ReaderAt, size int64, fn func(*Frame) er
 type options struct {
 	// maxSamples is MaxSamples, or less to keep a fuzzer's frames small.
 	maxSamples int
+	// layer is the nuh_layer_id of the layer decoded: 0, or a layer of a
+	// multilayer stream (DecodeLayers).
+	layer int
 }
 
 func decode(ctx context.Context, src io.ReaderAt, size int64, opts options, fn func(*Frame) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s, err := video.Scan(src, size)
+	var s *video.Stream
+	var err error
+	if opts.layer > 0 {
+		s, err = video.ScanHEVCLayer(src, size, opts.layer)
+	} else {
+		s, err = video.Scan(src, size)
+	}
 	if err != nil {
+		if vps, _, _, herr := streamHeaders(ctx, src, size); herr == nil && vps != nil && !vps.BaseLayerInternal {
+			return errExternalBase
+		}
 		return err
 	}
 	if s.Codec != video.HEVC {
 		return fmt.Errorf("hevc: the stream is %s, not H.265", s.Codec)
 	}
+	// A stream with no pictures of its base layer gives those of its
+	// lowest independent layer (video.Scan).
+	opts.layer = s.HEVCLayer
 	if s.HEVC != nil {
 		if err := supportedSPS(s.HEVC, opts.maxSamples); err != nil {
 			return err
@@ -177,6 +210,9 @@ type frameBuf struct {
 	// the temporal motion vector prediction of the pictures after it.
 	col  []colMotion
 	colW int
+	// au is the access unit of the picture, counted in decoding order by
+	// the decoder of several layers, and layer its nuh_layer_id.
+	au, layer int
 }
 
 // decoder decodes one stream.
@@ -185,6 +221,8 @@ type decoder struct {
 	emit   func(*Frame) error
 	scan   *video.Stream
 	spss   [video.HEVCMaxSPS]*video.HEVCSPS
+	vpss   [16]*video.HEVCVPS
+	vps    *video.HEVCVPS // the video parameter set of the layer decoded, when it is not 0
 	ppss   [video.HEVCMaxPPS]*video.HEVCPPS
 	picIdx int      // the current picture's index in decoding order
 	cur    *picture // nil when the current picture is not decoded
@@ -199,6 +237,13 @@ type decoder struct {
 	slice  sliceDec
 	saoSrc [3][]uint16
 	options
+	// au is the access unit being decoded, and refLayer gives the picture
+	// of layer id in it, or nil when there is none, when several layers
+	// are decoded together (decodeLayers).
+	au       int
+	refLayer func(id int) *frameBuf
+	// last is the picture begun last, nil when it is not decoded.
+	last *frameBuf
 }
 
 // unit acts on one NAL unit, header first and still escaped.
@@ -217,12 +262,26 @@ func (d *decoder) unit(u []byte) error {
 	nalType := int(u[0] >> 1 & 0x3F)
 	layer := int(u[0]&1)<<5 | int(u[1]>>3)
 	tid := int(u[1]&7) - 1
-	if tid < 0 || layer > 0 {
+	ps := nalType == video.HEVCNALVPS || nalType == video.HEVCNALSPS || nalType == video.HEVCNALPPS
+	if tid < 0 || layer > d.layer || layer != d.layer && !ps {
 		return nil
 	}
 	switch {
+	case nalType == video.HEVCNALVPS:
+		if d.layer > 0 {
+			if vps, err := video.ParseHEVCVPS(video.Unescape(u[2:])); err == nil {
+				d.vpss[vps.ID] = vps
+				if vps.Layer(d.layer) != nil {
+					d.vps = vps
+				}
+			}
+		}
 	case nalType == video.HEVCNALSPS:
-		if sps, err := video.ParseHEVCSPS(video.Unescape(u[2:])); err == nil {
+		if layer > 0 && len(u) > 2 {
+			if sps, err := video.ParseHEVCSPSLayer(video.Unescape(u[2:]), layer, d.vpss[u[2]>>4]); err == nil {
+				d.spss[sps.ID] = sps
+			}
+		} else if sps, err := video.ParseHEVCSPS(video.Unescape(u[2:])); err == nil {
 			d.spss[sps.ID] = sps
 		}
 	case nalType == video.HEVCNALPPS:
@@ -234,7 +293,7 @@ func (d *decoder) unit(u []byte) error {
 			return nil // reserved, as Scan ignores them
 		}
 		rbsp := video.Unescape(u[2:])
-		h, err := video.ParseHEVCSlice(rbsp, nalType, tid, &d.spss, &d.ppss)
+		h, err := video.ParseHEVCLayerSlice(rbsp, nalType, tid, d.layer, d.vps, &d.spss, &d.ppss)
 		if h == nil {
 			return nil // as Scan does: a slice that does not read
 		}
@@ -262,7 +321,7 @@ func (d *decoder) unit(u []byte) error {
 // (8.3.2), their removal (C.5.2.2), and a buffer to decode into.
 func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 	d.picIdx++
-	d.cur, d.indep = nil, nil
+	d.cur, d.indep, d.last = nil, nil, nil
 	if d.picIdx >= len(d.scan.Pictures) {
 		return errors.New("hevc: the stream has more pictures than its scan found")
 	}
@@ -292,6 +351,9 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 		return fmt.Errorf("hevc: frame %d: the picture format changes at a picture that is not IRAP", fi)
 	}
 	d.rps.derive(&d.dpb, h, sp.Order, noRasl)
+	if err := d.interLayerRefs(h); err != nil {
+		return err
+	}
 	d.dpb.RemoveUnused()
 	pic, err := d.dpb.New()
 	if err != nil {
@@ -303,7 +365,7 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 		pic.Data = f
 	}
 	*f = frameBuf{index: fi, typ: sp.Type, sps: h.SPS, pic: pic, y: pic.Y.Pix, yStride: pic.Y.Stride,
-		cb: pic.Cb.Pix, cr: pic.Cr.Pix, cStride: pic.Cb.Stride, col: f.col[:0]}
+		cb: pic.Cb.Pix, cr: pic.Cr.Pix, cStride: pic.Cb.Stride, col: f.col[:0], au: d.au, layer: d.layer}
 	pic.POC, pic.ID = sp.Order, fi
 	p, err := newPicture(f, h.SPS, h.PPS, d.layout)
 	if err != nil {
@@ -322,7 +384,7 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 		}
 		d.slice.scaling = newScalingFactors(l)
 	}
-	d.cur = p
+	d.cur, d.last = p, f
 	return nil
 }
 
@@ -445,6 +507,7 @@ func (d *decoder) output() error {
 		} else {
 			fr = b.frame()
 		}
+		fr.au, fr.poc = b.au, b.pic.POC
 		if err := d.emit(fr); err != nil {
 			return err
 		}

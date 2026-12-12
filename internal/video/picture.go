@@ -455,6 +455,14 @@ type hevcAssembler struct {
 	unread    int
 	layered   int
 	dpb       []hevcDPBPicture
+	// layer is the nuh_layer_id of the layer whose pictures are found:
+	// 0, or another layer of a multilayer stream (ScanHEVCLayer). The
+	// parameter sets of the layers up to it are read, those of the video
+	// parameter sets in vps.
+	layer int
+	vps   [16]*HEVCVPS
+	// vcl has bit l set when the stream has slices of layer l.
+	vcl uint64
 }
 
 // hevcDPBPicture is a picture in the decoded picture buffer of the output
@@ -485,8 +493,14 @@ func (a *hevcAssembler) unit(u unit) error {
 		a.w.add("H.265: a NAL unit at %d with nuh_temporal_id_plus1 0", u.pos)
 		return nil
 	}
-	if layer > 0 {
+	isPS := nalType == hevcVPS || nalType == hevcSPS || nalType == hevcPPS
+	if layer > 0 && layer != a.layer {
 		a.layered++
+	}
+	if nalType <= hevcVCLMax {
+		a.vcl |= 1 << layer
+	}
+	if layer > a.layer || layer != a.layer && !isPS {
 		return nil
 	}
 	if u.time != nil && !a.havePend {
@@ -498,11 +512,24 @@ func (a *hevcAssembler) unit(u unit) error {
 	case nalType == hevcVPS:
 		if len(u.data) > 2 {
 			a.s.keepParamSet(hevcVPS, int(u.data[2]>>4), u.data)
+			if vps, err := ParseHEVCVPS(unescape(u.data[2:])); err == nil {
+				a.vps[vps.ID] = vps
+			}
 		}
 	case nalType == hevcSPS:
-		sps, err := parseHEVCSPS(unescape(u.data[2:]))
+		var sps *HEVCSPS
+		var err error
+		if layer > 0 && len(u.data) > 2 {
+			sps, err = ParseHEVCSPSLayer(unescape(u.data[2:]), layer, a.vps[u.data[2]>>4])
+		} else {
+			sps, err = parseHEVCSPS(unescape(u.data[2:]))
+		}
 		if err != nil {
 			a.w.add("%v", err)
+			return nil
+		}
+		if a.layer > 0 {
+			a.spss[sps.ID] = sps
 			return nil
 		}
 		if a.s.HEVC == nil {
@@ -527,13 +554,24 @@ func (a *hevcAssembler) unit(u unit) error {
 		if nalType > hevcIRAPMax || (nalType > 9 && nalType < hevcBLAWLP) {
 			return nil // reserved VCL types: ignored (7.4.2.2)
 		}
-		h, err := parseHEVCSliceStart(newBits(unescape(u.data[2:])), nalType, tid, &a.spss, &a.ppss)
+		var vps *HEVCVPS
+		if a.layer > 0 {
+			for _, v := range a.vps {
+				if v != nil && v.Layer(a.layer) != nil {
+					vps = v
+				}
+			}
+		}
+		h, err := parseHEVCSliceStart(newBits(unescape(u.data[2:])), nalType, tid, a.layer, vps, &a.spss, &a.ppss)
 		if err != nil {
 			if a.unread == 0 {
 				a.w.add("%v", err)
 			}
 			a.unread++
 			return nil
+		}
+		if a.s.HEVC == nil {
+			a.s.HEVC = h.SPS
 		}
 		a.slice(h)
 	}
@@ -737,6 +775,10 @@ func (a *hevcAssembler) end() {
 		a.w.add("H.265: %d slice segments could not be read", a.unread)
 	}
 	a.s.DependentViewUnits = a.layered
+	a.s.HEVCLayer = a.layer
+	if a.layer == 0 && len(a.s.Pictures) == 0 {
+		a.s.independent = a.independentLayer()
+	}
 	// A field-coded stream (field_seq_flag) has a picture per field; its
 	// fields are output in pairs only by what a picture timing SEI
 	// message says, which this package does not read. Each is a frame.
@@ -744,6 +786,26 @@ func (a *hevcAssembler) end() {
 }
 
 func (a *hevcAssembler) result() *Stream { return a.s }
+
+// independentLayer is the lowest nuh_layer_id above 0 of the slices of
+// the stream whose layer is predicted from no other, by its video
+// parameter set, or 0 when there is none.
+func (a *hevcAssembler) independentLayer() int {
+	for l := 1; l <= HEVCMaxLayers; l++ {
+		if a.vcl&(1<<l) == 0 {
+			continue
+		}
+		for _, v := range a.vps {
+			if v == nil {
+				continue
+			}
+			if vl := v.Layer(l); vl != nil && len(vl.RefLayers) == 0 {
+				return l
+			}
+		}
+	}
+	return 0
+}
 
 // ---------- MPEG-2 ----------
 

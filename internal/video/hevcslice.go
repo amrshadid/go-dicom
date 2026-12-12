@@ -31,10 +31,18 @@ func ParseHEVCPPS(rbsp []byte) (*HEVCPPS, error) { return parseHEVCPPS(rbsp) }
 // copies in.
 type HEVCSlice struct {
 	NALType, TemporalID int
-	SPS                 *HEVCSPS
-	PPS                 *HEVCPPS
-	FirstInPic          bool
-	Dependent           bool
+	// Layer is the nuh_layer_id of the slice segment, and RefLayers the
+	// layers of its inter-layer reference pictures, in their order in the
+	// reference picture set (RefPicLayerId, F.7.4.7.1).
+	Layer     int
+	RefLayers []int
+	// POCResetIDC is poc_reset_idc of the slice segment header extension
+	// (F.7.4.7.1): the picture order counts of the layers are reset.
+	POCResetIDC int
+	SPS         *HEVCSPS
+	PPS         *HEVCPPS
+	FirstInPic  bool
+	Dependent   bool
 	// Address is slice_segment_address, in CTBs in raster scan.
 	Address int
 	// SliceType is 0 B, 1 P, 2 I.
@@ -125,8 +133,18 @@ func (s *HEVCSlice) IDR() bool { return s.NALType == hevcIDRWRADL || s.NALType =
 // does.
 func ParseHEVCSlice(rbsp []byte, nalType, temporalID int, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
+	return ParseHEVCLayerSlice(rbsp, nalType, temporalID, 0, nil, spss, ppss)
+}
+
+// ParseHEVCLayerSlice is ParseHEVCSlice for a slice segment of the layer
+// whose nuh_layer_id is layer, of a stream whose video parameter set is
+// vps (nil for the base layer of a stream of one layer): a layer above 0
+// codes slice_pic_order_cnt_lsb in its IDR pictures too, and the
+// reference layers of its inter-layer prediction (F.7.3.6.1).
+func ParseHEVCLayerSlice(rbsp []byte, nalType, temporalID, layer int, vps *HEVCVPS,
+	spss *[HEVCMaxSPS]*HEVCSPS, ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
 	b := newBits(rbsp)
-	s, err := parseHEVCSliceStart(b, nalType, temporalID, spss, ppss)
+	s, err := parseHEVCSliceStart(b, nalType, temporalID, layer, vps, spss, ppss)
 	if err != nil {
 		return s, err
 	}
@@ -138,9 +156,18 @@ func ParseHEVCSlice(rbsp []byte, nalType, temporalID int, spss *[HEVCMaxSPS]*HEV
 
 // parseHEVCSliceStart reads a slice segment header up to its reference
 // picture set, all that the scan of a stream needs.
-func parseHEVCSliceStart(b *bits, nalType, temporalID int, spss *[HEVCMaxSPS]*HEVCSPS,
+func parseHEVCSliceStart(b *bits, nalType, temporalID, layer int, vps *HEVCVPS, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
-	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, PicOutput: true}
+	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, Layer: layer, PicOutput: true}
+	var vl *HEVCLayer
+	if layer > 0 {
+		if vps == nil {
+			return nil, fmt.Errorf("H.265 slice segment header: layer %d with no video parameter set", layer)
+		}
+		if vl = vps.Layer(layer); vl == nil {
+			return nil, fmt.Errorf("H.265 slice segment header: the video parameter set has no layer %d", layer)
+		}
+	}
 	s.FirstInPic = b.flag()
 	if s.IRAP() {
 		s.NoOutputOfPriorPics = b.flag()
@@ -178,6 +205,11 @@ func parseHEVCSliceStart(b *bits, nalType, temporalID int, spss *[HEVCMaxSPS]*HE
 		if !s.IDR() {
 			s.POCLsb = int(b.u(sps.Log2MaxPOCLsb))
 			s.parseRPS(b)
+		} else if vl != nil && !vl.PocLsbNotPresent {
+			s.POCLsb = int(b.u(sps.Log2MaxPOCLsb))
+		}
+		if vl != nil {
+			s.parseInterLayer(b, vps, vl)
 		}
 	}
 	if b.err != nil {
@@ -256,6 +288,63 @@ func (s *HEVCSlice) parseRPS(b *bits) {
 			s.NumPicTotalCurr++
 		}
 	}
+}
+
+// parseInterLayer reads inter_layer_pred_enabled_flag and what follows it
+// (F.7.3.6.1) and derives RefLayers, the layers of the active inter-layer
+// reference pictures (NumActiveRefLayerPics and RefPicLayerId, F.7.4.7.1),
+// which add to NumPicTotalCurr.
+func (s *HEVCSlice) parseInterLayer(b *bits, vps *HEVCVPS, l *HEVCLayer) {
+	n := len(l.RefLayers)
+	if n == 0 {
+		return
+	}
+	// usable tells whether the picture of reference layer i may be an
+	// inter-layer reference of a picture of this TemporalId.
+	usable := func(i int) bool {
+		r := vps.Layer(l.RefLayers[i])
+		return r != nil && r.MaxSubLayersMinus1 >= s.TemporalID &&
+			(s.TemporalID == 0 || l.MaxTidILRefPicsPlus1[i] > s.TemporalID)
+	}
+	var idc []int
+	switch {
+	case vps.DefaultRefLayersActive:
+		for i := range n {
+			if usable(i) {
+				idc = append(idc, i)
+			}
+		}
+	case b.flag(): // inter_layer_pred_enabled_flag
+		active := 1
+		if n > 1 {
+			bitsLen := ceilLog2(n)
+			if !vps.MaxOneActiveRefLayer {
+				active = int(b.u(bitsLen)) + 1
+			}
+			if active > n {
+				b.end(fmt.Errorf("num_inter_layer_ref_pics_minus1 %d of %d reference layers", active-1, n))
+				return
+			}
+			if active != n {
+				for range active {
+					i := int(b.u(bitsLen))
+					if i >= n || len(idc) > 0 && i <= idc[len(idc)-1] {
+						b.end(fmt.Errorf("inter_layer_pred_layer_idc %d of %d reference layers", i, n))
+						return
+					}
+					idc = append(idc, i)
+				}
+				break
+			}
+		}
+		for i := range active {
+			idc = append(idc, i)
+		}
+	}
+	for _, i := range idc {
+		s.RefLayers = append(s.RefLayers, l.RefLayers[i])
+	}
+	s.NumPicTotalCurr += len(s.RefLayers)
 }
 
 // parseInter reads the fields of a P or B slice header between the SAO
@@ -435,7 +524,12 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 	}
 	if pps.SliceHeaderExtension {
 		n := int(b.ueMax(256, "slice_segment_header_extension_length"))
-		b.skip(8 * n)
+		if n > 0 && pps.PocResetInfoPresent {
+			s.POCResetIDC = int(b.u(2)) // poc_reset_idc (F.7.3.6.1)
+			b.skip(8*n - 2)
+		} else {
+			b.skip(8 * n)
+		}
 	}
 	// byte_alignment(): a one bit, then zero bits to the byte.
 	if b.err == nil && !b.flag() {

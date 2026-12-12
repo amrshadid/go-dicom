@@ -10,6 +10,10 @@ import (
 // picture the buffer does not hold.
 type rps struct {
 	stBefore, stAfter, ltCurr []*frameBuf
+	// il0 and il1 are RefPicSetInterLayer0 and RefPicSetInterLayer1 of a
+	// picture of a layer above 0 (F.8.1.4): the pictures of its reference
+	// layers in the same access unit, used for long-term reference.
+	il0, il1 []*frameBuf
 }
 
 // derive works out the reference picture set of the picture whose first
@@ -112,7 +116,7 @@ type sliceRefs struct {
 // whose PicOrderCntVal is poc (8.3.4). It returns nil when an entry of the
 // lists is not there or not decoded.
 func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
-	total := len(r.stBefore) + len(r.stAfter) + len(r.ltCurr)
+	total := len(r.stBefore) + len(r.stAfter) + len(r.ltCurr) + len(r.il0) + len(r.il1)
 	if total == 0 {
 		return nil
 	}
@@ -124,16 +128,19 @@ func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
 		if n == 0 {
 			continue
 		}
-		first, second := r.stBefore, r.stAfter
+		// RefPicListTemp0 and RefPicListTemp1 (8-8, 8-10, F.8.3.4): the
+		// inter-layer reference pictures go after the short-term pictures
+		// before the current one, and after the long-term ones.
+		sets := [5][]*frameBuf{r.stBefore, r.il0, r.stAfter, r.ltCurr, r.il1}
 		if x == 1 {
-			first, second = second, first
+			sets = [5][]*frameBuf{r.stAfter, r.il1, r.stBefore, r.ltCurr, r.il0}
 		}
 		k := 0
 		for k < max(n, total) {
-			for si, set := range [3][]*frameBuf{first, second, r.ltCurr} {
+			for si, set := range sets {
 				for _, f := range set {
 					if k < len(temp) {
-						temp[k], tempLT[k] = f, si == 2
+						temp[k], tempLT[k] = f, si != 0 && si != 2
 					}
 					k++
 				}
@@ -242,9 +249,17 @@ func maxLumaPs(level int) int {
 // most 6 pictures of MaxLumaPs, or more of smaller ones to the same total
 // (A-2), so 7 pictures of MaxLumaPs luma samples and their 4:2:0 chroma.
 // MaxLumaPs is the level's, or the picture's own when that is larger, and
-// never more than maxSamples.
+// never more than maxSamples. The SPS of a layer above 0 that takes its
+// format from the VPS (MultiLayerExtSpsFlag) has no level of its own: the
+// smallest level of A.4.2 whose buffer holds its pictures is taken.
 func dpbSamples(sps *video.HEVCSPS, maxSamples int) int {
 	ps := max(maxLumaPs(sps.PTL.LevelIDC), sps.PicWidth*sps.PicHeight)
+	if sps.MultiLayerExt {
+		// A-2: maxDpbSize is 16 for pictures of at most MaxLumaPs / 4,
+		// fewer of larger ones.
+		n := sps.MaxDecPicBuffering[sps.MaxSubLayers-1]
+		ps = max(ps, (n*sps.PicWidth*sps.PicHeight+6)/7)
+	}
 	ps = min(ps, maxSamples)
 	if sps.ChromaFormatIDC != 0 {
 		ps += 2 * ps / (sps.SubWidthC * sps.SubHeightC)

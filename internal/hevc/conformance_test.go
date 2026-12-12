@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,7 +65,7 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 			stream := conformanceStream(t, filepath.Join(dir, c.zip), c.stream, c.sha256)
 			var pictures map[string]int
 			if log, ok := strings.CutPrefix(c.md5, "opl:"); ok {
-				pictures = outputPictureLog(t, conformanceStream(t, filepath.Join(dir, c.zip), log, c.sha256))
+				pictures = outputPictureLog(t, conformanceStream(t, filepath.Join(dir, c.zip), log, c.sha256), 0)
 			}
 			whole := md5.New()
 			n, m := 0, 0
@@ -90,6 +91,13 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 				whole.Write(rawFrame(f))
 				return nil
 			})
+			if c.md5 == "refused" {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("decoded %d frames and returned %v, not a refusal", n, err)
+				}
+				t.Logf("refused as it should be: %v", err)
+				return
+			}
 			if errors.Is(err, ErrUnsupported) {
 				refused++
 				t.Skipf("%v", err)
@@ -113,21 +121,21 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 	return streams, frames, inter, refused
 }
 
-// outputPictureLog reads the pictures of layer 0 from an output picture
+// outputPictureLog reads the pictures of a layer from an output picture
 // log of the SHVC conformance zips: lines of the layer, the POC and
 // "MD5:" with the MD5 of each component, comma separated. It counts them
 // by those MD5s.
-func outputPictureLog(t *testing.T, log []byte) map[string]int {
+func outputPictureLog(t *testing.T, log []byte, layer int) map[string]int {
 	t.Helper()
 	pictures := map[string]int{}
 	for _, line := range strings.Split(string(log), "\n") {
 		f := strings.Fields(line)
-		if len(f) == 3 && f[0] == "0" && strings.HasPrefix(f[2], "MD5:") {
+		if len(f) == 3 && f[0] == strconv.Itoa(layer) && strings.HasPrefix(f[2], "MD5:") {
 			pictures[strings.TrimPrefix(f[2], "MD5:")]++
 		}
 	}
 	if len(pictures) == 0 {
-		t.Fatal("the output picture log has no picture of layer 0")
+		t.Fatalf("the output picture log has no picture of layer %d", layer)
 	}
 	return pictures
 }
