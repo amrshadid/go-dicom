@@ -22,9 +22,9 @@ type sliceDec struct {
 	r  bitread.Reader
 	c  ac.Decoder
 
-	ctx [numCtx]uint8
-	wpp [numCtx]uint8 // the contexts after the second CTB of a row (9.3.2.4)
-	ds  [numCtx]uint8 // the contexts at the end of the last slice segment
+	ctx [numState]uint8
+	wpp [numState]uint8 // the contexts after the second CTB of a row (9.3.2.4)
+	ds  [numState]uint8 // the contexts at the end of the last slice segment
 
 	sliceQP      int
 	qpBdY, qpBdC int
@@ -52,6 +52,18 @@ type sliceDec struct {
 	scaling *scalingFactors
 	coeff   [32 * 32]int32
 	tmp     [32 * 32]int32
+
+	// The range extensions: IsCuChromaQpOffsetCoded, CuQpOffsetCb and
+	// CuQpOffsetCr; whether intra_chroma_pred_mode is 4 for each chroma
+	// prediction block of the coding unit, those blocks being 1 << dmLog2
+	// on a side; ResScaleVal of the chroma block being decoded, and the
+	// luma residual of the transform unit it predicts from.
+	offsetCoded      bool
+	cuOffCb, cuOffCr int
+	dm               [4]bool
+	dmLog2           int
+	resScale         int
+	resY             [32 * 32]int32
 }
 
 // decode decodes slice segment h of p, whose RBSP is rbsp, h being p.slices
@@ -74,6 +86,7 @@ func (s *sliceDec) decode(p *picture, h *video.HEVCSlice, rbsp []byte, hi int) e
 	s.qpBdY, s.qpBdC = 6*(sps.BitDepthLuma-8), 6*(sps.BitDepthChroma-8)
 	s.sliceQP = pps.InitQP + h.QPDelta
 	s.minQGLog2 = sps.Log2CtbSize - pps.DiffCuQPDeltaDepth
+	s.cuOffCb, s.cuOffCr = 0, 0
 	n := p.wCtb * p.hCtb
 	ts := int(p.rsToTs[h.Address])
 	if !h.Dependent || p.substreamStart(ts) {
@@ -171,6 +184,7 @@ func (s *sliceDec) resetContexts() {
 	for i, v := range &initValues[s.initType] {
 		s.ctx[i] = ac.State(int(v>>4)*5-45, int(v&15)<<3-16, s.sliceQP)
 	}
+	clear(s.ctx[ctxStatCoeff:])
 }
 
 // dec decodes a bin with context ctx.
@@ -274,6 +288,9 @@ func (s *sliceDec) quadtree(x0, y0, log2, depth int) error {
 	if log2 >= s.minQGLog2 {
 		s.deltaCoded, s.cuQPDelta = false, 0
 		s.startQG(x0, y0)
+	}
+	if s.h.CuChromaQPOffset && log2 >= sps.Log2CtbSize-s.p.pps.DiffCuChromaQPOffsetDepth {
+		s.offsetCoded = false
 	}
 	if !split {
 		return s.cu(x0, y0, log2, depth)
@@ -554,11 +571,16 @@ func (s *sliceDec) intraModes(x0, y0, log2 int, nxn bool) error {
 		cparts, cpb = 4, pb
 	}
 	var icpm [4]int
+	s.dmLog2 = log2
+	if cparts == 4 {
+		s.dmLog2--
+	}
 	for i := range cparts {
 		icpm[i] = 4
 		if s.dec(ctxIntraChroma) == 1 {
 			icpm[i] = s.c.Bypasses(2)
 		}
+		s.dm[i] = icpm[i] == 4
 	}
 	for i := range cparts {
 		// Table 8-2, then for 4:2:2 Table 8-3.
@@ -667,6 +689,18 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bo
 		s.deltaCoded, s.cuQPDelta = true, v
 		s.setQP()
 	}
+	if s.h.CuChromaQPOffset && cbfChroma && !s.bypass && !s.offsetCoded {
+		// cu_chroma_qp_offset_flag and cu_chroma_qp_offset_idx (7.4.9.14).
+		s.cuOffCb, s.cuOffCr = 0, 0
+		if s.dec(ctxChromaQPOffset) == 1 {
+			idx := 0
+			for idx < len(pps.CbQPOffsetList)-1 && s.dec(ctxChromaQPIdx) == 1 {
+				idx++
+			}
+			s.cuOffCb, s.cuOffCr = pps.CbQPOffsetList[idx], pps.CrQPOffsetList[idx]
+		}
+		s.offsetCoded = true
+	}
 	lumaMode := int(p.intraMode[p.at4(x0, y0)])
 	if s.intra {
 		s.predict(x0, y0, log2, 0, lumaMode)
@@ -682,12 +716,12 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bo
 	}
 	switch {
 	case p.cat == 3:
-		return s.chromaBlocks(x0, y0, log2, cbfCb, cbfCr)
+		return s.chromaBlocks(x0, y0, log2, cbfCb, cbfCr, cbfLuma)
 	case log2 > 2:
-		return s.chromaBlocks(x0, y0, log2-1, cbfCb, cbfCr)
+		return s.chromaBlocks(x0, y0, log2-1, cbfCb, cbfCr, false)
 	case blk == 3:
 		// The chroma of four 4x4 luma blocks, with the last of them.
-		return s.chromaBlocks(xBase, yBase, 2, parentCb, parentCr)
+		return s.chromaBlocks(xBase, yBase, 2, parentCb, parentCr, false)
 	}
 	return nil
 }
@@ -695,27 +729,61 @@ func (s *sliceDec) transformUnit(x0, y0, xBase, yBase, log2, blk int, cbfLuma bo
 // chromaBlocks predicts and reconstructs the chroma blocks of the
 // transform block at luma sample (x0, y0): in each component one block of
 // 1 << log2 samples, or for 4:2:2 two, one above the other, each with its
-// coded block flag.
-func (s *sliceDec) chromaBlocks(x0, y0, log2 int, cbfCb, cbfCr [2]bool) error {
+// coded block flag. In 4:4:4, cbfLuma tells whether cross_comp_pred()
+// may come before each component's residual.
+func (s *sliceDec) chromaBlocks(x0, y0, log2 int, cbfCb, cbfCr [2]bool, cbfLuma bool) error {
 	p := s.p
 	mode := int(p.modeC[p.at4(x0, y0)])
+	ccp := cbfLuma && p.pps.CrossComponentPrediction && (!s.intra || s.dm[s.dmIndex(x0, y0)])
 	xc, yc := x0>>p.sw, y0>>p.sh
 	blocks := 1
 	if p.cat == 2 {
 		blocks = 2
 	}
 	for c, cbf := range [2][2]bool{cbfCb, cbfCr} {
+		s.resScale = 0
+		if ccp {
+			// cross_comp_pred() (7.3.8.12): ResScaleVal (7-60).
+			v := 0
+			for v < 4 && s.dec(ctxLog2ResScale+4*c+v) == 1 {
+				v++
+			}
+			if v > 0 {
+				s.resScale = 1 << (v - 1) * (1 - 2*s.dec(ctxResScaleSign+c))
+			}
+		}
 		for k := range blocks {
 			y := yc + k<<log2
 			if s.intra {
 				s.predict(xc, y, log2, c+1, mode)
 			}
-			if cbf[k] {
+			switch {
+			case cbf[k]:
 				if err := s.residual(xc, y, log2, c+1, mode); err != nil {
 					return err
 				}
+			case s.resScale != 0:
+				// No residual of its own: the part of the luma one alone.
+				n := 1 << log2
+				co := s.coeff[:n*n]
+				clear(co)
+				s.crossComponent(co)
+				s.addResidual(xc, y, n, c+1, co)
 			}
 		}
 	}
 	return nil
+}
+
+// dmIndex is the index in s.dm of the chroma prediction block of the
+// current coding unit that holds luma sample (x, y).
+func (s *sliceDec) dmIndex(x, y int) int {
+	i := 0
+	if x-s.xCb >= 1<<s.dmLog2 {
+		i++
+	}
+	if y-s.yCb >= 1<<s.dmLog2 {
+		i += 2
+	}
+	return i
 }

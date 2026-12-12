@@ -44,7 +44,7 @@ func decodeRaw(t *testing.T, data []byte) (frames [][]byte, inter int) {
 // TestDecodeTestdata: every frame of the H.265 test streams, the intra ones
 // and the four predicted from them, in each container, decodes to what
 // ffmpeg decodes; and so does every frame of hevc-inter.265, whose B
-// pictures use weighted prediction.
+// pictures use weighted prediction, and of hevc-444.265, 4:4:4 at 10 bits.
 func TestDecodeTestdata(t *testing.T) {
 	for _, name := range []string{"hevc.265", "hevc.ts", "hevc.mp4"} {
 		t.Run(name, func(t *testing.T) {
@@ -69,6 +69,18 @@ func TestDecodeTestdata(t *testing.T) {
 		got, inter := decodeRaw(t, data)
 		if len(got) != 8 || inter != 7 || !codesWeights(t, data) {
 			t.Fatalf("%d frames, %d inter, weighted %v", len(got), inter, codesWeights(t, data))
+		}
+		compareFFmpegFile(t, path, got, "")
+	})
+	t.Run("hevc-444.265", func(t *testing.T) {
+		path := filepath.Join("..", "..", "testdata", "video", "hevc-444.265")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, inter := decodeRaw(t, data)
+		if len(got) != 8 || inter != 7 {
+			t.Fatalf("%d frames, %d inter", len(got), inter)
 		}
 		compareFFmpegFile(t, path, got, "")
 	})

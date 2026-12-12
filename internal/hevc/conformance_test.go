@@ -86,14 +86,17 @@ func runConformance(t *testing.T, list []struct{ zip, stream, md5, sha256 string
 }
 
 // rawFrame is a frame's samples as a decoder writes them to a file: Y,
-// then Cb and Cr, a byte a sample at 8 bits and two, little endian, above;
-// a monochrome frame has Y alone, as the reference decoder writes 4:0:0.
+// then Cb and Cr, a byte a sample when every component has 8 bits and
+// two, little endian, otherwise, as the reference decoder writes a file
+// of luma and chroma of different bit depths; a monochrome frame has Y
+// alone, as the reference decoder writes 4:0:0.
 func rawFrame(f *Frame) []byte {
 	var out []byte
-	put := func(plane []uint16, stride, w, h, bd int) {
+	wide := f.BitDepth > 8 || f.ChromaFormat != 0 && f.BitDepthChroma > 8
+	put := func(plane []uint16, stride, w, h int) {
 		for y := range h {
 			for _, v := range plane[y*stride : y*stride+w] {
-				if bd > 8 {
+				if wide {
 					out = append(out, byte(v), byte(v>>8))
 				} else {
 					out = append(out, byte(v))
@@ -101,7 +104,7 @@ func rawFrame(f *Frame) []byte {
 			}
 		}
 	}
-	put(f.Y, f.YStride, f.Width, f.Height, f.BitDepth)
+	put(f.Y, f.YStride, f.Width, f.Height)
 	cw, ch := f.Width, f.Height
 	switch f.ChromaFormat {
 	case 0:
@@ -111,8 +114,8 @@ func rawFrame(f *Frame) []byte {
 	case 2:
 		cw = (f.Width + 1) / 2
 	}
-	put(f.Cb, f.CStride, cw, ch, f.BitDepthChroma)
-	put(f.Cr, f.CStride, cw, ch, f.BitDepthChroma)
+	put(f.Cb, f.CStride, cw, ch)
+	put(f.Cr, f.CStride, cw, ch)
 	return out
 }
 

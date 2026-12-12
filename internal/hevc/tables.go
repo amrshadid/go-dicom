@@ -162,7 +162,18 @@ const (
 	ctxSig             = 83 // 44
 	ctxGreater1        = 127
 	ctxGreater2        = 151 // 6
-	numCtx             = 157
+	ctxExplicitRDPCM   = 157 // 2: luma, chroma
+	ctxRDPCMDir        = 159 // 2
+	ctxLog2ResScale    = 161 // 8: four for Cb, four for Cr
+	ctxResScaleSign    = 169 // 2
+	ctxChromaQPOffset  = 171
+	ctxChromaQPIdx     = 172
+	numCtx             = 173
+
+	// ctxStatCoeff holds StatCoeff[0..3] (9.3.2.2) after the context
+	// variables, so they are kept and restored with them.
+	ctxStatCoeff = numCtx
+	numState     = numCtx + 4
 )
 
 // initValues are the initValue of every context variable by initType
@@ -205,6 +216,12 @@ var initValues = [3][numCtx]uint8{{
 	140, 92, 137, 138, 140, 152, 138, 139, 153, 74, 149, 92, 139, 107, 122, 152,
 	140, 179, 166, 182, 140, 227, 122, 197,
 	138, 153, 136, 167, 152, 152, // coeff_abs_level_greater2_flag
+	154, 154, // explicit_rdpcm_flag
+	154, 154, // explicit_rdpcm_dir_flag
+	154, 154, 154, 154, 154, 154, 154, 154, // log2_res_scale_abs_plus1
+	154, 154, // res_scale_sign_flag
+	154, // cu_chroma_qp_offset_flag
+	154, // cu_chroma_qp_offset_idx
 }, {
 	153,
 	185,
@@ -233,10 +250,16 @@ var initValues = [3][numCtx]uint8{{
 	121, 140, 61, 154,
 	155, 154, 139, 153, 139, 123, 123, 63, 153, 166, 183, 140, 136, 153, 154, 166,
 	183, 140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 123, 123, 107,
-	121, 107, 121, 167, 151, 183, 140, 151, 183, 140, 141, 111,
+	121, 107, 121, 167, 151, 183, 140, 151, 183, 140, 140, 140,
 	154, 196, 196, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 137,
 	169, 194, 166, 167, 154, 167, 137, 182,
 	107, 167, 91, 122, 107, 167,
+	139, 139,
+	139, 139,
+	154, 154, 154, 154, 154, 154, 154, 154,
+	154, 154,
+	154,
+	154,
 }, {
 	153,
 	160,
@@ -269,4 +292,10 @@ var initValues = [3][numCtx]uint8{{
 	154, 196, 167, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 122,
 	169, 208, 166, 167, 154, 152, 167, 182,
 	107, 167, 91, 107, 107, 167,
+	139, 139,
+	139, 139,
+	154, 154, 154, 154, 154, 154, 154, 154,
+	154, 154,
+	154,
+	154,
 }}

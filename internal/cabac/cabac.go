@@ -89,6 +89,11 @@ func (d *Decoder) Bypass() int {
 	return 0
 }
 
+// Align is the alignment process before aligned bypass decoding of H.265
+// (9.3.4.3.6), for cabac_bypass_alignment_enabled_flag: ivlCurrRange
+// becomes 256.
+func (d *Decoder) Align() { d.rng = 256 }
+
 // Bypasses decodes n equiprobable bins, the first the most significant.
 func (d *Decoder) Bypasses(n int) int {
 	v := 0
