@@ -1,6 +1,42 @@
 package video
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
+
+// TestHEVCPOCReset: a picture order count reset of a layer above 0
+// (poc_reset_idc 2, F.8.3.1) restarts the count at 0 and decreases that
+// of the pictures before it, which are output first.
+func TestHEVCPOCReset(t *testing.T) {
+	sps := &HEVCSPS{Log2MaxPOCLsb: 4, MaxSubLayers: 1, MaxDecPicBuffering: [8]int{4}}
+	s := &Stream{}
+	a := newHEVCAssembler(s, &warnings{})
+	a.layer = 1
+	for _, h := range []HEVCSlice{
+		{NALType: hevcIDRNLP, POCLsb: 0},
+		{NALType: 1, POCLsb: 1},
+		{NALType: 1, POCLsb: 2},
+		{NALType: 1, POCLsb: 3, POCResetIDC: 2},
+		{NALType: 1, POCLsb: 1},
+	} {
+		h.Layer, h.SPS, h.FirstInPic, h.PicOutput, h.SliceType, h.POCMsbCycle = 1, sps, true, true, 1, -1
+		a.slice(&h)
+	}
+	a.end()
+	var orders, decrements []int64
+	for _, p := range s.Pictures {
+		orders, decrements = append(orders, p.Order), append(decrements, p.Decrement)
+	}
+	if fmt.Sprint(orders) != "[0 1 2 0 1]" || fmt.Sprint(decrements) != "[0 0 0 3 0]" {
+		t.Fatalf("PicOrderCntVal %v, decrements %v", orders, decrements)
+	}
+	for i, f := range s.Frames {
+		if f.Pictures[0] != i {
+			t.Fatalf("frame %d is picture %d", i, f.Pictures[0])
+		}
+	}
+}
 
 // TestAVCOrderAfterMMCO5 checks the picture order count of type 1 after a
 // picture with memory_management_control_operation 5: that picture counts

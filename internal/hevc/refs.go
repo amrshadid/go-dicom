@@ -159,7 +159,12 @@ func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
 				return nil
 			}
 			refs.pic[x][i], refs.poc[x][i], refs.lt[x][i] = f, f.pic.POC, tempLT[e]
-			if f.pic.POC > poc {
+			if f.layer != h.Layer {
+				// An inter-layer reference picture has the current
+				// picture's PicOrderCntVal (F.8.1.4).
+				refs.poc[x][i] = poc
+			}
+			if refs.poc[x][i] > poc {
 				refs.noBackward = false
 			}
 		}

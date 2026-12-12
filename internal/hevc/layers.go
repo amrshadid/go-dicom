@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/amrshadid/go-dicom/internal/refpic"
 	"github.com/amrshadid/go-dicom/internal/video"
 )
 
@@ -317,6 +318,12 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 		d := &decoder{ctx: ctx, scan: s, picIdx: -1, frames: map[int]*frameBuf{}, options: o}
 		d.emit = m.emitter(id)
 		d.refLayer = m.refLayer(d)
+		d.layerParams = func(id int) *frameBuf {
+			if r := m.decs[id]; r != nil {
+				return r.last
+			}
+			return nil
+		}
 		m.decs[id] = d
 		sp := s.HEVC
 		n := sp.PicWidth * sp.PicHeight
@@ -324,9 +331,15 @@ func decodeLayers(ctx context.Context, src io.ReaderAt, size int64, layers []int
 			n += 2 * n / (sp.SubWidthC * sp.SubHeightC)
 		}
 		// The decoded picture buffer of the layer, the picture decoded,
-		// and the copies of its pictures waiting for those of the other
-		// layers of their access unit.
-		samples += (sp.MaxDecPicBuffering[sp.MaxSubLayers-1] + 3) * n
+		// the copies of its pictures waiting for those of the other
+		// layers of their access unit, and for each reference layer a
+		// color mapped picture, a resampled one and the buffer it is
+		// made in, of 32-bit samples.
+		refs := 0
+		if l := byID[id]; l != nil {
+			refs = len(l.RefLayers)
+		}
+		samples += (sp.MaxDecPicBuffering[sp.MaxSubLayers-1] + 3 + 4*refs) * n
 	}
 	if samples > layerBudget {
 		return fmt.Errorf("%w: the %d layers decoded together hold %d samples, above the %d of one layer",
@@ -380,6 +393,9 @@ func (m *multiDecoder) unit(u []byte) error {
 	if len(u) >= 3 && u[0]&0x80 == 0 {
 		typ := int(u[0] >> 1 & 0x3F)
 		layer := int(u[0]&1)<<5 | int(u[1]>>3)
+		if layer == 63 {
+			return nil // reserved, ignored (F.7.4.2.2)
+		}
 		if typ <= video.HEVCNALVCLMax && u[2]&0x80 != 0 { // first_slice_segment_in_pic_flag
 			if layer <= m.lastLayer {
 				m.au++
@@ -532,50 +548,90 @@ func (m *multiDecoder) finish() error {
 	return m.flush(true)
 }
 
+// resampled is the inter-layer reference picture of the i-th active
+// reference layer of the current picture, of sps, resampled from f by r.
+func (d *decoder) resampled(i int, f *frameBuf, r *resampling, sps *video.HEVCSPS, motion bool) *frameBuf {
+	for len(d.ilrp) <= i {
+		d.ilrp = append(d.ilrp, &frameBuf{pic: &refpic.Picture[uint16]{}})
+	}
+	dst := d.ilrp[i]
+	p := dst.pic
+	plane := func(pl *refpic.Plane[uint16], w, h int) {
+		pl.Pix = resize(pl.Pix, w*h)
+		pl.Width, pl.Height, pl.Stride = w, h, w
+	}
+	plane(&p.Y, sps.PicWidth, sps.PicHeight)
+	if sps.ChromaFormatIDC != 0 {
+		plane(&p.Cb, sps.PicWidth/sps.SubWidthC, sps.PicHeight/sps.SubHeightC)
+		plane(&p.Cr, sps.PicWidth/sps.SubWidthC, sps.PicHeight/sps.SubHeightC)
+	}
+	p.POC, p.Marking = f.pic.POC, refpic.LongTerm
+	dst.index, dst.typ, dst.sps, dst.broken, dst.au, dst.layer = -1, f.typ, sps, false, f.au, f.layer
+	dst.y, dst.cb, dst.cr, dst.yStride, dst.cStride = p.Y.Pix, p.Cb.Pix, p.Cr.Pix, p.Y.Stride, p.Cb.Stride
+	d.resampleTmp = r.resample(dst, f, sps, motion, d.resampleTmp)
+	return dst
+}
+
 // interLayerRefs sets RefPicSetInterLayer0 and RefPicSetInterLayer1 of
 // the picture of slice h (F.8.1.4, F.8.3.4): the pictures of its active
 // reference layers in the access unit. A picture that is not there, or
-// not decoded, is nil, and the slices that use it are not decoded. The
-// inter-layer pictures are used as they are: a reference layer of another
-// picture size, bit depth or color format, or with offsets, phases or
-// color mapping, needs the resampling of SHVC (H.8.1.4), which is
-// refused.
+// not decoded, is nil, and the slices that use it are not decoded. A
+// picture of a reference layer of another size, offsets, phases or bit
+// depth is resampled (H.8.1.4), after the color mapping of color gamut
+// scalability when the PPS has it for the layer (H.8.1.4.3); a reference
+// layer of another chroma format is refused.
 func (d *decoder) interLayerRefs(h *video.HEVCSlice) error {
 	d.rps.il0, d.rps.il1 = d.rps.il0[:0], d.rps.il1[:0]
-	if h.POCResetIDC != 0 && d.layer > 0 {
-		return fmt.Errorf("%w: a picture order count reset (poc_reset_idc %d)", ErrUnsupported, h.POCResetIDC)
-	}
-	if h.SPS.InferScalingList || h.PPS.InferScalingList {
-		return fmt.Errorf("%w: a scaling list inferred from another layer", ErrUnsupported)
-	}
 	if len(h.RefLayers) == 0 {
 		return nil
 	}
 	if d.refLayer == nil || d.vps == nil {
 		return fmt.Errorf("%w: inter-layer prediction from layer %d", ErrUnsupported, h.RefLayers[0])
 	}
-	if h.PPS.ColorMapping {
-		return fmt.Errorf("%w: color gamut scalability (color_mapping_enabled_flag)", ErrUnsupported)
+	cm := h.PPS.ColorMappingTable
+	if h.PPS.ColorMapping && cm == nil {
+		return errors.New("hevc: a color mapping table that does not read")
 	}
 	cur := d.vps.Layer(d.layer)
 	v0 := d.vps.Layers[0].ViewID
-	for _, id := range h.RefLayers {
-		for _, o := range h.PPS.RefLocOffsets {
-			if o.LayerID == id && (o.Scaled != [4]int{} || o.Region != [4]int{} || o.PhasePresent &&
-				(o.PhaseHorLuma != 0 || o.PhaseVerLuma != 0 || o.PhaseHorChroma != 0 || o.PhaseVerChroma != 0)) {
-				return fmt.Errorf("%w: reference layer location offsets of layer %d", ErrUnsupported, id)
+	for i, id := range h.RefLayers {
+		var o *video.HEVCRefLocOffsets
+		for k := range h.PPS.RefLocOffsets {
+			if h.PPS.RefLocOffsets[k].LayerID == id {
+				o = &h.PPS.RefLocOffsets[k]
 			}
 		}
 		f := d.refLayer(id)
 		if f != nil {
 			a, b := f.sps, h.SPS
-			if a.PicWidth != b.PicWidth || a.PicHeight != b.PicHeight || a.ChromaFormatIDC != b.ChromaFormatIDC ||
-				a.BitDepthLuma != b.BitDepthLuma || a.BitDepthChroma != b.BitDepthChroma ||
-				a.ConfWinLeft != b.ConfWinLeft || a.ConfRight != b.ConfRight || a.ConfTop != b.ConfTop ||
-				a.ConfBottom != b.ConfBottom {
-				return fmt.Errorf("%w: inter-layer prediction from layer %d of other pictures (%dx%d, %d bits) "+
-					"than layer %d's (%dx%d, %d bits), which needs resampling", ErrUnsupported, id, a.PicWidth,
-					a.PicHeight, a.BitDepthLuma, d.layer, b.PicWidth, b.PicHeight, b.BitDepthLuma)
+			if cm != nil && slices.Contains(cm.RefLayers, id) {
+				if a.ChromaFormatIDC != 1 {
+					return fmt.Errorf("%w: color gamut scalability of chroma format %d", ErrUnsupported,
+						a.ChromaFormatIDC)
+				}
+				if cm.InputDepthY != a.BitDepthLuma || cm.InputDepthC != a.BitDepthChroma ||
+					cm.OutputDepthY > b.BitDepthLuma || cm.OutputDepthC > b.BitDepthChroma {
+					return fmt.Errorf("hevc: a color mapping table of %d and %d bits for layer %d of %d and %d",
+						cm.InputDepthY, cm.InputDepthC, id, a.BitDepthLuma, a.BitDepthChroma)
+				}
+				f = d.colorMapped(i, f, cm)
+				a = f.sps
+			}
+			if a.ChromaFormatIDC != b.ChromaFormatIDC {
+				return fmt.Errorf("%w: inter-layer prediction from layer %d of chroma format %d into %d",
+					ErrUnsupported, id, a.ChromaFormatIDC, b.ChromaFormatIDC)
+			}
+			r := newResampling(a, b, o)
+			if !r.equal || !r.sameDepth {
+				if !r.valid(a, b) || a.BitDepthLuma > b.BitDepthLuma || a.ChromaFormatIDC != 0 && a.BitDepthChroma > b.BitDepthChroma {
+					return fmt.Errorf("hevc: layer %d is resampled from layer %d by windows or bit depths H.7.4.3.3.4 "+
+						"does not allow", d.layer, id)
+				}
+				motion := false
+				if k := slices.Index(cur.RefLayers, id); k >= 0 && k < len(cur.MotionPred) {
+					motion = cur.MotionPred[k]
+				}
+				f = d.resampled(i, f, &r, b, motion)
 			}
 		}
 		vr := d.vps.Layer(id).ViewID
