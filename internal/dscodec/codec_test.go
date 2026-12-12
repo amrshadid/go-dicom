@@ -290,3 +290,16 @@ func FuzzDecodeUNSequence(f *testing.F) {
 		}
 	})
 }
+
+// TestDecodeRefusesADataSetEndingInsideAnElement holds Decode to the old
+// parser's refusal: a message's data set arrives whole, so one that ends
+// inside an element is not in the syntax stated. A private syntax encoded
+// big endian, read as Explicit VR Little Endian, is one; the file reader
+// would keep what came before (here nothing) and warn.
+func TestDecodeRefusesADataSetEndingInsideAnElement(t *testing.T) {
+	// (0010,0020) LO "PRIV", Implicit VR Big Endian.
+	body := []byte{0x00, 0x10, 0x00, 0x20, 0x00, 0x00, 0x00, 0x04, 'P', 'R', 'I', 'V'}
+	if ds, err := dscodec.Decode(context.Background(), body, "1.2.840.113619.5.2"); err == nil {
+		t.Errorf("decoded %d elements from a data set that is not in the syntax stated", ds.Length())
+	}
+}

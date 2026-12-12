@@ -31,6 +31,12 @@ type Stream struct {
 	// (H.264 Annex H, H.265 nuh_layer_id > 0), which are kept and not
 	// counted as pictures.
 	DependentViewUnits int
+	// HEVCLayer is the nuh_layer_id of the H.265 pictures found: 0, the
+	// layer asked of ScanHEVCLayer, or, for a multilayer stream with no
+	// pictures of its base layer, the lowest layer that is predicted from
+	// no other (an independent non-base layer, Annex F), which Scan finds
+	// in its place.
+	HEVCLayer int
 	// ContinuityErrors counts the transport stream packets missing
 	// before another (ISO/IEC 13818-1 2.4.3.3).
 	ContinuityErrors int
@@ -48,6 +54,9 @@ type Stream struct {
 	// intra are the indexes of the intra coded frames, once InterFrame
 	// has listed them.
 	intra []int
+	// independent is the layer Scan reads instead of an H.265 base layer
+	// that has no pictures, 0 when there is none.
+	independent int
 }
 
 // IntraCoded reports whether every picture of frame i is intra coded, so
@@ -396,6 +405,30 @@ func EachUnit(src io.ReaderAt, size int64, fn func(data []byte) error) (Codec, e
 // 8.2.11 allow, and finds every picture. Memory is bounded by the largest
 // unit, sample or table, never by the stream.
 func Scan(src io.ReaderAt, size int64) (*Stream, error) {
+	s, err := scan(src, size, newAssembler)
+	if err == nil && s.independent > 0 {
+		return ScanHEVCLayer(src, size, s.independent)
+	}
+	return s, err
+}
+
+// ScanHEVCLayer is Scan for the pictures of the layer of an H.265 stream
+// whose nuh_layer_id is layer: those of a layer above the base layer of a
+// multilayer stream (MV-HEVC, SHVC), whose parameter sets it reads with
+// the stream's video parameter set. Frames are the layer's pictures in
+// its output order.
+func ScanHEVCLayer(src io.ReaderAt, size int64, layer int) (*Stream, error) {
+	return scan(src, size, func(s *Stream, w *warnings) assembler {
+		if s.Codec != HEVC {
+			return newAssembler(s, w)
+		}
+		a := newHEVCAssembler(s, w)
+		a.layer = layer
+		return a
+	})
+}
+
+func scan(src io.ReaderAt, size int64, newAssembler func(*Stream, *warnings) assembler) (*Stream, error) {
 	d, err := openDemuxer(src, size)
 	if err != nil {
 		return nil, err
@@ -417,7 +450,7 @@ func Scan(src io.ReaderAt, size int64) (*Stream, error) {
 		return nil, fmt.Errorf("%s: the MPEG-2 stream has no sequence header", s.Container)
 	case s.Codec == AVC && s.AVC == nil:
 		return nil, fmt.Errorf("%s: the H.264 stream has no sequence parameter set that reads", s.Container)
-	case s.Codec == HEVC && s.HEVC == nil:
+	case s.Codec == HEVC && s.HEVC == nil && s.independent == 0:
 		return nil, fmt.Errorf("%s: the H.265 stream has no sequence parameter set that reads", s.Container)
 	}
 	return s, nil

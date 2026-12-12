@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
+	"os"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
@@ -216,7 +219,7 @@ func TestWriteCStoreFileRefusesWhatTheHeaderCannotHold(t *testing.T) {
 	if got := parsed.FileMetaInfo.SendingApplicationEntityTitle; got != "" {
 		t.Errorf("an AE title holding a backslash and a newline was written: %q", got)
 	}
-	if got := strings.TrimRight(parsed.FileMetaInfo.ReceivingApplicationEntityTitle, " "); got != "ARCHIVE" {
+	if got := parsed.FileMetaInfo.ReceivingApplicationEntityTitle; got != "ARCHIVE" {
 		t.Errorf("Receiving AE Title %q, want ARCHIVE", got)
 	}
 }
@@ -613,60 +616,77 @@ func TestStreamedStoreHostilePeer(t *testing.T) {
 	}
 }
 
-// peakLiveHeap samples the live heap, the bytes that were still reachable at
-// the end of the last collection, until stop is closed, and returns the most.
-// HeapAlloc, which peakHeap reads, counts the garbage allocated since the
-// collection began as well, and during a long concurrent mark of eight
-// associations that is far more than anything the stores hold (110 MB for a
-// live heap of 4 to 25 MB). Stores that held their data sets would hold up to
-// 8 x 128 MiB of live heap, which this sees.
-func peakLiveHeap(stop <-chan struct{}) <-chan uint64 {
-	out := make(chan uint64, 1)
-	go func() {
-		sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-		var peak uint64
-		tick := time.NewTicker(5 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			metrics.Read(sample)
-			if sample[0].Value.Kind() == metrics.KindUint64 {
-				peak = max(peak, sample[0].Value.Uint64())
-			}
-			select {
-			case <-stop:
-				out <- peak
-				return
-			case <-tick.C:
-			}
-		}
-	}()
-	return out
+// liveHeap collects and returns the bytes still reachable.
+func liveHeap() uint64 {
+	runtime.GC()
+	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return sample[0].Value.Uint64()
 }
 
-// TestStreamedStoresAtOnceStayBounded: eight associations each streaming an
-// instance at once keep the live heap under the limit one would.
+// streamedAtOnceChild names the variable that makes
+// TestStreamedStoresAtOnceStayBounded measure, in a process of its own.
+const streamedAtOnceChild = "GODICOM_STREAMED_AT_ONCE_CHILD"
+
+// TestStreamedStoresAtOnceStayBounded: eight associations each streaming a
+// 128 MiB instance at once hold a few PDUs each, not their instances. Each
+// handler reads half its instance and waits, so the eight are held at once
+// mid-stream with half of every instance sent and half still to come; then
+// what the heap holds above what it held before is measured, and the
+// handlers read the rest.
+//
+// It measures while nothing runs. Sampled while the eight streamed, the live
+// heap counted the garbage allocated during each collection's mark, about
+// six bytes for each byte sent: 50 MiB on an idle machine, 170 MiB without
+// the memory limit, and more on a loaded one, where a mark runs long. It
+// passed the 64 MiB limit under load with nothing held. With every sender
+// held back by TCP and every handler waiting, a collection sees what is
+// reachable and nothing else. It runs in a process of its own, so that no
+// other test's goroutines allocate beside it either.
 func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("sends a gigabyte")
 	}
-	const limit = 64 << 20
-	defer debug.SetMemoryLimit(debug.SetMemoryLimit(limit))
+	if os.Getenv(streamedAtOnceChild) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestStreamedStoresAtOnceStayBounded$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), streamedAtOnceChild+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Fatalf("the measuring process: %v", err)
+		}
+		return
+	}
+	const streams, size = 8, 128 << 20
+	// What eight associations may hold mid-stream: a few PDUs each. One
+	// instance held whole is 128 MiB, and half of one 64 MiB.
+	const limit = 16 << 20
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(64 << 20))
 	base := runtime.NumGoroutine()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	halfway := make(chan struct{}, streams)
+	resume := make(chan struct{})
 	server, err := StartServer(ctx, SCPConfig{AETitle: "STREAM", Port: 0, BindAddress: "127.0.0.1"},
 		&streamHandler{fn: func(_ context.Context, _ *CStoreRequest, _ string, data io.Reader) (*CStoreResponse, error) {
-			_, err := io.Copy(sha256.New(), data)
+			sum := sha256.New()
+			if _, err := io.CopyN(sum, data, size/2); err != nil {
+				return nil, err
+			}
+			halfway <- struct{}{}
+			<-resume
+			_, err := io.Copy(sum, data)
 			return &CStoreResponse{Status: StatusSuccess}, err
 		}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.GC()
-	stop := make(chan struct{})
-	peak := peakLiveHeap(stop)
+	before := liveHeap()
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := 0; i < streams; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -678,7 +698,7 @@ func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 				return
 			}
 			defer scu.Association().transport.Close()
-			if err := sendBigStore(ctx, scu, 1, 128<<20); err != nil {
+			if err := sendBigStore(ctx, scu, 1, size); err != nil {
 				t.Error(err)
 				return
 			}
@@ -687,12 +707,28 @@ func TestStreamedStoresAtOnceStayBounded(t *testing.T) {
 			}
 		}()
 	}
+	for i := 0; i < streams; i++ {
+		select {
+		case <-halfway:
+		case <-ctx.Done():
+			t.Fatal("the handlers did not all reach half their instance")
+		}
+	}
+	// The senders fill the sockets' buffers and wait on TCP; then nothing
+	// allocates, and the smallest of a few collections is what is held.
+	held := uint64(math.MaxUint64)
+	for range 5 {
+		time.Sleep(100 * time.Millisecond)
+		held = min(held, liveHeap())
+	}
+	close(resume)
 	wg.Wait()
-	close(stop)
-	got := <-peak
-	t.Logf("8 x 128 MiB at once, peak live heap %.1f MiB", float64(got)/(1<<20))
-	if overHeapLimit(t, got, limit) {
-		t.Errorf("peak heap %.1f MiB, over the %d MiB limit", float64(got)/(1<<20), limit>>20)
+	grew := int64(held) - int64(before)
+	t.Logf("%d x %d MiB, each half read: the heap held %.1f MiB more than before them",
+		streams, size>>20, float64(grew)/(1<<20))
+	if grew > limit {
+		t.Errorf("%d associations held %.1f MiB mid-stream, over %d MiB: what is held grows with the instances",
+			streams, float64(grew)/(1<<20), limit>>20)
 	}
 	server.Stop()
 	goroutinesSettle(t, base)

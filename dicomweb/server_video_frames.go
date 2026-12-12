@@ -4,10 +4,16 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/video"
 )
 
 // The frames of a video, decoded.
@@ -60,6 +66,17 @@ func openVideoFrames(ctx context.Context, file io.ReadSeeker, cause error) (*fra
 	if err != nil {
 		return nil, err
 	}
+	if int64(frames.Frames()) > size {
+		// Each coded frame takes at least a byte of the stream, so a
+		// Number of Frames past its length is not what the stream holds,
+		// and the frame lists the server makes are sized by it.
+		_ = frames.Close()
+		refused := refuse(http.StatusNotAcceptable,
+			"the video's Number of Frames, %d, is more than its %d-byte stream can hold, so its frames are not served one at a time; "+
+				"ask for the video as stored", frames.Frames(), size)
+		refused.cause = cause
+		return nil, refused
+	}
 	decoded := frames.Dataset()
 	return &frameSource{frames: frames, attributes: decoded, syntax: decoded.TransferSyntaxUID()}, nil
 }
@@ -69,4 +86,41 @@ func (f *frameSource) close() {
 	if c, ok := f.frames.(io.Closer); ok {
 		_ = c.Close()
 	}
+}
+
+// checkVideoFrames decodes the frames numbers lists (counted from 1), each
+// once and in order, keeping none of them, so that a request for several
+// frames of a video is refused before any part of it is written when one
+// of them is not decoded, rather than cut off after the parts before it.
+// The decoder is the source's own, holding no more pictures than one
+// decode does. It is nil when the source is not a video, and when every
+// frame decodes.
+func (f *frameSource) checkVideoFrames(ctx context.Context, numbers []int) error {
+	if _, ok := f.frames.(*dataset.VideoFrames); !ok {
+		return nil
+	}
+	sorted := slices.Clone(numbers)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	var first error
+	var failed []string
+	for _, n := range sorted {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := f.frames.ReadFrame(n - 1); err != nil {
+			if first == nil {
+				first = err
+			}
+			failed = append(failed, strconv.Itoa(n))
+		}
+	}
+	var inter *video.InterFrameError
+	if len(failed) < 2 || !errors.As(first, &inter) {
+		return first
+	}
+	refused := refuse(http.StatusNotAcceptable, "frames %s of those asked are not decoded: %s",
+		strings.Join(failed, ", "), interFrameMessage(inter))
+	refused.cause = first
+	return refused
 }

@@ -106,7 +106,7 @@ func (c *Client) StoreDatasetsStream(ctx context.Context, studyUID string,
 		}
 		reader, writer := io.Pipe()
 		go func() {
-			_ = writer.CloseWithError(writeFileIn(writer, ds, filewriter.StorageTransferSyntax(ds)))
+			_ = writer.CloseWithError(writeFileIn(writer, nil, ds, filewriter.StorageTransferSyntax(ds)))
 		}()
 		return reader, nil
 	})

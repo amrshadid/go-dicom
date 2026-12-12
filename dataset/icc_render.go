@@ -47,9 +47,8 @@ func (c RenderColorSpace) ICCProfile(gray bool) ([]byte, error) {
 }
 
 // ErrUnsupportedICCProfile is an ICC profile that is well formed and of a
-// kind RenderFrame does not apply: one built from lookup tables (A2B0 and
-// the others), which takes a color management engine, one whose color
-// space is neither RGB nor gray, of a class other than input, display or
+// kind RenderFrame does not apply: one whose color space is neither RGB
+// nor gray (which does not describe an image's pixels), of a class other than input, display, output or
 // color space, or of a version other than 2 or 4. An *ICCProfileError is
 // it to errors.Is when that is why the profile was not applied.
 var ErrUnsupportedICCProfile = errors.New("the ICC profile is of a kind not applied here")

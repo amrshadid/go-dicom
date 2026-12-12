@@ -283,6 +283,7 @@ func ReadContext(ctx context.Context, reader filebase.Reader, options ReadOption
 		TagOrderViolations:     parsed.TagOrderViolations,
 		TagOrderViolationCount: parsed.TagOrderViolationCount,
 		Truncated:              parsed.Truncated,
+		endsInsideAnElement:    parsed.EndsInsideAnElement,
 		Overrun:                parsed.Overrun,
 		Stopped:                parsed.Stopped,
 	}, nil
@@ -463,6 +464,17 @@ type DICOMFile struct {
 
 	// ctx carries the logger the file was read with; see context.
 	ctx context.Context
+
+	// endsInsideAnElement is the read's File.EndsInsideAnElement, answered
+	// by fileparse.EndsInsideAnElementOf.
+	endsInsideAnElement bool
+}
+
+func init() {
+	fileparse.EndsInsideAnElementOf = func(df any) bool {
+		f, ok := df.(*DICOMFile)
+		return ok && f != nil && f.endsInsideAnElement
+	}
 }
 
 // GetDataset converts the parsed file into a Dataset, recursively materializing

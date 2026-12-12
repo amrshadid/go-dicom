@@ -31,10 +31,18 @@ func ParseHEVCPPS(rbsp []byte) (*HEVCPPS, error) { return parseHEVCPPS(rbsp) }
 // copies in.
 type HEVCSlice struct {
 	NALType, TemporalID int
-	SPS                 *HEVCSPS
-	PPS                 *HEVCPPS
-	FirstInPic          bool
-	Dependent           bool
+	// Layer is the nuh_layer_id of the slice segment, and RefLayers the
+	// layers of its inter-layer reference pictures, in their order in the
+	// reference picture set (RefPicLayerId, F.7.4.7.1).
+	Layer     int
+	RefLayers []int
+	// POCResetIDC is poc_reset_idc of the slice segment header extension
+	// (F.7.4.7.1): the picture order counts of the layers are reset.
+	POCResetIDC int
+	SPS         *HEVCSPS
+	PPS         *HEVCPPS
+	FirstInPic  bool
+	Dependent   bool
 	// Address is slice_segment_address, in CTBs in raster scan.
 	Address int
 	// SliceType is 0 B, 1 P, 2 I.
@@ -58,6 +66,25 @@ type HEVCSlice struct {
 	DeblockingDisabled     bool
 	BetaOffset, TcOffset   int // slice_beta_offset_div2 and slice_tc_offset_div2, times 2
 	LoopFilterAcrossSlices bool
+	// TemporalMVP is slice_temporal_mvp_enabled_flag.
+	TemporalMVP bool
+	// NumPicTotalCurr is the number of pictures of the reference picture
+	// set the current picture may refer to (7-55).
+	NumPicTotalCurr int
+	// The fields of a P or B slice: num_ref_idx_l0/l1_active_minus1 + 1
+	// (0 for a list the slice does not use), list_entry_l0 and
+	// list_entry_l1 when ref_pic_list_modification_flag_lX is set (nil
+	// otherwise), mvd_l1_zero_flag, cabac_init_flag,
+	// collocated_from_l0_flag, collocated_ref_idx, the weights of
+	// pred_weight_table() when it is coded, and MaxNumMergeCand.
+	NumRefIdx        [2]int
+	ListEntry        [2][]int
+	MvdL1Zero        bool
+	CabacInit        bool
+	CollocatedFromL0 bool
+	CollocatedRefIdx int
+	Weights          *HEVCPredWeights
+	MaxNumMergeCand  int
 	// EntryPoints are entry_point_offset_minus1 + 1, in bytes of the
 	// slice segment data as coded (with emulation prevention).
 	EntryPoints []int
@@ -77,6 +104,18 @@ type HEVCLongTermRef struct {
 	DeltaMSB   int // DeltaPocMsbCycleLt
 }
 
+// HEVCPredWeights are the weights and offsets of pred_weight_table()
+// (H.265 7.3.6.3), as 7.4.7.3 derives them, by list and reference index:
+// LumaWeight is LumaWeightLX, LumaOffset luma_offset_lX (0 when not
+// coded), ChromaWeight ChromaWeightLX and ChromaOffset ChromaOffsetLX, by
+// Cb and Cr. The offsets are those of 8-bit samples, before the shift by
+// the bit depth less 8.
+type HEVCPredWeights struct {
+	LumaLog2Denom, ChromaLog2Denom int
+	LumaWeight, LumaOffset         [2][16]int
+	ChromaWeight, ChromaOffset     [2][16][2]int
+}
+
 // Intra reports whether the slice is an I slice.
 func (s *HEVCSlice) Intra() bool { return s.SliceType == 2 }
 
@@ -88,16 +127,25 @@ func (s *HEVCSlice) IRAP() bool { return s.NALType >= hevcBLAWLP && s.NALType <=
 func (s *HEVCSlice) IDR() bool { return s.NALType == hevcIDRWRADL || s.NALType == hevcIDRNLP }
 
 // ParseHEVCSlice reads the slice segment header of a VCL NAL unit from its
-// RBSP. For a P or B slice it stops after the reference picture set, which
-// is all a decoder of intra pictures needs of it, and DataBit is 0. When
-// the header reads up to there but not after, it returns what it read with
-// the error: enough to tell where a picture starts, as a scan of the
-// stream does.
+// RBSP, through byte_alignment(). When the header reads up to its
+// reference picture set but not after, it returns what it read with the
+// error: enough to tell where a picture starts, as a scan of the stream
+// does.
 func ParseHEVCSlice(rbsp []byte, nalType, temporalID int, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
+	return ParseHEVCLayerSlice(rbsp, nalType, temporalID, 0, nil, spss, ppss)
+}
+
+// ParseHEVCLayerSlice is ParseHEVCSlice for a slice segment of the layer
+// whose nuh_layer_id is layer, of a stream whose video parameter set is
+// vps (nil for the base layer of a stream of one layer): a layer above 0
+// codes slice_pic_order_cnt_lsb in its IDR pictures too, and the
+// reference layers of its inter-layer prediction (F.7.3.6.1).
+func ParseHEVCLayerSlice(rbsp []byte, nalType, temporalID, layer int, vps *HEVCVPS,
+	spss *[HEVCMaxSPS]*HEVCSPS, ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
 	b := newBits(rbsp)
-	s, err := parseHEVCSliceStart(b, nalType, temporalID, spss, ppss)
-	if err != nil || (!s.Dependent && !s.Intra()) {
+	s, err := parseHEVCSliceStart(b, nalType, temporalID, layer, vps, spss, ppss)
+	if err != nil {
 		return s, err
 	}
 	if err := s.parseRest(b); err != nil {
@@ -108,9 +156,18 @@ func ParseHEVCSlice(rbsp []byte, nalType, temporalID int, spss *[HEVCMaxSPS]*HEV
 
 // parseHEVCSliceStart reads a slice segment header up to its reference
 // picture set, all that the scan of a stream needs.
-func parseHEVCSliceStart(b *bits, nalType, temporalID int, spss *[HEVCMaxSPS]*HEVCSPS,
+func parseHEVCSliceStart(b *bits, nalType, temporalID, layer int, vps *HEVCVPS, spss *[HEVCMaxSPS]*HEVCSPS,
 	ppss *[HEVCMaxPPS]*HEVCPPS) (*HEVCSlice, error) {
-	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, PicOutput: true}
+	s := &HEVCSlice{NALType: nalType, TemporalID: temporalID, Layer: layer, PicOutput: true}
+	var vl *HEVCLayer
+	if layer > 0 {
+		if vps == nil {
+			return nil, fmt.Errorf("H.265 slice segment header: layer %d with no video parameter set", layer)
+		}
+		if vl = vps.Layer(layer); vl == nil {
+			return nil, fmt.Errorf("H.265 slice segment header: the video parameter set has no layer %d", layer)
+		}
+	}
 	s.FirstInPic = b.flag()
 	if s.IRAP() {
 		s.NoOutputOfPriorPics = b.flag()
@@ -148,6 +205,11 @@ func parseHEVCSliceStart(b *bits, nalType, temporalID int, spss *[HEVCMaxSPS]*HE
 		if !s.IDR() {
 			s.POCLsb = int(b.u(sps.Log2MaxPOCLsb))
 			s.parseRPS(b)
+		} else if vl != nil && !vl.PocLsbNotPresent {
+			s.POCLsb = int(b.u(sps.Log2MaxPOCLsb))
+		}
+		if vl != nil {
+			s.parseInterLayer(b, vps, vl)
 		}
 	}
 	if b.err != nil {
@@ -212,12 +274,201 @@ func (s *HEVCSlice) parseRPS(b *bits) {
 		}
 	}
 	if sps.TemporalMVP {
-		b.skip(1) // slice_temporal_mvp_enabled_flag
+		s.TemporalMVP = b.flag()
+	}
+	// NumPicTotalCurr (7-55).
+	for _, u := range append(s.ShortTerm.UsedS0[:len(s.ShortTerm.UsedS0):len(s.ShortTerm.UsedS0)],
+		s.ShortTerm.UsedS1...) {
+		if u {
+			s.NumPicTotalCurr++
+		}
+	}
+	for _, lt := range s.LongTerm {
+		if lt.UsedByCurr {
+			s.NumPicTotalCurr++
+		}
 	}
 }
 
-// parseRest reads the rest of the header of an I slice segment, or of a
-// dependent one, through byte_alignment().
+// parseInterLayer reads inter_layer_pred_enabled_flag and what follows it
+// (F.7.3.6.1) and derives RefLayers, the layers of the active inter-layer
+// reference pictures (NumActiveRefLayerPics and RefPicLayerId, F.7.4.7.1),
+// which add to NumPicTotalCurr.
+func (s *HEVCSlice) parseInterLayer(b *bits, vps *HEVCVPS, l *HEVCLayer) {
+	n := len(l.RefLayers)
+	if n == 0 {
+		return
+	}
+	// usable tells whether the picture of reference layer i may be an
+	// inter-layer reference of a picture of this TemporalId.
+	usable := func(i int) bool {
+		r := vps.Layer(l.RefLayers[i])
+		return r != nil && r.MaxSubLayersMinus1 >= s.TemporalID &&
+			(s.TemporalID == 0 || l.MaxTidILRefPicsPlus1[i] > s.TemporalID)
+	}
+	var idc []int
+	switch {
+	case vps.DefaultRefLayersActive:
+		for i := range n {
+			if usable(i) {
+				idc = append(idc, i)
+			}
+		}
+	case b.flag(): // inter_layer_pred_enabled_flag
+		active := 1
+		if n > 1 {
+			bitsLen := ceilLog2(n)
+			if !vps.MaxOneActiveRefLayer {
+				active = int(b.u(bitsLen)) + 1
+			}
+			if active > n {
+				b.end(fmt.Errorf("num_inter_layer_ref_pics_minus1 %d of %d reference layers", active-1, n))
+				return
+			}
+			if active != n {
+				for range active {
+					i := int(b.u(bitsLen))
+					if i >= n || len(idc) > 0 && i <= idc[len(idc)-1] {
+						b.end(fmt.Errorf("inter_layer_pred_layer_idc %d of %d reference layers", i, n))
+						return
+					}
+					idc = append(idc, i)
+				}
+				break
+			}
+		}
+		for i := range active {
+			idc = append(idc, i)
+		}
+	}
+	for _, i := range idc {
+		s.RefLayers = append(s.RefLayers, l.RefLayers[i])
+	}
+	s.NumPicTotalCurr += len(s.RefLayers)
+}
+
+// parseInter reads the fields of a P or B slice header between the SAO
+// flags and slice_qp_delta (7.3.6.1).
+func (s *HEVCSlice) parseInter(b *bits) error {
+	sps, pps := s.SPS, s.PPS
+	if s.NumPicTotalCurr == 0 {
+		return fmt.Errorf("a P or B slice with no reference picture")
+	}
+	s.NumRefIdx[0] = pps.NumRefIdxL0Default
+	lists := 1
+	if s.SliceType == 0 {
+		s.NumRefIdx[1] = pps.NumRefIdxL1Default
+		lists = 2
+	}
+	if b.flag() { // num_ref_idx_active_override_flag
+		for i := range lists {
+			s.NumRefIdx[i] = 1 + int(b.ueMax(14, "num_ref_idx_active_minus1"))
+		}
+	}
+	if pps.ListsModificationPresent && s.NumPicTotalCurr > 1 {
+		n := ceilLog2(s.NumPicTotalCurr)
+		for i := range lists {
+			if b.flag() { // ref_pic_list_modification_flag_lX
+				s.ListEntry[i] = make([]int, s.NumRefIdx[i])
+				for j := range s.ListEntry[i] {
+					s.ListEntry[i][j] = int(b.u(n))
+					if s.ListEntry[i][j] >= s.NumPicTotalCurr {
+						return fmt.Errorf("list_entry_l%d %d of %d pictures", i, s.ListEntry[i][j], s.NumPicTotalCurr)
+					}
+				}
+			}
+		}
+	}
+	if s.SliceType == 0 {
+		s.MvdL1Zero = b.flag()
+	}
+	if pps.CabacInitPresent {
+		s.CabacInit = b.flag()
+	}
+	s.CollocatedFromL0 = true
+	if s.TemporalMVP {
+		if s.SliceType == 0 {
+			s.CollocatedFromL0 = b.flag()
+		}
+		col := 0
+		if !s.CollocatedFromL0 {
+			col = 1
+		}
+		if s.NumRefIdx[col] > 1 {
+			s.CollocatedRefIdx = int(b.ueMax(uint32(s.NumRefIdx[col]-1), "collocated_ref_idx"))
+		}
+	}
+	if pps.WeightedPred && s.SliceType == 1 || pps.WeightedBipred && s.SliceType == 0 {
+		s.parseWeights(b, lists, sps)
+	}
+	s.MaxNumMergeCand = 5 - int(b.ueMax(4, "five_minus_max_num_merge_cand"))
+	return b.err
+}
+
+// parseWeights reads pred_weight_table() (7.3.6.3) and derives the weights
+// and offsets (7.4.7.3). The offsets have 8 bits, or the bit depth with
+// high_precision_offsets_enabled_flag: WpOffsetHalfRangeY and
+// WpOffsetHalfRangeC of 7-33 and 7-34.
+func (s *HEVCSlice) parseWeights(b *bits, lists int, sps *HEVCSPS) {
+	chroma := sps.ChromaFormatIDC != 0
+	halfY, halfC := 1<<7, 1<<7
+	if sps.HighPrecisionOffsets {
+		halfY, halfC = 1<<(sps.BitDepthLuma-1), 1<<(sps.BitDepthChroma-1)
+	}
+	w := &HEVCPredWeights{}
+	s.Weights = w
+	w.LumaLog2Denom = int(b.ueMax(7, "luma_log2_weight_denom"))
+	w.ChromaLog2Denom = w.LumaLog2Denom
+	if chroma {
+		w.ChromaLog2Denom += int(b.se())
+		if w.ChromaLog2Denom < 0 || w.ChromaLog2Denom > 7 {
+			b.err = fmt.Errorf("ChromaLog2WeightDenom is %d", w.ChromaLog2Denom)
+			return
+		}
+	}
+	for l := range lists {
+		n := s.NumRefIdx[l]
+		var lumaFlag, chromaFlag [16]bool
+		for i := range n {
+			lumaFlag[i] = b.flag()
+		}
+		if chroma {
+			for i := range n {
+				chromaFlag[i] = b.flag()
+			}
+		}
+		for i := range n {
+			w.LumaWeight[l][i] = 1 << w.LumaLog2Denom
+			if lumaFlag[i] {
+				dw, off := int(b.se()), int(b.se())
+				if dw < -128 || dw > 127 || off < -halfY || off >= halfY {
+					b.err = fmt.Errorf("a luma weight or offset out of range")
+					return
+				}
+				w.LumaWeight[l][i] += dw
+				w.LumaOffset[l][i] = off
+			}
+			for j := range 2 {
+				w.ChromaWeight[l][i][j] = 1 << w.ChromaLog2Denom
+				if !chromaFlag[i] {
+					continue
+				}
+				dw, doff := int(b.se()), int(b.se())
+				if dw < -128 || dw > 127 || doff < -4*halfC || doff >= 4*halfC {
+					b.err = fmt.Errorf("a chroma weight or offset out of range")
+					return
+				}
+				cw := w.ChromaWeight[l][i][j] + dw
+				w.ChromaWeight[l][i][j] = cw
+				// 7-56.
+				w.ChromaOffset[l][i][j] = min(max(halfC-((halfC*cw)>>w.ChromaLog2Denom)+doff, -halfC), halfC-1)
+			}
+		}
+	}
+}
+
+// parseRest reads the rest of a slice segment header, through
+// byte_alignment().
 func (s *HEVCSlice) parseRest(b *bits) error {
 	sps, pps := s.SPS, s.PPS
 	if !s.Dependent {
@@ -225,6 +476,11 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 			s.SAOLuma = b.flag()
 			if sps.ChromaFormatIDC != 0 {
 				s.SAOChroma = b.flag()
+			}
+		}
+		if !s.Intra() {
+			if err := s.parseInter(b); err != nil {
+				return err
 			}
 		}
 		s.QPDelta = int(b.se())
@@ -268,7 +524,12 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 	}
 	if pps.SliceHeaderExtension {
 		n := int(b.ueMax(256, "slice_segment_header_extension_length"))
-		b.skip(8 * n)
+		if n > 0 && pps.PocResetInfoPresent {
+			s.POCResetIDC = int(b.u(2)) // poc_reset_idc (F.7.3.6.1)
+			b.skip(8*n - 2)
+		} else {
+			b.skip(8 * n)
+		}
 	}
 	// byte_alignment(): a one bit, then zero bits to the byte.
 	if b.err == nil && !b.flag() {

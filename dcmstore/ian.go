@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // InstanceAvailability is the Instance Availability Notification for a study
@@ -13,7 +13,7 @@ import (
 // not index the procedure steps that made the instances, so
 // PerformedProcedureSteps is left for the caller to fill. A study the store
 // does not hold is an error.
-func (s *Store) InstanceAvailability(study, retrieveAE string) (*network.InstanceAvailability, error) {
+func (s *Store) InstanceAvailability(study, retrieveAE string) (*service.InstanceAvailability, error) {
 	if retrieveAE == "" {
 		return nil, fmt.Errorf("dcmstore: no Retrieve AE Title given")
 	}
@@ -24,7 +24,7 @@ func (s *Store) InstanceAvailability(study, retrieveAE string) (*network.Instanc
 	if len(uids) == 0 {
 		return nil, fmt.Errorf("dcmstore: no study %s in the store", study)
 	}
-	n := &network.InstanceAvailability{StudyInstanceUID: study}
+	n := &service.InstanceAvailability{StudyInstanceUID: study}
 	index := map[string]int{}
 	for _, uid := range uids {
 		inst, ok := s.Instance(uid)
@@ -36,11 +36,11 @@ func (s *Store) InstanceAvailability(study, retrieveAE string) (*network.Instanc
 		if !ok {
 			i = len(n.Series)
 			index[series] = i
-			n.Series = append(n.Series, network.AvailableSeries{SeriesInstanceUID: series})
+			n.Series = append(n.Series, service.AvailableSeries{SeriesInstanceUID: series})
 		}
-		n.Series[i].Instances = append(n.Series[i].Instances, network.AvailableInstance{
-			SOPInstanceReference: network.SOPInstanceReference{SOPClassUID: inst.SOPClassUID, SOPInstanceUID: inst.SOPInstanceUID},
-			Availability:         network.AvailabilityOnline,
+		n.Series[i].Instances = append(n.Series[i].Instances, service.AvailableInstance{
+			SOPInstanceReference: service.SOPInstanceReference{SOPClassUID: inst.SOPClassUID, SOPInstanceUID: inst.SOPInstanceUID},
+			Availability:         service.AvailabilityOnline,
 			RetrieveAETitles:     []string{retrieveAE},
 		})
 	}

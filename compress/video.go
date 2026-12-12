@@ -46,14 +46,18 @@ type VideoStream struct {
 }
 
 // ErrVideoNotDecoded is wrapped by the refusal of a video whose stream uses
-// coding this module's video decoders do not decode, read from its
-// headers before any frame: for H.264 a profile above High, a chroma
-// format other than 4:2:0 and monochrome, a bit depth above 8, separate
-// color planes, transform bypass, data partitioning or SI slices; for
-// H.265 a chroma format other than 4:2:0 and monochrome, a bit depth above
-// 10, separate color planes or the range extensions' tools; for MPEG-2
-// what internal/mpeg2 refuses. The text names what it is. A
-// decoder registered with RegisterVideoDecoder decodes it.
+// coding this module's video decoders do not decode: for H.264 a
+// profile_idc it does not know, read from the headers before any frame,
+// or data partitioning, SI slices or SP slices for switching, found at
+// the first slice that uses them; for H.265 a bit depth above 16,
+// separate color planes, the tools of the screen content extension, or a
+// base layer outside the stream (vps_base_layer_internal_flag 0), and for
+// the layers above the base that DecodeVideoLayers decodes, inter-layer
+// resampling (spatial, bit depth or color gamut scalability, reference
+// layer offsets), a picture order count reset, and scaling lists inferred
+// from another layer; for MPEG-2 what internal/mpeg2 refuses. The text
+// names what it is. A decoder registered with RegisterVideoDecoder
+// decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")
 
 // VideoFrame is one decoded frame of a video.
@@ -75,10 +79,10 @@ type VideoFrame struct {
 	BitsStored int
 	// Err is set, and the other fields but Index are not, for a frame the
 	// decoder leaves undecoded while it decodes the frames after it: a
-	// frame of an H.265 video predicted from other frames, or of an H.264
-	// video coded in a way the decoder does not predict (field and MBAFF
-	// inter prediction, SP slices) or predicted from a frame the stream
-	// does not hold, for which Err is a *video.InterFrameError,
+	// frame of an H.264 video coded in a way the decoder does not predict
+	// (field and MBAFF inter prediction, SP slices), or of an H.264 or
+	// H.265 video predicted from a frame the stream does not hold, for
+	// which Err is a *video.InterFrameError,
 	// video.ErrInterFrame to errors.Is.
 	Err error
 }
@@ -92,11 +96,11 @@ var videoDecoders = struct {
 // RegisterVideoDecoder makes d the decoder of the video transfer syntax
 // whose UID is syntax, in place of any decoder it had, this module's own
 // included; a nil d takes back the one registered, leaving the syntax this
-// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6), the frames of
-// H.264 (8.2.7 to 8.2.9) save those VideoFrame.Err tells, and the intra
-// frames of H.265 (8.2.10 and 8.2.11) are decoded by this module without
-// anything registered; a decoder registered for an H.264 or H.265 syntax
-// decodes the rest too. It is safe to call from several goroutines.
+// module's decoder or none. MPEG-2 (PS3.5 8.2.5 and 8.2.6), every frame
+// of H.265 (8.2.10 and 8.2.11), and the frames of H.264 (8.2.7 to 8.2.9)
+// save those VideoFrame.Err tells are decoded by this module without
+// anything registered; a decoder registered for an H.264 syntax decodes
+// the rest too. It is safe to call from several goroutines.
 func RegisterVideoDecoder(syntax string, d VideoDecoder) error {
 	if !video.IsSyntax(syntax) {
 		return fmt.Errorf("register video decoder: %q is not a video transfer syntax", syntax)
@@ -171,8 +175,7 @@ func notDecoded(unsupported, err error) error {
 // h264VideoDecoder is this module's decoder of H.264, internal/h264,
 // giving frames as VideoDecoder says: intra and inter frames decoded, and
 // a frame it does not decode exactly with Err set. Which those are is
-// known only by decoding, so it does not tell them from a scan as
-// hevcVideoDecoder does.
+// known only by decoding, so it does not tell them from a scan.
 type h264VideoDecoder struct{}
 
 func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
@@ -197,39 +200,57 @@ func (h264VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func
 // hevcMain10Syntax is HEVC/H.265 Main 10 Profile / Level 5.1.
 var hevcMain10Syntax = uid.MustTransferSyntaxUID("HEVCM10P51")
 
-// hevcVideoDecoder is this module's decoder of the intra frames of H.265,
-// internal/hevc, giving frames as VideoDecoder says: an inter frame comes
-// with Err set, and a frame deeper than 8 bits as two bytes a sample.
+// hevcVideoDecoder is this module's decoder of H.265, internal/hevc,
+// giving frames as VideoDecoder says, a frame deeper than 8 bits as two
+// bytes a sample. It decodes inter frames as well as intra ones; only a
+// frame predicted from a picture the stream does not hold, or does not
+// let it decode, comes with Err set.
 type hevcVideoDecoder struct{}
 
-// TellsInterFrames says that the decoder leaves the frames a scan of the
-// stream finds inter coded (video.Stream.InterFrame) undecoded, so that a
-// caller can know which frames decode before decoding.
-func (hevcVideoDecoder) TellsInterFrames() bool { return true }
-
 func (hevcVideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use func(VideoFrame) error) error {
-	var b sampleBuffers
+	var c hevcSamples
 	return notDecoded(hevc.ErrUnsupported, hevc.Decode(ctx, s.Data, s.Size, func(f *hevc.Frame) error {
-		if f.Inter != nil {
-			return use(VideoFrame{Index: f.Index, Err: f.Inter})
-		}
-		spp := 3
-		if s.Monochrome {
-			spp = 1
-		}
-		least := 8
-		if s.TransferSyntax == hevcMain10Syntax {
-			// PS3.5 8.2.11 has Bits Allocated 16 and Bits Stored 10 for
-			// the Main profile it allows too: 8-bit samples are scaled up.
-			least = 10
-		}
-		fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
-			bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
-			progressive: true}
-		out, bd := b.samples(fr, spp, least)
-		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
-			Samples: out, SamplesPerPixel: spp, BitsStored: bd})
+		return use(c.frame(s, f))
 	}))
+}
+
+// hevcSamples turns the frames of internal/hevc into VideoFrames, keeping
+// its buffers from one frame to the next.
+type hevcSamples struct {
+	b sampleBuffers
+}
+
+// frame is f as VideoDecoder gives it for s.
+func (c *hevcSamples) frame(s VideoStream, f *hevc.Frame) VideoFrame {
+	if f.Inter != nil {
+		return VideoFrame{Index: f.Index, Err: f.Inter}
+	}
+	spp, least := hevcSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
+	fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
+		bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
+		progressive: true}
+	out, bd := c.b.samples(fr, spp, least)
+	return VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
+		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
+}
+
+// hevcSampleFormat is the samples a pixel and the bit depth of the
+// VideoFrames of s whose pictures have chroma format chroma and bit depths
+// bd and bdC.
+func hevcSampleFormat(s VideoStream, chroma, bd, bdC int) (spp, bits int) {
+	spp = 3
+	if s.Monochrome {
+		spp = 1
+	}
+	if chroma != 0 && spp == 3 {
+		bd = max(bd, bdC)
+	}
+	if s.TransferSyntax == hevcMain10Syntax {
+		// PS3.5 8.2.11 has Bits Allocated 16 and Bits Stored 10 for
+		// the Main profile it allows too: 8-bit samples are scaled up.
+		bd = max(bd, 10)
+	}
+	return spp, bd
 }
 
 // planes16 is a decoded frame of 16-bit planes, as internal/h264 and
@@ -246,13 +267,8 @@ type planes16 struct {
 // chromaSize is the size of the chroma planes of f, those of 4:2:0 for
 // monochrome.
 func (f *planes16) chromaSize() (w, h int) {
-	switch f.chromaFormat {
-	case 2:
-		return (f.width + 1) / 2, f.height
-	case 3:
-		return f.width, f.height
-	}
-	return (f.width + 1) / 2, (f.height + 1) / 2
+	sx, sy := chromaShifts(max(f.chromaFormat, 1))
+	return (f.width + sx) >> sx, (f.height + sy) >> sy
 }
 
 // sampleBuffers are the buffers a video decoder reuses from frame to
@@ -320,14 +336,28 @@ func narrow(buf []uint8, plane []uint16, stride, w, h int, fill uint8) []uint8 {
 	return buf
 }
 
-// yuv16ToSamples writes a frame into out at bit depth bd, above 8, as
-// samplesPerPixel samples a pixel, two bytes each, little endian: the
-// luma alone, or RGB, the chroma placed as yuvToSamples places it.
-// Samples of a lower bit depth than bd are scaled up to it first.
+// chromaShifts gives log2 of the horizontal and vertical chroma
+// subsampling of chroma_format_idc 1 (4:2:0), 2 (4:2:2) or 3 (4:4:4).
+func chromaShifts(format int) (sx, sy int) {
+	switch format {
+	case 1:
+		return 1, 1
+	case 2:
+		return 1, 0
+	}
+	return 0, 0
+}
+
+// yuv16ToSamples writes a 4:2:0, 4:2:2, 4:4:4 or monochrome frame into
+// out at bit depth bd, above 8, as samplesPerPixel samples a pixel, two
+// bytes each, little endian: the luma alone, or RGB, the chroma placed
+// as yuvToSamples places it. Samples of a lower bit depth than bd are
+// scaled up to it first.
 func yuv16ToSamples(out []byte, f *planes16, samplesPerPixel, bd int) {
 	put := func(i int, v uint16) { out[2*i], out[2*i+1] = byte(v), byte(v>>8) }
 	mid := int32(1) << (bd - 1)
 	upY, upC := bd-f.bitDepth, max(bd-f.bitDepthChroma, 0)
+	sx, _ := chromaShifts(f.chromaFormat)
 	for row := range f.height {
 		ys := f.y[row*f.yStride : row*f.yStride+f.width]
 		if samplesPerPixel == 1 {
@@ -346,11 +376,7 @@ func yuv16ToSamples(out []byte, f *planes16, samplesPerPixel, bd int) {
 		for x, l := range ys {
 			cb, cr := mid, mid
 			if f.chromaFormat != 0 {
-				cx := x
-				if f.chromaFormat != 3 {
-					cx = x >> 1
-				}
-				i := crow*f.cStride + cx
+				i := crow*f.cStride + x>>sx
 				cb, cr = int32(f.cb[i])<<upC, int32(f.cr[i])<<upC
 			}
 			r, g, b := partialToRGBDepth(int32(l)<<upY, cb, cr, bd)
@@ -396,6 +422,7 @@ func partialToRGBDepth(y, cb, cr int32, bd int) (r, g, b uint16) {
 // in 16-bit fixed point, rounded to nearest and clamped to 0..255.
 func yuvToSamples(out []byte, width, height, samplesPerPixel int, y []uint8, yStride int,
 	cb, cr []uint8, cStride, chromaFormat int, progressive bool) {
+	sx, _ := chromaShifts(chromaFormat)
 	for row := 0; row < height; row++ {
 		ys := y[row*yStride : row*yStride+width]
 		if samplesPerPixel == 1 {
@@ -412,10 +439,7 @@ func yuvToSamples(out []byte, width, height, samplesPerPixel int, y []uint8, ySt
 		cbs, crs := cb[crow*cStride:], cr[crow*cStride:]
 		o := out[row*width*3:]
 		for x, l := range ys {
-			cx := x
-			if chromaFormat != 3 {
-				cx = x >> 1
-			}
+			cx := x >> sx
 			o[3*x], o[3*x+1], o[3*x+2] = partialToRGB(l, cbs[cx], crs[cx])
 		}
 	}

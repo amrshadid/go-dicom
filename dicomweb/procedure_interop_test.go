@@ -98,7 +98,7 @@ func TestProceduresAgainstPython(t *testing.T) {
 	t.Cleanup(scp.Stop)
 	var asked []*dataset.Dataset
 	srv := httptest.NewServer(NewServer(nil,
-		WithPerformedProcedureSteps(handler),
+		WithPerformedProcedureStepService(handler.PerformedProcedureSteps()),
 		WithScheduledProcedureSteps(worklistEntries(t, &asked), 0),
 		WithCommitments(NewCommitments(&commitmentProvider{decide: committing(nil, nil)}, CommitmentOptions{}))))
 	t.Cleanup(srv.Close)

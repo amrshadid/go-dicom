@@ -18,12 +18,17 @@ import (
 // domain font. Share and enjoy."): 6x13 for Latin, Greek, Cyrillic,
 // Armenian, Hebrew, Thai, Georgian and symbols, 9x15 for Arabic and its
 // presentation forms (the 13 pixel fonts have none), and 12x13ja for kana
-// and the CJK ideographs of JIS X 0208. Hangul is in none of them. fontgen
+// and the CJK ideographs of JIS X 0208, and its Hangul syllables. fontgen
 // writes them from the fonts' PCF files, each in a cell 15 pixels high with
-// the same baseline.
+// the same baseline. A Hangul syllable is composed from the parts its jamo
+// give it (hangul12.gz; see fontgen), which draws the font's glyph in half
+// the size its 11,172 glyphs would take.
 //
 //go:embed glyphs6.gz
 var narrowGlyphs []byte
+
+//go:embed hangul12.gz
+var hangulGlyphs []byte
 
 //go:embed glyphs9.gz
 var arabicGlyphs []byte
@@ -53,6 +58,7 @@ type glyphSet struct {
 var (
 	loadOnce             sync.Once
 	narrow, arabic, wide glyphSet
+	hangul               hangulParts
 	missingGlyph         glyph
 )
 
@@ -62,6 +68,7 @@ func load() {
 		narrow = unpack(narrowGlyphs, 6)
 		arabic = unpack(arabicGlyphs, 9)
 		wide = unpack(wideGlyphs, 12)
+		hangul = unpackHangul(hangulGlyphs)
 		// A character with no glyph is drawn as a box.
 		missingGlyph.rows[3] = 0x3E
 		for y := 4; y < 12; y++ {
@@ -100,6 +107,79 @@ func unpack(packed []byte, width int) glyphSet {
 	return set
 }
 
+// Hangul syllables (Unicode 3.12): 19 initials, 21 medials and 28 finals,
+// the first final none.
+const (
+	hangulBase   = 0xAC00
+	hangulShared = 21 * 28
+	hangulCount  = 19 * hangulShared
+)
+
+// hangulParts are the parts the Hangul syllables are composed from: what
+// the syllables of each medial and final share, each syllable's initial
+// part, and which that is.
+type hangulParts struct {
+	shared   [][GlyphHeight]uint16
+	initials [][GlyphHeight]uint16
+	of       []uint16
+}
+
+func unpackHangul(packed []byte) hangulParts {
+	zr, err := gzip.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		panic("draw: the embedded glyphs are damaged: " + err.Error())
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		panic("draw: the embedded glyphs are damaged: " + err.Error())
+	}
+	part := func(at int) (g [GlyphHeight]uint16) {
+		for y := range g {
+			g[y] = binary.BigEndian.Uint16(raw[at+2*y:])
+		}
+		return g
+	}
+	const size = 2 * GlyphHeight
+	var h hangulParts
+	at := 0
+	if len(raw) < hangulShared*size+2 {
+		panic("draw: the embedded Hangul glyphs are cut short")
+	}
+	for ; len(h.shared) < hangulShared; at += size {
+		h.shared = append(h.shared, part(at))
+	}
+	n := int(binary.LittleEndian.Uint16(raw[at:]))
+	at += 2
+	if len(raw) != at+n*size+2*hangulCount {
+		panic("draw: the embedded Hangul glyphs are the wrong size")
+	}
+	for ; len(h.initials) < n; at += size {
+		h.initials = append(h.initials, part(at))
+	}
+	h.of = make([]uint16, hangulCount)
+	for i := range h.of {
+		h.of[i] = binary.LittleEndian.Uint16(raw[at+2*i:])
+		if int(h.of[i]) >= n {
+			panic("draw: the embedded Hangul glyphs are damaged")
+		}
+	}
+	return h
+}
+
+// compose is the glyph of Hangul syllable r: its medial and final's shared
+// part with its initial's part over it.
+func (h *hangulParts) compose(r rune) (*glyph, bool) {
+	n := int(r) - hangulBase
+	if n < 0 || n >= hangulCount || h.of == nil {
+		return nil, false
+	}
+	g := &glyph{r: r, rows: h.shared[n%hangulShared]}
+	for y, row := range h.initials[h.of[n]] {
+		g.rows[y] |= row
+	}
+	return g, true
+}
+
 func (s *glyphSet) find(r rune) (*glyph, bool) {
 	i := sort.Search(len(s.glyphs), func(i int) bool { return s.glyphs[i].r >= r })
 	if i < len(s.glyphs) && s.glyphs[i].r == r {
@@ -119,6 +199,9 @@ func glyphOf(r rune) (*glyph, int, bool) {
 		return g, 9, true
 	}
 	if g, ok := wide.find(r); ok {
+		return g, 12, true
+	}
+	if g, ok := hangul.compose(r); ok {
 		return g, 12, true
 	}
 	return &missingGlyph, 6, false

@@ -508,7 +508,9 @@ func anonymizedInstance(file io.Reader, stored string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	return encodeFileIn(ds, stored)
+	// No file to carry the meta of: a de-identified instance does not say
+	// where it came from (filewriter.FileMetaInfo.StripOrigin).
+	return encodeFileIn(nil, ds, stored)
 }
 
 // uriCategory is the Resource Category of an instance (PS3.18 Table
@@ -745,6 +747,11 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	defer source.close()
 	numbers := []int{max(q.FrameNumber, 1)}
 	if category == categoryMultiFrame {
+		if source.count() > s.renderFrames {
+			return nil, nil, refuse(http.StatusRequestEntityTooLarge,
+				"the instance's %d frames are more than the %d pictures this server renders in one response; ask for one with frameNumber",
+				source.count(), s.renderFrames)
+		}
 		numbers = numbers[:0]
 		for n := 1; n <= source.count(); n++ {
 			numbers = append(numbers, n)

@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -37,6 +38,11 @@ type pendingRedaction struct {
 	// clear holds, for each byte of a sample, little endian, the bits to
 	// set to zero in every sample, or is nil: see Dataset.ClearPixelBits.
 	clear []byte
+
+	// recode, when set, codes each decoded, filled frame again in the
+	// syntax it was stored in, and the value written is encapsulated
+	// (RecompressRedactingRegionsWith); otherwise it is native.
+	recode *frameRecoder
 }
 
 // pendingOf returns the redaction an element's value is, or nil.
@@ -70,7 +76,8 @@ func (p *pendingRedaction) withClearedBits(mask []byte) *pendingRedaction {
 	return &next
 }
 
-// size is how many bytes of Pixel Data are written.
+// size is how many bytes of native Pixel Data the fills are placed in: what
+// is written, unless the frames are coded again.
 func (p *pendingRedaction) size() int64 {
 	if p.compressed {
 		return int64(p.infoAfter.BytesPerFrame) * int64(p.infoAfter.NumberOfFrames)
@@ -89,11 +96,25 @@ func (p *pendingRedaction) apply(buf []byte, start int64) {
 
 // stream is the value that writes the Pixel Data, filled.
 func (p *pendingRedaction) stream() *dataelem.StreamedValue {
+	if p.recode != nil {
+		return &dataelem.StreamedValue{Length: -1, WriteValue: p.recodeFrames, Origin: p, Encapsulated: true}
+	}
 	write := p.copyNative
 	if p.compressed {
 		write = p.decodeFrames
 	}
 	return &dataelem.StreamedValue{Length: p.size(), WriteValue: write, Origin: p}
+}
+
+// native is p writing the frames decoded, not coded again.
+func (p *pendingRedaction) native() *pendingRedaction {
+	next := *p
+	next.recode = nil
+	next.vr = dataelem.OB
+	if p.infoAfter.BitsAllocated > 8 {
+		next.vr = dataelem.OW
+	}
+	return &next
 }
 
 // copyNative reads native Pixel Data from the file a chunk at a time, fills
@@ -125,44 +146,91 @@ func (p *pendingRedaction) copyNative(src io.ReaderAt, littleEndian bool, w io.W
 	return nil
 }
 
-// decodeFrames reads each compressed frame from the file, decodes it, fills
-// it and writes it, before it reads the next.
-func (p *pendingRedaction) decodeFrames(src io.ReaderAt, _ bool, w io.Writer) error {
+// storedFrames finds the stored frames in src: the parts of each.
+func (p *pendingRedaction) storedFrames(src io.ReaderAt) ([][]encaps.Range, error) {
 	if src == nil {
-		return fmt.Errorf("redact: the Pixel Data is %s and there is no file to read it from", p.ref)
+		return nil, fmt.Errorf("redact: the Pixel Data is %s and there is no file to read it from", p.ref)
 	}
 	items, err := encapsulatedItems(src, p.ref)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	table, err := p.extended(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ranges, err := encaps.FrameRanges(src, items, table, p.infoBefore.NumberOfFrames)
 	if err != nil {
-		return fmt.Errorf("redact: %w", err)
+		return nil, fmt.Errorf("redact: %w", err)
 	}
-	perFrame := int64(p.infoAfter.BytesPerFrame)
-	for i, parts := range ranges {
-		var codestream []byte
-		for _, part := range parts {
-			at := len(codestream)
-			codestream = append(codestream, make([]byte, part.Length)...)
-			if _, err := src.ReadAt(codestream[at:], part.Offset); err != nil {
-				return fmt.Errorf("redact: reading %s frame %d: %w", p.compression, i, err)
-			}
+	return ranges, nil
+}
+
+// filledFrame reads stored frame i, made of parts, decodes it and fills
+// it.
+func (p *pendingRedaction) filledFrame(src io.ReaderAt, i int, parts []encaps.Range) ([]byte, error) {
+	var codestream []byte
+	for _, part := range parts {
+		at := len(codestream)
+		codestream = append(codestream, make([]byte, part.Length)...)
+		if _, err := src.ReadAt(codestream[at:], part.Offset); err != nil {
+			return nil, fmt.Errorf("redact: reading %s frame %d: %w", p.compression, i, err)
 		}
-		frame, err := p.decode(i, codestream)
+	}
+	frame, err := p.decode(i, codestream)
+	if err != nil {
+		return nil, err
+	}
+	p.apply(frame, int64(i)*int64(p.infoAfter.BytesPerFrame))
+	return frame, nil
+}
+
+// decodeFrames reads each compressed frame from the file, decodes it, fills
+// it and writes it, before it reads the next.
+func (p *pendingRedaction) decodeFrames(src io.ReaderAt, _ bool, w io.Writer) error {
+	ranges, err := p.storedFrames(src)
+	if err != nil {
+		return err
+	}
+	for i, parts := range ranges {
+		frame, err := p.filledFrame(src, i, parts)
 		if err != nil {
 			return err
 		}
-		p.apply(frame, int64(i)*perFrame)
 		if _, err := w.Write(frame); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// recodeFrames reads each compressed frame from the file, decodes it, fills
+// it, codes it again and writes its item, before it reads the next: the
+// items of encapsulated Pixel Data, after an empty Basic Offset Table, as
+// RecompressRedactingRegionsWith makes them of an image held in memory.
+func (p *pendingRedaction) recodeFrames(src io.ReaderAt, _ bool, w io.Writer) error {
+	ranges, err := p.storedFrames(src)
+	if err != nil {
+		return err
+	}
+	enc := compress.NewFrameEncapsulatorTo(w, len(ranges), 1)
+	for i, parts := range ranges {
+		frame, err := p.filledFrame(src, i, parts)
+		if err != nil {
+			return err
+		}
+		recodeStep()
+		coded, _, err := p.recode.code(context.Background(), i, frame)
+		if err != nil {
+			return err
+		}
+		recodeStep()
+		if err := enc.Add(coded); err != nil {
+			return fmt.Errorf("redact: %w", err)
+		}
+		recodeStep()
+	}
+	return enc.Close()
 }
 
 // decode decodes frame i, counted from 0, from its codestream.
@@ -184,8 +252,10 @@ func (p *pendingRedaction) decode(i int, codestream []byte) ([]byte, error) {
 // (RedactPixelRegions, DecompressRedactingRegions, and so
 // anonymize.Anonymizer.CleanPixelData): frames reads the stored frames, from
 // the file, and what is read from the result is filled, and native where the
-// stored frames were compressed. The data set is the one to render them
-// with, in Dataset.RenderFramesFrom, and to look for text in.
+// stored frames were compressed (decoded also where they are to be coded
+// again as they are written, RecompressRedactingRegionsWith). The data set
+// is the one to render them with, in Dataset.RenderFramesFrom, and to look
+// for text in.
 //
 // Of any other data set it returns frames and ds themselves. It reads no
 // more than a frame at a time, and none until the result is read.

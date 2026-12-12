@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
 // accessHandler answers every request and counts those it is asked, so a
@@ -314,7 +315,7 @@ func TestACallerCannotChooseTheTitleTheSCPCallsOutUnder(t *testing.T) {
 	scp := NewSCP(SCPConfig{AETitle: "ARCHIVE", AETitles: []string{"WORKLIST"}, AcceptAnyCalledAE: true,
 		Admit: func(context.Context, *AssociationRequest) *AssociationRejection { return nil }})
 	for _, c := range []context.Context{
-		withUPSCallingAE(context.Background(), "SOMEONE_ELSE"),
+		servicecore.WithReportingAE(context.Background(), "SOMEONE_ELSE"),
 		ContextWithAssociationInfo(context.Background(), &AssociationInfo{CalledAE: "SOMEONE_ELSE"}),
 	} {
 		if got := scp.upsCallingAE(c); got != "ARCHIVE" {
@@ -333,8 +334,8 @@ func TestUPSEventsGoOutUnderTheTitleSubscribedTo(t *testing.T) {
 		ctx  context.Context
 		want string
 	}{
-		{withUPSCallingAE(performer, "WORKLIST"), "WORKLIST"},
-		{withUPSCallingAE(performer, ""), "ARCHIVE"},
+		{servicecore.WithReportingAE(performer, "WORKLIST"), "WORKLIST"},
+		{servicecore.WithReportingAE(performer, ""), "ARCHIVE"},
 		{ContextWithAssociationInfo(context.Background(), &AssociationInfo{CalledAE: "WORKLIST"}), "WORKLIST"},
 		{context.Background(), "ARCHIVE"},
 	} {
@@ -356,7 +357,14 @@ func TestUPSEventsGoOutUnderTheTitleSubscribedTo(t *testing.T) {
 	if len(got) != 1 || got[0].CalledAE != "WORKLIST" {
 		t.Fatalf("the subscription recorded %+v, want CalledAE WORKLIST", got)
 	}
-	service.notifySubscribers(performer, &UPSStep{}, &UPSEvent{SOPInstanceUID: "1.2.3", EventTypeID: UPSEventStateReport})
+	step := &UPSStep{SOPInstanceUID: "1.2.3", State: UPSScheduled, Attributes: dataset.NewDataset()}
+	if err := store.CreateUPS(context.Background(), step); err != nil {
+		t.Fatal(err)
+	}
+	// The performer's request to cancel raises an event for the subscriber.
+	if status, err := service.RequestCancel(performer, "1.2.3", nil); err != nil || status != StatusSuccess {
+		t.Fatalf("request cancel: 0x%04X %v", status, err)
+	}
 	if len(notifier.titles) != 1 || notifier.titles[0] != "WORKLIST" {
 		t.Errorf("the event went out under %v, want WORKLIST", notifier.titles)
 	}

@@ -15,6 +15,12 @@ type saoParams struct {
 	offset [5]int16
 }
 
+// The kinds of edge the deblocking filter looks at (8.7.2.3, 8.7.2.4).
+const (
+	edgeTransform = 1 << iota // the edge of a transform block
+	edgePU                    // the edge of a prediction block
+)
+
 // picture is the picture being decoded: its samples, the geometry of its
 // CTBs, tiles and minimum blocks, and what the loop filters need of every
 // block.
@@ -25,6 +31,8 @@ type picture struct {
 
 	w, h      int // pic_width/height_in_luma_samples
 	chroma    bool
+	cat       int // ChromaArrayType
+	sw, sh    int // log2 of SubWidthC and SubHeightC
 	bdY, bdC  int
 	ctbLog2   int
 	ctbSize   int
@@ -41,17 +49,24 @@ type picture struct {
 	// Per 4x4 luma block, row after row of w4.
 	w4, h4    int
 	intraMode []uint8 // IntraPredModeY, INTRA_DC for PCM
+	modeC     []uint8 // IntraPredModeC
 	qp        []int8  // QpY of the coding unit
 	ctDepth   []uint8 // CtDepth
 	noFilter  []bool  // pcm with pcm_loop_filter_disabled_flag, or cu_transquant_bypass_flag
-	edgeV     []bool  // the left edge of the block is a transform edge to deblock
-	edgeH     []bool  // and the top edge
+	edgeV     []uint8 // the left edge of the block is an edge to deblock: edgeTransform, edgePU
+	edgeH     []uint8 // and the top edge
+	intra     []bool  // CuPredMode is MODE_INTRA
+	skip      []bool  // cu_skip_flag
+	cbfY      []bool  // the luma transform block holds a coefficient other than 0
+	pus       []puInfo
+	bsBuf     []uint8 // the boundary strengths of the edges of one direction
 
 	// Per CTB in raster scan.
 	ctbSlice []int32 // index of slices, -1 before the CTB is decoded
 	sao      [][3]saoParams
 
 	slices  []*video.HEVCSlice // the slice segment headers, dependent ones with their slice's values
+	refs    []*sliceRefs       // the reference picture lists of each, nil for an I slice
 	addrRs  []int32            // SliceAddrRs of each
 	decoded int                // CTBs decoded
 }
@@ -63,26 +78,34 @@ func newPicture(f *frameBuf, sps *video.HEVCSPS, pps *video.HEVCPPS, old *pictur
 		p = &picture{}
 	}
 	*p = picture{frame: f, sps: sps, pps: pps, w: sps.PicWidth, h: sps.PicHeight,
-		chroma: sps.ChromaFormatIDC != 0, bdY: sps.BitDepthLuma, bdC: sps.BitDepthChroma,
+		chroma: sps.ChromaFormatIDC != 0, cat: sps.ChromaFormatIDC, sw: sps.SubWidthC >> 1, sh: sps.SubHeightC >> 1,
+		bdY: sps.BitDepthLuma, bdC: sps.BitDepthChroma,
 		ctbLog2: sps.Log2CtbSize, ctbSize: sps.CtbSize, wCtb: sps.PicWidthInCtbs, hCtb: sps.PicHeightInCtbs,
 		minTbLog2: sps.Log2MinTbSize,
 		rsToTs:    p.rsToTs[:0], tsToRs: p.tsToRs[:0], tileID: p.tileID[:0], zs: p.zs[:0],
-		intraMode: p.intraMode, qp: p.qp, ctDepth: p.ctDepth, noFilter: p.noFilter, edgeV: p.edgeV,
-		edgeH: p.edgeH, ctbSlice: p.ctbSlice, sao: p.sao, slices: p.slices[:0], addrRs: p.addrRs[:0]}
+		intraMode: p.intraMode, modeC: p.modeC, qp: p.qp, ctDepth: p.ctDepth, noFilter: p.noFilter, edgeV: p.edgeV,
+		edgeH: p.edgeH, intra: p.intra, skip: p.skip, cbfY: p.cbfY, pus: p.pus, ctbSlice: p.ctbSlice, sao: p.sao,
+		slices: p.slices[:0], refs: p.refs[:0], addrRs: p.addrRs[:0], bsBuf: p.bsBuf}
 	if err := p.tiles(); err != nil {
 		return nil, err
 	}
 	p.w4, p.h4 = p.w>>2, p.h>>2
 	n := p.w4 * p.h4
 	p.intraMode = resize(p.intraMode, n)
+	p.modeC = resize(p.modeC, n)
 	p.qp = resize(p.qp, n)
 	p.ctDepth = resize(p.ctDepth, n)
 	p.noFilter = resize(p.noFilter, n)
 	p.edgeV = resize(p.edgeV, n)
 	p.edgeH = resize(p.edgeH, n)
+	p.intra = resize(p.intra, n)
+	p.skip = resize(p.skip, n)
+	p.cbfY = resize(p.cbfY, n)
+	p.pus = resize(p.pus, n)
 	clear(p.noFilter)
 	clear(p.edgeV)
 	clear(p.edgeH)
+	clear(p.cbfY)
 	nCtb := p.wCtb * p.hCtb
 	p.ctbSlice = resize(p.ctbSlice, nCtb)
 	for i := range p.ctbSlice {

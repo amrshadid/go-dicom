@@ -123,11 +123,12 @@ func TestVideoIsServedWhole(t *testing.T) {
 	}
 }
 
-// TestVideoFramesRefused: a request for an inter frame of a
-// video, which is not decoded here, uncompressed (the default or named) is
-// 406, and the refusal names the frame and the nearest that decode; its intra
-// frame is sent. A video asked for in another video type is 406.
+// TestVideoFramesRefused: a request for a frame of a video the decoder
+// leaves undecoded, uncompressed (the default or named), is 406, and the
+// refusal names the frame and the nearest that decode; its intra frame is
+// sent. A video asked for in another video type is 406.
 func TestVideoFramesRefused(t *testing.T) {
+	testvideo.RefuseInterFrames(t, testvideo.HEVCMP51)
 	backend, instance, _ := videoHeld(t, "hevc.ts", testvideo.HEVCMP51, 1)
 	for _, accept := range []string{
 		"",
@@ -139,6 +140,21 @@ func TestVideoFramesRefused(t *testing.T) {
 		}
 		if response, body := get(t, backend, instance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusOK {
 			t.Errorf("frame 1 %q: %d %s", accept, response.StatusCode, body)
+		}
+		// Several frames, a later one not decoded: refused before any part
+		// is written, naming the frames that are not decoded.
+		for list, want := range map[string]string{
+			"1,4,5": "frame 5 is a B frame",
+			"6,1,3": "frames 3, 6 of those asked are not decoded",
+		} {
+			response, body := get(t, backend, instance+"/frames/"+list, "Accept", accept)
+			if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, want) ||
+				strings.HasPrefix(response.Header.Get("Content-Type"), "multipart/") {
+				t.Errorf("frames %s %q: %d %q %s", list, accept, response.StatusCode, response.Header.Get("Content-Type"), body)
+			}
+		}
+		if response, body := get(t, backend, instance+"/frames/4,1", "Accept", accept); response.StatusCode != http.StatusOK {
+			t.Errorf("frames 4,1 %q: %d %s", accept, response.StatusCode, body)
 		}
 	}
 	for _, accept := range []string{

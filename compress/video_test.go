@@ -201,8 +201,9 @@ func TestH264VideoDecoder(t *testing.T) {
 	}
 }
 
-// TestHEVCVideoDecoder decodes the H.265 test stream to RGB and to luma,
-// telling its inter frames, and a 10-bit stream to two bytes a sample.
+// TestHEVCVideoDecoder decodes every frame of the H.265 test stream, its
+// two intra frames and four inter ones, to RGB and to luma, and a 10-bit
+// stream to two bytes a sample.
 func TestHEVCVideoDecoder(t *testing.T) {
 	const syntax = "1.2.840.10008.1.2.4.107"
 	data, err := os.ReadFile(filepath.Join("..", "testdata", "video", "hevc.265"))
@@ -216,24 +217,23 @@ func TestHEVCVideoDecoder(t *testing.T) {
 		if mono {
 			spp = 1
 		}
-		n, intra := 0, 0
+		n := 0
 		err := d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
 			defer func() { n++ }()
 			if f.Index != n {
 				t.Fatalf("frame %d came as %d", n, f.Index)
 			}
 			if f.Err != nil {
-				return nil
+				t.Fatalf("frame %d: %v", n, f.Err)
 			}
-			intra++
 			if f.Width != 64 || f.Height != 48 || f.SamplesPerPixel != spp ||
 				f.BitsStored != 8 || len(f.Samples) != 64*48*spp {
 				t.Fatalf("frame %d: %+v", n, f)
 			}
 			return nil
 		})
-		if err != nil || n != 6 || intra != 2 {
-			t.Fatalf("monochrome %v: %d frames, %d intra, %v", mono, n, intra, err)
+		if err != nil || n != 6 {
+			t.Fatalf("monochrome %v: %d frames, %v", mono, n, err)
 		}
 	}
 
@@ -265,5 +265,69 @@ func TestHEVCVideoDecoder(t *testing.T) {
 		if err != nil || n != 1 {
 			t.Fatalf("%d frames, %v", n, err)
 		}
+	}
+}
+
+// TestHEVCVideoDecoderChromaFormats decodes H.265 frames of 4:2:2 and
+// 4:4:4, at 8 and 10 bits, to RGB, and checks every sample against
+// FFmpeg's conversion of the same frame, within the rounding of two
+// different conversions.
+func TestHEVCVideoDecoderChromaFormats(t *testing.T) {
+	const syntax = "1.2.840.10008.1.2.4.107"
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	d, _ := VideoDecoderFor(syntax)
+	for _, pixfmt := range []string{"yuv422p", "yuv444p", "yuv422p10le", "yuv444p10le"} {
+		t.Run(pixfmt, func(t *testing.T) {
+			dir := t.TempDir()
+			stream, rgb := filepath.Join(dir, "s.hevc"), filepath.Join(dir, "s.rgb")
+			cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi",
+				"-i", "testsrc2=size=64x48:rate=25", "-frames:v", "1", "-pix_fmt", pixfmt,
+				"-c:v", "libx265", "-x265-params", "log-level=error", "-f", "hevc", stream)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+			}
+			deep := pixfmt[len(pixfmt)-2:] == "le"
+			out := "rgb24"
+			if deep {
+				out = "rgb48le"
+			}
+			cmd = exec.Command(ffmpeg, "-v", "error", "-y", "-i", stream, "-sws_flags", "accurate_rnd+full_chroma_int+neighbor",
+				"-pix_fmt", out, "-f", "rawvideo", rgb)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("ffmpeg: %v: %s", err, out)
+			}
+			want, err := os.ReadFile(rgb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := VideoStream{TransferSyntax: syntax, Data: bytes.NewReader(data), Size: int64(len(data))}
+			n := 0
+			err = d.DecodeVideo(context.Background(), s, func(f VideoFrame) error {
+				n++
+				if f.Err != nil || f.SamplesPerPixel != 3 || f.Width != 64 || f.Height != 48 {
+					t.Fatalf("%+v", f.Err)
+				}
+				worst := 0
+				for i := range 64 * 48 * 3 {
+					got, ref := int(f.Samples[i]), int(want[i])
+					if deep {
+						got = int(f.Samples[2*i]) | int(f.Samples[2*i+1])<<8
+						ref = (int(want[2*i]) | int(want[2*i+1])<<8) >> 6
+					}
+					worst = max(worst, max(got-ref, ref-got))
+				}
+				if limit := map[bool]int{false: 3, true: 12}[deep]; worst > limit {
+					t.Errorf("a sample is %d from FFmpeg's", worst)
+				}
+				return nil
+			})
+			if err != nil || n != 1 {
+				t.Fatalf("%d frames, %v", n, err)
+			}
+		})
 	}
 }

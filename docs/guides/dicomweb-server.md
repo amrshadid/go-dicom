@@ -125,7 +125,10 @@ resources:
 | `.../frames/x` | 400 |
 | `.../rendered`, `.../thumbnail` | 200 `image/jpeg` |
 | `.../rendered`, `Accept: image/gif` | 406 |
-| `/studies/{study}/rendered` | 501 |
+| `/studies/{study}/rendered`, `Accept: multipart/related; type="image/png"` | 200, every frame of the study |
+| `.../instances/{presentation state}/rendered` | 200, the frames it refers to with it applied |
+| `.../instances/{presentation state}/rendered?window=…` | 400 |
+| more parts than `WithRenderLimit` allows | 413 |
 | `.../bulkdata/7FE00010` | 200 `multipart/related; type="application/octet-stream"` |
 | `/studies/{study}/bulkdata` | 200 |
 | `DELETE /studies/{study}` | 405 with `Allow` |
@@ -365,8 +368,31 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   `includefield=all` asks the archive for every attribute of the levels a
   search returns; what comes back is what the archive indexes (with
   dcmstore, about 26 attributes).
-- **A study or series rendered whole gets 501**, as does an instance with no
-  Pixel Data. Float and Double Float images are rendered: with no window,
+- **A study or series rendered** is every frame of every image in it, a
+  part each in `multipart/related`, each the same bytes as the frame
+  rendered alone, ordered as PS3.18 8.3.5.1 orders them: by Dimension Index
+  Values, then Image Position (Patient) along the normal, then Image
+  Position (Volume), then the archive's order (a key is used only when
+  every frame has it). A video is its stream when the request accepts the
+  video's type, else its first frame; an encapsulated document is itself
+  when its type is accepted; a report is text when `WithRenderText` makes
+  it and `text/html` or `text/plain` is accepted. What no accepted part is
+  made of is left out and counted in a `Warning: 299` header; 406 when
+  nothing is left. The instances are read once without their bulk data for
+  the order, then rendered a frame at a time, so the memory follows a frame
+  and not the study. `WithRenderLimit(frames, bytes)` bounds a response
+  (10,000 parts and 2 GiB by default): more parts is 413 before anything is
+  sent, more bytes breaks the response off, as does a client that goes
+  away. The server sets no bound of its own on requests rendered at once;
+  put one in front of it if you need one.
+- **A presentation state rendered** (PS3.18 8.3.5.1) is every frame of every
+  image it refers to, drawn through it by `pstate.Render`: its displayed
+  area fitted into the viewport's `vw,vh`, its annotations and activated
+  overlays, its ICC profile applied. `window`, a viewport region, and a
+  frames resource are 400; a Blending state is 501. A state that cannot be
+  applied is 400 with the reason.
+- **An instance with no Pixel Data** that is not a presentation state gets
+  501. Float and Double Float images are rendered: with no window,
   every frame over the whole image's range (its Real World Value Mapping's,
   or else that of every frame's values, read once per request), so one value
   is one gray in every frame.

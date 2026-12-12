@@ -139,11 +139,21 @@ func EncapsulateFrames(frames [][]byte, fragmentsPerFrame int, includeOffsets bo
 // value as it is added, so a coder holds one coded frame at a time rather
 // than all of them and then a copy. The Basic Offset Table is filled in by
 // Bytes.
+//
+// Made by NewFrameEncapsulatorTo, it holds nothing: each frame's items go
+// to a writer as the frame is added, after an empty Basic Offset Table,
+// since the offsets are not known until the frames are coded. With one
+// fragment a frame, a reader finds the frames without it (PS3.5 A.4).
 type FrameEncapsulator struct {
 	out      []byte
 	offsets  []uint64
 	frames   int
 	perFrame int
+
+	// w, for one made by NewFrameEncapsulatorTo, is where the items go,
+	// and written how many bytes of items have gone there.
+	w       io.Writer
+	written uint64
 }
 
 // NewFrameEncapsulator starts the encapsulated value of frames frames, each
@@ -168,7 +178,37 @@ func NewFrameEncapsulator(frames, fragmentsPerFrame int, capacity uint64) *Frame
 	}
 }
 
-// Add appends the next frame's items.
+// NewFrameEncapsulatorTo starts encapsulated Pixel Data of frames frames,
+// each cut into fragmentsPerFrame fragments (at least 1), written to w: an
+// empty Basic Offset Table, then each frame's items as Add is given the
+// frame. What is written is what Bytes(false) returns of the same frames
+// added to NewFrameEncapsulator's, the closing delimiter left to the writer
+// of the element as there. Close says whether every frame was added.
+func NewFrameEncapsulatorTo(w io.Writer, frames, fragmentsPerFrame int) *FrameEncapsulator {
+	if fragmentsPerFrame < 1 {
+		fragmentsPerFrame = 1
+	}
+	frames = max(frames, 0)
+	return &FrameEncapsulator{offsets: make([]uint64, 0, frames), frames: frames, perFrame: fragmentsPerFrame, w: w}
+}
+
+// Close finishes encapsulated Pixel Data written by an encapsulator from
+// NewFrameEncapsulatorTo: an error unless every frame was added. For one
+// from NewFrameEncapsulator it is that check alone.
+func (e *FrameEncapsulator) Close() error {
+	if len(e.offsets) != e.frames {
+		return fmt.Errorf("%d frames added to an encapsulation of %d", len(e.offsets), e.frames)
+	}
+	if e.w != nil && e.frames == 0 && e.written == 0 {
+		// No frame wrote the table: an image of no frames is the table.
+		if _, err := e.w.Write(appendItem(nil, 0, DefaultEndianness)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Add appends the next frame's items, or writes them.
 func (e *FrameEncapsulator) Add(frame []byte) error {
 	i := len(e.offsets)
 	if i >= e.frames {
@@ -176,6 +216,9 @@ func (e *FrameEncapsulator) Add(frame []byte) error {
 	}
 	if len(frame) == 0 {
 		return fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+	}
+	if e.w != nil {
+		return e.write(i, frame)
 	}
 	start := uint64(len(e.out) - (8 + 4*e.frames))
 	if i == 0 && cap(e.out) == len(e.out) && e.frames > 1 {
@@ -215,9 +258,59 @@ func (e *FrameEncapsulator) Add(frame []byte) error {
 	return nil
 }
 
+// write writes frame i's items, after the empty table for the first: each
+// item's header, then its fragment as given, not copied.
+func (e *FrameEncapsulator) write(i int, frame []byte) error {
+	fragments := [][]byte{frame}
+	if e.perFrame > 1 {
+		var err error
+		if fragments, err = FragmentFrame(frame, e.perFrame); err != nil {
+			return fmt.Errorf("failed to itemize frame %d: %w", i, err)
+		}
+		for _, fragment := range fragments {
+			if len(fragment) == 0 {
+				return fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+			}
+		}
+	}
+	start := e.written
+	if i == 0 {
+		if _, err := e.w.Write(appendItem(e.out[:0], 0, DefaultEndianness)); err != nil {
+			return err
+		}
+	}
+	for _, fragment := range fragments {
+		// One fragment a frame is padded to even, and the fragments
+		// FragmentFrame cuts are written as they are, both as Add does.
+		pad := e.perFrame == 1 && len(fragment)%2 != 0
+		length := len(fragment)
+		if pad {
+			length++
+		}
+		e.out = appendItem(e.out[:0], length, DefaultEndianness)
+		if _, err := e.w.Write(e.out); err != nil {
+			return err
+		}
+		if _, err := e.w.Write(fragment); err != nil {
+			return err
+		}
+		if pad {
+			if _, err := e.w.Write([]byte{0}); err != nil {
+				return err
+			}
+		}
+		e.written += 8 + uint64(length)
+	}
+	e.offsets = append(e.offsets, start)
+	return nil
+}
+
 // Size is the length of the items added so far, the table aside: where the
 // next frame would start.
 func (e *FrameEncapsulator) Size() uint64 {
+	if e.w != nil {
+		return e.written
+	}
 	return uint64(len(e.out) - (8 + 4*e.frames))
 }
 
@@ -226,6 +319,9 @@ func (e *FrameEncapsulator) Size() uint64 {
 // what its 32-bit entries count) and empty otherwise, then the items. The
 // value is the encapsulator's own, not a copy; it is not to be added to.
 func (e *FrameEncapsulator) Bytes(includeOffsets bool) ([]byte, error) {
+	if e.w != nil {
+		return nil, fmt.Errorf("the encapsulation was written to its writer as it was made")
+	}
 	if len(e.offsets) != e.frames {
 		return nil, fmt.Errorf("%d frames added to an encapsulation of %d", len(e.offsets), e.frames)
 	}

@@ -8,11 +8,12 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // The Modality Performed Procedure Step Service (PS3.18 15), over a
-// network.MPPSHandler: the state machine an MPPS SCP enforces over DIMSE
+// service.MPPSService: the state machine an MPPS SCP enforces over DIMSE
 // (PS3.4 F.7.2) answers over HTTP too, from the same store.
 //
 //	POST /modality-performed-procedure-steps/{mppsUID}          Create (15.4)
@@ -21,14 +22,30 @@ import (
 //
 // Notifications are not part of the service (15.1).
 
-// WithPerformedProcedureSteps has a Server answer the Modality Performed
-// Procedure Step Service (PS3.18 15) at /modality-performed-procedure-steps
-// from handler, and list it in its Retrieve Capabilities answer. A step
-// created or updated over HTTP is the one an N-SET over DIMSE then finds.
-func WithPerformedProcedureSteps(handler *network.MPPSHandler) ServerOption {
+// WithPerformedProcedureStepService has a Server answer the Modality
+// Performed Procedure Step Service (PS3.18 15) at
+// /modality-performed-procedure-steps from svc, and list it in its Retrieve
+// Capabilities answer. Given the service a network.MPPSHandler answers with
+// (its Service, or PerformedProcedureSteps), a step created or updated over
+// HTTP is the one an N-SET over DIMSE then finds.
+func WithPerformedProcedureStepService(svc *service.MPPSService) ServerOption {
 	return func(server *Server) {
-		server.mpps = handler
+		server.mpps = svc
 	}
+}
+
+// WithPerformedProcedureSteps is WithPerformedProcedureStepService with the
+// service handler answers with.
+//
+// Deprecated: use WithPerformedProcedureStepService(handler.PerformedProcedureSteps()),
+// or share one service.MPPSService between the handler (its Service field)
+// and the server. The service has no transport, so a server built on it
+// does not need package network.
+func WithPerformedProcedureSteps(handler *network.MPPSHandler) ServerOption {
+	if handler == nil {
+		return WithPerformedProcedureStepService(nil)
+	}
+	return WithPerformedProcedureStepService(handler.PerformedProcedureSteps())
 }
 
 // mppsSegment is the resource of the service (Table 15.1.1-1).
@@ -42,25 +59,25 @@ var mppsAnswers = map[bool]map[uint16]int{
 	// Create (Table 15.4.3-1).
 	false: {
 		// "the provided ... UID is already in use".
-		network.StatusDuplicateSOPInstance: http.StatusConflict,
+		service.StatusDuplicateSOPInstance: http.StatusConflict,
 		// "errors in the request": the payload does not meet the N-CREATE
 		// SCU requirements of Table F.7.2-1 (15.4.1.4).
-		network.StatusMissingAttribute:      http.StatusBadRequest,
-		network.StatusInvalidAttributeValue: http.StatusBadRequest,
-		network.StatusNoSuchSOPClass:        http.StatusBadRequest,
+		service.StatusMissingAttribute:      http.StatusBadRequest,
+		service.StatusInvalidAttributeValue: http.StatusBadRequest,
+		service.StatusNoSuchSOPClass:        http.StatusBadRequest,
 	},
 	// Update (Table 15.5.3-1).
 	true: {
 		// "no knowledge about the target".
-		network.StatusNoSuchSOPInstance: http.StatusNotFound,
+		service.StatusNoSuchSOPInstance: http.StatusNotFound,
 		// "the changes provided are incompatible with the data of the
 		// target": a step COMPLETED or DISCONTINUED may no longer be
 		// updated (F.7.2.2.2, Error ID A710).
-		network.StatusProcessingFailure: http.StatusConflict,
+		service.StatusProcessingFailure: http.StatusConflict,
 		// "errors in the request".
-		network.StatusMissingAttribute:      http.StatusBadRequest,
-		network.StatusInvalidAttributeValue: http.StatusBadRequest,
-		network.StatusNoSuchSOPClass:        http.StatusBadRequest,
+		service.StatusMissingAttribute:      http.StatusBadRequest,
+		service.StatusInvalidAttributeValue: http.StatusBadRequest,
+		service.StatusNoSuchSOPClass:        http.StatusBadRequest,
 	},
 }
 
@@ -68,13 +85,13 @@ var mppsAnswers = map[bool]map[uint16]int{
 // of the error the handler or its store returned.
 func mppsOutcome(update bool, status uint16, err error) (int, string) {
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if !errors.As(err, &failed) {
 			return http.StatusServiceUnavailable, "the step could not be stored"
 		}
 		status = failed.Status
 	}
-	if !network.IsFailure(status) {
+	if !service.IsFailure(status) {
 		if update {
 			return http.StatusOK, ""
 		}
@@ -130,23 +147,14 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 	}
 	ds.Remove(tagSOPInstanceUID)
 
-	var status uint16
+	var out service.MPPSOutcome
 	var err error
 	if update {
-		var rsp *network.NSetResponse
-		rsp, err = s.mpps.HandleNSet(r.Context(), &network.NSetRequest{
-			RequestedSOPClass: network.ModalityPerformedProcedureStepUID, RequestedSOPInstance: uid, DataSet: ds})
-		if rsp != nil {
-			status = rsp.Status
-		}
+		out, err = s.mpps.Set(r.Context(), service.ModalityPerformedProcedureStepUID, uid, ds)
 	} else {
-		var rsp *network.NCreateResponse
-		rsp, err = s.mpps.HandleNCreate(r.Context(), &network.NCreateRequest{
-			AffectedSOPClass: network.ModalityPerformedProcedureStepUID, AffectedSOPInstance: uid, DataSet: ds})
-		if rsp != nil {
-			status = rsp.Status
-		}
+		out, err = s.mpps.Create(r.Context(), service.ModalityPerformedProcedureStepUID, uid, ds)
 	}
+	status := out.Status
 	code, message := mppsOutcome(update, status, err)
 	if code >= 300 {
 		if message == "" {
@@ -155,7 +163,7 @@ func (s *Server) writePerformedStep(w http.ResponseWriter, r *http.Request, uid 
 		s.fail(w, r, refuse(code, "%s", message))
 		return
 	}
-	if network.IsWarning(status) {
+	if service.IsWarning(status) {
 		addWarning(w, r, "The step was accepted with DICOM status "+statusHex(status)+".")
 	}
 	// A success has no payload (15.4.3.3, 15.5.3.3).
@@ -213,7 +221,7 @@ func (s *Server) retrievePerformedStep(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
-	step, found, err := s.mpps.FindMPPS(r.Context(), uid)
+	step, found, err := s.mpps.Find(r.Context(), uid)
 	if err != nil {
 		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the step could not be read"))
 		return

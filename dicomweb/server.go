@@ -12,7 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/video"
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // Backend is the archive a Server serves.
@@ -96,7 +96,7 @@ type Backend interface {
 // and, with WithWorklist, the Worklist Service, UPS-RS (PS3.18 11), at
 // /workitems and /subscribers: see Worklist; with WithCommitments, the
 // Storage Commitment Service (13) at /commitment-requests: see Commitments;
-// with WithScheduledProcedureSteps and WithPerformedProcedureSteps, the
+// with WithScheduledProcedureSteps and WithPerformedProcedureStepService, the
 // Modality Scheduled (14) and Performed (15) Procedure Step Services at
 // /modality-scheduled-procedure-steps and
 // /modality-performed-procedure-steps.
@@ -126,10 +126,10 @@ type Server struct {
 	commitments *Commitments
 	// msps answers the Modality Scheduled Procedure Step Service, with at
 	// most mspsMax results a search, when WithScheduledProcedureSteps gave
-	// it; mpps the Performed one, when WithPerformedProcedureSteps did.
-	msps    network.WorklistStreamer
+	// it; mpps the Performed one, when WithPerformedProcedureStepService did.
+	msps    service.WorklistStreamer
 	mspsMax int
-	mpps    *network.MPPSHandler
+	mpps    *service.MPPSService
 	// noRenderedOverlays leaves overlay planes out of rendered pictures
 	// (WithRenderedOverlays).
 	noRenderedOverlays bool
@@ -140,6 +140,12 @@ type Server struct {
 	// results of one search.
 	maxPart   int64
 	maxSearch int
+	// renderFrames and renderBytes bound a rendered study, series or
+	// presentation state (WithRenderLimit); renderText makes the text part
+	// of an instance that is no image (WithRenderText).
+	renderFrames int
+	renderBytes  int64
+	renderText   RenderText
 }
 
 // ServerOption configures a Server.
@@ -225,7 +231,8 @@ func WithMaxSearchResults(n int) ServerOption {
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
 	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
-		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults}
+		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults,
+		renderFrames: DefaultRenderFrames, renderBytes: DefaultRenderBytes}
 	for _, option := range options {
 		option(server)
 	}
