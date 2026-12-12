@@ -221,13 +221,13 @@ func TestDecodeVideoRefusals(t *testing.T) {
 }
 
 // TestDecodeVideoNotDecodedCoding: an H.264 video in a coding the module's
-// decoder does not decode, 4:2:2 here, is refused from its headers as
+// decoder does not decode, 4:4:4 here, is refused from its headers as
 // ErrUndecodedSyntax and compress.ErrVideoNotDecoded, naming the coding.
 func TestDecodeVideoNotDecodedCoding(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
-	path := filepath.Join(t.TempDir(), "422.264")
+	path := filepath.Join(t.TempDir(), "444.264")
 	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
-		"-frames:v", "2", "-c:v", "libx264", "-pix_fmt", "yuv422p", "-profile:v", "high422",
+		"-frames:v", "2", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-profile:v", "high444",
 		"-x264-params", "keyint=1", "-f", "h264", path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
@@ -240,7 +240,7 @@ func TestDecodeVideoNotDecodedCoding(t *testing.T) {
 	testvideo.SetInt(t, ds, tag.New(0x0028, 0x0008), 2)
 	_, err = ds.DecodedPixelData()
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) || !errors.Is(err, compress.ErrVideoNotDecoded) ||
-		!strings.Contains(err.Error(), "chroma_format_idc 2") {
+		!strings.Contains(err.Error(), "chroma_format_idc 3") {
 		t.Fatalf("%v", err)
 	}
 }
