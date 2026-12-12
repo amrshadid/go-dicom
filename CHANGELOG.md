@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`anonymize.Anonymizer.FileMeta`.** The file meta to write a
+  de-identified data set with: the meta of the file it was read from, named
+  by the data set's new UIDs, with the preamble, the AE titles, Private
+  Information and the other unmodelled group 0002 elements left out
+  (`filewriter.FileMetaInfo.StripOrigin`), as PS3.15 E.1.1 asks. The
+  package documentation's example writes through it.
 - **`Dataset.Item`, `Dataset.Rescale`.** `Item` reads one item of a
   sequence without building the list of them, so a loop over the frames of
   an Enhanced image reads each frame's functional groups once
@@ -1117,6 +1123,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`Anonymizer.AnonymizeFileMeta` clears the AE titles.** It changed only
+  the Media Storage SOP Instance UID, so a file written the way the package
+  documentation showed kept the Source, Sending and Receiving AE titles,
+  Private Information and the preamble of the original, which PS3.15 E.1.1
+  says shall be replaced. It now clears the AE titles; `Anonymizer.FileMeta`
+  gives a meta with all of it left out, and the documentation uses it. The
+  `anonymize` command was not affected.
 - **De-identification protects the references Table E.1-1 does not list,
   and removes group 0004.** PS3.15 E.1.1 asks, over and above the table,
   that "all references to other SOP Instances" be protected and that every

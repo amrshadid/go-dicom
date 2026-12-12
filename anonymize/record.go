@@ -9,6 +9,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -310,11 +311,36 @@ func (a *Anonymizer) RemapUID(original string) string {
 // keep the original; replaced, both take the same new UID; removed or
 // emptied, the meta's is empty too. When the mapper fails it is empty, never
 // the original.
+//
+// It also clears the Source, Sending and Receiving AE titles, which name the
+// nodes the file was made on and passed through (PS3.15 E.1.1: the File
+// Meta Information "shall be replaced", AE titles included). The preamble
+// and the other elements of group 0002 are not in this struct; write the
+// file with the meta [Anonymizer.FileMeta] gives, which leaves them out.
 func (a *Anonymizer) AnonymizeFileMeta(meta *filereader.FileMetaInfo) {
 	if meta == nil {
 		return
 	}
 	meta.MediaStorageSOPInstanceUID = a.instanceUIDAs(meta.MediaStorageSOPInstanceUID)
+	meta.SourceApplicationEntityTitle = ""
+	meta.SendingApplicationEntityTitle = ""
+	meta.ReceivingApplicationEntityTitle = ""
+}
+
+// FileMeta is the file meta to write a de-identified data set with: the meta
+// of the file it was read from ([filewriter.MetaForDataset], so its Media
+// Storage SOP Class and Instance UID are the data set's, which Anonymize has
+// given), with what it says of where the file came from taken out
+// ([filewriter.FileMetaInfo.StripOrigin]: the AE titles, Private
+// Information and every other element of group 0002 that is not a field,
+// and the 128-byte preamble). PS3.15 E.1.1 asks that the File Meta
+// Information, "including the 128 byte preamble", be replaced. df may be
+// nil for a data set that was not read from a file. Call it after
+// [Anonymizer.Anonymize].
+func (a *Anonymizer) FileMeta(df *filereader.DICOMFile, ds *dataset.Dataset) *filewriter.FileMetaInfo {
+	meta := filewriter.MetaForDataset(df, ds)
+	meta.StripOrigin()
+	return meta
 }
 
 // instanceUIDAs is original as Anonymize leaves a SOP Instance UID that
