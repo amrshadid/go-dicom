@@ -29,6 +29,13 @@ const (
 // data set leaves out, so without both densities the shape is drawn as
 // IDENTITY, and RenderOptions.Warn is told; the luminances it leaves out
 // are the ones PS3.4 H.4.2.2.1.1 recommends, 2000 and 10 cd/m².
+//
+// Which end is which is a reading, not a quotation: C.11.4's only words
+// are "input to Presentation LUT is in linear optical density over the
+// range of Min Density (2010,0120) and Max Density", with no figure, and
+// nothing says which input value is which density. Input 0 is taken as
+// Min Density, the range read in the order the clause names its ends, so
+// that a higher value is a denser, darker film, as a density is.
 func (r *renderer) linearOD() *lut {
 	number := func(t tag.Tag) (float64, bool) {
 		if v := r.ds.Floats(t); len(v) > 0 {

@@ -66,6 +66,12 @@ Display Function (PS3.14). Without the two luminances, the 2000 and
 standard gives no default density, so without both densities the shape is
 drawn as IDENTITY and `RenderOptions.Warn` is told.
 
+Which input is which density is our reading: C.11.4 says only "input to
+Presentation LUT is in linear optical density over the range of Min Density
+(2010,0120) and Max Density", with no figure and no statement of direction.
+Input 0 is taken as Min Density, in the order the clause names the ends, so
+a higher value is denser and darker film.
+
 An enhanced multi-frame image takes its rescale, window and VOI LUT from the
 frame's functional group, then the shared one. Where a data set has both a VOI
 LUT Sequence and a window, which C.11.2 leaves to the viewer, the table is
