@@ -42,6 +42,30 @@ func FuzzDecode(f *testing.F) {
 	})
 }
 
+// FuzzDecodeLayers: no stream makes the decoding of its views panic; a
+// picture of a view other than the base comes with Err and no samples.
+func FuzzDecodeLayers(f *testing.F) {
+	for _, name := range interSeeds {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_ = decodeLayers(context.Background(), bytes.NewReader(b), int64(len(b)), []int{0, 1},
+			options{maxSamples: fuzzMaxSamples}, func(fr *LayerFrame) error {
+				if fr.Layer != 0 && (fr.Err == nil || fr.Y != nil) {
+					t.Fatalf("view %d handed out: %+v", fr.Layer, fr.Err)
+				}
+				if fr.Err == nil {
+					checkPlanes(t, &fr.Frame)
+				}
+				return nil
+			})
+	})
+}
+
 // fuzzBlocks are the kinds of residual block the entropy fuzzers read: the
 // largest coefficient count, the first and last coefficient, and the
 // ctxBlockCat (CABAC).

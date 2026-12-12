@@ -42,6 +42,11 @@ func FuzzScan(f *testing.F) {
 		if err == nil && len(s.Frames) > len(s.Pictures) {
 			t.Fatalf("%d frames of %d pictures", len(s.Frames), len(s.Pictures))
 		}
+		// and as the second view of an H.264 MVC stream
+		s, err = ScanAVCView(bytes.NewReader(b), int64(len(b)), 1)
+		if err == nil && len(s.Frames) > len(s.Pictures) {
+			t.Fatalf("view 1: %d frames of %d pictures", len(s.Frames), len(s.Pictures))
+		}
 	})
 }
 
@@ -94,9 +99,12 @@ func FuzzMP4(f *testing.F) {
 }
 
 // FuzzAVCHeaders parses its input as each H.264 header in turn, the later
-// ones against the parameter sets the earlier ones found.
+// ones against the parameter sets the earlier ones found, and as a subset
+// sequence parameter set and an MVC NAL unit header.
 func FuzzAVCHeaders(f *testing.F) {
 	seedNALs(f, "avc.264")
+	f.Add(mvcSubsetSPS)
+	f.Add(mvcSliceExt)
 	f.Fuzz(func(t *testing.T, nal []byte) {
 		if len(nal) < 2 {
 			return
@@ -108,6 +116,12 @@ func FuzzAVCHeaders(f *testing.F) {
 			spss[sps.ID] = sps
 			_, _ = AVCProfileName(sps.ProfileIDC, sps.ConstraintFlags), AVCLevelName(sps.ProfileIDC, sps.ConstraintFlags, sps.LevelIDC)
 		}
+		if sps, err := ParseAVCSubsetSPS(rbsp); err == nil && sps.MVC != nil {
+			for _, v := range sps.MVC.ViewIDs {
+				_ = sps.MVC.VOIdx(v)
+			}
+		}
+		_, _ = ParseAVCMVCHeader(nal)
 		if pps, err := parseAVCPPS(rbsp, &spss); err == nil {
 			ppss[pps.ID] = pps
 		}

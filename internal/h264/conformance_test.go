@@ -13,6 +13,7 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,8 @@ func TestConformanceStreams(t *testing.T) {
 	}
 	var streams, failed, skipped, intra, predicted, fields, inter, sp int
 	var regressions, regressionFrames int
-	for _, c := range conformanceStreams {
+	all := slices.Concat(conformanceStreams, conformanceProStreams)
+	for _, c := range all {
 		name := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -122,7 +124,7 @@ func TestConformanceStreams(t *testing.T) {
 	t.Logf("%d of %d streams, %d failed, %d skipped: %d intra frames, %d inter frames and %d I fields match "+
 		"the reference decoder's; %d frames told inter, not decoded, %d of them SP; %d streams of %d frames "+
 		"unchanged against a regression pin, no independent oracle",
-		streams+regressions, len(conformanceStreams), failed, skipped, intra, predicted, fields, inter, sp,
+		streams+regressions, len(all), failed, skipped, intra, predicted, fields, inter, sp,
 		regressions, regressionFrames)
 }
 
@@ -143,7 +145,7 @@ func pinOf(yuv string) (sum string, pinned, regression bool) {
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
-// pinned zip, or the bitstream alone from a pinned .bits file.
+// pinned zip, or the bitstream alone from a pinned plain file.
 func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []byte) {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -153,8 +155,8 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != sum {
 		t.Fatalf("not the pinned file")
 	}
-	if strings.HasSuffix(path, ".bits") {
-		return data, nil
+	if !strings.HasSuffix(path, ".zip") {
+		return data, nil // a plain bitstream: .bits, or .264 for MVC
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

@@ -43,8 +43,8 @@ func (ds *Dataset) videoSource(stream io.ReaderAt, size int64) (compress.VideoDe
 
 // VideoLayers lists the layers of the video of a data set (stream and
 // size as for DecodeVideo: nil is the data set's own Pixel Data), the base
-// layer first, as compress.VideoLayers does: the views of MV-HEVC, the
-// layers of SHVC. The frames DecodeVideo gives are those of the base
+// layer first, as compress.VideoLayers does: the views of MV-HEVC and of
+// H.264 MVC, the layers of SHVC. The frames DecodeVideo gives are those of the base
 // layer, compress.LayerBase; the other layers are decoded by
 // DecodeVideoLayers. A video of one layer lists the base layer alone.
 func (ds *Dataset) VideoLayers(stream io.ReaderAt, size int64) ([]compress.VideoLayer, error) {

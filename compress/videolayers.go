@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/amrshadid/go-dicom/internal/h264"
 	"github.com/amrshadid/go-dicom/internal/hevc"
 )
 
@@ -18,7 +19,7 @@ const (
 	// gives, and Number of Frames counts.
 	LayerBase VideoLayerKind = iota
 	// LayerView is another view of the scene, as in MV-HEVC (H.265
-	// Annex G).
+	// Annex G) and H.264 MVC (H.264 Annex H).
 	LayerView
 	// LayerSpatial is a layer of larger pictures than those it is
 	// predicted from: spatial scalability, as in SHVC (H.265 Annex H).
@@ -51,11 +52,12 @@ func (k VideoLayerKind) String() string {
 
 // VideoLayer describes one layer of a video, as VideoLayers lists it.
 type VideoLayer struct {
-	// ID names the layer to DecodeVideoLayers: nuh_layer_id for H.265.
+	// ID names the layer to DecodeVideoLayers: nuh_layer_id for H.265,
+	// the view order index (VOIdx) for H.264.
 	ID   int
 	Kind VideoLayerKind
-	// ViewID is the layer's ViewId (H.265), and -1 when the video has no
-	// views of its own.
+	// ViewID is the layer's ViewId (H.265) or view_id (H.264 MVC), and
+	// -1 when the video has no views of its own.
 	ViewID int
 	// DependencyID is the layer's DependencyId (H.265) in a video of
 	// spatial or quality scalability, and -1 otherwise.
@@ -79,15 +81,16 @@ type VideoLayerPicture struct {
 	VideoFrame
 	// Layer is the VideoLayer.ID of the picture's layer.
 	Layer int
-	// POC is the picture's order count: PicOrderCntVal for H.265.
+	// POC is the picture's order count: PicOrderCntVal for H.265,
+	// PicOrderCnt for H.264.
 	POC int
 }
 
 // VideoLayerDecoder is a VideoDecoder that decodes the layers of a
-// multilayer video too: the views of MV-HEVC, the layers of SHVC. This
-// module's H.265 decoder implements it; a decoder registered with
-// RegisterVideoDecoder may. VideoLayers and DecodeVideoLayers use it
-// when the decoder of the syntax has it.
+// multilayer video too: the views of MV-HEVC and of H.264 MVC, the layers
+// of SHVC. This module's H.264 and H.265 decoders implement it; a decoder
+// registered with RegisterVideoDecoder may. VideoLayers and
+// DecodeVideoLayers use it when the decoder of the syntax has it.
 type VideoLayerDecoder interface {
 	VideoDecoder
 	// VideoLayers lists the layers of s, as the package's VideoLayers
@@ -186,7 +189,7 @@ func (hevcVideoDecoder) VideoLayers(ctx context.Context, s VideoStream) ([]Video
 	}
 	out := make([]VideoLayer, len(ls))
 	for i, l := range ls {
-		spp, bd := hevcSampleFormat(s, l.ChromaFormat, l.BitDepth, l.BitDepthChroma)
+		spp, bd := videoSampleFormat(s, l.ChromaFormat, l.BitDepth, l.BitDepthChroma)
 		out[i] = VideoLayer{ID: l.ID, Kind: hevcLayerKinds[l.Kind], ViewID: l.ViewID, DependencyID: l.DependencyID,
 			AuxID: l.AuxID, DependsOn: slices.Clone(l.RefLayers), Width: l.Width, Height: l.Height,
 			SamplesPerPixel: spp, BitsStored: bd}
@@ -206,3 +209,44 @@ func (hevcVideoDecoder) DecodeVideoLayers(ctx context.Context, s VideoStream, la
 }
 
 var _ VideoLayerDecoder = hevcVideoDecoder{}
+
+// VideoLayers lists the views of an H.264 video: the base view alone, or
+// the views of an MVC stream that have slices.
+func (h264VideoDecoder) VideoLayers(ctx context.Context, s VideoStream) ([]VideoLayer, error) {
+	ls, err := h264.Layers(ctx, s.Data, s.Size)
+	if err != nil {
+		return nil, notDecoded(h264.ErrUnsupported, err)
+	}
+	out := make([]VideoLayer, len(ls))
+	for i, l := range ls {
+		spp, bd := videoSampleFormat(s, l.ChromaFormat, l.BitDepth, l.BitDepthChroma)
+		kind := LayerView
+		if l.ID == 0 {
+			kind = LayerBase
+		}
+		out[i] = VideoLayer{ID: l.ID, Kind: kind, ViewID: l.ViewID, DependencyID: -1,
+			DependsOn: slices.Clone(l.RefLayers), Width: l.Width, Height: l.Height,
+			SamplesPerPixel: spp, BitsStored: bd}
+	}
+	return out, nil
+}
+
+// DecodeVideoLayers decodes views of an H.264 video. The pictures of an
+// MVC stream's views other than its base view come with Err wrapping
+// ErrVideoNotDecoded: no reference decoder here decodes them, so none is
+// given as decoded.
+func (h264VideoDecoder) DecodeVideoLayers(ctx context.Context, s VideoStream, layers []int,
+	use func(VideoLayerPicture) error) error {
+	var c h264Samples
+	return notDecoded(h264.ErrUnsupported, h264.DecodeLayers(ctx, s.Data, s.Size, layers, func(f *h264.LayerFrame) error {
+		var v VideoFrame
+		if f.Err != nil {
+			v = VideoFrame{Index: f.Index, Err: notDecoded(h264.ErrUnsupported, f.Err)}
+		} else {
+			v = c.frame(s, &f.Frame)
+		}
+		return use(VideoLayerPicture{VideoFrame: v, Layer: f.Layer, POC: int(f.POC)})
+	}))
+}
+
+var _ VideoLayerDecoder = h264VideoDecoder{}
