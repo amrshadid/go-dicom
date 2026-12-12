@@ -353,6 +353,10 @@ func (d *discard) WriteHeader(int)     {}
 func (d *discard) Write(p []byte) (int, error) {
 	d.writes++
 	if d.writes%200 == 0 {
+		// Collected first, so the sample is what the server holds and not
+		// garbage the collector has yet to reach, which grows with how busy
+		// the machine is.
+		runtime.GC()
 		var stats runtime.MemStats
 		runtime.ReadMemStats(&stats)
 		d.peak = max(d.peak, stats.HeapAlloc)
@@ -361,7 +365,9 @@ func (d *discard) Write(p []byte) (int, error) {
 }
 
 // TestRenderedSetMemoryFollowsAFrame: a study of a thousand instances is
-// sent with the heap held under 32 MiB more than the archive itself.
+// sent holding under 2 MiB more than the archive itself, counted after a
+// collection. It holds about 170 KiB; a picture of 4 KiB kept for each
+// instance would be 4 MiB.
 func TestRenderedSetMemoryFollowsAFrame(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a thousand instances")
@@ -381,8 +387,8 @@ func TestRenderedSetMemoryFollowsAFrame(t *testing.T) {
 	if out.writes < 1000 {
 		t.Fatalf("%d writes for a thousand pictures", out.writes)
 	}
-	if grown := int64(out.peak) - int64(before.HeapAlloc); grown > 32<<20 {
-		t.Errorf("the heap grew by %d MiB while the study was sent", grown>>20)
+	if grown := int64(out.peak) - int64(before.HeapAlloc); grown > 2<<20 {
+		t.Errorf("the live heap grew by %d KiB while the study was sent", grown>>10)
 	}
 }
 

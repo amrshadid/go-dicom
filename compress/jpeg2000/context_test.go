@@ -61,8 +61,9 @@ func bigCodestream(t *testing.T) []byte {
 // codestream from opj_compress 50 ms after it starts, and then at points
 // spread over the whole decode (packets, code-blocks, the inverse wavelet
 // transform), and holds it to returning context.Canceled within 100 ms of
-// each cancel (a second under the race detector, which slows every step
-// tenfold), with no goroutine of the code-block workers left behind.
+// each cancel, or a fiftieth of the whole decode on a slower machine (a
+// second under the race detector, which slows every step tenfold), with no
+// goroutine of the code-block workers left behind.
 func TestDecodeContextStopsALargeFrame(t *testing.T) {
 	data := bigCodestream(t)
 	c, err := ParseCodestream(data)
@@ -75,9 +76,13 @@ func TestDecodeContextStopsALargeFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	whole := time.Since(start)
-	bound := 100 * time.Millisecond
+	// The bound follows the machine: a runner that decodes the frame five
+	// times slower than a laptop also takes five times longer between two
+	// checks of the context. A fiftieth of the whole decode, and never less
+	// than 100 ms (on a laptop the slowest stop is about 20 ms of 3.4 s).
+	bound := max(100*time.Millisecond, whole/50)
 	if raceEnabled {
-		bound = time.Second
+		bound = max(time.Second, bound)
 	}
 	for _, fraction := range []float64{0, 0.3, 0.6, 0.9} {
 		after := 50*time.Millisecond + time.Duration(fraction*float64(whole))

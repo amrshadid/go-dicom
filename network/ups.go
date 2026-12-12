@@ -76,6 +76,11 @@ type UPSHandler struct {
 	// Separate from Subscriptions because the two can fail independently: an SCP
 	// may record subscriptions and let the application deliver events itself. A
 	// nil Notifier means subscriptions are kept and nothing is sent.
+	//
+	// Set after the server has started, as when the server is the notifier,
+	// call the server's SetHandler with this handler again afterwards: the
+	// field is not locked, and SetHandler is what orders the write before
+	// the requests that read it.
 	Notifier UPSEventNotifier
 
 	// OnEventReportError, if set, is called when reporting an event to one
@@ -93,7 +98,9 @@ func (h *UPSHandler) service() *UPSService {
 	}
 	// Built for each request, so the fields are read when a request uses
 	// them: a Notifier set after the server has started (it is often the
-	// server itself) is read by the requests that follow.
+	// server itself) is read by the requests that follow, once the handler
+	// has been handed to the server again with SetHandler, whose lock orders
+	// the write before them.
 	return &UPSService{
 		Store:              h.Store,
 		OnStateChange:      h.OnStateChange,

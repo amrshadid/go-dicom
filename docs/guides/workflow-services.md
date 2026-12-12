@@ -192,6 +192,7 @@ if err != nil {
 }
 defer upsServer.Stop()
 ups.Notifier = upsServer // events to subscribers on associations it opens
+upsServer.SetHandler(ups) // hands the change over under the server's lock
 ```
 
 - **`Subscriptions`** enables UPS Watch (subscribe, unsubscribe, suspend);

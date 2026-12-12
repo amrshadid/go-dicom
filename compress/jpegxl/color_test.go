@@ -80,7 +80,10 @@ func colorSource(path string, gray bool) error {
 
 // codeColorCase codes a case with cjxl into out and returns the file and
 // djxl's decode of it.
-func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (string, *pnm) {
+//
+// It returns false, with the reason logged, when the installed cjxl does
+// not know the case's color space: libjxl 0.11 has no Adobe98, for one.
+func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (string, *pnm, bool) {
 	t.Helper()
 	src := filepath.Join(dir, c.name+".ppm")
 	if err := colorSource(src, c.gray); err != nil {
@@ -102,14 +105,15 @@ func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (stri
 		args = append(args, "-x", "icc_pathname="+profile)
 	}
 	if msg, err := exec.Command(cjxl, args...).CombinedOutput(); err != nil {
-		t.Fatalf("%s: cjxl: %v\n%s", c.name, err, msg)
+		t.Logf("%s: this cjxl refuses %v: %v\n%s", c.name, args, err, msg)
+		return "", nil, false
 	}
 	channels := 3
 	if c.gray {
 		channels = 1
 	}
 	if c.iccData != nil {
-		return jxl, lcmsReference(t, djxl, dir, jxl, c)
+		return jxl, lcmsReference(t, djxl, dir, jxl, c), true
 	}
 	var extra []string
 	if c.djxlSpace != "" {
@@ -119,7 +123,7 @@ func codeColorCase(t *testing.T, cjxl, djxl, dir, out string, c colorCase) (stri
 	if err != nil {
 		t.Fatalf("%s: %v", c.name, err)
 	}
-	return jxl, ref
+	return jxl, ref, true
 }
 
 // lcmsReference is the reference for an image whose ICC profile djxl does
@@ -192,7 +196,8 @@ func lcmsReference(t *testing.T, djxl, dir, jxl string, c colorCase) *pnm {
 }
 
 // checkColorCase decodes data and compares it with ref, within one level
-// at 8 bits, or checks that it is refused.
+// at 8 bits (or, for PQ, the light comparePQ allows), or checks that it is
+// refused.
 func checkColorCase(t *testing.T, c colorCase, data []byte, ref *pnm) {
 	t.Helper()
 	cfg, err := DecodeConfig(data)
@@ -211,7 +216,11 @@ func checkColorCase(t *testing.T, c colorCase, data []byte, ref *pnm) {
 		t.Errorf("%s: %v", c.name, err)
 		return
 	}
-	worst, psnr, err := compareWithin(img, ref, 1)
+	compare := compareWithin
+	if cfg.Features.Transfer == "PQ" {
+		compare = comparePQ
+	}
+	worst, psnr, err := compare(img, ref, 1)
 	t.Logf("%s (transfer %q, ICC %v): largest difference %d, PSNR %.1f dB", c.name, cfg.Features.Transfer, cfg.Features.ICCProfile, worst, psnr)
 	if err != nil {
 		t.Errorf("%s: %v", c.name, err)
@@ -225,7 +234,10 @@ func TestReferenceColor(t *testing.T) {
 	cjxl, djxl := libjxlTools(t)
 	dir := t.TempDir()
 	for _, c := range colorCases {
-		jxl, ref := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		jxl, ref, ok := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		if !ok {
+			continue // TestColorFixtures holds the case to a newer libjxl's output
+		}
 		data, err := os.ReadFile(jxl)
 		if err != nil {
 			t.Fatal(err)
@@ -274,7 +286,10 @@ func TestRegenerateColorFixtures(t *testing.T) {
 	cjxl, djxl := libjxlTools(t)
 	dir := t.TempDir()
 	for _, c := range colorCases {
-		jxl, ref := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		jxl, ref, ok := codeColorCase(t, cjxl, djxl, dir, dir, c)
+		if !ok {
+			t.Fatalf("%s: the fixtures are made with a cjxl that codes every case", c.name)
+		}
 		data, err := os.ReadFile(jxl)
 		if err != nil {
 			t.Fatal(err)
@@ -294,4 +309,40 @@ func TestRegenerateColorFixtures(t *testing.T) {
 			t.Fatalf("%s: cjxl reference: %v\n%s", c.name, err, msg)
 		}
 	}
+}
+
+// pqLight is the luminance in cd/m² of a PQ code value v in [0, 1], by the
+// EOTF of SMPTE ST 2084 (Rec. ITU-R BT.2100 Table 4).
+func pqLight(v float64) float64 {
+	const (
+		m1 = 2610.0 / 16384
+		m2 = 2523.0 / 4096 * 128
+		c1 = 3424.0 / 4096
+		c2 = 2413.0 / 4096 * 32
+		c3 = 2392.0 / 4096 * 32
+	)
+	p := math.Pow(v, 1/m2)
+	return 10000 * math.Pow(math.Max(p-c1, 0)/(c2-c3*p), 1/m1)
+}
+
+// comparePQ is compareWithin for a PQ image, which also accepts a sample
+// within 0.01 cd/m² of the reference. Near black the PQ curve is so steep
+// that codes 0 to 4 of 255 all lie below 0.006 cd/m², closer together
+// than the float arithmetic before the transfer can place a sample: two
+// builds of djxl differ there too (0 on x86 where ARM gives 2).
+func comparePQ(img *Image, ref *pnm, tolerance int) (int, float64, error) {
+	const closeInLight = 0.01 // cd/m²
+	near := &pnm{w: ref.w, h: ref.h, ch: ref.ch, maxval: ref.maxval, samples: append([]int32(nil), ref.samples...)}
+	if len(img.Planes) == ref.ch {
+		top := float64(ref.maxval)
+		for c := 0; c < min(ref.ch, img.ColorChannels); c++ {
+			for i := 0; i < ref.w*ref.h && i < len(img.Planes[c]); i++ {
+				got, want := img.Planes[c][i], near.samples[i*ref.ch+c]
+				if math.Abs(pqLight(float64(got)/top)-pqLight(float64(want)/top)) <= closeInLight {
+					near.samples[i*ref.ch+c] = got
+				}
+			}
+		}
+	}
+	return compareWithin(img, near, tolerance)
 }

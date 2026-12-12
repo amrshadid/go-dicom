@@ -180,7 +180,10 @@ func TestUPSSCUWatchesOnItsPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(server.Stop)
+	// Set, then handed over again under the server's lock, so the requests
+	// that follow see it (a bare field write would race with them).
 	handler.Notifier = server
+	server.SetHandler(handler)
 
 	lines, cmd := startWatch(t, binary, "-watch", "global", "-port", strconv.Itoa(port), "-max-events", "1", server.Addr())
 
