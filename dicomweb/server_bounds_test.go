@@ -120,21 +120,25 @@ func TestThePartBoundHasADefault(t *testing.T) {
 }
 
 // A search answers at most the server's maximum, whether the request gives
-// no limit or a larger one, and says so with the Warning PS3.18 8.3.4.4
-// prescribes; a search within the maximum carries no such Warning.
+// no limit or a larger one. Cut by that or by the request's limit, it says
+// how many results remain with the Warning PS3.18 8.3.4.4 (2026e)
+// prescribes; one that returns every match carries none. A limit that cut
+// the results sent no Warning, and the maximum's had other words (R4
+// review).
 func TestSearchIsCutAtTheServerMaximum(t *testing.T) {
 	answers := []*dataset.Dataset{study("1.1", "A"), study("1.2", "B"), study("1.3", "C"), study("1.4", "D")}
 	cases := []struct {
-		query string
-		want  int
-		cut   bool
+		query     string
+		want      int
+		remaining int
 	}{
-		{"", 3, true},
-		{"?limit=10", 3, true},
-		{"?limit=3", 3, false},
-		{"?limit=2", 2, false},
-		{"?offset=1", 3, false},
-		{"?offset=2", 2, false},
+		{"", 3, 1},
+		{"?limit=10", 3, 1},
+		{"?limit=3", 3, 1},
+		{"?limit=2", 2, 2},
+		{"?offset=1", 3, 0},
+		{"?offset=2", 2, 0},
+		{"?offset=1&limit=1", 1, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.query, func(t *testing.T) {
@@ -147,10 +151,14 @@ func TestSearchIsCutAtTheServerMaximum(t *testing.T) {
 				t.Errorf("%d results, want %d", got, c.want)
 			}
 			warning := strings.Join(response.Header.Values("Warning"), "\n")
-			if cut := strings.Contains(warning, "The number of results exceeded the maximum supported by the server"); cut != c.cut {
-				t.Errorf("Warning %q, cut %v", warning, c.cut)
+			want := ""
+			if c.remaining > 0 {
+				want = fmt.Sprintf("There are %d additional results that can be requested", c.remaining)
 			}
-			if c.cut && !strings.HasPrefix(warning, "299 ") {
+			if (want == "") != (warning == "") || !strings.Contains(warning, want) {
+				t.Errorf("Warning %q, want %q", warning, want)
+			}
+			if want != "" && !strings.HasPrefix(warning, "299 ") {
 				t.Errorf("Warning %q is not a 299", warning)
 			}
 		})

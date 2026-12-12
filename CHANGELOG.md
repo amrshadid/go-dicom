@@ -1133,6 +1133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A DICOMweb search says how many results remain.** A search cut by its
+  `limit` left the rest unmentioned; one cut by the server's maximum sent a
+  Warning in other words. Both now send `Warning: 299 ... "There are N
+  additional results that can be requested"`, as PS3.18 8.3.4.4 (2026e)
+  words it.
 - **A command where a data set was announced aborts the association at
   once.** An SCP that read a command in place of the data set its request
   announced dropped both and waited for the DIMSE timeout (60 s) to end the

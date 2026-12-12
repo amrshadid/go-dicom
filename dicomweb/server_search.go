@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -612,22 +613,19 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, target searchTar
 	}
 	matches = matches[page.offset:]
 	// The server answers at most its maximum, whatever limit the request
-	// gives, and says so when there was more (PS3.18 8.3.4.4).
+	// gives. Whatever cut the results, the request's limit or the maximum,
+	// the answer says how many remain (PS3.18 8.3.4.4).
 	maxResults := s.maxSearch
 	if maxResults <= 0 {
 		maxResults = DefaultMaxSearchResults
 	}
-	limit, cut := page.limit, false
+	limit := page.limit
 	if limit <= 0 || limit > maxResults {
-		cut = len(matches) > maxResults
 		limit = maxResults
 	}
-	if limit < len(matches) {
+	if remaining := len(matches) - limit; remaining > 0 {
 		matches = matches[:limit]
-	}
-	if cut {
-		addWarning(w, r, "The number of results exceeded the maximum supported by the server. "+
-			"Additional results can be requested.")
+		addWarning(w, r, fmt.Sprintf("There are %d additional results that can be requested", remaining))
 	}
 
 	if !applies {
