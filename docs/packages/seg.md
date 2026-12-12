@@ -88,9 +88,11 @@ err = filewriter.WriteFile(ctx, "seg.dcm", nil, ds, filewriter.WriteOptions{})
 - **FRACTIONAL** stores `round(value * MaxFractional)` for fractions from 0 to
   1, and a value outside that is refused, not clipped. **LABELMAP** puts every
   segment of a position in one frame, written as the segment's number (8 bits,
-  16 when a number exceeds 255), with the SOP class of a label map; two segments
-  with a pixel set at one pixel are refused, and the error names the pixel and
-  the segments.
+  16 when a number exceeds 255), with the SOP class of a label map; a pixel in
+  no segment is 0, which is described as segment 0, "Background" (125040, DCM),
+  and named by Pixel Padding Value 0, as PS3.3 C.8.20.2.3.3 and C.8.20.2.4 ask
+  and as highdicom writes it; two segments with a pixel set at one pixel are
+  refused, and the error names the pixel and the segments.
 - **A source with several frames** (Enhanced MR or CT, Legacy Converted) is
   referenced by the frame each plane lies on, in the Referenced Frame Number of
   its Derivation Image; a plane that names no frame of such a source is refused.

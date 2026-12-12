@@ -130,7 +130,9 @@ func (e *entry) set() bool {
 // order of the sources is not used for anything: the frames are written sorted
 // by segment, and within a segment by position along the stack (the normal of
 // the sources' orientation), whatever order the planes and sources came in. A
-// LABELMAP has one frame for each position, with every segment in it. New
+// LABELMAP has one frame for each position, with every segment in it, and 0 in
+// a pixel of no segment; its Segment Sequence describes 0 as segment 0,
+// "Background", ahead of the segments given (PS3.3 C.8.20.2.3.3). New
 // refuses, with a [*MappingError], what it would otherwise have to guess:
 //
 //   - no plane with a pixel set, unless KeepEmptyFrames;

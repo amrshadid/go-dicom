@@ -78,13 +78,23 @@ func (b *builder) build(perFrameOrientation bool) error {
 		step(b.set(tagFractionalType, dataelem.CS, b.opts.FractionalType.String()))
 		step(b.set(tagMaxFractional, dataelem.US, uint16(b.max)))
 	case LabelMap:
-		// Zero is the background: pixels of no segment (PS3.3 C.8.20.2).
+		// A pixel in no segment holds 0, and Pixel Padding Value 0 says that
+		// segment 0 is the background (PS3.3 C.8.20.2.4, A.51.4).
 		step(b.set(tag.New(0x0028, 0x0120), dataelem.US, uint16(0)))
 	}
 	if err != nil {
 		return err
 	}
-	items := make([]*dataset.Dataset, 0, len(b.opts.Segments))
+	items := make([]*dataset.Dataset, 0, len(b.opts.Segments)+1)
+	if b.opts.Type == LabelMap {
+		// Every value a label map holds is described in the Segment
+		// Sequence, 0 too (PS3.3 C.8.20.2.3.3), as highdicom describes it.
+		item, e := segmentItem(backgroundSegment(b.opts.Segments))
+		if e != nil {
+			return e
+		}
+		items = append(items, item)
+	}
 	for i := range b.opts.Segments {
 		item, e := segmentItem(&b.opts.Segments[i])
 		if e != nil {
@@ -243,6 +253,27 @@ func segmentItem(s *Segment) (*dataset.Dataset, error) {
 		step(add(tagCIELab, dataelem.US, s.CIELab[:]))
 	}
 	return item, err
+}
+
+// backgroundCode is (125040, DCM, "Background").
+var backgroundCode = codes.Code{Value: "125040", SchemeDesignator: "DCM", Meaning: "Background"}
+
+// backgroundSegment is segment 0 of a label map, the pixels in no segment: of
+// the algorithm type of the first segment, and black when any segment has a
+// display color.
+func backgroundSegment(segments []Segment) *Segment {
+	bg := &Segment{Number: 0, Label: "Background", Category: backgroundCode, PropertyType: backgroundCode}
+	if len(segments) > 0 {
+		bg.Algorithm, bg.AlgorithmName = segments[0].Algorithm, segments[0].AlgorithmName
+	}
+	for _, s := range segments {
+		if s.CIELab != nil {
+			// L* 0, a* 0, b* 0 in PCS-Values (PS3.3 C.10.7.1.1).
+			bg.CIELab = &[3]uint16{0, 0x8080, 0x8080}
+			break
+		}
+	}
+	return bg
 }
 
 func codeItems(list []codes.Code) []*dataset.Dataset {
