@@ -130,7 +130,7 @@ type Qualitative struct {
 }
 
 // FindingSite is one Finding Site (363698007) with its optional laterality and
-// topographical modifier (TID 1501 rows 5 to 7).
+// topographical modifier (TID 1501 rows 6 to 8).
 type FindingSite struct {
 	Site                 codes.Code
 	Laterality, Modifier *codes.Code
@@ -300,19 +300,19 @@ func (r *Report) Check() []Issue {
 		if p.SCoord != nil {
 			n++
 			if p.Image == nil {
-				add("TID 1410 row 8", "%s: an SCOORD region is drawn on an image: give Image", w)
+				add("TID 1410 rows 5 and 6", "%s: an SCOORD region is drawn on an image: give Image", w)
 			}
 			if p.SCoord.GraphicType == "MULTIPOINT" {
-				add("TID 1410 row 8", "%s: a region is not a MULTIPOINT", w)
+				add("TID 1410 row 5", "%s: a region is not a MULTIPOINT", w)
 			}
 		}
 		if p.SCoord3D != nil {
 			n++
 			if p.SCoord3D.GraphicType == "MULTIPOINT" || p.SCoord3D.GraphicType == "ELLIPSOID" {
-				add("TID 1410 row 9", "%s: a planar region is not a %s", w, p.SCoord3D.GraphicType)
+				add("TID 1410 row 7b", "%s: a planar region is not a %s", w, p.SCoord3D.GraphicType)
 			}
 			if p.SCoord3D.FrameOfReferenceUID == "" {
-				add("TID 1410 row 9", "%s: an SCOORD3D needs its Frame of Reference UID", w)
+				add("TID 1410 row 7b", "%s: an SCOORD3D needs its Frame of Reference UID", w)
 			}
 		}
 		if p.Segment != nil {
@@ -320,10 +320,10 @@ func (r *Report) Check() []Issue {
 			p.Segment.check(w, true, &out)
 		}
 		if p.Image != nil && p.SCoord == nil {
-			add("TID 1410 row 8", "%s: Image is given with no SCoord", w)
+			add("TID 1410 row 6", "%s: Image is given with no SCoord", w)
 		}
 		if n != 1 {
-			add("TID 1410 rows 8 to 11", "%s: exactly one of an image region (SCoord with Image), a 3D region (SCoord3D) or a referenced segmentation frame (Segment) is required; got %d", w, n)
+			add("TID 1410 rows 5, 7 and 7b", "%s: exactly one of an image region (SCoord with Image), a 3D region (SCoord3D) or a referenced segmentation frame (Segment) is required; got %d", w, n)
 		}
 	}
 	for i := range r.Volumetric {
@@ -334,10 +334,10 @@ func (r *Report) Check() []Issue {
 		if v.Region3D != nil {
 			n++
 			if v.Region3D.GraphicType == "MULTIPOINT" {
-				add("TID 1411 row 9", "%s: a region is not a MULTIPOINT", w)
+				add("TID 1411 row 10", "%s: a region is not a MULTIPOINT", w)
 			}
 			if v.Region3D.FrameOfReferenceUID == "" {
-				add("TID 1411 row 9", "%s: an SCOORD3D needs its Frame of Reference UID", w)
+				add("TID 1411 row 10", "%s: an SCOORD3D needs its Frame of Reference UID", w)
 			}
 		}
 		if v.Segment != nil {
@@ -345,7 +345,7 @@ func (r *Report) Check() []Issue {
 			v.Segment.check(w, false, &out)
 		}
 		if n != 1 {
-			add("TID 1411 rows 9 to 11", "%s: exactly one of a 3D region (Region3D) or a referenced segment (Segment) is required; got %d", w, n)
+			add("TID 1411 rows 7 and 10", "%s: exactly one of a 3D region (Region3D) or a referenced segment (Segment) is required; got %d", w, n)
 		}
 	}
 	for i := range r.ImageMeasurements {
@@ -367,11 +367,11 @@ func (g *Group) check(w string, out *[]Issue) {
 		add("TID 1501 row 3", "the Tracking Unique Identifier %q is not a UID", g.TrackingUID)
 	}
 	if g.Finding != nil && !codeOK(*g.Finding) {
-		add("TID 1501 row 4", "the finding is not a complete code")
+		add("TID 1501 row 3b", "the finding is not a complete code")
 	}
 	for i, s := range g.FindingSites {
 		if !codeOK(s.Site) {
-			add("TID 1501 row 5", "finding site %d is not a complete code", i+1)
+			add("TID 1501 row 6", "finding site %d is not a complete code", i+1)
 		}
 	}
 	for i, m := range g.Measurements {
@@ -400,32 +400,39 @@ func (s *SegmentRef) check(w string, planar bool, out *[]Issue) {
 	add := func(where, format string, args ...any) {
 		*out = append(*out, Issue{where, w + ": " + fmt.Sprintf(format, args...)})
 	}
+	// The rows of TID 1410 (planar) and TID 1411 (volumetric), PS3.16 2026e:
+	// the segmentation is row 7 of both; the source images are row 8 of
+	// TID 1410, and rows 11 (images) and 12 (series) of TID 1411.
+	ref, sources := "TID 1411 row 7", "TID 1411 rows 11 and 12"
+	if planar {
+		ref, sources = "TID 1410 row 7", "TID 1410 row 8"
+	}
 	if s.SEG.SOPClassUID == "" || s.SEG.SOPInstanceUID == "" || s.SEG.StudyUID == "" || s.SEG.SeriesUID == "" {
-		add("TID 1410 row 10", "the segmentation reference needs its study, series, SOP class and instance UIDs")
+		add(ref, "the segmentation reference needs its study, series, SOP class and instance UIDs")
 	}
 	if !planar && s.SegmentNumber < 1 {
-		add("TID 1411 row 10", "the segment number is counted from 1")
+		add(ref, "the segment number is counted from 1")
 	}
 	if planar && s.SegmentNumber != 0 {
-		add("TID 1410 row 10", "a planar region is a frame of the segmentation, which says its segment: SegmentNumber must be 0 (the Referenced Segment Number is not allowed with a frame number, PS3.3 C.18.4)")
+		add(ref, "a planar region is a frame of the segmentation, which says its segment: SegmentNumber must be 0 (the Referenced Segment Number is not allowed with a frame number, PS3.3 C.18.4)")
 	}
 	switch {
 	case planar && s.Frame < 1:
-		add("TID 1410 row 10", "a planar region is one frame of the segmentation: give Frame, counted from 1")
+		add(ref, "a planar region is one frame of the segmentation: give Frame, counted from 1")
 	case !planar && s.Frame != 0:
-		add("TID 1411 row 10", "a volumetric region is a whole segment: Frame must be 0")
+		add(ref, "a volumetric region is a whole segment: Frame must be 0")
 	}
 	if len(s.SourceImages) == 0 && s.SourceSeries == "" {
-		add("TID 1410 rows 11 and 12", "the images the segmentation was made on (SourceImages) or their series (SourceSeries) are required")
+		add(sources, "the images the segmentation was made on (SourceImages) or their series (SourceSeries) are required")
 	}
 	if planar && (len(s.SourceImages) != 1 || s.SourceSeries != "") {
-		add("TID 1410 row 11", "a planar region is on one source image: give exactly one in SourceImages, and no SourceSeries")
+		add(sources, "a planar region is on one source image: give exactly one in SourceImages, and no SourceSeries")
 	}
 	if len(s.SourceImages) > 0 && s.SourceSeries != "" {
-		add("TID 1410 rows 11 and 12", "give SourceImages or SourceSeries, not both")
+		add(sources, "give SourceImages or SourceSeries, not both")
 	}
 	if s.SourceSeries != "" && !uid.New(s.SourceSeries).IsValid() {
-		add("TID 1410 row 12", "SourceSeries %q is not a UID", s.SourceSeries)
+		add("TID 1411 row 12", "SourceSeries %q is not a UID", s.SourceSeries)
 	}
 }
 
