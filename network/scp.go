@@ -572,6 +572,11 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
 		return
 	}
+	if r, why := protocolRejection(rq); r != nil {
+		s.refusing(transport, LogLevelWarn, "refusing %q from %s: %s", rq.CallingAE, transport.RemoteAddr(), why)
+		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
+		return
+	}
 
 	// A server that is stopping takes no new association, even on a
 	// connection it accepted before the stop: rejected-transient, so the

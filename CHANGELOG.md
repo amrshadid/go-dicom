@@ -1133,6 +1133,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **An SCP rejects an association request in another protocol.** An
+  A-ASSOCIATE-RQ whose Protocol-version lacks bit 0 is rejected
+  protocol-version-not-supported (PS3.8 9.3.2), and one naming an
+  application context other than DICOM's, or none,
+  application-context-name-not-supported (Table 9-21). Both were accepted.
+  A name padded with trailing NULs or spaces is still taken as DICOM's.
 - **`VRInfo.SupportsVM` is true for AE, AS, AT, LO, SH and UC.** They hold
   several values (Retrieve AE Title, Other Patient IDs, Frame Increment
   Pointer), as PS3.5 6.4 allows every VR but LT, ST, UT, UR, SQ and the
