@@ -17,6 +17,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,8 +42,11 @@ import (
 // document.
 //
 // An instance is kept once the whole request has been read, since a
-// multi-frame image's frames are parts that say nothing of how many follow;
-// the request is held in memory up to WithMaxStoreBytes.
+// multi-frame image's frames are parts that say nothing of how many follow.
+// Until then each part of bulk data waits in a temporary file, and is read
+// back only when an instance that references it is put together: memory
+// holds one instance's values at a time, and a part nothing references is
+// never read again. The request is bounded by WithMaxStoreBytes.
 
 // reasonCannotUnderstand is the failure reason of an instance whose
 // representations could not be put together into one (PS3.18 Table
@@ -72,12 +76,57 @@ func metadataStore(kind string) bool {
 	return ok
 }
 
-// bulkPart is a part of bulk data, held until the request has been read.
-// tooLarge is a part larger than the part bound, of which nothing is held.
+// bulkPart is a part of bulk data, held until the request has been read:
+// in spool as it arrives, and in data once read back (loaded). tooLarge is
+// a part larger than the part bound, of which nothing is held.
 type bulkPart struct {
 	media, syntax string
+	spool         *os.File
 	data          []byte
 	tooLarge      bool
+}
+
+// loaded is parts with each one's bytes read back from its spool file.
+func loaded(parts []bulkPart) ([]bulkPart, error) {
+	out := make([]bulkPart, len(parts))
+	for i, part := range parts {
+		if part.spool != nil && part.data == nil {
+			data, err := os.ReadFile(part.spool.Name())
+			if err != nil {
+				return nil, fmt.Errorf("reading back a part of bulk data: %w", err)
+			}
+			part.data = data
+		}
+		out[i] = part
+	}
+	return out, nil
+}
+
+// spoolPart writes a part of bulk data to a temporary file, up to the part
+// bound. over reports a part larger than it, of which nothing is kept and
+// the rest has been read and passed over, so the next part can be read.
+func (s *Server) spoolPart(part io.Reader) (spool *os.File, over bool, err error) {
+	bound := s.partBound()
+	spool, err = os.CreateTemp("", "dicomweb-bulk-*")
+	if err != nil {
+		return nil, false, fmt.Errorf("making a file to hold a part of bulk data: %w", err)
+	}
+	n, err := io.Copy(spool, io.LimitReader(part, bound+1))
+	if err == nil && n > bound {
+		over = true
+		_, err = io.Copy(io.Discard, part)
+	}
+	if err != nil || over {
+		removeSpool(spool)
+		return nil, over, err
+	}
+	return spool, false, nil
+}
+
+// removeSpool closes and removes a spool file.
+func removeSpool(spool *os.File) {
+	_ = spool.Close()
+	_ = os.Remove(spool.Name())
 }
 
 // errBulkTooLarge is an instance whose bulk data was larger than the part
@@ -93,6 +142,15 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 	var outcomes []stored
 	var instances []*dataset.Dataset
 	bulk := map[string][]bulkPart{}
+	defer func() {
+		for _, parts := range bulk {
+			for _, part := range parts {
+				if part.spool != nil {
+					removeSpool(part.spool)
+				}
+			}
+		}
+	}()
 	unreadable := 0
 	for first := true; ; first = false {
 		part, err := reader.NextRawPart()
@@ -119,28 +177,35 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 			}
 			continue
 		}
+		if media != mediaDICOMJSON && media != mediaDICOMXML {
+			// Bulk data is known by its Content-Location, and one without
+			// it is nothing any metadata can name.
+			location := part.Header.Get("Content-Location")
+			if location == "" {
+				if _, err := io.Copy(io.Discard, part); err != nil {
+					return nil, 0, err
+				}
+				unreadable++
+				continue
+			}
+			spool, over, err := s.spoolPart(part)
+			if err != nil {
+				return nil, 0, err
+			}
+			key := bulkLocation(r, location)
+			bulk[key] = append(bulk[key], bulkPart{media: media, syntax: params["transfer-syntax"], spool: spool, tooLarge: over})
+			continue
+		}
 		data, over, err := s.readPart(part)
 		if err != nil {
 			return nil, 0, err
 		}
 		if over {
-			data = nil
-		}
-		switch {
-		case over && (media == mediaDICOMJSON || media == mediaDICOMXML):
 			// Metadata larger than the bound names no instance that can
 			// be listed.
 			s.log(r, slog.LevelWarn, "dicomweb: metadata larger than the part bound was not read",
 				"bound", s.partBound())
 			unreadable++
-			continue
-		case over:
-			if location := part.Header.Get("Content-Location"); location != "" {
-				key := bulkLocation(r, location)
-				bulk[key] = append(bulk[key], bulkPart{media: media, tooLarge: true})
-			} else {
-				unreadable++
-			}
 			continue
 		}
 		switch media {
@@ -158,16 +223,6 @@ func (s *Server) storeMetadata(r *http.Request, target storeTarget, reader *mult
 				continue
 			}
 			instances = append(instances, ds)
-		default:
-			// Bulk data is known by its Content-Location, and one without
-			// it is nothing any metadata can name.
-			location := part.Header.Get("Content-Location")
-			if location == "" {
-				unreadable++
-				continue
-			}
-			key := bulkLocation(r, location)
-			bulk[key] = append(bulk[key], bulkPart{media: media, syntax: params["transfer-syntax"], data: data})
 		}
 	}
 	for _, ds := range instances {
@@ -262,6 +317,10 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 			if part.tooLarge {
 				return fmt.Errorf("%s: %w", ref.uri, errBulkTooLarge)
 			}
+		}
+		parts, err := loaded(parts)
+		if err != nil {
+			return err
 		}
 		top := len(ref.path) == 1
 		if top && ref.path[0].tag == tagPixelData && parts[0].media != mediaOctetStream {
