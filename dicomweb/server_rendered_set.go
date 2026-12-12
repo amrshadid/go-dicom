@@ -438,7 +438,8 @@ func (s *Server) isPresentationState(r *http.Request, target retrieveTarget) *ps
 // renderedState answers the rendered resource of a presentation state
 // (PS3.18 8.3.5.1): every frame of every image it refers to, with the
 // state applied, in the order of the references and their frames, unless
-// the frames carry the keys 8.3.5.1 orders by.
+// the frames carry the keys 8.3.5.1 orders by. Its thumbnail is the first
+// of those pictures, fitted as any thumbnail is.
 func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target retrieveTarget, want *Render,
 	state *pstate.PresentationState) {
 	switch {
@@ -500,11 +501,20 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 		// reference that lists its frames is bounded by its own list.
 		budget := s.renderFrames - len(scan.parts)
 		count := frameCount(attrs)
+		if want.thumbnail {
+			// A thumbnail is one picture, the first of the set: the frames
+			// past the budget cannot be it unless the 8.3.5.1 keys order
+			// them first, and those of the budget stand for them.
+			count = min(count, budget)
+		}
 		if !listsFrames(state, ref.SOPInstanceUID) && count > budget {
 			s.fail(w, r, s.tooMany("presentation state"))
 			return
 		}
 		frames := state.Frames(ref.SOPInstanceUID, count)
+		if want.thumbnail {
+			frames = frames[:min(len(frames), budget)]
+		}
 		if len(frames) > budget {
 			s.fail(w, r, s.tooMany("presentation state"))
 			return
@@ -518,6 +528,11 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 	if len(scan.parts) == 0 {
 		s.fail(w, r, refuse(http.StatusNotFound, "the presentation state refers to no frame this server holds"))
 		return
+	}
+	if want.thumbnail {
+		// The thumbnail is the first picture of the rendered resource.
+		sortParts(scan.parts)
+		scan.parts = scan.parts[:1]
 	}
 	s.sendSet(w, r, want, scan, state)
 }
@@ -635,6 +650,9 @@ func (c *setCursor) picture(p *renderPart) ([]byte, error) {
 		return nil, refused
 	}
 	var img raster.Image = pic
+	if c.want.thumbnail && c.want.viewport == nil {
+		img = fit(img, thumbnailSize, thumbnailSize, false)
+	}
 	if c.want.annotate != 0 {
 		var warnings []string
 		img, warnings = annotatePicture(img, c.full, p.n, c.want.annotate, nil)

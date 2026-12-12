@@ -504,10 +504,11 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 
 	file, source, err := s.representative(r, target)
 	if err != nil {
-		if !thumbnail && errors.Is(err, errNoFrames) {
+		if target.instance != "" && errors.Is(err, errNoFrames) {
 			// An instance without Pixel Data may be a presentation state,
 			// whose rendered resource is the images it refers to with it
-			// applied (PS3.18 8.3.5.1).
+			// applied (PS3.18 8.3.5.1), and whose thumbnail is the first
+			// of those pictures.
 			if state := s.isPresentationState(r, target); state != nil {
 				s.renderedState(w, r, target, want, state)
 				return
