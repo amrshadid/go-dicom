@@ -536,11 +536,9 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 			return
 		}
 	}
-	for _, n := range numbers {
-		if n > source.count() {
-			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
-			return
-		}
+	if refused := framesHeld(numbers, source.count()); refused != nil {
+		s.fail(w, r, refused)
+		return
 	}
 	switch {
 	case thumbnail && len(numbers) > 0:

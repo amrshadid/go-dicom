@@ -632,6 +632,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **A DICOMweb frame list may not be longer than the instance's frames.**
+  A WADO-RS frames or rendered request listing more frames than the
+  instance has is refused with 400. Frames out of order or listed twice are
+  still answered as before, but a short URL repeating one frame asked for
+  many times the instance: 40 KB of `1,1,1,...` drew a 658 MB answer, and
+  half a minute of encoding when a transcode was asked for.
 - **`volume.Assemble`'s default spacing tolerance follows the pixels.**
   With `Options.SpacingTolerance` left at zero it is a fifth of the series'
   finest pixel spacing, at least 0.01 mm, where it was 0.01 mm: an oblique
