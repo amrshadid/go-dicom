@@ -405,8 +405,9 @@ IMAGES (--format png or jpeg):
                       into srgb, adobergb, rommrgb or displayp3, and embed
                       that color space's profile instead of the image's. An
                       image without a profile is taken to be sRGB. Matrix
-                      and tone curve profiles are applied; one built from
-                      lookup tables is refused.
+                      and tone curve profiles and those of lookup tables,
+                      integer or floating point, are applied; a link,
+                      abstract or named color profile is refused.
 
   --pstate <file>     Show the image through a presentation state (PS3.3
                       A.33: grayscale, color, pseudo-color, XA/XRF or

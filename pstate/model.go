@@ -22,10 +22,13 @@
 //
 // # Rendering
 //
-// [Render] applies a state to one frame of an image: the Modality LUT, VOI LUT
-// and Presentation LUT through the pipeline of [dataset.Dataset.RenderFrame],
-// then the shutter, the flip and rotation, the displayed area and the graphic
-// annotations.
+// [Render] applies a state to one frame of an image: the Modality LUT, the
+// mask subtraction, the VOI LUT and Presentation LUT or palette through the
+// pipeline of [dataset.Dataset.RenderFrame], then the shutters, the activated
+// overlays, the displayed area scaled by its Presentation Size Mode, the
+// rotation and flip, and the annotations, which follow the view. [Find],
+// [PresentationState.Applies] and [PresentationState.Frames] say which states
+// are for which images and frames.
 //
 // # Coordinates
 //

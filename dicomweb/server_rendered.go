@@ -677,7 +677,7 @@ type FrameReader interface {
 // gray one for a grayscale picture (Dataset.RenderFrame with
 // RenderOptions.ColorSpace). A nil profile is then the one attrs holds,
 // and an instance with none is taken to be sRGB. A profile that cannot be
-// applied, one of lookup tables or a malformed one, is refused with a
+// applied, a link or named color profile or a malformed one, is refused with a
 // *RequestError of status 400 that says why.
 //
 // A frame number below 1, and a viewport region outside the frame, are refused
