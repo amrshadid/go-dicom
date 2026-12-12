@@ -3,6 +3,7 @@ package dataset_test
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"strings"
@@ -290,4 +291,64 @@ func (m memoryFrames) ReadFrameBytes(i int, offset int64, p []byte) error {
 	}
 	copy(p, f[offset:])
 	return nil
+}
+
+// An overlay group whose Overlay Data is there but empty holds its plane in
+// the pixels like one without it. Its bit is one outside the stored bits,
+// which High Bit places (PS3.5 8.1.2): with Bits Stored 12 and High Bit 15
+// those are bits 4 to 15, so bit 0 may hold an overlay and bit 12 may not.
+func TestAnEmbeddedOverlayIsReadFromTheBitsHighBitLeavesFree(t *testing.T) {
+	px := make([]byte, 0, 12)
+	for _, v := range []uint16{0x8011, 0x0020, 0x8031, 0x0040, 0x0050, 0x8061} {
+		px = binary.LittleEndian.AppendUint16(px, v)
+	}
+	ds := rowsOf(t, picture{allocated: 16, stored: 12, photometric: "MONOCHROME2", frames: 1, px: px}.dataset(), 2, 3)
+	ds.Remove(tag.New(0x0028, 0x0102))
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0102), dataelem.US, uint16(15))); err != nil {
+		t.Fatal(err)
+	}
+	embedded := func(position uint16) map[uint16]*dataelem.DataElement {
+		return map[uint16]*dataelem.DataElement{
+			0x0100: dataelem.NewDataElement(tag.New(0x6000, 0x0100), dataelem.US, uint16(16)),
+			0x0102: dataelem.NewDataElement(tag.New(0x6000, 0x0102), dataelem.US, position),
+			0x3000: dataelem.NewDataElement(tag.New(0x6000, 0x3000), dataelem.OW, []byte{}),
+		}
+	}
+	overlayGroup(t, ds, 0x6000, 2, 3, [2]int16{1, 1}, nil, embedded(0))
+	list, err := ds.Overlays()
+	if err != nil || len(list) != 1 || !list[0].Embedded || list[0].BitPosition != 0 {
+		t.Fatalf("bit 0 with empty Overlay Data: %+v %v, want an overlay embedded in bit 0", list, err)
+	}
+	plane, ok, err := ds.OverlayPlane(list[0], 0)
+	if err != nil || !ok || !sameBits(alphaBits(plane), []uint8{1, 0, 1, 0, 0, 1}) {
+		t.Errorf("bit 0 plane: %v %v %v, want 1 0 1 0 0 1", ok, err, plane)
+	}
+	overlayGroup(t, ds, 0x6000, 2, 3, [2]int16{1, 1}, nil, embedded(12))
+	if list, _ := ds.Overlays(); len(list) != 1 || list[0].Embedded {
+		t.Errorf("bit 12 is stored bit 8 of the image, yet the overlay is embedded there: %+v", list)
+	}
+}
+
+func TestFreeBitFollowsHighBit(t *testing.T) {
+	for _, c := range []struct {
+		allocated, stored, high int
+		free                    []int
+	}{
+		{16, 12, 11, []int{12, 13, 14, 15}},
+		{16, 12, 15, []int{0, 1, 2, 3}},
+		{16, 12, 13, []int{0, 1, 14, 15}},
+		{16, 12, 3, []int{12, 13, 14, 15}}, // a High Bit that does not fit is Bits Stored - 1
+		{16, 16, 15, nil},
+	} {
+		info := dataset.PixelDataInfo{BitsAllocated: c.allocated, BitsStored: c.stored, HighBit: c.high}
+		var free []int
+		for p := -1; p <= c.allocated; p++ {
+			if info.FreeBit(p) {
+				free = append(free, p)
+			}
+		}
+		if fmt.Sprint(free) != fmt.Sprint(c.free) {
+			t.Errorf("%d/%d/%d: free bits %v, want %v", c.allocated, c.stored, c.high, free, c.free)
+		}
+	}
 }

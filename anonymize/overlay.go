@@ -2,6 +2,7 @@ package anonymize
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -92,9 +93,10 @@ func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
 
 // clearEmbeddedBits sets to zero, in native Pixel Data, the bit of every
 // overlay that is embedded in it and whose group is about to be removed.
-// An overlay is embedded when its group has no Overlay Data, Overlay Bits
-// Allocated is above 1, and Overlay Bit Position is a bit the samples hold
-// and Bits Stored does not use. This is dataset.Dataset.Overlays' rule less
+// An overlay is embedded when its group has no Overlay Data, or an empty
+// one, Overlay Bits Allocated is above 1, and Overlay Bit Position is a bit
+// the samples hold outside the stored bits High Bit and Bits Stored give
+// (dataset.PixelDataInfo.FreeBit). This is dataset.Dataset.Overlays' rule less
 // its need for Overlay Rows and Columns: a group that lacks them is no plane
 // to draw, and its bit is still cleared. Pixel Data left in the file is cleared as it
 // is written, a frame's worth at a time: see [dataset.Dataset.ClearPixelBits].
@@ -128,7 +130,7 @@ func (a *Anonymizer) clearEmbeddedBits(ds *dataset.Dataset) error {
 	}
 	var bits []int
 	for _, g := range groups {
-		if _, plane := ds.Get(tag.New(g, overlayData)); plane {
+		if ds.HasOverlayData(g) {
 			continue
 		}
 		allocated, okA := ds.Uint(tag.New(g, overlayBitsAllocated))
@@ -136,7 +138,7 @@ func (a *Anonymizer) clearEmbeddedBits(ds *dataset.Dataset) error {
 		if !okA || !okP || allocated <= 1 {
 			continue
 		}
-		if int(position) < info.BitsStored || int(position) >= info.BitsAllocated {
+		if position > math.MaxInt32 || !info.FreeBit(int(position)) {
 			continue
 		}
 		a.mu.RLock()

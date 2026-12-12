@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`PixelDataInfo.FreeBit` and `Dataset.HasOverlayData`.** Whether a bit
+  of a sample is outside the stored bits that High Bit and Bits Stored
+  place (PS3.5 8.1.2), and so may hold an embedded overlay; and whether an
+  overlay group has an Overlay Data with a value. Reading overlays and
+  clearing them under the Basic Profile share both, so an overlay group with
+  an empty Overlay Data, or an image stored in the high bits, has its
+  embedded bit found and cleared.
 - **`matching.UniqueKey`.** The unique key of a Query/Retrieve level:
   Patient ID, Study, Series or SOP Instance UID (PS3.4 C.3).
 - **`charset.SplitValues`.** Splits the bytes of a text value at the

@@ -17,6 +17,42 @@ import (
 // De-identification keeps its own, wider test for an embedded overlay, so
 // that it clears the bit of a group too incomplete to be drawn.
 
+// FreeBit reports whether bit position of a sample is one the image does
+// not use, and so one an overlay may be embedded in (PS3.3 C.9.2.1.3): a bit
+// of Bits Allocated outside High Bit - Bits Stored + 1 to High Bit, the bits
+// the image's values are stored in (PS3.5 8.1.2). A High Bit that does not
+// fit Bits Stored and Bits Allocated is taken as Bits Stored - 1.
+func (p PixelDataInfo) FreeBit(position int) bool {
+	if position < 0 || position >= p.BitsAllocated {
+		return false
+	}
+	high := p.HighBit
+	if high < p.BitsStored-1 || high >= p.BitsAllocated {
+		high = p.BitsStored - 1
+	}
+	return position < high-p.BitsStored+1 || position > high
+}
+
+// HasOverlayData reports whether overlay group holds Overlay Data
+// (60xx,3000) with a value. A group without one, or with an empty one, has
+// no plane of its own: its overlay, if any, is a bit of the pixels.
+func (ds *Dataset) HasOverlayData(group uint16) bool {
+	elem, ok := ds.Get(tag.New(group, overlayDataElement))
+	if !ok {
+		return false
+	}
+	switch v := elem.GetValue().(type) {
+	case nil:
+		return false
+	case []byte:
+		return len(v) > 0
+	case interface{ Len() int64 }:
+		return v.Len() > 0
+	}
+	b, ok := elem.Bytes()
+	return !ok || len(b) > 0
+}
+
 // The elements of an overlay group, by element number.
 const (
 	overlayRowsElement        = 0x0010
@@ -107,11 +143,11 @@ func (ds *Dataset) Overlays() ([]Overlay, error) {
 		if hasFirst && first > 0 && first <= math.MaxInt32 {
 			o.FirstFrame = int(first)
 		}
-		if !ds.Contains(tag.New(g, overlayDataElement)) {
+		if !ds.HasOverlayData(g) {
 			bits, _ := ds.Uint(tag.New(g, overlayBitsElement))
 			position, okPosition := ds.Uint(tag.New(g, overlayBitPosElement))
 			if info, err := ds.pixelDescription(); err == nil && okPosition && bits > 1 && ds.floatSamples() == 0 &&
-				int(position) >= info.BitsStored && int(position) < info.BitsAllocated {
+				position <= math.MaxInt32 && info.FreeBit(int(position)) {
 				o.Embedded, o.BitPosition = true, int(position)
 			}
 		}

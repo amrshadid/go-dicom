@@ -415,3 +415,57 @@ func TestBasicRefusesAnEmbeddedOverlayItCannotClear(t *testing.T) {
 		t.Fatal("Anonymize returned no error for an embedded overlay it could not clear")
 	}
 }
+
+// An overlay group with an empty Overlay Data holds its plane in the pixels
+// all the same, and the Basic Profile clears it.
+func TestBasicClearsAnEmbeddedOverlayWithEmptyOverlayData(t *testing.T) {
+	ds, samples := embeddedOverlayImage(t)
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x6000, 0x3000), dataelem.OW, []byte{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := anonymize.NewAnonymizer(anonymize.BasicProfile).Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	elem, _ := ds.Get(tagPixelData)
+	raw, _ := elem.Bytes()
+	checkBit12Cleared(t, raw, samples)
+}
+
+// With Bits Stored 12 and High Bit 15 the image is in bits 4 to 15: an
+// overlay in bit 0 is cleared, and one that claims bit 12, an image bit, is
+// not, so the image is not changed.
+func TestBasicClearsTheBitsHighBitLeavesFree(t *testing.T) {
+	for _, c := range []struct {
+		position uint16
+		clear    uint16
+	}{{0, 1}, {12, 0}} {
+		ds, samples := embeddedOverlayImage(t)
+		ds.Remove(tag.New(0x0028, 0x0102))
+		ds.Remove(tag.New(0x6000, 0x0102))
+		for _, e := range []*dataelem.DataElement{
+			dataelem.NewDataElement(tag.New(0x0028, 0x0102), dataelem.US, usBytes(15)),
+			dataelem.NewDataElement(tag.New(0x6000, 0x0102), dataelem.US, usBytes(c.position)),
+		} {
+			if err := ds.Add(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw := make([]byte, 0, len(samples)*2)
+		for i := range samples {
+			samples[i] = samples[i]<<4 | uint16(i%2)
+			raw = binary.LittleEndian.AppendUint16(raw, samples[i])
+		}
+		elem, _ := ds.Get(tagPixelData)
+		elem.SetValue(raw)
+		if err := anonymize.NewAnonymizer(anonymize.BasicProfile).Anonymize(ds); err != nil {
+			t.Fatal(err)
+		}
+		elem, _ = ds.Get(tagPixelData)
+		got, _ := elem.Bytes()
+		for i, w := range samples {
+			if g, want := binary.LittleEndian.Uint16(got[i*2:]), w&^c.clear; g != want {
+				t.Fatalf("overlay at bit %d: pixel %d is %#04x, want %#04x", c.position, i, g, want)
+			}
+		}
+	}
+}

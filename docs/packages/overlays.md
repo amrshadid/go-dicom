@@ -93,7 +93,8 @@ pydicom's `overlay_array` gives.
 
 - `FromDataset` reads through `dataset.Dataset.Overlays` and `OverlayPlane`,
   the module's one reader of overlay planes. An overlay embedded in Pixel
-  Data's unused high bits (a retired form) is unpacked into 1-bit Overlay Data,
+  Data's unused bits (a retired form; the bits outside High Bit and Bits
+  Stored, found by `dataset.PixelDataInfo.FreeBit`) is unpacked into 1-bit Overlay Data,
   one frame for each image frame. A multi-frame overlay keeps its frames, one
   after another, and `ExtractBitPlane` reads the first.
 - `dataset.RenderFrame` draws overlays when `RenderOptions.Overlays` asks;
