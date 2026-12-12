@@ -44,6 +44,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -68,6 +74,14 @@ jobs:
           flags: unittests
           name: codecov-umbrella
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   # A 32-bit target. int is 32 bits there, so a length or an offset that fits
   # everywhere else can overflow, and a constant can fail to compile: 1.8.0
   # did not build for any 32-bit target (#258), and nothing here said so.
@@ -85,6 +99,12 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
 
       - name: Download dependencies
         run: go mod download
@@ -136,6 +156,14 @@ jobs:
           packages=$(go list ./... | grep -v -E '/(network|cli|dcmstore|examples|scripts)(/|$)' | grep -v -x 'github.com/amrshadid/go-dicom')
           go test -exec qemu-arm -timeout 20m $packages
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   network-integration:
     name: Network Integration Tests - ${{ matrix.os }} - Go ${{ matrix.go-version }}
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -153,6 +181,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -161,6 +195,14 @@ jobs:
 
       - name: Run network integration tests (real TCP SCP+SCU)
         run: go test -v -race -timeout 5m -run TestIntegration ./network/...
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
 
   fuzz:
     name: Fuzz - parsers of untrusted input - shard ${{ matrix.shard }} of 3
@@ -276,6 +318,12 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -695,6 +743,14 @@ jobs:
           path: /tmp/tmp.*/
           if-no-files-found: ignore
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   lint:
     name: Lint - golangci-lint
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -944,6 +1000,12 @@ jobs:
         with:
           go-version: '1.25'
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       # ffmpeg is the second decoder the video decoders are compared with,
       # and with libx264 and libx265 it writes the generated test streams.
       # A pinned static build, checked by SHA-256, not the distribution's,
@@ -1047,6 +1109,62 @@ jobs:
           grep -q "15 SCC streams: 186 frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 189 layers, 2477 pictures match .*; 1 layers refused" video.log
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
+  # Every test must run in some job. A test that needs an outside tool skips
+  # where the tool is missing, and if every job lacks it the test checks
+  # nothing while the run is green (the video job's dicomweb-client check, and
+  # seven oracle tests, before 1.13). This lists every test that passed in no
+  # job, and every test no job started, with the message it gave; those not
+  # in scripts/lib/sh/skips-allowed.txt need a job that runs them.
+  skip-audit:
+    name: Skip audit
+    if: ${{ always() && github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+    needs: [test, test-32bit, network-integration, interop, video]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      - name: Download the test outcomes
+        uses: actions/download-artifact@v7
+        with:
+          pattern: outcomes-*
+          path: outcomes
+
+      - name: List the tests that ran in no job
+        env:
+          LIST_TESTS: "1"
+        run: |
+          scripts/lib/sh/test-outcomes.sh report outcomes | tee audit.txt
+          {
+            echo "## Tests that ran in no job"
+            echo '```'
+            cat audit.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the audit
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skip-audit
+          path: |
+            audit.txt
+            outcomes/nowhere.tsv
+            outcomes/unexplained.tsv
 
   ci-passed:
     name: CI Passed
