@@ -1024,13 +1024,38 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
 				MaxSequenceDepth, element.Tag.String()))
 		}
+		// A UN of defined length that the dictionary calls a sequence is read
+		// as one (PS3.5 6.2.2 Note 2), but its bytes need not be items: a
+		// value written as UN by a writer that did not know it held a
+		// sequence. Then it is kept as the UN it was written as, with a
+		// warning, rather than failing the read of a file that is sound.
+		fromUN, at, heldAt, positionAt := element.WrittenVR == "UN", int64(-1), dfr.held, dfr.position
+		if fromUN {
+			if offset, err := dfr.reader.Seek(0, io.SeekCurrent); err == nil {
+				at = offset
+			}
+		}
 		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
+		if err != nil && at >= 0 && ErrorKind(err) != ReadErrorHeaderTooLarge && ErrorKind(err) != ReadErrorValueTooLong &&
+			ErrorKind(err) != ReadErrorNestingTooDeep {
+			if _, seekErr := dfr.reader.Seek(at, io.SeekStart); seekErr == nil {
+				dfr.position, dfr.held = positionAt, heldAt
+				dfr.warn("%s is UN and its dictionary VR is SQ, but its value is not a sequence (%v); kept as UN",
+					element.Tag.String(), err)
+				element.VR = "UN"
+				elementIsImplicit = false
+				err = nil
+				items = nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sequence %s: %w", element.Tag.String(), err)
 		}
-		element.Items = items
-		element.Position.DelimiterOffset = delimiter
-		return element, nil
+		if element.VR == "SQ" {
+			element.Items = items
+			element.Position.DelimiterOffset = delimiter
+			return element, nil
+		}
 	}
 
 	// Undefined length on an element the dictionary does not call a sequence is

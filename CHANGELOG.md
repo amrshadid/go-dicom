@@ -1197,6 +1197,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **DICOM JSON member names are case-sensitive.** PS3.18 F.2 names an
+  attribute's members `vr`, `Value`, `InlineBinary` and `BulkDataURI`; Go's
+  decoder matched them in any case, so `{"VR":"LO","value":["x"]}` was read
+  as if written right. Such a member is refused, at the top level and in a
+  sequence item.
+- **An untyped DICOM JSON or XML value keeps its bytes.** An element with no
+  VR, or one the model does not define, took the dictionary's VR whatever
+  its value held: binary bytes under a text VR were changed by the round
+  trip. The dictionary's text VR is taken only when the value is text
+  (valid UTF-8 without control characters but TAB, LF, FF, CR and ESC);
+  otherwise the value stays UN, with a warning. An object among the values
+  of a VR other than PN or SQ is refused, and an XML person name's
+  components lose their trailing padding as the JSON ones do.
+- **A UN whose bytes are not items stays UN.** A defined-length UN of an
+  attribute the dictionary calls a sequence is read as one (PS3.5 6.2.2
+  Note 2); when its bytes are not items, the read failed. The element is
+  kept as the UN it was written as, with a warning, and the rest of the
+  file is read.
 - **`charset.EncodePersonName` writes what the file writer writes.** It
   encoded each component group with one set of its own: Japanese in the
   alphabetic group under `\ISO 2022 IR 87` came out `??^??` with no error,

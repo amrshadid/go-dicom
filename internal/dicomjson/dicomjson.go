@@ -30,12 +30,14 @@
 package dicomjson
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
@@ -329,17 +331,50 @@ func resolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
 	}
 	raw, ok := a.bytes()
 	if a.VR == "" || a.VR == "UN" {
-		if private := vr.PrivateVR(a.Tag, raw, ok, item); private != "" {
+		if private := vr.PrivateVR(a.Tag, raw, ok, item); private != "" &&
+			(!vr.IsText(private) || !ok || IsText(raw)) {
 			return private
 		}
-		if known := a.Tag.GetVR(); known != "" && known != "UN" {
-			if !vr.IsBinary(known) && known != "SQ" && !vr.OffersChoice(known) {
-				return known
-			}
+		if known := DictionaryTextVR(a.Tag); known != "" && (!ok || IsText(raw)) {
+			return known
 		}
 		return "UN"
 	}
 	return vr.Resolve(a.Tag, a.VR, false, raw, ok, item, outers)
+}
+
+// IsText reports whether raw, without its padding, is UTF-8 with no control
+// character but the ones text VRs allow (TAB, LF, FF, CR, ESC): bytes that
+// are not text, written under a text VR, read back as other bytes.
+func IsText(raw []byte) bool {
+	raw = bytes.TrimRight(raw, " \x00")
+	if !utf8.Valid(raw) {
+		return false
+	}
+	for _, b := range raw {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\f' && b != '\r' && b != 0x1B {
+			return false
+		}
+	}
+	return true
+}
+
+// DictionaryTextVR is the VR an element of t that came with no usable VR is
+// taken as: the dictionary's, when it is a text VR and the only one the tag
+// may have; "" otherwise, and the element stays UN. The writer resolves an
+// untyped element so, and the readers of DICOM JSON and XML read one so, so
+// that what one writes the other reads back the same.
+//
+// A private creator is LO by definition (PS3.5 7.8.1), as the writer has it.
+func DictionaryTextVR(t tag.Tag) string {
+	if t.IsPrivateCreator() {
+		return "LO"
+	}
+	known := t.GetVR()
+	if known == "" || known == "UN" || vr.IsBinary(known) || known == "SQ" || vr.OffersChoice(known) {
+		return ""
+	}
+	return known
 }
 
 // ResolveVR is the VR an attribute of item is written with, by the rules

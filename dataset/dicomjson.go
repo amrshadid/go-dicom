@@ -292,7 +292,16 @@ const utf8CharacterSet = "ISO_IR 192"
 
 // setFromDICOMJSON writes one element back into the data set.
 func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJSONElement) error {
+	// An untyped value given as InlineBinary takes the dictionary's text VR
+	// only when its bytes are text, as the writer resolves it
+	// (dicomjson.IsText); other bytes stay UN.
+	untypedBytes := !vr.IsValid(elem.VR) && elem.InlineBinary != ""
 	vr := definedVR(config.LoggerFromContext(ctx), t, elem.VR)
+	if untypedBytes {
+		if raw, err := base64.StdEncoding.DecodeString(elem.InlineBinary); err != nil || !dicomjson.IsText(raw) {
+			vr = dataelem.UN
+		}
+	}
 
 	if elem.InlineBinary != "" {
 		raw, err := base64.StdEncoding.DecodeString(elem.InlineBinary)
@@ -364,9 +373,19 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 // that names the tag and the VR it was given. The value's bytes are kept; only
 // their label changes. Left as "ZZ", an element was written as it was when it
 // had a value, and no reader can parse a VR nobody defined.
+//
+// With no VR, or one not defined, a tag whose dictionary VR is text is read
+// under that VR (dicomjson.DictionaryTextVR), as the writers resolve such an
+// element: kept as UN it was written back under the dictionary's VR and read
+// back different.
 func definedVR(log *slog.Logger, t tag.Tag, name string) dataelem.VR {
 	if vr.IsValid(name) {
 		return dataelem.VR(name)
+	}
+	if known := dicomjson.DictionaryTextVR(t); known != "" {
+		log.Warn("dataset: reading an element with no defined VR under its dictionary VR",
+			"tag", dicomJSONKey(t), "vr", name, "as", known)
+		return dataelem.VR(known)
 	}
 	log.Warn("dataset: keeping an element whose VR is not defined as UN",
 		"tag", dicomJSONKey(t), "vr", name)
@@ -484,6 +503,11 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 				parts = append(parts, value.String())
 			}
 		case map[string]any:
+			// An object is a person name (PS3.18 F.2.2); for any other VR it
+			// was read as an empty name and written back as nothing.
+			if vr != dataelem.PN {
+				return nil, fmt.Errorf("an object among %s values, which only PN and SQ hold", vr)
+			}
 			// A person name, back into its "=" separated groups. Trailing empty
 			// groups are dropped, which is how a stored name spells them.
 			groups := make([]string, 3)
