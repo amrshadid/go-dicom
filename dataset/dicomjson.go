@@ -1,7 +1,6 @@
 package dataset
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -212,7 +211,7 @@ func (ds *Dataset) FromDICOMJSONWithContext(ctx context.Context, m map[string]DI
 // relabels a declaration the item carries; only the top level adds one.
 func (ds *Dataset) fromDICOMJSON(ctx context.Context, m map[string]DICOMJSONElement) error {
 	for key, elem := range m {
-		t, err := parseDICOMJSONKey(key)
+		t, err := dicomjson.ParseKey(key)
 		if err != nil {
 			return err
 		}
@@ -232,23 +231,11 @@ func (ds *Dataset) FromDICOMJSONString(s string) error {
 // FromDICOMJSONStringWithContext is FromDICOMJSONString, logging its warnings
 // to the logger ctx carries (see FromDICOMJSONWithContext).
 func (ds *Dataset) FromDICOMJSONStringWithContext(ctx context.Context, s string) error {
-	m, err := decodeDICOMJSON([]byte(s))
+	m, err := dicomjson.DecodeObject([]byte(s))
 	if err != nil {
 		return fmt.Errorf("dataset: parsing DICOM JSON: %w", err)
 	}
 	return ds.FromDICOMJSONWithContext(ctx, m)
-}
-
-// decodeDICOMJSON decodes with UseNumber: through float64, an integer above
-// 2^53 is no longer the integer that was written.
-func decodeDICOMJSON(data []byte) (map[string]DICOMJSONElement, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var m map[string]DICOMJSONElement
-	if err := decoder.Decode(&m); err != nil {
-		return nil, err
-	}
-	return m, nil
 }
 
 // declareUTF8 makes (0008,0005) say what DICOM JSON text is: UTF-8 (PS3.18
@@ -303,18 +290,6 @@ var specificCharacterSet = tag.New(0x0008, 0x0005)
 
 const utf8CharacterSet = "ISO_IR 192"
 
-// parseDICOMJSONKey reads the eight-hex-digit member name.
-func parseDICOMJSONKey(key string) (tag.Tag, error) {
-	if len(key) != 8 {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not an eight-digit DICOM JSON tag", key)
-	}
-	n, err := strconv.ParseUint(key, 16, 32)
-	if err != nil {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not a hexadecimal DICOM JSON tag", key)
-	}
-	return tag.New(uint16(n>>16), uint16(n)), nil
-}
-
 // setFromDICOMJSON writes one element back into the data set.
 func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJSONElement) error {
 	vr := definedVR(config.LoggerFromContext(ctx), t, elem.VR)
@@ -340,7 +315,7 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 	if vr == dataelem.SQ && elem.Value != nil && len(elem.Value) == 0 {
 		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, dataelem.SQ, sequence.New()))
 	}
-	if len(elem.Value) == 0 || allNull(elem.Value) {
+	if len(elem.Value) == 0 || dicomjson.AllNull(elem.Value) {
 		return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, []byte{}))
 	}
 
@@ -352,7 +327,7 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 				continue
 			}
 			inner := NewDataset()
-			nested, err := reencodeJSONItem(raw)
+			nested, err := dicomjson.ReencodeItem(raw)
 			if err != nil {
 				return err
 			}
@@ -370,7 +345,7 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 	// component, and 0, or closing the gap, would change what was sent. The
 	// element is dropped with a warning and the rest kept, as a truncated
 	// element is (CONFORMANCE §8.4). pydicom's own test1.json has one.
-	if binaryNumberVRs[vr] && !allNull(elem.Value) && anyNull(elem.Value) {
+	if binaryNumberVRs[vr] && !dicomjson.AllNull(elem.Value) && dicomjson.AnyNull(elem.Value) {
 		config.LoggerFromContext(ctx).Warn("dataset: dropping a DICOM JSON element with a null among binary numbers",
 			"tag", dicomJSONKey(t), "vr", string(vr))
 		return nil
@@ -402,36 +377,6 @@ func definedVR(log *slog.Logger, t tag.Tag, name string) dataelem.VR {
 var binaryNumberVRs = map[dataelem.VR]bool{
 	dataelem.US: true, dataelem.SS: true, dataelem.UL: true, dataelem.SL: true,
 	dataelem.UV: true, dataelem.SV: true, dataelem.FL: true, dataelem.FD: true,
-}
-
-// anyNull reports whether any value is null.
-func anyNull(values []any) bool {
-	for _, v := range values {
-		if v == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// reencodeJSONItem converts a decoded sequence item back into typed elements.
-//
-// Round-tripping through JSON is the shortest correct path: the item arrives as
-// map[string]any because DICOMJSONElement was not the target type, and hand
-// converting it would duplicate the decoding rules for every member.
-func reencodeJSONItem(raw map[string]any) (map[string]DICOMJSONElement, error) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("dataset: re-encoding a sequence item: %w", err)
-	}
-	if out, err := decodeDICOMJSON(b); err == nil {
-		return out, nil
-	}
-	var out map[string]DICOMJSONElement
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, fmt.Errorf("dataset: decoding a sequence item: %w", err)
-	}
-	return out, nil
 }
 
 // dicomJSONToBytes renders JSON values back into stored bytes.
@@ -476,7 +421,7 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 				}
 				continue
 			}
-			f, ok := jsonNumber(v)
+			f, ok := dicomjson.Number(v)
 			if !ok {
 				return nil, fmt.Errorf("%v is not a number", v)
 			}
@@ -510,11 +455,11 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 		case string:
 			parts = append(parts, value)
 		case float64:
-			parts = append(parts, formatJSONNumber(value))
+			parts = append(parts, dicomjson.FormatNumber(value))
 		case json.Number:
 			// As written, where IS and DS allow it: the text is the value.
 			if f, err := value.Float64(); err == nil && strings.ContainsAny(value.String(), "eE") {
-				parts = append(parts, formatJSONNumber(f))
+				parts = append(parts, dicomjson.FormatNumber(f))
 			} else {
 				parts = append(parts, value.String())
 			}
@@ -546,51 +491,4 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 		}
 	}
 	return []byte(out), nil
-}
-
-// jsonNumber reads a JSON value as a number, accepting the string spellings the
-// float VRs use for values JSON cannot carry.
-func jsonNumber(v any) (float64, bool) {
-	switch value := v.(type) {
-	case float64:
-		return value, true
-	case int:
-		return float64(value), true
-	case int64:
-		return float64(value), true
-	case json.Number:
-		f, err := value.Float64()
-		return f, err == nil
-	case string:
-		switch value {
-		case "inf", "Infinity":
-			return math.Inf(1), true
-		case "-inf", "-Infinity":
-			return math.Inf(-1), true
-		case "NaN":
-			return math.NaN(), true
-		}
-		f, err := strconv.ParseFloat(value, 64)
-		return f, err == nil
-	}
-	return 0, false
-}
-
-// allNull reports whether every value is null, which is an empty element.
-func allNull(values []any) bool {
-	for _, v := range values {
-		if v != nil {
-			return false
-		}
-	}
-	return true
-}
-
-// formatJSONNumber renders a number back into DS or IS text without the
-// exponent Go's default would produce for large values, which DS does not allow.
-func formatJSONNumber(f float64) string {
-	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
-		return strconv.FormatInt(int64(f), 10)
-	}
-	return strconv.FormatFloat(f, 'g', -1, 64)
 }
