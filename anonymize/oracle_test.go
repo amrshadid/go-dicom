@@ -148,6 +148,13 @@ func optionColumns() []anonymize.ProfileColumn {
 // selected option names keeps its Basic Profile code, written as the table
 // writes it (X/Z/D and so on).
 func oracleCode(e anonymize.ProfileEntry, o oracleOptions) (string, bool) {
+	if e.Tag.Group() == 0x0004 {
+		// "All Data Elements with a Group Number of 0004 shall be removed
+		// from any SOP Instance or DICOM File other than a DICOMDIR File"
+		// (E.1.1), whatever the table's columns say; the sentinel is not a
+		// DICOMDIR.
+		return "X", true
+	}
 	var codes []string
 	for _, c := range o.columns() {
 		if code := e.Code(c); code != "" {
@@ -252,6 +259,13 @@ func TestOracleOptionCounts(t *testing.T) {
 		o := single[col]
 		got := map[string]int{}
 		for _, e := range rows {
+			if e.Tag.Group() == 0x0004 {
+				// Removed by E.1.1 whatever the columns say (oracleCode).
+				if e.Code(col) != "" {
+					byCode[e.Code(col)]--
+				}
+				continue
+			}
 			want := e.Code(col)
 			code, ok := oracleCode(e, o)
 			if !ok {
@@ -870,20 +884,10 @@ func legacyRun(p anonymize.Profile) func(oracleOptions) (*dataset.Dataset, error
 	}
 }
 
-// oracleStrict reports whether the failing checks of the engine are to be run.
-// Today's engine is known to fail many rows (a zero-length D, Retain UIDs
-// emptying sequences, the options that apply to a handful of tags and no
-// others), and these checks are not weakened to make it pass: they run when
-// GODICOM_DEID_ORACLE_STRICT is set.
-func oracleStrict() bool { return os.Getenv("GODICOM_DEID_ORACLE_STRICT") != "" }
-
 // TestLegacyProfilesAgainstTheOracle runs the 768-combination check's function
 // for the combinations the legacy profiles stand for. It logs how many rows
 // each profile gets wrong.
 func TestLegacyProfilesAgainstTheOracle(t *testing.T) {
-	if !oracleStrict() {
-		t.Skip("set GODICOM_DEID_ORACLE_STRICT to check the engine against the oracle")
-	}
 	var combos []oracleOptions
 	for _, o := range allOracleOptions() {
 		if _, ok := legacyProfile(o); ok {
@@ -901,21 +905,14 @@ func TestLegacyProfilesAgainstTheOracle(t *testing.T) {
 	}
 }
 
-// TestEveryCombinationAgainstTheEngine is the 768-combination check. It takes
-// the engine as a function so that an engine built on combinable options can be
-// passed in; engineUnderTest is nil until one exists.
+// TestEveryCombinationAgainstTheEngine is the 768-combination check: the
+// engine (oracle_engine_test.go) under every combination of options.
 func TestEveryCombinationAgainstTheEngine(t *testing.T) {
-	if engineUnderTest == nil {
-		t.Skip("no combinable engine to check yet")
-	}
-	if !oracleStrict() {
-		t.Skip("set GODICOM_DEID_ORACLE_STRICT to check the engine against the oracle")
-	}
 	checkAllCombinations(t, engineUnderTest, allOracleOptions())
 }
 
-// engineUnderTest runs the combinable engine for a set of options on a new
-// sentinel data set. It is nil until the engine exists.
+// engineUnderTest runs the engine for a set of options on a new sentinel data
+// set (oracle_engine_test.go sets it).
 var engineUnderTest func(oracleOptions) (*dataset.Dataset, error)
 
 // TestSentinelDatasetIsComplete: one element per single-tag row, valid VRs,
