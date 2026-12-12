@@ -223,13 +223,16 @@ func TestDecodeVideoRefusals(t *testing.T) {
 }
 
 // TestDecodeVideoNotDecodedCoding: an H.264 video in a coding the module's
-// decoder does not decode, 4:2:2 here, is refused from its headers as
+// decoder does not decode is refused from its headers as
 // ErrUndecodedSyntax and compress.ErrVideoNotDecoded, naming the coding.
+// The coding is a profile the decoder does not know: libx264's High
+// profile stream with profile_idc 138 (Multiview Depth High) in its
+// sequence parameter set, whose syntax is High's.
 func TestDecodeVideoNotDecodedCoding(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
-	path := filepath.Join(t.TempDir(), "422.264")
+	path := filepath.Join(t.TempDir(), "high.264")
 	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
-		"-frames:v", "2", "-c:v", "libx264", "-pix_fmt", "yuv422p", "-profile:v", "high422",
+		"-frames:v", "2", "-c:v", "libx264", "-profile:v", "high",
 		"-x264-params", "keyint=1", "-f", "h264", path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
@@ -238,11 +241,17 @@ func TestDecodeVideoNotDecodedCoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// profile_idc is the byte after the SPS's NAL unit header.
+	at := bytes.Index(stream, []byte{0, 0, 1, 0x67})
+	if at < 0 {
+		t.Fatal("no sequence parameter set")
+	}
+	stream[at+4] = 138
 	ds := testvideo.Instance(t, "1.2.3.6", testvideo.MPEG4HP41, stream, 1)
 	testvideo.SetInt(t, ds, tag.New(0x0028, 0x0008), 2)
 	_, err = ds.DecodedPixelData()
 	if !errors.Is(err, dataset.ErrUndecodedSyntax) || !errors.Is(err, compress.ErrVideoNotDecoded) ||
-		!strings.Contains(err.Error(), "chroma_format_idc 2") {
+		!strings.Contains(err.Error(), "profile_idc 138") {
 		t.Fatalf("%v", err)
 	}
 }

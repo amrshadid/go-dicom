@@ -951,14 +951,17 @@ jobs:
           "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -version | head -1
           "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -encoders | grep -E "libx264|libx265"
 
-      # The H.264.1 conformance bitstreams, 2.4 GB of zips: fetched from the
-      # ITU once and cached by the hash of the pinned list, the one file that
-      # holds it, so only a change to the list fetches them again.
+      # The H.264.1 conformance bitstreams, 3.8 GB of zips and plain .bits
+      # files: fetched from the ITU once and cached by the hash of the pinned
+      # list, the one file that holds it. A changed list restores the last
+      # cache and fetches only the files it lacks: the script keeps every
+      # file whose SHA-256 is pinned.
       - name: Cache the H.264.1 conformance bitstreams
         uses: actions/cache@v4
         with:
           path: ~/.tools/h264-conformance
           key: h264-conformance-${{ hashFiles('internal/h264/conformance_streams_test.go') }}
+          restore-keys: h264-conformance-
 
       - name: Fetch the H.264.1 conformance bitstreams
         run: bash scripts/tools/fetch-h264-conformance.sh "$HOME/.tools/h264-conformance"
@@ -997,10 +1000,11 @@ jobs:
             done
           ls "$dst"
 
-      # Every intra picture of the 170 H.264.1 streams, every picture of the
-      # 147 H.265.1 streams of version 1, the 49 of the range extensions and
-      # the layers of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the reference decoders' output,
-      # and every frame of the generated streams against ffmpeg's.
+      # Every frame of the H.264.1 streams, every picture of the 147 H.265.1
+      # streams of version 1, the 49 of the range extensions and the layers
+      # of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the
+      # reference decoders' output, and every frame of the generated
+      # streams against ffmpeg's.
       - name: Compare the video decoders
         run: |
           export GODICOM_H264_CONFORMANCE="$HOME/.tools/h264-conformance"
@@ -1011,10 +1015,11 @@ jobs:
           go test -count=1 -timeout 30m -v ./internal/h264 ./internal/hevc ./internal/mpeg2 ./internal/video ./video 2>&1 |
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
           go test -count=1 -v -run 'Video|MPEG2|HEVC' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
-          # The suites must have run, not skipped: every H.264.1 stream, and
-          # every H.265.1 stream, each of whose frames, intra and inter,
-          # matches the reference decoder's MD5.
-          grep -q "170 streams: " video.log
+          # The suites must have run, not skipped: every H.264.1 stream of
+          # the pinned list (the test logs the count), and every H.265.1
+          # stream, each of whose frames, intra and inter, matches the
+          # reference decoder's MD5.
+          grep -q " streams, 0 failed, 0 skipped: " video.log
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
           grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log

@@ -87,8 +87,10 @@ func (v *vlc) read(r *reader) (int, error) {
 var (
 	coeffTokenVLC   [4]*vlc // by the nC ranges of Table 9-5
 	chromaDCTokenVL *vlc
+	chroma422Token  *vlc
 	totalZerosVLC   [15]*vlc // by TotalCoeff-1
 	chromaDCZeros   [3]*vlc  // by TotalCoeff-1
+	chroma422Zeros  [7]*vlc  // by TotalCoeff-1
 	runBeforeVLC    [7]*vlc  // by min(zerosLeft, 7)-1
 )
 
@@ -106,11 +108,15 @@ func init() {
 		coeffTokenVLC[i] = table(8, coeffTokenLen[i][:], coeffTokenBits[i][:])
 	}
 	chromaDCTokenVL = table(8, chromaDCTokenLen[:], chromaDCTokenBits[:])
+	chroma422Token = table(8, chroma422TokenLen[:], chroma422TokenBits[:])
 	for i := range totalZerosVLC {
 		totalZerosVLC[i] = table(9, totalZerosLen[i][:], totalZerosBits[i][:])
 	}
 	for i := range chromaDCZeros {
 		chromaDCZeros[i] = table(3, chromaDCZerosLen[i][:], chromaDCZerosBits[i][:])
+	}
+	for i := range chroma422Zeros {
+		chroma422Zeros[i] = table(5, chroma422ZerosLen[i][:], chroma422ZerosBits[i][:])
 	}
 	for i := range runBeforeVLC {
 		runBeforeVLC[i] = table(6, runLen[i][:], runBits[i][:])
@@ -119,7 +125,7 @@ func init() {
 
 // cavlcBlock reads residual_block_cavlc() (H.264 7.3.5.3.2, 9.2) of up to
 // maxNumCoeff coefficients with the given nC (-1 for the chroma DC of
-// 4:2:0), placing coefficient k, from startIdx, at out[pos[k]]. It returns
+// 4:2:0, -2 for 4:2:2's), placing coefficient k, from startIdx, at out[pos[k]]. It returns
 // TotalCoeff.
 func cavlcBlock(r *reader, nC int, out []int32, pos []uint8, startIdx, endIdx, maxNumCoeff int) (int, error) {
 	var tok int
@@ -127,6 +133,8 @@ func cavlcBlock(r *reader, nC int, out []int32, pos []uint8, startIdx, endIdx, m
 	switch {
 	case nC == -1:
 		tok, err = chromaDCTokenVL.read(r)
+	case nC == -2:
+		tok, err = chroma422Token.read(r)
 	case nC < 2:
 		tok, err = coeffTokenVLC[0].read(r)
 	case nC < 4:
@@ -198,9 +206,12 @@ func cavlcBlock(r *reader, nC int, out []int32, pos []uint8, startIdx, endIdx, m
 	zerosLeft := 0
 	if total < endIdx-startIdx+1 {
 		var z int
-		if maxNumCoeff == 4 {
+		switch maxNumCoeff {
+		case 4:
 			z, err = chromaDCZeros[total-1].read(r)
-		} else {
+		case 8:
+			z, err = chroma422Zeros[total-1].read(r)
+		default:
 			z, err = totalZerosVLC[total-1].read(r)
 		}
 		if err != nil {

@@ -92,7 +92,10 @@ type AVCSlice struct {
 	PPS                *AVCPPS
 	FirstMb            int
 	// SliceType is slice_type modulo 5: 0 P, 1 B, 2 I, 3 SP, 4 SI.
-	SliceType        int
+	SliceType int
+	// ColorPlane is the color plane id of 7.4.3: the plane the slice codes
+	// when the SPS has SeparateColorPlane, 0 Y, 1 Cb, 2 Cr; 0 otherwise.
+	ColorPlane       int
 	FrameNum         int
 	FieldPic, Bottom bool
 	// MbaffFrame is MbaffFrameFlag: a frame of macroblock pairs, each
@@ -100,6 +103,10 @@ type AVCSlice struct {
 	MbaffFrame bool
 	// QPDelta is slice_qp_delta, CabacInitIDC cabac_init_idc.
 	QPDelta, CabacInitIDC int
+	// SPForSwitch is sp_for_switch_flag of an SP slice and QSDelta
+	// slice_qs_delta of an SP or SI slice.
+	SPForSwitch bool
+	QSDelta     int
 	// DisableDeblock is disable_deblocking_filter_idc, and AlphaOffset and
 	// BetaOffset are FilterOffsetA and FilterOffsetB (twice the coded
 	// halves).
@@ -208,7 +215,7 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 		return nil, err
 	}
 	s := &AVCSlice{NALType: nalType, NALRefIDC: nalRefIDC, SPS: h.sps, PPS: h.pps, FirstMb: h.firstMb,
-		SliceType: h.sliceType % 5, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
+		SliceType: h.sliceType % 5, ColorPlane: h.colorPlane, FrameNum: h.frameNum, FieldPic: h.fieldPic, Bottom: h.bottom,
 		RedundantPicCnt: h.redundantPicCnt, IDRPicID: h.idrPicID, PicOrderCntLsb: h.pocLsb,
 		DeltaPicOrderCntBottom: int(h.deltaPOCBottom), DeltaPicOrderCnt: [2]int{int(h.deltaPOC0), int(h.deltaPOC1)},
 		DirectSpatialMVPred: h.directSpatial, NumRefIdxActive: h.numRefIdx, RefListMods: h.listMods,
@@ -221,9 +228,9 @@ func ParseAVCSlice(rbsp []byte, nalType, nalRefIDC int, spss *[AVCMaxSPS]*AVCSPS
 	s.QPDelta = int(b.se())
 	if s.SliceType == 3 || s.SliceType == 4 {
 		if s.SliceType == 3 {
-			b.skip(1) // sp_for_switch_flag
+			s.SPForSwitch = b.u(1) == 1
 		}
-		b.se() // slice_qs_delta
+		s.QSDelta = int(b.se())
 	}
 	if h.pps.DeblockingFilterControl {
 		s.DisableDeblock = int(b.ueMax(2, "disable_deblocking_filter_idc"))

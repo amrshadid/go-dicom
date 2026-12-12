@@ -18,7 +18,7 @@ func clip3(lo, hi, v int32) int32 {
 
 // filterLine filters the samples across one edge (8.7.2.3, 8.7.2.4): q0
 // is at plane[q], p0 at plane[q-d].
-func filterLine(plane []uint8, q, d int, bS int, alpha, beta, tc0 int32, chroma bool) {
+func filterLine(plane []uint16, q, d int, bS int, alpha, beta, tc0, hi int32, chroma bool) {
 	p0, q0 := int32(plane[q-d]), int32(plane[q])
 	p1, q1 := int32(plane[q-2*d]), int32(plane[q+d])
 	if abs(p0-q0) >= alpha || abs(p1-p0) >= beta || abs(q1-q0) >= beta {
@@ -28,11 +28,11 @@ func filterLine(plane []uint8, q, d int, bS int, alpha, beta, tc0 int32, chroma 
 		if bS < 4 {
 			tc := tc0 + 1
 			delta := clip3(-tc, tc, ((q0-p0)<<2+(p1-q1)+4)>>3)
-			plane[q-d], plane[q] = clip1(p0+delta), clip1(q0-delta)
+			plane[q-d], plane[q] = clip(p0+delta, hi), clip(q0-delta, hi)
 			return
 		}
-		plane[q-d] = uint8((2*p1 + p0 + q1 + 2) >> 2)
-		plane[q] = uint8((2*q1 + q0 + p1 + 2) >> 2)
+		plane[q-d] = uint16((2*p1 + p0 + q1 + 2) >> 2)
+		plane[q] = uint16((2*q1 + q0 + p1 + 2) >> 2)
 		return
 	}
 	p2, q2 := int32(plane[q-3*d]), int32(plane[q+2*d])
@@ -46,56 +46,65 @@ func filterLine(plane []uint8, q, d int, bS int, alpha, beta, tc0 int32, chroma 
 			tc++
 		}
 		delta := clip3(-tc, tc, ((q0-p0)<<2+(p1-q1)+4)>>3)
-		plane[q-d], plane[q] = clip1(p0+delta), clip1(q0-delta)
+		plane[q-d], plane[q] = clip(p0+delta, hi), clip(q0-delta, hi)
 		if ap < beta {
-			plane[q-2*d] = uint8(p1 + clip3(-tc0, tc0, (p2+(p0+q0+1)>>1-p1<<1)>>1))
+			plane[q-2*d] = uint16(p1 + clip3(-tc0, tc0, (p2+(p0+q0+1)>>1-p1<<1)>>1))
 		}
 		if aq < beta {
-			plane[q+d] = uint8(q1 + clip3(-tc0, tc0, (q2+(p0+q0+1)>>1-q1<<1)>>1))
+			plane[q+d] = uint16(q1 + clip3(-tc0, tc0, (q2+(p0+q0+1)>>1-q1<<1)>>1))
 		}
 		return
 	}
 	strong := abs(p0-q0) < alpha>>2+2
 	if ap < beta && strong {
 		p3 := int32(plane[q-4*d])
-		plane[q-d] = uint8((p2 + 2*p1 + 2*p0 + 2*q0 + q1 + 4) >> 3)
-		plane[q-2*d] = uint8((p2 + p1 + p0 + q0 + 2) >> 2)
-		plane[q-3*d] = uint8((2*p3 + 3*p2 + p1 + p0 + q0 + 4) >> 3)
+		plane[q-d] = uint16((p2 + 2*p1 + 2*p0 + 2*q0 + q1 + 4) >> 3)
+		plane[q-2*d] = uint16((p2 + p1 + p0 + q0 + 2) >> 2)
+		plane[q-3*d] = uint16((2*p3 + 3*p2 + p1 + p0 + q0 + 4) >> 3)
 	} else {
-		plane[q-d] = uint8((2*p1 + p0 + q1 + 2) >> 2)
+		plane[q-d] = uint16((2*p1 + p0 + q1 + 2) >> 2)
 	}
 	if aq < beta && strong {
 		q3 := int32(plane[q+3*d])
-		plane[q] = uint8((p1 + 2*p0 + 2*q0 + 2*q1 + q2 + 4) >> 3)
-		plane[q+d] = uint8((p0 + q0 + q1 + q2 + 2) >> 2)
-		plane[q+2*d] = uint8((2*q3 + 3*q2 + q1 + q0 + p0 + 4) >> 3)
+		plane[q] = uint16((p1 + 2*p0 + 2*q0 + 2*q1 + q2 + 4) >> 3)
+		plane[q+d] = uint16((p0 + q0 + q1 + q2 + 2) >> 2)
+		plane[q+2*d] = uint16((2*q3 + 3*q2 + q1 + q0 + p0 + 4) >> 3)
 	} else {
-		plane[q] = uint8((2*q1 + q0 + p1 + 2) >> 2)
+		plane[q] = uint16((2*q1 + q0 + p1 + 2) >> 2)
 	}
 }
 
-// mbQP returns the QPY of macroblock n as the filter sees it, 0 for I_PCM,
-// and its QPC for Cb and Cr.
+// mbQP returns the QPY of macroblock n as the filter sees it, 0 for I_PCM
+// and for a lossless macroblock (qpprime_y_zero_transform_bypass_flag and
+// QP'Y 0, 8.7.2.2), and its QPC for Cb and Cr.
 func (p *picture) mbQP(n int, sp *sliceParams) (y, cb, cr int) {
 	m := &p.mbs[n]
-	if m.kind != mbPCM {
+	if m.kind != mbPCM && (!p.sps.TransformBypass || int(m.qp)+p.qpOffY != 0) {
 		y = int(m.qp)
 	}
-	return y, chromaQP(y, sp.cbOffset), chromaQP(y, sp.crOffset)
+	return y, chromaQP(y, sp.cbOffset, p.qpOffC), chromaQP(y, sp.crOffset, p.qpOffC)
 }
 
-// filterEdge filters n lines of an edge of a plane: q0 of line k is at
-// plane[q + k*along], p0 at q - across.
-func filterEdge(plane []uint8, q, across, along, n, bS, qp int, sp *sliceParams, chroma bool) {
+// filterEdge filters n lines of an edge of the plane of component comp: q0
+// of line k is at plane[q + k*along], p0 at q - across. The thresholds of
+// Tables 8-16 and 8-17 scale with the bit depth (8-460, 8-461, 8-469).
+// Chroma is filtered as chroma but in 4:4:4, where it is filtered as luma
+// (chromaStyleFilteringFlag, 8.7.2.3).
+func (p *picture) filterEdge(plane []uint16, q, across, along, n, bS, qp int, sp *sliceParams, comp int) {
 	ia := min(max(qp+sp.alphaOffset, 0), 51)
 	ib := min(max(qp+sp.betaOffset, 0), 51)
-	alpha, beta := int32(alphaTable[ia]), int32(betaTable[ib])
+	bd, hi := p.bdY, p.maxY
+	if comp > 0 {
+		bd, hi = p.bdC, p.maxC
+	}
+	chroma := comp > 0 && p.comps == 1
+	alpha, beta := int32(alphaTable[ia])<<(bd-8), int32(betaTable[ib])<<(bd-8)
 	var tc0 int32
 	if bS < 4 {
-		tc0 = int32(tc0Table[ia][bS-1])
+		tc0 = int32(tc0Table[ia][bS-1]) << (bd - 8)
 	}
 	for k := 0; k < n; k++ {
-		filterLine(plane, q+k*along, across, bS, alpha, beta, tc0, chroma)
+		filterLine(plane, q+k*along, across, bS, alpha, beta, tc0, hi, chroma)
 	}
 }
 
@@ -136,27 +145,43 @@ func (p *picture) deblockLeft(addr int, sp *sliceParams) {
 	for k := 0; k < 16; k++ {
 		n, xW, yW, _ := p.locate(addr, -1, k, 16)
 		bS[k] = 4
-		if !p.mbs[n].isIntra() && !p.mbs[addr].isIntra() {
+		if !p.strong(n) && !p.strong(addr) {
 			bS[k] = p.interStrength(n, b4Of(xW, yW), addr, b4Of(0, k))
 		}
 		if bS[k] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
-		py, _, _ := p.mbQP(n, sp)
-		filterEdge(p.y, off+k*pitch, 1, pitch, 1, bS[k], (py+qy+1)>>1, sp, false)
+		py, pcb, pcr := p.mbQP(n, sp)
+		p.filterEdge(p.y, off+k*pitch, 1, pitch, 1, bS[k], (py+qy+1)>>1, sp, 0)
+		if p.comps == 3 {
+			p.filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[k], (pcb+qcb+1)>>1, sp, 1)
+			p.filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[k], (pcr+qcr+1)>>1, sp, 2)
+		}
 	}
 	if !p.chroma {
 		return
 	}
 	off, pitch = p.chromaPos(addr)
-	for k := 0; k < 8; k++ {
-		n, _, _, _ := p.locate(addr, -1, k, 8)
-		if bS[2*k] == 0 || !p.filters(addr, n, sp) {
+	for k := 0; k < p.mbHC; k++ {
+		n, _, _, _ := p.locate(addr, -1, k, p.mbHC)
+		// A chroma line of 4:2:2 is a luma line. One of 4:2:0 takes bS
+		// of a luma line of its own parity, which in a frame macroblock
+		// beside a field pair of an MBAFF frame is another macroblock's
+		// than the line twice as far down: an odd line takes the luma
+		// line above that one. Elsewhere both lines meet the same block.
+		l := k
+		if p.mbHC == 8 {
+			l = 2 * k
+			if !p.mbs[addr].field {
+				l -= k & 1
+			}
+		}
+		if bS[l] == 0 || !p.filters(addr, n, sp) {
 			continue
 		}
 		_, pcb, pcr := p.mbQP(n, sp)
-		filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[2*k], (pcb+qcb+1)>>1, sp, true)
-		filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[2*k], (pcr+qcr+1)>>1, sp, true)
+		p.filterEdge(p.cb, off+k*pitch, 1, pitch, 1, bS[l], (pcb+qcb+1)>>1, sp, 1)
+		p.filterEdge(p.cr, off+k*pitch, 1, pitch, 1, bS[l], (pcr+qcr+1)>>1, sp, 2)
 	}
 }
 
@@ -174,7 +199,7 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	for e := 4; e < 16; e += 4 {
 		for k := 0; k < 4; k++ {
 			bS[e/4-1][k] = 3
-			if !m.isIntra() {
+			if !p.strong(addr) {
 				bp, bq := b4Of(e-1, 4*k), b4Of(e, 4*k)
 				if horizontal {
 					bp, bq = b4Of(4*k, e-1), b4Of(4*k, e)
@@ -186,8 +211,13 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 			continue
 		}
 		for k := 0; k < 4; k++ {
-			if bS[e/4-1][k] > 0 {
-				filterEdge(p.y, off+e*across+4*k*along, across, along, 4, bS[e/4-1][k], qy, sp, false)
+			if b := bS[e/4-1][k]; b > 0 {
+				at := off + e*across + 4*k*along
+				p.filterEdge(p.y, at, across, along, 4, b, qy, sp, 0)
+				if p.comps == 3 {
+					p.filterEdge(p.cb, at, across, along, 4, b, qcb, sp, 1)
+					p.filterEdge(p.cr, at, across, along, 4, b, qcr, sp, 2)
+				}
 			}
 		}
 	}
@@ -199,25 +229,54 @@ func (p *picture) deblockInside(addr int, m *mbInfo, sp *sliceParams, horizontal
 	if horizontal {
 		across, along = pitch, 1
 	}
-	for k := 0; k < 4; k++ {
-		if b := bS[1][k]; b > 0 {
-			filterEdge(p.cb, off+4*across+2*k*along, across, along, 2, b, qcb, sp, true)
-			filterEdge(p.cr, off+4*across+2*k*along, across, along, 2, b, qcr, sp, true)
+	// The chroma edges inside are 4 samples apart and take bS of the
+	// luma edge at the same place (8.7.2.1): the vertical one luma's
+	// edge 8; the horizontal one of 4:2:0 luma's edge 8 too, and those of
+	// 4:2:2 luma's edges 4, 8 and 12, which an 8x8 transform does not
+	// filter in luma.
+	edges, lines := 1, 2
+	if p.mbHC == 16 {
+		if horizontal {
+			edges = 3
+		} else {
+			lines = 4
+		}
+	}
+	for e := 0; e < edges; e++ {
+		le := 1
+		if edges == 3 {
+			le = e
+		}
+		for k := 0; k < 4; k++ {
+			if b := bS[le][k]; b > 0 {
+				at := off + 4*(e+1)*across + lines*k*along
+				p.filterEdge(p.cb, at, across, along, lines, b, qcb, sp, 1)
+				p.filterEdge(p.cr, at, across, along, lines, b, qcr, sp, 2)
+			}
 		}
 	}
 }
 
+// strong reports whether the edges of macroblock n take the strengths of
+// an intra macroblock's, 3 or 4 (8.7.2.1): it is intra coded, or in an SP
+// slice.
+func (p *picture) strong(n int) bool {
+	m := &p.mbs[n]
+	return m.isIntra() || p.slices[m.slice-1].typ == sliceSP
+}
+
 // interStrength is bS of the edge between 4x4 block bp of macroblock np
 // and 4x4 block bq of macroblock nq, both inter coded, in a frame
-// (8.7.2.1): 2 when either block has coefficients, 1 when they predict
-// from different pictures or by vectors 4 quarter samples apart or more,
-// 0 otherwise.
+// (8.7.2.1): 2 when either block has coefficients, 1 across a field and
+// a frame macroblock of an MBAFF frame (mixedModeEdgeFlag) or when they
+// predict from different pictures or by vectors 4 quarter frame samples
+// apart or more, 0 otherwise.
 func (p *picture) interStrength(np, bp, nq, bq int) int {
 	mp, mq := &p.mbs[np], &p.mbs[nq]
 	if coefficients(mp, bp) || coefficients(mq, bq) {
 		return 2
 	}
-	if p.motionDiffers(mp, bp, mq, bq) {
+	if mp.field != mq.field || p.motionDiffers(np, bp, nq, bq) {
 		return 1
 	}
 	return 0
@@ -237,14 +296,21 @@ func coefficients(m *mbInfo, b4 int) bool {
 
 // motionDiffers is the motion condition of bS 1 (8.7.2.1): the blocks use
 // different reference pictures or numbers of vectors, or vectors for the
-// same picture that differ by 4 quarter samples or more in either
+// same picture that differ by 4 quarter frame samples or more in either
 // component.
-func (p *picture) motionDiffers(mp *mbInfo, bp int, mq *mbInfo, bq int) bool {
-	rp0, rp1 := p.refKey(mp, bp, 0), p.refKey(mp, bp, 1)
-	rq0, rq1 := p.refKey(mq, bq, 0), p.refKey(mq, bq, 1)
+func (p *picture) motionDiffers(np, bp, nq, bq int) bool {
+	mp, mq := &p.mbs[np], &p.mbs[nq]
+	rp0, rp1 := p.refKey(np, bp, 0), p.refKey(np, bp, 1)
+	rq0, rq1 := p.refKey(nq, bq, 0), p.refKey(nq, bq, 1)
 	mp0, mp1, mq0, mq1 := mp.mv[0][bp], mp.mv[1][bp], mq.mv[0][bq], mq.mv[1][bq]
+	// Field vectors count vertically in quarters of field rows, two frame
+	// rows apart: 4 quarter frame samples are 2 of them.
+	limY := int32(4)
+	if p.field || mq.field {
+		limY = 2
+	}
 	far := func(a, b refpicMV) bool {
-		return abs32(int32(a.X)-int32(b.X)) >= 4 || abs32(int32(a.Y)-int32(b.Y)) >= 4
+		return abs32(int32(a.X)-int32(b.X)) >= 4 || abs32(int32(a.Y)-int32(b.Y)) >= limY
 	}
 	switch {
 	case rp0 != rp1 && rp0 == rq0 && rp1 == rq1:
@@ -260,18 +326,28 @@ func (p *picture) motionDiffers(mp *mbInfo, bp int, mq *mbInfo, bq int) bool {
 	return (far(mp0, mq0) || far(mp1, mq1)) && (far(mp0, mq1) || far(mp1, mq0))
 }
 
-// refKey identifies the picture 4x4 block b4 of m predicts from in list x,
-// -1 for none.
-func (p *picture) refKey(m *mbInfo, b4, x int) int64 {
+// refKey identifies the picture 4x4 block b4 of macroblock n predicts from
+// in list x, -1 for none: a field for a field macroblock of an MBAFF frame,
+// whose indices refer to fields (8.4.2.1).
+func (p *picture) refKey(n, b4, x int) int64 {
+	m := &p.mbs[n]
 	r := int(m.refIdx[x][b4>>3<<1|b4&3>>1])
 	if r < 0 {
 		return -1
 	}
 	lists := p.slices[m.slice-1].lists[x]
-	if r >= len(lists) || lists[r].pic == nil {
+	field := p.mbaff && m.field
+	i := r
+	if field {
+		i = r >> 1
+	}
+	if i >= len(lists) || lists[i].pic == nil {
 		return -2
 	}
-	return lists[r].serial<<2 | int64(lists[r].parity)
+	if field {
+		return lists[i].serial<<2 | int64(1+(n&1^r&1))
+	}
+	return lists[i].serial<<2 | int64(lists[i].parity)
 }
 
 // deblockTop filters the top macroblock edge.
@@ -337,16 +413,21 @@ func (p *picture) deblockTop(addr int, m *mbInfo, sp *sliceParams) {
 		py, pcb, pcr := p.mbQP(ps.n, sp)
 		for k := 0; k < 4; k++ {
 			b := bS
-			if !m.isIntra() && !p.mbs[ps.n].isIntra() {
+			if !p.strong(addr) && !p.strong(ps.n) {
 				b = p.interStrength(ps.n, b4Of(4*k, 15), addr, b4Of(4*k, 0))
 			}
 			if b == 0 {
 				continue
 			}
-			filterEdge(p.y, off+ps.parity*lineY+4*k, ps.step*lineY, 1, 4, b, (py+qy+1)>>1, sp, false)
+			p.filterEdge(p.y, off+ps.parity*lineY+4*k, ps.step*lineY, 1, 4, b, (py+qy+1)>>1, sp, 0)
+			if p.comps == 3 {
+				at := off + ps.parity*lineY + 4*k
+				p.filterEdge(p.cb, at, ps.step*lineY, 1, 4, b, (pcb+qcb+1)>>1, sp, 1)
+				p.filterEdge(p.cr, at, ps.step*lineY, 1, 4, b, (pcr+qcr+1)>>1, sp, 2)
+			}
 			if p.chroma {
-				filterEdge(p.cb, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcb+qcb+1)>>1, sp, true)
-				filterEdge(p.cr, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcr+qcr+1)>>1, sp, true)
+				p.filterEdge(p.cb, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcb+qcb+1)>>1, sp, 1)
+				p.filterEdge(p.cr, coff+ps.parity*lineC+2*k, ps.step*lineC, 1, 2, b, (pcr+qcr+1)>>1, sp, 2)
 			}
 		}
 	}

@@ -2,12 +2,42 @@
 # the inter coding tools the fuzz targets start from: P and B slices,
 # every partition size, several reference frames, weighted prediction
 # (explicit in P, implicit in B), temporal and spatial direct, CAVLC and
-# CABAC. Written by ffmpeg 9.0.1 and pinned by SHA-256. They are generated
-# test patterns, free of any license.
+# CABAC, in progressive and MBAFF frames, at 10 bits (High 10), in 4:2:2
+# (High 4:2:2) and 4:4:4, and lossless (High 4:4:4 Predictive). Written
+# by ffmpeg 9.0.1 and pinned by SHA-256. They are generated test patterns,
+# free of any license.
 #
 #   S="-f lavfi -i testsrc2=size=48x32:rate=25:duration=0.32"
 #   F="ffmpeg -v error -y -bitexact"
 #   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:b-pyramid=none:ref=3:weightp=2:direct=temporal:partitions=all:8x8dct=0:cabac=0:no-scenecut=1 -f h264 inter-cavlc.264
 #   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=3:b-pyramid=normal:ref=3:weightb=1:direct=spatial:partitions=all:no-scenecut=1 -f h264 inter-cabac.264
+#   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:interlaced=1:direct=temporal:weightp=2:no-scenecut=1 -f h264 inter-mbaff.264
+#   $F $S -c:v libx264 -preset medium -x264-params keyint=8:bframes=2:ref=3:interlaced=1:bff=1:direct=spatial:cabac=0:no-scenecut=1 -f h264 inter-mbaff-cavlc.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv420p10le -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:weightp=2:direct=temporal:partitions=all:qp=8:no-scenecut=1 -f h264 inter-high10.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv422p10le -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:interlaced=1:weightp=2:direct=spatial:partitions=all:qp=8:no-scenecut=1 -f h264 inter-high422.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv422p -x264-params keyint=8:bframes=2:ref=3:weightp=2:direct=temporal:partitions=all:8x8dct=0:cabac=0:no-scenecut=1 -f h264 inter-high422-cavlc.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv444p10le -x264-params keyint=8:bframes=2:b-pyramid=normal:ref=3:interlaced=1:weightp=2:direct=temporal:partitions=all:qp=8:no-scenecut=1 -f h264 inter-high444.264
+#   $F $S -c:v libx264 -preset medium -pix_fmt yuv444p -x264-params keyint=8:bframes=2:ref=2:qp=0:cabac=0:no-scenecut=1 -f h264 inter-lossless.264
+#
+# inter-separate.264 codes 4:4:4 as separate color planes, MBAFF, with P
+# and B slices: twelve 64x64 frames of testsrc2, each of its Y, Cb and Cr
+# planes coded by libx264 as a monochrome stream of the same structure,
+#
+#   $F -f lavfi -i testsrc2=size=64x64:rate=25 -frames:v 12 -vf format=yuv444p,extractplanes=C -pix_fmt gray -c:v libx264 -x264-params bframes=2:b-pyramid=none:b-adapt=0:scenecut=0:keyint=12:min-keyint=12:ref=3:cabac=0:qp=18:8x8dct=1:weightp=2:direct=temporal:interlaced=1:tff=1 -bsf:v filter_units=remove_types=6 C.264
+#
+# for C in y, u and v, then merged: the first's SPS made profile_idc 244,
+# chroma_format_idc 3 and its separate color plane flag 1, and each slice
+# given the color plane id 0, 1 or 2 after its pic_parameter_set_id (CAVLC
+# slices shift by the two bits), the slices of each picture's planes in
+# turn. Its decoding is pinned by ffmpeg's decoding of the three
+# monochrome streams.
 66fc6ed8a14ec62c8e43948be44e5c8c4e04d02fb2bdeba99f2bd4d959a5e0d0  inter-cabac.264
 2e17cfee6226518a6eff058addfa8937e204cc2eb67bca6dc413d62d736c63e7  inter-cavlc.264
+60a832546b1d59c3edbcb4d2fce27f5d21f9f7957dd68823903ef60153191b53  inter-high10.264
+60c2229fdbe155cf5b11dd0703082dcc94198ac75e4604c283986372ead0e681  inter-high422-cavlc.264
+d6f5d2725db43983bbef142294fb0682bbb669b6160912bf73191745515944cb  inter-high422.264
+1df861a8a82db14fe05bfd671aea02f865f7fe28298cf15144d08faa22869e18  inter-high444.264
+b6d1629ffbda04f163365a431c60af18742f81a9b119317648af053fb5b168a3  inter-lossless.264
+f7c8891ac256f707e7bdf4267ffe6c2e5631983f25888495e28a6095f79f16f7  inter-separate.264
+d937572d8320a2b96ae29ffaa0125dcb3e0b122254d0228e788ac3f9eb5267f4  inter-mbaff-cavlc.264
+05d65100b1d9ec108009587678c3d702008537567107919e7096d4eb2b9c7bc0  inter-mbaff.264

@@ -1,22 +1,25 @@
 package h264
 
 // This file holds only the pinned list, so that its hash keys the CI cache
-// of the zips: a change to the tests does not fetch 2.4 GB again.
+// of the zips: a change to the tests does not fetch 3.8 GB again.
 
 // conformanceVar names a directory holding the H.264.1 (ISO/IEC 14496-4)
-// conformance bitstreams the JVT publishes, each zip under the path below.
-// They are too large to commit (2.4 GB in all, most of it decoder traces),
-// so each zip is pinned by its SHA-256. The JVT has them at
+// conformance bitstreams the JVT publishes, each file under the path below.
+// They are too large to commit (3.8 GB in all, much of it decoder traces),
+// so each file is pinned by its SHA-256. The JVT has them at
 //
 //	https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/<path>
 //
 // and scripts/tools/fetch-h264-conformance.sh fetches them.
 const conformanceVar = "GODICOM_H264_CONFORMANCE"
 
-// conformanceStreams are all 170 Baseline, Main, Extended and High
-// profile 8-bit 4:2:0 bitstreams of H.264.1 (135 in AVCv1, 35 in FRExt),
-// slice groups and SP slices included: the zip, the bitstream and the
-// reference decoder's output in it, and the SHA-256 of the zip.
+// conformanceStreams are the bitstreams of H.264.1 this package decodes:
+// all Baseline, Main, Extended and High profile 8-bit 4:2:0 ones (135 in
+// AVCv1, 42 in FRExt), slice groups and SP slices included, then the High
+// 4:2:2 ones of FRExt and the professional profiles' (High 10 Intra, High
+// 4:2:2 Intra, High 4:4:4 and CAVLC 4:4:4 Intra). Each is the zip, the
+// bitstream and the reference decoder's output in it, and the SHA-256 of
+// the zip; a plain .bits file is the bitstream itself, with no stream name.
 var conformanceStreams = []struct {
 	path, stream, yuv, sha256 string
 }{
@@ -190,4 +193,90 @@ var conformanceStreams = []struct {
 	{"AVCv1/SVA_FM1_E.zip", "SVA_FM1_E.264", "SVA_FM1_E_rec.yuv", "9db49088a67d960d1363605c40a603d38c87361f3b83e730e6541c5a1db4c10f"},
 	{"AVCv1/SVA_NL1_B.zip", "SVA_NL1_B.264", "SVA_NL1_B_rec.yuv", "571504481df461f11c4f028df8754d06d1f5dc24171c571b9b4808b0cb595dbf"},
 	{"AVCv1/SVA_NL2_E.zip", "SVA_NL2_E.264", "SVA_NL2_E_rec.yuv", "f21e06d253b205aa65e796158daecfbcfc4ea2b5c41af1412f6bdd54a0a59977"},
+	// The Broadcom High profile streams of FRExt beside the freh*_b ones.
+	{"FRExt/brcm_freh3.zip", "freh3.264", "Freh3_dec.yuv", "6d90c062d80e872495ee1bc50ab3dd32f7e91555a7b322ce45c3ea7c71a01ef6"},
+	{"FRExt/brcm_freh4.zip", "freh4.264", "Freh4_dec.yuv", "d5ea4b1e0d9b577e139b30de767418a84373c5d6533035e591be2f7cd6decddb"},
+	{"FRExt/brcm_freh5.zip", "freh5.264", "Freh5_dec.yuv", "c80e426d0fc3bf7626acba0e04a3d8cea2f7af953f5c11ca8e8da254b25da3b1"},
+	{"FRExt/brcm_freh8.zip", "freh8.264", "Freh8_dec.yuv", "00635d0975659751befcccee1f23baa3952639eeeebf5ba3521cba751502fc5b"},
+	{"FRExt/brcm_freh9.zip", "freh9.264", "Freh9_dec.yuv", "2a7d460a697accc862fd519ed375d1bede1cf74b521e18316313f1a417463d4a"},
+	{"FRExt/brcm_freh10.zip", "freh10.264", "Freh10_dec.yuv", "72126b95cade92e1e8b0589ce4bc8044846920a5a650cc6269c92b5c59c8af94"},
+	{"FRExt/brcm_freh11.zip", "freh11.264", "Freh11_dec.yuv", "4a06c9c663fcff104d416c0dd740cdc24fe8c7adbbb63ec8e23dbe192b631b8d"},
+	// High 4:2:2 (FRExt), 8 and 10 bits, intra and inter, frames and fields;
+	// the zips without a reference output are pinned as below.
+	{"FRExt/FREXT1_TANDBERG_A.zip", "FREXT1_TANDBERG_A.264", "FREXT1_TANDBERG_A.yuv", "b90fa06d0b498dcda5a16ac81857270543e5d0614c62387e649a559eda775bc5"},
+	{"FRExt/FREXT2_TANDBERG_A.zip", "FREXT2_TANDBERG_A.264", "FREXT2_TANDBERG_A.yuv", "fc87fbab0b9a242d2b25528d687300fd313d511b1d50667695c3a610b61001da"},
+	{"FRExt/FREXT3_TANDBERG_A.zip", "FREXT3_TANDBERG_A.264", "FREXT3_TANDBERG_A.yuv", "0c90c5a21bf70af92f128586f9d18f4633e25f0a01b9aa2617d4f1267a8743b1"},
+	{"FRExt/Hi422FR10_SONY_A.zip", "Hi422FR10_SONY_B.264", "Hi422FR10_SONY_B.yuv", "c5778e6b48561dcaad279f3a8e6b9a682847fbfad400c8156911c8035ada2b4f"},
+	{"FRExt/Hi422FR11_SONY_A.zip", "Hi422FR11_SONY_B.264", "Hi422FR11_SONY_B.yuv", "5a3afdaf48161a8103baef615a5c9aec74bebe8ed484d1a130c0bf9abeb4a2df"},
+	{"FRExt/Hi422FR12_SONY_A.zip", "Hi422FR12_SONY_B.264", "Hi422FR12_SONY_B.yuv", "b761bc972057bbff5b2f51d0bf28f117aea7007ba77cafffc3d96b9f4be39da3"},
+	{"FRExt/Hi422FR13_SONY_A.zip", "Hi422FR13_SONY_B.264", "Hi422FR13_SONY_B.yuv", "84930d5376caed4f1e518fafff559aed25e2f1950a42818e0fd3b8e03e56a85a"},
+	{"FRExt/Hi422FR14_SONY_A.zip", "Hi422FR14_SONY_B.264", "Hi422FR14_SONY_B.yuv", "6dd967910fff318588e16b551337f252b059a4c4e144bd6352c8ea04a9aef5e0"},
+	{"FRExt/Hi422FR15_SONY_A.zip", "Hi422FR15_SONY_B.264", "Hi422FR15_SONY_B.yuv", "4b1eb69f2623789440eff01f1fbd6c5218985d70ff1e6c682df161debd17fcd2"},
+	{"FRExt/Hi422FR1_SONY_A.zip", "Hi422FR1_SONY_A.jsv", "md5:e9828a1e3fdc1e3c1760e736ced80211", "00160408cfcb21e3636d47d1f17833cf1ebe7a4b8dc2c8fadef897f509fc1d81"},
+	{"FRExt/Hi422FR2_SONY_A.zip", "Hi422FR2_SONY_A.jsv", "md5:8da5d0e6233dfe33b251d32b68a775de", "8425a371fd15fad5c7b49db82100cd174886b3d524285b478bd3b988293e85b9"},
+	{"FRExt/Hi422FR3_SONY_A.zip", "Hi422FR3_SONY_A/Hi422FR3_SONY_A.jsv", "md5:58516c013ae18d56abac50e80b9c7d39", "797c2e759d9a0dc5bc10c03f942d7b7b481170d03ff0feeaab21d1f1a5a26c3c"},
+	{"FRExt/Hi422FR4_SONY_A.zip", "Hi422FR4_SONY_A.jsv", "md5:7faa9c7c38da168dff60eaf9528c9544", "9924d9f90332ce83602047526e3283ac22a7dcfa39c33d46ba9d40267967f91a"},
+	{"FRExt/Hi422FR6_SONY_A.zip", "Hi422FR6_SONY_A.jsv", "md5:9681ee446d3f9247553ad2b7ed34f562", "a2497e863383544c702404dff7bb208ecab6619f5281d25a09986f6043a7c9e3"},
+	{"FRExt/Hi422FR7_SONY_A.zip", "Hi422FR7_SONY_A.jsv", "md5:6c044824f67d9b06b26fa1e2bb9c7946", "2020b3843df72faebfe9d08e6fd058cb16d88ef4e8a092ca992094d92f806ac0"},
+	{"FRExt/Hi422FR8_SONY_A.zip", "Hi422FR8_SONY_A/Hi422FR8_SONY_A.jsv", "md5:facb28dec0ad67a1786a8e5d6735c77f", "679f4fb8d70274621b12c103818d88bbf5bcdd6d1d52b94e5990642bc34c9d0f"},
+	{"FRExt/Hi422FR9_SONY_A.zip", "Hi422FR9_SONY_A.jsv", "md5:80039bfe8c1d434d27743a3538bfb209", "25affc58032d9e011db6f5e8996ead1b73e83a4cef3ca01b710f0ee3eb974968"},
+	{"FRExt/Hi422FREXT16_SONY_A.zip", "Hi422FREXT16_SONY_A.264", "md5:7c05357a73524cff43a503b24738b1b7", "f736272b9e004aae95e55204979b1128959dd8e604d6d1817bff7950f942efcf"},
+	{"FRExt/Hi422FREXT17_SONY_A.zip", "Hi422FREXT17_SONY_A.264", "md5:f8db7da8040bb4d70a9443383215a9b8", "d35bc82a321dbc66d1d80c540f6ad12b5b1f7d5334f92e9c240d050fa555fd2b"},
+	{"FRExt/Hi422FREXT18_SONY_A.zip", "Hi422FREXT18_SONY_A.264", "md5:2d6d8e2651b15c2daa217aefc11bc3ea", "9c8c604384afea8ffc3a1b73c852a6f9558c3854ddb72bf8cbdf469aeb5a9368"},
+	{"FRExt/Hi422FREXT19_SONY_A.zip", "Hi422FREXT19_SONY_A.264", "md5:dd3bff803ddd05120e08b1034f390fcc", "92b16c31c1180a83ee9767991823ae156db0799729c25b58460729b8038ad3e2"},
+	// High 10 Intra (Professional_profiles). These zips carry no reference
+	// output: md5: pins the MD5 of the whole output, 10 frames, as
+	// `ffmpeg -i stream -f md5 -` gives it.
+	{"Professional_profiles/PPH10I1_Panasonic_A.zip", "PPH10I1_Panasonic_A.264", "md5:074c5b47578cb72bef0db3930f00303f", "5bc720fd8e152fa9c1e10645b3bfddb0e32c74dad68bb6145922353a60f1beb0"},
+	{"Professional_profiles/PPH10I2_Panasonic_A.zip", "PPH10I2_Panasonic_A.264", "md5:8e82308fe0f3b9a8fdacf8af038ca135", "d1d18c66fdcadad1024abdaa8a5d3d64ab24b4208bb69d5abd7b990dfbf24281"},
+	{"Professional_profiles/PPH10I3_Panasonic_A.zip", "PPH10I3_Panasonic_A.264", "md5:9fc6af89080ffbf9a5cd181696dbbdd2", "b36213833d6ac6d79490c5952c3e19af006e10ab34485819425997b75382dd06"},
+	{"Professional_profiles/PPH10I4_Panasonic_A.zip", "PPH10I4_Panasonic_A.264", "md5:764b5f9cea0ab2e59a609aa03c216151", "fd4dcdc6b61d5781c4271302c43976c81980a5311e10bd5e3344bcdc226717ee"},
+	{"Professional_profiles/PPH10I5_Panasonic_A.zip", "PPH10I5_Panasonic_A.264", "md5:77a1bddad3a0c09b610e561911526343", "4115e3c9838c02d71f5ad86bea7b55ef7b24dc615babbcc1e6652566364f566e"},
+	{"Professional_profiles/PPH10I6_Panasonic_A.zip", "PPH10I6_Panasonic_A.264", "md5:babf354387538aa0faa16990f9dffad9", "cfc57cfd5791fb122520bcb179a315c7a3b7e34f241bcb2f7d5cc9c5d83fe8a4"},
+	{"Professional_profiles/PPH10I7_Panasonic_A.zip", "PPH10I7_Panasonic_A.264", "md5:08cf73bd866963965f5a1dd79ef6d058", "81e441e22bc74d5ce7f0ab5ed256c7cf92eebd1a7cf37e2aa66107a4861b0525"},
+	// High 4:2:2 Intra (Professional_profiles), pinned the same way.
+	{"Professional_profiles/PPH422I1_Panasonic_A.zip", "PPH422I1_Panasonic_A.264", "md5:1ac8535dd650c138d590951f7914b27d", "ec62a70d172a7920ef67a61dde2a8b1234fca4b2e85391ad0ec01b7d97677e20"},
+	{"Professional_profiles/PPH422I2_Panasonic_A.zip", "PPH422I2_Panasonic_A.264", "md5:fd1d90779487e37e117e6b1470de0883", "f36e345e8b644d95bcde2d40731772422a5a3db8ce92ff994f521f1e9d27f6c1"},
+	{"Professional_profiles/PPH422I3_Panasonic_A.zip", "PPH422I3_Panasonic_A.264", "md5:19006fed447cd2017e028beb91ebf0e2", "d4fdd9ede3fa6a3208d6e59e786304ecbff841733e3fdfc79c36f1f8b86f03a9"},
+	{"Professional_profiles/PPH422I4_Panasonic_A.zip", "PPH422I4_Panasonic_A.264", "md5:0f92db24eb5b64495712532257da55c1", "9b4df875b2226ab6f1a656d12c08a038c0bc697e918bd0d6fcd2d5fcd60864c3"},
+	{"Professional_profiles/PPH422I5_Panasonic_A.zip", "PPH422I5_Panasonic_A.264", "md5:70d580af451d845300a5c476ca8c871d", "6efb59390f39975ec0dd2bfb3e960877b0b47e99710ffb39e784c16a28fbbb1b"},
+	{"Professional_profiles/PPH422I6_Panasonic_A.zip", "PPH422I6_Panasonic_A.264", "md5:b0e2f06678bb37c7c0c048b9d2f62c1f", "19125722b206fa5aff5fb811afbc9a014f022d5042a664c3f326dc8c092607c1"},
+	{"Professional_profiles/PPH422I7_Panasonic_A.zip", "PPH422I7_Panasonic_A.264", "md5:9aafc5493e7e0d32bf118bc4a6174c2e", "3be45870141c084d802260ba7d98a59ebb5468624d2e3212b74de2c0d9ed972a"},
+	// High 4:4:4 and CAVLC 4:4:4 Intra with separate color planes,
+	// pinned by the MD5 of ffmpeg's decoding of each plane rewritten as a
+	// monochrome stream (the color plane id dropped, the plane's scaling
+	// lists made luma's): each plane is decoded as a monochrome picture
+	// is (7.4.2.1.1, 7.4.3), and ffmpeg does not decode separate planes.
+	{"Professional_profiles/PPCV444I4_Mitsubishi_A.zip", "PPCV444I4_Mitsubishi_A.264", "md5:6ddc08441ca450ae94c661e4978b777d", "efb23464b231f0b875a9b04f06ac6622a1a162d7d4bd08690fb3b05073d49f26"},
+	{"Professional_profiles/PPCV444I5_Mitsubishi_A.zip", "PPCV444I5_Mitsubishi_A.264", "md5:679ca1edd2902c500fc137d7fdca3954", "5c47f46f6d69c306a1a11909f10e4e9a4bf0398aee4bc217337196fb37e45e57"},
+	{"Professional_profiles/PPCV444I6_Mitsubishi_A.zip", "PPCV444I6_Mitsubishi_A.264", "md5:6ddc08441ca450ae94c661e4978b777d", "891b5835a73c6f5befe4f7c2a78ee757658c478d39237cee0da65dace505409a"},
+	{"Professional_profiles/PPH444I4_Mitsubishi_A.zip", "PPH444I4_Mitsubishi_A.264", "md5:65f523ebe1fd966b1f86d2b3e415d7d5", "2d80e731478e99b53d7d4cf45894c66017cbddc99a7f8b0126768f474b9019a2"},
+	{"Professional_profiles/PPH444I5_Mitsubishi_A.zip", "PPH444I5_Mitsubishi_A.264", "md5:7362fc0ab046c7f0434f1cc4f26dbeed", "c55c784af7014b45c6b6ad96c7542dd3b143c27c375dc1ff342e0d505d20b436"},
+	{"Professional_profiles/PPH444I6_Mitsubishi_A.zip", "PPH444I6_Mitsubishi_A.264", "md5:65f523ebe1fd966b1f86d2b3e415d7d5", "fb3454b6a33ba918383765ac12d0cfe91325bb2780ed4fa7c7d0e7cb6bfd6661"},
+	{"Professional_profiles/PPH444P6_Mitsubishi_A.zip", "PPH444P6_Mitsubishi_A.264", "md5:80a3e16e08a662e5b784aa1380c048e1", "9bf0e858a95025db7f6ee3062b732ad405855860ff50d5ee7accaebda0245d14"},
+	{"Professional_profiles/PPH444P7_Mitsubishi_A.zip", "PPH444P7_Mitsubishi_A.264", "md5:2de6c4b551178c74aca5375f95bb15f8", "a1b66b70ebbfdd5937486836439fb91d94b952364c9b373d3a072f8442db18fa"},
+	{"Professional_profiles/PPH444P8_Mitsubishi_A.zip", "PPH444P8_Mitsubishi_A.264", "md5:42c6e811b6386158811a8a10fbf72e46", "6ff783ccd0edbbf22ea88820c77b31d66fd36b7c60c42ddf9728d6bda418e86b"},
+	{"Professional_profiles/PPH444P9_Mitsubishi_A.zip", "PPH444P9_Mitsubishi_A.264", "md5:3a77d0018ccb8784e298269a0c2e9aa7", "54044fa3d999f12cc1535fd0edc671f7edb251942785ad09638781b40430a1b1"},
+	// REGRESSION PINS, NO INDEPENDENT ORACLE: separate color planes with
+	// slice groups (FMO), which ffmpeg does not decode, so the monochrome
+	// rewrite has no decoder either. Each is pinned by the MD5 of this
+	// package's own output (regressionPin), to guard against change; it is
+	// not conformance. Replace it with an independent oracle when one is
+	// allowed.
+	{"Professional_profiles/PPCV444I7_SejongUniv_A.zip", "PPCV444I-7.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "f80dfb9191f13c903d1b4b12d0ada1a3b0dd840d730bd7dfd8e9977446587586"},
+	{"Professional_profiles/PPH444I7_SejongUniv_A.zip", "PPH444I-7.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "681c4c144f7018e60e9649841747a7bee4e1510180e5aedd5cc9e03adcb9bf43"},
+	{"Professional_profiles/PPH444P10_SejongUniv_A.zip", "PPH444P-10.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "ad7b0f3c1130267ea28fc4dfdd70c7f4e38b33476ce1d0672f1a301ced9c1d4f"},
+	// High 4:4:4 and CAVLC 4:4:4 Intra (Professional_profiles), plain
+	// bitstreams rather than zips, pinned the same way.
+	{"Professional_profiles/PPCV444I1_2008.bits", "", "md5:b2584b2acc8bc55cd2b654cc729adb56", "e4ac11cf201734e403435fd03af1f499a6c1a5769a151f38f9e8b8518d390f68"},
+	{"Professional_profiles/PPCV444I2_2008.bits", "", "md5:670188dc235df69d020a08683ab75b88", "95a6bc8c82c958c4e0af79cfd7775a9194aab26270cfaddbd3dbb11a8645288f"},
+	{"Professional_profiles/PPCV444I3_2008.bits", "", "md5:9e306752a714e9f28e992d365d4730b6", "e45845ce2886ba5bd4961d3809cb22a1a308481f5688d949ed158a76e54ae705"},
+	{"Professional_profiles/PPH444I1_2008.bits", "", "md5:bad104ffdb68d1ffd21006baa6450e35", "25c73da54f8f66900b08607b5f437476ff06b21472f80f417f6381ff25a3df72"},
+	{"Professional_profiles/PPH444I2_2008.bits", "", "md5:6fe9604d058c1e95a68d4a2acd230d63", "1be5a6dc3629df641ac3ecdd2c4eb29612d5cf9155ae56c664f128e22f84980a"},
+	{"Professional_profiles/PPH444I3_2008.bits", "", "md5:2ee0208c827d20b403c6db2e759f246e", "08d597d744e57a4b7fbfad5f27b2a9b4e61b92815b77e27013cad6a08eb7d282"},
+	{"Professional_profiles/PPH444P1_2008.bits", "", "md5:9cc44adaff12b6f4c1f84a9f787a07f0", "3738831430d47468db55b852b9074372173ec62b1f4550b571d91d00b4dd09f7"},
+	{"Professional_profiles/PPH444P2_2008.bits", "", "md5:7df49b1cb96dfa4558e1361d20b42f1a", "52e88fe0c3b6017c8ffa3dd2357110fd6c835486deabadfbc4b4301e4131a35f"},
+	{"Professional_profiles/PPH444P3_2008.bits", "", "md5:24e65251e990f41053ef84b1ed75a2ee", "37cd73a73de777441a281774485adf229297732eb9ee3bb755a21e3d14f2902b"},
+	{"Professional_profiles/PPH444P4_2008.bits", "", "md5:11952728676a805d48d089985949808e", "3f356ccc3ce0e087026c2dae3dda8cc2a83e7595a2493922638539019b560259"},
+	{"Professional_profiles/PPH444P5_2008.bits", "", "md5:35f34016023908ec856a361bfb658295", "8dac60e7b49cfaa42a79a9e78e9959cf13006f0b91b03de1202c396b134f39c9"},
 }

@@ -13,8 +13,7 @@ import (
 
 // generatedStreams are libx264 settings that reach the coding tools one by
 // one. Every stream is made of intra frames (keyint 1) unless it says
-// otherwise, and every frame decoded is compared with ffmpeg's decoding;
-// every frame of a progressive stream must decode.
+// otherwise, and every frame must decode to what ffmpeg decodes.
 var generatedStreams = []struct {
 	name   string
 	params string // -x264-params
@@ -74,6 +73,97 @@ var generatedStreams = []struct {
 	{"intra refresh", "keyint=30:bframes=0:intra-refresh=1", nil},
 	{"wide motion", "keyint=30:bframes=2:me=umh:merange=64:subme=9", nil},
 	{"inter gray", "keyint=30:bframes=2", []string{"-pix_fmt", "gray"}},
+	{"mbaff b pyramid", "keyint=30:bframes=3:b-pyramid=normal:ref=4:interlaced=1", nil},
+	{"mbaff bff inter", "keyint=30:bframes=2:interlaced=1:bff=1", nil},
+	{"mbaff cavlc inter", "keyint=30:bframes=2:interlaced=1:cabac=0", nil},
+	{"mbaff spatial direct", "keyint=30:bframes=3:direct=spatial:interlaced=1", nil},
+	{"mbaff temporal direct", "keyint=30:bframes=3:direct=temporal:interlaced=1", nil},
+	{"mbaff temporal cavlc", "keyint=30:bframes=3:direct=temporal:interlaced=1:cabac=0", nil},
+	{"mbaff weighted p", "keyint=30:bframes=0:weightp=2:ref=3:interlaced=1", nil},
+	{"mbaff implicit b", "keyint=30:bframes=3:weightb=1:interlaced=1", nil},
+	{"mbaff inter slices", "keyint=30:bframes=2:slices=3:interlaced=1", nil},
+	{"mbaff constrained intra", "keyint=30:bframes=0:constrained-intra=1:interlaced=1", nil},
+	{"mbaff 4x4 inter", "keyint=30:bframes=2:partitions=all:8x8dct=0:interlaced=1", nil},
+	// High 10: x264's qp counts from -QpBdOffsetY, so qp=1 is a SliceQPY
+	// of -11 (qp=0 would be lossless).
+	{"high10", "keyint=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 cavlc 4x4", "keyint=1:cabac=0:8x8dct=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 1", "keyint=1:qp=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 1 cavlc", "keyint=1:qp=1:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 qp 63", "keyint=30:bframes=2:qp=63", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 chroma qp offset", "keyint=1:qp=4:chroma-qp-offset=-12", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 matrices", "keyint=1:cqm=jvt", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff", "keyint=1:interlaced=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 gray", "keyint=30:bframes=2", []string{"-pix_fmt", "gray10le"}},
+	{"high10 inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 inter cavlc", "keyint=30:bframes=3:b-pyramid=normal:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 inter low qp", "keyint=30:bframes=2:qp=2:aq-mode=2", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 weighted p", "keyint=30:bframes=0:weightp=2:ref=3", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 implicit b", "keyint=30:bframes=3:weightb=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 temporal direct", "keyint=30:bframes=3:direct=temporal", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff inter", "keyint=30:bframes=3:interlaced=1", []string{"-pix_fmt", "yuv420p10le"}},
+	{"high10 mbaff inter cavlc", "keyint=30:bframes=2:interlaced=1:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	// High 4:2:2, 8 and 10 bits.
+	{"422", "keyint=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 cavlc 4x4", "keyint=1:cabac=0:8x8dct=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 chroma qp offset", "keyint=1:chroma-qp-offset=-9", []string{"-pix_fmt", "yuv422p"}},
+	{"422 qp 51", "keyint=1:qp=51", []string{"-pix_fmt", "yuv422p"}},
+	{"422 qp 51 cavlc", "keyint=1:qp=51:cabac=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 matrices", "keyint=1:cqm=jvt", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff", "keyint=1:interlaced=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff cavlc", "keyint=1:interlaced=1:cabac=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv422p"}},
+	{"422 inter cavlc", "keyint=30:bframes=3:b-pyramid=normal:cabac=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 inter 4x4", "keyint=30:bframes=2:partitions=all:8x8dct=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 weighted p", "keyint=30:bframes=0:weightp=2:ref=3", []string{"-pix_fmt", "yuv422p"}},
+	{"422 implicit b", "keyint=30:bframes=3:weightb=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 temporal direct", "keyint=30:bframes=3:direct=temporal", []string{"-pix_fmt", "yuv422p"}},
+	{"422 wide motion", "keyint=30:bframes=2:me=umh:merange=64:subme=9", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff inter", "keyint=30:bframes=3:interlaced=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff inter cavlc", "keyint=30:bframes=2:interlaced=1:cabac=0", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff weighted p", "keyint=30:bframes=0:weightp=2:ref=3:interlaced=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 mbaff constrained intra", "keyint=30:bframes=0:constrained-intra=1:interlaced=1", []string{"-pix_fmt", "yuv422p"}},
+	{"422 10-bit", "keyint=1", []string{"-pix_fmt", "yuv422p10le"}},
+	{"422 10-bit qp 1 cavlc", "keyint=1:qp=1:cabac=0", []string{"-pix_fmt", "yuv422p10le"}},
+	{"422 10-bit inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv422p10le"}},
+	{"422 10-bit inter low qp", "keyint=30:bframes=2:qp=2", []string{"-pix_fmt", "yuv422p10le"}},
+	{"422 10-bit mbaff inter", "keyint=30:bframes=3:interlaced=1:weightb=1", []string{"-pix_fmt", "yuv422p10le"}},
+	{"422 10-bit weighted p cavlc", "keyint=30:bframes=0:weightp=2:cabac=0", []string{"-pix_fmt", "yuv422p10le"}},
+	// High 4:4:4 Predictive, 8 and 10 bits, YCbCr and RGB.
+	{"444", "keyint=1", []string{"-pix_fmt", "yuv444p"}},
+	{"444 cavlc 4x4", "keyint=1:cabac=0:8x8dct=0", []string{"-pix_fmt", "yuv444p"}},
+	{"444 cavlc 8x8", "keyint=1:cabac=0", []string{"-pix_fmt", "yuv444p"}},
+	{"444 chroma qp offset", "keyint=1:chroma-qp-offset=-9", []string{"-pix_fmt", "yuv444p"}},
+	{"444 qp 51", "keyint=1:qp=51", []string{"-pix_fmt", "yuv444p"}},
+	{"444 matrices", "keyint=1:cqm=jvt", []string{"-pix_fmt", "yuv444p"}},
+	{"444 mbaff", "keyint=1:interlaced=1", []string{"-pix_fmt", "yuv444p"}},
+	{"444 inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv444p"}},
+	{"444 inter cavlc", "keyint=30:bframes=2:cabac=0", []string{"-pix_fmt", "yuv444p"}},
+	{"444 inter 4x4", "keyint=30:bframes=2:partitions=all:8x8dct=0", []string{"-pix_fmt", "yuv444p"}},
+	{"444 weighted p", "keyint=30:bframes=0:weightp=2:ref=3", []string{"-pix_fmt", "yuv444p"}},
+	{"444 implicit b", "keyint=30:bframes=3:weightb=1", []string{"-pix_fmt", "yuv444p"}},
+	{"444 temporal direct", "keyint=30:bframes=3:direct=temporal", []string{"-pix_fmt", "yuv444p"}},
+	{"444 inter matrices", "keyint=30:bframes=2:cqm=jvt", []string{"-pix_fmt", "yuv444p"}},
+	{"444 mbaff inter", "keyint=30:bframes=3:interlaced=1", []string{"-pix_fmt", "yuv444p"}},
+	{"444 mbaff inter cavlc", "keyint=30:bframes=2:interlaced=1:cabac=0", []string{"-pix_fmt", "yuv444p"}},
+	{"444 mbaff constrained intra", "keyint=30:bframes=0:constrained-intra=1:interlaced=1", []string{"-pix_fmt", "yuv444p"}},
+	{"444 rgb", "keyint=30:bframes=2", []string{"-pix_fmt", "gbrp"}},
+	{"444 10-bit", "keyint=1", []string{"-pix_fmt", "yuv444p10le"}},
+	{"444 10-bit qp 1 cavlc", "keyint=1:qp=1:cabac=0", []string{"-pix_fmt", "yuv444p10le"}},
+	{"444 10-bit inter", "keyint=30:bframes=3:b-pyramid=normal:ref=4", []string{"-pix_fmt", "yuv444p10le"}},
+	{"444 10-bit mbaff inter", "keyint=30:bframes=2:interlaced=1:weightp=2", []string{"-pix_fmt", "yuv444p10le"}},
+	// Lossless: x264's qp 0 is qpprime_y_zero_transform_bypass_flag with
+	// QP'Y 0, in High 4:4:4 Predictive whatever the chroma format.
+	{"lossless 444", "keyint=1:qp=0", []string{"-pix_fmt", "yuv444p"}},
+	{"lossless 444 cavlc", "keyint=1:qp=0:cabac=0", []string{"-pix_fmt", "yuv444p"}},
+	{"lossless 444 inter", "keyint=30:bframes=2:qp=0", []string{"-pix_fmt", "yuv444p"}},
+	{"lossless 444 mbaff", "keyint=30:bframes=2:qp=0:interlaced=1", []string{"-pix_fmt", "yuv444p"}},
+	{"lossless 444 10-bit", "keyint=30:bframes=2:qp=0", []string{"-pix_fmt", "yuv444p10le"}},
+	{"lossless 420", "keyint=30:bframes=2:qp=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"lossless 420 cavlc", "keyint=1:qp=0:cabac=0", []string{"-pix_fmt", "yuv420p10le"}},
+	{"lossless 422", "keyint=30:bframes=2:qp=0", []string{"-pix_fmt", "yuv422p10le"}},
+	{"lossless 422 mbaff", "keyint=1:qp=0:interlaced=1", []string{"-pix_fmt", "yuv422p10le"}},
+	{"lossless gray", "keyint=30:bframes=2:qp=0", []string{"-pix_fmt", "gray"}},
 }
 
 // generatedSizes are the frame sizes the streams are made at: one
@@ -81,15 +171,17 @@ var generatedStreams = []struct {
 // a whole number of macroblocks high.
 var generatedSizes = []string{"16x16", "98x76", "352x288", "1920x1080"}
 
-// TestGeneratedStreams: every intra frame of every generated stream
-// decodes to what ffmpeg decodes, sample for sample.
+// TestGeneratedStreams: every frame of every generated stream decodes to
+// what ffmpeg decodes, sample for sample.
 func TestGeneratedStreams(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
 	dir := t.TempDir()
 	streams, frames := 0, 0
 	for _, size := range generatedSizes {
 		for _, c := range generatedStreams {
-			if testing.Short() && size == "1920x1080" {
+			// 1080p streams take minutes under the race detector, which
+			// they add nothing to: the run without it decodes them.
+			if (testing.Short() || raceEnabled) && size == "1920x1080" {
 				continue
 			}
 			t.Run(size+"/"+c.name, func(t *testing.T) {
@@ -120,7 +212,7 @@ func TestGeneratedStreams(t *testing.T) {
 				if compared == 0 {
 					t.Fatal("no frame decoded")
 				}
-				if !strings.Contains(c.params, "interlaced") && compared != len(got) {
+				if compared != len(got) {
 					t.Errorf("%d of %d frames decoded", compared, len(got))
 				}
 				if !t.Failed() {

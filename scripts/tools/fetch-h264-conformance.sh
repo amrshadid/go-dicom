@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Fetches the H.264.1 (ISO/IEC 14496-4) conformance bitstreams the JVT
-# publishes for the Baseline, Main, Extended and High profiles, 8-bit 4:2:0,
+# publishes that internal/h264 decodes: the Baseline, Main, Extended and
+# High profiles, and the High 10, High 4:2:2 and professional profiles,
 # where internal/h264's conformance test looks
-# (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, the
-# reference decoder's output and its trace: 2.4 GB in all, too large to
-# commit. The test reads the zips as they are.
+# (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, most
+# with the reference decoder's output and its trace, or a plain .bits
+# bitstream: 3.8 GB in all, too large to commit. The test reads the files
+# as they are.
 #
 # The list is not kept twice: it is read from conformanceStreams in
-# internal/h264/conformance_streams_test.go, which pins each zip by its
-# SHA-256, and every zip fetched is checked against it.
+# internal/h264/conformance_streams_test.go, which pins each file by its
+# SHA-256, and every file fetched is checked against it.
 #
 # Usage: scripts/tools/fetch-h264-conformance.sh [dir]
 #   dir defaults to ./.tools/h264-conformance.
@@ -30,7 +32,7 @@ else
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
 
-lines=$(sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "[^"]*", "[^"]*", "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$manifest")
+lines=$(sed -n 's/^[[:space:]]*{"\([^"]*\.[a-z]*\)", "[^"]*", "[^"]*", "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$manifest")
 if [ -z "$lines" ]; then
   echo "no stream found in $manifest" >&2
   exit 1
@@ -56,4 +58,4 @@ while read -r path want; do
 done <<EOF
 $lines
 EOF
-echo "$n zips in $dir"
+echo "$n streams in $dir"
