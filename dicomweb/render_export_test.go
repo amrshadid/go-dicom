@@ -75,6 +75,9 @@ func TestParseRenderAccessors(t *testing.T) {
 	if w := render.Warnings(); len(w) != 0 || render.Annotation() != dataset.AnnotatePatient {
 		t.Errorf("annotation %v, warnings %q", render.Annotation(), w)
 	}
+	if render.SetAnnotation(render.Annotation() &^ dataset.AnnotatePatient); render.Annotation() != 0 {
+		t.Errorf("annotation %v after SetAnnotation without patient, want none", render.Annotation())
+	}
 	render.WarnNoProfile(nil)
 	render.WarnNoProfile(nil)
 	if w := render.Warnings(); len(w) != 1 || !strings.Contains(w[0], "no ICC Profile") {

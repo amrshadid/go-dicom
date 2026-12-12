@@ -809,6 +809,11 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	for _, keyword := range q.Annotation {
 		annotate |= annotateKeywords[keyword]
 	}
+	var refused []string
+	for _, keyword := range refusedKeywords(annotate, s.refusedAnnotation) {
+		refused = append(refused, annotationRefused(keyword))
+	}
+	annotate &^= s.refusedAnnotation
 	var drawnWith *dataset.RenderOptions
 	if q.PresentationUID == "" {
 		drawnWith = &dataset.RenderOptions{Window: window}
@@ -839,7 +844,7 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	default:
 		err = jpeg.Encode(&out, pictures[0], &jpeg.Options{Quality: quality})
 	}
-	return out.Bytes(), warnings, err
+	return out.Bytes(), append(refused, warnings...), err
 }
 
 // viewRegion cuts a picture to the request's region, which is fractions of

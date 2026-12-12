@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`dicomweb.WithRenderedAnnotation` and `Render.SetAnnotation`.** Which
+  text the annotation parameter of rendered pictures, thumbnails and
+  WADO-URI pictures may burn in: patient, technique, both (the default) or
+  none. A keyword held back is named in a `Warning: 299` and the picture is
+  sent without it. With `WithRenderedOverlays(false)` this keeps patient
+  identity out of the pixels a server sends.
 - **`PixelDataInfo.FreeBit` and `Dataset.HasOverlayData`.** Whether a bit
   of a sample is outside the stored bits that High Bit and Bits Stored
   place (PS3.5 8.1.2), and so may hold an embedded overlay; and whether an

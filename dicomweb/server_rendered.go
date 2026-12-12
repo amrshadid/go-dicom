@@ -101,6 +101,38 @@ type Render struct {
 // in: patient, technique, both, or 0 for none.
 func (t *Render) Annotation() dataset.Annotation { return t.annotate }
 
+// SetAnnotation sets the text the pictures Picture makes burn in, which
+// ParseRender takes from the annotation parameter: to leave out what a
+// client may not see, give what it asked for (Annotation) less that.
+func (t *Render) SetAnnotation(which dataset.Annotation) { t.annotate = which }
+
+// withoutAnnotation takes refused out of the annotation t asks for, with a
+// Warning naming each keyword left out.
+func (t *Render) withoutAnnotation(refused dataset.Annotation) {
+	for _, keyword := range refusedKeywords(t.annotate, refused) {
+		t.warn(annotationRefused(keyword))
+	}
+	t.annotate &^= refused
+}
+
+// refusedKeywords is the annotation keywords asked for in which that
+// refused takes out, in a fixed order.
+func refusedKeywords(which, refused dataset.Annotation) []string {
+	var out []string
+	for _, keyword := range []string{"patient", "technique"} {
+		if which&refused&annotateKeywords[keyword] != 0 {
+			out = append(out, keyword)
+		}
+	}
+	return out
+}
+
+// annotationRefused is the Warning for an annotation keyword the server
+// does not draw.
+func annotationRefused(keyword string) string {
+	return fmt.Sprintf("annotation: %s is not drawn by this server", keyword)
+}
+
 // annotateKeywords is the annotation keywords and what each draws.
 var annotateKeywords = map[string]dataset.Annotation{
 	"patient":   dataset.AnnotatePatient,
@@ -487,6 +519,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 	want.SetOverlays(!s.noRenderedOverlays)
+	want.withoutAnnotation(s.refusedAnnotation)
 	var numbers []int
 	var refused *requestError
 	if target.frames != "" {

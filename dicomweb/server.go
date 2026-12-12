@@ -133,6 +133,9 @@ type Server struct {
 	// noRenderedOverlays leaves overlay planes out of rendered pictures
 	// (WithRenderedOverlays).
 	noRenderedOverlays bool
+	// refusedAnnotation is the annotation rendered pictures never draw
+	// (WithRenderedAnnotation).
+	refusedAnnotation dataset.Annotation
 	// logger is what WithLogger gave, or nil for the logger each request's
 	// context carries.
 	logger *slog.Logger
@@ -167,6 +170,24 @@ func WithMaxStoreBytes(n int64) ServerOption {
 // them out (Render.SetOverlays).
 func WithRenderedOverlays(on bool) ServerOption {
 	return func(server *Server) { server.noRenderedOverlays = !on }
+}
+
+// WithRenderedAnnotation says which text the annotation parameter of
+// rendered pictures and thumbnails, and of WADO-URI pictures, may burn in
+// (PS3.18 8.3.5.1.1): dataset.AnnotatePatient, dataset.AnnotateTechnique,
+// both, or 0 for none. Both are drawn by default. A keyword asked for and
+// not allowed is left out and named in a Warning header, as a parameter
+// the server does not apply, and the picture is made without it.
+//
+// The patient keyword draws Patient's Name, ID, Birth Date and Sex into the
+// pixels: a server whose pictures go where identifiers must not, such as
+// de-identified views, gives WithRenderedAnnotation(dataset.AnnotateTechnique)
+// or 0, and WithRenderedOverlays(false) for overlay planes that may hold
+// text. Render.SetAnnotation decides it for one request.
+func WithRenderedAnnotation(allowed dataset.Annotation) ServerOption {
+	return func(server *Server) {
+		server.refusedAnnotation = (dataset.AnnotatePatient | dataset.AnnotateTechnique) &^ allowed
+	}
 }
 
 // WithLogger gives the server a logger of its own. What a client is not
