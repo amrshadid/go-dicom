@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -32,13 +33,19 @@ func (ds *Dataset) TextOrEmpty(t tag.Tag) string {
 }
 
 // Values is the values of the element at t, split at the backslash and trimmed
-// of spaces: nil when the element is absent or has no value.
+// of spaces: nil when the element is absent or has no value. Under GBK or
+// GB18030 a backslash byte that is the second byte of a character does not
+// split (charset.SplitValues).
 func (ds *Dataset) Values(t tag.Tag) []string {
 	s, _ := ds.Text(t)
 	if s == "" {
 		return nil
 	}
-	parts := strings.Split(s, `\`)
+	var encodings []string
+	if cs := ds.GetCharacterSet(); cs != nil {
+		encodings = cs.Encodings
+	}
+	parts := charset.SplitValues([]byte(s), encodings)
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
 	}

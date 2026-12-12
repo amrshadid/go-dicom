@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`charset.SplitValues`.** Splits the bytes of a text value at the
+  backslash as its character set writes it: under GBK and GB18030 a
+  backslash byte that is the second byte of a character is not a delimiter
+  (PS3.5 6.1.3). `Dataset.Values` and the validator split through it.
 - **`anonymize.Anonymizer.FileMeta`.** The file meta to write a
   de-identified data set with: the meta of the file it was read from, named
   by the data set's new UIDs, with the preamble, the AE titles, Private
@@ -1123,6 +1127,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A GBK or GB18030 character ending in 0x5C is not split.** `Dataset.Values`
+  and the validator split raw bytes at every backslash, so under GBK a name
+  holding 誠 (D5 5C) was counted as two values, reported as a Value
+  Multiplicity error, and `Values` returned half a character. Only a
+  backslash that is a character of its own is a delimiter (PS3.5 6.1.3).
 - **A Latin character under a declaration that starts with the default
   repertoire gets its escape.** With (0008,0005) `\ISO 2022 IR 100` or
   `ISO 2022 IR 6\ISO 2022 IR 100`, the default repertoire was taken as

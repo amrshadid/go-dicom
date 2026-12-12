@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -1447,7 +1448,11 @@ func valuesOf(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement) []stri
 	if !dataelem.IsTextVR(vr) {
 		return nil
 	}
-	parts := strings.Split(strings.TrimRight(string(raw), " \x00"), `\`)
+	var encodings []string
+	if cs := ds.GetCharacterSet(); cs != nil {
+		encodings = cs.Encodings
+	}
+	parts := charset.SplitValues([]byte(strings.TrimRight(string(raw), " \x00")), encodings)
 	for i := range parts {
 		parts[i] = strings.Trim(parts[i], " \x00")
 	}
