@@ -17,6 +17,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // expectedRedaction is what DecompressRedactingRegionsWith leaves of ds's
@@ -342,4 +343,73 @@ func peakDuring(work func()) int64 {
 	close(stop)
 	wg.Wait()
 	return int64(peak.Load()) - int64(before.HeapAlloc)
+}
+
+// pydicomSameSamples prints "same" when pydicom decodes the file in
+// argv[1] to the samples in argv[2] (native, frame after frame), and what
+// differs otherwise.
+const pydicomSameSamples = `
+import sys
+from pydicom import dcmread
+ds = dcmread(sys.argv[1])
+got = ds.pixel_array.tobytes()
+want = open(sys.argv[2], "rb").read()[:len(got)]
+print("same" if got == want else "DIFFERENT: %d of %d bytes, %s" % (len(got), len(want), ds.file_meta.TransferSyntaxUID))
+`
+
+// TestPydicomDecodesARecompressedRedaction is the archive's acceptance
+// check of a fill kept in its lossless syntax: pydicom (with pylibjpeg's
+// libjpeg and OpenJPEG plugins) decodes every filled frame to the filled
+// samples, in each syntax it decodes, and the syntax is the stored one.
+func TestPydicomDecodesARecompressedRedaction(t *testing.T) {
+	python := outsidetools.PythonWith(t, "pydicom", "numpy", "pylibjpeg", "libjpeg", "openjpeg")
+	script := filepath.Join(t.TempDir(), "same.py")
+	if err := os.WriteFile(script, []byte(pydicomSameSamples), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fill := int64(7)
+	for _, syntax := range []string{
+		compress.RLELossless, compress.JPEGLSLossless, compress.JPEGLSNearLossless, compress.JPEGLosslessNonHierarch,
+		compress.JPEGLossless, compress.JPEG2000Lossless, compress.HTJ2KLossless,
+	} {
+		encoder, _ := dataset.PixelEncoderFor(syntax)
+		for _, im := range []struct {
+			name                           string
+			columns, rows, samples, frames int
+			allocated, stored              int
+			photometric                    string
+		}{
+			{"12-bit gray, 3 frames", 33, 21, 1, 3, 16, 12, "MONOCHROME2"},
+			{"8-bit RGB, 2 frames", 24, 18, 3, 2, 8, 8, "RGB"},
+		} {
+			ds, _ := nativeImage(im.columns, im.rows, im.samples, im.frames, im.allocated, im.stored, false, im.photometric, 0)
+			if err := encoder.EncodeInPlace(ds, dataset.EncoderParams{}); err != nil {
+				t.Fatalf("%s, %s: %v", encoder.Name, im.name, err)
+			}
+			options := dataset.RedactOptions{}
+			if im.samples == 1 {
+				options.Fill = &fill
+			}
+			regions := []dataset.PixelRegion{{X: 3, Y: 2, Width: 10, Height: 5}, {X: 20, Y: 10, Width: 30, Height: 30}}
+			want := expectedRedaction(t, ds, options, regions...)
+			if kept, err := ds.RecompressRedactingRegionsWith(options, regions...); err != nil || !kept {
+				t.Fatalf("%s, %s: kept %v, %v", encoder.Name, im.name, kept, err)
+			}
+			if ds.TransferSyntaxUID() != syntax {
+				t.Errorf("%s, %s: the syntax is %s", encoder.Name, im.name, ds.TransferSyntaxUID())
+			}
+			dir := t.TempDir()
+			file, samples := filepath.Join(dir, "filled.dcm"), filepath.Join(dir, "want.raw")
+			if err := filewriter.WriteFile(context.Background(), file, nil, ds, filewriter.WriteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(samples, want, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(python, "-I", script, file, samples).CombinedOutput()
+			if err != nil || string(bytes.TrimSpace(out)) != "same" {
+				t.Errorf("%s, %s: pydicom: %v %s", encoder.Name, im.name, err, out)
+			}
+		}
+	}
 }
