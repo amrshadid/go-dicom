@@ -1182,6 +1182,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A value too long for its VR's 16-bit length is written as UN.** Writing
+  Explicit VR, a value over 65534 bytes in a VR whose length field has 16
+  bits (an RT Contour Data of 87 KB in DS, legal in implicit VR) was
+  refused; it is written as UN with a 32-bit length, as PS3.5 6.2.2 says
+  and pydicom, DCMTK, dcm4che and fo-dicom do, with a warning. A reader takes
+  the VR back from the dictionary. The file meta group still refuses one.
 - **A deflate bomb costs no memory to refuse.** A deflated data set was
   inflated into a buffer that grew by doubling until the limit, 1000 times
   its compressed size up to 256 MiB, so a 280 KB file held about 600 MB

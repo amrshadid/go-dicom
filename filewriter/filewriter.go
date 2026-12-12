@@ -664,12 +664,23 @@ func (dfw *DCMFileWriter) writeHeader(t tag.Tag, vr string, length uint32, expli
 		explicitVR = false
 	}
 	// A short VR states its length in 16 bits when the VR is explicit, and a
-	// longer value cannot be stated in it. Writing the low 16 bits of the
-	// length put every element after it in the wrong place. Refused before
-	// the tag is written, so a refusal leaves nothing of the element behind.
-	if explicitVR && isShortVR(vr) && length > 0xFFFF {
+	// longer value cannot be stated in it. PS3.5 6.2.2 writes such a value as
+	// UN, whose length has 32 bits: "This VR of UN is also needed ... when
+	// the Value Length exceeds 65534 ... and the VR has a 16 bit Value Length
+	// Field". A reader takes the VR of a known tag back from the dictionary,
+	// as pydicom, DCMTK, dcm4che and fo-dicom write it. It was refused, so an
+	// implicit VR file with a long RT Contour Data could not be made explicit.
+	// The meta group is not: PS3.10 7.1 fixes the VR of each of its elements,
+	// and no value of one is that long, so there it is refused, before the
+	// tag is written, leaving nothing of the element behind.
+	if explicitVR && isShortVR(vr) && length > 0xFFFF && t.Group() == 0x0002 {
 		return fmt.Errorf("%s value of %s is %d bytes; its explicit VR length field holds at most 65535",
 			vr, t, length)
+	}
+	if explicitVR && isShortVR(vr) && length > 0xFFFE && t.Group() != 0x0002 {
+		config.GetLogger().Warn("filewriter: a value too long for its VR's 16-bit length is written as UN (PS3.5 6.2.2)",
+			"tag", t.String(), "vr", vr, "length", length)
+		vr = "UN"
 	}
 
 	if err := dfw.WriteTag(t); err != nil {
