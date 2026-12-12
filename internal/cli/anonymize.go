@@ -390,9 +390,10 @@ type anonymizeRead struct {
 // reference with it.
 //
 // That holds when the pixels are redacted. The regions are filled, and a
-// compressed image decoded to fill them, as the output is written, a frame
-// at a time, and what a detector is asked about is read from the file the
-// same way: memory is a frame, not the image.
+// compressed image decoded to fill them and, in a lossless syntax, coded in
+// it again (anonymize.Anonymizer.CleanPixelData), as the output is written,
+// a frame at a time, and what a detector is asked about is read from the
+// file the same way: memory is a frame, not the image.
 func (ac *AnonymizeCommand) anonymizeFile(anonymizer *anonymize.Anonymizer, input, output string) error {
 	return ac.anonymizeFileAs(anonymizer, input, output,
 		anonymizeRead{threshold: ac.leftInFile()})
@@ -432,17 +433,6 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 	if _, hasPixels := ds.Get(tag.New(0x7FE0, 0x0010)); hasPixels {
 		switch {
 		case ac.redact.asked():
-			// What is filled is native whichever way the file was read: left
-			// in the file, the pixels are decoded a frame at a time as they
-			// are written, so read whole they are decoded here too, where
-			// CleanPixelData and RedactDetectedText would keep a lossless
-			// syntax. The same file then gives the same output however it
-			// was read.
-			if source == nil && len(ac.redact.regions) > 0 {
-				if err := ds.DecompressInPlace(); err != nil {
-					return err
-				}
-			}
 			if len(ac.redact.regions) > 0 {
 				if err := anonymizer.CleanPixelData(ds, ac.redact.regions...); err != nil {
 					return err
@@ -464,9 +454,6 @@ func (ac *AnonymizeCommand) anonymizeFileAs(anonymizer *anonymize.Anonymizer, in
 					}
 				} else {
 					regions, err = anonymizer.RedactDetectedText(ds, nil)
-					if err == nil && len(regions) > 0 {
-						err = ds.DecompressInPlace()
-					}
 				}
 				if err != nil {
 					return implausibleHint(err)

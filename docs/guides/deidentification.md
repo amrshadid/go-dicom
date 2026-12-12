@@ -495,8 +495,13 @@ holds all 200. An image in a lossy syntax (JPEG Baseline, JPEG 2000
 irreversible) is decoded and stays native: coding it again would add a
 second loss, and the file grows. A data set read with its pixels left in the
 file (`GetDatasetWithValuesInFile`) is redacted frame by frame as it is
-written, and comes out native. `RedactDetectedText` fills what it finds the
-same way.
+written: each frame is read, decoded, filled and, in a lossless syntax,
+coded again as the writer reaches it, about one frame's work in memory and
+neither the stored image nor the result. The file is the same bytes as when
+the image is held. The coded image has an empty Basic Offset Table either
+way, since a frame's offset is not known before it is coded; with one
+fragment a frame, readers find the frames without it (PS3.5 A.4).
+`RedactDetectedText` fills what it finds the same way.
 
 The fill alone, with no record, is the data set's own method:
 `ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, regions...)`,
@@ -580,10 +585,10 @@ A directory is walked and written under the output at the same relative
 paths; one run shares one UID mapping, so a study stays one study.
 `-uid-map` writes the mapping as JSON, with the same caution as above. Unless
 `-redact` is given, the pixels are copied from input to output as it is written
-and never held in memory. With `-redact`, a compressed image is decoded and
-filled a frame at a time as it is written, and the output is native: unlike
-`CleanPixelData` on a data set in memory, the command does not code it
-again.
+and never held in memory. With `-redact`, a compressed image is decoded,
+filled and, in a lossless syntax, coded again a frame at a time as it is
+written, so it keeps that syntax; a lossy one comes out native. The output is
+what `CleanPixelData` gives the image held in memory.
 
 An image that may hold burned-in text is refused until you say where the text
 is, or that there is none:

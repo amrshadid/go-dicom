@@ -66,6 +66,17 @@ func openVideoFrames(ctx context.Context, file io.ReadSeeker, cause error) (*fra
 	if err != nil {
 		return nil, err
 	}
+	if int64(frames.Frames()) > size {
+		// Each coded frame takes at least a byte of the stream, so a
+		// Number of Frames past its length is not what the stream holds,
+		// and the frame lists the server makes are sized by it.
+		_ = frames.Close()
+		refused := refuse(http.StatusNotAcceptable,
+			"the video's Number of Frames, %d, is more than its %d-byte stream can hold, so its frames are not served one at a time; "+
+				"ask for the video as stored", frames.Frames(), size)
+		refused.cause = cause
+		return nil, refused
+	}
 	decoded := frames.Dataset()
 	return &frameSource{frames: frames, attributes: decoded, syntax: decoded.TransferSyntaxUID()}, nil
 }

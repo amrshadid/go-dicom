@@ -355,6 +355,20 @@ func EvenOdd(x, y float64, pts [][2]float64) bool {
 	return in
 }
 
+// Closed reports whether x, y is inside the polygon by the even-odd rule
+// or on one of its edges: the test of a shutter or a region whose vertices
+// are pixel numbers, the pixels on its edge counted in.
+func Closed(x, y float64, pts [][2]float64) bool {
+	for i, j := 0, len(pts)-1; i < len(pts); j, i = i, i+1 {
+		xi, yi, xj, yj := pts[i][0], pts[i][1], pts[j][0], pts[j][1]
+		if cross := (x-xi)*(yj-yi) - (y-yi)*(xj-xi); cross == 0 &&
+			x >= math.Min(xi, xj) && x <= math.Max(xi, xj) && y >= math.Min(yi, yj) && y <= math.Max(yi, yj) {
+			return true
+		}
+	}
+	return EvenOdd(x, y, pts)
+}
+
 // Ellipse draws the ellipse centered at cx, cy with half-axes a and b, the
 // first turned theta radians from the x axis; filled draws its inside too.
 // A circle has a equal to b.

@@ -158,6 +158,7 @@ func sectionReaders(br *bitReader, cs []byte, fh *frameHeader) ([]*bitReader, er
 type frameDecoder struct {
 	st      *decodeState
 	patches []patch
+	splines []quantSpline
 	hd      *header
 	fh      *frameHeader
 	global  globalTree
@@ -173,7 +174,7 @@ type frameDecoder struct {
 // cannot keep its integer samples.
 func needsFloat(hd *header, fh *frameHeader) bool {
 	if !fh.modular || hd.xybEncoded || fh.doYCbCr || fh.upsampling != 1 ||
-		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&flagNoise != 0 ||
+		fh.filter.gab || fh.filter.epfIters > 0 || fh.frameType == frameLF || fh.flags&(flagNoise|flagSplines) != 0 ||
 		hd.depth.floatSample {
 		return true
 	}
@@ -189,12 +190,6 @@ func needsFloat(hd *header, fh *frameHeader) bool {
 // the frame is decoded, and makes the color output of an XYB image.
 func checkFrame(st *decodeState, fh *frameHeader) error {
 	hd := st.hd
-	if fh.flags&flagSplines != 0 {
-		return unsupported("splines")
-	}
-	if fh.modular && fh.doYCbCr && (fh.maxHShift != 0 || fh.maxVShift != 0) {
-		return unsupported("chroma subsampling in a modular frame")
-	}
 	if hd.xybEncoded && fh.frameType != frameReferenceOnly {
 		return st.colorOutput()
 	}
@@ -360,6 +355,12 @@ func (d *frameDecoder) lfGlobal(br *bitReader) error {
 			return err
 		}
 	}
+	if fh.flags&flagSplines != 0 {
+		var err error
+		if d.splines, err = readSplines(br, fh); err != nil {
+			return err
+		}
+	}
 	if fh.flags&flagNoise != 0 {
 		lut := readNoise(br)
 		d.noise = &lut
@@ -410,7 +411,13 @@ func (d *frameDecoder) lfGlobal(br *bitReader) error {
 	d.nbColor = nbColor
 	img := &modularImage{bitDepth: int(hd.depth.bits)}
 	for c := 0; c < nbColor; c++ {
-		img.channels = append(img.channels, &channel{w: fh.width, h: fh.height})
+		ch := &channel{w: fh.width, h: fh.height}
+		if fh.doYCbCr {
+			// A subsampled chroma channel is coded at its own size (§H.1).
+			ch.hshift, ch.vshift = fh.hshift(c), fh.vshift(c)
+			ch.w, ch.h = divCeil(fh.width, 1<<ch.hshift), divCeil(fh.height, 1<<ch.vshift)
+		}
+		img.channels = append(img.channels, ch)
 	}
 	for i := range hd.extra {
 		up := int(fh.ecUpsampling[i])
@@ -520,7 +527,7 @@ func (d *frameDecoder) render() (*frameImage, error) {
 	} else {
 		chans := d.full.channels
 		for c := 0; c < d.nbColor; c++ {
-			if chans[c].w != fh.width || chans[c].h != fh.height {
+			if chans[c].w != divCeil(fh.width, 1<<fh.hshift(c)) || chans[c].h != divCeil(fh.height, 1<<fh.vshift(c)) {
 				return nil, errBadTransform
 			}
 		}
@@ -537,7 +544,7 @@ func (d *frameDecoder) render() (*frameImage, error) {
 			planes = append(planes, x, y, b)
 		} else {
 			for c := 0; c < d.nbColor; c++ {
-				p := newFPlane(fh.width, fh.height)
+				p := newFPlane(chans[c].w, chans[c].h)
 				sampleToFloat(chans[c].pix, p.pix, hd.depth)
 				planes = append(planes, p)
 			}
@@ -555,12 +562,12 @@ func (d *frameDecoder) render() (*frameImage, error) {
 		planes = append(planes, p)
 	}
 	// Chroma upsampling (§J.2), then every color channel is frame sized.
-	if v := d.vd; v != nil {
+	if d.vd != nil || fh.doYCbCr {
 		for c := 0; c < 3; c++ {
-			if v.hs[c] != 0 {
+			if fh.hshift(c) != 0 {
 				planes[c] = upsampleChromaH(planes[c])
 			}
-			if v.vs[c] != 0 {
+			if fh.vshift(c) != 0 {
 				planes[c] = upsampleChromaV(planes[c])
 			}
 			planes[c] = planes[c].crop(fh.width, fh.height)
@@ -596,6 +603,18 @@ func (d *frameDecoder) render() (*frameImage, error) {
 	}
 	if err := d.applyPatchesFloat(planes); err != nil {
 		return nil, err
+	}
+	if d.splines != nil {
+		// Splines are drawn with the frame's chroma from luma factors
+		// (§K.4.1): VarDCT's own, else the defaults, X from Y 0 and B
+		// from Y 1.
+		ytox, ytob := float32(0), float32(1)
+		if d.vd != nil {
+			ytox, ytob = d.vd.baseX, d.vd.baseB
+		}
+		if err := drawSplines(planes, d.splines, ytox, ytob); err != nil {
+			return nil, err
+		}
 	}
 	if fh.upsampling != 1 {
 		s := int(ceilLog2(fh.upsampling))

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/amrshadid/go-dicom/cli"
+	"github.com/amrshadid/go-dicom/internal/cli"
 )
 
 // testDICOMFile returns a real DICOM file from the repository.
@@ -18,7 +18,7 @@ import (
 // means "the command works on a DICOM file" has to supply one.
 func testDICOMFile(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join("..", "dataset", "testdata", "pixellayout", "planar_bigendian.dcm")
+	path := filepath.Join("..", "..", "dataset", "testdata", "pixellayout", "planar_bigendian.dcm")
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("fixture missing: %v", err)
 	}

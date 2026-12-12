@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/anonymize"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
@@ -162,7 +163,7 @@ func pixelsOf(t *testing.T, ds *dataset.Dataset) []byte {
 
 // TestAnonymizeRedactsACompressedImage: the images that carry burned-in text
 // are mostly stored compressed, and -redact refused them (#240). The output
-// is native, the region is black, and every other pixel is what the
+// keeps RLE Lossless, the region is black, and every other pixel is what the
 // compressed image decodes to.
 func TestAnonymizeRedactsACompressedImage(t *testing.T) {
 	corpus := outsidetools.PydicomDataDir()
@@ -180,14 +181,17 @@ func TestAnonymizeRedactsACompressedImage(t *testing.T) {
 
 	_, source := readAnonymized(t, in)
 	meta, ds := readAnonymized(t, out)
-	if meta.TransferSyntaxUID != "1.2.840.10008.1.2.1" {
-		t.Errorf("transfer syntax %q, want Explicit VR Little Endian", meta.TransferSyntaxUID)
+	if meta.TransferSyntaxUID != "1.2.840.10008.1.2.5" {
+		t.Errorf("transfer syntax %q, want RLE Lossless", meta.TransferSyntaxUID)
 	}
 	want, err := source.DecodedPixelData()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := pixelsOf(t, ds)
+	got, err := ds.DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// 100 by 100 RGB: the first ten rows are the region.
 	region := 10 * 100 * 3
 	if len(got) < len(want) {
@@ -200,5 +204,112 @@ func TestAnonymizeRedactsACompressedImage(t *testing.T) {
 	}
 	if !bytes.Equal(got[region:len(want)], want[region:]) {
 		t.Error("pixels outside the region differ from the decoded source")
+	}
+}
+
+// writeCodedInstance writes a 64 by 48 8-bit ultrasound of a gradient,
+// coded in syntax (lossy JPEG at quality 90), and returns the samples it
+// decodes to.
+func writeCodedInstance(t *testing.T, path, syntax string) []byte {
+	t.Helper()
+	const w, h = 64, 48
+	ds := dataset.NewDataset()
+	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.1")
+	add := func(tg tag.Tag, vr dataelem.VR, value interface{}) {
+		if err := ds.Add(dataelem.NewDataElement(tg, vr, value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	us := func(v uint16) []byte { return binary.LittleEndian.AppendUint16(nil, v) }
+	sopClass, instance := "1.2.840.10008.5.1.4.1.1.6.1", "1.2.826.0.1.3680043.10.511.9.8"
+	add(tagSOPClassUID, dataelem.UI, sopClass)
+	add(tagSOPInstanceUID, dataelem.UI, instance)
+	add(tag.New(0x0008, 0x0060), dataelem.CS, "US")
+	add(tagPatientName, dataelem.PN, "Doe^John")
+	add(tagStudyUID, dataelem.UI, testStudyUID)
+	add(tag.New(0x0028, 0x0002), dataelem.US, us(1))
+	add(tag.New(0x0028, 0x0004), dataelem.CS, "MONOCHROME2")
+	add(tag.New(0x0028, 0x0010), dataelem.US, us(h))
+	add(tag.New(0x0028, 0x0011), dataelem.US, us(w))
+	add(tag.New(0x0028, 0x0100), dataelem.US, us(8))
+	add(tag.New(0x0028, 0x0101), dataelem.US, us(8))
+	add(tag.New(0x0028, 0x0102), dataelem.US, us(7))
+	add(tag.New(0x0028, 0x0103), dataelem.US, us(0))
+	px := make([]byte, w*h)
+	for i := range px {
+		px[i] = byte(40 + i%w*2 + i/w)
+	}
+	add(tag.New(0x7FE0, 0x0010), dataelem.OB, px)
+	encoder, ok := dataset.PixelEncoderFor(syntax)
+	if !ok {
+		t.Fatalf("no coder for %s", syntax)
+	}
+	if err := encoder.EncodeInPlace(ds, dataset.EncoderParams{JPEGQuality: 90}); err != nil {
+		t.Fatalf("%s: %v", syntax, err)
+	}
+	decoded, err := ds.Clone().DecodedPixelData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDICOMFile(path, sopClass, instance, ds); err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+// TestAnonymizeRedactKeepsALosslessSyntax: -redact keeps a lossless syntax,
+// each frame decoded, filled and coded again in it, whether the pixels are
+// read with the file (as a file is that cannot be read the other way) or
+// left in it and coded as the output is written, and the two outputs are the
+// same bytes. A lossy syntax is decoded and written native, both ways.
+func TestAnonymizeRedactKeepsALosslessSyntax(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		syntax, want string
+	}{
+		{"1.2.840.10008.1.2.5", "1.2.840.10008.1.2.5"},       // RLE Lossless
+		{"1.2.840.10008.1.2.4.80", "1.2.840.10008.1.2.4.80"}, // JPEG-LS Lossless
+		{"1.2.840.10008.1.2.4.90", "1.2.840.10008.1.2.4.90"}, // JPEG 2000 Lossless
+		{"1.2.840.10008.1.2.8.1", "1.2.840.10008.1.2.8.1"},   // Deflated Image Frame Compression
+		{"1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.1"},    // JPEG Baseline, lossy: native
+	} {
+		in := filepath.Join(dir, "in.dcm")
+		source := writeCodedInstance(t, in, c.syntax)
+		var outputs [][]byte
+		// One anonymizer, so that both outputs get the same new UIDs.
+		anonymizer := anonymize.NewAnonymizer(anonymize.BasicProfile)
+		for _, read := range []anonymizeRead{{threshold: leftInFileAbove}, {whole: true}} {
+			out := filepath.Join(dir, "out.dcm")
+			_ = os.Remove(out)
+			ac := &AnonymizeCommand{redact: redaction{regions: []dataset.PixelRegion{{X: 0, Y: 0, Width: 20, Height: 10}}}}
+			if err := ac.anonymizeFileAs(anonymizer, in, out, read); err != nil {
+				t.Fatalf("%s, read whole %v: %v", c.syntax, read.whole, err)
+			}
+			meta, ds := readAnonymized(t, out)
+			if meta.TransferSyntaxUID != c.want {
+				t.Errorf("%s, read whole %v: written in %s, want %s", c.syntax, read.whole, meta.TransferSyntaxUID, c.want)
+			}
+			got, err := ds.DecodedPixelData()
+			if err != nil {
+				t.Fatalf("%s: %v", c.syntax, err)
+			}
+			for i, v := range got {
+				want := source[i]
+				if i%64 < 20 && i/64 < 10 {
+					want = 0
+				}
+				if v != want {
+					t.Fatalf("%s, read whole %v: sample %d is %d, want %d", c.syntax, read.whole, i, v, want)
+				}
+			}
+			data, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outputs = append(outputs, data)
+		}
+		if where := differenceOutsidePatientID(t, outputs[1], outputs[0]); where >= 0 {
+			t.Errorf("%s: the outputs read whole and left in the file differ at %d", c.syntax, where)
+		}
 	}
 }

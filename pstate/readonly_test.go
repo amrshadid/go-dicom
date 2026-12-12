@@ -72,7 +72,15 @@ fs.ShutterPresentationValue = 0
 ds.add_new(0x00189472, "SQ", [fs])
 mk = Dataset(); mk.ReferencedImageSequence = Sequence([img(XA, "1.8.1.1")])
 mk.add_new(0x00286101, "CS", "AVG_SUB"); mk.add_new(0x00286102, "UL", [2, 10]); mk.add_new(0x00286110, "US", [1])
-ds.add_new(0x00286100, "SQ", [mk])
+mk.add_new(0x00286112, "US", 2)
+rg = Dataset(); rg.add_new(0x00286114, "FL", [0.5, -1.25]); rg.add_new(0x00289503, "SS", [1, 1, 1, 50, 40, 50, 40, 1])
+sh = Dataset(); sh.add_new(0x00289506, "US", [2, 10]); sh.add_new(0x00289502, "SQ", [rg])
+mk.add_new(0x00289501, "SQ", [sh])
+tid = Dataset(); tid.add_new(0x00286101, "CS", "TID"); tid.add_new(0x00286120, "SS", None)
+lut = Dataset(); lut.add_new(0x00289507, "US", [11, 20]); lut.LUTDescriptor = [256, 0, 16]
+lut.add_new(0x00283006, "US", list(range(256))); lut.add_new(0x00289474, "CS", "TO_LOG")
+tid.add_new(0x00289422, "SQ", [lut])
+ds.add_new(0x00286100, "SQ", [mk, tid])
 ds.save_as(sys.argv[2], enforce_file_format=True)
 
 # Variable Modality LUT: a rescale for one image.
@@ -128,7 +136,7 @@ func TestReadTheOtherKinds(t *testing.T) {
 	}
 
 	xa := readFile(t, b)
-	if xa.Kind != pstate.XAXRF || len(xa.FrameShutters) != 1 || len(xa.Masks) != 1 {
+	if xa.Kind != pstate.XAXRF || len(xa.FrameShutters) != 1 || len(xa.Masks) != 2 {
 		t.Fatalf("xa/xrf: %+v", xa)
 	}
 	fs := xa.FrameShutters[0]
@@ -138,6 +146,15 @@ func TestReadTheOtherKinds(t *testing.T) {
 	mk := xa.Masks[0]
 	if mk.Operation != "AVG_SUB" || len(mk.FrameRange) != 2 || mk.FrameRange[0] != 2 || mk.FrameRange[1] != 10 || len(mk.MaskFrames) != 1 || mk.MaskFrames[0] != 1 {
 		t.Errorf("mask: %+v", mk)
+	}
+	if mk.ContrastAveraging != 2 || len(mk.PixelShifts) != 1 || len(mk.PixelShifts[0].Regions) != 1 || mk.IntensityLUT {
+		t.Errorf("mask averaging and shifts: %+v", mk)
+	} else if g := mk.PixelShifts[0].Regions[0]; g.Shift != [2]float64{0.5, -1.25} || len(g.Vertices) != 4 || g.Vertices[2] != [2]float64{40, 50} ||
+		len(mk.PixelShifts[0].FrameRange) != 2 {
+		t.Errorf("mask region: %+v", mk.PixelShifts[0])
+	}
+	if tid := xa.Masks[1]; tid.Operation != "TID" || tid.TIDOffset != 1 || !tid.IntensityLUT {
+		t.Errorf("TID mask with an empty offset and a TO_LOG table: %+v", tid)
 	}
 
 	vm := readFile(t, c)

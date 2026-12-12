@@ -26,7 +26,7 @@ type schemaDoc struct {
 // loadSchema reads a schema file from docs/.
 func loadSchema(t *testing.T, name string) *schemaDoc {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "docs", name))
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", name))
 	if err != nil {
 		t.Fatal(err)
 	}

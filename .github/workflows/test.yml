@@ -509,7 +509,7 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           set -o pipefail
-          go test ./dicomweb ./cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log | grep -E "^(--- |ok|FAIL)"
+          go test ./dicomweb ./internal/cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log | grep -E "^(--- |ok|FAIL)"
           if grep -q -- "--- SKIP" dcm4che.log; then
             echo "::error::a dcm4che or dcm4chee-arc test skipped"
             exit 1
@@ -649,11 +649,11 @@ jobs:
           # a whole read writes, and anonymize relies on it: every corpus file,
           # every profile, byte for byte.
           go test ./filewriter/ -run TestValuesCopiedFromTheFileAcrossThePydicomCorpus -v
-          go test ./cli/ -run TestAnonymizeLeavingValuesInTheFileWritesTheSameFile -v
+          go test ./internal/cli/ -run TestAnonymizeLeavingValuesInTheFileWritesTheSameFile -v
           # Checking an instance against its IOD is tested on corpus files:
           # the broken CT is CT_small with eight changes.
           go test ./validate/ -v
-          go test ./cli/ -run TestValidate -v
+          go test ./internal/cli/ -run TestValidate -v
           # The transcoding checks need a genuinely compressed instance, which
           # the corpus supplies; they skip without it, so this is the one job
           # where they run. The whole package runs, not the tests that were

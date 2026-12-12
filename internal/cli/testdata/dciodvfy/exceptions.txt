@@ -30,4 +30,4 @@ pydicom/waveform_ecg.dcm	(7001,*)	private	error	ours	policy	"Private Creator Dat
 
 # Reading.
 *	*	read	error	theirs	policy	the reader is lenient: it reads what dciodvfy refuses (implicit VR in an explicit VR file, out of order or repeated elements, truncated files), logs it, and validate checks the data set it read
-repo/cli/testdata/diff/repeats/charset-*.dcm	(0010,0010)	type	error	theirs	policy	Patient's Name is in the file twice, out of order; the reader keeps it, and dciodvfy stops at the order error and misses it
+repo/internal/cli/testdata/diff/repeats/charset-*.dcm	(0010,0010)	type	error	theirs	policy	Patient's Name is in the file twice, out of order; the reader keeps it, and dciodvfy stops at the order error and misses it

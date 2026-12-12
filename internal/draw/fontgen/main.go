@@ -10,6 +10,17 @@
 // and glyphs12.gz, is gzip of: for each glyph in rune order, the rune as 4
 // bytes little endian and its 15 rows, each 1 byte (6 wide) or 2 bytes big
 // endian (9 and 12 wide), the leftmost pixel in the highest bit used.
+//
+// The 11,172 Hangul syllables of 12x13ja are written apart, in hangul12.gz,
+// as the parts a syllable's jamo give it rather than as 11,172 glyphs: a
+// syllable is its initial, medial and final (U+AC00 + (initial*21 +
+// medial)*28 + final), and its glyph is the pixels every syllable of that
+// medial and final shares (whatever the initial), with the initial's pixels
+// over them. The file is gzip of the 21*28 shared parts in (medial, final)
+// order, the count of initial parts as 2 bytes little endian, the initial
+// parts, and for each syllable in order the index of its initial part as 2
+// bytes little endian; each part is 15 rows of 2 bytes big endian. The
+// glyphs it gives are the font's, pixel for pixel, in half the size.
 package main
 
 import (
@@ -87,23 +98,90 @@ func main() {
 		}
 		fmt.Printf("%s: %d glyphs\n", job.out, n)
 	}
+	n, err := convertHangul(filepath.Join(dir, "12x13ja.pcf.gz"), filepath.Join(os.Args[2], "hangul12.gz"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fontgen:", err)
+		os.Exit(1)
+	}
+	fmt.Printf("hangul12.gz: 11172 syllables from %d initial parts\n", n)
+}
+
+// Hangul syllables (Unicode 3.12): 19 initials, 21 medials, 28 finals (the
+// first none).
+const (
+	hangulBase                    = 0xAC00
+	hangulInitials, hangulMedials = 19, 21
+	hangulFinals                  = 28
+	hangulCount                   = hangulInitials * hangulMedials * hangulFinals
+)
+
+// convertHangul writes hangul12.gz and returns the count of initial parts.
+func convertHangul(in, out string) (int, error) {
+	font, err := readFont(in)
+	if err != nil {
+		return 0, err
+	}
+	cells := make([][cellHeight]uint16, hangulCount)
+	for n := range cells {
+		r := rune(hangulBase + n)
+		if _, ok := font.glyph[r]; !ok {
+			return 0, fmt.Errorf("%s has no %U", in, r)
+		}
+		if cells[n], err = font.cell(r, 12); err != nil {
+			return 0, err
+		}
+	}
+	var raw bytes.Buffer
+	put := func(g [cellHeight]uint16) {
+		for _, row := range g {
+			raw.WriteByte(byte(row >> 8))
+			raw.WriteByte(byte(row))
+		}
+	}
+	// What every initial's syllable of a medial and final shares.
+	shared := make([][cellHeight]uint16, hangulMedials*hangulFinals)
+	for mf := range shared {
+		g := cells[mf]
+		for i := 1; i < hangulInitials; i++ {
+			for y, row := range cells[i*hangulMedials*hangulFinals+mf] {
+				g[y] &= row
+			}
+		}
+		shared[mf] = g
+		put(g)
+	}
+	// Each syllable's initial part: its pixels the shared part has not.
+	index := map[[cellHeight]uint16]int{}
+	var parts [][cellHeight]uint16
+	of := make([]int, hangulCount)
+	for n, cell := range cells {
+		var g [cellHeight]uint16
+		for y, row := range cell {
+			g[y] = row &^ shared[n%(hangulMedials*hangulFinals)][y]
+		}
+		k, ok := index[g]
+		if !ok {
+			k = len(parts)
+			index[g] = k
+			parts = append(parts, g)
+		}
+		of[n] = k
+	}
+	if len(parts) > 0xFFFF {
+		return 0, fmt.Errorf("%d initial parts, more than 2 bytes count", len(parts))
+	}
+	_ = binary.Write(&raw, binary.LittleEndian, uint16(len(parts)))
+	for _, g := range parts {
+		put(g)
+	}
+	for _, k := range of {
+		_ = binary.Write(&raw, binary.LittleEndian, uint16(k))
+	}
+	return len(parts), writeGzip(out, raw.Bytes())
 }
 
 func convert(in, out string, width int, ranges [][2]rune) (int, error) {
-	f, err := os.Open(in)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		return 0, err
-	}
-	data, err := io.ReadAll(zr)
-	if err != nil {
-		return 0, err
-	}
-	font, err := parsePCF(data)
+	font, err := readFont(in)
 	if err != nil {
 		return 0, err
 	}
@@ -133,15 +211,38 @@ func convert(in, out string, width int, ranges [][2]rune) (int, error) {
 			}
 		}
 	}
+	return len(runes), writeGzip(out, raw.Bytes())
+}
+
+// readFont reads a gzipped PCF font.
+func readFont(in string) (*pcf, error) {
+	f, err := os.Open(in)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(zr)
+	if err != nil {
+		return nil, err
+	}
+	return parsePCF(data)
+}
+
+// writeGzip writes raw to out, gzipped as small as gzip makes it.
+func writeGzip(out string, raw []byte) error {
 	var packed bytes.Buffer
 	zw, _ := gzip.NewWriterLevel(&packed, gzip.BestCompression)
-	if _, err := zw.Write(raw.Bytes()); err != nil {
-		return 0, err
+	if _, err := zw.Write(raw); err != nil {
+		return err
 	}
 	if err := zw.Close(); err != nil {
-		return 0, err
+		return err
 	}
-	return len(runes), os.WriteFile(out, packed.Bytes(), 0o644)
+	return os.WriteFile(out, packed.Bytes(), 0o644)
 }
 
 // pcf is what fontgen needs of a PCF font: the font's ascent and each
