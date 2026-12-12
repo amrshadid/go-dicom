@@ -1127,6 +1127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`VRInfo.SupportsVM` is true for AE, AS, AT, LO, SH and UC.** They hold
+  several values (Retrieve AE Title, Other Patient IDs, Frame Increment
+  Pointer), as PS3.5 6.4 allows every VR but LT, ST, UT, UR, SQ and the
+  one-valued binary VRs; the table said they could not.
 - **A dummy for a value left in the file is not empty.** `go-dicom
   anonymize` leaves a binary value over 1 MiB in the input file, and the
   dummy (D) read it as no value and wrote it empty, so a large encapsulated
