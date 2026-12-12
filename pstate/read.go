@@ -52,7 +52,7 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	r.use(tagContentLabel, tagContentDesc, tagContentCreator, tagCreationDate, tagCreationTime, tagInstanceNumber)
 
 	p.References = r.relationship(ds, true)
-	if kind != Blending && kind != AdvancedBlending {
+	if kind != Blending && kind != AdvancedBlending && kind != GrayscalePlanarMPR && kind != CompositingPlanarMPR {
 		p.ModalityLUT = r.modalityLUT(ds)
 		p.VOIs = r.vois(ds)
 		p.PresentationLUT = r.presentationLUT(ds)
@@ -84,6 +84,8 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 		p.Blending = r.blending(ds)
 	case AdvancedBlending:
 		p.AdvancedBlending = r.advancedBlending(ds)
+	case GrayscalePlanarMPR, CompositingPlanarMPR:
+		p.PlanarMPR = r.planarMPR(ds)
 	case XAXRF:
 		p.FrameShutters = r.frameShutters(ds)
 		p.Masks = r.masks(ds)
@@ -524,6 +526,91 @@ func (r *reader) advancedBlending(ds *dataset.Dataset) *AdvancedBlendingDetails 
 		b.Steps = append(b.Steps, step)
 	}
 	return b
+}
+
+// planarMPR reads the modules of a Planar MPR Volumetric Presentation
+// State (PS3.3 A.80.1) that say what is drawn: the inputs (C.11.23), the
+// plane (C.11.26) and the display (C.11.27).
+func (r *reader) planarMPR(ds *dataset.Dataset) *PlanarMPRDetails {
+	r.use(tagVolInputSetSeq, tagVolInputSeq, tagGlobalCrop, tagGlobalCropIndex, tagMPRStyle, tagMPRThicknessType,
+		tagMPRSlabThickness, tagMPRTopLeft, tagMPRWidthDirection, tagMPRWidth, tagMPRHeightDir, tagMPRHeight,
+		tagPixelPresentation, tagPresLUTShape, tagFrameOfReference, tagRefSeriesSeq, tagOtherStudiesSeq)
+	m := &PlanarMPRDetails{
+		FrameOfReferenceUID:  ds.TextOrEmpty(tagFrameOfReference),
+		GlobalCrop:           strings.TrimSpace(ds.TextOrEmpty(tagGlobalCrop)) == "YES",
+		Style:                strings.TrimSpace(ds.TextOrEmpty(tagMPRStyle)),
+		ThicknessType:        strings.TrimSpace(ds.TextOrEmpty(tagMPRThicknessType)),
+		PixelPresentation:    strings.TrimSpace(ds.TextOrEmpty(tagPixelPresentation)),
+		PresentationLUTShape: strings.TrimSpace(ds.TextOrEmpty(tagPresLUTShape)),
+	}
+	if v := ds.Floats(tagMPRSlabThickness); len(v) == 1 {
+		m.SlabThickness = v[0]
+	}
+	for _, f := range []struct {
+		t   tag.Tag
+		out *[3]float64
+	}{{tagMPRTopLeft, &m.TopLeft}, {tagMPRWidthDirection, &m.WidthDirection}, {tagMPRHeightDir, &m.HeightDirection}} {
+		if v := ds.Floats(f.t); len(v) == 3 {
+			copy(f.out[:], v)
+		}
+	}
+	if v := ds.Floats(tagMPRWidth); len(v) == 1 {
+		m.Width = v[0]
+	}
+	if v := ds.Floats(tagMPRHeight); len(v) == 1 {
+		m.Height = v[0]
+	}
+	// The study and series of each instance, from the Common Instance
+	// Reference module (C.12.2).
+	type place struct{ study, series string }
+	where := map[string]place{}
+	note := func(study string, item *dataset.Dataset) {
+		for _, s := range item.Items(tagRefSeriesSeq) {
+			series := s.TextOrEmpty(tagSeriesUID)
+			for _, inst := range s.Items(tagRefInstanceSeq) {
+				where[inst.TextOrEmpty(tagRefSOPInstance)] = place{study, series}
+			}
+		}
+	}
+	note(r.study, ds)
+	for _, st := range ds.Items(tagOtherStudiesSeq) {
+		note(st.TextOrEmpty(tagStudyUID), st)
+	}
+	sets := map[string]*dataset.Dataset{}
+	for _, set := range ds.Items(tagVolInputSetSeq) {
+		sets[set.TextOrEmpty(tagVolInputSetUID)] = set
+	}
+	for _, it := range ds.Items(tagVolInputSeq) {
+		in := VolumeInput{
+			Crop:            strings.TrimSpace(it.TextOrEmpty(tagCrop)) == "YES",
+			RenderingMethod: strings.TrimSpace(it.TextOrEmpty(tagRenderingMethod)),
+		}
+		if n, ok := it.Uint(tagVolInputNumber); ok {
+			in.Number = int(n)
+		}
+		if set := sets[it.TextOrEmpty(tagVolInputSetUID)]; set != nil {
+			in.InputType = strings.TrimSpace(set.TextOrEmpty(tagVolInputType))
+			for _, img := range set.Items(tagRefImageSeq) {
+				uid := img.TextOrEmpty(tagRefSOPInstance)
+				at := where[uid]
+				if in.SeriesUID == "" {
+					in.StudyUID, in.SeriesUID = at.study, at.series
+				}
+				in.References = append(in.References, derive.InstanceRef{StudyUID: at.study, SeriesUID: at.series,
+					SOPClassUID: img.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: uid, Frames: img.Ints(tagRefFrame)})
+			}
+			if reg := set.FirstItem(tagRefRegistration); reg != nil {
+				in.Registration = &derive.InstanceRef{SOPClassUID: reg.TextOrEmpty(tagRefSOPClass),
+					SOPInstanceUID: reg.TextOrEmpty(tagRefSOPInstance)}
+			}
+		}
+		if v := r.voiItem(it); v.Window != nil || v.LUT != nil {
+			v.Applies = nil
+			in.VOI = &v
+		}
+		m.Inputs = append(m.Inputs, in)
+	}
+	return m
 }
 
 func (r *reader) frameShutters(ds *dataset.Dataset) []FrameShutter {

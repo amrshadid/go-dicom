@@ -397,7 +397,8 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   whole; a series or registration it names that the archive does not hold
   is 501, a series of more instances than `WithRenderLimit`'s parts is 413
   before any of it is opened, and a backend that fails while the series is
-  read is 500. A state that cannot be applied is 400 with the reason. Its thumbnail is the first of those
+  read is 500. A Planar MPR state is a plane through a volume, not frames
+  of the images it names, and is 501. A state that cannot be applied is 400 with the reason. Its thumbnail is the first of those
   pictures, fitted to 128 pixels or to the viewport's `vw,vh`, as any
   thumbnail is.
 - **An instance with no Pixel Data** that is not a presentation state gets

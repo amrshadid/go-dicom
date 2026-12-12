@@ -169,3 +169,27 @@ func TestRenderedBlendingBoundsAndFailures(t *testing.T) {
 		t.Errorf("an archive that cannot open the superimposed image: status %d, %s", response.StatusCode, body)
 	}
 }
+
+// TestRenderedPlanarMPRState: a Planar MPR state's rendered resource is
+// 501, before any image it names is opened.
+func TestRenderedPlanarMPRState(t *testing.T) {
+	img := blendImage(t, "1.2.3.70", 0, 100, 200, 255)
+	set := func(ds *dataset.Dataset, group, element uint16, vr dataelem.VR, v any) {
+		testseries.Set(t, ds, tag.New(group, element), vr, v)
+	}
+	ps := dataset.NewDataset()
+	set(ps, 0x0008, 0x0016, dataelem.UI, pstate.GrayscalePlanarMPRSOPClass)
+	set(ps, 0x0008, 0x0018, dataelem.UI, "1.2.3.80.1")
+	set(ps, 0x0008, 0x0060, dataelem.CS, "PR")
+	set(ps, 0x0020, 0x000D, dataelem.UI, "1.2.3.100")
+	set(ps, 0x0020, 0x000E, dataelem.UI, "1.2.3.80")
+	backend := &watching{recorder: holding(t, img, ps), opened: map[string]bool{}, broken: map[string]bool{}}
+	path := "/studies/1.2.3.100/series/1.2.3.80/instances/1.2.3.80.1/rendered"
+	response, body := getWith(t, backend, nil, path, "Accept", acceptPNGs)
+	if response.StatusCode != http.StatusNotImplemented || !strings.Contains(body, "A.80.1") {
+		t.Errorf("status %d, %s", response.StatusCode, body)
+	}
+	if backend.opened[text(img, tagSOPInstance)] {
+		t.Error("an image was opened")
+	}
+}

@@ -13,8 +13,8 @@ import (
 )
 
 // readonlyScript builds with pydicom a Blending, an XA/XRF, a Variable
-// Modality LUT and an Advanced Blending presentation state, to the four
-// paths given.
+// Modality LUT, an Advanced Blending and a Grayscale Planar MPR
+// presentation state, to the five paths given.
 const readonlyScript = `
 import struct, sys
 from pydicom.dataset import Dataset, FileMetaDataset
@@ -118,6 +118,25 @@ s1.BlendingDisplayInputSequence = Sequence([numbered(2), numbered(1)])
 s2 = Dataset(); s2.BlendingMode = "EQUAL"; s2.BlendingDisplayInputSequence = Sequence([numbered(3)])
 ds.BlendingDisplaySequence = Sequence([s1, s2])
 ds.save_as(sys.argv[4], enforce_file_format=True)
+
+# Grayscale Planar MPR: one input of two CT images, registered, windowed;
+# a THIN plane; the Common Instance Reference names their series.
+ds = base("1.2.840.10008.5.1.4.1.1.11.6", "MPR")
+ds.FrameOfReferenceUID = "1.9.9"
+s = Dataset(); s.VolumetricPresentationInputSetUID = "1.9.8"; s.PresentationInputType = "VOLUME"
+s.ReferencedImageSequence = Sequence([img(CT, "1.9.1.1"), img(CT, "1.9.1.2")])
+s.ReferencedSpatialRegistrationSequence = Sequence([img(REG, "1.9.3.1")])
+ds.VolumetricPresentationInputSetSequence = Sequence([s])
+i = Dataset(); i.VolumetricPresentationInputNumber = 1; i.VolumetricPresentationInputSetUID = "1.9.8"
+i.WindowCenter = "40"; i.WindowWidth = "400"; i.Crop = "NO"
+ds.VolumetricPresentationStateInputSequence = Sequence([i])
+ds.GlobalCrop = "NO"; ds.MultiPlanarReconstructionStyle = "PLANAR"; ds.MPRThicknessType = "THIN"
+ds.MPRTopLeftHandCorner = [1.0, 2.0, 3.0]; ds.MPRViewWidthDirection = [1.0, 0.0, 0.0]; ds.MPRViewWidth = 100.0
+ds.MPRViewHeightDirection = [0.0, 1.0, 0.0]; ds.MPRViewHeight = 80.0
+ds.PixelPresentation = "MONOCHROME"; ds.PresentationLUTShape = "INVERSE"
+r = Dataset(); r.SeriesInstanceUID = "1.9.1"; r.ReferencedInstanceSequence = Sequence([img(CT, "1.9.1.1"), img(CT, "1.9.1.2")])
+ds.ReferencedSeriesSequence = Sequence([r])
+ds.save_as(sys.argv[5], enforce_file_format=True)
 `
 
 func readFile(t *testing.T, path string) *pstate.PresentationState {
@@ -143,8 +162,8 @@ func TestReadTheOtherKinds(t *testing.T) {
 	python, _ := outsidetools.Python(t)
 	dir := t.TempDir()
 	a, b, c := filepath.Join(dir, "blend.dcm"), filepath.Join(dir, "xa.dcm"), filepath.Join(dir, "var.dcm")
-	d := filepath.Join(dir, "advanced.dcm")
-	outsidetools.RunPython(t, python, readonlyScript, a, b, c, d)
+	d, e := filepath.Join(dir, "advanced.dcm"), filepath.Join(dir, "mpr.dcm")
+	outsidetools.RunPython(t, python, readonlyScript, a, b, c, d, e)
 
 	bl := readFile(t, a)
 	if bl.Kind != pstate.Blending || bl.Blending == nil || len(bl.Blending.Inputs) != 2 {
@@ -221,6 +240,27 @@ func TestReadTheOtherKinds(t *testing.T) {
 	for _, u := range adv.Unmodeled {
 		if u.Group() == 0x0070 || u.Group() == 0x0048 {
 			t.Errorf("a blending attribute is listed as unmodeled: %v", u)
+		}
+	}
+
+	mpr := readFile(t, e)
+	m := mpr.PlanarMPR
+	if mpr.Kind != pstate.GrayscalePlanarMPR || m == nil || len(m.Inputs) != 1 || m.FrameOfReferenceUID != "1.9.9" {
+		t.Fatalf("planar MPR: %+v", mpr)
+	}
+	if m.Style != "PLANAR" || m.ThicknessType != "THIN" || m.GlobalCrop || m.TopLeft != [3]float64{1, 2, 3} ||
+		m.WidthDirection != [3]float64{1, 0, 0} || m.HeightDirection != [3]float64{0, 1, 0} || m.Width != 100 || m.Height != 80 ||
+		m.PixelPresentation != "MONOCHROME" || m.PresentationLUTShape != "INVERSE" {
+		t.Errorf("planar MPR geometry: %+v", m)
+	}
+	if in := m.Inputs[0]; in.Number != 1 || in.SeriesUID != "1.9.1" || in.StudyUID != "1.2.3.4" || len(in.References) != 2 ||
+		in.References[1].SOPInstanceUID != "1.9.1.2" || in.Registration == nil || in.Registration.SOPInstanceUID != "1.9.3.1" ||
+		in.VOI == nil || in.VOI.Window == nil || in.VOI.Window.Center != 40 || in.Crop || in.InputType != "VOLUME" {
+		t.Errorf("planar MPR input: %+v", in)
+	}
+	for _, u := range mpr.Unmodeled {
+		if u.Group() == 0x0070 {
+			t.Errorf("an MPR attribute is listed as unmodeled: %v", u)
 		}
 	}
 }

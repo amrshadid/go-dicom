@@ -444,6 +444,13 @@ func (s *Server) isPresentationState(r *http.Request, target retrieveTarget) *ps
 func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target retrieveTarget, want *Render,
 	state *pstate.PresentationState) {
 	switch {
+	case state.Kind == pstate.GrayscalePlanarMPR || state.Kind == pstate.CompositingPlanarMPR:
+		// The plane is not a frame of the images the state names, which is
+		// what 8.3.5.1 renders: pstate.RenderMPR draws it for a caller
+		// that holds the series.
+		s.fail(w, r, refuse(http.StatusNotImplemented,
+			"a %s state is a plane through a volume (PS3.3 A.80.1), not frames of the images it names; this server does not render it", state.Kind))
+		return
 	case target.frames != "":
 		s.fail(w, r, refuse(http.StatusBadRequest,
 			"a presentation state has no frames; ask for the state's rendered resource itself (PS3.18 8.3.5.1)"))

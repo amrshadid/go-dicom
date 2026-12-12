@@ -92,7 +92,8 @@ const maxRenderPixels = 1 << 26
 //
 // A state Render does not apply in full is refused by name, not shown
 // otherwise: a Blending or Advanced Blending state, which RenderBlend draws
-// from the series it blends (C.11.14, C.11.33), a rotation that is not a multiple of
+// from the series it blends (C.11.14, C.11.33), a Planar MPR state, which
+// RenderMPR draws (A.80.1), a rotation that is not a multiple of
 // 90 degrees, a Pixel Intensity Relationship LUT item with no table it can
 // use, and a Presentation LUT Shape other than IDENTITY, INVERSE or LIN OD.
 // LIN OD, a hardcopy shape C.11.6 does not list, is drawn as
@@ -162,6 +163,9 @@ func (p *PresentationState) present(pic *image.RGBA, img *dataset.Dataset, insta
 
 // renderable refuses, by name, a state Render would not show as it says.
 func (p *PresentationState) renderable(instance string, frame int) error {
+	if p.Kind == GrayscalePlanarMPR || p.Kind == CompositingPlanarMPR {
+		return fmt.Errorf("pstate: a %s is a plane through a volume (PS3.3 A.80.1): RenderMPR draws it, given the series", p.Kind)
+	}
 	if p.Kind == Blending || p.Kind == AdvancedBlending {
 		return fmt.Errorf("pstate: a %s blends series, one registered and resampled onto the other (PS3.3 C.11.14, "+
 			"C.11.33): RenderBlend draws it, given the series", p.Kind)

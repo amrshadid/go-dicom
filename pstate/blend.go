@@ -453,7 +453,7 @@ func (b *blender) grid() error {
 // layer is the input on the grid.
 func (b *blender) layer(in *blendInput) (*layer, error) {
 	n := b.rows * b.columns
-	if in == &b.plan.inputs[b.plan.display] {
+	if b.plan.display >= 0 && in == &b.plan.inputs[b.plan.display] {
 		ch, shown, err := b.values(in, b.img, b.frame-1)
 		if err != nil {
 			return nil, err
@@ -469,6 +469,15 @@ func (b *blender) layer(in *blendInput) (*layer, error) {
 // resampled reads the slices of the input's series the grid passes through
 // and resamples them on it.
 func (b *blender) resampled(in *blendInput) (*layer, error) {
+	headers, err := b.headers(in)
+	if err != nil {
+		return nil, err
+	}
+	return b.resampledFrom(in, headers)
+}
+
+// headers are the headers of the input's images, as the source gives them.
+func (b *blender) headers(in *blendInput) ([]*dataset.Dataset, error) {
 	headers, err := b.src.Series(in.study, in.series)
 	if err != nil {
 		return nil, fmt.Errorf("pstate: the series of %s: %w", in.name, err)
@@ -485,6 +494,11 @@ func (b *blender) resampled(in *blendInput) (*layer, error) {
 	if len(headers) == 0 {
 		return nil, fmt.Errorf("pstate: the source has none of the images of %s", in.name)
 	}
+	return headers, nil
+}
+
+// resampledFrom is resampled of the headers of the input's images.
+func (b *blender) resampledFrom(in *blendInput, headers []*dataset.Dataset) (*layer, error) {
 	vol, err := volume.Assemble(headers, volume.Options{})
 	if err != nil {
 		return nil, fmt.Errorf("pstate: the series of %s: %w", in.name, err)
@@ -676,9 +690,14 @@ func mul4(m registration.Matrix, a [4][4]float64) [4][4]float64 {
 // or one a registration it references registers into, the first of these
 // both can be taken to.
 func (b *blender) registration(in *blendInput, from string) (registration.Matrix, error) {
-	shown := &b.plan.inputs[b.plan.display]
+	// The grid's own registrations: those of the input it is, none for a
+	// grid of no input.
+	var shown []derive.InstanceRef
+	if b.plan.display >= 0 {
+		shown = b.plan.inputs[b.plan.display].registrations
+	}
 	var loaded []*loadedRegistration
-	for _, list := range [][]derive.InstanceRef{in.registrations, shown.registrations} {
+	for _, list := range [][]derive.InstanceRef{in.registrations, shown} {
 		for _, ref := range list {
 			r, err := b.loadRegistration(ref)
 			if err != nil {
@@ -694,7 +713,7 @@ func (b *blender) registration(in *blendInput, from string) (registration.Matrix
 			candidates = append(candidates, r.target)
 		}
 	}
-	mine, theirs := b.loadedFor(in.registrations), b.loadedFor(shown.registrations)
+	mine, theirs := b.loadedFor(in.registrations), b.loadedFor(shown)
 	for _, common := range candidates {
 		if common == "" {
 			continue
