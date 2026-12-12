@@ -64,13 +64,23 @@ func nativeImage(columns, rows, samples, frames, allocated, stored int, signed b
 	n := columns * rows * samples * frames
 	px := make([]byte, 0, n*allocated/8)
 	for i := 0; i < n; i++ {
-		v := random.Intn(1 << uint(stored))
-		if signed {
-			v -= 1 << uint(stored-1)
-		}
-		if allocated == 8 {
-			px = append(px, byte(v))
+		// Above 30 bits, int64: 1<<32 overflows int on 32-bit targets.
+		// Below, Intn keeps the sequence the other tests were written with.
+		var v int64
+		if stored <= 30 {
+			v = int64(random.Intn(1 << uint(stored)))
 		} else {
+			v = random.Int63n(int64(1) << uint(stored))
+		}
+		if signed {
+			v -= int64(1) << uint(stored-1)
+		}
+		switch allocated {
+		case 8:
+			px = append(px, byte(v))
+		case 32:
+			px = binary.LittleEndian.AppendUint32(px, uint32(v))
+		default:
 			px = binary.LittleEndian.AppendUint16(px, uint16(v))
 		}
 	}

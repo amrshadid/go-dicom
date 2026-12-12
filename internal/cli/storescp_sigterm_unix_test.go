@@ -69,6 +69,11 @@ func TestStorescpDrainsOnSIGTERM(t *testing.T) {
 		stored <- result{status, err}
 	}()
 	<-gate.sentFirst
+	// The client having given out half the data set is not the server
+	// having begun to read it: until it has, the association is idle, and
+	// a drain rightly aborts an idle one. Its handler's temporary file
+	// shows the store under way (a slow 32-bit runner signaled first).
+	waitForFile(t, output, ".1.2.3.4.5.dcm.*.tmp")
 
 	if err := server.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -99,6 +104,21 @@ func TestStorescpDrainsOnSIGTERM(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, "Received 1 file(s)") {
 		t.Errorf("storescp did not report the file:\n%s", got)
+	}
+}
+
+// waitForFile waits until a file matching pattern exists in dir.
+func waitForFile(t *testing.T, dir, pattern string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if found, _ := filepath.Glob(filepath.Join(dir, pattern)); len(found) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s in %s", pattern, dir)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
