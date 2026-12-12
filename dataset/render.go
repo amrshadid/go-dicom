@@ -13,6 +13,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/internal/icc"
 	"github.com/amrshadid/go-dicom/internal/pixelcodec"
+	"github.com/amrshadid/go-dicom/internal/pixelsize"
 	"github.com/amrshadid/go-dicom/internal/render"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -105,6 +106,18 @@ type RenderOptions struct {
 	// data set's own (Dataset.ICCProfile): for a data set read without its
 	// binary values. Nil is the data set's.
 	ICCProfile []byte
+	// ICCAbstract is an abstract profile (ICC.1 class abst, XYZ or CIELAB
+	// to XYZ or CIELAB) applied to the picture's colors in the profile
+	// connection space on their way into ColorSpace, which it needs: an
+	// edit of the colors, such as a change of contrast or saturation,
+	// between the image's profile and the color space.
+	ICCAbstract []byte
+	// ICCDeviceLink is a device link profile (ICC.1 class link, RGB to RGB
+	// for a color picture, gray to gray for a grayscale one) the picture's
+	// samples go through last, after ColorSpace's conversion when it is
+	// set: from the space the picture is in to a device's, a calibrated
+	// display or a printer.
+	ICCDeviceLink []byte
 	// Subtraction, when set, shows each frame of a grayscale image that an
 	// item names with that item's mask subtracted, after the Modality LUT
 	// and before the VOI LUT (PS3.4 N.2.1, PS3.3 C.7.6.10 and C.11.13):
@@ -114,6 +127,10 @@ type RenderOptions struct {
 	// Range, spans the range of its own differences. An image's own Mask
 	// module is not applied unless given here.
 	Subtraction []MaskSubtraction
+	// Warn, when set, is told what was drawn otherwise than the data set
+	// says, each text once: YBR_PARTIAL_420 outside a video, a Presentation
+	// LUT Shape of LIN OD without the densities it needs.
+	Warn func(message string)
 }
 
 // RenderFrame renders one frame, counted from 0, as an 8-bit image a screen
@@ -152,8 +169,11 @@ type RenderOptions struct {
 // RenderOptions.ColorSpace asks for the picture in a color space; otherwise
 // color is shown as the samples say, and ICCProfile returns the profile
 // for a PNG or JPEG to carry, so that a viewer that manages color does the
-// managing. Integer samples of 64 bits and a Presentation LUT Shape other
-// than IDENTITY or INVERSE are refused.
+// managing. Samples of any whole number of bytes up to 8 are read, and a
+// Presentation LUT Shape of LIN OD is drawn through the Grayscale Standard
+// Display Function (PS3.3 C.11.4, PS3.14) from the data set's densities;
+// the retired color photometrics of PS 3.3-1998 (HSV, ARGB, CMYK,
+// YBR_PARTIAL_422) are converted by that edition's definitions.
 //
 // Float Pixel Data and Double Float Pixel Data (PS3.3 C.7.6.24, C.7.6.25),
 // a Parametric Map's, are drawn as a grayscale image of those numbers.
@@ -405,6 +425,9 @@ type renderer struct {
 	// toColorSpace converts each pixel into RenderOptions.ColorSpace; nil for
 	// none.
 	toColorSpace *icc.Transform
+
+	// warned is what RenderOptions.Warn has been told.
+	warned map[string]bool
 }
 
 func (ds *Dataset) newRenderer(ctx context.Context, opts *RenderOptions) (*renderer, error) {
@@ -457,7 +480,7 @@ func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts
 	// across the ends of rows.
 	if !encapsulated && info.BitsAllocated >= 8 && info.Rows > 0 && info.Columns > 0 &&
 		(info.SamplesPerPixel == 1 || info.PlanarConfiguration == 0) &&
-		info.PhotometricInterpretation != "YBR_FULL_422" {
+		!pixelsize.NativeSubsampled(info.PhotometricInterpretation, info.SamplesPerPixel, info.BitsAllocated) {
 		rowBytes := info.Columns * info.SamplesPerPixel * info.BitsAllocated / 8
 		r.banded = true
 		r.bandRows = min(max(renderBandBytes/rowBytes, 1), info.Rows)
@@ -469,7 +492,8 @@ func (ds *Dataset) newRendererFrom(ctx context.Context, frames FrameReader, opts
 // when it is one the renderer does not draw. Float Pixel Data and Double
 // Float Pixel Data are of 32 and 64 bits whatever Bits Allocated says, and
 // of one sample a pixel (PS3.3 C.7.6.24, C.7.6.25); integer samples are of
-// 1, 8, 16 or 32 bits.
+// 1 bit or a whole number of bytes (PS3.5 8.1.1), up to 64 bits, the
+// widest number held here.
 func (ds *Dataset) renderedPixelInfo() (*PixelDataInfo, error) {
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
@@ -484,11 +508,11 @@ func (ds *Dataset) renderedPixelInfo() (*PixelDataInfo, error) {
 		info.BytesPerFrame = info.Rows * info.Columns * bits / 8
 		return info, nil
 	}
-	switch info.BitsAllocated {
-	case 1, 8, 16, 32:
+	if info.BitsAllocated == 1 || (info.BitsAllocated%8 == 0 && info.BitsAllocated >= 8 && info.BitsAllocated <= 64) {
 		return info, nil
 	}
-	return nil, fmt.Errorf("render: %d bits allocated is not supported", info.BitsAllocated)
+	return nil, fmt.Errorf("render: %d bits allocated; samples are of 1 bit or whole bytes (PS3.5 8.1.1), "+
+		"and up to 64 bits are drawn", info.BitsAllocated)
 }
 
 // setUpRenderer reads what every frame shares, whatever the samples are
@@ -577,8 +601,11 @@ func (r *renderer) readGrayTables() error {
 			// DX, MG and IO require INVERSE with MONOCHROME1 (PS3.3
 			// C.8.11.1.1.1): it is that image's inversion, not a second one.
 			r.invert = true
+		case "LIN OD":
+			r.invert = false
+			r.presentLUT = r.linearOD()
 		default:
-			return fmt.Errorf("render: a Presentation LUT Shape of %q is not supported; IDENTITY and INVERSE are", shape)
+			return fmt.Errorf("render: a Presentation LUT Shape of %q is not supported; IDENTITY, INVERSE and LIN OD are", shape)
 		}
 	}
 	return nil
@@ -700,6 +727,8 @@ func (r *renderer) uncorrectedPainter(f int) (painter, error) {
 		return r.gray(f)
 	case r.info.SamplesPerPixel == 3:
 		return r.color()
+	case r.info.SamplesPerPixel == 4:
+		return r.fourSamples()
 	}
 	return painter{}, fmt.Errorf("render: %d samples per pixel is not supported", r.info.SamplesPerPixel)
 }
@@ -832,8 +861,17 @@ func rawSample(px []byte, i int, info *PixelDataInfo) uint64 {
 		return uint64(px[i])
 	case width == 2:
 		return uint64(binary.LittleEndian.Uint16(px[i*2:]))
+	case width == 4:
+		return uint64(binary.LittleEndian.Uint32(px[i*4:]))
+	case width == 8:
+		return binary.LittleEndian.Uint64(px[i*8:])
 	default:
-		return uint64(binary.LittleEndian.Uint32(px[i*width:]))
+		// 24, 40, 48 or 56 bits.
+		var v uint64
+		for b := width - 1; b >= 0; b-- {
+			v = v<<8 | uint64(px[i*width+b])
+		}
+		return v
 	}
 }
 
@@ -1315,30 +1353,28 @@ func (r *renderer) channel(i int) float64 {
 }
 
 func (r *renderer) color() (painter, error) {
-	var ybr bool
-	switch r.info.PhotometricInterpretation {
+	var convert func(a, b, c float64) (float64, float64, float64)
+	switch p := r.info.PhotometricInterpretation; p {
 	case "RGB", "YBR_RCT", "YBR_ICT", "XYB":
 		// The two JPEG 2000 transforms are undone by the decoder, as JPEG
 		// XL's XYB is, so what is in hand is RGB whatever the attribute
 		// still says.
 	case "YBR_FULL", "YBR_FULL_422":
-		ybr = !decodesToRGB(r.ds.TransferSyntaxUID())
-	case "YBR_PARTIAL_420":
-		// A video, whose frames are decoded to RGB (DecodeVideo).
 		if !decodesToRGB(r.ds.TransferSyntaxUID()) {
-			return painter{}, fmt.Errorf("render: photometric interpretation %q is not supported outside a video",
-				r.info.PhotometricInterpretation)
+			convert = pixelcodec.YBRFullToRGB
 		}
 	default:
-		return painter{}, fmt.Errorf("render: photometric interpretation %q is not supported",
-			r.info.PhotometricInterpretation)
+		var err error
+		if convert, err = r.threeSamples(p); err != nil {
+			return painter{}, err
+		}
 	}
 
 	return painter{pixel: func(i int, out []byte) {
 		s := i * 3
 		a, b, c := r.channel(s), r.channel(s+1), r.channel(s+2)
-		if ybr {
-			a, b, c = pixelcodec.YBRFullToRGB(a, b, c)
+		if convert != nil {
+			a, b, c = convert(a, b, c)
 		}
 		out[0], out[1], out[2], out[3] = render.Clamp8(a), render.Clamp8(b), render.Clamp8(c), 255
 	}}, nil

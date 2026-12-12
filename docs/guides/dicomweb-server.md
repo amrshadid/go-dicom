@@ -127,6 +127,7 @@ resources:
 | `.../rendered`, `Accept: image/gif` | 406 |
 | `/studies/{study}/rendered`, `Accept: multipart/related; type="image/png"` | 200, every frame of the study |
 | `.../instances/{presentation state}/rendered` | 200, the frames it refers to with it applied |
+| `.../instances/{presentation state}/thumbnail` | 200, the first of those pictures |
 | `.../instances/{presentation state}/rendered?window=…` | 400 |
 | more parts than `WithRenderLimit` allows | 413 |
 | `.../bulkdata/7FE00010` | 200 `multipart/related; type="application/octet-stream"` |
@@ -390,7 +391,9 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   area fitted into the viewport's `vw,vh`, its annotations and activated
   overlays, its ICC profile applied. `window`, a viewport region, and a
   frames resource are 400; a Blending state is 501. A state that cannot be
-  applied is 400 with the reason.
+  applied is 400 with the reason. Its thumbnail is the first of those
+  pictures, fitted to 128 pixels or to the viewport's `vw,vh`, as any
+  thumbnail is.
 - **An instance with no Pixel Data** that is not a presentation state gets
   501. Float and Double Float images are rendered: with no window,
   every frame over the whole image's range (its Real World Value Mapping's,

@@ -157,9 +157,11 @@ const (
 // between color spaces, and returns [][][]uint8 indexed by frame, row and
 // sample, as PixelArray gives them. It converts RGB to and from YCbCr, which
 // is YBR_FULL (PS3.3 C.7.6.3.1.2, rounded as T.871 7 does), and RGB to and
-// from HSV, as Python's colorsys does, with hue, saturation and value each
-// scaled from 0..1 to 0..255 (a hue of 255 is 360 degrees). Every result is
-// rounded to the nearest level.
+// from HSV by the sectors Python's colorsys uses, with saturation and value
+// scaled from 0..1 to 0..255 and hue to 256 steps of a turn (a hue of 256
+// would be 360 degrees, so hue 255 is not red again), as DCMTK draws the
+// HSV photometric interpretation and RenderFrame does. Every result is
+// rounded to the nearest level, hue modulo 256.
 func (ds *Dataset) ConvertColorSpace(fromSpace, toSpace ColorSpace) (interface{}, error) {
 	// Get current pixel array
 	pixelArray, err := ds.PixelArray()
@@ -224,28 +226,29 @@ func convertYCbCrToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8
 }
 
 // convertRGBToHSV converts each row of interleaved RGB samples to HSV, as
-// Python's colorsys.rgb_to_hsv does, with each of hue, saturation and value
-// scaled from 0..1 to 0..255: a hue of 255 is a full turn, 360 degrees.
+// Python's colorsys.rgb_to_hsv does, saturation and value scaled from 0..1
+// to 0..255 and hue to 256 steps of a turn: round(h × 256) mod 256.
 func convertRGBToHSV(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("RGB to HSV requires 8-bit pixel data")
 	}
 	return mapColorRows(pixelData8, func(r, g, b float64) (float64, float64, float64) {
-		h, s, v := rgbToHSV(r/255, g/255, b/255)
-		return h * 255, s * 255, v * 255
+		h, s, v := pixelcodec.RGBToHSV(r/255, g/255, b/255)
+		return math.Mod(math.Round(h*256), 256), s * 255, v * 255
 	}), nil
 }
 
 // convertHSVToRGB is the inverse of convertRGBToHSV, as Python's
-// colorsys.hsv_to_rgb, on the same 0..255 scales.
+// colorsys.hsv_to_rgb, on the same scales: hue over 256, saturation and
+// value over 255.
 func convertHSVToRGB(pixelArray interface{}, info *PixelDataInfo) ([][][]uint8, error) {
 	pixelData8, ok := pixelArray.([][][]uint8)
 	if !ok {
 		return nil, fmt.Errorf("HSV to RGB requires 8-bit pixel data")
 	}
 	return mapColorRows(pixelData8, func(h, s, v float64) (float64, float64, float64) {
-		r, g, b := hsvToRGB(h/255, s/255, v/255)
+		r, g, b := pixelcodec.HSVToRGB(h/256, s/255, v/255)
 		return r * 255, g * 255, b * 255
 	}), nil
 }
@@ -266,56 +269,6 @@ func mapColorRows(frames [][][]uint8, convert func(a, b, c float64) (float64, fl
 		}
 	}
 	return output
-}
-
-// rgbToHSV is colorsys.rgb_to_hsv: r, g and b in 0..1, and h, s and v too,
-// h a fraction of a turn.
-func rgbToHSV(r, g, b float64) (h, s, v float64) {
-	maxc := math.Max(r, math.Max(g, b))
-	minc := math.Min(r, math.Min(g, b))
-	if minc == maxc {
-		return 0, 0, maxc
-	}
-	span := maxc - minc
-	s = span / maxc
-	rc, gc, bc := (maxc-r)/span, (maxc-g)/span, (maxc-b)/span
-	switch {
-	case r == maxc:
-		h = bc - gc
-	case g == maxc:
-		h = 2 + rc - bc
-	default:
-		h = 4 + gc - rc
-	}
-	h = math.Mod(h/6, 1)
-	if h < 0 {
-		h++
-	}
-	return h, s, maxc
-}
-
-// hsvToRGB is colorsys.hsv_to_rgb.
-func hsvToRGB(h, s, v float64) (r, g, b float64) {
-	if s == 0 {
-		return v, v, v
-	}
-	i := math.Floor(h * 6)
-	f := h*6 - i
-	p, q, t := v*(1-s), v*(1-s*f), v*(1-s*(1-f))
-	switch int(i) % 6 {
-	case 0:
-		return v, t, p
-	case 1:
-		return q, v, p
-	case 2:
-		return p, v, t
-	case 3:
-		return p, q, v
-	case 4:
-		return t, p, v
-	default:
-		return v, p, q
-	}
 }
 
 // LUTSequence represents a DICOM Lookup Table sequence

@@ -3,6 +3,7 @@ package pstate_test
 import (
 	"image"
 	"image/color"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -290,6 +291,32 @@ func TestXAStateAndVariableModality(t *testing.T) {
 		})
 	}
 
+	// A Pixel Intensity Relationship LUT of 2x + 7 in place of the image's
+	// rescale of slope 1: the difference is the one a slope of 2 makes.
+	table := make([]uint16, 4096)
+	for x := range table {
+		table[x] = uint16(2*x + 7)
+	}
+	p.Masks[0].IntensityLUTs = []pstate.IntensityLUT{{FrameRange: []int{1, 4}, Function: "TO_LOG", LUT: &pstate.LUT{Bits: 16, Data: table}}}
+	p.FrameShutters = nil
+	doubled := img.Clone()
+	testseries.Set(t, doubled, tag.New(0x0028, 0x1053), dataelem.DS, "2")
+	for frame := 2; frame <= 4; frame++ {
+		got, err := pstate.Render(p, img, frame, pstate.RenderOptions{WholeImage: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := doubled.RenderFrame(frame-1, &dataset.RenderOptions{Window: &dataset.Window{Center: 300, Width: 600},
+			Subtraction: []dataset.MaskSubtraction{{Operation: "AVG_SUB", MaskFrames: []int{1}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		samePixels(t, "intensity LUT", got, columns, rows, func(x, y int) color.RGBA {
+			g := want.(*image.Gray).GrayAt(x, y).Y
+			return color.RGBA{g, g, g, 255}
+		})
+	}
+
 	v := &pstate.PresentationState{Kind: pstate.VariableModalityLUT, References: refs,
 		VOIs: []pstate.VOI{{Window: &pstate.Window{Center: 0, Width: 600}}},
 		VariableModality: []pstate.VariableModality{
@@ -323,10 +350,12 @@ func TestRenderRefusesByName(t *testing.T) {
 		mutate func(p *pstate.PresentationState)
 		says   string
 	}{
-		"blending":      {func(p *pstate.PresentationState) { p.Kind = pstate.Blending }, "C.11.14"},
-		"rotation":      {func(p *pstate.PresentationState) { p.Rotation = 45 }, "Image Rotation"},
-		"intensity LUT": {func(p *pstate.PresentationState) { p.Masks = []pstate.Mask{{Operation: "TID", IntensityLUT: true}} }, "Pixel Intensity"},
-		"LIN OD":        {func(p *pstate.PresentationState) { p.PresentationLUT = &pstate.PresentationLUT{Shape: "LIN OD"} }, "LIN OD"},
+		"blending": {func(p *pstate.PresentationState) { p.Kind = pstate.Blending }, "C.11.14"},
+		"rotation": {func(p *pstate.PresentationState) { p.Rotation = 45 }, "Image Rotation"},
+		"intensity LUT with no table": {func(p *pstate.PresentationState) {
+			p.Masks = []pstate.Mask{{Operation: "TID", IntensityLUTs: []pstate.IntensityLUT{{FrameRange: []int{1, 1}, Function: "TO_LOG"}}}}
+		}, "Pixel Intensity"},
+		"a shape of no edition": {func(p *pstate.PresentationState) { p.PresentationLUT = &pstate.PresentationLUT{Shape: "LOG OD"} }, "LOG OD"},
 		"a magnified 4G": {func(p *pstate.PresentationState) {
 			p.DisplayedAreas[0].Mode = "MAGNIFY"
 			p.DisplayedAreas[0].Magnification = 1e4
@@ -339,6 +368,24 @@ func TestRenderRefusesByName(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+
+	// LIN OD on an image without densities is drawn as IDENTITY, and Warn
+	// is told.
+	q := *p
+	q.PresentationLUT = &pstate.PresentationLUT{Shape: "LIN OD"}
+	var warned []string
+	got, err := pstate.Render(&q, imgs[1], 1, pstate.RenderOptions{WholeImage: true, Warn: func(m string) { warned = append(warned, m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.PresentationLUT = &pstate.PresentationLUT{Shape: "IDENTITY"}
+	want, err := pstate.Render(&q, imgs[1], 1, pstate.RenderOptions{WholeImage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "LIN OD") || !reflect.DeepEqual(got, want) {
+		t.Errorf("LIN OD with no densities: warned %q, same picture as IDENTITY %v", warned, reflect.DeepEqual(got, want))
 	}
 }
 

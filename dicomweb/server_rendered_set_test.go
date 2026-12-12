@@ -433,6 +433,25 @@ func TestRenderedPresentationState(t *testing.T) {
 		}
 	}
 
+	// Its thumbnail is the first of those pictures, fitted to the
+	// thumbnail's box: one of 16 by 16 is not enlarged.
+	thumb := strings.TrimSuffix(path, "rendered") + "thumbnail"
+	response, body = get(t, backend, thumb, "Accept", "image/png")
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("the state's thumbnail: status %d, %q", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	first, err := pstate.Render(read, img, 1, pstate.RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := png.Decode(strings.NewReader(body)); err != nil || !samePicture(got, first) {
+		t.Errorf("the state's thumbnail is not its first frame drawn through it: %v", err)
+	}
+	response, body = get(t, backend, thumb+"?viewport=8,8", "Accept", "image/png")
+	if got, err := png.Decode(strings.NewReader(body)); err != nil || got.Bounds() != goimage.Rect(0, 0, 8, 8) {
+		t.Errorf("the state's thumbnail in a viewport of 8 by 8: status %d, %v", response.StatusCode, err)
+	}
+
 	for _, refused := range []string{path + "?window=20,40,linear", path + "?viewport=8,8,0,0,4,4",
 		strings.TrimSuffix(path, "rendered") + "frames/1/rendered"} {
 		if response, _ := get(t, backend, refused, "Accept", acceptPNGs); response.StatusCode != http.StatusBadRequest {
@@ -492,6 +511,16 @@ func TestRenderedSetBoundsNumberOfFrames(t *testing.T) {
 		if grown > 32<<20 {
 			t.Errorf("%s: %d MiB allocated to refuse it", path, grown>>20)
 		}
+	}
+	// The state's thumbnail is one picture: it is not refused for the
+	// count, and no list is sized by the attribute. (The image is then
+	// refused for holding less than its attributes say.)
+	thumb := strings.TrimSuffix(statePath, "rendered") + "thumbnail"
+	var response *http.Response
+	var body string
+	grown := allocated(func() { response, body = get(t, backend, thumb, "Accept", "image/png") })
+	if response.StatusCode == http.StatusRequestEntityTooLarge || !strings.Contains(body, "pixel data holds") || grown > 32<<20 {
+		t.Errorf("%s: status %d, %d MiB allocated: %.300s", thumb, response.StatusCode, grown>>20, body)
 	}
 }
 
