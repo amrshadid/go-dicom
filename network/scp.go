@@ -1136,7 +1136,9 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	moveDest := ""
 	if elem, ok := cmdDS.Get(tagMoveDestination); ok {
-		moveDest = extractStringValue(elem)
+		// Leading and trailing spaces of an AE are not significant (PS3.5
+		// Table 6.2-1): " WS01" is WS01, to the policy and the lookup.
+		moveDest = trimAE(extractStringValue(elem))
 	}
 
 	// A destination the access policy does not let this caller send to is

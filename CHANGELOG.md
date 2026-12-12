@@ -1133,6 +1133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A Move Destination with leading spaces is the AE it names.** `" WS01"`
+  was answered A801, Move Destination Unknown, while `"WS01"` was moved;
+  leading and trailing spaces of an AE are not significant (PS3.5 Table
+  6.2-1). The Move Originator AE title is read the same way.
 - **An SCP keeps the role it agreed.** A requestor that proposed a storage
   class as SCP alone, and was agreed so, could still store on its context
   when no access policy was set. Such a C-STORE is now answered 0124H
