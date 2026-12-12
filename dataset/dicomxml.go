@@ -295,7 +295,9 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *dicomxml.DocAttribute, opts DIC
 		if err != nil {
 			return fmt.Errorf("dataset: %s: %w", key, err)
 		}
-		return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
+		raw := padText([]byte(strings.Join(values, `\`)), vrName)
+		warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
 
 	texts := make([]dicomxml.Numbered, 0, len(a.Values))
@@ -323,7 +325,9 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *dicomxml.DocAttribute, opts DIC
 		}
 		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
-	return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
+	raw := padText([]byte(strings.Join(values, `\`)), vrName)
+	warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+	return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 }
 
 // padText pads a value to the even length PS3.5 7.1.1 requires: a UI with a

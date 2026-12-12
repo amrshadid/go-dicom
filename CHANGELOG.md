@@ -1204,6 +1204,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A DICOM JSON or XML value its VR does not allow is warned of.** The
+  readers took an IS of 1.5 or 2147483648, a DS longer than 16 bytes or a
+  UR with a space without a word. Such a value is still kept as given, as
+  the file reader keeps one, and a warning names the rule it breaks
+  (`valuerep.CheckValue`).
 - **The writer nests no deeper than the reader reads.** A data set with
   sequences nested past `filereader.MaxSequenceDepth` (64) was written, and
   go-dicom then refused to read the file. The writer refuses it, as the

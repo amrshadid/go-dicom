@@ -17,6 +17,7 @@ import (
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/valuerep"
 )
 
 // The DICOM JSON Model, PS3.18 Annex F.
@@ -383,7 +384,24 @@ func (ds *Dataset) setFromDICOMJSON(ctx context.Context, t tag.Tag, elem DICOMJS
 	if err != nil {
 		return fmt.Errorf("dataset: %s %s: %w", dicomJSONKey(t), vr, err)
 	}
+	warnOutsideVR(config.LoggerFromContext(ctx), "DICOM JSON", t, vr, raw)
 	return ds.AddWithContext(ctx, dataelem.NewDataElement(t, vr, raw))
+}
+
+// warnOutsideVR logs, for a text value read from DICOM JSON or the Native
+// DICOM Model, what its VR does not allow in it (valuerep.CheckValue): an
+// IS of 1.5 or past 2^31, a DS longer than 16 bytes, a UR with a space. The
+// value is kept as it was given, as the file reader keeps one, for the
+// caller to judge; a binary number that its VR cannot hold is refused
+// instead, since its bytes cannot say it.
+func warnOutsideVR(log *slog.Logger, model string, t tag.Tag, vr dataelem.VR, raw []byte) {
+	if binaryNumberVRs[vr] || vr == dataelem.AT {
+		return
+	}
+	if problems := valuerep.CheckValue(string(vr), raw); len(problems) > 0 {
+		log.Warn("dataset: a "+model+" value its VR does not allow is kept as given",
+			"tag", dicomJSONKey(t), "vr", string(vr), "problem", problems[0].Message)
+	}
 }
 
 // definedVR is the VR an element read from DICOM JSON or Native DICOM XML is
