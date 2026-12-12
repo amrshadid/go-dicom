@@ -519,17 +519,45 @@ func (dfr *Reader) ReadFileMetaInfo() (*FileMetaInfo, error) {
 
 	startPosition := dfr.position
 
-	// A stated group length bounds the header. Without one the loop relies on the
-	// group check inside it, which is also a useful guard when a stated length is
-	// wrong.
-	for !haveGroupLength || dfr.position-startPosition < int64(groupLength) {
+	// The header is every element of group 0002, whatever (0002,0000) states:
+	// the loop ends at the first element of another group. A stated length
+	// too small had left the rest of the header, the Transfer Syntax UID with
+	// it, to the data set, so a big endian data set was read as little endian
+	// and lost; pydicom reads the group whole too. One too large is cut short
+	// by the same check. Past the stated length of a deflated data set the
+	// bytes are compressed and not read as a tag, and from a source that
+	// cannot seek a tag read past it could not be put back: both end there.
+	for {
 		elementStart := dfr.position
+		pastAt := int64(-1) // the source's offset here, when past the stated length
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) {
+			if metaInfo.TransferSyntaxUID == DeflatedExplicitVRLittleEndianUID {
+				break
+			}
+			at, err := dfr.reader.Seek(0, io.SeekCurrent)
+			if err != nil {
+				break
+			}
+			pastAt = at
+		}
 		tagValue, err := dfr.ReadTag()
 		if err != nil {
 			if err == io.EOF {
 				break
 			}
+			// Past the stated length what follows is the data set's to read,
+			// and so is its end.
+			if pastAt >= 0 {
+				if _, seekErr := dfr.reader.Seek(pastAt, io.SeekStart); seekErr == nil {
+					dfr.position = elementStart
+					break
+				}
+			}
 			return nil, fmt.Errorf("failed to read meta element tag: %w", err)
+		}
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) && tagValue.Group() == 0x0002 {
+			dfr.logger().Warn("filereader: file meta element past the stated group length; read as meta",
+				"tag", tagValue.String(), "groupLength", groupLength)
 		}
 
 		// The first element outside group 0002 belongs to the data set. Put it

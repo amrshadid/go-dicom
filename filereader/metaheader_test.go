@@ -1,6 +1,7 @@
 package filereader
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/tag"
@@ -34,4 +35,21 @@ func checkBigEndianRead(t *testing.T, df *DICOMFile) {
 func TestATransferSyntaxPaddedWithASpaceIsRead(t *testing.T) {
 	data := metaFile([][2]string{{"0010", "1.2.840.10008.1.2.2 "}}, append(append([]byte{}, bigEndianName...), bigEndianRows...))
 	checkBigEndianRead(t, readBytes(t, data))
+}
+
+// A File Meta Information Group Length too small for its group does not
+// end the header early: the rest of group 0002, the Transfer Syntax UID in
+// it, was read into the data set, and the big endian data set was lost.
+func TestAMetaGroupLengthTooSmallLeavesNoMetaInTheDataSet(t *testing.T) {
+	data := metaFile([][2]string{{"0002", "1.2.840.10008.5.1.4.1.1.7"}, {"0010", "1.2.840.10008.1.2.2"}},
+		append(append([]byte{}, bigEndianName...), bigEndianRows...))
+	// The length covers the first element only.
+	binary.LittleEndian.PutUint32(data[128+4+8:], 8+26)
+	df := readBytes(t, data)
+	checkBigEndianRead(t, df)
+	for _, tg := range df.GetDataset().Tags() {
+		if tg.Group() == 0x0002 {
+			t.Errorf("%s is in the data set", tg)
+		}
+	}
 }

@@ -1178,6 +1178,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A File Meta Information Group Length too small ends the header no
+  sooner.** The rest of group 0002, the Transfer Syntax UID with it, was
+  read into the data set, and a big endian data set was lost with no error.
+  The header is every element of group 0002 that follows, with a warning
+  for those past the stated length, as pydicom reads it; a deflated data
+  set, and a source that cannot seek, still end it at the stated length.
 - **A Transfer Syntax UID padded with a space names its syntax.** PS3.5
   6.2 pads a UID with a NUL; one padded with a space named no syntax, so a
   big endian data set was read as little endian and lost with no error. The
