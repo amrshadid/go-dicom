@@ -291,7 +291,7 @@ jobs:
           "$HOME/dicomvenv/bin/pip" install --quiet --upgrade pip
           # What each package is for is said in the file (#414, #474).
           "$HOME/dicomvenv/bin/pip" install --quiet -r scripts/requirements/interop.txt
-          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL, requests, websockets; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__, '/ websockets', websockets.__version__)"
+          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL, requests, websockets, dicomweb_client, aiohttp, jwt, cryptography, jellyfish; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__, '/ websockets', websockets.__version__)"
 
       - name: Install dcmtk
         run: |
@@ -1030,7 +1030,10 @@ jobs:
           set -o pipefail
           go test -count=1 -timeout 30m -v ./internal/h264 ./internal/hevc ./internal/mpeg2 ./internal/video ./video 2>&1 |
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
-          go test -count=1 -v -run 'Video|MPEG2|HEVC' ./dataset ./compress ./dicomweb | grep -E "^(--- FAIL|ok|FAIL|panic)"
+          # TestDicomwebClientRetrievesAVideo needs Python's dicomweb-client,
+          # which the interoperability job installs; it runs there.
+          go test -count=1 -v -run 'Video|MPEG2|HEVC' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+            grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
           # The suites must have run, not skipped: every H.264.1 stream of
           # the pinned list (the test logs the count), and every H.265.1
           # stream, each of whose frames, intra and inter, matches the
