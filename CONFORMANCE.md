@@ -2522,7 +2522,8 @@ Timestamp, which cannot be signed again, and a value that is not a date of its
 VR, take the Basic Profile's action. Dates in free text are shifted only by
 `ScrubKnownIdentifiers`; dates in private attributes and in the pixels are not
 shifted. Longitudinal Temporal Information Modified (0028,0303) is MODIFIED,
-or UNMODIFIED under Full Dates.
+or UNMODIFIED under Full Dates; with neither, a value the input had becomes
+REMOVED.
 
 **Manner of cleaning (E.3.5).** C never removes or empties. A text (LO, SH,
 ST, LT, UT, UC, PN) goes to a `TextCleaner`: by default `ReplaceText`, which

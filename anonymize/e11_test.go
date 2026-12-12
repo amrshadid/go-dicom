@@ -98,3 +98,46 @@ func TestReferencesTheTableDoesNotListAreProtected(t *testing.T) {
 		t.Errorf("under Retain UIDs (0008,1167) became %q", v)
 	}
 }
+
+// TestBasicProfileSaysTheDatesWereRemoved: with no date option the Basic
+// Profile removes the dates, so an input's Longitudinal Temporal Information
+// Modified UNMODIFIED becomes REMOVED (PS3.3 C.7.6.1, PS3.15 E.3.6).
+func TestBasicProfileSaysTheDatesWereRemoved(t *testing.T) {
+	ds := dataset.NewDataset()
+	for _, e := range []*dataelem.DataElement{
+		dataelem.NewDataElement(tag.New(0x0008, 0x0020), dataelem.DA, "20240102"),
+		dataelem.NewDataElement(tag.New(0x0028, 0x0303), dataelem.CS, "UNMODIFIED"),
+	} {
+		if err := ds.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	if v := ds.TextOrEmpty(tag.New(0x0028, 0x0303)); v != "REMOVED" {
+		t.Errorf("Longitudinal Temporal Information Modified is %q, want REMOVED", v)
+	}
+}
+
+// TestDummyOfAValueLeftInTheFile: a value read with SkipBulkData is left in
+// the file and has no bytes in the data set, but it is a value, and D gives
+// it a dummy, "a non-zero length value" (PS3.15 Table E.1-1a), not an empty
+// one: an Encapsulated Document is Type 1.
+func TestDummyOfAValueLeftInTheFile(t *testing.T) {
+	ds := dataset.NewDataset()
+	doc := tag.New(0x0042, 0x0011) // Encapsulated Document, D
+	if err := ds.Add(dataelem.NewDataElement(doc, dataelem.OB, dataelem.ValueInFile{Offset: 1024, Length: 4 << 20})); err != nil {
+		t.Fatal(err)
+	}
+	if err := mustNew(t, anonymize.Options{}).Anonymize(ds); err != nil {
+		t.Fatal(err)
+	}
+	el, ok := ds.Get(doc)
+	if !ok {
+		t.Fatal("Encapsulated Document removed")
+	}
+	if b, ok := el.Bytes(); !ok || len(b) == 0 {
+		t.Errorf("Encapsulated Document is %v (%d bytes), want a dummy", el.GetValue(), len(b))
+	}
+}

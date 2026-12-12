@@ -1127,6 +1127,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A dummy for a value left in the file is not empty.** `go-dicom
+  anonymize` leaves a binary value over 1 MiB in the input file, and the
+  dummy (D) read it as no value and wrote it empty, so a large encapsulated
+  PDF's Encapsulated Document (0042,0011), Type 1, came out with zero
+  length. Such a value now gets its dummy, as PS3.15 Table E.1-1a asks ("a
+  non-zero length value"). Nothing of it leaked before.
+- **The Basic Profile says the dates were removed.** With no date option,
+  an input's Longitudinal Temporal Information Modified (0028,0303) was
+  kept, so UNMODIFIED stayed while the dates were gone. It is now REMOVED
+  when present (PS3.3 C.7.6.1).
 - **`ScrubKnownIdentifiers` finds a possessive and a name written without
   spaces.** "Smith's" was read as the word SMITHS and kept; a Chinese,
   Japanese or Korean name runs into the text around it (山田太郎, 홍길동) and

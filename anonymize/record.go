@@ -114,12 +114,18 @@ func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
 	automatic := hasAutomaticNote(ds)
 	record := MethodRecord{IdentityRemoved: true}
 	// PS3.15 E.3.6: Longitudinal Temporal Information Modified says what the
-	// date option did. Without one nothing is written, as before.
+	// date option did. Without one the Basic Profile removed the dates, and
+	// an input's own value, UNMODIFIED say, would now be false: it becomes
+	// REMOVED (PS3.3 C.7.6.1). Absent, nothing is written, as before.
 	switch a.opts.Dates {
 	case DatesFull:
 		record.LongitudinalTemporalInformation = "UNMODIFIED"
 	case DatesModified:
 		record.LongitudinalTemporalInformation = "MODIFIED"
+	default:
+		if _, ok := ds.Get(tag.New(0x0028, 0x0303)); ok {
+			record.LongitudinalTemporalInformation = "REMOVED"
+		}
 	}
 	if err := RecordDeidentificationMethod(ds, codes, record); err != nil {
 		return err

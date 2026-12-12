@@ -589,6 +589,12 @@ func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
 	if _, fixedWidth := vrfacts.Widths[string(vr)]; fixedWidth || dataelem.IsBinaryVR(vr) {
 		noValue = len(raw) == 0
 	}
+	if held, ok := elem.GetValue().(interface{ Len() int64 }); ok && len(raw) == 0 {
+		// A value left in the file (dataelem.ValueInFile) or given as a
+		// stream has no bytes here, but it is a value: it takes the dummy,
+		// "a non-zero length value" (PS3.15 Table E.1-1a), not emptiness.
+		noValue = held.Len() == 0
+	}
 	if noValue {
 		return a.setEmpty(ds, t)
 	}
