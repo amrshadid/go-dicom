@@ -433,26 +433,34 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 				}
 				continue
 			}
+			// An integer is range checked as the XML reader checks it: a Go
+			// conversion turned US 70000 into 4464 and SS 40000 into -25536
+			// without a word.
+			if vr != dataelem.FL && vr != dataelem.FD {
+				text, ok := v.(json.Number)
+				if !ok {
+					f, isNumber := dicomjson.Number(v)
+					if !isNumber {
+						return nil, fmt.Errorf("%v is not a number", v)
+					}
+					text = json.Number(strconv.FormatFloat(f, 'g', -1, 64))
+				}
+				var err error
+				if buf, err = appendBinaryInteger(buf, vr, text.String()); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			f, ok := dicomjson.Number(v)
 			if !ok {
 				return nil, fmt.Errorf("%v is not a number", v)
 			}
-			switch vr {
-			case dataelem.US:
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(f))
-			case dataelem.SS:
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(int16(f)))
-			case dataelem.UL:
-				buf = binary.LittleEndian.AppendUint32(buf, uint32(f))
-			case dataelem.SL:
-				buf = binary.LittleEndian.AppendUint32(buf, uint32(int32(f)))
-			case dataelem.UV:
-				buf = binary.LittleEndian.AppendUint64(buf, uint64(f))
-			case dataelem.SV:
-				buf = binary.LittleEndian.AppendUint64(buf, uint64(int64(f)))
-			case dataelem.FL:
+			if vr == dataelem.FL {
+				if !math.IsInf(f, 0) && !math.IsNaN(f) && math.Abs(f) > math.MaxFloat32 {
+					return nil, fmt.Errorf("%v is not a value of VR FL", v)
+				}
 				buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(float32(f)))
-			case dataelem.FD:
+			} else {
 				buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(f))
 			}
 		}

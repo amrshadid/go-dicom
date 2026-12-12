@@ -1182,6 +1182,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **DICOM JSON numbers are range checked.** A number of US, SS, UL or SL
+  outside the VR's range, or with a fraction, was converted without a word:
+  US 70000 stored as 4464, SS 40000 as -25536, UL 5000000000 as 705032704;
+  an FL past its range became infinity. They are refused, as the DICOM XML
+  reader and `Add` refuse them; both readers share one check. A whole
+  number written as a float (`512.0`) is taken, in XML too.
 - **A value too long for its VR's 16-bit length is written as UN.** Writing
   Explicit VR, a value over 65534 bytes in a VR whose length field has 16
   bits (an RT Contour Data of 87 KB in DS, legal in implicit VR) was
