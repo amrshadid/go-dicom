@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/derive"
@@ -437,5 +438,122 @@ func TestRenderedPresentationState(t *testing.T) {
 		if response, _ := get(t, backend, refused, "Accept", acceptPNGs); response.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", refused, response.StatusCode)
 		}
+	}
+}
+
+// claimsFrames is a one-frame image of 2 by 2 whose Number of Frames says
+// 2147483647: the attribute is only what the file says.
+func claimsFrames(t *testing.T, uid string) *dataset.Dataset {
+	t.Helper()
+	ds := multiFrame(t, uid, 1, 2, 2)
+	ds.Remove(tag.New(0x0028, 0x0008))
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0008), dataelem.IS, "2147483647")); err != nil {
+		t.Fatal(err)
+	}
+	return ds
+}
+
+// allocated is how many bytes were allocated while do ran.
+func allocated(do func()) int64 {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	do()
+	runtime.ReadMemStats(&after)
+	return int64(after.TotalAlloc) - int64(before.TotalAlloc)
+}
+
+// TestRenderedSetBoundsNumberOfFrames: an image whose Number of Frames is
+// far past WithRenderLimit is refused with 413 on the attribute, before a
+// part list is sized by it, in a study and through a presentation state
+// that is for all its frames.
+func TestRenderedSetBoundsNumberOfFrames(t *testing.T) {
+	img := claimsFrames(t, "1.2.3.95")
+	source := multiFrame(t, "1.2.3.95", 1, 2, 2)
+	refs, err := derive.RefsOf([]*dataset.Dataset{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &pstate.PresentationState{Kind: pstate.Grayscale, Label: "ALL", References: refs}
+	stateSet, err := state.ToDataset([]*dataset.Dataset{source}, derive.Options{Equipment: derive.Equipment{
+		Manufacturer: "m", ModelName: "m", SoftwareVersions: "1", DeviceSerialNumber: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := holding(t, img, stateSet)
+	statePath := fmt.Sprintf("/studies/1.2.3.100/series/%s/instances/%s/rendered",
+		text(stateSet, tagSeriesInstanceUID), text(stateSet, tagSOPInstance))
+	for _, path := range []string{"/studies/1.2.3.100/rendered", statePath} {
+		var response *http.Response
+		grown := allocated(func() { response, _ = get(t, backend, path, "Accept", acceptPNGs) })
+		if response.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s: status %d, want 413", path, response.StatusCode)
+		}
+		if grown > 32<<20 {
+			t.Errorf("%s: %d MiB allocated to refuse it", path, grown>>20)
+		}
+	}
+}
+
+// TestFramesOfAStateFollowItsList: a reference that lists its frames is
+// answered from the list, whatever count the image claims.
+func TestFramesOfAStateFollowItsList(t *testing.T) {
+	refs, err := derive.RefsOf([]*dataset.Dataset{multiFrame(t, "1.2.3.96", 1, 2, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs[0].Frames = []int{3, 1, 3, 0}
+	state := &pstate.PresentationState{References: refs}
+	var frames []int
+	if grown := allocated(func() { frames = state.Frames("1.2.3.96", 2147483647) }); grown > 1<<20 {
+		t.Errorf("%d bytes allocated for a list of three", grown)
+	}
+	if fmt.Sprint(frames) != "[1 3]" {
+		t.Errorf("frames %v, want [1 3]", frames)
+	}
+}
+
+// TestVideoNumberOfFramesIsBoundedByItsStream: a decoded video whose
+// Number of Frames is more than its stream has bytes is refused with 406
+// before a frame list is sized by it, for the instance rendered and its
+// Pixel Data bulk data decoded alike.
+func TestVideoNumberOfFramesIsBoundedByItsStream(t *testing.T) {
+	const uid = "1.2.3.7"
+	tried := false
+	for _, syntax := range videoSyntaxes {
+		if _, decodes := compress.VideoDecoderFor(syntax); !decodes {
+			continue
+		}
+		tried = true
+		ds := multiFrame(t, uid, 1, 16, 16)
+		if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
+			t.Fatal(err)
+		}
+		ds.Remove(tag.New(0x0028, 0x0008))
+		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0008), dataelem.IS, "2147483647"))
+		ds.SetTransferSyntaxUID(syntax)
+		file, err := encodeFile(ds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend := &recorder{}
+		backend.hold(uid, file)
+		for _, c := range []struct{ path, accept string }{
+			{heldInstances + uid + "/rendered", "*/*"},
+			{heldInstances + uid + "/bulkdata/7FE00010", `multipart/related; type="application/octet-stream"`},
+		} {
+			path := c.path
+			var response *http.Response
+			grown := allocated(func() { response, _ = get(t, backend, path, "Accept", c.accept) })
+			if response.StatusCode != http.StatusNotAcceptable {
+				t.Errorf("%s %s: status %d, want 406", syntax, path, response.StatusCode)
+			}
+			if grown > 32<<20 {
+				t.Errorf("%s %s: %d MiB allocated to refuse it", syntax, path, grown>>20)
+			}
+		}
+	}
+	if !tried {
+		t.Skip("no video decoder is registered")
 	}
 }

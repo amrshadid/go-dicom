@@ -292,8 +292,13 @@ func numbered(count int) []int {
 // type is accepted, or else its first frame, which stands for it as in its
 // thumbnail; a document in its own type when that is accepted; and text
 // when WithRenderText makes it. Anything else is counted as left out.
+//
+// budget is how many more parts the response may have. An image of more
+// frames than that is refused (tooMany) on its Number of Frames, before
+// anything is made for its frames, since the attribute is only what the
+// file says and a part list sized by it could be any size.
 func (s *Server) scanInstance(ctx context.Context, scan *setScan, uid string, order int,
-	accepted map[string]bool, anything, pictures bool) error {
+	accepted map[string]bool, anything, pictures bool, budget int, what string) error {
 	file, err := s.backend.Open(ctx, uid)
 	if err != nil {
 		return err
@@ -318,7 +323,11 @@ func (s *Server) scanInstance(ctx context.Context, scan *setScan, uid string, or
 		case isVideo:
 			scan.parts = append(scan.parts, imageParts(attrs, uid, order, []int{1})...)
 		default:
-			scan.parts = append(scan.parts, imageParts(attrs, uid, order, numbered(frameCount(attrs)))...)
+			count := frameCount(attrs)
+			if count > budget {
+				return s.tooMany(what)
+			}
+			scan.parts = append(scan.parts, imageParts(attrs, uid, order, numbered(count))...)
 		}
 		return nil
 	}
@@ -382,7 +391,8 @@ func (s *Server) renderedSet(w http.ResponseWriter, r *http.Request, target retr
 			s.fail(w, r, err)
 			return
 		}
-		if err := s.scanInstance(r.Context(), scan, uid, i, accepted, anything, want != nil); err != nil {
+		budget := s.renderFrames - len(scan.parts)
+		if err := s.scanInstance(r.Context(), scan, uid, i, accepted, anything, want != nil, budget, what); err != nil {
 			s.fail(w, r, err)
 			return
 		}
@@ -404,9 +414,18 @@ func (s *Server) isPresentationState(r *http.Request, target retrieveTarget) *ps
 	if err != nil {
 		return nil
 	}
+	defer func() { _ = file.Close() }()
+	// The header first: an instance with no Pixel Data may still be a
+	// document of gigabytes, which is read whole only if it is a state.
+	header, err := readHeader(file)
+	if err != nil || !strings.HasPrefix(header.GetDataset().TextOrEmpty(tagSetSOPClass), presentationStateRoot) {
+		return nil
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil
+	}
 	parsed, err := filereader.ReadDICOMFile(filebase.NewFileReader(file))
-	_ = file.Close()
-	if err != nil || !strings.HasPrefix(parsed.GetDataset().TextOrEmpty(tagSetSOPClass), presentationStateRoot) {
+	if err != nil {
 		return nil
 	}
 	state, err := pstate.Read(parsed.GetDataset())
@@ -476,7 +495,20 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 			continue
 		}
 		attrs := parsed.GetDataset()
-		frames := state.Frames(ref.SOPInstanceUID, frameCount(attrs))
+		// Number of Frames is what the file says, so it is held to what
+		// the response may have before any list is sized by it. A
+		// reference that lists its frames is bounded by its own list.
+		budget := s.renderFrames - len(scan.parts)
+		count := frameCount(attrs)
+		if !listsFrames(state, ref.SOPInstanceUID) && count > budget {
+			s.fail(w, r, s.tooMany("presentation state"))
+			return
+		}
+		frames := state.Frames(ref.SOPInstanceUID, count)
+		if len(frames) > budget {
+			s.fail(w, r, s.tooMany("presentation state"))
+			return
+		}
 		scan.parts = append(scan.parts, imageParts(attrs, uids[0], i, frames)...)
 		if len(scan.parts) > s.renderFrames {
 			s.fail(w, r, s.tooMany("presentation state"))
@@ -488,6 +520,19 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 		return
 	}
 	s.sendSet(w, r, want, scan, state)
+}
+
+// listsFrames reports whether the state's reference to the instance, the
+// first that names it as PresentationState.Frames reads them, lists the
+// frames it is for, so that Frames is bounded by that list and not by the
+// image's Number of Frames.
+func listsFrames(state *pstate.PresentationState, instance string) bool {
+	for _, ref := range state.References {
+		if ref.SOPInstanceUID == instance {
+			return len(ref.Frames) > 0
+		}
+	}
+	return false
 }
 
 // setCursor makes the parts of a set, holding the instance it last opened

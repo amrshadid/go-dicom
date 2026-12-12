@@ -189,15 +189,47 @@ func Find(states []*PresentationState, img *dataset.Dataset) []*PresentationStat
 }
 
 // Frames returns the frames, counted from 1, of an image of count frames
-// that the state is for, in order: those it names, or all of them.
+// that the state is for, in order: those its reference to the instance
+// names that lie within 1 to count, each once, or all count of them when
+// the reference names none (or the state lists no images at all). It is
+// nil for an instance the state does not refer to.
+//
+// When frames are named the work and the result follow that list, not
+// count; when none are, the result has count entries, so a caller that
+// takes count from the image's Number of Frames bounds it first.
 func (p *PresentationState) Frames(instance string, count int) []int {
+	if count < 1 {
+		return nil
+	}
+	all := len(p.References) == 0
+	var named []int
+	if !all {
+		found := false
+		for _, r := range p.References {
+			if r.SOPInstanceUID == instance {
+				found, all, named = true, len(r.Frames) == 0, r.Frames
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	if all {
+		out := make([]int, count)
+		for i := range out {
+			out[i] = i + 1
+		}
+		return out
+	}
 	var out []int
-	for f := 1; f <= count; f++ {
-		if p.refers(instance, f) {
+	for _, f := range named {
+		if f >= 1 && f <= count {
 			out = append(out, f)
 		}
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // refers says whether the state is for the frame of the instance.

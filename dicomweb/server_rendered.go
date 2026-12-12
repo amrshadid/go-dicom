@@ -548,6 +548,15 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 	case thumbnail:
 		numbers = []int{1}
 	case len(numbers) == 0:
+		// Every frame, a picture each: held to WithRenderLimit before the
+		// list is made, as a video's count is only what its Number of
+		// Frames says.
+		if source.count() > s.renderFrames {
+			s.fail(w, r, refuse(http.StatusRequestEntityTooLarge,
+				"the instance's %d frames are more than the %d pictures this server renders in one response; "+
+					"ask for its frames a few at a time", source.count(), s.renderFrames))
+			return
+		}
 		for n := 1; n <= source.count(); n++ {
 			numbers = append(numbers, n)
 		}
