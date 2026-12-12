@@ -402,7 +402,7 @@ func (c *CLI) ShowHelp() {
 	fmt.Printf("  %s share -redact 0,0,640,40 ultrasound.dcm ultrasound.png\n", c.Name)
 	fmt.Printf("  %s echoscu -aec PACS pacs.hospital.com:11112\n", c.Name)
 	fmt.Printf("  %s storescu -aec PACS pacs:11112 study/*.dcm\n", c.Name)
-	fmt.Printf("  %s storescp -port 11112 -output ./received/\n", c.Name)
+	fmt.Printf("  %s storescp -bind 127.0.0.1 -port 11112 -output ./received/\n", c.Name)
 	fmt.Printf("  %s findscu -aec PACS -patient-name \"Smith*\" pacs:11112\n", c.Name)
 	fmt.Printf("  %s movescu -aec PACS -dest MY_SCP -study 1.2.3.4 pacs:11112\n", c.Name)
 	fmt.Printf("  %s qido -match \"PatientName=Smith*\" https://pacs.hospital.com/dicom-web\n", c.Name)

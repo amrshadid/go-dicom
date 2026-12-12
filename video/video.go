@@ -284,11 +284,12 @@ func (in *Info) String() string {
 // gives MPEG-2 the media type video/mpeg.
 var ErrNoRemux = ivideo.ErrNoRemux
 
-// ErrInterFrame is what decoding reports for a frame of an H.264 video
-// that is predicted from other frames: this module decodes the intra
-// frames of H.264 (IDR and I pictures) and tells the others by this error
-// rather than decoding them wrongly. The stream itself is still read,
-// stored, remuxed and served whole.
+// ErrInterFrame is what decoding reports for a frame of an H.264 or H.265
+// video that is predicted from a frame the stream does not hold, such as
+// a stream that begins after its intra frame: it cannot be decoded
+// exactly, and is told by this error rather than decoded wrongly. Every
+// other frame, intra or inter, is decoded. The stream itself is still
+// read, stored, remuxed and served whole.
 var ErrInterFrame = ivideo.ErrInterFrame
 
 // InterFrameError is the ErrInterFrame of one frame: its index, its
