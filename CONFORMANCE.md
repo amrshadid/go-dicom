@@ -888,8 +888,9 @@ Over 30 encodings are supported: the single-byte ISO_IR sets, and ISO 2022
 escape sequences for Japanese, Chinese and Korean. Measured against pydicom's
 seventeen character set fixtures — Arabic, Greek, Hebrew, Japanese, Korean,
 Russian, Chinese and accented Latin — every patient name matches what pydicom
-reads, and every file survives a round trip through this writer with dcmtk able
-to read the result.
+reads, and every file survives a round trip through this writer. dcmtk 3.7.0
+reading the result (`dcmdump`, and `dcmconv +U8` keeping the names) was
+checked once by hand; the CI runs the pydicom comparison.
 
 `DICOMFile.DataElements` still holds the bytes exactly as stored, for a caller
 who needs them.

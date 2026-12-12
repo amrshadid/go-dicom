@@ -377,9 +377,10 @@ refused for a US.
 
 > [!WARNING]
 > `SetStringByKeyword` and `SetValue` are for an attribute that is already
-> there. On an absent one they create an element with VR OB, which an explicit
-> VR file then stores as OB. Add a new attribute with `AddByKeyword` or `Add`
-> and its VR.
+> there. On an absent one they create an element with the dictionary's VR,
+> and with VR OB for a tag the dictionary does not know, such as a private
+> one, which an explicit VR file then stores as OB. Add a new attribute with
+> `AddByKeyword` or `Add` and its VR.
 
 To build a sequence, append data sets as items:
 
