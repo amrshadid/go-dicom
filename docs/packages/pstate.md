@@ -3,8 +3,9 @@
 Presentation states: the object that says how an image is to be shown (the
 window, the shutter, the part of the image in view, the marks drawn on it)
 without changing the image. It writes Grayscale, Color and Pseudo-Color
-Softcopy Presentation States, reads those and the Blending, XA/XRF and
-Variable Modality LUT ones, and applies a state to a frame to give the picture.
+Softcopy Presentation States, reads those and the Blending, Advanced
+Blending, XA/XRF and Variable Modality LUT ones, and applies a state to a
+frame to give the picture, blending the series of a blending state.
 
 `import "github.com/amrshadid/go-dicom/pstate"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/pstate)
 
@@ -12,6 +13,8 @@ Variable Modality LUT ones, and applies a state to a frame to give the picture.
 
 - A viewer or archive sends you a presentation state with its images and you
   want the picture a radiologist saw, not the raw pixels: `Read`, then `Render`.
+- A blending state lays a PET or other series in color over a CT or MR one:
+  `Read`, then `RenderBlend` with a `BlendSource` that finds the series.
 - You want to save a window, a crop, a shutter and some marks as an object
   other viewers load over the images: `ToDataset`.
 
@@ -19,9 +22,10 @@ Variable Modality LUT ones, and applies a state to a frame to give the picture.
 
 | Name | What it is for |
 |---|---|
-| `Read`, `PresentationState`, `Kind` | Any presentation state as a model: references, Modality, VOI and Presentation LUTs, shutter, displayed areas, rotation and flip, layers, text and graphic annotations, palette; the other kinds' parts in `Blending`, `FrameShutters`, `Masks` and `VariableModality`; the attributes it does not model in `Unmodeled`. |
+| `Read`, `PresentationState`, `Kind` | Any presentation state as a model: references, Modality, VOI and Presentation LUTs, shutter, displayed areas, rotation and flip, layers, text and graphic annotations, palette; the other kinds' parts in `Blending`, `AdvancedBlending`, `FrameShutters`, `Masks` and `VariableModality`; the attributes it does not model in `Unmodeled`. |
 | `PresentationState.ToDataset` | The data set of a Grayscale, Color or Pseudo-Color state for the images it is for, as a [derive](derive.md) derived object. It refuses what the IOD does not allow (an ICC profile in a grayscale state, a VOI LUT in a color one). |
 | `Render`, `RenderOptions` | One frame of an image with the state applied, as an `image.RGBA`: the displayed area scaled into `Width` by `Height`, turned, flipped and marked. `WholeImage` keeps the whole image, `NoAnnotations` leaves the marks and activated overlays out, `DisplayPixelSpacing` is the screen's pitch for TRUE SIZE, `ColorSpace` what a color state's ICC profile converts into (sRGB by default), and `Warn` is told what was understood and not met. |
+| `RenderBlend`, `BlendSource`, `MemorySource`, `PresentationState.BlendDrawnOn` | One frame of a Blending (PS3.3 C.11.14) or Advanced Blending (C.11.33) state: the frame shown is the grid, the other series are registered and resampled onto it and blended (PS3.4 N.2.4, N.2.6), then cut, scaled, turned and marked as `Render` does. The source gives the series as headers and an instance whole when its pixels are needed; `MemorySource` serves data sets in memory. `RenderOptions.MaxVoxels` bounds what is read of a series. `BlendDrawnOn` names the images a state is drawn on. |
 | `Find`, `PresentationState.Applies`, `PresentationState.Frames` | Which states are for an image, whether one is for a frame, and the frames of an instance it is for. |
 | `Shutter`, `DisplayedArea`, `Layer`, `Text`, `Graphic`, `LUT`, `Palette` | The parts. |
 
@@ -73,8 +77,37 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
   list for softcopy, is drawn as `dataset.RenderFrame` draws it, from the
   image's Min and Max Density, and as IDENTITY, with `Warn` told, when the
   image has none.
-- **Refused.** A Blending state (it needs two series registered and one
-  resampled onto the other, PS3.3 C.11.14), a Pixel Intensity Relationship
+- **Blending.** `RenderBlend` draws a Blending state on the UNDERLYING frame
+  asked for: C.11.14 does not say which input's grid the blend is drawn on,
+  and this is our reading. An Advanced Blending state is drawn on the input
+  whose Geometry for Display is TRUE, as C.11.33 says, or else on input 1,
+  a choice C.11.33 leaves to the application. Every other input is put in
+  the grid's Frame of Reference: the same one, or through a Spatial
+  Registration the state references (a = M b, the matrix from the
+  registered Frame of Reference to the registration's own, inverted to
+  read b at a). Only the slices the frame passes through are read, one more
+  on either side, at most `MaxVoxels` (2^26 by default) as the series'
+  headers describe them, so a header claiming a huge series is refused
+  before a pixel is read; they are resampled trilinearly with
+  `volume.Resample`. A series of one image is a slab its Slice Thickness
+  thick. Each input goes through its Modality LUT and VOI LUT and no
+  Presentation LUT, its VOI output range mapped to 0 to 1 (with no VOI, the
+  range its stored values can hold); a grayscale input with a palette is
+  looked up in it, the entries scaled by their bits. FOREGROUND weighs the
+  first input by the Relative Opacity and the second by one minus it, EQUAL
+  each by one over the inputs there (N.2.6). A superimposed pixel outside
+  its series is padding, so the underlying image is shown alone there: C.11.14
+  says nothing of it, and this is our reading, as N.2.6 says for padding.
+  Advanced Blending thresholds make padding of the pixels they do not show,
+  judged on the stored values. Time Series Blending, a Deformable Spatial
+  Registration, and two Frames of Reference no referenced registration
+  relates are refused. DCMTK does not draw blending: the tests check the
+  N.2.4.3 and N.2.6 arithmetic worked by hand, and the geometry against a
+  linear ramp, which trilinear interpolation reads exactly between voxels,
+  on planes shifted, turned, finer than the series and registered by a
+  turn and a shift.
+- **Refused.** By `Render`, a Blending or Advanced Blending state, which
+  `RenderBlend` draws from its series; a Pixel Intensity Relationship
   LUT item without a table that can be read, and a rotation that is not a
   multiple of 90 degrees (Image Rotation is an enumerated value). The error
   names what was refused.
@@ -92,9 +125,9 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
   accepted), and against DCMTK `dcmp2pgm`: the same picture within one level for
   windows, LUTs, inverse, rotation and flip (DCMTK truncates a window to 8 bits,
   `Render` rounds). DCMTK applies neither shutters nor annotations in those
-  tools, so they are tested against geometry worked by hand. Blending, XA/XRF
-  and Variable Modality LUT states are read from objects pydicom builds; no
-  public samples were found.
+  tools, so they are tested against geometry worked by hand. Blending,
+  Advanced Blending, XA/XRF and Variable Modality LUT states are read from
+  objects pydicom builds; no public samples were found.
 
 ## See also
 

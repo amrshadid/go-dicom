@@ -52,7 +52,7 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	r.use(tagContentLabel, tagContentDesc, tagContentCreator, tagCreationDate, tagCreationTime, tagInstanceNumber)
 
 	p.References = r.relationship(ds, true)
-	if kind != Blending {
+	if kind != Blending && kind != AdvancedBlending {
 		p.ModalityLUT = r.modalityLUT(ds)
 		p.VOIs = r.vois(ds)
 		p.PresentationLUT = r.presentationLUT(ds)
@@ -82,6 +82,8 @@ func Read(ds *dataset.Dataset) (*PresentationState, error) {
 	switch kind {
 	case Blending:
 		p.Blending = r.blending(ds)
+	case AdvancedBlending:
+		p.AdvancedBlending = r.advancedBlending(ds)
 	case XAXRF:
 		p.FrameShutters = r.frameShutters(ds)
 		p.Masks = r.masks(ds)
@@ -463,6 +465,63 @@ func (r *reader) blending(ds *dataset.Dataset) *BlendingDetails {
 		in.ModalityLUT = sub.modalityLUT(it)
 		in.VOIs = sub.vois(it)
 		b.Inputs = append(b.Inputs, in)
+	}
+	return b
+}
+
+// advancedBlending reads the Advanced Blending Presentation State and
+// Display modules (PS3.3 C.11.33, C.11.34).
+func (r *reader) advancedBlending(ds *dataset.Dataset) *AdvancedBlendingDetails {
+	r.use(tagAdvancedBlendSeq, tagBlendDisplaySeq, tagPixelPresentation, tagFrameOfReference)
+	b := &AdvancedBlendingDetails{FrameOfReferenceUID: ds.TextOrEmpty(tagFrameOfReference)}
+	for _, it := range ds.Items(tagAdvancedBlendSeq) {
+		in := AdvancedInput{StudyUID: it.TextOrEmpty(tagStudyUID), SeriesUID: it.TextOrEmpty(tagSeriesUID)}
+		if n, ok := it.Uint(tagBlendInputNumber); ok {
+			in.Number = int(n)
+		}
+		sub := &reader{ds: ds, study: in.StudyUID, seriesOf: map[string]string{}, used: map[tag.Tag]bool{}}
+		for _, img := range it.Items(tagRefImageSeq) {
+			uid := img.TextOrEmpty(tagRefSOPInstance)
+			sub.seriesOf[uid] = in.SeriesUID
+			in.References = append(in.References, derive.InstanceRef{
+				StudyUID: in.StudyUID, SeriesUID: in.SeriesUID,
+				SOPClassUID: img.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: uid, Frames: img.Ints(tagRefFrame),
+			})
+		}
+		if reg := it.FirstItem(tagRefRegistration); reg != nil {
+			in.Registration = &derive.InstanceRef{
+				SOPClassUID: reg.TextOrEmpty(tagRefSOPClass), SOPInstanceUID: reg.TextOrEmpty(tagRefSOPInstance),
+			}
+		}
+		in.VOIs = sub.vois(it)
+		if pal := it.FirstItem(tagPaletteSeq); pal != nil {
+			in.Palette = sub.palette(pal)
+		}
+		for _, th := range it.Items(tagThresholdSeq) {
+			t := Threshold{Type: strings.TrimSpace(th.TextOrEmpty(tagThresholdType))}
+			for _, v := range th.Items(tagThresholdValueSeq) {
+				t.Values = append(t.Values, v.Floats(tagThresholdValue)...)
+			}
+			in.Thresholds = append(in.Thresholds, t)
+		}
+		in.TimeSeries = strings.TrimSpace(it.TextOrEmpty(tagTimeSeriesBlend)) == "TRUE"
+		in.GeometryForDisplay = strings.TrimSpace(it.TextOrEmpty(tagGeometryDisplay)) == "TRUE"
+		b.Inputs = append(b.Inputs, in)
+	}
+	for _, it := range ds.Items(tagBlendDisplaySeq) {
+		step := BlendStep{Mode: strings.TrimSpace(it.TextOrEmpty(tagBlendingMode))}
+		for _, in := range it.Items(tagBlendDisplayInput) {
+			if n, ok := in.Uint(tagBlendInputNumber); ok {
+				step.Inputs = append(step.Inputs, int(n))
+			}
+		}
+		if v := it.Floats(tagRelativeOpacity); len(v) == 1 {
+			step.RelativeOpacity = v[0]
+		}
+		if n, ok := it.Uint(tagBlendInputNumber); ok {
+			step.Output = int(n)
+		}
+		b.Steps = append(b.Steps, step)
 	}
 	return b
 }

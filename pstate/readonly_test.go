@@ -12,10 +12,11 @@ import (
 	"github.com/amrshadid/go-dicom/pstate"
 )
 
-// readonlyScript builds with pydicom a Blending, an XA/XRF and a Variable
-// Modality LUT presentation state, to the three paths given.
+// readonlyScript builds with pydicom a Blending, an XA/XRF, a Variable
+// Modality LUT and an Advanced Blending presentation state, to the four
+// paths given.
 const readonlyScript = `
-import sys
+import struct, sys
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
@@ -90,6 +91,33 @@ v = Dataset(); v.ReferencedImageSequence = Sequence([img(CT, "1.7.1.2")])
 v.RescaleIntercept = "-1000"; v.RescaleSlope = "1"; v.RescaleType = "HU"
 ds.add_new(0x00283001, "SQ", [v])
 ds.save_as(sys.argv[3], enforce_file_format=True)
+
+# Advanced Blending: two inputs, the second registered, with a palette and
+# a threshold; a FOREGROUND step whose result an EQUAL step shows.
+ds = base("1.2.840.10008.5.1.4.1.1.11.8", "ADVANCED")
+ds.FrameOfReferenceUID = "1.9.9"; ds.PixelPresentation = "TRUE_COLOR"
+a = Dataset(); a.BlendingInputNumber = 1; a.StudyInstanceUID = STUDY; a.SeriesInstanceUID = "1.9.1"
+a.GeometryForDisplay = "TRUE"; a.ReferencedImageSequence = Sequence([img(CT, "1.9.1.1", [2])])
+w = Dataset(); w.WindowCenter = "40"; w.WindowWidth = "400"
+a.SoftcopyVOILUTSequence = Sequence([w])
+b = Dataset(); b.BlendingInputNumber = 2; b.StudyInstanceUID = STUDY; b.SeriesInstanceUID = "1.9.2"
+b.ReferencedSpatialRegistrationSequence = Sequence([img(REG, "1.9.3.1")])
+p = Dataset()
+for c in ("Red", "Green", "Blue"):
+    setattr(p, c + "PaletteColorLookupTableDescriptor", [4, 0, 8])
+    setattr(p, c + "PaletteColorLookupTableData", struct.pack("<4H", 0, 85, 170, 255))
+b.PaletteColorLookupTableSequence = Sequence([p])
+th = Dataset(); th.ThresholdType = "RANGE_INCL"
+tv = Dataset(); tv.ThresholdValue = [10.0, 20.0]; th.ThresholdValueSequence = Sequence([tv])
+b.ThresholdSequence = Sequence([th])
+ds.AdvancedBlendingSequence = Sequence([a, b])
+def numbered(n):
+    d = Dataset(); d.BlendingInputNumber = n; return d
+s1 = Dataset(); s1.BlendingMode = "FOREGROUND"; s1.RelativeOpacity = 0.3; s1.BlendingInputNumber = 3
+s1.BlendingDisplayInputSequence = Sequence([numbered(2), numbered(1)])
+s2 = Dataset(); s2.BlendingMode = "EQUAL"; s2.BlendingDisplayInputSequence = Sequence([numbered(3)])
+ds.BlendingDisplaySequence = Sequence([s1, s2])
+ds.save_as(sys.argv[4], enforce_file_format=True)
 `
 
 func readFile(t *testing.T, path string) *pstate.PresentationState {
@@ -115,7 +143,8 @@ func TestReadTheOtherKinds(t *testing.T) {
 	python, _ := outsidetools.Python(t)
 	dir := t.TempDir()
 	a, b, c := filepath.Join(dir, "blend.dcm"), filepath.Join(dir, "xa.dcm"), filepath.Join(dir, "var.dcm")
-	outsidetools.RunPython(t, python, readonlyScript, a, b, c)
+	d := filepath.Join(dir, "advanced.dcm")
+	outsidetools.RunPython(t, python, readonlyScript, a, b, c, d)
 
 	bl := readFile(t, a)
 	if bl.Kind != pstate.Blending || bl.Blending == nil || len(bl.Blending.Inputs) != 2 {
@@ -166,5 +195,32 @@ func TestReadTheOtherKinds(t *testing.T) {
 	}
 	if v := vm.VariableModality[0]; len(v.Applies) != 1 || v.Applies[0].SOPInstanceUID != "1.7.1.2" || v.ModalityLUT.Intercept != -1000 || v.ModalityLUT.Slope != 1 {
 		t.Errorf("variable modality item: %+v", v)
+	}
+
+	adv := readFile(t, d)
+	ab := adv.AdvancedBlending
+	if adv.Kind != pstate.AdvancedBlending || ab == nil || len(ab.Inputs) != 2 || len(ab.Steps) != 2 || ab.FrameOfReferenceUID != "1.9.9" {
+		t.Fatalf("advanced blending: %+v", adv)
+	}
+	if in := ab.Inputs[0]; in.Number != 1 || !in.GeometryForDisplay || in.SeriesUID != "1.9.1" || len(in.References) != 1 ||
+		in.References[0].SOPInstanceUID != "1.9.1.1" || len(in.References[0].Frames) != 1 || in.References[0].Frames[0] != 2 ||
+		len(in.VOIs) != 1 || in.VOIs[0].Window == nil || in.VOIs[0].Window.Width != 400 || in.Registration != nil || in.Palette != nil {
+		t.Errorf("input 1: %+v", in)
+	}
+	if in := ab.Inputs[1]; in.Number != 2 || in.GeometryForDisplay || in.Registration == nil || in.Registration.SOPInstanceUID != "1.9.3.1" ||
+		in.Palette == nil || len(in.Palette.Green.Data) != 4 || in.Palette.Green.Data[2] != 170 || in.Palette.Green.Bits != 8 ||
+		len(in.Thresholds) != 1 || in.Thresholds[0].Type != "RANGE_INCL" || len(in.Thresholds[0].Values) != 2 || in.Thresholds[0].Values[1] != 20 {
+		t.Errorf("input 2: %+v", in)
+	}
+	if s := ab.Steps[0]; s.Mode != "FOREGROUND" || s.RelativeOpacity != float64(float32(0.3)) || s.Output != 3 || len(s.Inputs) != 2 || s.Inputs[0] != 2 || s.Inputs[1] != 1 {
+		t.Errorf("step 1: %+v", s)
+	}
+	if s := ab.Steps[1]; s.Mode != "EQUAL" || s.Output != 0 || len(s.Inputs) != 1 || s.Inputs[0] != 3 {
+		t.Errorf("step 2: %+v", s)
+	}
+	for _, u := range adv.Unmodeled {
+		if u.Group() == 0x0070 || u.Group() == 0x0048 {
+			t.Errorf("a blending attribute is listed as unmodeled: %v", u)
+		}
 	}
 }

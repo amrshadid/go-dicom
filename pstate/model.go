@@ -8,8 +8,9 @@
 // # Reading
 //
 // [Read] reads all of the presentation state IODs into one [PresentationState]:
-// the grayscale, color and pseudo-color ones, and the Blending, XA/XRF
-// Grayscale and Variable Modality LUT ones with their extra modules typed. What
+// the grayscale, color and pseudo-color ones, and the Blending, Advanced
+// Blending, XA/XRF Grayscale and Variable Modality LUT ones with their extra
+// modules typed. What
 // the model does not cover is listed in [PresentationState.Unmodeled]. Every
 // item that names the images it applies to does so as a list of
 // [derive.InstanceRef]; an empty list means all the images the state refers to.
@@ -26,7 +27,10 @@
 // mask subtraction, the VOI LUT and Presentation LUT or palette through the
 // pipeline of [dataset.Dataset.RenderFrame], then the shutters, the activated
 // overlays, the displayed area scaled by its Presentation Size Mode, the
-// rotation and flip, and the annotations, which follow the view. [Find],
+// rotation and flip, and the annotations, which follow the view.
+// [RenderBlend] draws a Blending or Advanced Blending state: the other
+// series, registered and resampled onto the frame shown, blended with it.
+// [Find],
 // [PresentationState.Applies] and [PresentationState.Frames] say which states
 // are for which images and frames.
 //
@@ -55,6 +59,7 @@ const (
 	BlendingSOPClass          = "1.2.840.10008.5.1.4.1.1.11.4"
 	XAXRFSOPClass             = "1.2.840.10008.5.1.4.1.1.11.5"
 	VariableModalityLUTSOPCls = "1.2.840.10008.5.1.4.1.1.11.12"
+	AdvancedBlendingSOPClass  = "1.2.840.10008.5.1.4.1.1.11.8"
 )
 
 // Kind is which presentation state IOD an object is.
@@ -68,6 +73,9 @@ const (
 	Blending
 	XAXRF
 	VariableModalityLUT
+	// AdvancedBlending is the Advanced Blending Presentation State (PS3.3
+	// A.33.7): any number of series blended, as RenderBlend draws them.
+	AdvancedBlending
 )
 
 // String is the IOD's name.
@@ -85,6 +93,8 @@ func (k Kind) String() string {
 		return "XA/XRF Grayscale Softcopy Presentation State"
 	case VariableModalityLUT:
 		return "Variable Modality LUT Softcopy Presentation State"
+	case AdvancedBlending:
+		return "Advanced Blending Presentation State"
 	}
 	return "unknown presentation state"
 }
@@ -104,13 +114,15 @@ func (k Kind) SOPClassUID() string {
 		return XAXRFSOPClass
 	case VariableModalityLUT:
 		return VariableModalityLUTSOPCls
+	case AdvancedBlending:
+		return AdvancedBlendingSOPClass
 	}
 	return ""
 }
 
 // kindOf is the kind of a SOP class, 0 for none.
 func kindOf(uid string) Kind {
-	for k := Grayscale; k <= VariableModalityLUT; k++ {
+	for k := Grayscale; k <= AdvancedBlending; k++ {
 		if k.SOPClassUID() == uid {
 			return k
 		}
@@ -295,6 +307,67 @@ type BlendingDetails struct {
 	Registrations []derive.InstanceRef
 }
 
+// AdvancedInput is one item of the Advanced Blending Sequence (PS3.3
+// C.11.33): a series, or the images of it named, and how it is made RGB
+// before it is blended.
+type AdvancedInput struct {
+	// Number is Blending Input Number (0070,1B02), how the Blending Display
+	// Sequence names the input.
+	Number              int
+	StudyUID, SeriesUID string
+	// References are the images of the series blended; empty is all of
+	// them.
+	References []derive.InstanceRef
+	// Registration is the Spatial Registration the input is put in the
+	// state's Frame of Reference by, nil for none.
+	Registration *derive.InstanceRef
+	VOIs         []VOI
+	// Palette colors a grayscale input; nil makes it gray, R = G = B.
+	Palette *Palette
+	// Thresholds are the Threshold Sequence (0070,1B11): a pixel no item
+	// shows is a padding pixel.
+	Thresholds []Threshold
+	// TimeSeries is Time Series Blending (0070,1B07) TRUE.
+	TimeSeries bool
+	// GeometryForDisplay is Geometry for Display (0070,1B08) TRUE: the
+	// blend is drawn on this input's grid.
+	GeometryForDisplay bool
+}
+
+// Threshold is one item of a Threshold Sequence (PS3.3 C.11.33.1.2).
+type Threshold struct {
+	// Type is RANGE_INCL, RANGE_EXCL, GREATER_OR_EQUAL, LESS_OR_EQUAL,
+	// GREATER_THAN or LESS_THAN.
+	Type string
+	// Values are the Threshold Values: two for a RANGE type, low then
+	// high, one for the others.
+	Values []float64
+}
+
+// BlendStep is one item of the Blending Display Sequence (PS3.3 C.11.34):
+// inputs blended into one picture.
+type BlendStep struct {
+	// Mode is FOREGROUND or EQUAL.
+	Mode string
+	// Inputs are the Blending Input Numbers blended, in order: for
+	// FOREGROUND the first is weighted by RelativeOpacity and the second
+	// by 1 - RelativeOpacity.
+	Inputs          []int
+	RelativeOpacity float64
+	// Output is the Blending Input Number later steps name the result by, 0
+	// for the step whose result is shown.
+	Output int
+}
+
+// AdvancedBlendingDetails is what an Advanced Blending state adds.
+type AdvancedBlendingDetails struct {
+	Inputs []AdvancedInput
+	Steps  []BlendStep
+	// FrameOfReferenceUID is the state's Frame of Reference (0020,0052),
+	// the one its inputs are registered into.
+	FrameOfReferenceUID string
+}
+
 // FrameShutter is a shutter of an XA/XRF state for some images or frames.
 type FrameShutter struct {
 	Applies []derive.InstanceRef
@@ -420,6 +493,7 @@ type PresentationState struct {
 
 	// Read-only parts of the other kinds.
 	Blending         *BlendingDetails
+	AdvancedBlending *AdvancedBlendingDetails
 	FrameShutters    []FrameShutter
 	Masks            []Mask
 	VariableModality []VariableModality

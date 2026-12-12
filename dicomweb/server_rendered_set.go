@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/derive"
 	"github.com/amrshadid/go-dicom/encapdoc"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
@@ -455,14 +456,33 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 		s.fail(w, r, refuse(http.StatusBadRequest,
 			"the viewport of a presentation state is vw,vh alone; its Displayed Area is the region (PS3.18 8.3.5.1.3)"))
 		return
-	case state.Kind == pstate.Blending:
-		s.fail(w, r, refuse(http.StatusNotImplemented,
-			"a Blending Softcopy Presentation State is not rendered by this server: "+
-				"it blends two series, one registered and resampled onto the other (PS3.3 C.11.14)"))
-		return
+	}
+	// The images whose frames are drawn, and the state that says which of
+	// their frames: a blending state's are those it is drawn on.
+	shown, counted := state.References, state
+	if blending(state) {
+		study, series, images, err := state.BlendDrawnOn()
+		if err != nil {
+			s.fail(w, r, refuse(http.StatusBadRequest, "the presentation state cannot be applied: %v", err))
+			return
+		}
+		shown, counted = images, &pstate.PresentationState{References: images}
+		if len(images) == 0 {
+			if study == "" {
+				study = target.study
+			}
+			uids, err := s.backend.Locate(r.Context(), study, series, "")
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			for _, uid := range uids {
+				shown = append(shown, derive.InstanceRef{StudyUID: study, SeriesUID: series, SOPInstanceUID: uid})
+			}
+		}
 	}
 	scan := &setScan{}
-	for i, ref := range state.References {
+	for i, ref := range shown {
 		if err := r.Context().Err(); err != nil {
 			s.fail(w, r, err)
 			return
@@ -507,11 +527,11 @@ func (s *Server) renderedState(w http.ResponseWriter, r *http.Request, target re
 			// them first, and those of the budget stand for them.
 			count = min(count, budget)
 		}
-		if !listsFrames(state, ref.SOPInstanceUID) && count > budget {
+		if !listsFrames(counted, ref.SOPInstanceUID) && count > budget {
 			s.fail(w, r, s.tooMany("presentation state"))
 			return
 		}
-		frames := state.Frames(ref.SOPInstanceUID, count)
+		frames := counted.Frames(ref.SOPInstanceUID, count)
 		if want.thumbnail {
 			frames = frames[:min(len(frames), budget)]
 		}
@@ -627,6 +647,11 @@ func (c *setCursor) open(p *renderPart) error {
 // picture's colors itself, from its own ICC profile into sRGB or the
 // color space asked for.
 func (c *setCursor) stateManaged() bool {
+	if c.state != nil && blending(c.state) {
+		// A blend is drawn in the state's color space, sRGB for an
+		// Advanced Blending state, which has no ICC profile.
+		return true
+	}
 	return c.state != nil && (c.state.Kind == pstate.Color || c.state.Kind == pstate.PseudoColor) &&
 		len(c.state.ICCProfile) > 0
 }
@@ -643,7 +668,18 @@ func (c *setCursor) picture(p *renderPart) ([]byte, error) {
 	if port := c.want.viewport; port != nil {
 		opts.Width, opts.Height = port.width, port.height
 	}
-	pic, err := pstate.Render(c.state, c.full, p.n, opts)
+	var pic *raster.RGBA
+	var err error
+	if blending(c.state) {
+		pic, err = pstate.RenderBlend(c.state, c.full, p.n, &blendStore{s: c.s, ctx: c.ctx}, opts)
+	} else {
+		pic, err = pstate.Render(c.state, c.full, p.n, opts)
+	}
+	if errors.Is(err, errNotHeld) {
+		refused := refuse(http.StatusNotImplemented, "the blending state is not drawn by this server: %v", err)
+		refused.cause = err
+		return nil, refused
+	}
 	if err != nil {
 		refused := refuse(http.StatusBadRequest, "the presentation state cannot be applied: %v", err)
 		refused.cause = err
