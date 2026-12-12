@@ -234,7 +234,7 @@ var conformanceStreams = []conformanceStream{
 	// The base views of the MVC (Multiview and Stereo High) streams,
 	// plain bitstreams without the reference decoder's output: pinned by
 	// the MD5 of ffmpeg's output, which is the base view alone. Their
-	// other views have no decoder to be checked against here.
+	// other views are mvcViews.
 	{"MVC/MVCDS-4.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "b131f20cf93055fc4880c0ad7774e5a38790cfcde79cf29ebdf969f3c1201660"},
 	{"MVC/MVCDS-5.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "b25b804d3bd16c7b020845e337dd30b303aa575c3b4226f0c53a9499f002f86f"},
 	{"MVC/MVCDS-6.264", "", "md5:4a15b286d65dc66099398e5ac008c06f", "5765aeb76ff03aa498c0dbc9f0f75867b0647ab7e889dc1b128d48497e7dfa43"},

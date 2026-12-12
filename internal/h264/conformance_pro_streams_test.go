@@ -45,15 +45,17 @@ var conformanceProStreams = []conformanceStream{
 	{"Professional_profiles/PPH444P7_Mitsubishi_A.zip", "PPH444P7_Mitsubishi_A.264", "md5:2de6c4b551178c74aca5375f95bb15f8", "a1b66b70ebbfdd5937486836439fb91d94b952364c9b373d3a072f8442db18fa"},
 	{"Professional_profiles/PPH444P8_Mitsubishi_A.zip", "PPH444P8_Mitsubishi_A.264", "md5:42c6e811b6386158811a8a10fbf72e46", "6ff783ccd0edbbf22ea88820c77b31d66fd36b7c60c42ddf9728d6bda418e86b"},
 	{"Professional_profiles/PPH444P9_Mitsubishi_A.zip", "PPH444P9_Mitsubishi_A.264", "md5:3a77d0018ccb8784e298269a0c2e9aa7", "54044fa3d999f12cc1535fd0edc671f7edb251942785ad09638781b40430a1b1"},
-	// REGRESSION PINS, NO INDEPENDENT ORACLE: separate color planes with
-	// slice groups (FMO), which ffmpeg does not decode, so the monochrome
-	// rewrite has no decoder either. Each is pinned by the MD5 of this
-	// package's own output (regressionPin), to guard against change; it is
-	// not conformance. Replace it with an independent oracle when one is
-	// allowed.
-	{"Professional_profiles/PPCV444I7_SejongUniv_A.zip", "PPCV444I-7.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "f80dfb9191f13c903d1b4b12d0ada1a3b0dd840d730bd7dfd8e9977446587586"},
-	{"Professional_profiles/PPH444I7_SejongUniv_A.zip", "PPH444I-7.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "681c4c144f7018e60e9649841747a7bee4e1510180e5aedd5cc9e03adcb9bf43"},
-	{"Professional_profiles/PPH444P10_SejongUniv_A.zip", "PPH444P-10.264", "regression-md5:112e8ad2c3dedb972c5ae66c0a1455c4", "ad7b0f3c1130267ea28fc4dfdd70c7f4e38b33476ce1d0672f1a301ced9c1d4f"},
+	// Separate color planes with slice groups (FMO), RGB at 14 bits: no
+	// ffmpeg decoding, of the stream or of its planes rewritten as
+	// monochrome streams. Pinned by the MD5 of JM 19.1's decoder
+	// (https://vcgit.hhi.fraunhofer.de/jvet/JM, commit 8b34eee), its
+	// planes put back in coding order: for an RGB stream (VUI
+	// matrix_coefficients 0) it writes plane 2 first, then 0 and 1
+	// (write_out_picture in ldecod's output.c). JM gives the Mitsubishi
+	// streams above their pinned MD5s too.
+	{"Professional_profiles/PPCV444I7_SejongUniv_A.zip", "PPCV444I-7.264", "md5:112e8ad2c3dedb972c5ae66c0a1455c4", "f80dfb9191f13c903d1b4b12d0ada1a3b0dd840d730bd7dfd8e9977446587586"},
+	{"Professional_profiles/PPH444I7_SejongUniv_A.zip", "PPH444I-7.264", "md5:112e8ad2c3dedb972c5ae66c0a1455c4", "681c4c144f7018e60e9649841747a7bee4e1510180e5aedd5cc9e03adcb9bf43"},
+	{"Professional_profiles/PPH444P10_SejongUniv_A.zip", "PPH444P-10.264", "md5:112e8ad2c3dedb972c5ae66c0a1455c4", "ad7b0f3c1130267ea28fc4dfdd70c7f4e38b33476ce1d0672f1a301ced9c1d4f"},
 	// High 4:4:4 and CAVLC 4:4:4 Intra (Professional_profiles), plain
 	// bitstreams rather than zips, pinned the same way.
 	{"Professional_profiles/PPCV444I1_2008.bits", "", "md5:b2584b2acc8bc55cd2b654cc729adb56", "e4ac11cf201734e403435fd03af1f499a6c1a5769a151f38f9e8b8518d390f68"},

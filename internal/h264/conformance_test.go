@@ -23,16 +23,13 @@ import (
 // alike; and so is each I field of a frame Decode tells as not decoded.
 // A zip without the reference output (the professional profiles') is
 // checked against the MD5 of the whole output, every frame decoded, as
-// ffmpeg gives it. A stream no independent decoder here decodes has a
-// regression pin instead, the MD5 of this package's own output, counted
-// apart: it guards against change, it does not show conformance.
+// ffmpeg or JM's decoder gives it.
 func TestConformanceStreams(t *testing.T) {
 	dir := os.Getenv(conformanceVar)
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.264.1 conformance zips to run this", conformanceVar)
 	}
 	var streams, failed, skipped, intra, predicted, fields, inter, sp int
-	var regressions, regressionFrames int
 	all := slices.Concat(conformanceStreams, conformanceProStreams)
 	for _, c := range all {
 		name := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
@@ -46,7 +43,7 @@ func TestConformanceStreams(t *testing.T) {
 				}
 			}()
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
-			sum, pinned, regression := pinOf(c.yuv)
+			sum, pinned := strings.CutPrefix(c.yuv, "md5:")
 			whole := md5.New()
 			n, np, nf, m, nsp, out := 0, 0, 0, 0, 0, 0
 			err := decode(context.Background(), bytes.NewReader(stream), int64(len(stream)),
@@ -106,9 +103,6 @@ func TestConformanceStreams(t *testing.T) {
 			}
 			switch {
 			case t.Failed():
-			case regression:
-				regressions++
-				regressionFrames += out
 			default:
 				streams++
 				intra += n
@@ -122,26 +116,8 @@ func TestConformanceStreams(t *testing.T) {
 	// CI checks the counts of failed and skipped streams, so that the
 	// workflow need not know how many streams the list holds.
 	t.Logf("%d of %d streams, %d failed, %d skipped: %d intra frames, %d inter frames and %d I fields match "+
-		"the reference decoder's; %d frames told inter, not decoded, %d of them SP; %d streams of %d frames "+
-		"unchanged against a regression pin, no independent oracle",
-		streams+regressions, len(all), failed, skipped, intra, predicted, fields, inter, sp,
-		regressions, regressionFrames)
-}
-
-// regressionPin marks a stream pinned by the MD5 of this package's own
-// output: no decoder here but this one decodes it, so the pin guards
-// against change and shows no conformance. An independent oracle, when
-// one is allowed, replaces it.
-const regressionPin = "regression-md5:"
-
-// pinOf reads the yuv field of a stream of the list: the MD5 of the whole
-// output when it is pinned so, and whether that is a regression pin.
-func pinOf(yuv string) (sum string, pinned, regression bool) {
-	if sum, ok := strings.CutPrefix(yuv, regressionPin); ok {
-		return sum, true, true
-	}
-	sum, pinned = strings.CutPrefix(yuv, "md5:")
-	return sum, pinned, false
+		"the reference decoder's; %d frames told inter, not decoded, %d of them SP",
+		streams, len(all), failed, skipped, intra, predicted, fields, inter, sp)
 }
 
 // conformanceFiles reads the bitstream and the reference output from a
@@ -174,7 +150,7 @@ func conformanceFiles(t *testing.T, path, stream, yuv, sum string) ([]byte, []by
 		}
 		return b
 	}
-	if _, pinned, _ := pinOf(yuv); pinned {
+	if strings.HasPrefix(yuv, "md5:") {
 		return read(stream), nil
 	}
 	return read(stream), read(yuv)
