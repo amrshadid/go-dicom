@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: MIT
 # Fetches the H.265.1 (ISO/IEC 23008-8) conformance bitstreams JCT-VC
 # publishes for version 1 of H.265 (the Main, Main 10 and Main Still
-# Picture profiles), where internal/hevc's conformance test looks
-# (GODICOM_HEVC_CONFORMANCE=dir). Each is a zip of the bitstream and the
-# MD5 of the reference decoder's output: 123 MB in all, too large to
-# commit. The test reads the zips as they are.
+# Picture profiles) and for its range extensions (RExt), where
+# internal/hevc's conformance tests look (GODICOM_HEVC_CONFORMANCE=dir).
+# Each is a zip of the bitstream and the MD5 of the reference decoder's
+# output: about 200 MB in all, too large to commit. The tests read the
+# zips as they are.
 #
-# The list is not kept twice: it is read from conformanceStreams in
-# internal/hevc/conformance_streams_test.go, which pins each zip by its
-# SHA-256, and every zip fetched is checked against it.
+# The lists are not kept twice: they are read from conformanceStreams in
+# internal/hevc/conformance_streams_test.go and conformanceRExtStreams in
+# internal/hevc/conformance_rext_streams_test.go, which pin each zip by
+# its SHA-256, and every zip fetched is checked against them.
 #
 # Usage: scripts/tools/fetch-hevc-conformance.sh [dir]
 #   dir defaults to ./.tools/hevc-conformance.
@@ -17,9 +19,8 @@
 # Needs: curl, sed, and sha256sum or shasum.
 set -euo pipefail
 
-BASE="https://www.itu.int/wftp3/av-arch/jctvc-site/bitstream_exchange/draft_conformance/HEVC_v1"
+SITE="https://www.itu.int/wftp3/av-arch/jctvc-site/bitstream_exchange/draft_conformance"
 here=$(cd "$(dirname "$0")/../.." && pwd)
-manifest="$here/internal/hevc/conformance_streams_test.go"
 
 dir=${1:-./.tools/hevc-conformance}
 mkdir -p "$dir"
@@ -30,30 +31,36 @@ else
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
 
-lines=$(sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "[^"]*", "[^"]*", "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$manifest")
-if [ -z "$lines" ]; then
-  echo "no stream found in $manifest" >&2
-  exit 1
-fi
-
 n=0
-while read -r path want; do
-  out="$dir/$path"
-  if [ -f "$out" ] && [ "$(sum "$out")" = "$want" ]; then
-    n=$((n + 1))
-    continue
-  fi
-  mkdir -p "$(dirname "$out")"
-  curl -fsSL --retry 3 -o "$out.part" "$BASE/$path"
-  got=$(sum "$out.part")
-  if [ "$got" != "$want" ]; then
-    rm -f "$out.part"
-    echo "checksum mismatch for $path: got $got, want $want" >&2
+# fetch fetches the zips the manifest $1 pins from the folder $2 of SITE.
+fetch() {
+  local manifest=$1 base="$SITE/$2" lines path want out got
+  lines=$(sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "[^"]*", "[^"]*", "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$manifest")
+  if [ -z "$lines" ]; then
+    echo "no stream found in $manifest" >&2
     exit 1
   fi
-  mv "$out.part" "$out"
-  n=$((n + 1))
-done <<EOF
+  while read -r path want; do
+    out="$dir/$path"
+    if [ -f "$out" ] && [ "$(sum "$out")" = "$want" ]; then
+      n=$((n + 1))
+      continue
+    fi
+    mkdir -p "$(dirname "$out")"
+    curl -fsSL --retry 3 -o "$out.part" "$base/$path"
+    got=$(sum "$out.part")
+    if [ "$got" != "$want" ]; then
+      rm -f "$out.part"
+      echo "checksum mismatch for $path: got $got, want $want" >&2
+      exit 1
+    fi
+    mv "$out.part" "$out"
+    n=$((n + 1))
+  done <<EOF
 $lines
 EOF
+}
+
+fetch "$here/internal/hevc/conformance_streams_test.go" HEVC_v1
+fetch "$here/internal/hevc/conformance_rext_streams_test.go" RExt
 echo "$n zips in $dir"
