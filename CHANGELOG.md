@@ -1096,6 +1096,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
   black, though a leading space is not significant (PS3.5 6.2). Both ends
   are trimmed now.
+- **A JPEG-LS frame with a mapping table decodes to the table's values.**
+  The decoder skipped LSE segments of types 2 and 3 (T.87 C.2.4.1.2) and the
+  scan's table selector, so such a frame decoded to its indices. Tables of one-
+  and two-byte entries are now applied; wider entries, and a scan with a point
+  transform, which was decoded unscaled, are refused with an error that names
+  them.
 - **JPEG Lossless with a point transform decodes to the right values.** A
   frame of `.57` coded with a point transform Pt above 0 decoded with every
   sample 2^Pt times too small, and no error: the decoder used Pt for the

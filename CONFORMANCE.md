@@ -998,12 +998,17 @@ than none.
 
 RLE, JPEG Baseline, JPEG Lossless (`.57` and `.70`, every prediction selection
 value and point transform) and JPEG-LS (`.80` and `.81`, lossless and near-lossless, both interleave
-modes, with or without restart intervals) all decode in pure Go, single or multi component,
+modes, with or without restart intervals, mapping tables of one- or two-byte entries applied
+as T.87 C.2.4.1.2 has them) all decode in pure Go, single or multi component,
 at 1, 8, 16, 32 and 64 bits, in either planar configuration, and with
 horizontally subsampled `YBR_FULL_422` expanded. A frame coded at fewer bits
 than Bits Allocated, such as a JPEG-LS frame of 8 bits in an image of 16 bits
 allocated, decodes at the width Bits Allocated says, as JPEG 2000 always did; a
-frame coded at more bits than Bits Allocated is refused rather than cut.
+frame coded at more bits than Bits Allocated is refused rather than cut. A
+JPEG-LS scan with a point transform, or a mapping table whose entries are three
+bytes or more (one index to several samples, which would change Samples per
+Pixel), is refused with an error that names it; PS3.5 8.2.3 says nothing of
+either, and no encoder met so far writes them.
 
 Every file in pydicom's corpus that pydicom can decode decodes here to the same
 samples: **all 50 of them**, compared whole rather than by their leading values,
