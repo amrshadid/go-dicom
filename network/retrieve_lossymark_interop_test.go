@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
@@ -145,9 +145,15 @@ func lossyMarked(t *testing.T, how, dir, syntax string) {
 	if err != nil {
 		t.Fatalf("%s: dcmdump: %v\n%s", how, err, out)
 	}
-	for _, want := range []string{"=" + syntax, "(0028,2110) CS [01]", "(0028,2114) CS [ISO_10918_1]"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("%s: the instance received lacks %q:\n%s", how, want, out)
+	// ISO_10918_1 is padded to an even length (PS3.5 6.2); older dcmdump
+	// releases show the pad space, newer ones trim it.
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`=` + syntax + `\b`),
+		regexp.MustCompile(`\(0028,2110\) CS \[01\]`),
+		regexp.MustCompile(`\(0028,2114\) CS \[ISO_10918_1 ?\]`),
+	} {
+		if !want.Match(out) {
+			t.Errorf("%s: the instance received lacks %s:\n%s", how, want, out)
 		}
 	}
 }
