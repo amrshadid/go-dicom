@@ -153,6 +153,14 @@ func FuzzHEVCHeaders(f *testing.F) {
 			if pps, err := parseHEVCPPS(rbsp); err == nil {
 				ppss[pps.ID] = pps
 			}
+			if vps, err := ParseHEVCVPS(rbsp); err == nil {
+				for _, l := range vps.Layers {
+					_ = vps.Layer(l.ID)
+					if l.RepFormat >= len(vps.RepFormats) && len(vps.RepFormats) > 0 {
+						t.Fatalf("layer %d has rep format %d of %d", l.ID, l.RepFormat, len(vps.RepFormats))
+					}
+				}
+			}
 		}
 		if len(nal) < 3 {
 			return

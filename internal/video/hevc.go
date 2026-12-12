@@ -225,6 +225,13 @@ func parsePTL(b *bits, maxSubLayersMinus1 int) HEVCProfileTierLevel {
 	p.FrameOnly = b.flag()
 	p.ConstraintBits = uint64(b.u(32))<<12 | uint64(b.u(12))
 	p.LevelIDC = int(b.u(8))
+	skipSubLayerPTL(b, maxSubLayersMinus1)
+	return p
+}
+
+// skipSubLayerPTL reads past the sub-layer part of profile_tier_level(),
+// after general_level_idc.
+func skipSubLayerPTL(b *bits, maxSubLayersMinus1 int) {
 	profilePresent := make([]bool, maxSubLayersMinus1)
 	levelPresent := make([]bool, maxSubLayersMinus1)
 	for i := 0; i < maxSubLayersMinus1; i++ {
@@ -242,7 +249,6 @@ func parsePTL(b *bits, maxSubLayersMinus1 int) HEVCProfileTierLevel {
 			b.skip(8)
 		}
 	}
-	return p
 }
 
 // parseHEVCSPS reads a sequence parameter set from its RBSP, the two-byte
