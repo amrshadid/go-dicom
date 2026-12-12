@@ -972,13 +972,14 @@ jobs:
       - name: Fetch the MPEG-2 conformance bitstreams
         run: bash scripts/tools/fetch-mpeg2-conformance.sh "$HOME/.tools/mpeg2-conformance"
 
-      # The H.265.1 conformance bitstreams of version 1, 123 MB of zips,
-      # cached the same way by the hash of their pinned list.
+      # The H.265.1 conformance bitstreams of version 1 and of the range
+      # extensions, about 200 MB of zips, cached the same way by the hash of
+      # their pinned lists.
       - name: Cache the H.265.1 conformance bitstreams
         uses: actions/cache@v4
         with:
           path: ~/.tools/hevc-conformance
-          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_streams_test.go') }}
+          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_*streams_test.go') }}
 
       - name: Fetch the H.265.1 conformance bitstreams
         run: bash scripts/tools/fetch-hevc-conformance.sh "$HOME/.tools/hevc-conformance"
@@ -996,9 +997,10 @@ jobs:
             done
           ls "$dst"
 
-      # Every intra picture of the 170 H.264.1 streams, of the 147 H.265.1
-      # streams and of the MPEG-2 streams against the reference decoders'
-      # output, and every frame of the generated streams against ffmpeg's.
+      # Every intra picture of the 170 H.264.1 streams, every picture of the
+      # 147 H.265.1 streams of version 1, the 49 of the range extensions and
+      # the layers of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the reference decoders' output,
+      # and every frame of the generated streams against ffmpeg's.
       - name: Compare the video decoders
         run: |
           export GODICOM_H264_CONFORMANCE="$HOME/.tools/h264-conformance"
@@ -1014,6 +1016,9 @@ jobs:
           # matches the reference decoder's MD5.
           grep -q "170 streams: " video.log
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
+          grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 123 layers, 1893 pictures match .*; 67 layers refused" video.log
 
   ci-passed:
     name: CI Passed

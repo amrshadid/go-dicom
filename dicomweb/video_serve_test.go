@@ -141,6 +141,21 @@ func TestVideoFramesRefused(t *testing.T) {
 		if response, body := get(t, backend, instance+"/frames/1", "Accept", accept); response.StatusCode != http.StatusOK {
 			t.Errorf("frame 1 %q: %d %s", accept, response.StatusCode, body)
 		}
+		// Several frames, a later one not decoded: refused before any part
+		// is written, naming the frames that are not decoded.
+		for list, want := range map[string]string{
+			"1,4,5": "frame 5 is a B frame",
+			"6,1,3": "frames 3, 6 of those asked are not decoded",
+		} {
+			response, body := get(t, backend, instance+"/frames/"+list, "Accept", accept)
+			if response.StatusCode != http.StatusNotAcceptable || !strings.Contains(body, want) ||
+				strings.HasPrefix(response.Header.Get("Content-Type"), "multipart/") {
+				t.Errorf("frames %s %q: %d %q %s", list, accept, response.StatusCode, response.Header.Get("Content-Type"), body)
+			}
+		}
+		if response, body := get(t, backend, instance+"/frames/4,1", "Accept", accept); response.StatusCode != http.StatusOK {
+			t.Errorf("frames 4,1 %q: %d %s", accept, response.StatusCode, body)
+		}
 	}
 	for _, accept := range []string{
 		`multipart/related; type="video/H264"`,

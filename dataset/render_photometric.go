@@ -3,7 +3,8 @@ package dataset
 import (
 	"fmt"
 
-	"github.com/amrshadid/go-dicom/internal/icc"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
+	"github.com/amrshadid/go-dicom/internal/render"
 )
 
 // The color models of PS3.3 C.7.6.3.1.2 the current edition retires, and
@@ -29,60 +30,13 @@ import (
 //     YBR_PARTIAL_420, which the current edition keeps for MPEG and HEVC
 //     video (PS3.5 8.2), has the same equations.
 
-// ybrPartialForward is RGB to partial range YBR, PS 3.3-1998 C.7.6.3.1.2
-// (and the current edition's YBR_PARTIAL_420), before the offsets of 16,
-// 128 and 128.
-var ybrPartialForward = [3][3]float64{
-	{0.2568, 0.5041, 0.0979},
-	{-0.1482, -0.2910, 0.4392},
-	{0.4392, -0.3678, -0.0714},
-}
-
-// ybrPartialInverse is partial range YBR back to RGB.
-var ybrPartialInverse = icc.Inverse3(ybrPartialForward)
-
-// ybrPartial converts one partial range YBR pixel of 8-bit samples to RGB.
-func ybrPartial(y, cb, cr float64) (float64, float64, float64) {
-	v := [3]float64{y - 16, cb - 128, cr - 128}
-	m := ybrPartialInverse
-	return m[0][0]*v[0] + m[0][1]*v[1] + m[0][2]*v[2],
-		m[1][0]*v[0] + m[1][1]*v[1] + m[1][2]*v[2],
-		m[2][0]*v[0] + m[2][1]*v[1] + m[2][2]*v[2]
-}
-
-// ybrFull converts one full range YBR pixel of 8-bit samples to RGB (PS3.3
-// C.7.6.3.1.2: full range Y, with CB and CR about 128).
-func ybrFull(y, cb, cr float64) (float64, float64, float64) {
-	cb, cr = cb-128, cr-128
-	return y + 1.402*cr, y - 0.344136*cb - 0.714136*cr, y + 1.772*cb
-}
-
-// hsv converts one HSV pixel of 8-bit samples to RGB, hue 0 to 255 being
-// the color wheel once round (Foley et al., as DCMTK's DiHSVPixelTemplate).
+// hsv converts one HSV pixel of 8-bit samples to RGB, a hue of 256 being
+// the color wheel once round, as DCMTK's DiHSVPixelTemplate divides it
+// (hue over the maximum plus one). ConvertColorSpace divides by 255, as
+// Python's colorsys on samples scaled to 0..1 does.
 func hsv(hue, saturation, value float64) (float64, float64, float64) {
-	if saturation == 0 {
-		return value, value, value
-	}
-	h := hue * 6 / 256
-	s, v := saturation/255, value/255
-	sector := int(h)
-	f := h - float64(sector)
-	p := 255 * v * (1 - s)
-	q := 255 * v * (1 - s*f)
-	t := 255 * v * (1 - s*(1-f))
-	switch sector {
-	case 0:
-		return value, t, p
-	case 1:
-		return q, value, p
-	case 2:
-		return p, value, t
-	case 3:
-		return p, q, value
-	case 4:
-		return t, p, value
-	}
-	return value, p, q
+	r, g, b := pixelcodec.HSVToRGB(hue/256, saturation/255, value/255)
+	return r * 255, g * 255, b * 255
 }
 
 // threeSamples is the conversion to RGB of a photometric interpretation of
@@ -93,14 +47,14 @@ func (r *renderer) threeSamples(photometric string) (func(a, b, c float64) (floa
 	case "HSV":
 		return hsv, nil
 	case "YBR_PARTIAL_422":
-		return ybrPartial, nil
+		return pixelcodec.YBRPartialToRGB, nil
 	case "YBR_PARTIAL_420":
 		if decodesToRGB(r.ds.TransferSyntaxUID()) {
 			// A video, whose frames are decoded to RGB (DecodeVideo).
 			return nil, nil
 		}
 		r.warn("render: YBR_PARTIAL_420 outside a video, which PS3.5 8.2 does not have; drawn by its equations from the samples as stored")
-		return ybrPartial, nil
+		return pixelcodec.YBRPartialToRGB, nil
 	}
 	return nil, fmt.Errorf("render: photometric interpretation %q of three samples is not one PS3.3 C.7.6.3.1.2 defines, "+
 		"in this edition or the 1998 one", photometric)
@@ -115,7 +69,7 @@ func (r *renderer) fourSamples() (painter, error) {
 			s := i * 4
 			k := 1 - r.channel(s+3)/255
 			for j := range 3 {
-				out[j] = clamp8(255 * (1 - r.channel(s+j)/255) * k)
+				out[j] = render.Clamp8(255 * (1 - r.channel(s+j)/255) * k)
 			}
 			out[3] = 255
 		}}, nil
@@ -135,7 +89,7 @@ func (r *renderer) fourSamples() (painter, error) {
 					out[c] = table.entries[min(max(alpha-table.first, 0), len(table.entries)-1)]
 				}
 			} else {
-				out[0], out[1], out[2] = clamp8(r.channel(s+1)), clamp8(r.channel(s+2)), clamp8(r.channel(s+3))
+				out[0], out[1], out[2] = render.Clamp8(r.channel(s+1)), render.Clamp8(r.channel(s+2)), render.Clamp8(r.channel(s+3))
 			}
 			out[3] = 255
 		}}, nil

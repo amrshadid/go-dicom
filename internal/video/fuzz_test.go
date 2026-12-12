@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -120,27 +121,47 @@ func FuzzAVCHeaders(f *testing.F) {
 // its reference picture lists and pred_weight_table(), which need both.
 // Each input is also parsed as every header on its own.
 func FuzzHEVCHeaders(f *testing.F) {
-	for _, name := range []string{"hevc.265", "hevc-inter.265"} {
-		var sps, pps []byte
+	for _, name := range []string{"hevc.265", "hevc-inter.265", "hevc-444.265", "hevc-layers.265"} {
+		var vps, sps, pps []byte
 		for _, n := range nalsOf(readTestdata(f, name)) {
 			if len(n) < 3 {
 				continue
 			}
 			switch int(n[0] >> 1 & 0x3F) {
+			case hevcVPS:
+				vps = n
 			case hevcSPS:
 				sps = n
 			case hevcPPS:
 				pps = n
 			default:
 				if sps != nil && pps != nil {
-					f.Add(sps, pps, n)
+					f.Add(vps, sps, pps, n)
 				}
 			}
 		}
 	}
-	f.Fuzz(func(t *testing.T, spsNAL, ppsNAL, nal []byte) {
+	f.Fuzz(func(t *testing.T, vpsNAL, spsNAL, ppsNAL, nal []byte) {
 		var spss [hevcMaxSPS]*HEVCSPS
 		var ppss [hevcMaxPPS]*HEVCPPS
+		var vps *HEVCVPS
+		if len(vpsNAL) > 2 {
+			if v, err := ParseHEVCVPS(unescape(vpsNAL[2:])); err == nil {
+				vps = v
+				for _, l := range v.Layers {
+					if v.Layer(l.ID) == nil {
+						t.Fatalf("layer %d is not found", l.ID)
+					}
+					if l.RepFormat >= len(v.RepFormats) && len(v.RepFormats) > 0 {
+						t.Fatalf("layer %d has rep format %d of %d", l.ID, l.RepFormat, len(v.RepFormats))
+					}
+				}
+			}
+		}
+		layer := 0
+		if len(nal) > 1 {
+			layer = int(nal[0]&1)<<5 | int(nal[1]>>3)
+		}
 		for _, n := range [][]byte{spsNAL, ppsNAL, nal} {
 			if len(n) < 3 {
 				continue
@@ -150,6 +171,11 @@ func FuzzHEVCHeaders(f *testing.F) {
 				spss[sps.ID] = sps
 				_, _ = HEVCProfileName(sps.PTL), HEVCLevelName(sps.PTL.LevelIDC)
 			}
+			if layer > 0 {
+				if sps, err := ParseHEVCSPSLayer(rbsp, layer, vps); err == nil {
+					spss[sps.ID] = sps
+				}
+			}
 			if pps, err := parseHEVCPPS(rbsp); err == nil {
 				ppss[pps.ID] = pps
 			}
@@ -157,8 +183,20 @@ func FuzzHEVCHeaders(f *testing.F) {
 		if len(nal) < 3 {
 			return
 		}
-		s, err := ParseHEVCSlice(unescape(nal[2:]), int(nal[0]>>1&0x3F), int(nal[1]&7)-1, &spss, &ppss)
-		if err != nil || s == nil || s.Dependent || s.Intra() {
+		s, err := ParseHEVCLayerSlice(unescape(nal[2:]), int(nal[0]>>1&0x3F), int(nal[1]&7)-1, layer, vps,
+			&spss, &ppss)
+		if err != nil || s == nil {
+			return
+		}
+		if len(s.RefLayers) > 0 {
+			l := vps.Layer(layer)
+			for _, id := range s.RefLayers {
+				if l == nil || !slices.Contains(l.RefLayers, id) {
+					t.Fatalf("inter-layer reference %d of layer %d is not a reference layer", id, layer)
+				}
+			}
+		}
+		if s.Dependent || s.Intra() {
 			return
 		}
 		// What a decoder indexes by the header's own counts.

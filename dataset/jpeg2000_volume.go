@@ -1,11 +1,11 @@
 package dataset
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 )
 
 // JPEG 2000 Part 2 Multi-component (1.2.840.10008.1.2.4.92 and .93) lets a
@@ -21,39 +21,6 @@ func isJPEG2000Part2(syntax string) bool {
 	return syntax == compress.JPEG2000Part2MCLossless || syntax == compress.JPEG2000Part2MC
 }
 
-// startsCodestream reports whether a fragment opens a JPEG 2000 codestream:
-// SOC followed by SIZ (T.800 A.3), which nothing inside one can be.
-func startsCodestream(fragment []byte) bool {
-	return len(fragment) >= 4 && fragment[0] == 0xFF && fragment[1] == 0x4F &&
-		fragment[2] == 0xFF && fragment[3] == 0x51
-}
-
-// part2Codestreams groups fragments into the codestreams they hold: each
-// starts with the fragment that opens one and runs to the next.
-func part2Codestreams(fragments [][]byte) ([][]byte, error) {
-	var starts []int
-	for i, fragment := range fragments {
-		if startsCodestream(fragment) {
-			starts = append(starts, i)
-		} else if len(starts) == 0 {
-			return nil, fmt.Errorf("JPEG 2000 Part 2 fragment %d does not begin a codestream and follows none", i)
-		}
-	}
-	streams := make([][]byte, len(starts))
-	for k, first := range starts {
-		end := len(fragments)
-		if k+1 < len(starts) {
-			end = starts[k+1]
-		}
-		if end-first == 1 {
-			streams[k] = fragments[first]
-		} else {
-			streams[k] = bytes.Join(fragments[first:end], nil)
-		}
-	}
-	return streams, nil
-}
-
 // part2VolumeFrames decodes Pixel Data in a Part 2 syntax whose codestreams
 // hold several frames each, and returns the frames' samples in order. It
 // returns nil, nil when each frame is a codestream of its own, which the
@@ -62,7 +29,7 @@ func part2VolumeFrames(ctx context.Context, encData *compress.EncapsulatedData, 
 	if encData == nil || info.NumberOfFrames <= 1 {
 		return nil, nil
 	}
-	streams, err := part2Codestreams(encData.Fragments)
+	streams, err := pixelcodec.Part2Codestreams(encData.Fragments)
 	if err != nil || len(streams) == info.NumberOfFrames {
 		return nil, nil
 	}

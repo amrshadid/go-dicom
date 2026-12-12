@@ -48,6 +48,16 @@ type HEVCProfileTierLevel struct {
 
 // HEVCSPS is a sequence parameter set (H.265 7.3.2.2.1).
 type HEVCSPS struct {
+	// LayerID is the nuh_layer_id of the SPS NAL unit. An SPS of a layer
+	// above 0 may take its picture format from the VPS: MultiLayerExt is
+	// then MultiLayerExtSpsFlag (F.7.4.3.2.1), and the format and the
+	// buffering are those of the VPS, which ParseHEVCSPSLayer applies.
+	LayerID       int
+	MultiLayerExt bool
+	// InferScalingList is sps_infer_scaling_list_flag: the scaling list
+	// is that of the SPS of layer ScalingListRefLayer.
+	InferScalingList       bool
+	ScalingListRefLayer    int
 	VPSID                  int
 	MaxSubLayers           int
 	TemporalIDNesting      bool
@@ -96,11 +106,12 @@ type HEVCSPS struct {
 	TransformSkipRotation, TransformSkipContext, ImplicitRDPCM, ExplicitRDPCM,
 	ExtendedPrecision, IntraSmoothingDisabled, HighPrecisionOffsets,
 	PersistentRiceAdaptation, CabacBypassAlignment bool
-	// OtherExtensions is set when sps_multilayer_extension_flag,
-	// sps_3d_extension_flag or sps_scc_extension_flag is. The
+	// MultilayerExtension, Extension3D and SCCExtension are
+	// sps_multilayer_extension_flag, sps_3d_extension_flag and
+	// sps_scc_extension_flag; what they announce is not read. The
 	// sps_extension_data_flag bits that sps_extension_4bits announces are
 	// ignored, as 7.4.3.2.1 tells decoders to.
-	OtherExtensions bool
+	MultilayerExtension, Extension3D, SCCExtension bool
 
 	SubWidthC, SubHeightC int
 	CtbSize               int
@@ -224,6 +235,13 @@ func parsePTL(b *bits, maxSubLayersMinus1 int) HEVCProfileTierLevel {
 	p.FrameOnly = b.flag()
 	p.ConstraintBits = uint64(b.u(32))<<12 | uint64(b.u(12))
 	p.LevelIDC = int(b.u(8))
+	skipSubLayerPTL(b, maxSubLayersMinus1)
+	return p
+}
+
+// skipSubLayerPTL reads past the sub-layer part of profile_tier_level(),
+// after general_level_idc.
+func skipSubLayerPTL(b *bits, maxSubLayersMinus1 int) {
 	profilePresent := make([]bool, maxSubLayersMinus1)
 	levelPresent := make([]bool, maxSubLayersMinus1)
 	for i := 0; i < maxSubLayersMinus1; i++ {
@@ -241,51 +259,102 @@ func parsePTL(b *bits, maxSubLayersMinus1 int) HEVCProfileTierLevel {
 			b.skip(8)
 		}
 	}
-	return p
 }
 
 // parseHEVCSPS reads a sequence parameter set from its RBSP, the two-byte
 // NAL unit header removed.
-func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) {
+func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) { return ParseHEVCSPSLayer(rbsp, 0, nil) }
+
+// ParseHEVCSPSLayer reads a sequence parameter set whose NAL unit has
+// nuh_layer_id layer (F.7.3.2.2.1), from its RBSP, the two-byte NAL unit
+// header removed. vps is the video parameter set it refers to: an SPS of a
+// layer above 0 with MultiLayerExtSpsFlag takes its sub-layers and picture
+// format from it, and is refused without it.
+func ParseHEVCSPSLayer(rbsp []byte, layer int, vps *HEVCVPS) (*HEVCSPS, error) {
 	b := newBits(rbsp)
-	s := &HEVCSPS{}
+	s := &HEVCSPS{LayerID: layer}
 	s.VPSID = int(b.u(4))
 	s.MaxSubLayers = int(b.u(3)) + 1
-	if s.MaxSubLayers > 7 {
-		return nil, fmt.Errorf("H.265 sequence parameter set: sps_max_sub_layers_minus1 is %d", s.MaxSubLayers-1)
+	s.MultiLayerExt = layer > 0 && s.MaxSubLayers == 8 // sps_ext_or_max_sub_layers_minus1 7
+	var vl *HEVCLayer
+	if s.MultiLayerExt {
+		if vps == nil || vps.ID != s.VPSID {
+			return nil, fmt.Errorf("H.265 sequence parameter set of layer %d: video parameter set %d has not been sent",
+				layer, s.VPSID)
+		}
+		if vl = vps.Layer(layer); vl == nil {
+			return nil, fmt.Errorf("H.265 sequence parameter set: video parameter set %d has no layer %d", s.VPSID, layer)
+		}
+		s.MaxSubLayers = vl.MaxSubLayersMinus1 + 1
+	} else {
+		if s.MaxSubLayers > 7 {
+			return nil, fmt.Errorf("H.265 sequence parameter set: sps_max_sub_layers_minus1 is %d", s.MaxSubLayers-1)
+		}
+		s.TemporalIDNesting = b.flag()
+		s.PTL = parsePTL(b, s.MaxSubLayers-1)
 	}
-	s.TemporalIDNesting = b.flag()
-	s.PTL = parsePTL(b, s.MaxSubLayers-1)
 	s.ID = int(b.ueMax(hevcMaxSPS-1, "sps_seq_parameter_set_id"))
-	s.ChromaFormatIDC = int(b.ueMax(3, "chroma_format_idc"))
-	if s.ChromaFormatIDC == 3 {
-		s.SeparateColorPlane = b.flag()
+	if s.MultiLayerExt {
+		rep := vl.RepFormat
+		if b.flag() { // update_rep_format_flag
+			rep = int(b.u(8)) // sps_rep_format_idx
+		}
+		if rep >= len(vps.RepFormats) {
+			return nil, fmt.Errorf("H.265 sequence parameter set: rep_format %d of %d", rep, len(vps.RepFormats))
+		}
+		r := vps.RepFormats[rep]
+		s.ChromaFormatIDC, s.SeparateColorPlane = r.ChromaFormatIDC, r.SeparateColorPlane
+		s.PicWidth, s.PicHeight = r.Width, r.Height
+		s.ConfWinLeft, s.ConfRight, s.ConfTop, s.ConfBottom = r.ConfLeft, r.ConfRight, r.ConfTop, r.ConfBottom
+		s.BitDepthLuma, s.BitDepthChroma = r.BitDepthLuma, r.BitDepthChroma
+		if s.PicWidth > hevcMaxLumaPs || s.PicHeight > hevcMaxLumaPs || s.BitDepthLuma > 16 || s.BitDepthChroma > 16 {
+			return nil, fmt.Errorf("H.265 sequence parameter set: rep_format %d of %dx%d pictures of %d bits",
+				rep, s.PicWidth, s.PicHeight, s.BitDepthLuma)
+		}
+	} else {
+		s.ChromaFormatIDC = int(b.ueMax(3, "chroma_format_idc"))
+		if s.ChromaFormatIDC == 3 {
+			s.SeparateColorPlane = b.flag()
+		}
+		s.PicWidth = int(b.ueMax(hevcMaxLumaPs, "pic_width_in_luma_samples"))
+		s.PicHeight = int(b.ueMax(hevcMaxLumaPs, "pic_height_in_luma_samples"))
+		if b.flag() { // conformance_window_flag
+			s.ConfWinLeft = int(b.ueMax(1<<16, "conf_win_left_offset"))
+			s.ConfRight = int(b.ueMax(1<<16, "conf_win_right_offset"))
+			s.ConfTop = int(b.ueMax(1<<16, "conf_win_top_offset"))
+			s.ConfBottom = int(b.ueMax(1<<16, "conf_win_bottom_offset"))
+		}
+		s.BitDepthLuma = 8 + int(b.ueMax(8, "bit_depth_luma_minus8"))
+		s.BitDepthChroma = 8 + int(b.ueMax(8, "bit_depth_chroma_minus8"))
 	}
-	s.PicWidth = int(b.ueMax(hevcMaxLumaPs, "pic_width_in_luma_samples"))
-	s.PicHeight = int(b.ueMax(hevcMaxLumaPs, "pic_height_in_luma_samples"))
-	if b.flag() { // conformance_window_flag
-		s.ConfWinLeft = int(b.ueMax(1<<16, "conf_win_left_offset"))
-		s.ConfRight = int(b.ueMax(1<<16, "conf_win_right_offset"))
-		s.ConfTop = int(b.ueMax(1<<16, "conf_win_top_offset"))
-		s.ConfBottom = int(b.ueMax(1<<16, "conf_win_bottom_offset"))
-	}
-	s.BitDepthLuma = 8 + int(b.ueMax(8, "bit_depth_luma_minus8"))
-	s.BitDepthChroma = 8 + int(b.ueMax(8, "bit_depth_chroma_minus8"))
 	s.Log2MaxPOCLsb = 4 + int(b.ueMax(12, "log2_max_pic_order_cnt_lsb_minus4"))
-	orderingAll := b.flag()
-	first := s.MaxSubLayers - 1
-	if orderingAll {
-		first = 0
-	}
-	for i := first; i < s.MaxSubLayers; i++ {
-		s.MaxDecPicBuffering[i] = 1 + int(b.ueMax(15, "sps_max_dec_pic_buffering_minus1"))
-		s.MaxNumReorder[i] = int(b.ueMax(15, "sps_max_num_reorder_pics"))
-		s.MaxLatencyIncrease[i] = int(b.ue())
-	}
-	for i := 0; i < first; i++ {
-		s.MaxDecPicBuffering[i] = s.MaxDecPicBuffering[first]
-		s.MaxNumReorder[i] = s.MaxNumReorder[first]
-		s.MaxLatencyIncrease[i] = s.MaxLatencyIncrease[first]
+	if s.MultiLayerExt {
+		// The buffering is that of the VPS's dpb_size() for the layer
+		// (F.7.4.3.2.1), the largest of its output layer sets, or the
+		// largest H.265 allows when it gives none.
+		n := vl.MaxDecPicBuffering
+		if n == 0 {
+			n = 16
+		}
+		for i := range s.MaxSubLayers {
+			s.MaxDecPicBuffering[i], s.MaxNumReorder[i] = n, n-1
+		}
+	} else {
+		orderingAll := b.flag()
+		first := s.MaxSubLayers - 1
+		if orderingAll {
+			first = 0
+		}
+		for i := first; i < s.MaxSubLayers; i++ {
+			s.MaxDecPicBuffering[i] = 1 + int(b.ueMax(15, "sps_max_dec_pic_buffering_minus1"))
+			s.MaxNumReorder[i] = int(b.ueMax(15, "sps_max_num_reorder_pics"))
+			s.MaxLatencyIncrease[i] = int(b.ue())
+		}
+		for i := 0; i < first; i++ {
+			s.MaxDecPicBuffering[i] = s.MaxDecPicBuffering[first]
+			s.MaxNumReorder[i] = s.MaxNumReorder[first]
+			s.MaxLatencyIncrease[i] = s.MaxLatencyIncrease[first]
+		}
 	}
 	s.Log2MinCbSize = 3 + int(b.ueMax(3, "log2_min_luma_coding_block_size_minus3"))
 	s.Log2CtbSize = s.Log2MinCbSize + int(b.ueMax(3, "log2_diff_max_min_luma_coding_block_size"))
@@ -294,7 +363,12 @@ func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) {
 	s.MaxTransformDepthInter = int(b.ueMax(4, "max_transform_hierarchy_depth_inter"))
 	s.MaxTransformDepthIntra = int(b.ueMax(4, "max_transform_hierarchy_depth_intra"))
 	if s.ScalingListEnabled = b.flag(); s.ScalingListEnabled {
-		if b.flag() { // sps_scaling_list_data_present_flag
+		if s.MultiLayerExt {
+			s.InferScalingList = b.flag()
+		}
+		if s.InferScalingList {
+			s.ScalingListRefLayer = int(b.u(6))
+		} else if b.flag() { // sps_scaling_list_data_present_flag
 			s.ScalingList = parseHEVCScalingList(b)
 		} else {
 			s.ScalingList = defaultHEVCScalingList()
@@ -328,7 +402,9 @@ func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) {
 	}
 	if b.flag() { // sps_extension_present_flag
 		s.RangeExtension = b.flag()
-		s.OtherExtensions = b.u(3) != 0
+		s.MultilayerExtension = b.flag()
+		s.Extension3D = b.flag()
+		s.SCCExtension = b.flag()
 		b.skip(4) // sps_extension_4bits
 		if s.RangeExtension {
 			s.TransformSkipRotation = b.flag()
@@ -612,9 +688,66 @@ type HEVCPPS struct {
 	CbQPOffsetList, CrQPOffsetList []int
 	Log2SAOOffsetScaleLuma         int
 	Log2SAOOffsetScaleChroma       int
-	// OtherExtensions is set when pps_multilayer_extension_flag,
-	// pps_3d_extension_flag or pps_scc_extension_flag is.
-	OtherExtensions bool
+	// MultilayerExtension, Extension3D and SCCExtension are
+	// pps_multilayer_extension_flag, pps_3d_extension_flag and
+	// pps_scc_extension_flag; what they announce is not read.
+	MultilayerExtension, Extension3D, SCCExtension bool
+	// PocResetInfoPresent, InferScalingList and ScalingListRefLayer are
+	// poc_reset_info_present_flag, pps_infer_scaling_list_flag and
+	// pps_scaling_list_ref_layer_id of pps_multilayer_extension().
+	PocResetInfoPresent bool
+	InferScalingList    bool
+	ScalingListRefLayer int
+	// RefLocOffsets are the reference layer location offsets of
+	// pps_multilayer_extension() (F.7.3.2.3.4), by reference layer.
+	RefLocOffsets []HEVCRefLocOffsets
+	// ColorMapping is color_mapping_enabled_flag; the table that
+	// follows it is not read.
+	ColorMapping bool
+}
+
+// HEVCRefLocOffsets are the offsets of pps_multilayer_extension() for one
+// reference layer: the scaled reference layer offsets and the reference
+// region offsets in luma samples (already times 2, F.7.4.3.3.4), left,
+// top, right and bottom, and the resampling phases.
+type HEVCRefLocOffsets struct {
+	LayerID                        int
+	ScaledPresent, RegionPresent   bool
+	Scaled, Region                 [4]int
+	PhasePresent                   bool
+	PhaseHorLuma, PhaseVerLuma     int
+	PhaseHorChroma, PhaseVerChroma int
+}
+
+// parseMultilayer reads pps_multilayer_extension() (F.7.3.2.3.4) up to
+// color_mapping_enabled_flag.
+func (p *HEVCPPS) parseMultilayer(b *bits) {
+	p.PocResetInfoPresent = b.flag()
+	if p.InferScalingList = b.flag(); p.InferScalingList {
+		p.ScalingListRefLayer = int(b.u(6))
+	}
+	n := int(b.ueMax(HEVCMaxLayers, "num_ref_loc_offsets"))
+	for i := 0; i < n && b.err == nil; i++ {
+		o := HEVCRefLocOffsets{LayerID: int(b.u(6))}
+		if o.ScaledPresent = b.flag(); o.ScaledPresent {
+			for j := range o.Scaled {
+				o.Scaled[j] = 2 * int(b.se())
+			}
+		}
+		if o.RegionPresent = b.flag(); o.RegionPresent {
+			for j := range o.Region {
+				o.Region[j] = 2 * int(b.se())
+			}
+		}
+		if o.PhasePresent = b.flag(); o.PhasePresent {
+			o.PhaseHorLuma = int(b.ueMax(31, "phase_hor_luma"))
+			o.PhaseVerLuma = int(b.ueMax(31, "phase_ver_luma"))
+			o.PhaseHorChroma = int(b.ueMax(63, "phase_hor_chroma_plus8")) - 8
+			o.PhaseVerChroma = int(b.ueMax(63, "phase_ver_chroma_plus8")) - 8
+		}
+		p.RefLocOffsets = append(p.RefLocOffsets, o)
+	}
+	p.ColorMapping = b.flag()
 }
 
 // parseHEVCPPS reads a picture parameter set from its RBSP.
@@ -675,7 +808,9 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 	p.SliceHeaderExtension = b.flag()
 	if b.flag() { // pps_extension_present_flag
 		p.RangeExtension = b.flag()
-		p.OtherExtensions = b.u(3) != 0
+		p.MultilayerExtension = b.flag()
+		p.Extension3D = b.flag()
+		p.SCCExtension = b.flag()
 		b.skip(4) // pps_extension_4bits: what it announces is ignored (7.4.3.3.1)
 		if p.RangeExtension {
 			if p.TransformSkip {
@@ -692,6 +827,9 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 			}
 			p.Log2SAOOffsetScaleLuma = int(b.ueMax(6, "log2_sao_offset_scale_luma"))
 			p.Log2SAOOffsetScaleChroma = int(b.ueMax(6, "log2_sao_offset_scale_chroma"))
+		}
+		if p.MultilayerExtension {
+			p.parseMultilayer(b)
 		}
 	}
 	if b.err != nil {

@@ -2,11 +2,11 @@ package dataset
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/internal/draw"
+	"github.com/amrshadid/go-dicom/internal/render"
 )
 
 // MaskSubtraction is one item of a Mask Subtraction Sequence (0028,6100):
@@ -228,7 +228,7 @@ func (r *renderer) averaged(m *MaskSubtraction, frames []int) ([]float64, error)
 func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 	out := v
 	if m.Shift != [2]float64{} {
-		out = shifted(v, columns, rows, m.Shift)
+		out = render.Shifted(v, columns, rows, m.Shift)
 	}
 	if len(m.Regions) == 0 {
 		return out
@@ -256,7 +256,7 @@ func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 	for k, region := range m.Regions {
 		moved := v
 		if region.Shift != [2]float64{} {
-			moved = shifted(v, columns, rows, region.Shift)
+			moved = render.Shifted(v, columns, rows, region.Shift)
 		}
 		for i, w := range which {
 			if w == k {
@@ -265,28 +265,4 @@ func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 		}
 	}
 	return result
-}
-
-// shifted is the mask v moved by shift, rows then columns (C.7.6.10.1.2):
-// the value at row y, column x is the mask's at row y - shift[0], column
-// x + shift[1], between pixels linearly and at the edge the edge's.
-func shifted(v []float64, columns, rows int, shift [2]float64) []float64 {
-	out := make([]float64, len(v))
-	at := func(x, y int) float64 {
-		return v[min(max(y, 0), rows-1)*columns+min(max(x, 0), columns-1)]
-	}
-	for y := 0; y < rows; y++ {
-		sy := float64(y) - shift[0]
-		y0 := int(math.Floor(sy))
-		fy := sy - float64(y0)
-		for x := 0; x < columns; x++ {
-			sx := float64(x) + shift[1]
-			x0 := int(math.Floor(sx))
-			fx := sx - float64(x0)
-			top := at(x0, y0)*(1-fx) + at(x0+1, y0)*fx
-			bottom := at(x0, y0+1)*(1-fx) + at(x0+1, y0+1)*fx
-			out[y*columns+x] = top*(1-fy) + bottom*fy
-		}
-	}
-	return out
 }
