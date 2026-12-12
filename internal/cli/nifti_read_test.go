@@ -268,3 +268,25 @@ func FuzzReadNifti(f *testing.F) {
 		}
 	})
 }
+
+// A sheared grid, a gantry-tilted CT's, has no rotation to write as a qform:
+// the qform code is 0 and the sform alone places it, where before 1.13 the
+// qform was the rotation of its columns and disagreed with the sform by the
+// shear on every slice.
+func TestNiftiOfAShearedGridHasNoQform(t *testing.T) {
+	sheared := [4][4]float64{{1, 0, 0, 0}, {0, 1, 0.5, 0}, {0, 0, 2, 0}, {0, 0, 0, 1}}
+	raw, err := niftiFromGrid([3]int{2, 2, 2}, sheared, niftiUint8, make([]uint16, 8), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q, s := binary.LittleEndian.Uint16(raw[252:]), binary.LittleEndian.Uint16(raw[254:]); q != 0 || s != 1 {
+		t.Errorf("qform_code %d, sform_code %d; want 0 and 1", q, s)
+	}
+	square, err := niftiFromGrid([3]int{2, 2, 2}, affineLPS(), niftiUint8, make([]uint16, 8), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := binary.LittleEndian.Uint16(square[252:]); q != 1 {
+		t.Errorf("a grid of perpendicular axes: qform_code %d, want 1", q)
+	}
+}

@@ -1153,6 +1153,13 @@ func (r *renderer) rescale(f int) (slope, intercept float64) {
 	return rescaleOf(r.ds, f)
 }
 
+// Rescale returns the Rescale Slope and Intercept of frame f, counted from
+// 0, as rendering applies them: from the frame's Pixel Value Transformation
+// functional group, the shared one, or the data set itself (PS3.3
+// C.7.6.16.2.9, C.11.1.1.2); 1 and 0 when there are none, and a slope of 0
+// read as 1. A Modality LUT Sequence, which replaces them, is not read here.
+func (ds *Dataset) Rescale(f int) (slope, intercept float64) { return rescaleOf(ds, f) }
+
 // rescaleOf returns the Rescale Slope and Intercept of frame f of a data set,
 // 1 and 0 when it has none: an absent Rescale Slope means no scaling, not a
 // slope of 0. A single frame image holds them in the data set itself; an

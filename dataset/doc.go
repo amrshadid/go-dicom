@@ -553,11 +553,14 @@
 // image, and an integer image's range for display leaves them out as well.
 //
 //	func (ds *Dataset) PixelAspect(f int) float64
+//	func (ds *Dataset) Rescale(f int) (slope, intercept float64)
 //
 // PixelAspect is the height of a pixel over its width (Pixel Measures, Pixel
 // Spacing, Imager or Nominal Scanned Pixel Spacing, else Pixel Aspect Ratio,
 // PS3.3 C.7.6.3.1.7). RenderFrame draws one picture pixel per image pixel;
-// scale the picture's height by this ratio to show it undistorted.
+// scale the picture's height by this ratio to show it undistorted. Rescale
+// is a frame's Rescale Slope and Intercept, from its functional groups or the
+// data set, as rendering applies them.
 //
 // ### Overlay planes
 //

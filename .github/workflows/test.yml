@@ -347,6 +347,13 @@ jobs:
           sudo apt-get install -y -qq dcmtk
           /usr/bin/storescu --version | head -1
 
+      # The reference DICOM to NIfTI converter: convert --format nifti must
+      # place every voxel where dcm2niix places it.
+      - name: Install dcm2niix
+        run: |
+          sudo apt-get install -y -qq dcm2niix
+          dcm2niix -v | head -2 || true
+
       # The reference JPEG 2000 codec, for the encoder (#308): what this
       # library writes has to be decoded by something that is not it.
       - name: Install OpenJPEG

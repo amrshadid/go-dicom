@@ -2,16 +2,17 @@ package cli
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/volume"
 )
 
 // NIfTI-1 export.
@@ -55,6 +56,17 @@ const (
 // use, because an image is more than its pixel bytes: the geometry lives in
 // attributes those elements have already turned into display strings, and the
 // pixels themselves have to be decoded rather than copied.
+//
+// The frames are placed as volume.Assemble places them: by the image's own
+// Image Position and Orientation (Patient), each frame's functional groups,
+// or an RT Dose's Grid Frame Offset Vector, in stack order, the affine turned
+// from DICOM's LPS into NIfTI's RAS. An image that gives no place in the
+// patient is written with sform and qform codes 0, in file order, as NIfTI
+// has it for an image of unknown place; one whose frames are placed but at
+// unequal distances, or off one line, is refused, since one affine cannot
+// place them. Values carry Rescale Slope and Intercept as scl_slope and
+// scl_inter (an RT Dose's Dose Grid Scaling when it has no rescale); frames
+// with different rescales are written as float32 values with it applied.
 func convertToNifti(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -68,110 +80,118 @@ func convertToNifti(path string) ([]byte, error) {
 	}
 	ds := df.GetDataset()
 
-	rows := niftiUint16Value(ds, tag.New(0x0028, 0x0010))
-	columns := niftiUint16Value(ds, tag.New(0x0028, 0x0011))
-	if rows == 0 || columns == 0 {
+	info, err := ds.GetPixelDataInfo()
+	if err != nil {
+		return nil, fmt.Errorf("the instance has no image to convert: %w", err)
+	}
+	rows, columns, frames := info.Rows, info.Columns, max(info.NumberOfFrames, 1)
+	if rows <= 0 || columns <= 0 {
 		return nil, fmt.Errorf("the instance has no image dimensions (rows %d, columns %d), "+
 			"so there is nothing to convert", rows, columns)
 	}
-
-	samplesPerPixel := niftiUint16Value(ds, tag.New(0x0028, 0x0002))
-	if samplesPerPixel == 0 {
-		samplesPerPixel = 1
+	if rows > math.MaxInt16 || columns > math.MaxInt16 || frames > math.MaxInt16 {
+		return nil, fmt.Errorf("%d by %d by %d voxels: NIfTI-1 holds at most %d along an axis",
+			columns, rows, frames, math.MaxInt16)
 	}
-	bitsAllocated := niftiUint16Value(ds, tag.New(0x0028, 0x0100))
-	signed := niftiUint16Value(ds, tag.New(0x0028, 0x0103)) == 1
-
-	datatype, bitpix, err := niftiDatatype(bitsAllocated, samplesPerPixel, signed)
+	samples := max(info.SamplesPerPixel, 1)
+	if _, ok := ds.Get(tag.New(0x0028, 0x3000)); ok && samples == 1 {
+		return nil, errors.New("the image maps its values through a Modality LUT Sequence (0028,3000), " +
+			"which NIfTI's linear scl_slope and scl_inter cannot carry")
+	}
+	datatype, bitpix, err := niftiDatatype(uint16(info.BitsAllocated), uint16(samples), info.PixelRepresentation == 1)
 	if err != nil {
 		return nil, err
 	}
 
-	// Decoded, not raw. A compressed instance's stored value is a codestream.
-	pixels, err := ds.DecodedPixelData()
-	if err != nil {
+	// Where the frames lie, and in which order they are stacked.
+	order := make([]int, frames)
+	for i := range order {
+		order[i] = i
+	}
+	var affine *[4][4]float64
+	size := [3]float64{1, 1, 1}
+	v, err := volume.Assemble([]*dataset.Dataset{ds}, volume.Options{})
+	switch {
+	case err == nil && len(v.Frames) != frames:
+		return nil, fmt.Errorf("the image has %d frames and its geometry places %d", frames, len(v.Frames))
+	case err == nil && !v.Regular:
+		return nil, fmt.Errorf("the frames lie at unequal distances (%v mm), which one NIfTI affine cannot place", v.Intervals)
+	case err == nil:
+		a := v.Affine()
+		affine = &a
+		for k, fr := range v.Frames {
+			order[k] = fr.Index
+		}
+	case volume.IsKind(err, volume.KindMissingGeometry):
+		// No place in the patient: the voxel sizes alone, as far as known.
+		if sp := ds.Floats(tag.New(0x0028, 0x0030)); len(sp) == 2 && sp[0] > 0 && sp[1] > 0 {
+			size[0], size[1] = sp[1], sp[0]
+		}
+		if t := ds.Floats(tag.New(0x0018, 0x0050)); len(t) == 1 && t[0] > 0 {
+			size[2] = t[0]
+		}
+	default:
+		return nil, fmt.Errorf("the frames cannot be placed in one volume: %w", err)
+	}
+
+	// The values: one rescale for every frame goes in the header; frames
+	// that differ are written rescaled, as float32.
+	slope, inter := ds.Rescale(order[0])
+	uniform := true
+	for _, fr := range order {
+		if s, i := ds.Rescale(fr); s != slope || i != inter {
+			uniform = false
+		}
+	}
+	_, hasSlope := ds.Get(tag.New(0x0028, 0x1053))
+	if g := ds.Floats(tag.New(0x3004, 0x000E)); len(g) == 1 && g[0] != 0 && !hasSlope {
+		slope = g[0]
+	}
+	if samples != 1 {
+		slope, inter, uniform = 1, 0, true
+	}
+	if !uniform {
+		datatype, bitpix = niftiFloat32, 32
+	}
+
+	// Decoded once, so that each frame's values are read from samples.
+	if err := ds.DecompressInPlace(); err != nil {
 		return nil, fmt.Errorf("decoding the pixel data: %w", err)
 	}
-
-	frames := 1
-	if n := niftiIntString(ds, tag.New(0x0028, 0x0008)); n > 0 {
-		frames = n
-	}
-
-	rowSpacing, columnSpacing := niftiPixelSpacing(ds)
-	sliceThickness := float32(niftiFloatString(ds, tag.New(0x0018, 0x0050)))
-	if sliceThickness == 0 {
-		sliceThickness = 1
-	}
-
-	header := make([]byte, niftiHeaderSize)
-	put32 := func(off int, v uint32) { binary.LittleEndian.PutUint32(header[off:], v) }
-	put16 := func(off int, v uint16) { binary.LittleEndian.PutUint16(header[off:], v) }
-	putFloat := func(off int, v float32) { put32(off, math.Float32bits(v)) }
-
-	// sizeof_hdr. A reader that finds anything else here decides the file is
-	// not NIfTI, or is byte-swapped, before looking at another field.
-	put32(0, niftiHeaderSize)
-
-	// dim: dim[0] is how many of the rest are meaningful. A single-frame image
-	// is three-dimensional with one slice rather than two-dimensional, so that
-	// slice thickness has somewhere to go.
-	put16(40, 3)
-	put16(42, columns)
-	put16(44, rows)
-	put16(46, uint16(frames))
-	for i := 4; i < 8; i++ {
-		put16(40+i*2, 1)
-	}
-
-	put16(70, uint16(datatype))
-	put16(72, uint16(bitpix))
-
-	// pixdim: pixdim[0] is the qfactor, which is 1 unless the transform is a
-	// left-handed one. The rest are the voxel dimensions matching dim.
-	putFloat(76, 1)
-	putFloat(80, columnSpacing)
-	putFloat(84, rowSpacing)
-	putFloat(88, sliceThickness)
-
-	putFloat(108, niftiVoxelOffset)
-
-	// scl_slope and scl_inter carry Rescale Slope and Intercept, so a CT keeps
-	// its Hounsfield units instead of arriving as stored values. A slope of
-	// zero means no scaling, which is not the same as a slope of one, so an
-	// absent Rescale Slope is written as one.
-	slope := float32(niftiFloatString(ds, tag.New(0x0028, 0x1053)))
-	if slope == 0 {
-		slope = 1
-	}
-	putFloat(112, slope)
-	putFloat(116, float32(niftiFloatString(ds, tag.New(0x0028, 0x1052))))
-
-	// xyzt_units: millimeters and seconds, which is what DICOM measures in.
-	header[123] = 2 | 8
-
-	copy(header[148:228], []byte(niftiDescription(ds)))
-
-	// sform gives the voxel-to-world transform. Only the scaling and the
-	// position are filled in: deriving the full rotation needs Image
-	// Orientation (Patient), and writing a wrong rotation is worse than
-	// writing none, since a reader cannot tell a wrong one from a right one.
-	put16(254, 1) // sform_code: scanner anatomical
-	putFloat(280, columnSpacing)
-	putFloat(296+4, rowSpacing)
-	putFloat(312+8, sliceThickness)
-	x, y, z := niftiImagePosition(ds)
-	putFloat(280+12, x)
-	putFloat(296+12, y)
-	putFloat(312+12, z)
-
-	copy(header[344:348], []byte("n+1\x00"))
-
-	out := make([]byte, 0, niftiVoxelOffset+len(pixels))
+	per := rows * columns * samples
+	out := make([]byte, 0, niftiVoxelOffset+per*frames*max(bitpix/8/samples, 1))
+	dim := [3]int{columns, rows, frames}
+	header := niftiHeader(dim, affine, size, datatype, bitpix, slope, inter, niftiDescription(ds))
 	out = append(out, header...)
 	out = append(out, 0, 0, 0, 0) // extension flag: no extensions follow
-	out = append(out, pixels...)
+	for _, fr := range order {
+		values, err := ds.StoredValues(fr)
+		if err != nil {
+			return nil, fmt.Errorf("decoding frame %d: %w", fr+1, err)
+		}
+		if len(values) != per {
+			return nil, fmt.Errorf("frame %d has %d samples, %d by %d by %d expected", fr+1, len(values), columns, rows, samples)
+		}
+		s, i := ds.Rescale(fr)
+		for _, x := range values {
+			out = appendNiftiValue(out, datatype, x, s, i)
+		}
+	}
 	return out, nil
+}
+
+// appendNiftiValue appends one stored value x in datatype, little endian:
+// rescaled by s and i for float32, as stored otherwise.
+func appendNiftiValue(out []byte, datatype int, x, s, i float64) []byte {
+	switch datatype {
+	case niftiUint8, niftiInt8, niftiRGB24:
+		return append(out, byte(int64(x)))
+	case niftiUint16, niftiInt16:
+		return binary.LittleEndian.AppendUint16(out, uint16(int64(x)))
+	case niftiUint32, niftiInt32:
+		return binary.LittleEndian.AppendUint32(out, uint32(int64(x)))
+	}
+	return binary.LittleEndian.AppendUint32(out, math.Float32bits(float32(x*s+i)))
 }
 
 // niftiDatatype maps the DICOM description of a sample to a NIfTI code.
@@ -203,38 +223,6 @@ func niftiDatatype(bitsAllocated, samplesPerPixel uint16, signed bool) (int, int
 		return niftiInt32, 32, nil
 	}
 	return 0, 0, fmt.Errorf("%d bits per sample has no NIfTI datatype", bitsAllocated)
-}
-
-// niftiPixelSpacing reads Pixel Spacing, which is row spacing then column
-// spacing — the opposite order from the one the dimensions are written in.
-func niftiPixelSpacing(ds *dataset.Dataset) (row, column float32) {
-	row, column = 1, 1
-	value := niftiString(ds, tag.New(0x0028, 0x0030))
-	parts := strings.Split(value, "\\")
-	if len(parts) > 0 {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 32); err == nil && v != 0 {
-			row = float32(v)
-		}
-	}
-	if len(parts) > 1 {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 32); err == nil && v != 0 {
-			column = float32(v)
-		}
-	}
-	return row, column
-}
-
-// niftiImagePosition reads Image Position (Patient), the position of the first
-// voxel in the patient coordinate system.
-func niftiImagePosition(ds *dataset.Dataset) (x, y, z float32) {
-	parts := strings.Split(niftiString(ds, tag.New(0x0020, 0x0032)), "\\")
-	out := [3]float32{}
-	for i := 0; i < 3 && i < len(parts); i++ {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[i]), 32); err == nil {
-			out[i] = float32(v)
-		}
-	}
-	return out[0], out[1], out[2]
 }
 
 // niftiDescription fills the 80-byte descrip field with something identifying.
@@ -272,22 +260,4 @@ func niftiUint16Value(ds *dataset.Dataset, t tag.Tag) uint16 {
 		return 0
 	}
 	return binary.LittleEndian.Uint16(raw)
-}
-
-// niftiIntString reads an integer stored as text.
-func niftiIntString(ds *dataset.Dataset, t tag.Tag) int {
-	n, err := strconv.Atoi(strings.TrimSpace(niftiString(ds, t)))
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-// niftiFloatString reads a decimal stored as text.
-func niftiFloatString(ds *dataset.Dataset, t tag.Tag) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(niftiString(ds, t)), 64)
-	if err != nil {
-		return 0
-	}
-	return v
 }

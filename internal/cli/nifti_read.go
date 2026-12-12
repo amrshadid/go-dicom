@@ -32,9 +32,10 @@ type niftiImage struct {
 // is lower still: what a []float64 of them can hold (math.MaxInt/8).
 const maxNiftiVoxels int64 = 1 << 31
 
-// readNifti reads a NIfTI-1 single file ("n+1"), gzipped or not, with uint8,
-// int16 or float32 values; the others the format has (and the wider integers)
-// are refused by name, since a label or a mask never needs them. The affine is
+// readNifti reads a NIfTI-1 single file ("n+1"), gzipped or not, with 8, 16
+// or 32-bit integer or float32 values; the others the format has (RGB,
+// complex, 64-bit) are refused by name, since a label or a mask never needs
+// them. The affine is
 // the sform when its code is positive, the qform otherwise; a file with neither
 // has no place in the patient and is refused. Both are RAS in the file and LPS in
 // the result.
@@ -95,14 +96,14 @@ func readNifti(raw []byte) (*niftiImage, error) {
 	img.Datatype = u16(70)
 	width := 0
 	switch img.Datatype {
-	case niftiUint8:
+	case niftiUint8, niftiInt8:
 		width = 1
-	case niftiInt16:
+	case niftiInt16, niftiUint16:
 		width = 2
-	case niftiFloat32:
+	case niftiFloat32, niftiInt32, niftiUint32:
 		width = 4
 	default:
-		return nil, fmt.Errorf("datatype %d is not read: uint8 (2), int16 (4) and float32 (16) are", img.Datatype)
+		return nil, fmt.Errorf("datatype %d is not read: uint8 (2), int8 (256), int16 (4), uint16 (512), int32 (8), uint32 (768) and float32 (16) are", img.Datatype)
 	}
 	if bitpix := u16(72); bitpix != width*8 {
 		return nil, fmt.Errorf("bitpix %d does not match datatype %d", bitpix, img.Datatype)
@@ -129,8 +130,16 @@ func readNifti(raw []byte) (*niftiImage, error) {
 		switch img.Datatype {
 		case niftiUint8:
 			v = float64(body[i])
+		case niftiInt8:
+			v = float64(int8(body[i]))
 		case niftiInt16:
 			v = float64(int16(order.Uint16(body[2*i:])))
+		case niftiUint16:
+			v = float64(order.Uint16(body[2*i:]))
+		case niftiInt32:
+			v = float64(int32(order.Uint32(body[4*i:])))
+		case niftiUint32:
+			v = float64(order.Uint32(body[4*i:]))
 		case niftiFloat32:
 			v = float64(math.Float32frombits(order.Uint32(body[4*i:])))
 		}
@@ -194,12 +203,15 @@ func readNifti(raw []byte) (*niftiImage, error) {
 
 // niftiFromGrid writes a NIfTI-1 single file of a volume of values at the
 // positions an LPS affine says: sform_code 1 (scanner anatomical), the affine
-// converted to RAS, and a qform of the same, so that readers that prefer either
-// agree. data is dim[0]*dim[1]*dim[2] values, the first index fastest, and
+// converted to RAS, and a qform of the same when its axes are perpendicular,
+// so that readers that prefer either agree (a sheared grid has the sform alone). data is dim[0]*dim[1]*dim[2] values, the first index fastest, and
 // datatype is niftiUint8 or niftiUint16.
 func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uint16, description string) ([]byte, error) {
 	if dim[0] < 1 || dim[1] < 1 || dim[2] < 1 || len(data) != dim[0]*dim[1]*dim[2] {
 		return nil, fmt.Errorf("%d values do not fill %d by %d by %d voxels", len(data), dim[0], dim[1], dim[2])
+	}
+	if dim[0] > math.MaxInt16 || dim[1] > math.MaxInt16 || dim[2] > math.MaxInt16 {
+		return nil, fmt.Errorf("%d by %d by %d voxels: NIfTI-1 holds at most %d along an axis", dim[0], dim[1], dim[2], math.MaxInt16)
 	}
 	var width int
 	switch datatype {
@@ -210,11 +222,29 @@ func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uin
 	default:
 		return nil, fmt.Errorf("datatype %d is not written", datatype)
 	}
-	ras := affineLPS
-	for c := 0; c < 4; c++ {
-		ras[0][c] = -affineLPS[0][c]
-		ras[1][c] = -affineLPS[1][c]
+	header := niftiHeader(dim, &affineLPS, [3]float64{}, datatype, width*8, 1, 0, description)
+	out := make([]byte, 0, niftiVoxelOffset+len(data)*width)
+	out = append(out, header...)
+	out = append(out, 0, 0, 0, 0)
+	for _, v := range data {
+		if width == 1 {
+			out = append(out, byte(v))
+		} else {
+			out = binary.LittleEndian.AppendUint16(out, v)
+		}
 	}
+	return out, nil
+}
+
+// niftiHeader is the NIfTI-1 header of dim voxels (columns, rows, slices) of
+// datatype and bitpix, with scl_slope and scl_inter, placed by affineLPS, the
+// affine from voxel index to the patient in DICOM's LPS, turned into RAS. A
+// nil affine is no place in the patient: sform and qform codes 0, and size
+// the voxel sizes. The qform, a rotation, is written only when the affine's
+// axes are perpendicular: a sheared grid, a gantry-tilted CT's, has none,
+// and its sform alone places it.
+func niftiHeader(dim [3]int, affineLPS *[4][4]float64, size [3]float64, datatype, bitpix int,
+	slope, inter float64, description string) []byte {
 	header := make([]byte, niftiHeaderSize)
 	put32 := func(off int, v uint32) { binary.LittleEndian.PutUint32(header[off:], v) }
 	put16 := func(off int, v uint16) { binary.LittleEndian.PutUint16(header[off:], v) }
@@ -228,10 +258,27 @@ func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uin
 		put16(40+2*i, 1)
 	}
 	put16(70, uint16(datatype))
-	put16(72, uint16(width*8))
+	put16(72, uint16(bitpix))
+	putf(108, niftiVoxelOffset)
+	putf(112, slope)
+	putf(116, inter)
+	header[123] = 2 | 8 // millimeters and seconds
+	copy(header[148:228], description)
+	copy(header[344:348], "n+1\x00")
+	if affineLPS == nil {
+		putf(76, 1)
+		for i := 0; i < 3; i++ {
+			putf(80+4*i, size[i])
+		}
+		return header
+	}
+	ras := *affineLPS
+	for c := 0; c < 4; c++ {
+		ras[0][c] = -affineLPS[0][c]
+		ras[1][c] = -affineLPS[1][c]
+	}
 	// The voxel sizes are the lengths of the affine's columns, and the qform
 	// is the rotation that is left of them.
-	var size [3]float64
 	var rot [3][3]float64
 	for c := 0; c < 3; c++ {
 		l := math.Sqrt(ras[0][c]*ras[0][c] + ras[1][c]*ras[1][c] + ras[2][c]*ras[2][c])
@@ -254,10 +301,21 @@ func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uin
 	for i := 0; i < 3; i++ {
 		putf(80+4*i, size[i])
 	}
-	putf(108, niftiVoxelOffset)
-	putf(112, 1)
-	header[123] = 2 | 8
-	copy(header[148:228], description)
+	put16(254, 1) // sform_code: scanner anatomical
+	for r := 0; r < 3; r++ {
+		for k := 0; k < 4; k++ {
+			putf(280+16*r+4*k, ras[r][k])
+		}
+	}
+	// A qform is a rotation: axes that are not perpendicular have none, and
+	// a qform made of them would place the slices where they are not.
+	for i := 0; i < 3; i++ {
+		for j := i + 1; j < 3; j++ {
+			if math.Abs(rot[0][i]*rot[0][j]+rot[1][i]*rot[1][j]+rot[2][i]*rot[2][j]) > 1e-4 {
+				return header
+			}
+		}
+	}
 	// The quaternion of the rotation (nifti1.h, nifti_mat44_to_quatern).
 	a := 0.5 * math.Sqrt(math.Max(1+rot[0][0]+rot[1][1]+rot[2][2], 0))
 	var b, c, d float64
@@ -295,22 +353,5 @@ func niftiFromGrid(dim [3]int, affineLPS [4][4]float64, datatype int, data []uin
 	for r := 0; r < 3; r++ {
 		putf(268+4*r, ras[r][3])
 	}
-	put16(254, 1) // sform_code: scanner anatomical
-	for r := 0; r < 3; r++ {
-		for k := 0; k < 4; k++ {
-			putf(280+16*r+4*k, ras[r][k])
-		}
-	}
-	copy(header[344:348], "n+1\x00")
-	out := make([]byte, 0, niftiVoxelOffset+len(data)*width)
-	out = append(out, header...)
-	out = append(out, 0, 0, 0, 0)
-	for _, v := range data {
-		if width == 1 {
-			out = append(out, byte(v))
-		} else {
-			out = binary.LittleEndian.AppendUint16(out, v)
-		}
-	}
-	return out, nil
+	return header
 }

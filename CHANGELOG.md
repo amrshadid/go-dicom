@@ -1111,6 +1111,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
   black, though a leading space is not significant (PS3.5 6.2). Both ends
   are trimmed now.
+- **`convert --format nifti` places the image where it is.** It wrote
+  DICOM's LPS position into NIfTI's RAS affine with no rotation, so every
+  image came out mirrored left to right and front to back, and a non-axial
+  one turned; it read only top-level attributes, so an Enhanced image had
+  spacing 1, position 0 and no rescale, and an RT Dose was stacked 1 mm
+  apart with Dose Grid Scaling dropped. It now places the voxels as
+  `volume.Assemble` does (every voxel of CT_small and of an oblique Enhanced
+  CT where dcm2niix puts it, an RT Dose where PS3.3 C.8.8.3.2 does), with the
+  rescale, per frame if need be, and refuses what one affine cannot place.
+  The qform of a sheared grid (a gantry-tilted CT) from `seg` and
+  `rtstruct export` is left out, as it was not a rotation and disagreed with
+  the sform.
 - **`volume.Assemble` places the frames of an RT Dose.** A multi-frame
   image with no functional groups gives one Image Position (Patient) for
   all its frames, and was assembled without error as one slice. Its frames
