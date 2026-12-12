@@ -13,6 +13,7 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,8 @@ func TestConformanceStreams(t *testing.T) {
 	}
 	var streams, failed, skipped, intra, predicted, fields, inter, sp int
 	var regressions, regressionFrames int
-	for _, c := range conformanceStreams {
+	all := slices.Concat(conformanceStreams, conformanceProStreams)
+	for _, c := range all {
 		name := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -122,7 +124,7 @@ func TestConformanceStreams(t *testing.T) {
 	t.Logf("%d of %d streams, %d failed, %d skipped: %d intra frames, %d inter frames and %d I fields match "+
 		"the reference decoder's; %d frames told inter, not decoded, %d of them SP; %d streams of %d frames "+
 		"unchanged against a regression pin, no independent oracle",
-		streams+regressions, len(conformanceStreams), failed, skipped, intra, predicted, fields, inter, sp,
+		streams+regressions, len(all), failed, skipped, intra, predicted, fields, inter, sp,
 		regressions, regressionFrames)
 }
 

@@ -952,16 +952,27 @@ jobs:
           "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -encoders | grep -E "libx264|libx265"
 
       # The H.264.1 conformance bitstreams, 3.8 GB of zips and plain .bits
-      # files: fetched from the ITU once and cached by the hash of the pinned
-      # list, the one file that holds it. A changed list restores the last
-      # cache and fetches only the files it lacks: the script keeps every
-      # file whose SHA-256 is pinned.
+      # files: fetched from the ITU once and cached in two parts, each by
+      # the hash of the one file that pins its list, so that a change to a
+      # list saves only its part again: the professional profiles' 1.1 GB
+      # (Professional_profiles), and the other 2.7 GB. A changed list
+      # restores the last cache of its part and fetches only the files it
+      # lacks: the script keeps every file whose SHA-256 is pinned.
       - name: Cache the H.264.1 conformance bitstreams
         uses: actions/cache@v4
         with:
-          path: ~/.tools/h264-conformance
-          key: h264-conformance-${{ hashFiles('internal/h264/conformance_streams_test.go') }}
-          restore-keys: h264-conformance-
+          path: |
+            ~/.tools/h264-conformance
+            !~/.tools/h264-conformance/Professional_profiles
+          key: h264-conformance-main-${{ hashFiles('internal/h264/conformance_streams_test.go') }}
+          restore-keys: h264-conformance-main-
+
+      - name: Cache the H.264.1 conformance bitstreams of the professional profiles
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/h264-conformance/Professional_profiles
+          key: h264-conformance-pro-${{ hashFiles('internal/h264/conformance_pro_streams_test.go') }}
+          restore-keys: h264-conformance-pro-
 
       - name: Fetch the H.264.1 conformance bitstreams
         run: bash scripts/tools/fetch-h264-conformance.sh "$HOME/.tools/h264-conformance"
