@@ -1,9 +1,10 @@
 // Package repocheck holds the rules that apply to the repository as a whole
 // rather than to one package: the binary's name in every document, the
 // release decision the workflow makes, the DICOM edition every generated
-// table is taken from, and the meaning of WithContext in exported names. Each
-// was written after a mistake the rule now prevents. The package has tests
-// alone and nothing imports it.
+// table is taken from, the meaning of WithContext in exported names, and
+// that only binary values are padded with a NUL. Each was written after a
+// mistake the rule now prevents. The package has tests alone and nothing
+// imports it.
 package repocheck
 
 import (
