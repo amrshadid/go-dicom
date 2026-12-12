@@ -31,6 +31,19 @@
 # slices shift by the two bits), the slices of each picture's planes in
 # turn. Its decoding is pinned by ffmpeg's decoding of the three
 # monochrome streams.
+#
+# mvc.264 is a Stereo High (MVC) stream of two views, neither predicted
+# from the other: ten 64x48 frames of testsrc2 as view 0, the base view,
+# and the same flipped left to right as view 1, each coded by libx264 as
+#
+#   $F -f lavfi -i testsrc2=size=64x48:rate=25 -frames:v 10 [-vf hflip] -c:v libx264 -x264-params bframes=2:b-pyramid=none:b-adapt=0:scenecut=0:keyint=10:min-keyint=10:ref=3:cabac=0:qp=24:weightp=2:direct=temporal -bsf:v filter_units=remove_types=6 V.264
+#
+# then merged: the second's SPS made subset SPS 1 (profile_idc 128, with
+# seq_parameter_set_mvc_extension() for views 0 and 1, no inter-view
+# references), its PPS made PPS 1 on it, and each of its slices a coded
+# slice extension (nal_unit_type 20) of view_id 1 using PPS 1, after the
+# base view's slices of the same access unit. Its base view is pinned by
+# ffmpeg's decoding, which is that of the first stream alone.
 66fc6ed8a14ec62c8e43948be44e5c8c4e04d02fb2bdeba99f2bd4d959a5e0d0  inter-cabac.264
 2e17cfee6226518a6eff058addfa8937e204cc2eb67bca6dc413d62d736c63e7  inter-cavlc.264
 60a832546b1d59c3edbcb4d2fce27f5d21f9f7957dd68823903ef60153191b53  inter-high10.264
@@ -41,3 +54,4 @@ b6d1629ffbda04f163365a431c60af18742f81a9b119317648af053fb5b168a3  inter-lossless
 f7c8891ac256f707e7bdf4267ffe6c2e5631983f25888495e28a6095f79f16f7  inter-separate.264
 d937572d8320a2b96ae29ffaa0125dcb3e0b122254d0228e788ac3f9eb5267f4  inter-mbaff-cavlc.264
 05d65100b1d9ec108009587678c3d702008537567107919e7096d4eb2b9c7bc0  inter-mbaff.264
+b0c9e01da4b930ed9a580cd609871307e9c1335cfe88b98a44a7f2654f0858b9  mvc.264

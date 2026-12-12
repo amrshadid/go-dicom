@@ -15,7 +15,7 @@ import (
 // from: P and B slices of every partition size, CAVLC and CABAC.
 var interSeeds = []string{"inter-cavlc.264", "inter-cabac.264", "inter-mbaff.264", "inter-mbaff-cavlc.264",
 	"inter-high10.264", "inter-high422.264", "inter-high422-cavlc.264", "inter-high444.264", "inter-lossless.264",
-	"inter-separate.264"}
+	"inter-separate.264", "mvc.264"}
 
 // nalUnits splits an Annex B stream into its NAL units, without start
 // codes.
