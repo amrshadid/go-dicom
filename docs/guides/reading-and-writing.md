@@ -141,7 +141,10 @@ The options:
 Some limits are always on: sequences nest at most `filereader.MaxSequenceDepth`
 (64) deep, a deflated data set may inflate to at most
 `filereader.MaxInflatedDatasetSize` (256 MiB), and no element may declare more
-bytes than the stream holds. The full table is in
+bytes than the stream holds. A deflated data set from a file, or any source
+that can seek, is inflated twice, first only counting: one past the limit
+is refused before any of it is held, and one within it is held once at its
+size. From a source that cannot seek the buffer grows up to the limit. The full table is in
 [CONFORMANCE.md §7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 
 > [!WARNING]
@@ -509,8 +512,8 @@ stream as the values are asked for, a window at a time.
 ## Deflated files
 
 Deflated Explicit VR Little Endian (`1.2.840.10008.1.2.1.99`) compresses the
-whole data set after the meta group. The reader inflates it, up to 256 MiB,
-and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
+whole data set after the meta group. The reader inflates it, up to 256 MiB
+and at most 1000 times the compressed size, and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
 of the inflated data set, not of the file. `DICOMFile.ValueSource(file)` gives
 a reader over those inflated bytes. The writer deflates when the meta group
 names this syntax (`filewriter.DeflatedExplicitVRLittleEndianUID`), element by

@@ -102,7 +102,9 @@ elements, the patient name and `Frames: 1 first at offset 6300`.
 
 - A file without the preamble and meta group is read as a raw data set in
   Implicit VR Little Endian (`DICOMFile.HasPreamble` is false). A deflated data
-  set is inflated, bounded by `MaxInflatedDatasetSize` (256 MiB).
+  set is inflated, bounded by `MaxInflatedDatasetSize` (256 MiB) and 1000 times
+  its compressed size; from a source that can seek it is counted before it
+  is held, so one past the bound costs no memory to refuse.
 - Problems that do not stop the read are collected, not returned:
   `Warnings`, and the flags `Truncated` and `Overrun`. Check them when the input
   matters.

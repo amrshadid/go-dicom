@@ -2278,22 +2278,31 @@ const MaxInflatedDatasetSize int64 = 256 << 20
 // it is for a non-seekable source; MaxInflatedDatasetSize is then the only
 // bound available.
 func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, error) {
-	zr := flate.NewReader(reader)
-	defer zr.Close()
-
-	// Scaling the limit to the compressed size is what keeps rejecting a bomb
-	// cheap. Against the absolute ceiling alone, a 300 KB file allocated
-	// 600 MiB before being refused — io.ReadAll grows by doubling, so the peak
-	// is roughly twice the limit, and the attacker picks the input size.
+	// The limit scales with the compressed size, up to the ceiling. A source
+	// that can seek is inflated twice, first only counting, so a bomb is
+	// refused having held nothing and a data set that fits is held once at
+	// its size; read into a growing buffer, a 280 KB file held 600 MB before
+	// it was refused. One that cannot seek grows a buffer up to the limit.
 	limit := inflate.LimitFor(compressedSize, MaxInflatedDatasetSize)
-
-	// Read one byte past the limit: if it materializes, the input expands
-	// beyond what is allowed and the rest is not worth decompressing.
-	out, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	var out []byte
+	var tooLarge bool
+	var err error
+	if start, seekErr := reader.Seek(0, io.SeekCurrent); seekErr == nil {
+		out, tooLarge, err = inflate.Measured(func() (io.ReadCloser, error) {
+			if _, err := reader.Seek(start, io.SeekStart); err != nil {
+				return nil, err
+			}
+			return flate.NewReader(reader), nil
+		}, limit)
+	} else {
+		zr := flate.NewReader(reader)
+		defer zr.Close()
+		out, tooLarge, err = inflate.Capped(zr, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(out)) > limit {
+	if tooLarge {
 		return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
 			compressedSize, limit))
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"runtime"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/filebase"
@@ -50,8 +51,16 @@ func TestDeflatedRejectsDecompressionBomb(t *testing.T) {
 	raw := buildFile("1.2.840.10008.1.2.1.99", nil, false)
 	raw = append(raw, z.Bytes()...)
 
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	_, err := filereader.ReadDICOMFile(filebase.NewFileReader(bytes.NewReader(raw)))
+	runtime.ReadMemStats(&after)
 	if err == nil {
 		t.Fatal("expected an error for a data set expanding past the limit, got nil")
+	}
+	// Refusing it costs no memory near its size: the stream is first only
+	// counted. Read into a growing buffer it took twice the 256 MiB limit.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+		t.Errorf("refusing a %d byte bomb allocated %d MiB", len(z.Bytes()), allocated>>20)
 	}
 }

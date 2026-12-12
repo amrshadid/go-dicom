@@ -21,6 +21,7 @@ import (
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
 	internalfilereader "github.com/amrshadid/go-dicom/internal/filereader"
+	"github.com/amrshadid/go-dicom/internal/inflate"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
@@ -500,23 +501,19 @@ const MaxInflatedDatasetSize int64 = 256 << 20
 // Inflate decompresses a data set encoded with the Deflated syntax,
 // refusing input that expands beyond MaxInflatedDatasetSize.
 func Inflate(data []byte) ([]byte, error) {
-	r := flate.NewReader(bytes.NewReader(data))
-	defer r.Close()
-
-	// The limit is scaled to what the peer actually sent. The absolute ceiling
-	// alone lets a peer spend a few hundred kilobytes to make this allocate
-	// hundreds of megabytes — and this path is reachable before authentication,
-	// so the cost of rejecting a bomb should track the cost of building one.
+	// The limit is scaled to what the peer actually sent, up to the
+	// ceiling. This path is reachable before authentication, so the data is
+	// inflated twice, first only counting: a bomb is refused having held
+	// nothing, where reading it into a growing buffer held up to twice the
+	// limit, and a data set that fits is held once at its size.
 	limit := compress.InflateLimitFor(int64(len(data)), MaxInflatedDatasetSize)
-
-	// Read one byte past the limit: if that byte materializes, the input
-	// expands beyond what is allowed and the rest is not worth decompressing.
-	limited := io.LimitReader(r, limit+1)
-	out, err := io.ReadAll(limited)
+	out, tooLarge, err := inflate.Measured(func() (io.ReadCloser, error) {
+		return flate.NewReader(bytes.NewReader(data)), nil
+	}, limit)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(out)) > limit {
+	if tooLarge {
 		return nil, newErrorf("DECOMPRESSION_LIMIT",
 			"deflated data set of %d bytes expands beyond the %d byte limit allowed for its size",
 			len(data), limit)

@@ -1182,6 +1182,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A deflate bomb costs no memory to refuse.** A deflated data set was
+  inflated into a buffer that grew by doubling until the limit, 1000 times
+  its compressed size up to 256 MiB, so a 280 KB file held about 600 MB
+  before it was refused, in the file reader and in a data set received over
+  a Deflated context alike. Both now inflate it twice, first only counting:
+  past the limit it is refused having held nothing, and within it it is held
+  once at its size. A source that cannot seek grows its buffer no further
+  than the limit.
 - **A File Meta Information Group Length too small ends the header no
   sooner.** The rest of group 0002, the Transfer Syntax UID with it, was
   read into the data set, and a big endian data set was lost with no error.
