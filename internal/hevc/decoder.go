@@ -103,6 +103,12 @@ type Frame struct {
 	ChromaFormat int
 	// BitDepth and BitDepthChroma are the bit depths of the samples.
 	BitDepth, BitDepthChroma int
+	// Matrix is the matrix_coefficients its sequence parameter set's video
+	// usability information gives (H.273 Table 4), 2 (unspecified) when it
+	// gives none, and FullRange its video_full_range_flag: how Y, Cb and Cr
+	// become R, G and B.
+	Matrix    int
+	FullRange bool
 	// Y, Cb and Cr are the planes within the conformance window, rows
 	// YStride and CStride samples apart; Cb and Cr are nil for
 	// monochrome.
@@ -624,7 +630,7 @@ func (b *frameBuf) frame() *Frame {
 	sps := b.sps
 	f := &Frame{Index: b.index, Type: b.typ, Width: sps.Width, Height: sps.Height,
 		ChromaFormat: sps.ChromaFormatIDC, BitDepth: sps.BitDepthLuma, BitDepthChroma: sps.BitDepthChroma,
-		YStride: b.yStride, CStride: b.cStride}
+		YStride: b.yStride, CStride: b.cStride, Matrix: sps.VUI.Matrix, FullRange: sps.VUI.FullRange}
 	x, y := sps.SubWidthC*sps.ConfWinLeft, sps.SubHeightC*sps.ConfTop
 	f.Y = b.y[y*b.yStride+x:]
 	if sps.ChromaFormatIDC != 0 {

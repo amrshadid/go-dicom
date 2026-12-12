@@ -159,8 +159,9 @@ func (mpeg2VideoDecoder) DecodeVideo(ctx context.Context, s VideoStream, use fun
 			out = make([]byte, n)
 		}
 		out = out[:n]
+		m := yuvMatrixFor(f.Matrix, false)
 		yuvToSamples(out, f.Width, f.Height, spp, f.Y, f.YStride, f.Cb, f.Cr, f.CStride,
-			f.ChromaFormat, f.Progressive)
+			f.ChromaFormat, f.Progressive, &m)
 		return use(VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 			Samples: out, SamplesPerPixel: spp, BitsStored: 8})
 	}))
@@ -202,7 +203,7 @@ func (c *h264Samples) frame(s VideoStream, f *h264.Frame) VideoFrame {
 	spp, least := videoSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
 	fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
 		bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
-		progressive: !f.Interlaced}
+		progressive: !f.Interlaced, color: yuvMatrixFor(f.Matrix, f.FullRange)}
 	out, bd := c.b.samples(fr, spp, least)
 	return VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
@@ -239,7 +240,7 @@ func (c *hevcSamples) frame(s VideoStream, f *hevc.Frame) VideoFrame {
 	spp, least := videoSampleFormat(s, f.ChromaFormat, f.BitDepth, f.BitDepthChroma)
 	fr := planes16{width: f.Width, height: f.Height, chromaFormat: f.ChromaFormat, bitDepth: f.BitDepth,
 		bitDepthChroma: f.BitDepthChroma, y: f.Y, cb: f.Cb, cr: f.Cr, yStride: f.YStride, cStride: f.CStride,
-		progressive: true}
+		progressive: true, color: yuvMatrixFor(f.Matrix, f.FullRange)}
 	out, bd := c.b.samples(fr, spp, least)
 	return VideoFrame{Index: f.Index, Width: f.Width, Height: f.Height,
 		Samples: out, SamplesPerPixel: spp, BitsStored: bd}
@@ -273,6 +274,7 @@ type planes16 struct {
 	y, cb, cr                   []uint16
 	yStride, cStride            int
 	progressive                 bool
+	color                       yuvMatrix // from the stream's matrix and range
 }
 
 // chromaSize is the size of the chroma planes of f, those of 4:2:0 for
@@ -321,7 +323,7 @@ func (b *sampleBuffers) samples(f planes16, samplesPerPixel, least int) ([]byte,
 		b.cb8 = narrow(b.cb8, f.cb, f.cStride, cw, ch, 0)
 		b.cr8 = narrow(b.cr8, f.cr, f.cStride, cw, ch, 0)
 	}
-	yuvToSamples(out, f.width, f.height, samplesPerPixel, b.y8, f.width, b.cb8, b.cr8, cw, format, f.progressive)
+	yuvToSamples(out, f.width, f.height, samplesPerPixel, b.y8, f.width, b.cb8, b.cr8, cw, format, f.progressive, &f.color)
 	return out, bd
 }
 
@@ -390,7 +392,7 @@ func yuv16ToSamples(out []byte, f *planes16, samplesPerPixel, bd int) {
 				i := crow*f.cStride + x>>sx
 				cb, cr = int32(f.cb[i])<<upC, int32(f.cr[i])<<upC
 			}
-			r, g, b := partialToRGBDepth(int32(l)<<upY, cb, cr, bd)
+			r, g, b := f.color.rgb(int32(l)<<upY, cb, cr, bd)
 			at := 3 * (row*f.width + x)
 			put(at, r)
 			put(at+1, g)
@@ -403,21 +405,7 @@ func yuv16ToSamples(out []byte, f *planes16, samplesPerPixel, bd int) {
 // ranges of YBR_PARTIAL scaled by 2^(bd-8), as ITU-R BT.601 and BT.709
 // scale them for 10 bits.
 func partialToRGBDepth(y, cb, cr int32, bd int) (r, g, b uint16) {
-	s := uint(bd - 8)
-	l := int64(partialY) * int64(y-16<<s)
-	u, v := int64(cb-128<<s), int64(cr-128<<s)
-	top := int64(1)<<bd - 1
-	c := func(x int64) uint16 {
-		x = (x + partialRnd) >> 16
-		if x < 0 {
-			return 0
-		}
-		if x > top {
-			return uint16(top)
-		}
-		return uint16(x)
-	}
-	return c(l + partialCrR*v), c(l - partialCbG*u - partialCrG*v), c(l + partialCbB*u)
+	return bt601Limited.rgb(y, cb, cr, bd)
 }
 
 // yuvToSamples writes a frame of 8-bit Y, Cb and Cr planes into out as
@@ -428,11 +416,12 @@ func partialToRGBDepth(y, cb, cr int32, bd int) (r, g, b uint16) {
 // 4:2:0 belong to the two fields in turn (ISO/IEC 13818-2 6.1.1.8), so a
 // luma row takes its chroma from a row of its own field.
 //
-// The color conversion is the inverse of PS3.3 C.7.6.3.1.2's YBR_PARTIAL
-// equations (ITU-R BT.601, Y from 16 to 235, Cb and Cr from 16 to 240),
-// in 16-bit fixed point, rounded to nearest and clamped to 0..255.
+// The color conversion is m's: the stream's matrix and range, or the
+// inverse of PS3.3 C.7.6.3.1.2's YBR_PARTIAL equations (ITU-R BT.601, Y
+// from 16 to 235, Cb and Cr from 16 to 240) when it says none, in 16-bit
+// fixed point, rounded to nearest and clamped to 0..255.
 func yuvToSamples(out []byte, width, height, samplesPerPixel int, y []uint8, yStride int,
-	cb, cr []uint8, cStride, chromaFormat int, progressive bool) {
+	cb, cr []uint8, cStride, chromaFormat int, progressive bool, m *yuvMatrix) {
 	sx, _ := chromaShifts(chromaFormat)
 	for row := 0; row < height; row++ {
 		ys := y[row*yStride : row*yStride+width]
@@ -451,27 +440,13 @@ func yuvToSamples(out []byte, width, height, samplesPerPixel int, y []uint8, ySt
 		o := out[row*width*3:]
 		for x, l := range ys {
 			cx := x >> sx
-			o[3*x], o[3*x+1], o[3*x+2] = partialToRGB(l, cbs[cx], crs[cx])
+			o[3*x], o[3*x+1], o[3*x+2] = m.rgb8(l, cbs[cx], crs[cx])
 		}
 	}
 }
 
-// The terms of partialToRGB: 255/219 and the BT.601 chroma factors scaled
-// to 255/224, times 2^16.
-const (
-	partialY   = 76309  // 1.164383
-	partialCrR = 104597 // 1.596027
-	partialCbG = 25675  // 0.391762
-	partialCrG = 53279  // 0.812968
-	partialCbB = 132201 // 2.017232
-	partialRnd = 1 << 15
-)
-
-// partialToRGB converts one YBR_PARTIAL sample to RGB.
+// partialToRGB converts one YBR_PARTIAL sample to RGB (BT.601, limited
+// range).
 func partialToRGB(y, cb, cr uint8) (r, g, b uint8) {
-	l := partialY * (int32(y) - 16)
-	u, v := int32(cb)-128, int32(cr)-128
-	return clampByte((l + partialCrR*v + partialRnd) >> 16),
-		clampByte((l - partialCbG*u - partialCrG*v + partialRnd) >> 16),
-		clampByte((l + partialCbB*u + partialRnd) >> 16)
+	return bt601Limited.rgb8(y, cb, cr)
 }

@@ -2083,9 +2083,17 @@ bitstream and are not read one by one from the file: `FrameReader` and
 and `dataset.ErrUndecodedSyntax`. They are decoded from the stream instead,
 in pure Go, by `dataset.DecodeVideo` and `dataset.VideoFrames`, which
 `DecodedPixelData`, `DecompressInPlace`, rendering, DICOMweb and
-`convert --frame` use, to RGB for YBR_PARTIAL_420 (converted with the inverse
-of PS3.3 C.7.6.3.1.2, BT.601 limited range; the data set says RGB once
-decoded) or to the luma for MONOCHROME2. A frame deeper than 8 bits is two
+`convert --frame` use, to RGB for YBR_PARTIAL_420 (the data set says RGB once
+decoded) or to the luma for MONOCHROME2. The conversion is the one the stream
+describes: for H.264 and H.265 the matrix_coefficients and
+video_full_range_flag of its video usability information, for MPEG-2 the
+matrix of its sequence display extension (ITU-T H.273 Table 4: BT.709, FCC,
+BT.601, SMPTE 240M, BT.2020, identity and YCgCo; BT.2020 constant luminance
+is converted as BT.2020). A stream that describes none, or a matrix H.273
+derives from the color primaries, is converted by the inverse of PS3.3
+C.7.6.3.1.2, BT.601 limited range, as FFmpeg converts it. The color
+primaries and transfer function are not converted: the samples are given
+in the stream's own RGB. A frame deeper than 8 bits is two
 bytes a sample, at its own depth; in `.108`, whose data set says 16 bits
 allocated and 10 stored, an 8-bit stream is given at 10 bits.
 

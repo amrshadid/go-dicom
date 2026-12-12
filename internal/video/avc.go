@@ -187,6 +187,8 @@ func parseAVCSPSData(rbsp []byte) (*AVCSPS, *bits, error) {
 	}
 	if b.flag() {
 		parseAVCVUI(b, s)
+	} else {
+		s.VUI.ColorPrimaries, s.VUI.Transfer, s.VUI.Matrix = 2, 2, 2
 	}
 	if b.err != nil {
 		return nil, nil, fmt.Errorf("H.264 sequence parameter set: %w", b.err)
