@@ -1204,6 +1204,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`valuerep.ValidateValue` checks the range of an IS.** It passed
+  2147483648 and -2147483649, which `CheckValue` refuses as outside a
+  signed 32-bit integer (PS3.5 Table 6.2-1); both judge it with one check.
 - **A DICOM JSON or XML value its VR does not allow is warned of.** The
   readers took an IS of 1.5 or 2147483648, a DS longer than 16 bytes or a
   UR with a space without a word. Such a value is still kept as given, as

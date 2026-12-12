@@ -309,6 +309,25 @@ func ValidateValue(vr string, value interface{}) error {
 		return fmt.Errorf("format validation: %s", msg)
 	}
 
+	// The range of an IS, which its format does not bound; CheckValue
+	// judges it the same way.
+	if vr == "IS" {
+		var text string
+		switch v := value.(type) {
+		case string:
+			text = v
+		case []byte:
+			text = string(v)
+		}
+		for _, one := range strings.Split(strings.TrimRight(text, " "), `\`) {
+			if one = strings.TrimSpace(one); one == "" {
+				continue
+			}
+			if msg := isRange(one); msg != "" {
+				return fmt.Errorf("range validation: %s", msg)
+			}
+		}
+	}
 	return nil
 }
 
