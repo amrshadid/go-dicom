@@ -27,10 +27,18 @@ func TestConformanceStreams(t *testing.T) {
 	if dir == "" {
 		t.Skipf("set %s to a directory of the H.264.1 conformance zips to run this", conformanceVar)
 	}
-	var streams, intra, predicted, fields, inter, sp int
+	var streams, failed, skipped, intra, predicted, fields, inter, sp int
 	for _, c := range conformanceStreams {
 		name := strings.TrimSuffix(filepath.Base(c.path), ".zip")
 		t.Run(name, func(t *testing.T) {
+			defer func() {
+				switch {
+				case t.Failed():
+					failed++
+				case t.Skipped():
+					skipped++
+				}
+			}()
 			stream, yuv := conformanceFiles(t, filepath.Join(dir, c.path), c.stream, c.yuv, c.sha256)
 			sum, pinned := strings.CutPrefix(c.yuv, "md5:")
 			whole := md5.New()
@@ -100,8 +108,11 @@ func TestConformanceStreams(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("%d streams: %d intra frames, %d inter frames and %d I fields match the reference decoder's; "+
-		"%d frames told inter, not decoded, %d of them SP", streams, intra, predicted, fields, inter, sp)
+	// CI checks the counts of failed and skipped streams, so that the
+	// workflow need not know how many streams the list holds.
+	t.Logf("%d of %d streams, %d failed, %d skipped: %d intra frames, %d inter frames and %d I fields match "+
+		"the reference decoder's; %d frames told inter, not decoded, %d of them SP",
+		streams, len(conformanceStreams), failed, skipped, intra, predicted, fields, inter, sp)
 }
 
 // conformanceFiles reads the bitstream and the reference output from a

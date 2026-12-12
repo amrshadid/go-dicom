@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Fetches the H.264.1 (ISO/IEC 14496-4) conformance bitstreams the JVT
-# publishes for the Baseline, Main, Extended and High profiles, 8-bit 4:2:0,
+# publishes that internal/h264 decodes: the Baseline, Main, Extended and
+# High profiles, and the High 10, High 4:2:2 and professional profiles,
 # where internal/h264's conformance test looks
-# (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, the
-# reference decoder's output and its trace: 2.4 GB in all, too large to
-# commit. The test reads the zips as they are.
+# (GODICOM_H264_CONFORMANCE=dir). Each is a zip of the bitstream, most
+# with the reference decoder's output and its trace: 2.6 GB in all, too
+# large to commit. The test reads the zips as they are.
 #
 # The list is not kept twice: it is read from conformanceStreams in
 # internal/h264/conformance_streams_test.go, which pins each zip by its
