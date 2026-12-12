@@ -50,6 +50,13 @@ applies these rules (PS3.4 C.4.1.2.1 and C.2.2.1.1) for a model
 which a handler returns as its error to have A900 sent with the reason as the
 Error Comment.
 
+`dcmstore` (and so `qrscp`) is more lenient than `CheckHierarchy`, as
+viewers expect: a C-FIND is answered relationally, and a retrieval may carry
+other keys, which are matched. It holds one rule of a retrieval: the unique
+key of its level must have a value. A C-MOVE or C-GET without it, or with
+it empty or a wildcard, is refused A900, since it names nothing and would
+retrieve the whole archive.
+
 ## Matching rules
 
 Package [`matching`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching)

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`matching.UniqueKey`.** The unique key of a Query/Retrieve level:
+  Patient ID, Study, Series or SOP Instance UID (PS3.4 C.3).
 - **`charset.SplitValues`.** Splits the bytes of a text value at the
   backslash as its character set writes it: under GBK and GB18030 a
   backslash byte that is the second byte of a character is not a delimiter
@@ -632,6 +634,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **A retrieval from `dcmstore` names what it retrieves.** A C-MOVE or
+  C-GET whose identifier gives no value for the unique key of its level
+  (only `QueryRetrieveLevel=STUDY`, an empty Study Instance UID, or a
+  wildcard) is refused A900 (PS3.4 C.4.2.2.1). It was taken as every
+  instance in the archive, so one request could move all of it. Other keys
+  beside the unique key are still matched.
 - **A DICOMweb frame list may not be longer than the instance's frames.**
   A WADO-RS frames or rendered request listing more frames than the
   instance has is refused with 400. Frames out of order or listed twice are
