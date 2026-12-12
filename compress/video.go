@@ -51,8 +51,8 @@ type VideoStream struct {
 // headers before any frame: for H.264 a profile above High, a chroma
 // format other than 4:2:0 and monochrome, a bit depth above 8, separate
 // color planes, transform bypass, data partitioning or SI slices; for
-// H.265 a chroma format other than 4:2:0 and monochrome, a bit depth above
-// 10, separate color planes or the range extensions' tools; for MPEG-2
+// H.265 a bit depth above 16, separate color planes, or the tools of the
+// multilayer, 3D or screen content extensions; for MPEG-2
 // what internal/mpeg2 refuses. The text names what it is. A
 // decoder registered with RegisterVideoDecoder decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")

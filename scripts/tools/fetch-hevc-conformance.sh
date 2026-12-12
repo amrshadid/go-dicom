@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: MIT
 # Fetches the H.265.1 (ISO/IEC 23008-8) conformance bitstreams JCT-VC
 # publishes for version 1 of H.265 (the Main, Main 10 and Main Still
-# Picture profiles) and for its range extensions (RExt), where
-# internal/hevc's conformance tests look (GODICOM_HEVC_CONFORMANCE=dir).
-# Each is a zip of the bitstream and the MD5 of the reference decoder's
-# output: about 200 MB in all, too large to commit. The tests read the
-# zips as they are.
+# Picture profiles), for its range extensions (RExt) and for its multiview
+# (MV-HEVC) and scalable (SHVC) extensions, where internal/hevc's
+# conformance tests look (GODICOM_HEVC_CONFORMANCE=dir). Each is a zip of
+# the bitstream and the MD5 of the reference decoder's output: about
+# 230 MB in all, too large to commit. The tests read the zips as they are.
 #
-# The lists are not kept twice: they are read from conformanceStreams in
-# internal/hevc/conformance_streams_test.go and conformanceRExtStreams in
-# internal/hevc/conformance_rext_streams_test.go, which pin each zip by
-# its SHA-256, and every zip fetched is checked against them.
+# The lists are not kept twice: they are read from the pinned lists in
+# internal/hevc/conformance_*streams_test.go (conformanceStreams,
+# conformanceRExtStreams, conformanceMVHEVCStreams and
+# conformanceSHVCStreams), which pin each zip by its SHA-256, and every
+# zip fetched is checked against them.
 #
 # Usage: scripts/tools/fetch-hevc-conformance.sh [dir]
 #   dir defaults to ./.tools/hevc-conformance.
@@ -63,4 +64,6 @@ EOF
 
 fetch "$here/internal/hevc/conformance_streams_test.go" HEVC_v1
 fetch "$here/internal/hevc/conformance_rext_streams_test.go" RExt
+fetch "$here/internal/hevc/conformance_mvhevc_streams_test.go" MV-HEVC
+fetch "$here/internal/hevc/conformance_shvc_streams_test.go" SHVC
 echo "$n zips in $dir"

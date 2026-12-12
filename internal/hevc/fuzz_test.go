@@ -66,7 +66,7 @@ func FuzzDecode(f *testing.F) {
 }
 
 // TestRangeExtensionSeeds: the parameter sets FuzzDecode's seeds rewrite
-// parse, with the range extensions as written.
+// parse, with the range and multilayer extensions as written.
 func TestRangeExtensionSeeds(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", "hevc-444.265"))
 	if err != nil {
@@ -85,8 +85,8 @@ func TestRangeExtensionSeeds(t *testing.T) {
 			got := [9]bool{sps.TransformSkipRotation, sps.TransformSkipContext, sps.ImplicitRDPCM, sps.ExplicitRDPCM,
 				sps.ExtendedPrecision, sps.IntraSmoothingDisabled, sps.HighPrecisionOffsets,
 				sps.PersistentRiceAdaptation, sps.CabacBypassAlignment}
-			if got != v.sps {
-				t.Errorf("sps_range_extension() %v, want %v", got, v.sps)
+			if got != v.sps || sps.MultilayerExtension != v.multilayer {
+				t.Errorf("sps_range_extension() %v, want %v; multilayer %v", got, v.sps, sps.MultilayerExtension)
 			}
 			nSPS++
 		case video.HEVCNALPPS:
@@ -95,7 +95,8 @@ func TestRangeExtensionSeeds(t *testing.T) {
 				t.Fatal(err)
 			}
 			if pps.Log2MaxTransformSkipSize != 3 || !pps.CrossComponentPrediction ||
-				len(pps.CbQPOffsetList) != 2 || pps.CrQPOffsetList[1] != -1 || pps.Log2SAOOffsetScaleChroma != 1 {
+				len(pps.CbQPOffsetList) != 2 || pps.CrQPOffsetList[1] != -1 || pps.Log2SAOOffsetScaleChroma != 1 ||
+				pps.MultilayerExtension != v.multilayer {
 				t.Errorf("pps_range_extension() %+v", pps)
 			}
 			nPPS++
@@ -109,10 +110,14 @@ func TestRangeExtensionSeeds(t *testing.T) {
 
 // rangeExtensions is what withRangeExtensions writes: the nine flags of
 // sps_range_extension() in their order, and of pps_range_extension()
-// whether cross-component prediction and chroma QP offset lists are on.
+// whether cross-component prediction and chroma QP offset lists are on;
+// multilayer adds sps_multilayer_extension() and pps_multilayer_extension()
+// as the base layer of an MV-HEVC or SHVC stream may carry them, which
+// change nothing of how the base layer decodes.
 type rangeExtensions struct {
 	sps                 [9]bool
 	ccp, chromaQPOffset bool
+	multilayer          bool
 }
 
 var rangeExtensionVariants = []rangeExtensions{
@@ -120,7 +125,8 @@ var rangeExtensionVariants = []rangeExtensions{
 	// change how coefficients are binarized.
 	{sps: [9]bool{true, true, true, true, false, true, true, true, false}, ccp: true},
 	// Everything.
-	{sps: [9]bool{true, true, true, true, true, true, true, true, true}, ccp: true, chromaQPOffset: true},
+	{sps: [9]bool{true, true, true, true, true, true, true, true, true}, ccp: true, chromaQPOffset: true,
+		multilayer: true},
 }
 
 // withRangeExtensions rewrites the SPS and PPS NAL units of the Annex B
@@ -142,9 +148,13 @@ func withRangeExtensions(tb testing.TB, b []byte, v rangeExtensions) []byte {
 			}
 			w := extensionWriter(tb, u)
 			w.bits(3, 2) // sps_extension_present_flag, sps_range_extension_flag
-			w.bits(0, 7) // the other extensions and sps_extension_4bits
+			w.flag(v.multilayer)
+			w.bits(0, 6) // the 3D and screen content extensions and sps_extension_4bits
 			for _, f := range v.sps {
 				w.flag(f)
+			}
+			if v.multilayer {
+				w.flag(true) // inter_view_mv_vert_constraint_flag
 			}
 			u = w.nal()
 		case video.HEVCNALPPS:
@@ -154,7 +164,8 @@ func withRangeExtensions(tb testing.TB, b []byte, v rangeExtensions) []byte {
 			}
 			w := extensionWriter(tb, u)
 			w.bits(3, 2) // pps_extension_present_flag, pps_range_extension_flag
-			w.bits(0, 7)
+			w.flag(v.multilayer)
+			w.bits(0, 6)
 			if pps.TransformSkip {
 				w.ue(1) // log2_max_transform_skip_block_size_minus2
 			}
@@ -170,6 +181,12 @@ func withRangeExtensions(tb testing.TB, b []byte, v rangeExtensions) []byte {
 			}
 			w.ue(1) // log2_sao_offset_scale_luma
 			w.ue(1) // log2_sao_offset_scale_chroma
+			if v.multilayer {
+				w.flag(true)  // poc_reset_info_present_flag
+				w.flag(false) // pps_infer_scaling_list_flag
+				w.ue(0)       // num_ref_loc_offsets
+				w.flag(false) // colour_mapping_enabled_flag
+			}
 			u = w.nal()
 		}
 		out = append(out, 0, 0, 0, 1)

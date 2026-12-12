@@ -31,10 +31,12 @@
 //
 // Streams this package does not decode are refused from their parameter
 // sets with ErrUnsupported: a bit depth above 16, separate color planes,
-// and the coding tools of the multilayer, 3D and screen content
-// extensions. The NAL units of layers other than the base layer
-// (nuh_layer_id above 0) are passed over, so of a multilayer stream the
-// base layer is decoded.
+// and the coding tools of the screen content extensions. Of a multilayer
+// stream (MV-HEVC, SHVC, 3D-HEVC: Annexes F to I) the base layer is
+// decoded: the NAL units of the other layers (nuh_layer_id above 0) are
+// passed over, as 7.4.2.2 tells a decoder of the profiles of Annex A to,
+// and so are the multilayer and 3D extensions of the base layer's
+// parameter sets, which bear only on the decoding of the other layers.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder's output of the H.265.1
@@ -137,9 +139,8 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 	case sps.BitDepthLuma > 16 || sps.BitDepthChroma > 16 && sps.ChromaFormatIDC != 0:
 		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 16 are decoded",
 			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
-	case sps.OtherExtensions:
-		return fmt.Errorf("%w: a multilayer, 3D or screen content extension of the sequence parameter set",
-			ErrUnsupported)
+	case sps.SCCExtension:
+		return fmt.Errorf("%w: the screen content extension of the sequence parameter set", ErrUnsupported)
 	case sps.PicWidth*sps.PicHeight > maxSamples:
 		return fmt.Errorf("%w: a coded picture of %dx%d, above %d samples", ErrUnsupported,
 			sps.PicWidth, sps.PicHeight, maxSamples)
@@ -152,9 +153,8 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 // supportedPPS refuses a picture parameter set this package does not
 // decode.
 func supportedPPS(pps *video.HEVCPPS) error {
-	if pps.OtherExtensions {
-		return fmt.Errorf("%w: a multilayer, 3D or screen content extension of the picture parameter set",
-			ErrUnsupported)
+	if pps.SCCExtension {
+		return fmt.Errorf("%w: the screen content extension of the picture parameter set", ErrUnsupported)
 	}
 	return nil
 }

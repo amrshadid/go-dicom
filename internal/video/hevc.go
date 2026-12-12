@@ -96,11 +96,12 @@ type HEVCSPS struct {
 	TransformSkipRotation, TransformSkipContext, ImplicitRDPCM, ExplicitRDPCM,
 	ExtendedPrecision, IntraSmoothingDisabled, HighPrecisionOffsets,
 	PersistentRiceAdaptation, CabacBypassAlignment bool
-	// OtherExtensions is set when sps_multilayer_extension_flag,
-	// sps_3d_extension_flag or sps_scc_extension_flag is. The
+	// MultilayerExtension, Extension3D and SCCExtension are
+	// sps_multilayer_extension_flag, sps_3d_extension_flag and
+	// sps_scc_extension_flag; what they announce is not read. The
 	// sps_extension_data_flag bits that sps_extension_4bits announces are
 	// ignored, as 7.4.3.2.1 tells decoders to.
-	OtherExtensions bool
+	MultilayerExtension, Extension3D, SCCExtension bool
 
 	SubWidthC, SubHeightC int
 	CtbSize               int
@@ -328,7 +329,9 @@ func parseHEVCSPS(rbsp []byte) (*HEVCSPS, error) {
 	}
 	if b.flag() { // sps_extension_present_flag
 		s.RangeExtension = b.flag()
-		s.OtherExtensions = b.u(3) != 0
+		s.MultilayerExtension = b.flag()
+		s.Extension3D = b.flag()
+		s.SCCExtension = b.flag()
 		b.skip(4) // sps_extension_4bits
 		if s.RangeExtension {
 			s.TransformSkipRotation = b.flag()
@@ -612,9 +615,10 @@ type HEVCPPS struct {
 	CbQPOffsetList, CrQPOffsetList []int
 	Log2SAOOffsetScaleLuma         int
 	Log2SAOOffsetScaleChroma       int
-	// OtherExtensions is set when pps_multilayer_extension_flag,
-	// pps_3d_extension_flag or pps_scc_extension_flag is.
-	OtherExtensions bool
+	// MultilayerExtension, Extension3D and SCCExtension are
+	// pps_multilayer_extension_flag, pps_3d_extension_flag and
+	// pps_scc_extension_flag; what they announce is not read.
+	MultilayerExtension, Extension3D, SCCExtension bool
 }
 
 // parseHEVCPPS reads a picture parameter set from its RBSP.
@@ -675,7 +679,9 @@ func parseHEVCPPS(rbsp []byte) (*HEVCPPS, error) {
 	p.SliceHeaderExtension = b.flag()
 	if b.flag() { // pps_extension_present_flag
 		p.RangeExtension = b.flag()
-		p.OtherExtensions = b.u(3) != 0
+		p.MultilayerExtension = b.flag()
+		p.Extension3D = b.flag()
+		p.SCCExtension = b.flag()
 		b.skip(4) // pps_extension_4bits: what it announces is ignored (7.4.3.3.1)
 		if p.RangeExtension {
 			if p.TransformSkip {

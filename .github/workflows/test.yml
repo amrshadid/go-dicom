@@ -979,7 +979,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.tools/hevc-conformance
-          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_streams_test.go', 'internal/hevc/conformance_rext_streams_test.go') }}
+          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_*streams_test.go') }}
 
       - name: Fetch the H.265.1 conformance bitstreams
         run: bash scripts/tools/fetch-hevc-conformance.sh "$HOME/.tools/hevc-conformance"
@@ -1017,6 +1017,7 @@ jobs:
           grep -q "170 streams: " video.log
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
           grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
+          grep -q "77 multilayer streams: 1025 base layer frames match .*; 0 streams refused" video.log
 
   ci-passed:
     name: CI Passed
