@@ -675,6 +675,16 @@ func (c *setCursor) picture(p *renderPart) ([]byte, error) {
 	} else {
 		pic, err = pstate.Render(c.state, c.full, p.n, opts)
 	}
+	var archive *archiveFailure
+	var refused *requestError
+	switch {
+	case errors.As(err, &archive):
+		// The backend failed while the blend read a series: s.fail answers
+		// 500 and logs it.
+		return nil, archive.err
+	case errors.As(err, &refused):
+		return nil, refused
+	}
 	if errors.Is(err, errNotHeld) {
 		refused := refuse(http.StatusNotImplemented, "the blending state is not drawn by this server: %v", err)
 		refused.cause = err

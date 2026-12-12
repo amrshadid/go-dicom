@@ -93,7 +93,10 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
   thick. Each input goes through its Modality LUT and VOI LUT and no
   Presentation LUT, its VOI output range mapped to 0 to 1 (with no VOI, the
   range its stored values can hold); a grayscale input with a palette is
-  looked up in it, the entries scaled by their bits. FOREGROUND weighs the
+  looked up in it, the entries scaled by their bits. The VOI output is
+  taken at 8 bits, as `dataset.RenderFrame` draws it, before it is
+  resampled and looked up, so a palette of more than 256 entries (4096,
+  say) is indexed in 256 steps; the picture is 8-bit as well. FOREGROUND weighs the
   first input by the Relative Opacity and the second by one minus it, EQUAL
   each by one over the inputs there (N.2.6). A superimposed pixel outside
   its series is padding, so the underlying image is shown alone there: C.11.14

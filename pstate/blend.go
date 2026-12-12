@@ -93,6 +93,10 @@ func (m memorySource) Instance(_, _, uid string) (*dataset.Dataset, error) {
 // of a Blending state, an input's own for an Advanced Blending one) is
 // looked up in it, the VOI output range scaled to the table's entries and
 // the entries to 0 to 1 by their bits (N.2.4.2); one with none is R = G = B.
+// The VOI output is taken at 8 bits, as [dataset.Dataset.RenderFrame] draws
+// it, before it is resampled and looked up: 256 levels, so a palette of more
+// entries than that, 4096 say, is indexed in 256 steps. The picture made is
+// 8-bit too.
 //
 // The inputs are then blended (N.2.4.3, N.2.6): FOREGROUND weighs the first
 // input by the Relative Opacity and the second by one minus it; EQUAL weighs

@@ -2,7 +2,10 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image/png"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -119,5 +122,50 @@ func TestRenderedBlendingState(t *testing.T) {
 	response, body = get(t, holding(t, under, stateSet), path, "Accept", acceptPNGs)
 	if response.StatusCode != http.StatusNotImplemented || !strings.Contains(body, "does not hold") {
 		t.Errorf("without the superimposed series: status %d, %s", response.StatusCode, body)
+	}
+}
+
+// watching is a backend that records the instances opened and fails to
+// open those it is told to.
+type watching struct {
+	*recorder
+	opened map[string]bool
+	broken map[string]bool
+}
+
+func (w *watching) Open(ctx context.Context, uid string) (io.ReadSeekCloser, error) {
+	w.opened[uid] = true
+	if w.broken[uid] {
+		return nil, errors.New("disk error reading /srv/archive/" + uid)
+	}
+	return w.recorder.Open(ctx, uid)
+}
+
+// TestRenderedBlendingBoundsAndFailures: a superimposed series of more
+// instances than a rendered response may have parts is refused with 413
+// before any of it is opened; an archive that cannot open one of its
+// instances is 500, not a state that cannot be drawn.
+func TestRenderedBlendingBoundsAndFailures(t *testing.T) {
+	under := blendImage(t, "1.2.3.70", 0, 100, 200, 255)
+	over := blendImage(t, "1.2.3.71", 255, 52, 0, 128)
+	stateSet := blendingState(t, under, over)
+	path := "/studies/1.2.3.100/series/1.2.3.80/instances/1.2.3.80.1/rendered"
+	overUID := text(over, tagSOPInstance)
+
+	// The recorder's Locate names all three instances it holds for a
+	// series: one more than a limit of two parts.
+	backend := &watching{recorder: holding(t, under, over, stateSet), opened: map[string]bool{}, broken: map[string]bool{}}
+	response, body := getWith(t, backend, []ServerOption{WithRenderLimit(2, 0)}, path, "Accept", acceptPNGs)
+	if response.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("a series past the budget: status %d, %s", response.StatusCode, body)
+	}
+	if backend.opened[overUID] {
+		t.Error("the superimposed series was opened before it was refused")
+	}
+
+	backend = &watching{recorder: holding(t, under, over, stateSet), opened: map[string]bool{}, broken: map[string]bool{overUID: true}}
+	response, body = getWith(t, backend, nil, path, "Accept", acceptPNGs)
+	if response.StatusCode != http.StatusInternalServerError || strings.Contains(body, "/srv/archive") {
+		t.Errorf("an archive that cannot open the superimposed image: status %d, %s", response.StatusCode, body)
 	}
 }
