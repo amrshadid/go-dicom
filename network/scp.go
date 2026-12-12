@@ -42,10 +42,9 @@ type SCP struct {
 	// Nil means unlimited.
 	assocSlots chan struct{}
 
-	// refusalSlots bounds the callers over MaxAssociations being refused at
-	// once, each of which holds a goroutine until it has sent its
-	// A-ASSOCIATE-RQ or ARTIM expires. Made with assocSlots.
-	refusalSlots chan struct{}
+	// waiting holds the connections accepted and not yet past their
+	// A-ASSOCIATE-RQ (waiting.go).
+	waiting waitingRoom
 
 	// messageID numbers messages this SCP originates, which it does when a
 	// service requires it to send a request of its own — the N-EVENT-REPORT
@@ -103,7 +102,6 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
-		scp.refusalSlots = make(chan struct{}, maxOverLimitRefusals)
 	}
 	var badTitles []string
 	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
@@ -318,37 +316,17 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		}
 		delay = 0
 
-		// Bound concurrent associations when configured. Rejecting at the
-		// transport level keeps an unbounded number of peers from each
-		// consuming a goroutine and an open socket.
-		if s.assocSlots != nil {
-			select {
-			case s.assocSlots <- struct{}{}:
-			default:
-				// Not inline: the reply waits on the peer's A-ASSOCIATE-RQ, and
-				// a peer that never sends one stopped the accept loop (#206).
-				// Nor without bound: a flood of connections that send nothing
-				// would each hold a goroutine for ARTIM. Past the bound the
-				// connection is closed with no reply, which a caller over the
-				// limit can take as the refusal it is.
-				select {
-				case s.refusalSlots <- struct{}{}:
-				default:
-					logger.Debug("association limit (%d) reached and %d refusals under way, closing %s",
-						s.config.MaxAssociations, maxOverLimitRefusals, transport.RemoteAddr())
-					_ = transport.Close()
-					continue
-				}
-				logger.Warn("association limit (%d) reached, rejecting %s",
-					s.config.MaxAssociations, transport.RemoteAddr())
-				s.wg.Add(1)
-				go func() {
-					defer s.wg.Done()
-					defer func() { <-s.refusalSlots }()
-					s.rejectOverLimit(ctx, transport)
-				}()
-				continue
-			}
+		// A connection waits for its A-ASSOCIATE-RQ in a room bounded in
+		// all and per address (waiting.go), and takes an association slot
+		// only once the request has come. Past the room's bounds it is
+		// closed with no reply: a flood of connections that send nothing
+		// would otherwise each hold a goroutine and a socket for ARTIM.
+		leaveWaiting := s.waiting.enter(transport.RemoteAddr())
+		if leaveWaiting == nil {
+			logger.Debug("too many connections waiting for their association request, closing %s",
+				transport.RemoteAddr())
+			_ = transport.Close()
+			continue
 		}
 
 		// Reports the connection opening now, and closing when the
@@ -361,17 +339,12 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		go func() {
 			defer s.wg.Done()
 			defer leave()
-			if s.assocSlots != nil {
-				defer func() { <-s.assocSlots }()
-			}
-			s.handleConnection(context.WithValue(ctx, leaveKey{}, leave), transport)
+			defer leaveWaiting()
+			connCtx := context.WithValue(context.WithValue(ctx, leaveKey{}, leave), waitingKey{}, leaveWaiting)
+			s.handleConnection(connCtx, transport)
 		}()
 	}
 }
-
-// maxOverLimitRefusals is how many callers over SCPConfig.MaxAssociations
-// are refused with an A-ASSOCIATE-RJ at once; more are closed unanswered.
-const maxOverLimitRefusals = 16
 
 // listen opens a plain listener, or a TLS one when tlsCfg is set.
 func listen(addr string, tlsCfg *TLSConfig) (*Listener, error) {
@@ -402,37 +375,6 @@ func (s *SCP) Close() error {
 		return s.listener.Close()
 	}
 	return nil
-}
-
-// rejectOverLimit turns away a connection that arrived while the association
-// limit was saturated. The peer is told the reason so it can retry, rather than
-// having the socket closed without explanation.
-func (s *SCP) rejectOverLimit(ctx context.Context, transport *Transport) {
-	defer transport.Close()
-	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
-	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
-	transport.setCloseWait(s.config.Network.ARTIMTimeout)
-
-	// Only an A-ASSOCIATE-RQ can be answered with an A-ASSOCIATE-RJ; anything
-	// else is answered as Sta2 answers it, as handleConnection does.
-	assoc := NewAssociation(transport)
-	assoc.logger = s.ownLog
-	pdu, err := transport.ReadPDU(ctx)
-	if err != nil {
-		s.abortBeforeAssociation(ctx, assoc, nil, err)
-		return
-	}
-	if _, ok := pdu.(*AssociateRQ); !ok {
-		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
-		return
-	}
-
-	// Rejected-transient, so the caller tries again later, from the DICOM UL
-	// service-provider (presentation related function) with reason 2,
-	// local-limit-exceeded (PS3.8 Table 9-21). A reason means something only
-	// with its source: sent as service-user, reason 2 told the caller its
-	// application context name was not supported (#318).
-	s.rejectAndAwaitClose(ctx, assoc, transport, RJResultRejectedTransient, RJSourceServiceProviderPresentation, 2)
 }
 
 // rejectAndAwaitClose sends an A-ASSOCIATE-RJ and leaves the connection for the caller to
@@ -534,6 +476,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// MaxPDULengthLimit before being refused as the wrong PDU.
 	transport.SetReceiveLimit(s.config.Network.MaxPDUSize)
 	pdu, err := transport.ReadPDU(ctx)
+	doneWaiting(ctx)
 	if err != nil {
 		// A PDU that is there and is not valid is answered, not dropped.
 		if s.abortBeforeAssociation(ctx, assoc, nil, err) {
@@ -595,6 +538,25 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		r := RejectBusy()
 		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
 		return
+	}
+
+	// The association's slot, taken now that it has been asked for. Over
+	// the limit it is rejected-transient, so the caller tries again later,
+	// from the DICOM UL service-provider (presentation related function)
+	// with reason 2, local-limit-exceeded (PS3.8 Table 9-21). A reason means
+	// something only with its source: sent as service-user, reason 2 told
+	// the caller its application context name was not supported (#318).
+	if s.assocSlots != nil {
+		select {
+		case s.assocSlots <- struct{}{}:
+			defer func() { <-s.assocSlots }()
+		default:
+			s.refusing(transport, LogLevelWarn, "association limit (%d) reached, rejecting %q from %s",
+				s.config.MaxAssociations, rq.CallingAE, transport.RemoteAddr())
+			s.rejectAndAwaitClose(ctx, assoc, transport, RJResultRejectedTransient, RJSourceServiceProviderPresentation,
+				RJReasonLocalLimitExceeded)
+			return
+		}
 	}
 
 	// Who may associate is decided before anything is negotiated, so a caller

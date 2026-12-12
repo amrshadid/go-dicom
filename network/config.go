@@ -305,8 +305,11 @@ type SCPConfig struct {
 	// Zero is DefaultMaxAssociations; less than zero (Unlimited) is no limit.
 	// A caller over the limit is refused rejected-transient, by the
 	// service-provider (presentation related function), local-limit-exceeded
-	// (PS3.8 Table 9-21), so it knows to try again later. At most 16 such
-	// refusals run at once; a caller past them is closed unanswered.
+	// (PS3.8 Table 9-21), so it knows to try again later. A connection
+	// counts against the limit once its A-ASSOCIATE-RQ has arrived, so
+	// connections that send nothing cannot fill it; until then it waits with
+	// at most 256 others, 64 from one address, and past that is closed
+	// unanswered.
 	MaxAssociations int
 
 	// MaxOperationsPerformed is how many operations of one association the

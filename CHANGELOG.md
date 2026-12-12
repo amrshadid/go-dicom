@@ -1141,6 +1141,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **Connections that send nothing no longer fill an SCP.** A connection
+  took one of `MaxAssociations` slots when it was accepted, so as many idle
+  sockets, renewed every ARTIM, kept every caller out with
+  local-limit-exceeded. A connection now counts once its A-ASSOCIATE-RQ has
+  arrived; until then it waits with at most 256 others, 64 from one address,
+  and past that is closed unanswered.
 - **A DICOMweb search says how many results remain.** A search cut by its
   `limit` left the rest unmentioned; one cut by the server's maximum sent a
   Warning in other words. Both now send `Warning: 299 ... "There are N
