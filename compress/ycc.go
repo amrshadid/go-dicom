@@ -23,6 +23,12 @@ package compress
 // the products and rounds after, so it differed from libjpeg by up to two
 // levels on frames that are not subsampled, three with the chroma filter.
 // This is written from that description, not from libjpeg's source.
+//
+// It is libjpeg's arithmetic, not the T.871 equations: its purpose is that
+// a decoded frame equals the reference decoders' bit for bit. It differs
+// from the floating point form, internal/pixelcodec.YBRFullToRGB, which the
+// renderer uses, by one level on about one YCbCr triple in a thousand. That
+// difference is intended; do not "fix" this toward the floating point form.
 const (
 	yccShift = 16
 	yccHalf  = 1 << (yccShift - 1)

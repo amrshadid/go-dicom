@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/internal/icc"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/internal/render"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -1337,11 +1338,7 @@ func (r *renderer) color() (painter, error) {
 		s := i * 3
 		a, b, c := r.channel(s), r.channel(s+1), r.channel(s+2)
 		if ybr {
-			// PS3.3 C.7.6.3.1.2: full range Y, with Cb and Cr about 128.
-			y, cb, cr := a, b-128, c-128
-			a = y + 1.402*cr
-			b = y - 0.344136*cb - 0.714136*cr
-			c = y + 1.772*cb
+			a, b, c = pixelcodec.YBRFullToRGB(a, b, c)
 		}
 		out[0], out[1], out[2], out[3] = render.Clamp8(a), render.Clamp8(b), render.Clamp8(c), 255
 	}}, nil
