@@ -1141,6 +1141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **Presentation-context IDs are checked.** A context proposed under an
+  even ID is refused no-reason (PS3.8 9.3.2.2), and a request proposing two
+  contexts under one ID is aborted, invalid-PDU-parameter. Both were
+  accepted, and the second of two contexts with one ID took the first's
+  place.
 - **Connections that send nothing no longer fill an SCP.** A connection
   took one of `MaxAssociations` slots when it was accepted, so as many idle
   sockets, renewed every ARTIM, kept every caller out with
