@@ -64,8 +64,37 @@ func TestYUVMatrixFollowsH273(t *testing.T) {
 // stream by its sequence display extension's matrix, as FFmpeg converts them:
 // BT.709 differed from FFmpeg by up to 42 levels when every stream was
 // taken as BT.601, and full range by 19.
+//
+// The picture's chroma is constant over each 16 by 16 block, a macroblock,
+// and only the inside of each block is compared, so the comparison is of the
+// matrix and range alone: how FFmpeg upsamples chroma at an edge, which
+// changed between its releases (a color edge of testsrc2 came out 255
+// levels apart under FFmpeg 9.1), and what the deblocking filter does at the
+// block's border do not reach the pixels compared.
 func TestVideoColorFollowsTheStream(t *testing.T) {
 	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	const width, height = 64, 48
+	// Saturated and plain chroma, one pair a block.
+	chroma := [][2]byte{{90, 240}, {240, 110}, {54, 34}, {128, 128}, {200, 60}, {60, 200},
+		{160, 180}, {110, 70}, {220, 220}, {40, 120}, {128, 200}, {180, 128}}
+	yuv := make([]byte, width*height*3/2)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			yuv[y*width+x] = byte(32 + (x*3+y*2)%190)
+		}
+	}
+	cw, ch := width/2, height/2
+	for y := 0; y < ch; y++ {
+		for x := 0; x < cw; x++ {
+			c := chroma[(y/8)*(width/16)+x/8]
+			yuv[width*height+y*cw+x] = c[0]
+			yuv[width*height+cw*ch+y*cw+x] = c[1]
+		}
+	}
+	inside := func(i int) bool {
+		x, y := (i/3)%width, (i/3)/width
+		return x%16 >= 4 && x%16 < 12 && y%16 >= 4 && y%16 < 12
+	}
 	for _, codec := range []struct{ name, syntax, encoder, params, format string }{
 		{"h264", "1.2.840.10008.1.2.4.102", "libx264", "-x264-params", "h264"},
 		{"hevc", "1.2.840.10008.1.2.4.107", "libx265", "-x265-params", "hevc"},
@@ -79,8 +108,14 @@ func TestVideoColorFollowsTheStream(t *testing.T) {
 			}
 			t.Run(codec.name+"/"+color.name, func(t *testing.T) {
 				dir := t.TempDir()
-				stream, rgb := filepath.Join(dir, "s."+codec.format), filepath.Join(dir, "s.rgb")
-				args := []string{"-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+				raw, stream, rgb := filepath.Join(dir, "s.yuv"), filepath.Join(dir, "s."+codec.format), filepath.Join(dir, "s.rgb")
+				if err := os.WriteFile(raw, yuv, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// The input is tagged as the output is, so FFmpeg writes its
+				// samples as they are and converts nothing on the way in.
+				args := []string{"-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "64x48",
+					"-colorspace", color.space, "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", color.rng, "-i", raw,
 					"-frames:v", "1", "-pix_fmt", "yuv420p", "-colorspace", color.space, "-color_primaries", "bt709",
 					"-color_trc", "bt709", "-color_range", color.rng, "-c:v", codec.encoder}
 				if codec.encoder == "libx265" {
@@ -91,7 +126,7 @@ func TestVideoColorFollowsTheStream(t *testing.T) {
 					t.Skipf("ffmpeg does not make it: %v: %s", err, out)
 				}
 				if out, err := exec.Command(ffmpeg, "-v", "error", "-y", "-i", stream,
-					"-sws_flags", "accurate_rnd+full_chroma_int+neighbor", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb).CombinedOutput(); err != nil {
+					"-sws_flags", "accurate_rnd+full_chroma_int", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb).CombinedOutput(); err != nil {
 					t.Fatalf("ffmpeg: %v: %s", err, out)
 				}
 				want, err := os.ReadFile(rgb)
@@ -110,12 +145,18 @@ func TestVideoColorFollowsTheStream(t *testing.T) {
 					if f.Err != nil || len(f.Samples) != len(want) {
 						t.Fatalf("frame: %v, %d samples, FFmpeg %d", f.Err, len(f.Samples), len(want))
 					}
-					worst := 0
+					worst, at := 0, 0
 					for i := range want {
-						worst = max(worst, max(int(f.Samples[i])-int(want[i]), int(want[i])-int(f.Samples[i])))
+						if !inside(i) {
+							continue
+						}
+						if d := max(int(f.Samples[i])-int(want[i]), int(want[i])-int(f.Samples[i])); d > worst {
+							worst, at = d, i
+						}
 					}
 					if worst > 3 {
-						t.Errorf("a sample is %d from FFmpeg's", worst)
+						t.Errorf("a sample is %d from FFmpeg's (pixel %d,%d: %d, FFmpeg %d)",
+							worst, (at/3)%width, (at/3)/width, f.Samples[at], want[at])
 					}
 					return nil
 				})
