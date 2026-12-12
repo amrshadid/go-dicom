@@ -3,7 +3,6 @@ package dicomweb
 import (
 	"time"
 
-	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -134,9 +133,9 @@ func (c *coercions) record(ds *dataset.Dataset, now time.Time) error {
 		for _, elem := range []*dataelem.DataElement{
 			dataelem.NewDataElement(tagSourceOfPreviousValues, dataelem.LO, []byte{}),
 			dataelem.NewDataElement(tagAttributeModificationTime, dataelem.DT,
-				compress.PadToEven([]byte(now.UTC().Format("20060102150405.000000-0700")))),
-			dataelem.NewDataElement(tagModifyingSystem, dataelem.LO, compress.PadToEven([]byte(uid.ImplementationVersionName))),
-			dataelem.NewDataElement(tagReasonForModification, dataelem.CS, compress.PadToEven([]byte(reason))),
+				dataelem.PadToEven(dataelem.DT, []byte(now.UTC().Format("20060102150405.000000-0700")))),
+			dataelem.NewDataElement(tagModifyingSystem, dataelem.LO, dataelem.PadToEven(dataelem.LO, []byte(uid.ImplementationVersionName))),
+			dataelem.NewDataElement(tagReasonForModification, dataelem.CS, dataelem.PadToEven(dataelem.CS, []byte(reason))),
 			// "Only a single Item shall be included in this Sequence."
 			dataelem.NewDataElement(tagModifiedAttributesSequence, dataelem.SQ, sequence.NewFromItems(c.given[reason])),
 		} {

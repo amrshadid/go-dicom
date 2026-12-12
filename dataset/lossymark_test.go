@@ -1,6 +1,7 @@
 package dataset_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -47,6 +48,13 @@ func TestMarkLossyCompression(t *testing.T) {
 			}
 			if got := textValue(t, ds, tagLossyMethod); got != c.wantMeth {
 				t.Errorf("(0028,2114) %q, want %q", got, c.wantMeth)
+			}
+			// The value as written: a CS is padded with a space, not a NUL
+			// (PS3.5 6.2); ISO_10918_1 is odd in length.
+			if e, ok := ds.Get(tagLossyMethod); ok {
+				if raw, _ := e.GetValue().([]byte); bytes.IndexByte(raw, 0) >= 0 {
+					t.Errorf("(0028,2114) %q is padded with a NUL", raw)
+				}
 			}
 		})
 	}

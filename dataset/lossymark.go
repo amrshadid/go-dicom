@@ -49,7 +49,7 @@ func (ds *Dataset) MarkLossyCompression(syntax, stream string) bool {
 	replaceElement(ds, tagLossyImageCompression, dataelem.CS, []byte("01"))
 	if method, err := ds.GetTextValue(tagLossyImageCompressionMethod); err != nil ||
 		strings.Trim(method, " \x00") == "" {
-		replaceElement(ds, tagLossyImageCompressionMethod, dataelem.CS, compress.PadToEven([]byte(f.LossyMethod)))
+		replaceElement(ds, tagLossyImageCompressionMethod, dataelem.CS, dataelem.PadToEven(dataelem.CS, []byte(f.LossyMethod)))
 	}
 	return true
 }

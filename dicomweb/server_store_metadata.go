@@ -282,7 +282,7 @@ func assembleInstance(r *http.Request, ds *dataset.Dataset, bulk map[string][]bu
 			}
 			value = append(value, part.data...)
 		}
-		if err := ref.set(ds, compress.PadToEven(value)); err != nil {
+		if err := ref.set(ds, dataelem.PadToEven(dataelem.VR(ref.vr), value)); err != nil {
 			return fmt.Errorf("%s: %w", ref, err)
 		}
 	}
@@ -528,7 +528,7 @@ func describeMissing(ds *dataset.Dataset, d compress.FrameDescription) error {
 		}
 	}
 	if !present(ds, tagPhotometric) {
-		_ = ds.Add(dataelem.NewDataElement(tagPhotometric, dataelem.CS, compress.PadToEven([]byte(d.Photometric))))
+		_ = ds.Add(dataelem.NewDataElement(tagPhotometric, dataelem.CS, dataelem.PadToEven(dataelem.CS, []byte(d.Photometric))))
 	}
 	return nil
 }
@@ -549,7 +549,7 @@ func describedImage(ds *dataset.Dataset, frames int) error {
 	}
 	if !present(ds, tagNumberOfFrames) {
 		if frames > 1 {
-			_ = ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, compress.PadToEven([]byte(strconv.Itoa(frames)))))
+			_ = ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, dataelem.PadToEven(dataelem.IS, []byte(strconv.Itoa(frames)))))
 		}
 		return nil
 	}
@@ -616,7 +616,7 @@ func transformPictures(ds *dataset.Dataset, parts []bulkPart, changed *coercions
 	before := snapshot(ds, slices.Concat(description, removed, []tag.Tag{tagNumberOfFrames})...)
 	n := len(samples.Frames)
 	if present(ds, tagNumberOfFrames) || n > 1 {
-		_ = ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, compress.PadToEven([]byte(strconv.Itoa(n)))))
+		_ = ds.Add(dataelem.NewDataElement(tagNumberOfFrames, dataelem.IS, dataelem.PadToEven(dataelem.IS, []byte(strconv.Itoa(n)))))
 	}
 	ds.RemoveElements(slices.Concat(description, removed)...)
 	if err := describeMissing(ds, compress.FrameDescription{
