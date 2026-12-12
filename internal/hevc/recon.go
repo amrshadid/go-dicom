@@ -132,7 +132,7 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 				out[y*stride+x] = uint16(dc)
 			}
 		}
-		if c == 0 && n < 32 {
+		if c == 0 && n < 32 && !s.noBoundaryFilter() {
 			out[0] = uint16((left(0) + 2*dc + top(0) + 2) >> 2)
 			for x := 1; x < n; x++ {
 				out[x] = uint16((top(x) + 3*dc + 2) >> 2)
@@ -180,7 +180,7 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 		}
 		// implicit_rdpcm_enabled_flag turns the edge filters off in a
 		// transquant-bypass coding unit (disableIntraBoundaryFilter).
-		edgeFilters := !s.bypass || !p.sps.ImplicitRDPCM
+		edgeFilters := (!s.bypass || !p.sps.ImplicitRDPCM) && !s.noBoundaryFilter()
 		if c == 0 && n < 32 && edgeFilters {
 			switch mode {
 			case 26:
@@ -194,6 +194,12 @@ func (s *sliceDec) predict(xT, yT, log2, c, mode int) {
 			}
 		}
 	}
+}
+
+// noBoundaryFilter is intra_boundary_filtering_disabled_flag: the DC
+// and angular predictions keep their edges unfiltered.
+func (s *sliceDec) noBoundaryFilter() bool {
+	return s.p.spsSCC != nil && s.p.spsSCC.IntraBoundaryFilteringDisabled
 }
 
 func abs(v int) int {
@@ -255,19 +261,7 @@ func (s *sliceDec) residual(xT, yT, log2, c, predMode int) error {
 		return err
 	}
 	p, sps, pps := s.p, s.p.sps, s.p.pps
-	qp := s.cuQP + s.qpBdY
-	if c > 0 {
-		off := pps.CbQPOffset + s.h.CbQPOffset + s.cuOffCb
-		if c == 2 {
-			off = pps.CrQPOffset + s.h.CrQPOffset + s.cuOffCr
-		}
-		qpi := min(max(s.cuQP+off, -s.qpBdC), 57)
-		if p.cat == 1 {
-			qp = chromaQP(qpi) + s.qpBdC
-		} else {
-			qp = min(qpi, 51) + s.qpBdC
-		}
-	}
+	qp := s.qpOf(c)
 	n := 1 << log2
 	co := s.coeff[:n*n]
 	bd := p.depth(c)
@@ -337,6 +331,83 @@ func (s *sliceDec) residual(xT, yT, log2, c, predMode int) error {
 	return nil
 }
 
+// qpOf is Qp′Y, Qp′Cb or Qp′Cr of the current coding unit (8.6.1). With
+// tu_residual_act_flag it is that of the color transform's offsets, as
+// the reference decoder of the screen content extensions derives it
+// (QpParam of TComTrQuant.cpp): for luma Clip3(0, 51 + QpBdOffsetY, QpY +
+// QpBdOffsetY + PpsActQpOffsetY + slice_act_y_qp_offset), for chroma the
+// ACT offsets in place of pps_cb_qp_offset and slice_cb_qp_offset.
+func (s *sliceDec) qpOf(c int) int {
+	p, pps, h := s.p, s.p.pps, s.h
+	var off int
+	switch {
+	case s.act && c == 0:
+		return min(max(s.cuQP+s.qpBdY+p.ppsSCC.ACTQPOffset[0]+h.ACTQPOffset[0], 0), 51+s.qpBdY)
+	case c == 0:
+		return s.cuQP + s.qpBdY
+	case s.act:
+		off = p.ppsSCC.ACTQPOffset[c] + h.ACTQPOffset[c]
+	case c == 1:
+		off = pps.CbQPOffset + h.CbQPOffset
+	default:
+		off = pps.CrQPOffset + h.CrQPOffset
+	}
+	if c == 1 {
+		off += s.cuOffCb
+	} else {
+		off += s.cuOffCr
+	}
+	qpi := min(max(s.cuQP+off, -s.qpBdC), 57)
+	if p.cat == 1 {
+		return chromaQP(qpi) + s.qpBdC
+	}
+	return min(qpi, 51) + s.qpBdC
+}
+
+// inverseACT is the residual modification process for blocks using the
+// inverse adaptive color transform (8.6.8 of the screen content
+// extensions, TComYuv::convert of its reference decoder): the YCgCo
+// residuals of the transform unit at (x0, y0) of a 4:4:4 picture become
+// those of the three components, which are added to the predictions.
+// Transquant bypass uses the lossless transform, YCgCo-R.
+func (s *sliceDec) inverseACT(x0, y0, log2 int) {
+	p := s.p
+	n := 1 << log2
+	r := s.actRes
+	clipTo := func(v int64, rng uint) int64 { return int64(clipCoeff(v, rng)) }
+	rngY, rngC := p.coeffRange(0), p.coeffRange(1)
+	shY, shC := 0, 0
+	if !s.bypass {
+		bd := max(p.bdY, p.bdC)
+		shY, shC = bd-p.bdY, bd-p.bdC
+	}
+	round := func(v int64, sh int) int32 {
+		if sh == 0 {
+			return int32(v)
+		}
+		return int32((v + 1<<(sh-1)) >> sh)
+	}
+	for i := range n * n {
+		y := clipTo(int64(r[0][i]), rngY)
+		cg := clipTo(int64(r[1][i]), rngC)
+		co := clipTo(int64(r[2][i]), rngC)
+		if !s.bypass {
+			y <<= shY
+			cg <<= shC + 1
+			co <<= shC + 1
+		}
+		t := y - cg>>1
+		g := clipTo(cg+t, rngY)
+		b := clipTo(t-co>>1, rngC)
+		rr := clipTo(co+b, rngC)
+		r[0][i], r[1][i], r[2][i] = round(g, shY), round(b, shC), round(rr, shC)
+	}
+	s.act = false
+	for c := range 3 {
+		s.addResidual(x0, y0, n, c, r[c][:n*n])
+	}
+}
+
 // crossComponent adds to the residual co of a chroma block the part
 // ResScaleVal gives it of the luma residual (7-60, 8.6.6).
 func (s *sliceDec) crossComponent(co []int32) {
@@ -351,6 +422,12 @@ func (s *sliceDec) crossComponent(co []int32) {
 // (xT, yT).
 func (s *sliceDec) addResidual(xT, yT, n, c int, co []int32) {
 	p := s.p
+	if s.act {
+		// Held for the inverse color transform; the blocks of a 4:4:4
+		// transform unit all have its position and size.
+		copy(s.actRes[c][:n*n], co)
+		return
+	}
 	plane, stride := p.plane(c)
 	maxV := int32(1)<<p.depth(c) - 1
 	for y := range n {
@@ -748,7 +825,7 @@ func (s *sliceDec) residualCoding(log2, c, predMode int) (codedBlock, error) {
 			}
 			level := base
 			if base == threshold {
-				rem, err := s.remaining(rice, rng)
+				rem, err := s.remaining(rice, sps.ExtendedPrecision, rng)
 				if err != nil {
 					return tc, err
 				}
@@ -790,14 +867,14 @@ func (s *sliceDec) residualCoding(log2, c, predMode int) (codedBlock, error) {
 }
 
 // remaining decodes coeff_abs_level_remaining with Rice parameter rice
-// (9.3.3.11). With extended_precision_processing_flag the prefix is at
-// most 32 - rng bins, rng the coefficient range, and the longest prefix
-// is followed by rng bins.
-func (s *sliceDec) remaining(rice int, rng uint) (int, error) {
+// (9.3.3.11), as palette_num_indices is too. When limited
+// (extended_precision_processing_flag) the prefix is at most 32 - rng
+// bins, rng the coefficient range, and the longest prefix is followed by
+// rng bins.
+func (s *sliceDec) remaining(rice int, limited bool, rng uint) (int, error) {
 	if rice > 24 {
 		return 0, fmt.Errorf("%w: a Rice parameter of %d", errSyntax, rice)
 	}
-	limited := s.p.sps.ExtendedPrecision
 	longest := 32 - int(rng)
 	prefix := 0
 	for (!limited || prefix < longest) && s.c.Bypass() == 1 {

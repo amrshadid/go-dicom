@@ -2,6 +2,7 @@ package video
 
 import (
 	"bytes"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -133,8 +134,19 @@ func FuzzAVCHeaders(f *testing.F) {
 // picture parameter set and a slice segment header, the slice against the
 // sets when they parse: so the fuzzer reaches the header of a P or B slice,
 // its reference picture lists and pred_weight_table(), which need both.
-// Each input is also parsed as every header on its own.
+// Each input is also parsed as every header on its own. The seeds include
+// the slices of hevc-444.265 against its parameter sets with the screen
+// content extensions added (internal/hevc's withRangeExtensions writes
+// them): the current picture as a reference, whole sample vectors, palette
+// predictors and the adaptive color transform.
 func FuzzHEVCHeaders(f *testing.F) {
+	sccSPS, _ := hex.DecodeString("4201010408000003009c0800000300001e900410626cb2b2dc995e02d010000003001000000301919000624b40016a30a2c612eee000")
+	sccPPS, _ := hex.DecodeString("4401c077183108b2084b56cd8005a8c28b184bbc00")
+	for _, n := range nalsOf(readTestdata(f, "hevc-444.265")) {
+		if len(n) > 2 && int(n[0]>>1&0x3F) < 32 {
+			f.Add([]byte(nil), sccSPS, sccPPS, n)
+		}
+	}
 	for _, name := range []string{"hevc.265", "hevc-inter.265", "hevc-444.265", "hevc-layers.265"} {
 		var vps, sps, pps []byte
 		for _, n := range nalsOf(readTestdata(f, name)) {

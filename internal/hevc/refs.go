@@ -113,10 +113,17 @@ type sliceRefs struct {
 }
 
 // lists builds the reference picture lists of slice h of the picture
-// whose PicOrderCntVal is poc (8.3.4). It returns nil when an entry of the
-// lists is not there or not decoded.
-func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
-	total := len(r.stBefore) + len(r.stAfter) + len(r.ltCurr) + len(r.il0) + len(r.il1)
+// whose PicOrderCntVal is poc (8.3.4), cur. It returns nil when an entry of
+// the lists is not there or not decoded. With pps_curr_pic_ref_enabled_flag
+// the current picture follows the others, as a long-term picture, and is
+// the last entry of an unmodified list 0 that would not reach it
+// otherwise.
+func (r *rps) lists(h *video.HEVCSlice, poc int64, cur *frameBuf) *sliceRefs {
+	var self []*frameBuf
+	if h.CurrPicRef {
+		self = []*frameBuf{cur}
+	}
+	total := len(r.stBefore) + len(r.stAfter) + len(r.ltCurr) + len(r.il0) + len(r.il1) + len(self)
 	if total == 0 {
 		return nil
 	}
@@ -131,9 +138,9 @@ func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
 		// RefPicListTemp0 and RefPicListTemp1 (8-8, 8-10, F.8.3.4): the
 		// inter-layer reference pictures go after the short-term pictures
 		// before the current one, and after the long-term ones.
-		sets := [5][]*frameBuf{r.stBefore, r.il0, r.stAfter, r.ltCurr, r.il1}
+		sets := [6][]*frameBuf{r.stBefore, r.il0, r.stAfter, r.ltCurr, r.il1, self}
 		if x == 1 {
-			sets = [5][]*frameBuf{r.stAfter, r.il1, r.stBefore, r.ltCurr, r.il0}
+			sets = [6][]*frameBuf{r.stAfter, r.il1, r.stBefore, r.ltCurr, r.il0, self}
 		}
 		k := 0
 		for k < max(n, total) {
@@ -148,8 +155,11 @@ func (r *rps) lists(h *video.HEVCSlice, poc int64) *sliceRefs {
 		}
 		for i := range n {
 			e := i
-			if h.ListEntry[x] != nil {
+			switch {
+			case h.ListEntry[x] != nil:
 				e = h.ListEntry[x][i]
+			case x == 0 && h.CurrPicRef && total > n && i == n-1:
+				e = total - 1
 			}
 			if e >= min(k, len(temp)) {
 				return nil
@@ -268,6 +278,10 @@ func dpbSamples(sps *video.HEVCSPS, maxSamples int) int {
 	ps = min(ps, maxSamples)
 	if sps.ChromaFormatIDC != 0 {
 		ps += 2 * ps / (sps.SubWidthC * sps.SubHeightC)
+	}
+	if sps.SCC != nil && sps.SCC.CurrPicRef {
+		// sps_curr_pic_ref_enabled_flag makes maxDpbPicBuf 7 (A.4.2).
+		return 8 * ps
 	}
 	return 7 * ps
 }

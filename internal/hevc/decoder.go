@@ -1,8 +1,9 @@
 // Package hevc decodes ITU-T H.265 (ISO/IEC 23008-2) video: intra
 // pictures and the pictures predicted from others, with P and B slices,
-// of version 1 (the Main, Main 10 and Main Still Picture profiles) and of
+// of version 1 (the Main, Main 10 and Main Still Picture profiles), of
 // the range extensions (the format range extensions and high throughput
-// profiles of Annex A).
+// profiles of Annex A) and of the screen content coding extensions (the
+// screen-extended profiles of Annex A).
 //
 // DICOM asks for less. PS3.5 8.2.10 (HEVC/H.265 Main Profile / Level 5.1)
 // and 8.2.11 (HEVC/H.265 Main 10 Profile / Level 5.1) carry 4:2:0 video
@@ -15,7 +16,12 @@
 // DPCM, extended precision, intra smoothing disabled, high precision
 // offsets, persistent Rice adaptation, CABAC bypass alignment,
 // cross-component prediction, chroma QP offset lists and the SAO offset
-// scale).
+// scale), and those of sps_scc_extension() and pps_scc_extension():
+// palette mode with its predictor, intra block copy (the current picture
+// as a reference, 8.5.3 with its whole-sample vectors and the 8x8
+// bi-prediction restriction), adaptive motion vector resolution
+// (use_integer_mv_flag), the adaptive color transform with its QP offsets,
+// and intra boundary filtering disabled.
 //
 // It decodes CABAC slice segments, dependent slice segments, tiles and
 // wavefront parallel processing (entry points), every intra coding unit
@@ -30,8 +36,8 @@
 // its place in output order.
 //
 // Streams this package does not decode are refused from their parameter
-// sets with ErrUnsupported: a bit depth above 16, separate color planes,
-// and the coding tools of the screen content extensions. Of a multilayer
+// sets with ErrUnsupported: a bit depth above 16 and separate color
+// planes. Of a multilayer
 // stream (MV-HEVC, SHVC, 3D-HEVC: Annexes F to I) Decode gives the base
 // layer: the NAL units of the other layers (nuh_layer_id above 0) are
 // passed over, as 7.4.2.2 tells a decoder of the profiles of Annex A to,
@@ -53,8 +59,9 @@
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder's output of the H.265.1
-// conformance streams the tests compare: all those of version 1 and of the
-// range extensions, and every layer of the MV-HEVC and SHVC streams that
+// conformance streams the tests compare: all those of version 1, of the
+// range extensions and of the screen content coding extensions, and every
+// layer of the MV-HEVC and SHVC streams that
 // is not refused.
 package hevc
 
@@ -173,8 +180,9 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 	case sps.BitDepthLuma > 16 || sps.BitDepthChroma > 16 && sps.ChromaFormatIDC != 0:
 		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 16 are decoded",
 			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
-	case sps.SCCExtension && sps.LayerID == 0:
-		return fmt.Errorf("%w: the screen content extension of the sequence parameter set", ErrUnsupported)
+	case sps.SCCExtension && sps.LayerID == 0 && sps.SCC == nil:
+		return fmt.Errorf("%w: a screen content extension of the sequence parameter set after a 3D one, or one that does not read",
+			ErrUnsupported)
 	case sps.PicWidth*sps.PicHeight > maxSamples:
 		return fmt.Errorf("%w: a coded picture of %dx%d, above %d samples", ErrUnsupported,
 			sps.PicWidth, sps.PicHeight, maxSamples)
@@ -192,8 +200,9 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 // sps_extension_5bits and pps_extension_5bits, which it ignores with the
 // data after them, as the conformance stream PSEXT_A_VIDYO_2 sets them.
 func supportedPPS(pps *video.HEVCPPS, layer int) error {
-	if pps.SCCExtension && layer == 0 {
-		return fmt.Errorf("%w: the screen content extension of the picture parameter set", ErrUnsupported)
+	if pps.SCCExtension && layer == 0 && pps.SCC == nil {
+		return fmt.Errorf("%w: a screen content extension of the picture parameter set after a 3D one, or one that does not read",
+			ErrUnsupported)
 	}
 	return nil
 }
@@ -351,6 +360,9 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 	}
 	if err := supportedPPS(h.PPS, d.layer); err != nil {
 		return err
+	}
+	if d.layer == 0 && h.PPS.SCC != nil && h.PPS.SCC.ACT && h.SPS.ChromaFormatIDC != 3 {
+		return fmt.Errorf("hevc: the adaptive color transform in a picture that is not 4:4:4")
 	}
 	fi := sp.Frame
 	if fi >= 0 && d.frames[fi] != nil {
@@ -514,7 +526,7 @@ func (d *decoder) decodeSlice(h *video.HEVCSlice, rbsp []byte) error {
 	if !h.Intra() {
 		if h.Dependent && len(p.refs) > 0 {
 			refs = p.refs[len(p.refs)-1]
-		} else if refs = d.rps.lists(h, p.frame.pic.POC); refs == nil {
+		} else if refs = d.rps.lists(h, p.frame.pic.POC, p.frame); refs == nil {
 			// A reference picture the slice uses is not there, or not
 			// decoded: neither is this picture.
 			p.frame.broken = true

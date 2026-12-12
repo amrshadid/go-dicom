@@ -93,6 +93,15 @@ type HEVCSlice struct {
 	CollocatedRefIdx int
 	Weights          *HEVCPredWeights
 	MaxNumMergeCand  int
+	// CurrPicRef is pps_curr_pic_ref_enabled_flag of a picture of layer
+	// 0: the current picture is the last picture of the reference picture
+	// set it may refer to (it counts in NumPicTotalCurr). UseIntegerMV is
+	// use_integer_mv_flag, as motion_vector_resolution_control_idc infers
+	// it when it is not coded, and ACTQPOffset are slice_act_y_qp_offset,
+	// slice_act_cb_qp_offset and slice_act_cr_qp_offset (7.4.7.1).
+	CurrPicRef   bool
+	UseIntegerMV bool
+	ACTQPOffset  [3]int
 	// EntryPoints are entry_point_offset_minus1 + 1, in bytes of the
 	// slice segment data as coded (with emulation prevention).
 	EntryPoints []int
@@ -221,11 +230,35 @@ func parseHEVCSliceStart(b *bits, nalType, temporalID, layer int, vps *HEVCVPS, 
 		if vl != nil {
 			s.parseInterLayer(b, vps, vl)
 		}
+		if pps.SCC != nil && pps.SCC.CurrPicRef && layer == 0 {
+			// 7-55: the current picture is one of the pictures it may
+			// refer to.
+			s.CurrPicRef = true
+			s.NumPicTotalCurr++
+		}
 	}
 	if b.err != nil {
 		return nil, fmt.Errorf("H.265 slice segment header: %w", b.err)
 	}
 	return s, nil
+}
+
+// isCurrent tells whether entry i of reference picture list l of a P or B
+// slice is the current picture (8.3.4): the last of the pictures the lists
+// are built from, or the last entry of list 0 when it is not modified and
+// would not reach the current picture otherwise.
+func (s *HEVCSlice) isCurrent(l, i int) bool {
+	if !s.CurrPicRef {
+		return false
+	}
+	n := s.NumPicTotalCurr
+	if s.ListEntry[l] != nil {
+		return s.ListEntry[l][i] == n-1
+	}
+	if l == 0 && n > s.NumRefIdx[0] && i == s.NumRefIdx[0]-1 {
+		return true
+	}
+	return i%n == n-1
 }
 
 // parseRPS reads the reference picture set of a slice segment header that
@@ -412,6 +445,14 @@ func (s *HEVCSlice) parseInter(b *bits) error {
 		s.parseWeights(b, lists, sps)
 	}
 	s.MaxNumMergeCand = 5 - int(b.ueMax(4, "five_minus_max_num_merge_cand"))
+	if s.Layer == 0 && sps.SCC != nil {
+		switch sps.SCC.MotionVectorResolution {
+		case 1:
+			s.UseIntegerMV = true
+		case 2:
+			s.UseIntegerMV = b.flag()
+		}
+	}
 	return b.err
 }
 
@@ -439,12 +480,13 @@ func (s *HEVCSlice) parseWeights(b *bits, lists int, sps *HEVCSPS) {
 	for l := range lists {
 		n := s.NumRefIdx[l]
 		var lumaFlag, chromaFlag [16]bool
+		// The flags of the current picture are not coded (7.3.6.3).
 		for i := range n {
-			lumaFlag[i] = b.flag()
+			lumaFlag[i] = !s.isCurrent(l, i) && b.flag()
 		}
 		if chroma {
 			for i := range n {
-				chromaFlag[i] = b.flag()
+				chromaFlag[i] = !s.isCurrent(l, i) && b.flag()
 			}
 		}
 		for i := range n {
@@ -529,6 +571,15 @@ func (s *HEVCSlice) parseRest(b *bits) error {
 		if pps.SliceChromaQPOffsetsPresent {
 			s.CbQPOffset = int(b.se())
 			s.CrQPOffset = int(b.se())
+		}
+		if s.Layer == 0 && pps.SCC != nil && pps.SCC.SliceACTQPOffsets {
+			for i := range s.ACTQPOffset {
+				s.ACTQPOffset[i] = int(b.se())
+				if o := s.ACTQPOffset[i] + pps.SCC.ACTQPOffset[i]; b.err == nil &&
+					(s.ACTQPOffset[i] < -12 || s.ACTQPOffset[i] > 12 || o < -12 || o > 12) {
+					return fmt.Errorf("an ACT QP offset out of range")
+				}
+			}
 		}
 		if pps.ChromaQPOffsetListEnabled {
 			s.CuChromaQPOffset = b.flag()

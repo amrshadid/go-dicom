@@ -168,7 +168,18 @@ const (
 	ctxResScaleSign    = 169 // 2
 	ctxChromaQPOffset  = 171
 	ctxChromaQPIdx     = 172
-	numCtx             = 173
+	// The screen content extensions, whose contexts all start from 154
+	// (the reference decoder's ContextTables.h): tu_residual_act_flag,
+	// palette_mode_flag, copy_above_palette_indices_flag (which
+	// last_palette_run_type_flag shares), palette_run_prefix after a copy
+	// from above and after an index, and palette_transpose_flag.
+	ctxResidualACT   = 173
+	ctxPaletteMode   = 174
+	ctxCopyAbove     = 175
+	ctxRunAbove      = 176 // 3
+	ctxRunIndex      = 179 // 5
+	ctxPaletteTransp = 184
+	numCtx           = 185
 
 	// ctxStatCoeff holds StatCoeff[0..3] (9.3.2.2) after the context
 	// variables, so they are kept and restored with them.
@@ -220,8 +231,14 @@ var initValues = [3][numCtx]uint8{{
 	154, 154, // explicit_rdpcm_dir_flag
 	154, 154, 154, 154, 154, 154, 154, 154, // log2_res_scale_abs_plus1
 	154, 154, // res_scale_sign_flag
-	154, // cu_chroma_qp_offset_flag
-	154, // cu_chroma_qp_offset_idx
+	154,           // cu_chroma_qp_offset_flag
+	154,           // cu_chroma_qp_offset_idx
+	154,           // tu_residual_act_flag
+	154,           // palette_mode_flag
+	154,           // copy_above_palette_indices_flag
+	154, 154, 154, // palette_run_prefix after a copy from above
+	154, 154, 154, 154, 154, // palette_run_prefix after an index
+	154, // palette_transpose_flag
 }, {
 	153,
 	185,
@@ -260,6 +277,12 @@ var initValues = [3][numCtx]uint8{{
 	154, 154,
 	154,
 	154,
+	154,
+	154,
+	154,
+	154, 154, 154,
+	154, 154, 154, 154, 154,
+	154,
 }, {
 	153,
 	160,
@@ -297,5 +320,11 @@ var initValues = [3][numCtx]uint8{{
 	154, 154, 154, 154, 154, 154, 154, 154,
 	154, 154,
 	154,
+	154,
+	154,
+	154,
+	154,
+	154, 154, 154,
+	154, 154, 154, 154, 154,
 	154,
 }}

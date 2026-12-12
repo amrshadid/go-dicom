@@ -52,12 +52,12 @@ type VideoStream struct {
 // the first slice that uses them, and, of the views DecodeVideoLayers
 // decodes, every view of an MVC stream but its base view, each of whose
 // pictures comes with Err wrapping it; for H.265 a bit depth above 16,
-// separate color planes, the tools of the screen content extension, or a
-// base layer outside the stream (vps_base_layer_internal_flag 0), and for
-// the layers above the base that DecodeVideoLayers decodes, prediction
-// from a layer of another chroma format, and color gamut scalability from
-// one that is not 4:2:0; for MPEG-2 what internal/mpeg2 refuses. The text
-// names what it is. A decoder registered with RegisterVideoDecoder
+// separate color planes, or a base layer outside the stream
+// (vps_base_layer_internal_flag 0), and for the layers above the base
+// that DecodeVideoLayers decodes, prediction from a layer of another
+// chroma format, and color gamut scalability from one that is not 4:2:0;
+// for MPEG-2 what internal/mpeg2 refuses. The text names what it is. A
+// decoder registered with RegisterVideoDecoder
 // decodes it.
 var ErrVideoNotDecoded = errors.New("the video uses coding this module does not decode")
 
