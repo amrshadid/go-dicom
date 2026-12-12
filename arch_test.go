@@ -81,6 +81,7 @@ var layers = map[string]float64{
 	"internal/vr": l0, "internal/atomicfile": l0, "internal/cms": l0,
 	"internal/ctxcheck": l0, "internal/inflate": l0, "internal/original": l0,
 	"internal/pixelsize": l0, "internal/icc": l0, "internal/iccembed": l0,
+	"internal/gsdf":    l0, // the Grayscale Standard Display Function, math alone
 	"internal/icctest": l0, "internal/fuzzseed": l0, "internal/websocket": l0,
 	"internal/bitread":      l0,
 	"internal/cabac":        l0,
@@ -90,6 +91,13 @@ var layers = map[string]float64{
 	// the standard library's image packages alone. fontgen is the program
 	// that writes the font's glyph data, run by go generate, not linked.
 	"internal/draw": l0, "internal/draw/fontgen": lTop,
+	// The arithmetic of rendering that needs no data set (F9 of the 1.13
+	// review): the standard library alone, so dataset can call it and it
+	// can never reach dataset back.
+	"internal/render": l0,
+	// The codec steps that need neither a data set nor its image attributes
+	// (F9 of the 1.13 review): the standard library and internal/render.
+	"internal/pixelcodec": l0,
 	// The parser under filereader and dataset reads bytes into elements of
 	// its own and imports only the foundation: a leaf, below the model that
 	// uses it, not a part of the I/O layer.

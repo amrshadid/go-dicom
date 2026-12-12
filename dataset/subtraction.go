@@ -2,11 +2,11 @@ package dataset
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
 	"github.com/amrshadid/go-dicom/internal/draw"
+	"github.com/amrshadid/go-dicom/internal/render"
 )
 
 // MaskSubtraction is one item of a Mask Subtraction Sequence (0028,6100):
@@ -45,6 +45,45 @@ type MaskSubtraction struct {
 	// Shift, as a presentation state's Region Pixel Shift Sequence
 	// (0028,9502) does: a pixel inside several takes the last one's.
 	Regions []MaskShiftRegion
+	// IntensityLUTs are a presentation state's Pixel Intensity
+	// Relationship LUTs (PS3.3 C.11.19): a frame one names is put through
+	// its table in place of the image's Modality LUT before the mask is
+	// subtracted, as PS3.4 N.2.5.1 says; a frame none names takes the
+	// Modality LUT. The first that names a frame is the one used.
+	IntensityLUTs []MaskIntensityLUT
+}
+
+// MaskIntensityLUT is a table that takes the stored values of frames into
+// logarithmic space, where a mask is subtracted (PS3.3 C.11.19, LUT
+// Function TO_LOG).
+type MaskIntensityLUT struct {
+	// FrameRange is LUT Frame Range (0028,9507): pairs of a first and a
+	// last frame, counted from 1, inclusive.
+	FrameRange []int
+	// FirstMapped is the stored value the first entry is for (the second
+	// value of LUT Descriptor). A value before it takes the first entry
+	// and one past the last entry the last, as for any LUT of C.11.
+	FirstMapped int
+	// Data are the entries.
+	Data []uint16
+}
+
+// intensity is the table of m that names frame n, counted from 1, as a
+// function of the stored value; nil when none does.
+func (m *MaskSubtraction) intensity(n int) func(float64) float64 {
+	for i := range m.IntensityLUTs {
+		l := &m.IntensityLUTs[i]
+		if len(l.Data) == 0 {
+			continue
+		}
+		for j := 0; j+1 < len(l.FrameRange); j += 2 {
+			if n >= l.FrameRange[j] && n <= l.FrameRange[j+1] {
+				t := &lut{first: l.FirstMapped, entries: l.Data}
+				return t.at
+			}
+		}
+	}
+	return nil
 }
 
 // MaskShiftRegion is a part of a mask shifted on its own (PS3.3 C.11.19).
@@ -133,11 +172,11 @@ func (r *renderer) subtracted(f int) ([]float64, error) {
 		if !ok {
 			continue
 		}
-		out, err := r.averaged(contrast)
+		out, err := r.averaged(m, contrast)
 		if err != nil {
 			return nil, err
 		}
-		under, err := r.averaged(mask)
+		under, err := r.averaged(m, mask)
 		if err != nil {
 			return nil, err
 		}
@@ -151,14 +190,18 @@ func (r *renderer) subtracted(f int) ([]float64, error) {
 }
 
 // averaged is the average of the frames listed, counted from 1, after
-// their Modality LUT, a value a pixel.
-func (r *renderer) averaged(frames []int) ([]float64, error) {
+// their Pixel Intensity Relationship LUT where m has one for them and
+// their Modality LUT otherwise, a value a pixel.
+func (r *renderer) averaged(m *MaskSubtraction, frames []int) ([]float64, error) {
 	columns := r.info.Columns
 	perFrame := r.info.Rows * columns
 	out := make([]float64, perFrame)
 	for _, n := range frames {
 		f := n - 1
-		modality := r.modality(f)
+		modality := m.intensity(n)
+		if modality == nil {
+			modality = r.modality(f)
+		}
 		for y := 0; y < r.info.Rows; y += r.bandRows {
 			if err := r.ctx.Err(); err != nil {
 				return nil, err
@@ -185,7 +228,7 @@ func (r *renderer) averaged(frames []int) ([]float64, error) {
 func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 	out := v
 	if m.Shift != [2]float64{} {
-		out = shifted(v, columns, rows, m.Shift)
+		out = render.Shifted(v, columns, rows, m.Shift)
 	}
 	if len(m.Regions) == 0 {
 		return out
@@ -213,7 +256,7 @@ func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 	for k, region := range m.Regions {
 		moved := v
 		if region.Shift != [2]float64{} {
-			moved = shifted(v, columns, rows, region.Shift)
+			moved = render.Shifted(v, columns, rows, region.Shift)
 		}
 		for i, w := range which {
 			if w == k {
@@ -222,28 +265,4 @@ func (m *MaskSubtraction) shift(v []float64, columns, rows int) []float64 {
 		}
 	}
 	return result
-}
-
-// shifted is the mask v moved by shift, rows then columns (C.7.6.10.1.2):
-// the value at row y, column x is the mask's at row y - shift[0], column
-// x + shift[1], between pixels linearly and at the edge the edge's.
-func shifted(v []float64, columns, rows int, shift [2]float64) []float64 {
-	out := make([]float64, len(v))
-	at := func(x, y int) float64 {
-		return v[min(max(y, 0), rows-1)*columns+min(max(x, 0), columns-1)]
-	}
-	for y := 0; y < rows; y++ {
-		sy := float64(y) - shift[0]
-		y0 := int(math.Floor(sy))
-		fy := sy - float64(y0)
-		for x := 0; x < columns; x++ {
-			sx := float64(x) + shift[1]
-			x0 := int(math.Floor(sx))
-			fx := sx - float64(x0)
-			top := at(x0, y0)*(1-fx) + at(x0+1, y0)*fx
-			bottom := at(x0, y0+1)*(1-fx) + at(x0+1, y0+1)*fx
-			out[y*columns+x] = top*(1-fy) + bottom*fy
-		}
-	}
-	return out
 }

@@ -701,9 +701,10 @@ type HEVCPPS struct {
 	// RefLocOffsets are the reference layer location offsets of
 	// pps_multilayer_extension() (F.7.3.2.3.4), by reference layer.
 	RefLocOffsets []HEVCRefLocOffsets
-	// ColorMapping is color_mapping_enabled_flag; the table that
-	// follows it is not read.
-	ColorMapping bool
+	// ColorMapping is color_mapping_enabled_flag, and ColorMappingTable
+	// the table that follows it, nil when it does not read.
+	ColorMapping      bool
+	ColorMappingTable *HEVCColorMapping
 }
 
 // HEVCRefLocOffsets are the offsets of pps_multilayer_extension() for one
@@ -719,8 +720,7 @@ type HEVCRefLocOffsets struct {
 	PhaseHorChroma, PhaseVerChroma int
 }
 
-// parseMultilayer reads pps_multilayer_extension() (F.7.3.2.3.4) up to
-// color_mapping_enabled_flag.
+// parseMultilayer reads pps_multilayer_extension() (F.7.3.2.3.4).
 func (p *HEVCPPS) parseMultilayer(b *bits) {
 	p.PocResetInfoPresent = b.flag()
 	if p.InferScalingList = b.flag(); p.InferScalingList {
@@ -747,7 +747,9 @@ func (p *HEVCPPS) parseMultilayer(b *bits) {
 		}
 		p.RefLocOffsets = append(p.RefLocOffsets, o)
 	}
-	p.ColorMapping = b.flag()
+	if p.ColorMapping = b.flag(); p.ColorMapping {
+		p.ColorMappingTable, _ = parseColorMapping(b)
+	}
 }
 
 // parseHEVCPPS reads a picture parameter set from its RBSP.

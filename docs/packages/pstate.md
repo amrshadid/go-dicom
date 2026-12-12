@@ -64,11 +64,20 @@ img, err := pstate.Render(ps, imageDataset, 1, pstate.RenderOptions{})
 - **Masks.** An XA/XRF state's Mask Subtraction (AVG_SUB, TID, REV_TID; PS3.3
   C.7.6.10, C.11.19) is applied with its contrast frame averaging, its
   sub-pixel shift and the shifts of its regions
-  (`dataset.RenderOptions.Subtraction`).
+  (`dataset.RenderOptions.Subtraction`). A Pixel Intensity Relationship LUT
+  (C.11.19, `Mask.IntensityLUTs`) takes the stored values of the frames its
+  LUT Frame Range names into logarithmic space in place of the Modality LUT
+  before the mask is subtracted, as PS3.4 N.2.5.1 says; checked against
+  numpy on the same values and table.
+- **LIN OD.** A Presentation LUT Shape of LIN OD, which C.11.6 does not
+  list for softcopy, is drawn as `dataset.RenderFrame` draws it, from the
+  image's Min and Max Density, and as IDENTITY, with `Warn` told, when the
+  image has none.
 - **Refused.** A Blending state (it needs two series registered and one
-  resampled onto the other, PS3.3 C.11.14), a mask with a Pixel Intensity
-  Relationship LUT (C.11.19), and a rotation that is not a multiple of 90
-  degrees. The error names what was refused.
+  resampled onto the other, PS3.3 C.11.14), a Pixel Intensity Relationship
+  LUT item without a table that can be read, and a rotation that is not a
+  multiple of 90 degrees (Image Rotation is an enumerated value). The error
+  names what was refused.
 - **Shutter values.** A Color or Pseudo-Color state with a shutter holds both
   the gray Shutter Presentation Value and the CIELab value (PS3.3 Table
   C.11.12-1), each at black when not given; a Grayscale state holds the gray

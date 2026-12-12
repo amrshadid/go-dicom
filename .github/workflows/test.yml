@@ -1034,7 +1034,7 @@ jobs:
           grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
           grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
-          grep -q "78 multilayer streams: 123 layers, 1893 pictures match .*; 67 layers refused" video.log
+          grep -q "78 multilayer streams: 189 layers, 2477 pictures match .*; 1 layers refused" video.log
 
   ci-passed:
     name: CI Passed

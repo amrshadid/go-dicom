@@ -2,11 +2,11 @@ package dataset
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -118,7 +118,7 @@ func (ds *Dataset) compressJPEGLSNear(ctx context.Context, near int, allowFurthe
 	if signed {
 		// A signed sample is coded as its two's complement bits, the low
 		// depth of them (PS3.5 8.2.3); the reader extends the sign again.
-		samples = lowBits(samples, info.BitsAllocated, depth)
+		samples = pixelcodec.LowBits(samples, info.BitsAllocated, depth)
 	}
 	if limit := (1<<uint(depth) - 1) / 2; near > limit {
 		return fmt.Errorf("compress: NEAR %d is more than half the largest sample of %d bits", near, depth)
@@ -168,22 +168,4 @@ func (ds *Dataset) compressJPEGLSNear(ctx context.Context, near int, allowFurthe
 		appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpeglsNearLosslessSyntax))
 	}
 	return nil
-}
-
-// lowBits keeps the low depth bits of each sample, little endian samples of
-// bitsAllocated bits, and clears the rest.
-func lowBits(samples []byte, bitsAllocated, depth int) []byte {
-	out := make([]byte, len(samples))
-	if bitsAllocated == 8 {
-		mask := byte(1<<uint(depth) - 1)
-		for i, v := range samples {
-			out[i] = v & mask
-		}
-		return out
-	}
-	mask := uint16(1<<uint(depth) - 1)
-	for i := 0; i+1 < len(samples); i += 2 {
-		binary.LittleEndian.PutUint16(out[i:], binary.LittleEndian.Uint16(samples[i:])&mask)
-	}
-	return out
 }

@@ -43,12 +43,13 @@
 //
 // Layers lists the layers of a multilayer stream and DecodeLayers decodes
 // them (F.8, G.8, H.8): the views of MV-HEVC, alpha and depth layers, and
-// the layers of SHVC whose reference layers have pictures of their own
-// size, sampling and bit depth, used for inter-layer prediction as they
-// are. The layers that need inter-layer resampling (spatial, bit depth or
-// color gamut scalability, reference layer offsets), a picture order
-// count reset, or a scaling list inferred from another layer are refused
-// with ErrUnsupported.
+// the layers of SHVC, with the resampling of their reference layers'
+// pictures (spatial and bit depth scalability, reference layer offsets
+// and phases, H.8.1.4), the color mapping of color gamut scalability
+// (H.8.1.4.3), picture order count resets (F.8.3.1) and scaling lists
+// inferred from another layer. A layer predicted from one of another
+// chroma format, or mapped by color gamut scalability from one that is not
+// 4:2:0, is refused with ErrUnsupported.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder's output of the H.265.1
@@ -172,7 +173,7 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 	case sps.BitDepthLuma > 16 || sps.BitDepthChroma > 16 && sps.ChromaFormatIDC != 0:
 		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 16 are decoded",
 			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
-	case sps.SCCExtension:
+	case sps.SCCExtension && sps.LayerID == 0:
 		return fmt.Errorf("%w: the screen content extension of the sequence parameter set", ErrUnsupported)
 	case sps.PicWidth*sps.PicHeight > maxSamples:
 		return fmt.Errorf("%w: a coded picture of %dx%d, above %d samples", ErrUnsupported,
@@ -184,9 +185,14 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 }
 
 // supportedPPS refuses a picture parameter set this package does not
-// decode.
-func supportedPPS(pps *video.HEVCPPS) error {
-	if pps.SCCExtension {
+// decode, for a picture of the layer whose nuh_layer_id is layer. The
+// screen content extension is that of the profiles of Annex A, of one
+// layer: in a parameter set of a layer above 0, its flag is one of the
+// bits a decoder of version 2 (SHVC, MV-HEVC) reads as
+// sps_extension_5bits and pps_extension_5bits, which it ignores with the
+// data after them, as the conformance stream PSEXT_A_VIDYO_2 sets them.
+func supportedPPS(pps *video.HEVCPPS, layer int) error {
+	if pps.SCCExtension && layer == 0 {
 		return fmt.Errorf("%w: the screen content extension of the picture parameter set", ErrUnsupported)
 	}
 	return nil
@@ -199,6 +205,7 @@ type frameBuf struct {
 	index            int // the frame's place in output order, -1 when it is not output
 	typ              byte
 	sps              *video.HEVCSPS
+	pps              *video.HEVCPPS
 	y, cb, cr        []uint16
 	yStride, cStride int
 	pic              *refpic.Picture[uint16]
@@ -242,8 +249,18 @@ type decoder struct {
 	// are decoded together (decodeLayers).
 	au       int
 	refLayer func(id int) *frameBuf
+	// layerParams gives the last picture of layer id, whose parameter
+	// sets are the layer's active ones.
+	layerParams func(id int) *frameBuf
 	// last is the picture begun last, nil when it is not decoded.
 	last *frameBuf
+	// ilrp are the inter-layer reference pictures resampled for the
+	// current picture, and resampleTmp a buffer to make them in.
+	ilrp        []*frameBuf
+	resampleTmp []int32
+	// cgs are the pictures of the reference layers mapped by color gamut
+	// scalability's table for the current picture.
+	cgs []*frameBuf
 }
 
 // unit acts on one NAL unit, header first and still escaped.
@@ -332,7 +349,7 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 	if err := supportedSPS(h.SPS, d.maxSamples); err != nil {
 		return err
 	}
-	if err := supportedPPS(h.PPS); err != nil {
+	if err := supportedPPS(h.PPS, d.layer); err != nil {
 		return err
 	}
 	fi := sp.Frame
@@ -350,6 +367,9 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 	case !sameFormat(d.seqSPS, h.SPS):
 		return fmt.Errorf("hevc: frame %d: the picture format changes at a picture that is not IRAP", fi)
 	}
+	if sp.Decrement != 0 {
+		d.decrementPOC(sp.Decrement)
+	}
 	d.rps.derive(&d.dpb, h, sp.Order, noRasl)
 	if err := d.interLayerRefs(h); err != nil {
 		return err
@@ -364,7 +384,7 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 		f = &frameBuf{}
 		pic.Data = f
 	}
-	*f = frameBuf{index: fi, typ: sp.Type, sps: h.SPS, pic: pic, y: pic.Y.Pix, yStride: pic.Y.Stride,
+	*f = frameBuf{index: fi, typ: sp.Type, sps: h.SPS, pps: h.PPS, pic: pic, y: pic.Y.Pix, yStride: pic.Y.Stride,
 		cb: pic.Cb.Pix, cr: pic.Cr.Pix, cStride: pic.Cb.Stride, col: f.col[:0], au: d.au, layer: d.layer}
 	pic.POC, pic.ID = sp.Order, fi
 	p, err := newPicture(f, h.SPS, h.PPS, d.layout)
@@ -378,14 +398,65 @@ func (d *decoder) beginPicture(h *video.HEVCSlice) error {
 	}
 	d.slice.scaling = nil
 	if h.SPS.ScalingListEnabled {
-		l := h.SPS.ScalingList
-		if h.PPS.ScalingList != nil {
-			l = h.PPS.ScalingList
+		l, err := d.scalingList(h)
+		if err != nil {
+			return fmt.Errorf("hevc: frame %d: %w", fi, err)
 		}
 		d.slice.scaling = newScalingFactors(l)
 	}
 	d.cur, d.last = p, f
 	return nil
+}
+
+// decrementPOC decreases the PicOrderCntVal of the pictures in the
+// buffer, and those of their motion's reference pictures, by delta: a
+// picture order count reset of a multilayer stream (F.8.3.1).
+func (d *decoder) decrementPOC(delta int64) {
+	for _, q := range d.dpb.Pics {
+		q.POC -= delta
+		if f, ok := q.Data.(*frameBuf); ok {
+			for i := range f.col {
+				f.col[i].poc[0] -= delta
+				f.col[i].poc[1] -= delta
+			}
+		}
+	}
+}
+
+// scalingList is the scaling list of the picture of slice h: its PPS's,
+// or its SPS's, either of which a layer above 0 may take from the active
+// one of another layer (F.7.4.3.2.1, F.7.4.3.3.1).
+func (d *decoder) scalingList(h *video.HEVCSlice) (*video.HEVCScalingList, error) {
+	ref := func(id int) (*frameBuf, error) {
+		var f *frameBuf
+		if d.layerParams != nil {
+			f = d.layerParams(id)
+		}
+		if f == nil {
+			return nil, fmt.Errorf("a scaling list inferred from layer %d, which has no picture before it", id)
+		}
+		return f, nil
+	}
+	switch {
+	case h.PPS.InferScalingList:
+		f, err := ref(h.PPS.ScalingListRefLayer)
+		if err != nil {
+			return nil, err
+		}
+		if f.pps.ScalingList != nil {
+			return f.pps.ScalingList, nil
+		}
+		return f.sps.ScalingList, nil
+	case h.PPS.ScalingList != nil:
+		return h.PPS.ScalingList, nil
+	case h.SPS.InferScalingList:
+		f, err := ref(h.SPS.ScalingListRefLayer)
+		if err != nil {
+			return nil, err
+		}
+		return f.sps.ScalingList, nil
+	}
+	return h.SPS.ScalingList, nil
 }
 
 // startSequence begins the coded video sequence of an IRAP picture with

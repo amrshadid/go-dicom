@@ -51,6 +51,12 @@ type Picture struct {
 	// Frame is the index, in Stream.Frames, of the frame this picture is
 	// all or half of, or -1 when it is not output.
 	Frame int
+	// Decrement is how much the PicOrderCntVal of the pictures of the
+	// layer's decoded picture buffer went down before the picture, by
+	// picture order count resets of a multilayer H.265 stream
+	// (F.8.3.1): of this picture, or of one of a layer it is predicted
+	// from in an access unit with no picture of this layer.
+	Decrement int64
 }
 
 // Frame is a frame of the stream as it is output: one frame picture, or the
@@ -508,6 +514,18 @@ type hevcAssembler struct {
 	vps   [16]*HEVCVPS
 	// vcl has bit l set when the stream has slices of layer l.
 	vcl uint64
+	// pocs is what the picture order counts of a layer above 0 are
+	// worked out from, by layer: that layer's, and when the video
+	// parameter set has vps_poc_lsb_aligned_flag those of the layers it
+	// is predicted from, whose resets it follows (F.8.3.1).
+	pocs map[int]*hevcLayerPOC
+	// prevLayer is the layer of the last picture, which tells where an
+	// access unit starts; decremented is set when the pictures of the
+	// buffer have had their PicOrderCntVal decreased in the current
+	// one, by decrement in all.
+	prevLayer   int
+	decremented bool
+	decrement   int64
 }
 
 // hevcDPBPicture is a picture in the decoded picture buffer of the output
@@ -544,6 +562,10 @@ func (a *hevcAssembler) unit(u unit) error {
 	}
 	if nalType <= hevcVCLMax {
 		a.vcl |= 1 << layer
+	}
+	if layer < a.layer && nalType <= hevcVCLMax && a.followsResets(layer) {
+		a.lowerSlice(u.data, nalType, tid, layer)
+		return nil
 	}
 	if layer > a.layer || layer != a.layer && !isPS {
 		return nil
@@ -607,7 +629,17 @@ func (a *hevcAssembler) unit(u unit) error {
 				}
 			}
 		}
-		h, err := parseHEVCSliceStart(newBits(unescape(u.data[2:])), nalType, tid, a.layer, vps, &a.spss, &a.ppss)
+		b := newBits(unescape(u.data[2:]))
+		h, err := parseHEVCSliceStart(b, nalType, tid, a.layer, vps, &a.spss, &a.ppss)
+		if err == nil && a.layer > 0 && h.FirstInPic {
+			// The slice segment header extension, after the rest,
+			// may reset the picture order count. A header that does
+			// not read to it fails the picture when it is decoded.
+			if err := h.parseRest(b); err != nil {
+				a.w.add("H.265 layer %d: %v", a.layer, err)
+				h.POCResetIDC, h.POCMsbCycle = 0, -1
+			}
+		}
 		if err != nil {
 			if a.unread == 0 {
 				a.w.add("%v", err)
@@ -655,22 +687,19 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 		a.first = false
 		a.craStarts = noRaslOutput
 	}
-	maxLsb := int64(1) << h.SPS.Log2MaxPOCLsb
-	lsb := int64(h.POCLsb)
-	var msb int64
-	if !irap || !noRaslOutput {
-		prevLsb := a.prevTid0 & (maxLsb - 1)
-		prevMsb := a.prevTid0 - prevLsb
-		switch {
-		case lsb < prevLsb && prevLsb-lsb >= maxLsb/2:
-			msb = prevMsb + maxLsb
-		case lsb > prevLsb && lsb-prevLsb > maxLsb/2:
-			msb = prevMsb - maxLsb
-		default:
-			msb = prevMsb
+	var poc int64
+	if a.layer > 0 {
+		poc = a.layerOrder(h, noRaslOutput)
+		p.Decrement, a.decrement = a.decrement, 0
+	} else {
+		maxLsb := int64(1) << h.SPS.Log2MaxPOCLsb
+		lsb := int64(h.POCLsb)
+		var msb int64
+		if !irap || !noRaslOutput {
+			msb = pocMsb(lsb, a.prevTid0, maxLsb)
 		}
+		poc = msb + lsb
 	}
-	poc := msb + lsb
 	if irap && noRaslOutput {
 		a.seq++
 	}
@@ -684,7 +713,7 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 	rasl := h.NALType == hevcRASLN || h.NALType == hevcRASLR
 	radl := h.NALType == 6 || h.NALType == 7
 	subLayerNonRef := h.NALType < 16 && h.NALType%2 == 0
-	if h.TemporalID == 0 && !rasl && !radl && !subLayerNonRef {
+	if a.layer == 0 && h.TemporalID == 0 && !rasl && !radl && !subLayerNonRef {
 		a.prevTid0 = poc
 	}
 	if rasl && a.craStarts {
@@ -702,6 +731,196 @@ func (a *hevcAssembler) begin(h *HEVCSlice) {
 	if decoded {
 		a.storeInDPB(h.SPS, len(a.s.Pictures)-1, poc, !p.NoOutput)
 	}
+}
+
+// pocMsb is PicOrderCntMsb (8-1) of a picture whose
+// slice_pic_order_cnt_lsb is lsb, after the picture whose PicOrderCntVal
+// is prev, with MaxPicOrderCntLsb maxLsb.
+func pocMsb(lsb, prev, maxLsb int64) int64 {
+	prevLsb := prev & (maxLsb - 1)
+	prevMsb := prev - prevLsb
+	switch {
+	case lsb < prevLsb && prevLsb-lsb >= maxLsb/2:
+		return prevMsb + maxLsb
+	case lsb > prevLsb && lsb-prevLsb > maxLsb/2:
+		return prevMsb - maxLsb
+	}
+	return prevMsb
+}
+
+// hevcLayerPOC is what the picture order counts of a layer of a
+// multilayer stream are worked out from (F.8.3.1): prevTid0Pic's
+// PicOrderCntVal, poc_reset_period_id of its last picture order count
+// reset (-1 before one), and whether a picture of it has been decoded.
+type hevcLayerPOC struct {
+	prevTid0 int64
+	period   int
+	started  bool
+}
+
+// layerPOC is the state of layer l.
+func (a *hevcAssembler) layerPOC(l int) *hevcLayerPOC {
+	if a.pocs == nil {
+		a.pocs = map[int]*hevcLayerPOC{}
+	}
+	st := a.pocs[l]
+	if st == nil {
+		st = &hevcLayerPOC{period: -1}
+		a.pocs[l] = st
+	}
+	return st
+}
+
+// layerVPS is the video parameter set of the layer scanned, nil for none.
+func (a *hevcAssembler) layerVPS() *HEVCVPS {
+	var vps *HEVCVPS
+	for _, v := range a.vps {
+		if v != nil && v.Layer(a.layer) != nil {
+			vps = v
+		}
+	}
+	return vps
+}
+
+// predicted reports whether layer id is predicted from layer l, directly
+// or not.
+func predicted(vps *HEVCVPS, id, l int) bool {
+	seen := uint64(0)
+	var from func(id int) bool
+	from = func(id int) bool {
+		vl := vps.Layer(id)
+		if vl == nil || seen&(1<<id) != 0 {
+			return false
+		}
+		seen |= 1 << id
+		for _, r := range vl.RefLayers {
+			if r == l || from(r) {
+				return true
+			}
+		}
+		return false
+	}
+	return from(id)
+}
+
+// followsResets reports whether the pictures of layer l, below the layer
+// scanned, reset its picture order counts too: they do when the video
+// parameter set has vps_poc_lsb_aligned_flag and the layer is predicted
+// from l (F.8.3.1).
+func (a *hevcAssembler) followsResets(l int) bool {
+	vps := a.layerVPS()
+	return a.layer > 0 && vps != nil && vps.PocLsbAligned && predicted(vps, a.layer, l)
+}
+
+// lowerSlice reads a slice segment of layer l, below the layer scanned,
+// whose picture order count resets are the scanned layer's too.
+func (a *hevcAssembler) lowerSlice(data []byte, nalType, tid, l int) {
+	if nalType > hevcIRAPMax || (nalType > 9 && nalType < hevcBLAWLP) || len(data) < 3 {
+		return
+	}
+	b := newBits(unescape(data[2:]))
+	h, err := parseHEVCSliceStart(b, nalType, tid, l, a.layerVPS(), &a.spss, &a.ppss)
+	if err != nil || !h.FirstInPic {
+		return
+	}
+	if err := h.parseRest(b); err != nil {
+		a.w.add("H.265 layer %d: %v", l, err)
+		return
+	}
+	irap := h.IRAP()
+	noRasl := irap && (h.IDR() || nalType < hevcIDRWRADL || !a.layerPOC(l).started)
+	a.layerOrder(h, noRasl)
+}
+
+// layerOrder works out the PicOrderCntVal of the picture of a multilayer
+// stream whose first slice segment is h, of the layer scanned or of one it
+// follows the resets of (F.8.3.1). A picture order count reset decreases
+// the PicOrderCntVal of the pictures in the scanned layer's decoded
+// picture buffer, once in an access unit, which a.decrement keeps for its
+// next picture.
+func (a *hevcAssembler) layerOrder(h *HEVCSlice, noRasl bool) int64 {
+	st := a.layerPOC(h.Layer)
+	if h.Layer <= a.prevLayer {
+		a.decremented = false
+	}
+	a.prevLayer = h.Layer
+	maxLsb := int64(1) << h.SPS.Log2MaxPOCLsb
+	lsb := int64(h.POCLsb)
+	idc := h.POCResetIDC
+	resetting := idc == 1 || idc == 2 || idc == 3 && h.POCResetPeriod != st.period
+	var poc int64
+	if resetting {
+		st.period = h.POCResetPeriod
+		val := lsb
+		if idc == 3 {
+			val = int64(h.POCLsbVal)
+		}
+		delta := pocMsb(val, st.prevTid0, maxLsb)
+		if h.POCMsbCycle >= 0 {
+			delta = int64(h.POCMsbCycle) * maxLsb
+		}
+		if idc == 2 || idc == 3 && h.FullPOCReset {
+			delta += val
+		}
+		if !a.decremented {
+			a.decremented = true
+			for i := range a.dpb {
+				a.dpb[i].poc -= delta
+			}
+			a.decrement += delta
+		}
+		switch idc {
+		case 1:
+			poc = lsb
+		case 2:
+			poc = 0
+		default:
+			base := int64(h.POCLsbVal)
+			if h.FullPOCReset {
+				base = 0
+			}
+			poc = pocMsb(lsb, base, maxLsb) + lsb
+		}
+	} else {
+		var msb int64
+		switch {
+		case h.POCMsbCycle >= 0:
+			msb = int64(h.POCMsbCycle) * maxLsb
+		case !noRasl:
+			msb = pocMsb(lsb, st.prevTid0, maxLsb)
+		}
+		poc = msb + lsb
+	}
+	// prevTid0Pic, of the layer and of the layers the scanned one follows
+	// the resets of (F.8.3.1).
+	var prev *int64
+	rasl := h.NALType == hevcRASLN || h.NALType == hevcRASLR
+	radl := h.NALType == 6 || h.NALType == 7
+	subLayerNonRef := h.NALType < 16 && h.NALType%2 == 0
+	switch {
+	case h.TemporalID == 0 && !rasl && !radl && !subLayerNonRef:
+		prev = &poc
+	case idc == 3 && (!st.started || resetting):
+		v := int64(h.POCLsbVal)
+		if h.FullPOCReset {
+			v = 0
+		}
+		prev = &v
+	}
+	if prev != nil {
+		st.prevTid0 = *prev
+		if h.Layer != a.layer {
+			vps := a.layerVPS()
+			a.layerPOC(a.layer)
+			for l, o := range a.pocs {
+				if l != h.Layer && predicted(vps, l, h.Layer) {
+					o.prevTid0 = *prev
+				}
+			}
+		}
+	}
+	st.started = true
+	return poc
 }
 
 // removeFromDPB is the output and removal of pictures from the DPB before
@@ -827,7 +1046,23 @@ func (a *hevcAssembler) end() {
 	// A field-coded stream (field_seq_flag) has a picture per field; its
 	// fields are output in pairs only by what a picture timing SEI
 	// message says, which this package does not read. Each is a frame.
-	a.s.Frames = buildFrames(a.s.Pictures, func(_, _ int) bool { return false })
+	// Pictures are output in order of PicOrderCntVal as it is when they
+	// are, after the resets of the pictures decoded after them.
+	pics := a.s.Pictures
+	orders := make([]int64, len(pics))
+	var later int64
+	for i := len(pics) - 1; i >= 0; i-- {
+		orders[i] = pics[i].Order
+		pics[i].Order -= later
+		later += pics[i].Decrement
+		if i > 0 && pics[i-1].Sequence != pics[i].Sequence {
+			later = 0
+		}
+	}
+	a.s.Frames = buildFrames(pics, func(_, _ int) bool { return false })
+	for i := range pics {
+		pics[i].Order = orders[i]
+	}
 }
 
 func (a *hevcAssembler) result() *Stream { return a.s }

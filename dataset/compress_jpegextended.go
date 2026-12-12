@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -140,7 +141,7 @@ func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowF
 		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
-			frame = rgbToYBR(frame)
+			frame = pixelcodec.RGBToYBRFull(frame)
 		}
 		frames[f], err = compress.EncodeJPEGExtendedContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel,
 			precision, quality)
