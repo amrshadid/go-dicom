@@ -121,6 +121,69 @@ jobs:
           name: bench-${{ env.NAME }}
           path: ${{ runner.temp }}/bench/*.txt
 
+  # The command-line jobs of scripts/check/benchmark.py (read, decode, send)
+  # as whole processes, with go-dicom at this commit and at the base, dcmtk
+  # and pydicom, on one runner: the README's table of them comes from here.
+  tools:
+    name: Against dcmtk and pydicom
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this commit
+        uses: actions/checkout@v7
+        with:
+          path: head
+
+      - name: Checkout the base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.12'
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install dcmtk, OpenJPEG and the Python packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dcmtk libopenjp2-tools
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r head/scripts/requirements/interop.txt
+          dcmdump --version | head -1
+          "$RUNNER_TEMP/venv/bin/python" -c "import pydicom, pynetdicom; print('pydicom', pydicom.__version__, 'pynetdicom', pynetdicom.__version__)"
+
+      - name: Build go-dicom at this commit and at the base
+        run: |
+          (cd head && go build -o "$RUNNER_TEMP/go-dicom-head" .)
+          (cd base && go build -o "$RUNNER_TEMP/go-dicom-base" .)
+
+      # The two go-dicom runs take turns with the other programs inside each,
+      # as the script does; the runner is the same for both.
+      - name: Run the command-line jobs
+        run: |
+          for side in base head; do
+            echo "## go-dicom at $side" | tee -a tools.md
+            "$RUNNER_TEMP/venv/bin/python" -I head/scripts/check/benchmark.py \
+              --godicom "$RUNNER_TEMP/go-dicom-$side" --dcmtk /usr/bin \
+              --python "$RUNNER_TEMP/venv/bin/python" --runs "$COUNT" | tee -a tools.md
+          done
+          cat tools.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-tools
+          path: tools.md
+
   report:
     name: Report
     needs: bench
