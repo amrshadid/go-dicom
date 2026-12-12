@@ -616,6 +616,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **The older display methods draw what `RenderFrame` draws.**
+  `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT` read signed samples as
+  unsigned, applied no rescale, ignored MONOCHROME1, fell back to a CT window
+  of 40/400 for any image, and `ApplyPresentationLUT` dropped its Modality
+  LUT result: a CT row windowed 40/400 came out all white, with no error.
+  They now draw each frame with `RenderFrame` and give the levels of a
+  grayscale image as `[][][]uint8` (the three that return `interface{}`
+  hold one); a color image is an error, as `RenderFrame` draws it. With no
+  window or VOI LUT in the image, `ApplyWindowingWithParams` spans the
+  image's values as `RenderFrame` does, not 40/400.
 - **The CLI servers refuse to start open.** storescp, qrscp, wlmscp, upsscp
   and echoscp now stop at start when anyone could associate: plain TCP, an
   address beyond the loopback, and neither `-allow` nor `-access`. Give
@@ -1055,6 +1066,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The docs page `/docs/packages/tid1500` is now `/docs/packages/sr-tid1500`.
 
 ### Deprecated
+- `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT`: use `RenderFrame`.
+  They now draw through it (see Changed).
 - Package `cli`: the `go-dicom` command's implementation is in
   `internal/cli`, and `cli`'s names are aliases of it, kept so that programs
   using them still build. Commands added since 1.12 have no alias.

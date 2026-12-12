@@ -237,20 +237,17 @@
 //	    log.Fatal(err)
 //	}
 //
-// ### Windowing
+// ### Drawing for display
 //
-// Apply window/level transformation for display:
+// RenderFrame draws a frame through the whole pipeline of PS3.3 C.11:
+// Modality LUT or rescale, VOI LUT or window, Presentation LUT, MONOCHROME1
+// inverted, color converted. With no options it uses the image's own VOI;
+// RenderOptions.Window gives another window:
 //
-//	params := ds.GetWindowingParameters()
-//	displayData, err := ds.ApplyWindowing(params.Center, params.Width)
-//
-// ### VOI LUT
-//
-// Apply Value of Interest (VOI) Look-Up Table:
-//
-//	if ds.HasVOILUT() {
-//	    transformed, err := ds.ApplyVOILUT()
-//	}
+//	img, err := ds.RenderFrame(0, nil)
+//	img, err = ds.RenderFrame(0, &dataset.RenderOptions{
+//	    Window: &dataset.Window{Center: 40, Width: 400},
+//	})
 //
 // ## String Representations
 //
@@ -637,13 +634,15 @@
 //
 //	func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error)
 //
-// Applies window/level transformation to pixel data.
+// Draws each frame with RenderFrame through the given window and gives a
+// grayscale image's levels. Deprecated in favor of RenderFrame.
 //
 // ### ApplyVOILUT
 //
 //	func (ds *Dataset) ApplyVOILUT() (interface{}, error)
 //
-// Applies Value of Interest LUT if present.
+// Draws each frame with RenderFrame, its VOI LUT applied when it has one.
+// Deprecated in favor of RenderFrame.
 //
 // ### GetModalityLUT
 //
@@ -655,7 +654,8 @@
 //
 //	func (ds *Dataset) ApplyPresentationLUT() (interface{}, error)
 //
-// Applies presentation LUT if present.
+// Draws each frame with RenderFrame through the whole grayscale pipeline.
+// Deprecated in favor of RenderFrame.
 //
 // ### HasVOILUT
 //

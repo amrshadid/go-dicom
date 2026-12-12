@@ -164,8 +164,8 @@ type RenderOptions struct {
 // ones (PS3.3 C.7.9.2) expanded first. Samples wider than 8 bits keep their
 // most significant 8.
 //
-// ApplyWindowing, which this does not replace, reads samples as unsigned and
-// applies no rescale. An ICC Profile (PS3.3 C.11.15) is applied only when
+// The older ApplyWindowing, ApplyVOILUT and ApplyPresentationLUT draw
+// through this and give the levels of a grayscale image as arrays. An ICC Profile (PS3.3 C.11.15) is applied only when
 // RenderOptions.ColorSpace asks for the picture in a color space; otherwise
 // color is shown as the samples say, and ICCProfile returns the profile
 // for a PNG or JPEG to carry, so that a viewer that manages color does the

@@ -85,158 +85,18 @@ func (ds *Dataset) GetVOILUTSequence() (*VOILUTParameters, error) {
 	}, nil
 }
 
-// ApplyVOILUTToPixelData applies VOI LUT to pixel data.
-// Falls back to windowing if VOI LUT is not present.
+// ApplyVOILUTToPixelData draws every frame of a grayscale image as
+// RenderFrame does with no options, its VOI LUT applied when it has one, and
+// gives the 8-bit levels by frame, row and column as a [][][]uint8. A color
+// image is an error.
+//
+// Deprecated: use RenderFrame, which draws an image for display with every
+// stage of PS3.3 C.11 and gives the picture as an image.Image. Since 1.13
+// this is RenderFrame frame by frame: until then it read signed samples as
+// unsigned, applied no rescale, ignored MONOCHROME1 and fell back to a CT
+// window of 40/400 for any image.
 func (ds *Dataset) ApplyVOILUTToPixelData() (interface{}, error) {
-	// Try to get VOI LUT
-	lut, err := ds.GetVOILUTSequence()
-	if err != nil {
-		// No VOI LUT, try windowing instead
-		params := ds.windowingOrDefault()
-		return ds.ApplyWindowing(params.Center, params.Width)
-	}
-
-	// Get pixel data
-	pixelData, err := ds.PixelArray()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get pixel data: %w", err)
-	}
-
-	// Apply LUT based on pixel data type
-	switch arr := pixelData.(type) {
-	case [][][]uint8:
-		return applyLUTToUint8(arr, lut)
-	case [][][]uint16:
-		return applyLUTToUint16(arr, lut)
-	case [][][]int16:
-		return applyLUTToInt16(arr, lut)
-	case [][][]uint32:
-		return applyLUTToUint32(arr, lut)
-	default:
-		return nil, fmt.Errorf("unsupported pixel data type for VOI LUT application")
-	}
-}
-
-// applyLUTToUint8 applies LUT to 8-bit unsigned pixel data.
-func applyLUTToUint8(pixelData [][][]uint8, lut *VOILUTParameters) ([][][]uint8, error) {
-	frames := len(pixelData)
-	if frames == 0 {
-		return nil, fmt.Errorf("no pixel data frames")
-	}
-
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	result := make([][][]uint8, frames)
-	for f := range result {
-		result[f] = make([][]uint8, rows)
-		for r := range result[f] {
-			result[f][r] = make([]uint8, cols)
-			for c := range result[f][r] {
-				pixelValue := int(pixelData[f][r][c])
-				result[f][r][c] = uint8(applyLUT(pixelValue, lut))
-			}
-		}
-	}
-
-	return result, nil
-}
-
-// applyLUTToUint16 applies LUT to 16-bit unsigned pixel data.
-func applyLUTToUint16(pixelData [][][]uint16, lut *VOILUTParameters) ([][][]uint16, error) {
-	frames := len(pixelData)
-	if frames == 0 {
-		return nil, fmt.Errorf("no pixel data frames")
-	}
-
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	result := make([][][]uint16, frames)
-	for f := range result {
-		result[f] = make([][]uint16, rows)
-		for r := range result[f] {
-			result[f][r] = make([]uint16, cols)
-			for c := range result[f][r] {
-				pixelValue := int(pixelData[f][r][c])
-				result[f][r][c] = uint16(applyLUT(pixelValue, lut))
-			}
-		}
-	}
-
-	return result, nil
-}
-
-// applyLUTToInt16 applies LUT to 16-bit signed pixel data.
-func applyLUTToInt16(pixelData [][][]int16, lut *VOILUTParameters) ([][][]int16, error) {
-	frames := len(pixelData)
-	if frames == 0 {
-		return nil, fmt.Errorf("no pixel data frames")
-	}
-
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	result := make([][][]int16, frames)
-	for f := range result {
-		result[f] = make([][]int16, rows)
-		for r := range result[f] {
-			result[f][r] = make([]int16, cols)
-			for c := range result[f][r] {
-				pixelValue := int(pixelData[f][r][c])
-				result[f][r][c] = int16(applyLUT(pixelValue, lut))
-			}
-		}
-	}
-
-	return result, nil
-}
-
-// applyLUTToUint32 applies LUT to 32-bit unsigned pixel data.
-func applyLUTToUint32(pixelData [][][]uint32, lut *VOILUTParameters) ([][][]uint32, error) {
-	frames := len(pixelData)
-	if frames == 0 {
-		return nil, fmt.Errorf("no pixel data frames")
-	}
-
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	result := make([][][]uint32, frames)
-	for f := range result {
-		result[f] = make([][]uint32, rows)
-		for r := range result[f] {
-			result[f][r] = make([]uint32, cols)
-			for c := range result[f][r] {
-				pixelValue := int(pixelData[f][r][c])
-				result[f][r][c] = uint32(applyLUT(pixelValue, lut))
-			}
-		}
-	}
-
-	return result, nil
-}
-
-// applyLUT applies a single LUT lookup.
-func applyLUT(pixelValue int, lut *VOILUTParameters) int {
-	firstMapped := int(lut.LUTDescriptor[1])
-	numEntries := int(lut.LUTDescriptor[0])
-	if numEntries == 0 {
-		numEntries = 65536
-	}
-
-	// Calculate index into LUT
-	index := pixelValue - firstMapped
-
-	// Clamp to LUT range
-	if index < 0 {
-		index = 0
-	} else if index >= numEntries {
-		index = numEntries - 1
-	}
-
-	// Return mapped value
-	return int(lut.LUTData[index])
+	return ds.renderGrayFrames(nil)
 }
 
 // HasVOILUT checks if the dataset contains a VOI LUT Sequence.
@@ -326,59 +186,17 @@ func (ds *Dataset) HasModalityLUT() bool {
 	return ds.HasSequence(tag.New(0x0028, 0x3000))
 }
 
-// ApplyPresentationLUT applies the full presentation pipeline:
-// 1. Modality LUT (or rescale slope/intercept)
-// 2. VOI LUT (or windowing)
+// ApplyPresentationLUT draws every frame of a grayscale image through the
+// whole grayscale pipeline as RenderFrame does with no options: Modality LUT
+// or rescale, VOI LUT or window, and Presentation LUT (PS3.3 C.11), and gives
+// the 8-bit levels by frame, row and column as a [][][]uint8. A color image
+// is an error.
+//
+// Deprecated: use RenderFrame, which draws an image for display with every
+// stage of PS3.3 C.11 and gives the picture as an image.Image. Since 1.13
+// this is RenderFrame frame by frame: until then it read signed samples as
+// unsigned, applied no rescale, ignored MONOCHROME1 and fell back to a CT
+// window of 40/400 for any image.
 func (ds *Dataset) ApplyPresentationLUT() (interface{}, error) {
-	// Step 1: Apply Modality LUT or rescale
-	pixelData, err := ds.PixelArray()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get pixel data: %w", err)
-	}
-
-	// Check for Modality LUT
-	if ds.HasModalityLUT() {
-		modalityLUT, err := ds.GetModalityLUT()
-		if err == nil {
-			// Apply Modality LUT
-			pixelData, err = ds.applyLUTToData(pixelData, modalityLUT)
-			if err != nil {
-				return nil, fmt.Errorf("failed to apply Modality LUT: %w", err)
-			}
-		}
-	} else {
-		// Apply rescale slope/intercept if present
-		info, err := ds.GetPixelDataInfo()
-		if err == nil && (info.RescaleSlope != 1.0 || info.RescaleIntercept != 0.0) { //nolint:staticcheck // SA9003
-			// Rescale applied during windowing
-		}
-	}
-
-	// Step 2: Apply VOI LUT or windowing
-	if ds.HasVOILUT() {
-		voiLUT, err := ds.GetVOILUTSequence()
-		if err == nil {
-			return ds.applyLUTToData(pixelData, voiLUT)
-		}
-	}
-
-	// Fall back to windowing
-	params := ds.windowingOrDefault()
-	return ds.ApplyWindowing(params.Center, params.Width)
-}
-
-// applyLUTToData applies LUT to any pixel data type.
-func (ds *Dataset) applyLUTToData(pixelData interface{}, lut *VOILUTParameters) (interface{}, error) {
-	switch arr := pixelData.(type) {
-	case [][][]uint8:
-		return applyLUTToUint8(arr, lut)
-	case [][][]uint16:
-		return applyLUTToUint16(arr, lut)
-	case [][][]int16:
-		return applyLUTToInt16(arr, lut)
-	case [][][]uint32:
-		return applyLUTToUint32(arr, lut)
-	default:
-		return nil, fmt.Errorf("unsupported pixel data type")
-	}
+	return ds.renderGrayFrames(nil)
 }

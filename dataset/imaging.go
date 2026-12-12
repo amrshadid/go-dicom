@@ -58,88 +58,32 @@ func firstWindowValue(ds *Dataset, t tag.Tag) (int32, bool) {
 	return int32(math.Round(f)), true
 }
 
-// windowingOrDefault is the data set's window, or Center 40, Width 400 when it
-// gives none: the window ApplyWindowingWithParams and the VOI fallbacks have
-// always used then. It is GetWindowingParameters, under the name its callers
-// here read best by.
-func (ds *Dataset) windowingOrDefault() *WindowingParams {
-	return ds.GetWindowingParameters()
-}
-
-// ApplyWindowing applies window/level transformation to 16-bit pixel data.
-// Maps the windowed range to 0-255 (8-bit display range) using standard DICOM windowing algorithm.
+// ApplyWindowing draws every frame of a grayscale image through the window
+// of the given center and width (PS3.3 C.11.2.1.2, LINEAR), after the
+// image's Modality LUT or rescale, and gives the 8-bit levels by frame, row
+// and column. A color image is an error.
+//
+// Deprecated: use RenderFrame, which draws an image for display with every
+// stage of PS3.3 C.11 and gives the picture as an image.Image. Since 1.13
+// this is RenderFrame frame by frame: until then it read signed samples as
+// unsigned, applied no rescale, ignored MONOCHROME1 and fell back to a CT
+// window of 40/400 for any image.
 func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error) {
-	// Retrieve 16-bit pixel data
-	pixelArray, err := ds.PixelArray()
-	if err != nil {
-		return nil, err
-	}
-
-	// Type assert to 16-bit array format
-	pixelData16, ok := pixelArray.([][][]uint16)
-	if !ok {
-		return nil, fmt.Errorf("ApplyWindowing requires 16-bit pixel data")
-	}
-
-	frames := len(pixelData16)
-	if frames == 0 {
-		return nil, fmt.Errorf("no frames in pixel data")
-	}
-
-	rows := len(pixelData16[0])
-	if rows == 0 {
-		return nil, fmt.Errorf("no rows in pixel data")
-	}
-
-	cols := len(pixelData16[0][0])
-	if cols == 0 {
-		return nil, fmt.Errorf("no columns in pixel data")
-	}
-
-	// Create output 8-bit array
-	output := make([][][]uint8, frames)
-
-	// Pre-calculate windowing constants for efficiency
-	centerFloat := float64(center)
-	widthFloat := float64(width)
-	halfWidth := widthFloat / 2.0
-	minValue := centerFloat - halfWidth
-	maxValue := centerFloat + halfWidth
-	valueRange := maxValue - minValue
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols)
-			for c := 0; c < cols; c++ {
-				// Get original pixel value
-				pixelValue := float64(pixelData16[f][r][c])
-
-				// Apply windowing
-				var displayValue uint8
-				if pixelValue < minValue {
-					displayValue = 0
-				} else if pixelValue > maxValue {
-					displayValue = 255
-				} else {
-					// Linear interpolation between 0-255
-					normalized := (pixelValue - minValue) / valueRange
-					displayValue = uint8(normalized * 255.0)
-				}
-
-				output[f][r][c] = displayValue
-			}
-		}
-	}
-
-	return output, nil
+	return ds.renderGrayFrames(&RenderOptions{Window: &Window{Center: float64(center), Width: float64(width)}})
 }
 
-// ApplyWindowingWithParams applies windowing using stored dataset parameters.
-// Falls back to Center 40, Width 400 if the dataset gives no window.
+// ApplyWindowingWithParams draws every frame of a grayscale image as
+// RenderFrame does with no options: through its own window or VOI LUT, or
+// over the range of its values when it has neither. A color image is an
+// error.
+//
+// Deprecated: use RenderFrame, which draws an image for display with every
+// stage of PS3.3 C.11 and gives the picture as an image.Image. Since 1.13
+// this is RenderFrame frame by frame: until then it read signed samples as
+// unsigned, applied no rescale, ignored MONOCHROME1 and fell back to a CT
+// window of 40/400 for any image.
 func (ds *Dataset) ApplyWindowingWithParams() ([][][]uint8, error) {
-	params := ds.windowingOrDefault()
-	return ds.ApplyWindowing(params.Center, params.Width)
+	return ds.renderGrayFrames(nil)
 }
 
 // ColorSpace represents a color space conversion type
@@ -289,87 +233,15 @@ func (ds *Dataset) GetVOILUT() (*LUTSequence, error) {
 	return nil, fmt.Errorf("VOI LUT retrieval not yet implemented - requires sequence handling")
 }
 
-// ApplyVOILUT applies Value of Interest Lookup Table to pixel data.
-// The VOI LUT maps pixel values through a lookup table for enhanced visualization.
+// ApplyVOILUT draws every frame of a grayscale image as RenderFrame does with
+// no options, its VOI LUT applied when it has one, and gives the 8-bit levels
+// by frame, row and column as a [][][]uint8. A color image is an error.
+//
+// Deprecated: use RenderFrame, which draws an image for display with every
+// stage of PS3.3 C.11 and gives the picture as an image.Image. Since 1.13
+// this is RenderFrame frame by frame: until then it read signed samples as
+// unsigned, applied no rescale, ignored MONOCHROME1 and fell back to a CT
+// window of 40/400 for any image.
 func (ds *Dataset) ApplyVOILUT() (interface{}, error) {
-	// Get the VOI LUT from dataset
-	lut, err := ds.GetVOILUT()
-	if err != nil {
-		// If no VOI LUT, fallback to windowing
-		return ds.ApplyWindowingWithParams()
-	}
-
-	// Get pixel array
-	pixelArray, err := ds.PixelArray()
-	if err != nil {
-		return nil, err
-	}
-
-	// Apply LUT based on data type
-	switch arr := pixelArray.(type) {
-	case [][][]uint16:
-		return applyLUTTo16Bit(arr, lut)
-	case [][][]uint32:
-		return applyLUTTo32Bit(arr, lut)
-	default:
-		return nil, fmt.Errorf("unsupported pixel data type for LUT application")
-	}
-}
-
-// applyLUTTo16Bit applies a lookup table to 16-bit pixel data
-func applyLUTTo16Bit(pixelData [][][]uint16, lut *LUTSequence) ([][][]uint8, error) {
-	frames := len(pixelData)
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols)
-			for c := 0; c < cols; c++ {
-				pixelValue := pixelData[f][r][c]
-				// Calculate LUT index
-				idx := int(pixelValue) - int(lut.FirstMappedValue)
-				if idx < 0 || idx >= int(lut.NumEntries) {
-					output[f][r][c] = 0
-				} else {
-					// LUT maps to output values (typically 8-bit)
-					output[f][r][c] = uint8(lut.Data[idx] & 0xFF)
-				}
-			}
-		}
-	}
-
-	return output, nil
-}
-
-// applyLUTTo32Bit applies a lookup table to 32-bit pixel data
-func applyLUTTo32Bit(pixelData [][][]uint32, lut *LUTSequence) ([][][]uint8, error) {
-	frames := len(pixelData)
-	rows := len(pixelData[0])
-	cols := len(pixelData[0][0])
-
-	output := make([][][]uint8, frames)
-
-	for f := 0; f < frames; f++ {
-		output[f] = make([][]uint8, rows)
-		for r := 0; r < rows; r++ {
-			output[f][r] = make([]uint8, cols)
-			for c := 0; c < cols; c++ {
-				pixelValue := pixelData[f][r][c]
-				// Calculate LUT index
-				idx := int(pixelValue) - int(lut.FirstMappedValue)
-				if idx < 0 || idx >= int(lut.NumEntries) {
-					output[f][r][c] = 0
-				} else {
-					// LUT maps to output values (typically 8-bit)
-					output[f][r][c] = uint8(lut.Data[idx] & 0xFF)
-				}
-			}
-		}
-	}
-
-	return output, nil
+	return ds.renderGrayFrames(nil)
 }

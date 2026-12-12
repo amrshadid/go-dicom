@@ -394,8 +394,10 @@ says which window; with nil it is left out.
   frame at a time (a server does), give `Range` the image's `ValueRange`.
 - **A fractional window width** is allowed for `LINEAR_EXACT` and `SIGMOID`
   (PS3.3 C.11.2.1.3); `LINEAR` keeps its width of at least 1.
-- **`ApplyWindowing` is not `RenderFrame`.** It reads samples as unsigned and
-  applies no rescale.
+- **`ApplyWindowing`, `ApplyVOILUT` and `ApplyPresentationLUT` are
+  deprecated.** Since 1.13 they draw through `RenderFrame` and give a
+  grayscale image's levels as arrays; before, they read samples as unsigned,
+  applied no rescale and ignored MONOCHROME1.
 - **Burned-in text.** Overlay planes are drawn when asked (above); burned-in text
   is part of the pixels and is rendered.
 
