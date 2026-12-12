@@ -509,7 +509,10 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           set -o pipefail
-          go test ./dicomweb ./internal/cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log | grep -E "^(--- |ok|FAIL)"
+          # The result lines and each test's own messages (indented
+          # file:line), so a failure shows why.
+          go test ./dicomweb ./internal/cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log |
+            grep -E "^(--- |ok|FAIL)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
           if grep -q -- "--- SKIP" dcm4che.log; then
             echo "::error::a dcm4che or dcm4chee-arc test skipped"
             exit 1
