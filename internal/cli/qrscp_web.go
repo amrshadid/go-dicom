@@ -121,6 +121,12 @@ func webHandler(store *dcmstore.Store, token string, report func(line string)) h
 // reported to report. A WebSocket upgrade passes the same check: the
 // notification connection of the Worklist Service is a resource like any
 // other.
+//
+// With no token the service listens on this machine only, and answers only
+// a request addressed to it there: one whose Host is localhost or a
+// loopback address. A web page whose own name an attacker points at
+// 127.0.0.1 (DNS rebinding) is otherwise of the same origin as the service
+// for the browser that loaded it, and could read and store through it.
 func guardedWeb(service, wado http.Handler, token string, report func(line string)) http.Handler {
 	prefixed := http.StripPrefix(webPrefix, service)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +139,9 @@ func guardedWeb(service, wado http.Handler, token string, report func(line strin
 				where += ", and WADO-URI at " + wadoPath
 			}
 			http.Error(recorded, where, http.StatusNotFound)
+		case token == "" && !loopbackHost(r.Host):
+			http.Error(recorded, "without a token this service answers only requests addressed to localhost or a loopback address",
+				http.StatusForbidden)
 		case token != "" && !bearerIs(r, token):
 			recorded.Header().Set("WWW-Authenticate", `Bearer realm="go-dicom"`)
 			http.Error(recorded, "this service needs a bearer token", http.StatusUnauthorized)
@@ -147,6 +156,20 @@ func guardedWeb(service, wado http.Handler, token string, report func(line strin
 			report(fmt.Sprintf("  Web: %s %s -> %d", r.Method, r.URL.Path, recorded.status))
 		}
 	})
+}
+
+// loopbackHost reports whether a request's Host names this machine:
+// localhost, or a loopback address, with or without a port.
+func loopbackHost(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // bearerIs reports whether a request carries the token, compared in

@@ -336,8 +336,12 @@ $ go-dicom qrscp -port 41004 -bind 127.0.0.1 -output archive -web 0.0.0.0:41081
 Error: -web 0.0.0.0:41081 can be reached from other machines, so it needs -web-token (or DICOMWEB_TOKEN): without one anybody who can reach the port can read the archive
 ```
 
-With a token, every request needs `Authorization: Bearer <token>`. Otherwise
-the answer is 401. A path outside `/dicom-web` gets 404. Under `-tls`, the
+Without a token, the service answers only a request whose `Host` is
+`localhost` or a loopback address, and any other with 403: a web page
+whose own name an attacker points at 127.0.0.1 (DNS rebinding) would
+otherwise be of the same origin as the archive for the browser on this
+machine. With a token, every request needs `Authorization: Bearer <token>`.
+Otherwise the answer is 401. A path outside `/dicom-web` gets 404. Under `-tls`, the
 service is HTTPS with the same certificate, and with `-tls-ca` it asks for a
 client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-https).
 
