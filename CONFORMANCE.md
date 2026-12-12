@@ -413,7 +413,7 @@ are using that package.
 | Explicit VR Big Endian | read/write | yes |
 | Deflated Explicit VR Little Endian | read/write | yes |
 | RLE Lossless | read/write | **yes** |
-| JPEG Baseline | read/write | yes, via the standard library |
+| JPEG Baseline | read/write | **yes**, in pure Go: 8-bit frames entropy-decoded by Go's `image/jpeg`, their color conversion and chroma upsampling this module's own (§8.1) |
 | JPEG Extended, Lossless, JPEG-LS, JPEG 2000 | read/write | **yes**, all in pure Go |
 | High-Throughput JPEG 2000 (`.201`, `.202`, `.203`) | read/write | **yes**, in pure Go, decoded and encoded |
 | JPEG 2000 Part 2 Multi-component (`.92`, `.93`) | read/write | **yes**, in pure Go, decoded and encoded |
