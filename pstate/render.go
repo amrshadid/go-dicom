@@ -87,9 +87,11 @@ const maxRenderPixels = 1 << 26
 // A state Render does not apply in full is refused by name, not shown
 // otherwise: a Blending state (it needs two series registered and one
 // resampled onto the other, C.11.14), a rotation that is not a multiple of
-// 90 degrees, a mask whose frames need a Pixel Intensity Relationship LUT,
-// and a Presentation LUT Shape other than IDENTITY or INVERSE (LIN OD needs
-// the illumination and reflected ambient light of a film viewer, C.11.6).
+// 90 degrees, a Pixel Intensity Relationship LUT item with no table it can
+// use, and a Presentation LUT Shape other than IDENTITY, INVERSE or LIN OD.
+// LIN OD, a hardcopy shape C.11.6 does not list, is drawn as
+// [dataset.Dataset.RenderFrame] draws it, from the image's Min and Max
+// Density, and as IDENTITY with Warn told when the image has none.
 //
 // The image must be one the state refers to (and the frame one it names, when it
 // names frames).
@@ -154,9 +156,14 @@ func (p *PresentationState) renderable(instance string, frame int) error {
 		return fmt.Errorf("pstate: an Image Rotation of %d; it is 0, 90, 180 or 270 (PS3.3 C.10.6)", p.Rotation)
 	}
 	for _, m := range p.Masks {
-		if m.IntensityLUT && applies(m.Applies, instance, frame) {
-			return errors.New("pstate: the mask subtraction has a Pixel Intensity Relationship LUT Sequence (PS3.3 C.11.19), " +
-				"which is not applied")
+		if !applies(m.Applies, instance, frame) {
+			continue
+		}
+		for _, l := range m.IntensityLUTs {
+			if l.LUT == nil || len(l.FrameRange)%2 != 0 {
+				return errors.New("pstate: a Pixel Intensity Relationship LUT Sequence item (PS3.3 C.11.19) " +
+					"without a LUT Descriptor and LUT Data that agree, or whose LUT Frame Range is not pairs")
+			}
 		}
 	}
 	return nil
@@ -341,6 +348,12 @@ func (p *PresentationState) subtraction(instance string, frame int) []dataset.Ma
 		}
 		item := dataset.MaskSubtraction{Operation: m.Operation, FrameRange: m.FrameRange, MaskFrames: m.MaskFrames,
 			ContrastAveraging: m.ContrastAveraging, TIDOffset: m.TIDOffset}
+		for _, l := range m.IntensityLUTs {
+			if l.LUT != nil {
+				item.IntensityLUTs = append(item.IntensityLUTs, dataset.MaskIntensityLUT{
+					FrameRange: l.FrameRange, FirstMapped: l.LUT.FirstMapped, Data: l.LUT.Data})
+			}
+		}
 		for _, ps := range m.PixelShifts {
 			shifted := item
 			shifted.FrameRange = intersectRanges(m.FrameRange, ps.FrameRange)
@@ -375,7 +388,7 @@ func intersectRanges(a, b []int) []int {
 // pipeline renders the frame with the state's LUTs in place of the image's.
 func (p *PresentationState) pipeline(img *dataset.Dataset, instance string, frame int, opts *RenderOptions) (*samples, error) {
 	work := img
-	ropts := &dataset.RenderOptions{ColorSpace: opts.ColorSpace}
+	ropts := &dataset.RenderOptions{ColorSpace: opts.ColorSpace, Warn: opts.Warn}
 	if p.Kind == Color && len(p.ICCProfile) > 0 {
 		ropts.ICCProfile = p.ICCProfile
 		if ropts.ColorSpace == "" {

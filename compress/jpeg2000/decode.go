@@ -469,7 +469,13 @@ func inverseComponentTransform(planes [][]float32, reversible bool) error {
 			planes[2][i] = float32(int32(y1) + g)
 			continue
 		}
-		// ICT (G.3.2).
+		// ICT (T.800 Annex G, G.3.2). The coefficients are YBR_FULL's, but
+		// this is not internal/pixelcodec.YBRFullToRGB and must not call
+		// it: it runs in float32 on samples still centered on 0 (the DC
+		// level shift of G.1.2 comes after it, so there is no 128 to take
+		// off), and rounding (roundSample, to even) and clamping
+		// (sampleRange, to the component's depth) are later steps, not
+		// this one's. In float64 a sample on a half could round the other way.
 		planes[0][i] = y0 + 1.402*y2
 		planes[1][i] = y0 - 0.344136*y1 - 0.714136*y2
 		planes[2][i] = y0 + 1.772*y1

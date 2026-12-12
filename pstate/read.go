@@ -486,12 +486,18 @@ func (r *reader) masks(ds *dataset.Dataset) []Mask {
 	var out []Mask
 	for _, it := range ds.Items(tagMaskSeq) {
 		m := Mask{
-			Applies:      r.applies(it),
-			Operation:    strings.TrimSpace(it.TextOrEmpty(tagMaskOperation)),
-			FrameRange:   it.Ints(tagMaskFrameRange),
-			MaskFrames:   it.Ints(tagMaskFrames),
-			TIDOffset:    1,
-			IntensityLUT: it.Contains(tagIntensityLUTSeq),
+			Applies:    r.applies(it),
+			Operation:  strings.TrimSpace(it.TextOrEmpty(tagMaskOperation)),
+			FrameRange: it.Ints(tagMaskFrameRange),
+			MaskFrames: it.Ints(tagMaskFrames),
+			TIDOffset:  1,
+		}
+		for _, item := range it.Items(tagIntensityLUTSeq) {
+			m.IntensityLUTs = append(m.IntensityLUTs, IntensityLUT{
+				FrameRange: item.Ints(tagLUTFrameRange),
+				Function:   strings.TrimSpace(item.TextOrEmpty(tagLUTFunction)),
+				LUT:        lutOf(item, 0),
+			})
 		}
 		if v := it.Ints(tagContrastAveraging); len(v) == 1 {
 			m.ContrastAveraging = v[0]

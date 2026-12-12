@@ -187,10 +187,11 @@ func malformed(format string, args ...any) error {
 	return fmt.Errorf("icc: malformed profile: "+format, args...)
 }
 
-// Parse reads a profile.
-func Parse(data []byte) (*Profile, error) {
-	// ICC.1 7.2: a 128-byte header, its first four bytes the size and
-	// "acsp" at 36; then the tag count and the table.
+// checkHeader checks the header of a profile (ICC.1 7.2: a 128-byte
+// header, its first four bytes the size and "acsp" at 36; then the tag
+// count and the table) and its version, and returns the profile's bytes,
+// as many as the header gives.
+func checkHeader(data []byte) ([]byte, error) {
 	if len(data) < 132 {
 		return nil, malformed("%d bytes is shorter than a header and a tag count", len(data))
 	}
@@ -204,16 +205,26 @@ func Parse(data []byte) (*Profile, error) {
 	if size > MaxSize {
 		return nil, unsupported("a profile of %d bytes is larger than the %d read", size, MaxSize)
 	}
-	data = data[:size]
-
-	p := &Profile{Version: int(data[8]), Class: string(data[12:16])}
-	if p.Version != 2 && p.Version != 4 {
+	if data[8] != 2 && data[8] != 4 {
 		return nil, unsupported("version %d.%d; versions 2 and 4 are read", data[8], data[9]>>4)
 	}
+	return data[:size], nil
+}
+
+// Parse reads a profile that describes a device or a color space: input,
+// display, output or color space. ParseLink reads a device link or an
+// abstract profile.
+func Parse(data []byte) (*Profile, error) {
+	data, err := checkHeader(data)
+	if err != nil {
+		return nil, err
+	}
+	p := &Profile{Version: int(data[8]), Class: string(data[12:16])}
 	switch p.Class {
 	case "mntr", "scnr", "prtr", "spac":
 	default:
-		return nil, unsupported("profile class %q; input (scnr), display (mntr), output (prtr) and color space (spac) profiles are read", p.Class)
+		return nil, unsupported("profile class %q; input (scnr), display (mntr), output (prtr) and color space (spac) profiles "+
+			"describe a picture's colors, and a device link or abstract profile is applied otherwise (ParseLink)", p.Class)
 	}
 	space, pcs := string(data[16:20]), string(data[20:24])
 	switch space {
@@ -549,3 +560,7 @@ func mul3(a, b [3][3]float64) [3][3]float64 {
 	}
 	return r
 }
+
+// Inverse3 is the inverse of a 3 by 3 matrix, for the other color
+// conversions of the module (a YBR matrix the standard gives one way).
+func Inverse3(m [3][3]float64) [3][3]float64 { return inv3(m) }
