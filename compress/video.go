@@ -82,11 +82,11 @@ type VideoFrame struct {
 	BitsStored int
 	// Err is set, and the other fields but Index are not, for a frame the
 	// decoder leaves undecoded while it decodes the frames after it: a
-	// frame of an H.264 video coded in a way the decoder does not predict
-	// (field and MBAFF inter prediction, SP slices), or of an H.264 or
-	// H.265 video predicted from a frame the stream does not hold, for
-	// which Err is a *video.InterFrameError,
-	// video.ErrInterFrame to errors.Is.
+	// frame of an H.264 or H.265 video predicted from a frame the stream
+	// does not hold (a stream that begins after its intra frame, say),
+	// for which Err is a *video.InterFrameError, video.ErrInterFrame to
+	// errors.Is. Every other frame of a stream the decoder takes is
+	// decoded.
 	Err error
 }
 

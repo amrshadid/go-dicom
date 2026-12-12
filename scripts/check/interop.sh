@@ -3311,13 +3311,14 @@ by_http = sorted((first(s, "0020000D"), first(s, "00100010")) for s in studies)
 if by_find != by_http or len(by_http) != len({str(d.StudyInstanceUID) for d in files}):
     sys.exit("C-FIND found %r and HTTP found %r" % (by_find, by_http))
 
-# A name is matched whatever its case, and nothing found is 204.
+# A name is matched whatever its case, and nothing found is 200 with an
+# empty list (PS3.18 10.6.3, CP-2473).
 name = str(files[0].PatientName)
 status, found = get(ours, "/studies", {"PatientName": name[:3].lower() + "*"})
 if status != 200 or name not in [first(s, "00100010") for s in found]:
     sys.exit("a search for %r in lower case did not find it" % name)
 status, found = get(ours, "/studies", {"PatientName": "NOBODY^AT^ALL"})
-if status != 204:
+if status != 200 or found:
     sys.exit("a search that matches nothing answered %d" % status)
 status, _ = get(ours, "/studies", {"PatientNmae": "x"})
 if status != 400:
@@ -3327,7 +3328,7 @@ if status != 400:
 guarded = "http://127.0.0.1:18741/dicom-web"
 if get(guarded, "/studies")[0] != 401 or get(guarded, "/studies", token="wrong")[0] != 401:
     sys.exit("the guarded archive answered a request with no token, or a wrong one")
-if get(guarded, "/studies", token="interop-token")[0] != 204:
+if get(guarded, "/studies", token="interop-token")[0] != 200:
     sys.exit("the guarded archive refused its own token")
 
 print("%d files stored over DIMSE and HTTP, found at three levels%s, retrieved as stored and decoded, and described; C-FIND and HTTP agree; a wrong study is refused; the token is enforced"
@@ -4042,6 +4043,19 @@ for name in sorted(n for n in os.listdir(corpus) if n.endswith(".dcm")):
         want = numpy.round((windowed - y_min) / (y_max - y_min) * 255)
         if photometric == "MONOCHROME1":
             want = 255 - want
+        # The overlay planes are drawn on a rendered frame, in white
+        # (PS3.3 C.9): pydicom's overlay_array, placed at Overlay Origin.
+        for group in range(0x6000, 0x6020, 2):
+            if (group, 0x3000) not in ds or ds.get((group, 0x0040)) is None:
+                continue
+            if str(ds[group, 0x0040].value).upper() != "G":
+                continue
+            plane = ds.overlay_array(group)
+            top, left = (int(v) - 1 for v in ds[group, 0x0050].value)
+            rows, cols = want.shape[:2]
+            for y, x in zip(*numpy.nonzero(plane)):
+                if 0 <= top + y < rows and 0 <= left + x < cols:
+                    want[top + y, left + x] = 255
         if mine.shape != want.shape or numpy.abs(mine - want).max() > 1:
             sys.exit("%s: the rendered frame differs from pydicom's windowing" % name)
         gray += 1
