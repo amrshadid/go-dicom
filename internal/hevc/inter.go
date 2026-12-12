@@ -33,6 +33,13 @@ type interScratch struct {
 	pred [2][64 * 64]int16
 }
 
+// deepScratch is interScratch's room for the intermediate samples of
+// bit depths above 12, which int16 cannot hold.
+type deepScratch struct {
+	tmp  [(64 + 7) * 64]int32
+	pred [2][64 * 64]int32
+}
+
 // interCU decodes the prediction units of an inter coding unit at (x0, y0),
 // predicts them, and decodes its residual (7.3.8.5).
 func (s *sliceDec) interCU(x0, y0, log2 int, skip bool) error {
@@ -102,7 +109,7 @@ func (s *sliceDec) interCU(x0, y0, log2 int, skip bool) error {
 		s.markEdges(x0, y0, log2)
 		return nil
 	}
-	return s.transformTree(x0, y0, x0, y0, log2, 0, 0, sps.MaxTransformDepthInter, false, false, false)
+	return s.transformTree(x0, y0, x0, y0, log2, 0, 0, sps.MaxTransformDepthInter, false, [2]bool{}, [2]bool{})
 }
 
 // partMode decodes part_mode of an inter coding unit (9.3.3.7, Table 9-43).

@@ -433,13 +433,13 @@ func (s *Server) sendFrames(w http.ResponseWriter, r *http.Request, source *fram
 		}
 		return source.frame(r.Context(), n, decode)
 	}
-	// A frame of a video known not to decode is refused before any is.
-	if teller, ok := source.frames.(interface{ FrameError(int) error }); ok {
-		for _, n := range numbers {
-			if err := teller.FrameError(n - 1); err != nil {
-				s.fail(w, r, err)
-				return
-			}
+	// The frames of a video come from one stream: when several are asked
+	// for, each is decoded once before anything is written, so that one
+	// that is not decoded is a 406 rather than a body cut off.
+	if len(numbers) > 1 {
+		if err := source.checkVideoFrames(r.Context(), numbers); err != nil {
+			s.fail(w, r, err)
+			return
 		}
 	}
 	first, err := frame(numbers[0])

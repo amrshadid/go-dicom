@@ -310,16 +310,22 @@ func (s *HEVCSlice) parseInter(b *bits) error {
 		}
 	}
 	if pps.WeightedPred && s.SliceType == 1 || pps.WeightedBipred && s.SliceType == 0 {
-		s.parseWeights(b, lists, sps.ChromaFormatIDC != 0)
+		s.parseWeights(b, lists, sps)
 	}
 	s.MaxNumMergeCand = 5 - int(b.ueMax(4, "five_minus_max_num_merge_cand"))
 	return b.err
 }
 
 // parseWeights reads pred_weight_table() (7.3.6.3) and derives the weights
-// and offsets (7.4.7.3) for the 8-bit offsets of a picture without
-// high_precision_offsets_enabled_flag.
-func (s *HEVCSlice) parseWeights(b *bits, lists int, chroma bool) {
+// and offsets (7.4.7.3). The offsets have 8 bits, or the bit depth with
+// high_precision_offsets_enabled_flag: WpOffsetHalfRangeY and
+// WpOffsetHalfRangeC of 7-33 and 7-34.
+func (s *HEVCSlice) parseWeights(b *bits, lists int, sps *HEVCSPS) {
+	chroma := sps.ChromaFormatIDC != 0
+	halfY, halfC := 1<<7, 1<<7
+	if sps.HighPrecisionOffsets {
+		halfY, halfC = 1<<(sps.BitDepthLuma-1), 1<<(sps.BitDepthChroma-1)
+	}
 	w := &HEVCPredWeights{}
 	s.Weights = w
 	w.LumaLog2Denom = int(b.ueMax(7, "luma_log2_weight_denom"))
@@ -346,7 +352,7 @@ func (s *HEVCSlice) parseWeights(b *bits, lists int, chroma bool) {
 			w.LumaWeight[l][i] = 1 << w.LumaLog2Denom
 			if lumaFlag[i] {
 				dw, off := int(b.se()), int(b.se())
-				if dw < -128 || dw > 127 || off < -128 || off > 127 {
+				if dw < -128 || dw > 127 || off < -halfY || off >= halfY {
 					b.err = fmt.Errorf("a luma weight or offset out of range")
 					return
 				}
@@ -359,14 +365,14 @@ func (s *HEVCSlice) parseWeights(b *bits, lists int, chroma bool) {
 					continue
 				}
 				dw, doff := int(b.se()), int(b.se())
-				if dw < -128 || dw > 127 || doff < -512 || doff > 511 {
+				if dw < -128 || dw > 127 || doff < -4*halfC || doff >= 4*halfC {
 					b.err = fmt.Errorf("a chroma weight or offset out of range")
 					return
 				}
 				cw := w.ChromaWeight[l][i][j] + dw
 				w.ChromaWeight[l][i][j] = cw
-				// 7-56 with wpOffsetHalfRangeC 128.
-				w.ChromaOffset[l][i][j] = min(max(128-((128*cw)>>w.ChromaLog2Denom)+doff, -128), 127)
+				// 7-56.
+				w.ChromaOffset[l][i][j] = min(max(halfC-((halfC*cw)>>w.ChromaLog2Denom)+doff, -halfC), halfC-1)
 			}
 		}
 	}

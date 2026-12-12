@@ -120,7 +120,7 @@ func FuzzAVCHeaders(f *testing.F) {
 // its reference picture lists and pred_weight_table(), which need both.
 // Each input is also parsed as every header on its own.
 func FuzzHEVCHeaders(f *testing.F) {
-	for _, name := range []string{"hevc.265", "hevc-inter.265"} {
+	for _, name := range []string{"hevc.265", "hevc-inter.265", "hevc-444.265"} {
 		var sps, pps []byte
 		for _, n := range nalsOf(readTestdata(f, name)) {
 			if len(n) < 3 {
@@ -152,6 +152,14 @@ func FuzzHEVCHeaders(f *testing.F) {
 			}
 			if pps, err := parseHEVCPPS(rbsp); err == nil {
 				ppss[pps.ID] = pps
+			}
+			if vps, err := ParseHEVCVPS(rbsp); err == nil {
+				for _, l := range vps.Layers {
+					_ = vps.Layer(l.ID)
+					if l.RepFormat >= len(vps.RepFormats) && len(vps.RepFormats) > 0 {
+						t.Fatalf("layer %d has rep format %d of %d", l.ID, l.RepFormat, len(vps.RepFormats))
+					}
+				}
 			}
 		}
 		if len(nal) < 3 {

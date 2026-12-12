@@ -28,7 +28,8 @@ import (
 // compress.VideoDecoderFor's: this module decodes MPEG-2 and the intra
 // frames of H.264 and H.265; a coding with no decoder, or one the stream's headers
 // say this module's decoder does not decode (compress.ErrVideoNotDecoded:
-// a 4:2:2 or 10-bit H.264 video, a 4:2:2 H.265 one, say), is refused with an error that is
+// a 4:2:2 or 10-bit H.264 video, an H.265 one with separate color
+// planes, say), is refused with an error that is
 // ErrUndecodedSyntax to errors.Is. A frame the decoder leaves undecoded,
 // an H.264 or H.265 frame predicted from other frames, stops it with an error that
 // is ErrUndecodedSyntax and video.ErrInterFrame to errors.Is, and a

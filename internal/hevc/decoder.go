@@ -1,10 +1,21 @@
-// Package hevc decodes ITU-T H.265 (ISO/IEC 23008-2) video of the Main,
-// Main 10 and Main Still Picture profiles of the transfer syntaxes PS3.5
-// 8.2.10 and 8.2.11 define, in 4:2:0 or monochrome at 8 to 10 bits: intra
-// pictures and the pictures predicted from others, with P and B slices.
-// Those sections ask for chroma_format_idc 1 and 8 or 10 bits, so the range
-// extensions (4:2:2, 4:4:4, more bits) and the multilayer extensions are
-// not among what DICOM carries.
+// Package hevc decodes ITU-T H.265 (ISO/IEC 23008-2) video: intra
+// pictures and the pictures predicted from others, with P and B slices,
+// of version 1 (the Main, Main 10 and Main Still Picture profiles) and of
+// the range extensions (the format range extensions and high throughput
+// profiles of Annex A).
+//
+// DICOM asks for less. PS3.5 8.2.10 (HEVC/H.265 Main Profile / Level 5.1)
+// and 8.2.11 (HEVC/H.265 Main 10 Profile / Level 5.1) carry 4:2:0 video
+// (chroma_format_idc 1) of 8 bits, and of 10 bits for Main 10, and name
+// neither the range nor the multilayer extensions. An archive receives
+// what other systems write, though, so everything this package can decode
+// it decodes: 4:2:2, 4:4:4 and monochrome, 8 to 16 bits, and the coding
+// tools of sps_range_extension() and pps_range_extension() (transform skip
+// rotation, context and larger blocks, implicit and explicit residual
+// DPCM, extended precision, intra smoothing disabled, high precision
+// offsets, persistent Rice adaptation, CABAC bypass alignment,
+// cross-component prediction, chroma QP offset lists and the SAO offset
+// scale).
 //
 // It decodes CABAC slice segments, dependent slice segments, tiles and
 // wavefront parallel processing (entry points), every intra coding unit
@@ -19,13 +30,18 @@
 // its place in output order.
 //
 // Streams this package does not decode are refused from their parameter
-// sets with ErrUnsupported: a chroma format other than 4:2:0 and
-// monochrome, a bit depth above 10, separate color planes, and the coding
-// tools of the range, multilayer, 3D and screen content extensions.
+// sets with ErrUnsupported: a bit depth above 16, separate color planes,
+// and the coding tools of the screen content extensions. Of a multilayer
+// stream (MV-HEVC, SHVC, 3D-HEVC: Annexes F to I) the base layer is
+// decoded: the NAL units of the other layers (nuh_layer_id above 0) are
+// passed over, as 7.4.2.2 tells a decoder of the profiles of Annex A to,
+// and so are the multilayer and 3D extensions of the base layer's
+// parameter sets, which bear only on the decoding of the other layers.
 //
 // Frames come out in output order, as internal/video's Scan gives it.
 // Every sample matches the reference decoder's output of the H.265.1
-// conformance streams the tests compare.
+// conformance streams the tests compare: all those of version 1 and of the
+// range extensions.
 package hevc
 
 import (
@@ -61,7 +77,8 @@ type Frame struct {
 	Type byte
 	// Width and Height are the frame's size after the conformance window.
 	Width, Height int
-	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0.
+	// ChromaFormat is chroma_format_idc: 0 for monochrome, 1 for 4:2:0, 2
+	// for 4:2:2 and 3 for 4:4:4.
 	ChromaFormat int
 	// BitDepth and BitDepthChroma are the bit depths of the samples.
 	BitDepth, BitDepthChroma int
@@ -119,19 +136,11 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 	switch {
 	case sps.SeparateColorPlane:
 		return fmt.Errorf("%w: a separate plane for each color component", ErrUnsupported)
-	case sps.ChromaFormatIDC > 1:
-		return fmt.Errorf("%w: chroma_format_idc %d (only 4:2:0 and monochrome are decoded)",
-			ErrUnsupported, sps.ChromaFormatIDC)
-	case sps.BitDepthLuma > 10 || sps.BitDepthChroma > 10 && sps.ChromaFormatIDC != 0:
-		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 10 are decoded",
+	case sps.BitDepthLuma > 16 || sps.BitDepthChroma > 16 && sps.ChromaFormatIDC != 0:
+		return fmt.Errorf("%w: a bit depth of %d (luma) and %d (chroma); 8 to 16 are decoded",
 			ErrUnsupported, sps.BitDepthLuma, sps.BitDepthChroma)
-	case sps.TransformSkipRotation || sps.TransformSkipContext || sps.ImplicitRDPCM || sps.ExplicitRDPCM ||
-		sps.ExtendedPrecision || sps.IntraSmoothingDisabled || sps.HighPrecisionOffsets ||
-		sps.PersistentRiceAdaptation || sps.CabacBypassAlignment:
-		return fmt.Errorf("%w: the coding tools of the range extensions (sps_range_extension)", ErrUnsupported)
-	case sps.OtherExtensions:
-		return fmt.Errorf("%w: a multilayer, 3D or screen content extension of the sequence parameter set",
-			ErrUnsupported)
+	case sps.SCCExtension:
+		return fmt.Errorf("%w: the screen content extension of the sequence parameter set", ErrUnsupported)
 	case sps.PicWidth*sps.PicHeight > maxSamples:
 		return fmt.Errorf("%w: a coded picture of %dx%d, above %d samples", ErrUnsupported,
 			sps.PicWidth, sps.PicHeight, maxSamples)
@@ -144,13 +153,8 @@ func supportedSPS(sps *video.HEVCSPS, maxSamples int) error {
 // supportedPPS refuses a picture parameter set this package does not
 // decode.
 func supportedPPS(pps *video.HEVCPPS) error {
-	if pps.Log2MaxTransformSkipSize > 2 || pps.CrossComponentPrediction || pps.ChromaQPOffsetListEnabled ||
-		pps.Log2SAOOffsetScaleLuma > 0 || pps.Log2SAOOffsetScaleChroma > 0 {
-		return fmt.Errorf("%w: the coding tools of the range extensions (pps_range_extension)", ErrUnsupported)
-	}
-	if pps.OtherExtensions {
-		return fmt.Errorf("%w: a multilayer, 3D or screen content extension of the picture parameter set",
-			ErrUnsupported)
+	if pps.SCCExtension {
+		return fmt.Errorf("%w: the screen content extension of the picture parameter set", ErrUnsupported)
 	}
 	return nil
 }
@@ -478,8 +482,8 @@ func (b *frameBuf) frame() *Frame {
 	x, y := sps.SubWidthC*sps.ConfWinLeft, sps.SubHeightC*sps.ConfTop
 	f.Y = b.y[y*b.yStride+x:]
 	if sps.ChromaFormatIDC != 0 {
-		f.Cb = b.cb[y/2*b.cStride+x/2:]
-		f.Cr = b.cr[y/2*b.cStride+x/2:]
+		f.Cb = b.cb[y/sps.SubHeightC*b.cStride+x/sps.SubWidthC:]
+		f.Cr = b.cr[y/sps.SubHeightC*b.cStride+x/sps.SubWidthC:]
 	}
 	return f
 }

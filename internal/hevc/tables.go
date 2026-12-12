@@ -123,6 +123,11 @@ func chromaQP(qpi int) int {
 	return [14]int{29, 30, 31, 32, 33, 33, 34, 34, 35, 35, 36, 36, 37, 37}[qpi-30]
 }
 
+// modes422 is Table 8-3: the chroma intra prediction mode of a 4:2:2
+// picture by the mode of Table 8-2.
+var modes422 = [35]uint8{0, 1, 2, 2, 2, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 18, 19, 20, 21, 22, 23, 23, 24, 24,
+	25, 25, 26, 27, 27, 28, 28, 29, 29, 30, 31}
+
 // levelScale is 8-309's levelScale[].
 var levelScale = [6]int32{40, 45, 51, 57, 64, 72}
 
@@ -157,7 +162,18 @@ const (
 	ctxSig             = 83 // 44
 	ctxGreater1        = 127
 	ctxGreater2        = 151 // 6
-	numCtx             = 157
+	ctxExplicitRDPCM   = 157 // 2: luma, chroma
+	ctxRDPCMDir        = 159 // 2
+	ctxLog2ResScale    = 161 // 8: four for Cb, four for Cr
+	ctxResScaleSign    = 169 // 2
+	ctxChromaQPOffset  = 171
+	ctxChromaQPIdx     = 172
+	numCtx             = 173
+
+	// ctxStatCoeff holds StatCoeff[0..3] (9.3.2.2) after the context
+	// variables, so they are kept and restored with them.
+	ctxStatCoeff = numCtx
+	numState     = numCtx + 4
 )
 
 // initValues are the initValue of every context variable by initType
@@ -200,6 +216,12 @@ var initValues = [3][numCtx]uint8{{
 	140, 92, 137, 138, 140, 152, 138, 139, 153, 74, 149, 92, 139, 107, 122, 152,
 	140, 179, 166, 182, 140, 227, 122, 197,
 	138, 153, 136, 167, 152, 152, // coeff_abs_level_greater2_flag
+	154, 154, // explicit_rdpcm_flag
+	154, 154, // explicit_rdpcm_dir_flag
+	154, 154, 154, 154, 154, 154, 154, 154, // log2_res_scale_abs_plus1
+	154, 154, // res_scale_sign_flag
+	154, // cu_chroma_qp_offset_flag
+	154, // cu_chroma_qp_offset_idx
 }, {
 	153,
 	185,
@@ -228,10 +250,16 @@ var initValues = [3][numCtx]uint8{{
 	121, 140, 61, 154,
 	155, 154, 139, 153, 139, 123, 123, 63, 153, 166, 183, 140, 136, 153, 154, 166,
 	183, 140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 123, 123, 107,
-	121, 107, 121, 167, 151, 183, 140, 151, 183, 140, 141, 111,
+	121, 107, 121, 167, 151, 183, 140, 151, 183, 140, 140, 140,
 	154, 196, 196, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 137,
 	169, 194, 166, 167, 154, 167, 137, 182,
 	107, 167, 91, 122, 107, 167,
+	139, 139,
+	139, 139,
+	154, 154, 154, 154, 154, 154, 154, 154,
+	154, 154,
+	154,
+	154,
 }, {
 	153,
 	160,
@@ -264,4 +292,10 @@ var initValues = [3][numCtx]uint8{{
 	154, 196, 167, 167, 154, 152, 167, 182, 182, 134, 149, 136, 153, 121, 136, 122,
 	169, 208, 166, 167, 154, 152, 167, 182,
 	107, 167, 91, 107, 107, 167,
+	139, 139,
+	139, 139,
+	154, 154, 154, 154, 154, 154, 154, 154,
+	154, 154,
+	154,
+	154,
 }}

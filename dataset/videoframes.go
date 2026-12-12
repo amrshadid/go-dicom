@@ -40,12 +40,8 @@ type VideoFrames struct {
 	// frameErr is why the frame last yielded with no samples is not
 	// decoded.
 	frameErr error
-	// tells is set when the decoder leaves the frames a scan finds inter
-	// coded undecoded; scan is that scan, once FrameError has made it.
-	tells bool
-	scan  *video.Stream
-	at    int // the index of the frame in last, -1 for none
-	last  []byte
+	at       int // the index of the frame in last, -1 for none
+	last     []byte
 }
 
 // errVideoStop is how VideoFrames stops its decoder.
@@ -63,11 +59,9 @@ func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size
 	if !video.IsSyntax(syntax) {
 		return nil, fmt.Errorf("video frames: transfer syntax %q: %w", syntax, ErrNotVideo)
 	}
-	decoder, ok := compress.VideoDecoderFor(syntax)
-	if !ok {
+	if _, ok := compress.VideoDecoderFor(syntax); !ok {
 		return nil, fmt.Errorf("video frames: %w", ds.undecodedSyntax())
 	}
-	teller, tells := decoder.(interface{ TellsInterFrames() bool })
 	info, err := ds.GetPixelDataInfo()
 	if err != nil {
 		return nil, fmt.Errorf("video frames: %w", err)
@@ -80,32 +74,7 @@ func (ds *Dataset) OpenVideoFrames(ctx context.Context, stream io.ReaderAt, size
 	decoded := ds.Clone()
 	describeDecompressed(decoded, info)
 	return &VideoFrames{ctx: ctx, stored: ds, decoded: decoded, stream: stream, size: size,
-		count: info.NumberOfFrames, at: -1, tells: tells && teller.TellsInterFrames()}, nil
-}
-
-// FrameError tells, before anything is decoded, that frame i will not
-// decode: for a frame of an H.264 or H.265 video predicted from other frames, which
-// this module's decoder leaves undecoded, it is the error ReadFrame would
-// return (ErrUndecodedSyntax and video.ErrInterFrame to errors.Is). It is
-// nil for a frame that decodes, and when the decoder does not tell, as a
-// decoder a program registered does not. The first call reads the stream
-// through once, decoding nothing.
-func (v *VideoFrames) FrameError(i int) error {
-	if !v.tells {
-		return nil
-	}
-	if v.scan == nil {
-		s, err := video.Scan(v.stream, v.size)
-		if err != nil {
-			v.tells = false // decoding will say what is wrong
-			return nil
-		}
-		v.scan = s
-	}
-	if e := v.scan.InterFrame(i); e != nil {
-		return undecodedFrameError{e}
-	}
-	return nil
+		count: info.NumberOfFrames, at: -1}, nil
 }
 
 // Dataset is the data set as the decoded frames are described: the video's
@@ -118,19 +87,16 @@ func (v *VideoFrames) Dataset() *Dataset { return v.decoded }
 func (v *VideoFrames) Frames() int { return v.count }
 
 // ReadFrame returns decoded frame i, counted from 0. The bytes are v's and
-// are valid until the next read or Close. A frame the decoder does not
-// decode, an H.264 or H.265 frame predicted from other frames, is an error that is
-// ErrUndecodedSyntax and video.ErrInterFrame to errors.Is; the frames
-// after it still read.
+// are valid until the next read or Close. A frame the decoder leaves
+// undecoded (VideoFrame.Err), such as one predicted from a frame the
+// stream does not hold, is an error that is ErrUndecodedSyntax and
+// video.ErrInterFrame to errors.Is; the frames after it still read.
 func (v *VideoFrames) ReadFrame(i int) ([]byte, error) {
 	if i < 0 || i >= v.count {
 		return nil, fmt.Errorf("video frames: frame %d does not exist; the video has %d, counted from 0", i, v.count)
 	}
 	if i == v.at {
 		return v.last, nil
-	}
-	if err := v.FrameError(i); err != nil {
-		return nil, err
 	}
 	if v.next == nil || i < v.at {
 		v.restart()

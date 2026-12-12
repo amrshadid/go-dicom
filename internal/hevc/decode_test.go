@@ -44,7 +44,7 @@ func decodeRaw(t *testing.T, data []byte) (frames [][]byte, inter int) {
 // TestDecodeTestdata: every frame of the H.265 test streams, the intra ones
 // and the four predicted from them, in each container, decodes to what
 // ffmpeg decodes; and so does every frame of hevc-inter.265, whose B
-// pictures use weighted prediction.
+// pictures use weighted prediction, and of hevc-444.265, 4:4:4 at 10 bits.
 func TestDecodeTestdata(t *testing.T) {
 	for _, name := range []string{"hevc.265", "hevc.ts", "hevc.mp4"} {
 		t.Run(name, func(t *testing.T) {
@@ -67,8 +67,20 @@ func TestDecodeTestdata(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, inter := decodeRaw(t, data)
-		if len(got) != 8 || inter != 7 || !weighted(t, data) {
-			t.Fatalf("%d frames, %d inter, weighted %v", len(got), inter, weighted(t, data))
+		if len(got) != 8 || inter != 7 || !codesWeights(t, data) {
+			t.Fatalf("%d frames, %d inter, weighted %v", len(got), inter, codesWeights(t, data))
+		}
+		compareFFmpegFile(t, path, got, "")
+	})
+	t.Run("hevc-444.265", func(t *testing.T) {
+		path := filepath.Join("..", "..", "testdata", "video", "hevc-444.265")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, inter := decodeRaw(t, data)
+		if len(got) != 8 || inter != 7 {
+			t.Fatalf("%d frames, %d inter", len(got), inter)
 		}
 		compareFFmpegFile(t, path, got, "")
 	})
@@ -166,6 +178,12 @@ var x265Cases = []struct {
 	{"constrained intra", "testsrc2", "176x144", "yuv420p", "bframes=3:constrained-intra=1", 12, 11},
 	{"transform skip, no TMVP", "testsrc2", "176x144", "yuv420p",
 		"bframes=3:tskip=1:signhide=0:rdoq-level=2:no-tmvp=1", 12, 11},
+	{"4:2:2", "testsrc2", "176x144", "yuv422p", "bframes=3:ref=3", 12, 11},
+	{"4:2:2 10-bit", "testsrc2", "130x70", "yuv422p10le", "bframes=3:amp=1:rect=1", 12, 11},
+	{"4:4:4", "testsrc2", "176x144", "yuv444p", "bframes=3:ref=3", 12, 11},
+	{"4:4:4 12-bit", "testsrc2", "130x70", "yuv444p12le", "bframes=3:weightp=1", 12, 11},
+	{"4:2:0 12-bit", "testsrc2", "176x144", "yuv420p12le", "bframes=3", 12, 11},
+	{"monochrome 12-bit", "testsrc2", "96x64", "gray12le", "bframes=3", 12, 11},
 	{"ref 10-bit wpp slices", "testsrc2", "352x288", "yuv420p10le", "bframes=4:ref=4:wpp=1:slices=2:amp=1:rect=1", 12, 11},
 }
 
@@ -187,23 +205,52 @@ func TestDecodeX265(t *testing.T) {
 			if len(got) != c.frames || inter < c.inter {
 				t.Fatalf("%d frames, %d P or B; %d and at least %d expected", len(got), inter, c.frames, c.inter)
 			}
-			if strings.Contains(c.params, "weightp=1") && !weighted(t, data) {
+			if strings.Contains(c.params, "weightp=1") && !codesWeights(t, data) {
 				t.Fatalf("no slice codes pred_weight_table()")
-			}
-			if c.pixFmt == "gray" {
-				// ffmpeg gives a monochrome frame as gray, without chroma.
-				for i, f := range got {
-					got[i] = f[:len(f)*2/3]
-				}
 			}
 			compareFFmpegFile(t, path, got, "")
 		})
 	}
 }
 
-// weighted tells whether a slice of the stream data codes
+// TestDecodeDeepIntermediates decodes inter streams of x265Cases with the
+// int32 intermediates that bit depths above 12 take, to ffmpeg's output.
+// The Monochrome 16, High Throughput 4:4:4 14 and Screen-Extended High
+// Throughput 4:4:4 14 profiles of Annex A allow P and B slices deeper
+// than 12 bits, but no encoder at hand writes them and no conformance
+// stream has them, so this checks that path's arithmetic where it must
+// agree with the int16 one.
+func TestDecodeDeepIntermediates(t *testing.T) {
+	deepFrom = 0
+	t.Cleanup(func() { deepFrom = 13 })
+	for _, c := range x265Cases {
+		switch c.name {
+		case "B frames", "weighted prediction", "10-bit weighted", "4:4:4 12-bit", "monochrome 12-bit", "4:2:2 10-bit":
+		default:
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			src := c.src
+			if c.size != "" {
+				src += "=size=" + c.size + ":rate=25"
+			}
+			path := x265LavfiStream(t, src, c.pixFmt, c.params, c.frames)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, inter := decodeRaw(t, data)
+			if len(got) != c.frames || inter < c.inter {
+				t.Fatalf("%d frames, %d P or B", len(got), inter)
+			}
+			compareFFmpegFile(t, path, got, "")
+		})
+	}
+}
+
+// codesWeights tells whether a slice of the stream data codes
 // pred_weight_table().
-func weighted(t *testing.T, data []byte) bool {
+func codesWeights(t *testing.T, data []byte) bool {
 	t.Helper()
 	var spss [video.HEVCMaxSPS]*video.HEVCSPS
 	var ppss [video.HEVCMaxPPS]*video.HEVCPPS
@@ -274,9 +321,8 @@ func TestDecodeX265FromCRA(t *testing.T) {
 	compareFFmpegFile(t, cutPath, got, "")
 }
 
-// TestDecodeRefused: a stream in a coding the decoder does not decode is
-// refused from its headers as ErrUnsupported, and a stream bigger than the
-// bound before anything is allocated.
+// TestDecodeRefused: a stream bigger than the bound is refused before
+// anything is allocated, as ErrUnsupported.
 func TestDecodeRefused(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "video", "hevc.265"))
 	if err != nil {
@@ -286,19 +332,5 @@ func TestDecodeRefused(t *testing.T) {
 		func(*Frame) error { return nil })
 	if !errors.Is(err, ErrUnsupported) {
 		t.Errorf("too big: %v", err)
-	}
-	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
-	path := filepath.Join(t.TempDir(), "422.hevc")
-	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
-		"-frames:v", "1", "-pix_fmt", "yuv422p", "-c:v", "libx265", "-x265-params", "log-level=error", "-f", "hevc", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
-	}
-	if data, err = os.ReadFile(path); err != nil {
-		t.Fatal(err)
-	}
-	err = Decode(context.Background(), bytes.NewReader(data), int64(len(data)), func(*Frame) error { return nil })
-	if !errors.Is(err, ErrUnsupported) {
-		t.Errorf("4:2:2: %v", err)
 	}
 }

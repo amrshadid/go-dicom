@@ -315,9 +315,6 @@ func TestDecodeVideoInterFrames(t *testing.T) {
 			defer func() { _ = frames.Close() }()
 			want := ffmpegRGB(t, filepath.Join(testvideo.Dir(), name), 64, 48)
 			for _, i := range []int{5, 1, 2, 0, 3, 4} {
-				if err := frames.FrameError(i); err != nil {
-					t.Fatalf("frame %d: %v", i, err)
-				}
 				got, err := frames.ReadFrame(i)
 				if err != nil {
 					t.Fatalf("frame %d: %v", i, err)
