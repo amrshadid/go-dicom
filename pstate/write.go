@@ -93,7 +93,7 @@ func (p *PresentationState) ToDataset(sources []*dataset.Dataset, opts derive.Op
 	if p.Shutter != nil {
 		w.shutter(ds, p.Shutter, p.Kind)
 	}
-	w.displayedAreas(sources)
+	w.displayedAreas(sources, refs)
 	if p.HasTransform || p.Rotation != 0 || p.Flip {
 		w.set(ds, tagRotation, dataelem.US, uint16(p.Rotation))
 		flip := "N"
@@ -601,23 +601,19 @@ func (w *writer) overlays() {
 	}
 }
 
-// displayedAreas writes the Displayed Area module, which is mandatory: the whole
-// of the first source when the state gives none.
-func (w *writer) displayedAreas(sources []*dataset.Dataset) {
+// displayedAreas writes the Displayed Area module, which is mandatory. When
+// the state gives no area, each image is shown whole: one item for each size
+// and pixel shape among the images, naming its images when there is more than
+// one (PS3.3 C.10.4: an item without a Referenced Image Sequence applies to
+// all of them).
+func (w *writer) displayedAreas(sources []*dataset.Dataset, refs []derive.InstanceRef) {
 	areas := w.p.DisplayedAreas
 	if len(areas) == 0 {
-		rows, cols := 0, 0
-		if v, ok := sources[0].Uint(tag.New(0x0028, 0x0010)); ok {
-			rows = int(v)
-		}
-		if v, ok := sources[0].Uint(tag.New(0x0028, 0x0011)); ok {
-			cols = int(v)
-		}
-		if rows == 0 || cols == 0 {
-			w.err = errors.New("pstate: no displayed area is given and the first source has no Rows and Columns to take one from")
+		areas = wholeAreas(sources, refs)
+		if areas == nil {
+			w.err = errors.New("pstate: no displayed area is given and a source has no Rows and Columns to take one from")
 			return
 		}
-		areas = []DisplayedArea{{TLHC: [2]int{1, 1}, BRHC: [2]int{cols, rows}, Mode: "SCALE TO FIT"}}
 	}
 	var items []*dataset.Dataset
 	for _, a := range areas {
@@ -633,9 +629,10 @@ func (w *writer) displayedAreas(sources []*dataset.Dataset) {
 			w.set(item, tagPresPixelAspect, dataelem.IS, a.AspectRatio[:])
 		default:
 			// DCMTK and dciodvfy both ask for the spacing or the aspect ratio;
-			// the ratio of the first image's own pixel spacing says the same as
-			// the image does.
-			w.set(item, tagPresPixelAspect, dataelem.IS, aspectOf(sources[0]))
+			// the shape of the pixels of the first image the area is for says
+			// the same as the image does.
+			img, frame := areaImage(sources, a.Applies)
+			w.set(item, tagPresPixelAspect, dataelem.IS, aspectOf(img, frame))
 		}
 		if a.Mode == "MAGNIFY" {
 			w.set(item, tagPresPixelMagn, dataelem.FL, a.Magnification)
@@ -645,15 +642,87 @@ func (w *writer) displayedAreas(sources []*dataset.Dataset) {
 	w.seq(w.ds, tagDisplayedAreaSeq, items...)
 }
 
+// wholeAreas is one SCALE TO FIT area for each size and pixel shape among the
+// sources the state refers to (all of them when it refers to none given), nil
+// when one has no Rows or Columns. Each area
+// names its images only when there is more than one area, and says nothing of
+// the pixel shape, which displayedAreas takes from its first image.
+func wholeAreas(sources []*dataset.Dataset, refs []derive.InstanceRef) []DisplayedArea {
+	referred := map[string]bool{}
+	for _, r := range refs {
+		referred[r.SOPInstanceUID] = true
+	}
+	type shape struct {
+		rows, cols int
+		aspect     [2]int
+	}
+	shown := sources
+	if some := slices.DeleteFunc(slices.Clone(sources), func(s *dataset.Dataset) bool {
+		return !referred[s.TextOrEmpty(tag.New(0x0008, 0x0018))]
+	}); len(some) > 0 {
+		shown = some
+	}
+	var order []shape
+	groups := map[shape][]derive.InstanceRef{}
+	for _, s := range shown {
+		uid := s.TextOrEmpty(tag.New(0x0008, 0x0018))
+		rows, _ := s.Uint(tag.New(0x0028, 0x0010))
+		cols, _ := s.Uint(tag.New(0x0028, 0x0011))
+		if rows == 0 || cols == 0 {
+			return nil
+		}
+		a := aspectOf(s, 0)
+		k := shape{int(rows), int(cols), [2]int{a[0], a[1]}}
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], derive.InstanceRef{
+			SOPClassUID:    s.TextOrEmpty(tag.New(0x0008, 0x0016)),
+			SOPInstanceUID: uid,
+		})
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	areas := make([]DisplayedArea, len(order))
+	for i, k := range order {
+		areas[i] = DisplayedArea{TLHC: [2]int{1, 1}, BRHC: [2]int{k.cols, k.rows}, Mode: "SCALE TO FIT"}
+		if len(order) > 1 {
+			areas[i].Applies = groups[k]
+		}
+	}
+	return areas
+}
+
+// areaImage is the first source an area applies to and the frame of it,
+// counted from 0: the first source when the area applies to all of them or
+// names none that is given.
+func areaImage(sources []*dataset.Dataset, applies []derive.InstanceRef) (*dataset.Dataset, int) {
+	for _, a := range applies {
+		for _, s := range sources {
+			if s.TextOrEmpty(tag.New(0x0008, 0x0018)) != a.SOPInstanceUID {
+				continue
+			}
+			if len(a.Frames) > 0 && a.Frames[0] > 0 {
+				return s, a.Frames[0] - 1
+			}
+			return s, 0
+		}
+	}
+	return sources[0], 0
+}
+
 // aspectOf is the Presentation Pixel Aspect Ratio (row spacing to column
-// spacing) of an image as two whole numbers, 1\1 for square pixels or an image
-// with no pixel spacing.
-func aspectOf(img *dataset.Dataset) []int {
-	sp := img.Floats(tag.New(0x0028, 0x0030))
-	if len(sp) != 2 || sp[0] <= 0 || sp[1] <= 0 {
+// spacing) of a frame of an image, counted from 0, as two whole numbers: 1\1
+// for square pixels or an image that says nothing of their shape. The shape
+// is read as Dataset.PixelAspect reads it, from the frame's functional groups,
+// the pixel spacings or Pixel Aspect Ratio.
+func aspectOf(img *dataset.Dataset, frame int) []int {
+	r := img.PixelAspect(frame)
+	a, b := int(math.Round(r*1000)), 1000
+	if a <= 0 {
 		return []int{1, 1}
 	}
-	a, b := int(math.Round(sp[0]*1000)), int(math.Round(sp[1]*1000))
 	g, h := a, b
 	for h != 0 {
 		g, h = h, g%h
