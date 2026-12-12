@@ -106,25 +106,59 @@ func rleCT(t *testing.T, uid string, rows, columns int, vary bool) (file, data [
 	return out.Bytes(), data
 }
 
-// The pynetdicom destination takes CT Image Storage in Explicit VR Little
-// Endian alone and writes what it receives to the directory it is given.
+// The pynetdicom destination takes the storage class it is given in Explicit
+// VR Little Endian alone and writes what it receives to the directory it is
+// given.
 const explicitOnlyDestination = `
 import os, sys, time
 from pynetdicom import AE, evt
 from pydicom.uid import ExplicitVRLittleEndian
-out = sys.argv[1]
+out, sop_class = sys.argv[1], sys.argv[2]
 def on_store(event):
     ds = event.dataset
     ds.file_meta = event.file_meta
     ds.save_as(os.path.join(out, ds.SOPInstanceUID + ".dcm"), enforce_file_format=True)
     return 0x0000
 ae = AE(ae_title="DEST")
-ae.add_supported_context("1.2.840.10008.5.1.4.1.1.2", ExplicitVRLittleEndian)
+ae.add_supported_context(sop_class, ExplicitVRLittleEndian)
 server = ae.start_server(("127.0.0.1", 0), block=False, evt_handlers=[(evt.EVT_C_STORE, on_store)])
 print("PORT", server.server_address[1], flush=True)
 while True:
     time.sleep(1)
 `
+
+// destination is a running explicitOnlyDestination: its address and the
+// directory it writes to.
+type destination struct {
+	address, dir string
+}
+
+// startExplicitOnlyDestination starts explicitOnlyDestination for sopClass,
+// stopped when the test ends.
+func startExplicitOnlyDestination(t *testing.T, python, sopClass string) destination {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(t.TempDir(), "dest.py")
+	if err := os.WriteFile(script, []byte(explicitOnlyDestination), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := exec.Command(python, "-I", script, dir, sopClass)
+	stdout, err := dest.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest.Stderr = os.Stderr
+	if err := dest.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dest.Process.Kill(); _ = dest.Wait() })
+	first, _ := bufio.NewReader(stdout).ReadString('\n')
+	port, ok := strings.CutPrefix(strings.TrimSpace(first), "PORT ")
+	if !ok {
+		t.Fatalf("the destination said %q", first)
+	}
+	return destination{address: "127.0.0.1:" + port, dir: dir}
+}
 
 // samePixels prints, for each instance received, whether pydicom decodes the
 // same samples from it as from the RLE file it was made from.
@@ -150,7 +184,7 @@ for name in sorted(os.listdir(received)):
 func TestMovescuToAnExplicitOnlyDestinationWithABound(t *testing.T) {
 	movescu := outsidetools.Dcmtk(t, "movescu")
 	python := outsidetools.PythonWith(t, "pynetdicom", "numpy")
-	sent, received := t.TempDir(), t.TempDir()
+	sent := t.TempDir()
 
 	archive := &boundedArchive{instances: map[string][]byte{}, maxBytes: 64 << 10,
 		outcomes: map[string]network.RetrieveOutcome{}}
@@ -174,31 +208,14 @@ func TestMovescuToAnExplicitOnlyDestinationWithABound(t *testing.T) {
 		}
 	}
 
-	script := filepath.Join(t.TempDir(), "dest.py")
-	if err := os.WriteFile(script, []byte(explicitOnlyDestination), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dest := exec.Command(python, "-I", script, received)
-	stdout, err := dest.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dest.Stderr = os.Stderr
-	if err := dest.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = dest.Process.Kill(); _ = dest.Wait() })
-	first, _ := bufio.NewReader(stdout).ReadString('\n')
-	port, ok := strings.CutPrefix(strings.TrimSpace(first), "PORT ")
-	if !ok {
-		t.Fatalf("the destination said %q", first)
-	}
+	dest := startExplicitOnlyDestination(t, python, network.CTImageStorageUID)
+	received := dest.dir
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server, err := network.StartServer(ctx, network.SCPConfig{AETitle: "ARCHIVE", Port: 0, BindAddress: "127.0.0.1",
 		AbstractSyntaxes: []string{network.StudyRootQueryRetrieveMove, network.VerificationSOPClassUID},
-		MoveDestinations: map[string]string{"DEST": "127.0.0.1:" + port}}, archive)
+		MoveDestinations: map[string]string{"DEST": dest.address}}, archive)
 	if err != nil {
 		t.Fatal(err)
 	}
