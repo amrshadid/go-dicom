@@ -352,13 +352,9 @@ func xmlNumbersToBytes(vrName dataelem.VR, values []string) ([]byte, error) {
 		var err error
 		switch vrName {
 		case dataelem.AT:
-			var n uint64
-			if len(v) != 8 {
-				return nil, fmt.Errorf("%q is not an eight-digit tag", v)
-			}
-			if n, err = strconv.ParseUint(v, 16, 32); err == nil {
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(n>>16))
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
+			var next []byte
+			if next, err = appendATValue(buf, v); err == nil {
+				buf = next
 			}
 		case dataelem.US, dataelem.UL, dataelem.UV:
 			bits := map[dataelem.VR]int{dataelem.US: 16, dataelem.UL: 32, dataelem.UV: 64}[vrName]

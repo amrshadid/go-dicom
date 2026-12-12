@@ -379,6 +379,20 @@ var binaryNumberVRs = map[dataelem.VR]bool{
 	dataelem.UV: true, dataelem.SV: true, dataelem.FL: true, dataelem.FD: true,
 }
 
+// appendATValue appends the tag an AT value of the DICOM JSON or the Native
+// DICOM Model names, as its stored bytes. Both models write the eight
+// hexadecimal digits of the tag (PS3.18 F.2.3, PS3.19 A.1); a shorter value
+// is read as well, as the number it spells, so that one written "10" is
+// (0000,0010) in either encoding.
+func appendATValue(buf []byte, s string) ([]byte, error) {
+	n, err := strconv.ParseUint(s, 16, 32)
+	if err != nil {
+		return nil, fmt.Errorf("%q is not a tag of at most eight hexadecimal digits", s)
+	}
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(n>>16))
+	return binary.LittleEndian.AppendUint16(buf, uint16(n)), nil
+}
+
 // dicomJSONToBytes renders JSON values back into stored bytes.
 func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 	switch vr {
@@ -386,12 +400,10 @@ func dicomJSONToBytes(vr dataelem.VR, values []any) ([]byte, error) {
 		var buf []byte
 		for _, v := range values {
 			s, _ := v.(string)
-			n, err := strconv.ParseUint(s, 16, 32)
-			if err != nil {
-				return nil, fmt.Errorf("%q is not an eight-digit tag", s)
+			var err error
+			if buf, err = appendATValue(buf, s); err != nil {
+				return nil, err
 			}
-			buf = binary.LittleEndian.AppendUint16(buf, uint16(n>>16))
-			buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
 		}
 		return buf, nil
 
