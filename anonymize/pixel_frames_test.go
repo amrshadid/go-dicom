@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"sort"
 	"testing"
 	"time"
@@ -435,18 +436,22 @@ func writeTo(t *testing.T, path string, ds *dataset.Dataset, source io.ReaderAt,
 	}
 }
 
-// peakHeap samples the heap in use until stop is closed and returns the most
-// it saw.
+// peakHeap samples the heap the last collection found live until stop is
+// closed and returns the most it saw. The heap allocated counts garbage not
+// yet collected too, and how much of it piles up depends on how much processor
+// the collector is given: a loaded runner once saw 16.2 MiB where an idle one
+// sees 7. The memory limit the tests set makes the collector run whenever the
+// heap nears it, so an image held whole is still seen live.
 func peakHeap(stop <-chan struct{}) <-chan uint64 {
 	out := make(chan uint64, 1)
 	go func() {
 		var peak uint64
-		var m runtime.MemStats
+		sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 		tick := time.NewTicker(2 * time.Millisecond)
 		defer tick.Stop()
 		for {
-			runtime.ReadMemStats(&m)
-			peak = max(peak, m.HeapAlloc)
+			metrics.Read(sample)
+			peak = max(peak, sample[0].Value.Uint64())
 			select {
 			case <-stop:
 				out <- peak
