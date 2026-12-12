@@ -491,7 +491,7 @@ The library is organized into focused packages, each handling a specific DICOM a
 |---------|-------------|
 | [pixels](./pixels/) | Pixel data access and statistical analysis |
 | [overlays](./overlays/) | Overlay groups, ROI analysis, graphics. Deprecated: `Dataset.Overlays` reads overlay planes |
-| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, tilted and unevenly spaced stacks with their true geometry, and typed refusals for slices off one line, mixed sizes, duplicates and missing geometry; one file per slice or Enhanced and Legacy Converted multi-frame |
+| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, tilted and unevenly spaced stacks with their true geometry, and typed refusals for slices off one line, mixed sizes, duplicates and missing geometry; one file per slice, Enhanced and Legacy Converted multi-frame, or an RT Dose's frames by their Grid Frame Offset Vector |
 | [waveforms](./waveforms/) | The Waveform Module (PS3.3 C.10.9): multiplex groups and channels in every sample format, a channel in physical units, the limits of the 16 Waveform Storage IODs, annotations and presentation states |
 | [multiframe](./multiframe/) | Classic single-frame CT, MR and PET images to one Legacy Converted Enhanced image and back, and the Query/Retrieve View an archive presents |
 | [codes](./codes/) | The Code of a Code Sequence item, and the context groups and coding schemes of PS3.16, generated from the standard |

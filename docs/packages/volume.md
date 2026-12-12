@@ -9,8 +9,11 @@ and decides order; it does not load pixels.
 ## When to use it
 
 Before building a 3D array from a CT or MR series, or before measuring
-across slices. It accepts single-frame images (one file each) and the frames of
-Enhanced CT, Enhanced MR and Legacy Converted multi-frame images.
+across slices. It accepts single-frame images (one file each), the frames of
+Enhanced CT, Enhanced MR and Legacy Converted multi-frame images, and the
+frames of a multi-frame image placed by a Grid Frame Offset Vector, as an RT
+Dose is (PS3.3 C.8.8.3.2). Any other multi-frame image with no per-frame
+positions is refused with `KindMissingGeometry`, not taken as one slice.
 
 ## Key types and functions
 

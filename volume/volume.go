@@ -7,7 +7,9 @@
 // The slices are the images of one file each (PS3.3 C.7.6.2, Image Plane) or
 // the frames of Enhanced CT, Enhanced MR and Legacy Converted multi-frame
 // images, whose Plane Position (Patient), Plane Orientation (Patient) and Pixel
-// Measures are in their Per-Frame or Shared Functional Groups (C.7.6.16).
+// Measures are in their Per-Frame or Shared Functional Groups (C.7.6.16), or
+// the frames of a multi-frame image placed by its Grid Frame Offset Vector, as
+// an RT Dose is (C.8.8.3.2).
 //
 // A series that is not one volume is refused, with an *Error whose Kind says
 // why: slices off the line they are stacked along or a tilt that is not the same
