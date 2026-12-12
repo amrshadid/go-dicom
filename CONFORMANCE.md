@@ -170,7 +170,7 @@ Negotiated by default:
 | SOP Class | UID | Notes |
 |---|---|---|
 | Verification | `1.2.840.10008.1.1` | C-ECHO |
-| Every storage SOP class of PS3.4 Table B.5-1 (194 in 2026d): CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others | C-STORE |
+| Every storage SOP class of PS3.4 Table B.5-1 (173 in 2026e), and the 21 retired ones it no longer lists, 194 in all: CT, MR, PET, NM, US, CR, DX, mammography, XA, RF, RT, endoscopy, microscopy, ophthalmology, waveforms, structured reports, encapsulated PDF and CDA, segmentation, and the rest; `AllStorageSOPClassUIDs()` lists them | `1.2.840.10008.5.1.4.1.1.*` and others | C-STORE |
 | Patient Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.1.{1,2,3}` | |
 | Study Root Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.2.{1,2,3}` | |
 | Patient/Study Only Q/R — FIND, MOVE, GET | `1.2.840.10008.5.1.4.1.2.3.{1,2,3}` | Retired; accepted because requestors still use it |
@@ -340,7 +340,8 @@ SCP:
 | Case of a person name (C.2.2.2.1) | Ignored for PN, in single value and wildcard matching: `smith*` finds `SMITH^JOHN`. Every other VR is matched as written. |
 | Accents | Kept: `Jerome` does not match `Jérôme`. |
 | Fuzzy matching of names (C.2.2.2.1.1) | When agreed by extended negotiation, or asked by `fuzzymatching=true` in DICOMweb: case folded and accents removed (NFD), the alphabetic, ideographic and phonetic groups compared each against each, family and given names allowed to swap, each query component a prefix or wildcard of the stored one; phonetic codes (Soundex) when `matching.Options.Phonetic` is set. Not agreed: literal matching as above. |
-| Timezone adjustment, combined datetime, relational queries | Done when agreed by extended negotiation (`dcmstore.QueryNegotiation`), refused otherwise. |
+| Timezone adjustment, combined datetime | Done when agreed by extended negotiation (`dcmstore.QueryNegotiation`), refused otherwise. |
+| Relational queries | Agreed when proposed; a query without a unique key above its level is answered whether or not they were agreed, as viewers expect. A retrieval still needs the unique key of its own level (A900 otherwise). |
 | Character set of a query | The query is read in the Specific Character Set it declares, and the index is UTF-8, so a name matches however the query and the instance were each written. |
 | Character set of an answer | `ISO_IR 192` when the answer holds anything outside ASCII; none when it does not (C.4.1.1.3.2). |
 | A date or time in its ACR-NEMA form | `1997.04.24` and `09:30:00` are read as `19970424` and `093000`, in a stored value and in a query. The stored value is returned as it is. |
