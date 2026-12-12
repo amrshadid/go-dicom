@@ -162,6 +162,32 @@ func TestOverlayPlane(t *testing.T) {
 	}
 }
 
+// An embedded overlay whose header claims 65535 by 65535 on an image of 2 by
+// 3 has a plane of the image's size: only the image's samples carry its bits.
+// Sized from the header, it took 4 GB.
+func TestAnEmbeddedOverlayIsBoundedByTheImage(t *testing.T) {
+	px := make([]byte, 0, 12)
+	for _, v := range []uint16{0x8001, 2, 0x8003, 4, 5, 0x8006} {
+		px = binary.LittleEndian.AppendUint16(px, v)
+	}
+	ds := rowsOf(t, picture{allocated: 16, stored: 12, photometric: "MONOCHROME2", frames: 1, px: px}.dataset(), 2, 3)
+	overlayGroup(t, ds, 0x6004, 65535, 65535, [2]int16{1, 1}, nil, map[uint16]*dataelem.DataElement{
+		0x0100: dataelem.NewDataElement(tag.New(0x6004, 0x0100), dataelem.US, uint16(16)),
+		0x0102: dataelem.NewDataElement(tag.New(0x6004, 0x0102), dataelem.US, uint16(15)),
+	})
+	list, err := ds.Overlays()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("overlays %v %v", list, err)
+	}
+	plane, ok, err := ds.OverlayPlane(list[0], 0)
+	if err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if plane.Bounds() != image.Rect(0, 0, 3, 2) || !sameBits(alphaBits(plane), []uint8{1, 0, 1, 0, 0, 1}) {
+		t.Errorf("bounds %v bits %v, want the 3 by 2 image and 1 0 1 0 0 1", plane.Bounds(), alphaBits(plane))
+	}
+}
+
 // TestRenderBurnsOverlays: with no OverlayOptions nothing changes; with
 // them every set bit of the overlays of the frame is drawn, at 255 or the
 // level given, or in the color given, which makes the picture NRGBA. The

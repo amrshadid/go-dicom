@@ -161,10 +161,11 @@ func (ds *Dataset) overlayPlaneBits(o Overlay) ([]byte, error) {
 // 0, as an alpha mask: 255 where a bit is set, 0 elsewhere. Its bounds are
 // in image coordinates, the plane's top left at Origin less 1 and 1, so a
 // plane larger than the image, or beside it, has bounds outside the image's;
-// intersect them to draw it. The second result is false when o has no plane
-// for that frame: a multi-frame overlay's frames start at FirstFrame
+// intersect them to draw it. The second result is false when o has no
+// plane for that frame: a multi-frame overlay's frames start at FirstFrame
 // (PS3.3 C.9.3.1.1). An embedded overlay is read from the bit of frame f's
-// samples, decoded first when the pixel data is compressed.
+// samples, decoded first when the pixel data is compressed, and its plane is
+// only the part on the image, since only the image's samples carry its bits.
 func (ds *Dataset) OverlayPlane(o Overlay, f int) (*image.Alpha, bool, error) {
 	k, ok := o.PlaneFrame(f)
 	if !ok || f < 0 {
@@ -201,12 +202,13 @@ func (ds *Dataset) OverlayPlane(o Overlay, f int) (*image.Alpha, bool, error) {
 	if need := info.NumberOfFrames * info.Rows * info.Columns * info.BitsAllocated / 8; len(px) < need {
 		return nil, false, fmt.Errorf("dataset: the pixel data holds %d bytes and the image needs %d", len(px), need)
 	}
-	plane := image.NewAlpha(rect)
-	for y := rect.Min.Y; y < rect.Max.Y; y++ {
-		for x := rect.Min.X; x < rect.Max.X; x++ {
-			if x < 0 || y < 0 || x >= info.Columns || y >= info.Rows {
-				continue
-			}
+	// Only the image's own samples carry an embedded overlay's bits, so the
+	// plane is the part of its rectangle on the image. Sized from the overlay
+	// header alone, a 65535 by 65535 overlay on an image of two pixels took
+	// 4 GB.
+	plane := image.NewAlpha(rect.Intersect(image.Rect(0, 0, info.Columns, info.Rows)))
+	for y := plane.Rect.Min.Y; y < plane.Rect.Max.Y; y++ {
+		for x := plane.Rect.Min.X; x < plane.Rect.Max.X; x++ {
 			i := (f*info.Rows+y)*info.Columns + x
 			if rawSample(px, i, info)>>uint(o.BitPosition)&1 == 1 {
 				plane.SetAlpha(x, y, color.Alpha{A: 255})
