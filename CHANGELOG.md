@@ -1133,6 +1133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **A command where a data set was announced aborts the association at
+  once.** An SCP that read a command in place of the data set its request
+  announced dropped both and waited for the DIMSE timeout (60 s) to end the
+  association. It now aborts with unexpected-PDU-parameter (PS3.8 9.3.5),
+  for C-STORE, C-FIND, C-MOVE, C-GET and the N-services alike.
 - **A Move Destination with leading spaces is the AE it names.** `" WS01"`
   was answered A801, Move Destination Unknown, while `"WS01"` was moved;
   leading and trailing spaces of an AE are not significant (PS3.5 Table

@@ -982,13 +982,9 @@ func (s *SCP) handleCStore(ctx context.Context, assoc *Association, handler Hand
 		return
 	}
 
-	_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+	dataBytes, err := assoc.receiveDataSet(ctx, "C-STORE-RQ")
 	if err != nil {
 		s.log().Error("failed to receive C-STORE data: %v", err)
-		return
-	}
-	if isCmd {
-		s.log().Warn("expected data, got command during C-STORE")
 		return
 	}
 	ds, err := decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -1046,13 +1042,9 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 	// Read query dataset
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-FIND-RQ")
 		if err != nil {
 			s.log().Error("failed to receive C-FIND query: %v", err)
-			return
-		}
-		if isCmd {
-			s.log().Warn("expected data, got command during C-FIND")
 			return
 		}
 		queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -1118,12 +1110,9 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	// Read query dataset
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-MOVE-RQ")
 		if err != nil {
 			s.log().Error("failed to receive C-MOVE query: %v", err)
-			return
-		}
-		if isCmd {
 			return
 		}
 		queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -1368,11 +1357,8 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-GET-RQ")
 		if err != nil {
-			return
-		}
-		if isCmd {
 			return
 		}
 		if queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID)); err != nil {
@@ -1646,8 +1632,8 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-EVENT-REPORT-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1757,8 +1743,8 @@ func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handle
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-SET-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1801,8 +1787,8 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-ACTION-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1962,8 +1948,8 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-CREATE-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error

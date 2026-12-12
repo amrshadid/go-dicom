@@ -237,6 +237,22 @@ func (a *Association) abortReceive(ctx context.Context, reason byte, why string)
 	return err
 }
 
+// receiveDataSet reads the data set a command announced. A command in its
+// place is a message out of order (PS3.7 6.3.1): the association is
+// aborted at once, unexpected-PDU-parameter (PS3.8 9.3.5), where the
+// command was dropped and the association hung until the DIMSE timeout.
+func (a *Association) receiveDataSet(ctx context.Context, what string) ([]byte, error) {
+	_, data, isCmd, err := a.ReceivePData(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if isCmd {
+		return nil, a.abortReceive(ctx, abortUnexpectedPDUParameter,
+			"a command arrived where the data set of a "+what+" was announced")
+	}
+	return data, nil
+}
+
 // pendingMessage is a message read before its recipient asked for it.
 type pendingMessage struct {
 	contextID byte
