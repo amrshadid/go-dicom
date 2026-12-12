@@ -5,9 +5,9 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/tag"
 	"golang.org/x/text/encoding/ianaindex"
 )
@@ -88,14 +88,7 @@ const maxValueNumberGap = 64
 
 // ParseTag reads the eight-hex-digit tag attribute.
 func ParseTag(s string) (tag.Tag, error) {
-	if len(s) != 8 {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not an eight-digit tag", s)
-	}
-	n, err := strconv.ParseUint(s, 16, 32)
-	if err != nil {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not a hexadecimal tag", s)
-	}
-	return tag.New(uint16(n>>16), uint16(n)), nil
+	return dicomjson.ParseEightDigit(s, "tag")
 }
 
 // Numbered is a Value or PersonName with the number that places it.

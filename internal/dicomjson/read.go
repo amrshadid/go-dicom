@@ -27,12 +27,19 @@ func DecodeObject(data []byte) (map[string]Element, error) {
 
 // ParseKey reads the eight-hex-digit member name.
 func ParseKey(key string) (tag.Tag, error) {
-	if len(key) != 8 {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not an eight-digit DICOM JSON tag", key)
+	return ParseEightDigit(key, "DICOM JSON tag")
+}
+
+// ParseEightDigit reads a tag written as the eight hexadecimal digits Key
+// writes, the form of a DICOM JSON member name and of a Native DICOM Model
+// tag attribute, and nothing else. what names the form in an error.
+func ParseEightDigit(s, what string) (tag.Tag, error) {
+	if len(s) != 8 {
+		return tag.Tag(0), fmt.Errorf("dataset: %q is not an eight-digit %s", s, what)
 	}
-	n, err := strconv.ParseUint(key, 16, 32)
+	n, err := strconv.ParseUint(s, 16, 32)
 	if err != nil {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not a hexadecimal DICOM JSON tag", key)
+		return tag.Tag(0), fmt.Errorf("dataset: %q is not a hexadecimal %s", s, what)
 	}
 	return tag.New(uint16(n>>16), uint16(n)), nil
 }
