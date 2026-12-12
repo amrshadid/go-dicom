@@ -41,7 +41,9 @@ stateDiagram-v2
 
 [`MPPSHandler`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#MPPSHandler)
 enforces that state machine (PS3.4 F.7.2) before its store or callbacks see a
-request:
+request. The rules are package `service`'s
+([`MPPSService`](https://pkg.go.dev/github.com/amrshadid/go-dicom/service#MPPSService)),
+which knows no transport, so the DICOMweb form below answers with them too:
 
 | Request | Answer |
 |---|---|
@@ -72,6 +74,8 @@ mpps, err := network.StartServer(ctx, network.SCPConfig{
 `Store` is an [`MPPSStore`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#MPPSStore);
 left nil it is an `MPPSMemoryStore`. On the default abstract syntaxes an SCP
 accepts the MPPS SOP class when its handler is, or embeds, an `MPPSHandler`.
+A handler given a `service.MPPSService` in its `Service` field answers with
+it, and a DICOMweb server given the same service serves the same steps.
 
 As an SCU:
 
@@ -188,6 +192,7 @@ if err != nil {
 }
 defer upsServer.Stop()
 ups.Notifier = upsServer // events to subscribers on associations it opens
+upsServer.SetHandler(ups) // hands the change over under the server's lock
 ```
 
 - **`Subscriptions`** enables UPS Watch (subscribe, unsubscribe, suspend);
@@ -462,7 +467,7 @@ whichever protocol reaches it:
 | UPS-RS, the Worklist Service | 11 | `WithWorklist(NewWorklist(upsService, …))` | `CreateWorkitem`, `ChangeWorkitemState`, `SubscribeToWorkitems`, `OpenEventChannel`, … | `upsscp -web`, `upsscu -web` |
 | Storage Commitment | 13 | `WithCommitments(NewCommitments(provider, …))` | `RequestStorageCommitment`, `CheckStorageCommitment` | `qrscp -web` |
 | Modality Scheduled Procedure Steps | 14 | `WithScheduledProcedureSteps(streamer, max)` | `SearchForScheduledProcedureSteps` | `wlmscp -web` |
-| Modality Performed Procedure Steps | 15 | `WithPerformedProcedureSteps(mppsHandler)` | `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep`, `RetrievePerformedProcedureStep` | |
+| Modality Performed Procedure Steps | 15 | `WithPerformedProcedureStepService(mppsService)` | `CreatePerformedProcedureStep`, `UpdatePerformedProcedureStep`, `RetrievePerformedProcedureStep` | |
 
 ```go
 ups := &network.UPSService{Store: network.NewUPSMemoryStore(), Subscriptions: network.NewUPSMemorySubscriptions()}
@@ -473,7 +478,7 @@ server := dicomweb.NewServer(nil, // no archive: these services alone
 	dicomweb.WithWorklist(worklist),
 	dicomweb.WithCommitments(dicomweb.NewCommitments(provider, dicomweb.CommitmentOptions{})),
 	dicomweb.WithScheduledProcedureSteps(scheduled, 0),
-	dicomweb.WithPerformedProcedureSteps(mpps))
+	dicomweb.WithPerformedProcedureStepService(mpps)) // the service.MPPSService a network.MPPSHandler's Service is
 ```
 
 UPS events reach a subscriber over a WebSocket it opens at

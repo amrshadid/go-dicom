@@ -394,3 +394,42 @@ func TestADocumentThatIsNotTheNativeDICOMModelIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// An AT value reads alike in the two encodings of the model, the eight
+// digits the standard writes and a shorter value spelling the same number.
+func TestATValuesReadAlikeInJSONAndXML(t *testing.T) {
+	frameIncrementPointer := tag.New(0x0028, 0x0009)
+	atXML := func(v string) string {
+		return `<NativeDicomModel><DicomAttribute tag="00280009" vr="AT"><Value number="1">` +
+			v + `</Value></DicomAttribute></NativeDicomModel>`
+	}
+	atJSON := func(v string) string {
+		return `{"00280009":{"vr":"AT","Value":["` + v + `"]}}`
+	}
+	for _, c := range []struct {
+		value string
+		want  []byte
+	}{
+		{"10", le16(0x0000, 0x0010)},
+		{"00100010", le16(0x0010, 0x0010)},
+	} {
+		if got := valueOf(t, fromXML(t, atXML(c.value)), frameIncrementPointer); !bytes.Equal(got, c.want) {
+			t.Errorf("XML AT %q is % x; want % x", c.value, got, c.want)
+		}
+		fromJSON := dataset.NewDataset()
+		if err := fromJSON.FromDICOMJSONString(atJSON(c.value)); err != nil {
+			t.Fatalf("FromDICOMJSONString %q: %v", c.value, err)
+		}
+		if got := valueOf(t, fromJSON, frameIncrementPointer); !bytes.Equal(got, c.want) {
+			t.Errorf("JSON AT %q is % x; want % x", c.value, got, c.want)
+		}
+	}
+	for _, bad := range []string{"0028000G", "100000000"} {
+		if err := dataset.NewDataset().FromDICOMXML([]byte(atXML(bad))); err == nil {
+			t.Errorf("XML AT %q read without an error", bad)
+		}
+		if err := dataset.NewDataset().FromDICOMJSONString(atJSON(bad)); err == nil {
+			t.Errorf("JSON AT %q read without an error", bad)
+		}
+	}
+}

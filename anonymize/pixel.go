@@ -28,22 +28,25 @@ var (
 // that the image holds none once they are filled, so they have to cover all
 // of it.
 //
-// Compressed pixel data is decompressed, as [dataset.Dataset.DecompressInPlace]
-// does, and stays native: the images that carry burned-in text are mostly
-// stored compressed (#240). Nothing is encoded again, so cleaning adds no
-// loss of its own, and the data set grows. See
-// [dataset.Dataset.RedactPixelRegions] for the layouts that are refused. On
-// an error the data set is left as it was, compressed if it was.
+// Compressed pixel data in a lossless transfer syntax keeps it: each frame
+// is decoded, filled and coded again in that syntax, losslessly, a frame at
+// a time ([dataset.Dataset.RecompressRedactingRegionsWith]), so memory is
+// the stored image, the result and a frame's work. Pixel data in a lossy
+// syntax, or one the library has no coder for, is decompressed and stays
+// native: coding it again would add a loss of its own, and the data set
+// grows. The images that carry burned-in text are mostly stored compressed
+// (#240). See [dataset.Dataset.RedactPixelRegions] for the layouts that are
+// refused. On an error the data set is left as it was, compressed if it
+// was.
 //
-// The image is worked on a frame at a time. Each compressed frame is decoded,
-// filled and kept before the next is decoded, so memory is the native image
-// that results and one frame, and not those and every frame decoded first.
 // Pixel data that was left in the file the data set was read from
 // (filereader.DICOMFile.GetDatasetWithValuesInFile) is not read here at all:
-// the regions are filled, and a compressed image decoded, as filewriter
-// copies the pixels into the output, a frame at a time, so a multi-gigabyte
-// image is redacted while it is written and never held. An image whose frames
-// will not decode is then refused when it is written, and not here.
+// the regions are filled, and a compressed image decoded and, in a lossless
+// syntax, coded in it again, as filewriter copies the pixels into the
+// output, a frame at a time, so a multi-gigabyte image is redacted while it
+// is written and never held. The file written is the same either way. An
+// image whose frames will not decode is then refused when it is written,
+// and not here.
 //
 // It is independent of Anonymize and may run before or after it. Alone it
 // does not set Patient Identity Removed, which is the profile's to say.
@@ -78,13 +81,17 @@ func (a *Anonymizer) CleanPixelData(ds *dataset.Dataset, regions ...dataset.Pixe
 	})
 }
 
-// redactRegions fills the regions with black in every frame of ds,
-// decompressing it as it goes when it is compressed, one frame at a time
-// (dataset.Dataset.DecompressRedactingRegions). A data set that does not
-// change on an error, and that holds nothing of the decompressed image but
-// the frame being filled.
+// redactRegions fills the regions with black in every frame of ds, one
+// frame at a time, keeping a lossless transfer syntax and decompressing any
+// other (dataset.Dataset.RecompressRedactingRegionsWith). A data set that
+// does not change on an error.
 func redactRegions(ds *dataset.Dataset, regions []dataset.PixelRegion) error {
-	return ds.DecompressRedactingRegions(regions...)
+	if len(regions) == 0 {
+		// No region: answered as it always was.
+		return ds.DecompressRedactingRegions()
+	}
+	_, err := ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, regions...)
+	return err
 }
 
 // AutomaticRedactionNote is what De-identification Method (0012,0063) says

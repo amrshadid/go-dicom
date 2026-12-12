@@ -12,7 +12,8 @@
 //
 //   - Application Entity (AE) title — the name a DICOM node answers to. Peers
 //     are addressed by AE title as well as host and port, and an SCP rejects an
-//     association whose called AE title is not its own, unless
+//     association whose called AE title is not its own (SCPConfig.AETitle, or
+//     one of SCPConfig.AETitles for an SCP that answers to several), unless
 //     SCPConfig.AcceptAnyCalledAE leaves that to SCPConfig.Admit.
 //   - Association — the negotiated session. Everything happens inside one; it
 //     is established, used, then released.
@@ -212,8 +213,9 @@
 // covers the associations an SCP opens itself. Checking the called AE title is a
 // naming convention, not authentication — anything reachable on the port can
 // claim any calling AE title unless TLS with client certificates or user
-// identity negotiation is in use. Set SCPConfig.MaxAssociations to bound
-// concurrency on an exposed server.
+// identity negotiation is in use. An SCP is bounded by default:
+// DefaultMaxAssociations at once, DefaultMaxDataSetSize for one data set and
+// DefaultWriteTimeout for each PDU written; Unlimited removes a bound.
 //
 // SCPConfig.Admit decides who may associate, before anything is negotiated:
 // it is given the calling and called AE titles, the remote address and, over
@@ -223,6 +225,27 @@
 // supports. It is asked only about well-formed AE titles, and the SCP goes on
 // checking the called AE title itself unless SCPConfig.AcceptAnyCalledAE is
 // set.
+//
+// SCPConfig.Access is an AccessPolicy: rules that grant services (storage,
+// find, move, get, worklist, commitment, MPPS, IAN, each UPS SOP class, or SOP
+// classes by UID) to callers named by the AE title they called, their calling
+// AE title, their address, the TLS client certificate the handshake verified
+// and the user SCPConfig.VerifyIdentity verified. Nothing is granted that no
+// rule grants. A caller no rule matches is refused before anything is
+// negotiated, saying no more than PS3.8 Table 9-21 allows; a context for a
+// service it is not granted is rejected at negotiation (PS3.8 9.3.3.2, result
+// 3); and each request is checked again before its handler, answered Refused:
+// Not Authorized (0124H) when it is not granted. A rule says where its
+// callers may send a C-MOVE (their own title unless it says more), a
+// destination not allowed being answered Move Destination Unknown (A801H),
+// and how many associations they may hold, as AccessLimits do per calling
+// title and per address, a caller over a limit refused rejected-transient,
+// local-limit-exceeded. Each decision is an EVTAccessGranted or
+// EVTAccessRefused event, whose AccessDecision says why for an audit trail.
+// ReadAccessPolicy reads a policy written in JSON. The associations an SCP
+// opens for a request (C-MOVE sub-operations, storage commitment results, UPS
+// event reports) call out under the AE title the request called when it is
+// one of the SCP's own, and under AETitle otherwise.
 //
 // SCPConfig.VerifyIdentity verifies the caller's User Identity item (PS3.7
 // D.3.3.7) once Admit has admitted it: UsernamePasswordVerifier checks a user
@@ -289,7 +312,10 @@
 // SCUConfig.Logger, a *slog.Logger: everything it logs then goes there, at
 // every level, and nothing to DefaultLogger. Nil means DefaultLogger, as
 // before. Two servers in one process can so keep apart lines that name AE
-// titles, addresses and SOP Instance UIDs.
+// titles, addresses and SOP Instance UIDs. A logger in the context a server
+// is started with (config.WithLogger) does not take the package's own lines;
+// its handlers are given it, unless the server has its own Logger, which then
+// wins. [DefaultLogger] lists the order.
 //
 // That includes the validation warnings dataset.Add raises while a command
 // set or data set it received is decoded (a retired attribute, a VR the
@@ -303,6 +329,18 @@
 // EventManager.Emit itself, and anything the application adds to a data set
 // with dataset.Add rather than AddWithContext(ctx, ...). DecodeDataset and
 // DecodeCommandDataset, called directly, log to config.Logger as before.
+//
+// # Low-level protocol
+//
+// The Upper Layer itself is exported for tools that test or inspect it, not
+// for building services: the PDUs (PDU, AssociateRQ, AssociateAC,
+// AssociateRJ, PDataTF, PDVItem, ReleaseRQ, ReleaseRP, AbortPDU and their
+// items), DecodePDU, EncodePDU and PDUTypeString, Transport, Dial, Listener
+// and Listen, and Association. An SCU, an SCP or a Server reads and writes
+// them for you, with the state machine, the bounds and the timers of PS3.8;
+// code that drives a Transport itself has none of these unless it applies
+// them. Within the 1.x promise these keep their names and meaning, but new
+// behavior arrives in the services above them first.
 //
 // # Limitations
 //

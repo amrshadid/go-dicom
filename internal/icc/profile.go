@@ -1,14 +1,18 @@
-// Package icc reads ICC profiles of the matrix and tone curve kind and
-// converts 8-bit samples from one to another, relative colorimetric, by
-// table lookups and a 3x3 matrix.
+// Package icc reads ICC profiles and converts 8-bit samples from one to
+// another, relative colorimetric.
 //
-// It reads what DICOM images carry in practice (PS3.3 C.11.15): RGB input,
-// display and color space profiles made of three colorants (rXYZ, gXYZ,
-// bXYZ) and three tone curves (rTRC, gTRC, bTRC), and gray profiles of one
-// tone curve (kTRC), in version 2 and version 4 headers (ICC.1:2001-04,
-// ICC.1:2022). A profile built from lookup tables (A2B0 and the others)
-// needs a color management engine and is reported as unsupported, not
-// approximated.
+// It reads RGB and gray input, display, output and color space profiles
+// (PS3.3 C.11.15), in version 2 and version 4 headers (ICC.1:2001-04,
+// ICC.1:2022), of either kind: three colorants (rXYZ, gXYZ, bXYZ) and three
+// tone curves (rTRC, gTRC, bTRC), or one gray tone curve (kTRC); or lookup
+// tables (AToB and BToA tags of lut8Type, lut16Type, lutAtoBType and
+// lutBtoAType), which take precedence over colorants and curves when a
+// profile has both (ICC.1 8.2). Of the tables, the colorimetric ones (A2B1,
+// B2A1) are used, or the perceptual ones (A2B0, B2A0) when those are
+// absent, as ICC.1 Table 25 has for relative colorimetric. The floating
+// point tables of ICC.1 10.15 (D2Bx and B2Dx, multiProcessElementsType) are
+// read too, and go before the others of their intent, as ICC.1 Table 25
+// has.
 //
 // The profile comes from a file nobody vouches for, so every count, offset
 // and length is checked against the bytes there are before it is used, and
@@ -23,28 +27,41 @@ import (
 )
 
 // ErrUnsupported is a profile that is well formed and of a kind this
-// package does not apply: one of lookup tables, of another color space
-// than RGB or gray, of another class, or of another version than 2 or 4.
+// package does not apply: one of another color space than RGB or gray, of
+// another class (a device link, an abstract or a named color profile), or
+// of another version than 2 or 4.
 var ErrUnsupported = errors.New("icc: the profile is of a kind not applied here")
 
 // MaxSize is the largest profile read. A matrix and tone curve profile is
 // a few kilobytes; one with tables of 65536 entries for each of three
-// curves is under 400 KB.
+// curves is under 400 KB, and one of lookup tables of 33 points a side
+// about 400 KB more.
 const MaxSize = 16 << 20
 
 // maxCurveEntries is the most entries a curveType table may have here.
 const maxCurveEntries = 1 << 16
 
-// Profile is what a matrix and tone curve profile says.
+// Profile is what a profile says.
 type Profile struct {
 	// Version is the major version, 2 or 4.
 	Version int
-	// Class is the profile/device class: "mntr", "scnr" or "spac".
+	// Class is the profile/device class: "scnr", "mntr", "prtr" or "spac".
 	Class string
-	// Gray is a gray profile, of one tone curve; otherwise it is RGB.
+	// Gray is a gray profile; otherwise it is RGB.
 	Gray bool
-	// labPCS is a gray profile whose curve gives L* rather than Y.
+	// labPCS is a profile whose connection space is CIELAB: a gray curve
+	// gives L* rather than Y, and the tables give L*a*b*.
 	labPCS bool
+	// Shaper is a profile of colorants and tone curves, or of a gray tone
+	// curve, whose Matrix and TRC are set. A profile of lookup tables may
+	// be one too.
+	Shaper bool
+	// Tables is a profile of lookup tables, converted through them.
+	Tables bool
+	// toPCS and fromPCS are the lookup tables, device to PCS and PCS to
+	// device, when the profile has them, and how each holds the PCS.
+	toPCS, fromPCS *lutPipe
+	toEnc, fromEnc pcsEncoding
 	// Matrix takes linear RGB to PCS XYZ (D50): its columns are the red,
 	// green and blue colorants. Unset for a gray profile.
 	Matrix [3][3]float64
@@ -91,6 +108,11 @@ func (c *Curve) Eval(x float64) float64 {
 		y = c.parametric(x)
 	}
 	return clamp01(y)
+}
+
+// identity reports a curve of no table that leaves its input as it is.
+func (c *Curve) identity() bool {
+	return c.kind == 0 || c.kind == 1 && c.gamma == 1
 }
 
 // parametric evaluates parametricCurveType (ICC.1:2022 10.18).
@@ -165,10 +187,11 @@ func malformed(format string, args ...any) error {
 	return fmt.Errorf("icc: malformed profile: "+format, args...)
 }
 
-// Parse reads a matrix and tone curve profile.
-func Parse(data []byte) (*Profile, error) {
-	// ICC.1 7.2: a 128-byte header, its first four bytes the size and
-	// "acsp" at 36; then the tag count and the table.
+// checkHeader checks the header of a profile (ICC.1 7.2: a 128-byte
+// header, its first four bytes the size and "acsp" at 36; then the tag
+// count and the table) and its version, and returns the profile's bytes,
+// as many as the header gives.
+func checkHeader(data []byte) ([]byte, error) {
 	if len(data) < 132 {
 		return nil, malformed("%d bytes is shorter than a header and a tag count", len(data))
 	}
@@ -182,16 +205,26 @@ func Parse(data []byte) (*Profile, error) {
 	if size > MaxSize {
 		return nil, unsupported("a profile of %d bytes is larger than the %d read", size, MaxSize)
 	}
-	data = data[:size]
-
-	p := &Profile{Version: int(data[8]), Class: string(data[12:16])}
-	if p.Version != 2 && p.Version != 4 {
+	if data[8] != 2 && data[8] != 4 {
 		return nil, unsupported("version %d.%d; versions 2 and 4 are read", data[8], data[9]>>4)
 	}
+	return data[:size], nil
+}
+
+// Parse reads a profile that describes a device or a color space: input,
+// display, output or color space. ParseLink reads a device link or an
+// abstract profile.
+func Parse(data []byte) (*Profile, error) {
+	data, err := checkHeader(data)
+	if err != nil {
+		return nil, err
+	}
+	p := &Profile{Version: int(data[8]), Class: string(data[12:16])}
 	switch p.Class {
-	case "mntr", "scnr", "spac":
+	case "mntr", "scnr", "prtr", "spac":
 	default:
-		return nil, unsupported("profile class %q; input (scnr), display (mntr) and color space (spac) profiles are read", p.Class)
+		return nil, unsupported("profile class %q; input (scnr), display (mntr), output (prtr) and color space (spac) profiles "+
+			"describe a picture's colors, and a device link or abstract profile is applied otherwise (ParseLink)", p.Class)
 	}
 	space, pcs := string(data[16:20]), string(data[20:24])
 	switch space {
@@ -201,22 +234,20 @@ func Parse(data []byte) (*Profile, error) {
 	default:
 		return nil, unsupported("data color space %q; RGB and GRAY are read", space)
 	}
-	switch {
-	case pcs == "XYZ ":
-	case pcs == "Lab " && p.Gray:
+	switch pcs {
+	case "XYZ ":
+	case "Lab ":
 		p.labPCS = true
 	default:
-		return nil, unsupported("a profile connection space of %q for %q", pcs, space)
+		return nil, unsupported("a profile connection space of %q", pcs)
 	}
 
 	tags, err := readTagTable(data)
 	if err != nil {
 		return nil, err
 	}
-	for _, sig := range []string{"A2B0", "A2B1", "A2B2", "D2B0", "D2B1", "D2B2"} {
-		if _, ok := tags[sig]; ok {
-			return nil, unsupported("the profile holds lookup tables (%s), which take a color management engine", sig)
-		}
+	if err := p.readTables(tags); err != nil {
+		return nil, err
 	}
 	if v, ok := tags["wtpt"]; ok {
 		if xyz, err := readXYZ(v, "wtpt"); err == nil {
@@ -229,37 +260,170 @@ func Parse(data []byte) (*Profile, error) {
 		}
 	}
 
+	err = p.readShaper(tags)
+	switch {
+	case err == nil:
+		p.Shaper = true
+	case p.toPCS == nil:
+		return nil, err
+	}
+	return p, nil
+}
+
+// readShaper reads the colorants and tone curves, or the gray tone curve.
+func (p *Profile) readShaper(tags map[string][]byte) error {
+	var err error
 	if p.Gray {
 		v, ok := tags["kTRC"]
 		if !ok {
-			return nil, unsupported("a gray profile without a gray tone curve (kTRC)")
+			return unsupported("a gray profile without a gray tone curve (kTRC) or lookup tables (A2B0)")
 		}
-		if p.TRC[0], err = readCurve(v, "kTRC"); err != nil {
-			return nil, err
-		}
-		return p, nil
+		p.TRC[0], err = readCurve(v, "kTRC")
+		return err
+	}
+	if p.labPCS {
+		return unsupported("an RGB profile of colorants with CIELAB as its connection space")
 	}
 	for c, name := range []string{"r", "g", "b"} {
 		colorant, ok1 := tags[name+"XYZ"]
 		curve, ok2 := tags[name+"TRC"]
 		if !ok1 || !ok2 {
-			return nil, unsupported("an RGB profile without the %sXYZ and %sTRC of a matrix and tone curve profile", name, name)
+			return unsupported("an RGB profile without the %sXYZ and %sTRC of a matrix and tone curve profile, or lookup tables (A2B0)", name, name)
 		}
 		xyz, err := readXYZ(colorant, name+"XYZ")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for row := range 3 {
 			p.Matrix[row][c] = xyz[row]
 		}
 		if p.TRC[c], err = readCurve(curve, name+"TRC"); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if det3(p.Matrix) == 0 {
-		return nil, malformed("the colorants are not independent")
+		return malformed("the colorants are not independent")
 	}
-	return p, nil
+	return nil
+}
+
+// readTables reads the lookup tables of relative colorimetric, device to
+// PCS and PCS to device, when the profile has them.
+func (p *Profile) readTables(tags map[string][]byte) error {
+	dev := 3
+	if p.Gray {
+		dev = 1
+	}
+	first := func(sigs ...string) (string, []byte) {
+		for _, s := range sigs {
+			if v, ok := tags[s]; ok {
+				return s, v
+			}
+		}
+		return "", nil
+	}
+	// The floating point tables go before the others of the same intent
+	// (ICC.1 Table 25).
+	if sig, v := first("D2B1", "A2B1", "D2B0", "A2B0"); v != nil {
+		var pipe *lutPipe
+		var err error
+		if sig[0] == 'D' {
+			pipe, err = readMPE(v, sig, dev, 3)
+			if pipe != nil {
+				pipe.pcsOut = true
+			}
+		} else {
+			pipe, err = readLUT(v, sig, dev, 3, false)
+		}
+		if err != nil {
+			return err
+		}
+		p.toPCS, p.toEnc = pipe, encodingOf(v, p.labPCS)
+	}
+	if sig, v := first("B2D1", "B2A1", "B2D0", "B2A0"); v != nil {
+		var pipe *lutPipe
+		var err error
+		if sig[0] == 'B' && sig[2] == 'D' {
+			pipe, err = readMPE(v, sig, 3, dev)
+		} else {
+			pipe, err = readLUT(v, sig, 3, dev, !p.labPCS)
+		}
+		if err != nil {
+			return err
+		}
+		if p.labPCS && sig[2] != 'D' {
+			for _, s := range pipe.steps {
+				if c, ok := s.(*clutStep); ok {
+					c.multilinear = true
+				}
+			}
+		}
+		p.fromPCS, p.fromEnc = pipe, encodingOf(v, p.labPCS)
+	}
+	p.Tables = p.toPCS != nil || p.fromPCS != nil
+	return nil
+}
+
+// ToXYZ converts device values, from 0 to 1 (gray in v[0]), to PCS XYZ
+// under D50, relative colorimetric: through the device to PCS table when
+// the profile has one, otherwise its curves and colorants.
+func (p *Profile) ToXYZ(v [3]float64) [3]float64 {
+	if p.toPCS != nil {
+		return p.toEnc.toXYZ(p.toPCS.eval(v))
+	}
+	if p.Gray {
+		y := p.TRC[0].Eval(v[0])
+		if p.labPCS {
+			// The curve gives L*, 0 to 100 as 0 to 1 (ICC.1 6.3.4.2).
+			return LabToXYZ([3]float64{y * 100, 0, 0})
+		}
+		return [3]float64{y * D50[0], y * D50[1], y * D50[2]}
+	}
+	var lin, xyz [3]float64
+	for c := range 3 {
+		lin[c] = p.TRC[c].Eval(v[c])
+	}
+	for i := range 3 {
+		for c := range 3 {
+			xyz[i] += p.Matrix[i][c] * lin[c]
+		}
+	}
+	return xyz
+}
+
+// Destination reports that colors convert into the profile (FromXYZ): it
+// has a PCS to device table, or colorants and curves.
+func (p *Profile) Destination() bool { return p.fromPCS != nil || p.Shaper }
+
+// FromTable reports that FromXYZ goes through a PCS to device table.
+func (p *Profile) FromTable() bool { return p.fromPCS != nil }
+
+// FromXYZ converts PCS XYZ under D50 to the profile's device values, from 0
+// to 1 (gray in the first), relative colorimetric: through the PCS to
+// device table when the profile has one, otherwise by inverting its
+// colorants and curves, the curves searched (Curve.Inverse). It is for a
+// profile that is a Destination.
+func (p *Profile) FromXYZ(xyz [3]float64) [3]float64 {
+	if p.fromPCS != nil {
+		return p.fromPCS.eval(p.fromEnc.fromXYZ(xyz))
+	}
+	if p.Gray {
+		y := xyz[1]
+		if p.labPCS {
+			y = XYZToLab([3]float64{D50[0] * y, y, D50[2] * y})[0] / 100
+		}
+		return [3]float64{p.TRC[0].Inverse(y)}
+	}
+	inv := inv3(p.Matrix)
+	var out [3]float64
+	for i := range 3 {
+		var lin float64
+		for c := range 3 {
+			lin += inv[i][c] * xyz[c]
+		}
+		out[i] = p.TRC[i].Inverse(lin)
+	}
+	return out
 }
 
 // readTagTable returns each tag's data by signature, the first of any
@@ -396,3 +560,7 @@ func mul3(a, b [3][3]float64) [3][3]float64 {
 	}
 	return r
 }
+
+// Inverse3 is the inverse of a 3 by 3 matrix, for the other color
+// conversions of the module (a YBR matrix the standard gives one way).
+func Inverse3(m [3][3]float64) [3][3]float64 { return inv3(m) }

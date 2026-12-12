@@ -128,9 +128,9 @@ func TestRenderPresentationLUTShape(t *testing.T) {
 // is refused by name rather than ignored, since ignoring it may show the
 // image's negative.
 func TestRenderRefusesAnUnknownPresentationLUTShape(t *testing.T) {
-	_, err := presentationShape("MONOCHROME2", "LIN OD").RenderFrame(0, nil)
-	if err == nil || !strings.Contains(err.Error(), "LIN OD") {
-		t.Errorf("a Presentation LUT Shape of LIN OD gave %v, want a refusal naming it", err)
+	_, err := presentationShape("MONOCHROME2", "LOG OD").RenderFrame(0, nil)
+	if err == nil || !strings.Contains(err.Error(), "LOG OD") {
+		t.Errorf("a Presentation LUT Shape of LOG OD gave %v, want a refusal naming it", err)
 	}
 }
 

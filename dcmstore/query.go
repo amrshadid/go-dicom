@@ -3,6 +3,7 @@ package dcmstore
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,8 +12,8 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/matching"
 	"github.com/amrshadid/go-dicom/multiframe"
-	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -189,6 +190,11 @@ func QueryLevel(query *dataset.Dataset) (Level, error) {
 //
 // It matches as with nothing agreed by Extended Negotiation; QueryWith
 // applies what was.
+//
+// The answer is held whole: one data set for each matching entity, built
+// from the in-memory index, so a universal query over a large archive holds
+// one for every patient, study, series or instance at once. QueryWith with
+// QueryOptions.Limit bounds it.
 func (s *Store) Query(ctx context.Context, query *dataset.Dataset) ([]*dataset.Dataset, error) {
 	return s.QueryWith(ctx, query, QueryOptions{})
 }
@@ -208,7 +214,7 @@ type QueryOptions struct {
 	// its instances does) and answered with no value, since the entities
 	// below one study hold many. Without them it is matched the same way and
 	// answered from one instance of the entity, as before.
-	Negotiated network.QueryExtendedNegotiation
+	Negotiated service.QueryExtendedNegotiation
 
 	// Model is the Information Model of the query's SOP class
 	// (matching.ModelOf). A query at a level the model does not have, such
@@ -224,17 +230,24 @@ type QueryOptions struct {
 	// CLASSIC or ENHANCED view of them, multiframe.ApplyView's, each
 	// patient's made from the headers of all of its instances and kept
 	// until the store changes, within the store's ViewLimits; past them
-	// the query is refused with a *network.StatusError of A700. The
+	// the query is refused with a *service.StatusError of A700. The
 	// Handler sets it from the identifier when the association agreed
 	// Enhanced Multi-Frame Image Conversion.
 	View multiframe.View
+
+	// Limit bounds the responses: the first Limit, in the order the store
+	// answers in (the same as the head of the unbounded answer), and no
+	// more built. Zero is no bound. Matching still reads the whole index,
+	// which is in memory; what Limit saves is the response data sets, which
+	// are most of what a query over a large archive holds.
+	Limit int
 }
 
 // QueryWith is Query, with the model checked and what the association
 // agreed applied.
 func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts QueryOptions) ([]*dataset.Dataset, error) {
 	if opts.Model == 0 {
-		return s.query(ctx, query, opts.Negotiated.MatchingOptions(), nil, opts.View)
+		return s.query(ctx, query, opts.Negotiated.MatchingOptions(), nil, opts.View, opts.Limit)
 	}
 	// Read relationally whatever was agreed: it checks only the level, and
 	// lists the keys below it.
@@ -250,11 +263,11 @@ func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts Quer
 				below[t] = true
 			}
 		} else {
-			storeLogger.Debug("dcmstore: a %s query holds keys of a level below it, %v, without relational "+
+			logf(ctx, slog.LevelDebug, "dcmstore: a %s query holds keys of a level below it, %v, without relational "+
 				"queries; they are matched and answered from one instance", plan.Level, plan.ChildKeys)
 		}
 	}
-	return s.query(ctx, query, opts.Negotiated.MatchingOptions(), below, opts.View)
+	return s.query(ctx, query, opts.Negotiated.MatchingOptions(), below, opts.View, opts.Limit)
 }
 
 // QueryMatching is Query with the matching options given: those a DICOMweb
@@ -264,19 +277,19 @@ func (s *Store) QueryWith(ctx context.Context, query *dataset.Dataset, opts Quer
 func (s *Store) QueryMatching(ctx context.Context, query *dataset.Dataset,
 	opts matching.Options) ([]*dataset.Dataset, error) {
 
-	return s.query(ctx, query, opts, nil, multiframe.DefaultView)
+	return s.query(ctx, query, opts, nil, multiframe.DefaultView, 0)
 }
 
 // query matches and answers a query in a view; the keys in below are
-// answered with no value.
+// answered with no value, and limit, when above zero, bounds the responses.
 func (s *Store) query(ctx context.Context, query *dataset.Dataset, opts matching.Options,
-	below map[tag.Tag]bool, view multiframe.View) ([]*dataset.Dataset, error) {
+	below map[tag.Tag]bool, view multiframe.View, limit int) ([]*dataset.Dataset, error) {
 
 	level, err := QueryLevel(query)
 	if err != nil {
 		return nil, err
 	}
-	population, err := s.population(ctx, view, query, network.StatusQRRefusedOutOfResourcesFind)
+	population, err := s.population(ctx, view, query, service.StatusQRRefusedOutOfResourcesFind)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +299,7 @@ func (s *Store) query(ctx context.Context, query *dataset.Dataset, opts matching
 		return nil, err
 	}
 
-	return s.buildResponses(query, level, matched, id, below, population.instances), nil
+	return s.buildResponses(query, level, matched, id, below, population.instances, limit), nil
 }
 
 // MatchingInstances answers a C-GET or C-MOVE: the instances to transfer, rather
@@ -338,7 +351,7 @@ func (s *Store) match(ctx context.Context, query *dataset.Dataset,
 
 	// The query's text is read in the character set the query declares, which
 	// need not be the one any instance arrived in.
-	opts.Skip = skipUnindexed
+	opts.Skip = func(parent tag.Tag, elem *dataelem.DataElement) bool { return skipUnindexed(ctx, parent, elem) }
 	id, err := matching.Compile(query, opts)
 	if err != nil {
 		return nil, nil, err
@@ -393,7 +406,7 @@ func (s *Store) match(ctx context.Context, query *dataset.Dataset,
 // answer than ignoring it — C.2.2.1.2 permits an SCP to ignore optional keys
 // it does not support. A key with no value is kept whatever it is: it selects
 // nothing, and says only that the attribute is to be returned.
-func skipUnindexed(parent tag.Tag, elem *dataelem.DataElement) bool {
+func skipUnindexed(ctx context.Context, parent tag.Tag, elem *dataelem.DataElement) bool {
 	t, ok := elem.Tag()
 	if !ok {
 		return true
@@ -405,7 +418,7 @@ func skipUnindexed(parent tag.Tag, elem *dataelem.DataElement) bool {
 			return false
 		}
 		if _, indexed := indexedSequences[parent][t]; !indexed {
-			storeLogger.Debug("dcmstore: ignoring %s inside %s in a query; it is not indexed",
+			logf(ctx, slog.LevelDebug, "dcmstore: ignoring %s inside %s in a query; it is not indexed",
 				t.String(), parent.String())
 			return true
 		}
@@ -422,14 +435,14 @@ func skipUnindexed(parent tag.Tag, elem *dataelem.DataElement) bool {
 	// on; any other is an unsupported optional key like a flat one.
 	if elem.GetVR() == dataelem.SQ {
 		if !isIndexedSequence(t) {
-			storeLogger.Debug("dcmstore: ignoring the sequence %s in a query; it is not indexed",
+			logf(ctx, slog.LevelDebug, "dcmstore: ignoring the sequence %s in a query; it is not indexed",
 				t.String())
 			return true
 		}
 		if seq, ok := elem.GetValue().(*sequence.Sequence); ok && seq != nil && seq.Length() > 1 {
 			// The first is used, since refusing the query outright would answer
 			// a peer's minor error with no results at all.
-			storeLogger.Warn("dcmstore: the query sequence %s carries %d items and "+
+			logf(ctx, slog.LevelWarn, "dcmstore: the query sequence %s carries %d items and "+
 				"PS3.4 C.2.2.2.6 allows one; matching on the first",
 				t.String(), seq.Length())
 		}
@@ -440,7 +453,7 @@ func skipUnindexed(parent tag.Tag, elem *dataelem.DataElement) bool {
 		return false
 	}
 	if _, indexed := indexedTags[t]; !indexed {
-		storeLogger.Debug("dcmstore: ignoring %s in a query; it is not indexed", t.String())
+		logf(ctx, slog.LevelDebug, "dcmstore: ignoring %s in a query; it is not indexed", t.String())
 		return true
 	}
 	return false
@@ -500,8 +513,12 @@ func padNumeric(value string) string {
 
 // buildResponses groups matched instances by the level's unique key and builds one
 // response data set for each.
+//
+// limit, when above zero, stops after that many: grouping reads the whole
+// match, which is index entries already in memory, and only the responses
+// it builds cost more.
 func (s *Store) buildResponses(query *dataset.Dataset, level Level, matched []*Instance,
-	identifier *matching.Identifier, below map[tag.Tag]bool, population []*Instance) []*dataset.Dataset {
+	identifier *matching.Identifier, below map[tag.Tag]bool, population []*Instance, limit int) []*dataset.Dataset {
 	unique := uniqueKey[level]
 
 	// Group, preserving the order matched arrived in so responses stay stable.
@@ -515,6 +532,9 @@ func (s *Store) buildResponses(query *dataset.Dataset, level Level, matched []*I
 		groups[id] = append(groups[id], inst)
 	}
 
+	if limit > 0 && limit < len(order) {
+		order = order[:limit]
+	}
 	responses := make([]*dataset.Dataset, 0, len(order))
 	for _, id := range order {
 		response := s.buildResponse(query, level, groups[id], identifier, below, population)

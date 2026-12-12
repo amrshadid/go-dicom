@@ -3,6 +3,7 @@ package anonymize_test
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/anonymize"
@@ -40,11 +41,50 @@ func compressedUltrasound(t *testing.T) *dataset.Dataset {
 	return ds
 }
 
-// TestCleanPixelDataDecompressesFirst: the image comes out native, with the
-// region filled and every other sample as it decoded. Nothing is encoded
-// again, so cleaning adds no loss of its own.
-func TestCleanPixelDataDecompressesFirst(t *testing.T) {
+// decodedPixels is ds's Pixel Data decoded, ds left as it is.
+func decodedPixels(t *testing.T, ds *dataset.Dataset) []byte {
+	t.Helper()
+	native := ds.Clone()
+	if err := native.DecompressInPlace(); err != nil {
+		t.Fatalf("decoding: %v", err)
+	}
+	elem, _ := native.Get(tagPixelData)
+	px, _ := elem.GetValue().([]byte)
+	return px
+}
+
+// TestCleanPixelDataKeepsALosslessSyntax: an RLE image comes out RLE, the
+// region filled and every other sample as it decoded. It is coded again
+// losslessly, so cleaning adds no loss of its own.
+func TestCleanPixelDataKeepsALosslessSyntax(t *testing.T) {
 	ds := compressedUltrasound(t)
+	a := anonymize.NewAnonymizer(anonymize.BasicProfile)
+	if err := a.CleanPixelData(ds, dataset.PixelRegion{X: 0, Y: 0, Width: 4, Height: 1}); err != nil {
+		t.Fatalf("CleanPixelData: %v", err)
+	}
+	if got := ds.TransferSyntaxUID(); got != "1.2.840.10008.1.2.5" {
+		t.Errorf("transfer syntax %q, want RLE Lossless kept", got)
+	}
+	want := []byte{0, 0, 0, 0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200}
+	if px := decodedPixels(t, ds); !bytes.Equal(px, want) {
+		t.Errorf("Pixel Data decodes to %v, want %v", px, want)
+	}
+	if got := textValue(ds, tagBurnedIn); got != "NO" {
+		t.Errorf("Burned In Annotation is %q", got)
+	}
+	if got := methodCodes(ds); got != "113101" {
+		t.Errorf("method codes %q, want 113101", got)
+	}
+}
+
+// TestCleanPixelDataDecompressesALossySyntax: a JPEG Baseline image is not
+// coded again, which would add a second loss: it comes out native.
+func TestCleanPixelDataDecompressesALossySyntax(t *testing.T) {
+	ds := ultrasound(t)
+	if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
+		t.Fatal(err)
+	}
+	decoded := decodedPixels(t, ds)
 	a := anonymize.NewAnonymizer(anonymize.BasicProfile)
 	if err := a.CleanPixelData(ds, dataset.PixelRegion{X: 0, Y: 0, Width: 4, Height: 1}); err != nil {
 		t.Fatalf("CleanPixelData: %v", err)
@@ -54,15 +94,37 @@ func TestCleanPixelDataDecompressesFirst(t *testing.T) {
 	}
 	elem, _ := ds.Get(tagPixelData)
 	px, _ := elem.GetValue().([]byte)
-	want := []byte{0, 0, 0, 0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200}
+	want := append([]byte{0, 0, 0, 0}, decoded[4:]...)
 	if !bytes.Equal(px, want) {
 		t.Errorf("Pixel Data is %v, want %v", px, want)
 	}
-	if got := textValue(ds, tagBurnedIn); got != "NO" {
-		t.Errorf("Burned In Annotation is %q", got)
+}
+
+// fixedDetector finds the same rectangle in every picture.
+type fixedDetector image.Rectangle
+
+func (d fixedDetector) DetectText(image.Image) []image.Rectangle {
+	return []image.Rectangle{image.Rectangle(d)}
+}
+
+// TestRedactDetectedTextKeepsALosslessSyntax: what a detector finds is
+// filled the same way, the RLE syntax kept.
+func TestRedactDetectedTextKeepsALosslessSyntax(t *testing.T) {
+	ds := compressedUltrasound(t)
+	a := anonymize.NewAnonymizer(anonymize.BasicProfile)
+	regions, err := a.RedactDetectedText(ds, fixedDetector(image.Rect(0, 0, 2, 1)))
+	if err != nil {
+		t.Fatalf("RedactDetectedText: %v", err)
 	}
-	if got := methodCodes(ds); got != "113101" {
-		t.Errorf("method codes %q, want 113101", got)
+	if len(regions) != 1 {
+		t.Fatalf("%d regions filled, want 1", len(regions))
+	}
+	if got := ds.TransferSyntaxUID(); got != "1.2.840.10008.1.2.5" {
+		t.Errorf("transfer syntax %q, want RLE Lossless kept", got)
+	}
+	want := []byte{0, 0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200}
+	if px := decodedPixels(t, ds); !bytes.Equal(px, want) {
+		t.Errorf("Pixel Data decodes to %v, want %v", px, want)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -30,8 +31,30 @@ const (
 	// DefaultNetworkTimeout is the default TCP connection timeout.
 	DefaultNetworkTimeout = 30 * time.Second
 
-	// MaxMaxPDUSize is the absolute maximum PDU size allowed.
-	MaxMaxPDUSize = 0 // 0 means no limit (per DICOM standard, negotiated)
+	// DefaultMaxAssociations is the most associations an SCP serves at once
+	// when SCPConfig.MaxAssociations is zero.
+	DefaultMaxAssociations = 32
+
+	// DefaultMaxDataSetSize is the largest data set of one message an SCP
+	// takes when NetworkConfig.MaxDataSetSize is zero: 2 GiB, above any one
+	// uncompressed image but a modest whole-slide level.
+	DefaultMaxDataSetSize = 2 << 30
+
+	// DefaultWriteTimeout is how long an SCP gives each PDU to be written
+	// when NetworkConfig.WriteTimeout is zero.
+	DefaultWriteTimeout = 60 * time.Second
+
+	// Unlimited, set as SCPConfig.MaxAssociations, NetworkConfig.MaxDataSetSize
+	// or NetworkConfig.WriteTimeout, removes the bound an SCP otherwise
+	// applies by default.
+	Unlimited = -1
+
+	// MaxMaxPDUSize was meant as the largest PDU size allowed, and is zero:
+	// it never bounded anything.
+	//
+	// Deprecated: a PDU received is bounded by MaxPDULengthLimit, and by the
+	// Maximum Length the receiver advertised (NetworkConfig.MaxPDUSize).
+	MaxMaxPDUSize = 0
 
 	// MinPDUSize is the minimum PDU size required by the standard.
 	MinPDUSize = 4096
@@ -64,7 +87,8 @@ type NetworkConfig struct {
 	// peer that stops reading fills the connection's buffers and holds the
 	// write for as long as it likes; with this set the write fails instead.
 	// When the context of the call has a deadline too, the earlier of the two
-	// applies. Zero, the default, is no bound.
+	// applies. On an SCP zero is DefaultWriteTimeout; on an SCU zero is no
+	// bound. Less than zero (Unlimited) is no bound.
 	WriteTimeout time.Duration
 
 	// JPEGQuality allows an image to be sent as JPEG Baseline or JPEG
@@ -100,10 +124,21 @@ type NetworkConfig struct {
 	// refuses, and the send fails.
 	JPEG2000Rate compress.JPEG2000Rate
 
+	// JPEGXLDistance is the distance, 0 to 25, for an image sent as JPEG XL
+	// (1.2.840.10008.1.2.4.112) when that is the only syntax the peer
+	// accepts for it, which sets a quantization step
+	// (dataset.Dataset.CompressJPEGXLInPlace). Zero, the
+	// default, codes the image losslessly under that syntax, which it
+	// allows, so nothing is lost unasked. A signed image is sent only
+	// losslessly.
+	JPEGXLDistance float64
+
 	// MaxDataSetSize bounds the data set of one message, which is held in
-	// memory whole while it arrives. A peer sending more is aborted. Zero is
-	// no limit. A C-STORE given to a CStoreStreamer is not held whole; the
-	// bound still applies to it, counted as its bytes are read.
+	// memory whole while it arrives. A peer sending more is aborted. On an
+	// SCP zero is DefaultMaxDataSetSize; on an SCU zero is no limit. Less than
+	// zero (Unlimited) is no limit. A C-STORE given to a CStoreStreamer is not
+	// held whole; the bound still applies to it, counted as its bytes are
+	// read.
 	MaxDataSetSize int64
 
 	// MaxNonStoreDataSetSize bounds, on an SCP, the data set of every request
@@ -239,8 +274,22 @@ type CStoreSubOperationFunc func(ctx context.Context, sopClassUID, sopInstanceUI
 
 // SCPConfig holds configuration for a Service Class Provider (server).
 type SCPConfig struct {
-	// AETitle is the AE title of this SCP.
+	// AETitle is the AE title of this SCP. It is the title the SCP calls out
+	// as when an association it opens has no request to answer for, and the
+	// one it is known by in its log.
 	AETitle string
+
+	// AETitles are more AE titles this SCP answers to on the same port, as
+	// one SCP may have several (PS3.8 7.1.1.4: the called title is "its (or
+	// one of its)" names). A caller is admitted for AETitle or any of these;
+	// a called title outside them is refused rejected-permanent,
+	// service-user, called-AE-title-not-recognized (PS3.8 Table 9-21). The
+	// A-ASSOCIATE-AC echoes the title that was called (PS3.8 Table 9-17),
+	// handlers see it in AssociationInfo.CalledAE, and the associations the
+	// SCP opens for a request call out under it (see ResolveOutbound). With
+	// AETitle empty the first of these is AETitle. Each must be well formed
+	// (PS3.5 6.2); one that is not is logged and answered to by no one.
+	AETitles []string
 
 	// Port is the TCP port to listen on. NewSCP reads 0 as DefaultPort;
 	// StartServer and StartServerTLS read it as any free port.
@@ -252,10 +301,12 @@ type SCPConfig struct {
 	// Network holds low-level network settings.
 	Network NetworkConfig
 
-	// MaxAssociations is the maximum number of concurrent associations. 0 means unlimited.
+	// MaxAssociations is the maximum number of concurrent associations.
+	// Zero is DefaultMaxAssociations; less than zero (Unlimited) is no limit.
 	// A caller over the limit is refused rejected-transient, by the
 	// service-provider (presentation related function), local-limit-exceeded
-	// (PS3.8 Table 9-21), so it knows to try again later.
+	// (PS3.8 Table 9-21), so it knows to try again later. At most 16 such
+	// refusals run at once; a caller past them is closed unanswered.
 	MaxAssociations int
 
 	// MaxOperationsPerformed is how many operations of one association the
@@ -317,11 +368,24 @@ type SCPConfig struct {
 	Admit func(ctx context.Context, req *AssociationRequest) *AssociationRejection
 
 	// AcceptAnyCalledAE leaves the called AE title to Admit: the SCP does
-	// not refuse a title other than AETitle by itself, so one SCP can answer
-	// to several. Admit then refuses the titles it does not answer to, with
-	// RejectCalledAE. It has no effect without Admit: an SCP with no
-	// admission function answers only to AETitle.
+	// not refuse a title other than AETitle or AETitles by itself. Admit
+	// then refuses the titles it does not answer to, with RejectCalledAE. It
+	// has no effect without Admit: an SCP with no admission function answers
+	// only to AETitle and AETitles.
 	AcceptAnyCalledAE bool
+
+	// Access, when set, says who may associate and which services each
+	// caller may use (see AccessPolicy). Admit, when set, is asked first and
+	// still applies. A caller no rule matches is refused next, before the
+	// called title is compared, so it is told the same thing whichever title
+	// it asked for, and before anything is negotiated. What the rules grant
+	// is then intersected with NarrowAbstractSyntaxes. A request whose AE
+	// titles are not well formed (PS3.5 6.2) is refused before either is
+	// asked, as with Admit. Nil keeps today's behavior: any caller that
+	// names one of the SCP's titles may use every service the SCP supports.
+	// Rules that can never match or grant are logged when the SCP is made,
+	// and grant nothing (AccessPolicy.Check finds them first).
+	Access *AccessPolicy
 
 	// NarrowAbstractSyntaxes, when set, chooses the SOP classes a caller may
 	// negotiate, after Admit has admitted it and before its presentation
@@ -552,6 +616,9 @@ func (c *SCUConfig) applyDefaults() {
 
 // applyDefaults fills in any zero-valued config fields with defaults.
 func (c *SCPConfig) applyDefaults() {
+	if c.AETitle == "" && len(c.AETitles) > 0 {
+		c.AETitle = strings.Trim(c.AETitles[0], " ")
+	}
 	if c.AETitle == "" {
 		c.AETitle = DefaultAETitle
 	}
@@ -569,5 +636,16 @@ func (c *SCPConfig) applyDefaults() {
 	}
 	if c.Network.NetworkTimeout == 0 {
 		c.Network.NetworkTimeout = DefaultNetworkTimeout
+	}
+	// The bounds a server needs against a peer that misbehaves, on unless
+	// set to Unlimited (an SCP had none by default).
+	if c.MaxAssociations == 0 {
+		c.MaxAssociations = DefaultMaxAssociations
+	}
+	if c.Network.MaxDataSetSize == 0 {
+		c.Network.MaxDataSetSize = DefaultMaxDataSetSize
+	}
+	if c.Network.WriteTimeout == 0 {
+		c.Network.WriteTimeout = DefaultWriteTimeout
 	}
 }

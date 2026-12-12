@@ -94,7 +94,9 @@ func (a *Anonymizer) clearEmbeddedOverlays(ds *dataset.Dataset) error {
 // overlay that is embedded in it and whose group is about to be removed.
 // An overlay is embedded when its group has no Overlay Data, Overlay Bits
 // Allocated is above 1, and Overlay Bit Position is a bit the samples hold
-// and Bits Stored does not use. Pixel Data left in the file is cleared as it
+// and Bits Stored does not use. This is dataset.Dataset.Overlays' rule less
+// its need for Overlay Rows and Columns: a group that lacks them is no plane
+// to draw, and its bit is still cleared. Pixel Data left in the file is cleared as it
 // is written, a frame's worth at a time: see [dataset.Dataset.ClearPixelBits].
 //
 // Compressed Pixel Data is left as it is: the standard allows an embedded

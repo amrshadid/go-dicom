@@ -41,6 +41,13 @@
 // [StrictReading], [StrictWriting], [StrictValidation] and
 // [DisableValueValidation] are shorthands for the common cases.
 //
+// The functions that read these settings from a context are named in two
+// ways. XWithContext (charset.DecodeBytesWithContext,
+// dataset.Dataset.AddWithContext and the rest) reads the settings and the
+// logger and does not watch the context for cancellation. XContext
+// (compress.DeflateFrameContext, a decoder's DecompressFrameContext) also
+// stops when the context is done. No new XWithContext name is added.
+//
 // # Validation modes
 //
 //   - IGNORE: accept the value as it is, silently

@@ -35,7 +35,7 @@ sequenceDiagram
 ### Move a study to a destination
 
 ```bash
-go-dicom storescp -port 11113 -aet DEST -output moved
+go-dicom storescp -port 11113 -bind 127.0.0.1 -aet DEST -output moved
 ```
 
 ```bash

@@ -75,8 +75,9 @@ func TestNonPatientInstanceService(t *testing.T) {
 		strings.Count(string(body), `"00080018"`) != 2 {
 		t.Errorf("every hanging protocol: %d\n%s", status, body)
 	}
-	if status, _, _ := npiDo(t, http.MethodGet, root+"/color-palettes?ContentLabel=NONE", "", "", nil); status != http.StatusNoContent {
-		t.Errorf("no match: %d, want 204", status)
+	if status, _, body := npiDo(t, http.MethodGet, root+"/color-palettes?ContentLabel=NONE", "", "", nil); status != http.StatusOK ||
+		strings.TrimSpace(string(body)) != "[]" {
+		t.Errorf("no match: %d %s, want 200 [] (PS3.18 10.6.3)", status, body)
 	}
 
 	status, ctype, body = npiDo(t, http.MethodGet, root+"/hanging-protocols/1.9.7.1", "", "", nil)

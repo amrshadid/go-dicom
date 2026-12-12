@@ -1,13 +1,21 @@
 package dicomweb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
+	"github.com/amrshadid/go-dicom/internal/testvideo"
 )
 
 // undecodedSyntaxes are the transfer syntaxes whose Pixel Data this module
@@ -103,16 +111,26 @@ func TestUndecodedSyntaxIsNotAcceptable(t *testing.T) {
 	}
 }
 
-// TestRenderFrameOfAnUndecodedSyntax: the error is dataset.ErrUndecodedSyntax
-// to errors.Is, and its text still names the syntax.
+// TestRenderFrameOfAnUndecodedSyntax: a video in a coding the module's
+// decoders refuse from its headers, HEVC with the color planes coded
+// separately here, is refused with an error that is
+// dataset.ErrUndecodedSyntax to errors.Is.
 func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
-	ds := multiFrame(t, "1.2.3.7", 1, 16, 16)
-	if err := ds.CompressJPEGBaselineInPlace(95); err != nil {
+	ffmpeg := outsidetools.FFmpeg(t, "ffmpeg")
+	path := filepath.Join(t.TempDir(), "444.265")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+		"-frames:v", "1", "-c:v", "libx265", "-pix_fmt", "yuv444p",
+		"-x265-params", "log-level=error:keyint=1", "-f", "hevc", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg does not make it: %v: %s", err, out)
+	}
+	stream, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ds.SetTransferSyntaxUID("1.2.840.10008.1.2.4.100")
-	_, err := ds.RenderFrame(0, nil)
-	if !errors.Is(err, dataset.ErrUndecodedSyntax) {
+	ds := testvideo.Instance(t, "1.2.3.7", testvideo.HEVCMP51, separatePlanes(t, stream), 1)
+	_, err = ds.RenderFrame(0, nil)
+	if !errors.Is(err, dataset.ErrUndecodedSyntax) || !strings.Contains(err.Error(), "separate plane") {
 		t.Fatalf("RenderFrame: %v", err)
 	}
 	if _, err := ds.DecodeFrame([]byte{0xFF, 0x4F}); !errors.Is(err, dataset.ErrUndecodedSyntax) {
@@ -129,4 +147,65 @@ func TestRenderFrameOfAnUndecodedSyntax(t *testing.T) {
 	if _, err := ok.RenderFrame(0, nil); err != nil {
 		t.Errorf("JPEG Baseline: %v", err)
 	}
+}
+
+// separatePlanes sets separate_color_plane_flag in the sequence parameter
+// set of a 4:4:4 HEVC stream with one sub-layer, which no encoder at hand
+// writes: the flag follows sps_seq_parameter_set_id 0 ("1") and
+// chroma_format_idc 3 ("00100"), right after the 12 bytes of
+// profile_tier_level (H.265 7.3.2.2.1).
+func separatePlanes(t *testing.T, stream []byte) []byte {
+	t.Helper()
+	for i := 0; i+4 < len(stream); i++ {
+		if stream[i] != 0 || stream[i+1] != 0 || stream[i+2] != 1 || stream[i+3]>>1&0x3F != 33 {
+			continue
+		}
+		start := i + 3
+		end := bytes.Index(stream[start:], []byte{0, 0, 1})
+		if end < 0 {
+			end = len(stream)
+		} else {
+			end += start
+		}
+		for end > start && stream[end-1] == 0 {
+			end--
+		}
+		var rbsp []byte
+		zeros := 0
+		for _, b := range stream[start:end] {
+			if zeros >= 2 && b == 3 {
+				zeros = 0
+				continue
+			}
+			rbsp = append(rbsp, b)
+			if b == 0 {
+				zeros++
+			} else {
+				zeros = 0
+			}
+		}
+		// The NAL unit header is 2 bytes; then 1 byte of ids and sub-layers.
+		const at = 2 + 1 + 12
+		if len(rbsp) <= at || rbsp[2]>>1&7 != 0 || rbsp[at]>>2 != 0b100100 {
+			t.Fatalf("the sequence parameter set is not 4:4:4 with one sub-layer: % X", rbsp)
+		}
+		rbsp[at] |= 0x02
+		var nal []byte
+		zeros = 0
+		for _, b := range rbsp {
+			if zeros >= 2 && b <= 3 {
+				nal = append(nal, 3)
+				zeros = 0
+			}
+			nal = append(nal, b)
+			if b == 0 {
+				zeros++
+			} else {
+				zeros = 0
+			}
+		}
+		return slices.Concat(stream[:start], nal, stream[end:])
+	}
+	t.Fatal("no sequence parameter set in the stream")
+	return nil
 }

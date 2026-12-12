@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -39,7 +40,7 @@ const jpeg2000LosslessSyntax = compress.JPEG2000Lossless
 // image that was lossily compressed before is still one that was. An image
 // already in this syntax is left alone, and on an error nothing is changed.
 func (ds *Dataset) CompressJPEG2000LosslessInPlace() error {
-	return ds.compressJPEG2000Lossless(jpeg2000LosslessSyntax)
+	return ds.compressJPEG2000Lossless(context.Background(), jpeg2000LosslessSyntax)
 }
 
 // CompressHTJ2KLosslessInPlace replaces the Pixel Data with lossless
@@ -51,7 +52,7 @@ func (ds *Dataset) CompressJPEG2000LosslessInPlace() error {
 // the data set but for the transfer syntax. A decoder reads an HT frame
 // several times faster, and it takes a decoder of Part 15 to read it at all.
 func (ds *Dataset) CompressHTJ2KLosslessInPlace() error {
-	return ds.compressJPEG2000Lossless(compress.HTJ2KLossless)
+	return ds.compressJPEG2000Lossless(context.Background(), compress.HTJ2KLossless)
 }
 
 // CompressHTJ2KLosslessRPCLInPlace is CompressHTJ2KLosslessInPlace under
@@ -60,7 +61,7 @@ func (ds *Dataset) CompressHTJ2KLosslessInPlace() error {
 // is written in RPCL order, each resolution in a tile-part of its own, and
 // the tile-parts' lengths in a TLM marker.
 func (ds *Dataset) CompressHTJ2KLosslessRPCLInPlace() error {
-	return ds.compressJPEG2000Lossless(compress.HTJ2KLosslessRPCL)
+	return ds.compressJPEG2000Lossless(context.Background(), compress.HTJ2KLosslessRPCL)
 }
 
 // CompressJPEG2000Part2LosslessInPlace replaces the Pixel Data with lossless
@@ -76,12 +77,12 @@ func (ds *Dataset) CompressHTJ2KLosslessRPCLInPlace() error {
 // and not written, since a frame by itself is what every reader here and
 // elsewhere takes from a fragment.
 func (ds *Dataset) CompressJPEG2000Part2LosslessInPlace() error {
-	return ds.compressJPEG2000Lossless(compress.JPEG2000Part2MCLossless)
+	return ds.compressJPEG2000Lossless(context.Background(), compress.JPEG2000Part2MCLossless)
 }
 
 // compressJPEG2000Lossless is the four lossless JPEG 2000 syntaxes' coding,
 // the block coder, the progression and the Rsiz being the syntax's.
-func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
+func (ds *Dataset) compressJPEG2000Lossless(ctx context.Context, syntax string) error {
 	pixelData := tag.New(0x7FE0, 0x0010)
 	elem, ok := ds.Get(pixelData)
 	if !ok {
@@ -95,7 +96,7 @@ func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source, err := ds.decodedForCompression(elem)
+	source, err := ds.decodedForCompressionContext(ctx, elem)
 	if err != nil {
 		return err
 	}
@@ -131,32 +132,42 @@ func (ds *Dataset) compressJPEG2000Lossless(syntax string) error {
 	rgb := info.SamplesPerPixel == 3 && info.PhotometricInterpretation == "RGB"
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		switch {
 		case ht:
-			frames[f], err = compress.EncodeHTJ2KLossless(frame,
+			frames[f], err = compress.EncodeHTJ2KLosslessContext(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rpcl)
 		case part2:
-			frames[f], err = compress.EncodeJPEG2000Part2Lossless(frame,
+			frames[f], err = compress.EncodeJPEG2000Part2LosslessContext(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
 		default:
-			frames[f], err = compress.EncodeJPEG2000Lossless(frame,
+			frames[f], err = compress.EncodeJPEG2000LosslessContext(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb)
 		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/amrshadid/go-dicom/dataset"
 )
 
 // What became of each instance of a retrieval from stored bytes, and sending
@@ -114,32 +116,52 @@ func storedContext(accepted map[byte]*PresentationContext, item RetrieveItem, tr
 // them again in target, decoding its pixel data, or encoding it, as
 // transcodePixelData does for a data set held in memory. The whole instance
 // is held in memory while it is done, one instance at a time.
-func reencodeStored(ctx context.Context, r io.Reader, source, target string, config NetworkConfig) ([]byte, error) {
+//
+// maxBytes, when above 0, bounds what that holds (StoreStreamRequest.MaxBytes):
+// the stored bytes, read no further than one byte past it, and the pixel
+// data decoded, sized from the header (dataset.DecodedPixelSize) before
+// anything is decoded. Past either the error matches ErrStoreStreamTooLarge.
+func reencodeStored(ctx context.Context, r io.Reader, instance, source, target string, maxBytes int64,
+	config NetworkConfig) ([]byte, error) {
+	if maxBytes > 0 {
+		r = io.LimitReader(r, maxBytes+1)
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("reading the stored bytes: %w", err)
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %s is longer than %d bytes", ErrStoreStreamTooLarge, instance, maxBytes)
 	}
 	ds, err := decodeDataset(ctx, data, source)
 	if err != nil {
 		return nil, fmt.Errorf("reading the stored bytes in %s: %w", source, err)
 	}
-	ds, err = transcodePixelData(ds, target, config)
+	if maxBytes > 0 {
+		// A data set that describes no image has no pixels to decode.
+		if size, err := dataset.DecodedPixelSize(ds); err == nil && size > maxBytes {
+			return nil, fmt.Errorf("%w: the pixel data of %s decodes to %d bytes, past %d",
+				ErrStoreStreamTooLarge, instance, size, maxBytes)
+		}
+	}
+	ds, err = transcodePixelData(ctx, ds, target, config)
 	if err != nil {
 		return nil, err
 	}
-	return encodeDataset(ds, target, config)
+	return encodeDatasetContext(ctx, ds, target, config)
 }
 
 // openForContext opens an item's bytes ready to send in syntax: as stored,
-// or re-encoded when syntax is not the item's own. The request returned
-// names syntax.
+// or re-encoded when syntax is not the item's own, within the item's
+// Request.MaxBytes. The request returned names syntax.
 func openForContext(ctx context.Context, item RetrieveItem, syntax string, config NetworkConfig) (StoreStreamRequest, io.Closer, error) {
 	request, closer, err := openItem(ctx, item)
 	if err != nil || syntax == item.Request.TransferSyntaxUID {
 		return request, closer, err
 	}
 	defer func() { _ = closer.Close() }()
-	data, err := reencodeStored(ctx, request.DataSet, item.Request.TransferSyntaxUID, syntax, config)
+	data, err := reencodeStored(ctx, request.DataSet, item.Request.SOPInstanceUID, item.Request.TransferSyntaxUID,
+		syntax, item.Request.MaxBytes, config)
 	if err != nil {
 		return StoreStreamRequest{}, nil, fmt.Errorf("re-encoding %s from %s in %s: %w",
 			item.Request.SOPInstanceUID, item.Request.TransferSyntaxUID, syntax, err)

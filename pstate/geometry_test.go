@@ -38,6 +38,30 @@ func renderOf(t testing.TB, p *pstate.PresentationState, opts pstate.RenderOptio
 	return img
 }
 
+// TestBitmapShutterReadsBack: a bitmap shutter written as an overlay plane
+// is read back bit for bit, through the data set's overlay reader.
+func TestBitmapShutterReadsBack(t *testing.T) {
+	p, _ := plainState(t, 2)
+	const r, c = 7, 9
+	b := &pstate.Bitmap{Rows: r, Columns: c, Bits: make([]bool, r*c)}
+	for i := range b.Bits {
+		b.Bits[i] = i%5 == 0 || i%7 == 3
+	}
+	zero := uint16(0)
+	p.Shutter = &pstate.Shutter{Bitmap: b, Value: &zero}
+	ds, err := p.ToDataset(ctImages(t, 2), equipment())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pstate.Read(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Shutter == nil || !reflect.DeepEqual(got.Shutter.Bitmap, b) {
+		t.Fatalf("the bitmap read back is %+v, want %+v", got.Shutter, b)
+	}
+}
+
 // TestShutters: the pixels inside a shutter are those of the picture and the
 // others are the shutter's value; the pixel counted from 1 at column c, row r is
 // inside a rectangle when its edges include it, inside a circle when its center
@@ -144,10 +168,10 @@ func TestDisplayedAreaAndTransforms(t *testing.T) {
 	}
 }
 
-// TestAnnotationsLandOnThePixelTheyName: a PIXEL point is at a pixel corner of
-// the grid counted from 1, so the center of the pixel at column c, row r (from
-// 1) is at (c+0.5, r+0.5) in the standard's grid (the first pixel spans
-// 1.0 to 2.0); and DISPLAY units are fractions of the area shown.
+// TestAnnotationsLandOnThePixelTheyName: PS3.3 Table C.10-5 puts PIXEL 0.0\0.0
+// at the top left corner of the top left pixel and 1.0\1.0 at its bottom
+// right corner, so the center of the pixel at column c, row r (from 0) is at
+// (c+0.5, r+0.5); and DISPLAY units are fractions of the area shown.
 func TestAnnotationsLandOnThePixelTheyName(t *testing.T) {
 	p, refs := plainState(t, 2)
 	white := uint16(0xFFFF)
@@ -168,22 +192,22 @@ func TestAnnotationsLandOnThePixelTheyName(t *testing.T) {
 			}
 		}
 	}
-	// Pixel (column 10, row 7) counted from 1 is (9, 6) from 0; the display
-	// point is the middle of the 32x24 picture, pixel (16, 12) from 0.
+	// (10.5, 7.5) is the center of pixel (10, 7) from 0; the display point
+	// is the middle of the 32x24 picture, pixel (16, 12) from 0.
 	if len(diff) != 2 || diff[0] != image.Pt(16, 12) && diff[1] != image.Pt(16, 12) {
 		t.Fatalf("the points are on %v", diff)
 	}
 	found := false
 	for _, d := range diff {
-		if d == image.Pt(9, 6) {
+		if d == image.Pt(10, 7) {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("the PIXEL point is not on pixel (9,6): %v", diff)
+		t.Errorf("the PIXEL point is not on pixel (10,7): %v", diff)
 	}
 	// Without the annotations nothing is drawn.
-	if renderOf(t, p, pstate.RenderOptions{NoAnnotations: true}).RGBAAt(9, 6) != want.RGBAAt(9, 6) {
+	if renderOf(t, p, pstate.RenderOptions{NoAnnotations: true}).RGBAAt(10, 7) != want.RGBAAt(10, 7) {
 		t.Errorf("annotations drawn when asked for none")
 	}
 }

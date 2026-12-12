@@ -6,6 +6,13 @@ handler that moves bulk data out to files or URIs.
 
 `import "github.com/amrshadid/go-dicom/jsonrep"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/jsonrep)
 
+> [!WARNING]
+> **Legacy.** This package is deprecated: nothing else in the module uses
+> it, and new code should not. For DICOM JSON use
+> `dataset.Dataset.ToDICOMJSON` and `FromDICOMJSON`, or `attributes.DICOMJSON`
+> ([filereader/attributes](filereader-attributes.md)). It stays so that
+> programs using it still build.
+
 ## When to use it
 
 Only if you want exactly this flat summary shape. It is not the DICOM JSON

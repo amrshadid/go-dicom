@@ -1,0 +1,65 @@
+# Six frames of ffmpeg's testsrc2 pattern, 64x48 at 25 frames a second, in
+# each container and codec of PS3.5 8.2.5 to 8.2.11, written by ffmpeg 9.0.1
+# (libx264, libx265) and pinned by SHA-256. They are generated test patterns,
+# free of any license, and small enough to commit; the tests that compare
+# with ffprobe write their own larger streams.
+#
+#   S="-f lavfi -i testsrc2=size=64x48:rate=25:duration=0.24"
+#   F="ffmpeg -v error -y -bitexact"
+#   X264="-c:v libx264 -preset ultrafast -x264opts bframes=1:keyint=3:no-scenecut"
+#   X265="-c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=3:bframes=1"
+#   $F $S -c:v mpeg2video -g 3 -bf 1 -flags +bitexact -f mpegts mpeg2.ts
+#   $F $S -c:v mpeg2video -g 3 -bf 1 -flags +bitexact -f vob mpeg2.mpg
+#   $F $S $X264 -f mpegts avc.ts
+#   $F $S $X264 -f mp4 avc.mp4
+#   $F $S $X264 -f h264 avc.264
+#   $F $S $X265 -f mpegts hevc.ts
+#   $F $S $X265 -tag:v hvc1 -f mp4 hevc.mp4
+#   $F $S $X265 -f hevc hevc.265
+#
+# Output order: MPEG-2 I B P B I P; H.264 and H.265 I B P I B P.
+#
+# hevc-inter.265 is eight frames fading in, coded with what H.265 inter
+# prediction has: B pyramids, three references, weighted prediction,
+# asymmetric partitions, 16x16 CTBs, five merge candidates and temporal
+# motion vector prediction.
+#
+#   $F -f lavfi -i "testsrc2=size=64x48:rate=25:duration=0.32,fade=in:0:8" -c:v libx265 \
+#     -preset ultrafast -x265-params log-level=error:keyint=8:bframes=3:b-pyramid=1:ref=3:\
+#     weightp=1:weightb=1:amp=1:rect=1:ctu=16:min-cu-size=8:max-merge=5:tmvp=1 -f hevc hevc-inter.265
+#
+# hevc-sao-amp.265 (asymmetric partitions in 16x16 CTBs) and
+# hevc-sao-lossless.265 (lossless coding units) have SAO across CTB corners
+# that ffmpeg 9.0.1's decoder gets wrong by a chroma sample here and there.
+# Their decoded frames are pinned by the MD5 of VideoToolbox's output, which
+# this package's matches; ffmpeg's is not used for them.
+#
+#   L="ffmpeg -v error -y -f lavfi -i testsrc2=rate=25"
+#   $L:size=200x120 -frames:v 12 -pix_fmt yuv420p -c:v libx265 \
+#     -x265-params log-level=error:bframes=3:ctu=16:min-cu-size=8:amp=1:rect=1:max-merge=5 -f hevc hevc-sao-amp.265
+#   $L:size=176x144 -frames:v 16 -pix_fmt yuv420p -c:v libx265 \
+#     -x265-params log-level=error:bframes=3:cu-lossless=1:psy-rd=0 -f hevc hevc-sao-lossless.265
+#
+# hevc-444.265 is 4:4:4 at 10 bits, a format of the range extensions:
+#
+#   $L:size=64x48 -frames:v 8 -pix_fmt yuv444p10le -c:v libx265 \
+#     -x265-params log-level=error:keyint=8:bframes=3:ref=3:tskip=1:signhide=0:weightp=1 -f hevc hevc-444.265
+#
+# hevc-layers.265 is hevc-inter.265 as a stream of two layers (SHVC,
+# H.265 Annex F): a video parameter set with vps_extension() and each
+# picture's slices again as layer 1, which is predicted from no other.
+# internal/hevc's twoLayers makes it (go test -run TestLayers
+# -write-layers), and its tests check that it is still what that makes.
+9d6d10b01fa5f1ba1ab7c176e48b59e534792cfe3d6e856bb14598b11a0685ca  avc.264
+8aa3461c3617a2c3b1400a5962c8841b14f5df4ad5ec44ebea59058b1fc5556c  avc.mp4
+77b57f23416d70b796d2bb9514965bd442172664649e8e6d503384957bfb4e5f  avc.ts
+a6f6d81c31d6d7e9fa79d9990e25e9c15419ed34351a569966c80c3ee7dc63d1  hevc.265
+b8571b4efd224a53633ab5693d3f5f90df0e35a175ee3e98dcf7160bb5961f7c  hevc-inter.265
+53908396d995999e7cc838c496560efa03d810a114de27995953fcb0a1af538c  hevc-sao-amp.265
+829477131c8c46228641f4fc4ea5f173bf456e759edefe4f477ef1a5ab08bd64  hevc-sao-lossless.265
+0afa0b6f2f48633717e87b6d88f131a23469e330188262ecd51e1782ab140f58  hevc-444.265
+f55eb536a5cb00548e4a7f86085652bc600b27368d7169015848f550a4de03e0  hevc-layers.265
+c7fc63ee4e485710aa174d3977b8ff6b8b1de1b9a1a4338057beee33fa7739a5  hevc.mp4
+f57908958f668257ce54dd4a7e07d56fa6dd3df5c1633b324e6314274854a85c  hevc.ts
+67f601ef0f36b7c00697b7d0545b90b0693bf82d8daaffe6b1d46b87a923e43d  mpeg2.mpg
+658cacc6e3757bf0553a74b182c48cd74c489203e888be74ab2621538c600320  mpeg2.ts

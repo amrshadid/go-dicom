@@ -8,6 +8,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/internal/heldvalue"
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -16,39 +17,20 @@ import (
 // are held as strings, lists and numbers as for the same one held as bytes,
 // which is what a decoded message holds.
 //
-// Each asserted []byte. A storage commitment report built in memory read as no
-// instances, a UPS state held as a string read as no state, a Filtered Global
-// subscription's keys were dropped, an Attribute Identifier List held as tags
-// was refused, a command set built with numbers could not be encoded, and a
-// SOP Instance UID held as a []string went out as "[1.2.3]" (#420).
+// Each asserted []byte. A UPS state held as a string read as no state, a
+// Filtered Global subscription's keys were dropped, an Attribute Identifier
+// List held as tags was refused, a command set built with numbers could not
+// be encoded, and a SOP Instance UID held as a []string went out as "[1.2.3]"
+// (#420). The storage commitment readers are tested in package service.
 func TestValuesHeldAsGoValuesAreReadAsBytesAre(t *testing.T) {
 	const class, instance = "1.2.840.10008.5.1.4.1.1.2", "1.2.826.0.1.3680043.10.511.420.5"
-
-	t.Run("storage commitment references", func(t *testing.T) {
-		report := dataset.NewDataset()
-		if err := addReferencedSequence(report, tagFailedSOPSequence,
-			[]SOPInstanceReference{{SOPClassUID: class, SOPInstanceUID: instance}}, []uint16{0x0112}); err != nil {
-			t.Fatal(err)
-		}
-		wantRefs, wantReasons, err := readReferencedSequence(report, tagFailedSOPSequence)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gotRefs, gotReasons, err := readReferencedSequence(heldvalue.AsGoValues(report), tagFailedSOPSequence)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(wantRefs, gotRefs) || !reflect.DeepEqual(wantReasons, gotReasons) {
-			t.Errorf("held as bytes: %v %v; held as Go values: %v %v", wantRefs, wantReasons, gotRefs, gotReasons)
-		}
-	})
 
 	t.Run("UPS state and subscription keys", func(t *testing.T) {
 		ds := dataset.NewDataset()
 		_ = ds.Add(dataelem.NewDataElement(tagProcedureStepState, dataelem.CS, []byte("SCHEDULED ")))
 		_ = ds.Add(dataelem.NewDataElement(tag.New(0x0010, 0x0020), dataelem.LO, []byte("PID12345")))
 		held := heldvalue.AsGoValues(ds)
-		if want, got := textValue(ds, tagProcedureStepState), textValue(held, tagProcedureStepState); want != got {
+		if want, got := servicecore.TextValue(ds, tagProcedureStepState), servicecore.TextValue(held, tagProcedureStepState); want != got {
 			t.Errorf("Procedure Step State: %q held as bytes, %q held as a string", want, got)
 		}
 		count := func(keys *dataset.Dataset) int {

@@ -1,6 +1,7 @@
 package pmap_test
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/pmap"
 	"github.com/amrshadid/go-dicom/tag"
@@ -288,3 +290,74 @@ types = {'float': '<f4', 'double': '<f8'}
 arr = np.frombuffer(body, dtype=types[fields['type']]).reshape(sizes[::-1])
 print(json.dumps({"sizes": sizes, "pixels": arr.astype('<f4').tobytes().hex()}))
 `
+
+// twoMappingsScript makes a 16-bit Parametric Map with highdicom from the
+// series files in a directory, with two Real World Value Mapping items, one
+// linear and one a lookup table, and prints the real world values highdicom
+// gives each frame by each item.
+const twoMappingsScript = `
+import sys, glob, json, numpy as np, pydicom, highdicom as hd
+from pydicom.sr.codedict import codes
+from highdicom.pm import ParametricMap, RealWorldValueMapping
+src = [pydicom.dcmread(f) for f in sorted(glob.glob(sys.argv[1] + "/src*.dcm"))]
+arr = np.stack([(np.arange(12 * 16, dtype=np.uint16) * 7 % 200 + k).reshape(12, 16) for k in range(len(src))])
+linear = RealWorldValueMapping(lut_label="LIN", lut_explanation="linear", unit=codes.UCUM.NoUnits,
+                               value_range=(0, 4000), slope=0.37, intercept=-12.5)
+table = RealWorldValueMapping(lut_label="LUT", lut_explanation="table", unit=codes.UCUM.NoUnits,
+                              value_range=(0, 209), lut_data=[3.0 + 0.013 * i * i for i in range(210)])
+pm = ParametricMap(source_images=src, pixel_array=arr, series_instance_uid=hd.UID(), series_number=3, sop_instance_uid=hd.UID(),
+                   instance_number=1, manufacturer="m", manufacturer_model_name="mm", software_versions="1", device_serial_number="1",
+                   contains_recognizable_visual_features=False, real_world_value_mappings=[linear, table], content_creator_name="x",
+                   window_center=100.0, window_width=200.0)
+pm.save_as(sys.argv[2])
+pm = hd.pm.ParametricMap.from_dataset(pydicom.dcmread(sys.argv[2]))
+out = []
+for f in range(int(pm.NumberOfFrames)):
+    out.append([pm.get_frame(f + 1, apply_real_world_transform=True, real_world_value_map_selector=i).ravel().tolist()
+                for i in range(2)])
+print(json.dumps(out))
+`
+
+// TestRealWorldValuesMatchHighdicom: a map highdicom writes with a linear
+// and a table mapping gives, by dataset.RealWorldValues, the values
+// highdicom's get_frame gives with apply_real_world_transform, frame by
+// frame and item by item, within 1e-12 relative.
+func TestRealWorldValuesMatchHighdicom(t *testing.T) {
+	python, version := outsidetools.Python(t)
+	dir := t.TempDir()
+	for i, s := range series(t) {
+		writeDCM(t, dir, fmt.Sprintf("src%d.dcm", i), s)
+	}
+	path := filepath.Join(dir, "two.dcm")
+	out := outsidetools.RunPython(t, python, twoMappingsScript, dir, path)
+	var want [][][]float64
+	if err := json.Unmarshal([]byte(out), &want); err != nil {
+		t.Fatalf("%v: %.200s", err, out)
+	}
+	df, err := filereader.ReadFile(context.Background(), path, filereader.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := df.GetDataset()
+	compared := 0
+	for f := range want {
+		for item := range want[f] {
+			got, err := ds.RealWorldValues(f, item)
+			if err != nil {
+				t.Fatalf("frame %d item %d: %v", f, item, err)
+			}
+			if len(got) != len(want[f][item]) {
+				t.Fatalf("frame %d item %d: %d values, highdicom %d", f, item, len(got), len(want[f][item]))
+			}
+			for i, w := range want[f][item] {
+				if d := math.Abs(got[i] - w); d > 1e-12*math.Max(1, math.Abs(w)) {
+					t.Fatalf("frame %d item %d pixel %d: %v, highdicom %s gives %v", f, item, i, got[i], version, w)
+				}
+				compared++
+			}
+		}
+	}
+	if compared == 0 {
+		t.Fatal("highdicom gave no values")
+	}
+}

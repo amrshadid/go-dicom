@@ -4,6 +4,14 @@
 // including hexadecimal conversion, binary dump formatting, dataset information extraction,
 // and data element separator fixing utilities.
 //
+// Deprecated: nothing else in the module uses this package, and no new code
+// should. For a hex dump use encoding/hex (Dump, EncodeToString,
+// DecodeString); to print a data set, Dataset.String or the command line's
+// show; for its attributes, Dataset.GetStringByKeyword and
+// Dataset.GetPixelDataInfo; to repair a value, change the element on the data
+// set (Dataset.ForEach, SetValue). The package stays so that programs using
+// it still build.
+//
 // # Core Features
 //
 //   - **Hex Utilities**: Convert between hex strings and bytes with whitespace handling

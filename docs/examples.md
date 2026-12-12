@@ -216,7 +216,7 @@ err = ds.DecompressInPlace()
 ## Send, receive, query and retrieve
 
 ```console
-$ go-dicom echoscp -port 11113 &
+$ go-dicom echoscp -port 11113 -bind 127.0.0.1 &
 $ go-dicom echoscu -aec ECHOSCP 127.0.0.1:11113
 Requesting Association with 127.0.0.1:11113 (AE: ECHOSCP)
 Association accepted
@@ -224,12 +224,12 @@ Sending C-ECHO...
 C-ECHO response: Success (0x0000)
 Releasing Association
 
-$ go-dicom storescp -port 11114 -output received &
+$ go-dicom storescp -port 11114 -bind 127.0.0.1 -output received &
 $ go-dicom storescu -aec STORESCP 127.0.0.1:11114 study/ct.dcm study/mr.dcm
 ...
 Results: 2 sent, 0 failed
 
-$ go-dicom qrscp -port 11115 -output archive -move-dest STORESCP=127.0.0.1:11114 -web 8080 &
+$ go-dicom qrscp -port 11115 -bind 127.0.0.1 -output archive -move-dest STORESCP=127.0.0.1:11114 -web 8080 &
 $ go-dicom storescu -aec QRSCP 127.0.0.1:11115 study/ct.dcm study/mr.dcm
 $ go-dicom findscu -aec QRSCP -level STUDY -patient-name "CompressedSamples*" 127.0.0.1:11115
 --- Result 1 ---

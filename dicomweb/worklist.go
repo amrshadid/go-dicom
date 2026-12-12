@@ -13,11 +13,12 @@ import (
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Worklist is the origin server of the Worklist Service, UPS-RS (PS3.18 11),
-// over a network.UPSService: the same rules, store and subscriptions a UPS
+// over a service.UPSService: the same rules, store and subscriptions a UPS
 // SCP serves over DIMSE, answered over HTTP. Mount it on a Server with
 // WithWorklist, which then answers
 //
@@ -36,16 +37,16 @@ import (
 // related; type="application/dicom+xml" (Table 11.1.3-1), and sends each
 // subscriber's events over its WebSocket as DICOM JSON text (8.10.5).
 //
-// A Worklist is also the network.UPSChannelNotifier of the service: set the
+// A Worklist is also the service.UPSChannelNotifier of the service: set the
 // service's Notifier to it, or, when the same service serves DIMSE too, to
-// network.UPSNotifiers{worklist, scp}, so that an AE with an open
+// service.UPSNotifiers{worklist, scp}, so that an AE with an open
 // notification connection hears over it and any other by N-EVENT-REPORT.
 //
 // It authenticates no one, as Server does not: the handler it is mounted
 // behind does, the WebSocket upgrade included. Origin is checked against
 // WorklistOptions.OriginAllowed, against cross-site WebSocket hijacking.
 type Worklist struct {
-	svc  *network.UPSService
+	svc  *service.UPSService
 	opts WorklistOptions
 	// alone is the Server ServeHTTP answers through, with no archive.
 	alone *Server
@@ -113,7 +114,7 @@ const (
 )
 
 // NewWorklist returns the Worklist Service over svc.
-func NewWorklist(svc *network.UPSService, opts WorklistOptions) *Worklist {
+func NewWorklist(svc *service.UPSService, opts WorklistOptions) *Worklist {
 	if opts.MaxConnectionsPerAE <= 0 {
 		opts.MaxConnectionsPerAE = DefaultMaxConnectionsPerAE
 	}
@@ -161,8 +162,8 @@ var (
 // The well-known UIDs of the Worklist and Filtered Worklist (PS3.18 Table
 // 11.1.1-1).
 const (
-	worklistUID         = network.UPSGlobalSubscriptionInstanceUID
-	filteredWorklistUID = network.UPSFilteredGlobalSubscriptionInstanceUID
+	worklistUID         = service.UPSGlobalSubscriptionInstanceUID
+	filteredWorklistUID = service.UPSFilteredGlobalSubscriptionInstanceUID
 )
 
 // isWorklistPath reports whether a path is the Worklist Service's.
@@ -174,11 +175,11 @@ func isWorklistPath(segments []string) bool {
 func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, segments []string) {
 	notAllowed := func() {
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	}
 	if segments[0] == "subscribers" {
 		if len(segments) != 2 {
-			s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+			s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -187,7 +188,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 		}
 		aet, ok := network.CleanAETitle(segments[1])
 		if !ok {
-			s.fail(w, refuse(http.StatusBadRequest, "%q is not an AE title", segments[1]))
+			s.fail(w, r, refuse(http.StatusBadRequest, "%q is not an AE title", segments[1]))
 			return
 		}
 		wl.openChannel(s, w, r, aet)
@@ -208,7 +209,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 	}
 	uid := segments[1]
 	if !validUID(uid) {
-		s.fail(w, refuse(http.StatusBadRequest, "%q is not a UID", uid))
+		s.fail(w, r, refuse(http.StatusBadRequest, "%q is not a UID", uid))
 		return
 	}
 	switch {
@@ -236,7 +237,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 	case (n == 4 || n == 5) && segments[2] == "subscribers":
 		aet, ok := network.CleanAETitle(segments[3])
 		if !ok {
-			s.fail(w, refuse(http.StatusBadRequest, "%q is not an AE title", segments[3]))
+			s.fail(w, r, refuse(http.StatusBadRequest, "%q is not an AE title", segments[3]))
 			return
 		}
 		switch {
@@ -244,7 +245,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 			if uid != worklistUID && uid != filteredWorklistUID {
 				// Only the Worklist's subscriptions are suspended (Table
 				// 11.12.1-1); a Workitem's is unsubscribed.
-				s.fail(w, refuse(http.StatusNotFound, "only a Worklist Subscription is suspended"))
+				s.fail(w, r, refuse(http.StatusNotFound, "only a Worklist Subscription is suspended"))
 				return
 			}
 			if r.Method != http.MethodPost {
@@ -253,7 +254,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 			}
 			wl.suspend(s, w, r, aet)
 		case n == 5:
-			s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+			s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 		case r.Method == http.MethodPost:
 			wl.subscribe(s, w, r, uid, aet)
 		case r.Method == http.MethodDelete:
@@ -262,7 +263,7 @@ func (wl *Worklist) serve(s *Server, w http.ResponseWriter, r *http.Request, seg
 			notAllowed()
 		}
 	default:
-		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 	}
 }
 
@@ -273,9 +274,9 @@ func (wl *Worklist) outcome(s *Server, w http.ResponseWriter, r *http.Request, t
 	status uint16, err error) (int, bool) {
 	comment := ""
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if !errors.As(err, &failed) {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return 0, false
 		}
 		status, comment = failed.Status, failed.Comment
@@ -295,7 +296,7 @@ func (wl *Worklist) outcome(s *Server, w http.ResponseWriter, r *http.Request, t
 		if comment != "" {
 			message += ": " + comment
 		}
-		s.fail(w, refuse(answer.status, "%s", message))
+		s.fail(w, r, refuse(answer.status, "%s", message))
 		return 0, false
 	}
 	return answer.status, true
@@ -322,7 +323,7 @@ func (wl *Worklist) requesterContext(r *http.Request) (context.Context, *request
 	if !ok {
 		return nil, refuse(http.StatusBadRequest, "requester=%q is not an AE title", aet)
 	}
-	return network.WithRequestingAE(r.Context(), clean), nil
+	return service.WithRequestingAE(r.Context(), clean), nil
 }
 
 // bareUID is the UID a query string gives with no name, as Create's
@@ -367,28 +368,28 @@ func (wl *Worklist) readDataSetBody(r *http.Request, optional bool) (*dataset.Da
 func (wl *Worklist) create(s *Server, w http.ResponseWriter, r *http.Request) {
 	uid, refused := bareUID(r.URL.RawQuery)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := wl.readDataSetBody(r, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	given := uidText(ds, tagSOPInstanceUID)
 	switch {
 	case uid == "" && given == "":
-		s.fail(w, refuse(http.StatusBadRequest,
+		s.fail(w, r, refuse(http.StatusBadRequest,
 			"the Workitem UID is given neither as ?{workitem} nor as SOP Instance UID in the payload (PS3.18 11.4.1.1)"))
 		return
 	case uid == "":
 		if !validUID(given) {
-			s.fail(w, refuse(http.StatusBadRequest, "the payload's SOP Instance UID %q is not a UID", given))
+			s.fail(w, r, refuse(http.StatusBadRequest, "the payload's SOP Instance UID %q is not a UID", given))
 			return
 		}
 		uid = given
 	case given != "" && given != uid:
-		s.fail(w, refuse(http.StatusBadRequest, "the query names Workitem %s and the payload %s", uid, given))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query names Workitem %s and the payload %s", uid, given))
 		return
 	}
 	status, err := wl.svc.Create(r.Context(), uid, ds)
@@ -405,7 +406,7 @@ func (wl *Worklist) create(s *Server, w http.ResponseWriter, r *http.Request) {
 func (wl *Worklist) retrieve(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	media, refused := metadataMedia(r, "workitems")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, status, err := wl.svc.Get(r.Context(), uid, nil)
@@ -415,7 +416,7 @@ func (wl *Worklist) retrieve(s *Server, w http.ResponseWriter, r *http.Request, 
 	if ds == nil {
 		ds = dataset.NewDataset()
 	}
-	s.writeDataSets(w, media, 1, func(int) (*dataset.Dataset, error) { return ds, nil })
+	s.writeDataSets(w, r, media, 1, func(int) (*dataset.Dataset, error) { return ds, nil })
 }
 
 // update is the Update Workitem transaction (PS3.18 11.6), with the
@@ -423,12 +424,12 @@ func (wl *Worklist) retrieve(s *Server, w http.ResponseWriter, r *http.Request, 
 func (wl *Worklist) update(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	transaction, refused := bareUID(r.URL.RawQuery)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := wl.readDataSetBody(r, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	status, err := wl.svc.Update(r.Context(), uid, transaction, ds)
@@ -443,12 +444,12 @@ func (wl *Worklist) update(s *Server, w http.ResponseWriter, r *http.Request, ui
 func (wl *Worklist) changeState(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	ctx, refused := wl.requesterContext(r)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := wl.readDataSetBody(r, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	transaction := uidText(ds, tagTransactionUID)
@@ -456,14 +457,14 @@ func (wl *Worklist) changeState(s *Server, w http.ResponseWriter, r *http.Reques
 	if transaction == "" {
 		// 11.7.1.4: "The request payload shall include a Transaction UID."
 		addWarning(w, r, warnTUIDMissing)
-		s.fail(w, refuse(http.StatusBadRequest, "%s", warnTUIDMissing))
+		s.fail(w, r, refuse(http.StatusBadRequest, "%s", warnTUIDMissing))
 		return
 	}
 	if state == "" {
-		s.fail(w, refuse(http.StatusBadRequest, "the payload has no Procedure Step State (PS3.18 11.7.1.4)"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the payload has no Procedure Step State (PS3.18 11.7.1.4)"))
 		return
 	}
-	status, err := wl.svc.ChangeState(ctx, uid, transaction, network.UPSState(state))
+	status, err := wl.svc.ChangeState(ctx, uid, transaction, service.UPSState(state))
 	if code, ok := wl.outcome(s, w, r, transactionChangeState, status, err); ok {
 		w.WriteHeader(code)
 	}
@@ -473,12 +474,12 @@ func (wl *Worklist) changeState(s *Server, w http.ResponseWriter, r *http.Reques
 func (wl *Worklist) requestCancel(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	ctx, refused := wl.requesterContext(r)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := wl.readDataSetBody(r, true)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	status, err := wl.svc.RequestCancel(ctx, uid, ds)
@@ -494,23 +495,23 @@ func (wl *Worklist) requestCancel(s *Server, w http.ResponseWriter, r *http.Requ
 func (wl *Worklist) search(s *Server, w http.ResponseWriter, r *http.Request) {
 	media, refused := metadataMedia(r, "search results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	identifier, page, asked, refused := searchTarget{level: levelWorkitem}.identifier(values)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	switch wl.svc.Store.(type) {
-	case network.UPSMatcher, network.UPSQueryStore:
+	case service.UPSMatcher, service.UPSQueryStore:
 	default:
-		s.fail(w, refuse(http.StatusNotImplemented, "this worklist cannot be searched"))
+		s.fail(w, r, refuse(http.StatusNotImplemented, "this worklist cannot be searched"))
 		return
 	}
 
@@ -519,16 +520,16 @@ func (wl *Worklist) search(s *Server, w http.ResponseWriter, r *http.Request) {
 		matches = append(matches, found)
 		return true
 	})
-	if r.Context().Err() != nil || status == network.StatusCancel {
+	if r.Context().Err() != nil || status == service.StatusCancel {
 		return
 	}
 	if err != nil {
-		var failed *network.StatusError
+		var failed *service.StatusError
 		if errors.As(err, &failed) {
-			s.fail(w, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
+			s.fail(w, r, refuse(http.StatusBadRequest, "the query could not be matched: %s", failed.Comment))
 			return
 		}
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if page.offset > len(matches) {
@@ -539,13 +540,13 @@ func (wl *Worklist) search(s *Server, w http.ResponseWriter, r *http.Request) {
 		matches = matches[:page.limit]
 	}
 	if len(matches) > wl.opts.MaxSearchResults {
-		s.fail(w, refuse(http.StatusRequestEntityTooLarge,
+		s.fail(w, r, refuse(http.StatusRequestEntityTooLarge,
 			"%d Workitems match, more than the %d one search answers; page with offset and limit, or narrow the query",
 			len(matches), wl.opts.MaxSearchResults))
 		return
 	}
 	unsupportedMatching(w, r, asked)
-	s.writeDataSets(w, media, len(matches), func(i int) (*dataset.Dataset, error) {
+	s.writeDataSets(w, r, media, len(matches), func(i int) (*dataset.Dataset, error) {
 		return wl.searchResult(r.Context(), matches[i])
 	})
 }
@@ -559,7 +560,7 @@ func (wl *Worklist) searchResult(ctx context.Context, match *dataset.Dataset) (*
 		if err != nil {
 			return nil, err
 		}
-		if status == network.StatusSuccess && held != nil {
+		if status == service.StatusSuccess && held != nil {
 			result = held.Clone()
 		}
 	}
@@ -579,7 +580,7 @@ func (wl *Worklist) searchResult(ctx context.Context, match *dataset.Dataset) (*
 func (wl *Worklist) subscribe(s *Server, w http.ResponseWriter, r *http.Request, uid, aet string) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, refuse(http.StatusBadRequest, "the query string is not well formed"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "the query string is not well formed"))
 		return
 	}
 	lock := false
@@ -588,23 +589,23 @@ func (wl *Worklist) subscribe(s *Server, w http.ResponseWriter, r *http.Request,
 	case "true":
 		lock = true
 	default:
-		s.fail(w, refuse(http.StatusBadRequest, "deletionlock=%s is neither true nor false", v))
+		s.fail(w, r, refuse(http.StatusBadRequest, "deletionlock=%s is neither true nor false", v))
 		return
 	}
 	var filter *dataset.Dataset
 	switch {
 	case uid == filteredWorklistUID:
 		if !values.Has("filter") {
-			s.fail(w, refuse(http.StatusBadRequest, "a Filtered Worklist Subscription needs filter (PS3.18 Table 11.10.1-2)"))
+			s.fail(w, r, refuse(http.StatusBadRequest, "a Filtered Worklist Subscription needs filter (PS3.18 Table 11.10.1-2)"))
 			return
 		}
 		var refused *requestError
 		if filter, refused = subscriptionFilter(values["filter"]); refused != nil {
-			s.fail(w, refused)
+			s.fail(w, r, refused)
 			return
 		}
 	case values.Has("filter"):
-		s.fail(w, refuse(http.StatusBadRequest, "filter is for the Filtered Worklist, %s (PS3.18 Table 11.10.1-2)", filteredWorklistUID))
+		s.fail(w, r, refuse(http.StatusBadRequest, "filter is for the Filtered Worklist, %s (PS3.18 Table 11.10.1-2)", filteredWorklistUID))
 		return
 	}
 	status, err := wl.svc.Subscribe(r.Context(), aet, uid, lock, filter)
@@ -656,7 +657,7 @@ func notificationURL(r *http.Request, aet string) string {
 // holds reports whether aet holds a subscription to uid, or to either
 // Worklist when uid is empty, and true when the store cannot say.
 func (wl *Worklist) holds(ctx context.Context, aet, uid string) (bool, error) {
-	lookup, ok := wl.svc.Subscriptions.(network.UPSSubscriptionLookup)
+	lookup, ok := wl.svc.Subscriptions.(service.UPSSubscriptionLookup)
 	if !ok {
 		return true, nil
 	}
@@ -679,7 +680,7 @@ func (wl *Worklist) unsubscribe(s *Server, w http.ResponseWriter, r *http.Reques
 		if err == nil {
 			err = refuse(http.StatusNotFound, "%s holds no subscription to %s", aet, uid)
 		}
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	status, err := wl.svc.Unsubscribe(r.Context(), aet, uid)
@@ -695,7 +696,7 @@ func (wl *Worklist) suspend(s *Server, w http.ResponseWriter, r *http.Request, a
 		if err == nil {
 			err = refuse(http.StatusNotFound, "%s holds no Worklist Subscription", aet)
 		}
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	status, err := wl.svc.SuspendGlobal(r.Context(), aet)
@@ -713,7 +714,7 @@ func (wl *Worklist) suspend(s *Server, w http.ResponseWriter, r *http.Request, a
 // shall be the UID of the UPS Push SOP Class". The example's UPS Event class
 // is not followed, nor its VRs (US for Input Readiness State, LT for
 // Procedure Step State, where PS3.6 gives CS).
-func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
+func eventDataSet(event *service.UPSEvent, messageID uint16) *dataset.Dataset {
 	ds := dataset.NewDataset()
 	if event.Attributes != nil {
 		ds = event.Attributes.Clone()
@@ -722,7 +723,7 @@ func eventDataSet(event *network.UPSEvent, messageID uint16) *dataset.Dataset {
 		ds.Remove(t)
 		_ = ds.Add(dataelem.NewDataElement(t, vr, value))
 	}
-	set(tagAffectedSOPClassUID, dataelem.UI, network.UnifiedProcedureStepPushUID)
+	set(tagAffectedSOPClassUID, dataelem.UI, service.UnifiedProcedureStepPushUID)
 	set(tagMessageID, dataelem.US, messageID)
 	set(tagAffectedSOPInstanceUID, dataelem.UI, event.SOPInstanceUID)
 	set(tagEventTypeID, dataelem.US, event.EventTypeID)

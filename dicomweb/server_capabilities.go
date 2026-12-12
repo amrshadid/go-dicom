@@ -77,11 +77,15 @@ var (
 		{name: "quality", style: "query", kind: "xs:int", doc: "JPEG quality, 1 to 100"},
 		{name: "window", style: "query", doc: "center,width,function (linear, linear-exact or sigmoid)"},
 		{name: "viewport", style: "query", doc: "vw,vh[,sx,sy,sw,sh]"},
-		{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "understood and not drawn; answered with Warning 299"},
+		{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "burned in: patient name, ID, birth date and sex; technique: modality, study date, series and instance, frame, window, slice and exposure"},
 		{name: "iccprofile", style: "query", options: []string{"no", "yes", "srgb", "adobergb", "rommrgb", "displayp3"}},
 	}
 	renderMedia    = []string{mediaJPEG, mediaPNG, `multipart/related; type="` + mediaJPEG + `"`, `multipart/related; type="` + mediaPNG + `"`}
 	thumbnailMedia = []string{mediaJPEG, mediaPNG}
+	// renderSetMedia is what a study or series is rendered in: its pictures
+	// in a multipart body, with a part of a document, a video or text in
+	// its own type among them when the request accepts it.
+	renderSetMedia = renderMedia[2:]
 	// frameTypes is every type a frame is sent in: uncompressed, or one of
 	// frameMedia's.
 	frameTypes = func() []string {
@@ -128,7 +132,7 @@ func searchParams(target searchTarget) []routeParam {
 }
 
 func searchMethod(id string, target searchTarget) routeMethod {
-	return routeMethod{name: http.MethodGet, id: id, params: searchParams(target), ok: "200 204", media: metadataTypes,
+	return routeMethod{name: http.MethodGet, id: id, params: searchParams(target), ok: "200", media: metadataTypes,
 		failed: "400 404 406"}
 }
 
@@ -178,6 +182,7 @@ func (s *Server) routes() *route {
 	}}
 	series := &route{segment: "{SeriesInstance}", methods: []routeMethod{retrieve("RetrieveSeries")}, children: []*route{
 		metadata("RetrieveSeriesMetadata"),
+		{segment: "rendered", methods: []routeMethod{getMethod("RetrieveRenderedSeries", renderParams, renderSetMedia)}},
 		thumbnail("RetrieveSeriesThumbnail"),
 		bulkdata("RetrieveSeriesBulkData"),
 		{segment: "instances", methods: []routeMethod{searchMethod("SearchForStudySeriesInstances",
@@ -186,6 +191,7 @@ func (s *Server) routes() *route {
 	study := &route{segment: "{StudyInstance}", methods: []routeMethod{retrieve("RetrieveStudy"), storeMethod("StoreStudyInstances")},
 		children: []*route{
 			metadata("RetrieveStudyMetadata"),
+			{segment: "rendered", methods: []routeMethod{getMethod("RetrieveRenderedStudy", renderParams, renderSetMedia)}},
 			thumbnail("RetrieveStudyThumbnail"),
 			bulkdata("RetrieveStudyBulkData"),
 			{segment: "series", methods: []routeMethod{searchMethod("SearchForStudySeries", searchTarget{level: levelSeries, study: "x"})},
@@ -200,7 +206,7 @@ func (s *Server) routes() *route {
 				{name: "studyUID", style: "query"}, {name: "seriesUID", style: "query"}, {name: "objectUID", style: "query"},
 				{name: "contentType", style: "query"}, {name: "charset", style: "query"},
 				{name: "anonymize", style: "query", options: []string{"yes"}},
-				{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "understood and not drawn"},
+				{name: "annotation", style: "query", options: []string{"patient", "technique"}, doc: "burned in"},
 				{name: "transferSyntax", style: "query"},
 				{name: "frameNumber", style: "query", kind: "xs:int"}, {name: "rows", style: "query", kind: "xs:int"},
 				{name: "columns", style: "query", kind: "xs:int"}, {name: "region", style: "query"},
@@ -474,7 +480,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	segments := pathSegments(r.URL.Path)
 	node := s.routes().find(segments)
 	if node == nil {
-		s.fail(w, refuse(http.StatusNotFound, "there is no such resource"))
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
 		return
 	}
 	media := ""
@@ -495,7 +501,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Allow", node.allow())
 	if media == "" {
-		s.fail(w, refuse(http.StatusNotAcceptable, "a Capabilities Description is %s or %s (PS3.18 8.9.4); the request accepts %q",
+		s.fail(w, r, refuse(http.StatusNotAcceptable, "a Capabilities Description is %s or %s (PS3.18 8.9.4); the request accepts %q",
 			mediaWADL, mediaJSON, acceptText(r)))
 		return
 	}
@@ -520,7 +526,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	sum := sha256.Sum256(body)

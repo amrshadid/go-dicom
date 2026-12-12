@@ -29,12 +29,12 @@ func TestNServiceRequestsReportADatasetThatCannotBeEncoded(t *testing.T) {
 	}
 	defer server.Stop()
 	server.SetSupportedAbstractSyntaxes([]string{network.ModalityPerformedProcedureStepUID})
-	server.SetSupportedTransferSyntaxes([]string{network.JPEGXLUID})
+	server.SetSupportedTransferSyntaxes([]string{network.JPEGXLJPEGRecompressionUID})
 
 	scu := network.NewSCU(network.SCUConfig{CallingAE: "N_SCU", CalledAE: "N_SCP", Address: server.Addr()})
 	if err := scu.Associate(ctx, []network.PresentationContextItem{{
 		ID: 1, AbstractSyntax: network.ModalityPerformedProcedureStepUID,
-		TransferSyntaxes: []string{network.JPEGXLUID},
+		TransferSyntaxes: []string{network.JPEGXLJPEGRecompressionUID},
 	}}); err != nil {
 		t.Fatalf("associate: %v", err)
 	}

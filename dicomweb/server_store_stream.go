@@ -198,8 +198,7 @@ func (s *Server) storeStreamed(r *http.Request, target storeTarget, backend Stre
 		return stored{}, false, failed
 	}
 	if err != nil {
-		// Why is the archive's to know, and may name its files.
-		outcome.reason = reasonProcessingFailure
+		s.notKept(r, &outcome, err)
 	}
 	return outcome, true, nil
 }
@@ -210,9 +209,13 @@ func (s *Server) storePart(r *http.Request, target storeTarget, part io.Reader) 
 	if backend, ok := s.backend.(StreamBackend); ok {
 		return s.storeStreamed(r, target, backend, part)
 	}
-	data, err := io.ReadAll(part)
+	data, over, err := s.readPart(part)
 	if err != nil {
 		return stored{}, false, fmt.Errorf("reading a part: %w", err)
+	}
+	if over {
+		outcome, ok := s.storeTooLarge(r, target, data)
+		return outcome, ok, nil
 	}
 	outcome, ok := s.storeOne(r, target, data)
 	return outcome, ok, nil

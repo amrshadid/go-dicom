@@ -512,6 +512,7 @@ func TestUPSEventReachesASubscriberOverTheWire(t *testing.T) {
 	defer archive.Stop()
 	archive.SetSupportedAbstractSyntaxes([]string{network.UnifiedProcedureStepPushUID})
 	handler.Notifier = archive
+	archive.SetHandler(handler) // publishes the Notifier to the requests that follow
 
 	scu := network.NewSCU(network.SCUConfig{
 		CallingAE: "WATCHER", CalledAE: "ARCHIVE", Address: archive.Addr(),

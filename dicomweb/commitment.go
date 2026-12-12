@@ -10,13 +10,13 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/service"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Commitments is the origin server of the Storage Commitment Service
-// (PS3.18 13) over a network.StorageCommitmentProvider: the provider that
+// (PS3.18 13) over a service.StorageCommitmentProvider: the provider that
 // answers N-ACTION over DIMSE decides a commitment asked over HTTP too,
 // dcmstore.Handler for one. Mount it on a Server with WithCommitments, which
 // then answers
@@ -36,7 +36,7 @@ import (
 // are kept: one past either is 410 Gone while its Transaction UID is
 // remembered, as many again, and 404 after.
 type Commitments struct {
-	provider network.StorageCommitmentProvider
+	provider service.StorageCommitmentProvider
 	opts     CommitmentOptions
 	now      func() time.Time
 
@@ -64,7 +64,7 @@ type commitment struct {
 // named it under in the Referenced Study Sequence, empty for one in the
 // Referenced SOP Sequence.
 type askedInstance struct {
-	network.SOPInstanceReference
+	service.SOPInstanceReference
 	study, series string
 }
 
@@ -102,7 +102,7 @@ const (
 var ErrUnknownCommitment = errors.New("dicomweb: no commitment waits for that Transaction UID")
 
 // NewCommitments returns the Storage Commitment Service over provider.
-func NewCommitments(provider network.StorageCommitmentProvider, opts CommitmentOptions) *Commitments {
+func NewCommitments(provider service.StorageCommitmentProvider, opts CommitmentOptions) *Commitments {
 	if opts.Retention <= 0 {
 		opts.Retention = DefaultCommitmentRetention
 	}
@@ -128,7 +128,7 @@ func WithCommitments(commitments *Commitments) ServerOption {
 // Complete gives the decided result of a commitment the provider deferred,
 // which Check Commit Result then answers. Its TransactionUID names the
 // commitment; Deferred is ignored.
-func (c *Commitments) Complete(result *network.StorageCommitmentResult) error {
+func (c *Commitments) Complete(result *service.StorageCommitmentResult) error {
 	if result == nil {
 		return ErrUnknownCommitment
 	}
@@ -153,12 +153,12 @@ const commitmentSegment = "commitment-requests"
 // serve answers a request to /commitment-requests.
 func (c *Commitments) serve(s *Server, w http.ResponseWriter, r *http.Request, segments []string) {
 	if len(segments) != 2 {
-		s.fail(w, refuse(http.StatusNotFound, "a commitment request is /commitment-requests/{TransactionUID}"))
+		s.fail(w, r, refuse(http.StatusNotFound, "a commitment request is /commitment-requests/{TransactionUID}"))
 		return
 	}
 	uid := segments[1]
 	if !validUID(uid) {
-		s.fail(w, refuse(http.StatusBadRequest, "%q is not a UID", uid))
+		s.fail(w, r, refuse(http.StatusBadRequest, "%q is not a UID", uid))
 		return
 	}
 	switch r.Method {
@@ -168,44 +168,44 @@ func (c *Commitments) serve(s *Server, w http.ResponseWriter, r *http.Request, s
 		c.check(s, w, r, uid)
 	default:
 		w.Header().Set("Allow", s.allowOf(r.URL.Path))
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	}
 }
 
 // commit is the Commit transaction (PS3.18 13.4).
 func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	if r.URL.RawQuery != "" {
-		s.fail(w, refuse(http.StatusBadRequest, "a Commit has no query parameters (PS3.18 13.4.1.2)"))
+		s.fail(w, r, refuse(http.StatusBadRequest, "a Commit has no query parameters (PS3.18 13.4.1.2)"))
 		return
 	}
 	form, refused := dataSetForm(r, "commitment results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	ds, refused := readDataSetBody(r, c.opts.MaxBodyBytes, false)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	asked, refused := commitmentRequest(ds)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	if refused := c.reserve(uid, asked); refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 
-	request := &network.StorageCommitmentRequest{TransactionUID: uid}
+	request := &service.StorageCommitmentRequest{TransactionUID: uid}
 	for _, a := range asked {
 		request.Instances = append(request.Instances, a.SOPInstanceReference)
 	}
 	result, err := c.provider.HandleStorageCommitment(r.Context(), request)
 	if err != nil || result == nil {
 		c.release(uid)
-		s.fail(w, refuse(http.StatusServiceUnavailable, "the storage commitment could not be decided"))
+		s.fail(w, r, refuse(http.StatusServiceUnavailable, "the storage commitment could not be decided"))
 		return
 	}
 	if result.Deferred {
@@ -216,7 +216,7 @@ func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, 
 	answer, err := commitmentResult(asked, result)
 	if err != nil {
 		c.release(uid)
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	c.mu.Lock()
@@ -224,14 +224,14 @@ func (c *Commitments) commit(s *Server, w http.ResponseWriter, r *http.Request, 
 		held.result, held.decided = answer, c.now()
 	}
 	c.mu.Unlock()
-	s.writeDataSetForm(w, form, answer)
+	s.writeDataSetForm(w, r, form, answer)
 }
 
 // check is the Check Commit Result transaction (PS3.18 13.5).
 func (c *Commitments) check(s *Server, w http.ResponseWriter, r *http.Request, uid string) {
 	form, refused := dataSetForm(r, "commitment results")
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	c.mu.Lock()
@@ -245,14 +245,14 @@ func (c *Commitments) check(s *Server, w http.ResponseWriter, r *http.Request, u
 	c.mu.Unlock()
 	switch {
 	case gone:
-		s.fail(w, refuse(http.StatusGone, "the result of commitment %s is no longer kept", uid))
+		s.fail(w, r, refuse(http.StatusGone, "the result of commitment %s is no longer kept", uid))
 	case !ok:
-		s.fail(w, refuse(http.StatusNotFound, "no commitment %s is known", uid))
+		s.fail(w, r, refuse(http.StatusNotFound, "no commitment %s is known", uid))
 	case answer == nil:
 		c.retryAfter(w)
 		w.WriteHeader(http.StatusAccepted)
 	default:
-		s.writeDataSetForm(w, form, answer)
+		s.writeDataSetForm(w, r, form, answer)
 	}
 }
 
@@ -355,7 +355,7 @@ var (
 
 // commitmentRequest reads the instances of a Storage Commitment Request
 // Module (Table J.1-1): the Referenced SOP Sequence, read as the N-ACTION's
-// is (network.ParseStorageCommitmentRequest), and the Referenced Study
+// is (service.ParseStorageCommitmentRequest), and the Referenced Study
 // Sequence, flattened. Either may be given, or both; each instance is named
 // once.
 func commitmentRequest(ds *dataset.Dataset) ([]askedInstance, *requestError) {
@@ -365,7 +365,7 @@ func commitmentRequest(ds *dataset.Dataset) ([]askedInstance, *requestError) {
 		withUID.Remove(tagTransactionUID)
 		// The N-ACTION's Transaction UID is the path's here (13.4.1.1).
 		_ = withUID.Add(dataelem.NewDataElement(tagTransactionUID, dataelem.UI, "1"))
-		request, err := network.ParseStorageCommitmentRequest(withUID)
+		request, err := service.ParseStorageCommitmentRequest(withUID)
 		if err != nil {
 			return nil, refuse(http.StatusBadRequest, "the Referenced SOP Sequence could not be read: %v", err)
 		}
@@ -435,7 +435,7 @@ func commitmentStudies(ds *dataset.Dataset) ([]askedInstance, *requestError) {
 				}
 				for _, instance := range instances {
 					asked = append(asked, askedInstance{
-						SOPInstanceReference: network.SOPInstanceReference{
+						SOPInstanceReference: service.SOPInstanceReference{
 							SOPClassUID: classUID, SOPInstanceUID: uidText(instance, tagRefSOPInstance)},
 						study: studyUID, series: seriesUID,
 					})
@@ -452,7 +452,7 @@ func commitmentStudies(ds *dataset.Dataset) ([]askedInstance, *requestError) {
 // reason, or failed with Processing failure (0110) when the provider named
 // it in neither list (13.4.3.3). An instance the request did not name is
 // left out.
-func commitmentResult(asked []askedInstance, result *network.StorageCommitmentResult) (*dataset.Dataset, error) {
+func commitmentResult(asked []askedInstance, result *service.StorageCommitmentResult) (*dataset.Dataset, error) {
 	committed := map[string]bool{}
 	for _, ref := range result.Successful {
 		committed[ref.SOPInstanceUID] = true
@@ -462,20 +462,20 @@ func commitmentResult(asked []askedInstance, result *network.StorageCommitmentRe
 		reasons[f.SOPInstanceUID] = f.Reason
 	}
 
-	flat := &network.StorageCommitmentResult{TransactionUID: "1"}
+	flat := &service.StorageCommitmentResult{TransactionUID: "1"}
 	var studyCommitted, studyFailed []askedInstance
 	var studyReasons []uint16
 	for _, a := range asked {
 		reason, failed := reasons[a.SOPInstanceUID]
 		ok := committed[a.SOPInstanceUID] && !failed
 		if !ok && !failed {
-			reason = network.StorageCommitmentFailureProcessingFailure
+			reason = service.StorageCommitmentFailureProcessingFailure
 		}
 		switch {
 		case a.study == "" && ok:
 			flat.Successful = append(flat.Successful, a.SOPInstanceReference)
 		case a.study == "":
-			flat.Failed = append(flat.Failed, network.StorageCommitmentFailure{SOPInstanceReference: a.SOPInstanceReference, Reason: reason})
+			flat.Failed = append(flat.Failed, service.StorageCommitmentFailure{SOPInstanceReference: a.SOPInstanceReference, Reason: reason})
 		case ok:
 			studyCommitted = append(studyCommitted, a)
 		default:
@@ -484,7 +484,7 @@ func commitmentResult(asked []askedInstance, result *network.StorageCommitmentRe
 		}
 	}
 
-	ds, err := network.BuildStorageCommitmentResult(flat)
+	ds, err := service.BuildStorageCommitmentResult(flat)
 	if err != nil {
 		return nil, err
 	}

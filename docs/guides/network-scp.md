@@ -30,8 +30,13 @@ There are two ways to run one:
 
 | | Blocks | Stops with | Port 0 means |
 |---|---|---|---|
-| `NewSCP(config)` then `scp.ListenAndServe(ctx)` | yes | canceling `ctx`, or `scp.Close()` | 11112 (`DefaultPort`) |
+| `NewSCP(config)` then `scp.ListenAndServe(ctx)` | yes | canceling `ctx`, `scp.Close()` (the listener only), or `scp.Shutdown(ctx)` | 11112 (`DefaultPort`) |
 | `StartServer(ctx, config, handler)` | no; returns a [`*Server`](https://pkg.go.dev/github.com/amrshadid/go-dicom/network#Server) | `Stop()` or `Shutdown(ctx)` | any free port; `Addr()` says which |
+
+An SCP is bounded by default: `DefaultMaxAssociations` (32) at once,
+`DefaultMaxDataSetSize` (2 GiB) for one received data set, and
+`DefaultWriteTimeout` (60 s) for each PDU written. Set a field to
+`network.Unlimited` to remove its bound.
 
 `BindAddress` empty listens on every interface. `StartServerOn` and
 `scp.Serve` take a listener you made yourself; see
@@ -383,6 +388,11 @@ one in an operation finishes it. When `stopCtx` ends first, what is left is
 aborted and counted in the `*ShutdownError`, which unwraps to the context's
 error.
 
+An SCP served by `ListenAndServe` or `Serve` stops the same way with
+`scp.Shutdown(stopCtx)`; `ListenAndServe` returns nil once the drain has
+ended. `scp.Close()` closes the listener only: the associations already
+open go on. `Server.Stop()` cancels at once, cutting what is in progress.
+
 ## Your own listener
 
 A program that must bind the socket itself, to choose IPv4 or IPv6 or to use
@@ -422,7 +432,7 @@ accepts every storage class in all 41 transfer syntaxes and writes each
 instance to `-output` as `<SOP Instance UID>.dcm`:
 
 ```console
-$ go-dicom echoscp -port 41001
+$ go-dicom echoscp -port 41001 -bind 127.0.0.1
 Starting DICOM Echo SCP
   AE Title: ECHOSCP
   Port:     41001

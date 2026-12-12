@@ -47,9 +47,8 @@ func (c RenderColorSpace) ICCProfile(gray bool) ([]byte, error) {
 }
 
 // ErrUnsupportedICCProfile is an ICC profile that is well formed and of a
-// kind RenderFrame does not apply: one built from lookup tables (A2B0 and
-// the others), which takes a color management engine, one whose color
-// space is neither RGB nor gray, of a class other than input, display or
+// kind RenderFrame does not apply: one whose color space is neither RGB
+// nor gray (which does not describe an image's pixels), of a class other than input, display, output or
 // color space, or of a version other than 2 or 4. An *ICCProfileError is
 // it to errors.Is when that is why the profile was not applied.
 var ErrUnsupportedICCProfile = errors.New("the ICC profile is of a kind not applied here")
@@ -86,8 +85,50 @@ var tagColorSpace = tag.New(0x0028, 0x2002)
 // space its Color Space (0028,2002) names (PS3.3 C.11.15.1.2), and without
 // that, to be sRGB, the color space PS3.18 8.3.5.1.5 leaves to the server
 // and the one a picture without a profile is shown in.
+//
+// RenderOptions.ICCAbstract goes between the source and the color space,
+// and RenderOptions.ICCDeviceLink after them, or alone when no color space
+// is asked for.
 func (r *renderer) colorTransform(gray bool) (*icc.Transform, error) {
+	t, err := r.spaceTransform(gray)
+	if err != nil || r.opts.ICCDeviceLink == nil {
+		return t, err
+	}
+	link, err := icc.ParseLink(r.opts.ICCDeviceLink)
+	if err == nil {
+		if t, err = icc.Followed(t, link, gray); err == nil {
+			return t, nil
+		}
+	}
+	return nil, profileError("the device link: ", err)
+}
+
+// profileError is the *ICCProfileError of an error of the icc package.
+func profileError(prefix string, err error) *ICCProfileError {
+	return &ICCProfileError{
+		Unsupported: errors.Is(err, icc.ErrUnsupported),
+		Reason:      prefix + strings.TrimPrefix(strings.TrimPrefix(err.Error(), icc.ErrUnsupported.Error()+": "), "icc: "),
+	}
+}
+
+// spaceTransform is the conversion into RenderOptions.ColorSpace, through
+// RenderOptions.ICCAbstract when it is set.
+func (r *renderer) spaceTransform(gray bool) (*icc.Transform, error) {
 	want := r.opts.ColorSpace
+	var abstract *icc.Link
+	if r.opts.ICCAbstract != nil {
+		if want == "" {
+			return nil, errors.New("render: an abstract profile is applied between the image's profile and a color space; " +
+				"RenderOptions.ColorSpace names none")
+		}
+		var err error
+		if abstract, err = icc.ParseLink(r.opts.ICCAbstract); err == nil && !abstract.Abstract {
+			err = fmt.Errorf("%w: a device link given as RenderOptions.ICCAbstract", icc.ErrUnsupported)
+		}
+		if err != nil {
+			return nil, profileError("the abstract profile: ", err)
+		}
+	}
 	if want == "" {
 		return nil, nil
 	}
@@ -110,7 +151,7 @@ func (r *renderer) colorTransform(gray bool) (*icc.Transform, error) {
 				source = named
 			}
 		}
-		if source == want {
+		if source == want && abstract == nil {
 			return nil, nil
 		}
 		raw = icc.Builtin(icc.Space(source), false)
@@ -118,17 +159,14 @@ func (r *renderer) colorTransform(gray bool) (*icc.Transform, error) {
 	profile, err := icc.Parse(raw)
 	if err == nil {
 		var t *icc.Transform
-		if t, err = icc.NewTransform(profile, icc.Space(want), gray); err == nil {
+		if t, err = icc.NewTransformThrough(profile, abstract, icc.Space(want), gray); err == nil {
 			if t.Identity() {
 				return nil, nil
 			}
 			return t, nil
 		}
 	}
-	return nil, &ICCProfileError{
-		Unsupported: errors.Is(err, icc.ErrUnsupported),
-		Reason:      strings.TrimPrefix(strings.TrimPrefix(err.Error(), icc.ErrUnsupported.Error()+": "), "icc: "),
-	}
+	return nil, profileError("", err)
 }
 
 // managed wraps a painter so that each pixel it draws is converted by t.

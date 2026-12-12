@@ -35,6 +35,7 @@ func nonPatientStore(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	put := func(elements ...dataelem.DataElement) {
 		t.Helper()
 		ds := dataset.NewDataset()

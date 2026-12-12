@@ -3,7 +3,7 @@ package dicomweb
 import (
 	"net/http"
 
-	"github.com/amrshadid/go-dicom/network"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // The answer of each Worklist Service transaction (PS3.18 11) to each status
@@ -67,74 +67,74 @@ const (
 var workitemAnswers = map[workitemTransaction]map[uint16]workitemAnswer{
 	// Create (11.4.3.1, Table 11.4.3-1), from the statuses of Table CC.2.5-4.
 	transactionCreate: {
-		network.StatusSuccess:                     {http.StatusCreated, ""},                  // 201: added to the Worklist
-		network.StatusUPSCreatedWithModifications: {http.StatusCreated, warnCreatedModified}, // B300: 201 and 11.4.3.2's Warning
-		network.StatusUPSStateWasNotScheduled:     {http.StatusBadRequest, ""},               // C309: the payload fails N-CREATE's requirements
-		network.StatusDuplicateSOPInstance:        {http.StatusConflict, ""},                 // 0111: "The Target Workitem already exists."
-		network.StatusMissingAttribute:            {http.StatusBadRequest, ""},               // 0120: N-CREATE requirements not met
-		network.StatusInvalidAttributeValue:       {http.StatusBadRequest, ""},               // 0106: likewise
+		service.StatusSuccess:                     {http.StatusCreated, ""},                  // 201: added to the Worklist
+		service.StatusUPSCreatedWithModifications: {http.StatusCreated, warnCreatedModified}, // B300: 201 and 11.4.3.2's Warning
+		service.StatusUPSStateWasNotScheduled:     {http.StatusBadRequest, ""},               // C309: the payload fails N-CREATE's requirements
+		service.StatusDuplicateSOPInstance:        {http.StatusConflict, ""},                 // 0111: "The Target Workitem already exists."
+		service.StatusMissingAttribute:            {http.StatusBadRequest, ""},               // 0120: N-CREATE requirements not met
+		service.StatusInvalidAttributeValue:       {http.StatusBadRequest, ""},               // 0106: likewise
 	},
 	// Retrieve (11.5.3.1, Table 11.5.3-1), from Table CC.2.7-1.
 	transactionRetrieve: {
-		network.StatusSuccess:                {http.StatusOK, ""},       // 200
-		network.StatusUPSNoSuchProcedureStep: {http.StatusNotFound, ""}, // C307: "no knowledge of the Target Workitem"
+		service.StatusSuccess:                {http.StatusOK, ""},       // 200
+		service.StatusUPSNoSuchProcedureStep: {http.StatusNotFound, ""}, // C307: "no knowledge of the Target Workitem"
 	},
 	// Update (11.6.3.1, Table 11.6.3-1), from Table CC.2.6-1.
 	transactionUpdate: {
-		network.StatusSuccess:                       {http.StatusOK, ""},                             // 200: updated
-		network.StatusUPSCoercedInvalidValues:       {http.StatusOK, warnUpdatedModified},            // B305: updated with modifications
-		network.StatusWarning:                       {http.StatusOK, warnOptionalRejected},           // 0001: optional attributes not supported
-		network.StatusUPSNotUpdatable:               {http.StatusBadRequest, warnUpdateInconsistent}, // C300: COMPLETED or CANCELED, 11.6.2
-		network.StatusUPSTransactionUIDMissing:      {http.StatusBadRequest, warnNotClaimed},         // C301: TUID missing or incorrect
-		network.StatusUPSNotInProgress:              {http.StatusConflict, warnUpdateInconsistent},   // C310: inconsistent with the state
-		network.StatusUPSMayOnlyBeScheduledByCreate: {http.StatusBadRequest, warnUpdateInconsistent}, // C303: the Data Set asks for a state
-		network.StatusUPSNoSuchProcedureStep:        {http.StatusNotFound, ""},                       // C307
-		network.StatusMissingAttribute:              {http.StatusBadRequest, ""},                     // 0120: the Data Set does not conform
-		network.StatusInvalidAttributeValue:         {http.StatusBadRequest, ""},                     // 0106: likewise
+		service.StatusSuccess:                       {http.StatusOK, ""},                             // 200: updated
+		service.StatusUPSCoercedInvalidValues:       {http.StatusOK, warnUpdatedModified},            // B305: updated with modifications
+		service.StatusWarning:                       {http.StatusOK, warnOptionalRejected},           // 0001: optional attributes not supported
+		service.StatusUPSNotUpdatable:               {http.StatusBadRequest, warnUpdateInconsistent}, // C300: COMPLETED or CANCELED, 11.6.2
+		service.StatusUPSTransactionUIDMissing:      {http.StatusBadRequest, warnNotClaimed},         // C301: TUID missing or incorrect
+		service.StatusUPSNotInProgress:              {http.StatusConflict, warnUpdateInconsistent},   // C310: inconsistent with the state
+		service.StatusUPSMayOnlyBeScheduledByCreate: {http.StatusBadRequest, warnUpdateInconsistent}, // C303: the Data Set asks for a state
+		service.StatusUPSNoSuchProcedureStep:        {http.StatusNotFound, ""},                       // C307
+		service.StatusMissingAttribute:              {http.StatusBadRequest, ""},                     // 0120: the Data Set does not conform
+		service.StatusInvalidAttributeValue:         {http.StatusBadRequest, ""},                     // 0106: likewise
 	},
 	// Change State (11.7.3.1, Table 11.7.3-1), from Table CC.2.1-2. Success is
 	// 200 with no payload (11.7.3.3).
 	transactionChangeState: {
-		network.StatusSuccess:                         {http.StatusOK, ""},                            // 200
-		network.StatusUPSAlreadyCanceled:              {http.StatusOK, warnAlreadyCanceled},           // B304
-		network.StatusUPSAlreadyInStateCompleted:      {http.StatusOK, warnAlreadyCompleted},          // B306
-		network.StatusUPSNotUpdatable:                 {http.StatusBadRequest, warnStateInconsistent}, // C300: already finished
-		network.StatusUPSTransactionUIDMissing:        {http.StatusBadRequest, warnTUIDIncorrect},     // C301: missing is told apart from the request
-		network.StatusUPSAlreadyInProgress:            {http.StatusConflict, warnStateInconsistent},   // C302: claimed already
-		network.StatusUPSMayOnlyBeScheduledByCreate:   {http.StatusBadRequest, warnStateInconsistent}, // C303: no request may ask for SCHEDULED
-		network.StatusUPSFinalStateRequirementsNotMet: {http.StatusConflict, warnStateInconsistent},   // C304: the Workitem lacks what its end needs
-		network.StatusUPSNoSuchProcedureStep:          {http.StatusNotFound, ""},                      // C307
-		network.StatusUPSNotInProgress:                {http.StatusConflict, warnStateInconsistent},   // C310: not claimed yet
-		network.StatusMissingAttribute:                {http.StatusBadRequest, ""},                    // 0120: no Data Set
+		service.StatusSuccess:                         {http.StatusOK, ""},                            // 200
+		service.StatusUPSAlreadyCanceled:              {http.StatusOK, warnAlreadyCanceled},           // B304
+		service.StatusUPSAlreadyInStateCompleted:      {http.StatusOK, warnAlreadyCompleted},          // B306
+		service.StatusUPSNotUpdatable:                 {http.StatusBadRequest, warnStateInconsistent}, // C300: already finished
+		service.StatusUPSTransactionUIDMissing:        {http.StatusBadRequest, warnTUIDIncorrect},     // C301: missing is told apart from the request
+		service.StatusUPSAlreadyInProgress:            {http.StatusConflict, warnStateInconsistent},   // C302: claimed already
+		service.StatusUPSMayOnlyBeScheduledByCreate:   {http.StatusBadRequest, warnStateInconsistent}, // C303: no request may ask for SCHEDULED
+		service.StatusUPSFinalStateRequirementsNotMet: {http.StatusConflict, warnStateInconsistent},   // C304: the Workitem lacks what its end needs
+		service.StatusUPSNoSuchProcedureStep:          {http.StatusNotFound, ""},                      // C307
+		service.StatusUPSNotInProgress:                {http.StatusConflict, warnStateInconsistent},   // C310: not claimed yet
+		service.StatusMissingAttribute:                {http.StatusBadRequest, ""},                    // 0120: no Data Set
 	},
 	// Request Cancellation (11.8.3.1, Table 11.8.3-1), from Table CC.2.2-2.
 	transactionCancel: {
-		network.StatusSuccess:                        {http.StatusAccepted, ""},                  // 202: acknowledged
-		network.StatusUPSAlreadyCanceled:             {http.StatusAccepted, warnAlreadyCanceled}, // B304: 202 with 11.8.3.2's Warning
-		network.StatusUPSAlreadyCompleted:            {http.StatusConflict, warnCancelCompleted}, // C311
-		network.StatusUPSPerformerChoosesNotToCancel: {http.StatusConflict, warnNotCanceling},    // C313
-		network.StatusUPSPerformerCannotBeContacted:  {http.StatusConflict, warnNoPerformer},     // C312
-		network.StatusUPSNoSuchProcedureStep:         {http.StatusNotFound, ""},                  // C307
+		service.StatusSuccess:                        {http.StatusAccepted, ""},                  // 202: acknowledged
+		service.StatusUPSAlreadyCanceled:             {http.StatusAccepted, warnAlreadyCanceled}, // B304: 202 with 11.8.3.2's Warning
+		service.StatusUPSAlreadyCompleted:            {http.StatusConflict, warnCancelCompleted}, // C311
+		service.StatusUPSPerformerChoosesNotToCancel: {http.StatusConflict, warnNotCanceling},    // C313
+		service.StatusUPSPerformerCannotBeContacted:  {http.StatusConflict, warnNoPerformer},     // C312
+		service.StatusUPSNoSuchProcedureStep:         {http.StatusNotFound, ""},                  // C307
 	},
 	// Subscribe (11.10.3.1, Table 11.10.3-1), from Table CC.2.3-3.
 	transactionSubscribe: {
-		network.StatusSuccess:                     {http.StatusCreated, ""},                 // 201
-		network.StatusUPSDeletionLockNotGranted:   {http.StatusCreated, warnLockNotGranted}, // B301
-		network.StatusUPSNoSuchProcedureStep:      {http.StatusNotFound, ""},                // C307: the Target Resource was not found
-		network.StatusUPSUnknownReceivingAE:       {http.StatusForbidden, ""},               // C308: refused for this subscriber
-		network.StatusUPSActionNotAppropriate:     {http.StatusBadRequest, ""},              // C314
-		network.StatusUPSEventReportsNotSupported: {http.StatusForbidden, ""},               // C315: refusing to perform it
-		network.StatusResourceLimitation:          {http.StatusForbidden, ""},               // 0213: this subscriber holds the most allowed
+		service.StatusSuccess:                     {http.StatusCreated, ""},                 // 201
+		service.StatusUPSDeletionLockNotGranted:   {http.StatusCreated, warnLockNotGranted}, // B301
+		service.StatusUPSNoSuchProcedureStep:      {http.StatusNotFound, ""},                // C307: the Target Resource was not found
+		service.StatusUPSUnknownReceivingAE:       {http.StatusForbidden, ""},               // C308: refused for this subscriber
+		service.StatusUPSActionNotAppropriate:     {http.StatusBadRequest, ""},              // C314
+		service.StatusUPSEventReportsNotSupported: {http.StatusForbidden, ""},               // C315: refusing to perform it
+		service.StatusResourceLimitation:          {http.StatusForbidden, ""},               // 0213: this subscriber holds the most allowed
 	},
 	// Unsubscribe (11.11.3.1, Table 11.11.3-1).
 	transactionUnsubscribe: {
-		network.StatusSuccess:                     {http.StatusOK, ""},
-		network.StatusUPSEventReportsNotSupported: {http.StatusNotFound, ""}, // no subscription can exist
+		service.StatusSuccess:                     {http.StatusOK, ""},
+		service.StatusUPSEventReportsNotSupported: {http.StatusNotFound, ""}, // no subscription can exist
 	},
 	// Suspend Global Subscription (11.12.3.1, Table 11.12.3-1).
 	transactionSuspend: {
-		network.StatusSuccess:                     {http.StatusOK, ""},
-		network.StatusUPSEventReportsNotSupported: {http.StatusNotFound, ""},
+		service.StatusSuccess:                     {http.StatusOK, ""},
+		service.StatusUPSEventReportsNotSupported: {http.StatusNotFound, ""},
 	},
 }
 
@@ -147,8 +147,8 @@ func workitemAnswerOf(transaction workitemTransaction, status uint16) workitemAn
 	if answer, ok := workitemAnswers[transaction][status]; ok {
 		return answer
 	}
-	if network.IsWarning(status) {
-		return workitemAnswers[transaction][network.StatusSuccess]
+	if service.IsWarning(status) {
+		return workitemAnswers[transaction][service.StatusSuccess]
 	}
 	return workitemAnswer{status: http.StatusInternalServerError}
 }

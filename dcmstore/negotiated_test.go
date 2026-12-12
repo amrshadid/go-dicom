@@ -36,6 +36,7 @@ func negotiatedStore(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	add := func(name, study, series, sop, modality, date, clock, zone string) {
 		ds := dataset.NewDataset()
 		for _, a := range []struct {
@@ -185,7 +186,11 @@ func TestQIDOFuzzyMatchingOverTheStore(t *testing.T) {
 		if w := response.Header.Get("Warning"); w != "" {
 			t.Errorf("%s: Warning %q", c.query, w)
 		}
-		found := response.StatusCode == http.StatusOK
+		// A search with no match is 200 and [] (PS3.18 10.6.3, CP-2473).
+		if response.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d, want 200", c.query, response.StatusCode)
+		}
+		found := strings.TrimSpace(string(body)) != "[]"
 		if found != c.found {
 			t.Errorf("%s: status %d, want found %v: %s", c.query, response.StatusCode, c.found, body)
 		}

@@ -89,9 +89,26 @@ func (w *encBitWriter) writeEnum(v uint32) {
 	w.writeU32(v, [4]encDist{encVal(0), encVal(1), encBitsOff(4, 2), encBitsOff(6, 18)})
 }
 
-// writeU64Zero writes a U64 field (§B.2.3) of value zero, the only one the
-// encoder needs (empty extensions and flags).
+// writeU64Zero writes a U64 field (§B.2.3) of value zero (empty extensions,
+// no flags).
 func (w *encBitWriter) writeU64Zero() { w.write(2, 0) }
+
+// writeU64 writes a U64 field (§B.2.3) below 273, which the frame flags
+// are.
+func (w *encBitWriter) writeU64(v uint64) {
+	switch {
+	case v == 0:
+		w.write(2, 0)
+	case v <= 16:
+		w.write(2, 1)
+		w.write(4, v-1)
+	case v <= 272:
+		w.write(2, 2)
+		w.write(8, v-17)
+	default:
+		panic("jpegxl: U64 value too large for writeU64")
+	}
+}
 
 // encFloorLog2 is the index of the highest set bit of v, v > 0.
 func encFloorLog2(v uint32) uint32 {

@@ -25,6 +25,7 @@ func TestStorageCommitmentAnswersFromTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, uid := range []string{"1.2.113.1", "1.2.113.2", "1.2.113.3"} {
 		if _, err := store.Store(ctx, instance{
 			patientID: "P113", studyUID: "1.2.113", seriesUID: "1.2.113.0", sopInstanceUID: uid,
@@ -84,6 +85,7 @@ func TestStorageCommitmentStopsWhenCanceled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = dcmstore.NewHandler(store).HandleStorageCommitment(ctx, &network.StorageCommitmentRequest{

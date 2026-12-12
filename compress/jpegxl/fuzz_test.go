@@ -37,8 +37,18 @@ func lowerLimits(f *testing.F) {
 // bounded by the size limits rather than by numbers in the stream.
 func FuzzDecode(f *testing.F) {
 	addFixtureSeeds(f)
+	for _, c := range chromaCases {
+		f.Add(chromaCodestream(f, c)) // Modular chroma subsampling
+	}
 	lowerLimits(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
+		if fl, err := DecodeFloat(data); err == nil {
+			for _, p := range fl.Planes {
+				if len(p) != fl.Width*fl.Height {
+					t.Fatalf("float plane of %d samples for %d x %d", len(p), fl.Width, fl.Height)
+				}
+			}
+		}
 		img, err := Decode(data)
 		if err != nil {
 			return
@@ -46,10 +56,43 @@ func FuzzDecode(f *testing.F) {
 		if len(img.Planes) != img.ColorChannels+img.ExtraChannels {
 			t.Fatalf("%d planes for %d color and %d extra channels", len(img.Planes), img.ColorChannels, img.ExtraChannels)
 		}
-		for _, p := range img.Planes {
+		for i, p := range img.Planes {
+			if p == nil && i >= img.ColorChannels && img.ExtraBitDepth[i-img.ColorChannels] == 0 {
+				continue // a floating point extra channel
+			}
 			if len(p) != img.Width*img.Height {
 				t.Fatalf("plane of %d samples for %d x %d", len(p), img.Width, img.Height)
 			}
+		}
+	})
+}
+
+// FuzzUnpredictICC feeds arbitrary bytes to the ICC profile stream's
+// decoder, seeded with the stream of a committed fixture: an error or a
+// profile of the size the stream declares, no panic.
+func FuzzUnpredictICC(f *testing.F) {
+	data, err := os.ReadFile(filepath.Join("testdata", "color_rgb_icc_romm.jxl"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	cs, err := codestream(data)
+	if err != nil {
+		f.Fatal(err)
+	}
+	hd, err := readHeader(newBitReader(cs))
+	if err != nil || len(hd.icc) == 0 {
+		f.Fatalf("no ICC stream in the fixture: %v", err)
+	}
+	f.Add(hd.icc)
+	f.Add([]byte{0x80, 0x01, 0x00})
+	f.Fuzz(func(t *testing.T, enc []byte) {
+		out, err := unpredictICC(enc)
+		if err != nil {
+			return
+		}
+		pos := 0
+		if size := iccVarInt(enc, &pos); uint64(len(out)) != size {
+			t.Fatalf("profile of %d bytes, the stream says %d", len(out), size)
 		}
 	})
 }

@@ -1,14 +1,18 @@
 package dicomweb
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/video"
 )
 
 // The bulk data of a study, a series or an instance as one resource
@@ -46,17 +50,17 @@ func (s *Server) allBulkData(w http.ResponseWriter, r *http.Request, target retr
 		}
 	}
 	if len(allowed) == 0 {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			`bulk data of several values is multipart/related; type="%s"; the request accepts %q`, mediaOctetStream, accept))
 		return
 	}
 	uids, err := s.backend.Locate(r.Context(), target.study, target.series, target.instance)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	if len(uids) == 0 {
-		s.fail(w, refuse(http.StatusNotFound, "the archive holds no such instances"))
+		s.fail(w, r, refuse(http.StatusNotFound, "the archive holds no such instances"))
 		return
 	}
 
@@ -76,7 +80,7 @@ func (s *Server) allBulkData(w http.ResponseWriter, r *http.Request, target retr
 	for _, uid := range uids {
 		if err := s.instanceBulkData(r, uid, allowed, part); err != nil {
 			if body == nil {
-				s.fail(w, err)
+				s.fail(w, r, err)
 				return
 			}
 			panic(http.ErrAbortHandler)
@@ -121,7 +125,7 @@ func (s *Server) instanceBulkData(r *http.Request, uid string, wants []frameWant
 			return fmt.Errorf("%s: %s is not in the instance", uid, path)
 		}
 		if len(path.tags) == 1 && element.Tag == tagPixelData {
-			if err := sendPixelsAsBulkData(file, wants, base, location, part); err != nil {
+			if err := sendPixelsAsBulkData(r.Context(), file, wants, base, location, part); err != nil {
 				return err
 			}
 			continue
@@ -150,7 +154,7 @@ func (s *Server) instanceBulkData(r *http.Request, uid string, wants []frameWant
 // stored, a part a frame in the frames' own type, each at its frame's
 // resource (PS3.18 10.4.1.1.6). A frame is read and written before the
 // next is read, so the pixels cost one frame.
-func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location string,
+func sendPixelsAsBulkData(ctx context.Context, file io.ReadSeeker, wants []frameWant, base, location string,
 	part func(textproto.MIMEHeader) (io.Writer, error)) error {
 	// The file has been read for its attributes; the frames are found by
 	// reading it again from the start.
@@ -158,6 +162,9 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		return err
 	}
 	source, err := openFrames(file)
+	if errors.Is(err, filereader.ErrVideoFrames) {
+		return sendVideoAsBulkData(file, wants, location, part)
+	}
 	if err != nil {
 		return err
 	}
@@ -174,7 +181,7 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		// Read before its part is begun, so the first frame of the first
 		// instance that cannot be read or decoded is still answered with a
 		// status.
-		frame, err := source.frame(n, decode)
+		frame, err := source.frame(ctx, n, decode)
 		if err != nil {
 			return err
 		}
@@ -193,4 +200,34 @@ func sendPixelsAsBulkData(file io.ReadSeeker, wants []frameWant, base, location 
 		}
 	}
 	return nil
+}
+
+// sendVideoAsBulkData sends the stream of a video as one part at its
+// BulkDataURI, in its media type, when wants accepts that type or anything
+// as stored; otherwise it refuses, naming where the stream is.
+func sendVideoAsBulkData(file io.ReadSeeker, wants []frameWant, location string,
+	part func(textproto.MIMEHeader) (io.Writer, error)) error {
+	v, _, err := openVideo(file)
+	if err != nil {
+		return err
+	}
+	media := video.MediaType(v.syntax)
+	accepted := false
+	for _, want := range wants {
+		accepted = accepted || want.asStored ||
+			(strings.EqualFold(want.media, media) && sameVideoSyntax(want.syntax, v.syntax))
+	}
+	if !accepted {
+		return refuse(http.StatusNotAcceptable,
+			"the pixels at %s are a video in transfer syntax %s, served whole as %s, which the request does not accept",
+			location, v.syntax, media)
+	}
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Type", media+"; transfer-syntax="+v.syntax)
+	header.Set("Content-Location", location)
+	out, err := part(header)
+	if err != nil {
+		return err
+	}
+	return writeVideo(out, v, media)
 }

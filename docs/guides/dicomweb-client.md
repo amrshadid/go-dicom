@@ -20,7 +20,7 @@ sequenceDiagram
     participant C as Client
     participant S as DICOMweb service
     C->>S: GET /studies?PatientName=Doe*
-    S-->>C: 200 application/dicom+json (or 204, nothing matched)
+    S-->>C: 200 application/dicom+json ([] when nothing matched)
     C->>S: GET /studies/{study}
     S-->>C: 200 multipart/related, type application/dicom
     C->>S: POST /studies (multipart/related, one part per instance)
@@ -79,7 +79,8 @@ names attributes by keyword or by eight hex digits (`"00100010"`), with a
 single value, a wildcard, a range or a list. `IncludeFields` asks for more
 attributes (or `"all"`), `Limit` and `Offset` page, and `FuzzyMatching` asks
 for fuzzy name matching, which a server may not offer. Each result is a
-`*dataset.Dataset`, as a C-FIND match is. A response with no match (204) is
+`*dataset.Dataset`, as a C-FIND match is. A response with no match (200 and
+`[]`, PS3.18 10.6.3 as CP-2473 changed it, or 204 from an older server) is
 an empty slice.
 
 `SearchEach` hands each match over as it is decoded, so a search of a hundred

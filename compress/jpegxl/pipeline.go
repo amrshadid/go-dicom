@@ -4,6 +4,8 @@ package jpegxl
 
 import (
 	"math"
+
+	"github.com/amrshadid/go-dicom/internal/icc"
 )
 
 // The floating point stages that turn a lossy frame's decoded channels into
@@ -387,8 +389,14 @@ func newOpsinParams(hd *header) opsinParams {
 	}
 	if hd.colorSpace == csGrey {
 		// A gray output is luminance: every row becomes the sRGB luminance
-		// weights times the matrix.
+		// weights times the matrix. Under another white than sRGB's D65 it
+		// is the luminance of the light adapted to that white (Bradford),
+		// which is what the gray of that white encodes.
 		lum := [3]float64{0.2126, 0.7152, 0.0722}
+		if white, ok := whiteOf(hd); ok && hd.whitePoint != wpD65 {
+			srgb := [3][2]float64{{0.639998686, 0.330010138}, {0.300003784, 0.600003357}, {0.150002046, 0.059997204}}
+			lum = icc.XYZUnder(srgb, [2]float64{0.3127, 0.3290}, white)[1]
+		}
 		var row [3]float32
 		for i := 0; i < 3; i++ {
 			var s float64

@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -44,7 +45,7 @@ const jpeg2000Syntax = compress.JPEG2000Lossy
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
-	return ds.compressJPEG2000Lossy(jpeg2000Syntax, rate, false)
+	return ds.compressJPEG2000Lossy(context.Background(), jpeg2000Syntax, rate, false)
 }
 
 // CompressHTJ2KInPlace replaces the Pixel Data with lossy High-Throughput
@@ -56,7 +57,7 @@ func (ds *Dataset) CompressJPEG2000InPlace(rate compress.JPEG2000Rate) error {
 // recorded being ISO_15444_15. An HT code-block is coded whole, so the rate
 // is met by the quantization step alone, in one quality layer.
 func (ds *Dataset) CompressHTJ2KInPlace(rate compress.JPEG2000Rate) error {
-	return ds.compressJPEG2000Lossy(compress.HTJ2K, rate, false)
+	return ds.compressJPEG2000Lossy(context.Background(), compress.HTJ2K, rate, false)
 }
 
 // CompressJPEG2000Part2InPlace replaces the Pixel Data with lossy JPEG 2000
@@ -71,11 +72,11 @@ func (ds *Dataset) CompressHTJ2KInPlace(rate compress.JPEG2000Rate) error {
 // and the loss is Part 1's. As CompressJPEG2000Part2LosslessInPlace has
 // it, each frame is a codestream of its own.
 func (ds *Dataset) CompressJPEG2000Part2InPlace(rate compress.JPEG2000Rate) error {
-	return ds.compressJPEG2000Lossy(compress.JPEG2000Part2MC, rate, false)
+	return ds.compressJPEG2000Lossy(context.Background(), compress.JPEG2000Part2MC, rate, false)
 }
 
 // compressJPEG2000Lossy is the three lossy JPEG 2000 syntaxes' coding.
-func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Rate, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEG2000Lossy(ctx context.Context, syntax string, rate compress.JPEG2000Rate, allowFurtherLoss bool) error {
 	if (rate.Ratio > 0) == (rate.PSNR > 0) || rate.Ratio < 0 || rate.PSNR < 0 {
 		return fmt.Errorf("compress: lossy JPEG 2000 takes a ratio or a PSNR, one of them and above zero")
 	}
@@ -95,16 +96,9 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source := ds
-	if stored, err := extractBytesValue(elem); err == nil {
-		if info, err := ds.GetPixelDataInfo(); err == nil {
-			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
-				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
-					return fmt.Errorf("compress: %w", err)
-				}
-			}
-		}
+	source, err := ds.decodedForCompressionContext(ctx, elem)
+	if err != nil {
+		return err
 	}
 	info, err := source.GetPixelDataInfo()
 	if err != nil {
@@ -139,27 +133,37 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 	rgb := info.SamplesPerPixel == 3 && info.PhotometricInterpretation == "RGB"
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		switch {
 		case ht:
-			frames[f], err = compress.EncodeHTJ2K(frame,
+			frames[f], err = compress.EncodeHTJ2KContext(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
 		case syntax == compress.JPEG2000Part2MC:
-			frames[f], err = compress.EncodeJPEG2000Part2(frame,
+			frames[f], err = compress.EncodeJPEG2000Part2Context(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
 		default:
-			frames[f], err = compress.EncodeJPEG2000(frame,
+			frames[f], err = compress.EncodeJPEG2000Context(ctx, frame,
 				info.Columns, info.Rows, info.SamplesPerPixel, info.BitsAllocated, depth, signed, rgb, rate)
 		}
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
 		compressed += len(frames[f]) + len(frames[f])%2
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
 	}
 
-	encapsulated, err := encapsulateFrames(frames)
+	encapsulated, err := encapsulatedValue(enc)
 	if err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
@@ -174,7 +178,7 @@ func (ds *Dataset) compressJPEG2000Lossy(syntax string, rate compress.JPEG2000Ra
 		}
 	}
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulated); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(syntax)
