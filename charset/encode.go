@@ -145,6 +145,9 @@ const codeExtensionDelimiters = "^=\\\r\n\t\f"
 // Korean after it as the default set (#197).
 func encodeDelimited(ctx context.Context, value string, encodings []string, validationMode config.ValidationMode) ([]byte, error) {
 	var result []byte
+	// The sets' encoders and what each holds, made the first time a piece
+	// needs more than one set and kept for the value's other pieces.
+	var sets *setSearch
 	for value != "" {
 		end := strings.IndexAny(value, codeExtensionDelimiters)
 		piece := value
@@ -154,7 +157,10 @@ func encodeDelimited(ctx context.Context, value string, encodings []string, vali
 		if piece != "" {
 			encoded, err := encodeFirst(ctx, piece, encodings, validationMode)
 			if err != nil {
-				if encoded, err = encodeStringParts(ctx, piece, encodings, validationMode); err != nil {
+				if sets == nil {
+					sets = newSetSearch(encodings)
+				}
+				if encoded, err = encodeStringPartsWith(piece, encodings, sets); err != nil {
 					return nil, err
 				}
 			}
@@ -176,24 +182,45 @@ func encodeDelimited(ctx context.Context, value string, encodings []string, vali
 // The text is converted to runes once and walked by position. Finding where
 // each run ends costs the length of the run for each set, so the whole is
 // linear in the text and the number of sets.
-func encodeStringParts(ctx context.Context, value string, encodings []string, validationMode config.ValidationMode) ([]byte, error) {
+func encodeStringParts(_ context.Context, value string, encodings []string, _ config.ValidationMode) ([]byte, error) {
+	return encodeStringPartsWith(value, encodings, newSetSearch(encodings))
+}
+
+// setSearch is what encodeStringPartsWith needs of the sets: an encoder for
+// each, and for each a cache of whether a rune encodes in it. Both depend
+// on the sets alone, so the pieces of one value share them.
+type setSearch struct {
+	encoders []*encoding.Encoder
+	known    []map[rune]bool
+}
+
+func newSetSearch(encodings []string) *setSearch {
+	sets := &setSearch{encoders: make([]*encoding.Encoder, len(encodings)), known: make([]map[rune]bool, len(encodings))}
+	for i, name := range encodings {
+		sets.encoders[i] = getEncoder(name)
+	}
+	return sets
+}
+
+// encodeStringPartsWith is encodeStringParts with the sets' search kept by
+// the caller.
+func encodeStringPartsWith(value string, encodings []string, sets *setSearch) ([]byte, error) {
 	var result []byte
 	runes := []rune(value)
 	at := 0
 	currentEncoding := encodings[0]
-	encoders := make([]*encoding.Encoder, len(encodings))
-	for i, name := range encodings {
-		encoders[i] = getEncoder(name)
-	}
-	known := make([]map[rune]bool, len(encoders))
+	encoders, known := sets.encoders, sets.known
 	ir13 := ir13WithIR87(encodings)
 	if ir13 {
 		// Mark what each set may not write before the search, which reads
 		// the marks as already tried: Kanji and kana are not IR 13's, and
 		// half-width Katakana is not IR 87's (Go's encoder would write it
-		// with ESC ( I, which DICOM does not define).
+		// with ESC ( I, which DICOM does not define). A mark is a fact of
+		// the rune, so marks left by another piece of the value hold here.
 		for i := range known {
-			known[i] = make(map[rune]bool)
+			if known[i] == nil {
+				known[i] = make(map[rune]bool)
+			}
 		}
 		for _, r := range runes {
 			if !isJISX0201(r) {

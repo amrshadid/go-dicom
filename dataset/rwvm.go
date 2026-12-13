@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -371,11 +372,71 @@ func (ds *Dataset) StoredValues(f int) ([]float64, error) {
 	if need := ((f+1)*per*info.BitsAllocated + 7) / 8; len(px) < need {
 		return nil, fmt.Errorf("dataset: the pixel data holds %d bytes; frame %d needs %d", len(px), f, need)
 	}
+	return storedFrame(px, f, per, info), nil
+}
+
+// storedFrame is the stored value of each of the per samples of frame f
+// of px, as storedSample gives them one at a time.
+func storedFrame(px []byte, f, per int, info *PixelDataInfo) []float64 {
 	out := make([]float64, per)
-	for i := range out {
-		out[i] = storedSample(px, f*per+i, info)
+	if info.BitsAllocated == 1 {
+		for i := range out {
+			out[i] = storedSample(px, f*per+i, info)
+		}
+		return out
 	}
-	return out, nil
+	frame := px[f*per*info.BitsAllocated/8:]
+	// storedSample's work, with what it reads of info worked out once.
+	v := newStoredBits(info)
+	switch info.BitsAllocated {
+	case 8:
+		for i := range out {
+			out[i] = v.value(uint64(frame[i]))
+		}
+	case 16:
+		for i := range out {
+			out[i] = v.value(uint64(binary.LittleEndian.Uint16(frame[i*2:])))
+		}
+	default:
+		for i := range out {
+			out[i] = v.value(uint64(binary.LittleEndian.Uint32(frame[i*4:])))
+		}
+	}
+	return out
+}
+
+// storedBits is how storedSample takes an integer sample of more than one
+// bit to its value: the Bits Stored bits below High Bit, with their sign.
+type storedBits struct {
+	shift  uint
+	mask   uint64
+	sign   uint64 // the stored value's top bit when it is signed, else 0
+	offset int64  // what a value with the sign bit set has taken from it
+}
+
+func newStoredBits(info *PixelDataInfo) storedBits {
+	stored := info.BitsStored
+	if stored <= 0 || stored > info.BitsAllocated {
+		stored = info.BitsAllocated
+	}
+	var b storedBits
+	if shift := info.HighBit + 1 - stored; shift > 0 && info.HighBit < info.BitsAllocated {
+		b.shift = uint(shift)
+	}
+	b.mask = uint64(1)<<uint(stored) - 1
+	if info.PixelRepresentation == 1 {
+		b.sign = uint64(1) << uint(stored-1)
+		b.offset = int64(1) << uint(stored)
+	}
+	return b
+}
+
+func (b storedBits) value(raw uint64) float64 {
+	raw = raw >> b.shift & b.mask
+	if raw&b.sign != 0 {
+		return float64(int64(raw) - b.offset)
+	}
+	return float64(raw)
 }
 
 // RealWorldValues returns the real world values of frame f, counted from
