@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-13
+
+A minor release: much more of the standard is read, written, decoded and
+served, and nothing exported is removed or renamed (the exported API of
+v1.12.1 is a subset of this one). Among it: video decoded in pure Go
+(MPEG-2, H.264 and HEVC); Segmentation, Parametric Map, RT Structure Set,
+TID 1500 reports, presentation states drawn whole, overlays and float pixel
+data; DICOMweb's rendered resources, WADO-URI, UPS-RS and STOW-RS streaming;
+access control for every SCP (several AE titles, a policy, TLS profiles of
+PS3.15 Annex B); and the tables generated from DICOM 2026e. It was frozen
+and reviewed against the standard before it shipped, and each finding is
+fixed. Behaviour that changed is listed under "Changed": read it before
+upgrading, above all the privacy entries for rendered pictures, the
+servers that refuse to start open, `tag.Tag.IsPrivate`, and the stricter
+DICOM JSON reader.
+
 ### Added
 - **`network.IsTransportError`.** Whether an error of `Store`,
   `StoreStream`, `Move` or `Get` means no status was obtained (the
@@ -6945,7 +6961,8 @@ MIT License - See [LICENSE](./LICENSE) for details.
 
 ---
 
-[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...HEAD
+[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...v1.13.0
 [1.12.1]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/amrshadid/go-dicom/compare/v1.10.0...v1.11.0
