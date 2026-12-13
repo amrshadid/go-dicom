@@ -337,7 +337,10 @@ class Rig:
 
         p_go, p_dcmtk, p_py = free_port(), free_port(), free_port()
         self.start_server([self.godicom, "storescp", "-aet", "PEER", "-port", str(p_go),
-                           "-output", tempfile.mkdtemp(dir=w)], p_go)
+                           "-output", tempfile.mkdtemp(dir=w),
+                           # On this machine only: since 1.13 a server refuses
+                           # to start open without it (v1.12.1 has it too).
+                           "-bind", "127.0.0.1"], p_go)
         self.start_server([self.tool("storescp"), "-aet", "PEER", "-od", tempfile.mkdtemp(dir=w), str(p_dcmtk)], p_dcmtk)
         server = ("from pynetdicom import AE, evt, AllStoragePresentationContexts\n"
                   "def h(event):\n    return 0x0000\n"

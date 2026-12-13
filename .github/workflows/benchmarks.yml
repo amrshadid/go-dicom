@@ -168,8 +168,12 @@ jobs:
 
       # The two go-dicom runs take turns with the other programs inside each,
       # as the script does; the runner is the same for both.
+      # pipefail: a run that stops (a server that does not start) fails the
+      # job, where tee hid it and left an empty table.
       - name: Run the command-line jobs
+        shell: bash
         run: |
+          set -o pipefail
           for side in base head; do
             echo "## go-dicom at $side" | tee -a tools.md
             "$RUNNER_TEMP/venv/bin/python" -I head/scripts/check/benchmark.py \
