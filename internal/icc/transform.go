@@ -229,6 +229,26 @@ func (t *Transform) Gray(v uint8) uint8 { return t.grayLUT[v] }
 
 // RGB converts one pixel, its red, green and blue in p[0:3], in place.
 func (t *Transform) RGB(p []byte) {
+	// One test and one call, so that RGB is inlined into a caller's loop
+	// over pixels.
+	if t.identity && t.link == nil {
+		return
+	}
+	t.convert(p)
+}
+
+// convert converts a pixel through the transform. Tone curves and a
+// matrix, the common case, are table lookups done here; a profile of lookup
+// tables, an abstract profile and a device link are evaluated for the pixel.
+func (t *Transform) convert(p []byte) {
+	if t.tables == nil && t.link == nil {
+		r, g, b := t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]]
+		for c := range 3 {
+			// Clipped to the destination's gamut.
+			p[c] = t.dst.encode(t.m[c][0]*r + t.m[c][1]*g + t.m[c][2]*b)
+		}
+		return
+	}
 	if !t.identity {
 		t.rgb(p)
 	}
@@ -240,17 +260,23 @@ func (t *Transform) RGB(p []byte) {
 	}
 }
 
+// rgb converts a pixel from the source into the destination, the device
+// link left out.
 func (t *Transform) rgb(p []byte) {
-	var r, g, b float32
-	if t.tables != nil {
-		xyz := t.tables.ToXYZ([3]float64{float64(p[0]) / 255, float64(p[1]) / 255, float64(p[2]) / 255})
-		if t.abstract != nil {
-			xyz = t.abstract.XYZ(xyz)
-		}
-		r, g, b = float32(xyz[0]), float32(xyz[1]), float32(xyz[2])
-	} else {
-		r, g, b = t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]]
+	if t.tables == nil {
+		t.matrix(p, t.in[0][p[0]], t.in[1][p[1]], t.in[2][p[2]])
+		return
 	}
+	xyz := t.tables.ToXYZ([3]float64{float64(p[0]) / 255, float64(p[1]) / 255, float64(p[2]) / 255})
+	if t.abstract != nil {
+		xyz = t.abstract.XYZ(xyz)
+	}
+	t.matrix(p, float32(xyz[0]), float32(xyz[1]), float32(xyz[2]))
+}
+
+// matrix puts linear r, g and b, or PCS XYZ, through the 3x3 matrix to the
+// destination's linear RGB and its output table, into p.
+func (t *Transform) matrix(p []byte, r, g, b float32) {
 	for c := range 3 {
 		// Clipped to the destination's gamut.
 		p[c] = t.dst.encode(t.m[c][0]*r + t.m[c][1]*g + t.m[c][2]*b)

@@ -397,7 +397,8 @@ type DICOMFile struct {
 
 	// HasPreamble reports whether the file began with the 128-byte preamble and
 	// the DICM prefix. False means a raw data set with no file meta header,
-	// which is parsed as implicit VR little endian.
+	// whose encoding is judged from its first element (ExplicitVR,
+	// IsLittleEndian).
 	HasPreamble bool
 
 	// Preamble is the 128 bytes before DICM, as the file holds them: zeros,

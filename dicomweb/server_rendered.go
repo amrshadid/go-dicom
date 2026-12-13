@@ -101,6 +101,38 @@ type Render struct {
 // in: patient, technique, both, or 0 for none.
 func (t *Render) Annotation() dataset.Annotation { return t.annotate }
 
+// SetAnnotation sets the text the pictures Picture makes burn in, which
+// ParseRender takes from the annotation parameter: to leave out what a
+// client may not see, give what it asked for (Annotation) less that.
+func (t *Render) SetAnnotation(which dataset.Annotation) { t.annotate = which }
+
+// withoutAnnotation takes refused out of the annotation t asks for, with a
+// Warning naming each keyword left out.
+func (t *Render) withoutAnnotation(refused dataset.Annotation) {
+	for _, keyword := range refusedKeywords(t.annotate, refused) {
+		t.warn(annotationRefused(keyword))
+	}
+	t.annotate &^= refused
+}
+
+// refusedKeywords is the annotation keywords asked for in which that
+// refused takes out, in a fixed order.
+func refusedKeywords(which, refused dataset.Annotation) []string {
+	var out []string
+	for _, keyword := range []string{"patient", "technique"} {
+		if which&refused&annotateKeywords[keyword] != 0 {
+			out = append(out, keyword)
+		}
+	}
+	return out
+}
+
+// annotationRefused is the Warning for an annotation keyword the server
+// does not draw.
+func annotationRefused(keyword string) string {
+	return fmt.Sprintf("annotation: %s is not drawn by this server", keyword)
+}
+
 // annotateKeywords is the annotation keywords and what each draws.
 var annotateKeywords = map[string]dataset.Annotation{
 	"patient":   dataset.AnnotatePatient,
@@ -487,6 +519,7 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 		return
 	}
 	want.SetOverlays(!s.noRenderedOverlays)
+	want.withoutAnnotation(s.refusedAnnotation)
 	var numbers []int
 	var refused *requestError
 	if target.frames != "" {
@@ -536,11 +569,9 @@ func (s *Server) rendered(w http.ResponseWriter, r *http.Request, target retriev
 			return
 		}
 	}
-	for _, n := range numbers {
-		if n > source.count() {
-			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
-			return
-		}
+	if refused := framesHeld(numbers, source.count()); refused != nil {
+		s.fail(w, r, refused)
+		return
 	}
 	switch {
 	case thumbnail && len(numbers) > 0:
@@ -656,7 +687,7 @@ func (s *Server) representative(r *http.Request, target retrieveTarget) (io.Read
 			return file, source, nil
 		}
 		_ = file.Close()
-		if err != nil && !errors.Is(err, errNoFrames) {
+		if !errors.Is(err, errNoFrames) {
 			return nil, nil, err
 		}
 	}
@@ -738,9 +769,11 @@ func (want *Render) PictureContext(ctx context.Context, attrs *dataset.Dataset, 
 			}
 			img = crop(img, region)
 		}
-		img = fit(img, port.width, port.height, true)
+		img = fit(squarePixels(img, attrs.PixelAspect(n-1)), port.width, port.height, true)
 	} else if want.thumbnail {
-		img = fit(img, thumbnailSize, thumbnailSize, false)
+		img = fit(squarePixels(img, attrs.PixelAspect(n-1)), thumbnailSize, thumbnailSize, false)
+	} else {
+		img = squarePixels(img, attrs.PixelAspect(n-1))
 	}
 	if want.annotate != 0 {
 		var warnings []string
@@ -1040,6 +1073,28 @@ func crop(img raster.Image, region raster.Rectangle) raster.Image {
 		}
 	}
 	return out
+}
+
+// squarePixels stretches a picture of pixels aspect times as high as they
+// are wide (dataset.Dataset.PixelAspect) so that its pixels are square and
+// the anatomy is not distorted (PS3.3 C.7.6.3.1.7), as dcmtk's dcm2img does
+// by default. The side made longer is stretched, so no detail is lost.
+func squarePixels(img raster.Image, aspect float64) raster.Image {
+	if aspect == 1 || !(aspect > 0) || math.IsInf(aspect, 0) {
+		return img
+	}
+	bounds := img.Bounds()
+	width, height := float64(bounds.Dx()), float64(bounds.Dy())
+	if aspect > 1 {
+		height *= aspect
+	} else {
+		width /= aspect
+	}
+	outW, outH := int(math.Round(width)), int(math.Round(height))
+	if outW == bounds.Dx() && outH == bounds.Dy() {
+		return img
+	}
+	return shapes.Resize(img, outW, outH)
 }
 
 // fit scales a picture to the largest size that fits a box without being

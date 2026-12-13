@@ -79,7 +79,7 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, depth int, w *walk) error
 
 	used := map[privateBlock]bool{}
 	for _, t := range ds.Tags() {
-		if !t.IsPrivate() || t.Element() < 0x1000 {
+		if !oddGroup(t) || t.Element() < 0x1000 {
 			continue
 		}
 		b := privateBlock{t.Group(), t.Element() >> 8}
@@ -125,7 +125,7 @@ func (a *Anonymizer) sweepPrivate(ds *dataset.Dataset, depth int, w *walk) error
 		}
 	}
 	for _, t := range ds.Tags() {
-		if !t.IsPrivate() || t.Element() >= 0x1000 {
+		if !oddGroup(t) || t.Element() >= 0x1000 {
 			continue
 		}
 		if t.Element() >= 0x0010 && used[privateBlock{t.Group(), t.Element()}] {
@@ -248,3 +248,10 @@ func (a *Anonymizer) applyPrivate(ds *dataset.Dataset, t tag.Tag, action Action,
 	}
 	return nil
 }
+
+// oddGroup reports whether t is in an odd group: a private element, or one
+// of the groups PS3.5 7.1.1 reserves (0001, 0003, 0005, 0007, FFFF), which
+// tag.IsPrivate does not count private. De-identification treats both alike,
+// so an element in a reserved group, which no standard attribute is, goes
+// wherever a private one goes.
+func oddGroup(t tag.Tag) bool { return t.Group()&1 == 1 }

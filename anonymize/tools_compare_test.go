@@ -132,7 +132,9 @@ func (d toolDifference) String() string {
 // basicCode is the Basic Profile's code for the attribute, or "" when Table
 // E.1-1 does not list it.
 func basicCode(t tag.Tag) string {
-	if t.IsPrivate() {
+	// An odd group: private, or one PS3.5 7.1.1 reserves, which the
+	// package removes as it removes a private one.
+	if t.Group()&1 == 1 {
 		return "X"
 	}
 	if e, ok := anonymize.LookupProfileEntry(t); ok {
@@ -412,14 +414,15 @@ var (
 // deid 0.4.13) is a list of its own, which removes by keyword pattern and
 // keeps what it does not name. Its rows say where that list and Table
 // E.1-1 part. dicom-anonymizer 2.1.0 applies Table E.1-1 from the 2026c
-// table it carries; this package's is 2026d, and none of its rows differs
+// table it carries; this package's is 2026e, and none of its rows differs
 // for an attribute of the corpus.
 var expectedToolDifferences = []expectedDifference{
 	{
-		tool: "deid", match: func(d toolDifference) bool { return d.tag.IsPrivate() },
+		tool: "deid", match: func(d toolDifference) bool { return d.tag.Group()&1 == 1 },
 		ours: removed, theirs: leftAlone,
 		reason: "deid keeps private attributes: replace_identifiers removes them only when called with " +
-			"remove_private=True, which is not its default. Table E.1-1 removes them (X).",
+			"remove_private=True, which is not its default. Table E.1-1 removes them (X); this package " +
+			"removes the odd groups PS3.5 7.1.1 reserves (0001 to 0007) with them.",
 	},
 	{
 		tool: "deid", match: func(d toolDifference) bool { return codeIn(d.tag, "U") && !inDSequence(d) },

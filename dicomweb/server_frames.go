@@ -138,6 +138,27 @@ func frameList(list string) ([]int, *requestError) {
 	return frames, nil
 }
 
+// framesHeld checks a list of frame numbers against the count an instance
+// has. A frame the image does not have is a resource that does not exist
+// (PS3.18 10.4.3, Table 10.4.3-1). PS3.18 8.2 asks for the frames in
+// ascending order, so each once; a list in another order, or with a frame
+// twice, is still answered, in its order, but one longer than the instance
+// has frames is refused, so that a short URL repeating a frame cannot ask
+// for many times the instance.
+func framesHeld(numbers []int, count int) *requestError {
+	for _, n := range numbers {
+		if n > count {
+			return refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, count)
+		}
+	}
+	if len(numbers) > count {
+		return refuse(http.StatusBadRequest,
+			"%d frames are listed and the instance has %d; list each frame once, in ascending order (PS3.18 8.2)",
+			len(numbers), count)
+	}
+	return nil
+}
+
 // readerAt reads at an offset from a file opened for reading in order, for
 // a backend whose files are not io.ReaderAt. It is not safe for concurrent
 // use, and a request is served on one goroutine.
@@ -386,13 +407,9 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, target retrieveT
 		return
 	}
 	defer source.close()
-	for _, n := range numbers {
-		// A frame the image does not have is a resource that does not
-		// exist (PS3.18 10.4.3, Table 10.4.3-1).
-		if n > source.count() {
-			s.fail(w, r, refuse(http.StatusNotFound, "frame %d does not exist; the instance has %d", n, source.count()))
-			return
-		}
+	if refused := framesHeld(numbers, source.count()); refused != nil {
+		s.fail(w, r, refused)
+		return
 	}
 	s.sendFrames(w, r, source, numbers, false)
 }

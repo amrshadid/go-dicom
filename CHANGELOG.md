@@ -8,6 +8,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`network.IsTransportError`.** Whether an error of `Store`,
+  `StoreStream`, `Move` or `Get` means no status was obtained (the
+  association, the connection or the context failed), as opposed to a
+  `*DIMSEError` carrying the peer's Failure or Cancel status.
+- **`dicomweb.WithRenderedAnnotation` and `Render.SetAnnotation`.** Which
+  text the annotation parameter of rendered pictures, thumbnails and
+  WADO-URI pictures may burn in: patient, technique, both (the default) or
+  none. A keyword held back is named in a `Warning: 299` and the picture is
+  sent without it. With `WithRenderedOverlays(false)` this keeps patient
+  identity out of the pixels a server sends.
+- **`PixelDataInfo.FreeBit` and `Dataset.HasOverlayData`.** Whether a bit
+  of a sample is outside the stored bits that High Bit and Bits Stored
+  place (PS3.5 8.1.2), and so may hold an embedded overlay; and whether an
+  overlay group has an Overlay Data with a value. Reading overlays and
+  clearing them under the Basic Profile share both, so an overlay group with
+  an empty Overlay Data, or an image stored in the high bits, has its
+  embedded bit found and cleared.
+- **`matching.UniqueKey`.** The unique key of a Query/Retrieve level:
+  Patient ID, Study, Series or SOP Instance UID (PS3.4 C.3).
+- **`charset.SplitValues`.** Splits the bytes of a text value at the
+  backslash as its character set writes it: under GBK and GB18030 a
+  backslash byte that is the second byte of a character is not a delimiter
+  (PS3.5 6.1.3). `Dataset.Values` and the validator split through it.
+- **`anonymize.Anonymizer.FileMeta`.** The file meta to write a
+  de-identified data set with: the meta of the file it was read from, named
+  by the data set's new UIDs, with the preamble, the AE titles, Private
+  Information and the other unmodelled group 0002 elements left out
+  (`filewriter.FileMetaInfo.StripOrigin`), as PS3.15 E.1.1 asks. The
+  package documentation's example writes through it.
+- **`Dataset.Item`, `Dataset.Rescale`.** `Item` reads one item of a
+  sequence without building the list of them, so a loop over the frames of
+  an Enhanced image reads each frame's functional groups once
+  (`FirstItem`, `volume.PlaneOf` and the renderer use it). `Rescale` is a
+  frame's Rescale Slope and Intercept as rendering applies them, from its
+  functional groups or the data set.
 - **An access policy for every SCP** (`SCPConfig.Access`, `network.AccessPolicy`).
   Rules grant services (verification, storage, find, move, get, worklist,
   commitment, mpps, ian, the UPS classes, or single SOP classes, all taken
@@ -82,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GO_DICOM_DICT` variable. Also `FindPrivateTagVendors`, `LookupPrivateVR`
   and `RegisteredPrivate`.
 - Every generated table names the edition of the Standard it comes from
-  (2026d) in a `// DICOM edition:` line and a constant: `tag.Edition`,
+  (2026e) in a `// DICOM edition:` line and a constant: `tag.Edition`,
   `uid.Edition`, `anonymize.Edition`, `charset.Edition`, and
   `tag.PrivateDictionarySource` for the private dictionary. A test fails
   when two tables come from different editions, and `scripts/gen/standard.sh
@@ -616,6 +651,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Frames` and `FirstFrame` (the package is deprecated; see below).
 
 ### Changed
+- **The generated tables follow DICOM 2026e.** The dictionary, the UID
+  registry, the IOD tables, PS3.15 E.1-1, E.3.4-1 and E.3.10-1, the
+  character set terms, the waveform IODs, the PS3.16 context groups, the SR
+  relationships and the directory records are regenerated from 2026e, and
+  every `Edition` constant says so. New: Total Number of Frames in
+  Concatenation (0020,9168). Sex Parameters for Clinical Use Category
+  Reference, Wave Dimension Values Sequence and Data Streaming Protocol are
+  VM 1, not 1-n. Numeric Value is Type 2C, with a Numeric Value Qualifier
+  Code Sequence when it is empty, and the RT Assertions Sequence is new in
+  several modules; `validate` evaluates 1428 of 1896 Type 1C and 2C
+  attributes. Table E.1-1's rows are the same as in 2026d, so de-identification
+  does not change; a checksum over `anonymize.ProfileTableEdition` does.
+  2026e splits PS3.6's "SOP Class" into three UID types; all three are
+  `Type` "SOPClass", as before, so `uid.IsSOPClass` is unchanged. 2026e no
+  longer gives the number of characters of a character set; `TermInfo` keeps
+  it from the registration.
+- **DICOM JSON and XML say the source's character set.** A data set read
+  from a file holds its text as UTF-8 and says ISO_IR 192; the JSON and XML
+  writers wrote that, so a file in ISO_IR 100 came out declaring ISO_IR 192.
+  PS3.18 F.2 and PS3.19 A.1 have Specific Character Set say what the source
+  was in: they write the file's declaration, the text still UTF-8, as
+  dcm2xml does. A declaration set since is written as set, and the readers
+  still take the text as UTF-8.
+- **`tag.Tag.IsPrivate` leaves out the groups PS3.5 7.1.1 reserves.**
+  (0001,eeee), (0003,eeee), (0005,eeee), (0007,eeee) and (FFFF,eeee) are odd
+  but not private, so `IsPrivate` and `IsPrivateCreator` are false for them
+  and no Private Creator is looked for there. De-identification, the
+  validator and the data set's private-block helpers still treat every odd
+  group as they did: they test the group's parity.
+- **A STOW-RS request of which no part is an instance is 400.** A request
+  whose parts could none be read as a DICOM instance, or as metadata naming
+  one, was answered 409 with an empty answer; it is now 400, bad syntax
+  (PS3.18 Table 10.5.3-1), with the reason. A part refused for a bound of
+  the server is still counted under 409 or 202 as before.
+- `getscu` and `movescu` at `STUDY`, `SERIES` or `IMAGE` level need
+  `-study`, `-series` or `-instance`, the unique key of the level (PS3.4
+  C.4.2.2.1), and stop before connecting without it; a peer, `qrscp` among
+  them, refuses such a retrieval with A900.
+- **A retrieval from `dcmstore` names what it retrieves.** A C-MOVE or
+  C-GET whose identifier gives no value for the unique key of its level
+  (only `QueryRetrieveLevel=STUDY`, an empty Study Instance UID, or a
+  wildcard) is refused A900 (PS3.4 C.4.2.2.1). It was taken as every
+  instance in the archive, so one request could move all of it. Other keys
+  beside the unique key are still matched.
+- **A DICOMweb frame list may not be longer than the instance's frames.**
+  A WADO-RS frames or rendered request listing more frames than the
+  instance has is refused with 400. Frames out of order or listed twice are
+  still answered as before, but a short URL repeating one frame asked for
+  many times the instance: 40 KB of `1,1,1,...` drew a 658 MB answer, and
+  half a minute of encoding when a transcode was asked for.
+- **`volume.Assemble`'s default spacing tolerance follows the pixels.**
+  With `Options.SpacingTolerance` left at zero it is a fifth of the series'
+  finest pixel spacing, at least 0.01 mm, where it was 0.01 mm: an oblique
+  series whose positions are written to one decimal, as many scanners write
+  them, was refused as a tilt, and to two decimals came out irregular.
+- **DICOMweb rendered pictures have square pixels.** A frame whose pixels
+  are not square, by Pixel Spacing, Imager or Nominal Scanned Pixel Spacing,
+  a frame's Pixel Measures or Pixel Aspect Ratio (PS3.3 C.7.6.3.1.7), was
+  drawn one picture pixel per image pixel, so the anatomy came out
+  stretched. The rendered and thumbnail resources now stretch it along its
+  longer side, after the viewport's region is cut and before the picture is
+  fitted, as dcmtk's dcm2img does; WADO-URI does the same. `RenderFrame` is
+  unchanged; new `Dataset.PixelAspect` gives the ratio.
+- **With no window, `RenderFrame` leaves padding out of the range it
+  stretches.** Pixels whose stored value is the image's Pixel Padding Value,
+  or between it and Pixel Padding Range Limit, are outside the image (PS3.3
+  C.7.5.1.1.2); they counted toward the lowest value, so a CT padded with
+  -2000 had its tissue squeezed into a narrow band of gray. `ValueRange`
+  leaves them out too. They are still drawn, as any other value. New
+  `Dataset.PixelPadding` reads the pair, signed when the pixels are.
+- **The older display methods draw what `RenderFrame` draws.**
+  `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT` read signed samples as
+  unsigned, applied no rescale, ignored MONOCHROME1, fell back to a CT window
+  of 40/400 for any image, and `ApplyPresentationLUT` dropped its Modality
+  LUT result: a CT row windowed 40/400 came out all white, with no error.
+  They now draw each frame with `RenderFrame` and give the levels of a
+  grayscale image as `[][][]uint8` (the three that return `interface{}`
+  hold one); a color image is an error, as `RenderFrame` draws it. With no
+  window or VOI LUT in the image, `ApplyWindowingWithParams` spans the
+  image's values as `RenderFrame` does, not 40/400.
 - **The CLI servers refuse to start open.** storescp, qrscp, wlmscp, upsscp
   and echoscp now stop at start when anyone could associate: plain TCP, an
   address beyond the loopback, and neither `-allow` nor `-access`. Give
@@ -716,6 +832,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2000, HTJ2K and JPEG XL (container boxes; a `.111` frame loses its JPEG
   reconstruction box) and pass deflated frames, where they returned
   `ErrJPEGSegmentsNotSearched`; it remains for video and a JP2 container.
+  A caller that routed by that error routes by transfer syntax.
 - `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
   when it fits in 32 bits, so `NewDataElement(0x00100010, …)` makes an
   element with a tag. Before, such an element had none. `IsWaveformSequence`
@@ -882,7 +999,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value is now cleaned (see Fixed). `ExplainIn` reads the element's creator
   and value and says which applies to it.
 
-- `volume.Assemble` no longer refuses a series whose slices lie on one line
+- **`volume.Assemble` takes a stack with a slice missing or uneven
+  spacing.** It no longer refuses a series whose slices lie on one line
   at unequal distances (a slice missing, spacing that changes); the volume
   holds each slice's exact position (`Frame.Offset`, `Frame.Position`). New:
   `Volume.Regular`, `Volume.Intervals`, and `Grid.SliceAt` for an uneven
@@ -892,13 +1010,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   off the line, mixed geometry and duplicate positions are still refused.
   `volume.Resample` reads between the real slice positions of an uneven
   source or target. A caller that took a successful Assemble to mean equal
-  spacing checks `Volume.Regular`.
+  spacing, or places slices at `Spacing` along `Normal`, checks
+  `Volume.Regular`: `Spacing` is 0 when it is false.
 - `rtstruct export` and `seg export` refuse a NIfTI of an uneven stack
   unless `-resample <mm>` is given, and `seg create` needs `-resample` for an
   uneven series: nothing is resampled unless asked.
 - Status 0107 (Attribute List Error) and 0116 (Attribute Value Out of Range)
   are warnings, not failures, with one rule for Store, StoreStream, Move and
   Get.
+- **`SCU.StoreStream` returns an error for a Failure or Cancel status.** It
+  returned the peer's status and nil; it now returns that status with a
+  `*DIMSEError` carrying it, as `Store` does. A caller that took any error
+  for a lost association, and sent the instance again, would retry an
+  instance the peer refuses (C000H, 0122H) for ever: `network.IsTransportError`
+  tells the two apart, true only when no status was obtained.
 - An SCP accepts the retired storage SOP classes by default.
 - `dcmstore` refuses a C-MOVE or C-GET at a level the information model
   lacks with A900, and checks the model per SOP class.
@@ -948,10 +1073,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when no window is given; thumbnails no longer skip them.
 - A VOI LUT Function of LINEAR_EXACT or SIGMOID takes any Window Width above
   0 (PS3.3 C.11.2.1.3); LINEAR still needs 1 or more.
-- DICOMweb's rendered pictures, thumbnails and WADO-URI pictures draw the
-  instance's overlay planes by default; `WithRenderedOverlays(false)` leaves
-  them out. `annotation` is drawn into the picture, where it was ignored with
-  a Warning; a Warning 299 now says what could not be drawn.
+- **`MaxHeaderBytes` counts what a header holds.** `filereader.ElementCost`
+  is 512 and `ItemCost` 320, where they were 64 and 32: measured, an element
+  takes about 510 bytes and an empty item about 300 once the read and
+  `GetDataset` are done, so the count was a quarter to a tenth of the memory
+  and a 12 MB file of empty items held 450 MB under a bound of 64 MiB. With
+  `SkipBulkData` the memory now stays within about the bound, as the option
+  says; a header refused is one with about an eighth as many elements as
+  before for the same bound. `dcmstore`'s bound of 256 MiB takes about half
+  a million elements.
+- **Privacy: rendered pictures can carry the patient's identity in their
+  pixels.** DICOMweb's rendered pictures, thumbnails and WADO-URI pictures
+  draw `annotation=patient` (Patient's Name, ID, Birth Date and Sex) and
+  `technique` (Study Date among it) into the picture, where the parameter
+  was ignored with a Warning; a Warning 299 now says what could not be
+  drawn. They also draw the instance's overlay planes by default, an overlay
+  embedded in the samples' unused bits included, and an overlay can hold
+  text. A server whose pictures go where identifiers must not gives
+  `WithRenderedAnnotation(dataset.AnnotateTechnique)` or `(0)` and
+  `WithRenderedOverlays(false)`.
 - `RenderFrame` applies an ICC profile of lookup tables, where it refused it
   with `ErrUnsupportedICCProfile`; it renders 64-bit samples, a Presentation
   LUT Shape of LIN OD and the retired color photometrics, which it refused.
@@ -1055,6 +1195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The docs page `/docs/packages/tid1500` is now `/docs/packages/sr-tid1500`.
 
 ### Deprecated
+- `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT`: use `RenderFrame`.
+  They now draw through it (see Changed).
 - Package `cli`: the `go-dicom` command's implementation is in
   `internal/cli`, and `cli`'s names are aliases of it, kept so that programs
   using them still build. Commands added since 1.12 have no alias.
@@ -1077,6 +1220,214 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `network.MaxMaxPDUSize`, which is zero and never bounded anything.
 
 ### Fixed
+- **`valuerep.ValidateValue` checks the range of an IS.** It passed
+  2147483648 and -2147483649, which `CheckValue` refuses as outside a
+  signed 32-bit integer (PS3.5 Table 6.2-1); both judge it with one check.
+- **A DICOM JSON or XML value its VR does not allow is warned of.** The
+  readers took an IS of 1.5 or 2147483648, a DS longer than 16 bytes or a
+  UR with a space without a word. Such a value is still kept as given, as
+  the file reader keeps one, and a warning names the rule it breaks
+  (`valuerep.CheckValue`).
+- **The writer nests no deeper than the reader reads.** A data set with
+  sequences nested past `filereader.MaxSequenceDepth` (64) was written, and
+  go-dicom then refused to read the file. The writer refuses it, as the
+  reader does.
+- **DICOM JSON member names are case-sensitive.** PS3.18 F.2 names an
+  attribute's members `vr`, `Value`, `InlineBinary` and `BulkDataURI`; Go's
+  decoder matched them in any case, so `{"VR":"LO","value":["x"]}` was read
+  as if written right. Such a member is refused, at the top level and in a
+  sequence item.
+- **An untyped DICOM JSON or XML value keeps its bytes.** An element with no
+  VR, or one the model does not define, took the dictionary's VR whatever
+  its value held: binary bytes under a text VR were changed by the round
+  trip. The dictionary's text VR is taken only when the value is text
+  (valid UTF-8 without control characters but TAB, LF, FF, CR and ESC);
+  otherwise the value stays UN, with a warning. An object among the values
+  of a VR other than PN or SQ is refused, and an XML person name's
+  components lose their trailing padding as the JSON ones do.
+- **A UN whose bytes are not items stays UN.** A defined-length UN of an
+  attribute the dictionary calls a sequence is read as one (PS3.5 6.2.2
+  Note 2); when its bytes are not items, the read failed. The element is
+  kept as the UN it was written as, with a warning, and the rest of the
+  file is read.
+- **`charset.EncodePersonName` writes what the file writer writes.** It
+  encoded each component group with one set of its own: Japanese in the
+  alphabetic group under `\ISO 2022 IR 87` came out `??^??` with no error,
+  the Korean (IR 149) and Chinese (IR 58) components lacked the escape
+  PS3.5 Annexes I and K repeat in each, and under `ISO 2022 IR 13\ISO 2022
+  IR 87` a run closed with `ESC ( B` rather than `ESC ( J`. It now encodes
+  the whole value as `EncodeString` does, which gives the standard's
+  examples byte for byte; `DataElement.SetPersonNameValue` with it.
+- **DICOM JSON numbers are range checked.** A number of US, SS, UL or SL
+  outside the VR's range, or with a fraction, was converted without a word:
+  US 70000 stored as 4464, SS 40000 as -25536, UL 5000000000 as 705032704;
+  an FL past its range became infinity. They are refused, as the DICOM XML
+  reader and `Add` refuse them; both readers share one check. A whole
+  number written as a float (`512.0`) is taken, in XML too.
+- **A value too long for its VR's 16-bit length is written as UN.** Writing
+  Explicit VR, a value over 65534 bytes in a VR whose length field has 16
+  bits (an RT Contour Data of 87 KB in DS, legal in implicit VR) was
+  refused; it is written as UN with a 32-bit length, as PS3.5 6.2.2 says
+  and pydicom, DCMTK, dcm4che and fo-dicom do, with a warning. A reader takes
+  the VR back from the dictionary. The file meta group still refuses one.
+- **A deflate bomb costs no memory to refuse.** A deflated data set was
+  inflated into a buffer that grew by doubling until the limit, 1000 times
+  its compressed size up to 256 MiB, so a 280 KB file held about 600 MB
+  before it was refused, in the file reader and in a data set received over
+  a Deflated context alike. Both now inflate it twice, first only counting:
+  past the limit it is refused having held nothing, and within it it is held
+  once at its size. A source that cannot seek grows its buffer no further
+  than the limit.
+- **A File Meta Information Group Length too small ends the header no
+  sooner.** The rest of group 0002, the Transfer Syntax UID with it, was
+  read into the data set, and a big endian data set was lost with no error.
+  The header is every element of group 0002 that follows, with a warning
+  for those past the stated length, as pydicom reads it; a deflated data
+  set, and a source that cannot seek, still end it at the stated length.
+- **A Transfer Syntax UID padded with a space names its syntax.** PS3.5
+  6.2 pads a UID with a NUL; one padded with a space named no syntax, so a
+  big endian data set was read as little endian and lost with no error. The
+  meta group's UIDs are read without trailing spaces, as pydicom and dcmdump
+  read them.
+- **A request that names no SOP class is refused.** A C-FIND, C-ECHO or
+  any other request without its Affected (or Requested) SOP Class UID,
+  which PS3.7 makes mandatory, was served as if it named its context's
+  class; it is now answered 0122H and the handler is not asked.
+- **Presentation-context IDs are checked.** A context proposed under an
+  even ID is refused no-reason (PS3.8 9.3.2.2), and a request proposing two
+  contexts under one ID is aborted, invalid-PDU-parameter. Both were
+  accepted, and the second of two contexts with one ID took the first's
+  place.
+- **Connections that send nothing no longer fill an SCP.** A connection
+  took one of `MaxAssociations` slots when it was accepted, so as many idle
+  sockets, renewed every ARTIM, kept every caller out with
+  local-limit-exceeded. A connection now counts once its A-ASSOCIATE-RQ has
+  arrived; until then it waits with at most 256 others, 64 from one address,
+  and past that is closed unanswered.
+- **A DICOMweb search says how many results remain.** A search cut by its
+  `limit` left the rest unmentioned; one cut by the server's maximum sent a
+  Warning in other words. Both now send `Warning: 299 ... "There are N
+  additional results that can be requested"`, as PS3.18 8.3.4.4 (2026e)
+  words it.
+- **A command where a data set was announced aborts the association at
+  once.** An SCP that read a command in place of the data set its request
+  announced dropped both and waited for the DIMSE timeout (60 s) to end the
+  association. It now aborts with unexpected-PDU-parameter (PS3.8 9.3.5),
+  for C-STORE, C-FIND, C-MOVE, C-GET and the N-services alike.
+- **A Move Destination with leading spaces is the AE it names.** `" WS01"`
+  was answered A801, Move Destination Unknown, while `"WS01"` was moved;
+  leading and trailing spaces of an AE are not significant (PS3.5 Table
+  6.2-1). The Move Originator AE title is read the same way.
+- **An SCP keeps the role it agreed.** A requestor that proposed a storage
+  class as SCP alone, and was agreed so, could still store on its context
+  when no access policy was set. Such a C-STORE is now answered 0124H
+  (PS3.7 D.3.3.4).
+- **An SCP performing one operation at a time agrees a window of 1.** It
+  echoed the asynchronous operations window a requestor offered (5/5, or
+  0/0 for unlimited), which told the requestor it could have several
+  operations outstanding while they waited unread, a C-CANCEL behind the
+  operation it named (PS3.7 D.3.3.3).
+- **An SCP rejects an association request in another protocol.** An
+  A-ASSOCIATE-RQ whose Protocol-version lacks bit 0 is rejected
+  protocol-version-not-supported (PS3.8 9.3.2), and one naming an
+  application context other than DICOM's, or none,
+  application-context-name-not-supported (Table 9-21). Both were accepted.
+  A name padded with trailing NULs or spaces is still taken as DICOM's.
+- **`VRInfo.SupportsVM` is true for AE, AS, AT, LO, SH and UC.** They hold
+  several values (Retrieve AE Title, Other Patient IDs, Frame Increment
+  Pointer), as PS3.5 6.4 allows every VR but LT, ST, UT, UR, SQ and the
+  one-valued binary VRs; the table said they could not.
+- **A dummy for a value left in the file is not empty.** `go-dicom
+  anonymize` leaves a binary value over 1 MiB in the input file, and the
+  dummy (D) read it as no value and wrote it empty, so a large encapsulated
+  PDF's Encapsulated Document (0042,0011), Type 1, came out with zero
+  length. Such a value now gets its dummy, as PS3.15 Table E.1-1a asks ("a
+  non-zero length value"). Nothing of it leaked before.
+- **The Basic Profile says the dates were removed.** With no date option,
+  an input's Longitudinal Temporal Information Modified (0028,0303) was
+  kept, so UNMODIFIED stayed while the dates were gone. It is now REMOVED
+  when present (PS3.3 C.7.6.1).
+- **`ScrubKnownIdentifiers` finds a possessive and a name written without
+  spaces.** "Smith's" was read as the word SMITHS and kept; a Chinese,
+  Japanese or Korean name runs into the text around it (山田太郎, 홍길동) and
+  was kept whole, and a one-character family name (홍, 王) was never
+  collected, so `-clean-text scrub` left 홍길동 in a Study Description while
+  emptying Patient's Name. A word ending in 's now matches its name, and a
+  name in Han, Kana or Hangul is matched as its run of characters.
+- **A GBK or GB18030 character ending in 0x5C is not split.** `Dataset.Values`
+  and the validator split raw bytes at every backslash, so under GBK a name
+  holding 誠 (D5 5C) was counted as two values, reported as a Value
+  Multiplicity error, and `Values` returned half a character. Only a
+  backslash that is a character of its own is a delimiter (PS3.5 6.1.3).
+- **A Latin character under a declaration that starts with the default
+  repertoire gets its escape.** With (0008,0005) `\ISO 2022 IR 100` or
+  `ISO 2022 IR 6\ISO 2022 IR 100`, the default repertoire was taken as
+  ISO-8859-1, so "Müller" was written as a bare 0xFC with no `ESC - A`, in
+  a G1 no set had been designated into, which DCMTK refuses to read. The
+  file writer wrote such values, and `anonymize` turned a valid input with
+  the escape into an output without it. The default repertoire as the first
+  of several values is now ASCII alone, and `ConvertEncodings` names it
+  `US-ASCII` there (it is still `ISO-8859-1` alone, and either is read as
+  ISO-8859-1, so files that wrote the bare byte still read).
+- **`Anonymizer.AnonymizeFileMeta` clears the AE titles.** It changed only
+  the Media Storage SOP Instance UID, so a file written the way the package
+  documentation showed kept the Source, Sending and Receiving AE titles,
+  Private Information and the preamble of the original, which PS3.15 E.1.1
+  says shall be replaced. It now clears the AE titles; `Anonymizer.FileMeta`
+  gives a meta with all of it left out, and the documentation uses it. The
+  `anonymize` command was not affected.
+- **De-identification protects the references Table E.1-1 does not list,
+  and removes group 0004.** PS3.15 E.1.1 asks, over and above the table,
+  that "all references to other SOP Instances" be protected and that every
+  element of group 0004 be removed from anything but a DICOMDIR. An
+  attribute the table does not list was kept, so Multi-frame Source SOP
+  Instance UID (0008,1167), SOP Instance UID of Concatenation Source
+  (0020,0242), the Volume, Table, Target and Equipment Frame of Reference
+  UIDs and others kept the original UIDs, and Referenced File ID
+  (0004,1500) kept a file path. Such a UID is now remapped (U) unless Retain
+  UIDs is selected or the value is one the standard registers; a UID that
+  names a definition (a class, transfer syntax, coding scheme, template) is
+  kept; group 0004 is removed from anything but a DICOMDIR.
+- **A Photometric Interpretation with a leading space is recognized.** The
+  pixel description trimmed only the end of CS and IS values, so an image
+  whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
+  black, though a leading space is not significant (PS3.5 6.2). Both ends
+  are trimmed now.
+- **`convert --format nifti` places the image where it is.** It wrote
+  DICOM's LPS position into NIfTI's RAS affine with no rotation, so every
+  image came out mirrored left to right and front to back, and a non-axial
+  one turned; it read only top-level attributes, so an Enhanced image had
+  spacing 1, position 0 and no rescale, and an RT Dose was stacked 1 mm
+  apart with Dose Grid Scaling dropped. It now places the voxels as
+  `volume.Assemble` does (every voxel of CT_small and of an oblique Enhanced
+  CT where dcm2niix puts it, an RT Dose where PS3.3 C.8.8.3.2 does), with the
+  rescale, per frame if need be, and refuses what one affine cannot place.
+  The qform of a sheared grid (a gantry-tilted CT) from `seg` and
+  `rtstruct export` is left out, as it was not a rotation and disagreed with
+  the sform.
+- **`volume.Assemble` places the frames of an RT Dose.** A multi-frame
+  image with no functional groups gives one Image Position (Patient) for
+  all its frames, and was assembled without error as one slice. Its frames
+  are now placed by Grid Frame Offset Vector (PS3.3 C.8.8.3.2), and such an
+  image without one is refused with KindMissingGeometry.
+- **A JPEG-LS frame with a mapping table decodes to the table's values.**
+  The decoder skipped LSE segments of types 2 and 3 (T.87 C.2.4.1.2) and the
+  scan's table selector, so such a frame decoded to its indices. Tables of one-
+  and two-byte entries are now applied; wider entries, and a scan with a point
+  transform, which was decoded unscaled, are refused with an error that names
+  them.
+- **JPEG Lossless with a point transform decodes to the right values.** A
+  frame of `.57` coded with a point transform Pt above 0 decoded with every
+  sample 2^Pt times too small, and no error: the decoder used Pt for the
+  first prediction and never shifted the samples back (T.81 H.1.1). A frame
+  dcmcjpeg codes with `+pt 2` now decodes as dcmdjpeg decodes it.
+- **The release binaries are built with Go 1.26.12.** govulncheck under Go
+  1.26.11 reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
+  `net/http`, reachable from the `dicomweb` client and the WebSocket dial,
+  all fixed in Go 1.26.12. The toolchain in `go.mod`, the scan and the
+  release build now name it. `go.mod` still says `go 1.25.0`: a program
+  using the module builds it with its own Go and should take that Go's
+  latest patch release.
 - Encapsulating Pixel Data no longer writes into the caller's memory:
   `compress.FragmentFrame`, `compress.EncapsulateFrames` and
   `compress.EncapsulateExtended` padded an odd-length frame by appending to
@@ -1086,7 +1437,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encoders use it rather than a second copy of their own.
 - The PS3.15 Table E.1-1 view (`anonymize`) names 24 attributes without the
   zero width spaces the standard's text carries ("GPS Latitude Ref", not
-  "GPS Latitude\u200b Ref"). No tag, action or column changed.
+  "GPS Latitude\u200b Ref"). No tag, action or column changed, and the
+  edition is still 2026d; a checksum taken over the names changes.
 - `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
   WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
   Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the

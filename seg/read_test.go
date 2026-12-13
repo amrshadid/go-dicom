@@ -249,3 +249,31 @@ func slicePositionList(k int) []float64 {
 	p := slicePosition(k)
 	return p[:]
 }
+
+// A Number of Frames with nothing behind it, no pixel data and no
+// per-frame items, is read as one frame, and one on a large 1-bit image of
+// 1 by 1 frames is held to maxFramesWithoutItems: before 1.13 the first
+// allocated past 3.8 GB and the second 8.7 GB.
+func TestNumberOfFramesWithNothingBehindItAllocatesNothing(t *testing.T) {
+	ds := rawSegmentation(t, seg.SegmentationStorage, "BINARY", 1, 2, 2, []int{1, 1}, []byte{0xFF})
+	ds.Remove(tag.New(0x5200, 0x9230))
+	ds.Remove(tag.New(0x7FE0, 0x0010))
+	set(t, ds, tag.New(0x0028, 0x0008), dataelem.IS, "2147483647")
+	s, err := seg.Read(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Frames) != 1 {
+		t.Errorf("no pixel data: %d frames, want 1", len(s.Frames))
+	}
+
+	ds = rawSegmentation(t, seg.SegmentationStorage, "BINARY", 1, 1, 1, []int{1}, make([]byte, 1<<20))
+	ds.Remove(tag.New(0x5200, 0x9230))
+	set(t, ds, tag.New(0x0028, 0x0008), dataelem.IS, "8388608")
+	if s, err = seg.Read(ds); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Frames) > 1<<16 || len(s.Findings) == 0 {
+		t.Errorf("8 million 1-bit frames of one pixel: %d frames read, findings %v", len(s.Frames), s.Findings)
+	}
+}

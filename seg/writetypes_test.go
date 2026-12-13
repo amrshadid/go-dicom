@@ -494,3 +494,46 @@ func TestEnhancedSourceIsReferencedByFrame(t *testing.T) {
 		t.Error("a frame the image does not have was accepted")
 	}
 }
+
+// TestLabelMapDescribesEveryValueItHolds: a label map's pixels outside every
+// segment hold 0, so segment 0 is described in the Segment Sequence as the
+// background (PS3.3 C.8.20.2.3.3: every value held is described), and Pixel
+// Padding Value 0 names it (C.8.20.2.4).
+func TestLabelMapDescribesEveryValueItHolds(t *testing.T) {
+	sources := mrSeries(t)
+	ds, err := seg.New(sources, labelPlanes(sources), labelOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := readBack(t, ds)
+	s, err := seg.Read(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := back.Uint(tag.New(0x0028, 0x0120)); !ok || v != 0 {
+		t.Errorf("Pixel Padding Value %d %v, want 0", v, ok)
+	}
+	bg, ok := s.Segment(0)
+	if !ok {
+		t.Fatalf("segment 0, the background, is not described: %+v", s.Segments)
+	}
+	background := codes.Code{Value: "125040", SchemeDesignator: "DCM", Meaning: "Background"}
+	if bg.Label != "Background" || bg.Category != background || bg.PropertyType != background {
+		t.Errorf("segment 0 is %+v", bg)
+	}
+	p, err := s.Pixels(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range s.Frames {
+		labels, err := p.Labels(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range labels {
+			if _, ok := s.Segment(int(v)); !ok {
+				t.Fatalf("frame %d holds %d, which no segment describes", i, v)
+			}
+		}
+	}
+}

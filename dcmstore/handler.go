@@ -3,9 +3,11 @@ package dcmstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/matching"
@@ -383,18 +385,28 @@ func (h *Handler) StreamCMove(ctx context.Context, req *network.CMoveRequest,
 //
 // A level the model of the class does not have, such as PATIENT in Study
 // Root, is refused with a *matching.HierarchyError, which is A900, as a
-// C-FIND is. Nothing else of the hierarchy is enforced: a retrieval by the
-// unique key of its level alone is relational retrieval (RetrieveNegotiation),
-// and one with other keys is matched as it always was. A class whose model
-// ModelOf does not know is not checked.
+// C-FIND is, and so is an identifier that gives no value for the unique key
+// of its level (PS3.4 C.4.2.2.1, C.4.3.2.1): it named nothing, and was
+// taken as every instance the archive holds, which one request could then
+// move anywhere the caller may send. Nothing else of the hierarchy is
+// enforced: a retrieval by the unique key of its level alone is relational
+// retrieval (RetrieveNegotiation), and one with other keys besides is
+// matched as it always was. A class whose model ModelOf does not know is
+// not checked.
 //
 // In a view, what is matched is the view's instances.
 func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset.Dataset,
 	view *storeView) ([]*Instance, error) {
-	if model, ok := matching.ModelOf(sopClass); ok && query != nil {
+	if model, ok := matching.ModelOf(sopClass); ok {
+		if query == nil {
+			return nil, &matching.HierarchyError{Message: "a retrieval has an identifier (PS3.4 C.4.2.2.1)"}
+		}
 		// Read as a relational query: that checks the level and nothing else.
 		if _, err := matching.Plan(query, matching.QueryModel{Model: model, Relational: true},
 			matching.OperationFind); err != nil {
+			return nil, err
+		}
+		if err := namesItsLevel(query); err != nil {
 			return nil, err
 		}
 	}
@@ -406,6 +418,27 @@ func (h *Handler) retrieval(ctx context.Context, sopClass string, query *dataset
 	}
 	matched, _, err := h.store.match(ctx, query, matching.Options{}, view.instances)
 	return matched, err
+}
+
+// namesItsLevel checks that a retrieval's identifier gives the unique key
+// of its level a value: one or more UIDs (a Patient ID), with no wildcard,
+// which a unique key of a retrieval does not take (PS3.4 C.2.2.1.1).
+func namesItsLevel(query *dataset.Dataset) error {
+	level, err := matching.QueryLevel(query)
+	if err != nil {
+		return err
+	}
+	key := matching.UniqueKey(level)
+	value := ""
+	if elem, ok := query.Get(key); ok {
+		value, _ = elem.Text()
+	}
+	if value = strings.Trim(value, " \x00\\"); value == "" || strings.ContainsAny(value, "*?") {
+		return &matching.HierarchyError{Tag: key, Message: fmt.Sprintf(
+			"a retrieval at the %s level names no %s, the unique key of its level, and would retrieve every instance (PS3.4 C.4.2.2.1)",
+			level, key)}
+	}
+	return nil
 }
 
 // loadMatching reads every instance a retrieval names.

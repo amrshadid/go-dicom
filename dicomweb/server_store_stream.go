@@ -187,7 +187,9 @@ func (s *Server) storeStreamed(r *http.Request, target storeTarget, backend Stre
 	}
 	outcome := stored{class: info.class, instance: info.instance, study: info.study, series: info.series}
 	if err != nil || !validUID(outcome.class) || !validUID(outcome.instance) {
-		return stored{}, false, drain()
+		// A header longer than the bound is not read, which is no fault of
+		// the part's.
+		return stored{overBound: errors.Is(err, errHeaderBound)}, false, drain()
 	}
 	if target.refuses(outcome) {
 		outcome.reason = reasonDoesNotMatch

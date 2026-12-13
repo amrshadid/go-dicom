@@ -62,7 +62,15 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 	switch {
 	case !ok:
 		return false, true
-	case sopClass != "" && !classFitsContext(sopClass, pc.AbstractSyntax):
+	case sopClass == "":
+		// The Affected (or Requested) SOP Class UID is mandatory in every
+		// request (PS3.7 Tables 9.3-1 to 10.3-12): one without it names no
+		// class this SCP supports, and was served as if it named the
+		// context's.
+		s.log().Warn("refusing a request (command 0x%04X) on presentation context %d that names no SOP class",
+			commandField, ctxID)
+		sopClass = pc.AbstractSyntax
+	case !classFitsContext(sopClass, pc.AbstractSyntax):
 		s.log().Warn("refusing a request (command 0x%04X) for %s sent on presentation context %d, "+
 			"which was accepted for %s", commandField, sopClass, ctxID, pc.AbstractSyntax)
 	case commandField != CommandCStoreRQ && assoc.storageOnlyContext(ctxID):
@@ -87,6 +95,16 @@ func (s *SCP) refuseOffContext(ctx context.Context, assoc *Association, ctxID by
 		assoc.transport.emitAccess(&AccessDecision{Stage: AccessStageRequest, AbstractSyntax: pc.AbstractSyntax,
 			Command: commandField, Status: status, Reason: "the policy does not grant it this request"},
 			assoc.verifiedIdentity())
+	case commandField == CommandCStoreRQ && assoc.agreedNotSCU(pc.AbstractSyntax):
+		// Role selection agreed this class with the requestor as SCP alone,
+		// so it may be sent instances and may not store them (PS3.7
+		// D.3.3.4). The access policy refuses it above when there is one.
+		s.log().Warn("refusing a C-STORE from %q on presentation context %d (%s): "+
+			"its role was agreed as SCP alone", assoc.CallingAE(), ctxID, pc.AbstractSyntax)
+		status = StatusRefusedNotAuthorized
+		if sopClass == "" {
+			sopClass = pc.AbstractSyntax
+		}
 	default:
 		return false, true
 	}
@@ -120,6 +138,14 @@ func (a *Association) permitted(abstractSyntax string, commandField uint16, cmdD
 	}
 	actionType, _ := getUSValue(cmdDS, tagActionTypeID)
 	return grant.permits(abstractSyntax, commandField, actionType, storageOnly)
+}
+
+// agreedNotSCU reports whether role selection agreed abstractSyntax with
+// the requestor without its SCU role.
+func (a *Association) agreedNotSCU(abstractSyntax string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.notSCU[abstractSyntax]
 }
 
 // mayMoveTo reports whether the access policy, when there is one, lets the

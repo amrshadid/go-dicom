@@ -238,6 +238,13 @@ func TestKeyedUIDsOnEveryUIDRow(t *testing.T) {
 		if e.Pattern != "" || a.Explain(e.Tag).Action != anonymize.ActionUID || e.Tag.GetVR() != "UI" {
 			continue
 		}
+		if e.Tag.Group() == 0x0004 {
+			// Removed from anything but a DICOMDIR (E.1.1).
+			if _, kept := ds.Get(e.Tag); kept {
+				t.Errorf("%s %s: kept outside a DICOMDIR", e.Tag, e.Name)
+			}
+			continue
+		}
 		original := before.TextOrEmpty(e.Tag)
 		want, _ := m.MapUID(original)
 		if got := ds.TextOrEmpty(e.Tag); got != want || !keyedUIDPattern.MatchString(got) {

@@ -222,7 +222,7 @@ and the source of the private dictionary:
 ```console
 $ go-dicom version -v
 go-dicom version 1.12.1
-DICOM Standard edition: 2026d (PS3.3, PS3.4, PS3.6, PS3.15)
+DICOM Standard edition: 2026e (PS3.3, PS3.4, PS3.6, PS3.15)
 Private dictionary: pydicom v3.0.2 (GDCM)
 ```
 

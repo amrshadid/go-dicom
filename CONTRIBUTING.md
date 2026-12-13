@@ -182,7 +182,7 @@ commit it built.
 4. **Watch the release workflow.** On the push to `main` it sees a version
    with no tag and a changelog section for it, and publishes. A push to `main`
    that is not a new version with its notes builds nothing;
-   `scripts/lib/sh/release-tag.sh` is the rule, and `release_tag_test.go` tests it.
+   `scripts/lib/sh/release-tag.sh` is the rule, and `internal/repocheck/release_tag_test.go` tests it.
 
 A tag can still be pushed by hand, and is released as before. That is how a
 release candidate is cut, since it never reaches `main`:

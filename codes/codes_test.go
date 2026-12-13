@@ -92,7 +92,7 @@ func TestEveryGroupIsFound(t *testing.T) {
 			t.Fatalf("CID %d is listed and not found", n)
 		}
 	}
-	if codes.Edition() != "2026d" {
+	if codes.Edition() != "2026e" {
 		t.Errorf("Edition() = %s", codes.Edition())
 	}
 }

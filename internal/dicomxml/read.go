@@ -140,7 +140,10 @@ func PersonNameText(pn DocPersonName) string {
 		components := make([]string, len(given))
 		for j, c := range given {
 			if c != nil {
-				components[j] = *c
+				// A component's trailing spaces are padding, which the
+				// writer leaves out (dicomxml.go); kept here, "Do " read
+				// back as "Do".
+				components[j] = strings.TrimRight(*c, " ")
 			}
 		}
 		groups[i] = strings.Join(components, "^")

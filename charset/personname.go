@@ -193,60 +193,13 @@ func EncodePersonNameWithContext(ctx context.Context, pn *PersonName, encodings 
 	if len(encodings) == 0 {
 		encodings = []string{DefaultEncoding}
 	}
-
-	var parts [][]byte
-
-	// Encode alphabetic group (first encoding)
-	if pn.Alphabetic != "" {
-		encoded, err := EncodeStringWithContext(ctx, pn.Alphabetic, []string{encodings[0]})
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, encoded)
-	}
-
-	// Encode ideographic group (second encoding, or first if not available)
-	if pn.Ideographic != "" {
-		// Ensure we have a separator from previous group
-		if len(parts) == 0 {
-			parts = append(parts, []byte{})
-		}
-
-		encoding := encodings[0]
-		if len(encodings) > 1 {
-			encoding = encodings[1]
-		}
-
-		encoded, err := EncodeStringWithContext(ctx, pn.Ideographic, []string{encoding})
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, encoded)
-	}
-
-	// Encode phonetic group (third encoding, or first if not available)
-	if pn.Phonetic != "" {
-		// Ensure we have separators from previous groups
-		for len(parts) < 2 {
-			parts = append(parts, []byte{})
-		}
-
-		encoding := encodings[0]
-		if len(encodings) > 2 {
-			encoding = encodings[2]
-		} else if len(encodings) > 1 {
-			encoding = encodings[1]
-		}
-
-		encoded, err := EncodeStringWithContext(ctx, pn.Phonetic, []string{encoding})
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, encoded)
-	}
-
-	// Join with group separator
-	return bytes.Join(parts, []byte{PersonNameGroupSeparator}), nil
+	// The value is encoded whole, as EncodeString encodes it, which returns
+	// to the initial sets at each "^" and "=" and invokes a set again in each
+	// component that needs it (PS3.5 6.1.2.5.3, Annexes H, I and K). Each
+	// group was encoded on its own with one set: Japanese in the alphabetic
+	// group under "\ISO 2022 IR 87" came out "??^??", and the Korean and
+	// Chinese examples lacked their per-component escapes.
+	return EncodeStringWithContext(ctx, pn.String(), encodings)
 }
 
 // FromComponents creates a PersonName from individual name components.

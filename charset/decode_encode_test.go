@@ -437,8 +437,10 @@ func TestEmptyFirstCharacterSetIsTheDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(encodings) != 2 || encodings[0] != charset.DefaultEncoding || encodings[1] != "EUC-KR" {
-		t.Fatalf("ConvertEncodings gave %q, want [%s EUC-KR]", encodings, charset.DefaultEncoding)
+	// The default repertoire as G0 of a declaration with code extensions is
+	// ASCII alone, named apart from the ISO-8859-1 it is alone.
+	if len(encodings) != 2 || encodings[0] != "US-ASCII" || encodings[1] != "EUC-KR" {
+		t.Fatalf("ConvertEncodings gave %q, want [US-ASCII EUC-KR]", encodings)
 	}
 
 	name := "Hong^Gildong=洪^吉洞=홍^길동"

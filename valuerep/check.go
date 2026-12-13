@@ -92,8 +92,8 @@ func checkOne(vr, v string) string {
 	}
 	switch vr {
 	case "IS":
-		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil || n < -1<<31 || n > 1<<31-1 {
-			return fmt.Sprintf("%q is out of the range of an IS, -2^31 to 2^31-1 (PS3.5 Table 6.2-1)", v)
+		if msg := isRange(v); msg != "" {
+			return msg
 		}
 	case "PN":
 		groups := strings.Split(v, "=")
@@ -169,4 +169,14 @@ func rootIsAnArc(uid string) bool {
 		return true
 	}
 	return false
+}
+
+// isRange reports an IS value outside a signed 32-bit integer, the range
+// PS3.5 Table 6.2-1 gives it, or "". CheckValue and ValidateValue both judge
+// it here.
+func isRange(v string) string {
+	if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil || n < -1<<31 || n > 1<<31-1 {
+		return fmt.Sprintf("%q is out of the range of an IS, -2^31 to 2^31-1 (PS3.5 Table 6.2-1)", v)
+	}
+	return ""
 }

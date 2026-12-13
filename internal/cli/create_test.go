@@ -335,6 +335,10 @@ func sameAsJSON(t *testing.T, label string, got, want *dataset.Dataset) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The source's JSON declares the character set its file had (PS3.18
+	// F.2); the created file holds the text as UTF-8 and says ISO_IR 192.
+	delete(g, "00080005")
+	delete(w, "00080005")
 	gotJSON, _ := json.Marshal(g)
 	wantJSON, _ := json.Marshal(w)
 	if !bytes.Equal(gotJSON, wantJSON) {

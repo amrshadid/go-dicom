@@ -3,7 +3,6 @@ package filewriter
 import (
 	"fmt"
 
-	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -56,7 +55,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 	for _, elem := range ds.ElementsInTagOrder() {
 		t, ok := elem.Tag()
 		if !ok {
-			config.GetLogger().Warn("filewriter: dropping an element with an unreadable tag",
+			text.logger().Warn("filewriter: dropping an element with an unreadable tag",
 				"type", elem.GetTag())
 			continue
 		}
@@ -113,7 +112,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 			// empty. Silently writing nothing is what a discarded type assertion
 			// used to do here, and it produced files where every element was
 			// present, correctly typed, and empty.
-			config.GetLogger().Warn("filewriter: dropping an element whose value cannot be written",
+			text.logger().Warn("filewriter: dropping an element whose value cannot be written",
 				"tag", t.String(), "vr", vr, "type", fmt.Sprintf("%T", elem.GetValue()), "err", err)
 			continue
 		}
@@ -127,7 +126,7 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text
 		// A value held by reference, never fetched, has nothing a file can
 		// carry: it is written empty, as it always was, and said so.
 		if len(value) == 0 && elem.BulkDataURI != "" {
-			config.GetLogger().Warn("filewriter: writing an element held by BulkDataURI with no value; fetch it first to keep it",
+			text.logger().Warn("filewriter: writing an element held by BulkDataURI with no value; fetch it first to keep it",
 				"tag", t.String(), "vr", vr, "uri", elem.BulkDataURI)
 		}
 

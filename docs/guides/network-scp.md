@@ -339,7 +339,8 @@ cfg := network.SCPConfig{
 ## Several operations per association
 
 An association carries any number of operations. By default the SCP performs
-them one at a time, in the order received. With
+them one at a time, in the order received, and agrees an asynchronous
+operations window of 1 whatever the requestor offers. With
 `SCPConfig.MaxOperationsPerformed` above one, and a requestor that negotiated
 an asynchronous operations window, C-ECHO, C-FIND, C-MOVE and most
 N-services run concurrently and C-STOREs beside them; C-GET and storage

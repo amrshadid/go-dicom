@@ -535,7 +535,11 @@ type PresentationState struct {
 	VOIs            []VOI
 	PresentationLUT *PresentationLUT
 	Shutter         *Shutter
-	DisplayedAreas  []DisplayedArea
+	// DisplayedAreas are the areas shown; ToDataset writes, when there are
+	// none, each image whole, one area for each size and pixel shape among
+	// the images. An area with no PixelSpacing or AspectRatio is written with
+	// the aspect of the pixels of the first image it applies to.
+	DisplayedAreas []DisplayedArea
 	// Rotation is Image Rotation: 0, 90, 180 or 270 degrees clockwise; Flip is
 	// Image Horizontal Flip. The rotation is made first, then the flip.
 	Rotation int

@@ -130,6 +130,7 @@ func webStoreIn(t *testing.T, dir string) *dcmstore.Store {
 func webGet(t *testing.T, handler http.Handler, target, authorization string) (int, string, http.Header) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request.Host = "127.0.0.1:8080" // as a client on this machine addresses it
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
 	}
@@ -172,6 +173,45 @@ func TestWebTokenGuardsEveryRequest(t *testing.T) {
 				t.Errorf("the search did not return the study: %s", body)
 			}
 		})
+	}
+}
+
+// TestWebWithoutATokenAnswersThisMachineOnly: with no token the service
+// answers only a request addressed to localhost or a loopback address. It
+// answered any Host, so a web page whose name was pointed at 127.0.0.1 (DNS
+// rebinding) could read and store through it (R4 review). With a token the
+// Host is not looked at.
+func TestWebWithoutATokenAnswersThisMachineOnly(t *testing.T) {
+	open := webHandler(webStore(t), "", nil)
+	guarded := webHandler(webStore(t), "s3cret", nil)
+	for host, want := range map[string]int{
+		"127.0.0.1:8080":         http.StatusOK,
+		"127.0.0.2":              http.StatusOK,
+		"localhost:8080":         http.StatusOK,
+		"LOCALHOST":              http.StatusOK,
+		"[::1]:8080":             http.StatusOK,
+		"attacker.example:8080":  http.StatusForbidden,
+		"attacker.example":       http.StatusForbidden,
+		"localhost.attacker.com": http.StatusForbidden,
+		"192.168.1.5:8080":       http.StatusForbidden,
+		"":                       http.StatusForbidden,
+	} {
+		request := httptest.NewRequest(http.MethodGet, webPrefix+"/studies", nil)
+		request.Host = host
+		recorded := httptest.NewRecorder()
+		open.ServeHTTP(recorded, request)
+		if recorded.Code != want {
+			t.Errorf("Host %q: status %d, want %d", host, recorded.Code, want)
+		}
+		if want == http.StatusForbidden && strings.Contains(recorded.Body.String(), "SECRET") {
+			t.Errorf("Host %q was shown a patient's name", host)
+		}
+		request.Header.Set("Authorization", "Bearer s3cret")
+		recorded = httptest.NewRecorder()
+		guarded.ServeHTTP(recorded, request)
+		if recorded.Code != http.StatusOK {
+			t.Errorf("Host %q with the token: status %d", host, recorded.Code)
+		}
 	}
 }
 

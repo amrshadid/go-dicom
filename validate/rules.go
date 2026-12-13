@@ -322,7 +322,7 @@ type ItemCount struct {
 	Min, Max int
 }
 
-// Edition is the edition of PS3.3 the rules are generated from, "2026d".
+// Edition is the edition of PS3.3 the rules are generated from, "2026e".
 func Edition() string { return standardEdition }
 
 // IODForSOPClass returns the IOD an instance of a SOP class is, by PS3.4

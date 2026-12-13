@@ -81,7 +81,9 @@ func (ds *Dataset) ToDICOMXMLWithOptions(opts DICOMXMLOptions) ([]byte, error) {
 // Set (0008,0005) the data set, or an item, declares, and the declaration is
 // written as it is: PS3.19 has it say what the source was in, not what the
 // XML is in. A data set read from a file already holds its text in UTF-8 and
-// declares ISO_IR 192, so nothing is converted twice.
+// declares ISO_IR 192, so nothing is converted twice; the declaration
+// written is the one the file had (SourceEncoding.CharacterSet), unless it
+// was set since.
 func (ds *Dataset) WriteDICOMXML(w io.Writer, opts DICOMXMLOptions) error {
 	var bulk func(dicomjson.BulkValue) dicomxml.BulkDecision
 	if opts.BulkDataThreshold > 0 && (opts.BulkDataURIFunc != nil || opts.BulkDataUUIDFunc != nil) {
@@ -293,7 +295,9 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *dicomxml.DocAttribute, opts DIC
 		if err != nil {
 			return fmt.Errorf("dataset: %s: %w", key, err)
 		}
-		return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
+		raw := padText([]byte(strings.Join(values, `\`)), vrName)
+		warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
 
 	texts := make([]dicomxml.Numbered, 0, len(a.Values))
@@ -321,7 +325,9 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *dicomxml.DocAttribute, opts DIC
 		}
 		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
-	return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
+	raw := padText([]byte(strings.Join(values, `\`)), vrName)
+	warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+	return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 }
 
 // padText pads a value to the even length PS3.5 7.1.1 requires: a UI with a
@@ -334,6 +340,43 @@ func padText(raw []byte, vrName dataelem.VR) []byte {
 		return append(raw, 0)
 	}
 	return append(raw, ' ')
+}
+
+// appendBinaryInteger appends the integer text gives in the width of vr,
+// US, UL, UV, SS, SL or SV, refusing one out of the VR's range or with a
+// fraction. Text written as a float, "512.0" or "5e2", is taken when its
+// value is a whole number within range: a DICOM JSON number may be written
+// so (PS3.18 F.2.3). The XML and JSON readers both go through it, so a
+// value one refuses the other does too.
+func appendBinaryInteger(buf []byte, vr dataelem.VR, text string) ([]byte, error) {
+	bits := map[dataelem.VR]int{dataelem.US: 16, dataelem.UL: 32, dataelem.UV: 64,
+		dataelem.SS: 16, dataelem.SL: 32, dataelem.SV: 64}[vr]
+	signed := vr == dataelem.SS || vr == dataelem.SL || vr == dataelem.SV
+	whole := func() (float64, bool) {
+		f, err := strconv.ParseFloat(text, 64)
+		return f, err == nil && f == math.Trunc(f) && bits < 64
+	}
+	if signed {
+		n, err := strconv.ParseInt(text, 10, bits)
+		if err != nil {
+			f, ok := whole()
+			limit := math.Ldexp(1, bits-1)
+			if !ok || f < -limit || f >= limit {
+				return nil, fmt.Errorf("%q is not a value of VR %s", text, vr)
+			}
+			n = int64(f)
+		}
+		return dicomxml.AppendWidth(buf, bits, uint64(n)), nil
+	}
+	n, err := strconv.ParseUint(text, 10, bits)
+	if err != nil {
+		f, ok := whole()
+		if !ok || f < 0 || f >= math.Ldexp(1, bits) {
+			return nil, fmt.Errorf("%q is not a value of VR %s", text, vr)
+		}
+		n = uint64(f)
+	}
+	return dicomxml.AppendWidth(buf, bits, n), nil
 }
 
 // errEmptyNumber is an empty value among binary numbers, which have no empty
@@ -356,17 +399,10 @@ func xmlNumbersToBytes(vrName dataelem.VR, values []string) ([]byte, error) {
 			if next, err = appendATValue(buf, v); err == nil {
 				buf = next
 			}
-		case dataelem.US, dataelem.UL, dataelem.UV:
-			bits := map[dataelem.VR]int{dataelem.US: 16, dataelem.UL: 32, dataelem.UV: 64}[vrName]
-			var n uint64
-			if n, err = strconv.ParseUint(v, 10, bits); err == nil {
-				buf = dicomxml.AppendWidth(buf, bits, n)
-			}
-		case dataelem.SS, dataelem.SL, dataelem.SV:
-			bits := map[dataelem.VR]int{dataelem.SS: 16, dataelem.SL: 32, dataelem.SV: 64}[vrName]
-			var n int64
-			if n, err = strconv.ParseInt(v, 10, bits); err == nil {
-				buf = dicomxml.AppendWidth(buf, bits, uint64(n))
+		case dataelem.US, dataelem.UL, dataelem.UV, dataelem.SS, dataelem.SL, dataelem.SV:
+			var next []byte
+			if next, err = appendBinaryInteger(buf, vrName, v); err == nil {
+				buf = next
 			}
 		case dataelem.FL:
 			var f float64

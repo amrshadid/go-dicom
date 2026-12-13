@@ -358,15 +358,18 @@
 // Creating a new Anonymizer per file breaks those relationships, because each
 // one generates a fresh mapping.
 //
-// The file meta is not part of the data set, so give it the same UID before
-// writing it back. [Anonymizer.AnonymizeFileMeta] does that for the meta that
-// was read, and [Anonymizer.RemapUID] for one built by hand:
+// The file meta is not part of the data set: write the de-identified data
+// set with the meta [Anonymizer.FileMeta] gives, which names the instance by
+// its new UID and leaves out the preamble, the AE titles and Private
+// Information, as PS3.15 E.1.1 asks ([Anonymizer.RemapUID] gives the new UID
+// for a meta built by hand):
 //
 //	ds := df.GetDataset()
 //	if err := a.Anonymize(ds); err != nil {
 //		return err
 //	}
-//	a.AnonymizeFileMeta(df.FileMetaInfo)
+//	meta := a.FileMeta(df, ds)
+//	err := filewriter.WriteFile(ctx, out, meta, ds, filewriter.WriteOptions{})
 //
 // [Anonymizer.GetUIDMapping] returns the accumulated mapping. It is the link
 // back to the original identities: treat it as sensitive, store it apart from

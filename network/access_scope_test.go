@@ -155,6 +155,9 @@ func TestAMoveGoesOnlyWhereTheCallerMaySend(t *testing.T) {
 		{"VIEWER", "VIEWER", true},
 		{"VIEWER", "DEST", false},
 		{"ROUTER", "DEST", true},
+		// Leading spaces of an AE are not significant (PS3.5 Table
+		// 6.2-1); " DEST" was refused A801 (R4 review).
+		{"ROUTER", " DEST", true},
 		{"ROUTER", "ROUTER", false},
 		{"ROUTER", "VIEWER", false},
 		{"ANYWHERE", "VIEWER", true},
@@ -170,7 +173,10 @@ func TestAMoveGoesOnlyWhereTheCallerMaySend(t *testing.T) {
 			if err != nil || result.Status != StatusSuccess {
 				t.Errorf("%s moving to %s: %+v %v, want success", tc.calling, tc.dest, result, err)
 			}
-			if got := <-called; got != tc.dest {
+			if err != nil || result.Status != StatusSuccess {
+				continue // nothing was sent, so nothing will arrive
+			}
+			if got := <-called; got != strings.TrimSpace(tc.dest) {
 				t.Errorf("%s moving to %s: the destination was called as %q", tc.calling, tc.dest, got)
 			}
 			continue

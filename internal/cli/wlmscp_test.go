@@ -248,7 +248,13 @@ func TestWlmscpOverTheWeb(t *testing.T) {
 	webPort := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
 	_ = probe.Close()
 	_, out := startWlmscp(t, binary, dir, "-web", webPort, "-web-token", "s3cret")
-	if !strings.Contains(out.String(), "/modality-scheduled-procedure-steps (bearer token required)") {
+	// The DIMSE port listening does not mean the banner is written yet: it
+	// is looked for until it is, or for five seconds.
+	banner := "/modality-scheduled-procedure-steps (bearer token required)"
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), banner) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(out.String(), banner) {
 		t.Errorf("the banner does not name the service:\n%s", out.String())
 	}
 

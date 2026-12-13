@@ -377,6 +377,18 @@ func decodeLosslessSamples(check *ctxcheck.Check, img *losslessImage, comps []*l
 			return fmt.Errorf("at row %d: %w", y, errScanRanOut)
 		}
 	}
+	// The scan codes each sample shifted right by the point transform, and
+	// prediction works on those values; the reconstructed sample is the
+	// decoded value shifted back left (T.81 H.1.1, A.4). With Pt 2 every sample
+	// came out four times too small before this.
+	if pointTransform > 0 {
+		mask := 1<<img.precision - 1
+		for _, comp := range comps {
+			for i, v := range comp.samples {
+				comp.samples[i] = v << pointTransform & mask
+			}
+		}
+	}
 	return nil
 }
 

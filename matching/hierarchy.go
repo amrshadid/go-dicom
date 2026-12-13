@@ -194,6 +194,12 @@ func levelNames(model Model) string {
 	return strings.Join(names, ", ")
 }
 
+// UniqueKey is the unique key of a level (PS3.4 C.3): Patient ID (0010,0020)
+// at PATIENT, Study Instance UID (0020,000D) at STUDY, Series Instance UID
+// (0020,000E) at SERIES, and SOP Instance UID (0008,0018) at IMAGE and
+// FRAME.
+func UniqueKey(level Level) tag.Tag { return uniqueKeyOf(level) }
+
 // uniqueKeyOf is the unique key of a level.
 func uniqueKeyOf(level Level) tag.Tag {
 	switch level {

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<NativeDicomModel><DicomAttribute tag=\"00081100\"><Item><DicomAttribute tag=\"00081150\"vr=\"0\"><Value>0</Value></DicomAttribute></Item></DicomAttribute></NativeDicomModel>")

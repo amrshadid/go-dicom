@@ -28,6 +28,26 @@ const (
 	RJReasonLocalLimitExceeded  byte = 2
 )
 
+// protocolRejection is the rejection of an A-ASSOCIATE-RQ in a protocol
+// this SCP does not speak, and why, or nil. PS3.8 9.3.2 has a receiver test
+// only that bit 0 of the Protocol-version is set, and refuse it otherwise
+// with protocol-version-not-supported from the ACSE service provider; an
+// Application Context Name other than DICOM's (PS3.7 A.2.1), or none, is
+// application-context-name-not-supported from the service user (PS3.8
+// Table 9-21). The name is compared without trailing NULs and spaces, which
+// some old implementations pad it with.
+func protocolRejection(rq *AssociateRQ) (*AssociationRejection, string) {
+	if rq.ProtocolVersion&1 == 0 {
+		return &AssociationRejection{RJResultRejectedPermanent, RJSourceServiceProviderACSE, RJReasonProtocolVersionUnsupported},
+			fmt.Sprintf("protocol version 0x%04X does not have bit 0 set (PS3.8 9.3.2)", rq.ProtocolVersion)
+	}
+	if name := strings.TrimRight(rq.ApplicationContextUID, "\x00 "); name != DefaultApplicationContextUID {
+		return &AssociationRejection{RJResultRejectedPermanent, RJSourceServiceUser, RJReasonApplicationContextName},
+			fmt.Sprintf("application context %q is not DICOM's, %s (PS3.7 A.2.1)", name, DefaultApplicationContextUID)
+	}
+	return nil, ""
+}
+
 // AssociationRequest is what an SCP knows of a caller when it decides whether
 // to admit it: the two AE titles of the A-ASSOCIATE-RQ and where the
 // connection comes from. Nothing has been negotiated yet.

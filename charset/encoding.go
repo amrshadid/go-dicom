@@ -58,6 +58,7 @@ func initializeEncodingMaps() {
 				goEncodingToEscape[info.GoEncoding] = info.EscapeSequence
 			}
 		}
+		goEncodingToEscape[codeExtensionASCII] = standardEscape("ISO 2022 IR 6")
 
 		// A character set can be reached by more than one escape sequence, and
 		// the table above holds only the one each entry is named for.

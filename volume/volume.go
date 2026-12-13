@@ -7,7 +7,9 @@
 // The slices are the images of one file each (PS3.3 C.7.6.2, Image Plane) or
 // the frames of Enhanced CT, Enhanced MR and Legacy Converted multi-frame
 // images, whose Plane Position (Patient), Plane Orientation (Patient) and Pixel
-// Measures are in their Per-Frame or Shared Functional Groups (C.7.6.16).
+// Measures are in their Per-Frame or Shared Functional Groups (C.7.6.16), or
+// the frames of a multi-frame image placed by its Grid Frame Offset Vector, as
+// an RT Dose is (C.8.8.3.2).
 //
 // A series that is not one volume is refused, with an *Error whose Kind says
 // why: slices off the line they are stacked along or a tilt that is not the same
@@ -39,13 +41,15 @@ import (
 	"math"
 	"sort"
 
-	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // DefaultSpacingTolerance and DefaultAngleTolerance are what Options uses for
 // a tolerance left at zero.
+//
+// A SpacingTolerance left at zero is a fifth of the series' finest pixel
+// spacing, and never less than DefaultSpacingTolerance.
 const (
 	DefaultSpacingTolerance = 0.01 // millimeters
 	DefaultAngleTolerance   = 0.1  // degrees
@@ -56,7 +60,9 @@ type Options struct {
 	// SpacingTolerance is in millimeters: how far the distance between two
 	// neighboring slices may be from the typical one, how far a slice may sit
 	// off the line through the others, and how close two slices have to be to
-	// be one position twice. Zero is DefaultSpacingTolerance.
+	// be one position twice. Zero is a fifth of the finest pixel spacing of
+	// the series, at least DefaultSpacingTolerance: positions are written
+	// rounded, often to a tenth of a millimeter.
 	SpacingTolerance float64
 	// AngleTolerance is in degrees: how far the Gantry/Detector Tilt of one
 	// slice may be from that of the others. Zero is DefaultAngleTolerance.
@@ -237,6 +243,23 @@ func PlaneOf(ds *dataset.Dataset, frame int) (Plane, error) {
 	if ds == nil {
 		return Plane{}, refuse(KindMissingGeometry, 0, "the data set is nil")
 	}
+	// Only the frame asked for is read, so that a caller going through the
+	// frames one by one reads each once.
+	if _, enhanced := ds.Get(tag.New(0x5200, 0x9230)); enhanced {
+		item := ds.Item(tag.New(0x5200, 0x9230), frame)
+		if item == nil {
+			return Plane{}, refuse(KindMissingGeometry, 0, "frame %d does not exist in the Per-Frame Functional Groups Sequence", frame)
+		}
+		rows, columns, err := sizeOf(ds, 0)
+		if err != nil {
+			return Plane{}, err
+		}
+		s, err := frameSlice(ds, item, ds.FirstItem(tag.New(0x5200, 0x9229)), frame, rows, columns, 0)
+		if err != nil {
+			return Plane{}, err
+		}
+		return s.plane(), nil
+	}
 	slices, err := slicesOf(ds, 0)
 	if err != nil {
 		return Plane{}, err
@@ -283,7 +306,10 @@ type slice struct {
 
 // Assemble puts the series in stack order and checks that it is a regular
 // stack. The data sets need not hold Pixel Data. An Enhanced or Legacy
-// Converted multi-frame image contributes a slice for each of its frames.
+// Converted multi-frame image contributes a slice for each of its frames, and
+// so does a multi-frame image with no functional groups that has a Grid
+// Frame Offset Vector, as an RT Dose has; any other multi-frame image with no
+// functional groups is refused, as its one position cannot place its frames.
 func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 	spacingTolerance := options.SpacingTolerance
 	if spacingTolerance <= 0 {
@@ -307,6 +333,14 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 	}
 	if len(slices) == 0 {
 		return nil, refuse(KindNoSlices, -1, "the series has no image")
+	}
+	if options.SpacingTolerance <= 0 {
+		// A fifth of the finest pixel spacing: positions written to one
+		// decimal, as many scanners write them, are off by up to 0.05 mm in
+		// each coordinate, and a misplacement of a fifth of a pixel is not
+		// one a reader could see.
+		finest := math.Min(slices[0].pixelSpacing[0], slices[0].pixelSpacing[1])
+		spacingTolerance = math.Max(DefaultSpacingTolerance, finest/5)
 	}
 
 	first := slices[0]
@@ -461,46 +495,111 @@ func Assemble(series []*dataset.Dataset, options Options) (*Volume, error) {
 
 // slicesOf reads the geometry of the images of one data set.
 func slicesOf(ds *dataset.Dataset, source int) ([]slice, error) {
-	rows, okRows := ds.Uint(tag.New(0x0028, 0x0010))
-	columns, okColumns := ds.Uint(tag.New(0x0028, 0x0011))
-	if !okRows || !okColumns || rows == 0 || columns == 0 {
-		return nil, refuse(KindMissingGeometry, source, "Rows (0028,0010) or Columns (0028,0011) is missing")
+	rows, columns, err := sizeOf(ds, source)
+	if err != nil {
+		return nil, err
 	}
 	perFrame := ds.Items(tag.New(0x5200, 0x9230))
 	if perFrame == nil {
-		s := slice{source: source, rows: int(rows), columns: int(columns)}
+		s := slice{source: source, rows: rows, columns: columns}
 		if err := fillGeometry(&s, ds, ds, ds, source); err != nil {
 			return nil, err
 		}
 		s.tilt, _ = numbersOf(ds, tag.New(0x0018, 0x1120))
-		return []slice{s}, nil
+		frames, _ := numbersOf(ds, tag.New(0x0028, 0x0008))
+		if frames <= 1 {
+			return []slice{s}, nil
+		}
+		return gridFrames(ds, s, int(frames), source)
 	}
 
 	shared := ds.FirstItem(tag.New(0x5200, 0x9229))
 	out := make([]slice, 0, len(perFrame))
 	for i, item := range perFrame {
-		s := slice{source: source, frame: i, rows: int(rows), columns: int(columns)}
-		position := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9113))
-		orientation := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9116))
-		measures := dataset.FrameGroup(item, shared, tag.New(0x0028, 0x9110))
-		if position == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Plane Position (Patient) in its own or the shared functional groups", i)
-		}
-		if orientation == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Plane Orientation (Patient)", i)
-		}
-		if measures == nil {
-			return nil, refuse(KindMissingGeometry, source, "frame %d has no Pixel Measures", i)
-		}
-		if err := fillGeometry(&s, position, orientation, measures, source); err != nil {
+		s, err := frameSlice(ds, item, shared, i, rows, columns, source)
+		if err != nil {
 			return nil, err
 		}
-		if details := dataset.FrameGroup(item, shared, tag.New(0x0018, 0x9301)); details != nil {
-			s.tilt, _ = numbersOf(details, tag.New(0x0018, 0x1120))
-		} else if top, ok := numbersOf(ds, tag.New(0x0018, 0x1120)); ok {
-			s.tilt = top
-		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// sizeOf reads Rows and Columns.
+func sizeOf(ds *dataset.Dataset, source int) (rows, columns int, err error) {
+	r, okRows := ds.Uint(tag.New(0x0028, 0x0010))
+	c, okColumns := ds.Uint(tag.New(0x0028, 0x0011))
+	if !okRows || !okColumns || r == 0 || c == 0 {
+		return 0, 0, refuse(KindMissingGeometry, source, "Rows (0028,0010) or Columns (0028,0011) is missing")
+	}
+	return int(r), int(c), nil
+}
+
+// frameSlice reads the geometry of frame i of an Enhanced or Legacy
+// Converted image from its functional group item and the shared one.
+func frameSlice(ds, item, shared *dataset.Dataset, i, rows, columns, source int) (slice, error) {
+	s := slice{source: source, frame: i, rows: rows, columns: columns}
+	position := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9113))
+	orientation := dataset.FrameGroup(item, shared, tag.New(0x0020, 0x9116))
+	measures := dataset.FrameGroup(item, shared, tag.New(0x0028, 0x9110))
+	if position == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Plane Position (Patient) in its own or the shared functional groups", i)
+	}
+	if orientation == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Plane Orientation (Patient)", i)
+	}
+	if measures == nil {
+		return s, refuse(KindMissingGeometry, source, "frame %d has no Pixel Measures", i)
+	}
+	if err := fillGeometry(&s, position, orientation, measures, source); err != nil {
+		return s, err
+	}
+	if details := dataset.FrameGroup(item, shared, tag.New(0x0018, 0x9301)); details != nil {
+		s.tilt, _ = numbersOf(details, tag.New(0x0018, 0x1120))
+	} else if top, ok := numbersOf(ds, tag.New(0x0018, 0x1120)); ok {
+		s.tilt = top
+	}
+	return s, nil
+}
+
+// gridFrames places the frames of a multi-frame image that has no functional
+// groups, whose one Image Position (Patient) is that of its first frame. Only
+// Grid Frame Offset Vector (3004,000C) places the others, as an RT Dose has it
+// (PS3.3 C.8.8.3.2): distances along the normal from the first frame when its
+// first value is 0, else the z coordinates of the frames, which that section
+// allows only for an axial image. Any other such image is refused: one
+// position for many frames would make them one slice.
+func gridFrames(ds *dataset.Dataset, first slice, frames, source int) ([]slice, error) {
+	offsets := listOf(ds, tag.New(0x3004, 0x000C))
+	if len(offsets) == 0 {
+		return nil, refuse(KindMissingGeometry, source,
+			"the image has %d frames and no functional groups or Grid Frame Offset Vector (3004,000C) to place them; "+
+				"its one Image Position (Patient) is that of the first frame", frames)
+	}
+	if len(offsets) != frames {
+		return nil, refuse(KindMissingGeometry, source,
+			"Grid Frame Offset Vector (3004,000C) has %d values for %d frames", len(offsets), frames)
+	}
+	o := first.orientation
+	normal := cross([3]float64{o[0], o[1], o[2]}, [3]float64{o[3], o[4], o[5]})
+	relative := offsets[0] == 0
+	if !relative && !near(o[:], []float64{1, 0, 0, 0, 1, 0}, 1e-4) {
+		return nil, refuse(KindMissingGeometry, source,
+			"Grid Frame Offset Vector (3004,000C) gives z coordinates, which PS3.3 C.8.8.3.2 allows only for "+
+				"Image Orientation (Patient) 1\\0\\0\\0\\1\\0")
+	}
+	out := make([]slice, frames)
+	for k, d := range offsets {
+		s := first
+		s.frame = k
+		if relative {
+			for c := range 3 {
+				s.position[c] = first.position[c] + d*normal[c]
+			}
+		} else {
+			s.position[2] = d
+		}
+		out[k] = s
 	}
 	return out, nil
 }
@@ -536,19 +635,11 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 	var found *PixelPadding
 	var from int
 	for i, ds := range series {
-		elem, ok := ds.Get(tag.New(0x0028, 0x0120))
+		value, limit, ok := ds.PixelPadding()
 		if !ok {
 			continue
 		}
-		signed := false
-		if r, ok := ds.Uint(tag.New(0x0028, 0x0103)); ok {
-			signed = r == 1
-		}
-		p := &PixelPadding{Value: binaryOf(elem, signed)}
-		if limit, ok := ds.Get(tag.New(0x0028, 0x0121)); ok {
-			v := binaryOf(limit, signed)
-			p.RangeLimit = &v
-		}
+		p := &PixelPadding{Value: value, RangeLimit: limit}
 		if found == nil {
 			found, from = p, i
 			continue
@@ -559,21 +650,6 @@ func paddingOf(series []*dataset.Dataset) (*PixelPadding, error) {
 		}
 	}
 	return found, nil
-}
-
-// binaryOf reads a US or SS value, as signed when the pixel data is. The value
-// is read through dataelem.DataElement.Bytes, so it is the same whether it is
-// held as the bytes of a file or as a Go number of any type.
-func binaryOf(elem *dataelem.DataElement, signed bool) int64 {
-	b, ok := elem.Bytes()
-	if !ok || len(b) < 2 {
-		return 0
-	}
-	u := uint16(b[0]) | uint16(b[1])<<8
-	if signed {
-		return int64(int16(u))
-	}
-	return int64(u)
 }
 
 // listOf is the numbers of a decimal string value, nil when it is absent or

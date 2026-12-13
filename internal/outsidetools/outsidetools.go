@@ -222,6 +222,18 @@ func Dcmtk(t testing.TB, program string) string {
 	return p
 }
 
+// Dcm2niix returns the path of Chris Rorden's dcm2niix, from PATH, and skips
+// the test when it is not there: the reference DICOM to NIfTI converter, for
+// where a NIfTI file places its voxels.
+func Dcm2niix(t testing.TB) string {
+	t.Helper()
+	p, ok := find("", "dcm2niix")
+	if !ok {
+		missing(t, "dcm2niix is not installed")
+	}
+	return p
+}
+
 // Dcm4che returns the path of one dcm4che tool's script (stowrs, xml2dcm,
 // findscu, ...), from GODICOM_DCM4CHE_BIN or PATH, and skips the test when
 // it is not there or there is no java to run it with. DCMTK has programs of

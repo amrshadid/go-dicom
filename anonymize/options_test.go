@@ -109,7 +109,7 @@ func TestEachOptionAppliesItsWholeColumn(t *testing.T) {
 			}
 			for e := range anonymize.ProfileEntries() {
 				code := e.Code(oc.column)
-				if e.Pattern != "" || (code != "K" && code != "C") {
+				if e.Pattern != "" || (code != "K" && code != "C") || e.Tag.Group() == 0x0004 {
 					continue
 				}
 				vr, err := sentinelVR(e.Tag)

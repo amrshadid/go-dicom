@@ -112,3 +112,58 @@ func TestRenderedAnnotation(t *testing.T) {
 		t.Errorf("annotation=patient,doctor: status %d, want 400", response.StatusCode)
 	}
 }
+
+// TestRenderedAnnotationTheServerRefuses: with WithRenderedAnnotation
+// allowing technique alone, annotation=patient,technique draws the
+// technique text and not the patient's, says so in a Warning, and is not
+// refused; allowing none, the picture is the plain one. WADO-URI follows
+// the same option.
+func TestRenderedAnnotationTheServerRefuses(t *testing.T) {
+	ds := annotatedInstance(t, "1.2.3.81")
+	file, err := encodeFile(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &recorder{}
+	backend.hold("1.2.3.81", file)
+	window := &dataset.Window{Center: 100, Width: 200, Function: "LINEAR"}
+	picture := func(which dataset.Annotation) []byte {
+		img, err := ds.RenderFrame(0, &dataset.RenderOptions{Window: window, StoredRange: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if which != 0 {
+			ds.AnnotatePicture(img.(imagedraw.Image), 0, which, &dataset.RenderOptions{Window: window})
+		}
+		return grayPixels(img)
+	}
+	for _, c := range []struct {
+		allowed dataset.Annotation
+		warning string
+	}{
+		{dataset.AnnotateTechnique, "patient is not drawn"},
+		{0, "technique is not drawn"},
+	} {
+		want := picture(c.allowed)
+		for _, target := range []string{
+			heldInstances + "1.2.3.81/frames/1/rendered?annotation=patient,technique&window=100,200,linear",
+			"/?requestType=WADO&studyUID=1.2.3.100&seriesUID=1.2.3.9&objectUID=1.2.3.81&contentType=image/png" +
+				"&annotation=patient,technique&windowCenter=100&windowWidth=200",
+		} {
+			response, body := getWith(t, backend, []ServerOption{WithRenderedAnnotation(c.allowed)}, target, "Accept", mediaPNG)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("%s: status %d: %.200s", target, response.StatusCode, body)
+			}
+			if warning := strings.Join(response.Header.Values("Warning"), "; "); !strings.Contains(warning, c.warning) {
+				t.Errorf("allowing %d, %s: Warning %q, want one saying %q", c.allowed, target, warning, c.warning)
+			}
+			img, err := png.Decode(strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(grayPixels(img), want) {
+				t.Errorf("allowing %d, %s: not the picture with only the allowed text", c.allowed, target)
+			}
+		}
+	}
+}

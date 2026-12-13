@@ -58,6 +58,10 @@ type RasterOptions struct {
 	// contour's Contour Image Sequence is checked against the slice it lies on
 	// and a disagreement is a Finding. Nil skips the check.
 	Sources []*dataset.Dataset
+	// MaxVoxels is the most voxels the mask may have, Rows by Columns by the
+	// slices of the volume, a byte each: a volume past it is refused before
+	// anything is allocated. 0 is 1<<31.
+	MaxVoxels int64
 }
 
 // ContourRef names a contour of a ROI and says why it is not in the mask.
@@ -126,6 +130,13 @@ func (r *ROI) Rasterize(v *volume.Volume, opts RasterOptions) (*RasterResult, er
 			spacing = slices.Min(v.Intervals)
 		}
 		tol = math.Max(0.01, 0.01*spacing)
+	}
+	limit := opts.MaxVoxels
+	if limit <= 0 {
+		limit = 1 << 31
+	}
+	if voxels := int64(v.Rows) * int64(v.Columns) * int64(len(v.Frames)); voxels > limit || voxels > math.MaxInt {
+		return nil, fmt.Errorf("rtstruct: the volume is %d by %d by %d voxels, more than %d", v.Columns, v.Rows, len(v.Frames), limit)
 	}
 	res := &RasterResult{Rule: opts.Rule, Tolerance: tol}
 	n := v.Rows * v.Columns

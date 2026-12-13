@@ -427,6 +427,8 @@ func getEncoder(encodingName string) *encoding.Encoder {
 	// Western European (ISO-8859-1 through ISO-8859-4)
 	case "ISO-8859-1":
 		enc = charmap.ISO8859_1
+	case codeExtensionASCII:
+		enc = restricted{inner: charmap.ISO8859_1, allow: noneBeyondASCII}
 	case "ISO-8859-2":
 		enc = charmap.ISO8859_2
 	case "ISO-8859-3":

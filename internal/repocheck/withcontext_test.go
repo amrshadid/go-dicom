@@ -1,4 +1,4 @@
-package main
+package repocheck
 
 import (
 	"go/ast"
@@ -65,11 +65,11 @@ var withContextNames = []string{
 // No exported function or method is added with a name ending in
 // WithContext, and every one listed still exists.
 func TestNoNewWithContextNames(t *testing.T) {
-	graph := moduleGraph(t)
+	packages := modulePackages(t)
 	found := map[string]bool{}
 	fset := token.NewFileSet()
-	for _, path := range sortedKeys(graph) {
-		p := graph[path]
+	for _, path := range sortedPaths(packages) {
+		p := packages[path]
 		for _, name := range p.GoFiles {
 			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
 			if err != nil {

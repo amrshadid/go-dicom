@@ -23,7 +23,9 @@ Every service is checked twice, at negotiation and at each request. A
 request reaching the handler on a context negotiation should not have
 accepted (an N-CREATE on a UPS Watch context, a C-STORE on a context accepted
 only for a C-GET's instances) is refused there, so one fault cannot let a
-service through.
+service through. The role a requestor was agreed is kept with or without a
+policy: a C-STORE on a context whose role selection was agreed without its
+SCU role is answered 0124H (PS3.7 D.3.3.4).
 
 > [!CAUTION]
 > A calling AE title and an address are whatever the caller sends. Over

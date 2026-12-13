@@ -237,20 +237,17 @@
 //	    log.Fatal(err)
 //	}
 //
-// ### Windowing
+// ### Drawing for display
 //
-// Apply window/level transformation for display:
+// RenderFrame draws a frame through the whole pipeline of PS3.3 C.11:
+// Modality LUT or rescale, VOI LUT or window, Presentation LUT, MONOCHROME1
+// inverted, color converted. With no options it uses the image's own VOI;
+// RenderOptions.Window gives another window:
 //
-//	params := ds.GetWindowingParameters()
-//	displayData, err := ds.ApplyWindowing(params.Center, params.Width)
-//
-// ### VOI LUT
-//
-// Apply Value of Interest (VOI) Look-Up Table:
-//
-//	if ds.HasVOILUT() {
-//	    transformed, err := ds.ApplyVOILUT()
-//	}
+//	img, err := ds.RenderFrame(0, nil)
+//	img, err = ds.RenderFrame(0, &dataset.RenderOptions{
+//	    Window: &dataset.Window{Center: 40, Width: 400},
+//	})
 //
 // ## String Representations
 //
@@ -549,6 +546,22 @@
 // at RenderOptions.NotANumber. ValueRange is that range, for drawing an
 // image a frame at a time over one scale (RenderOptions.Range).
 //
+//	func (ds *Dataset) PixelPadding() (value int64, limit *int64, ok bool)
+//
+// PixelPadding reads Pixel Padding Value and Range Limit (PS3.3
+// C.7.5.1.1.2), signed when the pixels are. Those pixels are outside the
+// image, and an integer image's range for display leaves them out as well.
+//
+//	func (ds *Dataset) PixelAspect(f int) float64
+//	func (ds *Dataset) Rescale(f int) (slope, intercept float64)
+//
+// PixelAspect is the height of a pixel over its width (Pixel Measures, Pixel
+// Spacing, Imager or Nominal Scanned Pixel Spacing, else Pixel Aspect Ratio,
+// PS3.3 C.7.6.3.1.7). RenderFrame draws one picture pixel per image pixel;
+// scale the picture's height by this ratio to show it undistorted. Rescale
+// is a frame's Rescale Slope and Intercept, from its functional groups or the
+// data set, as rendering applies them.
+//
 // ### Overlay planes
 //
 //	func (ds *Dataset) Overlays() ([]Overlay, error)
@@ -629,7 +642,7 @@
 // that describes them, decoding the stream once for frames read in order.
 // DecodedPixelData, DecompressInPlace, RenderFrame and RenderEachFrame use
 // the same decoder: compress.VideoDecoderFor's, this module's for MPEG-2,
-// H.264 and the intra frames of H.265, or one a program registered with
+// H.264 and H.265, or one a program registered with
 // compress.RegisterVideoDecoder. A stream of another frame size or count
 // than the data set says is refused.
 //
@@ -637,13 +650,15 @@
 //
 //	func (ds *Dataset) ApplyWindowing(center, width int32) ([][][]uint8, error)
 //
-// Applies window/level transformation to pixel data.
+// Draws each frame with RenderFrame through the given window and gives a
+// grayscale image's levels. Deprecated in favor of RenderFrame.
 //
 // ### ApplyVOILUT
 //
 //	func (ds *Dataset) ApplyVOILUT() (interface{}, error)
 //
-// Applies Value of Interest LUT if present.
+// Draws each frame with RenderFrame, its VOI LUT applied when it has one.
+// Deprecated in favor of RenderFrame.
 //
 // ### GetModalityLUT
 //
@@ -655,7 +670,8 @@
 //
 //	func (ds *Dataset) ApplyPresentationLUT() (interface{}, error)
 //
-// Applies presentation LUT if present.
+// Draws each frame with RenderFrame through the whole grayscale pipeline.
+// Deprecated in favor of RenderFrame.
 //
 // ### HasVOILUT
 //

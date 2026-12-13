@@ -139,9 +139,13 @@ The options:
 | `Logger` | `config.Logger` | Where this read, and the data set built from it, log |
 
 Some limits are always on: sequences nest at most `filereader.MaxSequenceDepth`
-(64) deep, a deflated data set may inflate to at most
+(64) deep, which the writer keeps to as well, refusing a data set nested
+deeper, a deflated data set may inflate to at most
 `filereader.MaxInflatedDatasetSize` (256 MiB), and no element may declare more
-bytes than the stream holds. The full table is in
+bytes than the stream holds. A deflated data set from a file, or any source
+that can seek, is inflated twice, first only counting: one past the limit
+is refused before any of it is held, and one within it is held once at its
+size. From a source that cannot seek the buffer grows up to the limit. The full table is in
 [CONFORMANCE.md §7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 
 > [!WARNING]
@@ -373,9 +377,10 @@ refused for a US.
 
 > [!WARNING]
 > `SetStringByKeyword` and `SetValue` are for an attribute that is already
-> there. On an absent one they create an element with VR OB, which an explicit
-> VR file then stores as OB. Add a new attribute with `AddByKeyword` or `Add`
-> and its VR.
+> there. On an absent one they create an element with the dictionary's VR,
+> and with VR OB for a tag the dictionary does not know, such as a private
+> one, which an explicit VR file then stores as OB. Add a new attribute with
+> `AddByKeyword` or `Add` and its VR.
 
 To build a sequence, append data sets as items:
 
@@ -404,7 +409,8 @@ fmt.Println(tag.GlobalDictionary().GetByKeyword("StudyInstanceUID")) // (0020,00
 
 `ParseTag` does not take `0010,0020` without the parentheses; the command line
 does. `t.IsPrivate()`, `t.IsPrivateCreator()` and `t.IsRetired()` classify a
-tag. The private dictionary (`tag.FindPrivateTagVendor`,
+tag; `IsPrivate` follows PS3.5 7.1.1, so the odd groups 0001, 0003, 0005,
+0007 and FFFF are not private. The private dictionary (`tag.FindPrivateTagVendor`,
 `tag.GetPrivateTagsByVendor`) is GDCM's, and supplies the VR of a private
 element read from an implicit VR file when it is written. `tag.RegisterPrivate`
 and `tag.LoadDictionary` (DCMTK's `.dic` format, `private.dic` included, or
@@ -509,8 +515,8 @@ stream as the values are asked for, a window at a time.
 ## Deflated files
 
 Deflated Explicit VR Little Endian (`1.2.840.10008.1.2.1.99`) compresses the
-whole data set after the meta group. The reader inflates it, up to 256 MiB,
-and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
+whole data set after the meta group. The reader inflates it, up to 256 MiB
+and at most 1000 times the compressed size, and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
 of the inflated data set, not of the file. `DICOMFile.ValueSource(file)` gives
 a reader over those inflated bytes. The writer deflates when the meta group
 names this syntax (`filewriter.DeflatedExplicitVRLittleEndianUID`), element by

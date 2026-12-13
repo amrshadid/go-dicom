@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -318,9 +319,10 @@ func (o *observer) dimse(sent bool, contextID byte, commandSet []byte) {
 	}
 }
 
-// trimAE removes the padding of an AE title.
+// trimAE removes the padding of an AE title, and the leading spaces that
+// are not significant in one either (PS3.5 Table 6.2-1).
 func trimAE(s string) string {
-	return string(bytes.TrimRight([]byte(s), " \x00"))
+	return strings.TrimLeft(strings.TrimRight(s, " \x00"), " ")
 }
 
 // serviceEvents names the event of each request.

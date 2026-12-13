@@ -31,7 +31,7 @@ From the command line:
 
 ```
 $ go-dicom validate broken_ct.dcm
-broken_ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026d)
+broken_ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3, 2026e)
   error       (0008,0060) Modality: Type 1: absent; a Type 1 attribute is required [General Series; PS3.3 C.7.3.1 (General Series Module Attributes)]
   error       (0010,0020) Patient ID: Type 2: absent; a Type 2 attribute is required [Patient; PS3.3 C.7.1.1 (Patient Module Attributes)]
   ...
@@ -49,7 +49,7 @@ broken_ct.dcm: 1.2.840.10008.5.1.4.1.1.2, checked as the CT Image IOD (PS3.3 A.3
 A condition PS3.3 states in one of a few fixed sentence forms, naming
 attributes by their tags, is generated as data (`Condition`) and evaluated:
 
-| Form | Example (PS3.3 2026d) |
+| Form | Example (PS3.3 2026e) |
 |---|---|
 | `IsPresent` | Required if Extended Offset Table (7FE0,0001) is present. |
 | `IsAbsent` | Required if Pixel Data Provider URL (0028,7FE0) is not present. |
@@ -77,12 +77,12 @@ presence and its absence are both right.
 
 The generator reads a condition so only when the whole of what the
 description says about presence is in these forms; the rest is prose, and
-reported as not checked. The numbers, from PS3.3 2026d
+reported as not checked. The numbers, from PS3.3 2026e
 (`go-dicom validate -coverage` prints them):
 
 | | Conditions | Read as data | of them `RecordedOnlyHere` | Prose |
 |---|---|---|---|---|
-| Type 1C and 2C attributes | 1891 | 1426 (75%) | 160 | 465 |
+| Type 1C and 2C attributes | 1896 | 1428 (75%) | 160 | 468 |
 | Conditional modules | 323 | 233 (72%) | 188 | 90 |
 | Conditional Functional Group Macros | 171 | 108 (63%) | 32 | 63 |
 

@@ -166,7 +166,7 @@ type overlayPlane struct {
 // readOverlayPlane reads the plane of group g of ds.
 func readOverlayPlane(ds *dataset.Dataset, g uint16) (*overlayPlane, error) {
 	elem, ok := ds.Get(tag.New(g, overlayData))
-	if !ok {
+	if !ok || !ds.HasOverlayData(g) {
 		return nil, ErrNoOverlay
 	}
 	rows, okR := ds.Uint(tag.New(g, overlayRows))

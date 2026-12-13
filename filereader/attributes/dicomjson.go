@@ -3,6 +3,7 @@ package attributes
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
@@ -105,7 +106,8 @@ type JSONOptions struct {
 // that, or both together, to write it too.
 //
 // Text is written in UTF-8 as GetDataset decodes it under the Specific
-// Character Set, and (0008,0005) says ISO_IR 192 over it, as it does there. A
+// Character Set, and (0008,0005) says what the file declared, as dataset
+// writes it (PS3.18 F.2), or ISO_IR 192 where the reader added one. A
 // person name is an object with Alphabetic, Ideographic and Phonetic members;
 // DS, IS and the binary number VRs are numbers; AT is eight hexadecimal
 // digits; OB, OD, OF, OL, OV, OW and UN are base64 in InlineBinary; a
@@ -162,6 +164,9 @@ func DICOMJSONWithContext(ctx context.Context, elements []*DataElementValue, opt
 	return out, nil
 }
 
+// specificCharacterSet is (0008,0005).
+var specificCharacterSet = tag.New(0x0008, 0x0005)
+
 // jsonItem gives the elements of one data set to the writer, text decoded the
 // way the data set builder decodes it (fileparse.DecodeItem).
 func jsonItem(ctx context.Context, elements []*DataElementValue, inherited []string, warn func(string)) *dicomjson.Item {
@@ -183,6 +188,14 @@ func jsonItem(ctx context.Context, elements []*DataElementValue, inherited []str
 		default:
 			a.Value = d.Value
 			a.Offset = d.Source.Position.ValueOffset
+			// The declaration the file made, as dataset writes it
+			// (SourceEncoding.CharacterSet): the model says what the source
+			// was in (PS3.18 F.2), the text being UTF-8 whatever it says.
+			if d.Tag == specificCharacterSet {
+				if declared := (&fileparse.File{DataElements: elements}).DeclaredCharacterSet(); len(declared) > 0 {
+					a.Shown = []byte(strings.Join(declared, `\`))
+				}
+			}
 		}
 		attrs = append(attrs, a)
 	}

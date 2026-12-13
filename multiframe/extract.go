@@ -321,7 +321,8 @@ func ExtractFrames(src *dataset.Dataset, r FrameRange, opts Options) (*dataset.D
 	}
 	out := src.Clone()
 	for _, e := range out.GetAll() {
-		if t, ok := e.Tag(); ok && t.IsPrivate() {
+		// Any odd group: private, or one PS3.5 7.1.1 reserves.
+		if t, ok := e.Tag(); ok && t.Group()&1 == 1 {
 			out.Remove(t)
 		}
 	}

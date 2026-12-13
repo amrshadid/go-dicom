@@ -42,7 +42,7 @@ func (c *checker) beyondTables(ds *dataset.Dataset, named map[uint32]int) {
 // 6).
 func (c *checker) retired(top *dataset.Dataset) {
 	walk(top, "", nil, func(_ *dataset.Dataset, t tag.Tag, _ *dataelem.DataElement, where string, _ []*dataset.Dataset) {
-		if t.IsPrivate() {
+		if t.Group()&1 == 1 { // private, or reserved (the private rule)
 			return
 		}
 		info := t.GetInfo()
@@ -66,7 +66,8 @@ func (c *checker) retired(top *dataset.Dataset) {
 // allows at the end of any data set.
 func (c *checker) notInIOD(ds *dataset.Dataset, path string, isNamed func(tag.Tag) bool) {
 	for _, t := range ds.Tags() {
-		if t.IsPrivate() || t.IsGroupLength() || t.Group() <= 0x0002 || isNamed(t) {
+		// Odd groups, private or reserved, are the private rule's.
+		if t.Group()&1 == 1 || t.IsGroupLength() || t.Group() <= 0x0002 || isNamed(t) {
 			continue
 		}
 		if g := t.Group(); g >= 0x5000 && g <= 0x50FF || g >= 0x6000 && g <= 0x60FF {

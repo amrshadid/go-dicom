@@ -148,7 +148,9 @@ func TestStoreKeepsWhatItCan(t *testing.T) {
 
 // TestStorePassesOverWhatIsNotAnInstance checks a part that is not a DICOM
 // file: it cannot be listed, having no UID, so it shows in the status
-// alone. Beside an instance the answer is 202, and on its own 409.
+// alone. Beside an instance the answer is 202, and on its own 400, bad
+// syntax (PS3.18 Table 10.5.3-1), with the reason; it was 409 with an
+// empty answer (R4 review).
 func TestStorePassesOverWhatIsNotAnInstance(t *testing.T) {
 	backend := &recorder{}
 	server := NewServer(backend)
@@ -156,8 +158,9 @@ func TestStorePassesOverWhatIsNotAnInstance(t *testing.T) {
 	if status != http.StatusAccepted || len(listed(answer, "00081199")) != 1 {
 		t.Errorf("beside an instance: status %d: %s", status, raw)
 	}
-	if status, _, _ := post(t, server, "/studies", []byte("notes about the patient")); status != http.StatusConflict {
-		t.Errorf("on its own: status %d", status)
+	if status, _, raw := post(t, server, "/studies", []byte("notes about the patient")); status != http.StatusBadRequest ||
+		!strings.Contains(raw, "could be read as a DICOM instance") {
+		t.Errorf("on its own: status %d: %s", status, raw)
 	}
 	if len(backend.put) != 1 {
 		t.Errorf("the archive was given %d instances", len(backend.put))
@@ -186,7 +189,7 @@ func TestStoreRefusals(t *testing.T) {
 		{"a type that is not stored", "/studies", `multipart/related; type="text/plain"; boundary=` + boundary, multi.Bytes(), http.StatusUnsupportedMediaType},
 		// The part has no type, so it is the root the type names (PS3.18
 		// 8.6.1.2), and a Part 10 file is not DICOM JSON.
-		{"a file sent as metadata", "/studies", `multipart/related; type="application/dicom+json"; boundary=` + boundary, multi.Bytes(), http.StatusConflict},
+		{"a file sent as metadata", "/studies", `multipart/related; type="application/dicom+json"; boundary=` + boundary, multi.Bytes(), http.StatusBadRequest},
 		{"no parts", "/studies", `multipart/related; type="application/dicom"; boundary=` + boundary, []byte("--" + boundary + "--\r\n"), http.StatusBadRequest},
 		{"a body cut short", "/studies", `multipart/related; type="application/dicom"; boundary=` + boundary, multi.Bytes()[:len(multi.Bytes())/2], http.StatusBadRequest},
 		{"a study that is not a UID", "/studies/abc", `multipart/related; boundary=` + boundary, multi.Bytes(), http.StatusBadRequest},

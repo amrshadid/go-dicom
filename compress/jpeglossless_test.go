@@ -22,6 +22,10 @@ import (
 // sc_rgb.jpgls is pydicom's own SC_rgb_jpeg_gdcm.dcm, an 8-bit RGB frame with
 // three color components, against pydicom's decode of it.
 //
+// mr_small_sv1_pt2.jpgls is the same original coded by dcmcjpeg with point
+// transform 2 (+el +pt 2); dcmdjpeg decodes it to the original with its two
+// low bits clear.
+//
 // restart_sv1.jpgls has a restart marker every two rows, which neither dcmtk
 // nor the corpus provides. scripts/fixtures/jpeglossless-restart.py encodes it
 // from T.81 and writes it only once libjpeg decodes it to restart_expected.raw.
@@ -62,6 +66,31 @@ func TestJPEGLosslessMatchesPydicom(t *testing.T) {
 			}
 		}
 		t.Fatal("output differs from pydicom's but no sample did")
+	}
+}
+
+// TestJPEGLosslessPointTransform decodes the same image coded by dcmcjpeg
+// with point transform 2 (+el +pt 2): the coder drops the two low bits of each
+// sample and the decoder shifts them back, so every sample is pydicom's
+// reading of the original with its two low bits clear, as dcmdjpeg decodes it.
+func TestJPEGLosslessPointTransform(t *testing.T) {
+	stream := readFixture(t, "mr_small_sv1_pt2.jpgls")
+	original := readFixture(t, "mr_small_expected.raw")
+
+	got, err := compress.NewJPEGLosslessDecompressor().Decompress(stream)
+	if err != nil {
+		t.Fatalf("Decompress: %v", err)
+	}
+	if len(got) != len(original) {
+		t.Fatalf("decoded %d bytes, want %d", len(got), len(original))
+	}
+	for i := 0; i+1 < len(got); i += 2 {
+		g := binary.LittleEndian.Uint16(got[i:])
+		w := binary.LittleEndian.Uint16(original[i:]) &^ 3
+		if g != w {
+			t.Fatalf("sample %d = %d, want %d (the original %d with its two low bits clear)",
+				i/2, int16(g), int16(w), int16(binary.LittleEndian.Uint16(original[i:])))
+		}
 	}
 }
 

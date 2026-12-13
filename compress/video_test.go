@@ -62,7 +62,7 @@ func TestYUVToSamplesInterlaced(t *testing.T) {
 	}
 	for _, progressive := range []bool{true, false} {
 		out := make([]byte, w*h*3)
-		yuvToSamples(out, w, h, 3, y, w, cb, cr, 1, 1, progressive)
+		yuvToSamples(out, w, h, 3, y, w, cb, cr, 1, 1, progressive, &bt601Limited)
 		for row, c := range want[progressive] {
 			r, _, _ := partialToRGB(126, 128, cr[c])
 			if out[row*w*3] != r {

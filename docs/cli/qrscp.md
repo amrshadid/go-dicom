@@ -109,8 +109,10 @@ DICOMWEB_TOKEN=s3cret go-dicom qrscp -port 11112 -output archive -move-dest DEST
 ```
 
 A request without the token is answered 401. `-web 8080` (a port alone)
-listens on this machine only; `-web host:port` listens beyond it and needs a
-token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
+listens on this machine only, and without a token answers only requests
+addressed to `localhost` or a loopback address (403 otherwise), so a web
+page cannot reach it by pointing its own name at 127.0.0.1 (DNS
+rebinding); `-web host:port` listens beyond it and needs a token. `DICOMWEB_TOKEN` keeps the token out of the process list, where
 `-web-token` would show it.
 
 A DICOMweb request the archive could not answer is printed as `-> 500`,

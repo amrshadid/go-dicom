@@ -132,6 +132,13 @@ func (f *retrieveModelFlags) identifier(m qrModel, level, study, series string) 
 	}
 	switch {
 	case f.model == "" || m.hierarchy:
+		// A C-GET or C-MOVE names the unique key of its level (PS3.4
+		// C.4.2.2.1); a peer refuses one that does not, with A900.
+		given := map[string]string{"STUDY": study, "SERIES": series, "IMAGE": uids}
+		flags := map[string]string{"STUDY": "-study", "SERIES": "-series", "IMAGE": "-instance"}
+		if flag, known := flags[strings.ToUpper(level)]; known && given[strings.ToUpper(level)] == "" {
+			return nil, fmt.Errorf("-level %s retrieves what %s names; pass it (PS3.4 C.4.2.2.1)", level, flag)
+		}
 		add(tag.New(0x0008, 0x0052), dataelem.CS, level)
 		if study != "" {
 			add(tag.New(0x0020, 0x000D), dataelem.UI, study)

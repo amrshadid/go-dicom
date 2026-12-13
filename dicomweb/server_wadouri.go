@@ -796,8 +796,12 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 			}
 		}
 		draw = func(n int) (raster.Image, error) {
-			return renderAlone(r.Context(), source.attributes, source.frames, n, window, scale, "", nil,
+			img, err := renderAlone(r.Context(), source.attributes, source.frames, n, window, scale, "", nil,
 				!s.noRenderedOverlays)
+			if err != nil {
+				return nil, err
+			}
+			return squarePixels(img, source.attributes.PixelAspect(n-1)), nil
 		}
 	}
 
@@ -805,6 +809,11 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	for _, keyword := range q.Annotation {
 		annotate |= annotateKeywords[keyword]
 	}
+	var refused []string
+	for _, keyword := range refusedKeywords(annotate, s.refusedAnnotation) {
+		refused = append(refused, annotationRefused(keyword))
+	}
+	annotate &^= s.refusedAnnotation
 	var drawnWith *dataset.RenderOptions
 	if q.PresentationUID == "" {
 		drawnWith = &dataset.RenderOptions{Window: window}
@@ -835,7 +844,7 @@ func (s *Server) uriPicture(r *http.Request, q *WADOURIRequest, data []byte, att
 	default:
 		err = jpeg.Encode(&out, pictures[0], &jpeg.Options{Quality: quality})
 	}
-	return out.Bytes(), warnings, err
+	return out.Bytes(), append(refused, warnings...), err
 }
 
 // viewRegion cuts a picture to the request's region, which is fractions of

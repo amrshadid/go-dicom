@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// TestAFloodOverTheLimitHoldsBoundedGoroutines: with the SCP full, callers
-// that connect and send nothing are each refused in a goroutine that waits
-// for their A-ASSOCIATE-RQ until ARTIM. A flood of them held one goroutine
-// each; now at most maxOverLimitRefusals are held, and the rest are closed
+// TestAFloodOverTheLimitHoldsBoundedGoroutines: callers that connect and
+// send nothing each wait in a goroutine for their A-ASSOCIATE-RQ until
+// ARTIM. A flood of them held one goroutine each; now at most
+// maxWaitingPerAddress from one address are held, and the rest are closed
 // unanswered.
 func TestAFloodOverTheLimitHoldsBoundedGoroutines(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -52,9 +52,9 @@ func TestAFloodOverTheLimitHoldsBoundedGoroutines(t *testing.T) {
 		}
 		conns = append(conns, c)
 	}
-	if len(conns) <= maxOverLimitRefusals {
+	if len(conns) <= maxWaitingPerAddress {
 		t.Fatalf("only %d of %d callers connected, too few to go past the bound of %d",
-			len(conns), flood, maxOverLimitRefusals)
+			len(conns), flood, maxWaitingPerAddress)
 	}
 	// Every connection is accepted at once; give the accept loop a moment
 	// to have dealt with them all, the goroutine count to settle.
@@ -63,9 +63,9 @@ func TestAFloodOverTheLimitHoldsBoundedGoroutines(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		grew = runtime.NumGoroutine() - base
 	}
-	if grew > maxOverLimitRefusals+4 {
+	if grew > maxWaitingPerAddress+4 {
 		t.Errorf("a flood of %d silent callers over the limit holds %d goroutines, want at most %d",
-			len(conns), grew, maxOverLimitRefusals)
+			len(conns), grew, maxWaitingPerAddress)
 	}
 	// The last caller, past the bound, was closed unanswered rather than
 	// left waiting for ARTIM.

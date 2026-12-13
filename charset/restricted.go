@@ -88,6 +88,11 @@ func inGR94(_ rune, b []byte) bool {
 	return len(b) == 2 && b[0] >= 0xA1 && b[0] <= 0xFE && b[1] >= 0xA1 && b[1] <= 0xFE
 }
 
+// noneBeyondASCII holds no character past ASCII: the default repertoire as
+// the G0 of a declaration with code extensions, where a byte above 0x7F is
+// G1's and G1 holds nothing until a set is designated into it.
+func noneBeyondASCII(rune, []byte) bool { return false }
+
 // inJISX0201 reports whether r is in JIS X 0201, the Romaji and Katakana of
 // ISO_IR 13.
 func inJISX0201(r rune, _ []byte) bool { return isJISX0201(r) }

@@ -110,6 +110,7 @@ The functions and methods that end in `WithContext` log to it instead of
 | `charset` | `ConvertEncodingsWithContext`, `DecodeBytesWithContext`, `EncodeStringWithContext`, `DecodePersonNameWithContext`, `EncodePersonNameWithContext`, `NewCharacterSetWithContext` |
 | `filereader/attributes` | `TextEncodingsWithContext`, `DecodeTextWithContext`, `DICOMJSONWithContext` |
 | `dataelem` | `GetTextValueWithContext`, `GetPersonNameValueWithContext`, `SetTextValueWithContext`, `SetPersonNameValueWithContext` |
+| `filewriter` | `Write` and `WriteFile`: what the character set and the elements written warn of |
 
 The same context carries the validation modes, below. A function without
 `WithContext` uses `context.Background()`, and so `config.Logger` and the

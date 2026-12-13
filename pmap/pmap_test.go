@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/pmap"
 	"github.com/amrshadid/go-dicom/tag"
@@ -344,5 +345,26 @@ func TestReadRefusesOtherClasses(t *testing.T) {
 	}
 	if _, err := pmap.Read(nil); err == nil {
 		t.Error("nil was read")
+	}
+}
+
+// A map's frames are its per-frame items (PS3.3 C.7.6.16): a Number of
+// Frames beyond them is an issue, not an allocation. Before 1.13 three
+// million declared frames allocated 4 GB.
+func TestNumberOfFramesBeyondThePerFrameItemsIsAnIssue(t *testing.T) {
+	ds, err := pmap.New(series(t), f32Planes(series(t)), options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.Remove(tag.New(0x0028, 0x0008))
+	if err := ds.Add(dataelem.NewDataElement(tag.New(0x0028, 0x0008), dataelem.IS, "3000000")); err != nil {
+		t.Fatal(err)
+	}
+	m, err := pmap.Read(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Frames) != slices || len(m.Issues) == 0 {
+		t.Errorf("%d frames, issues %v; want %d and an issue", len(m.Frames), m.Issues, slices)
 	}
 }

@@ -23,6 +23,8 @@ set -euo pipefail
 
 SITE="https://www.itu.int/wftp3/av-arch/jctvc-site/bitstream_exchange/draft_conformance"
 here=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib/sh/download.sh
+. "$here/scripts/lib/sh/download.sh"
 
 dir=${1:-./.tools/hevc-conformance}
 mkdir -p "$dir"
@@ -49,7 +51,7 @@ fetch() {
       continue
     fi
     mkdir -p "$(dirname "$out")"
-    curl -fsSL --retry 3 -o "$out.part" "$base/$path"
+    download "$base/$path" "$out.part"
     got=$(sum "$out.part")
     if [ "$got" != "$want" ]; then
       rm -f "$out.part"

@@ -56,9 +56,10 @@ What `Anonymize` does, in order:
 3. **Curve and overlay data**, which the table names by a range of groups, are
    removed: every element of a curve group (50xx), and every element of an
    overlay group (6000 to 601E) whose Overlay Data goes. An overlay embedded
-   in the high bits of native Pixel Data (Overlay Bit Position at or above
-   Bits Stored, no Overlay Data) has that bit set to zero in every sample,
-   also when the pixels are left in the file.
+   in native Pixel Data (no Overlay Data, or an empty one, and an Overlay Bit
+   Position outside the stored bits that High Bit and Bits Stored place) has
+   that bit set to zero in every sample, also when the pixels are left in the
+   file.
 4. **Removes every private element**, except those Retain Safe Private keeps
    and those you keep with `SetPrivateAction` or `SetCustomAction`. Under
    Clean Descriptors a text value Retain Safe Private keeps goes through the
@@ -422,7 +423,7 @@ if ok {
 	fmt.Println(e.Name, e.Basic(), e.Code(anonymize.ColumnRetainPatientCharacteristics)) // Patient's Sex Z K
 }
 vr, safe := anonymize.LookupSafePrivate(0x0019, "GEMS_ACQU_01", 0x23)
-fmt.Println(vr, safe, anonymize.ProfileTableEdition) // DS true 2026d
+fmt.Println(vr, safe, anonymize.ProfileTableEdition) // DS true 2026e
 ```
 
 `ProfileTable()` returns every row and `ProfileEntries()` iterates them; codes

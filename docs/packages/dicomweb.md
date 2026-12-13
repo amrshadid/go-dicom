@@ -155,10 +155,10 @@ instance's metadata.
   larger than it names no instance and is counted as unreadable. The whole
   request past `WithMaxStoreBytes` is still 413.
 - A search answers at most `DefaultMaxSearchResults` (10000) results unless
-  `WithMaxSearchResults` says otherwise, with no limit given or a larger one;
-  when there were more it adds `Warning: 299 ... "The number of results
-  exceeded the maximum supported by the server. Additional results can be
-  requested."` (PS3.18 8.3.4.4), and the client pages on with `offset`.
+  `WithMaxSearchResults` says otherwise, with no limit given or a larger one.
+  When results remain, cut by that or by the request's `limit`, it adds
+  `Warning: 299 ... "There are N additional results that can be requested"`
+  (PS3.18 8.3.4.4), and the client pages on with `offset`.
 - A client is told a 500 happened, and that an instance was not kept
   (0110H), never why. The cause goes to the logger `WithLogger` gives, at
   error level, with the method, path and status of the request but not its

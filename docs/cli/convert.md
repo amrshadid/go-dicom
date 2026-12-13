@@ -160,7 +160,8 @@ Wrote j2k.json: DICOM JSON, 151 top-level elements
 This is the PS3.18 Annex F model DICOMweb serves, binary values as
 `InlineBinary`. JSON carries no transfer syntax, so for compressed pixel data
 the command prints the `-syntax` that `create` needs to rebuild the file.
-Text is written as UTF-8, and Specific Character Set says `ISO_IR 192`.
+Text is written as UTF-8, and Specific Character Set says what the file
+declared, as PS3.18 F.2 has it: the character set of the source.
 
 ### DICOM XML
 
@@ -190,7 +191,15 @@ Tag,Name,VR,Length,Value
 ```
 
 NIfTI output is a single-file NIfTI-1 image of the decoded pixels, every
-frame, with pixel spacing and position taken from the file.
+frame, placed in the patient as dcm2niix places it: the image's position and
+orientation, each frame's functional groups, or an RT Dose's Grid Frame
+Offset Vector, turned from DICOM's LPS into NIfTI's RAS. Rescale Slope and
+Intercept go in `scl_slope` and `scl_inter` (an RT Dose's Dose Grid Scaling,
+so its values are doses); frames with different rescales are written as
+float32 with it applied. An image with no place in the patient is written
+with sform and qform codes 0. Frames at unequal distances, an image that
+maps its values through a Modality LUT Sequence, and more than 32767 voxels
+along an axis are refused with the reason.
 
 ### A video, as MP4 or a bare stream
 

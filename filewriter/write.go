@@ -47,7 +47,7 @@ func Write(ctx context.Context, w io.Writer, meta *FileMetaInfo, ds *dataset.Dat
 		read, ok := ds.SourceEncoding()
 		opts.Preserve = ok && read.TransferSyntaxUID == meta.TransferSyntaxUID
 	}
-	elements, err := ElementsFromDatasetWithOptions(ds, opts)
+	elements, err := elementsFromDatasetContext(ctx, ds, opts)
 	if err != nil {
 		return err
 	}

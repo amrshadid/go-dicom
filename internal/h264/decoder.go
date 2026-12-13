@@ -72,6 +72,12 @@ type Frame struct {
 	YStride, CStride int
 	// Interlaced is set for a frame of two field pictures.
 	Interlaced bool
+	// Matrix is the matrix_coefficients its sequence parameter set's video
+	// usability information gives (H.273 Table 4), 2 (unspecified) when it
+	// gives none, and FullRange its video_full_range_flag: how Y, Cb and Cr
+	// become R, G and B.
+	Matrix    int
+	FullRange bool
 	// Inter is set, and the planes are nil, for a frame that is predicted
 	// from other frames and is not decoded; it says which frames around it
 	// are.
@@ -559,7 +565,7 @@ func frameOf(pic *refpic.Picture[uint16], interlaced bool) *Frame {
 	sps := fd.sps
 	f := &Frame{Index: fd.index, Width: sps.Width, Height: sps.Height,
 		ChromaFormat: sps.ChromaFormatIDC, BitDepth: sps.BitDepthLuma, BitDepthChroma: sps.BitDepthChroma,
-		Interlaced: interlaced, YStride: pic.Y.Stride}
+		Interlaced: interlaced, YStride: pic.Y.Stride, Matrix: sps.VUI.Matrix, FullRange: sps.VUI.FullRange}
 	// Separate color planes are each decoded as luma, at its bit depth:
 	// bit_depth_chroma_minus8 is not used when ChromaArrayType is 0
 	// (7.4.2.1.1).

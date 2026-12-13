@@ -76,9 +76,19 @@ func (t Tag) Element() uint16 {
 	return uint16(uint32(t) & 0xFFFF)
 }
 
-// IsPrivate returns true if the tag is a private tag (odd group number).
+// IsPrivate reports whether the tag is a private tag: an odd group other
+// than 0001, 0003, 0005, 0007 and FFFF, which PS3.5 7.1.1 excludes ("Private
+// Data Elements have an odd Group Number that is not (0001,eeee),
+// (0003,eeee), (0005,eeee), (0007,eeee), or (FFFF,eeee)"). Those groups
+// were counted private. Code that removes private elements for privacy
+// tests the odd group itself, so an element in one of them still goes.
 func (t Tag) IsPrivate() bool {
-	return (t.Group() & 0x0001) == 0x0001
+	switch g := t.Group(); g {
+	case 0x0001, 0x0003, 0x0005, 0x0007, 0xFFFF:
+		return false
+	default:
+		return g&1 == 1
+	}
 }
 
 // IsPrivateCreator returns true if this is a private creator tag.

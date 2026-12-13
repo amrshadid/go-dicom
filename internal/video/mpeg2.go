@@ -63,6 +63,7 @@ type MPEG2Sequence struct {
 	ColorPrimaries       int
 	Transfer             int
 	Matrix               int
+	ColorDescribed       bool // the display extension's color description flag
 	DisplayWidth         int
 	DisplayHeight        int
 	hasDisplayExtension  bool
@@ -130,7 +131,7 @@ func (s *MPEG2Sequence) Extend(payload []byte) error {
 	case MPEG2ExtDisplay:
 		s.hasDisplayExtension = true
 		s.VideoFormat = int(b.u(3))
-		if b.flag() {
+		if s.ColorDescribed = b.flag(); s.ColorDescribed {
 			s.ColorPrimaries = int(b.u(8))
 			s.Transfer = int(b.u(8))
 			s.Matrix = int(b.u(8))

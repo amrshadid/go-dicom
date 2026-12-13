@@ -124,6 +124,16 @@ func negotiateContexts(
 			rejectionTS = req.TransferSyntaxes[0]
 		}
 
+		// Presentation-context-ID values are odd integers between 1 and 255
+		// (PS3.8 9.3.2.2); one that is not is no context of this
+		// association, refused provider-rejection, no-reason.
+		if req.ID%2 == 0 {
+			result.Result = PCResultNoReason
+			result.TransferSyntax = rejectionTS
+			results = append(results, result)
+			continue
+		}
+
 		// Check abstract syntax support
 		if !supportedAbstractSyntaxes[req.AbstractSyntax] {
 			result.Result = PCResultAbstractSyntaxNotSupported

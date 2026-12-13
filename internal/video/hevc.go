@@ -402,6 +402,8 @@ func ParseHEVCSPSLayer(rbsp []byte, layer int, vps *HEVCVPS) (*HEVCSPS, error) {
 	s.StrongIntraSmooth = b.flag()
 	if b.flag() { // vui_parameters_present_flag
 		parseHEVCVUI(b, s)
+	} else {
+		s.VUI.ColorPrimaries, s.VUI.Transfer, s.VUI.Matrix = 2, 2, 2
 	}
 	if b.flag() { // sps_extension_present_flag
 		s.RangeExtension = b.flag()

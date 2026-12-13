@@ -336,8 +336,12 @@ $ go-dicom qrscp -port 41004 -bind 127.0.0.1 -output archive -web 0.0.0.0:41081
 Error: -web 0.0.0.0:41081 can be reached from other machines, so it needs -web-token (or DICOMWEB_TOKEN): without one anybody who can reach the port can read the archive
 ```
 
-With a token, every request needs `Authorization: Bearer <token>`. Otherwise
-the answer is 401. A path outside `/dicom-web` gets 404. Under `-tls`, the
+Without a token, the service answers only a request whose `Host` is
+`localhost` or a loopback address, and any other with 403: a web page
+whose own name an attacker points at 127.0.0.1 (DNS rebinding) would
+otherwise be of the same origin as the archive for the browser on this
+machine. With a token, every request needs `Authorization: Bearer <token>`.
+Otherwise the answer is 401. A path outside `/dicom-web` gets 404. Under `-tls`, the
 service is HTTPS with the same certificate, and with `-tls-ca` it asks for a
 client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-https).
 
@@ -444,7 +448,17 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   side is sent without text and with a `Warning: 299` saying so; lines that
   do not fit, and characters the font has no glyph for (drawn as boxes),
   are reported the same way. `Render.Annotation` gives what a request asked
-  for, to a caller that answers with `ParseRender`.
+  for, to a caller that answers with `ParseRender`, and `Render.SetAnnotation`
+  changes it.
+
+  The patient keyword draws Patient's Name, ID, Birth Date and Sex into the
+  pixels, where no header filter can take them out again. A server whose
+  pictures may go where identifiers must not limits it:
+  `WithRenderedAnnotation(dataset.AnnotateTechnique)` draws technique text
+  alone, and `WithRenderedAnnotation(0)` none. A keyword held back is named
+  in a `Warning: 299` and the picture is sent without it, as v1.12.1 did for
+  the whole parameter. Add `WithRenderedOverlays(false)`, since an overlay
+  plane can hold text too.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not

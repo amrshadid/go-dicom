@@ -30,7 +30,11 @@ import (
 // Latitude\u200b Ref". They were removed; with them removed from the 1.12.1
 // view, the two views are identical byte for byte, so no tag, action or
 // column changed.
-const goldenProfileTableHash = "9f6426bb8768a91f1730f2fc4931ce1d224c8aa5c4d464e010b54ad84c233b61"
+//
+// The second (2026-12-13): the tables are regenerated from 2026e, and the
+// view's first line, edition=2026d, became edition=2026e. Every row is the
+// same, byte for byte.
+const goldenProfileTableHash = "44b18926cb0df0c537f333706eef47c4698708a9ed0529d23a110d6c49cd7a63"
 
 // profileColumns is every column the library defines, in constant order.
 func profileColumns() []anonymize.ProfileColumn {

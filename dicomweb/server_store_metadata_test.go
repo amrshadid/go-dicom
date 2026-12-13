@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"hash/crc32"
 	raster "image"
@@ -11,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"os"
 	"strings"
 	"testing"
 
@@ -437,4 +439,53 @@ func spacePadded(t *testing.T, where string, ds *dataset.Dataset) {
 		}
 		return nil
 	})
+}
+
+// spoolCounter is a backend that counts the files in dir when an instance
+// is put, which is once the whole request has been read.
+type spoolCounter struct {
+	*recorder
+	dir  string
+	seen int
+}
+
+func (s *spoolCounter) Put(ctx context.Context, instance *dataset.Dataset) error {
+	entries, _ := os.ReadDir(s.dir)
+	s.seen = len(entries)
+	return s.recorder.Put(ctx, instance)
+}
+
+// TestStoreMetadataSpoolsBulkData: the parts of bulk data wait for the end
+// of the request in temporary files, not in memory, and are removed once it
+// is answered. They were held in memory, every one, referenced or not: 12
+// parts of 50 MB took a server from 35 MB to 802 MB (R4 review).
+func TestStoreMetadataSpoolsBulkData(t *testing.T) {
+	dir := t.TempDir()
+	// os.TempDir reads TMPDIR on Unix and TMP, then TEMP, on Windows.
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
+	a := instance(t, "1.2.3.1")
+	add(t, a, tag.New(0x0009, 0x0010), dataelem.LO, "EXAMPLE")
+	byReference(t, a, tag.New(0x0009, 0x1010), dataelem.OB, "bulk/a-private")
+	backend := &spoolCounter{recorder: &recorder{}, dir: dir}
+	value := bytes.Repeat([]byte("value "), 1000)
+	status, _, raw := postParts(t, NewServer(backend), "/studies/1.2.3.100", mediaDICOMJSON,
+		sentPart{mediaDICOMJSON, "", jsonOf(t, a)},
+		sentPart{mediaOctetStream, "bulk/a-private", value},
+		sentPart{mediaOctetStream, "bulk/unreferenced-1", value},
+		sentPart{mediaOctetStream, "bulk/unreferenced-2", value},
+	)
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, raw)
+	}
+	if backend.seen != 3 {
+		t.Errorf("%d files waited in the temporary directory, want the 3 parts", backend.seen)
+	}
+	if got := reread(t, keptBy(t, backend.recorder, "1.2.3.1")).GetValue(tag.New(0x0009, 0x1010)); !bytes.Equal(got, value) {
+		t.Errorf("kept %d bytes of the value, not the %d sent", len(got), len(value))
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("%d files were left in the temporary directory", len(entries))
+	}
 }

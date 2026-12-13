@@ -67,7 +67,10 @@ Moving from pacs:11112 to DEST (level: SERIES)
 C-MOVE completed: 1 instance(s) moved to DEST
 ```
 
-At `SERIES` level give both `-study` and `-series`.
+At `SERIES` level give both `-study` and `-series`. A retrieve names the unique key
+of its level (PS3.4 C.4.2.2.1): `-study` at `STUDY`, `-series` at `SERIES`,
+`-instance` at `IMAGE`. Without it the command stops before connecting and
+says which flag is missing; a peer would refuse it with A900.
 
 ### Another model
 

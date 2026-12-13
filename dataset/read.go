@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -32,13 +33,19 @@ func (ds *Dataset) TextOrEmpty(t tag.Tag) string {
 }
 
 // Values is the values of the element at t, split at the backslash and trimmed
-// of spaces: nil when the element is absent or has no value.
+// of spaces: nil when the element is absent or has no value. Under GBK or
+// GB18030 a backslash byte that is the second byte of a character does not
+// split (charset.SplitValues).
 func (ds *Dataset) Values(t tag.Tag) []string {
 	s, _ := ds.Text(t)
 	if s == "" {
 		return nil
 	}
-	parts := strings.Split(s, `\`)
+	var encodings []string
+	if cs := ds.GetCharacterSet(); cs != nil {
+		encodings = cs.Encodings
+	}
+	parts := charset.SplitValues([]byte(s), encodings)
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
@@ -84,7 +91,7 @@ func (ds *Dataset) Items(t tag.Tag) []*Dataset {
 	if !ok {
 		return nil
 	}
-	out := []*Dataset{}
+	out := make([]*Dataset, 0, seq.Length())
 	for i := 0; i < seq.Length(); i++ {
 		item, err := seq.Get(i)
 		if err != nil {
@@ -100,12 +107,27 @@ func (ds *Dataset) Items(t tag.Tag) []*Dataset {
 }
 
 // FirstItem is the first item of the sequence at t, nil when there is none.
-func (ds *Dataset) FirstItem(t tag.Tag) *Dataset {
-	items := ds.Items(t)
-	if len(items) == 0 {
+func (ds *Dataset) FirstItem(t tag.Tag) *Dataset { return ds.Item(t, 0) }
+
+// Item is item n, counted from 0, of the sequence at t, nil when the data set
+// has no such sequence or the sequence has no item n. It reads that item
+// alone, so a loop over a frame's functional groups costs the same at any
+// number of frames.
+func (ds *Dataset) Item(t tag.Tag, n int) *Dataset {
+	elem, ok := ds.Get(t)
+	if !ok {
 		return nil
 	}
-	return items[0]
+	seq, ok := elem.GetValue().(*sequence.Sequence)
+	if !ok || n < 0 || n >= seq.Length() {
+		return nil
+	}
+	item, err := seq.Get(n)
+	if err != nil {
+		return nil
+	}
+	inner, _ := item.(*Dataset)
+	return inner
 }
 
 // FrameGroup is the first item of the functional group sequence at t for a

@@ -7,12 +7,12 @@ import (
 )
 
 // The numbers of conditions evaluated are published (CONFORMANCE, go-dicom
-// validate -coverage); this holds them to what the tables of PS3.3 2026d
+// validate -coverage); this holds them to what the tables of PS3.3 2026e
 // give, so a change in either is seen.
 func TestConditionCoverage(t *testing.T) {
 	got := validate.Coverage()
 	want := validate.ConditionCoverage{
-		Attributes: 1891, AttributesEvaluated: 1426,
+		Attributes: 1896, AttributesEvaluated: 1428,
 		Modules: 323, ModulesEvaluated: 233,
 		FunctionalGroups: 171, FunctionalGroupsEvaluated: 108,
 		AttributesRecordedOnlyHere: 160, ModulesRecordedOnlyHere: 188, FunctionalGroupsRecordedOnlyHere: 32,

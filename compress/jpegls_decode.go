@@ -56,6 +56,18 @@ type jpeglsScan struct {
 	near       int
 	interleave int // 0 none, 1 line, 2 sample
 	pointTrans int
+
+	// tables holds, beside each entry of components, the mapping table its
+	// samples are passed through (Tm in T.87 C.2.3), zero for none.
+	tables []int
+}
+
+// jpeglsMappingTable is one table an LSE segment of type 2 starts and type 3
+// segments continue (T.87 C.2.4.1.2 and C.2.4.1.3): width is Wt, the bytes in
+// an entry, and entries the values in order of the index that selects them.
+type jpeglsMappingTable struct {
+	width   int
+	entries []int32
 }
 
 // decodeJPEGLSContext parses a JPEG-LS stream and decodes its scans under
@@ -77,6 +89,9 @@ func decodeJPEGLSContext(ctx context.Context, data []byte) (*jpeglsImage, error)
 		// restartInterval is Ri of the last DRI segment, in lines; zero is
 		// none. A DRI holds for every scan after it until another replaces it.
 		restartInterval int
+
+		// tables are the mapping tables the LSE segments defined, by TID.
+		tables map[int]*jpeglsMappingTable
 	)
 
 	for pos+1 < len(data) {
@@ -128,7 +143,7 @@ func decodeJPEGLSContext(ctx context.Context, data []byte) (*jpeglsImage, error)
 			return nil, fmt.Errorf("%w: frame marker 0x%02X is not JPEG-LS (SOF55)", errNotJPEGLS, marker)
 
 		case markerLSE:
-			if err := parseLSE(body, &params); err != nil {
+			if err := parseLSE(body, &params, &tables); err != nil {
 				return nil, err
 			}
 			pos += segLen
@@ -149,6 +164,13 @@ func decodeJPEGLSContext(ctx context.Context, data []byte) (*jpeglsImage, error)
 			if err != nil {
 				return nil, err
 			}
+			if scan.pointTrans != 0 {
+				// T.87 does use Pt, but only for near-lossless coding of fewer
+				// bits; the decoder would have to scale the result back, and no
+				// encoder this package has met writes it.
+				return nil, fmt.Errorf("jpegls: the scan has point transform %d (T.87 C.2.3), which this decoder does not apply",
+					scan.pointTrans)
+			}
 
 			scanParams := params
 			scanParams.near = scan.near
@@ -159,6 +181,9 @@ func decodeJPEGLSContext(ctx context.Context, data []byte) (*jpeglsImage, error)
 			consumed, err := decodeJPEGLSScan(check, img, scan, &scanParams, data[pos+segLen:], restartInterval)
 			if err != nil {
 				return nil, nameLegacyThresholds(err, params, scanParams, img.precision)
+			}
+			if err := applyJPEGLSMappingTables(img, scan, tables); err != nil {
+				return nil, err
 			}
 			scans++
 			pos += segLen + consumed
@@ -256,13 +281,18 @@ func parseJPEGLSRestartInterval(body []byte) (int, error) {
 // zero, which computeDefaults reads as "use the default" (T.87 C.2.4.1.1), and
 // computeDefaults is also where the values are checked, because their range
 // depends on the NEAR of the scan they are used in.
-func parseLSE(body []byte, params *jpeglsParams) error {
+func parseLSE(body []byte, params *jpeglsParams, tables *map[int]*jpeglsMappingTable) error {
 	if len(body) < 1 {
 		return fmt.Errorf("jpegls: empty LSE segment")
 	}
-	// Only type 1 carries coding parameters; the others are mapping tables this
-	// decoder does not need.
-	if body[0] != 1 {
+	switch body[0] {
+	case 1:
+		// Coding parameters, below.
+	case 2, 3:
+		return parseLSEMappingTable(body, tables)
+	default:
+		// Type 4 sets the image size beyond 65535 (T.87 Amendment), which the
+		// frame header check refuses anyway; other types are unknown.
 		return nil
 	}
 	if len(body) < 11 {
@@ -279,6 +309,94 @@ func parseLSE(body []byte, params *jpeglsParams) error {
 		params.maxVal = maxVal
 	}
 	params.t1, params.t2, params.t3, params.reset = t1, t2, t3, reset
+	return nil
+}
+
+// parseLSEMappingTable reads an LSE segment of type 2, which starts mapping
+// table TID with entries Wt bytes wide (T.87 C.2.4.1.2), or of type 3, which
+// adds entries to a table already started (C.2.4.1.3).
+//
+// Entries of one or two bytes are kept. A wider entry maps one index to
+// several values, such as an RGB triple for a palette image; that would change
+// the number of samples a pixel has from what the data set declares, so it is
+// refused rather than cut down.
+func parseLSEMappingTable(body []byte, tables *map[int]*jpeglsMappingTable) error {
+	id := int(body[0])
+	if len(body) < 2 {
+		return fmt.Errorf("jpegls: LSE type %d is %d bytes, too short for a table ID", id, len(body))
+	}
+	tid := int(body[1])
+	if tid == 0 {
+		return fmt.Errorf("jpegls: LSE type %d names mapping table 0, which T.87 C.2.4.1.2 reserves", id)
+	}
+	if *tables == nil {
+		*tables = map[int]*jpeglsMappingTable{}
+	}
+
+	var (
+		t    *jpeglsMappingTable
+		data []byte
+	)
+	if id == 2 {
+		if len(body) < 3 {
+			return fmt.Errorf("jpegls: LSE type 2 for table %d has no entry width", tid)
+		}
+		w := int(body[2])
+		if w < 1 || w > 2 {
+			return fmt.Errorf("jpegls: mapping table %d has %d-byte entries; entries of one or two bytes are applied",
+				tid, w)
+		}
+		t = &jpeglsMappingTable{width: w}
+		(*tables)[tid] = t
+		data = body[3:]
+	} else {
+		t = (*tables)[tid]
+		if t == nil {
+			return fmt.Errorf("jpegls: LSE type 3 continues mapping table %d, which no type 2 started", tid)
+		}
+		data = body[2:]
+	}
+	if len(data)%t.width != 0 {
+		return fmt.Errorf("jpegls: mapping table %d has %d bytes of entries, not a whole number of %d-byte entries",
+			tid, len(data), t.width)
+	}
+	for i := 0; i < len(data); i += t.width {
+		if t.width == 1 {
+			t.entries = append(t.entries, int32(data[i]))
+		} else {
+			t.entries = append(t.entries, int32(binary.BigEndian.Uint16(data[i:])))
+		}
+	}
+	return nil
+}
+
+// applyJPEGLSMappingTables replaces each sample of a component the scan maps
+// with the entry of its table that the sample selects (T.87 C.2.3, Tm), so the
+// image holds the values the encoder mapped from rather than the indices.
+func applyJPEGLSMappingTables(img *jpeglsImage, scan *jpeglsScan, tables map[int]*jpeglsMappingTable) error {
+	for i, tid := range scan.tables {
+		if tid == 0 {
+			continue
+		}
+		t := tables[tid]
+		if t == nil {
+			return fmt.Errorf("jpegls: scan maps a component through table %d, which no LSE segment defined", tid)
+		}
+		if t.width*8 > img.precision && img.precision <= 8 {
+			// The output keeps the frame's sample size; a two-byte entry in a
+			// one-byte image would be cut.
+			return fmt.Errorf("jpegls: mapping table %d has %d-byte entries for %d-bit samples",
+				tid, t.width, img.precision)
+		}
+		plane := img.planes[scan.components[i]]
+		for j, v := range plane {
+			if int(v) >= len(t.entries) {
+				return fmt.Errorf("jpegls: sample %d selects entry %d of mapping table %d, which has %d",
+					j, v, tid, len(t.entries))
+			}
+			plane[j] = t.entries[v]
+		}
+	}
 	return nil
 }
 
@@ -353,6 +471,7 @@ func parseJPEGLSScanHeader(body []byte, compIDs []byte) (*jpeglsScan, error) {
 			return nil, fmt.Errorf("jpegls: scan names component %d, which the frame does not declare", id)
 		}
 		scan.components = append(scan.components, idx)
+		scan.tables = append(scan.tables, int(body[1+i*2+1]))
 	}
 	return scan, nil
 }

@@ -25,8 +25,9 @@
 //
 // XML is UTF-8 here. Text is converted to it from the character set the data
 // set declares, by a function the caller gives (Options.Text), and Specific
-// Character Set (0008,0005) is written as declared: PS3.19 has it say what
-// the source was in, not what the XML is in.
+// Character Set (0008,0005) is written as declared, or as the source file
+// declared it (dicomjson.Attribute.Shown): PS3.19 has it say what the source
+// was in, not what the XML is in.
 package dicomxml
 
 import (
@@ -213,6 +214,9 @@ func (x *writer) attribute(item *dicomjson.Item, a *dicomjson.Attribute, outers 
 
 	if declared != "" && x.opts.Text != nil && vr.IsCharacterSet(resolved) {
 		raw = x.opts.Text(resolved, raw, declared)
+	}
+	if a.Shown != nil {
+		raw = a.Shown
 	}
 	values, err := renderValues(resolved, raw)
 	if err != nil {

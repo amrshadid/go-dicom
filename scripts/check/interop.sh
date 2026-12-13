@@ -98,6 +98,10 @@ sys.exit(0 if s.connect_ex(('127.0.0.1',$port))==0 else 1)
 # ---------------------------------------------------------------------------
 note "Preparing fixture"
 FIXTURE="$WORKDIR/fixture.dcm"
+# fixture_study is the fixture's Study Instance UID: a C-GET or C-MOVE names
+# the unique key of its level (PS3.4 C.4.2.2.1), and one without it is
+# refused A900.
+fixture_study() { python3 -c 'import sys, pydicom; print(pydicom.dcmread(sys.argv[1]).StudyInstanceUID)' "$FIXTURE"; }
 if ! python3 -c "
 from pydicom.data import get_testdata_file
 import shutil
@@ -338,7 +342,7 @@ PY
     # Seed the Q/R server, then retrieve what was seeded.
     if "$PY_STORESCU" 127.0.0.1 11152 "$FIXTURE" -aec GOQR >/dev/null 2>&1; then
       if (cd "$WORKDIR/qr_got" && "$PY_GETSCU" 127.0.0.1 11152 -aec GOQR -S \
-            -k QueryRetrieveLevel=STUDY -k StudyInstanceUID= -od . >/dev/null 2>&1); then
+            -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$(fixture_study)" -od . >/dev/null 2>&1); then
         received=$(find "$WORKDIR/qr_got" -type f | head -1)
         if [ -n "$received" ]; then
           verify_transfer "$received" "C-GET sub-operations"
@@ -371,7 +375,7 @@ PY
   if wait_for_port 11155 && wait_for_port 11156; then
     if "$PY_STORESCU" 127.0.0.1 11156 "$FIXTURE" -aec GOMOVE >/dev/null 2>&1; then
       if "$PY_MOVESCU" 127.0.0.1 11156 -aec GOMOVE -aem MVDEST -S \
-           -k QueryRetrieveLevel=STUDY -k StudyInstanceUID= >/dev/null 2>&1; then
+           -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$(fixture_study)" >/dev/null 2>&1; then
         received=$(find "$WORKDIR/mv_dest" -type f | head -1)
         if [ -n "$received" ]; then
           verify_transfer "$received" "C-MOVE sub-operations"
@@ -644,7 +648,7 @@ if wait_for_port "$cli_port"; then
     fail "findscu could not query qrscp"
   fi
 
-  if "$GODICOM" getscu -aec QRSCP -level STUDY -output "$cli_out" \
+  if "$GODICOM" getscu -aec QRSCP -level STUDY -study "$(fixture_study)" -output "$cli_out" \
       "127.0.0.1:$cli_port" > "$WORKDIR/cli-getscu.log" 2>&1; then
     retrieved=$(find "$cli_out" -name '*.dcm' | wc -l | tr -d ' ')
     if [ "$retrieved" -ge 1 ]; then

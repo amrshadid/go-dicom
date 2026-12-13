@@ -9,11 +9,12 @@
 # and pydicom's source at the tag named below for the private dictionary,
 # checks each against the SHA-256 recorded in scripts/gen/standard.sha256, runs
 # every generator and gofmts what they wrote. Over the edition the files were
-# generated from, it reproduces them byte for byte; standard_edition_test.go
+# generated from, it reproduces them byte for byte; internal/repocheck/standard_edition_test.go
 # fails when the generated files do not all name one edition.
 #
 # An edition with no sums recorded yet is refused; STANDARD_RECORD=1 records
 # the sums of what was downloaded instead, for the commit that moves to it.
+# STANDARD_BASE replaces the download location of the parts (see below).
 # Downloads are kept in $STANDARD_CACHE (default: a directory under $TMPDIR)
 # and reused when their sums still match. The XML is not kept in the
 # repository.
@@ -43,6 +44,8 @@ esac
 pydicom=v3.0.2
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib/sh/download.sh
+. "$repo/scripts/lib/sh/download.sh"
 sums=$repo/scripts/gen/standard.sha256
 cache=${STANDARD_CACHE:-${TMPDIR:-/tmp}/go-dicom-standard}
 mkdir -p "$cache/$edition"
@@ -62,7 +65,7 @@ fetch() {
 	want=$(awk -v n="$name" '$2 == n { print $1 }' "$sums")
 	if [ -z "$want" ] || [ ! -f "$file" ] || [ "$(sha256 "$file")" != "$want" ]; then
 		echo "downloading $url" >&2
-		curl -fsSL --retry 3 -o "$file.part" "$url"
+		download "$url" "$file.part"
 		mv "$file.part" "$file"
 	fi
 	got=$(sha256 "$file")
@@ -80,7 +83,11 @@ fetch() {
 	fi
 }
 
-base=https://dicom.nema.org/medical/dicom/$edition/source/docbook
+# The newest edition is sometimes served only as "current" before its own
+# directory is published; STANDARD_BASE names that place. The sums recorded
+# for the edition still pin what is read, and each generator takes the
+# edition from the XML's own title.
+base=${STANDARD_BASE:-https://dicom.nema.org/medical/dicom/$edition/source/docbook}
 for part in 03 04 06 15 16; do
 	fetch "$edition/part$part.xml" "$base/part$part/part$part.xml"
 done

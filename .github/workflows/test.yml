@@ -44,6 +44,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -68,6 +74,14 @@ jobs:
           flags: unittests
           name: codecov-umbrella
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   # A 32-bit target. int is 32 bits there, so a length or an offset that fits
   # everywhere else can overflow, and a constant can fail to compile: 1.8.0
   # did not build for any 32-bit target (#258), and nothing here said so.
@@ -85,6 +99,12 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
 
       - name: Download dependencies
         run: go mod download
@@ -136,6 +156,14 @@ jobs:
           packages=$(go list ./... | grep -v -E '/(network|cli|dcmstore|examples|scripts)(/|$)' | grep -v -x 'github.com/amrshadid/go-dicom')
           go test -exec qemu-arm -timeout 20m $packages
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   network-integration:
     name: Network Integration Tests - ${{ matrix.os }} - Go ${{ matrix.go-version }}
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -153,6 +181,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -161,6 +195,14 @@ jobs:
 
       - name: Run network integration tests (real TCP SCP+SCU)
         run: go test -v -race -timeout 5m -run TestIntegration ./network/...
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
 
   fuzz:
     name: Fuzz - parsers of untrusted input - shard ${{ matrix.shard }} of 3
@@ -277,6 +319,12 @@ jobs:
         with:
           go-version: '1.25'
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -298,6 +346,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq dcmtk
           /usr/bin/storescu --version | head -1
+
+      # The reference DICOM to NIfTI converter: convert --format nifti must
+      # place every voxel where dcm2niix places it.
+      - name: Install dcm2niix
+        run: |
+          sudo apt-get install -y -qq dcm2niix
+          dcm2niix -v | head -2 || true
 
       # The reference JPEG 2000 codec, for the encoder (#308): what this
       # library writes has to be decoded by something that is not it.
@@ -420,7 +475,7 @@ jobs:
       # is older and has its own private dictionary. Built from the pinned
       # source and cached by the script's hash; the test finds it through
       # GODICOM_DCMDUMP.
-      - name: Cache dcmdump 3.7.0
+      - name: Cache DCMTK 3.7.0
         uses: actions/cache@v4
         with:
           path: ~/.tools/dcmtk
@@ -430,6 +485,16 @@ jobs:
         run: |
           bash scripts/tools/install-dcmtk.sh "$HOME/.tools/dcmtk"
           echo "GODICOM_DCMDUMP=$HOME/.tools/dcmtk/bin/dcmdump" >> "$GITHUB_ENV"
+
+      # The distribution's DCMTK has no dcmencap or dcmdecap; 3.7.0's are
+      # built beside dcmdump. DCMTK_BIN names one directory for every DCMTK
+      # program, so it is set for these tests alone.
+      - name: Encapsulated documents against DCMTK 3.7.0
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+        run: |
+          DCMTK_BIN="$HOME/.tools/dcmtk/bin" go test ./encapdoc -count=1 -v \
+            -run 'TestDcmtkExtractsWhatWeWrote|TestWeExtractWhatDcmtkWrote'
 
       # The outside readers of what the authoring packages write (SEG,
       # parametric maps, RT structure sets, SR, presentation states):
@@ -594,6 +659,10 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           echo "corpus: $GODICOM_PYDICOM_DATA"
+          # A file of pydicom-data, which pydicom downloads into ~/.pydicom/data
+          # on first use, where anonymize's overlay test looks for it.
+          "$HOME/dicomvenv/bin/python" -c \
+            "from pydicom.data import get_testdata_file; print(get_testdata_file('MR-SIEMENS-DICOM-WithOverlays.dcm', download=True))"
           go test ./... -count=1
 
       # The Modified Dates shift is compared with pydicom deid's JITTER on the
@@ -695,6 +764,14 @@ jobs:
           path: /tmp/tmp.*/
           if-no-files-found: ignore
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   lint:
     name: Lint - golangci-lint
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -772,7 +849,9 @@ jobs:
       # go1.25.12 and reported GO-2026-6090 and GO-2026-5972, both fixed in
       # go1.25.13. Under go1.25.13 it then reported eleven more (net/http,
       # crypto/tls, crypto/x509, mime/multipart), fixed only in Go 1.26, as Go
-      # 1.25 had left the support window; hence go1.26.11.
+      # 1.25 had left the support window; hence go1.26. Under go1.26.11 it
+      # reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 (net/http), fixed
+      # in go1.26.12.
       #
       # Keep this in step with the toolchain directive in go.mod. Whichever of
       # the two decides the version — it depends on whether GOTOOLCHAIN is local
@@ -781,7 +860,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
 
       - name: Verify module
         run: go mod verify
@@ -942,6 +1021,12 @@ jobs:
         with:
           go-version: '1.25'
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       # ffmpeg is the second decoder the video decoders are compared with,
       # and with libx264 and libx265 it writes the generated test streams.
       # A pinned static build, checked by SHA-256, not the distribution's,
@@ -1032,7 +1117,9 @@ jobs:
             tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
           # TestDicomwebClientRetrievesAVideo needs Python's dicomweb-client,
           # which the interoperability job installs; it runs there.
-          go test -count=1 -v -run 'Video|MPEG2|HEVC' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+          go test -count=1 -v -run 'Video|MPEG2|HEVC|UndecodedSyntax' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+            grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
+          go test -count=1 -v -run 'TestConvertFrameOfAVideoStreams' ./internal/cli |
             grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
           # The suites must have run, not skipped: every H.264.1 stream of
           # the pinned list (the test logs the count), and every H.265.1
@@ -1045,6 +1132,67 @@ jobs:
           grep -q "15 SCC streams: 186 frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
           grep -q "78 multilayer streams: 189 layers, 2477 pictures match .*; 1 layers refused" video.log
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
+  # Every test must run in some job. A test that needs an outside tool skips
+  # where the tool is missing, and if every job lacks it the test checks
+  # nothing while the run is green (the video job's dicomweb-client check, and
+  # seven oracle tests, before 1.13). This lists every test that passed in no
+  # job, and every test no job started, with the message it gave; those not
+  # in scripts/lib/sh/skips-allowed.txt need a job that runs them, and fail
+  # the audit, which CI Passed needs.
+  skip-audit:
+    name: Skip audit
+    if: ${{ always() && github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+    needs: [test, test-32bit, network-integration, interop, video]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      - name: Download the test outcomes
+        uses: actions/download-artifact@v7
+        with:
+          pattern: outcomes-*
+          path: outcomes
+
+      - name: List the tests that ran in no job
+        env:
+          LIST_TESTS: "1"
+        run: |
+          scripts/lib/sh/test-outcomes.sh report outcomes | tee audit.txt
+          {
+            echo "## Tests that ran in no job"
+            echo '```'
+            cat audit.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s outcomes/unexplained.tsv ]; then
+            echo "::error::tests ran in no job and are not in scripts/lib/sh/skips-allowed.txt; run them in a job or list them there with the reason"
+            exit 1
+          fi
+
+      - name: Upload the audit
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skip-audit
+          path: |
+            audit.txt
+            outcomes/nowhere.tsv
+            outcomes/unexplained.tsv
 
   ci-passed:
     name: CI Passed
@@ -1061,6 +1209,7 @@ jobs:
       - build
       - module-check
       - docs
+      - skip-audit
       - release-check
     steps:
       # `needs` alone does not fail this job when a dependency fails, because

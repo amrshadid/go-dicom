@@ -3,9 +3,11 @@ package dicomjson
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -16,6 +18,9 @@ import (
 // DecodeObject decodes with UseNumber: through float64, an integer above
 // 2^53 is no longer the integer that was written.
 func DecodeObject(data []byte) (map[string]Element, error) {
+	if err := checkMemberNames(data); err != nil {
+		return nil, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var m map[string]Element
@@ -23,6 +28,36 @@ func DecodeObject(data []byte) (map[string]Element, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// ErrMemberName is an attribute member whose name is one of the model's in
+// another case.
+var ErrMemberName = errors.New("dataset: DICOM JSON member names are case-sensitive")
+
+// checkMemberNames refuses an attribute whose member is named "VR", "value"
+// or the like: PS3.18 F.2 names them "vr", "Value", "InlineBinary" and
+// "BulkDataURI", and Go's decoder matches a struct field in any case, so
+// such a member was read as the field. A member of another name is left to
+// the decoder, which passes over it.
+func checkMemberNames(data []byte) error {
+	var attrs map[string]json.RawMessage
+	if json.Unmarshal(data, &attrs) != nil {
+		return nil // the decoder says what is wrong
+	}
+	for key, raw := range attrs {
+		var members map[string]json.RawMessage
+		if json.Unmarshal(raw, &members) != nil {
+			continue
+		}
+		for name := range members {
+			for _, known := range []string{"vr", "Value", "InlineBinary", "BulkDataURI"} {
+				if name != known && strings.EqualFold(name, known) {
+					return fmt.Errorf("%w: %s has %q, not %q (PS3.18 F.2)", ErrMemberName, key, name, known)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ParseKey reads the eight-hex-digit member name.
@@ -64,10 +99,13 @@ func ReencodeItem(raw map[string]any) (map[string]Element, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dataset: re-encoding a sequence item: %w", err)
 	}
-	if out, err := DecodeObject(b); err == nil {
+	out, err := DecodeObject(b)
+	if err == nil {
 		return out, nil
 	}
-	var out map[string]Element
+	if errors.Is(err, ErrMemberName) {
+		return nil, err
+	}
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, fmt.Errorf("dataset: decoding a sequence item: %w", err)
 	}

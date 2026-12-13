@@ -19,7 +19,15 @@ A comprehensive, high-performance Go library for reading, writing, manipulating,
 
 ## Overview
 
-go-dicom is designed for healthcare IT systems, medical imaging applications, PACS systems, and clinical data management. It provides:
+go-dicom is designed for healthcare IT systems, medical imaging applications, PACS systems, and clinical data management.
+> **Not a medical device.** go-dicom is a general-purpose library, not a
+> medical device, and it carries no regulatory clearance. A product that uses
+> it in a clinical setting treats it as software of unknown provenance (SOUP,
+> IEC 62304) and validates it for its own intended use: the integrator is
+> responsible for that validation. [CONFORMANCE.md](./CONFORMANCE.md) states
+> what it does and does not do, and how each claim is checked.
+
+It provides:
 
 - **Complete DICOM file I/O** with support for all transfer syntaxes (.dcm, .ima, DICOMDIR, raw)
 - **DICOM networking** — SCU/SCP with C-ECHO, C-STORE, C-FIND, C-MOVE, C-GET, and all N-DIMSE services
@@ -483,7 +491,7 @@ The library is organized into focused packages, each handling a specific DICOM a
 |---------|-------------|
 | [pixels](./pixels/) | Pixel data access and statistical analysis |
 | [overlays](./overlays/) | Overlay groups, ROI analysis, graphics. Deprecated: `Dataset.Overlays` reads overlay planes |
-| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, tilted and unevenly spaced stacks with their true geometry, and typed refusals for slices off one line, mixed sizes, duplicates and missing geometry; one file per slice or Enhanced and Legacy Converted multi-frame |
+| [volume](./volume/) | A series assembled into a stack with its geometry: slice order along the normal, spacing, pixel spacing, tilted and unevenly spaced stacks with their true geometry, and typed refusals for slices off one line, mixed sizes, duplicates and missing geometry; one file per slice, Enhanced and Legacy Converted multi-frame, or an RT Dose's frames by their Grid Frame Offset Vector |
 | [waveforms](./waveforms/) | The Waveform Module (PS3.3 C.10.9): multiplex groups and channels in every sample format, a channel in physical units, the limits of the 16 Waveform Storage IODs, annotations and presentation states |
 | [multiframe](./multiframe/) | Classic single-frame CT, MR and PET images to one Legacy Converted Enhanced image and back, and the Query/Retrieve View an archive presents |
 | [codes](./codes/) | The Code of a Code Sequence item, and the context groups and coding schemes of PS3.16, generated from the standard |
@@ -709,8 +717,8 @@ scp.SetHandler(&network.StorageHandler{
 | DICOM PS3.8 - Network Communication (Upper Layer) | Supported |
 | DICOM PS3.10 - Media Storage and File Format | Supported |
 | DICOM PS3.15 - Security (TLS, de-identification) | Supported — the Basic Profile covers every attribute in Table E.1-1, verified to leave none of them unchanged across pydicom's corpus |
-| Native DICOM Model (Part 19, XML) | Supported — `dataset.ToDICOMXML`, `WriteDICOMXML`, `FromDICOMXML`: every VR, person name components, sequences, private creators, InlineBinary and BulkData (uri or uuid), text converted to UTF-8 from the Specific Character Set, and documents in an ISO-8859 XML encoding read. Base64 binary is little endian, as in DICOM JSON (dcmtk 3.7.0 writes OW big endian). Checked against dcm2xml 3.7.0 and the PS3.19 A.1.6 schema on 195 files |
-| DICOM JSON Model (Part 18) | Supported — `dataset.ToDICOMJSON`, `FromDICOMJSON`, verified against pydicom's `to_json` across its corpus. `filereader/attributes.DICOMJSON` writes the same document, byte for byte, from a file's elements without linking `dataset` or the codecs, and gives a `BulkDataURI` for the values a caller chooses. A private attribute whose VR the file does not state takes GDCM's, resolved through the file's own private creator, and is UN with its value as InlineBinary when that is unknown or does not fit |
+| Native DICOM Model (Part 19, XML) | Supported — `dataset.ToDICOMXML`, `WriteDICOMXML`, `FromDICOMXML`: every VR, person name components, sequences, private creators, InlineBinary and BulkData (uri or uuid), text converted to UTF-8 from the Specific Character Set, and documents in an ISO-8859 XML encoding read. Base64 binary is little endian, as in DICOM JSON (dcmtk 3.7.0 writes OW big endian). Compared once with dcm2xml 3.7.0 and the PS3.19 A.1.6 schema on 195 files; the CI tests round trips and fuzzes the reader |
+| DICOM JSON Model (Part 18) | Supported — `dataset.ToDICOMJSON`, `FromDICOMJSON`, compared in CI with pydicom's `to_json` on ten corpus files of every encoding. `filereader/attributes.DICOMJSON` writes the same document, byte for byte, from a file's elements without linking `dataset` or the codecs, and gives a `BulkDataURI` for the values a caller chooses. A private attribute whose VR the file does not state takes GDCM's, resolved through the file's own private creator, and is UN with its value as InlineBinary when that is unknown or does not fit |
 | ISO 2022 - Character set escape sequences | Supported |
 
 ### Performance

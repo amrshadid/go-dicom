@@ -29,7 +29,9 @@ const privateRef = "PS3.5 7.8.1"
 // retired check.
 func (c *checker) privateElements(top *dataset.Dataset) {
 	walk(top, "", nil, func(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement, where string, _ []*dataset.Dataset) {
-		if !t.IsPrivate() || t.Element() == 0x0000 {
+		// Every odd group: the private ones, and those PS3.5 7.1.1 reserves,
+		// which tag.IsPrivate does not count and this rule reports.
+		if t.Group()&1 != 1 || t.Element() == 0x0000 {
 			return
 		}
 		add := func(format string, args ...any) {

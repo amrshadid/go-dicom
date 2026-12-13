@@ -592,6 +592,14 @@ func decodeAssociateRQ(data []byte) (*AssociateRQ, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Each presentation context of an association has its own ID
+			// (PS3.8 7.1.1.13): the A-ASSOCIATE-AC answers by ID alone, so
+			// two contexts under one ID cannot be told apart.
+			for _, seen := range pdu.PresentationContexts {
+				if seen.ID == pc.ID {
+					return nil, NewPDUError("PARSE", fmt.Sprintf("presentation context ID %d is proposed twice", pc.ID))
+				}
+			}
 			pdu.PresentationContexts = append(pdu.PresentationContexts, *pc)
 		case ItemTypeUserInformation:
 			ui, err := decodeUserInformation(itemData)

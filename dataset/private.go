@@ -339,7 +339,9 @@ func (ds *Dataset) GetAllPrivateTags() []tag.Tag {
 
 	for _, tagVal := range ds.order {
 		t := tag.FromInt(tagVal)
-		if t.IsPrivate() {
+		// Any odd group: private, or one PS3.5 7.1.1 reserves, which no
+		// standard attribute is either.
+		if t.Group()&1 == 1 {
 			privateTags = append(privateTags, t)
 		}
 	}

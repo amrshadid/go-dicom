@@ -64,6 +64,11 @@ type Frame struct {
 	// a B-frame of an open GOP at the start of the stream, or one after a
 	// broken link (6.3.8), and any frame predicted from such a frame.
 	Missing bool
+	// Matrix is the matrix_coefficients of the sequence display extension
+	// (ISO/IEC 13818-2 6.3.6, H.273 Table 4) when it describes the color,
+	// 2 (unspecified) when it does not: how Y, Cb and Cr become R, G and B.
+	// MPEG-2 has no full range.
+	Matrix int
 }
 
 // picture is a frame buffer and what the decoder knows of the frame in it.
@@ -508,7 +513,10 @@ func (d *decoder) flush() error {
 func (d *decoder) output(p *picture) error {
 	f := &Frame{
 		Index: d.out, Type: p.typ, Width: d.width, Height: d.height, ChromaFormat: d.chroma,
-		Progressive: p.progressive, TopFieldFirst: p.topFirst, Missing: p.missing,
+		Progressive: p.progressive, TopFieldFirst: p.topFirst, Missing: p.missing, Matrix: 2,
+	}
+	if d.seq != nil && d.seq.ColorDescribed {
+		f.Matrix = d.seq.Matrix
 	}
 	if !p.missing {
 		f.Y, f.Cb, f.Cr = p.y, p.cb, p.cr

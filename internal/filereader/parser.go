@@ -178,11 +178,11 @@ type ReadOptions struct {
 	// allocated. A value SkipBulkData leaves in the file costs its element
 	// and nothing more.
 	//
-	// The count is a bound on the tree, within a small factor of what it
-	// takes, and not an exact measure. Read with SkipBulkData, it is how
-	// large a header may be, and with both options memory stays within
-	// about MaxHeaderBytes however the file is built. Zero is no bound, as
-	// before it existed.
+	// The count is a bound on what the read leaves held, the parsed tree and
+	// the data set GetDataset builds from it, and not an exact measure. Read
+	// with SkipBulkData, it is how large a header may be, and with both
+	// options memory stays within about MaxHeaderBytes however the file is
+	// built. Zero is no bound, as before it existed.
 	MaxHeaderBytes int64
 
 	// Visit, when set, is shown each data element as it is read, at any
@@ -305,10 +305,15 @@ func (dfr *Reader) readItemsOf(t tag.Tag, explicitVR bool, depth int,
 }
 
 // ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
-// data element and for a sequence item, besides the bytes of its value.
+// data element and for a sequence item, besides the bytes of its value: what
+// one takes in the parsed tree and in the data set GetDataset builds from it,
+// measured on 64-bit Go (about 200 and 310 bytes for an element, 65 and 240
+// for an empty item) and rounded up. At 64 and 32 the count was a quarter to
+// a tenth of the memory, and a 12 MB file of empty items held 450 MB under a
+// bound of 64 MiB.
 const (
-	ElementCost = 64
-	ItemCost    = 32
+	ElementCost = 512
+	ItemCost    = 320
 )
 
 // ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
@@ -519,17 +524,45 @@ func (dfr *Reader) ReadFileMetaInfo() (*FileMetaInfo, error) {
 
 	startPosition := dfr.position
 
-	// A stated group length bounds the header. Without one the loop relies on the
-	// group check inside it, which is also a useful guard when a stated length is
-	// wrong.
-	for !haveGroupLength || dfr.position-startPosition < int64(groupLength) {
+	// The header is every element of group 0002, whatever (0002,0000) states:
+	// the loop ends at the first element of another group. A stated length
+	// too small had left the rest of the header, the Transfer Syntax UID with
+	// it, to the data set, so a big endian data set was read as little endian
+	// and lost; pydicom reads the group whole too. One too large is cut short
+	// by the same check. Past the stated length of a deflated data set the
+	// bytes are compressed and not read as a tag, and from a source that
+	// cannot seek a tag read past it could not be put back: both end there.
+	for {
 		elementStart := dfr.position
+		pastAt := int64(-1) // the source's offset here, when past the stated length
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) {
+			if metaInfo.TransferSyntaxUID == DeflatedExplicitVRLittleEndianUID {
+				break
+			}
+			at, err := dfr.reader.Seek(0, io.SeekCurrent)
+			if err != nil {
+				break
+			}
+			pastAt = at
+		}
 		tagValue, err := dfr.ReadTag()
 		if err != nil {
 			if err == io.EOF {
 				break
 			}
+			// Past the stated length what follows is the data set's to read,
+			// and so is its end.
+			if pastAt >= 0 {
+				if _, seekErr := dfr.reader.Seek(pastAt, io.SeekStart); seekErr == nil {
+					dfr.position = elementStart
+					break
+				}
+			}
 			return nil, fmt.Errorf("failed to read meta element tag: %w", err)
+		}
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) && tagValue.Group() == 0x0002 {
+			dfr.logger().Warn("filereader: file meta element past the stated group length; read as meta",
+				"tag", tagValue.String(), "groupLength", groupLength)
 		}
 
 		// The first element outside group 0002 belongs to the data set. Put it
@@ -991,13 +1024,38 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
 				MaxSequenceDepth, element.Tag.String()))
 		}
+		// A UN of defined length that the dictionary calls a sequence is read
+		// as one (PS3.5 6.2.2 Note 2), but its bytes need not be items: a
+		// value written as UN by a writer that did not know it held a
+		// sequence. Then it is kept as the UN it was written as, with a
+		// warning, rather than failing the read of a file that is sound.
+		fromUN, at, heldAt, positionAt := element.WrittenVR == "UN", int64(-1), dfr.held, dfr.position
+		if fromUN {
+			if offset, err := dfr.reader.Seek(0, io.SeekCurrent); err == nil {
+				at = offset
+			}
+		}
 		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
+		if err != nil && at >= 0 && ErrorKind(err) != ReadErrorHeaderTooLarge && ErrorKind(err) != ReadErrorValueTooLong &&
+			ErrorKind(err) != ReadErrorNestingTooDeep {
+			if _, seekErr := dfr.reader.Seek(at, io.SeekStart); seekErr == nil {
+				dfr.position, dfr.held = positionAt, heldAt
+				dfr.warn("%s is UN and its dictionary VR is SQ, but its value is not a sequence (%v); kept as UN",
+					element.Tag.String(), err)
+				element.VR = "UN"
+				elementIsImplicit = false
+				err = nil
+				items = nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sequence %s: %w", element.Tag.String(), err)
 		}
-		element.Items = items
-		element.Position.DelimiterOffset = delimiter
-		return element, nil
+		if element.VR == "SQ" {
+			element.Items = items
+			element.Position.DelimiterOffset = delimiter
+			return element, nil
+		}
 	}
 
 	// Undefined length on an element the dictionary does not call a sequence is
@@ -1739,17 +1797,25 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 		return strings.TrimRight(toString(b), " ")
 	}
 
+	// uid is a UI value without its padding. PS3.5 6.2 pads a UID with a
+	// NUL, but writers pad with a space too, and a Transfer Syntax UID read
+	// with its space names no syntax: a big endian data set was then read as
+	// little endian and lost. pydicom and dcmdump read it.
+	uid := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
+	}
+
 	switch {
 	case group == 0x0002 && element == 0x0001:
 		metaInfo.FileMetaInformationVersion = value
 	case group == 0x0002 && element == 0x0002:
-		metaInfo.MediaStorageSOPClassUID = toString(value)
+		metaInfo.MediaStorageSOPClassUID = uid(value)
 	case group == 0x0002 && element == 0x0003:
-		metaInfo.MediaStorageSOPInstanceUID = toString(value)
+		metaInfo.MediaStorageSOPInstanceUID = uid(value)
 	case group == 0x0002 && element == 0x0010:
-		metaInfo.TransferSyntaxUID = toString(value)
+		metaInfo.TransferSyntaxUID = uid(value)
 	case group == 0x0002 && element == 0x0012:
-		metaInfo.ImplementationClassUID = toString(value)
+		metaInfo.ImplementationClassUID = uid(value)
 	case group == 0x0002 && element == 0x0013:
 		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
@@ -2242,22 +2308,31 @@ const MaxInflatedDatasetSize int64 = 256 << 20
 // it is for a non-seekable source; MaxInflatedDatasetSize is then the only
 // bound available.
 func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, error) {
-	zr := flate.NewReader(reader)
-	defer zr.Close()
-
-	// Scaling the limit to the compressed size is what keeps rejecting a bomb
-	// cheap. Against the absolute ceiling alone, a 300 KB file allocated
-	// 600 MiB before being refused — io.ReadAll grows by doubling, so the peak
-	// is roughly twice the limit, and the attacker picks the input size.
+	// The limit scales with the compressed size, up to the ceiling. A source
+	// that can seek is inflated twice, first only counting, so a bomb is
+	// refused having held nothing and a data set that fits is held once at
+	// its size; read into a growing buffer, a 280 KB file held 600 MB before
+	// it was refused. One that cannot seek grows a buffer up to the limit.
 	limit := inflate.LimitFor(compressedSize, MaxInflatedDatasetSize)
-
-	// Read one byte past the limit: if it materializes, the input expands
-	// beyond what is allowed and the rest is not worth decompressing.
-	out, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	var out []byte
+	var tooLarge bool
+	var err error
+	if start, seekErr := reader.Seek(0, io.SeekCurrent); seekErr == nil {
+		out, tooLarge, err = inflate.Measured(func() (io.ReadCloser, error) {
+			if _, err := reader.Seek(start, io.SeekStart); err != nil {
+				return nil, err
+			}
+			return flate.NewReader(reader), nil
+		}, limit)
+	} else {
+		zr := flate.NewReader(reader)
+		defer zr.Close()
+		out, tooLarge, err = inflate.Capped(zr, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(out)) > limit {
+	if tooLarge {
 		return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
 			compressedSize, limit))
 	}
@@ -2288,7 +2363,8 @@ func validateDataElement(elem *DataElementValue) error {
 	info := dict.Get(elem.Tag)
 
 	if info == nil {
-		if elem.Tag.IsPrivate() {
+		// Any odd group passes, private or one PS3.5 7.1.1 reserves.
+		if elem.Tag.Group()&1 == 1 {
 			return nil
 		}
 		// Group lengths, (gggg,0000), are standard but not enumerated in the
