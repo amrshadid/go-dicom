@@ -16,9 +16,9 @@ the library falls short of the standard, that appears in
 | | |
 |---|---|
 | Implementation Class UID | `1.2.826.0.1.3680043.10.511` |
-| Implementation Version Name | `GO-DICOM-1.12.1` |
+| Implementation Version Name | `GO-DICOM-1.13.0` |
 | Either, set by the application | `NetworkConfig.ImplementationClassUID` and `ImplementationVersionName`, sent in place of the two above (PS3.7 D.3.3.2) |
-| Documented against | `v1.12.1` |
+| Documented against | `v1.13.0` |
 | Last verified | 2026-12-04 |
 | DICOM Standard edition of the generated tables (PS3.3, PS3.4, PS3.6, PS3.15) | `2026e` (`tag.Edition`, `uid.Edition`, `anonymize.Edition`, `charset.Edition`); `go-dicom version -v` prints it. The private dictionary is pydicom's, from GDCM, and has no edition (`tag.PrivateDictionarySource`). `scripts/gen/standard.sh <edition>` regenerates every table from one edition |
 

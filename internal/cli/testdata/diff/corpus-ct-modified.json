@@ -47,7 +47,7 @@
       },
       "b": {
         "vr": "SH",
-        "value": "GO-DICOM-1.12.1",
+        "value": "GO-DICOM-1.13.0",
         "length": 16
       }
     },
