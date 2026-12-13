@@ -5,7 +5,7 @@
 + UI 1.2.826.0.1.3680043.10.511
 (0002,0013) Implementation Version Name
 - SH DCTOOL100
-+ SH GO-DICOM-1.12.1
++ SH GO-DICOM-1.13.0
 (0008,0060) Modality
 - CS CT
 (0008,1030) Study Description
