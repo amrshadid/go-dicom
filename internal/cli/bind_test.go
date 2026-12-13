@@ -71,8 +71,15 @@ func TestServersBindTheAddressGiven(t *testing.T) {
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			if !strings.Contains(out.String(), "127.0.0.1") {
-				t.Errorf("%s does not say which address it listens on:\n%s", c.name, out.String())
+			// The address is printed before the server listens, but what it
+			// printed reaches out through a pipe copied by another goroutine,
+			// which a connection can overtake (a Windows run saw nothing yet).
+			for !strings.Contains(out.String(), "127.0.0.1") {
+				if time.Now().After(deadline) {
+					t.Errorf("%s does not say which address it listens on:\n%s", c.name, out.String())
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
 			}
 			if other != "" {
 				if conn, err := net.DialTimeout("tcp", net.JoinHostPort(other, port), 2*time.Second); err == nil {
