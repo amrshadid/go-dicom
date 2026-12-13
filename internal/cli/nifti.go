@@ -154,16 +154,27 @@ func convertToNifti(path string) ([]byte, error) {
 		datatype, bitpix = niftiFloat32, 32
 	}
 
-	// Decoded once, so that each frame's values are read from samples.
-	if err := ds.DecompressInPlace(); err != nil {
-		return nil, fmt.Errorf("decoding the pixel data: %w", err)
-	}
 	per := rows * columns * samples
 	out := make([]byte, 0, niftiVoxelOffset+per*frames*max(bitpix/8/samples, 1))
 	dim := [3]int{columns, rows, frames}
 	header := niftiHeader(dim, affine, size, datatype, bitpix, slope, inter, niftiDescription(ds))
 	out = append(out, header...)
 	out = append(out, 0, 0, 0, 0) // extension flag: no extensions follow
+	if whole := niftiAsDecoded(ds, info, datatype); whole != nil {
+		// Each value is its decoded bytes: the frames are copied in order.
+		width := info.BitsAllocated / 8 * per
+		for _, fr := range order {
+			if len(whole) < (fr+1)*width {
+				return nil, fmt.Errorf("the pixel data holds %d bytes; frame %d needs %d", len(whole), fr+1, (fr+1)*width)
+			}
+			out = append(out, whole[fr*width:(fr+1)*width]...)
+		}
+		return out, nil
+	}
+	// Decoded once, so that each frame's values are read from samples.
+	if err := ds.DecompressInPlace(); err != nil {
+		return nil, fmt.Errorf("decoding the pixel data: %w", err)
+	}
 	for _, fr := range order {
 		values, err := ds.StoredValues(fr)
 		if err != nil {
@@ -178,6 +189,35 @@ func convertToNifti(path string) ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// niftiCopyDecoded lets a test write every value through the loop, to hold
+// the copy to what the loop writes.
+var niftiCopyDecoded = true
+
+// niftiAsDecoded is the decoded pixel data when each value the loop over
+// StoredValues would write is a sample's own bytes, and nil otherwise: an
+// integer datatype written as stored, of 8, 16 or 32 bits allocated, whose
+// stored bits fill the sample (Bits Stored equal to Bits Allocated, High Bit
+// the top one), so the value of a sample, signed or not, is its little
+// endian bytes. Copying them is what the loop writes, without a float64 for
+// each sample.
+func niftiAsDecoded(ds *dataset.Dataset, info *dataset.PixelDataInfo, datatype int) []byte {
+	switch {
+	case !niftiCopyDecoded, datatype == niftiFloat32,
+		info.BitsAllocated != 8 && info.BitsAllocated != 16 && info.BitsAllocated != 32,
+		info.BitsStored != info.BitsAllocated, info.HighBit != info.BitsAllocated-1:
+		return nil
+	}
+	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
+		// Float or Double Float Pixel Data: StoredValues gives floats.
+		return nil
+	}
+	whole, err := ds.DecodedPixelData()
+	if err != nil {
+		return nil
+	}
+	return whole
 }
 
 // appendNiftiValue appends one stored value x in datatype, little endian:

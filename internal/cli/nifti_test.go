@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
@@ -189,5 +191,54 @@ func TestNiftiDatatypes(t *testing.T) {
 			t.Errorf("%d bits, %d samples, signed=%v gave datatype %d bitpix %d, want %d and %d",
 				tc.bits, tc.samples, tc.signed, datatype, bitpix, tc.datatype, tc.bitpix)
 		}
+	}
+}
+
+// TestNiftiCopyIsTheLoop: where the decoded bytes are copied in place of
+// going through StoredValues a sample at a time, the file is byte for byte
+// the one the loop writes, over images of 8, 16 and 32 bits allocated,
+// signed and not, with stored bits short of the sample and filling it,
+// gray and color, one frame and several, native and compressed.
+func TestNiftiCopyIsTheLoop(t *testing.T) {
+	corpus := outsidetools.PydicomDataDir()
+	if corpus == "" {
+		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
+	}
+	copied := 0
+	for _, name := range []string{
+		"CT_small.dcm", "MR_small.dcm", "MR_small_RLE.dcm", "MR_small_bigendian.dcm", "emri_small.dcm",
+		"emri_small_RLE.dcm", "SC_rgb.dcm", "SC_rgb_rle.dcm", "SC_rgb_32bit.dcm", "SC_rgb_rle_32bit.dcm",
+		"OBXXXX1A.dcm", "JPEG2000.dcm", "MR2_J2KR.dcm", "JPEG-LL.dcm", "rtdose.dcm", "liver.dcm",
+		"MR-SIEMENS-DICOM-WithOverlays.dcm",
+	} {
+		path := filepath.Join(corpus, name)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		niftiCopyDecoded = false
+		want, wantErr := convertToNifti(path)
+		niftiCopyDecoded = true
+		got, gotErr := convertToNifti(path)
+		if (wantErr == nil) != (gotErr == nil) {
+			t.Fatalf("%s: the loop gives %v and the copy %v", name, wantErr, gotErr)
+		}
+		if wantErr != nil {
+			continue
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s: the copy writes another file than the loop", name)
+		}
+		if f, err := os.Open(path); err == nil {
+			df, err := filereader.ReadDICOMFile(filebase.NewFileReader(f))
+			_ = f.Close()
+			if err == nil {
+				if info, err := df.GetDataset().GetPixelDataInfo(); err == nil && info.BitsStored == info.BitsAllocated {
+					copied++
+				}
+			}
+		}
+	}
+	if copied < 3 {
+		t.Fatalf("only %d of the images took the copy; the comparison says too little", copied)
 	}
 }
