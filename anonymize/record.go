@@ -2,11 +2,14 @@ package anonymize
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -17,8 +20,7 @@ const MethodCodingScheme = "DCM"
 
 // MethodCodeValue is the code value of an entry of PS3.16 CID 7050,
 // De-identification Method: the profile or option that was applied. The
-// values and meanings were checked against the code table in pydicom's
-// source and against the standard.
+// values are the standard's, and their meanings are read from it.
 type MethodCodeValue string
 
 // The code values of CID 7050. Each is in the DCM scheme; [MethodCodeValue.Meaning]
@@ -56,26 +58,21 @@ const (
 	MethodRetainInstitutionIdentity MethodCodeValue = "113112"
 )
 
-// methodMeanings are the code meanings of CID 7050.
-var methodMeanings = map[MethodCodeValue]string{
-	MethodBasicProfile:                    "Basic Application Confidentiality Profile",
-	MethodCleanPixelData:                  "Clean Pixel Data Option",
-	MethodCleanRecognizableVisualFeatures: "Clean Recognizable Visual Features Option",
-	MethodCleanGraphics:                   "Clean Graphics Option",
-	MethodCleanStructuredContent:          "Clean Structured Content Option",
-	MethodCleanDescriptors:                "Clean Descriptors Option",
-	MethodRetainLongitudinalFullDates:     "Retain Longitudinal Temporal Information Full Dates Option",
-	MethodRetainLongitudinalModifiedDates: "Retain Longitudinal Temporal Information Modified Dates Option",
-	MethodRetainPatientCharacteristics:    "Retain Patient Characteristics Option",
-	MethodRetainDeviceIdentity:            "Retain Device Identity Option",
-	MethodRetainUIDs:                      "Retain UIDs Option",
-	MethodRetainSafePrivate:               "Retain Safe Private Option",
-	MethodRetainInstitutionIdentity:       "Retain Institution Identity Option",
-}
-
 // Meaning returns the code meaning CID 7050 gives the value, or an empty
-// string for a value the context group does not hold.
-func (v MethodCodeValue) Meaning() string { return methodMeanings[v] }
+// string for a value the context group does not hold. The meanings are
+// PS3.16's own, read from the generated context groups of package codes.
+func (v MethodCodeValue) Meaning() string {
+	g, ok := codes.ContextGroup(7050)
+	if !ok {
+		return ""
+	}
+	for _, c := range g.Codes {
+		if c.SchemeDesignator == MethodCodingScheme && c.Value == string(v) {
+			return c.Meaning
+		}
+	}
+	return ""
+}
 
 // Code returns the value as a code of the DCM scheme with its meaning, ready
 // for [RecordDeidentificationMethod].
@@ -96,28 +93,16 @@ type MethodCode struct {
 	Meaning string
 }
 
-var basicProfileCode = MethodBasicProfile.Code()
-
-// optionCodes are the CID 7050 codes of the options a profile applies on top
-// of the Basic Profile.
-var optionCodes = map[Profile]MethodCode{
-	CleanDescriptorsProfile:       MethodCleanDescriptors.Code(),
-	CleanGraphicsProfile:          MethodCleanGraphics.Code(),
-	CleanStructuredContentProfile: MethodCleanStructuredContent.Code(),
-	RetainLongFullDatesProfile:    MethodRetainLongitudinalFullDates.Code(),
-	RetainPatientCharsProfile:     MethodRetainPatientCharacteristics.Code(),
-	RetainDeviceIdentProfile:      MethodRetainDeviceIdentity.Code(),
-	RetainUIDsProfile:             MethodRetainUIDs.Code(),
-	RetainSafePrivateProfile:      MethodRetainSafePrivate.Code(),
-}
-
 // recordMethod adds Patient Identity Removed and the method used, which PS3.15
 // E.1.1 requires of a de-identified data set: without them a downstream system
-// cannot tell it was de-identified at all (#213).
+// cannot tell it was de-identified at all (#213). Every option in force is
+// recorded, the Basic Profile first.
 func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
-	codes := []MethodCode{basicProfileCode}
-	if option, ok := optionCodes[a.profile]; ok {
-		codes = append(codes, option)
+	codes := a.opts.MethodCodes()
+	// An overlay only the detector looked at is not one Clean Graphics can
+	// claim (graphics.go).
+	if a.opts.CleanGraphics && a.overlayUnverified(ds) {
+		codes = slices.DeleteFunc(codes, func(c MethodCode) bool { return c.Value == string(MethodCleanGraphics) })
 	}
 	// Cleaning the pixels is recorded by CleanPixelData, which may have run
 	// first; the profile is added to it, not written over it.
@@ -127,7 +112,22 @@ func (a *Anonymizer) recordMethod(ds *dataset.Dataset) error {
 	// So is an automatic redaction, which has no code: it is said in words,
 	// and the words are put back after the codes' meanings replace them.
 	automatic := hasAutomaticNote(ds)
-	if err := RecordDeidentificationMethod(ds, codes, MethodRecord{IdentityRemoved: true}); err != nil {
+	record := MethodRecord{IdentityRemoved: true}
+	// PS3.15 E.3.6: Longitudinal Temporal Information Modified says what the
+	// date option did. Without one the Basic Profile removed the dates, and
+	// an input's own value, UNMODIFIED say, would now be false: it becomes
+	// REMOVED (PS3.3 C.7.6.1). Absent, nothing is written, as before.
+	switch a.opts.Dates {
+	case DatesFull:
+		record.LongitudinalTemporalInformation = "UNMODIFIED"
+	case DatesModified:
+		record.LongitudinalTemporalInformation = "MODIFIED"
+	default:
+		if _, ok := ds.Get(tag.New(0x0028, 0x0303)); ok {
+			record.LongitudinalTemporalInformation = "REMOVED"
+		}
+	}
+	if err := RecordDeidentificationMethod(ds, codes, record); err != nil {
 		return err
 	}
 	if automatic {
@@ -280,44 +280,90 @@ func hasMethodCode(ds *dataset.Dataset, code MethodCode) bool {
 		return false
 	}
 	for _, item := range seq.Items() {
-		if recorded, ok := item.(*dataset.Dataset); ok && textOf(recorded, tag.New(0x0008, 0x0100)) == code.Value {
+		if recorded, ok := item.(*dataset.Dataset); ok && recorded.TextOrEmpty(tag.New(0x0008, 0x0100)) == code.Value {
 			return true
 		}
 	}
 	return false
 }
 
-// textOf reads a text value without its padding.
-func textOf(ds *dataset.Dataset, t tag.Tag) string {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return ""
-	}
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.TrimRight(string(raw), " \x00")
-}
-
 // RemapUID returns the UID that Anonymize put, or would put, in place of
-// original, and original itself under RetainUIDsProfile. It is for UIDs
-// outside the data set, such as a file meta header written by hand.
+// original, and original itself under the Retain UIDs Option. It is for
+// UIDs outside the data set, such as a file meta header written by hand.
+// The UID is given by the Anonymizer's mapper ([Config.UIDs]); a value of
+// several UIDs separated by backslashes has each replaced. When the mapper
+// fails, RemapUID returns the empty string, never the original.
 func (a *Anonymizer) RemapUID(original string) string {
 	original = strings.TrimRight(original, "\x00 ")
-	if original == "" || a.profile == RetainUIDsProfile {
+	if original == "" || a.opts.RetainUIDs {
 		return original
 	}
-	return a.generateNewUID(original)
+	replaced, err := a.remapUIDs(original)
+	if err != nil {
+		return ""
+	}
+	return replaced
 }
 
 // AnonymizeFileMeta gives the file meta the UID Anonymize gave the data set.
 // GetDataset leaves the meta out, so its Media Storage SOP Instance UID keeps
 // the original, and writing back the meta that was read keeps the link to the
 // source instance in the file (#213).
+//
+// The meta's UID is given what the data set's SOP Instance UID (0008,0018)
+// is given, by whatever decides it: Retain UIDs, or an action set for it
+// with [Anonymizer.SetCustomAction] or a template. The meta has to name the
+// instance the file holds (PS3.10 7.1), so the two always agree: kept, both
+// keep the original; replaced, both take the same new UID; removed or
+// emptied, the meta's is empty too. When the mapper fails it is empty, never
+// the original.
+//
+// It also clears the Source, Sending and Receiving AE titles, which name the
+// nodes the file was made on and passed through (PS3.15 E.1.1: the File
+// Meta Information "shall be replaced", AE titles included). The preamble
+// and the other elements of group 0002 are not in this struct; write the
+// file with the meta [Anonymizer.FileMeta] gives, which leaves them out.
 func (a *Anonymizer) AnonymizeFileMeta(meta *filereader.FileMetaInfo) {
 	if meta == nil {
 		return
 	}
-	meta.MediaStorageSOPInstanceUID = a.RemapUID(meta.MediaStorageSOPInstanceUID)
+	meta.MediaStorageSOPInstanceUID = a.instanceUIDAs(meta.MediaStorageSOPInstanceUID)
+	meta.SourceApplicationEntityTitle = ""
+	meta.SendingApplicationEntityTitle = ""
+	meta.ReceivingApplicationEntityTitle = ""
+}
+
+// FileMeta is the file meta to write a de-identified data set with: the meta
+// of the file it was read from ([filewriter.MetaForDataset], so its Media
+// Storage SOP Class and Instance UID are the data set's, which Anonymize has
+// given), with what it says of where the file came from taken out
+// ([filewriter.FileMetaInfo.StripOrigin]: the AE titles, Private
+// Information and every other element of group 0002 that is not a field,
+// and the 128-byte preamble). PS3.15 E.1.1 asks that the File Meta
+// Information, "including the 128 byte preamble", be replaced. df may be
+// nil for a data set that was not read from a file. Call it after
+// [Anonymizer.Anonymize].
+func (a *Anonymizer) FileMeta(df *filereader.DICOMFile, ds *dataset.Dataset) *filewriter.FileMetaInfo {
+	meta := filewriter.MetaForDataset(df, ds)
+	meta.StripOrigin()
+	return meta
+}
+
+// instanceUIDAs is original as Anonymize leaves a SOP Instance UID that
+// holds it: the decision for (0008,0018), applied to a data set of that one
+// attribute.
+func (a *Anonymizer) instanceUIDAs(original string) string {
+	original = strings.TrimRight(original, "\x00 ")
+	if original == "" {
+		return original
+	}
+	t := tag.New(0x0008, 0x0018)
+	one := dataset.NewDataset()
+	if err := one.AddWithContext(quiet, dataelem.NewDataElement(t, dataelem.UI, []byte(original))); err != nil {
+		return ""
+	}
+	if err := a.applyAction(one, t, a.decide(t).Action, nil); err != nil {
+		return ""
+	}
+	return strings.TrimRight(one.TextOrEmpty(t), "\x00 ")
 }

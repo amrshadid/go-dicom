@@ -1,10 +1,12 @@
 package filereader
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"math"
+	"os"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -13,8 +15,10 @@ import (
 	"github.com/amrshadid/go-dicom/hooks"
 	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
 	"github.com/amrshadid/go-dicom/internal/inflate"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // The parser itself is internal/filereader, which imports nothing that
@@ -229,15 +233,38 @@ func DecodeText(vr string, value []byte, encodings []string) string {
 }
 
 // ReadDICOMFileWithOptions is ReadDICOMFile with a choice of how to read:
-// see ReadOptions.
+// see ReadOptions. It is ReadContext with context.Background().
 func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DICOMFile, error) {
+	return ReadContext(context.Background(), reader, options)
+}
+
+// ReadContext is ReadDICOMFileWithOptions under ctx, which can end the read:
+// once ctx is done the read returns its error, context.Canceled or
+// context.DeadlineExceeded (errors.Is), and no file. The parser looks at ctx
+// every 256 elements and every megabyte of value bytes it copies, so a read
+// of a gigabyte stops within milliseconds of a cancel, and the looks cost
+// nothing a benchmark can see. A ctx that cannot be canceled is not looked
+// at at all.
+//
+// ctx also carries what it carried before: the logger config.WithLogger put
+// in it is where the read logs when options.Logger is nil. GetDataset, later,
+// logs where the read did, and is not ended by ctx.
+func ReadContext(ctx context.Context, reader filebase.Reader, options ReadOptions) (*DICOMFile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The logger travels in a context rather than through a global, so two
 	// reads at once each log where they were told to (config.WithLogger),
 	// and GetDataset, later, logs where the read did.
-	ctx := config.WithLogger(context.Background(), options.Logger)
+	ctx = config.WithLogger(ctx, options.Logger)
 	parsed, err := fileparse.Read(ctx, reader, options)
 	if err != nil {
 		return nil, err
+	}
+	// What the file keeps is the logger; a cancel after the read has
+	// nothing of it to end.
+	if ctx.Done() != nil {
+		ctx = context.WithoutCancel(ctx)
 	}
 	return &DICOMFile{
 		FileMetaInfo:    parsed.FileMetaInfo,
@@ -245,6 +272,7 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 		ExplicitVR:      parsed.ExplicitVR,
 		IsLittleEndian:  parsed.IsLittleEndian,
 		HasPreamble:     parsed.HasPreamble,
+		Preamble:        parsed.Preamble,
 		MetaElements:    parsed.MetaElements,
 		MetaGroupLength: parsed.MetaGroupLength,
 		DataSetOffset:   parsed.DataSetOffset,
@@ -255,6 +283,7 @@ func ReadDICOMFileWithOptions(reader filebase.Reader, options ReadOptions) (*DIC
 		TagOrderViolations:     parsed.TagOrderViolations,
 		TagOrderViolationCount: parsed.TagOrderViolationCount,
 		Truncated:              parsed.Truncated,
+		endsInsideAnElement:    parsed.EndsInsideAnElement,
 		Overrun:                parsed.Overrun,
 		Stopped:                parsed.Stopped,
 	}, nil
@@ -368,8 +397,14 @@ type DICOMFile struct {
 
 	// HasPreamble reports whether the file began with the 128-byte preamble and
 	// the DICM prefix. False means a raw data set with no file meta header,
-	// which is parsed as implicit VR little endian.
+	// whose encoding is judged from its first element (ExplicitVR,
+	// IsLittleEndian).
 	HasPreamble bool
+
+	// Preamble is the 128 bytes before DICM, as the file holds them: zeros,
+	// or what an Application Profile or implementation put there (PS3.10
+	// 7.1), a TIFF header for one. Nil for a file with no preamble.
+	Preamble []byte
 
 	// MetaElements holds the group-0002 file meta elements as they appeared in
 	// the file, including any without a corresponding FileMetaInfo field.
@@ -430,6 +465,17 @@ type DICOMFile struct {
 
 	// ctx carries the logger the file was read with; see context.
 	ctx context.Context
+
+	// endsInsideAnElement is the read's File.EndsInsideAnElement, answered
+	// by fileparse.EndsInsideAnElementOf.
+	endsInsideAnElement bool
+}
+
+func init() {
+	fileparse.EndsInsideAnElementOf = func(df any) bool {
+		f, ok := df.(*DICOMFile)
+		return ok && f != nil && f.endsInsideAnElement
+	}
 }
 
 // GetDataset converts the parsed file into a Dataset, recursively materializing
@@ -522,7 +568,89 @@ func (df *DICOMFile) dataset(inFile bool) *dataset.Dataset {
 	if df.FileMetaInfo != nil {
 		ds.SetTransferSyntaxUID(df.FileMetaInfo.TransferSyntaxUID)
 	}
+	// How it was encoded goes with it, item by item, for a writer that keeps
+	// the file as it was (filewriter.WriteOptions.Preserve).
+	recordSource(ds, df.DataElements, df.DataSetTransferSyntax(), df.foundEncoding(), false)
 	return ds
+}
+
+// DataSetTransferSyntax is the transfer syntax the data set was read in: the
+// one the file meta names, or for a file with no meta, or a meta without
+// (0002,0010), the encoding the reader found its data set in.
+func (df *DICOMFile) DataSetTransferSyntax() string {
+	if df.FileMetaInfo != nil && df.FileMetaInfo.TransferSyntaxUID != "" {
+		return df.FileMetaInfo.TransferSyntaxUID
+	}
+	return df.foundEncoding()
+}
+
+// foundEncoding is the uncompressed transfer syntax whose encoding the
+// reader read the data set in, whatever syntax the file meta names
+// (dataset.SourceEncoding.Encoding).
+func (df *DICOMFile) foundEncoding() string {
+	switch {
+	case !df.IsLittleEndian:
+		return uid.BigEndianTransferSyntax().String()
+	case df.ExplicitVR:
+		return uid.ExplicitVRLittleEndian().String()
+	default:
+		return uid.ImplicitVRLittleEndian().String()
+	}
+}
+
+// recordSource records on ds, built from elements, how it was encoded, and
+// on each item below it: the syntax, the character set it declared, and for
+// an item whether it was delimited. The elements' own encodings were
+// recorded as each was built (attachOriginal).
+func recordSource(ds *dataset.Dataset, elements []*DataElementValue, syntax, encoding string, undefinedLength bool) {
+	ds.SetSourceEncoding(dataset.SourceEncoding{
+		TransferSyntaxUID: syntax,
+		Encoding:          encoding,
+		CharacterSet:      (&fileparse.File{DataElements: elements}).DeclaredCharacterSet(),
+		UndefinedLength:   undefinedLength,
+	})
+	for _, e := range elements {
+		if e.Items == nil {
+			continue
+		}
+		elem, ok := ds.Get(e.Tag)
+		if !ok {
+			continue
+		}
+		seq, ok := elem.GetValue().(*sequence.Sequence)
+		if !ok || seq.Length() != len(e.Items) {
+			continue
+		}
+		for i, item := range e.Items {
+			child, err := seq.Get(i)
+			if err != nil {
+				continue
+			}
+			if childDS, ok := child.(*dataset.Dataset); ok {
+				recordSource(childDS, item.Elements, syntax, encoding, item.DeclaredLength == UndefinedLength)
+			}
+		}
+	}
+}
+
+// attachOriginal records on elem, built from the element read as source, how
+// the file encoded it. source is nil for an element the reader added.
+func attachOriginal(elem *dataelem.DataElement, source *DataElementValue) {
+	if source == nil {
+		original.Attach(elem, original.Element{Added: true})
+		return
+	}
+	attachOriginalAs(elem, source, source.Value)
+}
+
+// attachOriginalAs is attachOriginal with raw, a copy of source's value
+// bytes, as the bytes read.
+func attachOriginalAs(elem *dataelem.DataElement, source *DataElementValue, raw []byte) {
+	original.Attach(elem, original.Element{
+		Raw:             raw,
+		VR:              source.WrittenVR,
+		UndefinedLength: source.UndefinedLength,
+	})
 }
 
 // elementsToDataset builds a Dataset from parsed elements, descending into
@@ -547,15 +675,32 @@ func elementsToDataset(ctx context.Context, elements []*DataElementValue, inheri
 				_ = seq.Append(elementsToDataset(ctx, child.Elements, item.Encodings, inFile, warn))
 			}
 			_ = ds.AddSequenceWithContext(ctx, d.Tag, seq)
+			if elem, ok := ds.Get(d.Tag); ok {
+				attachOriginal(elem, d.Source)
+			}
 			continue
 		}
 
+		var elem *dataelem.DataElement
 		if inFile && d.Source != nil && d.Source.ValueSkipped {
-			_ = ds.AddWithContext(ctx, dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), valueInFile(d.Source)))
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), valueInFile(d.Source))
+		} else if d.Source != nil && original.SameBytes(d.Value, d.Source.Value) && !dataelem.IsBinaryVR(dataelem.VR(d.VR)) {
+			// Text that decodes to itself is the bytes read. GetDataset builds
+			// a data set each time it is called, and each gets text of its
+			// own, as it did when every text value was decoded into new
+			// bytes: an edit made in place to one data set's text does not
+			// show in another's. The copy is also what the element records
+			// as read, so it still reads as unchanged.
+			own := bytes.Clone(d.Value)
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), own)
+			attachOriginalAs(elem, d.Source, own)
+			_ = ds.AddWithContext(ctx, elem)
 			continue
+		} else {
+			elem = dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), d.Value)
 		}
-
-		_ = ds.AddWithContext(ctx, dataelem.NewDataElement(d.Tag, dataelem.VR(d.VR), d.Value))
+		attachOriginal(elem, d.Source)
+		_ = ds.AddWithContext(ctx, elem)
 	}
 	return ds
 }
@@ -569,4 +714,17 @@ func valueInFile(elem *DataElementValue) dataelem.ValueInFile {
 // ReadDICOMFile reads an entire DICOM file.
 func ReadDICOMFile(reader filebase.Reader) (*DICOMFile, error) {
 	return ReadDICOMFileWithOptions(reader, ReadOptions{})
+}
+
+// ReadFile reads the DICOM file at path under ctx, as ReadContext reads one,
+// and closes it. A file read with options.SkipBulkData leaves its bulk values
+// in the file; to write them back, open it again and give it to
+// GetDatasetWithValuesIn.
+func ReadFile(ctx context.Context, path string, options ReadOptions) (*DICOMFile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadContext(ctx, filebase.NewFileReader(f), options)
 }

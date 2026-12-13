@@ -24,7 +24,7 @@ func TestReplacementUIDKeepsNothingOfTheOriginal(t *testing.T) {
 	}
 	a := NewAnonymizer(BasicProfile)
 	for _, original := range originals {
-		replaced := a.generateNewUID(original)
+		replaced := a.RemapUID(original)
 		if !strings.HasPrefix(replaced, uid.UUIDDerivedRoot+".") || strings.Contains(replaced, original) {
 			t.Errorf("%s was replaced by %s, which is not a fresh UUID-derived UID", original, replaced)
 		}
@@ -38,7 +38,7 @@ func TestReplacementUIDKeepsNothingOfTheOriginal(t *testing.T) {
 		if !uid.New(replaced).IsValid() || len(replaced) > 64 || strings.HasSuffix(replaced, ".") {
 			t.Errorf("%s was replaced by %q, which is not a valid UID", original, replaced)
 		}
-		if again := a.generateNewUID(original); again != replaced {
+		if again := a.RemapUID(original); again != replaced {
 			t.Errorf("%s was replaced by %s, then by %s", original, replaced, again)
 		}
 	}

@@ -1,6 +1,7 @@
 package sr_test
 
 import (
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,10 +29,7 @@ import (
 func readTree(t *testing.T, name string) *sr.ContentItem {
 	t.Helper()
 
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
-	if corpus == "" {
-		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
-	}
+	corpus := outsidetools.PydicomData(t)
 	f, err := os.Open(filepath.Join(corpus, name))
 	if err != nil {
 		t.Skipf("%s is not present: %v", name, err)

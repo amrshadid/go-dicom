@@ -10,6 +10,9 @@ import (
 )
 
 // ConvertEncodings converts DICOM Specific Character Set values to Go encoding names.
+// The default repertoire is "ISO-8859-1" alone and "US-ASCII" when other
+// values follow it: then it is G0 only, and a character past ASCII is
+// written in a later set with that set's escape (PS3.5 6.1.2.5.3).
 func ConvertEncodings(values []string) ([]string, error) {
 	return ConvertEncodingsWithContext(context.Background(), values)
 }
@@ -89,6 +92,9 @@ func convertEncodingsWithTerms(ctx context.Context, values []string) ([]string, 
 		}
 	}
 
+	if len(kept) > 1 && isDefaultTerm(terms[0]) {
+		kept = append([]string{codeExtensionASCII}, kept[1:]...)
+	}
 	return kept, terms, nil
 }
 
@@ -273,7 +279,15 @@ func logWarning(ctx context.Context, msg string) {
 // only a log line.
 func goEncodingNames(encodings []string) []string {
 	var out []string
+	if len(encodings) > 1 && isDefaultTerm(encodings[0]) {
+		out = make([]string, len(encodings))
+		copy(out, encodings)
+		out[0] = codeExtensionASCII
+	}
 	for i, name := range encodings {
+		if out != nil && out[i] == codeExtensionASCII {
+			continue
+		}
 		goName := DicomToGoEncoding(strings.TrimSpace(name))
 		if goName == "" || goName == name {
 			continue

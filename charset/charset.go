@@ -9,6 +9,25 @@ import (
 // DefaultEncoding is the default character encoding when no Specific Character Set is specified.
 const DefaultEncoding = "ISO-8859-1"
 
+// codeExtensionASCII is the encoding name ConvertEncodings gives the default
+// repertoire when it is the first of several values ("\ISO 2022 IR 100",
+// "ISO 2022 IR 6\ISO 2022 IR 100"): ASCII in G0 and nothing in G1, so a
+// character past ASCII is written in a set after it, with that set's escape
+// (PS3.5 6.1.2.5.3). Alone, the default repertoire is DefaultEncoding, read
+// and written as ISO-8859-1 as before. It is read as ISO-8859-1 either way,
+// so a file that put Latin-1 bytes there without an escape still reads.
+const codeExtensionASCII = "US-ASCII"
+
+// isDefaultTerm reports whether a Specific Character Set value is the
+// default repertoire.
+func isDefaultTerm(term string) bool {
+	switch strings.TrimSpace(term) {
+	case "", "ISO_IR 6", "ISO 2022 IR 6":
+		return true
+	}
+	return false
+}
+
 // Delimiter represents characters that reset encoding in multi-encoding scenarios.
 type Delimiter byte
 

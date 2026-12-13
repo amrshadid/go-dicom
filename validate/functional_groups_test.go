@@ -210,6 +210,81 @@ func TestThePerFrameSequenceHoldsAnItemForEachFrame(t *testing.T) {
 		"error Items 2 item(s); the sequence holds one for each frame, and Number of Frames (0028,0008) is 3", "3 frames, 2 items")
 }
 
+// putHeld sets a value held as any Go type.
+func putHeld(t *testing.T, ds *dataset.Dataset, tg tag.Tag, vr dataelem.VR, value any) {
+	t.Helper()
+	ds.Remove(tg)
+	if err := ds.Add(dataelem.NewDataElement(tg, vr, value)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Number of Frames is an IS, which PS3.5 6.2 allows to be padded with leading
+// spaces, and it is read the same whichever way it is held.
+func TestThePerFrameSequenceCountReadsNumberOfFramesHeldAnyWay(t *testing.T) {
+	for name, held := range map[string]any{
+		"bytes":         []byte("  3 "),
+		"string":        "  3",
+		"[]string":      []string{"3"},
+		"int":           3,
+		"number string": " 3",
+	} {
+		ds := enhancedCT(t)
+		putHeld(t, ds, tag.New(0x0028, 0x0008), dataelem.IS, held)
+		expect(t, check(t, ds), "(5200,9230)",
+			"error Items 2 item(s); the sequence holds one for each frame, and Number of Frames (0028,0008) is 3", name)
+	}
+}
+
+// A leading space in a UID is not padding: PS3.5 Table 6.2-1 allows none. It
+// is reported as an error on the attribute, and the IOD is still chosen by the
+// value without it, so one bad character does not cost the whole check. The
+// SOP Class UID was trimmed at both ends before it was looked up and nothing
+// was said.
+func TestALeadingSpaceInTheSOPClassUIDIsReportedAndTheIODStillChecked(t *testing.T) {
+	const ct = "1.2.840.10008.5.1.4.1.1.2"
+	clean := dataset.NewDataset()
+	putHeld(t, clean, tag.New(0x0008, 0x0016), dataelem.UI, []byte(ct+"\x00"))
+	want, err := validate.Dataset(clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string]any{
+		"bytes":    []byte(" " + ct + "\x00"),
+		"string":   " " + ct,
+		"[]string": []string{" " + ct},
+	} {
+		ds := dataset.NewDataset()
+		putHeld(t, ds, tag.New(0x0008, 0x0016), dataelem.UI, held)
+		got, err := validate.Dataset(ds)
+		if err != nil {
+			t.Errorf("%s: the IOD was not chosen: %v", name, err)
+			continue
+		}
+		if got.IOD != want.IOD || got.SOPClassUID != ct {
+			t.Errorf("%s: IOD %q, SOP class %q", name, got.IOD, got.SOPClassUID)
+		}
+		var extra []string
+		wantSet := map[string]bool{}
+		for _, f := range findings(want) {
+			wantSet[f] = true
+		}
+		for _, f := range findings(got) {
+			if wantSet[f] {
+				delete(wantSet, f)
+			} else {
+				extra = append(extra, f)
+			}
+		}
+		if len(wantSet) != 0 {
+			t.Errorf("%s: findings of the clean file are missing: %v", name, wantSet)
+		}
+		if len(extra) != 1 || !strings.HasPrefix(extra[0], "error (0008,0016) ") || !strings.Contains(extra[0], "leading space") {
+			t.Errorf("%s: want one added error on (0008,0016) about a leading space, got %v", name, extra)
+		}
+	}
+}
+
 // A macro in the corpus's segmentation is checked attribute by attribute in
 // each frame, and what is wrong in every frame is one finding: Referenced
 // Segment Number removed from the Segment Identification Sequence of all three

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/CT_small.dcm",
+  "b": "<corpus>/CT_small.dcm",
+  "equal": true,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": []
+}
+exit 0

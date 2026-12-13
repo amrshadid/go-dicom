@@ -4,6 +4,8 @@ DICOM Structured Report creation, validation, and management with template-based
 
 `go-dicom sr report.dcm` prints a report's content tree (`ReadContentTree`) as an indented document, and `--json` as a document with each item's position; it checks against dcmtk's `dsrdump`.
 
+`ReadWaveformAnnotations` reads a Waveform Annotation SR (PS3.3 A.35.23, TID 3750) into `waveforms.Annotation` values, and `ResolveWaveformAnnotations` looks them up in the waveform instance they refer to, by channel and by sample and time; `go-dicom waveform -annotations review.dcm ecg.dcm` lists them.
+
 ## Quick Start
 
 ```go

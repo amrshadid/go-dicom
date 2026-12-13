@@ -7,6 +7,1623 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-13
+
+A minor release: much more of the standard is read, written, decoded and
+served, and nothing exported is removed or renamed (the exported API of
+v1.12.1 is a subset of this one). Among it: video decoded in pure Go
+(MPEG-2, H.264 and HEVC); Segmentation, Parametric Map, RT Structure Set,
+TID 1500 reports, presentation states drawn whole, overlays and float pixel
+data; DICOMweb's rendered resources, WADO-URI, UPS-RS and STOW-RS streaming;
+access control for every SCP (several AE titles, a policy, TLS profiles of
+PS3.15 Annex B); and the tables generated from DICOM 2026e. It was frozen
+and reviewed against the standard before it shipped, and each finding is
+fixed. Behaviour that changed is listed under "Changed": read it before
+upgrading, above all the privacy entries for rendered pictures, the
+servers that refuse to start open, `tag.Tag.IsPrivate`, and the stricter
+DICOM JSON reader.
+
+### Added
+- **`network.IsTransportError`.** Whether an error of `Store`,
+  `StoreStream`, `Move` or `Get` means no status was obtained (the
+  association, the connection or the context failed), as opposed to a
+  `*DIMSEError` carrying the peer's Failure or Cancel status.
+- **`dicomweb.WithRenderedAnnotation` and `Render.SetAnnotation`.** Which
+  text the annotation parameter of rendered pictures, thumbnails and
+  WADO-URI pictures may burn in: patient, technique (the default), both or
+  none. A keyword held back is named in a `Warning: 299` and the picture is
+  sent without it. With `WithRenderedOverlays(false)` this keeps patient
+  identity out of the pixels a server sends.
+- **`PixelDataInfo.FreeBit` and `Dataset.HasOverlayData`.** Whether a bit
+  of a sample is outside the stored bits that High Bit and Bits Stored
+  place (PS3.5 8.1.2), and so may hold an embedded overlay; and whether an
+  overlay group has an Overlay Data with a value. Reading overlays and
+  clearing them under the Basic Profile share both, so an overlay group with
+  an empty Overlay Data, or an image stored in the high bits, has its
+  embedded bit found and cleared.
+- **`matching.UniqueKey`.** The unique key of a Query/Retrieve level:
+  Patient ID, Study, Series or SOP Instance UID (PS3.4 C.3).
+- **`charset.SplitValues`.** Splits the bytes of a text value at the
+  backslash as its character set writes it: under GBK and GB18030 a
+  backslash byte that is the second byte of a character is not a delimiter
+  (PS3.5 6.1.3). `Dataset.Values` and the validator split through it.
+- **`anonymize.Anonymizer.FileMeta`.** The file meta to write a
+  de-identified data set with: the meta of the file it was read from, named
+  by the data set's new UIDs, with the preamble, the AE titles, Private
+  Information and the other unmodelled group 0002 elements left out
+  (`filewriter.FileMetaInfo.StripOrigin`), as PS3.15 E.1.1 asks. The
+  package documentation's example writes through it.
+- **`Dataset.Item`, `Dataset.Rescale`.** `Item` reads one item of a
+  sequence without building the list of them, so a loop over the frames of
+  an Enhanced image reads each frame's functional groups once
+  (`FirstItem`, `volume.PlaneOf` and the renderer use it). `Rescale` is a
+  frame's Rescale Slope and Intercept as rendering applies them, from its
+  functional groups or the data set.
+- **An access policy for every SCP** (`SCPConfig.Access`, `network.AccessPolicy`).
+  Rules grant services (verification, storage, find, move, get, worklist,
+  commitment, mpps, ian, the UPS classes, or single SOP classes, all taken
+  from the UID registry) to the callers they match. A rule matches by
+  calling AE title, address or CIDR range (`AddressRange`), called title
+  (`CalledAE`), verified TLS certificate (`CertificateSubject`,
+  `CertificateDNSName`) and verified user (`Identity`, `IdentityTypes`,
+  `IdentityClaims`). The policy is enforced twice: a caller no rule takes
+  is refused before negotiation (PS3.8 Table 9-21), a context it is not
+  granted is rejected (result 3), and each request is checked again before
+  its handler (0124H Refused: Not Authorized, PS3.7 C.5.25, or 0211H where
+  the service's table has no 0124H).
+  - `MoveDestinations`: where a rule's callers may send a C-MOVE (their own
+    title unless it says more). Any other destination gets A801 (PS3.4
+    Table C.4-2).
+  - `MaxAssociations` and `AccessPolicy.Limits` (per calling title, per
+    address): a caller over a limit is refused rejected-transient, source 3,
+    reason 2.
+  - `ReadAccessPolicy` reads the JSON form (unknown fields refused).
+    `Check` and `CheckAgainst` report rules that can never match.
+    `Refusal` and `AccessRule.MoveScope` are also new.
+  - `EVTAccessGranted` and `EVTAccessRefused` carry an `AccessDecision`
+    (stage, reason, rules, rejection, certificate and user).
+- **Several AE titles per SCP** (`SCPConfig.AETitles`). The CLI servers' `-aet`
+  takes a list (`-aet ARCHIVE,ARCHIVE_QR`).
+- **The CLI servers take `-access policy.json`**, joined with `-allow`. The
+  new `access-check` command prints what each rule admits and tries a
+  caller. `-events` writes an `access` object. echoscp gains `-allow` and
+  `-access`. See docs/guides/access-control.md.
+- `Dataset.VOIChoices`, `RenderOptions.VOI` and `RenderOptions.PreferWindow`:
+  render with any of an image's windows or VOI LUTs (PS3.3 C.11.2, "multiple
+  alternative views"). `Dataset.WindowingParameters` returns the first window
+  unrounded with its VOI LUT Function. `convert --voi N|window:N|table:N`
+  chooses one; checked against pydicom and DCMTK `dcm2img +Wi`.
+- `filereader.DICOMFile.LayoutOf` and `filereader.NativeFrame`: a native
+  frame from stored bytes and its layout alone. This covers big-endian OW
+  frames of odd length, packed 1-bit frames and deflated files, for an
+  archive that keeps its own byte ranges. `ReadFrame` is built on them.
+- Every bundled codec's decode and encode stops with its context
+  (`compress.ContextFrameDecompressor`, `ContextDecompressor` and the
+  coders' Context variants).
+- **Video:**
+  - Package `video`: `Probe` (container, codec, profile and level, size,
+    chroma, depth, rate, frames, random-access and intra frames; checked
+    against ffprobe), `MediaType`, `RemuxMP4` and `WriteElementaryStream`,
+    with nothing decoded.
+  - `Dataset.VideoStream`, `Dataset.VideoStreamIn` and
+    `filereader.DICOMFile.VideoStream` return the stream of an MPEG-2, H.264
+    or HEVC instance as one reader.
+  - `encaps.ItemRanges` and `encaps.Join`.
+  - `validate` checks a video instance against its syntax and its stream
+    (PS3.5 8.2.5 to 8.2.11, `RuleVideo`; `Options.SkipVideo`).
+  - On the command line, `show`, `info` and `validate` describe the video,
+    and `convert --format mp4|mpg|h264|h265` writes the stream out.
+- `DataElement.BulkDataURI`: an element read by reference from DICOM JSON
+  (BulkDataURI, PS3.18 F.2.6) or DICOM XML (BulkData uri, PS3.19 A.1.5)
+  keeps the reference, and the JSON and XML writers write it back while the
+  element has no value. The Part 10 writer writes such an element empty,
+  with a warning.
+- `dicomweb.Client.RetrieveMetadataJSON` returns a server's metadata as the
+  JSON it sent.
+- `CLI.RegisterAll` registers every command; the binary and its tests use
+  the same list, so a command can no longer be left out of the tests.
+- `NDeleteResponse.MessageIDRespondedTo`.
+- A runtime dictionary in `tag`: `RegisterPrivate`, `RegisterPublic`,
+  `OverridePublic` and `LoadDictionary`, which reads DCMTK's `.dic` format
+  (its own `private.dic` loads whole) and a JSON format. Every lookup sees
+  registered entries: VR resolution of implicit private elements, names,
+  and the anonymizer, which keeps a registered entry marked `Safe` under
+  Retain Safe Private (PS3.15 E.3.10). Reads take no lock. The CLI loads
+  extra dictionaries with a global, repeatable `-dict <file>` and the
+  `GO_DICOM_DICT` variable. Also `FindPrivateTagVendors`, `LookupPrivateVR`
+  and `RegisteredPrivate`.
+- Every generated table names the edition of the Standard it comes from
+  (2026e) in a `// DICOM edition:` line and a constant: `tag.Edition`,
+  `uid.Edition`, `anonymize.Edition`, `charset.Edition`, and
+  `tag.PrivateDictionarySource` for the private dictionary. A test fails
+  when two tables come from different editions, and `scripts/gen/standard.sh
+  <edition>` downloads the Standard (checked against recorded SHA-256s) and
+  regenerates every table. `anonymize.SafePrivateEdition` is now generated
+  from PS3.15 Table E.3.10-1 as well.
+- `go-dicom version -v` prints the edition and the private dictionary's
+  source.
+- Character sets: ISO_IR 203 and ISO 2022 IR 203 (Latin-9) are read and
+  written, and ISO 2022 IR 159 (JIS X 0212) is written. `charset.Terms`
+  lists every defined term of PS3.3 C.12.1.1.2, and `charset.CanEncode`
+  says whether text fits the sets a data set declares.
+- `filewriter.WriteOptions` with `UnencodableText`: when text cannot be
+  written in the character set its scope declares, the writer re-declares
+  that scope ISO_IR 192 and writes all its text as UTF-8 (the default),
+  replaces each such character with "?" (`Replace`), or fails (`Fail`).
+  `create` and `modify` take `-unencodable upgrade|replace|fail`.
+- Preserve mode: `filewriter.WriteOptions.Preserve` writes a data set read
+  from a file as the file had it, except where it was changed. An unchanged
+  element is written from the bytes read, under the VR the file wrote (a UN
+  stays UN, PS3.5 6.2.2); each sequence and item keeps its length form
+  (PS3.5 7.5); text keeps the character set the file declared. Nothing
+  changed, the file is written back byte for byte. What makes it possible:
+  `DataElement.Original` (the bytes, VR and length form an element was read
+  with), `Dataset.SourceEncoding`, `SetSourceEncoding` and `IsModified`,
+  `DICOMFile.Preamble` and `DataSetTransferSyntax`, the reader's
+  `WrittenVR`, and on the writer's side `DataElement.UndefinedLength` and
+  `SequenceItem.UndefinedLength` (a UN element with items is written in
+  Implicit VR Little Endian, PS3.5 6.2.2 Note 2).
+- `filewriter.MetaFromFile` gives the File Meta Information to write a file
+  back with: every element of the file's meta, those it has no field for in
+  the new `FileMetaInfo.OtherElements` (Private Information (0002,0100) and
+  (0002,0102), Source Application Entity Title), and the file's preamble in
+  `FileMetaInfo.Preamble`. A preamble that is not 128 bytes writes zeros.
+- `scripts/check/roundtrip -preserve` writes each file in preserve mode and
+  counts those written back byte-identical.
+- `show --json` names the private creator and the private dictionary's name
+  of a private element (`privateCreator`, `privateName`), and says why an
+  element has no VR (`vrSource`); see [show --json](docs/show-json.md).
+- Package `multiframe` converts between Classic single-frame images and the
+  enhanced multi-frame form. `ToEnhanced` makes one Legacy Converted
+  Enhanced CT, MR or PET image of a series (PS3.3 A.70, A.71, A.72): what
+  every frame shares in the Shared Functional Groups, what differs per
+  frame, and what no macro holds in the Unassigned Converted Attributes
+  (C.7.6.16.2.25), each attribute placed by the IOD tables `validate`
+  generates. `ToClassic` makes a Classic image of each frame of an enhanced
+  or Legacy Converted image. `ApplyView` and `ParseView` present a stored
+  set in the Classic or Enhanced Query/Retrieve View (0008,0053) of PS3.4
+  C.4.1.2.2.2, deterministically, as PS3.4 C.3.5 requires: the same images
+  give the same UIDs and attributes. `go-dicom convert-multiframe -to
+  enhanced|classic` is the command for it; it keeps the source's Specific
+  Character Set and the bytes of its text.
+- `uid.Derive` makes a UID that is a function of its inputs (a name-based
+  UUID under `2.25`), for a result that must get the same UID every time.
+- `Dataset.Text`, `TextOrEmpty`, `Values`, `Uint`, `Items`, `FirstItem` and
+  `dataset.FrameGroup` read text, numbers, sequence items and the functional
+  group of a frame (PS3.3 C.7.6.16) from a data set. `DataElement.Text` is
+  the one reader of a text attribute, for every Go form a value is held in.
+- `go-dicom waveform <file>` lists the multiplex groups and channels of a
+  waveform file, or of an image that holds a Waveform Sequence; `-json`
+  prints them as JSON, `-csv <group>` writes one group's samples in
+  physical units (the values pydicom's `waveform_array` gives), and `-raw`
+  writes them as stored.
+- `go-dicom create` makes a Waveform Storage instance (PS3.3 A.34) from a CSV
+  of physical values, `go-dicom waveform -csv`'s form: `-iod` names the
+  SOP class and `-units` the UCUM unit; `-frequency`, `-interpretation` and
+  `-sensitivity` are optional. The group is held to the limits generated
+  for its IOD.
+- The waveform model in package `waveforms`: `MultiplexGroup` and `Channel`
+  hold the whole Waveform Module (PS3.3 C.10.9), every sample format (SB,
+  UB, MB, AB, SS, US, SL, UL, SV, UV; MB and AB expanded from G.711),
+  `Physical` gives a channel in physical units, and annotations (C.10.10) and
+  waveform presentation states (A.92) are read. `Dataset.ReadWaveforms`,
+  `SetWaveforms` and `dataset.NewWaveformInstance` read, write and make an
+  instance of any of the 16 Waveform Storage IODs, whose limits (`WaveformIOD`)
+  are generated from PS3.3 A.34.
+- Waveform Annotation SR (PS3.3 A.35.23, TID 3750) is read:
+  `sr.ReadWaveformAnnotations` gives each annotation as a
+  `sr.WaveformAnnotation` (a `waveforms.Annotation` and the waveform instance
+  it refers to), and `sr.ResolveWaveformAnnotations` looks them up in that
+  instance by channel and time (`waveforms.ResolveAnnotations`,
+  `ResolvedAnnotation`, `ResolvedChannel`; a channel the waveform does not
+  have is an error wrapping `waveforms.ErrAnnotationReference`).
+  `dataelem.ReadWaveformAnnotation` reads the annotation attributes of a
+  Waveform Annotation Sequence item and of an SR's WAVEFORM and TCOORD items
+  alike. `go-dicom waveform -annotations <sr file>` lists them against the
+  file's channels, and `-json` gives them as an `annotations` field
+  (`schemaVersion` stays 1).
+- Package `codes`: one `Code` type for a Code Sequence item (PS3.3 Table
+  8.8-1), the context groups of PS3.16 Annex B and its coding schemes
+  (Table 8-1), generated from the standard (`ContextGroup`, `Scheme`),
+  `BodyPart` for the code of a Body Part Examined term (PS3.16 Table L-1),
+  `Paired` (Table L-5), and `LocalScheme`, the private designator go-dicom
+  writes its own codes in.
+- `validate` checks beyond the module tables, each on unless turned off: the
+  form of every value against its VR (`RuleVR`, PS3.5 6.2), codes against
+  the context group PS3.3 names for them (`RuleContextGroup`, PS3.16), rules
+  between attributes (`RuleConsistency`: Bits Allocated, Stored and High
+  Bit, Pixel Data's length, the Basic Offset Table, the File Meta
+  Information against the data set and each of its elements against PS3.10
+  Table 7.1-1, one UID for two things, LUT Data against its LUT Descriptor
+  (PS3.3 C.11), a Referenced Frame Number of a single-frame IOD), retired
+  attributes (`RuleRetired`), and private data elements and their creators
+  (`RulePrivate`, PS3.5 7.8.1). Attributes no module of the IOD names are
+  reported when asked (`RuleNotInIOD`). `DatasetWithOptions` and `Options`
+  choose them (`Options.FileMeta` and `FileMetaElement` carry the file meta,
+  `Options.Values` the file); `Coverage` says how many of PS3.3's conditions
+  are evaluated. More condition forms are read (`Condition.Or`, `InFrame`,
+  and new `ConditionTest`s), so 75% of the 1891 Type 1C and 2C conditions of
+  2026d are evaluated, where 36% were; `Row.OverridesType` is a row that sets
+  an attribute's Type for its IOD.
+- `go-dicom validate` takes `-vr=false`, `-cid=false`, `-consistency=false`,
+  `-retired=false` and `-private=false` to leave a check out, `-not-in-iod`
+  to warn of attributes the IOD does not name, and `-coverage` to print how
+  many conditions are evaluated. It is compared with dciodvfy over 169 files
+  in CI, every disagreement of severity Error explained
+  (CONFORMANCE.md §8.7).
+- `uid.TransferSyntaxFacts`, `GetTransferSyntaxFacts` and
+  `AllTransferSyntaxFacts`: what PS3.5 says of each transfer syntax
+  (encapsulated, compressed, lossless, multi-frame, video), in one table that
+  `uid` and `compress` answer from. `uid.MustTransferSyntaxUID`,
+  `TransferSyntaxByKeyword` and `InTransferSyntaxRoot` give a syntax's UID
+  from its PS3.6 keyword.
+- `dataset.Diff` lists where two data sets differ, into sequences and items,
+  values left in the file included; `go-dicom diff` prints what it finds.
+  `dataset.ParsePath` and `FormatPath` are the path syntax of `modify`.
+- `go-dicom show -format dcmdump` prints dcmdump's line format, and `-long`
+  prints long values whole, as dcmdump's `+L` does.
+- `go-dicom show --private` writes, after each private element's value, the
+  creator of its block and the private dictionary's name for it, as
+  `--json` gives them in `privateCreator` and `privateName`. It is refused
+  with `--json` and with `-format dcmdump`.
+- Reads, writes and decodes that stop when a context is done:
+  `filereader.ReadContext` and `ReadFile`, `filewriter.Write` and
+  `WriteFile` (which also stream a `dataelem.ValueSource`, a value larger
+  than memory), `DICOMFileWriter.WriteContext`,
+  `Dataset.TranscodeContext`, `DecompressInPlaceContext` and
+  `PixelEncoder.EncodeInPlaceContext`, and the optional codec interfaces
+  `compress.ContextDecompressor`, `ContextFrameDecompressor` and
+  `ContextCompressor`, which RLE implements. Ctrl-C stops a file command's
+  read or write and leaves no partial file.
+- `dataelem.IsBinaryVR`, `dataelem.PadToEven`, `dataelem.CompareValues`,
+  `valuerep.CheckValue`, `sr.ReadCode`, `sr.SRCodeFrom` and `SRCode.Code`.
+- `multiframe.Options.MaxCopiedElements` bounds the elements `ToClassic`
+  copies into its images; negative is no limit.
+- `anonymize.Options`, `DateOption`, `Config`, `New`, `Anonymizer.Explain`
+  and `Decision`: the options of PS3.15 Table E.1-1 combine, each applied
+  from its own column of the table, with a stated precedence (a custom
+  action, then the options, C over K where Retain Device Identity and Retain
+  Longitudinal Temporal Information with Modified Dates disagree, then
+  `SetRetainPatientName` / `SetRetainPatientID`, then the Basic Profile; an
+  attribute the table does not list is kept). `Explain` reports the code, the
+  column that decided it and the action for any tag. `Profile.Options`,
+  `Options.Columns` and `Options.MethodCodes` (the CID 7050 codes recorded in
+  De-identification Method Code Sequence, Basic first). The new profiles
+  `RetainInstitutionIdentityProfile` and `RetainLongModifiedDatesProfile` are
+  appended. `DatesModified` takes a `DateShifter` in `Config.Dates`;
+  without one, `Anonymize` returns `ErrNoDateShifter` and changes nothing.
+- `Anonymizer.SetPrivateAction(group, creator, element, action)` keeps,
+  removes or changes a private attribute named by its creator, in whichever
+  block the file reserved for it (PS3.5 7.8.1); a kept element keeps its
+  Private Creator element.
+- `Dataset.PrivateCreators` returns a data set's private creators by the tag
+  of their creator elements; `Dataset.ClearPixelBits` sets bits of native
+  Pixel Data to zero, also for pixels left in the file.
+- `anonymize.UIDMapper` and `Config.UIDs` choose where new UIDs come from:
+  `UIDMap` (the default random map, with `Seed`, `Load` and `Save`, which
+  can be shared between Anonymizers) or `NewKeyedUIDs(key)`, which derives
+  each UID from the original with HMAC-SHA256 as a version 8 UUID under
+  2.25, the same in every process. `Anonymizer.SeedUIDMapping`.
+  `uid.FromHash` is the encoding `uid.Derive` uses, for a hash of the
+  caller's own.
+- `anonymize.Pseudonyms` in `Config`: with a key of at least 16 bytes,
+  Patient ID (with its issuer), Patient's Name (`ANON^` and a code, in place
+  of the Basic Profile's empty value), Accession Number and Study ID are
+  each replaced with a keyed pseudonym, the same for one value in every run
+  with the key. `Pseudonym(key, domain, value)` gives one: 16 base32
+  characters of HMAC-SHA256. `Anonymizer.SetReplaceFunc` sets a function
+  that writes the replacement for one tag, for a site's own rule.
+- The Retain Longitudinal Temporal Information with Modified Dates Option
+  (PS3.15 E.3.6): `KeyedDateShift(key, minDays, maxDays)` gives each
+  patient one shift, never zero, derived with HMAC-SHA256 from the key and
+  Issuer of Patient ID and Patient ID, the same in every run;
+  `PreserveWeekday()` keeps the day of the week; `FixedDateShift(days)`
+  moves every data set alike. Every DA and DT of the column is moved with
+  the calendar at its own precision (ranges, several values and
+  `YYYY.MM.DD` included), Frame Origin Timestamp is moved, times and UTC
+  offsets are kept, and a value that cannot be moved takes the Basic
+  Profile's action. Longitudinal Temporal Information Modified (0028,0303)
+  is recorded, `MODIFIED` or, under Full Dates, `UNMODIFIED`.
+- PS3.15 Table E.3.4-1, the content items of Clean Structured Content, as
+  data: `ContentItemTable`, `ContentItemEntries`, `LookupContentItem(code,
+  scheme, valueType)`, `ContentItemEntry` (with `Code(column)` and
+  `Basic()`) and `ContentItemTableEdition`, generated with the other tables.
+- `anonymize.TextCleaner` and `Config.TextCleaner`: how C cleans text.
+  `ReplaceText(s)` (the default is `ReplaceText("CLEANED")`) or
+  `ScrubKnownIdentifiers`, which keeps the text and replaces with `*` the
+  names, IDs, dates and places the data set carries in attributes the
+  profile removes or replaces (`KnownIdentifiers`), shifting dates under
+  Modified Dates.
+- The Encrypted Attributes Data Set (PS3.15 E.1.1): with
+  `Config.Recipients`, `Anonymize` keeps the original of every top-level
+  attribute it removes or changes in a Modified Attributes Sequence,
+  encrypted as CMS EnvelopedData for each certificate (`KeyTransport`:
+  PKCS#1 v1.5 by default or OAEP; `Cipher`: AES-128-CBC by default or
+  AES-256-CBC) in Encrypted Attributes Sequence (0400,0500). `Reidentify`
+  restores them, and `ReidentifyWithCertificates` for a key with several
+  certificates; `ErrNoEncryptedAttributes`. An element of group 0000, 0001
+  or 0002 in an item is never restored, and the data set keeps its own
+  Specific Character Set.
+- Clean Graphics (PS3.15 E.3.3): `Anonymizer.CleanOverlay(ds, group,
+  regions...)` fills regions of an overlay and keeps it;
+  `Config.OverlayDetector` searches the overlays no one cleaned;
+  `ErrNoOverlay`.
+- `anonymize.Config.Choices` with `ChoicesByIOD` resolves the choice codes
+  of Table E.1-1 by the Type of the attribute in the instance's IOD (PS3.15
+  E.1.1): not in the IOD or Type 3 removed, Type 2 emptied, Type 1 a dummy
+  or new UID; `ChoicesKeepAttribute`, the zero value, is the old output.
+  `Anonymizer.ExplainIn(ds, tag)`. `validate.LookupAttributeType(sopClass,
+  path)` gives the Type of an attribute at a path in an IOD. A program
+  using `anonymize` now links the IOD tables.
+  `validate.LookupAttributeTerms(sopClass, path)` gives the Enumerated
+  Values and Defined Terms listed for it there, as `validate.AttributeTerms`.
+- `jpeg2000.Codestream` reports its COM segments (`Comments`, `Comment`),
+  whether it has a length index (`LengthIndex`), `InJP2` and `End`;
+  `jpegxl.Boxes` lists a container's boxes. `anonymize.JPEGSegment` has
+  `J2K` and `Box`.
+- `go-dicom anonymize` takes every option of the engine: `-clean-text
+  replace|scrub`, `-choices keep|iod`, `-explain` (what is done to each
+  attribute, writing nothing), `-encrypt-for cert.pem` with `-key-transport
+  pkcs1|oaep` and `-cipher aes128|aes256`, and `-overlay-redact
+  group:x,y,w,h` or `-overlay-redact auto` with `clean-graphics`.
+  `-key-file` also keys the AE titles `retain-device-identity` cleans. The
+  new command `go-dicom reidentify -key key.pem [-cert cert.pem]` restores
+  what `-encrypt-for` kept, for a file or a directory.
+- `go-dicom anonymize -profile` takes several options separated by commas,
+  and `retain-institution-identity`; `retain-dates-full` is another name for
+  `retain-dates`. `-uids keyed` with `-key-file` derives the new UIDs from a
+  key; `-seed-uid-map` starts from a map an earlier `-uid-map` wrote.
+  `-pseudonymize id,name,accession,study-id` writes keyed pseudonyms.
+  `-profile retain-dates-modified` shifts dates by a keyed shift from
+  `-key-file` (`-date-shift min:max`, default `-3650:-365`;
+  `-preserve-weekday`) or by `-date-shift-fixed N` days.
+
+- `tag.IsRepeatingGroup(group)`: whether a group is one a repeating-group
+  pattern such as (60xx,3000) stands for, xx00 to xx1E, even only (PS3.5
+  7.6); the dictionary, the anonymizer and the module checks ask it.
+- `uid.TransferSyntaxEncoding(ts)` gives a syntax's VR form and byte order,
+  from the new `ImplicitVR` and `BigEndian` of `uid.TransferSyntaxFacts`;
+  the file reader and writer both ask it. `dataset.SourceEncoding` has
+  `Encoding`, the uncompressed syntax whose encoding the data set was read
+  in.
+- **Segmentation (`seg`).** Every kind of Segmentation is read (BINARY,
+  FRACTIONAL, LABELMAP), and written from planes that name their source
+  frames, from single-frame or enhanced sources, or from planes with a
+  geometry of their own. `seg.FromVolume` and `MaskVolume` write on the stack
+  order of `volume.Assemble`, tilted CT and unevenly spaced series included.
+  Checked against highdicom (bit for bit), dcmqi, dciodvfy and a
+  patient-space script. `seg.ReadSurfaces` reads Surface Segmentation
+  (read-only). CLI: `seg info`, `seg export` (masks, NIfTI-1) and
+  `seg create` (from a NIfTI-1 mask on the series' grid).
+- **Parametric Map (`pmap`).** Reader and writer; float and double float
+  pixel data and the Real World Value Mapping macro are read and written in
+  one place in `dataset`.
+- **RT Structure Set (`rtstruct`).** Reader, rasterizer (to a mask on a
+  volume, with the reason for every contour left out) and writer from masks;
+  the `rtstruct` command. 28 public structure sets give the names and counts
+  pydicom and dicompyler-core give; masks agree with rt-utils (Dice
+  0.95-0.99, center-in-contour convention, documented).
+- **Measurement reports (`sr/tid1500`).** TID 1500 Imaging Measurement
+  Report built from planar (TID 1410), volumetric (TID 1411) and image-level
+  groups and read back; `Report.Check` names the template row of each
+  condition. Read by highdicom, dcmqi, dsrdump and dciodvfy, and reads the
+  reports highdicom and dcmqi write. `sr.SetEvidence`, `sr.ReadEvidence`,
+  `sr.SetContentTemplate`.
+- **SR (`sr`).** Typed SCOORD, SCOORD3D and TCOORD values and the frames,
+  segments, presentation state, value mappings and channels of a reference,
+  read leniently with their issues and written strictly. `Validate` checks a
+  content tree against the relationship constraints of its IOD, generated
+  from PS3.3 A.35 (Rendition Selection Document included). Key Object
+  Selection writer and IHE IOCM rejection notes, with the evidence built
+  from the references. `sr.RenderText` and `sr.RenderHTML` write a content
+  tree for a person to read (escaped, no I/O beyond the writer), checked
+  against dsr2html.
+- **Presentation states (`pstate`).** Grayscale, Color and Pseudo-Color
+  Softcopy Presentation States are written; those and Blending, XA/XRF and
+  Variable Modality LUT states are read; `pstate.Render` applies a state to
+  a frame (LUTs, shutters, displayed area, rotation and flip, annotations),
+  equal to DCMTK's dcmp2pgm where it applies the same steps.
+- **Read-only objects.** Package `registration` (Spatial Registration,
+  Deformable Spatial Registration, Spatial Fiducials) and package
+  `tractography` (Tractography Results), checked against pydicom.
+- **Secondary Capture (`capture`)** writers for one frame and several, JPEG
+  pass-through, and a reader. **Encapsulated documents (`encapdoc`)**: PDF,
+  CDA, STL, OBJ and MTL written and extracted byte for byte; `create` makes
+  each and `extract` writes the document back.
+- **Derived objects.** Package `derive`: one place that makes the identity
+  of a derived object (`derive.New`) or of one with no source
+  (`derive.NewStandalone`). `uid.GenerateUnder` makes a UID under a root
+  the caller owns. `dataset.PackBits` and `UnpackFrameBits`;
+  `dataset.CodeOf`, the inverse of `CodeItem`; `dataset.Floats` and `Ints`;
+  `values.DecodeNumbers`, the one decoder of the numbers of an element;
+  `volume.PlaneOf`; `validate.ModuleAttributes`; `multiframe.ExtractFrames`
+  and `FrameRangeOf`.
+- **Network.** User Identity negotiation verified and answered by an SCP
+  (`UsernamePasswordVerifier`, `JWTIdentity` and the other constructors,
+  `VerifiedIdentity`), the credential kept out of events. Instance
+  Availability Notification SCU and SCP (`SCU.NotifyInstanceAvailability`,
+  `InstanceAvailabilityReceiver`) and the `ianscu` command.
+  `CommitmentWaiter` waits for a storage commitment result on either
+  association; `commitscu -port`. `ContextsForFiles` proposes exactly what a
+  set of files needs. C-STORE can accept unknown SOP classes and transfer
+  syntaxes (`storescp -accept-unknown-classes`, `-accept-unknown-syntaxes`).
+  UPS: C-FIND on Pull, Watch and Query (PS3.4 CC.2.8), memory and file UPS
+  stores (`UPSMemoryStore`, `UPSFileStore`).
+- **Query/Retrieve.** `matching.Plan`, `QueryModel`, `ModelOf` and
+  `ResponseFrom`: relational queries and retrieval, fuzzy person names,
+  timezone adjustment and multiple value matching when negotiated, applied
+  in `dcmstore` and DICOMweb searches. The non-patient models (Composite
+  Instance Root at IMAGE and FRAME level, Without Bulk Data;
+  `network.NonPatientStorageSOPClasses`) in `dcmstore`, and `-model` on
+  `findscu`, `movescu` and `getscu`. `dcmstore` keeps each C-STORE as it was
+  received and retrieves the stored bytes.
+- **DICOMweb.** The Non-Patient Instance service; `application/dicom+xml`
+  for search, metadata, store and NPI; Accept headers ranked by q (q=0
+  excluded), each instance sent in the first form it fits.
+- **DICOMweb STOW-RS streaming and metadata.** `dicomweb.StreamBackend`,
+  `WithMaxHeaderBytes` and `DefaultMaxHeaderBytes`: over a streaming backend
+  each STOW-RS part is read only as far as its identifying UIDs, refused
+  there if it belongs to another study (A900H), and handed on byte for byte
+  as it arrives; `dcmstore.Store.PutStream` spools it to disk. STOW-RS with
+  metadata and separate bulk data (PS3.18 10.5.1.4), JSON or XML, server and
+  client (`Client.StoreMetadata`, `MetadataInstance`, `BulkPart`): compressed
+  frames kept as they came, a missing Image Pixel Description read from the
+  first frame, PNG and GIF made native pixels, C000H for missing or
+  mismatched bulk data. What the server coerces or corrects is kept in an
+  Original Attributes Sequence item (PS3.3 C.12.1.1.9); pixel data in a lossy
+  syntax gets Lossy Image Compression 01 and its method. Checked against
+  dcm4che `stowrs`.
+- `uid.TransferSyntaxFacts.LossyMethod`, the Lossy Image Compression Method
+  of PS3.3 C.7.6.1.1.5.1 for every syntax that may be lossy, from one table;
+  `compress.DescribeFrame` and `FrameDescription`; `jpeg2000.Codestream`
+  `Part2`, `HighThroughput`, `Irreversible` and `jpeg2000.BareCodestream`;
+  `capture.SamplesOfImages`.
+- Streaming twins of the buffered DICOMweb client calls:
+  `RetrieveMetadataEach`, `RetrieveFramesStream`, `RetrieveBulkDataStream`,
+  `RetrieveRenderedStream` and `StoreDatasetsStream`.
+- **WADO-URI** (PS3.18 9), server and client (`ParseWADOURI`,
+  `WADOURIRequest`, `Client.RetrieveWADOURI`, `Server.WADOURI`; `qrscp -web`
+  at `/wado`). **Retrieve Capabilities** (PS3.18 8.9): OPTIONS answers a WADL
+  description (Annex H) or its JSON form (Annex G); `Client.Capabilities`,
+  `ParseCapabilities`.
+- **Query/Retrieve View** (PS3.4 C.4.1.2.2.2): `dcmstore` agrees to Enhanced
+  Multi-Frame Image Conversion and answers a CLASSIC or ENHANCED request from
+  each patient's view, made from headers, pixels made only when sent, bounded
+  by `Store.SetViewLimits` (`DefaultViewInstances` 2000,
+  `DefaultViewCacheBytes` 256 MiB; past them A700 for C-FIND, A701 for C-MOVE
+  and C-GET). `QueryOptions.View`; `multiframe.Options.WithoutPixelData`;
+  `multiframe.ApplyView` updates the instances that refer to a converted one
+  (PS3.4 C.3.5). `findscu`, `movescu` and `getscu -view classic|enhanced`.
+- **Workflow over DICOMweb.** UPS-RS (PS3.18 11): `dicomweb.Worklist` over a
+  `network.UPSService`, with the WebSocket notification connection (8.10;
+  RFC 6455, checked with the Autobahn test suite, 0 failures); Storage
+  Commitment (13) over a `network.StorageCommitmentProvider`; Modality
+  Scheduled (14) and Performed (15) Procedure Steps. Client calls for every
+  transaction, including `OpenEventChannel` and `OpenEventChannelAt`.
+  Commands: `upsscp`, `upsscu -web`, `wlmscp -web`, Storage Commitment on
+  `qrscp -web`. Checked against pynetdicom, Python `websockets` and
+  dcm4chee-arc 5.36.0.
+- **TLS profiles** of PS3.15 Annex B: B.12 (BCP 195) and B.13 (Modified BCP
+  195, without the CCM, Camellia and DHE suites crypto/tls lacks):
+  `TLSConfig.Profile`, `-tls-profile` on every network command and on `-web`.
+- **UPS SCP Status Change** events (PS3.4 CC.2.4.3): `UPSService.ReportSCPStatus`;
+  `upsscp` sends RESTARTED at start and GOING DOWN at stop.
+- network: `UPSNotifiers`, `UPSChannelNotifier`, `UPSSubscriptionLookup`,
+  `UPSService.MaxSubscriptionsPerAE`, `CleanAETitle`, `WorklistFunc`,
+  `MPPSHandler.FindMPPS`.
+- `scripts/tools/install-dcm4che.sh` and `scripts/tools/dcm4chee-arc.sh`; the interop CI
+  job runs every dcm4che test (STOW-RS, MPPS both ways, UPS with events) and
+  the Worklist client against dcm4chee-arc 5.36.0, with a skip counted as a
+  failure.
+- **Video decoding, in pure Go.** `Dataset.DecodeVideo`,
+  `DecodeVideoContext`, `OpenVideoFrames` and `VideoFrames` (`Dataset`,
+  `Frames`, `ReadFrame`, `ReadFrameBytes`, `Close`) decode the frames of an
+  MPEG-2, H.264 or HEVC instance, to RGB for YBR_PARTIAL_420 or to the luma
+  for MONOCHROME2; `DecodedPixelData`, `DecompressInPlace`, `RenderFrame`,
+  `RenderEachFrame`, the DICOMweb server and `convert --frame N` use them.
+  `compress.VideoDecoder`, `VideoStream`, `VideoFrame`, `RegisterVideoDecoder`
+  and `VideoDecoderFor` put a decoder of your own in place of this module's;
+  `compress.ErrVideoNotDecoded`, `video.ErrInterFrame` and
+  `video.InterFrameError` say why a stream or a frame was not decoded.
+  - MPEG-2 and the MPEG-1 video it includes (`.100` to `.101.1`): every
+    frame, I, P and B, frame and field pictures, 4:2:0, 4:2:2 and 4:4:4;
+    bit for bit as MSSG `mpeg2decode` (IEEE 1180 IDCT) decodes the 43
+    streams of ISO/IEC 13818-4, and as ffmpeg (simple IDCT) decodes 41 of
+    them. `scripts/tools/install-mpeg2decode.sh` and
+    `fetch-mpeg2-conformance.sh` set the check up.
+  - H.264 (`.102` to `.106.1`): I, P and B slices in CAVLC and CABAC; frame,
+    field and MBAFF pictures; the Baseline, Extended, Main, High, High 10,
+    High 4:2:2 and High 4:4:4 profiles, their Intra forms and CAVLC 4:4:4
+    Intra, at 8 to 14 bits; lossless transform bypass, separate color
+    planes, slice groups, arbitrary slice order and redundant pictures; and
+    the Extended profile whole: slice data partitioning, SP and SI slices,
+    switching or not. All 256 streams of H.264.1 decode bit for bit as
+    their published reference output (3900 intra and 21569 inter frames),
+    and JM 19.1 agrees on every one (with a fix to its SP chroma DC, which
+    without it misses two); five streams JM's own encoder
+    wrote for data partitioning, SI and switching SP agree with JM 19.1, and
+    212 libx264 streams agree with ffmpeg.
+  - HEVC (`.107`, `.108`): intra and inter pictures of version 1 (Main, Main
+    10, Main Still Picture), the range extensions (4:0:0 to 4:4:4, up to 16
+    bits, every tool of the range extension parameter sets) and the screen
+    content coding extensions (palette mode, intra block copy, adaptive
+    motion vector resolution, the adaptive color transform); every stream of
+    H.265.1 version 1 (147), of the range extensions (49) and of the screen
+    content extensions (15) matches the reference decoder's output.
+  - Multilayer video: `compress.VideoLayers` and `DecodeVideoLayers`, and
+    `Dataset.VideoLayers`, `VideoLayersContext`, `DecodeVideoLayers` and
+    `DecodeVideoLayersContext`, list and decode the views of an H.264 MVC
+    stream (Stereo High, Multiview High) and of MV-HEVC, the alpha and depth
+    layers, and the layers of SHVC, with their resampling (spatial and bit
+    depth scalability, reference layer offsets and phases), color gamut
+    scalability and picture order count resets (`VideoLayerKind`,
+    `VideoLayer`, `VideoLayerPicture`, `VideoLayerDecoder`). The 30 views
+    other than the base of the 20 MVC conformance streams match JMVC 8.5,
+    and the layers of the MV-HEVC and SHVC conformance streams match the
+    reference decoder's output but one, whose base layer is outside the
+    stream and is refused. `DecodeVideo` gives the base layer or view.
+- **Float pixel data rendered and read.** `Dataset.StoredValues`,
+  `RealWorldValues` and `ValueRange`; `RenderOptions.Range` and
+  `NotANumber`. A Float or Double Float Pixel Data image is drawn as
+  grayscale over the range its Real World Value Mapping declares, or the
+  range of its values, with NaN, the infinities and padding drawn at
+  `NotANumber`.
+- **Overlays.** `dataset.Overlay`, `Dataset.Overlays`, `Dataset.OverlayPlane`,
+  `Overlay.PlaneFrame` and `OverlayOptions` read overlay planes, separate,
+  embedded in unused bits of Pixel Data, and multi-frame (PS3.3 C.9);
+  `RenderOptions.Overlays` draws them. `dicomweb.WithRenderedOverlays`,
+  `Render.SetOverlays` and `Render.Overlays`. `go-dicom convert --overlays
+  all|none|6000,6002` (default none), checked against DCMTK `dcm2img +O`.
+- **Presentation states applied whole.** `pstate.Render` draws the Displayed
+  Area at SCALE TO FIT, MAGNIFY and TRUE SIZE (`RenderOptions.Width`,
+  `Height`, `DisplayPixelSpacing`), the overlays a state activates, XA/XRF
+  mask subtraction (AVG_SUB, TID and REV_TID, contrast frame averaging, pixel
+  shift and its regions, `Mask.IntensityLUTs` for a Pixel Intensity
+  Relationship LUT), frame shutters, the Variable Modality LUT, the ICC
+  profile of a Color Softcopy Presentation State (`RenderOptions.ColorSpace`)
+  and MATRIX and DISPLAY annotation units; INTERPOLATED graphics are drawn
+  as curves and text in a bitmap font, cut to its box (Hangul composed from
+  its jamo). `pstate.Find`, `Applies` and `Frames`; `RenderOptions.Warn`.
+  `dataset.RenderOptions.Subtraction` (`MaskSubtraction`) subtracts a mask
+  without a state. `go-dicom convert --pstate`, `--viewport` and
+  `--pixel-pitch`.
+- **Blending and Planar MPR drawn.** `pstate.RenderBlend` (`BlendSource`,
+  `MemorySource`, `PresentationState.BlendDrawnOn`) draws a Blending or an
+  Advanced Blending state (`AdvancedBlending`, `AdvancedBlendingSOPClass`,
+  `AdvancedBlendingDetails`, `AdvancedInput`, `Threshold`, `BlendStep`);
+  `pstate.RenderMPR` draws a Grayscale Planar MPR state (`GrayscalePlanarMPR`,
+  `CompositingPlanarMPR`, their SOP classes, `VolumeInput`,
+  `PlanarMPRDetails`, `PresentationState.PlanarMPR`), reading at most
+  `RenderOptions.MaxVoxels` voxels (2^26 by default). `volume.PlanesOf`.
+  What is drawn where the standard leaves it open, and what is refused, is
+  in CONFORMANCE.md §8.11.
+- **More of PS3.3 C.11 rendered.** ICC profiles of lookup tables (lut8,
+  lut16, mAB, mBA), of floating point tables (D2Bx, B2Dx: cvst, matf, clut)
+  and output profiles, in rendering and in JPEG XL; abstract and device link
+  profiles (`RenderOptions.ICCAbstract`, `ICCDeviceLink`). The retired
+  photometrics of PS 3.3-1998 (HSV, ARGB, CMYK, YBR_PARTIAL_422) and Samples
+  per Pixel 4; YBR_PARTIAL_420 outside a video, with a warning; any whole
+  number of bytes a sample up to 8, signed or unsigned; Presentation LUT
+  Shape LIN OD (C.11.4; PS3.4 H.4.2.2.1.1's defaults of 2000 and 10 for Max
+  Density and Illumination), drawn as IDENTITY with a warning when the image
+  has no densities.
+- **DICOMweb rendered study, series and presentation state** (PS3.18
+  10.4.1.1.3, 8.3.5.1): every frame of every instance in the order of PS3.18
+  8.3.5.1, a video as its stream or first frame, documents as themselves,
+  reports through `WithRenderText`, the rest counted in a Warning;
+  `WithRenderLimit` (`DefaultRenderFrames` 10,000 parts, `DefaultRenderBytes`
+  2 GiB). A presentation state's rendered resource and thumbnail, Blending
+  and Advanced Blending states included; Retrieve Capabilities describes the
+  rendered study and series.
+- **Annotation burned into rendered pictures** (PS3.18 8.3.5.1.1):
+  `dataset.Annotation` (`AnnotatePatient`, `AnnotateTechnique`),
+  `RenderOptions.Annotate`, `Dataset.AnnotatePicture` and
+  `AnnotationReport`; `dicomweb.Render.Annotation`. The DICOMweb rendered
+  resources and WADO-URI draw `annotation=technique`, and `patient` too
+  when the server allows it (`WithRenderedAnnotation`).
+- **JPEG XL.** Lossy JPEG XL (`.112`) is written: `jpegxl.EncodeLossy`,
+  `EncodeLossyContext`, `LossyOptions` (`Distance`, `Step`, `MaxDistance`),
+  `compress.EncodeJPEGXL` and `EncodeJPEGXLContext`,
+  `Dataset.CompressJPEGXLInPlace`, `EncoderParamJPEGXLDistance`,
+  `EncoderParams.JPEGXLDistance` and `TranscodeOptions.JPEGXLDistance`,
+  `NetworkConfig.JPEGXLDistance`, `dicomweb.FrameEncoding.JPEGXLDistance`,
+  and `compress`/`storescu -syntax jpeg-xl-lossy -distance`. `PixelEncoders`
+  lists seventeen syntaxes. Decoded too: splines, layered and blended
+  frames, animation (`DecodeOptions`, `DecodeWith`), the HLG and PQ transfer
+  functions, other primaries and white points, XYB with an ICC profile, gray
+  XYB with a white point other than D65, Modular chroma subsampling and the
+  alpha-weighted patch modes. `jpegxl.Features` and `Config.Features` say
+  what a codestream uses; `DecodeFloat`, `DecodeFloatWith`, `FloatImage` and
+  `ErrFloatSamples` give floating point samples.
+- `Dataset.MarkLossyCompression` records a lossy coding (PS3.3
+  C.7.6.1.1.5); `Dataset.RecompressRedactingRegionsWith` redacts and
+  recodes with a coder of the caller's choice.
+- `compress.FrameEncapsulator`, `NewFrameEncapsulator` and
+  `NewFrameEncapsulatorTo` encapsulate frames as they are coded;
+  `dataelem.StreamedValue.Encapsulated`.
+- **Access, continued.** `SCP.Shutdown(ctx)` drains a server started with
+  `ListenAndServe` or `Serve`. `network.DefaultMaxAssociations`,
+  `DefaultMaxDataSetSize`, `DefaultWriteTimeout` and `Unlimited`. The CLI
+  servers (echoscp, storescp, qrscp, wlmscp, upsscp) take
+  `-max-associations`, `-max-dataset-size` and `-write-timeout`, and drain
+  on SIGTERM or Ctrl-C for up to 30 seconds; qrscp takes `-view-instances`
+  and `-view-cache-bytes`. `getscu -class`.
+- `fileset.Record…` constants for every record type of PS3.3 F.5 and the
+  root types, and `RecordPrivate`; `scripts/gen/directory-records.py`
+  generates the table of each SOP class's record type from PS3.3 and PS3.4.
+- `dicomweb.WithLogger`, `WithMaxPartBytes` (`DefaultMaxPartBytes`, 1 GiB)
+  and `WithMaxSearchResults`.
+- `dcmstore`: `Store.Close`, `ErrLocked`, `LockedError`, `ErrClosed` and
+  `QueryOptions.Limit`.
+- Package `service`: the service class models of PS3.4 (UPS, Storage
+  Commitment, Instance Availability Notification, Modality Worklist, MPPS,
+  the statuses) with no transport. Package `network` keeps every name it had
+  for them as an alias. `service.MPPSService`, `StatusDetail`,
+  `MPPSHandler.Service` and `PerformedProcedureSteps`, and
+  `dicomweb.WithPerformedProcedureStepService`, which shares one MPPS store
+  between DIMSE and DICOMweb.
+- `filewriter.MetaForDataset`, `FileMetaInfo.StripOrigin` and
+  `filereader.ReadOptions.TransferSyntaxUID`.
+- `overlays.FromDataset` and `OverlayGroup.OriginRow`, `OriginColumn`,
+  `Frames` and `FirstFrame` (the package is deprecated; see below).
+
+### Changed
+- **The generated tables follow DICOM 2026e.** The dictionary, the UID
+  registry, the IOD tables, PS3.15 E.1-1, E.3.4-1 and E.3.10-1, the
+  character set terms, the waveform IODs, the PS3.16 context groups, the SR
+  relationships and the directory records are regenerated from 2026e, and
+  every `Edition` constant says so. New: Total Number of Frames in
+  Concatenation (0020,9168). Sex Parameters for Clinical Use Category
+  Reference, Wave Dimension Values Sequence and Data Streaming Protocol are
+  VM 1, not 1-n. Numeric Value is Type 2C, with a Numeric Value Qualifier
+  Code Sequence when it is empty, and the RT Assertions Sequence is new in
+  several modules; `validate` evaluates 1428 of 1896 Type 1C and 2C
+  attributes. Table E.1-1's rows are the same as in 2026d, so de-identification
+  does not change; a checksum over `anonymize.ProfileTableEdition` does.
+  2026e splits PS3.6's "SOP Class" into three UID types; all three are
+  `Type` "SOPClass", as before, so `uid.IsSOPClass` is unchanged. 2026e no
+  longer gives the number of characters of a character set; `TermInfo` keeps
+  it from the registration.
+- **DICOM JSON and XML say the source's character set.** A data set read
+  from a file holds its text as UTF-8 and says ISO_IR 192; the JSON and XML
+  writers wrote that, so a file in ISO_IR 100 came out declaring ISO_IR 192.
+  PS3.18 F.2 and PS3.19 A.1 have Specific Character Set say what the source
+  was in: they write the file's declaration, the text still UTF-8, as
+  dcm2xml does. A declaration set since is written as set, and the readers
+  still take the text as UTF-8.
+- **`tag.Tag.IsPrivate` leaves out the groups PS3.5 7.1.1 reserves.**
+  (0001,eeee), (0003,eeee), (0005,eeee), (0007,eeee) and (FFFF,eeee) are odd
+  but not private, so `IsPrivate` and `IsPrivateCreator` are false for them
+  and no Private Creator is looked for there. De-identification, the
+  validator and the data set's private-block helpers still treat every odd
+  group as they did: they test the group's parity.
+- **A STOW-RS request of which no part is an instance is 400.** A request
+  whose parts could none be read as a DICOM instance, or as metadata naming
+  one, was answered 409 with an empty answer; it is now 400, bad syntax
+  (PS3.18 Table 10.5.3-1), with the reason. A part refused for a bound of
+  the server is still counted under 409 or 202 as before.
+- `getscu` and `movescu` at `STUDY`, `SERIES` or `IMAGE` level need
+  `-study`, `-series` or `-instance`, the unique key of the level (PS3.4
+  C.4.2.2.1), and stop before connecting without it; a peer, `qrscp` among
+  them, refuses such a retrieval with A900.
+- **A retrieval from `dcmstore` names what it retrieves.** A C-MOVE or
+  C-GET whose identifier gives no value for the unique key of its level
+  (only `QueryRetrieveLevel=STUDY`, an empty Study Instance UID, or a
+  wildcard) is refused A900 (PS3.4 C.4.2.2.1). It was taken as every
+  instance in the archive, so one request could move all of it. Other keys
+  beside the unique key are still matched.
+- **A DICOMweb frame list may not be longer than the instance's frames.**
+  A WADO-RS frames or rendered request listing more frames than the
+  instance has is refused with 400. Frames out of order or listed twice are
+  still answered as before, but a short URL repeating one frame asked for
+  many times the instance: 40 KB of `1,1,1,...` drew a 658 MB answer, and
+  half a minute of encoding when a transcode was asked for.
+- **`volume.Assemble`'s default spacing tolerance follows the pixels.**
+  With `Options.SpacingTolerance` left at zero it is a fifth of the series'
+  finest pixel spacing, at least 0.01 mm, where it was 0.01 mm: an oblique
+  series whose positions are written to one decimal, as many scanners write
+  them, was refused as a tilt, and to two decimals came out irregular.
+- **DICOMweb rendered pictures have square pixels.** A frame whose pixels
+  are not square, by Pixel Spacing, Imager or Nominal Scanned Pixel Spacing,
+  a frame's Pixel Measures or Pixel Aspect Ratio (PS3.3 C.7.6.3.1.7), was
+  drawn one picture pixel per image pixel, so the anatomy came out
+  stretched. The rendered and thumbnail resources now stretch it along its
+  longer side, after the viewport's region is cut and before the picture is
+  fitted, as dcmtk's dcm2img does; WADO-URI does the same. `RenderFrame` is
+  unchanged; new `Dataset.PixelAspect` gives the ratio.
+- **With no window, `RenderFrame` leaves padding out of the range it
+  stretches.** Pixels whose stored value is the image's Pixel Padding Value,
+  or between it and Pixel Padding Range Limit, are outside the image (PS3.3
+  C.7.5.1.1.2); they counted toward the lowest value, so a CT padded with
+  -2000 had its tissue squeezed into a narrow band of gray. `ValueRange`
+  leaves them out too. They are still drawn, as any other value. New
+  `Dataset.PixelPadding` reads the pair, signed when the pixels are.
+- **The older display methods draw what `RenderFrame` draws.**
+  `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT` read signed samples as
+  unsigned, applied no rescale, ignored MONOCHROME1, fell back to a CT window
+  of 40/400 for any image, and `ApplyPresentationLUT` dropped its Modality
+  LUT result: a CT row windowed 40/400 came out all white, with no error.
+  They now draw each frame with `RenderFrame` and give the levels of a
+  grayscale image as `[][][]uint8` (the three that return `interface{}`
+  hold one); a color image is an error, as `RenderFrame` draws it. With no
+  window or VOI LUT in the image, `ApplyWindowingWithParams` spans the
+  image's values as `RenderFrame` does, not 40/400.
+- **The CLI servers refuse to start open.** storescp, qrscp, wlmscp, upsscp
+  and echoscp now stop at start when anyone could associate: plain TCP, an
+  address beyond the loopback, and neither `-allow` nor `-access`. Give
+  `-allow`, `-access`, `-tls` or `-bind 127.0.0.1`, or `-allow-any` to start
+  open on purpose. `-allow` now builds `SCPConfig.Access` instead of an
+  admission function; its decisions are unchanged, and the printed reasons
+  are the policy's words.
+- An SCP calls out (C-MOVE sub-operations, commitment reports, UPS events)
+  under the called title only when it is one of its own titles (`AETitle`,
+  `AETitles`), and as `AETitle` otherwise, so a caller cannot choose the
+  title the SCP calls a peer under (PS3.8 7.1.1.3). With a policy, a C-MOVE
+  destination is checked (A801) before anything is matched.
+  `EVTAccessGranted` and `EVTAccessRefused` are added at the end of the event
+  list, and `OnAny` receives them.
+- The DICOMweb server serves a video (MPEG-2, H.264, HEVC) whole in the media
+  type of PS3.18 Table 8.7.3-5, for its frames, rendered form and Pixel Data
+  bulk data, where it answered 406.
+- `validate` reports video findings by default (`Options.SkipVideo`,
+  `validate -video=false` to leave them out).
+- **A UR value is a `string`, not a `[]byte`.** `dataelem.ConvertRawDataElement`
+  and every value read with the UR VR (Universal Resource Identifier) now
+  give text, as PS3.5 Table 6.2-1 defines UR (one value, trailing spaces not
+  significant); v1.12.1 gave the raw bytes. Code that type-asserts a UR value
+  to `[]byte` must assert `string`.
+- `encaps.ItemRanges` refuses bytes after the last item that are too few
+  for an item header, and anything other than (FFFE,E000) as an item
+  (PS3.5 A.4).
+- `scripts/` is grouped by kind: `gen/` (the standard's tables), `check/`
+  (other implementations), `fixtures/`, `tools/` (pinned installers),
+  `lib/sh/` (CI and release helpers) and `requirements/` (each check's Python
+  packages); `scripts/README.md` lists them. A command that named a script by
+  its old path names it under its folder now, for instance
+  `scripts/check/interop.sh` for `scripts/interop-test.sh` and
+  `scripts/gen/standard.sh` for `scripts/standard.sh`.
+- `volume.Assemble` accepts a CT stacked along a tilted gantry. A stack whose
+  slices are stacked along the table, not along their normal (Gantry/Detector
+  Tilt, or a sheared position sequence), was refused with `KindTilt`; it is
+  now a regular stack with its true geometry in the new `Volume.Step`,
+  `Tilt`, `Sheared` and `Affine`, and `volume.Resample` puts it on
+  perpendicular axes. `KindTilt` remains for slices whose tilt differs from
+  one another and for a slice that leaves the line the others lie on;
+  `AngleTolerance` now bounds the difference between slices' tilts, not the
+  tilt itself. `Offset` and `Spacing` are still distances along the normal.
+  A caller that assumes perpendicular axes checks `Volume.Sheared`, or puts
+  the volume on perpendicular axes with `volume.Resample`, before using
+  `Spacing` as the distance between slices.
+- D on a sequence keeps it (PS3.15 Table E.1-1a: for a sequence "the action
+  is applicable to the Sequence and all of its contents", and D is "a
+  non-zero length value"). Under the Basic Profile, Institution Code,
+  Operator Identification, Referenced Performed Procedure Step, Flow
+  Identifier, Person Identification Code, Verifying Observer, Content,
+  Waveform Annotation and Graphic Annotation Sequences were emptied; they
+  now keep every item, and each value in them, at any depth, takes its
+  dummy: `ANONYMOUS` for a name, `ANONYMIZED` for a text, the date and time
+  dummies, `UNKNOWN` for a code string unless every value is a term PS3.3
+  lists for it there (an SR's Value Type, Relationship Type and Continuity
+  Of Content are kept), a zero for each number it held, and for a UID the
+  new UID it gets elsewhere in the file. Attribute tags and Specific
+  Character Set are kept; private attributes go unless Retain Safe Private
+  keeps them. An SR's Verifying Observer Sequence keeps its item, which a
+  Type 1C rule requires. A custom `ActionDummy` on a sequence, and
+  `SetPrivateAction(..., ActionDummy)` on a private one, do the same. Z
+  still empties a sequence.
+- `anonymize.DummyValue` gives numbers a value: binary zeros of the width
+  for US, SS, UL, SL, UV, SV, FL and FD, and one zero unit for OW, OL, OF,
+  OD and OV, where it returned nil. A D on a binary value that holds only
+  zero bytes writes the dummy instead of emptying it.
+- Clean Structured Content decides each content item of Content,
+  Acquisition Context, Specimen Preparation and Waveform Annotation
+  Sequences, at any depth, by its concept name and value type from PS3.15
+  Table E.3.4-1: items marked X are removed with their subtree (Accession
+  Number TEXT, for one), D items get a dummy of their value type, option
+  columns are honoured. A TEXT item the table does not list goes through
+  the text cleaner (`CLEANED` by default) where its Text Value was emptied,
+  which left an empty Type 1C value; an unlisted UIDREF is kept under
+  Retain UIDs.
+- Clean Graphics keeps Graphic Annotation Sequence, with its Unformatted
+  Text Values cleaned (`CLEANED` by default) and its geometry kept, where
+  it was emptied; Curve Data is removed; an overlay is kept, with its
+  Comments cleaned, only after `CleanOverlay` or the overlay detector, and
+  removed otherwise, as before. `Explain` reports C with `ActionClean` for
+  Graphic Annotation Sequence, Overlay Data and Overlay Comments under it.
+- C is carried out by the attribute's VR and never removes or empties: an
+  AE title Retain Device Identity cleans is `DEIDENTIFIED` (was `CLEANED`),
+  or a keyed pseudonym when `Pseudonyms.Key` is set; under Clean
+  Descriptors, Maker Note and Device Setting Description get the OB dummy
+  instead of being removed; a custom or template `ActionClean` on a value
+  that is not text writes its VR's dummy, and a UID is replaced, where it
+  wrote `CLEANED`. Text is still `CLEANED` by default. `New` refuses a
+  `Pseudonyms.Key` shorter than 16 bytes even with no pseudonym selected.
+- `go-dicom anonymize` removes the text of compressed frames by default:
+  JPEG comment and application segments, JPEG 2000 and HTJ2K COM segments
+  and JPEG XL metadata boxes, without decoding, so the samples are the same
+  and the Pixel Data bytes differ from the input. `-keep-jpeg-text` gives
+  the old output; a syntax not searched (video) is named on the standard
+  error, or skipped with `-require-text-clean`.
+- `JPEGSegmentText`, `RemoveJPEGText` and `SetRemoveJPEGText` search JPEG
+  2000, HTJ2K and JPEG XL (container boxes; a `.111` frame loses its JPEG
+  reconstruction box) and pass deflated frames, where they returned
+  `ErrJPEGSegmentsNotSearched`; it remains for video and a JP2 container.
+  A caller that routed by that error routes by transfer syntax.
+- `DataElement.Tag` reads a tag given as `int`, `int64`, `uint` or `uint64`
+  when it fits in 32 bits, so `NewDataElement(0x00100010, …)` makes an
+  element with a tag. Before, such an element had none. `IsWaveformSequence`
+  now recognizes the `tag.Tag` the file reader stores, and so finds a
+  Waveform Sequence read from a file.
+- `Dataset.Add` takes every tag form `DataElement.Tag` reads (a `uint32`,
+  an integer, a "(gggg,eeee)" string), where it returned "invalid tag type"
+  for all but `tag.Tag`.
+- `PrivateTagsTotal` and `CountPrivateTags` are 8858, the size of the
+  private dictionary (they said 6883), plus any registered entries.
+  `FindPrivateTagVendor` gives the same answer on every call (the first
+  creator in sorted order) and finds a tag in any private block.
+- The writer encodes text in the character set its scope declares. It
+  wrote the UTF-8 bytes of a Go string under whatever the declaration said,
+  so a file could declare Latin-1 and hold UTF-8.
+- `charset.EncodeString` writes "?" for a character the set cannot hold
+  under WARN (with a warning that does not include the text) and IGNORE,
+  as pydicom does, and returns an error under RAISE.
+- The encoders keep to the sets the terms name: ISO_IR 13 writes JIS X 0201
+  only (kanji need ISO 2022 IR 87), ISO 2022 IR 149 writes KS X 1001 only,
+  and ISO 2022 IR 58 writes GB2312 as EUC-CN, where it used the wider
+  GB18030 or CP949 encoders. ISO 2022 Japanese output no longer repeats an
+  escape to a set that is already active, and closes with ESC ( B only when
+  the value ends in a JIS run (PS3.5 H.3).
+- `go-dicom modify` on a file without Specific Character Set no longer
+  refuses non-ASCII text: it declares ISO_IR 192 and says so on standard
+  error. `-unencodable fail` refuses as before.
+- Every N-service of the SCU refuses a response that has the right message
+  ID but another command's field.
+- `Dataset.Add` logs a retired or unknown attribute at Debug, not Warn:
+  both are legal in a stored object. A VR that contradicts the dictionary
+  still warns.
+- `go-dicom <command> -h` and `--help` print the command's help on standard
+  output and exit 0 for every command. `help -h` exited 1, the network
+  commands printed their help on standard error, and `version -h` printed
+  the version.
+- `go-dicom modify` and `go-dicom anonymize` write in preserve mode: only
+  what they edit changes, and the rest is written as it was read. A file
+  that declares Latin-1 (or any other set) keeps its declaration and its
+  bytes when the edits fit that set; it is re-declared `ISO_IR 192` only
+  for text the set cannot hold. `modify` keeps the file's meta (Source
+  Application Entity Title, Private Information) and preamble, and names
+  itself as the implementation; `anonymize` writes a meta of its own and
+  carries no Private Information. A script that compared output with
+  `--ignore SpecificCharacterSet`, or expected UTF-8 bytes, now sees the
+  source's set: read text through the library, which decodes it.
+- `storescp` writes each instance through a temporary file renamed into
+  place; it, `dcmstore`, the STOW-RS server and the SR writer write through
+  `filewriter.Write`.
+- `codify -output`, `convert` (every format), `tag-doc -output`, `wado`,
+  `anonymize -uid-map`, `Dataset.SaveJSON`, `SaveAsPNG` and the other image
+  exports, bulk data files, `dicomdir --copy-to` and `roundtrip-check`
+  replace their output whole: a failed or interrupted write leaves the file
+  that was there and no temporary file. A new file has the permission it
+  had before less the umask; a file written over keeps its own. `convert`
+  to `dicom-xml` no longer truncates the output when it fails, and
+  `dicomdir --copy-to` never replaces a file that is already there.
+- `go-dicom validate` reports more: values that break their VR, codes outside
+  their context group, rules between attributes, retired attributes, private
+  elements without their creator, a File Meta Information that breaks PS3.10
+  Table 7.1-1 (a wrong group length among them), 8-bit LUT Data held in 16-bit
+  words, and more conditions evaluated. A file that passed can now report
+  errors or warnings, and the exit status changes with them (2 for
+  warnings, 3 for errors). A script that gates on the exit status can leave
+  a check out with `-vr=false`, `-cid=false`, `-consistency=false`,
+  `-retired=false` or `-private=false`. A Conditional or User Option module
+  is no longer taken as present because of an attribute a Mandatory module
+  names too.
+- `validate` reports four more things, and a file that passed may now
+  report them: a UID whose second arc ITU-T X.660 Annex A does not assign
+  (under iso, 1, only 0 to 3; under itu-t, 0, only 0 to 5 and 9; the limit
+  was 39), a Value Representation error; a value of the File Meta
+  Information that breaks its VR, a Value Representation error; a
+  Referenced Series Sequence that references no instance (PS3.3 C.12.2), a
+  Consistency error; and a Pixel Aspect Ratio beside a Pixel Spacing,
+  Imager Pixel Spacing or Nominal Scanned Pixel Spacing (PS3.3 C.7.6.3), a
+  Type 1C error. The condition of the Single-Frame CT Series module is now
+  read, so a CT image no longer has a "not checked" line for it. Nothing is
+  rejected: `validate` only reports. A script that gates on the exit status
+  can leave the first two out with `-vr=false` and the third with
+  `-consistency=false`.
+- `sr.Code`, `waveforms.Code` and `anonymize.MethodCode` are aliases of
+  `codes.Code`, the same fields and `String`; code that uses them compiles
+  as before. `multiframe` takes PS3.16 Table L-1 from `codes`.
+- `DataElement.Equals` and `dataset.Diff` compare values by meaning: a number
+  held as `uint16` equals the same number held as `int`, and two texts that
+  differ only by their padding are equal. `Equals` no longer panics on a
+  value held as a slice.
+- `Dataset.PixelArray` returns an error for an image with Rows, Columns or
+  Samples per Pixel of 0 (frames of no size), where it returned an array
+  without error; a caller that took such an array for "no pixels" should
+  handle the error. It also checks Number of Frames against the Pixel Data
+  before it allocates anything.
+- `go-dicom create` takes the file meta from the code the other commands
+  use; its output is the same.
+- `anonymize`: each option applies its whole column of Table E.1-1, where
+  it applied a hand-picked part of it. Retain Device Identity keeps 48
+  attributes (it kept 3) and cleans its 11 AE rows; Retain Patient
+  Characteristics keeps 14 (it kept 4) and cleans 5; Retain Longitudinal
+  Temporal Information with Full Dates keeps all 169 dates and times (it kept
+  Study Date and Study Time); Clean Descriptors cleans 129 text attributes
+  (it cleaned 2) and keeps its 9 sequences; Retain UIDs keeps Affected SOP
+  Instance UID, Annotation Group UID and the referenced study, performed
+  procedure step and patient sequences, and replaces UID (0040,A124) and
+  Digital Signature UID, which its column does not list. A sequence an option
+  keeps or cleans keeps its items, and the attributes inside are
+  de-identified with the same options. Clean Structured Content keeps and
+  walks Acquisition Context, Specimen Preparation and Waveform Annotation
+  Sequences, and a content item's Person Name, Date, Time, DateTime and UID
+  follow their own rows (a dummy, or a new UID) where they were emptied.
+  `CleanDescriptorsTemplate`, `RetainDatesTemplate` and `RetainDeviceTemplate`
+  are built from the table and hold the whole column. The Basic Profile,
+  Clean Graphics and Retain Safe Private give the same output as before.
+- `anonymize`: the D code writes a non-empty value of the attribute's VR,
+  as PS3.15 E.1.1 asks, where it wrote an empty one for every VR but DA, TM,
+  DT and PN: 58 attributes of the Basic Profile (Institution Name, Structure
+  Set Label, RT Plan Label, the clinical trial identifiers, ...) now hold
+  `ANONYMIZED` or the VR's dummy, and a UID with D gets the new UID its
+  original maps to. `DummyValue(vr)` gives the value. An element that had no
+  value stays empty. Patient ID (Z/D, resolved to D) is `ANONYMIZED` in every
+  output, where it was empty in every output: either way, outputs of
+  different patients share one Patient ID.
+- `anonymize`: under Retain Longitudinal Temporal Information with Full
+  Dates, `Anonymize` writes Longitudinal Temporal Information Modified
+  (0028,0303) as UNMODIFIED (PS3.15 E.3.6); without a date option it writes
+  nothing there, as before.
+- `anonymize`: when Overlay Data of an overlay group (6000 to 601E) is
+  removed, the whole group goes with it, where the rest of the Overlay Plane
+  module was kept and the file failed validation for its missing Type 1
+  attributes. An overlay embedded in unused high bits of native Pixel Data
+  has its bit set to zero. `Explain` reports such an attribute with its
+  group's Overlay Data row.
+- `anonymize`: an action set with `SetCustomAction` on a private tag is
+  honored under every option; every private element was removed regardless,
+  so a private attribute the caller kept was lost.
+- `anonymize`: a UID attribute holding several values keeps them all, each
+  replaced with the UID it maps to alone; the whole list became one UID, so
+  an attribute of VM 2 came out with VM 1 and references through it broke.
+  `RemapUID` returns "" when a caller's `UIDMapper` fails. `GetUIDMapping`
+  is empty, and `ResetUIDMapping` does nothing, for a mapper that keeps no
+  map.
+- `anonymize`: a Patient ID given `ActionReplace` gets one random ID per
+  original within an Anonymizer, so the files of one patient keep one ID;
+  each file got a new one.
+- `Dataset.PrivateBlock` finds a creator written with or without padding,
+  and writes a new creator padded to an even length.
+
+- A file whose meta names a transfer syntax PS3.6 does not define, a private
+  UID or one that is not a UID, is written in the encoding it was read in
+  (the reader finds it from the first element). The writer wrote Implicit VR
+  for what is not a UID and Explicit VR for an unknown UID, whatever the
+  data set was, with the elements Preserve keeps as read in the other
+  encoding.
+- An explicit VR element whose two VR bytes are letters but not a VR PS3.5
+  6.2 defines ("AA") is held as UN, as the writer writes it; `WrittenVR`
+  and `Original` keep the letters read. A known tag then takes its
+  dictionary VR as any UN does.
+- `filewriter` runs every PreSerialization hook of a group before it
+  writes the group, so that a group length is measured from what the hooks
+  return; each hook still runs once per element, and each PostSerialization
+  hook after its element is written.
+- `anonymize.Explain` of a private tag under Retain Safe Private says
+  `ActionKeep`, and `ActionClean` only under Clean Descriptors, where a text
+  value is now cleaned (see Fixed). `ExplainIn` reads the element's creator
+  and value and says which applies to it.
+
+- **`volume.Assemble` takes a stack with a slice missing or uneven
+  spacing.** It no longer refuses a series whose slices lie on one line
+  at unequal distances (a slice missing, spacing that changes); the volume
+  holds each slice's exact position (`Frame.Offset`, `Frame.Position`). New:
+  `Volume.Regular`, `Volume.Intervals`, and `Grid.SliceAt` for an uneven
+  grid. When not Regular, `Volume.Spacing` is 0 and `Volume.Step` is the
+  mean step (the unit of the Affine's third axis), not a distance between
+  slices. `KindGap` and `KindUnevenSpacing` are no longer returned; slices
+  off the line, mixed geometry and duplicate positions are still refused.
+  `volume.Resample` reads between the real slice positions of an uneven
+  source or target. A caller that took a successful Assemble to mean equal
+  spacing, or places slices at `Spacing` along `Normal`, checks
+  `Volume.Regular`: `Spacing` is 0 when it is false.
+- `rtstruct export` and `seg export` refuse a NIfTI of an uneven stack
+  unless `-resample <mm>` is given, and `seg create` needs `-resample` for an
+  uneven series: nothing is resampled unless asked.
+- Status 0107 (Attribute List Error) and 0116 (Attribute Value Out of Range)
+  are warnings, not failures, with one rule for Store, StoreStream, Move and
+  Get.
+- **`SCU.StoreStream` returns an error for a Failure or Cancel status.** It
+  returned the peer's status and nil; it now returns that status with a
+  `*DIMSEError` carrying it, as `Store` does. A caller that took any error
+  for a lost association, and sent the instance again, would retry an
+  instance the peer refuses (C000H, 0122H) for ever: `network.IsTransportError`
+  tells the two apart, true only when no status was obtained.
+- An SCP accepts the retired storage SOP classes by default.
+- `dcmstore` refuses a C-MOVE or C-GET at a level the information model
+  lacks with A900, and checks the model per SOP class.
+- A STOW-RS request whose type is DICOM JSON, DICOM XML, octet-stream or a
+  compressed bulk type is stored instead of answered 415.
+- Every DICOMweb 405 Allow header comes from the table of served resources
+  and includes OPTIONS; GET on a Non-Patient category without a
+  `NonPatientBackend` answers 405, not 404.
+- `qrscp`/`dcmstore` agree to Enhanced Multi-Frame Image Conversion.
+- The UPS service sends the events PS3.4 CC.2.4.3 requires: initial State
+  Reports on subscribe, a State Report and UPS Assigned on create, and a
+  State Report, Assigned and Progress on an N-SET that changes them; Cancel
+  Requested names the Requesting AE. A subscriber now receives these reports.
+  A subscription past 1024 held by one AE is refused 0213H.
+- Every UPS DIMSE-N request names the UPS Push SOP Class (PS3.4 CC.2), and
+  the association on which an SCP sends UPS events proposes the UPS Event SOP
+  Class alone with role selection for the SCP role (PS3.7 D.3.3.4); `upsscp`
+  accepts the UPS Event SOP Class.
+- `capture.FromJPEG` names the transfer syntax of a JPEG it refuses; a
+  `StreamPart`'s Data fails when read after its function returned.
+- **Video pixel data is decoded.** MPEG-2, H.264 and HEVC instances
+  decode through `DecodedPixelData`, `DecompressInPlace`, `RenderFrame`,
+  `RenderEachFrame`, a transcode onto an uncompressed context and `convert
+  --frame`, where they were refused with `ErrUndecodedSyntax`. After
+  `DecompressInPlace` the data set is Explicit VR Little Endian, RGB with
+  Planar Configuration 0 (YBR_PARTIAL_420 converted with the inverse of PS3.3
+  C.7.6.3.1.2), or MONOCHROME2 luma; a frame deeper than 8 bits is two bytes
+  a sample at its own depth, and in `.108` an 8-bit stream comes out at 10
+  bits. What is still refused: a frame predicted from a frame the stream
+  does not hold (a stream that starts at a picture that is not a random
+  access point, an open GOP), with an error that is `ErrUndecodedSyntax` and
+  `video.ErrInterFrame` and the frames after it still read; and, with
+  `compress.ErrVideoNotDecoded`, the few codings CONFORMANCE.md §8.6 lists. A
+  stream whose frame size or count differs from Rows, Columns and Number of
+  Frames is refused for decoding, and still stored and served whole.
+- The DICOMweb server answers a video's frames, bulk data as
+  `application/octet-stream`, rendered resources and thumbnails with the
+  decoded frames (200), where it answered 406; an `Accept` of the video's own
+  media type still gets the stream as stored. A frame that does not decode is
+  406, with the nearest frames that do, before any part is sent; a video
+  whose Number of Frames is more than its stream holds is 406 for decoded
+  frames.
+- `PixelArray` and `PixelArrayBySample` return `[]float32` and `[]float64`
+  arrays for Float and Double Float Pixel Data, where they failed.
+  DICOMweb's rendered resources and thumbnails and WADO-URI render such
+  instances (200, where they answered 501), with one range for every frame
+  when no window is given; thumbnails no longer skip them.
+- A VOI LUT Function of LINEAR_EXACT or SIGMOID takes any Window Width above
+  0 (PS3.3 C.11.2.1.3); LINEAR still needs 1 or more.
+- **`MaxHeaderBytes` counts what a header holds.** `filereader.ElementCost`
+  is 512 and `ItemCost` 320, where they were 64 and 32: measured, an element
+  takes about 510 bytes and an empty item about 300 once the read and
+  `GetDataset` are done, so the count was a quarter to a tenth of the memory
+  and a 12 MB file of empty items held 450 MB under a bound of 64 MiB. With
+  `SkipBulkData` the memory now stays within about the bound, as the option
+  says; a header refused is one with about an eighth as many elements as
+  before for the same bound. `dcmstore`'s bound of 256 MiB takes about half
+  a million elements.
+- **Privacy: rendered pictures can carry text in their pixels.** DICOMweb's
+  rendered pictures, thumbnails and WADO-URI pictures draw
+  `annotation=technique` (Study Date among it) into the picture, where the
+  parameter was ignored with a Warning; a Warning 299 now says what could
+  not be drawn. `annotation=patient` (Patient's Name, ID, Birth Date and
+  Sex) is still left out with a Warning, as before, unless the server is
+  given `WithRenderedAnnotation(dataset.AnnotatePatient|dataset.AnnotateTechnique)`:
+  identifiers reach the pixels only when a server asks for them. The
+  pictures also draw the instance's overlay planes by default, an overlay
+  embedded in the samples' unused bits included, and an overlay can hold
+  text: a server whose pictures go where identifiers must not also gives
+  `WithRenderedOverlays(false)`, and `WithRenderedAnnotation(0)` for no text
+  at all.
+- `RenderFrame` applies an ICC profile of lookup tables, where it refused it
+  with `ErrUnsupportedICCProfile`; it renders 64-bit samples, a Presentation
+  LUT Shape of LIN OD and the retired color photometrics, which it refused.
+  `go-dicom convert --icc` no longer says lookup-table profiles are refused.
+  `iccprofile=srgb` and the other spaces on a DICOMweb rendered resource are
+  400 only for a device link, abstract or named color profile, or a
+  malformed one.
+- The DICOMweb rendered study and series are rendered (200), where they were
+  501; a rendered instance of more frames than `WithRenderLimit` allows, and
+  a WADO-URI multi-frame picture past it, are 413.
+- `compress/jpegxl`: `Decode` returns the first frame shown of an animation,
+  as djxl does, where it returned the last; an image of floating point
+  samples gives `ErrFloatSamples`, where it gave an `*UnsupportedError`;
+  `DecodeConfig` reads every frame header and fails on a frame cut short;
+  `Image.Lossless` is false for a Modular frame whose residuals were
+  quantized. JPEG XL Pixel Data of floating point samples is refused with
+  `ErrUndecodedSyntax` (DICOMweb 406, where it was 500). `PixelEncoders`
+  lists `.112`, so a send or a DICOMweb frame request in `.112` is encoded,
+  and `GetSupportedCompressions` marks it lossless and lossy.
+- `Transcode`, and so a C-GET or C-MOVE that re-encodes an instance, sets
+  Lossy Image Compression to `01` with the method from
+  `uid.TransferSyntaxFacts.LossyMethod` when the pixels were decoded from a
+  lossy syntax (PS3.3 C.7.6.1.1.5).
+- `anonymize.CleanPixelData` and `RedactDetectedText`, and the `anonymize`
+  command, keep a lossless transfer syntax: the redacted frames are coded
+  again in it (JPEG-LS Near-Lossless at NEAR 0), where they were left
+  native. A recoded image has an empty Basic Offset Table (PS3.5 A.4). The
+  `Compress…InPlace` coders stream coded frames into the value, so their
+  peak memory falls (200 frames of 256 by 256 at 16 bits: RLE from 71-84 MB
+  to 56, JPEG-LS 68 to 52, JPEG Lossless 63-71 to 51, JPEG 2000 63 to 53).
+- **An SCP is bounded by default.** A zero `SCPConfig` serves at most 32
+  associations at once (`DefaultMaxAssociations`), takes a data set of at
+  most 2 GiB (`DefaultMaxDataSetSize`) and gives each PDU written 60 seconds
+  (`DefaultWriteTimeout`); it had no bound. `network.Unlimited` lifts one.
+  A caller over the association limit is refused rejected-transient, source
+  3, reason 2 (PS3.8 Table 9-21); at most 16 such refusals run at once, and
+  past that a connection is closed unanswered.
+- The CLI servers drain on SIGTERM or Ctrl-C, for up to 30 seconds, where
+  they stopped at once; a second signal stops them at once.
+- QIDO-RS and Non-Patient Instance searches that match nothing answer 200
+  and an empty list (an empty multipart body for XML), where they answered
+  204 (PS3.18 10.6.3, CP-2473). The client still accepts 204.
+- A QIDO-RS search answers at most 10,000 results (`WithMaxSearchResults`)
+  with the Warning of PS3.18 8.3.4.4 when there were more; there was no
+  bound. A STOW-RS part held whole (a backend that does not stream, or a
+  request of metadata and bulk data) over 1 GiB (`WithMaxPartBytes`) is
+  refused A700H, where anything under the 4 GiB request bound was taken.
+- A DICOMweb server without `WithLogger` logs the cause of every 500, and of
+  every instance not kept, to the logger the request's context carries
+  (`config.Logger` by default), and its refusals of requests at debug
+  level.
+- `dcmstore.Open` locks the directory: a second `Open` of it, in this
+  process or another, fails with `ErrLocked` until the first `Store` is
+  closed. `dcmstore` syncs the directory after each file renamed into place
+  (not on Windows), one more fsync a stored instance, and logs to the logger
+  of the context it is given, a server's own, so
+  `network.SetDefaultLogLevel` no longer sets its level. `qrscp` closes its
+  store, so a restart on the same directory works.
+- DICOMDIR records take the type PS3.3 F.5 gives their SOP class, from a
+  table generated from PS3.3 and PS3.4; a class outside those tables takes
+  the type its registry name names (Ultrasound Waveform Storage is
+  WAVEFORM, where it was IMAGE). A private class is PRIVATE with its class as
+  Private Record UID (0004,1432). HANGING PROTOCOL, PALETTE, IMPLANT,
+  IMPLANT ASSY, IMPLANT GROUP and INVENTORY records are at the root, without
+  a Study or Series. Each record carries every Type 1 and 2 key of its F.5
+  table, and its Type 1C and 2C keys when their condition holds: a STUDY
+  record gains Study Description (empty when absent), INVENTORY Scope of
+  Inventory Sequence, SR DOCUMENT Verification DateTime when VERIFIED, SR
+  DOCUMENT and KEY OBJECT DOC their Content Sequence (the root's HAS CONCEPT
+  MOD items).
+- `getscu` asks C-FIND for the SOP classes of what it retrieves, or proposes
+  every storage class of the registry over up to three associations, each
+  with the SCP role (PS3.7 D.3.3.4); it proposes the Study Root C-GET first,
+  and `-view` scopes that C-FIND too. It writes each instance as the bytes the archive
+  sent, the file meta from the C-STORE and the context's transfer syntax,
+  with mode 0644 (`storescp` writes 0600).
+- `StoreStream` with a transcode bounds the decoded pixel size by `MaxBytes`
+  too. A retrieval of stored bytes holds each instance to
+  `RetrieveItem.Request.MaxBytes`: one over it fails alone
+  (`ErrStoreStreamTooLarge`), and the final status is B000 with the counts.
+- A data set received in Explicit VR Big Endian holds its numbers little
+  endian, as one read from a file does, and `Encode` swaps byte-order
+  sensitive values, Pixel Data by its Bits Allocated, for a big-endian
+  syntax. Received text is decoded as the file reader decodes it (UTF-8 in
+  memory), with the bytes received kept for preserve writes. The parser's
+  leniency applies to received data sets, but for one that ends inside an
+  element, still refused. De-identified output drops the source's AE titles
+  and Private Information from its file meta.
+- `FileMetaInfo`'s AE titles and Implementation Version Name no longer end
+  in a pad space.
+- `filewriter.MetaFromFile` of a file with no meta fills Media Storage SOP
+  Class and Instance UID from the data set (PS3.10 7.1).
+- `validate`'s condition texts name the module, section or table they refer
+  to.
+- `roundtrip-check` refuses a second option.
+- `dataelem.GetVRInfo` reads a table built once; each call returns its own
+  copy.
+- DICOM JSON and XML read AT values alike, leniently (XML refused "10"); the
+  texts of their errors for AT values changed, and a number XML cannot read
+  says `"%q is not a value of VR %s"`.
+- The docs page `/docs/packages/tid1500` is now `/docs/packages/sr-tid1500`.
+
+### Deprecated
+- `Dataset.ApplyWindowing`, `ApplyWindowingWithParams`, `ApplyVOILUT`,
+  `ApplyVOILUTToPixelData` and `ApplyPresentationLUT`: use `RenderFrame`.
+  They now draw through it (see Changed).
+- Package `cli`: the `go-dicom` command's implementation is in
+  `internal/cli`, and `cli`'s names are aliases of it, kept so that programs
+  using them still build. Commands added since 1.12 have no alias.
+- Packages `overlays`, `element`, `multival`, `util` and `jsonrep`: nothing
+  else in the module uses them; each package comment names what to use
+  instead (`Dataset.Overlays`, `values`, `valuerep`,
+  `Dataset.ToDICOMJSON`). The parts of package `errors` the library never
+  returns.
+- The data set event hooks, which nothing fires: `GlobalDatasetEventHooks`,
+  `RegisterDatasetHook`, `ClearDatasetHooks`, `GetDatasetHookCount`,
+  `NewDatasetEventHooks` and their types. `filewriter.SetValidationMode`
+  and `GetValidationMode`, which no writer reads.
+- `compress.GenerateFragmentedFrames`, `GenerateFrames` and `GetFrame`: use
+  package `encaps`.
+- `Dataset.GetByTag`, `HasTag`, `GetByKeywordWithDefault`,
+  `GetStringByKeywordWithDefault` and `GetSequenceItem`; each comment names
+  the accessor to use.
+- `dicomweb.WithPerformedProcedureSteps`: use
+  `WithPerformedProcedureStepService`.
+- `network.MaxMaxPDUSize`, which is zero and never bounded anything.
+
+### Fixed
+- **`valuerep.ValidateValue` checks the range of an IS.** It passed
+  2147483648 and -2147483649, which `CheckValue` refuses as outside a
+  signed 32-bit integer (PS3.5 Table 6.2-1); both judge it with one check.
+- **A DICOM JSON or XML value its VR does not allow is warned of.** The
+  readers took an IS of 1.5 or 2147483648, a DS longer than 16 bytes or a
+  UR with a space without a word. Such a value is still kept as given, as
+  the file reader keeps one, and a warning names the rule it breaks
+  (`valuerep.CheckValue`).
+- **The writer nests no deeper than the reader reads.** A data set with
+  sequences nested past `filereader.MaxSequenceDepth` (64) was written, and
+  go-dicom then refused to read the file. The writer refuses it, as the
+  reader does.
+- **DICOM JSON member names are case-sensitive.** PS3.18 F.2 names an
+  attribute's members `vr`, `Value`, `InlineBinary` and `BulkDataURI`; Go's
+  decoder matched them in any case, so `{"VR":"LO","value":["x"]}` was read
+  as if written right. Such a member is refused, at the top level and in a
+  sequence item.
+- **An untyped DICOM JSON or XML value keeps its bytes.** An element with no
+  VR, or one the model does not define, took the dictionary's VR whatever
+  its value held: binary bytes under a text VR were changed by the round
+  trip. The dictionary's text VR is taken only when the value is text
+  (valid UTF-8 without control characters but TAB, LF, FF, CR and ESC);
+  otherwise the value stays UN, with a warning. An object among the values
+  of a VR other than PN or SQ is refused, and an XML person name's
+  components lose their trailing padding as the JSON ones do.
+- **A UN whose bytes are not items stays UN.** A defined-length UN of an
+  attribute the dictionary calls a sequence is read as one (PS3.5 6.2.2
+  Note 2); when its bytes are not items, the read failed. The element is
+  kept as the UN it was written as, with a warning, and the rest of the
+  file is read.
+- **`charset.EncodePersonName` writes what the file writer writes.** It
+  encoded each component group with one set of its own: Japanese in the
+  alphabetic group under `\ISO 2022 IR 87` came out `??^??` with no error,
+  the Korean (IR 149) and Chinese (IR 58) components lacked the escape
+  PS3.5 Annexes I and K repeat in each, and under `ISO 2022 IR 13\ISO 2022
+  IR 87` a run closed with `ESC ( B` rather than `ESC ( J`. It now encodes
+  the whole value as `EncodeString` does, which gives the standard's
+  examples byte for byte; `DataElement.SetPersonNameValue` with it.
+- **DICOM JSON numbers are range checked.** A number of US, SS, UL or SL
+  outside the VR's range, or with a fraction, was converted without a word:
+  US 70000 stored as 4464, SS 40000 as -25536, UL 5000000000 as 705032704;
+  an FL past its range became infinity. They are refused, as the DICOM XML
+  reader and `Add` refuse them; both readers share one check. A whole
+  number written as a float (`512.0`) is taken, in XML too.
+- **A value too long for its VR's 16-bit length is written as UN.** Writing
+  Explicit VR, a value over 65534 bytes in a VR whose length field has 16
+  bits (an RT Contour Data of 87 KB in DS, legal in implicit VR) was
+  refused; it is written as UN with a 32-bit length, as PS3.5 6.2.2 says
+  and pydicom, DCMTK, dcm4che and fo-dicom do, with a warning. A reader takes
+  the VR back from the dictionary. The file meta group still refuses one.
+- **A deflate bomb costs no memory to refuse.** A deflated data set was
+  inflated into a buffer that grew by doubling until the limit, 1000 times
+  its compressed size up to 256 MiB, so a 280 KB file held about 600 MB
+  before it was refused, in the file reader and in a data set received over
+  a Deflated context alike. Both now inflate it twice, first only counting:
+  past the limit it is refused having held nothing, and within it it is held
+  once at its size. A source that cannot seek grows its buffer no further
+  than the limit.
+- **A File Meta Information Group Length too small ends the header no
+  sooner.** The rest of group 0002, the Transfer Syntax UID with it, was
+  read into the data set, and a big endian data set was lost with no error.
+  The header is every element of group 0002 that follows, with a warning
+  for those past the stated length, as pydicom reads it; a deflated data
+  set, and a source that cannot seek, still end it at the stated length.
+- **A Transfer Syntax UID padded with a space names its syntax.** PS3.5
+  6.2 pads a UID with a NUL; one padded with a space named no syntax, so a
+  big endian data set was read as little endian and lost with no error. The
+  meta group's UIDs are read without trailing spaces, as pydicom and dcmdump
+  read them.
+- **A request that names no SOP class is refused.** A C-FIND, C-ECHO or
+  any other request without its Affected (or Requested) SOP Class UID,
+  which PS3.7 makes mandatory, was served as if it named its context's
+  class; it is now answered 0122H and the handler is not asked.
+- **Presentation-context IDs are checked.** A context proposed under an
+  even ID is refused no-reason (PS3.8 9.3.2.2), and a request proposing two
+  contexts under one ID is aborted, invalid-PDU-parameter. Both were
+  accepted, and the second of two contexts with one ID took the first's
+  place.
+- **Connections that send nothing no longer fill an SCP.** A connection
+  took one of `MaxAssociations` slots when it was accepted, so as many idle
+  sockets, renewed every ARTIM, kept every caller out with
+  local-limit-exceeded. A connection now counts once its A-ASSOCIATE-RQ has
+  arrived; until then it waits with at most 256 others, 64 from one address,
+  and past that is closed unanswered.
+- **A DICOMweb search says how many results remain.** A search cut by its
+  `limit` left the rest unmentioned; one cut by the server's maximum sent a
+  Warning in other words. Both now send `Warning: 299 ... "There are N
+  additional results that can be requested"`, as PS3.18 8.3.4.4 (2026e)
+  words it.
+- **A command where a data set was announced aborts the association at
+  once.** An SCP that read a command in place of the data set its request
+  announced dropped both and waited for the DIMSE timeout (60 s) to end the
+  association. It now aborts with unexpected-PDU-parameter (PS3.8 9.3.5),
+  for C-STORE, C-FIND, C-MOVE, C-GET and the N-services alike.
+- **A Move Destination with leading spaces is the AE it names.** `" WS01"`
+  was answered A801, Move Destination Unknown, while `"WS01"` was moved;
+  leading and trailing spaces of an AE are not significant (PS3.5 Table
+  6.2-1). The Move Originator AE title is read the same way.
+- **An SCP keeps the role it agreed.** A requestor that proposed a storage
+  class as SCP alone, and was agreed so, could still store on its context
+  when no access policy was set. Such a C-STORE is now answered 0124H
+  (PS3.7 D.3.3.4).
+- **An SCP performing one operation at a time agrees a window of 1.** It
+  echoed the asynchronous operations window a requestor offered (5/5, or
+  0/0 for unlimited), which told the requestor it could have several
+  operations outstanding while they waited unread, a C-CANCEL behind the
+  operation it named (PS3.7 D.3.3.3).
+- **An SCP rejects an association request in another protocol.** An
+  A-ASSOCIATE-RQ whose Protocol-version lacks bit 0 is rejected
+  protocol-version-not-supported (PS3.8 9.3.2), and one naming an
+  application context other than DICOM's, or none,
+  application-context-name-not-supported (Table 9-21). Both were accepted.
+  A name padded with trailing NULs or spaces is still taken as DICOM's.
+- **`VRInfo.SupportsVM` is true for AE, AS, AT, LO, SH and UC.** They hold
+  several values (Retrieve AE Title, Other Patient IDs, Frame Increment
+  Pointer), as PS3.5 6.4 allows every VR but LT, ST, UT, UR, SQ and the
+  one-valued binary VRs; the table said they could not.
+- **A dummy for a value left in the file is not empty.** `go-dicom
+  anonymize` leaves a binary value over 1 MiB in the input file, and the
+  dummy (D) read it as no value and wrote it empty, so a large encapsulated
+  PDF's Encapsulated Document (0042,0011), Type 1, came out with zero
+  length. Such a value now gets its dummy, as PS3.15 Table E.1-1a asks ("a
+  non-zero length value"). Nothing of it leaked before.
+- **The Basic Profile says the dates were removed.** With no date option,
+  an input's Longitudinal Temporal Information Modified (0028,0303) was
+  kept, so UNMODIFIED stayed while the dates were gone. It is now REMOVED
+  when present (PS3.3 C.7.6.1).
+- **`ScrubKnownIdentifiers` finds a possessive and a name written without
+  spaces.** "Smith's" was read as the word SMITHS and kept; a Chinese,
+  Japanese or Korean name runs into the text around it (山田太郎, 홍길동) and
+  was kept whole, and a one-character family name (홍, 王) was never
+  collected, so `-clean-text scrub` left 홍길동 in a Study Description while
+  emptying Patient's Name. A word ending in 's now matches its name, and a
+  name in Han, Kana or Hangul is matched as its run of characters.
+- **A GBK or GB18030 character ending in 0x5C is not split.** `Dataset.Values`
+  and the validator split raw bytes at every backslash, so under GBK a name
+  holding 誠 (D5 5C) was counted as two values, reported as a Value
+  Multiplicity error, and `Values` returned half a character. Only a
+  backslash that is a character of its own is a delimiter (PS3.5 6.1.3).
+- **A Latin character under a declaration that starts with the default
+  repertoire gets its escape.** With (0008,0005) `\ISO 2022 IR 100` or
+  `ISO 2022 IR 6\ISO 2022 IR 100`, the default repertoire was taken as
+  ISO-8859-1, so "Müller" was written as a bare 0xFC with no `ESC - A`, in
+  a G1 no set had been designated into, which DCMTK refuses to read. The
+  file writer wrote such values, and `anonymize` turned a valid input with
+  the escape into an output without it. The default repertoire as the first
+  of several values is now ASCII alone, and `ConvertEncodings` names it
+  `US-ASCII` there (it is still `ISO-8859-1` alone, and either is read as
+  ISO-8859-1, so files that wrote the bare byte still read).
+- **`Anonymizer.AnonymizeFileMeta` clears the AE titles.** It changed only
+  the Media Storage SOP Instance UID, so a file written the way the package
+  documentation showed kept the Source, Sending and Receiving AE titles,
+  Private Information and the preamble of the original, which PS3.15 E.1.1
+  says shall be replaced. It now clears the AE titles; `Anonymizer.FileMeta`
+  gives a meta with all of it left out, and the documentation uses it. The
+  `anonymize` command was not affected.
+- **De-identification protects the references Table E.1-1 does not list,
+  and removes group 0004.** PS3.15 E.1.1 asks, over and above the table,
+  that "all references to other SOP Instances" be protected and that every
+  element of group 0004 be removed from anything but a DICOMDIR. An
+  attribute the table does not list was kept, so Multi-frame Source SOP
+  Instance UID (0008,1167), SOP Instance UID of Concatenation Source
+  (0020,0242), the Volume, Table, Target and Equipment Frame of Reference
+  UIDs and others kept the original UIDs, and Referenced File ID
+  (0004,1500) kept a file path. Such a UID is now remapped (U) unless Retain
+  UIDs is selected or the value is one the standard registers; a UID that
+  names a definition (a class, transfer syntax, coding scheme, template) is
+  kept; group 0004 is removed from anything but a DICOMDIR.
+- **A Photometric Interpretation with a leading space is recognized.** The
+  pixel description trimmed only the end of CS and IS values, so an image
+  whose (0028,0004) read " MONOCHROME1" was drawn uninverted, white for
+  black, though a leading space is not significant (PS3.5 6.2). Both ends
+  are trimmed now.
+- **`convert --format nifti` places the image where it is.** It wrote
+  DICOM's LPS position into NIfTI's RAS affine with no rotation, so every
+  image came out mirrored left to right and front to back, and a non-axial
+  one turned; it read only top-level attributes, so an Enhanced image had
+  spacing 1, position 0 and no rescale, and an RT Dose was stacked 1 mm
+  apart with Dose Grid Scaling dropped. It now places the voxels as
+  `volume.Assemble` does (every voxel of CT_small and of an oblique Enhanced
+  CT where dcm2niix puts it, an RT Dose where PS3.3 C.8.8.3.2 does), with the
+  rescale, per frame if need be, and refuses what one affine cannot place.
+  The qform of a sheared grid (a gantry-tilted CT) from `seg` and
+  `rtstruct export` is left out, as it was not a rotation and disagreed with
+  the sform.
+- **`volume.Assemble` places the frames of an RT Dose.** A multi-frame
+  image with no functional groups gives one Image Position (Patient) for
+  all its frames, and was assembled without error as one slice. Its frames
+  are now placed by Grid Frame Offset Vector (PS3.3 C.8.8.3.2), and such an
+  image without one is refused with KindMissingGeometry.
+- **A JPEG-LS frame with a mapping table decodes to the table's values.**
+  The decoder skipped LSE segments of types 2 and 3 (T.87 C.2.4.1.2) and the
+  scan's table selector, so such a frame decoded to its indices. Tables of one-
+  and two-byte entries are now applied; wider entries, and a scan with a point
+  transform, which was decoded unscaled, are refused with an error that names
+  them.
+- **JPEG Lossless with a point transform decodes to the right values.** A
+  frame of `.57` coded with a point transform Pt above 0 decoded with every
+  sample 2^Pt times too small, and no error: the decoder used Pt for the
+  first prediction and never shifted the samples back (T.81 H.1.1). A frame
+  dcmcjpeg codes with `+pt 2` now decodes as dcmdjpeg decodes it.
+- **The release binaries are built with Go 1.26.12.** govulncheck under Go
+  1.26.11 reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
+  `net/http`, reachable from the `dicomweb` client and the WebSocket dial,
+  all fixed in Go 1.26.12. The toolchain in `go.mod`, the scan and the
+  release build now name it. `go.mod` still says `go 1.25.0`: a program
+  using the module builds it with its own Go and should take that Go's
+  latest patch release.
+- Encapsulating Pixel Data no longer writes into the caller's memory:
+  `compress.FragmentFrame`, `compress.EncapsulateFrames` and
+  `compress.EncapsulateExtended` padded an odd-length frame by appending to
+  the caller's slice, which overwrote the byte after it when the slice had
+  spare capacity. `EncapsulateFrames` now splits each frame once and writes
+  the value in one allocation (output unchanged), and the compressing
+  encoders use it rather than a second copy of their own.
+- The PS3.15 Table E.1-1 view (`anonymize`) names 24 attributes without the
+  zero width spaces the standard's text carries ("GPS Latitude Ref", not
+  "GPS Latitude\u200b Ref"). No tag, action or column changed, and the
+  edition is still 2026d; a checksum taken over the names changes.
+- `sr.WriteContentTree` writes Referenced Waveform Channels (0040,A0B0) of a
+  WAVEFORM item in the item of its Referenced SOP Sequence, where the Waveform
+  Reference Macro puts it (PS3.3 Table C.18.5-1), moving it there from the
+  content item; a reader of the standard found no channels. The waveform
+  annotation reader takes it from there, and from the content item for
+  documents written before.
+- An empty item (length 0) that ends a defined-length sequence is read as an
+  item, as DCMTK and pydicom read it; it was dropped with a warning, so a
+  Legacy Converted image's empty Frame Content items read as a Type 1
+  sequence with no item, and preserve mode wrote the sequence without them.
+- The repeating groups (50xx), (60xx) and (7Fxx) are even groups from xx00
+  to xx1E (PS3.5 7.6). They also matched odd groups, so the private creator
+  (7FE1,0010) was named "Variable Pixel Data" and, in an Implicit VR file,
+  read as OW instead of the LO it is.
+- Two goroutines listing the private vendors at once raced on the list's
+  cache.
+- `DataElement.ToJSON` writes the Value of a PN held as text (`[]byte`,
+  `string` or `[]string`), as pydicom's `to_json_dict` does, and keys an
+  element whose tag was given as a number by that tag, not "00000000".
+- `SCU.NDelete` read its response with both decode errors thrown away and
+  no check of the message ID or command field, so a reply it could not
+  decode, or one to another request, came back as Success. It now reads it
+  as the other N-services do, and reports such a reply as an error.
+- `go-dicom wado -metadata` prints the JSON the server sent, BulkDataURIs
+  included. It re-encoded the metadata and dropped them.
+- `Dataset.SaveJSON` writes PS3.18 DICOM JSON. It returned "not fully
+  implemented". `Dataset.ToJSON` writes US, SS, UL, SL, FL, FD, SV and UV as
+  numbers, not as their raw bytes in a string, and `FromJSON` reads them
+  back to the same bytes.
+- `uid.IsCompressed` is true for JPEG 2000 Part 2 (`.92`, `.93`), JPEG XL
+  (`.110` to `.112`), HTJ2K (`.201` to `.203`), the video syntaxes (`.100`
+  to `.108` and their fragmentable forms), JPIP (`.94`, `.95`, `.204`,
+  `.205`) and Deflated Image Frame Compression (`1.2.840.10008.1.2.1.99`),
+  and `CompressedTransferSyntaxes` lists them, retired ones too.
+  `uid.IsLossless` is true for `.110`, `.201`, `.202`, `.98` and
+  `1.2.840.10008.1.2.1.99`, and false for `.111`, JPIP, video and the
+  document encodings. `uid.SupportsMultipleFrames` is false for a UID that
+  is not a transfer syntax, for JPIP, the RTV flows and the MIME and XML
+  encodings. `compress.IsCompressed` is false for `.98`, SMPTE ST 2110-20
+  and -30, RFC 2557, XML and Papyrus 3, and `compress.IsEncapsulated` is
+  false for Papyrus 3, which is native. All of them now answer from one
+  table, `uid.TransferSyntaxFacts` (PS3.5).
+- `fileutil.GetTransferSyntaxSupport` names the codec a syntax needs: JPEG-LS,
+  JPEG 2000, HTJ2K, JPEG XL and the deflated syntaxes were reported
+  uncompressed, and `.57` and `.70` as plain JPEG.
+- `Dataset.ToJSON` and `FromJSON` carry OV and UN as base64 InlineBinary
+  (PS3.18 F.2.7), and `MarshalJSON` writes OV so; UR is text everywhere.
+  `go-dicom convert --format json` shows an OV or UN value as `<n bytes>`.
+- `valuerep.ParseTime` takes a fraction of 1 to 6 digits (PS3.5 Table
+  6.2-1). `ValidateVRLength` counts characters, not bytes, for LO, LT, PN,
+  SH and ST, checks each value of a multi-valued element (PN each component
+  group), accepts a multi-valued US, SS, UL, SL, FL, FD, AT, SV or UV, and
+  refuses a length that is not a whole number of values. DA and DT refuse
+  day 00, a day past the end of its month (29 February of a common year
+  among them) and a UTC offset outside -1200 to +1400; only the explicit
+  validation calls refuse, and reading and writing never do. `GetPadByte`
+  is NUL for UI, a space for LT and NUL for OW.
+- `validate` reports a SOP Class UID with a leading space as an Error on
+  (0008,0016), and still chooses the IOD and checks against it.
+- `volume` reads values held as any Go type; a value that does not fit its
+  VR reads as absent.
+- Group lengths are written with the length of the group as written: the
+  (7FE0,0000) of encapsulated Pixel Data was 8 bytes short, leaving out the
+  Sequence Delimitation Item.
+- `values.EncodeValue` accepts OV, where it returned "unsupported VR: OV".
+  The STOW-RS response reads values held as `[]string`, which it read as
+  empty.
+- `filewriter.Write`, `WriteFile` and preserve mode write a Pixel Data held as
+  a plain value under a transfer syntax PS3.6 does not define as native, where
+  they wrote an undefined-length element no reader could parse.
+- `multiframe.ToClassic` no longer trusts Number of Frames: it refuses an
+  instance whose images would copy more than the larger of a million
+  elements and one for every 16 bytes of Pixel Data (a 200 kB file declaring
+  a hundred thousand frames took 3.4 GB), and an empty Per-Frame Functional
+  Groups Sequence no longer panics. `Dataset.PixelArray` checks Number of
+  Frames against the Pixel Data before it allocates (a count of a billion
+  was a 24 GB allocation, a larger one a panic).
+- A DICOM JSON or XML element whose VR PS3.5 6.2 does not define ("ZZ", "0")
+  is read as UN with its bytes and a warning, and the writer writes UN for
+  any such VR; a valued one was written under the undefined VR, which no
+  reader can parse.
+- `go-dicom diff` compares the repeated occurrences of a tag, inside items at
+  any depth, and decodes their text by the character set of their own data
+  set.
+- The waveform writer (`Dataset.AddWaveforms`) put Waveform Originality,
+  the channel and sample counts, the sampling frequency and Waveform Data
+  at tags of group 5400 where PS3.3 C.10.9 has none of them, and wrote no
+  Channel Definition Sequence, so no other reader could read the result.
+  It writes the Waveform Module now, through the one encoder
+  (`dataelem.EncodeWaveformSequence`); items written by 1.12 are still read.
+  Waveform Data of 32 and 64 bits is read, and in Explicit VR Big Endian is
+  swapped by 16-bit words as OW is (PS3.5 7.3), as DCMTK writes it.
+- Text re-encoded into another set is padded once: "Hôpital " read from a
+  Latin-1 file was written as "Hôpital" and two spaces in UTF-8.
+- `matching.MatchWildcard`'s documentation gives its worst case, O(pattern x
+  value) steps.
+- Encapsulated Pixel Data inside an item, an Icon Image Sequence (0088,0200)
+  of a JPEG file above all, is written encapsulated; since 1.12.1 it was
+  written as a defined-length OB holding the fragments' bytes.
+- A group length is the length of the group as written: a PreSerialization
+  hook that dropped or changed an element left a group length describing
+  the group as given. Measuring it no longer reads a value that is not in
+  memory twice.
+- An element of group FFFE inside an item is written as the reader reads it,
+  a tag and a 4-byte length with no VR; read back, the VR written was taken
+  for its length.
+- An element read with undefined length whose value holds no items is
+  written with the length of what it holds; only a value of items is
+  written with undefined length (PS3.5 7.1.2, 7.5).
+- Papyrus 3 Implicit VR Little Endian (1.2.840.10008.1.20) is implicit: the
+  writer wrote such a file explicit under a meta naming an implicit syntax.
+- A data set whose encoding has to be sniffed, and whose first element reads
+  the same in both byte orders, such as (0000,0000), is read in the byte
+  order the next element shows; a big-endian file was read as little
+  endian.
+- The ISO_IR 192 declaration the reader adds for text it had to guess is
+  added only for text the data set keeps, not for an element a repeated tag
+  replaced.
+- A DT offset from UTC is valid from -1200 to +1400 (PS3.5 Table 6.2-1);
+  +1459 and -1259 passed.
+- `anonymize` under Clean Structured Content (PS3.15 E.3.4) decides every
+  value attribute a content item holds: a Text Value in an item with no
+  Value Type, or in a NUM, CODE, CONTAINER or PNAME item, was kept, a name
+  written there included. One the Value Type does not name is decided by
+  its own kind, as the value of an unlisted content item.
+- `anonymize` under Retain Safe Private with Clean Descriptors (PS3.15
+  E.3.10, E.3.5) passes a kept private text through the TextCleaner, as
+  `Explain` said it did; it was kept as it was.
+- `Anonymizer.AnonymizeFileMeta` gives Media Storage SOP Instance UID what
+  the decision for SOP Instance UID (0008,0018) makes of it, a custom
+  action or template included, so the two agree (PS3.10 7.1); it looked at
+  Retain UIDs alone.
+- UPS (PS3.4 CC.2.5.3, CC.2.6.2): N-CREATE is accepted only for a SCHEDULED
+  step (C309 otherwise, Table CC.2.5-4); an N-SET of a SCHEDULED step
+  without a Transaction UID is accepted; an N-GET never returns the
+  Transaction UID.
+- Query/Retrieve extended negotiation is answered in no more bytes than were
+  proposed.
+- A read's interruption can no longer reach the read after it on the same
+  connection; a wait stopped by its context's deadline is reported as
+  stopped.
+- `dataset.CodeItem` puts the value in Code Value, Long Code Value or URN
+  Code Value as PS3.3 8.8 says, and counts the 16 characters of a Code Value
+  as characters, not bytes.
+- The SR reader no longer panics on a short Instance Creation Time.
+- `multiframe`: a converted instance's Contributing Equipment item has the
+  Purpose of Reference PS3.4 C.3.5 names, (109106, DCM, "Enhanced
+  Multi-frame Conversion Equipment"), and its Contribution Descriptions, not
+  (109103) "Modifying Equipment".
+- A UPS event receiver that holds to roles (dcm4che) refused every context of
+  an SCP's event association, which carried no role selection.
+- A data race between `serve` setting `SCPConfig.Events` and a UPS event, a
+  deferred storage commitment result or a C-MOVE sub-operation reading it.
+- `Dataset.ConvertColorSpace` panicked on every image with pixels, in all
+  four directions (it indexed a row of Columns×3 bytes by c×3); it converts
+  now, RGB to YCbCr rounded as T.871 says where it truncated, and HSV to RGB
+  gives the right middle component.
+- DICOMDIR records copy numeric keys as they are: SPECTROSCOPY Rows,
+  Columns, Data Point Rows and Data Point Columns and HANGING PROTOCOL
+  Number of Priors Referenced were trimmed and space-padded as text.
+- A data set forwarded with an element of group FFFE was refused by
+  `DecodeDataset`: such an element is written without a VR.
+- The DICOMweb server answers 406, not 500, for pixel data larger than the
+  platform can address.
+
 ## [1.12.1] - 2026-12-04
 
 A patch release: the documentation now says what the code does, and the bugs
@@ -5344,7 +6961,8 @@ MIT License - See [LICENSE](./LICENSE) for details.
 
 ---
 
-[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...HEAD
+[Unreleased]: https://github.com/amrshadid/go-dicom/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/amrshadid/go-dicom/compare/v1.12.1...v1.13.0
 [1.12.1]: https://github.com/amrshadid/go-dicom/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/amrshadid/go-dicom/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/amrshadid/go-dicom/compare/v1.10.0...v1.11.0

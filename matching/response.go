@@ -40,10 +40,20 @@ func Response(query, candidate *dataset.Dataset, opts Options) (*dataset.Dataset
 	if candidate == nil {
 		return nil, errors.New("matching: the candidate is nil")
 	}
+	opts = withZone(query, opts)
+	if opts.queryZone != nil {
+		opts.storedZone = (&Identifier{zone: opts.queryZone}).storedZone(datasetAttributes(candidate, nil))
+	}
 	answer, err := respond(query, candidate, 0, nil, attrmatch.TextEncodings(candidate, nil), opts)
 	if err != nil {
 		return nil, err
 	}
+	return finishAnswer(answer, opts)
+}
+
+// finishAnswer writes an answer's text in Options.AnswerCharacterSet, or
+// declares the UTF-8 it is in, as Response and ResponseFrom both return it.
+func finishAnswer(answer *dataset.Dataset, opts Options) (*dataset.Dataset, error) {
 	if opts.AnswerCharacterSet != nil {
 		if attrmatch.HoldsNonASCII(answer) {
 			if err := encodeAnswer(answer, opts.AnswerCharacterSet); err != nil {
@@ -101,7 +111,7 @@ func encodeText(ctx context.Context, ds *dataset.Dataset, encodings, characterSe
 		}
 		vr := keyVR(elem, t)
 		text, isText := elem.GetValue().(string)
-		if !isText || !dataelem.IsCharacterSetVR(vr) || isASCII(text) {
+		if !isText || !dataelem.IsCharacterSetVR(vr) || charset.IsASCII(text) {
 			continue
 		}
 		encoded, err := charset.EncodeStringWithContext(ctx, text, encodings)
@@ -113,15 +123,6 @@ func encodeText(ctx context.Context, ds *dataset.Dataset, encodings, characterSe
 		}
 	}
 	return nil
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 // respond answers one level: the query or a sequence key's item, against the
@@ -196,7 +197,7 @@ func respondSequence(queryElem *dataelem.DataElement, t tag.Tag, candidate *data
 		if !hasItem {
 			out, err = copyDataset(storedItem, itemEncodings)
 		} else {
-			if !itemID.Match(dataSet{ds: storedItem, encodings: itemEncodings}) {
+			if !itemID.matchIn(dataSet{ds: storedItem, encodings: itemEncodings}, opts.storedZone) {
 				continue
 			}
 			out, err = respond(item, storedItem, t, queryEncodings, itemEncodings, opts)

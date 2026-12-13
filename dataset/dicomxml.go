@@ -23,7 +23,6 @@ import (
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
-	"golang.org/x/text/encoding/ianaindex"
 )
 
 // The Native DICOM Model, PS3.19 Annex A.
@@ -82,7 +81,9 @@ func (ds *Dataset) ToDICOMXMLWithOptions(opts DICOMXMLOptions) ([]byte, error) {
 // Set (0008,0005) the data set, or an item, declares, and the declaration is
 // written as it is: PS3.19 has it say what the source was in, not what the
 // XML is in. A data set read from a file already holds its text in UTF-8 and
-// declares ISO_IR 192, so nothing is converted twice.
+// declares ISO_IR 192, so nothing is converted twice; the declaration
+// written is the one the file had (SourceEncoding.CharacterSet), unless it
+// was set since.
 func (ds *Dataset) WriteDICOMXML(w io.Writer, opts DICOMXMLOptions) error {
 	var bulk func(dicomjson.BulkValue) dicomxml.BulkDecision
 	if opts.BulkDataThreshold > 0 && (opts.BulkDataURIFunc != nil || opts.BulkDataUUIDFunc != nil) {
@@ -167,9 +168,9 @@ func (ds *Dataset) FromDICOMXML(data []byte) error {
 // FromDICOMXMLWithOptions is FromDICOMXML with a way to fetch values held by
 // BulkData reference.
 func (ds *Dataset) FromDICOMXMLWithOptions(data []byte, opts DICOMXMLReadOptions) error {
-	var doc xmlDocument
+	var doc dicomxml.Document
 	decoder := xml.NewDecoder(bytes.NewReader(data))
-	decoder.CharsetReader = xmlCharsetReader
+	decoder.CharsetReader = dicomxml.CharsetReader
 	if err := decoder.Decode(&doc); err != nil {
 		return fmt.Errorf("dataset: reading the Native DICOM Model: %w", err)
 	}
@@ -184,93 +185,22 @@ func (ds *Dataset) FromDICOMXMLWithOptions(data []byte, opts DICOMXMLReadOptions
 	return nil
 }
 
-// xmlCharsetReader reads a document whose XML declaration names an encoding
-// other than UTF-8. encoding/xml reads only UTF-8 itself, and dcm2xml, unless
-// told to convert, declares ISO-8859-1 and writes the bytes the file holds.
-func xmlCharsetReader(label string, input io.Reader) (io.Reader, error) {
-	enc, err := ianaindex.IANA.Encoding(label)
-	if err != nil || enc == nil {
-		return nil, fmt.Errorf("the document is in %q, an encoding this reader does not know", label)
-	}
-	return enc.NewDecoder().Reader(input), nil
-}
-
-// The document, as encoding/xml reads it. A name with no namespace matches
-// in any namespace, so a document with the model's namespace and one without
-// it, as dcmtk writes by default, read alike.
-type xmlDocument struct {
-	XMLName    xml.Name
-	Attributes []xmlAttribute `xml:"DicomAttribute"`
-}
-
-type xmlAttribute struct {
-	Tag            string          `xml:"tag,attr"`
-	VR             string          `xml:"vr,attr"`
-	PrivateCreator *string         `xml:"privateCreator,attr"`
-	Values         []xmlValue      `xml:"Value"`
-	Names          []xmlPersonName `xml:"PersonName"`
-	Items          []xmlItem       `xml:"Item"`
-	InlineBinary   *string         `xml:"InlineBinary"`
-	BulkData       *xmlBulkData    `xml:"BulkData"`
-}
-
-type xmlValue struct {
-	Number int    `xml:"number,attr"`
-	Text   string `xml:",chardata"`
-}
-
-type xmlPersonName struct {
-	Number      int           `xml:"number,attr"`
-	Alphabetic  *xmlNameGroup `xml:"Alphabetic"`
-	Ideographic *xmlNameGroup `xml:"Ideographic"`
-	Phonetic    *xmlNameGroup `xml:"Phonetic"`
-}
-
-// xmlNameGroup is one group of a name. A component is nil when the document
-// leaves it out and empty when it is written empty, which tells how many
-// components the stored name has.
-type xmlNameGroup struct {
-	FamilyName *string `xml:"FamilyName"`
-	GivenName  *string `xml:"GivenName"`
-	MiddleName *string `xml:"MiddleName"`
-	NamePrefix *string `xml:"NamePrefix"`
-	NameSuffix *string `xml:"NameSuffix"`
-}
-
-type xmlItem struct {
-	Number     int            `xml:"number,attr"`
-	Attributes []xmlAttribute `xml:"DicomAttribute"`
-}
-
-type xmlBulkData struct {
-	URI  string `xml:"uri,attr"`
-	UUID string `xml:"uuid,attr"`
-}
-
-// maxValueNumberGap is how far past the values present a Value's number may
-// point. An empty value is written as a Value with no text, but a reader of
-// a missing number has to fill the gap with empty ones, and a number of a
-// billion would have it make a billion. The gap is small because it is paid
-// for every element: a document of many short elements each numbered far
-// past its one value would otherwise cost a thousand times its size.
-const maxValueNumberGap = 64
-
 // fromDICOMXML reads the attributes of one data set, top level or item, and
 // relabels a declaration the item carries; only the top level adds one.
 //
 // A private attribute is read after the rest. The model sends it as
 // gggg00ee, which sorts before the creators at (gggg,0010) to (gggg,00FF), so
 // in tag order the creator that names its block comes after it.
-func (ds *Dataset) fromDICOMXML(attrs []xmlAttribute, opts DICOMXMLReadOptions) error {
+func (ds *Dataset) fromDICOMXML(attrs []dicomxml.DocAttribute, opts DICOMXMLReadOptions) error {
 	type private struct {
 		group, element uint16
 		creator        string
-		attr           *xmlAttribute
+		attr           *dicomxml.DocAttribute
 	}
 	var privates []private
 	for i := range attrs {
 		a := &attrs[i]
-		t, err := parseXMLTag(a.Tag)
+		t, err := dicomxml.ParseTag(a.Tag)
 		if err != nil {
 			return err
 		}
@@ -291,11 +221,11 @@ func (ds *Dataset) fromDICOMXML(attrs []xmlAttribute, opts DICOMXMLReadOptions) 
 		}
 	}
 	for _, p := range privates {
-		block, err := ds.privateBlock(p.group, p.creator)
+		pb, err := ds.PrivateBlock(p.group, p.creator)
 		if err != nil {
-			return err
+			return fmt.Errorf("dataset: private attribute %04X,xx%02X of creator %q: %w", p.group, p.element&0xFF, p.creator, err)
 		}
-		if err := ds.setFromDICOMXML(tag.New(p.group, block<<8|p.element&0xFF), p.attr, opts); err != nil {
+		if err := ds.setFromDICOMXML(tag.New(p.group, uint16(pb.block)<<8|p.element&0xFF), p.attr, opts); err != nil {
 			return err
 		}
 	}
@@ -303,45 +233,8 @@ func (ds *Dataset) fromDICOMXML(attrs []xmlAttribute, opts DICOMXMLReadOptions) 
 	return nil
 }
 
-// privateBlock is the block of group that creator names in the data set,
-// claiming the first free one for it when none does (PS3.5 7.8.1).
-func (ds *Dataset) privateBlock(group uint16, creator string) (uint16, error) {
-	want := strings.TrimRight(creator, " \x00")
-	free := uint16(0)
-	for block := uint16(0x10); block <= 0xFF; block++ {
-		elem, ok := ds.Get(tag.New(group, block))
-		if !ok {
-			if free == 0 {
-				free = block
-			}
-			continue
-		}
-		raw, _ := elem.Bytes()
-		if strings.TrimRight(string(raw), " \x00") == want {
-			return block, nil
-		}
-	}
-	if free == 0 {
-		return 0, fmt.Errorf("dataset: group %04X has no private block left for the creator %q", group, creator)
-	}
-	err := ds.Add(dataelem.NewDataElement(tag.New(group, free), dataelem.LO, padText([]byte(creator), dataelem.LO)))
-	return free, err
-}
-
-// parseXMLTag reads the eight-hex-digit tag attribute.
-func parseXMLTag(s string) (tag.Tag, error) {
-	if len(s) != 8 {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not an eight-digit tag", s)
-	}
-	n, err := strconv.ParseUint(s, 16, 32)
-	if err != nil {
-		return tag.Tag(0), fmt.Errorf("dataset: %q is not a hexadecimal tag", s)
-	}
-	return tag.New(uint16(n>>16), uint16(n)), nil
-}
-
 // setFromDICOMXML writes one attribute into the data set.
-func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLReadOptions) error {
+func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *dicomxml.DocAttribute, opts DICOMXMLReadOptions) error {
 	vrName := dataelem.VR(strings.TrimSpace(a.VR))
 	if vrName == "" {
 		// The schema requires the VR; a document without one is read with
@@ -351,11 +244,12 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 			vrName = dataelem.UN
 		}
 	}
+	vrName = definedVR(config.GetLogger(), t, string(vrName))
 	key := dicomJSONKey(t)
 
 	switch {
 	case vrName == dataelem.SQ:
-		items := append([]xmlItem(nil), a.Items...)
+		items := append([]dicomxml.DocItem(nil), a.Items...)
 		sort.SliceStable(items, func(i, j int) bool { return items[i].Number < items[j].Number })
 		seq := sequence.New()
 		for _, item := range items {
@@ -385,25 +279,32 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 				return fmt.Errorf("dataset: %s BulkData: %w", key, err)
 			}
 		}
-		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
+		// The uri is kept as DICOM JSON's BulkDataURI is, and written back
+		// while the element has no value. A uuid names a part of the message
+		// the document came in, which means nothing once it is written again.
+		elem := dataelem.NewDataElement(t, vrName, raw)
+		elem.BulkDataURI = a.BulkData.URI
+		return ds.Add(elem)
 
 	case vrName == dataelem.PN:
-		names := make([]numbered, 0, len(a.Names))
+		names := make([]dicomxml.Numbered, 0, len(a.Names))
 		for _, pn := range a.Names {
-			names = append(names, numbered{pn.Number, personNameText(pn)})
+			names = append(names, dicomxml.Numbered{Number: pn.Number, Text: dicomxml.PersonNameText(pn)})
 		}
-		values, err := inOrder(names)
+		values, err := dicomxml.InOrder(names)
 		if err != nil {
 			return fmt.Errorf("dataset: %s: %w", key, err)
 		}
-		return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
+		raw := padText([]byte(strings.Join(values, `\`)), vrName)
+		warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
 
-	texts := make([]numbered, 0, len(a.Values))
+	texts := make([]dicomxml.Numbered, 0, len(a.Values))
 	for _, v := range a.Values {
-		texts = append(texts, numbered{v.Number, v.Text})
+		texts = append(texts, dicomxml.Numbered(v))
 	}
-	values, err := inOrder(texts)
+	values, err := dicomxml.InOrder(texts)
 	if err != nil {
 		return fmt.Errorf("dataset: %s: %w", key, err)
 	}
@@ -424,67 +325,9 @@ func (ds *Dataset) setFromDICOMXML(t tag.Tag, a *xmlAttribute, opts DICOMXMLRead
 		}
 		return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 	}
-	return ds.Add(dataelem.NewDataElement(t, vrName, padText([]byte(strings.Join(values, `\`)), vrName)))
-}
-
-// numbered is a Value or PersonName with the number that places it.
-type numbered struct {
-	number int
-	text   string
-}
-
-// inOrder places values by their numbers, an empty value in any number left
-// out. A value with no number, which the schema does not allow, is placed
-// after the one before it.
-func inOrder(values []numbered) ([]string, error) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-	highest := 0
-	for i := range values {
-		if values[i].number <= 0 {
-			values[i].number = highest + 1
-		}
-		highest = max(highest, values[i].number)
-	}
-	if highest > 2*len(values)+maxValueNumberGap {
-		return nil, fmt.Errorf("a value numbered %d among %d values", highest, len(values))
-	}
-	out := make([]string, highest)
-	for _, v := range values {
-		out[v.number-1] = v.text
-	}
-	return out, nil
-}
-
-// personNameText joins a PersonName's groups and components back into a
-// stored name. A group has the components up to the last one the document
-// gives, empty or not, so that "^^^^" written as five empty components is
-// read as it was stored; components left out at the end are not there, and
-// trailing empty groups are dropped, which is how a stored name spells them
-// (PS3.5 6.2.1).
-func personNameText(pn xmlPersonName) string {
-	groups := make([]string, 3)
-	for i, g := range []*xmlNameGroup{pn.Alphabetic, pn.Ideographic, pn.Phonetic} {
-		if g == nil {
-			continue
-		}
-		given := []*string{g.FamilyName, g.GivenName, g.MiddleName, g.NamePrefix, g.NameSuffix}
-		for len(given) > 0 && given[len(given)-1] == nil {
-			given = given[:len(given)-1]
-		}
-		components := make([]string, len(given))
-		for j, c := range given {
-			if c != nil {
-				components[j] = *c
-			}
-		}
-		groups[i] = strings.Join(components, "^")
-	}
-	for len(groups) > 1 && groups[len(groups)-1] == "" {
-		groups = groups[:len(groups)-1]
-	}
-	return strings.Join(groups, "=")
+	raw := padText([]byte(strings.Join(values, `\`)), vrName)
+	warnOutsideVR(config.GetLogger(), "Native DICOM Model", t, vrName, raw)
+	return ds.Add(dataelem.NewDataElement(t, vrName, raw))
 }
 
 // padText pads a value to the even length PS3.5 7.1.1 requires: a UI with a
@@ -497,6 +340,43 @@ func padText(raw []byte, vrName dataelem.VR) []byte {
 		return append(raw, 0)
 	}
 	return append(raw, ' ')
+}
+
+// appendBinaryInteger appends the integer text gives in the width of vr,
+// US, UL, UV, SS, SL or SV, refusing one out of the VR's range or with a
+// fraction. Text written as a float, "512.0" or "5e2", is taken when its
+// value is a whole number within range: a DICOM JSON number may be written
+// so (PS3.18 F.2.3). The XML and JSON readers both go through it, so a
+// value one refuses the other does too.
+func appendBinaryInteger(buf []byte, vr dataelem.VR, text string) ([]byte, error) {
+	bits := map[dataelem.VR]int{dataelem.US: 16, dataelem.UL: 32, dataelem.UV: 64,
+		dataelem.SS: 16, dataelem.SL: 32, dataelem.SV: 64}[vr]
+	signed := vr == dataelem.SS || vr == dataelem.SL || vr == dataelem.SV
+	whole := func() (float64, bool) {
+		f, err := strconv.ParseFloat(text, 64)
+		return f, err == nil && f == math.Trunc(f) && bits < 64
+	}
+	if signed {
+		n, err := strconv.ParseInt(text, 10, bits)
+		if err != nil {
+			f, ok := whole()
+			limit := math.Ldexp(1, bits-1)
+			if !ok || f < -limit || f >= limit {
+				return nil, fmt.Errorf("%q is not a value of VR %s", text, vr)
+			}
+			n = int64(f)
+		}
+		return dicomxml.AppendWidth(buf, bits, uint64(n)), nil
+	}
+	n, err := strconv.ParseUint(text, 10, bits)
+	if err != nil {
+		f, ok := whole()
+		if !ok || f < 0 || f >= math.Ldexp(1, bits) {
+			return nil, fmt.Errorf("%q is not a value of VR %s", text, vr)
+		}
+		n = uint64(f)
+	}
+	return dicomxml.AppendWidth(buf, bits, n), nil
 }
 
 // errEmptyNumber is an empty value among binary numbers, which have no empty
@@ -515,25 +395,14 @@ func xmlNumbersToBytes(vrName dataelem.VR, values []string) ([]byte, error) {
 		var err error
 		switch vrName {
 		case dataelem.AT:
-			var n uint64
-			if len(v) != 8 {
-				return nil, fmt.Errorf("%q is not an eight-digit tag", v)
+			var next []byte
+			if next, err = appendATValue(buf, v); err == nil {
+				buf = next
 			}
-			if n, err = strconv.ParseUint(v, 16, 32); err == nil {
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(n>>16))
-				buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
-			}
-		case dataelem.US, dataelem.UL, dataelem.UV:
-			bits := map[dataelem.VR]int{dataelem.US: 16, dataelem.UL: 32, dataelem.UV: 64}[vrName]
-			var n uint64
-			if n, err = strconv.ParseUint(v, 10, bits); err == nil {
-				buf = appendWidth(buf, bits, n)
-			}
-		case dataelem.SS, dataelem.SL, dataelem.SV:
-			bits := map[dataelem.VR]int{dataelem.SS: 16, dataelem.SL: 32, dataelem.SV: 64}[vrName]
-			var n int64
-			if n, err = strconv.ParseInt(v, 10, bits); err == nil {
-				buf = appendWidth(buf, bits, uint64(n))
+		case dataelem.US, dataelem.UL, dataelem.UV, dataelem.SS, dataelem.SL, dataelem.SV:
+			var next []byte
+			if next, err = appendBinaryInteger(buf, vrName, v); err == nil {
+				buf = next
 			}
 		case dataelem.FL:
 			var f float64
@@ -547,19 +416,8 @@ func xmlNumbersToBytes(vrName dataelem.VR, values []string) ([]byte, error) {
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a %s value", v, vrName)
+			return nil, fmt.Errorf("%q is not a value of VR %s", v, vrName)
 		}
 	}
 	return buf, nil
-}
-
-// appendWidth appends n in bits/8 little-endian bytes.
-func appendWidth(buf []byte, bits int, n uint64) []byte {
-	switch bits {
-	case 16:
-		return binary.LittleEndian.AppendUint16(buf, uint16(n))
-	case 32:
-		return binary.LittleEndian.AppendUint32(buf, uint32(n))
-	}
-	return binary.LittleEndian.AppendUint64(buf, n)
 }

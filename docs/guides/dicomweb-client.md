@@ -13,14 +13,14 @@ services of PS3.18. For a server see [DICOMweb server](dicomweb-server.md).
 | WADO-RS | `GET /studies/{study}[/series/{series}[/instances/{instance}]]` | `RetrieveStudy`, `RetrieveSeries`, `RetrieveInstance`, `RetrieveEach`, `RetrieveStream` | `go-dicom wado` |
 | WADO-RS metadata | `.../metadata` | `RetrieveMetadata`, `RetrieveMetadataWithBulkData` | `go-dicom wado -metadata` |
 | WADO-RS frames, rendered, thumbnail, bulk data | `.../frames/{list}`, `.../rendered`, `.../thumbnail`, a BulkDataURI | `RetrieveFrames`, `RetrieveRendered`, `RetrieveThumbnail`, `RetrieveBulkData` | |
-| STOW-RS | `POST /studies[/{study}]` | `Store`, `StoreDatasets`, `StoreStream` | `go-dicom stow` |
+| STOW-RS | `POST /studies[/{study}]` | `Store`, `StoreDatasets`, `StoreStream`, `StoreMetadata` | `go-dicom stow` |
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as DICOMweb service
     C->>S: GET /studies?PatientName=Doe*
-    S-->>C: 200 application/dicom+json (or 204, nothing matched)
+    S-->>C: 200 application/dicom+json ([] when nothing matched)
     C->>S: GET /studies/{study}
     S-->>C: 200 multipart/related, type application/dicom
     C->>S: POST /studies (multipart/related, one part per instance)
@@ -51,6 +51,7 @@ The URL is the service root, under which `studies` lives. Options:
 | `WithHTTPClient(c)` | Your `*http.Client`: its transport carries TLS, proxies and timeouts. See [TLS and security](tls-and-security.md#dicomweb-over-https). |
 | `WithMaxResponseBytes(n)` | The most bytes of one response; past it the call fails. Default 4 GiB (`DefaultMaxResponseBytes`). |
 | `WithRetrieveTransferSyntax(uid)` | The transfer syntax WADO-RS asks instances in; default `*`, each as stored |
+| `WithMetadataEncoding(EncodingXML)` | Searches, metadata and stores ask for the Native DICOM Model (XML) instead of DICOM JSON. The answer is read in whichever form it comes, so the data sets are the same; `RetrieveMetadataJSON` asks for JSON whatever this says. |
 
 Without `WithHTTPClient`, a request has no overall time limit, since
 retrieving a study may take long; the context of each call stops it, and
@@ -78,7 +79,8 @@ names attributes by keyword or by eight hex digits (`"00100010"`), with a
 single value, a wildcard, a range or a list. `IncludeFields` asks for more
 attributes (or `"all"`), `Limit` and `Offset` page, and `FuzzyMatching` asks
 for fuzzy name matching, which a server may not offer. Each result is a
-`*dataset.Dataset`, as a C-FIND match is. A response with no match (204) is
+`*dataset.Dataset`, as a C-FIND match is. A response with no match (200 and
+`[]`, PS3.18 10.6.3 as CP-2473 changed it, or 204 from an older server) is
 an empty slice.
 
 `SearchEach` hands each match over as it is decoded, so a search of a hundred
@@ -228,6 +230,45 @@ picture is a
 [`MediaPart`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#MediaPart)
 with its bytes and media type.
 
+## WADO-URI
+
+```go
+body, media, err := client.RetrieveWADOURI(ctx, "https://pacs.example/wado", dicomweb.WADOURIRequest{
+	StudyUID: study, SeriesUID: series, ObjectUID: instance,
+	ContentType: "image/png", Rows: 256,
+})
+if err != nil {
+	return err
+}
+defer body.Close()
+```
+
+[`RetrieveWADOURI`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.RetrieveWADOURI)
+sends a URI service request (PS3.18 9) to the address given, or to the
+client's base URL when it is empty, and returns the body to read as it
+arrives with its media type. `ContentType: "application/dicom"` asks for the
+instance (with `TransferSyntax` and `Anonymize`); a rendered type for a
+picture or a report, with `FrameNumber`, `Rows`, `Columns`, `Region`,
+`WindowCenter`/`WindowWidth`, `ImageQuality` or a presentation state.
+
+## What a server serves
+
+```go
+description, err := client.Capabilities(ctx)
+if err != nil {
+	return err
+}
+if description.Supports(http.MethodGet, "studies/"+study+"/rendered") {
+	// ...
+}
+```
+
+[`Capabilities`](https://pkg.go.dev/github.com/amrshadid/go-dicom/dicomweb#Client.Capabilities)
+sends OPTIONS to the service (Retrieve Capabilities, PS3.18 8.9) and reads
+the WADL document it answers. `Methods(path)` lists what the server gives
+a resource, its path relative to the service; `WADL` is the document as
+sent.
+
 ## Storing (STOW-RS)
 
 ```go
@@ -256,6 +297,21 @@ fmt.Println("stored", len(result.Stored))
   result whenever the server gave its account of each instance.
 - **`StoreDatasets`** sends data sets, each written as a Part 10 file in the
   syntax it holds.
+
+`StoreMetadata` sends instances as metadata and bulk data (PS3.18
+10.5.1.4) rather than as files: each `MetadataInstance` is a data set whose
+bulk elements have no value and a `BulkDataURI`, and the `BulkPart`s that
+hold those values under the same URI. Compressed frames go a part a frame
+in their own type (`image/jpeg`, `image/jp2`, ...), an Encapsulated
+Document in its document's type. The metadata is DICOM JSON, or the Native
+DICOM Model with `WithMetadataEncoding(EncodingXML)`, and all of it is sent
+before any bulk data, as 8.6.1.2 requires.
+
+Every buffered call that holds a whole answer has a streaming twin that
+hands each item to a function as it arrives: `SearchEach`, `RetrieveEach`
+and `RetrieveStream`, `RetrieveMetadataEach`, `RetrieveFramesStream`,
+`RetrieveBulkDataStream`, `RetrieveRenderedStream`, `StoreStream` and
+`StoreDatasetsStream`. The package documentation has the table.
 
 `StoreStream` sends instances that are not in memory. It writes the body
 through a pipe as it reads each reader, chunked, with no Content-Length:
@@ -330,8 +386,7 @@ printed `server said 404 the archive holds no such instances`.
 
 ## Limits and gotchas
 
-- **XML responses, UPS-RS and the capabilities service are not
-  implemented.**
+- **UPS-RS is not implemented.**
 - **A BulkDataURI on another scheme, host or port than the service is
   refused before any request**, so the client's credentials go nowhere
   else.

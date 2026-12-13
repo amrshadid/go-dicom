@@ -305,11 +305,19 @@ func linkByOffset(d *DICOMDIR, byOffset map[int64]*Record, rootOffset int64) boo
 	return len(d.Roots) > 0
 }
 
-// recordLevel gives a record type its depth in the common hierarchy.
+// recordLevel gives a record type its depth in the common hierarchy. The
+// types Table F.4-1 puts in the root directory entity are at the top, beside
+// PATIENT.
 var recordLevel = map[string]int{
-	RecordPatient: 0,
-	RecordStudy:   1,
-	RecordSeries:  2,
+	RecordPatient:         0,
+	RecordStudy:           1,
+	RecordSeries:          2,
+	RecordHangingProtocol: 0,
+	RecordPalette:         0,
+	RecordImplant:         0,
+	RecordImplantAssy:     0,
+	RecordImplantGroup:    0,
+	RecordInventory:       0,
 }
 
 // linkByOrder rebuilds the tree from record order, for a file with no offsets.

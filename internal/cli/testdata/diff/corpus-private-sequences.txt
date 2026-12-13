@@ -1,0 +1,22 @@
+--- <corpus>/priv_SQ.dcm
++++ <corpus>/nested_priv_SQ.dcm
+(0002,0002) Media Storage SOP Class UID
+- UI 1.2.840.10008.5.1.4.1.1.4
++ UI
+(0002,0003) Media Storage SOP Instance UID
+- UI 1.1.111.111111.1.111.1111111111.1111.1111111111.111
++ UI
+(0002,0012) Implementation Class UID
+- UI 1.2.276.0.7230010.3.0.3.6.3
++ UI 1234567890.1998.310
+(0002,0013) Implementation Version Name
+- SH OFFIS_DCMTK_363
+(0001,0001)
++ SQ <1 items>
+(3F03,0010)
+- LO aaabbbccc MEDICAL SYSTEMS
+(3F03,1001)
+-  <166 bytes>
+(7FE0,0010) Pixel Data
++ OW <2 bytes>
+exit 1

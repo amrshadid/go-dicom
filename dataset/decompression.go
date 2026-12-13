@@ -91,9 +91,6 @@ func (h *UncompressedHandler) CanHandle(transferSyntax string) bool {
 		uid.ExplicitVRLittleEndian().String(),
 		uid.BigEndianTransferSyntax().String(),
 		uid.ImplicitVRLittleEndian().String(),
-		"1.2.840.10008.1.2",   // Implicit VR Little Endian
-		"1.2.840.10008.1.2.1", // Explicit VR Little Endian
-		"1.2.840.10008.1.2.2", // Explicit VR Big Endian
 	}
 
 	for _, syntax := range uncompressedSyntaxes {
@@ -124,7 +121,7 @@ func (h *RLEHandler) CanHandle(transferSyntax string) bool {
 		return false
 	}
 	// RLE Lossless is uncompressed native format with specific UID
-	rleUID := uid.New("1.2.840.10008.1.2.5")
+	rleUID := uid.New(uid.MustTransferSyntaxUID("RLELossless"))
 	return u.Equals(rleUID)
 }
 
@@ -336,7 +333,8 @@ type CompressionInfo struct {
 // GetSupportedCompressions returns information about every transfer syntax
 // this library writes pixel data in: the three native ones, then each coder
 // of PixelEncoders. Lossy is the coder's Lossy; Lossless is set for a
-// lossless coder and for JPEG-LS Near-Lossless, which is lossless at NEAR 0.
+// lossless coder, for JPEG-LS Near-Lossless, which is lossless at NEAR 0,
+// and for JPEG XL, which is lossless at distance 0.
 func GetSupportedCompressions() []CompressionInfo {
 	infos := []CompressionInfo{
 		{
@@ -362,7 +360,7 @@ func GetSupportedCompressions() []CompressionInfo {
 		infos = append(infos, CompressionInfo{
 			Name:           e.Name,
 			TransferSyntax: e.UID,
-			Lossless:       !e.Lossy || e.Param == EncoderParamJPEGLSNear,
+			Lossless:       !e.Loses(EncoderParams{}),
 			Lossy:          e.Lossy,
 		})
 	}

@@ -3,16 +3,21 @@ package filewriter
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/hooks"
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
+	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 	"github.com/amrshadid/go-dicom/uid"
 )
@@ -31,6 +36,24 @@ type FileMetaInfo struct {
 	// FileMetaInformationVersion is (0002,0001). Defaults to {0x00, 0x01} when
 	// empty, which is the only value defined by PS3.10.
 	FileMetaInformationVersion []byte
+
+	// OtherElements are group 0002 elements written as given, among the
+	// others in tag order: those PS3.10 Table 7.1-1 defines and this type
+	// has no field for, such as Private Information Creator UID (0002,0100)
+	// and Private Information (0002,0102), and any a later edition adds.
+	// One whose tag a field above sets is written only when that field is
+	// empty, so a file's empty Media Storage SOP Class UID can be kept as
+	// it was. MetaFromFile fills it from a file read.
+	OtherElements []*DataElement
+
+	// Preamble is the 128 bytes written before DICM. Nil, or anything not
+	// 128 bytes long, writes zeros, as PS3.10 7.1 asks of a preamble no
+	// Application Profile uses. MetaFromFile gives the file's own: a TIFF
+	// header in a file that is a TIFF image too, for one. No DICOM reader
+	// looks at a preamble, and it can make a file something else as well,
+	// an executable even, so a program passing on files it does not trust
+	// may clear it.
+	Preamble []byte
 }
 
 // isEncapsulatedSyntax reports whether a transfer syntax carries pixel data as
@@ -68,24 +91,10 @@ func (dfw *DCMFileWriter) writeSequenceDelimiter() error {
 const undefinedLength uint32 = 0xFFFFFFFF
 
 // padValueForVR pads a value to even length using the VR's designated padding
-// character, as required by PS3.5 Section 7.1.1. Returns the input unchanged
-// when it is already even.
+// character, as required by PS3.5 Section 7.1.1. It is dataelem.PadToEven for a
+// VR held as a string, which is how the writer carries it.
 func padValueForVR(vr string, value []byte) []byte {
-	if len(value)%2 == 0 {
-		return value
-	}
-
-	pad := byte(0x00)
-	if info := dataelem.GetVRInfo(dataelem.VR(vr)); info != nil {
-		pad = info.PadValue
-	}
-
-	// Copy rather than append in place: the input may alias a caller's buffer,
-	// which must not be mutated by writing.
-	padded := make([]byte, len(value)+1)
-	copy(padded, value)
-	padded[len(value)] = pad
-	return padded
+	return dataelem.PadToEven(dataelem.VR(vr), value)
 }
 
 // padMetaValue pads a file meta value to even length as DICOM requires:
@@ -103,7 +112,17 @@ type DataElement struct {
 
 	// Items holds the nested items of a Sequence (SQ) element. When set, Value
 	// and Length are ignored and the sequence is serialized from these items.
+	// With VR UN the element is written as UN and its items in Implicit VR
+	// Little Endian, whatever the transfer syntax, which is how a sequence
+	// whose VR the sender did not know is encoded (PS3.5 6.2.2 Note 2).
 	Items []*SequenceItem
+
+	// UndefinedLength, for a sequence, writes it with length 0xFFFFFFFF and
+	// a Sequence Delimitation Item after its items (PS3.5 7.5.1) rather than
+	// with the length of its items. A sequence the reader of an Implicit VR
+	// file could not otherwise tell for one has undefined length whatever
+	// this says.
+	UndefinedLength bool
 
 	// InFile, when set, says the value is not in Value but in the writer's
 	// value source (SetValueSource), at this offset and length, in the
@@ -119,16 +138,31 @@ type DataElement struct {
 	// redacted while they are copied from the file is written: see
 	// dataset.Dataset.RedactPixelRegions.
 	Stream *dataelem.StreamedValue
+
+	// Source, when set, says the value is read from it as the element is
+	// written, a megabyte at a time: Source.Len() bytes, as a data set
+	// holds them, little endian. Value and Length are then ignored. It is
+	// how a value larger than memory is written; ElementsFromDataset puts
+	// one here for an element whose value is a dataelem.ValueSource.
+	Source dataelem.ValueSource
 }
 
 // SequenceItem is one item within a Sequence (SQ) element.
 type SequenceItem struct {
 	Elements []*DataElement
+
+	// UndefinedLength writes the item with length 0xFFFFFFFF and an Item
+	// Delimitation Item after its elements (PS3.5 7.5.2) rather than with
+	// their length.
+	UndefinedLength bool
 }
 
 // DCMFileWriter writes DICOM files.
 type DCMFileWriter struct {
-	writer       filebase.Writer
+	writer filebase.Writer
+	// depth is how many items the elements written are inside: 0 for the
+	// data set, 1 in an item of one of its sequences.
+	depth        int
 	position     int64
 	explicitVR   bool
 	littleEndian bool
@@ -140,6 +174,9 @@ type DCMFileWriter struct {
 	// as fragments, which PS3.5 A.4 requires be written with undefined length.
 	encapsulated bool
 
+	// item marks the writer of a sequence item's elements.
+	item bool
+
 	// bitsAllocated is (0028,0100) as written, for the Pixel Data byte-order
 	// swap when the target syntax is big endian.
 	bitsAllocated int
@@ -148,6 +185,24 @@ type DCMFileWriter struct {
 	// from, and sourceLittleEndian the byte order they are in there.
 	source             io.ReaderAt
 	sourceLittleEndian bool
+
+	// check looks at the context of a Write every 256 elements and every
+	// megabyte of value bytes, and is nil for a writer with no context
+	// that can be canceled, which writes as it always did.
+	check *ctxcheck.Check
+
+	// measuring marks a writer that only counts what a group takes, for its
+	// group length: a value not in memory (in the source file, streamed, or
+	// from a ValueSource) is not read, and its bytes are added to skipped.
+	// A 4 GB Pixel Data is then read once, when it is written, and a source
+	// that can be read only once still can be.
+	measuring bool
+	skipped   int64
+
+	// encodedItems holds the items of a sequence that measuring a group
+	// encoded, for the writer of the group to write instead of encoding
+	// them again, so the hooks run once for each element in them.
+	encodedItems map[*DataElement][]byte
 }
 
 // NewDCMFileWriter creates a new DICOM file writer.
@@ -197,9 +252,17 @@ func (dfw *DCMFileWriter) SetLittleEndian(littleEndian bool) {
 	}
 }
 
-// WritePreamble writes the 128-byte DICOM preamble.
+// WritePreamble writes the 128-byte DICOM preamble, all zeros.
 func (dfw *DCMFileWriter) WritePreamble() error {
-	preamble := make([]byte, 128)
+	return dfw.writePreamble(nil)
+}
+
+// writePreamble writes preamble as the 128-byte preamble when it is 128
+// bytes long, and zeros otherwise.
+func (dfw *DCMFileWriter) writePreamble(preamble []byte) error {
+	if len(preamble) != 128 {
+		preamble = make([]byte, 128)
+	}
 	if err := dfw.writer.WriteBytes(preamble); err != nil {
 		return fmt.Errorf("failed to write preamble: %w", err)
 	}
@@ -278,6 +341,13 @@ func (dfw *DCMFileWriter) WriteFileMetaInfo(metaInfo *FileMetaInfo) error {
 	if metaInfo.ReceivingApplicationEntityTitle != "" {
 		addMeta(0x0018, "AE", metaInfo.ReceivingApplicationEntityTitle)
 	}
+	others, err := otherMetaElements(metaInfo.OtherElements, elements)
+	if err != nil {
+		return err
+	}
+	elements = append(elements, others...)
+	// In tag order (PS3.5 7.1), the given ones among those from the fields.
+	sort.SliceStable(elements, func(i, j int) bool { return elements[i].Tag < elements[j].Tag })
 
 	// Checked before anything is written: a value too long for its 16-bit
 	// length field was written with its length truncated while the group
@@ -363,17 +433,41 @@ func (dfw *DCMFileWriter) WriteDataElement(elem *DataElement, forceExplicitVR bo
 	if elem == nil {
 		return fmt.Errorf("data element is nil")
 	}
-	if dfw.hookChain == nil || dfw.hookChain.HookCount() == 0 || elem.Tag.Group() == 0x0002 {
-		return dfw.writeDataElement(elem, forceExplicitVR)
+	if err := dfw.check.Element(); err != nil {
+		return err
 	}
-	written, dropped, err := dfw.runHooks(elem, hooks.PreSerialization)
+	written, dropped, err := dfw.preSerialize(elem)
 	if err != nil || dropped {
 		return err
 	}
-	if err := dfw.writeDataElement(written, forceExplicitVR); err != nil {
+	return dfw.writeSerialized(written, forceExplicitVR)
+}
+
+// hooked reports whether the hooks are run for elem: there are some, and
+// elem is not of the file meta group.
+func (dfw *DCMFileWriter) hooked(elem *DataElement) bool {
+	return dfw.hookChain != nil && dfw.hookChain.HookCount() > 0 && elem.Tag.Group() != 0x0002
+}
+
+// preSerialize runs the PreSerialization hooks for elem, and returns the
+// element to write and whether a hook dropped it.
+func (dfw *DCMFileWriter) preSerialize(elem *DataElement) (*DataElement, bool, error) {
+	if !dfw.hooked(elem) {
+		return elem, false, nil
+	}
+	return dfw.runHooks(elem, hooks.PreSerialization)
+}
+
+// writeSerialized writes elem, which the PreSerialization hooks have
+// already made, then runs the PostSerialization hooks for it.
+func (dfw *DCMFileWriter) writeSerialized(elem *DataElement, forceExplicitVR bool) error {
+	if err := dfw.writeDataElement(elem, forceExplicitVR); err != nil {
 		return err
 	}
-	_, _, err = dfw.runHooks(written, hooks.PostSerialization)
+	if !dfw.hooked(elem) {
+		return nil
+	}
+	_, _, err := dfw.runHooks(elem, hooks.PostSerialization)
 	return err
 }
 
@@ -387,7 +481,7 @@ func (dfw *DCMFileWriter) runHooks(elem *DataElement, level hooks.HookLevel) (*D
 	if dfw.hookChain.HookCountAtLevel(level) == 0 {
 		return elem, false, nil
 	}
-	plain := elem.VR != "SQ" && elem.Items == nil && elem.InFile == nil && elem.Stream == nil
+	plain := elem.VR != "SQ" && elem.Items == nil && elem.InFile == nil && elem.Stream == nil && elem.Source == nil
 	var value interface{}
 	if plain {
 		value = append([]byte(nil), elem.Value...)
@@ -433,6 +527,9 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	if elem.Stream != nil {
 		return dfw.writeStreamed(elem, forceExplicitVR)
 	}
+	if elem.Source != nil {
+		return dfw.writeValueSource(elem, forceExplicitVR)
+	}
 
 	// Bits Allocated decides the width Pixel Data is byte-swapped in below, and
 	// precedes it in tag order. A nested writer has its own, so an icon inside a
@@ -441,13 +538,14 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 		dfw.bitsAllocated = int(binary.LittleEndian.Uint16(elem.Value))
 	}
 
-	// The VR field is exactly two bytes (PS3.5 6.2), and this writes elem.VR into
-	// it as given. A VR of any other length — a dictionary's "OB or OW", or none
-	// at all — shifts every byte after it, and the file reads as corrupt from
-	// that element on. ElementsFromDataset resolves the VR first; this is for a
+	// The VR field holds one of the VRs PS3.5 6.2 defines, and this writes elem.VR
+	// into it as given. A VR of any other length — a dictionary's "OB or OW", or
+	// none at all — shifts every byte after it, and one of two characters that is
+	// not defined ("ZZ") is a name no reader can parse; the file reads as corrupt
+	// from that element on. ElementsFromDataset resolves the VR first; this is for a
 	// DataElement built by hand, which should produce a readable file whatever it
 	// holds. UN is what the standard says an element of unknown VR is.
-	if len(elem.VR) != 2 {
+	if !vrfacts.IsValid(elem.VR) {
 		elem = &DataElement{Tag: elem.Tag, VR: "UN", Value: elem.Value, Length: elem.Length}
 	}
 
@@ -480,13 +578,30 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	// this wrote held the right bytes behind a length field that made it
 	// unreadable to a strict parser. pydicom accepted them, which is why it went
 	// unnoticed.
-	if dfw.encapsulated && elem.Tag == pixelDataTag && elem.Length != undefinedLength {
+	//
+	// In a sequence item, an icon's above all (PS3.3 F.7), the Pixel Data is
+	// fragments only when it holds them: a value that does not begin with an
+	// Item tag is native samples, which a delimiter would make unreadable.
+	// An element given undefined length is delimited when it holds items
+	// (fragments): only a value of items can be read to its delimiter (PS3.5
+	// 7.1.2, 7.5). Any other is written with the length of what it holds; a
+	// damaged file's element whose value ended with the stream was given
+	// undefined length, and written so it made the file unreadable.
+	delimited := elem.Length == undefinedLength && beginsWithItem(elem.Value)
+	if elem.Length == undefinedLength && !delimited {
+		elem = &DataElement{Tag: elem.Tag, VR: elem.VR, Value: elem.Value, Length: uint32(len(elem.Value))}
+	}
+	if dfw.encapsulated && elem.Tag == pixelDataTag && !delimited &&
+		(!dfw.item || beginsWithItem(elem.Value)) {
 		elem = &DataElement{
 			Tag:    elem.Tag,
 			VR:     elem.VR,
 			Value:  elem.Value,
 			Length: undefinedLength,
 		}
+		delimited = true
+	}
+	if delimited {
 		defer func() {
 			if err == nil {
 				err = dfw.writeSequenceDelimiter()
@@ -511,25 +626,64 @@ func (dfw *DCMFileWriter) writeDataElement(elem *DataElement, forceExplicitVR bo
 	}
 
 	// Write value
-	if elem.Length > 0 {
-		if err := dfw.writer.WriteBytes(elem.Value); err != nil {
+	if len(elem.Value) > 0 && elem.Length > 0 {
+		if err := dfw.writeValue(elem.Value); err != nil {
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
-		dfw.position += int64(elem.Length)
+		dfw.position += int64(len(elem.Value))
 	}
 
 	return nil
 }
 
+// writeValue writes a value held in memory: in one write, or under a
+// context that can be canceled in pieces of a megabyte with a look at it
+// between, so a gigabyte in memory is not one write the context cannot
+// interrupt.
+func (dfw *DCMFileWriter) writeValue(value []byte) error {
+	if dfw.check == nil {
+		return dfw.writer.WriteBytes(value)
+	}
+	for len(value) > 0 {
+		n := min(len(value), ctxcheck.Bytes)
+		if err := dfw.check.Copied(n); err != nil {
+			return err
+		}
+		if err := dfw.writer.WriteBytes(value[:n]); err != nil {
+			return err
+		}
+		value = value[n:]
+	}
+	return nil
+}
+
 // writeHeader writes an element's tag, its VR when explicit, and its length.
 func (dfw *DCMFileWriter) writeHeader(t tag.Tag, vr string, length uint32, explicitVR bool) error {
+	// Group FFFE holds the item and delimitation tags, which have a 4-byte
+	// length and no VR in every transfer syntax (PS3.5 7.5), and a reader
+	// reads any tag of the group so. An element of that group a damaged
+	// file held, written with a VR, read back as a length of "UN\0\0".
+	if t.Group() == 0xFFFE {
+		explicitVR = false
+	}
 	// A short VR states its length in 16 bits when the VR is explicit, and a
-	// longer value cannot be stated in it. Writing the low 16 bits of the
-	// length put every element after it in the wrong place. Refused before
-	// the tag is written, so a refusal leaves nothing of the element behind.
-	if explicitVR && isShortVR(vr) && length > 0xFFFF {
+	// longer value cannot be stated in it. PS3.5 6.2.2 writes such a value as
+	// UN, whose length has 32 bits: "This VR of UN is also needed ... when
+	// the Value Length exceeds 65534 ... and the VR has a 16 bit Value Length
+	// Field". A reader takes the VR of a known tag back from the dictionary,
+	// as pydicom, DCMTK, dcm4che and fo-dicom write it. It was refused, so an
+	// implicit VR file with a long RT Contour Data could not be made explicit.
+	// The meta group is not: PS3.10 7.1 fixes the VR of each of its elements,
+	// and no value of one is that long, so there it is refused, before the
+	// tag is written, leaving nothing of the element behind.
+	if explicitVR && isShortVR(vr) && length > 0xFFFF && t.Group() == 0x0002 {
 		return fmt.Errorf("%s value of %s is %d bytes; its explicit VR length field holds at most 65535",
 			vr, t, length)
+	}
+	if explicitVR && isShortVR(vr) && length > 0xFFFE && t.Group() != 0x0002 {
+		config.GetLogger().Warn("filewriter: a value too long for its VR's 16-bit length is written as UN (PS3.5 6.2.2)",
+			"tag", t.String(), "vr", vr, "length", length)
+		vr = "UN"
 	}
 
 	if err := dfw.WriteTag(t); err != nil {
@@ -579,7 +733,7 @@ const copyChunk = 1 << 20
 // source. It makes the same choices WriteDataElement makes for a value in
 // memory, in the same order, so the two write the same bytes: the VR, the
 // byte order, undefined length for encapsulated Pixel Data, and padding.
-func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bool) (err error) {
+func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bool) error {
 	ref := *elem.InFile
 	if dfw.source == nil {
 		// Writing nothing in its place would make an image with no pixels
@@ -590,30 +744,61 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 	if ref.Offset < 0 || ref.Length < 0 || ref.Length >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: %s cannot be written as one value", elem.Tag.String(), ref)
 	}
-
-	vr := elem.VR
-	if len(vr) != 2 {
-		vr = "UN"
-	}
-
 	// The source holds the value in its own byte order and memory holds it
 	// little endian. A whole read swaps a big endian value into memory, and
 	// the writer swaps it out again for a big endian target, both at the
 	// same width; with the value never in memory, a swap is needed only when
 	// the two orders differ, and then once.
-	swapWidth := 0
-	if dfw.sourceLittleEndian != dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
-		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
-		if elem.Tag == pixelDataTag {
-			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
-		}
-	}
+	return dfw.copyValue(elem, forceExplicitVR, ref.Length, dfw.sourceLittleEndian,
+		func(chunk []byte, done int64) error {
+			if _, err := dfw.source.ReadAt(chunk, ref.Offset+done); err != nil {
+				return fmt.Errorf("element %s: copying its value from the source at offset %d: %w",
+					elem.Tag.String(), ref.Offset+done, err)
+			}
+			return nil
+		})
+}
 
-	length := uint32(ref.Length)
+// elementVR is the VR an element is written under: its own, or UN for one
+// that PS3.5 6.2 does not define, whatever its length: "ZZ" fits the VR field,
+// and no reader can parse it.
+func elementVR(elem *DataElement) string {
+	if !vrfacts.IsValid(elem.VR) {
+		return "UN"
+	}
+	return elem.VR
+}
+
+// swapWidth is the width at which a value held in a byte order (little
+// endian when sourceLittleEndian) is reversed to be written in the
+// writer's, or 0 when it is written as it is.
+func (dfw *DCMFileWriter) swapWidth(elem *DataElement, vr string, sourceLittleEndian bool) int {
+	if sourceLittleEndian == dfw.littleEndian || !dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
+		return 0
+	}
+	if elem.Tag == pixelDataTag {
+		return dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
+	}
+	return dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
+}
+
+// copyValue writes an element whose size bytes are not in memory but read,
+// a megabyte at a time, by read(chunk, done), which fills chunk with the
+// bytes from offset done. It is what writeValueInFile and writeValueSource
+// share, and makes the choices WriteDataElement makes for a value in
+// memory, in the same order: the VR, the byte order (the value is held in
+// the order sourceLittleEndian says), undefined length and a closing
+// delimiter for encapsulated Pixel Data (PS3.5 A.4), whose items are never
+// padded, and the padding of an odd length. The context is looked at
+// before each piece.
+func (dfw *DCMFileWriter) copyValue(elem *DataElement, forceExplicitVR bool, size int64, sourceLittleEndian bool,
+	read func(chunk []byte, done int64) error) (err error) {
+	vr := elementVR(elem)
+	swap := dfw.swapWidth(elem, vr, sourceLittleEndian)
+
+	length := uint32(size)
 	pad := length%2 != 0
 	if dfw.encapsulated && elem.Tag == pixelDataTag {
-		// As WriteDataElement: undefined length and a closing delimiter
-		// (PS3.5 A.4). The items are the value, and are never padded.
 		length, pad = undefinedLength, false
 		defer func() {
 			if err == nil {
@@ -628,14 +813,22 @@ func (dfw *DCMFileWriter) writeValueInFile(elem *DataElement, forceExplicitVR bo
 		return err
 	}
 
-	buf := make([]byte, min(int64(copyChunk), ref.Length))
-	for done := int64(0); done < ref.Length; {
-		chunk := buf[:min(int64(len(buf)), ref.Length-done)]
-		if _, err := dfw.source.ReadAt(chunk, ref.Offset+done); err != nil {
-			return fmt.Errorf("element %s: copying its value from the source at offset %d: %w",
-				elem.Tag.String(), ref.Offset+done, err)
+	if dfw.measuring {
+		// Counted, not read: the value is read once, when it is written.
+		dfw.skipped += size
+		dfw.position += size
+		size = 0
+	}
+	buf := make([]byte, min(int64(copyChunk), size))
+	for done := int64(0); done < size; {
+		chunk := buf[:min(int64(len(buf)), size-done)]
+		if err := dfw.check.Copied(len(chunk)); err != nil {
+			return err
 		}
-		dataelem.SwapBytes(chunk, swapWidth)
+		if err := read(chunk, done); err != nil {
+			return err
+		}
+		dataelem.SwapBytes(chunk, swap)
 		if err := dfw.writer.WriteBytes(chunk); err != nil {
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
@@ -684,6 +877,10 @@ func (s *streamWriter) put(p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	if err := s.dfw.check.Copied(len(p)); err != nil {
+		s.err = err
+		return err
+	}
 	if err := s.dfw.writer.WriteBytes(p); err != nil {
 		s.err = fmt.Errorf("failed to write data element value: %w", err)
 		return s.err
@@ -698,6 +895,9 @@ func (s *streamWriter) put(p []byte) error {
 // byte order, and padding.
 func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool) error {
 	stream := elem.Stream
+	if stream.Encapsulated {
+		return dfw.writeStreamedItems(elem, forceExplicitVR)
+	}
 	if stream.WriteValue == nil || stream.Length < 0 || stream.Length >= int64(undefinedLength) {
 		return fmt.Errorf("element %s: %s cannot be written as one value", elem.Tag.String(), stream)
 	}
@@ -708,18 +908,9 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 			elem.Tag.String(), stream)
 	}
 
-	vr := elem.VR
-	if len(vr) != 2 {
-		vr = "UN"
-	}
+	vr := elementVR(elem)
 	// The value arrives little endian, as a data set holds it.
-	swapWidth := 0
-	if !dfw.littleEndian && dataelem.IsByteOrderSensitive(dataelem.VR(vr)) {
-		swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), 0)
-		if elem.Tag == pixelDataTag {
-			swapWidth = dataelem.PixelDataSwapWidth(dataelem.VR(vr), dfw.bitsAllocated)
-		}
-	}
+	swapWidth := dfw.swapWidth(elem, vr, true)
 
 	length := uint32(stream.Length)
 	pad := length%2 != 0
@@ -730,6 +921,12 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 		return err
 	}
 
+	if dfw.measuring {
+		// Counted, not made: the value is made once, when it is written.
+		dfw.skipped += int64(length)
+		dfw.position += int64(length)
+		return nil
+	}
 	out := &streamWriter{dfw: dfw, swap: swapWidth}
 	if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, out); err != nil {
 		if out.err != nil {
@@ -751,6 +948,80 @@ func (dfw *DCMFileWriter) writeStreamed(elem *DataElement, forceExplicitVR bool)
 			return fmt.Errorf("failed to write data element value: %w", err)
 		}
 		dfw.position++
+	}
+	return nil
+}
+
+// writeStreamedItems writes encapsulated Pixel Data coded as it is
+// written (dataelem.StreamedValue.Encapsulated): undefined length, the
+// items as WriteValue makes them, and the Sequence Delimitation Item, as
+// copyValue writes encapsulated Pixel Data left in the file. The items are
+// little endian whatever the target, as encapsulated Pixel Data is (PS3.5
+// A.4). Measuring a group, the items are made and counted, since nothing
+// else says how long they are.
+func (dfw *DCMFileWriter) writeStreamedItems(elem *DataElement, forceExplicitVR bool) error {
+	stream := elem.Stream
+	if stream.WriteValue == nil {
+		return fmt.Errorf("element %s: %s has nothing to make it", elem.Tag.String(), stream)
+	}
+	if elem.Tag != pixelDataTag || !dfw.encapsulated {
+		return fmt.Errorf("element %s: %s, and the target transfer syntax does not encapsulate Pixel Data",
+			elem.Tag.String(), stream)
+	}
+	if err := dfw.writeHeader(elem.Tag, elementVR(elem), undefinedLength, dfw.explicitVR || forceExplicitVR); err != nil {
+		return err
+	}
+	if dfw.measuring {
+		counter := &streamSink{w: io.Discard}
+		if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, counter); err != nil {
+			return fmt.Errorf("element %s: making its value: %w", elem.Tag.String(), err)
+		}
+		dfw.skipped += counter.n
+		dfw.position += counter.n
+	} else {
+		out := &streamWriter{dfw: dfw}
+		if err := stream.WriteValue(dfw.source, dfw.sourceLittleEndian, out); err != nil {
+			if out.err != nil {
+				return out.err
+			}
+			return fmt.Errorf("element %s: making its value: %w", elem.Tag.String(), err)
+		}
+	}
+	return dfw.writeSequenceDelimiter()
+}
+
+// writeValueSource writes an element whose value is read from a
+// dataelem.ValueSource, through copyValue as writeValueInFile does, so the
+// two write the same bytes. The source is little endian, as a data set
+// holds a value.
+func (dfw *DCMFileWriter) writeValueSource(elem *DataElement, forceExplicitVR bool) error {
+	size := elem.Source.Len()
+	if size < 0 || size >= int64(undefinedLength) {
+		return fmt.Errorf("element %s: a value of %d bytes cannot be written as one value", elem.Tag.String(), size)
+	}
+	if dfw.measuring {
+		return dfw.copyValue(elem, forceExplicitVR, size, true, nil)
+	}
+	// Opened before the header is written, so a source that cannot be
+	// opened leaves nothing of the element behind.
+	r, err := elem.Source.Open()
+	if err != nil {
+		return fmt.Errorf("element %s: opening its value: %w", elem.Tag.String(), err)
+	}
+	defer r.Close()
+	if err := dfw.copyValue(elem, forceExplicitVR, size, true, func(chunk []byte, done int64) error {
+		if _, err := io.ReadFull(r, chunk); err != nil {
+			return fmt.Errorf("element %s: its value is %d bytes and the source gave %d: %w",
+				elem.Tag.String(), size, done, err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	// A source that has more than it said leaves a length field that does
+	// not describe what it holds.
+	if n, _ := r.Read(make([]byte, 1)); n > 0 {
+		return fmt.Errorf("element %s: its value is %d bytes and the source gives more", elem.Tag.String(), size)
 	}
 	return nil
 }
@@ -779,7 +1050,11 @@ func (s *seekBuffer) Bytes() []byte { return s.buf.Bytes() }
 func EncodeFileHeader(meta *FileMetaInfo) ([]byte, error) {
 	buf := &seekBuffer{}
 	w := NewDCMFileWriter(filebase.NewFileWriter(buf))
-	if err := w.WritePreamble(); err != nil {
+	var preamble []byte
+	if meta != nil {
+		preamble = meta.Preamble
+	}
+	if err := w.writePreamble(preamble); err != nil {
 		return nil, err
 	}
 	if err := w.WriteDICMPrefix(); err != nil {
@@ -807,16 +1082,35 @@ func EncodeFileHeader(meta *FileMetaInfo) ([]byte, error) {
 // this library's own reader: a vendor's private sequence did not survive one
 // pass through anonymize or modify as a sequence. The items inside may keep
 // their lengths; both readers parse them once they know they are items.
+//
+// A sequence given VR UN is written as UN with its items in Implicit VR
+// Little Endian (PS3.5 6.2.2 Note 2): the form a sequence takes from a
+// sender that did not know its tag, kept as it was received.
 func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool) error {
-	// Serialize the items first so the sequence length is known up front.
-	itemBytes, err := dfw.encodeSequenceItems(elem.Items, forceExplicitVR)
-	if err != nil {
-		return err
+	explicitVR := dfw.explicitVR || forceExplicitVR
+	vr, implicitItems := "SQ", false
+	if elem.VR == "UN" && explicitVR {
+		vr, implicitItems = "UN", true
 	}
 
-	explicitVR := dfw.explicitVR || forceExplicitVR
+	// Serialize the items first so the sequence length is known up front.
+	// Measuring the group for its length may have encoded them already.
+	itemBytes, encoded := dfw.encodedItems[elem]
+	if encoded && !dfw.measuring {
+		delete(dfw.encodedItems, elem)
+	}
+	if !encoded {
+		var err error
+		if itemBytes, err = dfw.encodeSequenceItems(elem.Items, forceExplicitVR, implicitItems); err != nil {
+			return err
+		}
+		if dfw.measuring && dfw.encodedItems != nil {
+			dfw.encodedItems[elem] = itemBytes
+		}
+	}
+
 	length := uint32(len(itemBytes))
-	if elem.Tag.SequenceNeedsUndefinedLength(explicitVR) {
+	if elem.UndefinedLength || elem.Tag.SequenceNeedsUndefinedLength(explicitVR) {
 		length = undefinedLength
 	}
 
@@ -825,7 +1119,7 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 	}
 
 	if explicitVR {
-		if err := dfw.writer.WriteBytes([]byte("SQ")); err != nil {
+		if err := dfw.writer.WriteBytes([]byte(vr)); err != nil {
 			return fmt.Errorf("failed to write SQ VR: %w", err)
 		}
 		if err := dfw.writer.WriteBytes([]byte{0x00, 0x00}); err != nil {
@@ -840,7 +1134,7 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 	dfw.position += 4
 
 	if len(itemBytes) > 0 {
-		if err := dfw.writer.WriteBytes(itemBytes); err != nil {
+		if err := dfw.writeValue(itemBytes); err != nil {
 			return fmt.Errorf("failed to write sequence items: %w", err)
 		}
 		dfw.position += int64(len(itemBytes))
@@ -853,79 +1147,194 @@ func (dfw *DCMFileWriter) writeSequence(elem *DataElement, forceExplicitVR bool)
 }
 
 // encodeSequenceItems serializes sequence items into a buffer so the enclosing
-// sequence can state its length.
-func (dfw *DCMFileWriter) encodeSequenceItems(items []*SequenceItem, forceExplicitVR bool) ([]byte, error) {
+// sequence can state its length. implicitLE encodes them in Implicit VR
+// Little Endian, as the items of a UN sequence are.
+func (dfw *DCMFileWriter) encodeSequenceItems(items []*SequenceItem, forceExplicitVR, implicitLE bool) ([]byte, error) {
+	// The reader refuses a sequence nested past MaxSequenceDepth; written,
+	// it was a file go-dicom could not read back.
+	if dfw.depth >= fileparse.MaxSequenceDepth {
+		return nil, fmt.Errorf("sequences nested more than %d deep, which filereader refuses to read (MaxSequenceDepth)",
+			fileparse.MaxSequenceDepth)
+	}
 	var out []byte
+	littleEndian := dfw.littleEndian || implicitLE
 
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
 
-		body, err := dfw.encodeElements(item.Elements, forceExplicitVR)
+		body, err := dfw.encodeElements(item.Elements, forceExplicitVR, implicitLE)
 		if err != nil {
 			return nil, err
 		}
 
 		// Item header: (FFFE,E000) then a 4-byte length, no VR.
-		header := make([]byte, 8)
-		copy(header[0:4], tag.ItemTag.ToBytes(dfw.littleEndian))
-		if dfw.littleEndian {
-			header[4] = byte(len(body))
-			header[5] = byte(len(body) >> 8)
-			header[6] = byte(len(body) >> 16)
-			header[7] = byte(len(body) >> 24)
-		} else {
-			header[4] = byte(len(body) >> 24)
-			header[5] = byte(len(body) >> 16)
-			header[6] = byte(len(body) >> 8)
-			header[7] = byte(len(body))
+		length := uint32(len(body))
+		if item.UndefinedLength {
+			length = undefinedLength
 		}
-
-		out = append(out, header...)
+		out = appendItemHeader(out, tag.ItemTag, length, littleEndian)
 		out = append(out, body...)
+		if item.UndefinedLength {
+			out = appendItemHeader(out, tag.ItemDelimiterTag, 0, littleEndian)
+		}
 	}
 
 	return out, nil
 }
 
+// appendItemHeader appends an item tag and its 4-byte length (PS3.5 7.5).
+func appendItemHeader(out []byte, t tag.Tag, length uint32, littleEndian bool) []byte {
+	out = append(out, t.ToBytes(littleEndian)...)
+	if littleEndian {
+		return binary.LittleEndian.AppendUint32(out, length)
+	}
+	return binary.BigEndian.AppendUint32(out, length)
+}
+
 // encodeElements serializes a list of elements to bytes using a scratch
-// writer, so nested content can be sized before being written.
-func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitVR bool) ([]byte, error) {
+// writer, so nested content can be sized before being written. implicitLE
+// encodes them in Implicit VR Little Endian whatever the writer's syntax.
+func (dfw *DCMFileWriter) encodeElements(elements []*DataElement, forceExplicitVR, implicitLE bool) ([]byte, error) {
 	buf := &seekBuffer{}
-	inner := filebase.NewFileWriter(buf)
-	if dfw.littleEndian {
+	littleEndian, explicitVR := dfw.littleEndian, dfw.explicitVR
+	if implicitLE {
+		littleEndian, explicitVR, forceExplicitVR = true, false, false
+	}
+	nested := dfw.nested(buf, explicitVR, littleEndian)
+	nested.item = true
+	nested.depth = dfw.depth + 1
+	if err := nested.writeElements(elements, forceExplicitVR); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// nested is a writer onto sink that writes as dfw does, with its hooks,
+// value source and context, in the encoding given: the writer of a
+// sequence's items, measured before they are written, and of a deflated
+// data set.
+func (dfw *DCMFileWriter) nested(sink io.WriteSeeker, explicitVR, littleEndian bool) *DCMFileWriter {
+	inner := filebase.NewFileWriter(sink)
+	if littleEndian {
 		inner.SetByteOrder(filebase.LittleEndian)
 	} else {
 		inner.SetByteOrder(filebase.BigEndian)
 	}
-
 	nested := NewDCMFileWriter(inner)
 	nested.hookChain = dfw.hookChain
-	nested.explicitVR = dfw.explicitVR
-	nested.littleEndian = dfw.littleEndian
+	nested.explicitVR = explicitVR
+	nested.littleEndian = littleEndian
 	nested.source, nested.sourceLittleEndian = dfw.source, dfw.sourceLittleEndian
+	nested.check = dfw.check
+	// The syntax is the file's, and so is whether it encapsulates Pixel
+	// Data: an icon's in a sequence item is fragments as the image's is.
+	// Left unset, it was written as a defined length OB of the fragments.
+	nested.encapsulated = dfw.encapsulated
+	nested.item = dfw.item
+	return nested
+}
 
+// writeElements writes the elements of one data set, or of one item, in
+// order, each group length among them first set to what follows it.
+//
+// The PreSerialization hooks run for every element first, so a group length
+// counts its group as the hooks have it written: without an element a hook
+// drops, and an element a hook changes at its new length.
+func (dfw *DCMFileWriter) writeElements(elements []*DataElement, forceExplicitVR bool) error {
+	if dfw.hookChain != nil && dfw.hookChain.HookCountAtLevel(hooks.PreSerialization) > 0 {
+		serialized := make([]*DataElement, 0, len(elements))
+		for _, e := range elements {
+			if e == nil {
+				continue
+			}
+			written, dropped, err := dfw.preSerialize(e)
+			if err != nil {
+				return err
+			}
+			if !dropped {
+				serialized = append(serialized, written)
+			}
+		}
+		elements = serialized
+	}
+	defer func() { dfw.encodedItems = nil }()
+	elements, err := dfw.withGroupLengths(elements, forceExplicitVR)
+	if err != nil {
+		return err
+	}
 	for _, e := range elements {
 		if e == nil {
 			continue
 		}
-		if err := nested.WriteDataElement(e, forceExplicitVR); err != nil {
-			return nil, err
+		if err := dfw.check.Element(); err != nil {
+			return err
 		}
-	}
-
-	return buf.Bytes(), nil
-}
-
-// WriteDataElements writes multiple data elements.
-func (dfw *DCMFileWriter) WriteDataElements(elements []*DataElement) error {
-	for _, elem := range elements {
-		if err := dfw.WriteDataElement(elem, false); err != nil {
+		if err := dfw.writeSerialized(e, forceExplicitVR); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// withGroupLengths returns elements with the value of each group length
+// (gggg,0000) outside the file meta set to the number of bytes the
+// elements of its group after it take as this writer writes them, which
+// is what PS3.5 7.2 has it say. The value read was written as it was,
+// and after an edit to its group, or a write in another encoding, it
+// described a group that was no longer there. elements is not changed.
+func (dfw *DCMFileWriter) withGroupLengths(elements []*DataElement, forceExplicitVR bool) ([]*DataElement, error) {
+	var out []*DataElement
+	for i, e := range elements {
+		if e == nil || e.Tag.Element() != 0x0000 || e.Tag.Group() == 0x0002 || e.Tag.Group() == 0xFFFE ||
+			e.Items != nil || e.InFile != nil || e.Stream != nil || e.Source != nil || len(e.Value) != 4 {
+			continue
+		}
+		// Measured with a writer that writes nowhere. The elements have been
+		// through the PreSerialization hooks already, and the measuring
+		// writer does not run them again for these; the items of a sequence
+		// are encoded through them, once, and kept for the write. A value
+		// not in memory is counted from its length, not read.
+		counter := &streamSink{w: io.Discard}
+		measure := dfw.nested(counter, dfw.explicitVR, dfw.littleEndian)
+		measure.measuring = true
+		if dfw.encodedItems == nil {
+			dfw.encodedItems = map[*DataElement][]byte{}
+		}
+		measure.encodedItems = dfw.encodedItems
+		for _, member := range elements[i+1:] {
+			if member == nil {
+				continue
+			}
+			if member.Tag.Group() != e.Tag.Group() {
+				break
+			}
+			if err := measure.writeDataElement(member, forceExplicitVR); err != nil {
+				return nil, err
+			}
+		}
+		if counter.n+measure.skipped > int64(^uint32(0)) {
+			continue
+		}
+		if out == nil {
+			out = append([]*DataElement(nil), elements...)
+		}
+		value := binary.LittleEndian.AppendUint32(nil, uint32(counter.n+measure.skipped))
+		out[i] = &DataElement{Tag: e.Tag, VR: e.VR, Value: value, Length: 4}
+	}
+	if out == nil {
+		return elements, nil
+	}
+	return out, nil
+}
+
+// WriteDataElements writes multiple data elements.
+//
+// A group length (gggg,0000) among them is written with the length of the
+// elements of its group that follow it, whatever value it holds (PS3.5 7.2).
+func (dfw *DCMFileWriter) WriteDataElements(elements []*DataElement) error {
+	return dfw.writeElements(elements, false)
 }
 
 // GetPosition returns the current position in the file.
@@ -998,14 +1407,9 @@ func ConvertDataElementToRaw(elem *DataElement) (*hooks.RawDataElement, error) {
 	return raw, nil
 }
 
-func isShortVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
-		return false
-	default:
-		return true
-	}
-}
+// isShortVR reports whether an explicit VR has a 2-byte length (PS3.5 7.1.2);
+// internal/vr holds the list of those that have the long form.
+func isShortVR(v string) bool { return !vrfacts.HasLongLength(v) }
 
 // WriteDICOMFile writes a complete DICOM file.
 type DICOMFileWriter struct {
@@ -1063,8 +1467,39 @@ func (dfw *DICOMFileWriter) AddDataElements(elements []*DataElement) error {
 
 // Write writes the complete DICOM file.
 func (dfw *DICOMFileWriter) Write() error {
+	return dfw.WriteContext(context.Background())
+}
+
+// WriteContext is Write under ctx, which can end it: the writer looks at
+// ctx every 256 elements and every megabyte of value bytes, and once it is
+// done returns its error (context.Canceled or context.DeadlineExceeded),
+// with what was written so far left in the output. A ctx that cannot be
+// canceled is not looked at, and the file is written as Write writes it.
+func (dfw *DICOMFileWriter) WriteContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return err
+	}
+	dfw.writer.check = check
+	defer func() { dfw.writer.check = nil }()
+	err := dfw.write()
+	if canceled := check.Err(); canceled != nil {
+		return canceled
+	}
+	return err
+}
+
+// write is Write, under the check WriteContext set.
+func (dfw *DICOMFileWriter) write() error {
 	// Write preamble
-	if err := dfw.writer.WritePreamble(); err != nil {
+	var preamble []byte
+	if dfw.metaInfo != nil {
+		preamble = dfw.metaInfo.Preamble
+	}
+	if err := dfw.writer.writePreamble(preamble); err != nil {
 		return fmt.Errorf("failed to write preamble: %w", err)
 	}
 
@@ -1110,8 +1545,10 @@ func (dfw *DICOMFileWriter) Write() error {
 }
 
 // DeflatedExplicitVRLittleEndianUID is the transfer syntax whose data set is
-// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5).
-const DeflatedExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1.99"
+// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5). It is
+// filereader's constant, which TestDeflatedUIDIsTheRegistrys holds to the uid
+// registry, so the reader and the writer cannot disagree.
+const DeflatedExplicitVRLittleEndianUID = fileparse.DeflatedExplicitVRLittleEndianUID
 
 // writeDeflatedDataSet serializes the elements through a DEFLATE stream onto
 // the file, after the meta header.
@@ -1128,19 +1565,10 @@ func (dfw *DICOMFileWriter) writeDeflatedDataSet() error {
 		return fmt.Errorf("failed to start the deflate stream: %w", err)
 	}
 
-	nested := NewDCMFileWriter(filebase.NewFileWriter(&streamSink{w: zw}))
-	nested.hookChain = dfw.writer.hookChain
-	nested.explicitVR = dfw.writer.explicitVR
-	nested.littleEndian = dfw.writer.littleEndian
-	nested.source, nested.sourceLittleEndian = dfw.writer.source, dfw.writer.sourceLittleEndian
-	for _, e := range dfw.dataElements {
-		if e == nil {
-			continue
-		}
-		if err := nested.WriteDataElement(e, false); err != nil {
-			_ = zw.Close()
-			return fmt.Errorf("failed to encode data set for deflating: %w", err)
-		}
+	nested := dfw.writer.nested(&streamSink{w: zw}, dfw.writer.explicitVR, dfw.writer.littleEndian)
+	if err := nested.writeElements(dfw.dataElements, false); err != nil {
+		_ = zw.Close()
+		return fmt.Errorf("failed to encode data set for deflating: %w", err)
 	}
 
 	// Close flushes the final block; a stream left unclosed decompresses short.
@@ -1174,43 +1602,5 @@ func (dfw *DICOMFileWriter) Close() error {
 // determineTransferSyntax determines if a transfer syntax uses explicit VR and little-endian.
 // Uses the uid module for transfer syntax classification.
 func determineTransferSyntax(ts string) (bool, bool) {
-	// Default: Implicit VR Little Endian
-	explicitVR := false
-	littleEndian := true
-
-	// Validate and classify transfer syntax using uid module
-	u := uid.New(ts)
-	if !u.IsValid() {
-		// Invalid UID, use default
-		return explicitVR, littleEndian
-	}
-
-	// Check for big-endian (explicit VR big endian)
-	if ts == uid.BigEndianTransferSyntax().String() {
-		return true, false
-	}
-
-	// Check for implicit VR little endian (default)
-	if ts == uid.ImplicitVRLittleEndian().String() {
-		return false, true
-	}
-
-	// Check for explicit VR little endian
-	if ts == uid.ExplicitVRLittleEndian().String() {
-		return true, true
-	}
-
-	// Check for any other uncompressed native format
-	if !uid.IsCompressed(u) {
-		// Any other uncompressed syntax is explicit VR little endian
-		return true, true
-	}
-
-	// All compressed transfer syntaxes are explicit VR, little endian
-	if uid.IsCompressed(u) {
-		return true, true
-	}
-
-	// Default fallback
-	return explicitVR, littleEndian
+	return uid.TransferSyntaxEncoding(ts)
 }

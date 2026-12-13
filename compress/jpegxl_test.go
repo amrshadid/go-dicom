@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
@@ -121,15 +122,60 @@ func TestJPEGXLSingleBit(t *testing.T) {
 	}
 }
 
-// TestJPEGXLNotDecodedIsTyped: a frame in the HLG transfer function, which the
-// codec does not decode, is refused as ErrJPEGXLNotDecoded, and an empty
-// one as an ordinary error.
+// TestJPEGXLNotDecodedIsTyped: a frame of floating point samples, which
+// integer Pixel Data cannot hold, is refused as ErrJPEGXLNotDecoded saying
+// so, and an empty one as an ordinary error.
 func TestJPEGXLNotDecodedIsTyped(t *testing.T) {
 	d := compress.NewJPEGXLDecompressor()
-	if _, err := d.DecompressFrame(readJPEGXLFixture(t, "hlg_gray"), 8, 8, 0); !errors.Is(err, compress.ErrJPEGXLNotDecoded) {
-		t.Errorf("HLG: %v, want ErrJPEGXLNotDecoded", err)
+	_, err := d.DecompressFrame(readJPEGXLFixture(t, "float_gray"), 32, 32, 0)
+	if !errors.Is(err, compress.ErrJPEGXLNotDecoded) || !strings.Contains(err.Error(), "float samples in an integer Pixel Data") {
+		t.Errorf("float samples: %v, want ErrJPEGXLNotDecoded naming them", err)
 	}
 	if _, err := d.Decompress(nil); err == nil || errors.Is(err, compress.ErrJPEGXLNotDecoded) {
 		t.Errorf("empty frame: %v", err)
+	}
+}
+
+// TestEncodeJPEGXL codes a 12-bit frame at distance 0 and 2 and reads it
+// back: exact at 0, within half the step at 2, and the frame header the
+// image's. A signed image with loss and a distance out of range are refused.
+func TestEncodeJPEGXL(t *testing.T) {
+	const w, h = 37, 23
+	samples := make([]byte, 2*w*h)
+	for i := range w * h {
+		binary.LittleEndian.PutUint16(samples[2*i:], uint16((i*37+i/w*11)%4096))
+	}
+	for _, distance := range []float64{0, 2} {
+		code, err := compress.EncodeJPEGXL(samples, w, h, 1, 16, 12, false, distance)
+		if err != nil {
+			t.Fatalf("distance %v: %v", distance, err)
+		}
+		header, err := compress.NewJPEGXLDecompressor().FrameHeader(code)
+		if err != nil || header.Columns != w || header.Rows != h || header.Precision != 12 {
+			t.Errorf("distance %v: header %+v, %v", distance, header, err)
+		}
+		got, err := compress.NewJPEGXLDecompressor().DecompressFrame(code, 16, 12, 0)
+		if err != nil {
+			t.Fatalf("distance %v: %v", distance, err)
+		}
+		bound := (jpegxl.LossyOptions{Distance: distance}).Step(12) / 2
+		for i := range w * h {
+			d := int(binary.LittleEndian.Uint16(got[2*i:])) - int(binary.LittleEndian.Uint16(samples[2*i:]))
+			if d > bound || -d > bound {
+				t.Fatalf("distance %v: sample %d is off by %d, more than %d", distance, i, d, bound)
+			}
+		}
+	}
+	if _, err := compress.EncodeJPEGXL(samples, w, h, 1, 16, 12, true, 1); err == nil ||
+		!strings.Contains(err.Error(), "only losslessly") {
+		t.Errorf("a signed image at distance 1: %v", err)
+	}
+	if _, err := compress.EncodeJPEGXL(samples, w, h, 1, 16, 12, true, 0); err == nil {
+		t.Error("a signed image whose samples do not fit 12 bits was coded")
+	}
+	for _, distance := range []float64{-0.5, 25.5} {
+		if _, err := compress.EncodeJPEGXL(samples, w, h, 1, 16, 12, false, distance); err == nil {
+			t.Errorf("distance %v was coded", distance)
+		}
 	}
 }

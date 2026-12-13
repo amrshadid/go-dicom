@@ -3,12 +3,16 @@ package dcmstore
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 )
 
 // The index on disk is two files: index.json, a snapshot of every
@@ -119,7 +123,7 @@ func (s *Store) replayJournal(instances map[string]*Instance) error {
 	whole := len(data)
 	if end := bytes.LastIndexByte(data, '\n'); end+1 != len(data) {
 		whole = end + 1
-		storeLogger.Warn("dcmstore: the index journal ends in a record a crash cut short; it is dropped")
+		logf(context.Background(), slog.LevelWarn, "dcmstore: the index journal ends in a record a crash cut short; it is dropped")
 	}
 
 	open := map[uint64]journalRecord{}
@@ -180,13 +184,13 @@ func (s *Store) settle(instances map[string]*Instance, record journalRecord) {
 	switch {
 	case err == nil && inst.SOPInstanceUID == record.UID:
 		instances[record.UID] = inst
-		storeLogger.Warn("dcmstore: %s was written and not indexed before the store stopped; it is indexed now", record.UID)
+		logf(context.Background(), slog.LevelWarn, "dcmstore: %s was written and not indexed before the store stopped; it is indexed now", record.UID)
 	case errors.Is(err, os.ErrNotExist):
 		if held, ok := instances[record.UID]; ok && held.Path == record.Path {
 			delete(instances, record.UID)
 		}
 	case err != nil:
-		storeLogger.Warn("dcmstore: %s at %s could not be read after the store stopped: %v", record.UID, record.Path, err)
+		logf(context.Background(), slog.LevelWarn, "dcmstore: %s at %s could not be read after the store stopped: %v", record.UID, record.Path, err)
 		if held, ok := instances[record.UID]; ok && held.Path == record.Path {
 			delete(instances, record.UID)
 		}
@@ -207,7 +211,7 @@ func (s *Store) compactIfLong() {
 	s.ops.Lock()
 	defer s.ops.Unlock()
 	if err := s.writeSnapshot(); err != nil {
-		storeLogger.Warn("dcmstore: could not fold the index journal into the index: %v", err)
+		logf(context.Background(), slog.LevelWarn, "dcmstore: could not fold the index journal into the index: %v", err)
 	}
 }
 
@@ -228,25 +232,20 @@ func (s *Store) writeSnapshot() error {
 	}
 
 	final := filepath.Join(s.root, indexFileName)
-	temporary, err := os.CreateTemp(s.root, indexFileName+".*")
+	// Readable by the owner alone, as the instances it indexes.
+	temporary, err := atomicfile.Create(final, indexFileName+".*", instanceFileMode)
 	if err != nil {
 		return fmt.Errorf("creating a temporary index file: %w", err)
 	}
-	name := temporary.Name()
 	_, err = temporary.Write(data)
 	if err == nil {
-		err = temporary.Sync()
-	}
-	if closeErr := temporary.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, final)
+		err = temporary.Commit()
 	}
 	if err != nil {
-		_ = os.Remove(name)
+		temporary.Abort()
 		return fmt.Errorf("writing the index: %w", err)
 	}
+	s.syncDir(context.Background(), s.root)
 
 	s.journal.Lock()
 	defer s.journal.Unlock()

@@ -316,8 +316,10 @@ func peakHeap(stop <-chan struct{}) <-chan uint64 {
 // (200 under -short), are sent to this library's own server and to a server
 // that only reads them, one request each, with the process held to a 64 MiB
 // soft memory limit, which the collector keeps to by running more often. The
-// peak heap stays under it, where a body built in memory would be 2 GB. The
-// figures are logged.
+// peak heap stays under twice that, where a body built in memory would be
+// 2 GB: a soft limit is passed for a moment while the collector catches up,
+// and a slow two-core CI runner reached 65.0 MiB where a laptop peaks near
+// 20. The figures are logged.
 func TestStoreStreamMemoryIsBounded(t *testing.T) {
 	count := 2000
 	if testing.Short() {
@@ -372,9 +374,9 @@ func TestStoreStreamMemoryIsBounded(t *testing.T) {
 			if got := c.kept(); got != int64(count) {
 				t.Fatalf("the server took %d of %d instances", got, count)
 			}
-			t.Logf("%d instances of 1 MB in %v: peak heap %.1f MiB against a limit of %d MiB",
-				count, time.Since(start).Round(time.Millisecond), float64(heap)/(1<<20), limit>>20)
-			if heap > limit && !raceEnabled {
+			t.Logf("%d instances of 1 MB in %v: peak heap %.1f MiB, soft limit %d MiB, failing above %d MiB",
+				count, time.Since(start).Round(time.Millisecond), float64(heap)/(1<<20), limit>>20, 2*limit>>20)
+			if heap > 2*limit && !raceEnabled {
 				t.Errorf("the heap peaked at %.1f MiB", float64(heap)/(1<<20))
 			}
 		})

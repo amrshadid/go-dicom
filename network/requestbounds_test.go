@@ -2,7 +2,6 @@ package network
 
 import (
 	"context"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,45 +80,29 @@ func sendCommand(t *testing.T, ctx context.Context, scu *SCU, contextID byte, cm
 	}
 }
 
-// heapPeak samples the heap in use while it runs, until the returned stop is
-// called, and stop returns the highest it saw above where it began. Each PDU
-// read is a buffer of its own, so what the process allocates in all is the
-// size of everything received; what it holds at once is the measure of a
-// data set kept or thrown away.
-func heapPeak() (stop func() uint64) {
-	runtime.GC()
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	base := m.HeapAlloc
-	var peak atomic.Uint64
-	done := make(chan struct{})
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
+// heldDataSets has testHookDataSetHeld record the largest data set a
+// receive holds until the returned function is called, which says it.
+func heldDataSets() (stop func() int64) {
+	var held atomic.Int64
+	record := func(n int) {
 		for {
-			var m runtime.MemStats
-			runtime.ReadMemStats(&m)
-			if m.HeapAlloc > base && m.HeapAlloc-base > peak.Load() {
-				peak.Store(m.HeapAlloc - base)
-			}
-			select {
-			case <-done:
+			old := held.Load()
+			if int64(n) <= old || held.CompareAndSwap(old, int64(n)) {
 				return
-			case <-time.After(2 * time.Millisecond):
 			}
 		}
-	}()
-	return func() uint64 {
-		close(done)
-		<-finished
-		return peak.Load()
+	}
+	testHookDataSetHeld.Store(&record)
+	return func() int64 {
+		testHookDataSetHeld.Store(nil)
+		return held.Load()
 	}
 }
 
 // TestNonStoreBoundRefusesALargeQuery: with MaxDataSetSize high enough for
 // large images, a C-FIND carrying a 64 MiB identifier is aborted once the
 // 1 MiB MaxNonStoreDataSetSize has arrived, the handler is never called, and
-// the server allocates nowhere near the identifier's size.
+// the server holds no more of it than the bound and a fragment.
 func TestNonStoreBoundRefusesALargeQuery(t *testing.T) {
 	h := &boundsHandler{}
 	scu, ctx := boundsServer(t, NetworkConfig{MaxDataSetSize: 1 << 30, MaxNonStoreDataSetSize: 1 << 20}, h,
@@ -130,12 +113,12 @@ func TestNonStoreBoundRefusesALargeQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := heapPeak()
+	stop := heldDataSets()
 	sendCommand(t, ctx, scu, 1, cmd)
 	go sendRawDataSet(scu, 1, 64<<20)
 	expectAbort(ctx, t, scu, "a 64 MiB identifier against a 1 MiB bound")
-	if peak := stop(); peak > 24<<20 {
-		t.Errorf("the heap grew by %d MiB for a query refused at 1 MiB", peak>>20)
+	if held := stop(); held > 2<<20 {
+		t.Errorf("%d MiB of a query refused at 1 MiB was held", held>>20)
 	}
 	if n := h.finds.Load(); n != 0 {
 		t.Errorf("the C-FIND handler was called %d times", n)
@@ -186,7 +169,9 @@ func readResponse(ctx context.Context, t *testing.T, scu *SCU) *dataset.Dataset 
 // accepted only for Verification is answered 0122, SOP Class not supported,
 // with no data set bound set at all; its 64 MiB identifier is read past
 // without being held, the handler is never called, and the association
-// serves the next request.
+// serves the next request. What is held is measured where a receive
+// assembles a data set (testHookDataSetHeld), not by the process heap,
+// which garbage collection under load moved past the bound by itself.
 func TestOffContextRequestIsRefusedWithoutReadingIt(t *testing.T) {
 	h := &boundsHandler{}
 	scu, ctx := boundsServer(t, NetworkConfig{}, h, []PresentationContextItem{{ID: 1,
@@ -196,18 +181,17 @@ func TestOffContextRequestIsRefusedWithoutReadingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := heapPeak()
+	stop := heldDataSets()
 	sendCommand(t, ctx, scu, 1, cmd)
 	go sendRawDataSet(scu, 1, 64<<20)
 	rsp := readResponse(ctx, t, scu)
-	peak := stop()
 	field, messageID, status, _ := ParseCommandDataset(rsp)
 	if field != CommandCFindRSP || messageID != 7 || status != StatusRefusedSOPClassNotSupported {
 		t.Errorf("got command 0x%04X for message %d with status 0x%04X, want a C-FIND-RSP for 7 with 0x0122",
 			field, messageID, status)
 	}
-	if peak > 24<<20 {
-		t.Errorf("the heap grew by %d MiB reading past a refused 64 MiB identifier", peak>>20)
+	if n := stop(); n > 1<<20 {
+		t.Errorf("a data set of %d MiB was held whole reading past a refused 64 MiB identifier", n>>20)
 	}
 	if n := h.finds.Load(); n != 0 {
 		t.Errorf("the C-FIND handler was called %d times", n)

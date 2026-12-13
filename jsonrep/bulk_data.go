@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 )
 
 // BulkDataReference represents a reference to bulk data in DICOM JSON Model per DICOM Part 18,
@@ -102,7 +104,7 @@ func (bdh *BulkDataHandler) CreateReference(data []byte, contentType string) (*B
 	switch bdh.storage {
 	case StorageFile:
 		filePath := filepath.Join(bdh.fileDir, refID)
-		if err := os.WriteFile(filePath, data, 0644); err != nil {
+		if err := atomicfile.WriteFile(filePath, data, 0o644); err != nil {
 			return nil, fmt.Errorf("failed to write bulk data to file: %w", err)
 		}
 

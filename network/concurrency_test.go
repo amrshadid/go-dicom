@@ -283,16 +283,11 @@ func TestAnUnlimitedWindowDoesNotBlock(t *testing.T) {
 // The end-to-end counterpart: several operations issued concurrently on one SCU
 // with a negotiated window all complete, and each gets its own response.
 //
-// This does not demonstrate throughput, and it is worth saying why rather than
-// leaving a reader to assume it does. The SCP in this library dispatches one
-// message at a time per association, so it answers serially however many the
-// requestor has outstanding — the peak in flight at the handler is one. What this
-// establishes is that the requestor's side is correct: eight operations sent from
-// eight goroutines are matched to eight responses by message ID, with none
-// delivered to the wrong caller.
-//
-// Concurrent dispatch on the SCP side, bounded by MaxOperationsPerformed, is the
-// other half and is not implemented — see the follow-up noted in CONFORMANCE.md.
+// What this establishes is that the requestor's side is correct: eight
+// operations sent from eight goroutines are matched to eight responses by
+// message ID, with none delivered to the wrong caller. The SCP performs four
+// at once (MaxOperationsPerformed), which is what lets it agree a window of
+// four; one performing one at a time agrees 1.
 func TestConcurrentOperationsEachGetTheirOwnResponse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -301,7 +296,7 @@ func TestConcurrentOperationsEachGetTheirOwnResponse(t *testing.T) {
 	stored := make(map[string]int)
 
 	server, err := StartServer(ctx, SCPConfig{
-		AETitle: "WINDOWSCP", Port: 0, BindAddress: "127.0.0.1",
+		AETitle: "WINDOWSCP", Port: 0, BindAddress: "127.0.0.1", MaxOperationsPerformed: 4,
 	}, &StorageHandler{
 		OnStore: func(_ context.Context, _, sopInstanceUID string, _ *dataset.Dataset) uint16 {
 			mu.Lock()

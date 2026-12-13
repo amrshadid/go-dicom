@@ -6,7 +6,7 @@
 // (present, with a value), 1C, 2 (present), 2C or 3 (optional), nested into
 // sequences, with macros included by reference (PS3.5 7.4). Those tables are
 // the rules here. They are generated from the standard's DocBook XML by
-// scripts/iod-tables.py, not written by hand, and Edition says which edition
+// scripts/gen/iod-tables.py, not written by hand, and Edition says which edition
 // of PS3.3 they come from.
 //
 //	report, err := validate.Dataset(ds)
@@ -56,18 +56,28 @@
 //
 // # Conditions
 //
-// PS3.3 states a share of its conditions in a few fixed sentence forms that
-// name one attribute by its tag, and the generator reads those as a
-// Condition: "Required if Pixel Data Provider URL (0028,7FE0) is not
-// present", "... is present", "... has a Value of YES", "Image Type
-// (0008,0008) Value 1 is ORIGINAL or MIXED", "... is present and has a Value
-// of X", or several of these joined by "and" ("... is present and has a
-// Value of YES and De-identification Method (0012,0063) is not present"),
-// each optionally followed by "May be present otherwise". Of the 1891 Type
-// 1C and 2C attributes in the tables of PS3.3 2026d, 681 have one; of the
-// 323 Conditional modules of the IODs, 25 do; of the 171 Conditional
-// Functional Group Macros, 48 do. Such a condition is
-// evaluated:
+// PS3.3 states a share of its conditions in fixed sentence forms that name
+// attributes by their tags, and the generator reads those as a Condition:
+// "Required if Pixel Data Provider URL (0028,7FE0) is not present", "... is
+// present", "... has a Value of YES", "Image Type (0008,0008) Value 1 is
+// ORIGINAL or MIXED", "... is not TILED_FULL", "... has a Value other than
+// NONE", "... is greater than 1", "... contains an Item with the value
+// (392012008, SCT, ...)", "Frame Increment Pointer (0028,0009) points to
+// Frame Time (0018,1063)", "Required for first Item of ...", an attribute
+// "of this Frame", and several of these joined by "and" or by "or", each
+// optionally followed by "May be present otherwise". A few that the forms do
+// not reach are read by hand in conditions_manual.go, each with its section:
+// Laterality, required for a paired structure (PS3.16 Tables L-1 and L-5,
+// see the codes package), and the conditions on something the data set
+// records only in what the condition is for ("Required if cardiac
+// synchronization was applied"), which hold when that is there
+// (RecordedOnlyHere).
+//
+// Of the 1896 Type 1C and 2C attributes in the tables of PS3.3 2026e, 1428
+// have a Condition, 160 of them RecordedOnlyHere; of the 323 Conditional
+// modules of the IODs, 233 do, 188 of them RecordedOnlyHere; of the 171
+// Conditional Functional Group Macros, 108 do, 32 of them RecordedOnlyHere.
+// ConditionCoverage gives these numbers. Such a condition is evaluated:
 //
 //   - a Type 1C or 2C attribute, or a Conditional module, whose condition
 //     holds and that is absent is an Error;
@@ -79,8 +89,36 @@
 //
 // A condition in a sequence item is evaluated in that item, and only when it
 // names an attribute of the item's own table; one naming any other is not
-// evaluated, as which data set it means is not said. Nor is one testing "a
-// Value" of an attribute that holds several.
+// evaluated, as which data set it means is not said. A condition that cannot
+// be decided, such as a paired structure with no body part recorded, is
+// treated as a prose one: an absent attribute is reported as not checked.
+//
+// A Conditional or User Option module is present when an attribute of it
+// that no Mandatory module of the IOD names is in the data set. A row whose
+// description says "This type definition shall override the definition in
+// the" other module (Row.OverridesType, SC Equipment's Modality, PS3.3
+// C.8.6.1) sets the attribute's Type in that IOD.
+//
+// # Beyond the module tables
+//
+// DatasetWithOptions makes, unless Options leaves them out, the checks that
+// are not in the module tables: the value representation of every value
+// (RuleVR, PS3.5 6.2), the codes of each code sequence against the context
+// group PS3.3 names for it (RuleContextGroup, PS3.16), the rules between
+// attributes (RuleConsistency: Bits Allocated, Bits Stored and High Bit
+// (PS3.5 8.1.1), Samples per Pixel for the Photometric Interpretation
+// (PS3.3 C.7.6.3.1.2), the length of native Pixel Data, the Basic Offset
+// Table (PS3.5 A.4), the File Meta Information against the data set (PS3.10
+// 7.1) and each of its elements against PS3.10 Table 7.1-1, one UID for two
+// things (PS3.5 9), the evidence of an SR document (PS3.3 C.17.2.3), the
+// LUT Data of each Modality, VOI and Presentation LUT against its LUT
+// Descriptor (PS3.3 C.11.1.1.1, C.11.2.1.1, C.11.6.1.1), a Referenced Frame
+// Number of an instance whose IOD is not multi-frame (PS3.3 Table 10-3), a
+// Referenced Series Sequence that references no instance (PS3.3 C.12.2)),
+// retired attributes (RuleRetired), and private data elements and their
+// Private Creators (RulePrivate, PS3.5 7.8.1). Attributes no
+// module of the IOD names are reported when Options.NotInIOD asks
+// (RuleNotInIOD).
 //
 // # Functional groups
 //
@@ -102,11 +140,11 @@
 // condition ("if and only if Value Type (0040,A040) is NUM") with none of
 // its attributes present, are each reported as NotChecked, with the
 // condition as PS3.3 states it: never passed in silence. Also reported as
-// not checked: the functional groups of an enhanced IOD whose Functional Group Macros table
-// is not its own (Enhanced MR Color Image), and items of an SR content tree
-// nested deeper than twelve levels of one table. Not
-// checked, and not reported per instance: context groups (PS3.16), rules
-// that tie one attribute to another (High Bit is Bits Stored minus one),
-// value representation and the form of values, which the valuerep package
-// checks, and attributes the IOD does not name.
+// not checked: the functional groups of an enhanced IOD whose Functional
+// Group Macros table is not its own (Enhanced MR Color Image), and items of
+// an SR content tree nested deeper than twelve levels of one table. Not
+// checked, and not reported per instance: the instances a reference names,
+// and whether the second arc of a UID under joint-iso-itu-t is allocated
+// (that needs the OID registry; under iso and itu-t a UID is held to the
+// arcs ITU-T X.660 Annex A assigns).
 package validate

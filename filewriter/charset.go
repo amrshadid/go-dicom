@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/charset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -99,7 +100,7 @@ func (dfwc *DICOMFileWriterWithCharset) AddTextElement(t tag.Tag, vr string, tex
 // AddTextElementWithContext adds a text element with context support.
 func (dfwc *DICOMFileWriterWithCharset) AddTextElementWithContext(ctx context.Context, t tag.Tag, vr string, text string) error {
 	// Check if this is a text VR
-	if !isTextVR(vr) {
+	if !vrfacts.IsCharacterSet(vr) {
 		return fmt.Errorf("VR %s is not a text VR", vr)
 	}
 
@@ -304,15 +305,5 @@ func (dfwc *DICOMFileWriterWithCharset) removeSpecificCharacterSetElement() {
 			dfwc.dataElements = append(dfwc.dataElements[:i], dfwc.dataElements[i+1:]...)
 			return
 		}
-	}
-}
-
-// isTextVR returns true if the VR is a text VR that uses Specific Character Set encoding.
-func isTextVR(vr string) bool {
-	switch vr {
-	case "LO", "LT", "PN", "SH", "ST", "UC", "UT":
-		return true
-	default:
-		return false
 	}
 }

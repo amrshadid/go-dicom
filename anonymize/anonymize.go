@@ -8,34 +8,50 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
-	"github.com/amrshadid/go-dicom/uid"
+	"github.com/amrshadid/go-dicom/validate"
 )
 
-// Profile represents a DICOM de-identification profile as defined in PS3.15 Annex E.
+// Profile names the Basic Application Level Confidentiality Profile of DICOM
+// PS3.15 Annex E, alone or with one of its options. [Profile.Options] gives
+// the [Options] each stands for; options are combined with [New].
 type Profile int
 
 const (
-	// BasicProfile is the default de-identification profile per DICOM PS3.15 Table E.1-1.
+	// BasicProfile is the Basic Application Level Confidentiality Profile,
+	// PS3.15 Table E.1-1, with no option.
 	BasicProfile Profile = iota
-	// CleanDescriptorsProfile removes or cleans description fields that may contain PHI.
+	// CleanDescriptorsProfile adds the Clean Descriptors Option.
 	CleanDescriptorsProfile
-	// CleanGraphicsProfile removes graphical data that may contain burned-in PHI.
+	// CleanGraphicsProfile adds the Clean Graphics Option.
 	CleanGraphicsProfile
-	// CleanStructuredContentProfile cleans structured content that may contain PHI.
+	// CleanStructuredContentProfile adds the Clean Structured Content Option.
 	CleanStructuredContentProfile
-	// RetainLongFullDatesProfile retains full dates (not just year) in the output.
+	// RetainLongFullDatesProfile adds the Retain Longitudinal Temporal
+	// Information with Full Dates Option.
 	RetainLongFullDatesProfile
-	// RetainPatientCharsProfile retains patient characteristic attributes (age, sex, size, weight).
+	// RetainPatientCharsProfile adds the Retain Patient Characteristics
+	// Option.
 	RetainPatientCharsProfile
-	// RetainDeviceIdentProfile retains device identity attributes.
+	// RetainDeviceIdentProfile adds the Retain Device Identity Option.
 	RetainDeviceIdentProfile
-	// RetainUIDsProfile retains original UIDs without remapping.
+	// RetainUIDsProfile adds the Retain UIDs Option.
 	RetainUIDsProfile
-	// RetainSafePrivateProfile retains private attributes known to be safe.
+	// RetainSafePrivateProfile adds the Retain Safe Private Option.
 	RetainSafePrivateProfile
+	// RetainInstitutionIdentityProfile adds the Retain Institution Identity
+	// Option.
+	RetainInstitutionIdentityProfile
+	// RetainLongModifiedDatesProfile adds the Retain Longitudinal Temporal
+	// Information with Modified Dates Option. It needs a [DateShifter], which
+	// a Profile cannot carry: an Anonymizer built with it by [NewAnonymizer]
+	// returns [ErrNoDateShifter] from Anonymize. Build one with [New] and
+	// [Config.Dates].
+	RetainLongModifiedDatesProfile
 )
 
 // Action represents a de-identification action to apply to a DICOM data element.
@@ -59,24 +75,38 @@ const (
 )
 
 // Anonymizer performs DICOM de-identification on datasets according to a
-// configured profile and optional per-tag action overrides.
+// configured set of options and optional per-tag action overrides.
 type Anonymizer struct {
-	profile           Profile
+	opts              Options // fixed when built; read without the lock
 	retainPatientName bool
 	retainPatientID   bool
 	removeJPEGText    bool
 	customActions     map[tag.Tag]Action
-	uidMap            map[string]string // maps original UIDs to replacement UIDs
+	replaceFuncs      map[tag.Tag]func([]byte, *dataset.Dataset) ([]byte, error) // see SetReplaceFunc
+	pseudonyms        Pseudonyms                                                 // fixed when built
+	issuers           sync.Map                                                   // *dataset.Dataset -> original issuer, during a walk, see noteIssuer
+	idMu              sync.Mutex
+	randomIDs         map[string]string         // original Patient ID -> random ID, see randomPatientID
+	privateActions    map[safePrivateKey]Action // by creator, see SetPrivateAction
+	uids              UIDMapper                 // fixed when built
+	uidMap            *UIDMap                   // uids, when it is a map; nil otherwise
+	dates             DateShifter               // fixed when built; nil unless Modified Dates
+	text              TextCleaner               // fixed when built; never nil
+	choices           ChoicePolicy              // fixed when built, see Config.Choices
+	encrypt           *encryption               // fixed when built; nil without Config.Recipients
+	overlayDetector   TextDetector              // fixed when built; nil unless set, see Config.OverlayDetector
+	overlays          overlayLedger             // see CleanOverlay
 	mu                sync.RWMutex
 }
 
-// NewAnonymizer creates a new Anonymizer with the specified de-identification profile.
+// NewAnonymizer creates a new Anonymizer with the specified de-identification
+// profile. It is New(Config{Options: profile.Options()}): the profile's one
+// option, if any, applied on top of the Basic Profile, and UIDs replaced by
+// random ones kept in a map.
 func NewAnonymizer(profile Profile) *Anonymizer {
-	return &Anonymizer{
-		profile:       profile,
-		customActions: make(map[tag.Tag]Action),
-		uidMap:        make(map[string]string),
-	}
+	// Profile.Options names only DateOption constants, which New accepts.
+	a, _ := New(Config{Options: profile.Options()})
+	return a
 }
 
 // SetRetainPatientName controls whether the patient name is retained (true)
@@ -103,25 +133,24 @@ func (a *Anonymizer) SetCustomAction(t tag.Tag, action Action) {
 	a.customActions[t] = action
 }
 
-// GetUIDMapping returns a copy of the current UID remapping table. The keys
-// are original UIDs and the values are the replacement UIDs.
+// GetUIDMapping returns a copy of the map the Anonymizer keeps its UIDs in.
+// The keys are original UIDs and the values are the replacement UIDs. It is
+// empty when the Anonymizer's mapper keeps no map, such as one from
+// [NewKeyedUIDs].
 func (a *Anonymizer) GetUIDMapping() map[string]string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	result := make(map[string]string, len(a.uidMap))
-	for k, v := range a.uidMap {
-		result[k] = v
+	if a.uidMap == nil {
+		return map[string]string{}
 	}
-	return result
+	return a.uidMap.mapping()
 }
 
-// ResetUIDMapping clears the UID remapping table. This should be called
-// when starting anonymization of a new patient to avoid UID collisions.
+// ResetUIDMapping clears the map the Anonymizer keeps its UIDs in, if it
+// keeps one. This should be called when starting anonymization of a new
+// patient to avoid UID collisions.
 func (a *Anonymizer) ResetUIDMapping() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.uidMap = make(map[string]string)
+	if a.uidMap != nil {
+		a.uidMap.reset()
+	}
 }
 
 // Anonymize applies de-identification to all applicable elements in the dataset
@@ -130,6 +159,22 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
+	before, err := a.snapshotForEncryption(ds)
+	if err != nil {
+		return err
+	}
+	// The shift is taken from the data set as it was given, before anything
+	// in it changes: the Patient ID it is keyed on is about to be emptied.
+	days := 0
+	if a.opts.Dates == DatesModified {
+		var err error
+		if days, err = a.dateShift(ds); err != nil {
+			return err
+		}
+	}
+	// So are the identifiers a cleaned text is cleaned of: the attributes
+	// they are collected from are about to go.
+	w := a.newWalk(ds, days)
 	// Before the attributes, so that a refusal leaves the data set as it was.
 	a.mu.RLock()
 	removeText := a.removeJPEGText
@@ -139,15 +184,29 @@ func (a *Anonymizer) Anonymize(ds *dataset.Dataset) error {
 			return err
 		}
 	}
-	if err := a.anonymizeDataset(ds, 0); err != nil {
+	if err := a.clearEmbeddedOverlays(ds); err != nil {
 		return err
 	}
-	return a.recordMethod(ds)
+	if err := a.anonymizeDataset(ds, 0, w); err != nil {
+		return err
+	}
+	if err := a.recordMethod(ds); err != nil {
+		return err
+	}
+	return a.sealModified(ds, before)
 }
 
 // maxAnonymizeDepth bounds recursion into nested sequences, which a crafted
 // file could otherwise make unbounded.
 const maxAnonymizeDepth = 64
+
+// hasCustomAction reports whether the caller set an action for t.
+func (a *Anonymizer) hasCustomAction(t tag.Tag) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	_, ok := a.customActions[t]
+	return ok
+}
 
 // anonymizeDataset applies the profile to one data set and everything nested
 // inside it.
@@ -159,10 +218,17 @@ const maxAnonymizeDepth = 64
 // attribute inside a sequence. Patient identifiers appear inside Request
 // Attributes Sequence and Referenced Image Sequence in ordinary files, and were
 // left untouched.
-func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
+//
+// w carries the date shift of the Modified Dates Option, the same for every
+// item, so that a date inside a sequence keeps its interval to the others,
+// and the identifiers a cleaned text is cleaned of, collected from the
+// whole data set before it changed.
+func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int, w *walk) error {
 	if depth > maxAnonymizeDepth {
 		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
 	}
+
+	defer a.noteIssuer(ds)()
 
 	// Collected first: applying an action may remove an element, and mutating
 	// the data set while ranging over its tags is not safe.
@@ -171,6 +237,13 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 	for _, t := range tags {
 		elem, ok := ds.Get(t)
 		if !ok {
+			continue
+		}
+		if t.Group() == 0x0004 && !w.directory && !a.hasCustomAction(t) {
+			// "All Data Elements with a Group Number of 0004 shall be
+			// removed from any SOP Instance or DICOM File other than a
+			// DICOMDIR File" (PS3.15 E.1.1), whatever the table says.
+			ds.Remove(t)
 			continue
 		}
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
@@ -182,43 +255,13 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 			// value types it knew, and returned. Every referenced UID inside
 			// survived, in 18 of pydicom's 69 files, each one linking the
 			// de-identified object straight back to the instance it came from.
-			action := a.getDefaultAction(t)
-			// D on a sequence replaces what it holds with nothing identifying,
-			// which for a sequence is no items. Walking into it instead, as
-			// into any other, kept the free text of an SR Content Sequence in
-			// every profile (#212). Clean Structured Content cleans that one
-			// rather than emptying it: the column says C, not D.
-			if action == ActionDummy && (t != contentSequence || a.profile != CleanStructuredContentProfile) {
-				action = ActionEmpty
-			}
-			switch action {
-			case ActionRemove:
-				ds.Remove(t)
-			case ActionEmpty:
-				// Emptying a sequence means no items, not an empty value.
-				for seq.Length() > 0 {
-					if err := seq.Remove(0); err != nil {
-						break
-					}
-				}
-			default:
-				for i := 0; i < seq.Length(); i++ {
-					item, err := seq.Get(i)
-					if err != nil {
-						continue
-					}
-					inner, isDS := item.(*dataset.Dataset)
-					if !isDS {
-						continue
-					}
-					if err := a.anonymizeDataset(inner, depth+1); err != nil {
-						return err
-					}
-				}
+			action := a.choose(a.decide(t), t, w).Action
+			if err := a.anonymizeSequence(ds, t, seq, action, depth, w); err != nil {
+				return err
 			}
 			continue
 		}
-		if err := a.AnonymizeElement(ds, t); err != nil {
+		if err := a.anonymizeElement(ds, t, w); err != nil {
 			return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
 		}
 	}
@@ -226,147 +269,250 @@ func (a *Anonymizer) anonymizeDataset(ds *dataset.Dataset, depth int) error {
 	// Private tags carry whatever their vendor put there, which the profile
 	// cannot describe and cannot vouch for. Retain Safe Private keeps only those
 	// PS3.15 Table E.3.10-1 lists; keeping every one, as it did, kept a vendor
-	// field holding the patient's name and ID (#212).
-	if a.profile == RetainSafePrivateProfile {
-		removeUnsafePrivate(ds)
-	} else {
-		for _, t := range ds.Tags() {
-			if t.IsPrivate() {
-				ds.Remove(t)
-			}
-		}
+	// field holding the patient's name and ID (#212). An action the caller set
+	// for a private attribute is honored over both (see sweepPrivate).
+	if err := a.sweepPrivate(ds, depth, w); err != nil {
+		return err
 	}
 
 	return nil
 }
 
+// anonymizeSequence applies action to the sequence t of ds, which holds seq.
+//
+// PS3.15 Table E.1-1a: "These action codes are applicable to both Sequence
+// and non-Sequence Attributes; in the case of Sequences, the action is
+// applicable to the Sequence and all of its contents." X removes the
+// sequence. Z, "replace with a zero length value", leaves it no items. D,
+// "replace with a non-zero length value that may be a dummy value and
+// consistent with the VR", keeps the sequence and its items and replaces
+// every value in them (dummySequence). K, C and U* keep the sequence, and
+// its items are de-identified by the same rules: Clean Structured Content's
+// C on Content Sequence, and Retain UIDs' K on Referenced Patient Sequence,
+// whose items still carry a Patient ID.
+func (a *Anonymizer) anonymizeSequence(ds *dataset.Dataset, t tag.Tag, seq *sequence.Sequence, action Action, depth int, w *walk) error {
+	switch action {
+	case ActionRemove:
+		ds.Remove(t)
+	case ActionEmpty:
+		emptySequence(seq)
+	case ActionDummy:
+		return a.dummySequence(t, seq, depth, w)
+	default:
+		if a.opts.CleanStructuredContent && contentItemSequences[t] {
+			// Content items are decided by their concept names and
+			// value types (content.go), not by their attributes' tags.
+			return a.cleanContentSequence(seq, depth, w)
+		}
+		for i := 0; i < seq.Length(); i++ {
+			item, err := seq.Get(i)
+			if err != nil {
+				continue
+			}
+			inner, isDS := item.(*dataset.Dataset)
+			if !isDS {
+				continue
+			}
+			if err := a.anonymizeDataset(inner, depth+1, a.enterGraphics(t, w).inside(inner).under(t)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// emptySequence carries out Z on a sequence: no items, its zero length
+// value, rather than an empty value of some other kind.
+func emptySequence(seq *sequence.Sequence) {
+	for seq.Length() > 0 {
+		if err := seq.Remove(0); err != nil {
+			return
+		}
+	}
+}
+
+// dummySequence carries out D on the sequence t: every item is kept, and
+// every attribute in it, at any depth, takes D as applyDummy writes it, the
+// dummy of its VR from [DummyValue] and for a UID the new UID U maps it to,
+// consistent with the same UID elsewhere, a number zero. An attribute with
+// no value stays empty. A nested sequence takes the same D.
+//
+// The items are not walked by the rules of their attributes' own rows.
+// They were once, as any sequence's are, and an SR Content Sequence, D in
+// the Basic Profile, kept the free text of its TEXT items: Text Value is in
+// no row of Table E.1-1 (#212). Emptying the sequence instead kept nothing,
+// but is the zero length value D does not allow, and left a Type 1C
+// sequence such as Verifying Observer Sequence with no items.
+//
+// Some values are not replaced. An action the caller set for an attribute
+// inside wins, as it does everywhere ([Anonymizer.Explain]). Specific
+// Character Set is kept: it says how the dummies are encoded. A code string
+// holding only terms PS3.3 lists for it is kept (holdsListedTerms), and so
+// is an attribute tag (applyDummy). Private attributes are left to the
+// private sweep, which removes them unless the caller or Retain Safe Private
+// keeps them, as at the top level.
+func (a *Anonymizer) dummySequence(t tag.Tag, seq *sequence.Sequence, depth int, w *walk) error {
+	for i := 0; i < seq.Length(); i++ {
+		item, err := seq.Get(i)
+		if err != nil {
+			continue
+		}
+		inner, isDS := item.(*dataset.Dataset)
+		if !isDS {
+			continue
+		}
+		if err := a.dummyItem(inner, depth+1, w.inside(inner).under(t)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dummyItem replaces every value of one item of a sequence D applies to
+// (see dummySequence).
+func (a *Anonymizer) dummyItem(ds *dataset.Dataset, depth int, w *walk) error {
+	if depth > maxAnonymizeDepth {
+		return fmt.Errorf("anonymize: sequences nest deeper than %d levels", maxAnonymizeDepth)
+	}
+	defer a.noteIssuer(ds)()
+	for _, t := range ds.Tags() {
+		elem, ok := ds.Get(t)
+		if !ok || oddGroup(t) || t == dataset.SpecificCharacterSetTag {
+			continue
+		}
+		d := a.decide(t)
+		seq, isSeq := elem.GetValue().(*sequence.Sequence)
+		switch {
+		case isSeq && d.Custom:
+			if err := a.anonymizeSequence(ds, t, seq, d.Action, depth, w); err != nil {
+				return err
+			}
+		case isSeq:
+			if err := a.dummySequence(t, seq, depth, w); err != nil {
+				return err
+			}
+		case d.Custom:
+			if err := a.anonymizeElement(ds, t, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		case holdsListedTerms(elem, t, w):
+			// A term of the standard names no one; D "may be a dummy value".
+		default:
+			if err := a.applyAction(ds, t, ActionDummy, w); err != nil {
+				return fmt.Errorf("anonymizing tag %s: %w", t.String(), err)
+			}
+		}
+	}
+	return a.sweepPrivate(ds, depth, w)
+}
+
+// holdsListedTerms reports whether elem, the attribute t of an item where w
+// is, is a code string whose every value is one of the Enumerated Values or
+// Defined Terms PS3.3 lists for it at that place in the instance's IOD.
+// Such a value is a word of the standard, the same in every instance, and
+// names no one: D, "a non-zero length value that may be a dummy value"
+// (PS3.15 Table E.1-1a), keeps it. Replaced by "UNKNOWN", the Value Type and
+// Relationship Type of every SR content item became values PS3.3 does not
+// allow. A SOP class or place the tables do not know, or a value outside
+// the list, takes the dummy.
+func holdsListedTerms(elem *dataelem.DataElement, t tag.Tag, w *walk) bool {
+	if elem.GetVR() != dataelem.CS || w == nil || w.choice == nil {
+		return false
+	}
+	raw, ok := elem.Bytes()
+	if !ok {
+		return false
+	}
+	path := append(append([]tag.Tag(nil), w.choice.path...), t)
+	terms, listed := validate.LookupAttributeTerms(w.choice.sop, path)
+	if !listed {
+		return false
+	}
+	held := false
+	for _, v := range strings.Split(string(raw), `\`) {
+		v = strings.Trim(v, " \x00")
+		if v == "" {
+			continue
+		}
+		if !terms.Contains(v) {
+			return false
+		}
+		held = true
+	}
+	return held
+}
+
 // AnonymizeElement applies the appropriate de-identification action to a
 // single element identified by tag within the dataset.
+//
+// Under the Modified Dates Option it returns [ErrNoDateShifter] when no
+// [DateShifter] was given. A date it shifts is moved by the days the
+// shifter takes from ds as it is at the call; a keyed shift is keyed on
+// the Patient ID, so ds must still hold the original one. [Anonymizer.Anonymize]
+// takes the shift once, before it changes anything.
 func (a *Anonymizer) AnonymizeElement(ds *dataset.Dataset, t tag.Tag) error {
 	if ds == nil {
 		return fmt.Errorf("dataset is nil")
 	}
-
-	action := a.getDefaultAction(t)
-	return a.applyAction(ds, t, action)
+	if a.opts.Dates == DatesModified && a.dates == nil {
+		return ErrNoDateShifter
+	}
+	d := a.decide(t)
+	days := 0
+	if a.opts.Dates == DatesModified {
+		switch {
+		case isDateShift(d):
+			var err error
+			if days, err = a.dateShift(ds); err != nil {
+				return err
+			}
+		case d.Action == ActionClean:
+			// A text's dates are shifted with the attributes' when the
+			// shift can be taken, and removed when it cannot.
+			days, _ = a.dateShift(ds)
+		}
+	}
+	w := &walk{days: days, cs: ds.GetCharacterSet(), choice: a.choiceStart(ds)}
+	if d.Action == ActionClean {
+		w = a.newWalk(ds, days)
+	}
+	return a.anonymizeElement(ds, t, w)
 }
 
-// getDefaultAction determines the action for a tag based on the current profile,
-// custom overrides, and the basic profile actions table.
-func (a *Anonymizer) getDefaultAction(t tag.Tag) Action {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	// Custom actions take highest priority
-	if action, ok := a.customActions[t]; ok {
-		return action
+// anonymizeElement is AnonymizeElement within a walk that has taken the
+// date shift and the known identifiers already.
+func (a *Anonymizer) anonymizeElement(ds *dataset.Dataset, t tag.Tag, w *walk) error {
+	if done, err := a.cleanGraphicsElement(ds, t, w); done || err != nil {
+		return err
 	}
-
-	// Profile-specific overrides
-	switch a.profile {
-	case RetainUIDsProfile:
-		// Every attribute the Basic Profile remaps, not the four the old
-		// table named: a reference remapped while the instance it points at
-		// is kept no longer resolves (#213).
-		if ps315BasicProfile[t] == ActionUID {
-			return ActionKeep
-		}
-	case RetainPatientCharsProfile:
-		// Keep patient characteristic attributes
-		switch t {
-		case tag.New(0x0010, 0x0040), // PatientSex
-			tag.New(0x0010, 0x1010), // PatientAge
-			tag.New(0x0010, 0x1020), // PatientSize
-			tag.New(0x0010, 0x1030): // PatientWeight
-			return ActionKeep
-		}
-	case RetainDeviceIdentProfile:
-		// Keep device identification attributes
-		switch t {
-		case tag.New(0x0008, 0x0070), // Manufacturer
-			tag.New(0x0008, 0x1090), // ManufacturerModelName
-			tag.New(0x0018, 0x1000), // DeviceSerialNumber
-			tag.New(0x0018, 0x1020), // SoftwareVersions
-			tag.New(0x0008, 0x1010): // StationName
-			return ActionKeep
-		}
-	case CleanStructuredContentProfile:
-		// The content item attributes that carry free values rather than
-		// codes: what Clean Structured Content cleans (PS3.15 E.3.6).
-		if contentFreeValues[t] {
-			return ActionEmpty
-		}
-	case CleanDescriptorsProfile:
-		// Clean description fields instead of removing them
-		switch t {
-		case tag.New(0x0008, 0x1030), // StudyDescription
-			tag.New(0x0008, 0x103E): // SeriesDescription
-			return ActionClean
-		}
-	case RetainLongFullDatesProfile:
-		// Keep full date/time values
-		switch t {
-		case tag.New(0x0008, 0x0020), // StudyDate
-			tag.New(0x0008, 0x0030): // StudyTime
-			return ActionKeep
-		}
+	d := a.choose(a.decide(t), t, w)
+	if isDateShift(d) {
+		return a.shiftElement(ds, t, w)
 	}
-
-	// Handle retain flags
-	if a.retainPatientName && t == tag.New(0x0010, 0x0010) {
-		return ActionKeep
-	}
-	if a.retainPatientID && t == tag.New(0x0010, 0x0020) {
-		return ActionKeep
-	}
-
-	// The standard first. The hand-written table this used to consult held
-	// thirty-eight attributes, and four of them said to keep Patient's Sex,
-	// Age, Size and Weight — which is what RetainPatientCharsProfile is for,
-	// and which the Basic Profile is precisely not. Consulted first, those four
-	// entries kept the attributes in every profile, including the one whose
-	// whole purpose is to remove them.
-	if action, ok := ps315BasicProfile[t]; ok {
-		return action
-	}
-	// Curve and overlay data are named by a range of groups rather than by one
-	// tag, so they cannot be looked up.
-	for _, rule := range ps315RepeatingGroups {
-		if rule.matches(t) {
-			return rule.action
-		}
-	}
-
-	// An attribute the profile does not name is left alone. The profile is a
-	// floor, and discarding data it did not ask about is its own kind of wrong.
-	return ActionKeep
+	return a.applyAction(ds, t, d.Action, w)
 }
 
-// applyAction applies a single de-identification action to an element in the dataset.
-func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) error {
+// applyAction applies a single de-identification action to an element in the
+// dataset. w is the walk it is part of, which C reads.
+func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action, w *walk) error {
+	if done, err := a.applyPseudonym(ds, t, action); done || err != nil {
+		return err
+	}
 	switch action {
 	case ActionRemove:
 		ds.Remove(t)
 
 	case ActionEmpty:
-		if err := ds.SetValue(t, []byte{}); err != nil {
-			return fmt.Errorf("setting empty value for %s: %w", t.String(), err)
-		}
+		return a.setEmpty(ds, t)
 
 	case ActionReplace:
-		replacement := a.getReplacementValue(t)
-		if err := ds.SetValue(t, []byte(replacement)); err != nil {
-			return fmt.Errorf("replacing value for %s: %w", t.String(), err)
-		}
+		return a.applyReplace(ds, t)
 
 	case ActionKeep:
 		// No action needed
 
 	case ActionClean:
-		// Clean by replacing with a generic description
-		if err := ds.SetValue(t, []byte("CLEANED")); err != nil {
-			return fmt.Errorf("cleaning value for %s: %w", t.String(), err)
-		}
+		return a.applyClean(ds, t, w)
 
 	case ActionUID:
 		elem, exists := ds.Get(t)
@@ -381,20 +527,27 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 		if !ok {
 			return nil
 		}
-		originalUID := strings.TrimRight(string(raw), "\x00 ")
-		if originalUID == "" {
+		if strings.Trim(string(raw), "\x00 ") == "" {
 			return nil
 		}
-		newUID := a.generateNewUID(originalUID)
+		// Each value of a list on its own: mapped as one string, a list of
+		// two UIDs became one UID that matched neither instance it named.
+		value := string(raw)
+		if unlistedInstanceUID(t) && registeredUIDs(value) {
+			// A UID the standard registers names a definition (a well-known
+			// frame of reference, a palette), not an instance (E.1.1).
+			return nil
+		}
+		newUID, err := a.remapUIDs(value)
+		if err != nil {
+			return fmt.Errorf("replacing UID for %s: %w", t.String(), err)
+		}
 		if err := ds.SetValue(t, []byte(newUID)); err != nil {
 			return fmt.Errorf("replacing UID for %s: %w", t.String(), err)
 		}
 
 	case ActionDummy:
-		replacement := a.getDummyValue(t)
-		if err := ds.SetValue(t, []byte(replacement)); err != nil {
-			return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)
-		}
+		return a.applyDummy(ds, t, w)
 
 	default:
 		return fmt.Errorf("unknown action %d for tag %s", action, t.String())
@@ -403,33 +556,85 @@ func (a *Anonymizer) applyAction(ds *dataset.Dataset, t tag.Tag, action Action) 
 	return nil
 }
 
-// getReplacementValue returns an appropriate replacement value for a tag.
-func (a *Anonymizer) getReplacementValue(t tag.Tag) string {
+// getReplacementValue returns an appropriate replacement value for a tag. A
+// Patient ID is a random one, drawn once for each original in the Anonymizer.
+func (a *Anonymizer) getReplacementValue(ds *dataset.Dataset, t tag.Tag) string {
 	switch t {
 	case tag.New(0x0010, 0x0010): // PatientName
 		return "ANONYMOUS"
 	case tag.New(0x0010, 0x0020): // PatientID
-		return generateAnonymousID()
+		original, _ := ds.Text(t)
+		return a.randomPatientID(original)
 	default:
 		return "ANONYMIZED"
 	}
 }
 
-// getDummyValue returns a default dummy value for a tag based on its VR.
-func (a *Anonymizer) getDummyValue(t tag.Tag) string {
-	vr := t.GetVR()
-	switch vr {
-	case "DA":
-		return "19000101"
-	case "TM":
-		return "000000"
-	case "DT":
-		return "19000101000000"
-	case "PN":
-		return "ANONYMOUS"
-	default:
-		return ""
+// applyDummy writes the D code (PS3.15 E.1.1): a non-zero length value of the
+// element's VR from [DummyValue], and for a UID the new UID its original maps
+// to, as the U code gives. A number, binary or DS and IS, takes as many
+// zeros as it held values, and an attribute tag is kept. An element with no value stays empty: the file had
+// none to hide, and a value would be one it never held. The VR is the
+// element's own, which a tag the dictionary gives two VRs (US or SS) resolves.
+func (a *Anonymizer) applyDummy(ds *dataset.Dataset, t tag.Tag, w *walk) error {
+	elem, exists := ds.Get(t)
+	if !exists {
+		return a.setEmpty(ds, t)
 	}
+	raw, _ := elem.Bytes()
+	vr := elem.GetVR()
+	// Padding is no value in a string, but a zero byte is data in a binary
+	// value (PS3.5 6.2): a number 0 is a value, and takes the dummy.
+	noValue := len(strings.Trim(string(raw), "\x00 ")) == 0
+	if _, fixedWidth := vrfacts.Widths[string(vr)]; fixedWidth || dataelem.IsBinaryVR(vr) {
+		noValue = len(raw) == 0
+	}
+	if held, ok := elem.GetValue().(interface{ Len() int64 }); ok && len(raw) == 0 {
+		// A value left in the file (dataelem.ValueInFile) or given as a
+		// stream has no bytes here, but it is a value: it takes the dummy,
+		// "a non-zero length value" (PS3.15 Table E.1-1a), not emptiness.
+		noValue = held.Len() == 0
+	}
+	if noValue {
+		return a.setEmpty(ds, t)
+	}
+	if vr == dataelem.UI {
+		return a.applyAction(ds, t, ActionUID, w)
+	}
+	if vr == dataelem.AT {
+		// An attribute tag names a data element, not a person, and has no
+		// dummy that points at anything (see DummyValue).
+		return nil
+	}
+	value := DummyValue(vr)
+	if value == nil {
+		// A VR with no dummy at all (a sequence held as bytes): empty.
+		return a.setEmpty(ds, t)
+	}
+	if vrfacts.IsBinaryNumber(string(vr)) && len(raw) > len(value) {
+		// As many zeros as the original held numbers: an attribute of
+		// VM 2-2n, such as Referenced Waveform Channels (0040,A0B0), is
+		// not valid with one, and a count of zeros says nothing.
+		value = make([]byte, len(raw)/len(value)*len(value))
+	}
+	if vr == dataelem.DS || vr == dataelem.IS {
+		// The same for a number held as text: Pixel Spacing, VM 2, takes 0\0.
+		if n := strings.Count(string(raw), `\`) + 1; n > 1 {
+			value = dataelem.PadToEven(vr, []byte(strings.TrimSuffix(strings.Repeat(`0\`, n), `\`)))
+		}
+	}
+	if err := ds.SetValue(t, value); err != nil {
+		return fmt.Errorf("setting dummy value for %s: %w", t.String(), err)
+	}
+	return nil
+}
+
+// setEmpty gives the element a zero length value.
+func (a *Anonymizer) setEmpty(ds *dataset.Dataset, t tag.Tag) error {
+	if err := ds.SetValue(t, []byte{}); err != nil {
+		return fmt.Errorf("setting empty value for %s: %w", t.String(), err)
+	}
+	return nil
 }
 
 // generateAnonymousID generates a random anonymous patient ID.
@@ -447,27 +652,6 @@ func generateAnonymousID() string {
 		result[i] = charset[n.Int64()]
 	}
 	return string(result)
-}
-
-// generateNewUID generates a new UID for an original UID, maintaining consistent
-// mapping so the same original UID always maps to the same new UID within a session.
-func (a *Anonymizer) generateNewUID(originalUID string) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	// Return existing mapping if present
-	if newUID, ok := a.uidMap[originalUID]; ok {
-		return newUID
-	}
-
-	// A UID under the UUID-derived arc, with nothing taken from the original.
-	// Keeping the original's first three components as a "root" kept every
-	// UID of three components or fewer whole, 2.25 ones included, so the
-	// original could be read off its replacement (#211).
-	newUID := uid.Generate()
-
-	a.uidMap[originalUID] = newUID
-	return newUID
 }
 
 // Template represents a reusable de-identification template that defines
@@ -532,42 +716,45 @@ func (tmpl *Template) Clone() *Template {
 // template kept Patient's Sex, Age, Size and Weight, and every other
 // attribute the 39 did not name, that the profile removes or empties.
 func BasicProfileTemplate() *Template {
-	tmpl := NewTemplate("Basic Profile", "DICOM PS3.15 Annex E Basic Application Level Confidentiality Profile")
-	for t, action := range ps315BasicProfile {
-		tmpl.Actions[t] = action
-	}
-	return tmpl
+	return optionsTemplate("Basic Profile", "DICOM PS3.15 Annex E Basic Application Level Confidentiality Profile", Options{})
 }
 
-// CleanDescriptorsTemplate returns a template that cleans description
-// fields instead of removing them.
+// CleanDescriptorsTemplate returns a template holding what an [Anonymizer]
+// with the Clean Descriptors Option applies for each attribute Table E.1-1
+// names by one tag: the Basic Profile's action, overlaid with the option's
+// column, so every attribute the column marks C is cleaned (see
+// [Anonymizer.Explain] for what C does) instead of removed.
+//
+// It held the Basic Profile with two attributes cleaned, Study Description
+// and Series Description, of the 141 the column names.
 func CleanDescriptorsTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Clean Descriptors"
-	tmpl.Description = "Basic profile with description fields cleaned instead of removed"
-	tmpl.Actions[tag.New(0x0008, 0x1030)] = ActionClean // StudyDescription
-	tmpl.Actions[tag.New(0x0008, 0x103E)] = ActionClean // SeriesDescription
-	return tmpl
+	return optionsTemplate("Clean Descriptors", "Basic profile with the Clean Descriptors Option of PS3.15 Table E.1-1",
+		Options{CleanDescriptors: true})
 }
 
-// RetainDatesTemplate returns a template that retains full date/time values.
+// RetainDatesTemplate returns a template holding what an [Anonymizer] with
+// the Retain Longitudinal Temporal Information with Full Dates Option
+// applies for each attribute Table E.1-1 names by one tag: the Basic
+// Profile's action, with every date and time the option's column marks K
+// kept.
+//
+// It held the Basic Profile with Study Date and Study Time kept, of the 169
+// dates and times the column names.
 func RetainDatesTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Retain Dates"
-	tmpl.Description = "Basic profile with full dates retained for longitudinal studies"
-	tmpl.Actions[tag.New(0x0008, 0x0020)] = ActionKeep // StudyDate
-	tmpl.Actions[tag.New(0x0008, 0x0030)] = ActionKeep // StudyTime
-	return tmpl
+	return optionsTemplate("Retain Dates", "Basic profile with the Retain Longitudinal Temporal Information with Full Dates Option of PS3.15 Table E.1-1",
+		Options{Dates: DatesFull})
 }
 
-// RetainDeviceTemplate returns a template that retains device identity attributes.
+// RetainDeviceTemplate returns a template holding what an [Anonymizer] with
+// the Retain Device Identity Option applies for each attribute Table E.1-1
+// names by one tag: the Basic Profile's action, with every attribute the
+// option's column marks K kept and every one it marks C cleaned.
+//
+// It held the Basic Profile with Device Serial Number and Station Name
+// kept, of the 59 attributes the column names.
 func RetainDeviceTemplate() *Template {
-	tmpl := BasicProfileTemplate()
-	tmpl.Name = "Retain Device Identity"
-	tmpl.Description = "Basic profile with device identification retained"
-	tmpl.Actions[tag.New(0x0018, 0x1000)] = ActionKeep // DeviceSerialNumber
-	tmpl.Actions[tag.New(0x0008, 0x1010)] = ActionKeep // StationName
-	return tmpl
+	return optionsTemplate("Retain Device Identity", "Basic profile with the Retain Device Identity Option of PS3.15 Table E.1-1",
+		Options{RetainDeviceIdentity: true})
 }
 
 // SetTemplate configures the anonymizer to use a custom template.

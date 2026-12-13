@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The encoder and the decoder in this package are written against each other, so
@@ -260,7 +261,7 @@ func TestEncodeJPEGLSRejectsBadInput(t *testing.T) {
 	}
 }
 
-// The dcmtk cross-check lives in scripts/interop-test.sh rather than here.
+// The dcmtk cross-check lives in scripts/check/interop.sh rather than here.
 //
 // It needs a Part 10 file with encapsulated pixel data to hand to dcmdjpls, and
 // the script already has the dcmtk plumbing, the temporary directories and the
@@ -283,13 +284,7 @@ func TestEncodeJPEGLSRejectsBadInput(t *testing.T) {
 // without it — but the skip says what is not being checked rather than passing
 // quietly.
 func TestJPEGLSOutputIsReadableByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import pylibjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "pylibjpeg", "numpy")
 
 	// A pattern with a diagonal, so a decoder that transposed or shifted the image
 	// produces an obvious mismatch rather than a plausible one.

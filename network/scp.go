@@ -29,9 +29,22 @@ type SCP struct {
 	// which grow by the services the handler provides (servedByHandler).
 	defaultSyntaxes bool
 
+	// titles are the AE titles the SCP answers to (AETitle and AETitles),
+	// and titleOrder the same in the order configured, for log lines.
+	titles     map[string]bool
+	titleOrder []string
+
+	// accessCounts are the associations each caller holds, for the limits
+	// of SCPConfig.Access.
+	accessCounts accessCounts
+
 	// assocSlots bounds concurrent associations when MaxAssociations > 0.
 	// Nil means unlimited.
 	assocSlots chan struct{}
+
+	// waiting holds the connections accepted and not yet past their
+	// A-ASSOCIATE-RQ (waiting.go).
+	waiting waitingRoom
 
 	// messageID numbers messages this SCP originates, which it does when a
 	// service requires it to send a request of its own — the N-EVENT-REPORT
@@ -46,10 +59,28 @@ type SCP struct {
 
 	// ownLog is SCPConfig.Logger as a Logger, nil for DefaultLogger; see log.
 	ownLog *Logger
+
+	// stopServing cancels the context ListenAndServe or Serve serves with,
+	// for Shutdown at its bound. Nil when the SCP is not serving that way.
+	stopServing context.CancelFunc
+	// acceptLoopDone is closed when the accept loop of ListenAndServe or
+	// Serve has returned, after which it adds no connection to wg.
+	acceptLoopDone chan struct{}
 }
 
 // log is where this SCP's lines go: SCPConfig.Logger, or s.log().
 func (s *SCP) log() *Logger { return s.ownLog.orDefault() }
+
+// outboundConfig is the SCP's configuration as an association it opens
+// reads it: serve sets Events when the server starts, under mu, so a report
+// sent from another goroutine (a UPS event, a deferred storage commitment
+// result, a C-MOVE sub-operation) takes a copy under it.
+func (s *SCP) outboundConfig() *SCPConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	config := s.config
+	return &config
+}
 
 // nextMessageID returns the next message ID for a request this SCP originates.
 //
@@ -71,6 +102,20 @@ func NewSCP(config SCPConfig) *SCP {
 	}
 	if config.MaxAssociations > 0 {
 		scp.assocSlots = make(chan struct{}, config.MaxAssociations)
+	}
+	var badTitles []string
+	scp.titles, scp.titleOrder, badTitles = answeredTitles(&scp.config)
+	for _, t := range badTitles {
+		scp.log().Error("answering to no caller as %q: it is not an AE title (PS3.5 6.2)", t)
+	}
+	// A policy that cannot match or grant in places is served as it is,
+	// those places granting nothing, which refuses rather than admits; what
+	// they are is logged, so that a refused caller can be traced to them.
+	if err := config.Access.Check(); err != nil {
+		scp.log().Error("the access policy has parts that grant nothing: %v", err)
+	}
+	if err := config.Access.CheckAgainst(scp.config); err != nil {
+		scp.log().Error("the access policy has rules this SCP can never match: %v", err)
 	}
 	// An identity that cannot be sent is not sent: the SCP answers as this
 	// library rather than refusing every association.
@@ -130,31 +175,18 @@ func syntaxSet(syntaxes []string) map[string]bool {
 
 // ListenAndServe starts the SCP server, listening for incoming associations.
 // It blocks until the context is canceled, returning the context's error, or
-// until Close is called, returning nil.
+// until Close or Shutdown stops it, returning nil.
 func (s *SCP) ListenAndServe(ctx context.Context) error {
 	ln, err := listen(fmt.Sprintf("%s:%d", s.config.BindAddress, s.config.Port), s.config.TLS)
 	if err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	s.listener = ln
-	s.running = true
-	s.mu.Unlock()
-
-	defer func() {
-		s.mu.Lock()
-		s.running = false
-		s.mu.Unlock()
-		ln.Close()
-		s.wg.Wait()
-	}()
-
-	return s.serve(ctx, ln, s.log(), nil)
+	return s.serveOwn(ctx, ln)
 }
 
 // Serve serves associations on a listener the caller made, until ctx is
-// canceled, returning the context's error, or until Close is called or the
+// canceled, returning the context's error, or until Close or Shutdown stops it or the
 // listener is closed, returning nil.
 //
 // ListenAndServe binds the address itself, from SCPConfig.BindAddress and Port,
@@ -179,20 +211,44 @@ func (s *SCP) Serve(ctx context.Context, l net.Listener) error {
 		return err
 	}
 
+	return s.serveOwn(ctx, ln)
+}
+
+// serveOwn serves ln for ListenAndServe and Serve, under a context of its
+// own that Shutdown cancels at its bound. A stop by Close or Shutdown returns
+// nil; a cancel of ctx returns its error.
+func (s *SCP) serveOwn(ctx context.Context, ln *Listener) error {
+	serveCtx, cancel := context.WithCancel(ctx)
+	loopDone := make(chan struct{})
 	s.mu.Lock()
 	s.listener = ln
 	s.running = true
+	s.stopServing = cancel
+	s.acceptLoopDone = loopDone
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		s.running = false
+		s.stopServing = nil
+		s.acceptLoopDone = nil
 		s.mu.Unlock()
 		ln.Close()
 		s.wg.Wait()
+		cancel()
 	}()
 
-	return s.serve(ctx, ln, s.log(), nil)
+	err := s.serve(serveCtx, ln, s.log(), nil)
+	close(loopDone)
+	// serveCtx ended while ctx did not: only Shutdown cancels it, so this is
+	// the stop that was asked for, and ends with nil as a stop by Close does.
+	// Shutdown waits for this loop before it cancels when the drain ends in
+	// time, but at its bound it cancels at once, and the loop may then see
+	// the canceled context before the closed listener.
+	if err != nil && serveCtx.Err() != nil && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // wrapListener makes the accept loop's listener of one the caller made: wrapped
@@ -260,24 +316,17 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		}
 		delay = 0
 
-		// Bound concurrent associations when configured. Rejecting at the
-		// transport level keeps an unbounded number of peers from each
-		// consuming a goroutine and an open socket.
-		if s.assocSlots != nil {
-			select {
-			case s.assocSlots <- struct{}{}:
-			default:
-				logger.Warn("association limit (%d) reached, rejecting %s",
-					s.config.MaxAssociations, transport.RemoteAddr())
-				// Not inline: the reply waits on the peer's A-ASSOCIATE-RQ, and
-				// a peer that never sends one stopped the accept loop (#206).
-				s.wg.Add(1)
-				go func() {
-					defer s.wg.Done()
-					s.rejectOverLimit(ctx, transport)
-				}()
-				continue
-			}
+		// A connection waits for its A-ASSOCIATE-RQ in a room bounded in
+		// all and per address (waiting.go), and takes an association slot
+		// only once the request has come. Past the room's bounds it is
+		// closed with no reply: a flood of connections that send nothing
+		// would otherwise each hold a goroutine and a socket for ARTIM.
+		leaveWaiting := s.waiting.enter(transport.RemoteAddr())
+		if leaveWaiting == nil {
+			logger.Debug("too many connections waiting for their association request, closing %s",
+				transport.RemoteAddr())
+			_ = transport.Close()
+			continue
 		}
 
 		// Reports the connection opening now, and closing when the
@@ -290,10 +339,9 @@ func (s *SCP) serve(ctx context.Context, ln *Listener, logger *Logger, events *E
 		go func() {
 			defer s.wg.Done()
 			defer leave()
-			if s.assocSlots != nil {
-				defer func() { <-s.assocSlots }()
-			}
-			s.handleConnection(context.WithValue(ctx, leaveKey{}, leave), transport)
+			defer leaveWaiting()
+			connCtx := context.WithValue(context.WithValue(ctx, leaveKey{}, leave), waitingKey{}, leaveWaiting)
+			s.handleConnection(connCtx, transport)
 		}()
 	}
 }
@@ -316,7 +364,10 @@ func (s *SCP) Addr() string {
 	return ""
 }
 
-// Close stops the SCP server gracefully.
+// Close closes the listener, so no new connection is accepted, and returns.
+// It does not wait for the associations already open, nor end them: they go
+// on until their peers release them or the serving context is canceled.
+// Shutdown stops an SCP with the work in progress let finish.
 func (s *SCP) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -324,37 +375,6 @@ func (s *SCP) Close() error {
 		return s.listener.Close()
 	}
 	return nil
-}
-
-// rejectOverLimit turns away a connection that arrived while the association
-// limit was saturated. The peer is told the reason so it can retry, rather than
-// having the socket closed without explanation.
-func (s *SCP) rejectOverLimit(ctx context.Context, transport *Transport) {
-	defer transport.Close()
-	transport.SetReadTimeout(s.config.Network.ARTIMTimeout)
-	transport.SetWriteTimeout(s.config.Network.WriteTimeout)
-	transport.setCloseWait(s.config.Network.ARTIMTimeout)
-
-	// Only an A-ASSOCIATE-RQ can be answered with an A-ASSOCIATE-RJ; anything
-	// else is answered as Sta2 answers it, as handleConnection does.
-	assoc := NewAssociation(transport)
-	assoc.logger = s.ownLog
-	pdu, err := transport.ReadPDU(ctx)
-	if err != nil {
-		s.abortBeforeAssociation(ctx, assoc, nil, err)
-		return
-	}
-	if _, ok := pdu.(*AssociateRQ); !ok {
-		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
-		return
-	}
-
-	// Rejected-transient, so the caller tries again later, from the DICOM UL
-	// service-provider (presentation related function) with reason 2,
-	// local-limit-exceeded (PS3.8 Table 9-21). A reason means something only
-	// with its source: sent as service-user, reason 2 told the caller its
-	// application context name was not supported (#318).
-	s.rejectAndAwaitClose(ctx, assoc, transport, RJResultRejectedTransient, RJSourceServiceProviderPresentation, 2)
 }
 
 // rejectAndAwaitClose sends an A-ASSOCIATE-RJ and leaves the connection for the caller to
@@ -456,6 +476,7 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	// MaxPDULengthLimit before being refused as the wrong PDU.
 	transport.SetReceiveLimit(s.config.Network.MaxPDUSize)
 	pdu, err := transport.ReadPDU(ctx)
+	doneWaiting(ctx)
 	if err != nil {
 		// A PDU that is there and is not valid is answered, not dropped.
 		if s.abortBeforeAssociation(ctx, assoc, nil, err) {
@@ -494,6 +515,11 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		s.abortBeforeAssociation(ctx, assoc, pdu, nil)
 		return
 	}
+	if r, why := protocolRejection(rq); r != nil {
+		s.refusing(transport, LogLevelWarn, "refusing %q from %s: %s", rq.CallingAE, transport.RemoteAddr(), why)
+		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
+		return
+	}
 
 	// A server that is stopping takes no new association, even on a
 	// connection it accepted before the stop: rejected-transient, so the
@@ -514,10 +540,36 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 		return
 	}
 
+	// The association's slot, taken now that it has been asked for. Over
+	// the limit it is rejected-transient, so the caller tries again later,
+	// from the DICOM UL service-provider (presentation related function)
+	// with reason 2, local-limit-exceeded (PS3.8 Table 9-21). A reason means
+	// something only with its source: sent as service-user, reason 2 told
+	// the caller its application context name was not supported (#318).
+	if s.assocSlots != nil {
+		select {
+		case s.assocSlots <- struct{}{}:
+			defer func() { <-s.assocSlots }()
+		default:
+			s.refusing(transport, LogLevelWarn, "association limit (%d) reached, rejecting %q from %s",
+				s.config.MaxAssociations, rq.CallingAE, transport.RemoteAddr())
+			s.rejectAndAwaitClose(ctx, assoc, transport, RJResultRejectedTransient, RJSourceServiceProviderPresentation,
+				RJReasonLocalLimitExceeded)
+			return
+		}
+	}
+
 	// Who may associate is decided before anything is negotiated, so a caller
 	// that is refused learns nothing of what this SCP supports. The connection
 	// is then the caller's to close.
 	if r := s.decideAdmission(ctx, transport, rq); r != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
+		return
+	}
+	// Who the caller is, once it is admitted and before what it may
+	// negotiate is narrowed, so that narrowing can go by the user.
+	identity, r := s.verifyIdentity(ctx, transport, rq)
+	if r != nil {
 		s.rejectAndAwaitClose(ctx, assoc, transport, r.Result, r.Source, r.Reason)
 		return
 	}
@@ -533,14 +585,29 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 	if defaults {
 		supportedAS = servedByHandler(supportedAS, handler)
 	}
+	// Classes the SCP does not hold are put to AcceptAbstractSyntax, and
+	// those it accepts are for C-STORE alone. Narrowing below applies to
+	// them as to the rest.
+	supportedAS, storageOnly := s.acceptedAsStorage(rq, supportedAS)
 
 	// Which classes this caller may negotiate, when that is decided per
 	// caller. What is not allowed is rejected context by context below.
-	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, supportedAS)
+	supportedAS, rejection := s.narrowedAbstractSyntaxes(ctx, transport, rq, identity, supportedAS)
 	if rejection != nil {
 		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
 		return
 	}
+	// What the access policy grants this caller, which narrows the classes
+	// again and is kept for the second check, request by request.
+	access, rejection := s.grantAccess(transport, rq, identity, supportedAS, storageOnly)
+	if rejection != nil {
+		s.rejectAndAwaitClose(ctx, assoc, transport, rejection.Result, rejection.Source, rejection.Reason)
+		return
+	}
+	// The association's place in the policy's limits is held until the
+	// connection ends.
+	defer access.release()
+	supportedAS = access.supported
 
 	// The most operations this association may run at once, which the
 	// A-ASSOCIATE-AC's window is lowered to.
@@ -552,6 +619,12 @@ func (s *SCP) handleConnection(ctx context.Context, transport *Transport) {
 
 	assoc.mu.Lock()
 	assoc.answerExtended = s.config.AnswerSOPClassExtended
+	assoc.storageOnly = storageOnly
+	assoc.grant = access.grant
+	assoc.getOnly = access.getOnly
+	assoc.acceptSyntax = s.unknownSyntaxes(handler, storageOnly)
+	assoc.userIdentity = identity
+	assoc.userIdentityAnswer = identityResponse(rq, identity)
 	assoc.mu.Unlock()
 
 	// Accept association
@@ -581,6 +654,7 @@ func (s *SCP) handleAssociation(ctx context.Context, assoc *Association, handler
 		AcceptedContexts:           assoc.AcceptedContexts(),
 		PeerImplementationClassUID: rq.UserInformation.ImplementationClassUID,
 		PeerImplementationVersion:  rq.UserInformation.ImplementationVersion,
+		Identity:                   assoc.verifiedIdentity(),
 	}
 	ctx = ContextWithAssociationInfo(ctx, info)
 	// A storage commitment report still unanswered is not answered now.
@@ -870,13 +944,9 @@ func (s *SCP) handleCStore(ctx context.Context, assoc *Association, handler Hand
 		return
 	}
 
-	_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+	dataBytes, err := assoc.receiveDataSet(ctx, "C-STORE-RQ")
 	if err != nil {
 		s.log().Error("failed to receive C-STORE data: %v", err)
-		return
-	}
-	if isCmd {
-		s.log().Warn("expected data, got command during C-STORE")
 		return
 	}
 	ds, err := decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -934,13 +1004,9 @@ func (s *SCP) handleCFind(ctx context.Context, assoc *Association, handler Handl
 	// Read query dataset
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-FIND-RQ")
 		if err != nil {
 			s.log().Error("failed to receive C-FIND query: %v", err)
-			return
-		}
-		if isCmd {
-			s.log().Warn("expected data, got command during C-FIND")
 			return
 		}
 		queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -1006,12 +1072,9 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 	// Read query dataset
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-MOVE-RQ")
 		if err != nil {
 			s.log().Error("failed to receive C-MOVE query: %v", err)
-			return
-		}
-		if isCmd {
 			return
 		}
 		queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID))
@@ -1024,7 +1087,24 @@ func (s *SCP) handleCMove(ctx context.Context, assoc *Association, handler Handl
 
 	moveDest := ""
 	if elem, ok := cmdDS.Get(tagMoveDestination); ok {
-		moveDest = extractStringValue(elem)
+		// Leading and trailing spaces of an AE are not significant (PS3.5
+		// Table 6.2-1): " WS01" is WS01, to the policy and the lookup.
+		moveDest = trimAE(extractStringValue(elem))
+	}
+
+	// A destination the access policy does not let this caller send to is
+	// answered as one the SCP does not know, Move Destination Unknown (PS3.4
+	// Table C.4-2), before anything is matched: the caller cannot tell the
+	// two apart, so the destinations are not revealed, and a caller allowed
+	// to query cannot send a study to an AE of its choosing.
+	if !assoc.mayMoveTo(moveDest) {
+		s.log().Warn("refusing a C-MOVE from %q to %q: the access policy does not let it send there",
+			assoc.CallingAE(), moveDest)
+		assoc.transport.emitAccess(&AccessDecision{Stage: AccessStageMoveDestination, AbstractSyntax: sopClassUID,
+			Command: CommandCMoveRQ, Status: StatusMoveDestUnknown, MoveDestination: moveDest,
+			Reason: "the policy does not let it move to this destination"}, assoc.verifiedIdentity())
+		s.sendMoveFinal(ctx, assoc, ctxID, messageID, sopClassUID, StatusMoveDestUnknown, 0, 0, 0)
+		return
 	}
 
 	req := &CMoveRequest{
@@ -1239,11 +1319,8 @@ func (s *SCP) handleCGet(ctx context.Context, assoc *Association, handler Handle
 
 	var queryDS *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
+		dataBytes, err := assoc.receiveDataSet(ctx, "C-GET-RQ")
 		if err != nil {
-			return
-		}
-		if isCmd {
 			return
 		}
 		if queryDS, err = decodeDataset(assoc.logContext(ctx), dataBytes, assoc.TransferSyntaxFor(ctxID)); err != nil {
@@ -1387,7 +1464,7 @@ func (s *SCP) sendCStoreSubOperation(ctx context.Context, assoc *Association, ct
 	// syntax was found out only after it had gone: the requestor, owed a data
 	// set, read the next sub-operation's C-STORE-RQ in its place and the
 	// whole retrieve ended there (#518). SCU.Store has always encoded first.
-	dataBytes, err := encodeDataset(ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
+	dataBytes, err := encodeDatasetContext(ctx, ds, assoc.TransferSyntaxFor(ctxID), s.config.Network)
 	if err != nil {
 		return fmt.Errorf("encode instance: %w", err)
 	}
@@ -1517,8 +1594,8 @@ func (s *SCP) handleNEventReport(ctx context.Context, assoc *Association, handle
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-EVENT-REPORT-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1628,8 +1705,8 @@ func (s *SCP) handleNSet(ctx context.Context, assoc *Association, handler Handle
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-SET-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1672,8 +1749,8 @@ func (s *SCP) handleNAction(ctx context.Context, assoc *Association, handler Han
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-ACTION-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1833,8 +1910,8 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 
 	var ds *dataset.Dataset
 	if HasDataSet(cmdDS) {
-		_, dataBytes, isCmd, err := assoc.ReceivePData(ctx)
-		if err != nil || isCmd {
+		dataBytes, err := assoc.receiveDataSet(ctx, "N-CREATE-RQ")
+		if err != nil {
 			return
 		}
 		var decodeErr error
@@ -1852,7 +1929,12 @@ func (s *SCP) handleNCreate(ctx context.Context, assoc *Association, handler Han
 		DataSet:             ds,
 	}
 
-	resp, err := handler.HandleNCreate(ctx, req)
+	// An Instance Availability Notification goes to a receiver parsed.
+	resp, typed := instanceAvailability(ctx, handler, req)
+	var err error
+	if !typed {
+		resp, err = handler.HandleNCreate(ctx, req)
+	}
 	status := StatusSuccess
 	var attrs *dataset.Dataset
 	var detail StatusDetail
@@ -1943,23 +2025,35 @@ func withoutUnprovidedServices(supported map[string]bool, handler Handler) map[s
 
 // servedByHandler adds to the default abstract syntaxes the SOP classes a
 // ready-made handler serves beyond them: Modality Performed Procedure Step
-// for an MPPSHandler, or a handler that embeds one. Only the defaults grow;
-// classes named in SCPConfig.AbstractSyntaxes are the caller's choice.
+// for an MPPSHandler, or a handler that embeds one, and Instance
+// Availability Notification for an InstanceAvailabilityReceiver. Only the
+// defaults grow; classes named in SCPConfig.AbstractSyntaxes are the
+// caller's choice.
 func servedByHandler(supported map[string]bool, handler Handler) map[string]bool {
-	if _, ok := handler.(interface{ servesMPPS() }); !ok || supported[ModalityPerformedProcedureStepUID] {
+	var served []string
+	if _, ok := handler.(interface{ servesMPPS() }); ok && !supported[ModalityPerformedProcedureStepUID] {
+		served = append(served, ModalityPerformedProcedureStepUID)
+	}
+	if _, ok := handler.(InstanceAvailabilityReceiver); ok && !supported[InstanceAvailabilityNotificationUID] {
+		served = append(served, InstanceAvailabilityNotificationUID)
+	}
+	if len(served) == 0 {
 		return supported
 	}
-	grown := make(map[string]bool, len(supported)+1)
+	grown := make(map[string]bool, len(supported)+len(served))
 	for syntax, ok := range supported {
 		grown[syntax] = ok
 	}
-	grown[ModalityPerformedProcedureStepUID] = true
+	for _, syntax := range served {
+		grown[syntax] = true
+	}
 	return grown
 }
 
 // defaultSupportedAbstractSyntaxes is what an SCP accepts when its
 // configuration names nothing: verification, every storage class, query and
-// retrieve, and storage commitment.
+// retrieve, and storage commitment. The storage classes are the current
+// ones and the retired ones (RetiredStorageSOPClassUIDs).
 //
 // Storage was CT, MR, US, CR, DX and Secondary Capture alone, so a default
 // archive refused PET, NM, mammography, XA, RT, structured reports, PDFs and
@@ -1986,6 +2080,12 @@ func defaultSupportedAbstractSyntaxes() map[string]bool {
 		StorageCommitmentPushModelUID: true,
 	}
 	for _, class := range AllStorageSOPClassUIDs() {
+		supported[class] = true
+	}
+	// Old modalities still send the retired classes (Ultrasound Image
+	// Storage (Retired) and its kin). Accepting one changes nothing a
+	// handler is asked to do: it is a C-STORE like any other.
+	for _, class := range retiredStorage() {
 		supported[class] = true
 	}
 	return supported

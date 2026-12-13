@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
+
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Utility Functions for Encapsulated Data
@@ -16,23 +19,9 @@ func ItemizeFragment(fragment []byte, endianness string) ([]byte, error) {
 	if len(fragment) == 0 {
 		return nil, fmt.Errorf("cannot itemize empty fragment")
 	}
-
-	buf := new(bytes.Buffer)
-
-	itemTag := []byte{0xFE, 0xFF, 0x00, 0xE0}
-	buf.Write(itemTag)
-
-	lengthBytes := make([]byte, 4)
-	if endianness == "<" {
-		binary.LittleEndian.PutUint32(lengthBytes, uint32(len(fragment)))
-	} else {
-		binary.BigEndian.PutUint32(lengthBytes, uint32(len(fragment)))
-	}
-	buf.Write(lengthBytes)
-
-	buf.Write(fragment)
-
-	return buf.Bytes(), nil
+	out := make([]byte, 0, 8+len(fragment))
+	out = appendItem(out, len(fragment), endianness)
+	return append(out, fragment...), nil
 }
 
 // FragmentFrame splits a frame into multiple fragments.
@@ -68,15 +57,35 @@ func FragmentFrame(frame []byte, numFragments int) ([][]byte, error) {
 	}
 
 	lastOffset := fragmentLength * (numFragments - 1)
-	lastFragment := frame[lastOffset:]
-
-	if len(lastFragment)%2 != 0 {
-		lastFragment = append(lastFragment, 0x00)
-	}
-
-	fragments = append(fragments, lastFragment)
+	fragments = append(fragments, padEven(frame[lastOffset:]))
 
 	return fragments, nil
+}
+
+// padEven returns b, or a copy of it with a trailing 0x00 when its length is
+// odd. It never appends to b itself, which would write into the caller's
+// array when b has spare capacity.
+func padEven(b []byte) []byte {
+	if len(b)%2 == 0 {
+		return b
+	}
+	out := make([]byte, len(b)+1)
+	copy(out, b)
+	return out
+}
+
+// itemTagBytes is the Item tag (FFFE,E000) as encapsulated Pixel Data
+// writes it.
+var itemTagBytes = tag.ItemTag.ToBytes(true)
+
+// appendItem appends an item header, the Item tag (FFFE,E000) and a 32-bit
+// length (PS3.5 7.5, A.4), the length in the byte order endianness names.
+func appendItem(dst []byte, length int, endianness string) []byte {
+	dst = append(dst, itemTagBytes...)
+	if endianness == "<" {
+		return binary.LittleEndian.AppendUint32(dst, uint32(length))
+	}
+	return binary.BigEndian.AppendUint32(dst, uint32(length))
 }
 
 // ItemizeFrame splits a frame into fragments and wraps each with item tags.
@@ -102,70 +111,234 @@ func ItemizeFrame(frame []byte, numFragments int, endianness string) ([][]byte, 
 
 // EncapsulateFrames encapsulates multiple frames into DICOM pixel data format.
 // Creates a Basic Offset Table (optionally with offsets), itemizes each frame, and combines everything.
+// It is a FrameEncapsulator given every frame at once.
 // Reference: DICOM PS3.5 Section 7.5 and Annex A.4
 func EncapsulateFrames(frames [][]byte, fragmentsPerFrame int, includeOffsets bool) ([]byte, error) {
 	if len(frames) == 0 {
 		return nil, fmt.Errorf("no frames to encapsulate")
 	}
-
 	if fragmentsPerFrame < 1 {
 		fragmentsPerFrame = 1
 	}
-
-	buf := new(bytes.Buffer)
-	endianness := DefaultEndianness
-
-	buf.Write([]byte{0xFE, 0xFF, 0x00, 0xE0})
-
-	var offsets []uint32
-	if includeOffsets {
-		currentOffset := uint64(0)
-		for i, frame := range frames {
-			if currentOffset > 0xFFFFFFFF {
-				return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
-			}
-			offsets = append(offsets, uint32(currentOffset))
-
-			itemizedFrames, err := ItemizeFrame(frame, fragmentsPerFrame, endianness)
-			if err != nil {
-				return nil, fmt.Errorf("failed to itemize frame %d: %w", i, err)
-			}
-
-			for _, item := range itemizedFrames {
-				currentOffset += uint64(len(item))
-			}
+	// Sized once, so the value is written into one allocation.
+	var size uint64
+	for _, frame := range frames {
+		size += 8*uint64(fragmentsPerFrame) + uint64(len(frame)) + uint64(len(frame)%2)
+	}
+	e := NewFrameEncapsulator(len(frames), fragmentsPerFrame, size)
+	for _, frame := range frames {
+		if err := e.Add(frame); err != nil {
+			return nil, err
 		}
+	}
+	return e.Bytes(includeOffsets)
+}
 
-		if currentOffset > 0xFFFFFFFF {
-			return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
+// FrameEncapsulator writes encapsulated Pixel Data (PS3.5 A.4) a frame at
+// a time, as the frames are coded: each frame's items are appended to the
+// value as it is added, so a coder holds one coded frame at a time rather
+// than all of them and then a copy. The Basic Offset Table is filled in by
+// Bytes.
+//
+// Made by NewFrameEncapsulatorTo, it holds nothing: each frame's items go
+// to a writer as the frame is added, after an empty Basic Offset Table,
+// since the offsets are not known until the frames are coded. With one
+// fragment a frame, a reader finds the frames without it (PS3.5 A.4).
+type FrameEncapsulator struct {
+	out      []byte
+	offsets  []uint64
+	frames   int
+	perFrame int
+
+	// w, for one made by NewFrameEncapsulatorTo, is where the items go,
+	// and written how many bytes of items have gone there.
+	w       io.Writer
+	written uint64
+}
+
+// NewFrameEncapsulator starts the encapsulated value of frames frames, each
+// cut into fragmentsPerFrame fragments (at least 1), with room for capacity
+// bytes of items beside the table (0 when the coded size is not known).
+func NewFrameEncapsulator(frames, fragmentsPerFrame int, capacity uint64) *FrameEncapsulator {
+	if fragmentsPerFrame < 1 {
+		fragmentsPerFrame = 1
+	}
+	frames = max(frames, 0)
+	head := 8 + 4*frames
+	// A capacity past what memory can hold is not reserved: the value grows
+	// as it is written instead.
+	if capacity > math.MaxInt32 {
+		capacity = 0
+	}
+	return &FrameEncapsulator{
+		out:      make([]byte, head, uint64(head)+capacity),
+		offsets:  make([]uint64, 0, frames),
+		frames:   frames,
+		perFrame: fragmentsPerFrame,
+	}
+}
+
+// NewFrameEncapsulatorTo starts encapsulated Pixel Data of frames frames,
+// each cut into fragmentsPerFrame fragments (at least 1), written to w: an
+// empty Basic Offset Table, then each frame's items as Add is given the
+// frame. What is written is what Bytes(false) returns of the same frames
+// added to NewFrameEncapsulator's, the closing delimiter left to the writer
+// of the element as there. Close says whether every frame was added.
+func NewFrameEncapsulatorTo(w io.Writer, frames, fragmentsPerFrame int) *FrameEncapsulator {
+	if fragmentsPerFrame < 1 {
+		fragmentsPerFrame = 1
+	}
+	frames = max(frames, 0)
+	return &FrameEncapsulator{offsets: make([]uint64, 0, frames), frames: frames, perFrame: fragmentsPerFrame, w: w}
+}
+
+// Close finishes encapsulated Pixel Data written by an encapsulator from
+// NewFrameEncapsulatorTo: an error unless every frame was added. For one
+// from NewFrameEncapsulator it is that check alone.
+func (e *FrameEncapsulator) Close() error {
+	if len(e.offsets) != e.frames {
+		return fmt.Errorf("%d frames added to an encapsulation of %d", len(e.offsets), e.frames)
+	}
+	if e.w != nil && e.frames == 0 && e.written == 0 {
+		// No frame wrote the table: an image of no frames is the table.
+		if _, err := e.w.Write(appendItem(nil, 0, DefaultEndianness)); err != nil {
+			return err
 		}
+	}
+	return nil
+}
 
-		botLength := uint32(len(offsets) * 4)
-		lengthBytes := make([]byte, 4)
-		binary.LittleEndian.PutUint32(lengthBytes, botLength)
-		buf.Write(lengthBytes)
-
-		for _, offset := range offsets {
-			offsetBytes := make([]byte, 4)
-			binary.LittleEndian.PutUint32(offsetBytes, offset)
-			buf.Write(offsetBytes)
+// Add appends the next frame's items, or writes them.
+func (e *FrameEncapsulator) Add(frame []byte) error {
+	i := len(e.offsets)
+	if i >= e.frames {
+		return fmt.Errorf("frame %d added to an encapsulation of %d", i, e.frames)
+	}
+	if len(frame) == 0 {
+		return fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+	}
+	if e.w != nil {
+		return e.write(i, frame)
+	}
+	start := uint64(len(e.out) - (8 + 4*e.frames))
+	if i == 0 && cap(e.out) == len(e.out) && e.frames > 1 {
+		// No room was given: the first frame's size, an eighth more, for
+		// every frame. Frames of one image code to much the same size, so
+		// the value is seldom regrown, each time a copy of all of it.
+		guess := (uint64(len(frame)) + 8*uint64(e.perFrame) + 1) * uint64(e.frames) * 9 / 8
+		if guess <= math.MaxInt32 {
+			grown := make([]byte, len(e.out), uint64(len(e.out))+guess)
+			copy(grown, e.out)
+			e.out = grown
+		}
+	}
+	if e.perFrame == 1 {
+		// One fragment: the frame itself, a pad byte when its length is odd.
+		e.out = appendItem(e.out, len(frame)+len(frame)%2, DefaultEndianness)
+		e.out = append(e.out, frame...)
+		if len(frame)%2 != 0 {
+			e.out = append(e.out, 0)
 		}
 	} else {
-		buf.Write([]byte{0x00, 0x00, 0x00, 0x00})
-	}
-
-	for i, frame := range frames {
-		itemizedFrames, err := ItemizeFrame(frame, fragmentsPerFrame, endianness)
+		fragments, err := FragmentFrame(frame, e.perFrame)
 		if err != nil {
-			return nil, fmt.Errorf("failed to itemize frame %d: %w", i, err)
+			return fmt.Errorf("failed to itemize frame %d: %w", i, err)
 		}
-
-		for _, item := range itemizedFrames {
-			buf.Write(item)
+		for _, fragment := range fragments {
+			if len(fragment) == 0 {
+				return fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+			}
+		}
+		for _, fragment := range fragments {
+			e.out = appendItem(e.out, len(fragment), DefaultEndianness)
+			e.out = append(e.out, fragment...)
 		}
 	}
+	e.offsets = append(e.offsets, start)
+	return nil
+}
 
-	return buf.Bytes(), nil
+// write writes frame i's items, after the empty table for the first: each
+// item's header, then its fragment as given, not copied.
+func (e *FrameEncapsulator) write(i int, frame []byte) error {
+	fragments := [][]byte{frame}
+	if e.perFrame > 1 {
+		var err error
+		if fragments, err = FragmentFrame(frame, e.perFrame); err != nil {
+			return fmt.Errorf("failed to itemize frame %d: %w", i, err)
+		}
+		for _, fragment := range fragments {
+			if len(fragment) == 0 {
+				return fmt.Errorf("failed to itemize frame %d: failed to itemize fragment: cannot itemize empty fragment", i)
+			}
+		}
+	}
+	start := e.written
+	if i == 0 {
+		if _, err := e.w.Write(appendItem(e.out[:0], 0, DefaultEndianness)); err != nil {
+			return err
+		}
+	}
+	for _, fragment := range fragments {
+		// One fragment a frame is padded to even, and the fragments
+		// FragmentFrame cuts are written as they are, both as Add does.
+		pad := e.perFrame == 1 && len(fragment)%2 != 0
+		length := len(fragment)
+		if pad {
+			length++
+		}
+		e.out = appendItem(e.out[:0], length, DefaultEndianness)
+		if _, err := e.w.Write(e.out); err != nil {
+			return err
+		}
+		if _, err := e.w.Write(fragment); err != nil {
+			return err
+		}
+		if pad {
+			if _, err := e.w.Write([]byte{0}); err != nil {
+				return err
+			}
+		}
+		e.written += 8 + uint64(length)
+	}
+	e.offsets = append(e.offsets, start)
+	return nil
+}
+
+// Size is the length of the items added so far, the table aside: where the
+// next frame would start.
+func (e *FrameEncapsulator) Size() uint64 {
+	if e.w != nil {
+		return e.written
+	}
+	return uint64(len(e.out) - (8 + 4*e.frames))
+}
+
+// Bytes returns the value once every frame has been added: the Basic Offset
+// Table, with each frame's offset when includeOffsets is set (an error past
+// what its 32-bit entries count) and empty otherwise, then the items. The
+// value is the encapsulator's own, not a copy; it is not to be added to.
+func (e *FrameEncapsulator) Bytes(includeOffsets bool) ([]byte, error) {
+	if e.w != nil {
+		return nil, fmt.Errorf("the encapsulation was written to its writer as it was made")
+	}
+	if len(e.offsets) != e.frames {
+		return nil, fmt.Errorf("%d frames added to an encapsulation of %d", len(e.offsets), e.frames)
+	}
+	if !includeOffsets {
+		// The room kept for the table is left out of the value.
+		out := e.out[4*e.frames:]
+		appendItem(out[:0], 0, DefaultEndianness)
+		return out, nil
+	}
+	if e.Size() > math.MaxUint32 {
+		return nil, fmt.Errorf("total data size exceeds 32-bit limit, use Extended Offset Table")
+	}
+	table := appendItem(e.out[:0], 4*e.frames, DefaultEndianness)
+	for _, offset := range e.offsets {
+		table = binary.LittleEndian.AppendUint32(table, uint32(offset))
+	}
+	return e.out, nil
 }
 
 // EncapsulateExtended creates encapsulated data with Extended Offset Table support.
@@ -177,50 +350,29 @@ func EncapsulateExtended(frames [][]byte) ([]byte, []byte, []byte, error) {
 		return nil, nil, nil, fmt.Errorf("no frames to encapsulate")
 	}
 
-	buf := new(bytes.Buffer)
-	endianness := DefaultEndianness
-
-	buf.Write([]byte{0xFE, 0xFF, 0x00, 0xE0})
-	buf.Write([]byte{0x00, 0x00, 0x00, 0x00})
-
-	var extendedOffsets []uint64
-	var extendedLengths []uint64
-
-	currentOffset := uint64(0)
-
+	var size uint64
+	for _, frame := range frames {
+		size += 8 + uint64(len(frame)) + uint64(len(frame)%2)
+	}
+	e := NewFrameEncapsulator(len(frames), 1, size)
+	for _, frame := range frames {
+		if err := e.Add(frame); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	value, err := e.Bytes(false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// Each frame's offset, from the first fragment's item tag as the Basic
+	// Offset Table counts, and its length, padded to even.
+	offsets := make([]byte, 0, 8*len(frames))
+	lengths := make([]byte, 0, 8*len(frames))
 	for i, frame := range frames {
-		frameData := frame
-		if len(frameData)%2 != 0 {
-			frameData = append(frameData, 0x00)
-		}
-
-		extendedOffsets = append(extendedOffsets, currentOffset)
-		extendedLengths = append(extendedLengths, uint64(len(frameData)))
-
-		itemized, err := ItemizeFragment(frameData, endianness)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to itemize frame %d: %w", i, err)
-		}
-
-		buf.Write(itemized)
-		currentOffset += uint64(len(itemized))
+		offsets = binary.LittleEndian.AppendUint64(offsets, e.offsets[i])
+		lengths = binary.LittleEndian.AppendUint64(lengths, uint64(len(frame)+len(frame)%2))
 	}
-
-	offsetsBuf := new(bytes.Buffer)
-	for _, offset := range extendedOffsets {
-		offsetBytes := make([]byte, 8)
-		binary.LittleEndian.PutUint64(offsetBytes, offset)
-		offsetsBuf.Write(offsetBytes)
-	}
-
-	lengthsBuf := new(bytes.Buffer)
-	for _, length := range extendedLengths {
-		lengthBytes := make([]byte, 8)
-		binary.LittleEndian.PutUint64(lengthBytes, length)
-		lengthsBuf.Write(lengthBytes)
-	}
-
-	return buf.Bytes(), offsetsBuf.Bytes(), lengthsBuf.Bytes(), nil
+	return value, offsets, lengths, nil
 }
 
 // CalculateCompressionRatio calculates the compression ratio.

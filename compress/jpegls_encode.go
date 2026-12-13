@@ -1,7 +1,10 @@
 package compress
 
 import (
+	"context"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // JPEG-LS encoding, ITU-T T.87.
@@ -36,6 +39,9 @@ import (
 // The fields are the decoder's, with the same meanings, because every one of them
 // is part of the contract between them.
 type jpeglsEncoder struct {
+	// check is the context of the encode, looked at before each line.
+	check *ctxcheck.Check
+
 	params *jpeglsParams
 	writer *jpeglsBitWriter
 
@@ -62,7 +68,14 @@ type jpeglsEncoder struct {
 // EOI, with an LSE segment after SOF55 where older CharLS versions, dcmtk's
 // among them, would otherwise use other thresholds (thresholdsNeedWriting). It is what goes in an encapsulated pixel data fragment.
 func EncodeJPEGLS(samples []byte, width, height, components, bitsStored int) ([]byte, error) {
-	return EncodeJPEGLSNearLossless(samples, width, height, components, bitsStored, 0)
+	return EncodeJPEGLSContext(context.Background(), samples, width, height, components, bitsStored)
+}
+
+// EncodeJPEGLSContext is EncodeJPEGLS under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// line of every scan.
+func EncodeJPEGLSContext(ctx context.Context, samples []byte, width, height, components, bitsStored int) ([]byte, error) {
+	return EncodeJPEGLSNearLosslessContext(ctx, samples, width, height, components, bitsStored, 0)
 }
 
 // EncodeJPEGLSNearLossless encodes samples as a JPEG-LS frame in which every
@@ -73,6 +86,13 @@ func EncodeJPEGLS(samples []byte, width, height, components, bitsStored int) ([]
 // near runs from 0 to the smaller of 255 and half the largest sample value
 // bitsStored can hold (T.87 C.2.4.1).
 func EncodeJPEGLSNearLossless(samples []byte, width, height, components, bitsStored, near int) ([]byte, error) {
+	return EncodeJPEGLSNearLosslessContext(context.Background(), samples, width, height, components, bitsStored, near)
+}
+
+// EncodeJPEGLSNearLosslessContext is EncodeJPEGLSNearLossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// line of every scan.
+func EncodeJPEGLSNearLosslessContext(ctx context.Context, samples []byte, width, height, components, bitsStored, near int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
 		return nil, fmt.Errorf("jpegls: %dx%d is not an image", width, height)
 	}
@@ -121,6 +141,7 @@ func EncodeJPEGLSNearLossless(samples []byte, width, height, components, bitsSto
 		plane := extractPlane(samples, width, height, components, c, bytesPerSample)
 
 		encoder := newJPEGLSEncoder(params, width)
+		encoder.check = ctxcheck.New(ctx)
 		encoded, err := encoder.encodePlane(plane, width, height)
 		if err != nil {
 			return nil, err
@@ -190,6 +211,9 @@ func (e *jpeglsEncoder) encodePlane(plane []int32, width, height int) ([]byte, e
 	maxVal := int32(e.params.maxVal)
 
 	for y := 0; y < height; y++ {
+		if err := e.check.Now(); err != nil {
+			return nil, err
+		}
 		row := plane[y*width : (y+1)*width]
 		for x := range row {
 			if row[x] < 0 || row[x] > maxVal {

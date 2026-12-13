@@ -23,10 +23,12 @@ so a query is answered the same way by both.
 | [`Identifier.MatchDataset`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Identifier.MatchDataset) | Match against a data set. |
 | [`Identifier.Match`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Identifier.Match), [`Attributes`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Attributes) | Match against anything that can give values by tag, such as an index row. |
 | [`Response`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Response) | The answer for a match: the query's keys, filled from the candidate. |
-| [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Options) | Keys to skip, keys matched literally, combined date and time, the answer's character set. |
+| [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Options) | Keys to skip, keys matched literally, the answer's character set, and the matching Extended Negotiation agrees: combined date and time, timezone adjustment, fuzzy names, multiple values. |
+| [`PhoneticEncoder`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#PhoneticEncoder), [`Soundex`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Soundex), [`ColognePhonetic`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#ColognePhonetic) | Phonetic codes of name components, for fuzzy name matching. |
 | [`MatchValue`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#MatchValue) | Match one value against one key value of a VR. |
 | [`QueryLevel`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#QueryLevel), [`Level`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Level) | Read Query/Retrieve Level. |
 | [`CheckHierarchy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#CheckHierarchy), [`Model`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Model), [`Operation`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Operation) | Check that an identifier fits the model's hierarchy for a C-FIND, C-MOVE or C-GET. |
+| [`Plan`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Plan), [`QueryModel`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#QueryModel), [`ModelOf`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#ModelOf) | Read an identifier under the model of its SOP class, relationally when that was agreed: keys of any level, no unique key above, SOP Instance UID alone for a retrieval. |
 | [`Key`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#Key), [`KeyKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#KeyKind) | The keys of a compiled query and how each is matched. |
 | [`WorklistDateTime`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#WorklistDateTime) | The date and time pair Modality Worklist matches as one range. |
 | [`StatusIdentifierDoesNotMatchSOPClass`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#StatusIdentifierDoesNotMatchSOPClass), [`StatusUnableToProcess`](https://pkg.go.dev/github.com/amrshadid/go-dicom/matching#StatusUnableToProcess) | Statuses to answer with when a query is refused. |
@@ -102,6 +104,13 @@ UID.
 - Universal, single value, UID list, wildcard, range, sequence, empty value
   (`""`) and multiple value matching are all applied. A person name matches
   whatever its case; other VRs match as written.
+- What Extended Negotiation of C-FIND changes (PS3.4 C.5.1.1.1) is off
+  unless set in `Options`: `CombinedDateTime`, `TimezoneAdjustment`
+  (dates and times compared in UTC), `FuzzyNames` (case, accents, name order,
+  component groups and prefixes; with `Phonetic`, Soundex or the Kölner
+  Phonetik too) and `MultipleValueMatching` (every value of the key, not any
+  one). The fuzzy rules are listed in the package documentation for a
+  conformance statement to cite.
 - The query and the candidate are each read in their own Specific Character
   Set. The answer is UTF-8 unless `Options.AnswerCharacterSet` names another.
 - A candidate without the attribute matches only universal, `*` and empty

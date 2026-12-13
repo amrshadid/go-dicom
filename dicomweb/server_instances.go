@@ -12,6 +12,7 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/video"
 )
 
 // Which transfer syntax an instance is retrieved in, and whether it has to be
@@ -43,12 +44,20 @@ type InstanceForm struct {
 
 // ChooseInstances picks the form a request for instances is answered in, from
 // its Accept header or accept parameter, as this server reads them (PS3.18
-// 8.7.3.5), for an instance held in storedSyntax:
+// 8.7.3.5), for an instance held in storedSyntax: the form of the first
+// entry, by q and then specificity (RFC 9110 12.5.1), that the instance can
+// be given in, where
 //
 //   - transfer-syntax=*, or a request that accepts anything or says nothing,
 //     is given the instance as stored;
 //   - multipart/related; type="application/dicom" with no transfer-syntax asks
-//     for Explicit VR Little Endian, the standard's default;
+//     for Explicit VR Little Endian, the standard's default, except for a
+//     video (MPEG-2, MPEG-4 AVC/H.264, HEVC/H.265), which is given as
+//     stored: PS3.18 8.7.3.1 lets a server return lossy pixel data in its
+//     own syntax when no syntax asked for applies, and decoding a whole
+//     video to native samples (11 GB for a minute of 1080p) is not an
+//     answer; a request that names Explicit VR Little Endian is still
+//     refused for a video;
 //   - a syntax named that is storedSyntax is given the instance as stored;
 //   - a native syntax named, or a compressed lossless one this library codes,
 //     is given the instance transcoded into it;
@@ -64,17 +73,24 @@ type InstanceForm struct {
 //
 // The refusal, when no form will do, is a *RequestError of status 406.
 func ChooseInstances(r *http.Request, storedSyntax string, lossy bool) (InstanceForm, error) {
-	want, refused := wantedOf(r)
+	wants, refused := wantsOf(r)
 	if refused != nil {
 		return InstanceForm{}, refused
 	}
-	return chooseInstance(want, storedSyntax, lossy)
+	var err error
+	for _, want := range wants {
+		var form InstanceForm
+		if form, err = chooseInstance(want, storedSyntax, lossy); err == nil {
+			return form, nil
+		}
+	}
+	return InstanceForm{}, err
 }
 
 // chooseInstance is ChooseInstances over what a request accepts, read.
 func chooseInstance(want wanted, stored string, lossy bool) (InstanceForm, error) {
 	target := want.transferSyntax
-	if target == anyTransferSyntax || target == stored {
+	if target == anyTransferSyntax || target == stored || (want.defaulted && video.IsSyntax(stored)) {
 		return InstanceForm{Syntax: stored, Bare: want.bare}, nil
 	}
 	notAcceptable := func(format string, args ...any) error {
@@ -157,5 +173,7 @@ func transcodeInstance(file io.Reader, syntax string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	return encodeFileIn(out, syntax)
+	// The stored file's meta goes with it: what it said about where the
+	// instance came from is not the transcoding's to drop.
+	return encodeFileIn(parsed, out, syntax)
 }

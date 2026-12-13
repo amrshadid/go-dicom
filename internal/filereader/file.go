@@ -16,6 +16,11 @@ type File struct {
 	// which is parsed as implicit VR little endian.
 	HasPreamble bool
 
+	// Preamble is the 128 bytes before DICM, as the file holds them: zeros,
+	// or what an Application Profile or implementation put there (PS3.10
+	// 7.1), a TIFF header for one. Nil for a file with no preamble.
+	Preamble []byte
+
 	// MetaElements holds the group-0002 file meta elements as they appeared in
 	// the file, including any without a corresponding FileMetaInfo field.
 	// FileMetaInfo carries the recognized ones in typed form.
@@ -46,6 +51,16 @@ type File struct {
 	// so it is not the sequence the file meant. Each is also among
 	// Warnings, in words; this is for a program to act on.
 	Truncated bool
+
+	// EndsInsideAnElement reports that the data set ended inside an
+	// element: one dropped, or encapsulated Pixel Data without its
+	// delimiter, whose whole fragments are kept. A sequence left open at
+	// the end, whose items are whole, is Truncated and not this. It is set
+	// where the warning saying so is made, so no reader of it depends on
+	// the warning's words. Package filereader keeps it unexported and
+	// answers EndsInsideAnElementOf, for dscodec, which refuses such a data
+	// set in a message.
+	EndsInsideAnElement bool
 
 	// Overrun reports that an element ran past the end of the item holding
 	// it, or an item past the end of its sequence, once read or as
@@ -105,3 +120,8 @@ func ParseSpecificCharacterSet(value string) []string {
 
 	return result
 }
+
+// EndsInsideAnElementOf reports File.EndsInsideAnElement of a
+// filereader.DICOMFile, which holds it unexported so the public API does
+// not grow. Package filereader sets it.
+var EndsInsideAnElementOf func(df any) bool

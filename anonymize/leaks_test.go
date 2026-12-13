@@ -1,6 +1,7 @@
 package anonymize_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -34,6 +35,55 @@ func holds(ds *dataset.Dataset, s string) bool {
 		}
 	}
 	return false
+}
+
+// wordsHeldAt lists the elements of the data set, at any depth, whose value
+// holds the words of s as whole words, in any case and with any separators
+// between them, an apostrophe inside a word ignored: "RP-12345" is held by
+// "order RP 12345", not by "RP-123456".
+func wordsHeldAt(ds *dataset.Dataset, s string) []tag.Tag {
+	unquote := strings.NewReplacer("'", "", "\u2019", "")
+	var parts []string
+	for _, w := range wordPattern.FindAllString(unquote.Replace(s), -1) {
+		parts = append(parts, regexp.QuoteMeta(w))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	re := regexp.MustCompile(`(?i)(^|[^\pL\pN\pM])` + strings.Join(parts, `[^\pL\pN\pM]+`) + `($|[^\pL\pN\pM])`)
+	var at []tag.Tag
+	heldAt(ds, func(t tag.Tag, v string) {
+		if re.MatchString(unquote.Replace(v)) {
+			at = append(at, t)
+		}
+	})
+	return at
+}
+
+var wordPattern = regexp.MustCompile(`[\pL\pN\pM]+`)
+
+// heldAt calls f with each element of the data set, at any depth, that has
+// a value it can read as text, and that text.
+func heldAt(ds *dataset.Dataset, f func(tag.Tag, string)) {
+	for _, t := range ds.Tags() {
+		elem, ok := ds.Get(t)
+		if !ok {
+			continue
+		}
+		if v, ok := elem.GetValue().(*sequence.Sequence); ok {
+			for i := 0; i < v.Length(); i++ {
+				if item, err := v.Get(i); err == nil {
+					if inner, ok := item.(*dataset.Dataset); ok {
+						heldAt(inner, f)
+					}
+				}
+			}
+			continue
+		}
+		if text, ok := elem.Text(); ok {
+			f(t, text)
+		}
+	}
 }
 
 func withSequence(t *testing.T, ds *dataset.Dataset, at tag.Tag, items ...*dataset.Dataset) {

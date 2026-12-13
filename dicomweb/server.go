@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
+	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/video"
+	"github.com/amrshadid/go-dicom/service"
 )
 
 // Backend is the archive a Server serves.
@@ -76,6 +78,32 @@ type Backend interface {
 //	POST /studies
 //	POST /studies/{study}
 //
+// and, over a NonPatientBackend, the Non-Patient Instance service (PS3.18
+// 12): search, retrieve and store of hanging protocols, color palettes,
+// implant templates, defined procedure protocols, protocol approvals and
+// inventories:
+//
+//	GET /{npi-name}
+//	GET /{npi-name}/{uid}
+//	POST /{npi-name}
+//	POST /{npi-name}/{uid}
+//
+// and the URI service, WADO-URI (PS3.18 9), on its base URI; WADOURI
+// serves it at a path of its own:
+//
+//	GET /?requestType=WADO&studyUID={study}&seriesUID={series}&objectUID={instance}
+//
+// and, with WithWorklist, the Worklist Service, UPS-RS (PS3.18 11), at
+// /workitems and /subscribers: see Worklist; with WithCommitments, the
+// Storage Commitment Service (13) at /commitment-requests: see Commitments;
+// with WithScheduledProcedureSteps and WithPerformedProcedureStepService, the
+// Modality Scheduled (14) and Performed (15) Procedure Step Services at
+// /modality-scheduled-procedure-steps and
+// /modality-performed-procedure-steps.
+//
+// backend may be nil for a server of those services alone: every other
+// resource is then 404.
+//
 // The paths are relative to wherever the handler is mounted, so a service at
 // /dicom-web is http.StripPrefix("/dicom-web", server).
 //
@@ -85,9 +113,42 @@ type Backend interface {
 type Server struct {
 	backend  Backend
 	maxStore int64
+	// maxHeader bounds what is held of a part streamed to a StreamBackend
+	// before it is known which instance it is.
+	maxHeader int64
 	// encoding is how much a frame encoded on request into a lossy syntax
 	// may lose.
 	encoding FrameEncoding
+	// worklist answers the Worklist Service, when WithWorklist gave one.
+	worklist *Worklist
+	// commitments answers the Storage Commitment Service, when
+	// WithCommitments gave one.
+	commitments *Commitments
+	// msps answers the Modality Scheduled Procedure Step Service, with at
+	// most mspsMax results a search, when WithScheduledProcedureSteps gave
+	// it; mpps the Performed one, when WithPerformedProcedureStepService did.
+	msps    service.WorklistStreamer
+	mspsMax int
+	mpps    *service.MPPSService
+	// noRenderedOverlays leaves overlay planes out of rendered pictures
+	// (WithRenderedOverlays).
+	noRenderedOverlays bool
+	// refusedAnnotation is the annotation rendered pictures never draw
+	// (WithRenderedAnnotation).
+	refusedAnnotation dataset.Annotation
+	// logger is what WithLogger gave, or nil for the logger each request's
+	// context carries.
+	logger *slog.Logger
+	// maxPart bounds a part of a store request held whole; maxSearch the
+	// results of one search.
+	maxPart   int64
+	maxSearch int
+	// renderFrames and renderBytes bound a rendered study, series or
+	// presentation state (WithRenderLimit); renderText makes the text part
+	// of an instance that is no image (WithRenderText).
+	renderFrames int
+	renderBytes  int64
+	renderText   RenderText
 }
 
 // ServerOption configures a Server.
@@ -103,9 +164,98 @@ func WithMaxStoreBytes(n int64) ServerOption {
 	}
 }
 
+// WithRenderedOverlays says whether rendered pictures and thumbnails, and
+// WADO-URI pictures, draw the instance's overlay planes (PS3.3 C.9) in white
+// over the image. They do by default; WithRenderedOverlays(false) leaves
+// them out (Render.SetOverlays).
+func WithRenderedOverlays(on bool) ServerOption {
+	return func(server *Server) { server.noRenderedOverlays = !on }
+}
+
+// WithRenderedAnnotation says which text the annotation parameter of
+// rendered pictures and thumbnails, and of WADO-URI pictures, may burn in
+// (PS3.18 8.3.5.1.1): dataset.AnnotatePatient, dataset.AnnotateTechnique,
+// both, or 0 for none. By default technique text alone is drawn. A keyword
+// asked for and not allowed is left out and named in a Warning header, as a
+// parameter the server does not apply, and the picture is made without it.
+//
+// The patient keyword draws Patient's Name, ID, Birth Date and Sex into the
+// pixels, where no header filter can take them out again, so a server draws
+// it only when told to:
+// WithRenderedAnnotation(dataset.AnnotatePatient|dataset.AnnotateTechnique).
+// WithRenderedOverlays(false) leaves out overlay planes, which may hold
+// text too. Render.SetAnnotation decides it for one request.
+func WithRenderedAnnotation(allowed dataset.Annotation) ServerOption {
+	return func(server *Server) {
+		server.refusedAnnotation = (dataset.AnnotatePatient | dataset.AnnotateTechnique) &^ allowed
+	}
+}
+
+// WithLogger gives the server a logger of its own. What a client is not
+// told goes there: the cause of every 500, each with the request's method,
+// path and status, at error level; why the archive did not keep an
+// instance a store request sent (answered 0110H, PS3.18 Table 10.5.3-1),
+// with its SOP Instance UID, at error level; and a refusal the archive's
+// own data caused, such as pixels held in a syntax the server does not
+// decode, at warning level. A refusal of the request itself, which is the
+// client's to change, is logged at debug level. The query string is never
+// logged, since a search can hold a patient's name.
+//
+// The logger also travels with each request, in its context
+// (config.WithLogger), so the Backend and the data set code it calls log
+// to it through config.LoggerFromContext, as a network server's handlers
+// do with SCPConfig.Logger. Without WithLogger, or with nil, the server
+// logs to the logger the request's context carries, which is
+// config.Logger when it carries none.
+func WithLogger(logger *slog.Logger) ServerOption {
+	return func(server *Server) {
+		server.logger = logger
+	}
+}
+
+// DefaultMaxPartBytes bounds a part of a store request the server holds
+// whole when it is not given another bound: 1 GiB.
+const DefaultMaxPartBytes = 1 << 30
+
+// WithMaxPartBytes bounds a part of a store request that the server holds
+// whole in memory: a Part 10 file sent to a Backend that is not a
+// StreamBackend, and every part of a request of metadata and bulk data,
+// which is held until the request has been read. An instance larger than
+// the bound, or whose bulk data is, is not kept and is listed as refused
+// for want of resources (A700H, PS3.4 B.2.3, PS3.18 Table 10.5.3-1); the
+// other parts of the request are read on. Metadata larger than it names
+// no instance that can be listed, and is counted as a part that is not
+// one. A StreamBackend is given a Part 10 file as it arrives, and the bound
+// does not apply to it. Zero or less keeps DefaultMaxPartBytes; the whole
+// request is bounded by WithMaxStoreBytes.
+func WithMaxPartBytes(n int64) ServerOption {
+	return func(server *Server) {
+		if n > 0 {
+			server.maxPart = n
+		}
+	}
+}
+
+// WithMaxSearchResults bounds the results of one search of studies, series
+// or instances (QIDO-RS). A search that gives no limit, or a larger one,
+// is answered with at most n results, and, when there were more, with the
+// Warning PS3.18 8.3.4.4 prescribes; the client asks for the rest with
+// offset. Zero or less keeps DefaultMaxSearchResults, the bound the
+// Worklist Service uses too.
+func WithMaxSearchResults(n int) ServerOption {
+	return func(server *Server) {
+		if n > 0 {
+			server.maxSearch = n
+		}
+	}
+}
+
 // NewServer returns a server over backend.
 func NewServer(backend Backend, options ...ServerOption) *Server {
-	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, encoding: DefaultFrameEncoding}
+	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
+		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults,
+		renderFrames: DefaultRenderFrames, renderBytes: DefaultRenderBytes,
+		refusedAnnotation: dataset.AnnotatePatient}
 	for _, option := range options {
 		option(server)
 	}
@@ -142,17 +292,65 @@ func refuse(status int, format string, args ...any) *requestError {
 
 // ServeHTTP answers one request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = s.carryLogger(r)
 	// A response is data for a program. A browser that guesses at its type
 	// could run what a stored name holds.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	// OPTIONS on any resource is Retrieve Capabilities (PS3.18 8.9).
+	if r.Method == http.MethodOptions {
+		s.capabilities(w, r)
+		return
+	}
+	// The URI service is the base URI with requestType (PS3.18 9.1.1).
+	if len(pathSegments(r.URL.Path)) == 0 && r.URL.Query().Has("requestType") {
+		if r.Method != http.MethodGet {
+			// Here the base URI answers OPTIONS too, which Server.WADOURI's
+			// path of its own does not.
+			w.Header().Set("Allow", s.allowOf(r.URL.Path))
+			s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of the URI service", r.Method))
+			return
+		}
+		s.wadoURI(w, r)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); s.worklist != nil && isWorklistPath(segments) {
+		s.worklist.serve(s, w, r, segments)
+		return
+	}
+	if segments := pathSegments(r.URL.Path); len(segments) > 0 {
+		switch {
+		case s.commitments != nil && segments[0] == commitmentSegment:
+			s.commitments.serve(s, w, r, segments)
+			return
+		case s.msps != nil && segments[0] == mspsSegment:
+			s.serveScheduledSteps(w, r, segments)
+			return
+		case s.mpps != nil && segments[0] == mppsSegment:
+			s.servePerformedStep(w, r, segments)
+			return
+		}
+	}
+	if s.backend == nil {
+		// A server of the workflow services alone has no archive.
+		s.fail(w, r, refuse(http.StatusNotFound, "there is no such resource"))
+		return
+	}
+	if category, instance, ok, err := npiTargetOf(r.URL.Path); ok {
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.nonPatient(w, r, category, instance)
+		return
+	}
 	retrieved, isRetrieve, err := retrieveTargetOf(r.URL.Path)
 	var searched searchTarget
 	if !isRetrieve {
 		searched, err = searchTargetOf(r.URL.Path)
 	}
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	// The studies resource and a study are where instances are stored to
@@ -161,14 +359,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(isRetrieve && retrieved.series == "" && !retrieved.metadata && retrieved.render == "" && !retrieved.allBulk)
 	switch {
 	case r.Method == http.MethodPost && storesTo:
-		s.store(w, r, retrieved.study)
+		s.store(w, r, storeTarget{study: retrieved.study})
 	case r.Method != http.MethodGet:
-		allow := http.MethodGet
-		if storesTo {
-			allow += ", " + http.MethodPost
-		}
-		w.Header().Set("Allow", allow)
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
+		w.Header().Set("Allow", s.allowOf(r.URL.Path))
+		s.fail(w, r, refuse(http.StatusMethodNotAllowed, "%s is not a method of this resource", r.Method))
 	case !isRetrieve:
 		s.search(w, r, searched)
 	case retrieved.metadata:
@@ -186,20 +380,87 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fail writes the answer to a request that was not served.
-func (s *Server) fail(w http.ResponseWriter, err error) {
+// carryLogger returns r with the server's logger in its context, when it
+// was given one, for the Backend and the data set code to log to.
+func (s *Server) carryLogger(r *http.Request) *http.Request {
+	if s.logger == nil {
+		return r
+	}
+	return r.WithContext(config.WithLogger(r.Context(), s.logger))
+}
+
+// log writes one line about request r: its method and path, never its
+// query, which can hold a patient's name.
+func (s *Server) log(r *http.Request, level slog.Level, msg string, args ...any) {
+	logger := s.logger
+	if logger == nil {
+		logger = config.LoggerFromContext(r.Context())
+	}
+	logger.Log(r.Context(), level, msg, append([]any{"method", r.Method, "path", r.URL.Path}, args...)...)
+}
+
+// interFrameMessage tells a client which frame of a video is not decoded
+// and which are, by frame number (from 1, as the frames resource counts).
+func interFrameMessage(e *video.InterFrameError) string {
+	s := fmt.Sprintf("frame %d is %s frame of the video, predicted from other frames, which this server does not decode", e.Frame+1, e.Coding())
+	switch {
+	case e.Previous >= 0 && e.Next >= 0:
+		s += fmt.Sprintf("; frames %d and %d, the nearest to it, are decoded", e.Previous+1, e.Next+1)
+	case e.Previous >= 0:
+		s += fmt.Sprintf("; frame %d, the nearest to it, is decoded", e.Previous+1)
+	case e.Next >= 0:
+		s += fmt.Sprintf("; frame %d, the nearest to it, is decoded", e.Next+1)
+	}
+	return s + "; or ask for the video as stored"
+}
+
+// fail writes the answer to a request that was not served, and logs what
+// the client is not told (WithLogger).
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *requestError
-	if !errors.As(err, &refused) && errors.Is(err, dataset.ErrUndecodedSyntax) {
+	var inter *video.InterFrameError
+	if !errors.As(err, &refused) && errors.As(err, &inter) {
+		// A frame of an H.264 video predicted from other frames: the
+		// frames that decode are named, by frame number.
+		refused = refuse(http.StatusNotAcceptable, "%s", interFrameMessage(inter))
+		refused.cause = err
+	}
+	if refused == nil && errors.Is(err, dataset.ErrUndecodedSyntax) {
 		// The instance is whole, in a syntax whose pixels this module does
 		// not decode: no form that needs them can be made, which is the
 		// request's to change (PS3.18 8.7.3.5), not the archive's fault.
 		refused = refuse(http.StatusNotAcceptable,
 			"the pixel data is held in a transfer syntax this server does not decode; ask for it as stored")
+		refused.cause = err
 	}
-	if refused == nil {
+	if refused == nil && errors.Is(err, dataset.ErrPixelSizeOverflow) {
+		// The header describes more pixel data than this platform can
+		// address (a 32-bit build meets it first): like a syntax not
+		// decoded, it is the instance that cannot be made into the form
+		// asked for, not the archive failing, and it is still served as
+		// stored.
+		refused = refuse(http.StatusNotAcceptable,
+			"the pixel data is larger than this server can address; ask for it as stored")
+		refused.cause = err
+	}
+	switch {
+	case refused == nil:
 		// What went wrong inside the archive may name its files. The client
-		// is told that it failed, not how.
+		// is told that it failed, not how; the operator is told how.
 		refused = refuse(http.StatusInternalServerError, "the archive could not answer the request")
+		s.log(r, slog.LevelError, "dicomweb: the archive could not answer the request",
+			"status", refused.status, "err", err.Error())
+	case refused.status >= http.StatusInternalServerError:
+		s.log(r, slog.LevelError, "dicomweb: the request was not served",
+			"status", refused.status, "err", refused.message)
+	case refused.cause != nil:
+		// A refusal the archive's own data caused: the client hears the
+		// refusal, the operator the cause.
+		s.log(r, slog.LevelWarn, "dicomweb: the request was refused for what the archive holds",
+			"status", refused.status, "err", refused.message, "cause", refused.cause.Error())
+	default:
+		s.log(r, slog.LevelDebug, "dicomweb: the request was refused",
+			"status", refused.status, "err", refused.message)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(refused.status)
@@ -248,41 +509,3 @@ const (
 	mediaDICOMJSON = "application/dicom+json"
 	mediaJSON      = "application/json"
 )
-
-// jsonContentType chooses the media type of a JSON answer from what the
-// request accepts: DICOM JSON, or plain JSON when that is all it takes.
-// A request with no Accept takes anything (RFC 9110 12.5.1). The accept
-// query parameter stands in for the header where a client cannot set one
-// (PS3.18 8.3.3.1).
-func jsonContentType(r *http.Request) (string, *requestError) {
-	accept := strings.Join(r.Header.Values("Accept"), ",")
-	if parameter := r.URL.Query().Get("accept"); parameter != "" {
-		accept = parameter
-	}
-	if strings.TrimSpace(accept) == "" {
-		return mediaDICOMJSON, nil
-	}
-
-	plain := false
-	for _, entry := range strings.Split(accept, ",") {
-		media, parameters, err := mime.ParseMediaType(entry)
-		if err != nil {
-			continue
-		}
-		// q=0 names a type the client will not take.
-		if q, err := strconv.ParseFloat(parameters["q"], 64); err == nil && q == 0 {
-			continue
-		}
-		switch media {
-		case mediaDICOMJSON, "application/*", "*/*":
-			return mediaDICOMJSON, nil
-		case mediaJSON:
-			plain = true
-		}
-	}
-	if plain {
-		return mediaJSON, nil
-	}
-	return "", refuse(http.StatusNotAcceptable,
-		"search results are %s; the request accepts %q", mediaDICOMJSON, accept)
-}

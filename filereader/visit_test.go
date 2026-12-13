@@ -82,9 +82,6 @@ func TestVisitStopsAndFails(t *testing.T) {
 // every element of it once.
 func TestVisitKeepingEverythingChangesNothing(t *testing.T) {
 	dir := os.Getenv("GODICOM_PYDICOM_DATA")
-	if dir == "" {
-		dir = "/Users/amrshadid/anaconda3/lib/python3.11/site-packages/pydicom/data/test_files"
-	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))
 	if len(files) == 0 {
 		t.Skip("pydicom's test files are not here")

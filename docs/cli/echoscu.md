@@ -68,11 +68,27 @@ Releasing Association
 roots; without it a private CA's certificate is refused
 (`x509: … certificate is not trusted`). `-tls-cert` and `-tls-key` present a
 client certificate for mutual TLS; `-tls-server-name` verifies a name other
-than the host.
+than the host. `-tls-profile bcp195-rfc8996` or `modified-bcp195-rfc8996`
+keeps to a TLS profile of PS3.15 Annex B (B.12 or B.13; see
+[TLS and security](../guides/tls-and-security.md#profiles)).
 
 > [!CAUTION]
 > `-tls-insecure` skips verifying the server's certificate, so anyone on the
 > path can pose as the peer. Use it only for testing.
+
+### As a user
+
+```bash
+go-dicom echoscu -aec ARCHIVE -tls -tls-ca ca.crt -user alice -password "$PW" -pos-response pacs:2762
+```
+
+`-user` and `-password` present a user name and password (User Identity
+Negotiation, PS3.7 D.3.3.7), `-jwt` a JSON Web Token instead.
+`-pos-response` asks the peer to confirm the identity and fails the
+association when it does not. A wrong password is refused with
+`result=1, source=1, reason=1`. Without `-tls` the password crosses the
+network in clear, and a warning says so. Every command that associates takes
+these four options.
 
 ### Record the association
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 	"github.com/amrshadid/go-dicom/internal/inflate"
 )
 
@@ -295,6 +297,13 @@ func GenerateFragments(buffer io.Reader, endianness string) (<-chan []byte, <-ch
 // Returns: Two channels - one for FrameInfo and one for errors
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GenerateFragmentedFrames(
 	buffer io.ReadSeeker,
 	numberOfFrames int,
@@ -491,6 +500,13 @@ func generateFramesFromJPEGMarkers(
 // Returns: Two channels - one for complete frame data and one for errors
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GenerateFrames(
 	buffer io.ReadSeeker,
 	numberOfFrames int,
@@ -537,6 +553,13 @@ func GenerateFrames(
 // Returns: Complete frame data as bytes
 //
 // Reference: DICOM PS3.5 Section A.4
+//
+// Deprecated: the rest of the library splits frames with package encaps,
+// which applies the same rules and returns the frames as a slice rather than
+// on channels. Use encaps.Frames on the EncapsulatedData of
+// encaps.NewParser; or, to reach a frame without holding all the pixel data,
+// encaps.ItemRanges, encaps.FrameRanges (which also reads the Extended
+// Offset Table) and encaps.Join.
 func GetFrame(
 	buffer io.ReadSeeker,
 	index int,
@@ -819,6 +842,13 @@ const MaxRLESegments = 15
 // 2 are single-sample 8- and 16-bit, and 3 and 6 are three-sample. Callers that
 // know the real values should use DecompressFrame, which does not guess.
 func (d *RLEDecompressor) Decompress(data []byte) ([]byte, error) {
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error. It looks once a segment and once a megabyte
+// decoded (ContextDecompressor).
+func (d *RLEDecompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
 	// Empty in, empty out. A zero-length frame is not valid RLE, but callers
 	// iterating frames should not have to special-case an absent one.
 	if len(data) == 0 {
@@ -847,7 +877,7 @@ func (d *RLEDecompressor) Decompress(data []byte) ([]byte, error) {
 			len(offsets))
 	}
 
-	return d.DecompressFrame(data, samplesPerPixel, bitsAllocated)
+	return d.DecompressFrameOfSizeContext(ctx, data, samplesPerPixel, bitsAllocated, 0)
 }
 
 // DecompressFrame decompresses one RLE-compressed frame with the layout stated
@@ -884,6 +914,15 @@ func (d *RLEDecompressor) DecompressFrame(data []byte, samplesPerPixel, bitsAllo
 // A frame of the right number of pixels in another shape (64x64 for 32x128)
 // cannot be told from the right one: nothing in RLE says where a row ends.
 func (d *RLEDecompressor) DecompressFrameOfSize(data []byte, samplesPerPixel, bitsAllocated, pixels int) ([]byte, error) {
+	return d.DecompressFrameOfSizeContext(context.Background(), data, samplesPerPixel, bitsAllocated, pixels)
+}
+
+// DecompressFrameOfSizeContext is DecompressFrameOfSize under ctx, which can
+// stop it: once ctx is done it returns ctx's error. It looks before each
+// segment, and once a megabyte decoded within one, so a frame of a
+// gigabyte in one segment stops as soon as one of many does.
+func (d *RLEDecompressor) DecompressFrameOfSizeContext(ctx context.Context, data []byte, samplesPerPixel, bitsAllocated, pixels int) ([]byte, error) {
+	check := ctxcheck.New(ctx)
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
@@ -927,7 +966,13 @@ func (d *RLEDecompressor) DecompressFrameOfSize(data []byte, samplesPerPixel, bi
 				i, start, end, len(data))
 		}
 
-		segment, err := decodeRLESegment(data[start:end], limit)
+		if err := check.Now(); err != nil {
+			return nil, err
+		}
+		segment, err := decodeRLESegment(check, data[start:end], limit)
+		if check.Err() != nil {
+			return nil, check.Err()
+		}
 		if errors.Is(err, errRLESegmentTooLong) {
 			return nil, fmt.Errorf("%w: its RLE segment %d holds more than %d bytes, one a pixel, "+
 				"and Rows times Columns is %d", ErrFrameMismatch, i, limit, pixels)
@@ -1025,11 +1070,15 @@ func parseRLEHeader(data []byte) ([]uint32, error) {
 // A limit above 0 is the most bytes the segment may decode to: past it the
 // decode stops with errRLESegmentTooLong, and the output is allocated at the
 // limit, which a segment of the right size fills exactly.
-func decodeRLESegment(data []byte, limit int) ([]byte, error) {
+//
+// A check that is not nil is looked at once a megabyte decoded; when it
+// finds its context done the decode stops, and the caller returns its error.
+func decodeRLESegment(check *ctxcheck.Check, data []byte, limit int) ([]byte, error) {
 	var result []byte
 	if limit > 0 {
 		result = make([]byte, 0, limit)
 	}
+	look := ctxcheck.Bytes
 
 	for i := 0; i < len(data); {
 		control := data[i]
@@ -1059,6 +1108,12 @@ func decodeRLESegment(data []byte, limit int) ([]byte, error) {
 		}
 		if limit > 0 && len(result) > limit {
 			return nil, errRLESegmentTooLong
+		}
+		if check != nil && len(result) >= look {
+			if err := check.Now(); err != nil {
+				return nil, err
+			}
+			look += ctxcheck.Bytes
 		}
 	}
 
@@ -1125,8 +1180,20 @@ func NewJPEGDecompressorForPhotometric(photometric string) *JPEGDecompressor {
 // Decompress decompresses JPEG data and returns raw pixel data, one byte a
 // sample for an 8-bit frame and two for a 12-bit one.
 func (d *JPEGDecompressor) Decompress(data []byte) ([]byte, error) {
-	samples, _, err := d.decode(data)
-	return samples, err
+	return d.DecompressContext(context.Background(), data)
+}
+
+// DecompressContext is Decompress under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no samples (ContextDecompressor). A 12-bit
+// frame is decoded here and looked at every 64 MCUs. An 8-bit one is
+// decoded by image/jpeg, which takes no context: it is looked at before and
+// after, so it can run to the end of one frame after a cancel.
+func (d *JPEGDecompressor) DecompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	samples, _, err := d.decode(ctx, data)
+	if err != nil {
+		return nil, stopped(ctx, err)
+	}
+	return samples, nil
 }
 
 // DecompressFrame decodes one JPEG frame to samples bitsAllocated bits wide,
@@ -1137,10 +1204,17 @@ func (d *JPEGDecompressor) Decompress(data []byte) ([]byte, error) {
 // bitsStored and pixelRepresentation are not needed.
 func (d *JPEGDecompressor) DecompressFrame(data []byte, bitsAllocated, bitsStored,
 	pixelRepresentation int) ([]byte, error) {
+	return d.DecompressFrameContext(context.Background(), data, bitsAllocated, bitsStored, pixelRepresentation)
+}
 
-	samples, precision, err := d.decode(data)
+// DecompressFrameContext is DecompressFrame under ctx, as DecompressContext
+// is Decompress (ContextFrameDecompressor).
+func (d *JPEGDecompressor) DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored,
+	pixelRepresentation int) ([]byte, error) {
+
+	samples, precision, err := d.decode(ctx, data)
 	if err != nil {
-		return nil, err
+		return nil, stopped(ctx, err)
 	}
 	samples, err = atBitsAllocated(samples, precision, bitsAllocated)
 	if err != nil {
@@ -1181,10 +1255,13 @@ func (d *JPEGDecompressor) FrameHeader(data []byte) (FrameHeader, error) {
 }
 
 // decode decodes one frame at its own width and reports its precision.
-func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
+func (d *JPEGDecompressor) decode(ctx context.Context, data []byte) ([]byte, int, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, 0, err
+	}
 	if len(data) == 0 {
 		return nil, 0, fmt.Errorf("empty data for JPEG decompression")
 	}
@@ -1194,7 +1271,7 @@ func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
 	// JPEG Extended allows and which DICOM uses for the extra depth that made
 	// the syntax worth defining; those go to the decoder here.
 	if sequentialJPEGPrecision(data) == 12 {
-		img, err := decodeSequentialJPEG(data)
+		img, err := decodeSequentialJPEGContext(ctx, data)
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to decode 12-bit JPEG: %w", err)
 		}
@@ -1208,6 +1285,9 @@ func (d *JPEGDecompressor) decode(data []byte) ([]byte, int, error) {
 	img, err := jpeg.Decode(reader)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to decode JPEG: %w", err)
+	}
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, 0, err
 	}
 	// image/jpeg returns an empty image, not an error, for a frame of zero
 	// columns, or of zero rows with the count in a DNL marker it does not read.
@@ -1463,6 +1543,12 @@ func (c *RLECompressor) Compress(data []byte) ([]byte, error) {
 	return c.CompressFrame(data, 1, 8)
 }
 
+// CompressContext is Compress under ctx, which can stop it: once ctx is done
+// it returns ctx's error (ContextCompressor).
+func (c *RLECompressor) CompressContext(ctx context.Context, data []byte) ([]byte, error) {
+	return c.CompressFrameContext(ctx, data, 1, 8)
+}
+
 // CompressFrame compresses one frame of little-endian, pixel-interleaved data
 // into an RLE frame.
 //
@@ -1471,6 +1557,14 @@ func (c *RLECompressor) Compress(data []byte) ([]byte, error) {
 // most significant first, and every segment is padded to an even length as
 // PS3.5 §G.3.2 requires.
 func (c *RLECompressor) CompressFrame(data []byte, samplesPerPixel, bitsAllocated int) ([]byte, error) {
+	return c.CompressFrameContext(context.Background(), data, samplesPerPixel, bitsAllocated)
+}
+
+// CompressFrameContext is CompressFrame under ctx, which can stop it: once
+// ctx is done it returns ctx's error. It looks before each segment, and once
+// a megabyte coded within one.
+func (c *RLECompressor) CompressFrameContext(ctx context.Context, data []byte, samplesPerPixel, bitsAllocated int) ([]byte, error) {
+	check := ctxcheck.New(ctx)
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -1498,18 +1592,24 @@ func (c *RLECompressor) CompressFrame(data []byte, samplesPerPixel, bitsAllocate
 	}
 
 	segments := make([][]byte, 0, segmentCount)
+	plane := make([]byte, pixelCount) // one plane at a time, reused
 	for sample := 0; sample < samplesPerPixel; sample++ {
 		for b := 0; b < bytesPerSample; b++ {
 			// Mirrors DecompressFrame: segment b holds the byte at the
 			// mirrored position, since segments run most significant first
 			// while the input is little endian.
 			src := sample*bytesPerSample + (bytesPerSample - 1 - b)
-			plane := make([]byte, pixelCount)
+			if err := check.Now(); err != nil {
+				return nil, err
+			}
 			for p := 0; p < pixelCount; p++ {
 				plane[p] = data[p*stride+src]
 			}
 
-			encoded := encodeRLESegment(plane)
+			encoded, err := encodeRLESegment(check, plane)
+			if err != nil {
+				return nil, err
+			}
 			if len(encoded)%2 != 0 {
 				encoded = append(encoded, 0x00)
 			}
@@ -1517,7 +1617,6 @@ func (c *RLECompressor) CompressFrame(data []byte, samplesPerPixel, bitsAllocate
 		}
 	}
 
-	var out bytes.Buffer
 	offset := uint32(RLEHeaderSize)
 	header := make([]byte, RLEHeaderSize)
 	binary.LittleEndian.PutUint32(header[0:4], uint32(len(segments)))
@@ -1525,19 +1624,34 @@ func (c *RLECompressor) CompressFrame(data []byte, samplesPerPixel, bitsAllocate
 		binary.LittleEndian.PutUint32(header[4+i*4:8+i*4], offset)
 		offset += uint32(len(seg))
 	}
-	out.Write(header)
+	// Sized once from the header's last offset: the frame is not regrown.
+	out := make([]byte, 0, offset)
+	out = append(out, header...)
 	for _, seg := range segments {
-		out.Write(seg)
+		out = append(out, seg...)
 	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // encodeRLESegment PackBits-encodes one byte plane (PS3.5 §G.3).
-func encodeRLESegment(data []byte) []byte {
-	var result []byte
+//
+// A check that is not nil is looked at once a megabyte of the plane is
+// coded, and its context's error ends the coding.
+func encodeRLESegment(check *ctxcheck.Check, data []byte) ([]byte, error) {
+	// The most a plane codes to: literal runs of 128 bytes, each with its
+	// control byte, and the pad byte an odd length takes. Sized once, the
+	// result is not regrown as it fills.
+	result := make([]byte, 0, len(data)+(len(data)+127)/128+1)
 	i := 0
+	look := ctxcheck.Bytes
 
 	for i < len(data) {
+		if check != nil && i >= look {
+			if err := check.Now(); err != nil {
+				return nil, err
+			}
+			look += ctxcheck.Bytes
+		}
 		// Look ahead to find runs
 		runByte := data[i]
 		runLength := 1
@@ -1579,7 +1693,7 @@ func encodeRLESegment(data []byte) []byte {
 		}
 	}
 
-	return result
+	return result, nil
 }
 
 // MaxInflateRatio is the largest expansion a deflated stream may claim relative

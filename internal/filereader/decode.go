@@ -4,6 +4,7 @@ import (
 	"context"
 	"unicode/utf8"
 
+	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -56,14 +57,21 @@ func DecodeItem(ctx context.Context, elements []*DataElementValue, inherited []s
 	// in tag order, before the values it describes.
 	decoded := make([]DecodedElement, 0, len(elements)+1)
 	guessed, allUTF8 := false, true
-	for _, elem := range elements {
+	// A damaged file may repeat a tag, and a data set keeps the last element
+	// of it. Text in one it does not keep is not the data set's, and declaring
+	// a character set for it declares one over text that is not there.
+	last := make(map[tag.Tag]int, len(elements))
+	for i, elem := range elements {
+		last[elem.Tag] = i
+	}
+	for i, elem := range elements {
 		if elem.isSequence() || elem.Tag == SpecificCharacterSetTag {
 			decoded = append(decoded, DecodedElement{elem, elem.Tag, elem.VR, elem.Value})
 			continue
 		}
 		value := DecodeTextValue(ctx, elem.VR, elem.Value, encodings)
 		if vr.IsText(elem.VR) {
-			if fellBack && !isASCII(elem.Value) {
+			if fellBack && !charset.IsASCII(elem.Value) && last[elem.Tag] == i {
 				// Latin-1 is a guess: the file did not say, or named something
 				// this build does not know, and another single-byte set is
 				// possible. The caller is told rather than left to notice.
@@ -135,17 +143,6 @@ func ValueExtent(e *DataElementValue) (offset, length int64) {
 		end = e.Position.End
 	}
 	return e.Position.ValueOffset, end - e.Position.ValueOffset
-}
-
-// isASCII reports whether every byte is in the default repertoire, which needs
-// no decoding whatever the declaration says.
-func isASCII(value []byte) bool {
-	for _, b := range value {
-		if b > 0x7F {
-			return false
-		}
-	}
-	return true
 }
 
 // hasSpecificCharacterSet reports whether (0008,0005) is present at all.

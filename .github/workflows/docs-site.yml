@@ -24,7 +24,7 @@ on:
       - 'website/**'
       - 'docs/**'
       - 'CONFORMANCE.md'
-      - 'cli/**'
+      - 'internal/cli/**'
       - '**/doc.go'
       - '.github/workflows/docs-site.yml'
   workflow_dispatch:

@@ -1,0 +1,8 @@
+# The de-identification tools the anonymize package is compared with
+# (scripts/check/deid-tools.py): pydicom deid and dicom-anonymizer, in a venv
+# of their own because they pin pydicom.
+#
+#   python -m venv ~/deidvenv && ~/deidvenv/bin/pip install -r scripts/requirements/deid.txt
+deid==0.4.13
+dicom-anonymizer==2.1.0
+pydicom==3.0.2

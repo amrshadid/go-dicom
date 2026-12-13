@@ -5,16 +5,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/compress/jpeg2000"
+	"github.com/amrshadid/go-dicom/encaps"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -295,7 +295,10 @@ func TestProgressionChangesCannotStallTheDecoder(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "progression order changes") {
 		t.Fatalf("read the tile with error %v, want the progression bound", err)
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	// The error above is the check; the clock only catches a stall. It is
+	// about 0.3 s here and was 5.4 s on a loaded CI runner under -race,
+	// while the unbounded walk of a megabyte of POCs takes hours.
+	if took := time.Since(start); took > 60*time.Second {
 		t.Errorf("took %v to refuse", took)
 	}
 }
@@ -480,24 +483,25 @@ func firstFrame(t testing.TB, path string) []byte {
 	}
 	pixels, _ := elem.GetValue().([]byte)
 
-	frames, errs := compress.GenerateFrames(bytes.NewReader(pixels), 1, "<")
-	select {
-	case frame := <-frames:
-		if len(frame) == 0 {
-			t.Fatalf("%s: the first frame is empty", filepath.Base(path))
-		}
-		return frame
-	case err := <-errs:
+	enc, err := encaps.NewParser(bytes.NewReader(pixels), true).ParseEncapsulatedData()
+	if err != nil {
+		t.Fatalf("%s: reading the encapsulated pixel data: %v", filepath.Base(path), err)
+	}
+	frames, err := encaps.Frames(enc, 1)
+	if err != nil {
 		t.Fatalf("%s: reading the first frame: %v", filepath.Base(path), err)
 	}
-	return nil
+	if len(frames) == 0 || len(frames[0]) == 0 {
+		t.Fatalf("%s: the first frame is empty", filepath.Base(path))
+	}
+	return frames[0]
 }
 
 // opjDumpAvailable reports whether OpenJPEG's dumper is on PATH, for tests that
 // want to check the expectations above are still what it says.
 func opjDumpAvailable() bool {
-	_, err := exec.LookPath("opj_dump")
-	return err == nil
+	_, ok := outsidetools.FindOpenJPEG("opj_dump")
+	return ok
 }
 
 var _ = opjDumpAvailable

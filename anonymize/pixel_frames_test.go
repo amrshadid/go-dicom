@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"sort"
 	"testing"
 	"time"
@@ -138,7 +139,8 @@ func checkFilled(info *dataset.PixelDataInfo, regions []dataset.PixelRegion, dec
 
 // TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole: for every image
 // of pydicom's corpus that can be cleaned, the file written after cleaning is
-// the same bytes however the image was held: whole, as it was until now (the
+// the same bytes however the image was held (decoded, where cleaning in
+// memory kept a lossless syntax): whole, as it was until now (the
 // image decoded and the regions filled in it with DecompressInPlace and
 // RedactPixelRegions), or left in the file and filled, and decoded if it was
 // compressed, a frame at a time as the output is written. The regions are
@@ -157,7 +159,7 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 	}
 	a := anonymize.NewAnonymizer(anonymize.BasicProfile)
 
-	equal, refused, leftInFile, filesCleaned := 0, 0, 0, map[string]bool{}
+	equal, refused, leftInFile, kept, filesCleaned := 0, 0, 0, 0, map[string]bool{}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
@@ -222,6 +224,27 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 				continue
 			}
 			syntax := syntaxToWrite(want, "1.2.840.10008.1.2.1")
+			// A syntax with a lossless coder is kept
+			// (RecompressRedactingRegionsWith): the image left in the file
+			// is to be written as the one held in memory is, and decoded,
+			// that one is the image filled whole.
+			var keptFile []byte
+			keptSyntax := held.TransferSyntaxUID()
+			if keptSyntax != syntax {
+				if keptSyntax != whole.TransferSyntaxUID() {
+					t.Errorf("%s: cleaning in memory changed the syntax to %s", label, keptSyntax)
+					continue
+				}
+				if keptFile, err = writeFileOf(t, held, nil, true, keptSyntax); err != nil {
+					t.Errorf("%s: writing the image cleaned in memory: %v", label, err)
+					continue
+				}
+				if err := held.DecompressInPlace(); err != nil {
+					t.Errorf("%s: decoding the image cleaned in memory: %v", label, err)
+					continue
+				}
+				kept++
+			}
 			wantFile, err := writeFileOf(t, want, nil, true, syntax)
 			if err != nil {
 				t.Errorf("%s: writing the image cleaned whole: %v", label, err)
@@ -267,23 +290,27 @@ func TestCleanPixelDataOneFrameAtATimeWritesTheFileItWroteWhole(t *testing.T) {
 				_ = f.Close()
 				continue
 			}
-			inFileBytes, err := writeFileOf(t, inFile, f, df.IsLittleEndian, syntax)
+			compare, inFileSyntax := wantFile, syntax
+			if keptFile != nil {
+				compare, inFileSyntax = keptFile, keptSyntax
+			}
+			inFileBytes, err := writeFileOf(t, inFile, f, df.IsLittleEndian, inFileSyntax)
 			_ = f.Close()
 			if err != nil {
 				t.Errorf("%s: writing the image left in the file: %v", label, err)
 				continue
 			}
-			if !bytes.Equal(inFileBytes, wantFile) {
-				t.Errorf("%s: the file written with the pixels left in the file is %d bytes and differs from the one written cleaned whole, %d",
-					label, len(inFileBytes), len(wantFile))
+			if !bytes.Equal(inFileBytes, compare) {
+				t.Errorf("%s: the file written with the pixels left in the file is %d bytes and differs from the one written cleaned in memory, %d",
+					label, len(inFileBytes), len(compare))
 				continue
 			}
 			leftInFile++
 			equal++
 		}
 	}
-	t.Logf("%d files cleaned; %d combinations of file and regions written equal three ways; %d refused alike",
-		len(filesCleaned), equal, refused)
+	t.Logf("%d files cleaned; %d combinations of file and regions written equal three ways (%d of them kept their syntax in memory); %d refused alike",
+		len(filesCleaned), equal, kept, refused)
 	if equal == 0 || leftInFile == 0 {
 		t.Errorf("nothing compared: %d equal, %d left in the file", equal, leftInFile)
 	}
@@ -409,18 +436,22 @@ func writeTo(t *testing.T, path string, ds *dataset.Dataset, source io.ReaderAt,
 	}
 }
 
-// peakHeap samples the heap in use until stop is closed and returns the most
-// it saw.
+// peakHeap samples the heap the last collection found live until stop is
+// closed and returns the most it saw. The heap allocated counts garbage not
+// yet collected too, and how much of it piles up depends on how much processor
+// the collector is given: a loaded runner once saw 16.2 MiB where an idle one
+// sees 7. The memory limit the tests set makes the collector run whenever the
+// heap nears it, so an image held whole is still seen live.
 func peakHeap(stop <-chan struct{}) <-chan uint64 {
 	out := make(chan uint64, 1)
 	go func() {
 		var peak uint64
-		var m runtime.MemStats
+		sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 		tick := time.NewTicker(2 * time.Millisecond)
 		defer tick.Stop()
 		for {
-			runtime.ReadMemStats(&m)
-			peak = max(peak, m.HeapAlloc)
+			metrics.Read(sample)
+			peak = max(peak, sample[0].Value.Uint64())
 			select {
 			case <-stop:
 				out <- peak
@@ -433,8 +464,10 @@ func peakHeap(stop <-chan struct{}) <-chan uint64 {
 }
 
 // redactWhileWriting cleans the image of the file at input, read with its
-// pixels left in the file, and writes it to output, and returns the most heap
-// in use while it did.
+// pixels left in the file, and writes it to output, and returns how far the
+// heap in use rose above what was live before it began. The rise, not the
+// heap, is the work's own: what earlier tests of the package left live is
+// in the heap too, and pushed a run just past the limit (16.9 MiB of 16).
 func redactWhileWriting(t *testing.T, input, output string, regions ...dataset.PixelRegion) uint64 {
 	t.Helper()
 	f, err := os.Open(input)
@@ -453,6 +486,8 @@ func redactWhileWriting(t *testing.T, input, output string, regions ...dataset.P
 	}
 
 	runtime.GC()
+	before := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(before)
 	stop := make(chan struct{})
 	peak := peakHeap(stop)
 	err = anonymize.NewAnonymizer(anonymize.BasicProfile).CleanPixelData(ds, regions...)
@@ -464,11 +499,15 @@ func redactWhileWriting(t *testing.T, input, output string, regions ...dataset.P
 	if err != nil {
 		t.Fatalf("CleanPixelData: %v", err)
 	}
-	return heap
+	if base := before[0].Value.Uint64(); heap > base {
+		return heap - base
+	}
+	return 0
 }
 
-// checkRedactedFile reads frames of the file at path one at a time and checks
-// every sample: zero in the regions, sampleOf outside them.
+// checkRedactedFile reads frames of the file at path one at a time, decoding
+// them when they are RLE Lossless, and checks every sample: zero in the
+// regions, sampleOf outside them.
 func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, regions []dataset.PixelRegion) {
 	t.Helper()
 	f, err := os.Open(path)
@@ -481,8 +520,10 @@ func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, region
 	if err != nil {
 		t.Fatal(err)
 	}
-	if syntax := df.GetDataset().TransferSyntaxUID(); syntax != "1.2.840.10008.1.2.1" {
-		t.Fatalf("the output is in %s, want Explicit VR Little Endian", syntax)
+	// Native, or RLE Lossless kept from a compressed input, decoded.
+	syntax := df.GetDataset().TransferSyntaxUID()
+	if syntax != "1.2.840.10008.1.2.1" && syntax != "1.2.840.10008.1.2.5" {
+		t.Fatalf("the output is in %s, want Explicit VR Little Endian or RLE Lossless", syntax)
 	}
 	reader, err := df.FrameReader(f)
 	if err != nil {
@@ -491,10 +532,20 @@ func checkRedactedFile(t *testing.T, path string, frames, rows, cols int, region
 	if reader.Frames() != frames {
 		t.Fatalf("the output has %d frames, want %d", reader.Frames(), frames)
 	}
+	written, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < frames; i++ {
-		frame, err := reader.ReadFrame(i)
+		coded, err := reader.ReadFrame(i)
 		if err != nil {
 			t.Fatal(err)
+		}
+		frame := coded
+		if syntax != "1.2.840.10008.1.2.1" {
+			if frame, err = written.DecodeFrame(coded); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for y := 0; y < rows; y++ {
 			for x := 0; x < cols; x++ {
@@ -536,10 +587,10 @@ func TestRedactingNativePixelsWhileWritingHoldsAFrameNotTheImage(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(limit))
 	regions := memoryRegions(rows, cols)
 	heap := redactWhileWriting(t, input, output, regions...)
-	t.Logf("%d MiB redacted while it was written; peak heap %.1f MiB, limit %d MiB",
+	t.Logf("%d MiB redacted while it was written; the heap rose %.1f MiB, limit %d MiB",
 		frames*rows*cols*2>>20, float64(heap)/(1<<20), limit>>20)
 	if !raceEnabled && int64(heap) > limit {
-		t.Errorf("the heap peaked at %.1f MiB redacting a %d MiB image", float64(heap)/(1<<20), frames*rows*cols*2>>20)
+		t.Errorf("the heap rose %.1f MiB redacting a %d MiB image", float64(heap)/(1<<20), frames*rows*cols*2>>20)
 	}
 	checkRedactedFile(t, output, frames, rows, cols, regions)
 }
@@ -547,9 +598,10 @@ func TestRedactingNativePixelsWhileWritingHoldsAFrameNotTheImage(t *testing.T) {
 // TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage: an RLE
 // Lossless image of 128 frames of 512 by 512 16-bit samples, which is 64 MiB
 // decoded and a few hundred kilobytes in the file, is decoded a frame at a
-// time as it is written, the regions filled in each, and the heap in use
-// never passes a quarter of the decoded image. The output is the image
-// decoded, native, with the regions black.
+// time as it is written, the regions filled in each and each frame coded
+// again, and the heap in use never passes a quarter of the decoded image.
+// The output keeps RLE Lossless, and decoded it is the image with the
+// regions black.
 func TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage(t *testing.T) {
 	const frames, rows, cols = 128, 512, 512
 	dir := t.TempDir()
@@ -560,10 +612,10 @@ func TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage(t *testing.
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(limit))
 	regions := memoryRegions(rows, cols)
 	heap := redactWhileWriting(t, input, output, regions...)
-	t.Logf("%d MiB decoded and redacted while it was written; peak heap %.1f MiB, limit %d MiB",
+	t.Logf("%d MiB decoded and redacted while it was written; the heap rose %.1f MiB, limit %d MiB",
 		frames*rows*cols*2>>20, float64(heap)/(1<<20), limit>>20)
 	if !raceEnabled && int64(heap) > limit {
-		t.Errorf("the heap peaked at %.1f MiB redacting a %d MiB image", float64(heap)/(1<<20), frames*rows*cols*2>>20)
+		t.Errorf("the heap rose %.1f MiB redacting a %d MiB image", float64(heap)/(1<<20), frames*rows*cols*2>>20)
 	}
 	// Every frame of the source is the same: the first frame's samples.
 	f, err := os.Open(output)
@@ -583,8 +635,19 @@ func TestRedactingCompressedPixelsWhileWritingHoldsAFrameNotTheImage(t *testing.
 	if reader.Frames() != frames {
 		t.Fatalf("the output has %d frames, want %d", reader.Frames(), frames)
 	}
+	written, err := df.GetDatasetWithValuesInFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syntax := written.TransferSyntaxUID(); syntax != "1.2.840.10008.1.2.5" {
+		t.Fatalf("the output is in %s, not RLE Lossless", syntax)
+	}
 	for i := 0; i < frames; i++ {
-		frame, err := reader.ReadFrame(i)
+		coded, err := reader.ReadFrame(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := written.DecodeFrame(coded)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -649,6 +712,17 @@ func TestRedactingAnImageLeftInTheFileTwiceFillsBoth(t *testing.T) {
 		writeTo(t, onlyFirst, afterFirst, f, df.IsLittleEndian)
 		if name == "native" {
 			checkRedactedFile(t, onlyFirst, frames, rows, cols, []dataset.PixelRegion{first})
+		} else {
+			// Cleaning keeps RLE Lossless; decompressing after it does not.
+			for path, want := range map[string]string{written: "1.2.840.10008.1.2.1", onlyFirst: "1.2.840.10008.1.2.5"} {
+				out, err := readDataset(t, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := out.TransferSyntaxUID(); got != want {
+					t.Errorf("%s is in %s, want %s", filepath.Base(path), got, want)
+				}
+			}
 		}
 		_ = f.Close()
 	}

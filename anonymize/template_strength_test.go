@@ -114,7 +114,8 @@ func TestBasicProfileTemplateIsAsStrongAsTheBasicProfile(t *testing.T) {
 
 // TestDerivedTemplatesStayAtLeastAsStrongAsTheBasicProfile proves the three
 // templates built on BasicProfileTemplate each remove or empty everything the
-// Basic Profile removes, except the attributes the template is for.
+// Basic Profile removes, except the attributes their option's column of
+// Table E.1-1 names, and what is inside a sequence that column keeps.
 //
 // They were built on the weak table too, so each carried the same gaps.
 func TestDerivedTemplatesStayAtLeastAsStrongAsTheBasicProfile(t *testing.T) {
@@ -123,11 +124,34 @@ func TestDerivedTemplatesStayAtLeastAsStrongAsTheBasicProfile(t *testing.T) {
 		"retain dates":      anonymize.RetainDatesTemplate,
 		"retain device":     anonymize.RetainDeviceTemplate,
 	}
-	// What each template exists to keep, which the profile does not.
-	allowed := map[string]map[string]bool{
-		"clean descriptors": {"(0008,1030)": true, "(0008,103E)": true},
-		"retain dates":      {"(0008,0020)": true, "(0008,0030)": true},
-		"retain device":     {"(0018,1000)": true, "(0008,1010)": true},
+	// What each template exists to keep, which the profile does not: the
+	// attributes its column names, read from the table.
+	columns := map[string]anonymize.ProfileColumn{
+		"clean descriptors": anonymize.ColumnCleanDescriptors,
+		"retain dates":      anonymize.ColumnRetainLongitudinalFullDates,
+		"retain device":     anonymize.ColumnRetainDeviceIdentity,
+	}
+	allowed := map[string]map[string]bool{}
+	for name, col := range columns {
+		allowed[name] = map[string]bool{}
+		for e := range anonymize.ProfileEntries() {
+			if e.Code(col) != "" {
+				allowed[name][e.Tag.String()] = true
+			}
+		}
+	}
+	// within reports whether any step of a path names an allowed attribute:
+	// the attribute itself, or a sequence the column keeps around it.
+	within := func(name, at string) bool {
+		for _, step := range strings.Split(at, ".") {
+			if i := strings.Index(step, "["); i >= 0 {
+				step = step[:i]
+			}
+			if allowed[name][step] {
+				return true
+			}
+		}
+		return false
 	}
 
 	dir := os.Getenv("GODICOM_PYDICOM_DATA")
@@ -162,11 +186,7 @@ func TestDerivedTemplatesStayAtLeastAsStrongAsTheBasicProfile(t *testing.T) {
 			survivors(plain, original, "", kept)
 			survivors(templated, original, "", keptWithTemplate)
 			for at := range keptWithTemplate {
-				leaf := at
-				if i := strings.LastIndex(at, "]."); i >= 0 {
-					leaf = at[i+2:]
-				}
-				if !kept[at] && !allowed[name][leaf] {
+				if !kept[at] && !within(name, at) {
 					t.Errorf("%s, %s template: %s kept, the profile removes it", filepath.Base(path), name, at)
 				}
 			}

@@ -214,6 +214,8 @@ func (ds *Dataset) TagToKeyword(t tag.Tag) string {
 // Example:
 //
 //	name := ds.GetByKeywordWithDefault("PatientName", []byte("Unknown"))
+//
+// Deprecated: use [Dataset.GetValueByKeyword] and test for nil.
 func (ds *Dataset) GetByKeywordWithDefault(keyword string, defaultValue []byte) []byte {
 	value := ds.GetValueByKeyword(keyword)
 	if value == nil {
@@ -227,6 +229,9 @@ func (ds *Dataset) GetByKeywordWithDefault(keyword string, defaultValue []byte) 
 // Example:
 //
 //	name := ds.GetStringByKeywordWithDefault("PatientName", "Unknown")
+//
+// Deprecated: use [Dataset.Text], whose second result tells an absent
+// element from an empty one, or [Dataset.GetStringByKeyword].
 func (ds *Dataset) GetStringByKeywordWithDefault(keyword string, defaultValue string) string {
 	str := ds.GetStringByKeyword(keyword)
 	if str == "" {

@@ -20,7 +20,12 @@ func TestRepeaterMatching(t *testing.T) {
 		// Overlay group, which is the archetypal repeater.
 		{"overlay rows, group 6000", New(0x6000, 0x0010), true},
 		{"overlay rows, group 6010", New(0x6010, 0x0010), true},
-		{"overlay rows, group 60FE", New(0x60FE, 0x0010), true},
+		{"overlay rows, group 601E", New(0x601E, 0x0010), true},
+
+		// PS3.5 7.6: a repeating group is even and its varying byte runs
+		// 00 to 1E. Past 1E the group is not an overlay group at all.
+		{"overlay rows, group 6020", New(0x6020, 0x0010), false},
+		{"overlay rows, group 60FE", New(0x60FE, 0x0010), false},
 
 		// A tag whose group is outside the repeating range.
 		{"not an overlay group", New(0x6100, 0x0010), false},
@@ -122,5 +127,53 @@ func BenchmarkDictionaryHit(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = d.Get(patientName)
+	}
+}
+
+// TestRepeatingGroupsAreEvenAndAtMost1E pins the rule of PS3.5 7.6: the
+// groups (50xx), (60xx) and (7Fxx) repeat over the even groups xx = 00 to 1E
+// only. An odd group is private (PS3.5 7.8), so (7FE1,0010) is a private
+// creator, an LO naming the vendor, and not the retired Variable Pixel Data.
+// Matching any group named it so, and in an Implicit VR file gave it VR OW
+// and showed eight bytes where dcmdump shows the creator's name.
+func TestRepeatingGroupsAreEvenAndAtMost1E(t *testing.T) {
+	for _, tc := range []struct {
+		tag  Tag
+		name string // "" when the tag must not resolve
+	}{
+		{New(0x6000, 0x0010), "Overlay Rows"},
+		{New(0x6002, 0x3000), "Overlay Data"},
+		{New(0x601E, 0x0011), "Overlay Columns"},
+		{New(0x5000, 0x0005), "Curve Dimensions"},
+		{New(0x501E, 0x3000), "Curve Data"},
+		{New(0x7F00, 0x0010), "Variable Pixel Data"},
+		{New(0x7F1E, 0x0010), "Variable Pixel Data"},
+
+		{New(0x7FE1, 0x0010), ""}, // a private creator
+		{New(0x6001, 0x0010), ""}, // a private creator
+		{New(0x5001, 0x0010), ""}, // a private creator
+		{New(0x6001, 0x3000), ""}, // a private element
+		{New(0x6020, 0x3000), ""}, // even, but past 1E
+		{New(0x50FF, 0x3000), ""},
+		{New(0x7F20, 0x0010), ""},
+	} {
+		info := globalDict.Get(tc.tag)
+		switch {
+		case tc.name == "" && info != nil:
+			t.Errorf("%s resolved to %q (VR %s), want no entry", tc.tag, info.Name, info.VR)
+		case tc.name != "" && info == nil:
+			t.Errorf("%s did not resolve, want %q", tc.tag, tc.name)
+		case tc.name != "" && info.Name != tc.name:
+			t.Errorf("%s = %q, want %q", tc.tag, info.Name, tc.name)
+		}
+	}
+
+	// Element repeaters keep matching every element they stand for: the
+	// rule is about groups.
+	if info := globalDict.Get(New(0x0020, 0x3105)); info == nil {
+		t.Error("(0020,3105) no longer matches (0020,31xx)")
+	}
+	if info := globalDict.Get(New(0x1010, 0x0123)); info == nil {
+		t.Error("(1010,0123) no longer matches (1010,xxxx)")
 	}
 }

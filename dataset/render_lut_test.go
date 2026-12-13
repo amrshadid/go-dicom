@@ -18,7 +18,7 @@ import (
 // A Modality LUT Sequence, a VOI LUT Sequence and a Presentation LUT were read
 // by nothing that renders (#334): a table-driven image came out as a straight
 // ramp, a Modality LUT image black, an INVERSE image the wrong way round. No
-// file in pydicom's corpus has any of them, so scripts/render-lut-fixture.py
+// file in pydicom's corpus has any of them, so scripts/fixtures/render-lut.py
 // writes them with pydicom, and with each the picture pydicom's
 // apply_modality_lut, apply_voi_lut and apply_presentation_lut make of it.
 
@@ -128,9 +128,9 @@ func TestRenderPresentationLUTShape(t *testing.T) {
 // is refused by name rather than ignored, since ignoring it may show the
 // image's negative.
 func TestRenderRefusesAnUnknownPresentationLUTShape(t *testing.T) {
-	_, err := presentationShape("MONOCHROME2", "LIN OD").RenderFrame(0, nil)
-	if err == nil || !strings.Contains(err.Error(), "LIN OD") {
-		t.Errorf("a Presentation LUT Shape of LIN OD gave %v, want a refusal naming it", err)
+	_, err := presentationShape("MONOCHROME2", "LOG OD").RenderFrame(0, nil)
+	if err == nil || !strings.Contains(err.Error(), "LOG OD") {
+		t.Errorf("a Presentation LUT Shape of LOG OD gave %v, want a refusal naming it", err)
 	}
 }
 

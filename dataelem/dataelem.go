@@ -57,7 +57,21 @@ type DataElement struct {
 	Keyword     string      // DICOM keyword
 	VM          int         // Value Multiplicity (number of values)
 	Description string      // Human-readable description
-	mu          sync.RWMutex
+
+	// BulkDataURI is where the value is when it was read by reference: from
+	// a DICOM JSON BulkDataURI (PS3.18 F.2.6) or a Native DICOM Model
+	// BulkData uri (PS3.19 A.1.5). The element is then read with no value,
+	// and the DICOM JSON and XML writers write the reference back while it
+	// has none, so a data set read from a server's metadata and written
+	// again still says where its values are. The Part 10 writer cannot
+	// follow it and writes the element empty, with a warning.
+	BulkDataURI string
+
+	// orig is how the element was encoded in the file it was read from,
+	// nil for one that was not read; see Original.
+	orig *originalRecord
+
+	mu sync.RWMutex
 }
 
 // NewDataElement creates a new DataElement.
@@ -112,12 +126,28 @@ func (de *DataElement) GetTag() interface{} {
 func (de *DataElement) Tag() (tag.Tag, bool) {
 	de.mu.RLock()
 	defer de.mu.RUnlock()
+	return de.tagLocked()
+}
 
+// tagLocked is Tag for a caller already holding de.mu. Taking the read lock
+// again from inside a held one deadlocks if a writer queues in between.
+func (de *DataElement) tagLocked() (tag.Tag, bool) {
 	switch v := de.tag.(type) {
 	case tag.Tag:
 		return v, true
 	case uint32:
 		return tag.Tag(v), true
+	// An integer literal passed as the tag, NewDataElement(0x00100010, ...),
+	// arrives as int, and a computed one as whatever type it was computed in.
+	// Each is a tag when it fits in 32 bits.
+	case int:
+		return tagFromInteger(v >= 0, uint64(v))
+	case int64:
+		return tagFromInteger(v >= 0, uint64(v))
+	case uint:
+		return tagFromInteger(true, uint64(v))
+	case uint64:
+		return tagFromInteger(true, v)
 	case string:
 		parsed, err := tag.ParseTag(v)
 		if err != nil {
@@ -127,6 +157,15 @@ func (de *DataElement) Tag() (tag.Tag, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// tagFromInteger is n as a tag, when it is not negative and fits the 32 bits
+// of (gggg,eeee).
+func tagFromInteger(nonNegative bool, n uint64) (tag.Tag, bool) {
+	if !nonNegative || n > 0xFFFFFFFF {
+		return 0, false
+	}
+	return tag.Tag(uint32(n)), true
 }
 
 // MustTag returns the element's tag, or zero if it is not a tag.
@@ -288,6 +327,9 @@ func (de *DataElement) Clone() *DataElement {
 		Keyword:     de.Keyword,
 		VM:          de.VM,
 		Description: de.Description,
+		BulkDataURI: de.BulkDataURI,
+		// The copy holds the same value, so it is as unchanged as de is.
+		orig: de.orig,
 	}
 }
 
@@ -298,12 +340,19 @@ func (de *DataElement) Equals(other *DataElement) bool {
 	}
 
 	de.mu.RLock()
-	defer de.mu.RUnlock()
-
+	t := de.tag
+	de.mu.RUnlock()
 	other.mu.RLock()
-	defer other.mu.RUnlock()
-
-	return de.tag == other.tag && de.Value == other.Value
+	otherTag := other.tag
+	other.mu.RUnlock()
+	if t != otherTag {
+		return false
+	}
+	// The values are compared by CompareValues, as dataset.Diff compares them.
+	// Comparing the interface values with == panics for a value held as a
+	// slice, which is how every element read from a file holds its value.
+	differs, _ := CompareValues(de, other)
+	return !differs
 }
 
 // VRInfo contains metadata about a Value Representation.
@@ -314,53 +363,65 @@ type VRInfo struct {
 	PadValue   byte // Padding character
 	IsText     bool // Whether it's text-based
 	IsNumeric  bool // Whether it represents numeric values
+	// SupportsVM is whether the VR can hold more than one value (PS3.5 6.4):
+	// every VR but LT, ST, UT, UR, SQ and the OB, OD, OF, OL, OV, OW and UN
+	// of one value.
 	SupportsVM bool // Whether it supports value multiplicity
 	IsStandard bool // Whether it's a standard VR
 }
 
-// GetVRInfo returns metadata about a Value Representation.
-func GetVRInfo(vr VR) *VRInfo {
-	vrInfoMap := map[VR]*VRInfo{
-		AE: {VR: AE, Name: "Application Entity", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		AS: {VR: AS, Name: "Age String", ByteLength: 4, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		AT: {VR: AT, Name: "Attribute Tag", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		CS: {VR: CS, Name: "Code String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		DA: {VR: DA, Name: "Date", ByteLength: 8, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		DS: {VR: DS, Name: "Decimal String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		DT: {VR: DT, Name: "Date/Time", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		FD: {VR: FD, Name: "Floating Point Double", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		FL: {VR: FL, Name: "Floating Point Single", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		IS: {VR: IS, Name: "Integer String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		LO: {VR: LO, Name: "Long String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		LT: {VR: LT, Name: "Long Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		OB: {VR: OB, Name: "Other Byte", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		OD: {VR: OD, Name: "Other Double", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
-		OF: {VR: OF, Name: "Other Float", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
-		OL: {VR: OL, Name: "Other Long", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
-		OW: {VR: OW, Name: "Other Word", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		PN: {VR: PN, Name: "Person Name", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		SH: {VR: SH, Name: "Short String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		SL: {VR: SL, Name: "Signed Long", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		SQ: {VR: SQ, Name: "Sequence of Items", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		SS: {VR: SS, Name: "Signed Short", ByteLength: 2, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		US: {VR: US, Name: "Unsigned Short", ByteLength: 2, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		SV: {VR: SV, Name: "Signed 64-bit Very Long", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		UV: {VR: UV, Name: "Unsigned 64-bit Very Long", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		OV: {VR: OV, Name: "Other 64-bit Very Long", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		ST: {VR: ST, Name: "Short Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		TM: {VR: TM, Name: "Time", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		UC: {VR: UC, Name: "Unlimited Characters", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		UI: {VR: UI, Name: "Unique Identifier", ByteLength: -1, PadValue: '\x00', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
-		UL: {VR: UL, Name: "Unsigned Long", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
-		UN: {VR: UN, Name: "Unknown", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		UR: {VR: UR, Name: "Universal Resource Identifier", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-		UT: {VR: UT, Name: "Unlimited Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
-	}
+// vrInfo is what GetVRInfo answers, built once. It was built on every
+// call, and a conversion asking about each element of 90 images allocated
+// more for it than for everything else it did. It holds values, not
+// pointers, so no caller can reach it.
+var vrInfo = map[VR]VRInfo{
+	AE: {VR: AE, Name: "Application Entity", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	AS: {VR: AS, Name: "Age String", ByteLength: 4, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	AT: {VR: AT, Name: "Attribute Tag", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	CS: {VR: CS, Name: "Code String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	DA: {VR: DA, Name: "Date", ByteLength: 8, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	DS: {VR: DS, Name: "Decimal String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	DT: {VR: DT, Name: "Date/Time", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	FD: {VR: FD, Name: "Floating Point Double", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	FL: {VR: FL, Name: "Floating Point Single", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	IS: {VR: IS, Name: "Integer String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	LO: {VR: LO, Name: "Long String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	LT: {VR: LT, Name: "Long Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	OB: {VR: OB, Name: "Other Byte", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	OD: {VR: OD, Name: "Other Double", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
+	OF: {VR: OF, Name: "Other Float", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
+	OL: {VR: OL, Name: "Other Long", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: false, IsStandard: true},
+	OW: {VR: OW, Name: "Other Word", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	PN: {VR: PN, Name: "Person Name", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	SH: {VR: SH, Name: "Short String", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	SL: {VR: SL, Name: "Signed Long", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	SQ: {VR: SQ, Name: "Sequence of Items", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	SS: {VR: SS, Name: "Signed Short", ByteLength: 2, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	US: {VR: US, Name: "Unsigned Short", ByteLength: 2, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	SV: {VR: SV, Name: "Signed 64-bit Very Long", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	UV: {VR: UV, Name: "Unsigned 64-bit Very Long", ByteLength: 8, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	OV: {VR: OV, Name: "Other 64-bit Very Long", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	ST: {VR: ST, Name: "Short Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	TM: {VR: TM, Name: "Time", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	UC: {VR: UC, Name: "Unlimited Characters", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	UI: {VR: UI, Name: "Unique Identifier", ByteLength: -1, PadValue: '\x00', IsText: true, IsNumeric: false, SupportsVM: true, IsStandard: true},
+	UL: {VR: UL, Name: "Unsigned Long", ByteLength: 4, PadValue: 0, IsText: false, IsNumeric: true, SupportsVM: true, IsStandard: true},
+	UN: {VR: UN, Name: "Unknown", ByteLength: -1, PadValue: 0, IsText: false, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	UR: {VR: UR, Name: "Universal Resource Identifier", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
+	UT: {VR: UT, Name: "Unlimited Text", ByteLength: -1, PadValue: ' ', IsText: true, IsNumeric: false, SupportsVM: false, IsStandard: true},
+}
 
-	if info, ok := vrInfoMap[vr]; ok {
-		return info
+// GetVRInfo returns metadata about a Value Representation, or nil for a VR
+// that is not one of PS3.5 Table 6.2-1. Each call returns its own copy, so a
+// caller that changes it changes nothing another caller sees.
+func GetVRInfo(vr VR) *VRInfo {
+	info, ok := vrInfo[vr]
+	if !ok {
+		return nil
 	}
-	return nil
+	c := new(VRInfo)
+	*c = info
+	return c
 }
 
 // IsNumericVR checks if a VR represents numeric values.

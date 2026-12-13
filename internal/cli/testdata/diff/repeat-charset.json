@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "a": "<repeats>/charset-a.dcm",
+  "b": "<repeats>/charset-b.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [
+      "data element (0008,0005) at offset 300 follows (0008,0018), a greater tag; PS3.5 7.1 puts the data elements of the data set in increasing tag order; kept as read",
+      "data element (0010,0010) at offset 334 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept",
+      "data element (0010,0010) at offset 384 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of a sequence item in increasing tag order, each once; both are kept"
+    ],
+    "b": [
+      "data element (0008,0005) at offset 300 follows (0008,0018), a greater tag; PS3.5 7.1 puts the data elements of the data set in increasing tag order; kept as read",
+      "data element (0010,0010) at offset 334 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of the data set in increasing tag order, each once; both are kept",
+      "data element (0010,0010) at offset 384 repeats (0010,0010), the tag of the element before it; PS3.5 7.1 puts the data elements of a sequence item in increasing tag order, each once; both are kept"
+    ]
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "Gérard^B",
+        "length": 8
+      },
+      "b": {
+        "vr": "PN",
+        "value": "Gérard^C",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0040,A730)[0]/(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "Zoë^2",
+        "length": 6
+      },
+      "b": {
+        "vr": "PN",
+        "value": "Zoë^3",
+        "length": 6
+      }
+    }
+  ]
+}
+exit 1

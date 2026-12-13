@@ -251,6 +251,23 @@
 //	retrieved, exists := manager.GetTemplate("TEMPLATE_001")
 //	allTemplates := manager.ListTemplates()
 //
+// # The Content Tree
+//
+// ReadContentTree and WriteContentTree work on the content tree of a document
+// as it is, not on the flat model above. An item holds its typed value:
+// ContentItem.SCoord, SCoord3D and TCoord are the spatial and temporal
+// coordinates, ReferenceDetails the frames, segments, channels, presentation
+// state and value mappings of an image or waveform reference. They are read
+// leniently (what a rule forbids is read as it is and listed in
+// ContentItem.Issues) and written strictly (a changed value that breaks its
+// rule is refused; an unchanged one is written as the elements it came from).
+// ContentItem.Validate checks a tree against the Relationship Content
+// Constraints of an SR IOD, tables generated from PS3.3 A.35.
+//
+// KeyObjectSelection.ToDataset writes a Key Object Selection (TID 2010) with
+// the evidence built from its references, and NewRejectionNote builds the
+// note of an IHE Imaging Object Change Management rejection.
+//
 // # Validation
 //
 // ## Basic Validation

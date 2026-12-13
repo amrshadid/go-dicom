@@ -3,7 +3,6 @@ package dicomweb
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -98,30 +97,19 @@ func sameOrigin(a, b *url.URL) bool {
 // RetrieveBulkData says. The values together are bounded as one response
 // is (WithMaxResponseBytes), since they are held together.
 func (c *Client) RetrieveMetadataWithBulkData(ctx context.Context, studyUID, seriesUID, instanceUID string) ([]*dataset.Dataset, error) {
-	segments, err := instancePath(studyUID, seriesUID, instanceUID)
+	response, u, err := c.metadataResponse(ctx, studyUID, seriesUID, instanceUID, c.metadataAccept())
 	if err != nil {
 		return nil, err
 	}
-	u := c.resource(append(segments, "metadata")...)
-	response, err := c.do(ctx, http.MethodGet, u, jsonMedia, "", nil, http.StatusOK, http.StatusNoContent)
-	if err != nil {
-		return nil, err
-	}
-	objects, err := c.jsonObjects(response)
-	if err != nil {
-		return nil, err
-	}
-	instances, err := jsonToDatasets(objects)
+	instances, err := c.datasets(response)
 	if err != nil {
 		return nil, err
 	}
 
 	left := c.maxResponse
-	for i, object := range objects {
+	for i := range instances {
 		var references []bulkReference
-		if err := bulkReferences(object, nil, &references); err != nil {
-			return nil, fmt.Errorf("dicomweb: result %d: %w", i, err)
-		}
+		bulkReferences(instances[i], nil, &references)
 		for _, ref := range references {
 			target, err := c.serviceReference(ref.uri, u)
 			if err != nil {
@@ -191,60 +179,31 @@ func (r bulkReference) String() string {
 	return strings.Join(steps, ".")
 }
 
-// jsonElement is what bulkReferences reads of a DICOM JSON element.
-type jsonElement struct {
-	VR          string            `json:"vr"`
-	BulkDataURI string            `json:"BulkDataURI"`
-	Value       []json.RawMessage `json:"Value"`
-}
-
-// bulkReferences adds the elements of a DICOM JSON object that are held by
-// BulkDataURI, at any depth, to found.
-func bulkReferences(object json.RawMessage, path []bulkStep, found *[]bulkReference) error {
-	var members map[string]jsonElement
-	if err := json.Unmarshal(object, &members); err != nil {
-		return err
-	}
-	for key, element := range members {
-		at, err := jsonTag(key)
-		if err != nil {
-			return err
+// bulkReferences adds the elements of a data set read from metadata that
+// are held by BulkDataURI, at any depth, to found. Items are counted as set
+// counts them, so a path found here leads there.
+func bulkReferences(ds *dataset.Dataset, path []bulkStep, found *[]bulkReference) {
+	for _, elem := range ds.GetAll() {
+		at, ok := elem.Tag()
+		if !ok {
+			continue
 		}
 		here := append(append([]bulkStep(nil), path...), bulkStep{tag: at})
-		if element.BulkDataURI != "" {
-			*found = append(*found, bulkReference{path: here, vr: element.VR, uri: element.BulkDataURI})
+		if elem.BulkDataURI != "" {
+			*found = append(*found, bulkReference{path: here, vr: string(elem.GetVR()), uri: elem.BulkDataURI})
 			continue
 		}
-		if element.VR != string(dataelem.SQ) {
+		seq, ok := elem.GetValue().(*sequence.Sequence)
+		if !ok {
 			continue
 		}
-		// Items are counted as the data set's parser counts them: objects
-		// only, so an index here is an index there.
-		item := 0
-		for _, raw := range element.Value {
-			if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
-				continue
+		for i, item := range seq.Items() {
+			if nested, ok := item.(*dataset.Dataset); ok {
+				here[len(here)-1].item = i
+				bulkReferences(nested, here, found)
 			}
-			here[len(here)-1].item = item
-			if err := bulkReferences(raw, here, found); err != nil {
-				return err
-			}
-			item++
 		}
 	}
-	return nil
-}
-
-// jsonTag reads a DICOM JSON member name, eight hex digits.
-func jsonTag(key string) (tag.Tag, error) {
-	var group, element uint16
-	if len(key) != 8 {
-		return 0, fmt.Errorf("%q is not a DICOM JSON tag", key)
-	}
-	if _, err := fmt.Sscanf(key, "%04X%04X", &group, &element); err != nil {
-		return 0, fmt.Errorf("%q is not a DICOM JSON tag", key)
-	}
-	return tag.New(group, element), nil
 }
 
 // set puts a value in the element the reference names, in ds or in the

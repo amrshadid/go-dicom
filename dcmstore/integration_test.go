@@ -29,6 +29,7 @@ func TestAnArchiveOverARealAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -67,16 +68,19 @@ func TestAnArchiveOverARealAssociation(t *testing.T) {
 	}
 	defer func() { _ = finder.Release(ctx) }()
 
+	// PATIENT is a level of Patient Root; Study Root has none, and a PATIENT
+	// query on it is refused A900.
 	for _, tc := range []struct {
 		level string
+		class string
 		want  int
 	}{
-		{"PATIENT", 2},
-		{"STUDY", 2},
-		{"SERIES", 3},
-		{"IMAGE", 4},
+		{"PATIENT", network.PatientRootQueryRetrieveFind, 2},
+		{"STUDY", network.StudyRootQueryRetrieveFind, 2},
+		{"SERIES", network.StudyRootQueryRetrieveFind, 3},
+		{"IMAGE", network.StudyRootQueryRetrieveFind, 4},
 	} {
-		results, err := finder.FindWithSOPClass(ctx, network.StudyRootQueryRetrieveFind,
+		results, err := finder.FindWithSOPClass(ctx, tc.class,
 			query(tc.level, map[tag.Tag]string{
 				tag.New(0x0010, 0x0020): "",
 				tag.New(0x0020, 0x000D): "",
@@ -114,6 +118,7 @@ func TestRetrievingAStudyWithCGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for _, i := range corpus {
 		if _, err := store.Store(ctx, i.dataset()); err != nil {
 			t.Fatalf("Store: %v", err)
@@ -177,6 +182,7 @@ func TestARefusedInstanceDoesNotEndTheAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -267,6 +273,10 @@ func queryContexts() []network.PresentationContextItem {
 		AbstractSyntax:   network.StudyRootQueryRetrieveFind,
 		TransferSyntaxes: network.DefaultTransferSyntaxes(),
 	}, {
+		ID:               7,
+		AbstractSyntax:   network.PatientRootQueryRetrieveFind,
+		TransferSyntaxes: network.DefaultTransferSyntaxes(),
+	}, {
 		ID:               3,
 		AbstractSyntax:   network.StudyRootQueryRetrieveGet,
 		TransferSyntaxes: network.DefaultTransferSyntaxes(),
@@ -300,6 +310,7 @@ func TestAnArchiveAcceptsCompressedPixelData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
@@ -369,6 +380,7 @@ func TestACompressedInstanceIsStoredInItsOwnSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
 	})
@@ -455,6 +467,7 @@ func TestAnArchiveCommitsWhatItStored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "ARCHIVE", BindAddress: "127.0.0.1", Port: freePort(t),
 	})

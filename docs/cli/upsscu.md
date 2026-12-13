@@ -22,9 +22,10 @@ action is one flag; one action per run.
 | `-query` | C-FIND | Query |
 | `-watch UID\|global` | N-ACTION subscribe, then N-EVENT-REPORT | Watch |
 
-It does not run a UPS SCP; the library's `network.UPSHandler` is one. For
-Modality Worklist and MPPS, use [findscu](findscu.md) `-worklist` and
-[mppsscu](mppsscu.md).
+`-web URL` does the same actions over UPS-RS, the DICOMweb Worklist
+Service, instead of DIMSE (see below). [upsscp](upsscp.md) runs a UPS SCP
+that serves both. For Modality Worklist and MPPS, use [findscu](findscu.md)
+`-worklist` and [mppsscu](mppsscu.md).
 
 dcmtk has no UPS tool; pynetdicom does it in a script.
 
@@ -129,9 +130,39 @@ they open to the watcher: `-port` listens for those, under the `-aet`
 title, which the SCP must map to this machine's address. Without
 `-max-events` the watch runs until interrupted, then unsubscribes.
 `-deletion-lock` asks the SCP to keep finished steps until you unsubscribe.
+Creating a step does not subscribe you to it: an SCU hears of a step only
+while it subscribes (PS3.4 CC.2.4.2, CC.2.4.3), so a scheduler that wants
+to know when its step finishes watches it. An SCP Status Change event
+(type 4) says the SCP is `GOING DOWN` or has `RESTARTED`, and whether it
+kept its subscriptions (`WARM START`) or lost them (`COLD START`), in which
+case subscribe again.
+
+### Over UPS-RS
+
+```bash
+go-dicom upsscu -web http://127.0.0.1:18931/dicom-web -aet TPS -create -label 'CT chest reconstruction' -patient-name 'Doe^Jane' -patient-id PID1002 -uid 1.2.826.0.1.3680043.10.511.6.1
+go-dicom upsscu -web http://127.0.0.1:18931/dicom-web -aet TPS -claim 1.2.826.0.1.3680043.10.511.6.1
+```
+
+```
+Create: HTTP 201
+Procedure step 1.2.826.0.1.3680043.10.511.6.1 is SCHEDULED
+Change State: HTTP 200
+Procedure step 1.2.826.0.1.3680043.10.511.6.1 is IN PROGRESS
+Transaction UID 2.25.150948068918893852200645375557763389548: give it to -set, -complete or -cancel
+```
+
+With `-web` every action is a UPS-RS transaction (PS3.18 11) on the service
+at that URL, and `-aet` is the requester the server names in the events it
+sends. `-watch` opens the notification connection, a WebSocket at
+`/subscribers/{AE}`, subscribes, prints each event and unsubscribes. The
+token is sent from `DICOMWEB_TOKEN`, as for [qido](qido.md). `-port`, `-tls`
+and a `host:port` do not apply.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - `-query` sends a C-FIND with `-patient-id`, `-state` and `-json` as keys;
   it needs an SCP that serves the UPS Query SOP class (the test peer used
   for these examples did not, so no example is shown).
@@ -146,7 +177,7 @@ title, which the SCP must map to this machine's address. Without
 
 ## See also
 
-- [mppsscu](mppsscu.md), [findscu](findscu.md), [commitscu](commitscu.md)
+- [upsscp](upsscp.md), [mppsscu](mppsscu.md), [findscu](findscu.md), [commitscu](commitscu.md)
 - [Workflow services](../guides/workflow-services.md)
 - [Networking with an SCU](../guides/network-scu.md)
 - [Examples](../examples.md)

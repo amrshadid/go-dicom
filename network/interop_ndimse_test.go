@@ -13,6 +13,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -29,44 +30,19 @@ import (
 // the workflows against pynetdicom, which has no reason to agree with our
 // mistakes.
 
-// requirePynetdicom skips the test when pynetdicom is not importable — except
-// where GODICOM_REQUIRE_INTEROP is set, which makes the absence a failure.
-//
-// These tests are the only thing standing behind the README's claim that MPPS
-// and print management are verified against pynetdicom, and they skip on any
-// machine without it. That is right for a contributor's laptop and wrong for CI,
-// where a skip is indistinguishable from a pass and the claim would quietly stop
-// being true. The interoperability job sets the variable.
-func requirePynetdicom(t *testing.T) {
-	t.Helper()
-
-	_, pathErr := exec.LookPath("python3")
-	importErr := pathErr
-	if pathErr == nil {
-		importErr = exec.Command("python3", "-c", "import pynetdicom").Run()
-	}
-	if importErr == nil {
-		return
-	}
-	if os.Getenv("GODICOM_REQUIRE_INTEROP") != "" {
-		t.Fatalf("GODICOM_REQUIRE_INTEROP is set but pynetdicom is not importable: %v", importErr)
-	}
-	t.Skipf("pynetdicom not available (%v); skipping third-party interoperability check", importErr)
-}
-
 // startPynetdicomSCP writes the given python source to a temp file, runs it, and
 // returns the address it bound. The script must bind port 0 and print
 // "PORT <n>" so tests never collide on a fixed port.
 func startPynetdicomSCP(t *testing.T, source string) string {
 	t.Helper()
-	requirePynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 
 	script := t.TempDir() + "/scp.py"
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
 
-	cmd := exec.Command("python3", script)
+	cmd := exec.Command(python, script)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -470,13 +446,13 @@ func freePort(t *testing.T) int {
 // it exits non-zero, so an association pynetdicom rejected cannot pass silently.
 func runPynetdicomSCU(t *testing.T, source string) {
 	t.Helper()
-	requirePynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 
 	script := t.TempDir() + "/scu.py"
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
-	out, err := exec.Command("python3", script).CombinedOutput()
+	out, err := exec.Command(python, script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("pynetdicom SCU failed: %v\n%s", err, out)
 	}
@@ -490,7 +466,7 @@ func runPynetdicomSCU(t *testing.T, source string) {
 // required, and a disagreement produces success responses on both sides rather
 // than an error.
 func TestUPSAgainstPynetdicom(t *testing.T) {
-	store := newMemoryUPSStore()
+	store := network.NewUPSMemoryStore()
 	scp := network.NewSCP(network.SCPConfig{
 		AETitle: "GO_UPS_SCP", Port: freePort(t), BindAddress: "127.0.0.1",
 	})

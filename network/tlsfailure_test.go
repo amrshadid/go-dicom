@@ -192,6 +192,7 @@ func TestTLSHandshakeChecksAreNamed(t *testing.T) {
 		{errors.New("tls: client didn't provide a certificate"), TLSCheckNoClientCertificate},
 		{errors.New("remote error: tls: bad certificate"), TLSCheckPeerAlert},
 		{errors.New("tls: client offered only unsupported versions: [301]"), TLSCheckProtocol},
+		{&ProfileCertificateError{Profile: TLSProfileModifiedBCP195RFC8996, Reason: "an RSA key of 1024 bits"}, TLSCheckCertificateInvalid},
 		{errors.New("EOF"), TLSCheckConnection},
 	} {
 		got := classifyHandshake(NewCommunicationError("READ_PDU", "failed to read PDU header", c.err))

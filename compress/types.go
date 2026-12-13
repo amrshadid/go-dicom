@@ -5,8 +5,11 @@
 package compress
 
 import (
+	"context"
 	"io"
 	"sync"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Type Definitions
@@ -79,6 +82,38 @@ type FrameDecompressor interface {
 type Compressor interface {
 	// Compress compresses the given data
 	Compress(data []byte) ([]byte, error)
+}
+
+// ContextDecompressor is a decoder that a context can stop. The dataset
+// package checks for it with a type assertion, as it does for
+// FrameDecompressor, and uses it when a call carries a context
+// (Dataset.DecompressInPlaceContext, Dataset.TranscodeContext); a decoder
+// without it is called as before, and only the frame boundaries are points
+// at which such a call can stop.
+//
+// DecompressContext is Decompress, and once ctx is done it returns ctx's
+// error (context.Canceled or context.DeadlineExceeded) instead of a frame.
+// How often it looks is the decoder's: often enough that a large frame stops
+// within milliseconds. Every bundled decoder implements it: RLE looks once a
+// segment and a megabyte, JPEG-LS and JPEG Lossless once a line, JPEG 2000
+// once a code-block, JPEG XL once a group. A decoder registered by the caller
+// (GetExternalRegistry) is canceled only if it implements this.
+type ContextDecompressor interface {
+	DecompressContext(ctx context.Context, data []byte) ([]byte, error)
+}
+
+// ContextFrameDecompressor is FrameDecompressor that a context can stop, as
+// ContextDecompressor is Decompressor. The dataset package prefers it to
+// DecompressFrame when a call carries a context.
+type ContextFrameDecompressor interface {
+	DecompressFrameContext(ctx context.Context, data []byte, bitsAllocated, bitsStored, pixelRepresentation int) ([]byte, error)
+}
+
+// ContextCompressor is a coder that a context can stop: CompressContext is
+// Compress, and once ctx is done it returns ctx's error instead of a frame.
+// It is checked for with a type assertion, as ContextDecompressor is.
+type ContextCompressor interface {
+	CompressContext(ctx context.Context, data []byte) ([]byte, error)
 }
 
 // Encapsulation Types
@@ -351,4 +386,16 @@ func GetCompressionInfo(compressionType CompressionType) CompressionInfo {
 		RequiresExternal: true,
 		Description:      "Unknown compression type",
 	}
+}
+
+// stopped is err, or ctx's error in its place once ctx is done: a decode a
+// cancel stopped part way fails on whatever it reached, and what the caller
+// needs to hear is why it stopped.
+func stopped(ctx context.Context, err error) error {
+	if err != nil {
+		if done := ctxcheck.Poll(ctx); done != nil {
+			return done
+		}
+	}
+	return err
 }

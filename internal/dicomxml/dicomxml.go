@@ -25,8 +25,9 @@
 //
 // XML is UTF-8 here. Text is converted to it from the character set the data
 // set declares, by a function the caller gives (Options.Text), and Specific
-// Character Set (0008,0005) is written as declared: PS3.19 has it say what
-// the source was in, not what the XML is in.
+// Character Set (0008,0005) is written as declared, or as the source file
+// declared it (dicomjson.Attribute.Shown): PS3.19 has it say what the source
+// was in, not what the XML is in.
 package dicomxml
 
 import (
@@ -43,6 +44,7 @@ import (
 	"github.com/amrshadid/go-dicom/internal/dicomjson"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Namespace is the namespace of the Native DICOM Model (PS3.19 A.1.6).
@@ -162,6 +164,16 @@ func (x *writer) attribute(item *dicomjson.Item, a *dicomjson.Attribute, outers 
 		}
 	}
 
+	// An element with no value that was read by reference is written with
+	// the reference, as DICOM JSON's writer does (PS3.19 A.1.5).
+	if len(raw) == 0 && !a.InFile && a.BulkDataURI != "" {
+		x.open(item, a.Tag, resolved)
+		x.str(`<BulkData uri="`)
+		x.text(a.BulkDataURI)
+		x.str(`"/>` + "\n</DicomAttribute>\n")
+		return x.err
+	}
+
 	if vr.IsBinary(resolved) && (len(raw) > 0 || a.InFile) {
 		decision := BulkDecision{}
 		if x.opts.Bulk != nil {
@@ -202,6 +214,9 @@ func (x *writer) attribute(item *dicomjson.Item, a *dicomjson.Attribute, outers 
 
 	if declared != "" && x.opts.Text != nil && vr.IsCharacterSet(resolved) {
 		raw = x.opts.Text(resolved, raw, declared)
+	}
+	if a.Shown != nil {
+		raw = a.Shown
 	}
 	values, err := renderValues(resolved, raw)
 	if err != nil {
@@ -297,7 +312,8 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 				binary.LittleEndian.Uint16(raw[i:]), binary.LittleEndian.Uint16(raw[i+2:])))
 		}
 		return out, nil
-	case "US", "SS", "UL", "SL", "SV", "UV", "FL", "FD":
+	}
+	if vr.IsBinaryNumber(vrName) {
 		return binaryNumbers(vrName, raw)
 	}
 
@@ -307,8 +323,7 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 	}
 	// LT, ST, UT and UR hold one value, and a backslash in them is a
 	// character, not a separator (PS3.5 6.2).
-	switch vrName {
-	case "LT", "ST", "UT", "UR":
+	if vr.IsSingleValued(vrName) {
 		return []string{text}, nil
 	}
 	parts := strings.Split(text, `\`)
@@ -328,34 +343,28 @@ func renderValues(vrName string, raw []byte) ([]string, error) {
 // is written with as many digits as it takes to read back the same value,
 // and infinities and NaN by the names strconv reads.
 func binaryNumbers(vrName string, raw []byte) ([]string, error) {
-	width := map[string]int{"US": 2, "SS": 2, "UL": 4, "SL": 4, "FL": 4, "SV": 8, "UV": 8, "FD": 8}[vrName]
+	width := vr.ValueSize(vrName)
 	if len(raw)%width != 0 {
 		return nil, fmt.Errorf("a %s value of %d bytes is not a whole number of %d-byte values",
 			vrName, len(raw), width)
 	}
-	out := make([]string, 0, len(raw)/width)
-	for i := 0; i+width <= len(raw); i += width {
-		b := raw[i : i+width]
-		var s string
-		switch vrName {
-		case "US":
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
-		case "SS":
-			s = strconv.FormatInt(int64(int16(binary.LittleEndian.Uint16(b))), 10)
-		case "UL":
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b)), 10)
-		case "SL":
-			s = strconv.FormatInt(int64(int32(binary.LittleEndian.Uint32(b))), 10)
-		case "UV":
-			s = strconv.FormatUint(binary.LittleEndian.Uint64(b), 10)
-		case "SV":
-			s = strconv.FormatInt(int64(binary.LittleEndian.Uint64(b)), 10)
-		case "FL":
-			s = formatFloat(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), 32)
-		case "FD":
-			s = formatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 64)
+	n, err := values.DecodeNumbers(vrName, raw, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, n.Len())
+	for _, v := range n.Float {
+		bits := 64
+		if vrName == "FL" {
+			bits = 32
 		}
-		out = append(out, s)
+		out = append(out, formatFloat(v, bits))
+	}
+	for _, v := range n.Signed {
+		out = append(out, strconv.FormatInt(v, 10))
+	}
+	for _, v := range n.Unsigned {
+		out = append(out, strconv.FormatUint(v, 10))
 	}
 	return out, nil
 }

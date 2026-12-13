@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 )
 
 // VRMetadata contains metadata about a Value Representation type.
@@ -21,6 +24,11 @@ type VRMetadata struct {
 }
 
 // VRMetadataMap contains metadata for all standard DICOM Value Representations.
+//
+// The sizes of the numeric VRs (MaxLength of US, SS, UL, SL, FL, FD, SV, UV and
+// AT) are written out, because the text of this declaration is the exported
+// API that scripts/lib/sh/api-diff.sh compares; internal/vr.ValueSize is the one fact
+// of them, and TestVRMetadataMapAgreesWithInternalVR holds the two equal.
 var VRMetadataMap = map[string]VRMetadata{
 	"AE": {Code: "AE", Name: "Application Entity", MaxLength: 16, Padding: " ", IsString: true},
 	"AS": {Code: "AS", Name: "Age String", MaxLength: 4, Padding: " ", IsString: true},
@@ -65,13 +73,16 @@ var (
 	reCS = regexp.MustCompile(`^[A-Z0-9 _]*$`)
 	reDS = regexp.MustCompile(`^ *[+\-]?(\d+|\d+\.\d*|\.\d+)([eE][+\-]?\d+)? *$`)
 	reIS = regexp.MustCompile(`^ *[+\-]?\d+ *$`)
-	reDA = regexp.MustCompile(`^\d{4}(0[1-9]|1[0-2])([0-2]\d|3[01])$`)
+	// DA is YYYYMMDD of a date that exists; the pattern holds the ranges and
+	// calendarDateExists the days of the month (PS3.5 Table 6.2-1).
+	reDA = regexp.MustCompile(`^\d{4}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$`)
 	// TM is HH[MM[SS[.F{1,6}]]], the seconds up to 60 for a leap second
 	// (PS3.5 Table 6.2-1). A fraction needs the seconds before it.
 	reTM = regexp.MustCompile(`^([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?$`)
 	// DT is YYYY[MM[DD[HH[MM[SS[.F{1,6}]]]]]][&ZZXX], each part only after the
-	// one before it, and an offset from UTC of sign, hours and minutes.
-	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])(([0-2]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?([+-]\d{4})?$`)
+	// one before it, and an offset from UTC of sign, hours and minutes, which
+	// is -1200 to +1400 (PS3.5 Table 6.2-1).
+	reDT = regexp.MustCompile(`^\d{4}((0[1-9]|1[0-2])((0[1-9]|[12]\d|3[01])(([01]\d|2[0-3])([0-5]\d((60|[0-5]\d)(\.\d{1,6})?)?)?)?)?)?(\+((0\d|1[0-3])[0-5]\d|1400)|-((0\d|11)[0-5]\d|1200))?$`)
 	reUI = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*$`)
 	reUR = regexp.MustCompile(`^[A-Za-z_\d:/?#\[\]@!$&'()*+,;=%\-.~]* *$`)
 )
@@ -108,6 +119,13 @@ func ValidateType(vr string, value interface{}) (bool, string) {
 }
 
 // ValidateVRLength checks if a value length is within the VR's constraints.
+//
+// PS3.5 Table 6.2-1 gives the maximum of LO, LT, PN, SH and ST in characters
+// and the others in bytes, and the maximum of a value, not of a multi-valued
+// element: "A\B" of two CS is two values of one byte each. A string is counted
+// in runes, and so are bytes that are UTF-8; bytes that are not (a value still
+// in the character set it was written in) can only be counted as bytes, which
+// over-counts a multibyte set. A PN's limit is of each of its component groups.
 func ValidateVRLength(vr string, value interface{}) (bool, string) {
 	metadata, exists := VRMetadataMap[vr]
 	if !exists {
@@ -118,21 +136,63 @@ func ValidateVRLength(vr string, value interface{}) (bool, string) {
 		return true, ""
 	}
 
-	var length int
+	if metadata.IsBinary {
+		// US, SS, UL, SL, FL, FD, AT, SV and UV: MaxLength is the size of one
+		// value, and an element holds a whole number of them (PS3.5 Table
+		// 6.2-1, 6.4).
+		n := 0
+		switch v := value.(type) {
+		case string:
+			n = len(v)
+		case []byte:
+			n = len(v)
+		default:
+			return true, ""
+		}
+		if n%metadata.MaxLength != 0 {
+			return false, fmt.Sprintf("VR %s value length %d is not a multiple of %d", vr, n, metadata.MaxLength)
+		}
+		return true, ""
+	}
+
+	var text string
 	switch v := value.(type) {
 	case string:
-		length = len(v)
+		text = v
 	case []byte:
-		length = len(v)
+		text = string(v)
 	default:
 		return true, ""
 	}
 
-	if length > metadata.MaxLength {
-		return false, fmt.Sprintf("VR %s value length %d exceeds maximum %d", vr, length, metadata.MaxLength)
+	values := []string{text}
+	if splitsOnBackslash(metadata) {
+		values = strings.Split(text, `\`)
+	}
+	for _, v := range values {
+		parts := []string{v}
+		if vr == "PN" {
+			parts = strings.Split(v, "=")
+		}
+		for _, part := range parts {
+			length := len(part)
+			if vrfacts.LengthInCharacters(vr) && utf8.ValidString(part) {
+				length = utf8.RuneCountInString(part)
+			}
+			if length > metadata.MaxLength {
+				return false, fmt.Sprintf("VR %s value length %d exceeds maximum %d", vr, length, metadata.MaxLength)
+			}
+		}
 	}
 
 	return true, ""
+}
+
+// splitsOnBackslash reports whether a backslash separates the values of an
+// element of the VR: the character strings other than LT, ST, UT and UR, which
+// hold one value (PS3.5 6.4).
+func splitsOnBackslash(m VRMetadata) bool {
+	return m.IsString && !vrfacts.IsSingleValued(m.Code)
 }
 
 // ValidateRegex validates a value against the VR's regex pattern.
@@ -173,11 +233,63 @@ func ValidateRegex(vr string, value interface{}) (bool, string) {
 		return true, ""
 	}
 
-	if !re.MatchString(strValue) {
-		return false, fmt.Sprintf("VR %s value '%s' does not match expected format", vr, strValue)
+	// The pattern is of one value. A field holds several separated by
+	// backslashes (PS3.5 6.4), and is padded to even length at its end, with
+	// a NUL for a UI and a space for the others (PS3.5 6.2); the padding is
+	// not part of the last value.
+	strValue = trimPadding(vr, strValue)
+	values := []string{strValue}
+	if splitsOnBackslash(VRMetadataMap[vr]) {
+		values = strings.Split(strValue, `\`)
+	}
+	for _, v := range values {
+		// An empty value is no value, which any VR may hold: a Type 2
+		// attribute that is unknown, or one value of several left empty.
+		if v == "" {
+			continue
+		}
+		if !re.MatchString(v) || ((vr == "DA" || vr == "DT") && !calendarDateExists(v)) {
+			return false, fmt.Sprintf("VR %s value '%s' does not match expected format", vr, v)
+		}
 	}
 
 	return true, ""
+}
+
+// trimPadding removes the padding at the end of a value field: the NULs of a
+// UI, and the spaces (and the NULs some equipment pads with) of the other
+// character strings.
+func trimPadding(vr, s string) string {
+	if vr == "UI" {
+		return strings.TrimRight(s, "\x00")
+	}
+	return strings.TrimRight(s, " \x00")
+}
+
+// calendarDateExists reports whether the YYYY, MM and DD a DA or DT starts
+// with name a day that exists: the pattern holds the ranges, and this the
+// length of each month, leap years included. A value with no day (a DT of a
+// year or a month) passes.
+func calendarDateExists(s string) bool {
+	if len(s) < 8 || !allNumerals(s[:8]) {
+		return true
+	}
+	year, err1 := strconv.Atoi(s[0:4])
+	month, err2 := strconv.Atoi(s[4:6])
+	day, err3 := strconv.Atoi(s[6:8])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return true
+	}
+	return day <= time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+func allNumerals(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateValue performs complete validation (type + length + regex).
@@ -197,6 +309,25 @@ func ValidateValue(vr string, value interface{}) error {
 		return fmt.Errorf("format validation: %s", msg)
 	}
 
+	// The range of an IS, which its format does not bound; CheckValue
+	// judges it the same way.
+	if vr == "IS" {
+		var text string
+		switch v := value.(type) {
+		case string:
+			text = v
+		case []byte:
+			text = string(v)
+		}
+		for _, one := range strings.Split(strings.TrimRight(text, " "), `\`) {
+			if one = strings.TrimSpace(one); one == "" {
+				continue
+			}
+			if msg := isRange(one); msg != "" {
+				return fmt.Errorf("range validation: %s", msg)
+			}
+		}
+	}
 	return nil
 }
 
@@ -314,36 +445,32 @@ type Time struct {
 	Raw   string
 }
 
-// ParseTime parses a TM value in HHMMSS.ffffff format.
+// ParseTime parses a TM value, HH[MM[SS[.F]]] with a fraction of one to six
+// digits (PS3.5 Table 6.2-1), the form dataelem reads too. The value is
+// checked with the same pattern ValidateRegex uses. A leap second (SS of 60)
+// is a valid TM that a time.Time cannot hold, and is refused.
 func ParseTime(value string) (*Time, error) {
 	trimmed := strings.TrimSpace(value)
 
-	// Handle various time formats
-	var t time.Time
-	var err error
-
-	switch len(trimmed) {
-	case 2:
-		t, err = time.Parse("15", trimmed)
-	case 4:
-		t, err = time.Parse("1504", trimmed)
-	case 6:
-		t, err = time.Parse("150405", trimmed)
-	default:
-		// Try with fractional seconds
-		if strings.Contains(trimmed, ".") {
-			t, err = time.Parse("150405.000000", trimmed)
-		} else {
-			return nil, fmt.Errorf("invalid time format: %s", value)
+	if !reTM.MatchString(trimmed) {
+		return nil, fmt.Errorf("invalid time: %s", value)
+	}
+	whole, fraction, _ := strings.Cut(trimmed, ".")
+	var hour, minute, second, nanos int
+	for i, p := range []*int{&hour, &minute, &second} {
+		if len(whole) >= 2*i+2 {
+			*p, _ = strconv.Atoi(whole[2*i : 2*i+2])
 		}
 	}
-
-	if err != nil {
-		return nil, fmt.Errorf("invalid time: %s", value)
+	if second > 59 {
+		return nil, fmt.Errorf("invalid time: %s (a leap second cannot be held in a time.Time)", value)
+	}
+	if fraction != "" {
+		nanos, _ = strconv.Atoi((fraction + "000000000")[:9])
 	}
 
 	return &Time{
-		Value: t,
+		Value: time.Date(0, 1, 1, hour, minute, second, nanos, time.UTC),
 		Raw:   trimmed,
 	}, nil
 }
@@ -380,10 +507,10 @@ func GetVRMetadata(vrCode string) (VRMetadata, error) {
 	return metadata, nil
 }
 
-// IsValidVR checks if a VR code is valid.
+// IsValidVR checks if a VR code is valid: one PS3.5 Table 6.2-1 defines. It
+// answers from internal/vr, the one list of them.
 func IsValidVR(vrCode string) bool {
-	_, exists := VRMetadataMap[vrCode]
-	return exists
+	return vrfacts.IsValid(vrCode)
 }
 
 // GetAllVRCodes returns all valid VR codes.

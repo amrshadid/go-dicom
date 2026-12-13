@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // randomBlock is a code-block of coefficients spread like a wavelet band's:
@@ -192,9 +194,7 @@ func TestEncodeLossyLayers(t *testing.T) {
 		t.Errorf("three layers decode to %.2f dB, one to %.2f", p3, p1)
 	}
 
-	if _, err := exec.LookPath("opj_decompress"); err != nil {
-		t.Skip("opj_decompress is not on PATH")
-	}
+	outsidetools.OpenJPEG(t, "opj_decompress")
 	dir := t.TempDir()
 	in := filepath.Join(dir, "layers.j2k")
 	if err := os.WriteFile(in, three, 0o600); err != nil {
@@ -268,7 +268,7 @@ func TestEncodeLossyReversible(t *testing.T) {
 			t.Errorf("%+v: room for the whole image and it decodes to %.1f dB, not exactly", c, p)
 		}
 
-		if _, err := exec.LookPath("opj_decompress"); err != nil {
+		if _, ok := outsidetools.FindOpenJPEG("opj_decompress"); !ok {
 			continue
 		}
 		theirs := decodeWithOpenJPEG(t, t.TempDir(), data, c.comps)

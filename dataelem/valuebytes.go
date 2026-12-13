@@ -68,6 +68,10 @@ func ValueBytes(vr VR, value any) ([]byte, error) {
 		// Made as the element is written, from a file this function cannot
 		// see, for the same reason.
 		return nil, fmt.Errorf("the value is not in memory: %s; only filewriter, given its source, can write it", v)
+	case ValueSource:
+		// A stream the writer copies, possibly larger than memory: read
+		// here it would be held whole, which is what it exists to avoid.
+		return nil, fmt.Errorf("the value is not in memory: a %T of %d bytes; only filewriter can write it", v, v.Len())
 	}
 
 	numbers, ok := numericValues(value)
@@ -113,6 +117,30 @@ func (de *DataElement) Bytes() ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// Text returns the element's value as text, read through Bytes, with the
+// padding at its end removed: the spaces PS3.5 6.2 pads a character string
+// with, and the NUL a UID is padded with (and some equipment pads other
+// strings with). The values of a multi-valued element keep the backslash
+// between them. It is false when Bytes is.
+//
+// Only trailing padding goes. A leading space is part of the value for
+// the VRs that do not declare it insignificant (PS3.5 Table 6.2-1: LT, ST
+// and UT say leading spaces are significant, and a UID, a date or a UR may
+// not have one), and in a UID or a date it is an error a validator must be
+// able to see. A caller whose VR says leading spaces are not significant
+// (AE, CS, DS, IS, LO, SH) trims them itself.
+//
+// This is the one way to read a text attribute: code that asserted
+// GetValue().([]byte), or switched on []byte and string, read a value held
+// as a []string, or built from a number, as absent.
+func (de *DataElement) Text() (string, bool) {
+	b, ok := de.Bytes()
+	if !ok {
+		return "", false
+	}
+	return strings.TrimRight(string(b), " \x00"), true
 }
 
 // number is one Go numeric value, kept in whichever form holds it exactly.
@@ -279,21 +307,31 @@ func integerStrings(numbers []number) ([]byte, error) {
 	return []byte(strings.Join(parts, `\`)), nil
 }
 
-// decimalStrings renders DS values in at most 16 characters each, the limit
-// PS3.5 Table 6.2-1 sets, dropping precision rather than exceeding it.
+// FormatDS renders a number as a DS value of at most 16 characters, the limit
+// PS3.5 Table 6.2-1 sets, dropping precision rather than exceeding it. It is
+// how a float64 value of a DS element is written, so a caller that needs to know
+// the value a file will hold can parse what FormatDS returns.
+func FormatDS(f float64) (string, error) {
+	if math.IsInf(f, 0) || math.IsNaN(f) {
+		return "", fmt.Errorf("%v cannot be written as DS", f)
+	}
+	s := strconv.FormatFloat(f, 'g', -1, 64)
+	for precision := 15; len(s) > 16 && precision > 0; precision-- {
+		s = strconv.FormatFloat(f, 'g', precision, 64)
+	}
+	if len(s) > 16 {
+		return "", fmt.Errorf("%v does not fit the 16 characters of DS", f)
+	}
+	return s, nil
+}
+
+// decimalStrings renders DS values with FormatDS.
 func decimalStrings(numbers []number) ([]byte, error) {
 	parts := make([]string, len(numbers))
 	for i, n := range numbers {
-		f := n.float()
-		if math.IsInf(f, 0) || math.IsNaN(f) {
-			return nil, fmt.Errorf("%v cannot be written as DS", f)
-		}
-		s := strconv.FormatFloat(f, 'g', -1, 64)
-		for precision := 15; len(s) > 16 && precision > 0; precision-- {
-			s = strconv.FormatFloat(f, 'g', precision, 64)
-		}
-		if len(s) > 16 {
-			return nil, fmt.Errorf("%v does not fit the 16 characters of DS", f)
+		s, err := FormatDS(n.float())
+		if err != nil {
+			return nil, err
 		}
 		parts[i] = s
 	}

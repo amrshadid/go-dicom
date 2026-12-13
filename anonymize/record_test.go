@@ -138,3 +138,111 @@ func TestFileMetaGetsTheRemappedUID(t *testing.T) {
 		t.Errorf("Retain UIDs changed the meta's UID to %q", kept.MediaStorageSOPInstanceUID)
 	}
 }
+
+// TestFileMetaFollowsACustomActionOnTheInstanceUID: the meta's Media Storage
+// SOP Instance UID has to name the instance the file holds (PS3.10 7.1), so
+// AnonymizeFileMeta gives it what the data set's SOP Instance UID was given,
+// whatever decided it. It looked at Retain UIDs alone: with a custom keep on
+// (0008,0018) the data set kept its UID and the meta took a new one.
+func TestFileMetaFollowsACustomActionOnTheInstanceUID(t *testing.T) {
+	const original = "1.2.3.4.5.6"
+	sop := tag.New(0x0008, 0x0018)
+	for _, c := range []struct {
+		name   string
+		opts   anonymize.Options
+		action anonymize.Action
+		custom bool
+	}{
+		{"default", anonymize.Options{}, 0, false},
+		{"retain uids", anonymize.Options{RetainUIDs: true}, 0, false},
+		{"custom keep", anonymize.Options{}, anonymize.ActionKeep, true},
+		{"custom uid under retain uids", anonymize.Options{RetainUIDs: true}, anonymize.ActionUID, true},
+		{"custom remove", anonymize.Options{}, anonymize.ActionRemove, true},
+		{"custom empty", anonymize.Options{}, anonymize.ActionEmpty, true},
+	} {
+		a := mustNew(t, c.opts)
+		if c.custom {
+			a.SetCustomAction(sop, c.action)
+		}
+		ds := dataset.NewDataset()
+		withValue(t, ds, sop, dataelem.UI, original)
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		meta := &filereader.FileMetaInfo{MediaStorageSOPInstanceUID: original}
+		a.AnonymizeFileMeta(meta)
+		got, _ := ds.Text(sop)
+		if want := strings.TrimRight(got, "\x00 "); meta.MediaStorageSOPInstanceUID != want {
+			t.Errorf("%s: the meta has %q and the data set %q", c.name, meta.MediaStorageSOPInstanceUID, want)
+		}
+	}
+}
+
+// TestEveryCombinationRecordsItsOptions: PS3.15 E.1.1 records the profile and
+// every option applied, by their PS3.16 CID 7050 codes, and E.3.6 has
+// Longitudinal Temporal Information Modified (0028,0303) say what was done to
+// the dates: UNMODIFIED under Full Dates, MODIFIED under Modified Dates. The
+// codes here are written out from CID 7050, not taken from the engine.
+func TestEveryCombinationRecordsItsOptions(t *testing.T) {
+	for _, o := range allOracleOptions() {
+		want := map[string]bool{"113100": true}
+		for code, on := range map[string]bool{
+			"113103": o.cleanGraphics, "113104": o.cleanStructured, "113105": o.cleanDescriptors,
+			"113106": o.dates == datesFull, "113107": o.dates == datesModified, "113108": o.patientChars, "113109": o.device,
+			"113110": o.uids, "113111": o.safePrivate, "113112": o.institution,
+		} {
+			if on {
+				want[code] = true
+			}
+		}
+
+		ds := dataset.NewDataset()
+		withValue(t, ds, tag.New(0x0010, 0x0010), dataelem.PN, "Doe^John")
+		a, err := anonymize.New(o.engineConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Anonymize(ds); err != nil {
+			t.Fatalf("%v: %v", o, err)
+		}
+
+		got := map[string]bool{}
+		var meanings []string
+		if elem, ok := ds.Get(tag.New(0x0012, 0x0064)); ok {
+			seq, _ := elem.GetValue().(*sequence.Sequence)
+			for _, item := range seq.Items() {
+				code := item.(*dataset.Dataset)
+				value := stringValue(t, code, tag.New(0x0008, 0x0100))
+				if got[value] {
+					t.Errorf("%v: code %s recorded twice", o, value)
+				}
+				got[value] = true
+				meanings = append(meanings, stringValue(t, code, tag.New(0x0008, 0x0104)))
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("%v: codes %v, want %v", o, got, want)
+		}
+		for code := range want {
+			if !got[code] {
+				t.Errorf("%v: code %s not recorded", o, code)
+			}
+		}
+		if method := stringValue(t, ds, tag.New(0x0012, 0x0063)); method != strings.Join(meanings, `\`) {
+			t.Errorf("%v: De-identification Method %q, want the codes' meanings %q", o, method, strings.Join(meanings, `\`))
+		}
+
+		ltim := stringValue(t, ds, tag.New(0x0028, 0x0303))
+		if o.dates == datesFull && ltim != "UNMODIFIED" {
+			t.Errorf("%v: Longitudinal Temporal Information Modified %q, want UNMODIFIED", o, ltim)
+		}
+		if o.dates == datesModified && ltim != "MODIFIED" {
+			t.Errorf("%v: Longitudinal Temporal Information Modified %q, want MODIFIED", o, ltim)
+		}
+		if o.dates == datesNone {
+			if _, ok := ds.Get(tag.New(0x0028, 0x0303)); ok {
+				t.Errorf("%v: Longitudinal Temporal Information Modified %q written without a date option", o, ltim)
+			}
+		}
+	}
+}

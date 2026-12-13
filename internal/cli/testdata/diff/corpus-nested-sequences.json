@@ -1,0 +1,809 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/rtplan.dcm",
+  "b": "<corpus>/rtstruct.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": [
+      "no file meta header; parsing as a raw data set in implicit VR little endian"
+    ]
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0002,0001)",
+      "tag": "(0002,0001)",
+      "keyword": "FileMetaInformationVersion",
+      "name": "File Meta Information Version",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "OB",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0002,0002)",
+      "tag": "(0002,0002)",
+      "keyword": "MediaStorageSOPClassUID",
+      "name": "Media Storage SOP Class UID",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.481.5",
+        "length": 30
+      }
+    },
+    {
+      "path": "(0002,0003)",
+      "tag": "(0002,0003)",
+      "keyword": "MediaStorageSOPInstanceUID",
+      "name": "Media Storage SOP Instance UID",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "UI",
+        "value": "1.2.999.999.99.9.9999.9999.20030903150023",
+        "length": 42
+      }
+    },
+    {
+      "path": "(0002,0010)",
+      "tag": "(0002,0010)",
+      "keyword": "TransferSyntaxUID",
+      "name": "Transfer Syntax UID",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.1.2",
+        "length": 18
+      }
+    },
+    {
+      "path": "(0002,0012)",
+      "tag": "(0002,0012)",
+      "keyword": "ImplementationClassUID",
+      "name": "Implementation Class UID",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "UI",
+        "value": "1.2.888.888.88.8.8.8",
+        "length": 20
+      }
+    },
+    {
+      "path": "(0008,0005)",
+      "tag": "(0008,0005)",
+      "keyword": "SpecificCharacterSet",
+      "name": "Specific Character Set",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "CS",
+        "value": "ISO_IR 100",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0008,0012)",
+      "tag": "(0008,0012)",
+      "keyword": "InstanceCreationDate",
+      "name": "Instance Creation Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "20030903",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "20091223",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0013)",
+      "tag": "(0008,0013)",
+      "keyword": "InstanceCreationTime",
+      "name": "Instance Creation Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "150031",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "123840",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,0014)",
+      "tag": "(0008,0014)",
+      "keyword": "InstanceCreatorUID",
+      "name": "Instance Creator UID",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "UI",
+        "value": "1.2.826.0.1.3680043.8.498",
+        "length": 26
+      }
+    },
+    {
+      "path": "(0008,0016)",
+      "tag": "(0008,0016)",
+      "keyword": "SOPClassUID",
+      "name": "SOP Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.481.5",
+        "length": 30
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.481.3",
+        "length": 30
+      }
+    },
+    {
+      "path": "(0008,0018)",
+      "tag": "(0008,0018)",
+      "keyword": "SOPInstanceUID",
+      "name": "SOP Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.777.777.77.7.7777.7777.20030903150023",
+        "length": 42
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.826.0.1.3680043.8.498.2010020400001",
+        "length": 40
+      }
+    },
+    {
+      "path": "(0008,0020)",
+      "tag": "(0008,0020)",
+      "keyword": "StudyDate",
+      "name": "Study Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "20030716",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0030)",
+      "tag": "(0008,0030)",
+      "keyword": "StudyTime",
+      "name": "Study Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "153557",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0050)",
+      "tag": "(0008,0050)",
+      "keyword": "AccessionNumber",
+      "name": "Accession Number",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "",
+        "length": 0
+      },
+      "b": {
+        "vr": "SH",
+        "value": "1",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0008,0060)",
+      "tag": "(0008,0060)",
+      "keyword": "Modality",
+      "name": "Modality",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "RTPLAN",
+        "length": 6
+      },
+      "b": {
+        "vr": "CS",
+        "value": "RTSTRUCT",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0070)",
+      "tag": "(0008,0070)",
+      "keyword": "Manufacturer",
+      "name": "Manufacturer",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "Manufacturer name here",
+        "length": 22
+      },
+      "b": {
+        "vr": "LO",
+        "value": "pydicom",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0080)",
+      "tag": "(0008,0080)",
+      "keyword": "InstitutionName",
+      "name": "Institution Name",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "Here",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0008,1010)",
+      "tag": "(0008,1010)",
+      "keyword": "StationName",
+      "name": "Station Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "COMPUTER002",
+        "length": 12
+      },
+      "b": {
+        "vr": "SH",
+        "value": "station1",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,1040)",
+      "tag": "(0008,1040)",
+      "keyword": "InstitutionalDepartmentName",
+      "name": "Institutional Department Name",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "Radiation Therap",
+        "length": 16
+      }
+    },
+    {
+      "path": "(0008,1070)",
+      "tag": "(0008,1070)",
+      "keyword": "OperatorsName",
+      "name": "Operators' Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "operator",
+        "length": 8
+      },
+      "b": {
+        "vr": "PN",
+        "value": "dmason",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,1090)",
+      "tag": "(0008,1090)",
+      "keyword": "ManufacturerModelName",
+      "name": "Manufacturer's Model Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "Treatment Planning System name here",
+        "length": 36
+      },
+      "b": {
+        "vr": "LO",
+        "value": "TPS",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0010,0010)",
+      "tag": "(0010,0010)",
+      "keyword": "PatientName",
+      "name": "Patient's Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "PN",
+        "value": "Last^First^mid^pre",
+        "length": 18
+      },
+      "b": {
+        "vr": "PN",
+        "value": "Test^Phantom30sep",
+        "length": 18
+      }
+    },
+    {
+      "path": "(0010,0020)",
+      "tag": "(0010,0020)",
+      "keyword": "PatientID",
+      "name": "Patient ID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "id00001",
+        "length": 8
+      },
+      "b": {
+        "vr": "LO",
+        "value": "tPhantom30sep",
+        "length": 14
+      }
+    },
+    {
+      "path": "(0010,0030)",
+      "tag": "(0010,0030)",
+      "keyword": "PatientBirthDate",
+      "name": "Patient's Birth Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "",
+        "length": 0
+      },
+      "b": {
+        "vr": "DA",
+        "value": "19691231",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0010,0040)",
+      "tag": "(0010,0040)",
+      "keyword": "PatientSex",
+      "name": "Patient's Sex",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "O",
+        "length": 2
+      },
+      "b": {
+        "vr": "CS",
+        "value": "M",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,1020)",
+      "tag": "(0018,1020)",
+      "keyword": "SoftwareVersions",
+      "name": "Software Versions",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "softwareV1",
+        "length": 10
+      },
+      "b": {
+        "vr": "LO",
+        "value": "0.9.3",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0018,5100)",
+      "tag": "(0018,5100)",
+      "keyword": "PatientPosition",
+      "name": "Patient Position",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "CS",
+        "value": "HFS",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0020,000D)",
+      "tag": "(0020,000D)",
+      "keyword": "StudyInstanceUID",
+      "name": "Study Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.22.333.4.555555.6.7777777777777777777777777777",
+        "length": 48
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.826.0.1.3680043.8.498.2010020400001.1",
+        "length": 42
+      }
+    },
+    {
+      "path": "(0020,000E)",
+      "tag": "(0020,000E)",
+      "keyword": "SeriesInstanceUID",
+      "name": "Series Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.333.444.55.6.7777.8888",
+        "length": 26
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.826.0.1.3680043.8.498.2010020400001.1.1",
+        "length": 44
+      }
+    },
+    {
+      "path": "(0020,0010)",
+      "tag": "(0020,0010)",
+      "keyword": "StudyID",
+      "name": "Study ID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "study1",
+        "length": 6
+      },
+      "b": {
+        "vr": "SH",
+        "value": "sep30",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0020,0011)",
+      "tag": "(0020,0011)",
+      "keyword": "SeriesNumber",
+      "name": "Series Number",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "IS",
+        "value": "2",
+        "length": 2
+      },
+      "b": {
+        "vr": "IS",
+        "value": "1",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0020,0013)",
+      "tag": "(0020,0013)",
+      "keyword": "InstanceNumber",
+      "name": "Instance Number",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "IS",
+        "value": "1",
+        "length": 2
+      }
+    },
+    {
+      "path": "(3006,0002)",
+      "tag": "(3006,0002)",
+      "keyword": "StructureSetLabel",
+      "name": "Structure Set Label",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SH",
+        "value": "sep30",
+        "length": 6
+      }
+    },
+    {
+      "path": "(3006,0004)",
+      "tag": "(3006,0004)",
+      "keyword": "StructureSetName",
+      "name": "Structure Set Name",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "LO",
+        "value": "sep30",
+        "length": 6
+      }
+    },
+    {
+      "path": "(3006,0008)",
+      "tag": "(3006,0008)",
+      "keyword": "StructureSetDate",
+      "name": "Structure Set Date",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DA",
+        "value": "20091223",
+        "length": 8
+      }
+    },
+    {
+      "path": "(3006,0009)",
+      "tag": "(3006,0009)",
+      "keyword": "StructureSetTime",
+      "name": "Structure Set Time",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "TM",
+        "value": "122507",
+        "length": 6
+      }
+    },
+    {
+      "path": "(3006,0010)",
+      "tag": "(3006,0010)",
+      "keyword": "ReferencedFrameOfReferenceSequence",
+      "name": "Referenced Frame of Reference Sequence",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(3006,0020)",
+      "tag": "(3006,0020)",
+      "keyword": "StructureSetROISequence",
+      "name": "Structure Set ROI Sequence",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 3
+      }
+    },
+    {
+      "path": "(3006,0039)",
+      "tag": "(3006,0039)",
+      "keyword": "ROIContourSequence",
+      "name": "ROI Contour Sequence",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 3
+      }
+    },
+    {
+      "path": "(3006,0080)",
+      "tag": "(3006,0080)",
+      "keyword": "RTROIObservationsSequence",
+      "name": "RT ROI Observations Sequence",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 3
+      }
+    },
+    {
+      "path": "(300A,0002)",
+      "tag": "(300A,0002)",
+      "keyword": "RTPlanLabel",
+      "name": "RT Plan Label",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SH",
+        "value": "Plan1",
+        "length": 6
+      }
+    },
+    {
+      "path": "(300A,0003)",
+      "tag": "(300A,0003)",
+      "keyword": "RTPlanName",
+      "name": "RT Plan Name",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "Plan1",
+        "length": 6
+      }
+    },
+    {
+      "path": "(300A,0006)",
+      "tag": "(300A,0006)",
+      "keyword": "RTPlanDate",
+      "name": "RT Plan Date",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DA",
+        "value": "20030903",
+        "length": 8
+      }
+    },
+    {
+      "path": "(300A,0007)",
+      "tag": "(300A,0007)",
+      "keyword": "RTPlanTime",
+      "name": "RT Plan Time",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "TM",
+        "value": "150023",
+        "length": 6
+      }
+    },
+    {
+      "path": "(300A,000C)",
+      "tag": "(300A,000C)",
+      "keyword": "RTPlanGeometry",
+      "name": "RT Plan Geometry",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "CS",
+        "value": "PATIENT",
+        "length": 8
+      }
+    },
+    {
+      "path": "(300A,0010)",
+      "tag": "(300A,0010)",
+      "keyword": "DoseReferenceSequence",
+      "name": "Dose Reference Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 2
+      }
+    },
+    {
+      "path": "(300A,0070)",
+      "tag": "(300A,0070)",
+      "keyword": "FractionGroupSequence",
+      "name": "Fraction Group Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(300A,00B0)",
+      "tag": "(300A,00B0)",
+      "keyword": "BeamSequence",
+      "name": "Beam Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(300A,0180)",
+      "tag": "(300A,0180)",
+      "keyword": "PatientSetupSequence",
+      "name": "Patient Setup Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(300C,0002)",
+      "tag": "(300C,0002)",
+      "keyword": "ReferencedRTPlanSequence",
+      "name": "Referenced RT Plan Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(300C,0060)",
+      "tag": "(300C,0060)",
+      "keyword": "ReferencedStructureSetSequence",
+      "name": "Referenced Structure Set Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 1
+      }
+    },
+    {
+      "path": "(300E,0002)",
+      "tag": "(300E,0002)",
+      "keyword": "ApprovalStatus",
+      "name": "Approval Status",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "CS",
+        "value": "UNAPPROVED",
+        "length": 10
+      }
+    }
+  ]
+}
+exit 1

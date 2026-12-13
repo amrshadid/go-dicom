@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // The leaf record types of PS3.3 F.5 other than IMAGE. An instance that is not
@@ -18,114 +19,171 @@ const (
 	RecordWaveform       = "WAVEFORM"
 	RecordSRDocument     = "SR DOCUMENT"
 	RecordKeyObjectDoc   = "KEY OBJECT DOC"
+	RecordSpectroscopy   = "SPECTROSCOPY"
 	RecordRawData        = "RAW DATA"
 	RecordRegistration   = "REGISTRATION"
 	RecordFiducial       = "FIDUCIAL"
 	RecordEncapDoc       = "ENCAP DOC"
 	RecordValueMap       = "VALUE MAP"
+	RecordStereometric   = "STEREOMETRIC"
+	RecordPlan           = "PLAN"
+	RecordMeasurement    = "MEASUREMENT"
 	RecordSurface        = "SURFACE"
+	RecordSurfaceScan    = "SURFACE SCAN"
 	RecordTract          = "TRACT"
+	RecordAssessment     = "ASSESSMENT"
+	RecordRadiotherapy   = "RADIOTHERAPY"
+	RecordAnnotation     = "ANNOTATION"
+	RecordWFPresentation = "WF PRESENTATION"
 )
 
-const storageRoot = "1.2.840.10008.5.1.4.1.1."
+// The record types PS3.3 Table F.4-1 places in the root directory entity,
+// with no PATIENT above them: their IODs have no Patient IE.
+const (
+	RecordHangingProtocol = "HANGING PROTOCOL"
+	RecordPalette         = "PALETTE"
+	RecordImplant         = "IMPLANT"
+	RecordImplantAssy     = "IMPLANT ASSY"
+	RecordImplantGroup    = "IMPLANT GROUP"
+	RecordInventory       = "INVENTORY"
+)
 
-// leafRecordTypes maps a SOP Class UID, less the storage root, to its record
-// type, as pydicom's fileset does. A class not listed is indexed as IMAGE.
-var leafRecordTypes = map[string]string{
-	"481.2": RecordRTDose,
-	"481.3": RecordRTStructureSet,
-	"481.5": RecordRTPlan, // RT Plan
-	"481.8": RecordRTPlan, // RT Ion Plan
-	"481.4": RecordRTTreatRecord,
-	"481.6": RecordRTTreatRecord,
-	"481.7": RecordRTTreatRecord,
-	"481.9": RecordRTTreatRecord,
-	"11.1":  RecordPresentation,
-	"11.2":  RecordPresentation,
-	"11.3":  RecordPresentation,
-	"11.4":  RecordPresentation,
-	"11.5":  RecordPresentation,
-	"131":   RecordPresentation, // Basic Structured Display
-	"88.59": RecordKeyObjectDoc,
-	"66":    RecordRawData,
-	"66.1":  RecordRegistration,
-	"66.3":  RecordRegistration,
-	"66.2":  RecordFiducial,
-	"66.5":  RecordSurface,
-	"66.6":  RecordTract,
-	"67":    RecordValueMap,
+// RecordPrivate is the record type of PS3.3 F.6.1 for an instance of a SOP
+// Class with no record type of its own: a private class, or a standard one
+// Table F.4-1 gives none (the procedure protocols). Its Private Record UID
+// (0004,1432) is the instance's SOP Class UID, the definition the record
+// follows.
+const RecordPrivate = "PRIVATE"
+
+// The record types PS3.3-2004 gave the standalone classes it retired with
+// them (the Note to Table F.4-1), whose keys that edition required. An
+// instance of one is indexed as the standard last described it.
+const (
+	recordOverlay     = "OVERLAY"
+	recordModalityLUT = "MODALITY LUT"
+	recordVOILUT      = "VOI LUT"
+	recordCurve       = "CURVE"
+	recordStoredPrint = "STORED PRINT"
+)
+
+// rootRecordTypes are the types whose records sit in the root directory
+// entity (Table F.4-1, first row), PATIENT aside.
+var rootRecordTypes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, t := range generatedRootRecordTypes {
+		if t != RecordPatient {
+			m[t] = true
+		}
+	}
+	return m
+}()
+
+// dicomRoot is the root of the UIDs the standard defines (PS3.5 9.1); a SOP
+// Class under any other root is private.
+const dicomRoot = "1.2.840.10008."
+
+// arcRecordType returns the record type most of the generated classes under
+// the nearest arc above class take, so a class newer than the table, or one
+// retired before the edition it was generated from, takes its kin's type: a
+// waveform trial class (9.1) that of the waveforms under it, an SR trial class
+// that of the SR classes beside it. A tie goes to the type first in
+// alphabetical order, so the answer does not hang on map order.
+func arcRecordType(class string) (string, bool) {
+	for arc := class; len(arc) > len(dicomRoot); {
+		counts := map[string]int{}
+		for c, recordType := range generatedRecordTypes {
+			if recordType != "" && strings.HasPrefix(c, arc+".") {
+				counts[recordType]++
+			}
+		}
+		best, n := "", 0
+		for recordType, c := range counts {
+			if c > n || c == n && recordType < best {
+				best, n = recordType, c
+			}
+		}
+		if n > 0 {
+			return best, true
+		}
+		i := strings.LastIndexByte(arc, '.')
+		if i < 0 {
+			break
+		}
+		arc = arc[:i]
+	}
+	return "", false
+}
+
+// nameKinds are the words of a SOP Class name that name the kind of its
+// instances, with the record type F.5 gives that kind: "Ultrasound Waveform
+// Storage" is a WAVEFORM, "Eddy Current Multi-frame Image Storage" an IMAGE.
+var nameKinds = map[string]string{
+	"IMAGE":              RecordImage,
+	"WAVEFORM":           RecordWaveform,
+	"SR":                 RecordSRDocument,
+	"ENCAPSULATED":       RecordEncapDoc,
+	"PRESENTATION STATE": RecordPresentation,
+}
+
+// recordTypeByName returns the record type a SOP Class name names, or "" when
+// it names none: the longest of the words of nameKinds it holds and, for a
+// retired class, of the record types the Note to Table F.4-1 retired with
+// their classes (Standalone Overlay, Standalone Curve, Stored Print). Words
+// are matched whole, so "IMAGE" is not found in "IMAGERY".
+func recordTypeByName(name string, retired bool) string {
+	words := " " + strings.Join(strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
+		return (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}), " ") + " "
+	best, bestWord := "", ""
+	consider := func(word, recordType string) {
+		longer := len(word) > len(bestWord) || len(word) == len(bestWord) && word < bestWord
+		if longer && strings.Contains(words, " "+word+" ") {
+			best, bestWord = recordType, word
+		}
+	}
+	for word, recordType := range nameKinds {
+		consider(word, recordType)
+	}
+	if retired {
+		for _, recordType := range generatedRetiredRecordTypes {
+			consider(recordType, recordType)
+		}
+	}
+	return best
 }
 
 // leafRecordType returns the record type an instance of sopClass is indexed
-// under. Every waveform class sits under 9, every SR class under 88 and every
-// encapsulated document under 104, so those go by prefix.
+// under. The types come from the standard, by scripts/gen/directory-records.py:
+// a class of PS3.4 takes the type whose PS3.3 F.5 definition references its
+// IOD, and PRIVATE (F.6.1) when none does (the procedure protocols). A class
+// that is not in that table is PRIVATE outside the DICOM root; one the UID
+// registry names takes the type its name names (recordTypeByName): the DICOS
+// and DICONDE classes, whose IODs are defined outside PS3.3, and the retired
+// classes; any other takes the type of its kin under the nearest arc above it.
 func leafRecordType(sopClass string) string {
-	rest, ok := strings.CutPrefix(sopClass, storageRoot)
-	if !ok {
-		return RecordImage
-	}
-	if recordType, ok := leafRecordTypes[rest]; ok {
+	if recordType, ok := generatedRecordTypes[sopClass]; ok {
+		if recordType == "" {
+			return RecordPrivate
+		}
 		return recordType
 	}
-	switch {
-	case strings.HasPrefix(rest, "9."):
-		return RecordWaveform
-	case strings.HasPrefix(rest, "88."):
-		return RecordSRDocument
-	case strings.HasPrefix(rest, "104."):
-		return RecordEncapDoc
+	if !strings.HasPrefix(sopClass, dicomRoot) {
+		return RecordPrivate
 	}
-	return RecordImage
+	if info := uid.GetUIDInfo(sopClass); info != nil {
+		if recordType := recordTypeByName(info.Name, info.IsRetired); recordType != "" {
+			return recordType
+		}
+	}
+	if recordType, ok := arcRecordType(sopClass); ok {
+		return recordType
+	}
+	return RecordPrivate
 }
 
-var (
-	instanceNumber          = tag.New(0x0020, 0x0013)
-	contentDate             = tag.New(0x0008, 0x0023)
-	contentTime             = tag.New(0x0008, 0x0033)
-	contentLabel            = tag.New(0x0070, 0x0080)
-	contentDescription      = tag.New(0x0070, 0x0081)
-	contentCreatorName      = tag.New(0x0070, 0x0084)
-	conceptNameCodeSequence = tag.New(0x0040, 0xA043)
-)
-
-// contentIdentification is the Content Identification Macro that several
-// record types carry.
-var contentIdentification = []tag.Tag{
-	instanceNumber, contentDate, contentTime, contentLabel, contentDescription, contentCreatorName,
-}
-
-// leafRecordKeys are the keys each leaf type copies from its instance, written
-// empty when the instance lacks them, as requiredRecordKeys are. They follow
-// pydicom's DIRECTORY_RECORDERS.
-var leafRecordKeys = map[string][]tag.Tag{
-	RecordRTDose: {instanceNumber, tag.New(0x3004, 0x000A)}, // Dose Summation Type
-	RecordRTStructureSet: {instanceNumber,
-		tag.New(0x3006, 0x0002), tag.New(0x3006, 0x0008), tag.New(0x3006, 0x0009)}, // Structure Set Label, Date, Time
-	RecordRTPlan: {instanceNumber,
-		tag.New(0x300A, 0x0002), tag.New(0x300A, 0x0006), tag.New(0x300A, 0x0007)}, // RT Plan Label, Date, Time
-	RecordRTTreatRecord: {instanceNumber, tag.New(0x3008, 0x0250), tag.New(0x3008, 0x0251)}, // Treatment Date, Time
-	RecordPresentation: {tag.New(0x0070, 0x0082), tag.New(0x0070, 0x0083), // Presentation Creation Date, Time
-		instanceNumber, contentLabel, contentDescription, contentCreatorName},
-	RecordWaveform: {instanceNumber, contentDate, contentTime},
-	RecordRawData:  {instanceNumber, contentDate, contentTime},
-	RecordSRDocument: {instanceNumber, tag.New(0x0040, 0xA491), tag.New(0x0040, 0xA493), // Completion, Verification Flag
-		contentDate, contentTime, conceptNameCodeSequence},
-	RecordKeyObjectDoc: {contentDate, contentTime, instanceNumber, conceptNameCodeSequence},
-	RecordEncapDoc: {contentDate, contentTime, instanceNumber, tag.New(0x0042, 0x0010), // Document Title
-		conceptNameCodeSequence, tag.New(0x0042, 0x0012)}, // MIME Type of Encapsulated Document
-	RecordRegistration: contentIdentification,
-	RecordFiducial:     contentIdentification,
-	RecordValueMap:     contentIdentification,
-	RecordSurface:      contentIdentification,
-	RecordTract:        contentIdentification,
-}
-
-// conditionalRecordKeys are copied only when the instance has them: they are
-// Type 1C, and an empty one would claim a condition that does not hold.
-var conditionalRecordKeys = map[string][]tag.Tag{
-	RecordSRDocument:   {tag.New(0x0040, 0xA030)}, // Verification DateTime
-	RecordPresentation: {tag.New(0x0008, 0x1115)}, // Referenced Series Sequence
-}
+// tagPrivateRecordUID is Private Record UID (0004,1432), Type 1C in a
+// PRIVATE record (PS3.3 Table F.3-3).
+var tagPrivateRecordUID = tag.New(0x0004, 0x1432)
 
 var tagSpecificCharacterSet = tag.New(0x0008, 0x0005)
 

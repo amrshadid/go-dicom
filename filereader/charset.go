@@ -7,6 +7,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/charset"
 	fileparse "github.com/amrshadid/go-dicom/internal/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -56,7 +57,7 @@ func (df *DICOMFile) DecodeTextValueWithContext(ctx context.Context, elem *DataE
 		return "", fmt.Errorf("element is nil")
 	}
 
-	if !isTextVR(elem.VR) {
+	if !vrfacts.IsCharacterSet(elem.VR) {
 		return "", fmt.Errorf("VR %s is not a text VR", elem.VR)
 	}
 
@@ -116,7 +117,7 @@ func (df *DICOMFile) DecodeAllTextValuesWithContext(ctx context.Context) map[tag
 	}
 
 	for _, elem := range df.DataElements {
-		if !isTextVR(elem.VR) {
+		if !vrfacts.IsCharacterSet(elem.VR) {
 			continue
 		}
 
@@ -191,15 +192,4 @@ func (df *DICOMFile) GetPersonNameByTagWithContext(ctx context.Context, t tag.Ta
 	}
 
 	return nil, fmt.Errorf("tag %s not found in file", t.Hex())
-}
-
-// isTextVR returns true if the VR is a text VR that uses Specific Character Set encoding.
-// Text VRs include: LO (Long String), LT (Long Text), PN (Person Name), SH (Short String), ST (Short Text), UC (Unlimited Characters), UT (Unlimited Text).
-func isTextVR(vr string) bool {
-	switch vr {
-	case "LO", "LT", "PN", "SH", "ST", "UC", "UT":
-		return true
-	default:
-		return false
-	}
 }

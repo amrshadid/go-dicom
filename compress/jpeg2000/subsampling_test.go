@@ -1,6 +1,7 @@
 package jpeg2000
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -8,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // subsampledFixtures are codestreams opj_compress wrote from raw planar
@@ -36,8 +39,7 @@ var subsampledFixtures = []struct {
 // returns; where opj_decompress is on PATH, component by component, and
 // otherwise by the digest recorded from it.
 func TestDecodeSubsampledFixtures(t *testing.T) {
-	_, err := exec.LookPath("opj_decompress")
-	haveOpenJPEG := err == nil
+	_, haveOpenJPEG := outsidetools.FindOpenJPEG("opj_decompress")
 	for _, f := range subsampledFixtures {
 		data, err := os.ReadFile(filepath.Join("testdata", f.file))
 		if err != nil {
@@ -199,6 +201,15 @@ func TestSubsampledMatchesOpenJPEG(t *testing.T) {
 			out := filepath.Join(dir, "source.j2k")
 			args := append([]string{"-i", raw, "-F", s.format(), "-o", out}, o.args...)
 			if message, err := exec.Command("opj_compress", args...).CombinedOutput(); err != nil {
+				// A build of OpenJPEG with its assertions on aborts writing a
+				// 9/7 tile-component one sample wide (dwt.c "dn + sn > 1");
+				// the codestream it would write is what is under test, so
+				// there is nothing to compare, and the case is left out.
+				var exit *exec.ExitError
+				if errors.As(err, &exit) && !exit.Exited() {
+					t.Logf("%s: opj_compress did not finish (%v), so this case is left out:\n%s", label, err, message)
+					continue
+				}
 				t.Fatalf("%s: opj_compress: %v\n%s", label, err, message)
 			}
 			data, err := os.ReadFile(out)

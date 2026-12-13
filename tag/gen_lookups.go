@@ -34,8 +34,19 @@ func buildKeywordIndex() map[string]uint32 {
 	return m
 }
 
-// Get returns metadata for a tag
+// Get returns metadata for a tag: an entry registered with RegisterPublic or
+// OverridePublic, else the built-in edition's.
 func (d *DicomDictionary) Get(tag Tag) *TagInfo {
+	if o := registry.Load(); o != nil {
+		if info, ok := o.public[uint32(tag)]; ok {
+			return info
+		}
+	}
+	return d.getBuiltin(tag)
+}
+
+// getBuiltin is the built-in edition's entry for a tag.
+func (d *DicomDictionary) getBuiltin(tag Tag) *TagInfo {
 	tagVal := uint32(tag)
 
 	// Check standard tags
@@ -60,8 +71,13 @@ func (d *DicomDictionary) Get(tag Tag) *TagInfo {
 	return nil
 }
 
-// GetByKeyword returns a tag by its keyword
+// GetByKeyword returns a tag by its keyword, a registered entry's first.
 func (d *DicomDictionary) GetByKeyword(keyword string) Tag {
+	if o := registry.Load(); o != nil {
+		if tagVal, ok := o.keywords[keyword]; ok {
+			return Tag(tagVal)
+		}
+	}
 	if tagVal, ok := d.keyword[keyword]; ok {
 		return Tag(tagVal)
 	}
@@ -116,11 +132,32 @@ func (d *DicomDictionary) IsRetired(tag Tag) bool {
 // matchRepeater checks if tag matches a repeater pattern
 func (d *DicomDictionary) matchRepeater(tag Tag) string {
 	for _, r := range compiledRepeaters() {
-		if uint32(tag)&r.mask == r.value {
-			return r.pattern
+		if uint32(tag)&r.mask != r.value {
+			continue
 		}
+		if r.repeatingGroup && !IsRepeatingGroup(tag.Group()) {
+			continue
+		}
+		return r.pattern
 	}
 	return ""
+}
+
+// IsRepeatingGroup reports whether a group is one of those a repeating-group
+// pattern such as (60xx,3000) stands for: PS3.5 7.6 numbers them xx00 to
+// xx1E, even only. It says nothing of the high byte, which the pattern
+// fixes. This is the one statement of the rule; the anonymizer and the
+// module checks ask it too.
+//
+// The pattern alone covers all 256 groups, half of them odd, and an odd group
+// is private (PS3.5 7.8). Matching it named the private creator (7FE1,0010)
+// "Variable Pixel Data" and gave it VR OB or OW, so an Implicit VR file
+// showed eight bytes where dcmdump shows the vendor's name; (6001,0010) was
+// "Overlay Rows". DCMTK's dicom.dic also takes even groups only, but over the
+// whole of 6000-60FF; the standard's range, which ends at xx1E, is used here.
+func IsRepeatingGroup(group uint16) bool {
+	low := group & 0x00FF
+	return low%2 == 0 && low <= 0x1E
 }
 
 // compiledRepeater is a repeater pattern reduced to integer form.
@@ -134,6 +171,12 @@ type compiledRepeater struct {
 	value   uint32 // the fixed nibbles
 	mask    uint32 // 0xF where a nibble is fixed, 0 where it is 'x'
 	pattern string // the original, to look the entry back up
+
+	// repeatingGroup is set for a pattern whose group varies in its low byte,
+	// (50xx), (60xx) and (7Fxx), which PS3.5 7.6 limits to even groups up to
+	// xx1E. A pattern that varies in the element, such as (0020,31xx), has no
+	// such limit.
+	repeatingGroup bool
 }
 
 var (
@@ -196,7 +239,8 @@ func compileRepeater(pattern string) (compiledRepeater, bool) {
 			return compiledRepeater{}, false
 		}
 	}
-	return compiledRepeater{value: value, mask: mask, pattern: pattern}, true
+	repeatingGroup := (pattern[2] == 'x' || pattern[2] == 'X') && (pattern[3] == 'x' || pattern[3] == 'X')
+	return compiledRepeater{value: value, mask: mask, pattern: pattern, repeatingGroup: repeatingGroup}, true
 }
 
 // GlobalDictionary returns the global DICOM dictionary

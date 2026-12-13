@@ -168,15 +168,19 @@ type header struct {
 	xybEncoded    bool
 	colorSpace    uint32
 	wantICC       bool
-	icc           []byte
+	icc           []byte // the ICC profile in its predicted form (unpredictICC)
 	// The enumerated color encoding (§D.3.8), when no ICC profile is sent:
 	// white point, primaries and transfer function (gamma, when haveGamma,
 	// is the exponent that encodes linear light, times 10^7).
 	whitePoint uint32
 	primaries  uint32
-	haveGamma  bool
-	gamma      uint32
-	transfer   uint32
+	// whiteXY and primariesXY are the CIE xy of a custom white point and
+	// custom primaries (red, green, blue), as coded.
+	whiteXY     [2]float64
+	primariesXY [3][2]float64
+	haveGamma   bool
+	gamma       uint32
+	transfer    uint32
 	// intensityTarget is the nits that linear 1.0 stands for (§D.3.7).
 	intensityTarget float32
 	// Custom transform data (§D.3.10); zero values mean the defaults.
@@ -334,15 +338,15 @@ func readColorEncoding(br *bitReader, hd *header) error {
 	if hd.colorSpace != csXYB {
 		hd.whitePoint = br.readEnum()
 		if hd.whitePoint == wpCustom {
-			readCustomXY(br)
+			hd.whiteXY = readCustomXY(br)
 		}
 	}
 	if hd.colorSpace != csXYB && hd.colorSpace != csGrey {
 		hd.primaries = br.readEnum()
 		if hd.primaries == primCustom { // red, green, blue
-			readCustomXY(br)
-			readCustomXY(br)
-			readCustomXY(br)
+			for c := range hd.primariesXY {
+				hd.primariesXY[c] = readCustomXY(br)
+			}
 		}
 	}
 	if hd.colorSpace != csXYB {
@@ -359,10 +363,56 @@ func readColorEncoding(br *bitReader, hd *header) error {
 	return br.err
 }
 
-func readCustomXY(br *bitReader) {
+// readCustomXY reads a Customxy bundle (§D.3.8): x and y, each a signed
+// integer of millionths.
+func readCustomXY(br *bitReader) [2]float64 {
+	var xy [2]float64
 	for i := 0; i < 2; i++ {
-		br.readU32(bitsD(19), bitsOff(19, 524288), bitsOff(20, 1048576), bitsOff(21, 2097152))
+		v := br.readU32(bitsD(19), bitsOff(19, 524288), bitsOff(20, 1048576), bitsOff(21, 2097152))
+		xy[i] = float64(unpackSigned(v)) / 1e6
 	}
+	return xy
+}
+
+// White points and primaries by their enumerated values (Tables D.12 and
+// D.13), as CIE xy.
+const (
+	wpE      = 10
+	wpDCI    = 11
+	prim2100 = 9
+	primP3   = 11
+)
+
+// whiteOf returns the CIE xy of hd's white point, false for a value the
+// standard does not define.
+func whiteOf(hd *header) ([2]float64, bool) {
+	switch hd.whitePoint {
+	case wpD65:
+		return [2]float64{0.3127, 0.3290}, true
+	case wpCustom:
+		return hd.whiteXY, true
+	case wpE:
+		return [2]float64{1.0 / 3, 1.0 / 3}, true
+	case wpDCI:
+		return [2]float64{0.314, 0.351}, true
+	}
+	return [2]float64{}, false
+}
+
+// primariesOf returns the CIE xy of hd's red, green and blue primaries,
+// false for a value the standard does not define.
+func primariesOf(hd *header) ([3][2]float64, bool) {
+	switch hd.primaries {
+	case primSRGB:
+		return [3][2]float64{{0.639998686, 0.330010138}, {0.300003784, 0.600003357}, {0.150002046, 0.059997204}}, true
+	case primCustom:
+		return hd.primariesXY, true
+	case prim2100:
+		return [3][2]float64{{0.708, 0.292}, {0.170, 0.797}, {0.131, 0.046}}, true
+	case primP3:
+		return [3][2]float64{{0.680, 0.320}, {0.265, 0.690}, {0.150, 0.060}}, true
+	}
+	return [3][2]float64{}, false
 }
 
 func readToneMapping(br *bitReader, hd *header) error {

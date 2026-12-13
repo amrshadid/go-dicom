@@ -2,8 +2,6 @@ package fileset_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -107,8 +105,7 @@ func TestBuilderMatchesWriteDICOMDIROnCorpus(t *testing.T) {
 		t.Fatalf("the Builder wrote %d bytes and WriteDICOMDIR %d; they differ", got.Len(), len(want))
 	}
 	if corpusSum == goldenCorpusSHA256 {
-		sum := sha256.Sum256(got.Bytes())
-		if hex.EncodeToString(sum[:]) != goldenDICOMDIRSHA256 {
+		if datasetDigest(t, got.Bytes()) != goldenDICOMDIRSHA256 {
 			t.Error("the Builder's DICOMDIR differs from the golden one")
 		}
 	}

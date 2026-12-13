@@ -44,6 +44,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -68,6 +74,14 @@ jobs:
           flags: unittests
           name: codecov-umbrella
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   # A 32-bit target. int is 32 bits there, so a length or an offset that fits
   # everywhere else can overflow, and a constant can fail to compile: 1.8.0
   # did not build for any 32-bit target (#258), and nothing here said so.
@@ -85,6 +99,12 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
 
       - name: Download dependencies
         run: go mod download
@@ -136,6 +156,14 @@ jobs:
           packages=$(go list ./... | grep -v -E '/(network|cli|dcmstore|examples|scripts)(/|$)' | grep -v -x 'github.com/amrshadid/go-dicom')
           go test -exec qemu-arm -timeout 20m $packages
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   network-integration:
     name: Network Integration Tests - ${{ matrix.os }} - Go ${{ matrix.go-version }}
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
@@ -153,6 +181,12 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Download dependencies
         run: go mod download
 
@@ -162,10 +196,26 @@ jobs:
       - name: Run network integration tests (real TCP SCP+SCU)
         run: go test -v -race -timeout 5m -run TestIntegration ./network/...
 
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
   fuzz:
-    name: Fuzz - parsers of untrusted input
+    name: Fuzz - parsers of untrusted input - shard ${{ matrix.shard }} of 3
     if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    # Three shards of the targets, each about a third of 30 s a target. A
+    # target's shard is a hash of its package and name (scripts/lib/sh/fuzz-targets.sh),
+    # so a new target lands in one by itself and moves no other. The jobs of a
+    # matrix are one need of "CI Passed": it succeeds when every shard did.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -175,10 +225,15 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: List this shard's targets
+        run: scripts/lib/sh/fuzz-targets.sh ${{ matrix.shard }} 3 | tee "$RUNNER_TEMP/targets.txt"
+
       # The seed corpora run as ordinary tests on every push, so a seed that
       # starts failing is caught immediately and cheaply.
       - name: Run fuzz seed corpora
-        run: go test -run=Fuzz ./network/... ./filereader/... ./compress/...
+        run: |
+          mapfile -t pkgs < <(cut -d' ' -f1 "$RUNNER_TEMP/targets.txt" | sort -u)
+          go test -run=Fuzz "${pkgs[@]}"
 
       # A short fuzzing run per target explores beyond the seeds. Kept brief so
       # it fits in a normal CI budget; findings are surfaced as failures with
@@ -196,6 +251,11 @@ jobs:
       #
       # The limit is a soft one, so a target that genuinely needs more still
       # gets it; it only changes when the collector runs.
+      #
+      # -fuzzminimizetime bounds the time spent shrinking an input that found
+      # new coverage. Its default is a minute, which in a run of 30 s is the
+      # whole run: a target whose seeds are whole files spent it all there
+      # with a handful of executions.
       - name: Fuzz each target briefly
         env:
           GOMEMLIMIT: 1GiB
@@ -211,19 +271,17 @@ jobs:
         run: |
           set -e
           log="$RUNNER_TEMP/fuzz.log"
-          for pkg in $(go list ./...); do
-            for target in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
-              echo "::group::$target"
-              if ! go test "$pkg" -run='^$' -fuzz="^${target}$" -fuzztime=30s -parallel=2 2>&1 | tee "$log"; then
-                if grep -qx '    context deadline exceeded' "$log" && ! grep -q 'Failing input written' "$log"; then
-                  echo "::warning::$target ran its full fuzz time; Go reported the expiry as a failure (#177)"
-                else
-                  exit 1
-                fi
+          while read -r pkg target; do
+            echo "::group::$pkg $target"
+            if ! go test "$pkg" -run='^$' -fuzz="^${target}$" -fuzztime=30s -fuzzminimizetime=3s -parallel=2 </dev/null 2>&1 | tee "$log"; then
+              if grep -qx '    context deadline exceeded' "$log" && ! grep -q 'Failing input written' "$log"; then
+                echo "::warning::$target ran its full fuzz time; Go reported the expiry as a failure (#177)"
+              else
+                exit 1
               fi
-              echo "::endgroup::"
-            done
-          done
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/targets.txt"
 
       # A crash writes its input to testdata/fuzz; keep it so the failure can be
       # reproduced from the artifact rather than by re-fuzzing.
@@ -231,7 +289,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-failures
+          name: fuzz-failures-shard-${{ matrix.shard }}
           path: '**/testdata/fuzz/**'
           if-no-files-found: ignore
 
@@ -261,6 +319,12 @@ jobs:
         with:
           go-version: '1.25'
 
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -273,20 +337,22 @@ jobs:
         run: |
           python -m venv "$HOME/dicomvenv"
           "$HOME/dicomvenv/bin/pip" install --quiet --upgrade pip
-          # numpy is named because pydicom 3 no longer brings it, and the
-          # DICOMweb steps compare pixels with it; without it they skip (#414).
-          # Pillow reads the pictures the DICOMweb server renders.
-          # pylibjpeg's libjpeg and OpenJPEG decode the frames it encodes on
-          # request; without them that step skips (#474).
-          "$HOME/dicomvenv/bin/pip" install --quiet pynetdicom pydicom numpy pillow \
-            pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg
-          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__)"
+          # What each package is for is said in the file (#414, #474).
+          "$HOME/dicomvenv/bin/pip" install --quiet -r scripts/requirements/interop.txt
+          "$HOME/dicomvenv/bin/python" -c "import pynetdicom, pydicom, numpy, PIL, requests, websockets, dicomweb_client, aiohttp, jwt, cryptography, jellyfish; print('pynetdicom', pynetdicom.__version__, '/ pydicom', pydicom.__version__, '/ numpy', numpy.__version__, '/ Pillow', PIL.__version__, '/ websockets', websockets.__version__)"
 
       - name: Install dcmtk
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq dcmtk
           /usr/bin/storescu --version | head -1
+
+      # The reference DICOM to NIfTI converter: convert --format nifti must
+      # place every voxel where dcm2niix places it.
+      - name: Install dcm2niix
+        run: |
+          sudo apt-get install -y -qq dcm2niix
+          dcm2niix -v | head -2 || true
 
       # The reference JPEG 2000 codec, for the encoder (#308): what this
       # library writes has to be decoded by something that is not it.
@@ -385,6 +451,143 @@ jobs:
           grep -E "comparing with|returned the samples|^(---|ok|FAIL)" openjpeg-ht-encode.log
           grep -q "OpenJPEG returned the samples of .* HT codestreams" openjpeg-ht-encode.log
 
+      # David Clunie's dicom3tools (dciodvfy, dcdump), the outside IOD
+      # verifier, built from the pinned source snapshot the dciodvfy
+      # comparison is recorded against; cached by the script's hash.
+      - name: Cache dicom3tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dicom3tools
+          key: dicom3tools-${{ runner.os }}-${{ hashFiles('scripts/tools/install-dicom3tools.sh') }}
+
+      - name: Install dicom3tools
+        run: |
+          [ -x "$HOME/.tools/dicom3tools/bin/dciodvfy" ] || sudo apt-get install -y -qq xutils-dev
+          bash scripts/tools/install-dicom3tools.sh "$HOME/.tools/dicom3tools"
+
+      - name: Put dicom3tools on PATH
+        run: echo "$HOME/.tools/dicom3tools/bin" >> "$GITHUB_PATH"
+
+      - name: dciodvfy runs
+        run: dciodvfy -help 2>&1 | head -1 || true
+
+      # dcmdump 3.7.0, which show -format dcmdump follows; the apt dcmtk above
+      # is older and has its own private dictionary. Built from the pinned
+      # source and cached by the script's hash; the test finds it through
+      # GODICOM_DCMDUMP.
+      - name: Cache DCMTK 3.7.0
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dcmtk
+          key: dcmtk-${{ runner.os }}-${{ hashFiles('scripts/tools/install-dcmtk.sh') }}
+
+      - name: Install dcmdump 3.7.0
+        run: |
+          bash scripts/tools/install-dcmtk.sh "$HOME/.tools/dcmtk"
+          echo "GODICOM_DCMDUMP=$HOME/.tools/dcmtk/bin/dcmdump" >> "$GITHUB_ENV"
+
+      # The distribution's DCMTK has no dcmencap or dcmdecap; 3.7.0's are
+      # built beside dcmdump. DCMTK_BIN names one directory for every DCMTK
+      # program, so it is set for these tests alone.
+      - name: Encapsulated documents against DCMTK 3.7.0
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+        run: |
+          DCMTK_BIN="$HOME/.tools/dcmtk/bin" go test ./encapdoc -count=1 -v \
+            -run 'TestDcmtkExtractsWhatWeWrote|TestWeExtractWhatDcmtkWrote'
+
+      # The outside readers of what the authoring packages write (SEG,
+      # parametric maps, RT structure sets, SR, presentation states):
+      # highdicom, with scipy for the resampling comparison and matplotlib for
+      # the independent rasterizer, nibabel for the NIfTI reader and writer.
+      # A venv of its own, pinned, so what the
+      # others pin cannot change under it. Tests find it through
+      # GODICOM_HIGHDICOM_PYTHON.
+      - name: Install highdicom, scipy and matplotlib
+        run: |
+          python -m venv "$HOME/authvenv"
+          "$HOME/authvenv/bin/pip" install --quiet --upgrade pip
+          "$HOME/authvenv/bin/pip" install --quiet -r scripts/requirements/authoring.txt
+          "$HOME/authvenv/bin/python" -c "import highdicom, pydicom, scipy, matplotlib, nibabel; print('highdicom', highdicom.__version__, '/ pydicom', pydicom.__version__, '/ scipy', scipy.__version__, '/ matplotlib', matplotlib.__version__, '/ nibabel', nibabel.__version__)"
+          echo "GODICOM_HIGHDICOM_PYTHON=$HOME/authvenv/bin/python" >> "$GITHUB_ENV"
+
+      # dcmqi's converters (segimage2itkimage, paramap2itkimage,
+      # tid1500reader, ...): the release binary, checked against its pinned
+      # SHA-256 by the script and cached by the script's hash.
+      - name: Cache dcmqi
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dcmqi
+          key: dcmqi-${{ runner.os }}-${{ hashFiles('scripts/tools/install-dcmqi.sh') }}
+
+      - name: Install dcmqi
+        run: |
+          bash scripts/tools/install-dcmqi.sh "$HOME/.tools/dcmqi"
+          echo "GODICOM_DCMQI_BIN=$HOME/.tools/dcmqi/bin" >> "$GITHUB_ENV"
+
+      # The dcm4che toolkit, a Java peer: stowrs and xml2dcm for the
+      # DICOMweb checks, mppsscu and mppsscp for MPPS both ways. The runner's
+      # own Java runs it. Pinned and hash-checked by the script.
+      - name: Cache dcm4che
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/dcm4che
+          key: dcm4che-${{ runner.os }}-${{ hashFiles('scripts/tools/install-dcm4che.sh') }}
+
+      - name: Install dcm4che
+        run: |
+          bash scripts/tools/install-dcm4che.sh "$HOME/.tools/dcm4che"
+          echo "GODICOM_DCM4CHE_BIN=$HOME/.tools/dcm4che/bin" >> "$GITHUB_ENV"
+
+      # Every authoring test that needs one of these tools skips without it,
+      # so here a skip is a failure: the tools must all start, and the corpus
+      # files other tools wrote (testdata/interop, plus the large public files
+      # the network variable fetches) must match their pinned hashes.
+      - name: Verify the outside tools for the authoring tests
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+          GODICOM_INTEROP_NETWORK: "1"
+        run: |
+          go test ./internal/outsidetools -race -count=1 -v -run 'TestTheOutsideToolsRun|TestTheCommittedManifestParses'
+
+      # dcm4chee-arc 5.36.0, a UPS-RS origin server that is not ours, for the
+      # Worklist client's acceptance run (TestWorklistAgainstDcm4cheeArc). The
+      # script pins its three images by digest and returns once the WORKLIST
+      # AE's UPS-RS service answers, so the test never meets the archive
+      # still deploying.
+      - name: Start dcm4chee-arc
+        run: bash scripts/tools/dcm4chee-arc.sh start >> "$GITHUB_ENV"
+
+      # dcm4che against this library: stowrs into the DICOMweb server (JSON,
+      # XML, metadata and bulk data), xml2dcm reading its XML, mppsscu into
+      # MPPSHandler and mppsscp taking mppsscu's steps, upsscu creating,
+      # reading and subscribing at upsscp and receiving its events; and the
+      # Worklist client against dcm4chee-arc: Create, Retrieve, Search,
+      # Subscribe, the notification connection, a claim and its State Report,
+      # Cancel and Unsubscribe. Each skips without its tool or server, so
+      # here a skip is a failure.
+      - name: Verify against dcm4che and dcm4chee-arc
+        env:
+          GODICOM_REQUIRE_INTEROP: "1"
+        run: |
+          GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          set -o pipefail
+          # The result lines and each test's own messages (indented
+          # file:line), so a failure shows why.
+          go test ./dicomweb ./internal/cli -race -count=1 -v -run 'Dcm4che' 2>&1 | tee dcm4che.log |
+            grep -E "^(--- |ok|FAIL)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
+          if grep -q -- "--- SKIP" dcm4che.log; then
+            echo "::error::a dcm4che or dcm4chee-arc test skipped"
+            exit 1
+          fi
+          grep -q -- "--- PASS: TestWorklistAgainstDcm4cheeArc" dcm4che.log
+
+      - name: Show dcm4chee-arc's log
+        if: failure()
+        run: docker logs --tail 300 godicom-dcm4chee-arc || true
+
       - name: Build CLI
         run: go build -o go-dicom .
 
@@ -416,7 +619,7 @@ jobs:
           # pydicom supplies the fixture and the verifier.
           export PATH="$HOME/dicomvenv/bin:$PATH"
           set -o pipefail
-          ./scripts/interop-test.sh 2>&1 | tee interop.log
+          ./scripts/check/interop.sh 2>&1 | tee interop.log
           # OpenJPEG is installed above, so the JPEG 2000 decoding section has
           # what it needs and must have run. It skipped in every run for a
           # module the venv does not have, and the job passed (#322).
@@ -437,6 +640,60 @@ jobs:
             "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
           export GODICOM_PYDICOM_DATA
           go test ./network/ -race -v -run 'TestDcmtkStoresAStreamedFile|TestPynetdicomStoresAStreamedFile|TestDcmtkStoreFinishesWhileTheServerShutsDown'
+
+      # Every test that reads pydicom's corpus skips without it, and the other
+      # jobs do not have it, so a golden value could go stale unseen: the
+      # DICOMDIR digest did, from 1.12.0 until it was found by hand. Here the
+      # whole suite runs once with the corpus.
+      - name: Run every corpus-gated test
+        run: |
+          # The tests that compare with pydicom run python3. The venv's own
+          # bin is not put on PATH, because its pynetdicom scripts share names
+          # with dcmtk's; python3 alone is, through a wrapper.
+          mkdir -p "$HOME/pybin"
+          printf '#!/bin/sh\nexec "%s/dicomvenv/bin/python3" "$@"\n' "$HOME" > "$HOME/pybin/python3"
+          chmod +x "$HOME/pybin/python3"
+          export PATH="$HOME/pybin:$PATH"
+          python3 -c "import pydicom; print('python3 has pydicom', pydicom.__version__)"
+          GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          echo "corpus: $GODICOM_PYDICOM_DATA"
+          # A file of pydicom-data, which pydicom downloads into ~/.pydicom/data
+          # on first use, where anonymize's overlay test looks for it.
+          "$HOME/dicomvenv/bin/python" -c \
+            "from pydicom.data import get_testdata_file; print(get_testdata_file('MR-SIEMENS-DICOM-WithOverlays.dcm', download=True))"
+          go test ./... -count=1
+
+      # The Modified Dates shift is compared with pydicom deid's JITTER on the
+      # corpus: the same shift must give the same dates. deid has a venv of
+      # its own, pinned, so the pydicom it pins cannot change the others'.
+      - name: Compare shifted dates with pydicom deid
+        run: |
+          python -m venv "$HOME/deidvenv"
+          "$HOME/deidvenv/bin/pip" install --quiet -r scripts/requirements/deid.txt
+          GODICOM_PYDICOM_DATA=$("$HOME/dicomvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          export GODICOM_DEID_PYTHON="$HOME/deidvenv/bin/python"
+          go test ./anonymize/ -count=1 -v -run TestModifiedDatesAgainstPydicomDeid | tee deid.log
+          # A skip would pass silently; the comparison must have run.
+          grep -q "^--- PASS: TestModifiedDatesAgainstPydicomDeid" deid.log
+
+      # The Basic Profile is compared, attribute by attribute, with deid's
+      # default recipe and dicom-anonymizer's Table E.1-1 on the corpus. Every
+      # difference must be one the test lists with its reason. The venv is
+      # the one the step above made, which pins all three, and so is the
+      # corpus: a pydicom release that adds a file can add a difference.
+      - name: Compare the Basic Profile with deid and dicom-anonymizer
+        run: |
+          GODICOM_PYDICOM_DATA=$("$HOME/deidvenv/bin/python" -c \
+            "import pydicom.data, os; print(os.path.join(os.path.dirname(pydicom.data.__file__), 'test_files'))")
+          export GODICOM_PYDICOM_DATA
+          export GODICOM_DEID_PYTHON="$HOME/deidvenv/bin/python"
+          go test ./anonymize/ -count=1 -v -run TestBasicProfileAgainstOtherTools | tee tools.log
+          # A skip would pass silently; the comparison must have run.
+          grep -q "^--- PASS: TestBasicProfileAgainstOtherTools" tools.log
 
       # Decoding is checked against pydicom's own reading of the same files,
       # not against this library's writer. Unit tests build their fixtures with
@@ -464,11 +721,11 @@ jobs:
           # a whole read writes, and anonymize relies on it: every corpus file,
           # every profile, byte for byte.
           go test ./filewriter/ -run TestValuesCopiedFromTheFileAcrossThePydicomCorpus -v
-          go test ./cli/ -run TestAnonymizeLeavingValuesInTheFileWritesTheSameFile -v
+          go test ./internal/cli/ -run TestAnonymizeLeavingValuesInTheFileWritesTheSameFile -v
           # Checking an instance against its IOD is tested on corpus files:
           # the broken CT is CT_small with eight changes.
           go test ./validate/ -v
-          go test ./cli/ -run TestValidate -v
+          go test ./internal/cli/ -run TestValidate -v
           # The transcoding checks need a genuinely compressed instance, which
           # the corpus supplies; they skip without it, so this is the one job
           # where they run. The whole package runs, not the tests that were
@@ -497,7 +754,7 @@ jobs:
         run: |
           export PATH="$HOME/dicomvenv/bin:$PATH"
           go test ./network/ -race -v \
-            -run 'TestMPPSAgainstPynetdicom|TestMPPSSCPAgainstPynetdicom|TestPrintManagementAgainstPynetdicom|TestCGetCancelFromPynetdicom|TestUPSAgainstPynetdicom|TestDcmtkSeesTheChosenRefusal|TestPynetdicomSeesTheChosenRefusal'
+            -run 'TestMPPSAgainstPynetdicom|TestMPPSSCPAgainstPynetdicom|TestPrintManagementAgainstPynetdicom|TestCGetCancelFromPynetdicom|TestUPSAgainstPynetdicom|TestDcmtkSeesTheChosenRefusal|TestPynetdicomSeesTheChosenRefusal|TestPynetdicomCallersMeetTheAccessPolicy|TestDcmtkCallersMeetTheAccessPolicy|TestMovescuToAnExplicitOnlyDestinationWithABound'
 
       - name: Upload server logs on failure
         if: failure()
@@ -505,6 +762,14 @@ jobs:
         with:
           name: interop-logs
           path: /tmp/tmp.*/
+          if-no-files-found: ignore
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
           if-no-files-found: ignore
 
   lint:
@@ -584,7 +849,9 @@ jobs:
       # go1.25.12 and reported GO-2026-6090 and GO-2026-5972, both fixed in
       # go1.25.13. Under go1.25.13 it then reported eleven more (net/http,
       # crypto/tls, crypto/x509, mime/multipart), fixed only in Go 1.26, as Go
-      # 1.25 had left the support window; hence go1.26.11.
+      # 1.25 had left the support window; hence go1.26. Under go1.26.11 it
+      # reported GO-2026-7049, GO-2026-7051 and GO-2026-7052 (net/http), fixed
+      # in go1.26.12.
       #
       # Keep this in step with the toolchain directive in go.mod. Whichever of
       # the two decides the version — it depends on whether GOTOOLCHAIN is local
@@ -593,7 +860,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
 
       - name: Verify module
         run: go mod verify
@@ -738,6 +1005,195 @@ jobs:
       - name: Unit tests
         run: go test ./...
 
+  video:
+    name: Video - ffmpeg and the conformance suites
+    if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    env:
+      # A comparison that cannot run fails here instead of skipping.
+      GODICOM_REQUIRE_INTEROP: "1"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      # Every go test of this job is recorded for the skip audit (the job of
+      # that name, below); what the steps print does not change.
+      - name: Record test outcomes
+        if: runner.os != 'Windows'
+        run: scripts/lib/sh/test-outcomes.sh install
+
+      # ffmpeg is the second decoder the video decoders are compared with,
+      # and with libx264 and libx265 it writes the generated test streams.
+      # A pinned static build, checked by SHA-256, not the distribution's,
+      # so that the comparison does not move with a package update.
+      - name: Install ffmpeg
+        run: |
+          bash scripts/tools/install-ffmpeg.sh "$HOME/.tools/ffmpeg"
+          echo "$HOME/.tools/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "GODICOM_FFMPEG_BIN=$HOME/.tools/ffmpeg/bin" >> "$GITHUB_ENV"
+          "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -version | head -1
+          "$HOME/.tools/ffmpeg/bin/ffmpeg" -hide_banner -encoders | grep -E "libx264|libx265"
+
+      # The H.264.1 conformance bitstreams, 3.9 GB of zips and plain
+      # bitstreams: fetched from the ITU once and cached in two parts, each by
+      # the hash of the one file that pins its list, so that a change to a
+      # list saves only its part again: the professional profiles' 1.1 GB
+      # (Professional_profiles), and the other 2.8 GB. A changed list
+      # restores the last cache of its part and fetches only the files it
+      # lacks: the script keeps every file whose SHA-256 is pinned.
+      - name: Cache the H.264.1 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.tools/h264-conformance
+            !~/.tools/h264-conformance/Professional_profiles
+          key: h264-conformance-main-${{ hashFiles('internal/h264/conformance_streams_test.go') }}
+          restore-keys: h264-conformance-main-
+
+      - name: Cache the H.264.1 conformance bitstreams of the professional profiles
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/h264-conformance/Professional_profiles
+          key: h264-conformance-pro-${{ hashFiles('internal/h264/conformance_pro_streams_test.go') }}
+          restore-keys: h264-conformance-pro-
+
+      - name: Fetch the H.264.1 conformance bitstreams
+        run: bash scripts/tools/fetch-h264-conformance.sh "$HOME/.tools/h264-conformance"
+
+      - name: Cache the MPEG-2 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/mpeg2-conformance
+          key: mpeg2-conformance-${{ hashFiles('internal/mpeg2/conformance_test.go', 'scripts/tools/fetch-mpeg2-conformance.sh') }}
+
+      - name: Fetch the MPEG-2 conformance bitstreams
+        run: bash scripts/tools/fetch-mpeg2-conformance.sh "$HOME/.tools/mpeg2-conformance"
+
+      # The H.265.1 conformance bitstreams of version 1 and of the range
+      # extensions, about 200 MB of zips, cached the same way by the hash of
+      # their pinned lists.
+      - name: Cache the H.265.1 conformance bitstreams
+        uses: actions/cache@v4
+        with:
+          path: ~/.tools/hevc-conformance
+          key: hevc-conformance-${{ hashFiles('internal/hevc/conformance_*streams_test.go') }}
+
+      - name: Fetch the H.265.1 conformance bitstreams
+        run: bash scripts/tools/fetch-hevc-conformance.sh "$HOME/.tools/hevc-conformance"
+
+      # video's scan test reads six of the H.264.1 streams unpacked, each in
+      # a directory of its zip's name; the list is read from the test.
+      - name: Unpack the streams the scan test reads
+        run: |
+          src="$HOME/.tools/h264-conformance"
+          dst="$HOME/.tools/video-conformance"
+          sed -n 's/^[[:space:]]*{"\([^"]*\.zip\)", "\([^"/]*\)\/[^"]*", "[0-9a-f]\{64\}"},$/\1 \2/p' video/conformance_test.go |
+            while read -r zip name; do
+              mkdir -p "$dst/$name"
+              unzip -o -q "$src/$zip" -d "$dst/$name"
+            done
+          ls "$dst"
+
+      # Every frame of the H.264.1 streams and every view of its MVC
+      # streams, every picture of the 147 H.265.1
+      # streams of version 1, the 49 of the range extensions, the 15 of the
+      # screen content coding extensions and the layers
+      # of those of MV-HEVC and SHVC, and of the MPEG-2 streams against the
+      # reference decoders' output, and every frame of the generated
+      # streams against ffmpeg's.
+      - name: Compare the video decoders
+        run: |
+          export GODICOM_H264_CONFORMANCE="$HOME/.tools/h264-conformance"
+          export GODICOM_HEVC_CONFORMANCE="$HOME/.tools/hevc-conformance"
+          export GODICOM_MPEG2_CONFORMANCE="$HOME/.tools/mpeg2-conformance"
+          export GODICOM_VIDEO_CONFORMANCE="$HOME/.tools/video-conformance"
+          set -o pipefail
+          go test -count=1 -timeout 30m -v ./internal/h264 ./internal/hevc ./internal/mpeg2 ./internal/video ./video 2>&1 |
+            tee video.log | grep -E "^(---|ok|FAIL|panic)|streams: |frames match"
+          # TestDicomwebClientRetrievesAVideo needs Python's dicomweb-client,
+          # which the interoperability job installs; it runs there.
+          go test -count=1 -v -run 'Video|MPEG2|HEVC|UndecodedSyntax' -skip 'TestDicomwebClient' ./dataset ./compress ./dicomweb |
+            grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
+          go test -count=1 -v -run 'TestConvertFrameOfAVideoStreams' ./internal/cli |
+            grep -E "^(--- FAIL|ok|FAIL|panic)|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:"
+          # The suites must have run, not skipped: every H.264.1 stream of
+          # the pinned list (the test logs the count), and every H.265.1
+          # stream, each of whose frames, intra and inter, matches the
+          # reference decoder's MD5.
+          grep -q " streams, 0 failed, 0 skipped: " video.log
+          grep -q "20 MVC streams: 30 views, 4196 pictures match .*; 0 streams refused" video.log
+          grep -q "147 streams: 9203 frames match .*; 0 streams refused" video.log
+          grep -q "49 RExt streams: 1034 frames match .*; 0 streams refused" video.log
+          grep -q "15 SCC streams: 186 frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 1033 base layer frames match .*; 0 streams refused" video.log
+          grep -q "78 multilayer streams: 189 layers, 2477 pictures match .*; 1 layers refused" video.log
+
+      - name: Upload the test outcomes
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: outcomes-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/outcomes
+          if-no-files-found: ignore
+
+  # Every test must run in some job. A test that needs an outside tool skips
+  # where the tool is missing, and if every job lacks it the test checks
+  # nothing while the run is green (the video job's dicomweb-client check, and
+  # seven oracle tests, before 1.13). This lists every test that passed in no
+  # job, and every test no job started, with the message it gave; those not
+  # in scripts/lib/sh/skips-allowed.txt need a job that runs them, and fail
+  # the audit, which CI Passed needs.
+  skip-audit:
+    name: Skip audit
+    if: ${{ always() && github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+    needs: [test, test-32bit, network-integration, interop, video]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      - name: Download the test outcomes
+        uses: actions/download-artifact@v7
+        with:
+          pattern: outcomes-*
+          path: outcomes
+
+      - name: List the tests that ran in no job
+        env:
+          LIST_TESTS: "1"
+        run: |
+          scripts/lib/sh/test-outcomes.sh report outcomes | tee audit.txt
+          {
+            echo "## Tests that ran in no job"
+            echo '```'
+            cat audit.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s outcomes/unexplained.tsv ]; then
+            echo "::error::tests ran in no job and are not in scripts/lib/sh/skips-allowed.txt; run them in a job or list them there with the reason"
+            exit 1
+          fi
+
+      - name: Upload the audit
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skip-audit
+          path: |
+            audit.txt
+            outcomes/nowhere.tsv
+            outcomes/unexplained.tsv
+
   ci-passed:
     name: CI Passed
     runs-on: ubuntu-latest
@@ -748,10 +1204,12 @@ jobs:
       - network-integration
       - fuzz
       - interop
+      - video
       - lint
       - build
       - module-check
       - docs
+      - skip-audit
       - release-check
     steps:
       # `needs` alone does not fail this job when a dependency fails, because

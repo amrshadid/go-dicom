@@ -1,0 +1,224 @@
+name: Benchmarks
+
+# Every benchmark of the module, on this commit and on a base (v1.12.1 by
+# default), compared with benchstat. It is not a gate: "CI Passed" does not
+# need it. It answers "is this slower or heavier than the release before it",
+# and the report is the run's summary and its artifacts.
+#
+# Each package with benchmarks gets a runner of its own, all at once. On a
+# runner the base and the head take turns, one round each, so that whatever
+# the shared machine does to the timings it does to both alike. Both are
+# built with the same Go (GOTOOLCHAIN=local), so the comparison is of the
+# code and not of two compilers.
+#
+# Started by hand (Actions, "Benchmarks", Run workflow) once this file is on
+# the default branch, or by pushing to a branch named bench/<anything>, which
+# works from any branch before that.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'The ref to compare against'
+        default: 'v1.12.1'
+      count:
+        description: 'Rounds of each benchmark on each side'
+        default: '10'
+      benchtime:
+        description: 'go test -benchtime'
+        default: '1s'
+  push:
+    branches: ['bench/**']
+
+permissions:
+  contents: read
+
+env:
+  BASE: ${{ inputs.base || 'v1.12.1' }}
+  COUNT: ${{ inputs.count || '10' }}
+  BENCHTIME: ${{ inputs.benchtime || '1s' }}
+  GOTOOLCHAIN: local
+
+jobs:
+  list:
+    name: List the packages with benchmarks
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: |
+          packages=$(grep -rl --include='*_test.go' '^func Benchmark' . \
+            | xargs -n1 dirname | sort -u | jq -R . | jq -sc .)
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "$packages" | jq -r '.[]'
+
+  bench:
+    name: Bench ${{ matrix.package }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.list.outputs.packages) }}
+    steps:
+      - name: Checkout this commit
+        uses: actions/checkout@v7
+        with:
+          path: head
+
+      - name: Checkout the base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.12'
+          cache: false
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+
+      # The base may not have the package, or a benchmark: benchstat then
+      # shows the head alone for it. A round that fails is reported and the
+      # others still run.
+      - name: Run the benchmarks, base and head in turn
+        env:
+          PKG: ${{ matrix.package }}
+        run: |
+          out="$RUNNER_TEMP/bench"; mkdir -p "$out"
+          : > "$out/base.txt"; : > "$out/head.txt"
+          have_base=false
+          if [ -d "base/$PKG" ] && ls "base/$PKG"/*_test.go >/dev/null 2>&1; then have_base=true; fi
+          (cd head && go test -c -o "$out/head.test" "$PKG")
+          if $have_base; then (cd base && go test -c -o "$out/base.test" "$PKG") || have_base=false; fi
+          for i in $(seq 1 "$COUNT"); do
+            if $have_base; then
+              (cd "base/$PKG" && "$out/base.test" -test.run='^$' -test.bench=. -test.benchmem \
+                -test.benchtime="$BENCHTIME" -test.count=1 >> "$out/base.txt" 2>&1) || echo "::warning::base round $i failed"
+            fi
+            (cd "head/$PKG" && "$out/head.test" -test.run='^$' -test.bench=. -test.benchmem \
+              -test.benchtime="$BENCHTIME" -test.count=1 >> "$out/head.txt" 2>&1) || echo "::warning::head round $i failed"
+          done
+          name=$(echo "$PKG" | sed 's#^\./##; s#/#_#g; s#^\.$#root#')
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          benchstat "base=$out/base.txt" "head=$out/head.txt" | tee "$out/benchstat.txt"
+          {
+            echo "### $PKG against $BASE"
+            echo '```'
+            cat "$out/benchstat.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ env.NAME }}
+          path: ${{ runner.temp }}/bench/*.txt
+
+  # The command-line jobs of scripts/check/benchmark.py (read, decode, send)
+  # as whole processes, with go-dicom at this commit and at the base, dcmtk
+  # and pydicom, on one runner: the README's table of them comes from here.
+  tools:
+    name: Against dcmtk and pydicom
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this commit
+        uses: actions/checkout@v7
+        with:
+          path: head
+
+      - name: Checkout the base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.12'
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install dcmtk, OpenJPEG and the Python packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dcmtk libopenjp2-tools
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r head/scripts/requirements/interop.txt
+          dcmdump --version | head -1
+          "$RUNNER_TEMP/venv/bin/python" -c "import pydicom, pynetdicom; print('pydicom', pydicom.__version__, 'pynetdicom', pynetdicom.__version__)"
+
+      - name: Build go-dicom at this commit and at the base
+        run: |
+          (cd head && go build -o "$RUNNER_TEMP/go-dicom-head" .)
+          (cd base && go build -o "$RUNNER_TEMP/go-dicom-base" .)
+
+      # The two go-dicom runs take turns with the other programs inside each,
+      # as the script does; the runner is the same for both.
+      # pipefail: a run that stops (a server that does not start) fails the
+      # job, where tee hid it and left an empty table.
+      - name: Run the command-line jobs
+        shell: bash
+        run: |
+          set -o pipefail
+          for side in base head; do
+            echo "## go-dicom at $side" | tee -a tools.md
+            "$RUNNER_TEMP/venv/bin/python" -I head/scripts/check/benchmark.py \
+              --godicom "$RUNNER_TEMP/go-dicom-$side" --dcmtk /usr/bin \
+              --python "$RUNNER_TEMP/venv/bin/python" --runs "$COUNT" | tee -a tools.md
+          done
+          cat tools.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-tools
+          path: tools.md
+
+  report:
+    name: Report
+    needs: bench
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - run: go install golang.org/x/perf/cmd/benchstat@latest
+      - uses: actions/download-artifact@v7
+        with:
+          path: results
+      # One table for the whole module, and the changes benchstat finds
+      # significant (p < 0.05) of more than 10 % named first.
+      - name: Summarize
+        run: |
+          cat results/*/base.txt > base.txt; cat results/*/head.txt > head.txt
+          benchstat base=base.txt head=head.txt > all.txt || true
+          grep -E '[+-][0-9]+\.[0-9]+%' all.txt | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[+-][0-9.]+%$/) { v=$i; gsub(/[+%]/,"",v); if (v+0 > 10 || v+0 < -10) { print; break } }}' > changed.txt || true
+          {
+            echo "## Benchmarks against $BASE: changes over 10 %"
+            echo '```'
+            if [ -s changed.txt ]; then cat changed.txt; else echo "none"; fi
+            echo '```'
+            echo "The full table is the artifact bench-report."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-report
+          path: |
+            all.txt
+            changed.txt

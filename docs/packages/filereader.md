@@ -43,9 +43,11 @@ flowchart LR
 | [`DICOMFile.GetDatasetWithValuesInFile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.GetDatasetWithValuesInFile), [`GetDatasetWithValuesIn`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.GetDatasetWithValuesIn) | A data set whose skipped values are references into the file, for writing back without loading them. |
 | [`DICOMFile.FrameRanges`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.FrameRanges) | Where each frame of Pixel Data lies in the file. |
 | [`DICOMFile.FrameReader`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.FrameReader), [`FrameReader`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#FrameReader) | Read one frame, or a band of rows, from the file; a `dataset.FrameReader`. |
+| [`DICOMFile.LayoutOf`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.LayoutOf), [`NativeFrame`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#NativeFrame), [`FrameLayout`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#FrameLayout) | For an archive with its own index of byte ranges: what to read for a native frame and how to turn it into what `ReadFrame` gives (big endian reversed, a packed 1-bit frame moved to bit 0, deflated offsets counted in the inflated data set). `FrameReader` is built on them. |
 | [`FileMetaInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#FileMetaInfo) | The File Meta group: SOP Class and Instance UID, transfer syntax, implementation. |
 | [`DataElementValue`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DataElementValue) | One element as read: tag, VR, bytes, position in the file. |
 | [`Visit`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#Visit), [`VisitAction`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#VisitAction), [`ErrStopVisit`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ErrStopVisit) | See each element as it is read and keep or discard it. |
+| [`DICOMFile.VideoStream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DICOMFile.VideoStream) | The video bitstream of a file read with `SkipBulkData`, read where it lies; see [video](video.md). |
 | [`ErrValueTooLong`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ErrValueTooLong), [`ErrHeaderTooLarge`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ErrHeaderTooLarge), [`ErrTruncated`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ErrTruncated) | Errors to test with `errors.Is`. |
 | [`ErrorKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ErrorKind), [`ReadErrorKind`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#ReadErrorKind) | What went wrong, as one of a fixed set, without parsing an error's text. |
 | [`TextEncodings`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#TextEncodings), [`DecodeText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/filereader#DecodeText) | Decode the text of raw elements, as `GetDataset` does. |
@@ -98,9 +100,12 @@ elements, the patient name and `Frames: 1 first at offset 6300`.
 
 ## Notes
 
-- A file without the preamble and meta group is read as a raw data set in
-  Implicit VR Little Endian (`DICOMFile.HasPreamble` is false). A deflated data
-  set is inflated, bounded by `MaxInflatedDatasetSize` (256 MiB).
+- A file without the preamble and meta group is read as a raw data set
+  (`DICOMFile.HasPreamble` is false), its encoding judged from its first
+  element: Implicit VR Little Endian, or Explicit VR in either byte order. A deflated data
+  set is inflated, bounded by `MaxInflatedDatasetSize` (256 MiB) and 1000 times
+  its compressed size; from a source that can seek it is counted before it
+  is held, so one past the bound costs no memory to refuse.
 - Problems that do not stop the read are collected, not returned:
   `Warnings`, and the flags `Truncated` and `Overrun`. Check them when the input
   matters.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -32,29 +33,26 @@ import (
 
 // Content item tags, PS3.3 Table C.17-5.
 var (
-	tagRelationshipType     = tag.New(0x0040, 0xA010)
-	tagValueType            = tag.New(0x0040, 0xA040)
-	tagConceptNameCodeSeq   = tag.New(0x0040, 0xA043)
-	tagContinuityOfContent  = tag.New(0x0040, 0xA050)
-	tagTextValue            = tag.New(0x0040, 0xA160)
-	tagPersonName           = tag.New(0x0040, 0xA123)
-	tagUIDValue             = tag.New(0x0040, 0xA124)
-	tagDateValue            = tag.New(0x0040, 0xA121)
-	tagTimeValue            = tag.New(0x0040, 0xA122)
-	tagDateTimeValue        = tag.New(0x0040, 0xA120)
-	tagConceptCodeSeq       = tag.New(0x0040, 0xA168)
-	tagMeasuredValueSeq     = tag.New(0x0040, 0xA300)
-	tagNumericValue         = tag.New(0x0040, 0xA30A)
-	tagMeasurementUnitsSeq  = tag.New(0x0040, 0x08EA)
-	tagReferencedSOPSeq     = tag.New(0x0008, 0x1199)
-	tagReferencedSOPClass   = tag.New(0x0008, 0x1150)
-	tagReferencedSOPInst    = tag.New(0x0008, 0x1155)
-	tagContentSequence      = tag.New(0x0040, 0xA730)
-	tagReferencedContentID  = tag.New(0x0040, 0xDB73)
-	tagCodeValue            = tag.New(0x0008, 0x0100)
-	tagCodingSchemeDesignat = tag.New(0x0008, 0x0102)
-	tagCodingSchemeVersion  = tag.New(0x0008, 0x0103)
-	tagCodeMeaning          = tag.New(0x0008, 0x0104)
+	tagRelationshipType           = tag.New(0x0040, 0xA010)
+	tagValueType                  = tag.New(0x0040, 0xA040)
+	tagConceptNameCodeSeq         = tag.New(0x0040, 0xA043)
+	tagContinuityOfContent        = tag.New(0x0040, 0xA050)
+	tagTextValue                  = tag.New(0x0040, 0xA160)
+	tagPersonName                 = tag.New(0x0040, 0xA123)
+	tagUIDValue                   = tag.New(0x0040, 0xA124)
+	tagDateValue                  = tag.New(0x0040, 0xA121)
+	tagTimeValue                  = tag.New(0x0040, 0xA122)
+	tagDateTimeValue              = tag.New(0x0040, 0xA120)
+	tagConceptCodeSeq             = tag.New(0x0040, 0xA168)
+	tagMeasuredValueSeq           = tag.New(0x0040, 0xA300)
+	tagNumericValue               = tag.New(0x0040, 0xA30A)
+	tagMeasurementUnitsSeq        = tag.New(0x0040, 0x08EA)
+	tagReferencedSOPSeq           = tag.New(0x0008, 0x1199)
+	tagReferencedWaveformChannels = tag.New(0x0040, 0xA0B0)
+	tagReferencedSOPClass         = tag.New(0x0008, 0x1150)
+	tagReferencedSOPInst          = tag.New(0x0008, 0x1155)
+	tagContentSequence            = tag.New(0x0040, 0xA730)
+	tagReferencedContentID        = tag.New(0x0040, 0xDB73)
 )
 
 // The value types of PS3.3 Table C.17.3-7.
@@ -87,21 +85,11 @@ const (
 	RelationshipSelectedFrom  = "SELECTED FROM"
 )
 
-// Code is a coded concept: a value in a scheme, and what it means.
-type Code struct {
-	Value            string // (0008,0100)
-	SchemeDesignator string // (0008,0102)
-	SchemeVersion    string // (0008,0103)
-	Meaning          string // (0008,0104)
-}
-
-// String renders the code the way reports usually quote it.
-func (c *Code) String() string {
-	if c == nil {
-		return ""
-	}
-	return fmt.Sprintf("(%s, %s, %q)", c.Value, c.SchemeDesignator, c.Meaning)
-}
+// Code is a coded concept: a value in a scheme, and what it means. It is
+// codes.Code, the one type of the library for a Code Sequence item, so a code
+// read here can be looked up in a context group (codes.ContextGroup) as it
+// is.
+type Code = codes.Code
 
 // Measurement is a NUM content item's value: a number and its units.
 type Measurement struct {
@@ -163,6 +151,24 @@ type ContentItem struct {
 	// to have a value type does not merely miss them, it fails on them.
 	ReferencedContentItem []int
 
+	// SCoord carries SCOORD, SCoord3D carries SCOORD3D and TCoord carries
+	// TCOORD (PS3.3 C.18.6, C.18.9 and C.18.7). A nil one in an item that has
+	// a Dataset leaves the coordinates as that Dataset has them.
+	SCoord   *SpatialCoords
+	SCoord3D *SpatialCoords3D
+	TCoord   *TemporalCoords
+
+	// ReferenceDetails is what an IMAGE or WAVEFORM item's reference says beyond
+	// the instance: its frames, segments, channels, presentation state and
+	// value mappings (PS3.3 C.18.3). Reference stays two UIDs, so that it can
+	// still be compared with ==.
+	ReferenceDetails *ReferenceDetails
+
+	// Issues are what reading this item found that its type's rules do not
+	// allow. Reading is lenient: the item holds what could be read, and this
+	// says what it could not. Validate checks a tree against the rules again.
+	Issues []Issue
+
 	// Children are the items below this one, from its Content Sequence.
 	Children []*ContentItem
 
@@ -219,7 +225,7 @@ func readContentItem(ds *dataset.Dataset, depth int) (*ContentItem, error) {
 	}
 
 	item := readItemFields(ds)
-	for _, child := range items(ds, tagContentSequence) {
+	for _, child := range ds.Items(tagContentSequence) {
 		read, err := readContentItem(child, depth+1)
 		if err != nil {
 			return nil, err
@@ -256,18 +262,28 @@ func readItemFields(ds *dataset.Dataset) *ContentItem {
 
 	// A NUM item holds its value one level down, in Measured Value Sequence,
 	// together with the units that make the number mean anything.
-	if measured := firstItem(ds, tagMeasuredValueSeq); measured != nil {
+	if measured := ds.FirstItem(tagMeasuredValueSeq); measured != nil {
 		item.Measurement = &Measurement{
 			Value: srString(measured, tagNumericValue),
 			Units: readCode(measured, tagMeasurementUnitsSeq),
 		}
 	}
 
-	if ref := firstItem(ds, tagReferencedSOPSeq); ref != nil {
+	if ref := ds.FirstItem(tagReferencedSOPSeq); ref != nil {
 		item.Reference = &Reference{
 			SOPClassUID:    srString(ref, tagReferencedSOPClass),
 			SOPInstanceUID: srString(ref, tagReferencedSOPInst),
 		}
+		item.ReferenceDetails = readReferenceDetails(ref, item.ValueType, &item.Issues)
+	}
+
+	switch item.ValueType {
+	case ValueTypeSCoord:
+		item.SCoord = readSpatial(ds, &item.Issues)
+	case ValueTypeSCoord3D:
+		item.SCoord3D = readSpatial3D(ds, &item.Issues)
+	case ValueTypeTCoord:
+		item.TCoord = readTemporal(ds, &item.Issues)
 	}
 	return item
 }
@@ -340,6 +356,15 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 		return nil, err
 	}
 
+	// The typed values of an item read from a document are written from the
+	// fields only where they were changed; an unchanged one is the element it
+	// was read as (keepWhatWasRead), whatever the rules say of it, so that a
+	// malformed value read and left alone is not refused on its way back.
+	var read *ContentItem
+	if item.Dataset != nil {
+		read = readItemFields(item.Dataset)
+	}
+
 	switch item.ValueType {
 	case ValueTypeText:
 		addString(ds, tagTextValue, dataelem.UT, item.Text)
@@ -372,16 +397,41 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 			if err := addCode(measured, tagMeasurementUnitsSeq, item.Measurement.Units); err != nil {
 				return nil, err
 			}
-			if err := addSequence(ds, tagMeasuredValueSeq, measured); err != nil {
+			if err := ds.SetSequence(tagMeasuredValueSeq, measured); err != nil {
 				return nil, err
 			}
 		}
 	case ValueTypeImage, ValueTypeWaveform, ValueTypeComposite:
 		if item.Reference != nil {
-			ref := dataset.NewDataset()
-			addString(ref, tagReferencedSOPClass, dataelem.UI, item.Reference.SOPClassUID)
-			addString(ref, tagReferencedSOPInst, dataelem.UI, item.Reference.SOPInstanceUID)
-			if err := addSequence(ds, tagReferencedSOPSeq, ref); err != nil {
+			withDetails := item
+			if read != nil && sameDetails(read.ReferenceDetails, item.ReferenceDetails) {
+				copied := *item
+				copied.ReferenceDetails = nil
+				withDetails = &copied
+			}
+			ref, err := referenceItem(withDetails)
+			if err != nil {
+				return nil, err
+			}
+			if err := ds.SetSequence(tagReferencedSOPSeq, ref); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeSCoord:
+		if item.SCoord != nil && (read == nil || !sameSpatial(read.SCoord, item.SCoord)) {
+			if err := writeSpatial(ds, item.SCoord); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeSCoord3D:
+		if item.SCoord3D != nil && (read == nil || !sameSpatial3D(read.SCoord3D, item.SCoord3D)) {
+			if err := writeSpatial3D(ds, item.SCoord3D); err != nil {
+				return nil, err
+			}
+		}
+	case ValueTypeTCoord:
+		if item.TCoord != nil && (read == nil || !sameTemporal(read.TCoord, item.TCoord)) {
+			if err := writeTemporal(ds, item.TCoord); err != nil {
 				return nil, err
 			}
 		}
@@ -389,6 +439,11 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 
 	if item.Dataset != nil {
 		keepWhatWasRead(ds, item, depth == 0)
+		if item.ValueType == ValueTypeWaveform {
+			if err := moveWaveformChannels(ds); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if len(item.Children) > 0 {
@@ -409,18 +464,19 @@ func writeContentItem(item *ContentItem, depth int) (*dataset.Dataset, error) {
 	return ds, nil
 }
 
+// ReadCode reads the coded concept of the Code Sequence attribute t of ds, from
+// the first item of the sequence, and nil when there is none. It is the one
+// reader of a code of a report: the sr command line uses it too.
+func ReadCode(ds *dataset.Dataset, t tag.Tag) *Code { return readCode(ds, t) }
+
 // readCode reads a coded concept from a sequence that holds one item.
 func readCode(ds *dataset.Dataset, t tag.Tag) *Code {
-	item := firstItem(ds, t)
+	item := ds.FirstItem(t)
 	if item == nil {
 		return nil
 	}
-	return &Code{
-		Value:            srString(item, tagCodeValue),
-		SchemeDesignator: srString(item, tagCodingSchemeDesignat),
-		SchemeVersion:    srString(item, tagCodingSchemeVersion),
-		Meaning:          srString(item, tagCodeMeaning),
-	}
+	c := dataset.CodeOf(item)
+	return &c
 }
 
 // addCode writes a coded concept as a single-item sequence.
@@ -428,23 +484,7 @@ func addCode(ds *dataset.Dataset, t tag.Tag, code *Code) error {
 	if code == nil {
 		return nil
 	}
-	item := dataset.NewDataset()
-	addString(item, tagCodeValue, dataelem.SH, code.Value)
-	addString(item, tagCodingSchemeDesignat, dataelem.SH, code.SchemeDesignator)
-	if code.SchemeVersion != "" {
-		addString(item, tagCodingSchemeVersion, dataelem.SH, code.SchemeVersion)
-	}
-	addString(item, tagCodeMeaning, dataelem.LO, code.Meaning)
-	return addSequence(ds, t, item)
-}
-
-// addSequence adds a sequence holding one item.
-func addSequence(ds *dataset.Dataset, t tag.Tag, item *dataset.Dataset) error {
-	seq := sequence.New()
-	if err := seq.Append(item); err != nil {
-		return fmt.Errorf("sr: building the sequence at %s: %w", t.String(), err)
-	}
-	return ds.Add(dataelem.NewDataElement(t, dataelem.SQ, seq))
+	return ds.SetSequence(t, dataset.CodeItem(*code))
 }
 
 // addString adds a text value, padded to an even length as PS3.5 7.1.1 requires.
@@ -460,39 +500,6 @@ func addString(ds *dataset.Dataset, t tag.Tag, vr dataelem.VR, value string) {
 		}
 	}
 	_ = ds.Add(dataelem.NewDataElement(t, vr, []byte(value)))
-}
-
-// items returns the data sets of a sequence, or nil if there is none.
-func items(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
-	elem, ok := ds.Get(t)
-	if !ok {
-		return nil
-	}
-	seq, ok := elem.GetValue().(*sequence.Sequence)
-	if !ok {
-		return nil
-	}
-	out := make([]*dataset.Dataset, 0, seq.Length())
-	for i := 0; i < seq.Length(); i++ {
-		item, err := seq.Get(i)
-		if err != nil {
-			continue
-		}
-		if inner, ok := item.(*dataset.Dataset); ok {
-			out = append(out, inner)
-		}
-	}
-	return out
-}
-
-// firstItem returns the first data set of a sequence, which is all that the
-// single-item sequences of an SR ever hold.
-func firstItem(ds *dataset.Dataset, t tag.Tag) *dataset.Dataset {
-	all := items(ds, t)
-	if len(all) == 0 {
-		return nil
-	}
-	return all[0]
 }
 
 // readOrdinals reads a Referenced Content Item Identifier.
@@ -553,6 +560,10 @@ var modeledTags = map[tag.Tag]bool{
 	tagDateValue: true, tagTimeValue: true, tagDateTimeValue: true, tagConceptCodeSeq: true,
 	tagMeasuredValueSeq: true, tagReferencedSOPSeq: true, tagReferencedContentID: true,
 	tagContentSequence: true,
+	// The coordinates of SCOORD, SCOORD3D and TCOORD items.
+	tagGraphicType: true, tagGraphicData: true, tagPixelOriginInterp: true,
+	tagRefFrameOfReference: true, tagFiducialUID: true,
+	tagTemporalRangeType: true, tagRefSamplePositions: true, tagRefTimeOffsets: true, tagRefDateTime: true,
 }
 
 // rootContentTags are the attributes of the SR Document Content Module that
@@ -587,8 +598,28 @@ func keepWhatWasRead(ds *dataset.Dataset, item *ContentItem, root bool) {
 		tagDateTimeValue:       read.DateTime == item.DateTime,
 		tagConceptCodeSeq:      sameCode(read.Code, item.Code),
 		tagMeasuredValueSeq:    sameMeasurement(read.Measurement, item.Measurement),
-		tagReferencedSOPSeq:    sameReference(read.Reference, item.Reference),
+		tagReferencedSOPSeq: sameReference(read.Reference, item.Reference) &&
+			(item.ReferenceDetails == nil || sameDetails(read.ReferenceDetails, item.ReferenceDetails)),
 		tagReferencedContentID: sameOrdinals(read.ReferencedContentItem, item.ReferencedContentItem),
+	}
+	// The typed values win only when changed: one left nil, or equal to what
+	// the Dataset says, leaves the attributes as the Dataset has them, so an
+	// item built before these fields existed is written as it was.
+	changed := map[tag.Tag]bool{}
+	mark := func(isChanged bool, tags ...tag.Tag) {
+		for _, t := range tags {
+			changed[t] = changed[t] || isChanged
+			unchanged[t] = false
+		}
+	}
+	mark(item.SCoord != nil && !sameSpatial(read.SCoord, item.SCoord),
+		tagGraphicType, tagGraphicData, tagPixelOriginInterp, tagFiducialUID)
+	mark(item.SCoord3D != nil && !sameSpatial3D(read.SCoord3D, item.SCoord3D),
+		tagGraphicType, tagGraphicData, tagRefFrameOfReference, tagFiducialUID)
+	mark(item.TCoord != nil && !sameTemporal(read.TCoord, item.TCoord),
+		tagTemporalRangeType, tagRefSamplePositions, tagRefTimeOffsets, tagRefDateTime)
+	for t := range changed {
+		unchanged[t] = !changed[t]
 	}
 	sameType := unchanged[tagValueType]
 	for t, same := range unchanged {
@@ -626,6 +657,36 @@ func keepWhatWasRead(ds *dataset.Dataset, item *ContentItem, root bool) {
 		}
 		_ = ds.Add(original)
 	}
+}
+
+// moveWaveformChannels puts Referenced Waveform Channels (0040,A0B0) of a
+// WAVEFORM item where the Waveform Reference Macro has it: in the item of the
+// Referenced SOP Sequence (0008,1199), one level below the content item
+// (PS3.3 Table C.18.5-1, which includes the Composite Object Reference Macro
+// of C.18.3). Earlier builds of this package wrote it in the content item,
+// so an item read from such a document carries it there. A sequence item
+// that already names its channels keeps them; one with no reference has
+// nowhere to put them, and the attribute stays as it is. The sequence item
+// is a new data set, so the one the item was read with is not changed.
+func moveWaveformChannels(ds *dataset.Dataset) error {
+	channels, ok := ds.Get(tagReferencedWaveformChannels)
+	if !ok {
+		return nil
+	}
+	ref := ds.FirstItem(tagReferencedSOPSeq)
+	if ref == nil {
+		return nil
+	}
+	ds.Remove(tagReferencedWaveformChannels)
+	if ref.Contains(tagReferencedWaveformChannels) {
+		return nil
+	}
+	moved := dataset.NewDataset()
+	for _, e := range ref.GetAll() {
+		_ = moved.Add(e)
+	}
+	_ = moved.Add(channels)
+	return ds.SetSequence(tagReferencedSOPSeq, moved)
 }
 
 func sameCode(a, b *Code) bool {

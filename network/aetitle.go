@@ -29,3 +29,9 @@ func cleanAETitle(s string) (string, bool) {
 	}
 	return s, true
 }
+
+// CleanAETitle returns an AE title without its insignificant leading and
+// trailing spaces, and whether it is a well-formed AE value (PS3.5 6.2): 1
+// to 16 characters of the default repertoire, no control character and no
+// backslash. A UPS-RS server reads the {subscriber} of a path with it.
+func CleanAETitle(s string) (string, bool) { return cleanAETitle(s) }

@@ -51,16 +51,18 @@ transform undone.
 | HTJ2K | `1.2.840.10008.1.2.4.203` | yes | `CompressHTJ2KInPlace(rate)` | yes |
 | JPEG XL Lossless | `1.2.840.10008.1.2.4.110` | yes | `CompressJPEGXLLosslessInPlace` | no |
 | JPEG XL JPEG Recompression | `1.2.840.10008.1.2.4.111` | yes | no | no |
-| JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | no | yes |
+| JPEG XL | `1.2.840.10008.1.2.4.112` | yes, most features | `CompressJPEGXLInPlace(distance)` | above distance 0.5 |
 | Deflated Image Frame Compression | `1.2.840.10008.1.2.8.1` | yes | `CompressDeflatedImageFrameInPlace` | no |
-| MPEG-2, MPEG-4 AVC/H.264, HEVC/H.265 | `1.2.840.10008.1.2.4.100` to `.108` | no | no | yes |
+| MPEG-2 | `1.2.840.10008.1.2.4.100`, `.100.1`, `.101`, `.101.1` | yes, to RGB | no | yes |
+| MPEG-4 AVC/H.264 | `1.2.840.10008.1.2.4.102` to `.106.1` | yes, to RGB; every view of an MVC stream with `DecodeVideoLayers` | no | yes |
+| HEVC/H.265 | `1.2.840.10008.1.2.4.107`, `.108` | yes, to RGB; the layers of MV-HEVC and SHVC with `DecodeVideoLayers` | no | yes |
 
 The encoders are listed at run time by `dataset.PixelEncoders()`, and one is
 found by `dataset.PixelEncoderFor(uid)`. Each encoder accepts only some
 images: JPEG Baseline takes 8-bit unsigned grayscale and color; JPEG Extended
 takes those and unsigned grayscale of up to 12 bits stored; JPEG-LS above NEAR
 0 takes unsigned images only; JPEG XL Lossless takes gray or RGB at 8 or 16
-bits allocated. An image an encoder does not take is refused with an error.
+bits allocated, and JPEG XL the same, unsigned only when the distance loses. An image an encoder does not take is refused with an error.
 
 The details, decoder by decoder and feature by feature, are in
 [CONFORMANCE.md §3.2](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#32-transfer-syntaxes-supported-for-files)
@@ -149,6 +151,60 @@ inflates it. A native frame comes out little endian whatever the file's byte
 order; `ReadFrameBytes` reads part of one. `DecodedFrameSize(ds)` is the size
 of one decoded frame.
 
+### Frames from your own index
+
+An archive that keeps its own table of byte ranges can still decode and draw
+every native frame from the stored bytes alone, with `LayoutOf` at ingest and
+`NativeFrame` later. Three layouts need more than the bytes of a frame's range:
+a big endian file, whose samples are reversed in units counted from the start
+of the value (an 8-bit image in OW with an odd frame length shares a pair with
+the next frame); a 1-bit image, whose frames are packed with no padding
+(PS3.5 8.1.1) and may begin inside a byte; and a deflated file, whose
+positions count the inflated data set. The layout says what to read and how to
+turn it into what `FrameReader.ReadFrame` gives, which is built on the same
+two functions:
+
+```go
+// At ingest, with the file at hand: keep each frame's layout in the index.
+df, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(f),
+	filereader.ReadOptions{SkipBulkData: true})
+if err != nil {
+	return err
+}
+layout, err := df.LayoutOf(0)
+if err != nil {
+	return err
+}
+fmt.Printf("read %d bytes at %d, reversed in %d-byte units\n",
+	layout.Length, layout.Offset, layout.SwapWidth)
+
+// Later, from the index: read those bytes and lay them out.
+stored := make([]byte, layout.Length)
+if _, err := f.ReadAt(stored, layout.Offset); err != nil {
+	return err
+}
+frame, err := filereader.NativeFrame(stored, layout)
+if err != nil {
+	return err
+}
+fmt.Printf("frame 0: %d bytes, little endian, first sample %d\n",
+	len(frame), uint16(frame[0])|uint16(frame[1])<<8)
+```
+
+```
+read 8192 bytes at 1516, reversed in 2-byte units
+frame 0: 8192 bytes, little endian, first sample 905
+```
+
+That is pydicom's `MR_small_bigendian.dcm`, whose first sample pydicom also
+reads as 905. For a deflated file `layout.Inflated` is set and the offsets
+count the inflated data set: read them from `df.ValueSource(f)`, or use
+`df.FrameReader(df.ValueSource(f))`, which inflates the stream forward as the
+frames are asked for in order and starts it again only for a frame behind the
+last one read. An encapsulated frame has `layout.Encapsulated` set; its
+fragments are where `FrameRanges` says, and `NativeFrame` passes its codestream
+through.
+
 ### Frames and offset tables
 
 `FrameRanges` says where each frame's fragments lie in the file. It finds them
@@ -156,9 +212,19 @@ from the Extended Offset Table (7FE0,0001), then the Basic Offset Table, then
 the fragment count and the end-of-image markers. The `encaps` package does the
 same for fragments in memory (`encaps.FrameRanges`, `encaps.Frames`).
 
+An image this library codes again frame by frame (cleaned, redacted or
+recoded by anonymize) is written with an empty Basic Offset Table, whether
+the image is held in memory or streamed to the file: a frame's offset is not
+known before it is coded, and the two paths give the same bytes. PS3.5 A.4
+allows an empty table. Each frame is one fragment, so a reader that needs
+random access finds the frames from the fragments, as `FrameRanges` does.
+
 The frames of a video are one bitstream, not frames one after another, so
 `FrameReader` and `FrameRanges` refuse them with an error that is both
 `filereader.ErrVideoFrames` and `dataset.ErrUndecodedSyntax` to `errors.Is`.
+Its decoded frames are read with `Dataset.OpenVideoFrames` instead, given
+`DICOMFile.VideoStream`: a `FrameReader` that decodes the stream once for
+frames read in order, with the data set that describes them.
 
 ## Decompress and compress in place
 
@@ -198,8 +264,9 @@ err := enc.EncodeInPlace(ds, params)
 ```
 
 `EncoderParams` carries the one parameter a lossy coder takes: `JPEGQuality`
-(1 to 100), `JPEGChroma422`, `JPEGLSNear`, or `JPEG2000Rate`
-(`compress.JPEG2000Rate{Ratio: 10}` or `{PSNR: 45}`, exactly one set).
+(1 to 100), `JPEGChroma422`, `JPEGLSNear`, `JPEG2000Rate`
+(`compress.JPEG2000Rate{Ratio: 10}` or `{PSNR: 45}`, exactly one set), or
+`JPEGXLDistance` (0 to 25).
 
 ## Transcode
 
@@ -245,11 +312,18 @@ The rules:
 - **No loss without consent.** `TranscodeOptions{}` allows none. Each lossy
   syntax is allowed by its own field: `JPEGQuality` for JPEG Baseline and
   Extended, `JPEGLSNear` above 0 for JPEG-LS Near-Lossless, `JPEG2000Rate` for
-  lossy JPEG 2000 and HTJ2K.
+  lossy JPEG 2000 and HTJ2K, `JPEGXLDistance` of 0.5 or more for JPEG XL.
+  JPEG-LS Near-Lossless and JPEG XL with no parameter are coded losslessly,
+  which their syntaxes include.
 - **Never a second loss.** Pixel data that has been lossily coded, as Lossy
   Image Compression `01` or a lossy source syntax says, is not coded lossily
   again. Decoding it, or coding it again losslessly, is allowed and keeps
-  `01`. Asking for the syntax it is already in changes nothing.
+  `01`; pixel data decoded from a lossy syntax gets `01` and the syntax's
+  method (`ISO_10918_1` for JPEG Baseline) when the data set does not say so,
+  as PS3.3 C.7.6.1.1.5 asks of every copy (`MarkLossyCompression`). A C-GET
+  or C-MOVE that re-encodes for its destination goes through `Transcode`, so
+  the instance it sends keeps the mark. Asking for the syntax it is already
+  in changes nothing.
   `Transcode` and the `Compress…InPlace` methods always hold to this. A
   caller that means a second loss, such as one that blanks burned-in text
   and codes the image again in its own syntax, sets
@@ -271,13 +345,29 @@ reason matches either.
 
 ## What is refused
 
-- **Video** (MPEG-2, H.264, HEVC) is read, stored, de-identified and sent as it
-  is. Decoding, rendering, redacting and frame access fail with
-  `ErrUndecodedSyntax`.
-- **Some JPEG XL features** are not decoded: splines, blended or cropped
-  frames, floating point samples, some patch modes, the HLG transfer function,
-  and XYB images with an ICC profile or primaries other than sRGB's. The error
-  is `ErrUndecodedSyntax` and names the feature.
+- **A few video frames and streams** are read, stored, de-identified and
+  sent as they are, but not decoded. MPEG-2, H.264 (every profile up to High
+  4:4:4, and the Extended profile) and HEVC (version 1, the range and screen
+  content extensions) are decoded whole; frames come out as RGB, as the data
+  set says once decoded, or as luma for MONOCHROME2, and a frame deeper than
+  8 bits is two bytes a sample. A frame predicted from one the stream does
+  not hold (a stream that starts at a picture that is not a random access
+  point) is refused with an error that is `ErrUndecodedSyntax` and
+  `video.ErrInterFrame`, a `*video.InterFrameError` naming the nearest frames
+  that decode, and the frames after it still read; it is never decoded
+  wrongly. A stream that uses one of the few codings the decoders do not
+  decode (an HEVC bit depth above 16, separate color planes in HEVC, a base
+  layer outside the stream, and the cases CONFORMANCE.md §8.6 lists) is
+  refused with `ErrUndecodedSyntax` and `compress.ErrVideoNotDecoded`; a
+  decoder registered with `compress.RegisterVideoDecoder` takes the place of
+  this module's. Redacting a video's pixels is refused for every coding.
+- **Some JPEG XL images** are not decoded: an XYB image whose ICC profile
+  has no table into it (lookup tables of the device to the PCS only, which
+  no color management system converts into). A frame of floating point
+  samples is refused too, as Pixel Data holds integers (PS3.5 8.1.1);
+  `compress/jpegxl.DecodeFloat` decodes it. The error is
+  `ErrUndecodedSyntax` and names the feature. An animated JPEG XL frame
+  decodes to its first frame shown.
 - **JPEG 2000 features outside the decoder's set** (Part 2 extensions other
   than the multiple component transformations, deeper than 16 bits, subsampled
   components in a DICOM frame, and others) are refused by name rather than
@@ -330,6 +420,7 @@ The `-syntax` names:
 | `jpeg-lossless-sv1` | JPEG Lossless, Selection Value 1 | |
 | `deflated-frame` (`deflated-image-frame`) | Deflated Image Frame Compression | |
 | `jpeg-xl` (`jpegxl`, `jxl`) | JPEG XL Lossless | |
+| `jpeg-xl-lossy` (`jpegxl-lossy`, `jxl-lossy`) | JPEG XL | `-distance` |
 | `jpeg` (`jpeg-baseline`) | JPEG Baseline | `-quality`, `-chroma 422` |
 | `jpeg-extended` (`jpeg-12bit`) | JPEG Extended | `-quality` |
 

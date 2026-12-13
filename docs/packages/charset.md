@@ -30,6 +30,8 @@ text value to UTF-8 by these rules, and [matching](matching.md) and
 | [`DecodePersonName`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#DecodePersonName), [`EncodePersonName`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#EncodePersonName) | A PN value from bytes and back. |
 | [`CharacterSet`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#CharacterSet), [`NewCharacterSet`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#NewCharacterSet) | The encodings of one data set, as the data set and element methods take them. |
 | [`ConvertEncodingsWithContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#ConvertEncodingsWithContext), [`DecodeBytesWithContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#DecodeBytesWithContext) | The same, with the validation mode and logger of a context. |
+| [`Terms`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#Terms), [`TermInfo`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#TermInfo) | Every defined term of Specific Character Set in PS3.3 C.12.1.1.2, with its table, description and code elements. |
+| [`CanEncode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#CanEncode) | Whether text fits the sets a declaration names, and the byte offset of the first character that does not. No declaration is ASCII. |
 | [`GetSupportedEncodings`](https://pkg.go.dev/github.com/amrshadid/go-dicom/charset#GetSupportedEncodings) | The defined terms understood. |
 
 ## Example
@@ -88,6 +90,11 @@ It prints `BB EE DA E1 D5 DC D1 E3 E0 D3`, `Люксембург` and
 - An unknown or empty defined term is, by default, logged and read as the
   default repertoire. Under `config.RAISE` (`config.WithReadingValidationMode`)
   it is an error, a `*errors.DicomUnicodeDecodeError`.
+- `EncodeString` writes `?` for a character the set cannot hold under WARN
+  (with a warning that does not include the text) and IGNORE, as pydicom does,
+  and returns an error under RAISE. `ISO_IR 203`, `ISO 2022 IR 203` and
+  `ISO 2022 IR 159` can be written; `ISO_IR 13` writes JIS X 0201 only,
+  `ISO 2022 IR 149` KS X 1001 only, and `ISO 2022 IR 58` GB2312 as EUC-CN.
 - The functions keep no shared state except an optional cache
   (`EnableCache`); they are safe for concurrent use.
 - What is supported, and how text that cannot be encoded is handled, is in

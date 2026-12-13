@@ -3,10 +3,8 @@ package attributes_test
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -20,45 +18,9 @@ import (
 
 // A program that read attributes through filereader linked compress,
 // compress/jpeg2000, encaps, pixels and waveforms whether it decoded a pixel
-// or not: 4.7 MB of an archive's binary.
-
-// The packages a reader of attributes must not link. dataset and dataelem
-// are what bring the codecs in, so they are kept out as well: either back in
-// the closure would bring the rest with it.
-var notLinked = []string{
-	"compress", "compress/jpeg2000", "encaps", "pixels", "waveforms",
-	"dataset", "dataelem",
-}
-
-// The dependency closure of this package, as go list gives it, holds none of
-// the codec packages, so a change that brings one back fails here rather
-// than in someone's binary.
-func TestTheCodecsAreNotLinked(t *testing.T) {
-	const module = "github.com/amrshadid/go-dicom/"
-	out, err := exec.Command("go", "list", "-deps", module+"filereader/attributes").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list: %v\n%s", err, out)
-	}
-	deps := map[string]bool{}
-	for _, line := range strings.Fields(string(out)) {
-		deps[line] = true
-	}
-	if !deps[module+"internal/filereader"] {
-		t.Fatalf("go list did not list the parser, so its output is not what this test reads:\n%s", out)
-	}
-	for _, p := range notLinked {
-		if deps[module+p] {
-			t.Errorf("%s is in the dependency closure of filereader/attributes", p)
-		}
-	}
-	var ours []string
-	for p := range deps {
-		if strings.HasPrefix(p, module) {
-			ours = append(ours, strings.TrimPrefix(p, module))
-		}
-	}
-	t.Logf("module packages linked: %v", ours)
-}
+// or not: 4.7 MB of an archive's binary. That this package links none of
+// them is rule 9 of the module's dependency rules, checked with the others
+// in arch_test.go at the module root (TestArchRule9AttributesLinkNoCodec).
 
 // corpus returns pydicom's corpus files, or skips.
 func corpus(t *testing.T) []string {

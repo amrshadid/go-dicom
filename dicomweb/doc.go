@@ -1,6 +1,9 @@
 // Package dicomweb is DICOMweb, the HTTP services of DICOM PS3.18: searching
 // a service for studies, series and instances (QIDO-RS), retrieving them
-// (WADO-RS) and storing them (STOW-RS).
+// (WADO-RS) and storing them (STOW-RS), and the URI service, WADO-URI
+// (PS3.18 9), which names one instance by query parameters. OPTIONS on any
+// resource is Retrieve Capabilities (PS3.18 8.9): a WADL description of what
+// the server serves, which [Client.Capabilities] reads.
 //
 // [Client] is what a program uses to reach an archive, a cloud imaging store
 // or a viewer's back end that speaks HTTP, where the network package reaches
@@ -70,6 +73,31 @@
 // the request body through a pipe as they are read, so memory does not grow
 // with the study. The body goes out chunked, one part for each reader.
 //
+// # Which calls hold the response
+//
+// The buffered calls return the whole answer and hold it in memory, under
+// the response bound below; each has a twin that hands what it reads to a
+// function as it arrives, under a bound for one item, so memory holds an
+// item and not the answer:
+//
+//	Buffered                                  Streaming twin
+//	SearchForStudies, ...Series, ...Instances SearchEach (a data set at a time)
+//	RetrieveStudy, RetrieveSeries,            RetrieveEach (a file at a time),
+//	  RetrieveInstance                          RetrieveStream (a file as a reader)
+//	RetrieveMetadata                          RetrieveMetadataEach (a data set at a time)
+//	RetrieveFrames                            RetrieveFramesStream (a frame as a reader)
+//	RetrieveBulkData                          RetrieveBulkDataStream (a part as a reader)
+//	RetrieveRendered                          RetrieveRenderedStream (a picture as a reader)
+//	Store (the body built in memory)          StoreStream (a reader at a time)
+//	StoreDatasets (every file encoded first)  StoreDatasetsStream (a data set at a time)
+//
+// RetrieveMetadataWithBulkData, RetrieveThumbnail, RetrieveMetadataJSON and
+// StoreMetadata have no twin: the first puts values back into data sets it
+// returns together, a thumbnail is one small picture, and the last two are
+// for answers and requests that fit in memory. A [StreamPart]'s Data is
+// valid only inside the function it is handed to; what the function leaves
+// is read and dropped, and a read after it returns fails.
+//
 // # Limits
 //
 // A response is read up to [DefaultMaxResponseBytes] unless
@@ -78,8 +106,18 @@
 // carries the start of the server's explanation.
 //
 // The parts of a multipart response are read together within that bound,
-// whatever their number. The XML encoding and worklists (UPS-RS) are not
-// implemented.
+// whatever their number. Worklists (UPS-RS) are not implemented.
+//
+// # XML
+//
+// Data sets come as DICOM JSON by default. [WithMetadataEncoding] with
+// [EncodingXML] has searches, metadata and stores ask for the Native DICOM
+// Model (PS3.19 Annex A) instead, which every origin server is required to
+// offer; the answer is read in whichever form it comes, so the data sets
+// are the same either way. The server answers in XML whoever asks for it:
+// a search or metadata as multipart/related; type="application/dicom+xml",
+// one document a data set, and the account of a store as one
+// application/dicom+xml document.
 //
 // # Serving
 //
@@ -87,18 +125,22 @@
 // which is the archive: a search asks it what a C-FIND would ask, so a study
 // that matches over DIMSE matches over HTTP, a retrieve asks it for the
 // files it holds, and a store gives it instances to keep. A dcmstore.Store
-// is a Backend as it is.
+// is a Backend as it is. The same server answers WADO-URI on its base URI,
+// and [Server.WADOURI] at a path of its own, such as /wado.
 //
 //	store, err := dcmstore.Open(dir)
 //	if err != nil {
 //		log.Fatal(err)
 //	}
+//	defer store.Close()
 //	http.Handle("/dicom-web/", http.StripPrefix("/dicom-web", dicomweb.NewServer(store)))
 //
 // A search names the attributes to match by keyword or by tag, as
 // /studies?PatientName=Doe*&StudyDate=20240101-20241231, with includefield,
 // limit and offset; an attribute inside a sequence is Sequence.Attribute. The
-// answer is DICOM JSON, or 204 when nothing matches. Each result holds the
+// answer is DICOM JSON, an empty list when nothing matches (200 and [], PS3.18
+// 10.6.3 as CP-2473 changed it; the client takes a 204 from an older server
+// as the same empty answer). Each result holds the
 // attributes PS3.18 10.6.3.3 lists for its level that the archive has a value
 // for, and any asked for with includefield.
 //
@@ -106,7 +148,9 @@
 // type="application/dicom". With transfer-syntax=*, or a request that
 // accepts anything, each instance is the file the archive holds, byte for
 // byte. A request that names no transfer syntax asks for Explicit VR Little
-// Endian, and an instance held compressed is decoded for it. Another native
+// Endian, and an instance held compressed is decoded for it; a video
+// (MPEG-2, H.264, H.265) is sent as stored instead, as PS3.18 8.7.3.1
+// allows for lossy pixel data no syntax asked for applies to. Another native
 // syntax, or a lossless compressed one the library codes, is made with
 // dataset.Dataset.Transcode; a lossy syntax is served only to the instances
 // already in it, since a lossy copy would need a new SOP Instance UID, and
@@ -139,8 +183,30 @@
 // …/bulkdata of a study, a series or an instance sends every such value, a
 // part each whose Content-Location is the BulkDataURI metadata gives it.
 //
-// The server matches literally: a request for fuzzy matching is answered
-// with a warning that says so. It does not authenticate, and it serves
+// A video's Pixel Data is one stream for all frames, which is served whole
+// in the media type PS3.18 Table 8.7.3-5 gives its syntax, with the
+// transfer-syntax parameter: video/mpeg for MPEG-2 as stored, video/mp4 for
+// H.264 (remuxed from a transport or bare stream into a fragmented MP4,
+// every NAL unit unchanged), video/H265 for HEVC as its Annex B stream. Its
+// Pixel Data bulk data is the stream, bare or in a multipart body, and when
+// the request says nothing; its frames are the stream, sent once, when the
+// request accepts that type; its …/rendered is the stream for a video
+// Accept type (Table 8.7.4-1). Any other form of a frame of a video is
+// made from its decoded frames (dataset.VideoFrames), by this module's
+// decoders or one registered with compress.RegisterVideoDecoder:
+// uncompressed frames are RGB, as the data set says once decoded, and a
+// rendered frame or a thumbnail is drawn from them. A frame of an H.264
+// or H.265 video predicted from other frames, which this module does not
+// decode, is 406 before anything is sent, naming the nearest frames that
+// decode. A video whose stream uses coding no decoder here decodes is 406
+// for any other form, and the refusal names the bulk data URI where the
+// stream is.
+//
+// The fuzzymatching, emptyvaluematching and multiplevaluematching
+// parameters (PS3.18 8.3.4.2, 8.3.4.5, 8.3.4.6) are applied by a backend that
+// is a MatchingBackend, as *dcmstore.Store is; with any other, the search is
+// made without them and the response carries the Warning each section
+// prescribes. It does not authenticate, and it serves
 // whatever the archive holds to whoever reaches it, so a deployment wraps it
 // in a handler that decides who may.
 //
@@ -161,9 +227,36 @@
 // C.11.2.1.2.2, so every frame of an image is on one scale.
 //
 // Instances are stored as the application/dicom parts of a multipart
-// request, to /studies or into a study. Each is kept or refused on its own,
+// request, or as metadata and bulk data (PS3.18 10.5.1.4: DICOM JSON or the
+// Native DICOM Model, each value held by BulkDataURI in a part whose
+// Content-Location is that URI), to /studies or into a study. Compressed
+// pixel data is kept as it came, its Image Pixel Description read from its
+// first frame when the metadata leaves it out; PNG and GIF are made native
+// pixels; an instance whose bulk data is missing or does not fit is refused
+// (C000H). Each is kept or refused on its own,
 // and the answer lists both: 200 when all were kept, 202 when some were, 409
 // when none was. An instance sent into a study it is not of is refused
 // (A900H). A request is read up to [DefaultMaxStoreBytes] unless
-// [WithMaxStoreBytes] says otherwise.
+// [WithMaxStoreBytes] says otherwise. A backend that is a [StreamBackend]
+// is given each instance as it arrives, byte for byte, read only as far as
+// its header first ([WithMaxHeaderBytes]); any other is given a data set
+// read whole, and a part it holds whole is bounded on its own
+// ([DefaultMaxPartBytes], [WithMaxPartBytes]): an instance larger than the
+// bound, or whose bulk data is, is refused A700H and the request read on.
+//
+// A search of studies, series or instances answers at most
+// [DefaultMaxSearchResults] results unless [WithMaxSearchResults] says
+// otherwise, whatever limit the request gives; when there were more, the
+// answer carries the Warning of PS3.18 8.3.4.4 and the client pages on with
+// offset.
+//
+// # What the client is not told
+//
+// A failure inside the archive is answered 500 with a generic message, and
+// an instance the archive did not keep is answered 0110H, so that nothing
+// of the archive's files or errors reaches a client. The cause goes to the
+// server's logger instead ([WithLogger]), with the request's method, path
+// and status, never its query. Without one it goes to the logger the
+// request's context carries (config.WithLogger), which is config.Logger
+// when it carries none.
 package dicomweb

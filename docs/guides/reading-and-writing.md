@@ -139,9 +139,13 @@ The options:
 | `Logger` | `config.Logger` | Where this read, and the data set built from it, log |
 
 Some limits are always on: sequences nest at most `filereader.MaxSequenceDepth`
-(64) deep, a deflated data set may inflate to at most
+(64) deep, which the writer keeps to as well, refusing a data set nested
+deeper, a deflated data set may inflate to at most
 `filereader.MaxInflatedDatasetSize` (256 MiB), and no element may declare more
-bytes than the stream holds. The full table is in
+bytes than the stream holds. A deflated data set from a file, or any source
+that can seek, is inflated twice, first only counting: one past the limit
+is refused before any of it is held, and one within it is held once at its
+size. From a source that cannot seek the buffer grows up to the limit. The full table is in
 [CONFORMANCE.md §7](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#7-security-and-enforced-limits).
 
 > [!WARNING]
@@ -373,9 +377,10 @@ refused for a US.
 
 > [!WARNING]
 > `SetStringByKeyword` and `SetValue` are for an attribute that is already
-> there. On an absent one they create an element with VR OB, which an explicit
-> VR file then stores as OB. Add a new attribute with `AddByKeyword` or `Add`
-> and its VR.
+> there. On an absent one they create an element with the dictionary's VR,
+> and with VR OB for a tag the dictionary does not know, such as a private
+> one, which an explicit VR file then stores as OB. Add a new attribute with
+> `AddByKeyword` or `Add` and its VR.
 
 To build a sequence, append data sets as items:
 
@@ -404,9 +409,13 @@ fmt.Println(tag.GlobalDictionary().GetByKeyword("StudyInstanceUID")) // (0020,00
 
 `ParseTag` does not take `0010,0020` without the parentheses; the command line
 does. `t.IsPrivate()`, `t.IsPrivateCreator()` and `t.IsRetired()` classify a
-tag. The private dictionary (`tag.FindPrivateTagVendor`,
+tag; `IsPrivate` follows PS3.5 7.1.1, so the odd groups 0001, 0003, 0005,
+0007 and FFFF are not private. The private dictionary (`tag.FindPrivateTagVendor`,
 `tag.GetPrivateTagsByVendor`) is GDCM's, and supplies the VR of a private
-element read from an implicit VR file when it is written
+element read from an implicit VR file when it is written. `tag.RegisterPrivate`
+and `tag.LoadDictionary` (DCMTK's `.dic` format, `private.dic` included, or
+JSON) add your own entries, which every later lookup sees; the repeating groups
+(50xx), (60xx) and (7Fxx) are the even groups up to xx1E (PS3.5 7.6)
 ([CONFORMANCE.md §8.3](https://github.com/amrshadid/go-dicom/blob/main/CONFORMANCE.md#83-writing)).
 
 ## Write a file
@@ -506,8 +515,8 @@ stream as the values are asked for, a window at a time.
 ## Deflated files
 
 Deflated Explicit VR Little Endian (`1.2.840.10008.1.2.1.99`) compresses the
-whole data set after the meta group. The reader inflates it, up to 256 MiB,
-and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
+whole data set after the meta group. The reader inflates it, up to 256 MiB
+and at most 1000 times the compressed size, and sets `DICOMFile.Deflated`; the positions of the elements then count bytes
 of the inflated data set, not of the file. `DICOMFile.ValueSource(file)` gives
 a reader over those inflated bytes. The writer deflates when the meta group
 names this syntax (`filewriter.DeflatedExplicitVRLittleEndianUID`), element by
@@ -606,7 +615,7 @@ which the hook gives neither a URI nor `Omit` is an error.
 ```console
 $ go-dicom modify -set PatientName='Roe^Richard' -insert AccessionNumber=A1234 -delete PatientBirthDate ct.dcm ct-mod.dcm
 Wrote ct-mod.dcm: 3 change(s), transfer syntax 1.2.840.10008.1.2.1
-$ go-dicom diff ct.dcm ct-mod.dcm --ignore-meta --ignore SpecificCharacterSet
+$ go-dicom diff ct.dcm ct-mod.dcm --ignore-meta
 --- ct.dcm
 +++ ct-mod.dcm
 (0008,0050) Accession Number
@@ -624,7 +633,9 @@ Error: modify: -set Rows=70000: (0028,0010) US: "70000" is not an unsigned 16-bi
 ```
 
 `modify` checks every value against its VR before writing anything, keeps the
-transfer syntax and copies pixel data untouched. `-new-uid` gives the instance
+transfer syntax and copies pixel data untouched. It writes in preserve mode, so
+everything it did not edit, the Specific Character Set included, is as the file
+had it. `-new-uid` gives the instance
 a new SOP Instance UID; without it the UID is kept. `go-dicom modify -h` has
 the path syntax, private attributes included.
 
@@ -663,7 +674,10 @@ rendering for reading and cannot be read back.
 - **`SetStringByKeyword` does not add.** See the warning under
   [Set, add and remove](#set-add-and-remove).
 - **Text comes back as UTF-8, and is written as UTF-8.** A file read and
-  written again declares `ISO_IR 192`; see [Character sets](character-sets.md).
+  written again declares `ISO_IR 192`, unless it is written with
+  `filewriter.WriteOptions{Preserve: true}`, which keeps the file's set and
+  the bytes of every element not changed; see
+  [Character sets](character-sets.md).
 - **No limits by default.** Set `MaxValueLength` and `MaxHeaderBytes` for
   untrusted input.
 - **A truncated element is dropped, not shortened**

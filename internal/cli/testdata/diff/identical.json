@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "a": "<dir>/a.dcm",
+  "b": "<dir>/same.dcm",
+  "equal": true,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": []
+}
+exit 0

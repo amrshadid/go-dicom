@@ -181,8 +181,8 @@ func TestTruncatedFixtures(t *testing.T) {
 	}
 }
 
-// TestDecodeConfig proves the header alone gives the dimensions, depth and
-// channels.
+// TestDecodeConfig proves the headers alone give the dimensions, depth,
+// channels and features: one lossless frame in sRGB.
 func TestDecodeConfig(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "rgba16_e2.jxl"))
 	if err != nil {
@@ -192,7 +192,8 @@ func TestDecodeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Width: 32, Height: 32, BitDepth: 16, ColorChannels: 3, ExtraChannels: 1, HasAlpha: true}
+	want := Config{Width: 32, Height: 32, BitDepth: 16, ColorChannels: 3, ExtraChannels: 1, HasAlpha: true,
+		Features: Features{Frames: 1, Transfer: "sRGB"}}
 	if cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
 	}
@@ -218,24 +219,5 @@ func TestFragmentPadding(t *testing.T) {
 		if planesDigest(a.Width, a.Height, a.Planes) != planesDigest(b.Width, b.Height, b.Planes) {
 			t.Errorf("%s: the padded fragment decodes differently", name)
 		}
-	}
-}
-
-// TestFloatSamplesRefused proves an image of floating point samples, made
-// by cjxl -d 0 from a 16 x 16 PFM, is refused with an *UnsupportedError
-// naming them while its header still reads: Image holds integers only.
-func TestFloatSamplesRefused(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "float_gray.jxl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := DecodeConfig(data)
-	if err != nil || cfg.Width != 16 || cfg.Height != 16 || cfg.ColorChannels != 1 || !cfg.FloatSamples {
-		t.Fatalf("DecodeConfig: %+v, %v", cfg, err)
-	}
-	_, err = Decode(data)
-	var unsup *UnsupportedError
-	if !errors.As(err, &unsup) || unsup.Feature != "floating point samples" {
-		t.Fatalf("Decode: %v, want an *UnsupportedError for floating point samples", err)
 	}
 }

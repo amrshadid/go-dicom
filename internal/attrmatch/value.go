@@ -198,9 +198,18 @@ func hasWildcard(query string) bool {
 // Written directly rather than by translating to a regular expression: the query
 // comes from a peer, and building a pattern out of it means every regexp
 // metacharacter in a patient name — "." and "(" occur in real ones — either has
-// to be escaped correctly or becomes an injection. Matching is linear here, with
-// no backtracking blow-up to worry about either.
+// to be escaped correctly or becomes an injection. Matching goes back to the
+// last "*" only, so it takes at most as many steps as the pattern's length times
+// the value's, with no exponential blow-up, and about as many as the value is
+// long for a pattern that matches without going back.
 func MatchWildcard(patternText, valueText string) bool {
+	matched, _ := matchWildcard(patternText, valueText)
+	return matched
+}
+
+// matchWildcard is MatchWildcard, and the number of steps its loop took, which
+// the tests bound instead of timing it.
+func matchWildcard(patternText, valueText string) (matched bool, steps int) {
 	// By character, not by byte: "?" is one character (PS3.4 C.2.2.2.4), and
 	// in UTF-8 the "ü" of "Müller" is two bytes.
 	pattern, value := []rune(patternText), []rune(valueText)
@@ -211,6 +220,7 @@ func MatchWildcard(patternText, valueText string) bool {
 	star, resume := -1, 0
 
 	for v < len(value) {
+		steps++
 		switch {
 		case p < len(pattern) && (pattern[p] == '?' || pattern[p] == value[v]):
 			p++
@@ -225,15 +235,16 @@ func MatchWildcard(patternText, valueText string) bool {
 			resume++
 			v = resume
 		default:
-			return false
+			return false, steps
 		}
 	}
 
 	// Trailing "*" in the pattern may match the empty remainder.
 	for p < len(pattern) && pattern[p] == '*' {
 		p++
+		steps++
 	}
-	return p == len(pattern)
+	return p == len(pattern), steps
 }
 
 // isRange reports whether a DA, TM or DT query value is a range.
@@ -305,9 +316,9 @@ func NormalizeTemporal(vr dataelem.VR, value string, toUpper bool) (string, bool
 
 	switch vr {
 	case dataelem.DA:
-		return padTemporal(stripDateSeparators(value), daFields, toUpper)
+		return padTemporal(StripDateSeparators(value), daFields, toUpper)
 	case dataelem.TM:
-		return padTemporal(stripTimeSeparators(value), tmFields, toUpper)
+		return padTemporal(StripTimeSeparators(value), tmFields, toUpper)
 	case dataelem.DT:
 		// A DT may carry a &ZZXX offset. It is dropped rather than applied: doing
 		// otherwise would make the comparison depend on a timezone the query did
@@ -316,7 +327,7 @@ func NormalizeTemporal(vr dataelem.VR, value string, toUpper bool) (string, bool
 		if i := strings.IndexAny(value, "+-"); i > 0 {
 			value = value[:i]
 		}
-		return padTemporal(stripTimeSeparators(value), dtFields, toUpper)
+		return padTemporal(StripTimeSeparators(value), dtFields, toUpper)
 	default:
 		return value, false
 	}
@@ -407,26 +418,29 @@ func padTemporal(value string, fields []temporalField, toUpper bool) (string, bo
 	return out.String(), true
 }
 
-// stripDateSeparators reads a date written YYYY.MM.DD, the form of ACR-NEMA
+// StripDateSeparators reads a date written YYYY.MM.DD, the form of ACR-NEMA
 // 300, as the YYYYMMDD that replaced it.
 //
 // PS3.5 Table 6.2-1 forbids writing the old form and notes that it may still
 // be read, and older equipment wrote it: such a study matched no date range
 // at all (#300). Only that exact shape is taken for it, so anything else with
 // a dot in it is still not a date.
-func stripDateSeparators(value string) string {
+//
+// Package anonymize reads the dates it shifts through it too.
+func StripDateSeparators(value string) string {
 	if len(value) != 10 || value[4] != '.' || value[7] != '.' {
 		return value
 	}
 	return value[:4] + value[5:7] + value[8:]
 }
 
-// stripTimeSeparators removes the colons a TM or DT may carry.
+// StripTimeSeparators removes the colons a TM or DT may carry.
 //
 // They are permitted by the ACR-NEMA versions of these VRs and still appear in
 // files from older equipment, so a stored "09:30:00" has to compare equal to a
-// queried "093000".
-func stripTimeSeparators(value string) string {
+// queried "093000". Package anonymize reads the times it keeps through it
+// too.
+func StripTimeSeparators(value string) string {
 	if !strings.Contains(value, ":") {
 		return value
 	}

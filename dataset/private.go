@@ -51,7 +51,7 @@ func (ds *Dataset) PrivateBlock(group uint16, creator string) (*PrivateBlock, er
 
 	// Register the private creator
 	creatorTag := tag.New(group, uint16(block))
-	creatorElem := dataelem.NewDataElement(creatorTag, dataelem.LO, []byte(creator))
+	creatorElem := dataelem.NewDataElement(creatorTag, dataelem.LO, padText([]byte(creator), dataelem.LO))
 	if err := ds.Add(creatorElem); err != nil {
 		return nil, fmt.Errorf("failed to register private creator: %w", err)
 	}
@@ -64,9 +64,18 @@ func (ds *Dataset) PrivateBlock(group uint16, creator string) (*PrivateBlock, er
 	}, nil
 }
 
+// PrivateCreators returns the data set's private creators (PS3.5 7.8.1),
+// each by the tag of its creator element (gggg,00bb), whose low byte is the
+// block it reserves, with the padding of the value removed. It is nil when the
+// data set has none.
+func (ds *Dataset) PrivateCreators() map[tag.Tag]string {
+	return creatorsOf(ds.ElementsInTagOrder())
+}
+
 // findPrivateCreator searches for an existing private creator string.
 // Returns the block number if found.
 func (ds *Dataset) findPrivateCreator(group uint16, creator string) (uint8, bool) {
+	creator = strings.TrimRight(creator, "\x00 ")
 	ds.mu.RLock()
 	defer ds.mu.RUnlock()
 
@@ -330,7 +339,9 @@ func (ds *Dataset) GetAllPrivateTags() []tag.Tag {
 
 	for _, tagVal := range ds.order {
 		t := tag.FromInt(tagVal)
-		if t.IsPrivate() {
+		// Any odd group: private, or one PS3.5 7.1.1 reserves, which no
+		// standard attribute is either.
+		if t.Group()&1 == 1 {
 			privateTags = append(privateTags, t)
 		}
 	}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "a": "<repeats>/itemonly-a.dcm",
+  "b": "<repeats>/itemonly-b.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [
+      "data element (0020,000E) at offset 356 repeats (0020,000E), the tag of the element before it; PS3.5 7.1 puts the data elements of a sequence item in increasing tag order, each once; both are kept"
+    ],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0008,1115)[1]/(0020,000E)",
+      "tag": "(0020,000E)",
+      "keyword": "SeriesInstanceUID",
+      "name": "Series Instance UID",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "UI",
+        "value": "1.2.6",
+        "length": 6
+      }
+    }
+  ]
+}
+exit 1

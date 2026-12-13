@@ -109,9 +109,16 @@ func (b *Builder) Len() int {
 // taken from header.TransferSyntaxUID(), or from a (0002,0010) element when
 // that is empty.
 //
+// The record type follows the SOP Class, as PS3.3 F.5 references each IOD:
+// SR DOCUMENT, PRESENTATION, WAVEFORM, the RT types and the rest under
+// SERIES; HANGING PROTOCOL, PALETTE, the IMPLANT types and INVENTORY in the
+// root directory entity; PRIVATE, with the class as its Private Record UID,
+// for a class outside 1.2.840.10008.
+//
 // A File ID ValidFileID refuses returns an error wrapping ErrInvalidFileID; a
-// header without a Study, Series, SOP Class, SOP Instance or Transfer Syntax
-// UID returns a *MissingUIDError; a File ID or SOP Instance UID already
+// header without a SOP Class, SOP Instance or Transfer Syntax UID, or
+// without a Study or Series Instance UID when its record goes under a
+// SERIES, returns a *MissingUIDError; a File ID or SOP Instance UID already
 // added returns an error wrapping ErrDuplicateFileID or
 // ErrDuplicateSOPInstance. A refused instance changes nothing.
 func (b *Builder) Add(fileID []string, header *dataset.Dataset) error {
@@ -122,16 +129,21 @@ func (b *Builder) Add(fileID []string, header *dataset.Dataset) error {
 	if header == nil {
 		return fmt.Errorf("fileset: no header to index %s from", strings.Join(fileID, "/"))
 	}
+	// An instance whose record sits in the root directory entity, or a
+	// PRIVATE one, needs no study or series to be placed under.
+	leafType := leafRecordType(recordString(header, tag.New(0x0008, 0x0016)))
+	outsideHierarchy := rootRecordTypes[leafType] || leafType == RecordPrivate
 	for _, need := range []struct {
-		t    tag.Tag
-		name string
+		t        tag.Tag
+		name     string
+		optional bool
 	}{
-		{tag.New(0x0020, 0x000D), "Study Instance UID"},
-		{tag.New(0x0020, 0x000E), "Series Instance UID"},
-		{tag.New(0x0008, 0x0016), "SOP Class UID"},
-		{tag.New(0x0008, 0x0018), "SOP Instance UID"},
+		{tag.New(0x0020, 0x000D), "Study Instance UID", outsideHierarchy},
+		{tag.New(0x0020, 0x000E), "Series Instance UID", outsideHierarchy},
+		{tag.New(0x0008, 0x0016), "SOP Class UID", false},
+		{tag.New(0x0008, 0x0018), "SOP Instance UID", false},
 	} {
-		if recordString(header, need.t) == "" {
+		if !need.optional && recordString(header, need.t) == "" {
 			return &MissingUIDError{FileID: append([]string(nil), fileID...), Tag: need.t, Name: need.name}
 		}
 	}
@@ -211,7 +223,8 @@ type recordKeySource interface {
 	raw(t tag.Tag) ([]byte, bool)
 
 	// element returns a key that is copied whole: a sequence, or a Type 1C
-	// key copied only when present.
+	// or 2C key, as conditionalKey gives it, false when its condition does
+	// not hold.
 	element(t tag.Tag) (*dataelem.DataElement, bool)
 
 	// transferSyntax is the instance's Transfer Syntax UID, or "".
@@ -238,7 +251,9 @@ func (d datasetKeys) raw(t tag.Tag) ([]byte, bool) {
 	return elem.Bytes()
 }
 
-func (d datasetKeys) element(t tag.Tag) (*dataelem.DataElement, bool) { return d.ds.Get(t) }
+func (d datasetKeys) element(t tag.Tag) (*dataelem.DataElement, bool) {
+	return conditionalKey(d.ds, t)
+}
 
 func (d datasetKeys) transferSyntax() string { return d.ds.TransferSyntaxUID() }
 
@@ -305,18 +320,22 @@ func keySetOf(leafType string) (raw []tag.Tag, whole []tag.Tag) {
 			}
 		}
 	}
-	for _, t := range conditionalRecordKeys[leafType] {
-		seen[t] = true
-		whole = append(whole, t)
-	}
 	addRaw(tagSpecificCharacterSet, tag.New(0x0008, 0x0016), tag.New(0x0008, 0x0018))
-	addRaw(requiredRecordKeys[RecordPatient]...)
-	addRaw(requiredRecordKeys[RecordStudy]...)
-	addRaw(requiredRecordKeys[RecordSeries]...)
-	if keys, ok := leafRecordKeys[leafType]; ok {
-		addRaw(keys...)
-	} else {
-		addRaw(requiredRecordKeys[leafType]...)
+	recordTypes := []string{RecordPatient, RecordStudy, RecordSeries, leafType}
+	// A Type 1C or 2C key is kept as conditionalKey gives it, which for some
+	// is made from the instance rather than copied from it.
+	for _, recordType := range recordTypes {
+		for _, k := range recordKeysOf(recordType) {
+			if k.conditional() && !seen[k.tag] {
+				seen[k.tag] = true
+				whole = append(whole, k.tag)
+			}
+		}
+	}
+	for _, recordType := range recordTypes {
+		for _, k := range recordKeysOf(recordType) {
+			addRaw(k.tag)
+		}
 	}
 	sort.Slice(raw, func(i, j int) bool { return raw[i] < raw[j] })
 	return raw, whole
@@ -344,7 +363,7 @@ func extractRecordKeys(header *dataset.Dataset, path, transferSyntax string) *co
 		c.keys = append(c.keys, packedKey{tag: uint32(t), end: uint32(sb.Len())})
 	}
 	for _, t := range wholeTags {
-		if elem, ok := header.Get(t); ok {
+		if elem, ok := src.element(t); ok {
 			c.elements = append(c.elements, deepCopyElement(t, elem))
 		}
 	}

@@ -38,7 +38,7 @@ type Options struct {
 	Skip func(parent tag.Tag, key *dataelem.DataElement) bool
 
 	// CombinedDateTime is set when the peer and this side have agreed by
-	// Extended Negotiation to combined datetime matching (PS3.4 C.5.1.1.4
+	// Extended Negotiation to combined datetime matching (PS3.4 C.5.1.1.1
 	// and C.2.2.2.5.4). A pair of keys of VR DA and TM, in one data set of the
 	// query and both ranges of the same form, "a-b", "-a" or "a-", is then
 	// matched as one datetime range: a Study Date of 20060705-20060707 and a
@@ -49,9 +49,9 @@ type Options struct {
 	// Procedure Step Start and End, and Performed Procedure Step Start and End.
 	//
 	// Without it, which is the zero value and the default of every service
-	// before it is negotiated, each is matched alone. The timezone adjustment
-	// of C.2.2.2.5.4, from Timezone Offset From UTC (0008,0201), is the
-	// application's to make to the values it gives.
+	// before it is negotiated, each is matched alone. With
+	// TimezoneAdjustment as well, the period is moved to UTC, and may change
+	// date as it does.
 	CombinedDateTime bool
 
 	// CombineDateTime, when set, names the pairs of date and time keys to
@@ -80,6 +80,82 @@ type Options struct {
 	// fail with a *CharacterSetError, so a caller can answer in UTF-8
 	// instead. Nil writes UTF-8 and declares ISO_IR 192, as before.
 	AnswerCharacterSet []string
+
+	// FuzzyNames is set when fuzzy semantic matching of person names has
+	// been agreed by Extended Negotiation (PS3.4 C.5.1.1.1, C.2.2.2.1.1). A
+	// key of VR PN then also matches a name that differs in case, accents,
+	// the order of family and given name, or the component group it is
+	// written in, and one whose components the query's begin: Doe^Jo finds
+	// JOHN^DÖE. The rules are listed in the package documentation, for a
+	// conformance statement to cite. A name that matches without it matches
+	// with it. A key Literal names is not matched fuzzily.
+	FuzzyNames bool
+
+	// Phonetic, with FuzzyNames, also matches two name components that the
+	// encoder codes alike: Soundex makes Swain find Swayne. Nil, the zero
+	// value, matches by spelling alone.
+	Phonetic PhoneticEncoder
+
+	// TimezoneAdjustment is set when timezone query adjustment has been
+	// agreed by Extended Negotiation (PS3.4 C.5.1.1.1, C.2.2.2.1.3). The
+	// Timezone Offset From UTC (0008,0201) of the query is then not matched,
+	// and says in which zone its dates and times are written; a candidate's
+	// are in the zone of its own (0008,0201), and a DT in the offset it ends
+	// with. Keys of VR DT, and pairs of date and time keys matched as one
+	// range (CombinedDateTime, CombineDateTime), are compared by the instant
+	// they name, in UTC. A date or a time matched alone is matched as
+	// written, since moving one without the other cannot cross midnight. A
+	// candidate with no zone is taken to be in the query's, and a query
+	// without (0008,0201) is matched as without the option.
+	TimezoneAdjustment bool
+
+	// MultipleValueMatching is set when multiple value matching has been
+	// agreed by Extended Negotiation (PS3.4 C.5.1.1.1, C.2.2.2.8). A key of
+	// more than one value, of VR AE, AS, AT, CS, LO, PN, SH or UC and an
+	// attribute the dictionary gives more than one value, then matches a
+	// candidate holding every one of them, in any order: Modalities in Study
+	// CT\PT finds the studies with both a CT and a PT series. Without it a
+	// candidate holding any one of them matches, which is what archives do
+	// where the standard leaves the meaning undefined.
+	MultipleValueMatching bool
+
+	// queryZone is the zone of the query's dates and times, in minutes east
+	// of UTC, under TimezoneAdjustment; nil when there is none to adjust by.
+	queryZone *int
+	// storedZone is the zone of the candidate Response answers from.
+	storedZone int
+}
+
+// tagTimezoneOffset is Timezone Offset From UTC (0008,0201).
+var tagTimezoneOffset = tag.New(0x0008, 0x0201)
+
+// multipleValueVRs are the VRs multiple value matching applies to (PS3.4
+// C.2.2.2.8).
+var multipleValueVRs = map[dataelem.VR]bool{
+	dataelem.AE: true, dataelem.AS: true, dataelem.AT: true, dataelem.CS: true,
+	dataelem.LO: true, dataelem.PN: true, dataelem.SH: true, dataelem.UC: true,
+}
+
+// definedMultiValued reports whether the dictionary gives an attribute a
+// value multiplicity above one: "2", "1-n", "3-3n" and the like.
+func definedMultiValued(t tag.Tag) bool {
+	vm := t.GetVM()
+	return vm != "" && vm != "1"
+}
+
+// withZone reads the zone of a query's dates and times into opts, under
+// TimezoneAdjustment.
+func withZone(query *dataset.Dataset, opts Options) Options {
+	opts.queryZone = nil
+	if !opts.TimezoneAdjustment {
+		return opts
+	}
+	if elem, ok := query.Get(tagTimezoneOffset); ok {
+		if minutes, ok := attrmatch.ParseOffset(attrmatch.ElementString(elem)); ok {
+			opts.queryZone = &minutes
+		}
+	}
+	return opts
 }
 
 // WorklistDateTime is an Options.CombineDateTime for Modality Worklist: it
@@ -100,6 +176,9 @@ type Identifier struct {
 	// pairs are the date and time keys matched as one range, when the
 	// options ask for it.
 	pairs []datePair
+	// zone is the zone of the query's dates and times under timezone query
+	// adjustment, nil without it.
+	zone *int
 }
 
 // datePair is a date key and the time key paired with it, matched together.
@@ -130,11 +209,19 @@ type key struct {
 	vr  dataelem.VR
 
 	// values are the query's values, read as UTF-8; a candidate matching any
-	// one of them matches. That is this library's reading of a key of more
-	// than one value: PS3.4 C.2.2.2.8 defines multiple value matching only
-	// under Extended Negotiation, as every value matching, and leaves it
-	// undefined otherwise; matching any one is what archives do.
+	// one of them matches, or every one when all is set. Matching any one is
+	// this library's reading of a key of more than one value where PS3.4
+	// C.2.2.2.8 leaves it undefined, as it does without Extended
+	// Negotiation; it is what archives do.
 	values []string
+
+	// all is multiple value matching (C.2.2.2.8): every value must match.
+	all bool
+
+	// fuzzy is fuzzy semantic matching of a PN key (C.2.2.2.1.1), with the
+	// phonetic encoder, if any.
+	fuzzy    bool
+	phonetic PhoneticEncoder
 
 	// literal is single value matching alone, by Options.Literal.
 	literal bool
@@ -168,18 +255,23 @@ func Compile(query *dataset.Dataset, opts Options) (*Identifier, error) {
 	if query == nil {
 		return nil, errors.New("matching: the query is nil")
 	}
-	return compile(query, 0, nil, opts), nil
+	return compile(query, 0, nil, withZone(query, opts)), nil
 }
 
 func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Options) *Identifier {
 	encodings := attrmatch.TextEncodings(query, inherited)
-	id := &Identifier{}
+	id := &Identifier{zone: opts.queryZone}
 	for _, elem := range query.GetAll() {
 		t, ok := elem.Tag()
 		if !ok || !isKey(t) {
 			continue
 		}
 		if opts.Skip != nil && opts.Skip(parent, elem) {
+			continue
+		}
+		if opts.TimezoneAdjustment && parent == 0 && t == tagTimezoneOffset {
+			// It says how the query is written, and is not matched (C.2.2.2).
+			id.universal = append(id.universal, key{tag: t, vr: keyVR(elem, t)})
 			continue
 		}
 
@@ -218,7 +310,12 @@ func compile(query *dataset.Dataset, parent tag.Tag, inherited []string, opts Op
 			continue
 		}
 		if values := keyValues(vr, text); len(values) > 0 {
-			id.keys = append(id.keys, key{tag: t, vr: vr, values: values})
+			id.keys = append(id.keys, key{tag: t, vr: vr, values: values,
+				all: opts.MultipleValueMatching && len(values) > 1 &&
+					multipleValueVRs[vr] && definedMultiValued(t),
+				fuzzy:    opts.FuzzyNames && vr == dataelem.PN,
+				phonetic: opts.Phonetic,
+			})
 		}
 	}
 	if opts.CombinedDateTime || opts.CombineDateTime != nil {
@@ -275,30 +372,58 @@ func keyValues(vr dataelem.VR, text string) []string {
 
 // Match reports whether a candidate satisfies every key of the identifier.
 func (id *Identifier) Match(candidate Attributes) bool {
+	return id.matchIn(candidate, id.storedZone(candidate))
+}
+
+// storedZone is the zone a candidate's dates and times are written in, under
+// timezone query adjustment: that of its Timezone Offset From UTC, or else
+// the query's.
+func (id *Identifier) storedZone(candidate Attributes) int {
+	if id.zone == nil {
+		return 0
+	}
+	if value, ok := candidate.Value(tagTimezoneOffset); ok {
+		if minutes, ok := attrmatch.ParseOffset(value); ok {
+			return minutes
+		}
+	}
+	return *id.zone
+}
+
+// matchIn is Match for a candidate, or an item of one, whose dates and times
+// are in storedZone.
+func (id *Identifier) matchIn(candidate Attributes, storedZone int) bool {
 	for _, k := range id.keys {
 		if k.pairedWith != 0 {
 			continue
 		}
-		if !k.match(candidate) {
+		if !k.match(candidate, id.zone, storedZone) {
 			return false
 		}
 	}
 	for _, pair := range id.pairs {
 		date, _ := candidate.Value(pair.date)
 		clock, _ := candidate.Value(pair.clock)
-		if !attrmatch.MatchCombinedDateTime(pair.dateText, pair.timeText, date, clock) {
+		var matched bool
+		if id.zone != nil {
+			matched = attrmatch.MatchCombinedDateTimeInZone(pair.dateText, pair.timeText, date, clock,
+				*id.zone, storedZone)
+		} else {
+			matched = attrmatch.MatchCombinedDateTime(pair.dateText, pair.timeText, date, clock)
+		}
+		if !matched {
 			return false
 		}
 	}
 	return true
 }
 
-func (k key) match(candidate Attributes) bool {
+func (k key) match(candidate Attributes, queryZone *int, storedZone int) bool {
 	if k.item != nil {
 		// Any one item meeting every key of the query item; all of them by the
 		// same item.
 		for _, item := range candidate.Items(k.tag) {
-			if k.item.Match(item) {
+			if k.item.matchIn(item, storedZone) {
 				return true
 			}
 		}
@@ -309,16 +434,33 @@ func (k key) match(candidate Attributes) bool {
 	if k.empty {
 		return attrmatch.TrimPadding(stored) == ""
 	}
-	for _, value := range k.values {
-		if k.literal {
-			if attrmatch.MatchLiteral(k.vr, value, stored) {
-				return true
+	if k.all {
+		for _, value := range k.values {
+			if !k.matchOne(value, stored, queryZone, storedZone) {
+				return false
 			}
-			continue
 		}
-		if attrmatch.MatchValue(k.vr, value, stored) {
+		return true
+	}
+	for _, value := range k.values {
+		if k.matchOne(value, stored, queryZone, storedZone) {
 			return true
 		}
+	}
+	return false
+}
+
+// matchOne matches one value of the key against the stored value.
+func (k key) matchOne(value, stored string, queryZone *int, storedZone int) bool {
+	switch {
+	case k.literal:
+		return attrmatch.MatchLiteral(k.vr, value, stored)
+	case k.vr == dataelem.DT && queryZone != nil:
+		return attrmatch.MatchDateTimeInZone(value, stored, *queryZone, storedZone)
+	case attrmatch.MatchValue(k.vr, value, stored):
+		return true
+	case k.fuzzy:
+		return matchFuzzyName(value, stored, k.phonetic)
 	}
 	return false
 }

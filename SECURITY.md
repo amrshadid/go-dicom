@@ -2,10 +2,19 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-|---------|--------------------|
-| 1.x     | Yes                |
-| < 1.0   | No                 |
+| Version | Security fixes |
+|---------|----------------|
+| The latest minor release (1.x.y) | Yes, as a patch release |
+| The minor release before it | For three months after the latest minor was released |
+| Older 1.x releases | No: update to the latest minor; 1.x keeps its API, so updating needs no code change |
+| < 1.0 | No |
+
+A minor release only adds to the API (a test compares every release's exported
+API with the one before it), so moving to the latest minor is the supported
+way to take a fix. The release binaries are built with the latest patch
+release of a supported Go, and govulncheck runs in CI on every change to
+develop. A program using the library builds it with its own Go and should
+keep that Go patched.
 
 ## Reporting a Vulnerability
 

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
@@ -18,10 +19,9 @@ import (
 //
 // Standard codes are used where one says what the model means. The model's
 // own fields with no standard concept, a finding's identifier and confidence
-// and an observation's code, use the local scheme 99GODICOM, which PS3.16 8.2
-// reserves the 99 prefix for.
+// and an observation's code, use the local scheme codes.LocalScheme.
 
-const localScheme = "99GODICOM"
+const localScheme = codes.LocalScheme
 
 var (
 	codeReportTitle  = Code{Value: "18748-4", SchemeDesignator: "LN", Meaning: "Diagnostic Imaging Report"}

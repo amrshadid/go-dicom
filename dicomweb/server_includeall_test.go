@@ -30,7 +30,7 @@ func TestSearchIncludeFieldAllAsksForMore(t *testing.T) {
 	for _, c := range cases {
 		backend := &recorder{}
 		response, body := get(t, backend, c.path)
-		if response.StatusCode != http.StatusNoContent {
+		if response.StatusCode != http.StatusOK {
 			t.Fatalf("%s: status %d: %s", c.path, response.StatusCode, body)
 		}
 		for _, at := range c.want {

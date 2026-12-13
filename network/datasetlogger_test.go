@@ -520,30 +520,6 @@ func TestDataSetWarningsWithoutALoggerGoToTheGlobalOne(t *testing.T) {
 	eventually(t, "config.Logger", global, semanticWarning, tagNRequest.String(), tagFindResult.String())
 }
 
-// upsSteps is a UPSStore over a map.
-type upsSteps struct {
-	mu    sync.Mutex
-	steps map[string]*UPSStep
-}
-
-func (s *upsSteps) FindUPS(_ context.Context, uid string) (*UPSStep, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	step, ok := s.steps[uid]
-	return step, ok, nil
-}
-
-func (s *upsSteps) CreateUPS(_ context.Context, step *UPSStep) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.steps[step.SOPInstanceUID] = step
-	return nil
-}
-
-func (s *upsSteps) UpdateUPS(ctx context.Context, step *UPSStep) error {
-	return s.CreateUPS(ctx, step)
-}
-
 // TestTheUPSHandlerWarnsToTheServersLogger: the built-in UPS handler applies
 // the attributes of an N-SET to the step it keeps, element by element, and a
 // retired one warns as it is added. That happens in the handler, after the
@@ -559,7 +535,7 @@ func TestTheUPSHandlerWarnsToTheServersLogger(t *testing.T) {
 
 	server, err := StartServer(ctx, SCPConfig{AETitle: "WORKLIST", Port: 0, BindAddress: "127.0.0.1", Logger: serverLog,
 		AbstractSyntaxes: []string{UnifiedProcedureStepPushUID}},
-		&UPSHandler{Store: &upsSteps{steps: map[string]*UPSStep{}}})
+		&UPSHandler{Store: NewUPSMemoryStore()})
 	if err != nil {
 		t.Fatal(err)
 	}

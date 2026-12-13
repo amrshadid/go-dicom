@@ -70,6 +70,7 @@ func TestConcurrentStoresOfOneInstanceLeaveOneWholeCopy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = s.Close() })
 		if _, err := s.Store(ctx, ds); err != nil {
 			t.Fatal(err)
 		}
@@ -83,6 +84,7 @@ func TestConcurrentStoresOfOneInstanceLeaveOneWholeCopy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = store.Close() })
 		var wg sync.WaitGroup
 		for _, ds := range []*dataset.Dataset{short, long} {
 			wg.Add(1)
@@ -119,6 +121,7 @@ func TestReStoringUnderAnotherSeriesMovesTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	first := instance{patientID: "P1", studyUID: "1.2.9", seriesUID: "1.2.9.1",
 		sopInstanceUID: "1.2.3.4", modality: "CT"}
 	moved := first
@@ -154,6 +157,7 @@ func TestRebuildKeepsWhatIsStoredMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	for i := 0; i < 300; i++ {
 		ds := instance{patientID: "P1", studyUID: "1.2.1", seriesUID: fmt.Sprintf("1.2.1.%d", i),
 			sopInstanceUID: fmt.Sprintf("1.2.1.%d.1", i), modality: "CT"}.dataset()
@@ -185,10 +189,12 @@ func TestRebuildKeepsWhatIsStoredMeanwhile(t *testing.T) {
 	if got := store.Count(); got != 350 {
 		t.Errorf("the index holds %d instances after a rebuild during 50 stores, want 350", got)
 	}
+	_ = store.Close() // one Store holds a directory at a time
 	reopened, err := dcmstore.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	if got := reopened.Count(); got != 350 {
 		t.Errorf("reopened, the index holds %d instances, want 350", got)
 	}
@@ -207,6 +213,7 @@ func TestConcurrentStoresAllSurviveAReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = store.Close() })
 		var wg sync.WaitGroup
 		for i := 0; i < 100; i++ {
 			wg.Add(1)
@@ -220,10 +227,12 @@ func TestConcurrentStoresAllSurviveAReopen(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+		_ = store.Close() // one Store holds a directory at a time
 		reopened, err := dcmstore.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = reopened.Close() })
 		if got := reopened.Count(); got != 100 {
 			t.Fatalf("trial %d: reopened, the index holds %d of the 100 instances stored", trial, got)
 		}

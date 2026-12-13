@@ -2,10 +2,10 @@ package fileset
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -33,31 +33,6 @@ import (
 // something that looks like a DICOMDIR is easy, and producing one whose offsets
 // are right is the whole job. A file with wrong offsets is worse than no file —
 // it is accepted by a reader and describes a tree that is not there.
-
-// Attributes each record type must carry, PS3.3 F.5.1 to F.5.4. A record
-// missing one of these is not a valid directory record, and a reader is
-// entitled to refuse the file — pydicom does.
-var requiredRecordKeys = map[string][]tag.Tag{
-	RecordPatient: {
-		tag.New(0x0010, 0x0010), // Patient's Name
-		tag.New(0x0010, 0x0020), // Patient ID
-	},
-	RecordStudy: {
-		tag.New(0x0008, 0x0020), // Study Date
-		tag.New(0x0008, 0x0030), // Study Time
-		tag.New(0x0020, 0x000D), // Study Instance UID
-		tag.New(0x0020, 0x0010), // Study ID
-		tag.New(0x0008, 0x0050), // Accession Number
-	},
-	RecordSeries: {
-		tag.New(0x0008, 0x0060), // Modality
-		tag.New(0x0020, 0x000E), // Series Instance UID
-		tag.New(0x0020, 0x0011), // Series Number
-	},
-	RecordImage: {
-		tag.New(0x0020, 0x0013), // Instance Number
-	},
-}
 
 // DICOMDIROptions controls generation.
 type DICOMDIROptions struct {
@@ -223,9 +198,22 @@ func buildRecordTree(files []treeEntry, rootDir string, allowNonConformantIDs bo
 			unplaceable = append(unplaceable, file.path+" (no data set)")
 			continue
 		}
+		leafType := leafRecordType(keyString(file.keys, tag.New(0x0008, 0x0016)))
 		studyUID := keyString(file.keys, tag.New(0x0020, 0x000D))
 		seriesUID := keyString(file.keys, tag.New(0x0020, 0x000E))
-		if studyUID == "" || seriesUID == "" {
+		inHierarchy := studyUID != "" && seriesUID != ""
+		// A hanging protocol, a palette, an implant template or an inventory
+		// sits in the root directory entity (PS3.3 Table F.4-1), as does a
+		// PRIVATE record of an instance with no series to go under.
+		if rootRecordTypes[leafType] || (leafType == RecordPrivate && !inHierarchy) {
+			leaf := newRecord(leafType, file.keys)
+			if err := setReferencedFile(leaf, file, rootDir, allowNonConformantIDs); err != nil {
+				return nil, err
+			}
+			roots = append(roots, leaf)
+			continue
+		}
+		if !inHierarchy {
 			unplaceable = append(unplaceable, file.path+" (no study or series UID)")
 			continue
 		}
@@ -251,7 +239,7 @@ func buildRecordTree(files []treeEntry, rootDir string, allowNonConformantIDs bo
 			study.Children = append(study.Children, series)
 		}
 
-		image := newRecord(leafRecordType(keyString(file.keys, tag.New(0x0008, 0x0016))), file.keys)
+		image := newRecord(leafType, file.keys)
 		if err := setReferencedFile(image, file, rootDir, allowNonConformantIDs); err != nil {
 			return nil, err
 		}
@@ -273,11 +261,11 @@ func newRecord(recordType string, source recordKeySource) *Record {
 	// The four attributes every record carries. The offsets are written as
 	// four zero bytes so the second pass can fill them in without moving
 	// anything.
-	_ = ds.Add(dataelem.NewDataElement(tagNextRecordOffset, dataelem.UL, make([]byte, 4)))
-	_ = ds.Add(dataelem.NewDataElement(tagRecordInUseFlag, dataelem.US, []byte{0xFF, 0xFF}))
-	_ = ds.Add(dataelem.NewDataElement(tagLowerLevelEntityOffset, dataelem.UL, make([]byte, 4)))
+	_ = ds.Add(dataelem.NewDataElement(tagNextRecordOffset, dataelem.UL, ulValue(0)))
+	_ = ds.Add(dataelem.NewDataElement(tagRecordInUseFlag, dataelem.US, usValue(0xFFFF)))
+	_ = ds.Add(dataelem.NewDataElement(tagLowerLevelEntityOffset, dataelem.UL, ulValue(0)))
 	_ = ds.Add(dataelem.NewDataElement(tagDirectoryRecordType, dataelem.CS,
-		[]byte(evenLength(recordType))))
+		textValue(dataelem.CS, recordType)))
 
 	// PS3.3 F.3 makes Specific Character Set Type 1C in a record whose keys
 	// use an extended set. GetDataset gives text as UTF-8 and the set to
@@ -286,16 +274,29 @@ func newRecord(recordType string, source recordKeySource) *Record {
 		_ = ds.Add(dataelem.NewDataElement(tagSpecificCharacterSet, dataelem.CS, raw))
 	}
 
-	keys, ok := leafRecordKeys[recordType]
-	if !ok {
-		keys = requiredRecordKeys[recordType]
+	if recordType == RecordPrivate {
+		// The record follows its class's own definition, which the class's
+		// UID names (PS3.3 F.6.1, Table F.3-3).
+		class := keyString(source, tag.New(0x0008, 0x0016))
+		_ = ds.Add(dataelem.NewDataElement(tagPrivateRecordUID, dataelem.UI, textValue(dataelem.UI, class)))
 	}
-	for _, t := range conditionalRecordKeys[recordType] {
-		if elem, ok := source.element(t); ok {
-			_ = ds.Add(elem)
+
+	// The keys of the record type's table in PS3.3 F.5. Specific Character
+	// Set, which every table lists, is written above.
+	for _, k := range recordKeysOf(recordType) {
+		t := k.tag
+		if t == tagSpecificCharacterSet {
+			continue
 		}
-	}
-	for _, t := range keys {
+		if k.conditional() {
+			// Type 1C or 2C: present when its condition holds, and absent
+			// otherwise; written empty it would claim the condition. A
+			// kept Type 3 key: present when the instance has it.
+			if elem, ok := source.element(t); ok {
+				_ = ds.Add(elem)
+			}
+			continue
+		}
 		value := ""
 		vr := dataelem.VR(t.GetVR())
 		if vr == dataelem.SQ {
@@ -306,16 +307,25 @@ func newRecord(recordType string, source recordKeySource) *Record {
 			}
 			continue
 		}
-		if raw, ok := source.raw(t); ok {
-			value = strings.TrimRight(string(raw), " \x00")
-		}
-		// A required key that the source lacks is written empty rather than
-		// omitted: PS3.3 requires the attribute to be present, and a type 2
-		// attribute with no value is exactly how DICOM says "not known".
 		if dataelem.OffersVRChoice(string(vr)) || vr == "" {
 			vr = dataelem.LO
 		}
-		_ = ds.Add(dataelem.NewDataElement(t, vr, []byte(padByVR(vr, value))))
+		if raw, ok := source.raw(t); ok {
+			if !dataelem.IsTextVR(vr) {
+				// A number: its bytes are the value, and a trailing 00 or
+				// 20 byte is part of it, not padding. A few keys are
+				// numbers (Rows of a SPECTROSCOPY record, Number of Priors
+				// Referenced of a HANGING PROTOCOL record).
+				_ = ds.Add(dataelem.NewDataElement(t, vr, raw))
+				continue
+			}
+			value = strings.TrimRight(string(raw), " \x00")
+		}
+		// A Type 1 or 2 key that the source lacks is written empty rather
+		// than omitted: PS3.3 requires the attribute to be present, and a
+		// Type 2 attribute with no value is exactly how DICOM says "not
+		// known".
+		_ = ds.Add(dataelem.NewDataElement(t, vr, textValue(vr, value)))
 	}
 
 	return &Record{Type: recordType, InUse: true, Dataset: ds}
@@ -344,7 +354,7 @@ func setReferencedFile(rec *Record, file *treeEntry, rootDir string, allowNonCon
 	// belongs to the media format, not to the file-set. Stored, they are one
 	// multi-valued attribute.
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedFileID, dataelem.CS,
-		[]byte(evenLength(strings.Join(components, "\\")))))
+		textValue(dataelem.CS, strings.Join(components, "\\"))))
 
 	sopClass := keyString(file.keys, tag.New(0x0008, 0x0016))
 	sopInstance := keyString(file.keys, tag.New(0x0008, 0x0018))
@@ -358,11 +368,11 @@ func setReferencedFile(rec *Record, file *treeEntry, rootDir string, allowNonCon
 	}
 
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedSOPClassUID, dataelem.UI,
-		[]byte(evenLengthUID(sopClass))))
+		textValue(dataelem.UI, sopClass)))
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedSOPInstanceUID, dataelem.UI,
-		[]byte(evenLengthUID(sopInstance))))
+		textValue(dataelem.UI, sopInstance)))
 	_ = rec.Dataset.Add(dataelem.NewDataElement(tagReferencedTransferSyntax, dataelem.UI,
-		[]byte(evenLengthUID(transferSyntax))))
+		textValue(dataelem.UI, transferSyntax)))
 	return nil
 }
 
@@ -438,17 +448,21 @@ func recordItemPositions(data []byte) ([]int64, error) {
 
 // ExplicitVRLittleEndianUID is the transfer syntax PS3.10 requires of a
 // DICOMDIR. Media has to be readable by anything, so there is no choice here.
+// It is the uid registry's uid.ExplicitVRLittleEndian, as an untyped constant so
+// that a caller may use it in a constant expression; a test holds the two
+// together.
 const ExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
 
-// encodeDICOMDIR writes the file.
+// encodeDICOMDIR writes the file through filewriter.Write, as any data set is
+// written: the offsets are UL values already in the records, so the layout is
+// the writer's and nothing here encodes an element of its own. The records
+// are written as the items of the Directory Record Sequence, in tag order
+// (PS3.5 7.1), and the DICOMDIR's own elements are those of the File-set
+// (PS3.10 8.4, PS3.3 F.3.2.1).
 func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error) {
-	items := make([]*filewriter.SequenceItem, 0, len(flat))
+	items := make([]sequence.Item, 0, len(flat))
 	for _, rec := range flat {
-		item, err := recordToWriterItem(rec.Dataset)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
+		items = append(items, rec.Dataset)
 	}
 
 	var rootFirst, rootLast uint32
@@ -464,120 +478,40 @@ func encodeDICOMDIR(flat, roots []*Record, opts DICOMDIROptions) ([]byte, error)
 		}
 	}
 
-	out := &seekableBuffer{}
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-
 	sopInstance := opts.SOPInstanceUID
 	if sopInstance == "" {
 		sopInstance = generateDICOMDIRInstanceUID()
 	}
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    MediaStorageDirectoryStorageUID,
-		MediaStorageSOPInstanceUID: sopInstance,
-		TransferSyntaxUID:          ExplicitVRLittleEndianUID,
-	})
-
-	add := func(t tag.Tag, vr dataelem.VR, value []byte) error {
-		return w.AddDataElement(&filewriter.DataElement{
-			Tag: t, VR: string(vr), Value: value, Length: uint32(len(value)),
-		})
-	}
-
 	fileSetID := opts.FileSetID
 	if len(fileSetID) > 16 {
 		fileSetID = fileSetID[:16] // CS, 16 characters at most
 	}
-	if err := add(tagFileSetID, dataelem.CS, []byte(evenLength(fileSetID))); err != nil {
-		return nil, err
+
+	ds := dataset.NewDataset()
+	for _, e := range []*dataelem.DataElement{
+		dataelem.NewDataElement(tagFileSetID, dataelem.CS, textValue(dataelem.CS, fileSetID)),
+		dataelem.NewDataElement(tagRootFirstRecordOffset, dataelem.UL, ulValue(rootFirst)),
+		dataelem.NewDataElement(tagRootLastRecordOffset, dataelem.UL, ulValue(rootLast)),
+		// File-set Consistency Flag: 0 means no known inconsistency.
+		dataelem.NewDataElement(tag.New(0x0004, 0x1212), dataelem.US, usValue(0)),
+		dataelem.NewDataElement(tagDirectoryRecordSequence, dataelem.SQ, sequence.NewFromItems(items...)),
+	} {
+		if err := ds.Add(e); err != nil {
+			return nil, err
+		}
 	}
-	if err := add(tagRootFirstRecordOffset, dataelem.UL, uint32Bytes(rootFirst)); err != nil {
-		return nil, err
+
+	var out bytes.Buffer
+	meta := &filewriter.FileMetaInfo{
+		MediaStorageSOPClassUID:    MediaStorageDirectoryStorageUID,
+		MediaStorageSOPInstanceUID: sopInstance,
+		TransferSyntaxUID:          ExplicitVRLittleEndianUID,
 	}
-	if err := add(tagRootLastRecordOffset, dataelem.UL, uint32Bytes(rootLast)); err != nil {
-		return nil, err
-	}
-	// File-set Consistency Flag: 0 means no known inconsistency.
-	if err := add(tag.New(0x0004, 0x1212), dataelem.US, []byte{0x00, 0x00}); err != nil {
-		return nil, err
-	}
-	if err := w.AddDataElement(&filewriter.DataElement{
-		Tag: tagDirectoryRecordSequence, VR: string(dataelem.SQ), Items: items,
-	}); err != nil {
-		return nil, err
-	}
-	if err := w.Write(); err != nil {
+	if err := filewriter.Write(context.Background(), &out, meta, ds, filewriter.WriteOptions{}); err != nil {
 		return nil, fmt.Errorf("fileset: writing the DICOMDIR: %w", err)
 	}
 	return out.Bytes(), nil
 }
-
-// recordToWriterItem converts a record's data set into the writer's form,
-// keeping the elements in ascending tag order as PS3.5 7.1 requires.
-func recordToWriterItem(ds *dataset.Dataset) (*filewriter.SequenceItem, error) {
-	elems := ds.GetAll()
-	converted := make([]*filewriter.DataElement, 0, len(elems))
-	for _, elem := range elems {
-		t, ok := elem.Tag()
-		if !ok {
-			return nil, fmt.Errorf("fileset: a directory record element has an unreadable tag (%T)", elem)
-		}
-		if _, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
-			// A key such as Concept Name Code Sequence holds items, not bytes.
-			one := dataset.NewDataset()
-			_ = one.Add(elem)
-			converted = append(converted, filewriter.ElementsFromDataset(one)...)
-			continue
-		}
-		raw, _ := elem.Bytes()
-		converted = append(converted, &filewriter.DataElement{
-			Tag: t, VR: string(elem.GetVR()), Value: raw, Length: uint32(len(raw)),
-		})
-	}
-	sort.SliceStable(converted, func(i, j int) bool {
-		return uint32(converted[i].Tag) < uint32(converted[j].Tag)
-	})
-	return &filewriter.SequenceItem{Elements: converted}, nil
-}
-
-// seekableBuffer is an in-memory io.WriteSeeker, which the file writer needs so
-// it can go back and fill in the group lengths it could not know up front.
-type seekableBuffer struct {
-	data []byte
-	pos  int64
-}
-
-func (b *seekableBuffer) Write(p []byte) (int, error) {
-	end := b.pos + int64(len(p))
-	if end > int64(len(b.data)) {
-		grown := make([]byte, end)
-		copy(grown, b.data)
-		b.data = grown
-	}
-	copy(b.data[b.pos:], p)
-	b.pos = end
-	return len(p), nil
-}
-
-func (b *seekableBuffer) Seek(offset int64, whence int) (int64, error) {
-	var next int64
-	switch whence {
-	case io.SeekStart:
-		next = offset
-	case io.SeekCurrent:
-		next = b.pos + offset
-	case io.SeekEnd:
-		next = int64(len(b.data)) + offset
-	default:
-		return 0, fmt.Errorf("fileset: unknown seek origin %d", whence)
-	}
-	if next < 0 {
-		return 0, fmt.Errorf("fileset: seek to %d, before the start", next)
-	}
-	b.pos = next
-	return next, nil
-}
-
-func (b *seekableBuffer) Bytes() []byte { return b.data }
 
 // generateDICOMDIRInstanceUID makes a SOP Instance UID for the index itself.
 //
@@ -602,43 +536,40 @@ const dicomdirUIDRoot = "1.2.826.0.1.3680043.10.511.5"
 // its position and its size.
 func setUint32(ds *dataset.Dataset, t tag.Tag, value uint32) {
 	if elem, ok := ds.Get(t); ok {
-		elem.SetValue(uint32Bytes(value))
+		elem.SetValue(ulValue(value))
 		return
 	}
-	_ = ds.Add(dataelem.NewDataElement(t, dataelem.UL, uint32Bytes(value)))
+	_ = ds.Add(dataelem.NewDataElement(t, dataelem.UL, ulValue(value)))
 }
 
-func uint32Bytes(v uint32) []byte {
-	out := make([]byte, 4)
-	binary.LittleEndian.PutUint32(out, v)
-	return out
-}
-
-// padByVR pads a value to an even length with the character its VR uses.
+// The values below are built by dataelem, as the file writer and the network
+// encoder build theirs: nothing here encodes a value of its own.
 //
-// PS3.5 6.2 pads a UI with a null byte and everything else with a space.
-// Padding a UID with a space puts a character in it that is not part of the
-// identifier, which dcmtk reports and strips and which makes a UID compare
-// unequal to the same UID written correctly.
-func padByVR(vr dataelem.VR, value string) string {
-	if vr == dataelem.UI {
-		return evenLengthUID(value)
-	}
-	return evenLength(value)
+// They are bytes rather than Go strings and numbers for two reasons. A
+// record's Dataset is the caller's to read, and a record built here holds
+// its values as one read from a file does. And a key copied from an
+// instance is in that instance's character set: held as a string, the
+// writer's text conversion would take it for UTF-8 and re-encode it.
+
+// textValue is a text value padded to an even length (PS3.5 7.1.1) by
+// dataelem.PadToEven: with a NUL for a UI and a space for any other text VR
+// (PS3.5 6.2). A UID padded with a space has a character in it that is not
+// part of the identifier, which dcmtk reports and strips, and which makes it
+// compare unequal to the same UID written correctly.
+func textValue(vr dataelem.VR, s string) []byte {
+	return dataelem.PadToEven(vr, []byte(s))
 }
 
-// evenLength pads a text value, as PS3.5 7.1.1 requires.
-func evenLength(s string) string {
-	if len(s)%2 == 1 {
-		return s + " "
-	}
-	return s
+// ulValue is a UL value's four bytes, from dataelem.ValueBytes. A uint32
+// always fits a UL, so there is no error to report.
+func ulValue(v uint32) []byte {
+	b, _ := dataelem.ValueBytes(dataelem.UL, v)
+	return b
 }
 
-// evenLengthUID pads a UID, which is padded with null rather than space.
-func evenLengthUID(s string) string {
-	if len(s)%2 == 1 {
-		return s + "\x00"
-	}
-	return s
+// usValue is a US value's two bytes, from dataelem.ValueBytes. A uint16
+// always fits a US.
+func usValue(v uint16) []byte {
+	b, _ := dataelem.ValueBytes(dataelem.US, v)
+	return b
 }

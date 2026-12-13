@@ -27,6 +27,7 @@ import (
 	"github.com/amrshadid/go-dicom/charset"
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 	"github.com/amrshadid/go-dicom/internal/inflate"
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
@@ -43,6 +44,7 @@ type Reader struct {
 	fileMetaInfo *FileMetaInfo
 	position     int64
 	metaWarnings []string // Non-fatal issues found while reading the meta header
+	preamble     []byte   // the 128 bytes before DICM, as read
 
 	// implicitElements counts the elements found written without a VR in a
 	// data set that declares explicit VR, and firstImplicit is the first.
@@ -62,6 +64,10 @@ type Reader struct {
 
 	// truncated is set when a sequence was cut short, for File.Truncated.
 	truncated bool
+
+	// endsInsideAnElement is set when encapsulated Pixel Data ends with the
+	// stream, for File.EndsInsideAnElement.
+	endsInsideAnElement bool
 
 	// overrun is set when an element ran past its item, or an item past its
 	// sequence, for File.Overrun.
@@ -99,6 +105,11 @@ type Reader struct {
 	// read calls that logs. It is nil for a reader made by NewReader, which
 	// logs to config.Logger.
 	ctx context.Context
+
+	// check looks at ctx every ctxcheck.Elements elements, and the
+	// cancelReader the source is wrapped in every ctxcheck.Bytes bytes. It
+	// is nil when ctx cannot be canceled.
+	check *ctxcheck.Check
 }
 
 // NewReader returns a Reader over reader, positioned at its start.
@@ -167,11 +178,11 @@ type ReadOptions struct {
 	// allocated. A value SkipBulkData leaves in the file costs its element
 	// and nothing more.
 	//
-	// The count is a bound on the tree, within a small factor of what it
-	// takes, and not an exact measure. Read with SkipBulkData, it is how
-	// large a header may be, and with both options memory stays within
-	// about MaxHeaderBytes however the file is built. Zero is no bound, as
-	// before it existed.
+	// The count is a bound on what the read leaves held, the parsed tree and
+	// the data set GetDataset builds from it, and not an exact measure. Read
+	// with SkipBulkData, it is how large a header may be, and with both
+	// options memory stays within about MaxHeaderBytes however the file is
+	// built. Zero is no bound, as before it existed.
 	MaxHeaderBytes int64
 
 	// Visit, when set, is shown each data element as it is read, at any
@@ -209,6 +220,14 @@ type ReadOptions struct {
 	// in its values. What a program should act on is in File.Warnings
 	// as well; the log is for someone watching the read.
 	Logger *slog.Logger
+
+	// TransferSyntaxUID is the transfer syntax of a data set read with no
+	// preamble and no File Meta Information, as a DIMSE message's data set
+	// is, whose syntax the presentation context it came on says. Set, the
+	// read takes the data set to begin at once, encoded as the syntax
+	// says, and does not look for a preamble or guess the encoding from
+	// the first element. Empty, the read looks, as it always has.
+	TransferSyntaxUID string
 }
 
 // logger is where this reader logs: its read's logger, or config.Logger.
@@ -286,10 +305,15 @@ func (dfr *Reader) readItemsOf(t tag.Tag, explicitVR bool, depth int,
 }
 
 // ElementCost and ItemCost are what ReadOptions.MaxHeaderBytes counts for a
-// data element and for a sequence item, besides the bytes of its value.
+// data element and for a sequence item, besides the bytes of its value: what
+// one takes in the parsed tree and in the data set GetDataset builds from it,
+// measured on 64-bit Go (about 200 and 310 bytes for an element, 65 and 240
+// for an empty item) and rounded up. At 64 and 32 the count was a quarter to
+// a tenth of the memory, and a 12 MB file of empty items held 450 MB under a
+// bound of 64 MiB.
 const (
-	ElementCost = 64
-	ItemCost    = 32
+	ElementCost = 512
+	ItemCost    = 320
 )
 
 // ErrHeaderTooLarge is what a read refused by ReadOptions.MaxHeaderBytes
@@ -369,6 +393,7 @@ func (dfr *Reader) ReadPreamble() error {
 	if err := dfr.reader.ReadBytes(preamble); err != nil {
 		return fmt.Errorf("failed to read preamble: %w", err)
 	}
+	dfr.preamble = preamble
 
 	dfr.position += 128
 	return nil
@@ -420,6 +445,7 @@ func (dfr *Reader) detectPreamble() (bool, error) {
 
 	if string(header[128:132]) == "DICM" {
 		dfr.position = start + 132
+		dfr.preamble = header[:128]
 		return true, nil
 	}
 
@@ -498,17 +524,45 @@ func (dfr *Reader) ReadFileMetaInfo() (*FileMetaInfo, error) {
 
 	startPosition := dfr.position
 
-	// A stated group length bounds the header. Without one the loop relies on the
-	// group check inside it, which is also a useful guard when a stated length is
-	// wrong.
-	for !haveGroupLength || dfr.position-startPosition < int64(groupLength) {
+	// The header is every element of group 0002, whatever (0002,0000) states:
+	// the loop ends at the first element of another group. A stated length
+	// too small had left the rest of the header, the Transfer Syntax UID with
+	// it, to the data set, so a big endian data set was read as little endian
+	// and lost; pydicom reads the group whole too. One too large is cut short
+	// by the same check. Past the stated length of a deflated data set the
+	// bytes are compressed and not read as a tag, and from a source that
+	// cannot seek a tag read past it could not be put back: both end there.
+	for {
 		elementStart := dfr.position
+		pastAt := int64(-1) // the source's offset here, when past the stated length
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) {
+			if metaInfo.TransferSyntaxUID == DeflatedExplicitVRLittleEndianUID {
+				break
+			}
+			at, err := dfr.reader.Seek(0, io.SeekCurrent)
+			if err != nil {
+				break
+			}
+			pastAt = at
+		}
 		tagValue, err := dfr.ReadTag()
 		if err != nil {
 			if err == io.EOF {
 				break
 			}
+			// Past the stated length what follows is the data set's to read,
+			// and so is its end.
+			if pastAt >= 0 {
+				if _, seekErr := dfr.reader.Seek(pastAt, io.SeekStart); seekErr == nil {
+					dfr.position = elementStart
+					break
+				}
+			}
 			return nil, fmt.Errorf("failed to read meta element tag: %w", err)
+		}
+		if haveGroupLength && elementStart-startPosition >= int64(groupLength) && tagValue.Group() == 0x0002 {
+			dfr.logger().Warn("filereader: file meta element past the stated group length; read as meta",
+				"tag", tagValue.String(), "groupLength", groupLength)
 		}
 
 		// The first element outside group 0002 belongs to the data set. Put it
@@ -662,6 +716,15 @@ type DataElementValue struct {
 	Value  []byte
 	Length uint32
 
+	// WrittenVR is the VR the file wrote for the element, the two bytes
+	// after its tag, and empty for an element written implicitly. It
+	// differs from VR where the reader reads the value as something else:
+	// a UN of an attribute the dictionary knows as the dictionary's VR
+	// (PS3.5 6.2.2 Note 2), and an undefined-length element other than
+	// Pixel Data as SQ (Note 5). A writer keeping the file as it was writes
+	// this one.
+	WrittenVR string
+
 	// UndefinedLength reports whether the element declared length 0xFFFFFFFF.
 	// Such elements carry no inline value; their content is delimited and is
 	// parsed separately (see ReadSequence).
@@ -778,6 +841,9 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			err = fmt.Errorf("%w: %w", errEndsInsideElement, err)
 		}
 	}()
+	if err := dfr.check.Element(); err != nil {
+		return nil, err
+	}
 	tagValue, err := dfr.ReadTag()
 	if err != nil {
 		return nil, err
@@ -807,6 +873,28 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 		element.UndefinedLength = length == UndefinedLength
 		element.Position.LengthOffset, element.Position.LengthSize = start+4, 4
 		element.Position.ValueOffset = dfr.position
+		// An element of the group that is not an item or a delimiter has
+		// the group's header too, and its value follows it as any element's
+		// does. It was left unread, and the value was read as the next
+		// element's header (FuzzDecode found it on a received data set).
+		if tagValue != tag.ItemTag && tagValue != tag.ItemDelimiterTag && tagValue != tag.SequenceDelimiterTag &&
+			!element.UndefinedLength && length > 0 {
+			if err := dfr.checkMaxValueLength(tagValue, uint64(length), start); err != nil {
+				return nil, err
+			}
+			if err := dfr.checkValueLength(length); err != nil {
+				return nil, fmt.Errorf("invalid length for tag %s: %w", tagValue.String(), err)
+			}
+			if err := dfr.charge(tagValue, ElementCost+int64(length), start); err != nil {
+				return nil, err
+			}
+			value, err := dfr.readValue(length)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read data element value for tag %s (claimed %d bytes): %w",
+					tagValue.String(), length, err)
+			}
+			element.Value = value
+		}
 		return element, nil
 	}
 
@@ -874,6 +962,7 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			elementIsImplicit = true
 		} else {
 			element.VR = string(vrBytes)
+			element.WrittenVR = element.VR
 			element.Position.ExplicitVR = true
 
 			if err := dfr.readExplicitLength(element); err != nil {
@@ -883,6 +972,14 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			// 4-byte one.
 			if dfr.position-start == 8 {
 				element.Position.LengthSize = 2
+			}
+			// Two letters that are not a VR PS3.5 6.2 defines ("AA") were
+			// read with the short length they are written with. The element
+			// is UN, the VR of an element whose VR is not known, which is
+			// what a writer writes it as; held as "AA", it read back from
+			// that as another VR. WrittenVR keeps what the file said.
+			if !vr.IsValid(element.VR) {
+				element.VR = "UN"
 			}
 
 			// An intermediary that does not know a tag re-encodes it as UN.
@@ -927,13 +1024,38 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 			return nil, kindErr(ReadErrorNestingTooDeep, fmt.Errorf("sequence nesting exceeds maximum depth %d at tag %s",
 				MaxSequenceDepth, element.Tag.String()))
 		}
+		// A UN of defined length that the dictionary calls a sequence is read
+		// as one (PS3.5 6.2.2 Note 2), but its bytes need not be items: a
+		// value written as UN by a writer that did not know it held a
+		// sequence. Then it is kept as the UN it was written as, with a
+		// warning, rather than failing the read of a file that is sound.
+		fromUN, at, heldAt, positionAt := element.WrittenVR == "UN", int64(-1), dfr.held, dfr.position
+		if fromUN {
+			if offset, err := dfr.reader.Seek(0, io.SeekCurrent); err == nil {
+				at = offset
+			}
+		}
 		items, delimiter, err := dfr.readItemsOf(element.Tag, explicitVR && !elementIsImplicit, depth+1, element.Length)
+		if err != nil && at >= 0 && ErrorKind(err) != ReadErrorHeaderTooLarge && ErrorKind(err) != ReadErrorValueTooLong &&
+			ErrorKind(err) != ReadErrorNestingTooDeep {
+			if _, seekErr := dfr.reader.Seek(at, io.SeekStart); seekErr == nil {
+				dfr.position, dfr.held = positionAt, heldAt
+				dfr.warn("%s is UN and its dictionary VR is SQ, but its value is not a sequence (%v); kept as UN",
+					element.Tag.String(), err)
+				element.VR = "UN"
+				elementIsImplicit = false
+				err = nil
+				items = nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sequence %s: %w", element.Tag.String(), err)
 		}
-		element.Items = items
-		element.Position.DelimiterOffset = delimiter
-		return element, nil
+		if element.VR == "SQ" {
+			element.Items = items
+			element.Position.DelimiterOffset = delimiter
+			return element, nil
+		}
 	}
 
 	// Undefined length on an element the dictionary does not call a sequence is
@@ -1025,10 +1147,6 @@ func (dfr *Reader) readDataElement(explicitVR bool, depth int) (element *DataEle
 // be read when bulk data is skipped. Such a value is often a line of text.
 const UnknownVRBulkLength = 1024
 
-// binaryVRs are the VRs whose values are bytes, words and floats in bulk,
-// never text or a few numbers.
-var binaryVRs = map[string]bool{"OB": true, "OD": true, "OF": true, "OL": true, "OV": true, "OW": true, "UN": true}
-
 // isBulk reports whether an element's value is left unread under the options
 // the file is being read with.
 func (dfr *Reader) isBulk(element *DataElementValue) bool {
@@ -1047,8 +1165,8 @@ func (dfr *Reader) isBulk(element *DataElementValue) bool {
 	// An implicit VR file has the dictionary's VR, which may offer a choice,
 	// "OB or OW". It is bulk when every choice is binary: "US or OW" may
 	// yet be a short list of numbers.
-	for _, vr := range vr.Choices(element.VR) {
-		if !binaryVRs[vr] {
+	for _, choice := range vr.Choices(element.VR) {
+		if !vr.IsBinary(choice) {
 			return false
 		}
 	}
@@ -1345,7 +1463,12 @@ func (dfr *Reader) readSequenceItems(explicitVR bool, depth int, declaredLength 
 			length := marker.length
 			if !undefined && length != UndefinedLength {
 				remaining := int64(declaredLength) - (dfr.position - start)
-				if remaining <= 0 {
+				// A header of length 0 that ends the sequence exactly is an
+				// empty item, which PS3.5 7.5 allows and DCMTK and pydicom
+				// read: a Type 1 functional group macro whose attributes are
+				// all optional is written so. Only a header that claims bytes
+				// with none left is not an item.
+				if remaining < 0 || remaining == 0 && length > 0 {
 					// A body declared with no room left goes on past the
 					// sequence, read at the level above: an overrun, as below.
 					if length > 0 {
@@ -1478,8 +1601,11 @@ func (dfr *Reader) readSequenceItem(explicitVR bool, depth int, declaredLength u
 			return item, nil
 		}
 		// A Sequence Delimitation Item here means the enclosing sequence ended
-		// without an explicit item delimiter; treat the item as complete.
+		// without an explicit item delimiter; treat the item as complete, and
+		// say so: the item was not closed as PS3.5 7.5.2 has it closed.
 		if elem.Tag == tag.SequenceDelimiterTag {
+			dfr.warn("sequence item closed at %d by a Sequence Delimitation Item, without its Item Delimitation Item",
+				elem.Position.Offset)
 			return item, nil
 		}
 
@@ -1533,6 +1659,7 @@ func (dfr *Reader) readEncapsulatedValue(t tag.Tag, start int64) ([]byte, []Frag
 			// stream is a cut. The fragments read are whole, and kept.
 			if err == io.EOF {
 				dfr.truncated = true
+				dfr.endsInsideAnElement = true
 				dfr.warn("encapsulated pixel data ends with the stream, without its delimiter; keeping its %d complete fragments",
 					len(fragments))
 				return raw.Bytes(), fragments, 0, nil
@@ -1639,17 +1766,10 @@ func (dfr *Reader) GetFileMetaInfo() *FileMetaInfo {
 	return dfr.fileMetaInfo
 }
 
-// isShortVR checks if a VR uses short format (2-byte length instead of 4-byte).
-// Short format VRs have a 2-byte reserved field and 2-byte length.
-// Long format VRs (OB, OD, OF, OL, OW, SQ, UC, UN, UR, UT) have 2-byte reserved and 4-byte length.
-func isShortVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
-		return false
-	default:
-		return true
-	}
-}
+// isShortVR checks if a VR uses short format (2-byte length instead of 4-byte
+// after the VR). The long format (reserved field and 4-byte length) is
+// vr.HasLongLength's list, PS3.5 7.1.2.
+func isShortVR(v string) bool { return !vr.HasLongLength(v) }
 
 // storeMetaValue stores a parsed meta information value into the appropriate FileMetaInfo field.
 // It handles the standard DICOM file meta information tags (Group 0002).
@@ -1657,37 +1777,55 @@ func (dfr *Reader) storeMetaValue(metaInfo *FileMetaInfo, t tag.Tag, vr string, 
 	group := t.Group()
 	element := t.Element()
 
-	// Helper function to convert bytes to string and trim null terminators
+	// toString is a value as text, up to a NUL: a UI is padded with one
+	// (PS3.5 6.2), and some writers pad other values so.
 	toString := func(b []byte) string {
-		// Find and remove null terminator if present
 		s := string(b)
 		if idx := strings.Index(s, "\x00"); idx >= 0 {
 			return s[:idx]
 		}
 		return s
 	}
+	// padded is a value of a VR padded with spaces, AE and SH here, without
+	// its trailing spaces, which PS3.5 Table 6.2-1 makes non-significant: a
+	// title of odd length is read as it was given, not with the space that
+	// made it even. Leading spaces are kept. They are as non-significant,
+	// but the meta is written back from these fields, so a title read
+	// without them would be written without them; a trailing pad is put
+	// back by the writer as it was.
+	padded := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
+	}
+
+	// uid is a UI value without its padding. PS3.5 6.2 pads a UID with a
+	// NUL, but writers pad with a space too, and a Transfer Syntax UID read
+	// with its space names no syntax: a big endian data set was then read as
+	// little endian and lost. pydicom and dcmdump read it.
+	uid := func(b []byte) string {
+		return strings.TrimRight(toString(b), " ")
+	}
 
 	switch {
 	case group == 0x0002 && element == 0x0001:
 		metaInfo.FileMetaInformationVersion = value
 	case group == 0x0002 && element == 0x0002:
-		metaInfo.MediaStorageSOPClassUID = toString(value)
+		metaInfo.MediaStorageSOPClassUID = uid(value)
 	case group == 0x0002 && element == 0x0003:
-		metaInfo.MediaStorageSOPInstanceUID = toString(value)
+		metaInfo.MediaStorageSOPInstanceUID = uid(value)
 	case group == 0x0002 && element == 0x0010:
-		metaInfo.TransferSyntaxUID = toString(value)
+		metaInfo.TransferSyntaxUID = uid(value)
 	case group == 0x0002 && element == 0x0012:
-		metaInfo.ImplementationClassUID = toString(value)
+		metaInfo.ImplementationClassUID = uid(value)
 	case group == 0x0002 && element == 0x0013:
-		metaInfo.ImplementationVersionName = toString(value)
+		metaInfo.ImplementationVersionName = padded(value)
 	// Application Entity titles are (0002,0016..0018) per PS3.6; the 0x0100
 	// range previously used here belongs to Private Information attributes.
 	case group == 0x0002 && element == 0x0016:
-		metaInfo.SourceApplicationEntityTitle = toString(value)
+		metaInfo.SourceApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0017:
-		metaInfo.SendingApplicationEntityTitle = toString(value)
+		metaInfo.SendingApplicationEntityTitle = padded(value)
 	case group == 0x0002 && element == 0x0018:
-		metaInfo.ReceivingApplicationEntityTitle = toString(value)
+		metaInfo.ReceivingApplicationEntityTitle = padded(value)
 	}
 
 	return nil
@@ -1798,15 +1936,42 @@ func DecodeTextValue(ctx context.Context, vrName string, value []byte, encodings
 		// know, and the caller can still reach the bytes through the file.
 		return value
 	}
+	// Text that decodes to itself, ASCII above all, is the bytes read: the
+	// data set holds them and not a copy, and a writer keeping the file as
+	// it was sees the value is the one read.
+	if decoded == string(value) {
+		return value
+	}
 	return []byte(decoded)
 }
 
 // Read reads a whole file, as options say. It logs to options.Logger, or
 // when that is nil to the logger ctx carries (config.WithLogger). filereader.ReadDICOMFileWithOptions and
 // attributes.Read are this.
-func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*File, error) {
+//
+// A ctx that is canceled ends the read with its error (context.Canceled or
+// context.DeadlineExceeded) and no File: the parser looks at it every 256
+// elements and every megabyte of value bytes copied, so a read of a
+// gigabyte stops within a few milliseconds.
+func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (file *File, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	check := ctxcheck.New(ctx)
+	if check != nil {
+		reader = &cancelReader{Reader: reader, check: check}
+		// Whatever the parser made of a read that failed once the context
+		// was done (a truncation, a malformed element), the read was
+		// canceled, and says so.
+		defer func() {
+			if canceled := check.Err(); canceled != nil {
+				file, err = nil, canceled
+			}
+		}()
+	}
 	dfr := NewReader(reader)
 	dfr.options = options
+	dfr.check = check
 	// The logger travels in a context rather than through a global, so two
 	// reads at once each log where they were told to (config.WithLogger).
 	dfr.ctx = config.WithLogger(ctx, options.Logger)
@@ -1828,11 +1993,16 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	// DICM. A raw DICOM stream — as produced by some modalities, and what
 	// travels on the network — has neither and begins directly with the data
 	// set. Detect which this is rather than assuming.
-	hasPreamble, err := dfr.detectPreamble()
-	if err != nil {
-		return nil, kindErr(ReadErrorBadPreamble, err)
+	hasPreamble := false
+	if options.TransferSyntaxUID == "" {
+		if hasPreamble, err = dfr.detectPreamble(); err != nil {
+			return nil, kindErr(ReadErrorBadPreamble, err)
+		}
 	}
 	dicomFile.HasPreamble = hasPreamble
+	if hasPreamble {
+		dicomFile.Preamble = dfr.preamble
+	}
 
 	var metaInfo *FileMetaInfo
 	if hasPreamble {
@@ -1845,6 +2015,10 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		dicomFile.MetaGroupLength = dfr.metaGroupLength
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings...)
 		metaWarningCount = len(dfr.metaWarnings)
+	} else if options.TransferSyntaxUID != "" {
+		// A data set whose syntax the caller knows, a DIMSE message's.
+		metaInfo = &FileMetaInfo{TransferSyntaxUID: options.TransferSyntaxUID}
+		dicomFile.FileMetaInfo = metaInfo
 	} else {
 		// Without a meta header there is no stated transfer syntax. Implicit VR
 		// Little Endian is the DICOM default (PS3.5 Section 10.1), but the first
@@ -1875,7 +2049,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		unstated = "no file meta header; parsing as a raw data set in"
 	case ts == "":
 		unstated = "the file meta has no Transfer Syntax UID (0002,0010); reading the data set as"
-	case !isStandardTransferSyntax(ts):
+	case !uid.InTransferSyntaxRoot(ts):
 		unstated = "Transfer Syntax UID " + ts + " is not one the standard registers; reading the data set as"
 	}
 	if unstated != "" {
@@ -1921,13 +2095,13 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 			if err != nil {
 				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
-			reader = filebase.NewFileReader(stream)
+			reader = dfr.cancellable(filebase.NewFileReader(stream))
 		} else {
 			inflated, err := inflateRemainder(reader, compressedSize)
 			if err != nil {
 				return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("failed to inflate deflated data set: %w", err))
 			}
-			reader = filebase.NewFileReader(bytes.NewReader(inflated))
+			reader = dfr.cancellable(filebase.NewFileReader(bytes.NewReader(inflated)))
 		}
 		dfr.reader = reader
 		// Offsets now refer to the inflated data set, which begins at zero.
@@ -1953,6 +2127,11 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 		if err != nil {
 			if err == io.EOF {
 				break
+			}
+			// A read the context ended is neither truncated nor malformed,
+			// and says nothing about the file.
+			if canceled := dfr.check.Err(); canceled != nil {
+				return nil, canceled
 			}
 			// Visit ended the read: on purpose, which is no error, or with
 			// its own error, which no test below may take for a truncation.
@@ -2002,6 +2181,7 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 						"dropped and the %d elements before it are intact: %v",
 						dfr.position, len(dicomFile.DataElements), err))
 				dicomFile.Truncated = true
+				dicomFile.EndsInsideAnElement = true
 				break
 			}
 			return nil, kindErr(ReadErrorMalformedElement, fmt.Errorf("failed to read data element: %w", err))
@@ -2084,16 +2264,33 @@ func Read(ctx context.Context, reader filebase.Reader, options ReadOptions) (*Fi
 	if len(dfr.metaWarnings) > metaWarningCount {
 		dicomFile.Warnings = append(dicomFile.Warnings, dfr.metaWarnings[metaWarningCount:]...)
 	}
+	// A read that ended where the context was found done, without a
+	// failure to report, ends with the context's error all the same.
+	if err := dfr.check.Now(); err != nil {
+		return nil, err
+	}
 	dicomFile.TagOrderViolations = dfr.orderKept
 	dicomFile.TagOrderViolationCount = dfr.orderViolations
 	dicomFile.Truncated = dicomFile.Truncated || dfr.truncated
+	dicomFile.EndsInsideAnElement = dicomFile.EndsInsideAnElement || dfr.endsInsideAnElement
 	dicomFile.Overrun = dfr.overrun
 
 	return dicomFile, nil
 }
 
+// cancellable wraps a source the read moves to, the inflated data set of a
+// deflated file, in a cancelReader when the read can be canceled.
+func (dfr *Reader) cancellable(reader filebase.Reader) filebase.Reader {
+	if dfr.check == nil {
+		return reader
+	}
+	return &cancelReader{Reader: reader, check: dfr.check}
+}
+
 // DeflatedExplicitVRLittleEndianUID is the transfer syntax whose data set is
-// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5).
+// DEFLATE-compressed after the file meta header (PS3.5 Annex A.5). It stays an
+// untyped constant, which a computed value could not be (a caller may switch on
+// it); TestDeflatedUIDIsTheRegistrys holds it to the uid registry.
 const DeflatedExplicitVRLittleEndianUID = "1.2.840.10008.1.2.1.99"
 
 // MaxInflatedDatasetSize bounds how far a deflated data set may expand.
@@ -2111,35 +2308,35 @@ const MaxInflatedDatasetSize int64 = 256 << 20
 // it is for a non-seekable source; MaxInflatedDatasetSize is then the only
 // bound available.
 func inflateRemainder(reader filebase.Reader, compressedSize int64) ([]byte, error) {
-	zr := flate.NewReader(reader)
-	defer zr.Close()
-
-	// Scaling the limit to the compressed size is what keeps rejecting a bomb
-	// cheap. Against the absolute ceiling alone, a 300 KB file allocated
-	// 600 MiB before being refused — io.ReadAll grows by doubling, so the peak
-	// is roughly twice the limit, and the attacker picks the input size.
+	// The limit scales with the compressed size, up to the ceiling. A source
+	// that can seek is inflated twice, first only counting, so a bomb is
+	// refused having held nothing and a data set that fits is held once at
+	// its size; read into a growing buffer, a 280 KB file held 600 MB before
+	// it was refused. One that cannot seek grows a buffer up to the limit.
 	limit := inflate.LimitFor(compressedSize, MaxInflatedDatasetSize)
-
-	// Read one byte past the limit: if it materializes, the input expands
-	// beyond what is allowed and the rest is not worth decompressing.
-	out, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	var out []byte
+	var tooLarge bool
+	var err error
+	if start, seekErr := reader.Seek(0, io.SeekCurrent); seekErr == nil {
+		out, tooLarge, err = inflate.Measured(func() (io.ReadCloser, error) {
+			if _, err := reader.Seek(start, io.SeekStart); err != nil {
+				return nil, err
+			}
+			return flate.NewReader(reader), nil
+		}, limit)
+	} else {
+		zr := flate.NewReader(reader)
+		defer zr.Close()
+		out, tooLarge, err = inflate.Capped(zr, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(out)) > limit {
+	if tooLarge {
 		return nil, kindErr(ReadErrorBadDeflate, fmt.Errorf("data set of %d compressed bytes expands beyond the %d byte limit allowed for its size",
 			compressedSize, limit))
 	}
 	return out, nil
-}
-
-// isStandardTransferSyntax reports whether a UID is in the part of the
-// registry the standard keeps for transfer syntaxes: 1.2.840.10008.1.2 and
-// everything under it (PS3.6 Annex A). One it adds later is there too, which
-// a list would not know.
-func isStandardTransferSyntax(ts string) bool {
-	const root = "1.2.840.10008.1.2"
-	return ts == root || strings.HasPrefix(ts, root+".")
 }
 
 // determineTransferSyntax determines the VR type and byte order from a transfer syntax UID.
@@ -2151,35 +2348,7 @@ func isStandardTransferSyntax(ts string) bool {
 // - ExplicitVRBigEndian: (true, false)
 // - Compressed formats (JPEG, RLE, etc.): (true, true)
 func determineTransferSyntax(ts string) (bool, bool) {
-	explicitVR := false
-	littleEndian := true
-
-	u := uid.New(ts)
-	if !u.IsValid() {
-		return explicitVR, littleEndian
-	}
-
-	if ts == uid.BigEndianTransferSyntax().String() {
-		return true, false
-	}
-
-	if ts == uid.ImplicitVRLittleEndian().String() {
-		return false, true
-	}
-
-	if ts == uid.ExplicitVRLittleEndian().String() {
-		return true, true
-	}
-
-	if !uid.IsCompressed(u) {
-		return true, true
-	}
-
-	if uid.IsCompressed(u) {
-		return true, true
-	}
-
-	return explicitVR, littleEndian
+	return uid.TransferSyntaxEncoding(ts)
 }
 
 // validateDataElement validates a data element against the DICOM dictionary.
@@ -2194,7 +2363,8 @@ func validateDataElement(elem *DataElementValue) error {
 	info := dict.Get(elem.Tag)
 
 	if info == nil {
-		if elem.Tag.IsPrivate() {
+		// Any odd group passes, private or one PS3.5 7.1.1 reserves.
+		if elem.Tag.Group()&1 == 1 {
 			return nil
 		}
 		// Group lengths, (gggg,0000), are standard but not enumerated in the
@@ -2399,6 +2569,12 @@ func (dfr *Reader) tryReadMetaGroupLength() (uint32, bool, error) {
 // defines no implicit big-endian syntax — so only the explicit case has a
 // choice to make.
 //
+// A group that reads the same both ways, (0000,0000) say, tells nothing, so the
+// element is stepped over and the next one decides; each byte order measures
+// the element with its own reading of the length, and an order whose next
+// element has no VR is not the one. The head holds as many bytes as there are
+// to look at; past its end the explicit answer stays, little endian.
+//
 // Returns false if the head is too short to tell, leaving the default in place.
 func sniffDataSetEncoding(head []byte) (explicitVR, littleEndian, ok bool) {
 	if len(head) < 8 {
@@ -2410,10 +2586,61 @@ func sniffDataSetEncoding(head []byte) (explicitVR, littleEndian, ok bool) {
 		// exists only in little endian.
 		return false, true, true
 	}
+	return true, sniffByteOrder(head), true
+}
 
-	groupLE := uint16(head[0]) | uint16(head[1])<<8
-	groupBE := uint16(head[0])<<8 | uint16(head[1])
-	return true, groupLE <= groupBE, true
+// sniffByteOrder reports whether the explicit VR element at the start of head,
+// and the ones after it while their group reads the same both ways, are little
+// endian.
+func sniffByteOrder(head []byte) bool {
+	for len(head) >= 8 {
+		groupLE := uint16(head[0]) | uint16(head[1])<<8
+		groupBE := uint16(head[0])<<8 | uint16(head[1])
+		if groupLE != groupBE {
+			return groupLE < groupBE
+		}
+		nextLE, okLE := nextExplicitElement(head, true)
+		nextBE, okBE := nextExplicitElement(head, false)
+		switch {
+		case okLE && okBE && nextLE == nextBE:
+			head = head[nextLE:] // the length reads the same as well
+		case okLE && !okBE:
+			return true
+		case okBE && !okLE:
+			return false
+		default:
+			return true // both or neither lead to an element: no telling
+		}
+	}
+	return true
+}
+
+// nextExplicitElement measures the explicit VR element at the start of head in
+// one byte order and reports where the next element starts, if one with a VR
+// starts there inside head.
+func nextExplicitElement(head []byte, little bool) (int, bool) {
+	name := string(head[4:6])
+	header, length := 8, uint64(0)
+	if vr.HasLongLength(name) {
+		if len(head) < 12 {
+			return 0, false
+		}
+		header = 12
+		if little {
+			length = uint64(binary.LittleEndian.Uint32(head[8:12]))
+		} else {
+			length = uint64(binary.BigEndian.Uint32(head[8:12]))
+		}
+	} else if little {
+		length = uint64(binary.LittleEndian.Uint16(head[6:8]))
+	} else {
+		length = uint64(binary.BigEndian.Uint16(head[6:8]))
+	}
+	next := uint64(header) + length
+	if next+8 > uint64(len(head)) || !vr.IsValid(string(head[next+4:next+6])) {
+		return 0, false
+	}
+	return int(next), true
 }
 
 // sniffDataSetHead peeks at the first element and reports how it is encoded,
@@ -2423,16 +2650,18 @@ func (dfr *Reader) sniffDataSetHead() (explicitVR, littleEndian, ok bool) {
 	if err != nil {
 		return false, true, false // not seekable: cannot look without consuming
 	}
-	head := make([]byte, 8)
-	readErr := dfr.reader.ReadBytes(head)
+	// Enough for a few short elements, in case the first ones read the same
+	// in both byte orders; a shorter data set is looked at whole.
+	head := make([]byte, 256)
+	n, readErr := io.ReadFull(dfr.reader, head)
 	if _, seekErr := dfr.reader.Seek(start, io.SeekStart); seekErr != nil {
 		return false, true, false
 	}
 	dfr.position = start
-	if readErr != nil {
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		return false, true, false
 	}
-	return sniffDataSetEncoding(head)
+	return sniffDataSetEncoding(head[:n])
 }
 
 // describeEncoding names an encoding for a warning message.

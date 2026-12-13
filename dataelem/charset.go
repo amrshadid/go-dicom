@@ -3,6 +3,7 @@ package dataelem
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/amrshadid/go-dicom/charset"
 )
@@ -93,6 +94,45 @@ func (de *DataElement) GetTextValueWithContext(ctx context.Context, cs *charset.
 	}
 
 	return charset.DecodeBytesWithContext(ctx, raw, encodings, charset.DefaultTextDelimiters)
+}
+
+// DecodedText is the value of any character string element decoded from cs
+// (the default repertoire when cs is nil), with the padding at its end removed.
+// A PN is decoded with its component and group delimiters, so the "=" and "^"
+// are kept as they are written, which GetTextValue refuses. A value held as Go
+// text rather than as encoded bytes is already text and is taken as it is. It
+// is the one decoder of a value that code moving text between character sets
+// (de-identification, deriving one object from another) needs, as it must read
+// any element it meets; it is an error for a nil element, a value that cannot
+// be turned into bytes, and bytes that cannot be decoded under cs.
+func (de *DataElement) DecodedText(ctx context.Context, cs *charset.CharacterSet) (string, error) {
+	if de == nil {
+		return "", fmt.Errorf("dataelem: no element to decode")
+	}
+	de.mu.RLock()
+	vr, value := de.VR, de.Value
+	de.mu.RUnlock()
+	raw, isBytes := value.([]byte)
+	if !isBytes {
+		s, ok := de.Text()
+		if !ok {
+			return "", fmt.Errorf("dataelem: the value of a %s element cannot be read as text", vr)
+		}
+		return s, nil
+	}
+	encodings := []string{charset.DefaultEncoding}
+	if cs != nil {
+		encodings = cs.Encodings
+	}
+	delimiters := charset.DefaultTextDelimiters
+	if vr == PN {
+		delimiters = charset.PersonNameDelimiters
+	}
+	s, err := charset.DecodeBytesWithContext(ctx, raw, encodings, delimiters)
+	if err != nil {
+		return "", fmt.Errorf("dataelem: the text cannot be decoded: %w", err)
+	}
+	return strings.TrimRight(s, " \x00"), nil
 }
 
 // GetPersonNameValue decodes the element's value as a PersonName using the specified character set.

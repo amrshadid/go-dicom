@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // AssociationState represents the state of a DICOM association.
@@ -88,6 +89,31 @@ type Association struct {
 	// answerExtended, set by an SCP before it accepts, answers a SOP Class
 	// Extended Negotiation sub-item (SCPConfig.AnswerSOPClassExtended).
 	answerExtended func(sopClassUID string, proposed []byte) ([]byte, bool)
+	// acceptSyntax, set by an SCP before it accepts, is asked about a
+	// proposed transfer syntax the SCP's set does not hold
+	// (SCPConfig.AcceptTransferSyntax, for a storage context of a streaming
+	// handler only).
+	acceptSyntax func(abstractSyntax, transferSyntax string) bool
+	// storageOnly holds the abstract syntaxes accepted for C-STORE alone
+	// (AcceptAsStorage); any other request on their contexts is answered
+	// 0211H.
+	storageOnly map[string]bool
+	// grant is what SCPConfig.Access granted the caller, checked again for
+	// each request (refuseOffContext); nil without a policy.
+	grant *accessGrant
+	// getOnly holds the storage classes accepted for a C-GET's
+	// sub-operations alone, whose role selection is answered with the
+	// requestor's SCU role refused (PS3.7 D.3.3.4).
+	getOnly map[string]bool
+	// notSCU holds the classes whose role selection was agreed without the
+	// requestor's SCU role (PS3.7 D.3.3.4): it may not invoke on their
+	// contexts, a C-STORE among them, policy or none.
+	notSCU map[string]bool
+	// userIdentity is who SCPConfig.VerifyIdentity found the caller to be,
+	// and userIdentityAnswer the User Identity sub-item the A-ASSOCIATE-AC
+	// carries for it; both nil on an SCU and for a caller let in without one.
+	userIdentity       *VerifiedIdentity
+	userIdentityAnswer *UserIdentityResponse
 	// agreedExtended is the service-class application information agreed
 	// for each SOP class: answered by this acceptor, or by the acceptor to a
 	// sub-item this requestor proposed.
@@ -209,6 +235,22 @@ func (a *Association) abortReceive(ctx context.Context, reason byte, why string)
 	err := NewAssociationError("PROTOCOL_VIOLATION", "aborted the association: "+why)
 	_ = a.abortWhy(ctx, AbortSourceServiceProvider, reason, abortedBy(AbortCauseProtocolViolation, err))
 	return err
+}
+
+// receiveDataSet reads the data set a command announced. A command in its
+// place is a message out of order (PS3.7 6.3.1): the association is
+// aborted at once, unexpected-PDU-parameter (PS3.8 9.3.5), where the
+// command was dropped and the association hung until the DIMSE timeout.
+func (a *Association) receiveDataSet(ctx context.Context, what string) ([]byte, error) {
+	_, data, isCmd, err := a.ReceivePData(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if isCmd {
+		return nil, a.abortReceive(ctx, abortUnexpectedPDUParameter,
+			"a command arrived where the data set of a "+what+" was announced")
+	}
+	return data, nil
 }
 
 // pendingMessage is a message read before its recipient asked for it.
@@ -517,7 +559,11 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 	a.mu.Unlock()
 
 	// Negotiate presentation contexts
-	results := NegotiatePresentationContexts(rq.PresentationContexts, supportedAbstractSyntaxes, supportedTransferSyntaxes)
+	a.mu.RLock()
+	acceptSyntax := a.acceptSyntax
+	identityAnswer := a.userIdentityAnswer
+	a.mu.RUnlock()
+	results := negotiateContexts(rq.PresentationContexts, supportedAbstractSyntaxes, supportedTransferSyntaxes, acceptSyntax)
 	reportRefusedContexts(rq, results, a.logger.orDefault())
 
 	// Determine negotiated PDU size
@@ -532,6 +578,7 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		MaxPDULength:           maxPDUSize,
 		ImplementationClassUID: classUID,
 		ImplementationVersion:  version,
+		UserIdentityResponse:   identityAnswer,
 	}
 
 	// Acknowledge extended negotiation the peer proposed. Role selection must be
@@ -542,7 +589,13 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 		a.mu.Lock()
 		window := a.performWindow
 		a.mu.Unlock()
-		if window > 1 {
+		if window <= 1 {
+			// One operation at a time: the window is 1, 1 (PS3.7 D.3.3.3,
+			// Figure D.3-6). Echoed as offered, it told the requestor it
+			// could have several outstanding, which then queued unread,
+			// a C-CANCEL behind the operation it names.
+			userInfo.AsyncOperations = &AsynchronousOperationsWindow{MaxOperationsInvoked: 1, MaxOperationsPerformed: 1}
+		} else {
 			// The requestor may invoke as many operations as it offered, but
 			// no more than this SCP performs at once: an operation beyond
 			// that would wait unread, with a C-CANCEL for one in progress
@@ -557,10 +610,28 @@ func (a *Association) AcceptAssociation(ctx context.Context, rq *AssociateRQ,
 			a.mu.Unlock()
 		}
 	}
+	a.mu.RLock()
+	getOnly := a.getOnly
+	a.mu.RUnlock()
 	for _, rs := range rq.UserInformation.RoleSelections {
 		// Only confirm roles for SOP Classes actually supported; a role for an
 		// unsupported abstract syntax is meaningless.
 		if supportedAbstractSyntaxes[rs.SOPClassUID] {
+			// A class the caller may only be sent, for its C-GET, is agreed
+			// with the requestor as SCP alone: the acceptor answers 0 for a
+			// role it does not agree to (PS3.7 D.3.3.4), so the caller is
+			// not given the SCU role it would store with.
+			if getOnly[rs.SOPClassUID] {
+				rs.SCURole = false
+			}
+			if !rs.SCURole {
+				a.mu.Lock()
+				if a.notSCU == nil {
+					a.notSCU = map[string]bool{}
+				}
+				a.notSCU[rs.SOPClassUID] = true
+				a.mu.Unlock()
+			}
 			userInfo.RoleSelections = append(userInfo.RoleSelections, rs)
 		}
 	}
@@ -942,15 +1013,27 @@ func (a *Association) ReceivePData(ctx context.Context) (byte, []byte, bool, err
 				fmt.Sprintf("command set over %d bytes", maxCommandSetSize))
 		}
 		if !isCommand && maxDataSet > 0 && int64(len(assembled)) > maxDataSet {
+			if h := testHookDataSetHeld.Load(); h != nil {
+				(*h)(len(assembled))
+			}
 			return 0, nil, false, a.abortReceive(ctx, abortInvalidPDUParameter,
 				fmt.Sprintf("data set over the %d bytes %s allows", maxDataSet, boundName))
 		}
 
 		if pdv.IsLast {
+			if h := testHookDataSetHeld.Load(); h != nil && !isCommand {
+				(*h)(len(assembled))
+			}
 			return contextID, assembled, isCommand, nil
 		}
 	}
 }
+
+// testHookDataSetHeld, when a test sets it, is told the size of each data
+// set a receive assembled in memory, whole or up to the bound it was aborted
+// at: what a request held, measured where it is held rather than by the
+// process heap, which other work moves.
+var testHookDataSetHeld atomic.Pointer[func(n int)]
 
 // discardDataSet reads the data set that follows a command on contextID and
 // keeps none of it, for a request refused before its data set is read: the
@@ -1115,4 +1198,12 @@ func wholeMessage(ctx context.Context) context.Context {
 	ctx = context.WithoutCancel(ctx)
 	ctx = context.WithValue(ctx, idleInterruptKey{}, nil)
 	return context.WithValue(ctx, noReadTimeoutKey{}, nil)
+}
+
+// verifiedIdentity is who SCPConfig.VerifyIdentity found the caller of an
+// accepted association to be, or nil.
+func (a *Association) verifiedIdentity() *VerifiedIdentity {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.userIdentity
 }

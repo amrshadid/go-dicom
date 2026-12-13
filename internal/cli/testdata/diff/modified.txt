@@ -1,0 +1,8 @@
+--- <dir>/a.dcm
++++ <dir>/changed.dcm
+(0008,1115)[0]/(0020,000E) Series Instance UID
+- UI 1.5.7
++ UI 9.9.9
+(0010,0010) Patient's Name
++ PN Roe^Jane
+exit 1

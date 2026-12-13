@@ -3,10 +3,10 @@ package filewriter
 import (
 	"fmt"
 
-	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/sequence"
+	"github.com/amrshadid/go-dicom/uid"
 )
 
 // ElementsFromDataset converts a Dataset into elements this package can write,
@@ -28,35 +28,46 @@ import (
 // Elements whose tag cannot be read are dropped, with a warning naming the type
 // found. There is no tag to write them under, so the alternative is refusing the
 // whole data set for one unreadable element.
+//
+// Text held as Go text is written in the character set its Specific
+// Character Set scope declares, and text the set cannot hold re-declares the
+// scope ISO_IR 192, with a warning (UpgradeToUTF8); see
+// ElementsFromDatasetWithOptions for the other choices. It was written as
+// its UTF-8 bytes whatever the declaration said.
 func ElementsFromDataset(ds *dataset.Dataset) []*DataElement {
-	return elementsFromDataset(ds, nil)
+	out, _ := ElementsFromDatasetWithOptions(ds, WriteOptions{})
+	return out
 }
 
 // elementsFromDataset converts ds as an item of enclosing, nearest first, which
 // is where an item's elements find the Pixel Representation deciding their VR.
-func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*DataElement {
+// text encodes the text of each scope as ElementsFromDatasetWithOptions planned.
+func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset, text *textConverter) []*DataElement {
 	if ds == nil {
 		return nil
 	}
 
-	out := make([]*DataElement, 0, ds.Length())
+	out := make([]*DataElement, 0, ds.Length()+1)
+	declaration, replaces := text.declaration(ds)
 	// In tag order, which PS3.5 7.1 requires; it also puts Bits Allocated
 	// ahead of Pixel Data, which a big endian write needs to swap at the
 	// right width (#214).
 	for _, elem := range ds.ElementsInTagOrder() {
 		t, ok := elem.Tag()
 		if !ok {
-			config.GetLogger().Warn("filewriter: dropping an element with an unreadable tag",
+			text.logger().Warn("filewriter: dropping an element with an unreadable tag",
 				"type", elem.GetTag())
 			continue
 		}
 
 		if seq, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
-			out = append(out, &DataElement{
+			written := &DataElement{
 				Tag:   t,
 				VR:    "SQ",
-				Items: sequenceItems(seq, append([]*dataset.Dataset{ds}, enclosing...)),
-			})
+				Items: sequenceItems(seq, append([]*dataset.Dataset{ds}, enclosing...), text),
+			}
+			text.keepSequenceForm(elem, written)
+			out = append(out, written)
 			continue
 		}
 
@@ -64,6 +75,15 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 		// bytes, text, or Go numbers, which were dropped here until #119. The
 		// network encoder uses the same function, so the two cannot disagree.
 		vr := ds.ResolveVR(t, elem, enclosing...)
+
+		// An element unchanged since it was read is written as it was read,
+		// when the writer keeps the file (WriteOptions.Preserve).
+		if kept, keep, drop := text.kept(ds, t, vr, elem); drop {
+			continue
+		} else if keep {
+			out = append(out, kept)
+			continue
+		}
 
 		// A value left in the file the data set was read from is copied
 		// from there when written (SetValueSource), under the VR a value in
@@ -79,15 +99,35 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			continue
 		}
 
+		// Supplied as a stream by the caller, and copied from it as it is
+		// written: a value larger than memory, for one.
+		if source, isSource := elem.GetValue().(dataelem.ValueSource); isSource {
+			out = append(out, &DataElement{Tag: t, VR: string(vr), Source: source})
+			continue
+		}
+
 		value, err := dataelem.ValueBytes(vr, elem.GetValue())
 		if err != nil {
 			// A value that cannot be rendered is reported rather than written as
 			// empty. Silently writing nothing is what a discarded type assertion
 			// used to do here, and it produced files where every element was
 			// present, correctly typed, and empty.
-			config.GetLogger().Warn("filewriter: dropping an element whose value cannot be written",
+			text.logger().Warn("filewriter: dropping an element whose value cannot be written",
 				"tag", t.String(), "vr", vr, "type", fmt.Sprintf("%T", elem.GetValue()), "err", err)
 			continue
+		}
+
+		if declaration != nil && replaces && t == specificCharacterSetTag {
+			out = append(out, declaration)
+			continue
+		}
+		value = text.text(ds, vr, elem.GetValue(), value)
+
+		// A value held by reference, never fetched, has nothing a file can
+		// carry: it is written empty, as it always was, and said so.
+		if len(value) == 0 && elem.BulkDataURI != "" {
+			text.logger().Warn("filewriter: writing an element held by BulkDataURI with no value; fetch it first to keep it",
+				"tag", t.String(), "vr", vr, "uri", elem.BulkDataURI)
 		}
 
 		out = append(out, &DataElement{
@@ -97,13 +137,24 @@ func elementsFromDataset(ds *dataset.Dataset, enclosing []*dataset.Dataset) []*D
 			Length: uint32(len(value)),
 		})
 	}
+	if declaration != nil && !replaces {
+		// Added where tag order puts it (PS3.5 7.1).
+		at := len(out)
+		for i, e := range out {
+			if e.Tag > specificCharacterSetTag {
+				at = i
+				break
+			}
+		}
+		out = append(out[:at], append([]*DataElement{declaration}, out[at:]...)...)
+	}
 	return out
 }
 
 // sequenceItems converts a sequence's items, recursing through
 // elementsFromDataset so nesting of any depth is carried across. enclosing is
 // the chain of data sets the items sit inside, nearest first.
-func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset) []*SequenceItem {
+func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset, text *textConverter) []*SequenceItem {
 	if seq == nil {
 		return nil
 	}
@@ -116,13 +167,13 @@ func sequenceItems(seq *sequence.Sequence, enclosing []*dataset.Dataset) []*Sequ
 			// as an item, and guessing would corrupt the sequence.
 			continue
 		}
-		items = append(items, &SequenceItem{Elements: elementsFromDataset(child, enclosing)})
+		items = append(items, &SequenceItem{
+			Elements:        elementsFromDataset(child, enclosing, text),
+			UndefinedLength: text.itemUndefined(child),
+		})
 	}
 	return items
 }
-
-// explicitVRLittleEndianUID is what an uncompressed data set is stored as.
-const explicitVRLittleEndianUID = "1.2.840.10008.1.2.1"
 
 // StorageTransferSyntax returns the transfer syntax a data set should be written
 // in by something that keeps what it is sent: an archive, or a storage SCP.
@@ -140,5 +191,5 @@ func StorageTransferSyntax(ds *dataset.Dataset) string {
 	if ds != nil && isEncapsulatedSyntax(ds.TransferSyntaxUID()) {
 		return ds.TransferSyntaxUID()
 	}
-	return explicitVRLittleEndianUID
+	return uid.ExplicitVRLittleEndian().String()
 }

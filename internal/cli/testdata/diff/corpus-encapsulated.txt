@@ -1,0 +1,16 @@
+--- <corpus>/MR_small_RLE.dcm
++++ <corpus>/MR_small.dcm
+(0002,0010) Transfer Syntax UID
+- UI 1.2.840.10008.1.2.5
++ UI 1.2.840.10008.1.2.1
+(0002,0012) Implementation Class UID
+- UI 1.2.276.0.7230010.3.0.3.6.1
++ UI 1.3.6.1.4.1.5962.2
+(0002,0013) Implementation Version Name
+- SH OFFIS_DCMTK_361
++ SH DCTOOL100
+(7FE0,0010) Pixel Data
+- OB <encapsulated, 2 fragments, 6112 bytes>
++ OW <8192 bytes>
+  one is encapsulated and the other is not
+exit 1

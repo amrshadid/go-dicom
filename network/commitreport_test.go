@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/amrshadid/go-dicom/tag"
 )
 
 // Tests of a storage commitment result reported on the request's own
@@ -169,7 +171,7 @@ func TestAReferencedItemThatIsNotADataSetIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, err := ds.GetSequence(tagReferencedSOPSequence)
+	seq, err := ds.GetSequence(tag.New(0x0008, 0x1199)) // Referenced SOP Sequence
 	if err != nil {
 		t.Fatal(err)
 	}

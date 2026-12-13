@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -47,11 +48,11 @@ func (h *startedWriter) HandleCStoreStream(ctx context.Context, req *network.CSt
 // place, failed the store (#464).
 func TestDcmtkStoreFinishesWhileTheServerShutsDown(t *testing.T) {
 	dir := corpusDir(t)
-	storescu := dcmtkTool(t, "storescu")
-	requirePynetdicom(t)
+	storescu := outsidetools.Dcmtk(t, "storescu")
+	python := outsidetools.Pynetdicom(t)
 
 	large := filepath.Join(t.TempDir(), "large.dcm")
-	if out, err := exec.Command("python3", "-c", largeCTScript, filepath.Join(dir, "CT_small.dcm"), large).CombinedOutput(); err != nil {
+	if out, err := exec.Command(python, "-c", largeCTScript, filepath.Join(dir, "CT_small.dcm"), large).CombinedOutput(); err != nil {
 		t.Fatalf("writing the large instance: %v\n%s", err, out)
 	}
 
@@ -111,17 +112,31 @@ func TestDcmtkStoreFinishesWhileTheServerShutsDown(t *testing.T) {
 
 // refusedScript associates as pynetdicom, which does not retry, and prints how
 // the association was answered: the result, source and reason of the
-// A-ASSOCIATE-RJ as pynetdicom read them.
+// A-ASSOCIATE-RJ as it arrived. They are read from the PDU as pynetdicom's
+// upper layer receives it, not from assoc.acceptor.primitive: pynetdicom closes
+// its own socket as soon as it has the A-ASSOCIATE-RJ, and a loaded machine can
+// run its association thread only after that, when it sees the closed socket,
+// aborts, and never reads the rejection it was sent.
 const refusedScript = `
 import sys
-from pynetdicom import AE
+from pynetdicom import AE, evt
+from pynetdicom.pdu import A_ASSOCIATE_RJ
 from pynetdicom.sop_class import CTImageStorage
+
+rj = []
+
+def received(event):
+    pdu = event.pdu
+    if isinstance(pdu, A_ASSOCIATE_RJ):
+        rj.append((pdu.result, pdu.source, pdu.reason_diagnostic))
 
 ae = AE(ae_title="SCANNER")
 ae.add_requested_context(CTImageStorage)
-assoc = ae.associate(sys.argv[1], int(sys.argv[2]), ae_title="ARCHIVE")
-p = assoc.acceptor.primitive
-print("rejected=%s result=%s source=%s diagnostic=%s" % (assoc.is_rejected, p.result, p.result_source, p.diagnostic))
+ae.associate(sys.argv[1], int(sys.argv[2]), ae_title="ARCHIVE", evt_handlers=[(evt.EVT_PDU_RECV, received)])
+if rj:
+    print("rejected=True result=%d source=%d diagnostic=%d" % rj[0])
+else:
+    print("rejected=False")
 `
 
 // blockedReader yields a few bytes and then waits to be told to end.
@@ -147,7 +162,7 @@ func (r *blockedReader) Read(p []byte) (int, error) {
 // as PS3.8 Table 9-21 numbers them. It was refused at the TCP level. The store
 // finishes, Shutdown returns nil, and the listener is then closed.
 func TestPynetdicomIsRefusedTransientlyDuringShutdown(t *testing.T) {
-	requirePynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	writer := &startedWriter{fileWriter: &fileWriter{dir: t.TempDir()}, started: make(chan struct{}, 1)}
 	server, err := network.StartServer(context.Background(), network.SCPConfig{
 		AETitle: "ARCHIVE", Port: 0, BindAddress: "127.0.0.1",
@@ -188,7 +203,7 @@ func TestPynetdicomIsRefusedTransientlyDuringShutdown(t *testing.T) {
 	// the server is still taking associations, so the script is run again.
 	var out []byte
 	for deadline := time.Now().Add(30 * time.Second); ; {
-		out, err = exec.Command("python3", "-c", refusedScript, host, port).CombinedOutput()
+		out, err = exec.Command(python, "-c", refusedScript, host, port).CombinedOutput()
 		if err != nil {
 			t.Fatalf("pynetdicom: %v\n%s", err, out)
 		}

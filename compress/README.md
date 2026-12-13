@@ -15,8 +15,10 @@ decompressed, err := registry.Decompress(compress.DEFLATE, compressedData)
 frames := [][]byte{frame1, frame2, frame3}
 encapsulated, err := compress.EncapsulateFrames(frames, 1, true)
 
-// Extract frames from encapsulated data
-framesChan, errorsChan := compress.GenerateFrames(buffer, numberOfFrames, "<")
+// Extract frames from encapsulated data: package encaps
+// (import "github.com/amrshadid/go-dicom/encaps")
+enc, err := encaps.NewParser(bytes.NewReader(pixelData), true).ParseEncapsulatedData()
+frames, err := encaps.Frames(enc, numberOfFrames)
 
 // Get compression info
 info := compress.GetCompressionInfo(compress.JPEG_LS)
@@ -56,13 +58,16 @@ type Compressor interface {
 func NewDecompressorRegistry() *DecompressorRegistry
 func ParseBasicOffsets(buffer, endianness) ([]uint32, error)
 func ParseFragments(buffer, endianness) (int, []int64, error)
-func GenerateFrames(buffer, numberOfFrames, endianness) (chan []byte, chan error)
-func GetFrame(buffer, frameIndex, numberOfFrames, endianness) ([]byte, error)
 func EncapsulateFrames(frames [][]byte, fragmentsPerFrame int, withOffsets bool) ([]byte, error)
 func FragmentFrame(frameData []byte, numFragments int) ([][]byte, error)
 func NewEncapsulatedBuffer(readers []io.ReadSeeker, includeOffsets bool) (*EncapsulatedBuffer, error)
 func GetCompressionInfo(ct CompressionType) CompressionInfo
 ```
+
+Frames are split by package `encaps`: `encaps.Frames` on parsed data, or
+`encaps.ItemRanges`, `FrameRanges` and `Join` to read one frame from a file
+without holding the rest. `GenerateFrames`, `GenerateFragmentedFrames` and
+`GetFrame`, which did this here, are deprecated.
 
 ## References
 

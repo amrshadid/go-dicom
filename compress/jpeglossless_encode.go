@@ -1,8 +1,11 @@
 package compress
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Lossless JPEG encoding, ITU-T T.81 Process 14 (Annex H): the mirror of
@@ -49,6 +52,14 @@ const jpegLosslessMaxComponents = 4
 // lossless, and the caller knows whether the bits above depth mean anything.
 func EncodeJPEGLossless(samples []byte, width, height, components, bitsAllocated, depth int,
 	signed bool, predictor int) ([]byte, error) {
+	return EncodeJPEGLosslessContext(context.Background(), samples, width, height, components, bitsAllocated, depth, signed, predictor)
+}
+
+// EncodeJPEGLosslessContext is EncodeJPEGLossless under ctx, which can stop it: once ctx is
+// done it returns ctx's error and no codestream. It looks before each
+// row of every pass: the search for a predictor, the count and the coding.
+func EncodeJPEGLosslessContext(ctx context.Context, samples []byte, width, height, components, bitsAllocated, depth int,
+	signed bool, predictor int) ([]byte, error) {
 	if bitsAllocated != 8 && bitsAllocated != 16 {
 		return nil, fmt.Errorf("jpeg lossless: Bits Allocated is %d; samples of 8 and 16 bits are encoded",
 			bitsAllocated)
@@ -76,13 +87,16 @@ func EncodeJPEGLossless(samples []byte, width, height, components, bitsAllocated
 			len(samples), want, width, height, components, bitsAllocated)
 	}
 
+	check := ctxcheck.New(ctx)
 	planes, err := losslessPlanes(samples, width, height, components, bytesPer, depth, signed)
 	if err != nil {
 		return nil, err
 	}
 
 	if predictor == 0 {
-		predictor = cheapestPredictor(planes, width, height, depth)
+		if predictor, err = cheapestPredictor(check, planes, width, height, depth); err != nil {
+			return nil, err
+		}
 	}
 
 	// The tables first, from the differences this predictor gives, then the
@@ -90,7 +104,9 @@ func EncodeJPEGLossless(samples []byte, width, height, components, bitsAllocated
 	// each symbol written has a code.
 	var frequencies [jpegLosslessMaxComponents][256]int
 	for c, plane := range planes {
-		countDifferences(plane, width, height, depth, predictor, &frequencies[c])
+		if err := countDifferences(check, plane, width, height, depth, predictor, &frequencies[c]); err != nil {
+			return nil, err
+		}
 	}
 	specs := make([]huffmanSpec, components)
 	codes := make([][256]huffmanCode, components)
@@ -129,6 +145,9 @@ func EncodeJPEGLossless(samples []byte, width, height, components, bitsAllocated
 	// One sample of each component per pixel, in raster order: with 1x1
 	// sampling that is what an interleaved minimum coded unit is (H.2).
 	for y := 0; y < height; y++ {
+		if err := check.Now(); err != nil {
+			return nil, err
+		}
 		for x := 0; x < width; x++ {
 			for c, plane := range planes {
 				d := losslessDifference(plane, x, y, width, depth, predictor)
@@ -247,14 +266,18 @@ func losslessCategory(d int32) (uint8, uint32) {
 }
 
 // countDifferences adds up how often each category occurs in a plane coded
-// with predictor.
-func countDifferences(plane []int32, width, height, depth, predictor int, frequencies *[256]int) {
+// with predictor, looking at check before each row.
+func countDifferences(check *ctxcheck.Check, plane []int32, width, height, depth, predictor int, frequencies *[256]int) error {
 	for y := 0; y < height; y++ {
+		if err := check.Now(); err != nil {
+			return err
+		}
 		for x := 0; x < width; x++ {
 			category, _ := losslessCategory(losslessDifference(plane, x, y, width, depth, predictor))
 			frequencies[category]++
 		}
 	}
+	return nil
 }
 
 // cheapestPredictor returns the selection value, 1 to 7, that codes the
@@ -265,13 +288,15 @@ func countDifferences(plane []int32, width, height, depth, predictor int, freque
 // image depends on it: an image with strong vertical structure is cheaper
 // predicted from above, and a smooth one from a blend. Counting is cheaper
 // than coding seven times, and the count is exact.
-func cheapestPredictor(planes [][]int32, width, height, depth int) int {
+func cheapestPredictor(check *ctxcheck.Check, planes [][]int32, width, height, depth int) (int, error) {
 	best, bestCost := 1, -1
 	for predictor := 1; predictor <= 7; predictor++ {
 		cost := 0
 		for _, plane := range planes {
 			var frequencies [256]int
-			countDifferences(plane, width, height, depth, predictor, &frequencies)
+			if err := countDifferences(check, plane, width, height, depth, predictor, &frequencies); err != nil {
+				return 0, err
+			}
 			codes := huffmanCodes(optimalHuffman(&frequencies))
 			cost += huffmanCost(&frequencies, &codes)
 			for category := 1; category < 16; category++ {
@@ -282,5 +307,5 @@ func cheapestPredictor(planes [][]int32, width, height, depth int) int {
 			best, bestCost = predictor, cost
 		}
 	}
-	return best
+	return best, nil
 }

@@ -73,15 +73,56 @@ func plural(n int, one, many string) string {
 // jpegFrameHeader reads the frame header of a T.81 or T.87 stream: the first
 // SOF segment, whichever process it names, and the marker that names it.
 //
+// They refuse a second frame header (T.81 B.2: an image that is not
+// hierarchical has one), and image/jpeg does too, so the header this finds is
+// the one the image is decoded at.
+func jpegFrameHeader(data []byte) (FrameHeader, byte, error) {
+	var header FrameHeader
+	var found byte
+	var refused error
+	err := walkJPEG(data, func(marker byte, body []byte) bool {
+		switch {
+		case isFrameMarker(marker):
+			if len(body) < 6 {
+				refused = fmt.Errorf("frame header 0x%02X is %d bytes, want at least 6", marker, len(body))
+				return true
+			}
+			header = FrameHeader{
+				Precision:  int(body[0]),
+				Rows:       int(binary.BigEndian.Uint16(body[1:])),
+				Columns:    int(binary.BigEndian.Uint16(body[3:])),
+				Components: int(body[5]),
+			}
+			found = marker
+			return true
+		case marker == markerSOS:
+			refused = errors.New("the scan comes before any frame header")
+			return true
+		}
+		return false
+	})
+	if err == nil {
+		err = refused
+	}
+	if err != nil {
+		return FrameHeader{}, 0, err
+	}
+	if found == 0 {
+		return FrameHeader{}, 0, errors.New("the stream has no frame header")
+	}
+	return header, found, nil
+}
+
+// walkJPEG hands visit the marker and body of each segment of a T.81 or T.87
+// stream, in order, up to and including its first scan header, and stops
+// there or when visit reports it is done.
+//
 // It walks the stream as the decoders of this package do: fill bytes and bytes
 // between segments are skipped, and every segment is stepped over by its length,
-// so a byte pair inside an APP or COM payload is not taken for a marker. They
-// refuse a second frame header (T.81 B.2: an image that is not hierarchical has
-// one), and image/jpeg does too, so the header this finds is the one the image
-// is decoded at.
-func jpegFrameHeader(data []byte) (FrameHeader, byte, error) {
+// so a byte pair inside an APP or COM payload is not taken for a marker.
+func walkJPEG(data []byte, visit func(marker byte, body []byte) bool) error {
 	if len(data) < 2 || data[0] != 0xFF || data[1] != markerSOI {
-		return FrameHeader{}, 0, errors.New("not a JPEG stream: it does not begin with SOI")
+		return errors.New("not a JPEG stream: it does not begin with SOI")
 	}
 	for pos := 2; pos+1 < len(data); {
 		if data[pos] != 0xFF {
@@ -97,33 +138,21 @@ func jpegFrameHeader(data []byte) (FrameHeader, byte, error) {
 		case marker == markerSOI || marker == markerEOI || marker == markerTEM ||
 			(marker >= markerRST0 && marker <= markerRST7):
 			continue
-		case marker == markerSOS:
-			return FrameHeader{}, 0, errors.New("the scan comes before any frame header")
 		}
 		if pos+2 > len(data) {
-			return FrameHeader{}, 0, fmt.Errorf("segment 0x%02X has no length", marker)
+			return fmt.Errorf("segment 0x%02X has no length", marker)
 		}
 		length := int(binary.BigEndian.Uint16(data[pos:]))
 		if length < 2 || pos+length > len(data) {
-			return FrameHeader{}, 0, fmt.Errorf("segment 0x%02X declares %d bytes, %d remain",
+			return fmt.Errorf("segment 0x%02X declares %d bytes, %d remain",
 				marker, length, len(data)-pos)
 		}
-		if isFrameMarker(marker) {
-			body := data[pos+2 : pos+length]
-			if len(body) < 6 {
-				return FrameHeader{}, 0, fmt.Errorf("frame header 0x%02X is %d bytes, want at least 6",
-					marker, len(body))
-			}
-			return FrameHeader{
-				Precision:  int(body[0]),
-				Rows:       int(binary.BigEndian.Uint16(body[1:])),
-				Columns:    int(binary.BigEndian.Uint16(body[3:])),
-				Components: int(body[5]),
-			}, marker, nil
+		if visit(marker, data[pos+2:pos+length]) || marker == markerSOS {
+			return nil
 		}
 		pos += length
 	}
-	return FrameHeader{}, 0, errors.New("the stream has no frame header")
+	return nil
 }
 
 // isFrameMarker reports whether marker is a start of frame: SOF0 to SOF15 of

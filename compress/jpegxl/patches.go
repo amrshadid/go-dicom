@@ -180,7 +180,9 @@ func (d *frameDecoder) applyPatches(fr *frameImage) error {
 				continue
 			case patchReplace, patchAdd:
 			default:
-				return unsupported("patch blend mode %d", mode)
+				// patchesAreInteger sends the other modes to
+				// applyPatchesFloat.
+				return errBadPatch
 			}
 			dst, sp := fr.planes[ci], src.planes[ci]
 			for y := 0; y < p.h; y++ {
@@ -200,41 +202,40 @@ func (d *frameDecoder) applyPatches(fr *frameImage) error {
 }
 
 // applyPatchesFloat draws the patches onto a frame's floating point planes
-// (color then extra), converting integer reference frames as needed.
+// (color then extra), converting integer reference frames as needed, with
+// every blend mode of K.3 (the compositor of blend.go).
 func (d *frameDecoder) applyPatchesFloat(planes []*fplane) error {
+	if len(d.patches) == 0 {
+		return nil
+	}
+	n := len(planes)
+	bl := &blender{hd: d.hd}
+	bgRows := make([][]float32, n)
+	fgRows := make([][]float32, n)
+	floats := map[*frameImage][]*fplane{}
 	for _, p := range d.patches {
-		src := d.st.refs[p.ref].toFloat(d.hd)
-		if len(src) != len(planes) {
+		ref := d.st.refs[p.ref]
+		src := floats[ref]
+		if src == nil {
+			src = ref.toFloat(d.hd)
+			floats[ref] = src
+		}
+		if len(src) != n || len(p.blend) != n-2 {
 			return errBadPatch
 		}
 		for ci := range planes {
-			g := 0
-			if ci >= 3 {
-				g = ci - 2
-			}
-			mode := p.blend[g].mode
-			switch mode {
-			case patchNone:
-				continue
-			case patchReplace, patchAdd:
-			default:
-				return unsupported("patch blend mode %d", mode)
-			}
 			dst, sp := planes[ci], src[ci]
 			if p.x+p.w > dst.w || p.y+p.h > dst.h || p.rx+p.w > sp.w || p.ry+p.h > sp.h {
 				return errBadPatch
 			}
-			for y := 0; y < p.h; y++ {
-				drow := dst.pix[(p.y+y)*dst.w+p.x : (p.y+y)*dst.w+p.x+p.w]
-				srow := sp.pix[(p.ry+y)*sp.w+p.rx : (p.ry+y)*sp.w+p.rx+p.w]
-				if mode == patchReplace {
-					copy(drow, srow)
-				} else {
-					for x := range drow {
-						drow[x] += srow[x]
-					}
-				}
+		}
+		for y := 0; y < p.h; y++ {
+			for ci := range planes {
+				dst, sp := planes[ci], src[ci]
+				bgRows[ci] = dst.pix[(p.y+y)*dst.w+p.x : (p.y+y)*dst.w+p.x+p.w]
+				fgRows[ci] = sp.pix[(p.ry+y)*sp.w+p.rx : (p.ry+y)*sp.w+p.rx+p.w]
 			}
+			bl.blendRows(bgRows, fgRows, bgRows, p.blend[0], p.blend[1:])
 		}
 	}
 	return nil

@@ -42,8 +42,9 @@ type FindResult struct {
 	ErrorComment string
 }
 
-// Err is nil for success and a *DIMSEError for any other final status,
-// cancel included.
+// Err is nil for success (and for a warning, which no C-FIND final
+// response defines) and a *DIMSEError for any other final status, cancel
+// included.
 func (r *FindResult) Err() error { return finalError("C-FIND", r.Status) }
 
 // FindOptions are what FindEach adds to Find.
@@ -93,21 +94,15 @@ type RetrieveResult struct {
 	ErrorComment string
 }
 
-// Err is nil for success and for the warning B000, which says what partly
-// failed in FailedSOPInstanceUIDs and Failed, and a *DIMSEError for cancel and
-// for any failure.
-func (r *RetrieveResult) Err() error {
-	if r.Status == StatusGetWarningPartial {
-		return nil
-	}
-	return finalError("retrieve", r.Status)
-}
+// Err is nil for success and for a warning, such as B000, which says what
+// partly failed in FailedSOPInstanceUIDs and Failed, and a *DIMSEError for
+// cancel and for any failure: the rule Move and Get follow.
+func (r *RetrieveResult) Err() error { return finalError("retrieve", r.Status) }
 
+// finalError is statusError for the final response of a C-FIND, C-MOVE or
+// C-GET read in full.
 func finalError(service string, status uint16) error {
-	if status == StatusSuccess {
-		return nil
-	}
-	return NewDIMSEError("FINAL_STATUS", fmt.Sprintf("%s ended with status 0x%04X", service, status), status)
+	return statusError("FINAL_STATUS", service, status)
 }
 
 // sendCancel sends a C-CANCEL-RQ for an operation on the context it was sent on.

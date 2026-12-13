@@ -3,6 +3,8 @@ package network
 import (
 	"context"
 	"net"
+
+	"github.com/amrshadid/go-dicom/internal/servicecore"
 )
 
 // AssociationInfo holds association-level information that is made available
@@ -41,12 +43,26 @@ type AssociationInfo struct {
 	// PeerImplementationVersion is the implementation version name reported
 	// by the remote peer in the A-ASSOCIATE-RQ.
 	PeerImplementationVersion string
+
+	// Identity is who SCPConfig.VerifyIdentity found the caller to be, from
+	// its User Identity item (PS3.7 D.3.3.7); nil when the SCP verifies no
+	// identity or let the caller in without one. It is per association, as
+	// DICOM defines it, not per message.
+	Identity *VerifiedIdentity
 }
 
 type assocCtxKey struct{}
 
 // ContextWithAssociationInfo returns a new context with the given AssociationInfo attached.
 func ContextWithAssociationInfo(ctx context.Context, info *AssociationInfo) context.Context {
+	if info != nil {
+		// The service models read the titles without knowing associations.
+		called, ok := cleanAETitle(info.CalledAE)
+		if !ok {
+			called = ""
+		}
+		ctx = servicecore.WithAssociation(ctx, info.CallingAE, called)
+	}
 	return context.WithValue(ctx, assocCtxKey{}, info)
 }
 

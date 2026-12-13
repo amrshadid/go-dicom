@@ -160,3 +160,113 @@ func FuzzDecodeCommandDataset(f *testing.F) {
 		_, _ = GetAffectedSOPInstanceUID(ds)
 	})
 }
+
+// FuzzDecodeUserIdentityNegotiation exercises the User Identity sub-item
+// decoder (PS3.7 D.3.3.7.1), which carries a peer's credentials: whatever it
+// accepts encodes again to an item that decodes to the same fields.
+func FuzzDecodeUserIdentityNegotiation(f *testing.F) {
+	for _, id := range []*UserIdentityNegotiation{
+		PasswordIdentity("alice", "secret"), UsernameIdentity("bob"), JWTIdentity("a.b.c"),
+	} {
+		f.Add(id.Encode()[4:])
+	}
+	f.Add([]byte{2, 1, 0, 0})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		id, err := DecodeUserIdentityNegotiation(data)
+		if err != nil {
+			return
+		}
+		again, err := DecodeUserIdentityNegotiation(id.Encode()[4:])
+		if err != nil || again.Type != id.Type || !bytes.Equal(again.PrimaryField, id.PrimaryField) ||
+			!bytes.Equal(again.SecondaryField, id.SecondaryField) {
+			t.Fatalf("%+v encoded and decoded is %+v, %v", id, again, err)
+		}
+	})
+}
+
+// FuzzRedactUserIdentity: redacting any bytes never panics, keeps their
+// length, leaves what was given unchanged, and leaves an A-ASSOCIATE-RQ or
+// -AC that decoded still decoding, with no byte of its User Identity fields
+// or server response left.
+func FuzzRedactUserIdentity(f *testing.F) {
+	identity := PasswordIdentity("alice", "secret")
+	identity.PositiveResponseRequested = true
+	rq := &AssociateRQ{ProtocolVersion: ProtocolVersion, CalledAE: "A", CallingAE: "B",
+		ApplicationContextUID: DefaultApplicationContextUID,
+		UserInformation:       UserInformationItem{MaxPDULength: 16384, ImplementationClassUID: "1.2.3", UserIdentity: identity}}
+	if raw, err := rq.Encode(); err == nil {
+		f.Add(raw)
+	}
+	ac := &AssociateAC{ProtocolVersion: ProtocolVersion, CalledAE: "A", CallingAE: "B",
+		ApplicationContextUID: DefaultApplicationContextUID,
+		UserInformation: UserInformationItem{MaxPDULength: 16384, ImplementationClassUID: "1.2.3",
+			UserIdentityResponse: &UserIdentityResponse{ServerResponse: []byte("ticket")}}}
+	if raw, err := ac.Encode(); err == nil {
+		f.Add(raw)
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		given := bytes.Clone(raw)
+		redacted := redactUserIdentity(raw)
+		if !bytes.Equal(raw, given) {
+			t.Fatal("redacting changed its input")
+		}
+		if len(redacted) != len(raw) {
+			t.Fatalf("redacting changed the length from %d to %d", len(raw), len(redacted))
+		}
+		pdu, err := DecodePDU(bytes.NewReader(raw))
+		if err != nil {
+			return
+		}
+		after, err := DecodePDU(bytes.NewReader(redacted))
+		if err != nil {
+			t.Fatalf("the PDU decoded before redacting and not after: %v", err)
+		}
+		var ui, uiAfter UserInformationItem
+		switch p := pdu.(type) {
+		case *AssociateRQ:
+			ui, uiAfter = p.UserInformation, after.(*AssociateRQ).UserInformation
+		case *AssociateAC:
+			ui, uiAfter = p.UserInformation, after.(*AssociateAC).UserInformation
+		default:
+			return
+		}
+		zero := func(b []byte) bool { return len(bytes.Trim(b, "\x00")) == 0 }
+		if id := uiAfter.UserIdentity; id != nil && (!zero(id.PrimaryField) || !zero(id.SecondaryField)) {
+			t.Fatalf("a User Identity field survived: %+v (was %+v)", id, ui.UserIdentity)
+		}
+		if r := uiAfter.UserIdentityResponse; r != nil && !zero(r.ServerResponse) {
+			t.Fatalf("a server response survived: %q", r.ServerResponse)
+		}
+	})
+}
+
+// FuzzParseInstanceAvailability exercises the reader of an Instance
+// Availability Notification, a data set a peer sends: whatever it accepts
+// is a notification BuildInstanceAvailability accepts, and builds back to
+// one that parses the same.
+func FuzzParseInstanceAvailability(f *testing.F) {
+	if ds, err := BuildInstanceAvailability(sampleAvailability()); err == nil {
+		if encoded, err := EncodeDataset(ds, ExplicitVRLittleEndianUID); err == nil {
+			f.Add(encoded)
+		}
+	}
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		ds, err := DecodeDataset(data, ExplicitVRLittleEndianUID)
+		if err != nil {
+			return
+		}
+		n, err := ParseInstanceAvailability(ds)
+		if err != nil {
+			return
+		}
+		built, err := BuildInstanceAvailability(n)
+		if err != nil {
+			t.Fatalf("parsed %+v, which does not build: %v", n, err)
+		}
+		again, err := ParseInstanceAvailability(built)
+		if err != nil || len(again.Series) != len(n.Series) || again.StudyInstanceUID != n.StudyInstanceUID {
+			t.Fatalf("%+v built and parsed is %+v, %v", n, again, err)
+		}
+	})
+}

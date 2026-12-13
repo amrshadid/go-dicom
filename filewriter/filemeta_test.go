@@ -296,13 +296,14 @@ func trimPad(b []byte) string {
 	return s
 }
 
-// TestShortVRValueLongerThanItsLengthFieldIsRefused: UI, AE, SH and the other
+// TestShortVRValueLongerThanItsLengthField: UI, AE, SH and the other
 // short VRs state their length in 16 bits. A 70,000-byte Media Storage SOP
 // Instance UID was written with length 4466, the low 16 bits, while the group
 // length (0002,0000) counted all 70,000: the header said the data set began
-// 65,536 bytes after where a reader walking the elements found it. Both the
-// header and a single element now refuse the value, and nothing is written.
-func TestShortVRValueLongerThanItsLengthFieldIsRefused(t *testing.T) {
+// 65,536 bytes after where a reader walking the elements found it. The
+// header refuses the value, and nothing is written; an element of the data
+// set is written as UN (PS3.5 6.2.2).
+func TestShortVRValueLongerThanItsLengthField(t *testing.T) {
 	long := "1." + strings.Repeat("2", 70_000)
 	header, err := EncodeFileHeader(&FileMetaInfo{
 		MediaStorageSOPClassUID:    "1.2.840.10008.5.1.4.1.1.2",
@@ -348,15 +349,18 @@ func TestShortVRValueLongerThanItsLengthFieldIsRefused(t *testing.T) {
 		}
 	}
 
-	// One element, outside the header.
-	buf := &seekableBuffer{}
-	w := NewDCMFileWriter(filebase.NewFileWriter(buf))
-	value := bytes.Repeat([]byte{'A'}, 0x10000)
-	err = w.WriteDataElement(&DataElement{Tag: tag.New(0x0008, 0x0050), VR: "SH", Value: value, Length: uint32(len(value))}, false)
-	if err == nil {
-		t.Fatal("a 65,536-byte SH value was written with a 16-bit length")
-	}
-	if buf.buf.Len() != 0 {
-		t.Errorf("%d bytes were written before the value was refused", buf.buf.Len())
+	// One element outside the header is written as UN, with a 32-bit length
+	// (PS3.5 6.2.2), from 65,535 bytes: "exceeds 65534".
+	for _, n := range []int{0xFFFF, 0x10000} {
+		buf := &seekableBuffer{}
+		w := NewDCMFileWriter(filebase.NewFileWriter(buf))
+		value := bytes.Repeat([]byte{'A'}, n)
+		if err := w.WriteDataElement(&DataElement{Tag: tag.New(0x0008, 0x0050), VR: "SH", Value: value, Length: uint32(n)}, false); err != nil {
+			t.Fatalf("a %d-byte SH value: %v", n, err)
+		}
+		got, even := buf.buf.Bytes(), n+n%2
+		if len(got) != 12+even || string(got[4:6]) != "UN" || binary.LittleEndian.Uint32(got[8:12]) != uint32(even) {
+			t.Errorf("a %d-byte SH value: %d bytes, VR %q, length % x; want UN with a 32-bit length", n, len(got), got[4:6], got[6:12])
+		}
 	}
 }

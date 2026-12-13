@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "a": "<dir>/a.dcm",
+  "b": "<dir>/b.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": true,
+  "differences": [
+    {
+      "path": "(0008,1115)[0]/(0008,1140)[0]/(0008,1150)",
+      "tag": "(0008,1150)",
+      "keyword": "ReferencedSOPClassUID",
+      "name": "Referenced SOP Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.1.1",
+        "length": 6
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.1.2",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,1115)[0]/(0008,1140)[1]",
+      "tag": "(0008,1140)",
+      "keyword": "ReferencedImageSequence",
+      "name": "Referenced Image Sequence",
+      "kind": "onlyInB",
+      "item": 1,
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 2
+      }
+    }
+  ]
+}
+exit 1

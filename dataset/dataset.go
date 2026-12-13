@@ -3,11 +3,13 @@ package dataset
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 
 	"github.com/amrshadid/go-dicom/config"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/original"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -29,6 +31,12 @@ type Dataset struct {
 	// Empty means unknown, which is the case for a Dataset assembled by hand.
 	// Pixel access falls back to inspecting the data when it is empty.
 	transferSyntaxUID string
+
+	// source is how the data set was encoded in the file it was read from,
+	// and sourceTags the tags it held then, in ascending order; nil for a
+	// data set that was not read. See SourceEncoding and IsModified.
+	source     *SourceEncoding
+	sourceTags []uint32
 }
 
 // NewDataset creates a new empty DICOM dataset.
@@ -79,21 +87,21 @@ func (ds *Dataset) AddWithContext(ctx context.Context, elem *dataelem.DataElemen
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 
-	// Extract tag from element
-	var tagVal uint32
-	var t tag.Tag
-	tagIface := elem.GetTag()
-	if tagAsTag, ok := tagIface.(tag.Tag); ok {
-		tagVal = uint32(tagAsTag)
-		t = tagAsTag
-	} else {
-		return fmt.Errorf("invalid tag type")
+	// Every form DataElement.Tag reads is a tag: tag.Tag, uint32, an integer
+	// that fits, a "(gggg,eeee)" string. Asserting tag.Tag alone refused an
+	// element built as NewDataElement(0x00100010, ...), which the element
+	// itself reads as Patient Name.
+	t, ok := elem.Tag()
+	if !ok {
+		return fmt.Errorf("invalid tag type %T: %v", elem.GetTag(), elem.GetTag())
 	}
+	tagVal := uint32(t)
 
 	// Perform semantic validation against DICOM dictionary.
-	// Non-fatal; logs a warning through the configurable logger and continues.
-	if err := validateElementSemantics(t, elem); err != nil {
-		config.LoggerFromContext(ctx).Warn("dataset: semantic validation",
+	// Non-fatal; logs through the configurable logger and continues, at the
+	// level validateElementSemantics gives.
+	if level, err := validateElementSemantics(t, elem); err != nil {
+		config.LoggerFromContext(ctx).Log(ctx, level, "dataset: semantic validation",
 			"tag", t.String(), "err", err)
 	}
 
@@ -221,16 +229,42 @@ func (ds *Dataset) Clone() *Dataset {
 	// pixel data could no longer be decoded from its own metadata, so pixel
 	// access fell back to guessing the codec from structure.
 	cloned.transferSyntaxUID = ds.transferSyntaxUID
+	// How it was read, too: a copy is as unchanged as what it copies, and a
+	// writer keeping the file as it was keeps the copy's unchanged elements
+	// as it would the original's.
+	if ds.source != nil {
+		source := *ds.source
+		source.CharacterSet = append([]string(nil), source.CharacterSet...)
+		cloned.source = &source
+		cloned.sourceTags = ds.sourceTags
+	}
 
 	for _, tagVal := range ds.order {
 		origElem := ds.elements[tagVal]
 
 		clonedElem := dataelem.NewDataElement(
 			origElem.GetTag(), origElem.GetVR(), cloneValue(origElem.GetValue()))
+		clonedElem.BulkDataURI = origElem.BulkDataURI
+		original.Carry(origElem, clonedElem)
 		cloned.elements[tagVal] = clonedElem
 		cloned.order = append(cloned.order, tagVal)
 	}
 
+	return cloned
+}
+
+// CloneElement copies an element, its sequence items and all, as Clone copies
+// each element of a data set: the copy shares no mutable state with elem, and
+// is as unchanged since it was read as elem is. It is for a writer that
+// carries attributes from one data set to another (derive, the command line's
+// templates). A nil elem gives nil.
+func CloneElement(elem *dataelem.DataElement) *dataelem.DataElement {
+	if elem == nil {
+		return nil
+	}
+	cloned := dataelem.NewDataElement(elem.GetTag(), elem.GetVR(), cloneValue(elem.GetValue()))
+	cloned.BulkDataURI = elem.BulkDataURI
+	original.Carry(elem, cloned)
 	return cloned
 }
 
@@ -435,40 +469,48 @@ func copyBytes(b []byte) []byte {
 }
 
 // validateElementSemantics performs semantic validation of a data element using the DICOM dictionary.
-// This is informational and non-fatal; errors are logged but do not prevent adding the element.
-func validateElementSemantics(t tag.Tag, elem *dataelem.DataElement) error {
+// This is informational and non-fatal; errors are logged, at the level
+// returned with them, but do not prevent adding the element.
+//
+// A retired attribute and one this dictionary does not know are Debug: both
+// are legal in a stored object (PS3.5 7.1, PS3.6 retires attributes from new
+// use, not from old files), and one newer than the dictionary is simply
+// newer. At Warn they were three lines a file across a corpus round trip for
+// data nothing was wrong with; validate reports them where they are asked
+// for. A VR that contradicts the dictionary stays a warning.
+func validateElementSemantics(t tag.Tag, elem *dataelem.DataElement) (slog.Level, error) {
 	dict := tag.GlobalDictionary()
 	info := dict.Get(t)
 
 	// Check if tag exists in dictionary (private tags are allowed without entry)
 	if info == nil {
 		if t.IsPrivate() {
-			return nil
+			return 0, nil
 		}
 		// A group length, (gggg,0000), is a standard construct that the dictionary
 		// does not enumerate. Reporting one as an unknown tag warned once per group
 		// for any file that carries them, which older files do as a matter of course.
 		if t.IsGroupLength() {
-			return nil
+			return 0, nil
 		}
-		return fmt.Errorf("unknown standard tag: %s", t.String())
+		return slog.LevelDebug, fmt.Errorf("unknown standard tag: %s", t.String())
 	}
 
 	// Check for retired tags
 	if info.Retired {
-		return fmt.Errorf("tag %s (%s) is retired", t.String(), info.Name)
+		return slog.LevelDebug, fmt.Errorf("tag %s (%s) is retired", t.String(), info.Name)
 	}
 
 	// Validate VR if present in element and dictionary
 	elemVR := elem.GetVR()
 	if elemVR != "" && info.VR != "" {
 		if !dataelem.VRMatchesDictionary(string(elemVR), info.VR) {
-			return fmt.Errorf("VR mismatch for %s: expected %s, got %s",
+			return slog.LevelWarn, fmt.Errorf("VR mismatch for %s: expected %s, got %s",
 				t.String(), info.VR, elemVR)
 		}
 	}
 
-	return nil
+	return 0, nil
 }
 
 // SortedDataset returns a new dataset with elements sorted by tag value.
@@ -517,6 +559,13 @@ func (ds *Dataset) GetValue(t tag.Tag) []byte {
 // settles it ("US or SS" by Pixel Representation, Pixel Data by Bits
 // Allocated). A tag the dictionary does not know is created as OB.
 func (ds *Dataset) SetValue(t tag.Tag, value []byte) error {
+	return ds.setValueOwned(t, copyBytes(value))
+}
+
+// setValueOwned is SetValue for a value the data set may keep as it is: one
+// made for it and shared with nothing else, such as a coder's encapsulated
+// Pixel Data, which a copy would hold twice for a moment.
+func (ds *Dataset) setValueOwned(t tag.Tag, value []byte) error {
 	tagVal := uint32(t)
 	if ds.setExisting(tagVal, value) {
 		return nil
@@ -533,11 +582,11 @@ func (ds *Dataset) SetValue(t tag.Tag, value []byte) error {
 	defer ds.mu.Unlock()
 	if elem, exists := ds.elements[tagVal]; exists {
 		// Added by someone else since the check above: keep its VR.
-		elem.SetValue(copyBytes(value))
+		elem.SetValue(value)
 		return nil
 	}
 	ds.order = append(ds.order, tagVal)
-	ds.elements[tagVal] = dataelem.NewDataElement(t, vr, copyBytes(value))
+	ds.elements[tagVal] = dataelem.NewDataElement(t, vr, value)
 	return nil
 }
 
@@ -548,7 +597,7 @@ func (ds *Dataset) setExisting(tagVal uint32, value []byte) bool {
 	defer ds.mu.Unlock()
 	elem, exists := ds.elements[tagVal]
 	if exists {
-		elem.SetValue(copyBytes(value))
+		elem.SetValue(value)
 	}
 	return exists
 }

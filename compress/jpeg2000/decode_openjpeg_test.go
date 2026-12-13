@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The decoder's outside check on the parts of Part 1 the corpus does not use.
@@ -212,9 +214,7 @@ func encodeWithOpenJPEG(t *testing.T, dir string, img *Image, args []string) []b
 func requireOpenJPEG(t *testing.T) {
 	t.Helper()
 	for _, tool := range []string{"opj_compress", "opj_decompress"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not on PATH", tool)
-		}
+		outsidetools.OpenJPEG(t, tool)
 	}
 	help, _ := exec.Command("opj_decompress", "-h").CombinedOutput()
 	if version := regexp.MustCompile(`openjp2 library v[0-9]+(\.[0-9]+)*`).Find(help); version != nil {
@@ -672,7 +672,7 @@ func samplesDigest(planes [][]int32) string {
 // that the recorded digest is still what opj_decompress returns, so a stale
 // table cannot pass by agreeing with a wrong decoder.
 func TestDecodeOpenJPEGFixtures(t *testing.T) {
-	_, haveOpenJPEG := exec.LookPath("opj_decompress")
+	_, haveOpenJPEG := outsidetools.FindOpenJPEG("opj_decompress")
 	for _, fixture := range openJPEGFixtures {
 		t.Run(fixture.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", fixture.file))
@@ -690,7 +690,7 @@ func TestDecodeOpenJPEGFixtures(t *testing.T) {
 			if got := samplesDigest(img.Components); got != fixture.digest {
 				t.Errorf("the samples hash to %s, OpenJPEG's to %s", got, fixture.digest)
 			}
-			if haveOpenJPEG == nil {
+			if haveOpenJPEG {
 				planes := decodeWithOpenJPEG(t, t.TempDir(), data, len(img.Components))
 				if got := samplesDigest(planes); got != fixture.digest {
 					t.Errorf("opj_decompress now hashes to %s, the table says %s", got, fixture.digest)

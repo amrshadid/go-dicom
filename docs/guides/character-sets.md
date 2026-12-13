@@ -34,12 +34,13 @@ flowchart LR
 
 ## Supported character sets
 
-`charset.GetSupportedEncodings()` lists the 32 terms this build knows:
+`charset.GetSupportedEncodings()` lists the 34 terms this build knows:
 
 | Terms | Encoding | For |
 |---|---|---|
 | none, `ISO_IR 6`, `ISO 2022 IR 6` | ASCII | The default repertoire |
 | `ISO_IR 100`, `101`, `109`, `110`, `148` | ISO-8859-1, -2, -3, -4, -9 | Latin alphabets: Western, Central, South and North European, Turkish |
+| `ISO_IR 203`, `ISO 2022 IR 203` | ISO-8859-15 | Latin alphabet No. 9 (Latin-9, with the euro sign) |
 | `ISO_IR 126`, `127`, `138`, `144`, `166` | ISO-8859-7, -6, -8, -5, -11 | Greek, Arabic, Hebrew, Cyrillic, Thai |
 | `ISO 2022 IR 100` … `ISO 2022 IR 166` | as above | The same sets, with code extensions |
 | `ISO_IR 13`, `ISO 2022 IR 13` | JIS X 0201 | Japanese Romaji and half-width Katakana |
@@ -195,16 +196,19 @@ if !ds.ContainsByKeyword("SpecificCharacterSet") {
 }
 ```
 
-> [!IMPORTANT]
-> A data set read from a file that had only ASCII text, and declared nothing,
-> still declares nothing. Setting a non-ASCII value does not add a
-> declaration, and the file written then holds UTF-8 that a reader takes as
-> ASCII. Add `SpecificCharacterSet` `ISO_IR 192` as above whenever you write
-> text outside ASCII.
+The writer encodes text held as Go text in the character set its scope
+declares, and `charset.CanEncode(text, terms)` says whether text fits a
+declaration. Text the declared set cannot hold, which includes any text outside
+ASCII when nothing is declared, is handled as
+`filewriter.WriteOptions.UnencodableText` says: `UpgradeToUTF8`, the default,
+re-declares the scope `ISO_IR 192` and writes all its text in UTF-8, with a
+warning; `Replace` keeps the declaration and writes `?` for each such
+character; `Fail` refuses the data set. The command line takes the same choice
+as `-unencodable upgrade|replace|fail` on `create` and `modify`.
 
-The writer does not convert text to another character set on its way out.
-To store a value in Latin-1, Cyrillic or another set, encode it yourself and
-declare that set; the next section shows how.
+To store a value in Latin-1, Cyrillic or another set, declare that set and
+set the value as a Go string, or encode it yourself; the next section shows
+how.
 
 ## Encode in another character set
 
@@ -235,14 +239,11 @@ true encoding: rune not supported by encoding.
 
 > [!CAUTION]
 > Without `config.StrictWriting`, a character the set cannot hold is not an
-> error: `EncodeString`, `EncodeToBytes`, `EncodeElement`,
-> `BatchEncodeStrings` and the writer in `filewriter.NewDICOMFileWriterWithCharset`
-> log a warning and return the value's UTF-8 bytes with a nil error.
-> Declared as `ISO_IR 100`, those bytes are wrong for every reader. The same
-> happens when the encodings are DICOM terms such as `ISO_IR 100` rather than
-> what `ConvertEncodings` returns. Pass a strict context, or
-> `config.Get().SetWritingValidationMode(config.RAISE)`, and use
-> `ConvertEncodings` first.
+> error: `EncodeString`, `EncodeToBytes`, `EncodeElement` and
+> `BatchEncodeStrings` write `?` for it under WARN (with a warning that does
+> not include the text) and IGNORE, as pydicom does, and return an error
+> under RAISE. Pass a strict context, or
+> `config.Get().SetWritingValidationMode(config.RAISE)`, to have it refused.
 
 `charset.NewCharacterSet(terms)` holds a declaration with its encodings
 (`Encodings`, `PrimaryEncoding()`, `SupportsCodeExtensions()`), for
@@ -356,31 +357,39 @@ $ go-dicom show chrRuss.dcm::PatientName
 0010,0010    PN  10      Люкceмбypг
 ```
 
-`go-dicom modify` writes what it changes as UTF-8, and checks the declaration
-before it writes anything:
+`go-dicom modify` writes in preserve mode: the file keeps the set it
+declared, and only a value that set cannot hold makes it `ISO_IR 192`:
 
 ```console
-$ go-dicom modify -set PatientName='Müller^Jörg' mr.dcm mr2.dcm
-Error: modify: -set PatientName=Müller^Jörg: (0010,0010) PN: "Müller^Jörg" is not ASCII and the file declares no Specific Character Set; insert SpecificCharacterSet='ISO_IR 192' before it in the same command
-$ go-dicom modify -insert SpecificCharacterSet='ISO_IR 192' -set PatientName='Müller^Jörg' mr.dcm mr2.dcm
-Wrote mr2.dcm: 2 change(s), transfer syntax 1.2.840.10008.1.2.1
+$ go-dicom modify -set PatientName='Ivanov^Ivan' chrRuss.dcm russ3.dcm
+Wrote russ3.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
+$ go-dicom show russ3.dcm::SpecificCharacterSet
+0008,0005    CS  10      ISO_IR 144
 $ go-dicom modify -set PatientName='Müller^Jörg' chrRuss.dcm russ2.dcm
 Wrote russ2.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
 $ go-dicom show russ2.dcm::SpecificCharacterSet
 0008,0005    CS  10      ISO_IR 192
+$ go-dicom modify -set PatientName='Müller^Jörg' mr.dcm mr2.dcm
+modify: (0010,0010): the text is not ASCII and the file declares no Specific Character Set; the file is re-declared ISO_IR 192 and its text written in UTF-8 (-unencodable upgrade)
+Wrote mr2.dcm: 1 change(s), transfer syntax 1.2.840.10008.1.2.1
 $ go-dicom modify -set SpecificCharacterSet='ISO_IR 100' chrRuss.dcm out.dcm
-Error: modify: invalid value "SpecificCharacterSet=ISO_IR 100" for flag -set: text is read into UTF-8 and written as ISO_IR 192; SpecificCharacterSet may only be set to that
+Error: modify: invalid value "SpecificCharacterSet=ISO_IR 100" for flag -set: SpecificCharacterSet may only be set to ISO_IR 192, which writes all the text in UTF-8; another set might not hold the file's text
 ```
 
-`anonymize` writes the same way: a file that declared another set comes out
-declaring `ISO_IR 192`, with the same characters.
+`chrRuss.dcm` declares `ISO_IR 144` (Cyrillic), which holds "Ivanov" but not
+"ü". `mr.dcm` (pydicom's `MR_small.dcm`) declares nothing. `anonymize` writes
+the same way: a file keeps its declaration unless a value it writes needs
+another set. In Go this is `filewriter.WriteOptions{Preserve: true}`; a data
+set written without it is written in UTF-8, as below.
 
 ## Limits and gotchas
 
-- **Files change character set when rewritten.** A Latin-1 or ISO 2022 file
-  read and written back is UTF-8. The characters are the same; the bytes and
-  the declaration are not, and `go-dicom diff` shows the Specific Character
-  Set change.
+- **Files change character set when rewritten without Preserve.** A Latin-1
+  or ISO 2022 file read and written back with the default `WriteOptions` is
+  UTF-8. The characters are the same; the bytes and the declaration are not,
+  and `go-dicom diff` shows the Specific Character Set change. Written with
+  `WriteOptions{Preserve: true}`, as `modify` and `anonymize` write, it keeps
+  its set and its bytes.
 - **A guess is a guess.** Undeclared non-ASCII text is read as Latin-1; a
   Greek or Cyrillic file that does not declare its set reads as the wrong
   letters. Check `Warnings`.

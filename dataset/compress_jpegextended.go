@@ -1,17 +1,19 @@
 package dataset
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
 
 	"github.com/amrshadid/go-dicom/compress"
 	"github.com/amrshadid/go-dicom/dataelem"
+	"github.com/amrshadid/go-dicom/internal/pixelcodec"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
 // jpegExtendedSyntax is JPEG Extended (Process 2 and 4).
-const jpegExtendedSyntax = "1.2.840.10008.1.2.4.51"
+const jpegExtendedSyntax = compress.JPEGExtended
 
 // CompressJPEGExtendedInPlace replaces the Pixel Data with JPEG Extended
 // (ITU-T T.81 Processes 2 and 4) frames and makes the data set describe them:
@@ -51,11 +53,11 @@ const jpegExtendedSyntax = "1.2.840.10008.1.2.4.51"
 // Compression (0028,2110) "01" or a lossy transfer syntax says, is not coded
 // again: the error is ErrLossyNotAllowed to errors.Is, as Transcode's is.
 func (ds *Dataset) CompressJPEGExtendedInPlace(quality int) error {
-	return ds.compressJPEGExtended(quality, false)
+	return ds.compressJPEGExtended(context.Background(), quality, false)
 }
 
 // compressJPEGExtended is CompressJPEGExtendedInPlace; allowFurtherLoss is EncoderParams'.
-func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) error {
+func (ds *Dataset) compressJPEGExtended(ctx context.Context, quality int, allowFurtherLoss bool) error {
 	if quality < 1 || quality > 100 {
 		return fmt.Errorf("compress: quality %d; it runs from 1 to 100", quality)
 	}
@@ -73,16 +75,9 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 
 	// The decoded image, described as decoded, on a copy when decoding is
 	// needed so that a refusal below leaves the caller's data set alone.
-	source := ds
-	if stored, err := extractBytesValue(elem); err == nil {
-		if info, err := ds.GetPixelDataInfo(); err == nil {
-			if _, encapsulated := ds.pixelCompression(stored, info); encapsulated {
-				source = ds.Clone()
-				if err := source.DecompressInPlace(); err != nil {
-					return fmt.Errorf("compress: %w", err)
-				}
-			}
-		}
+	source, err := ds.decodedForCompressionContext(ctx, elem)
+	if err != nil {
+		return err
 	}
 	info, err := source.GetPixelDataInfo()
 	if err != nil {
@@ -138,18 +133,33 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 	}
 
 	frames := make([][]byte, info.NumberOfFrames)
+	enc := compress.NewFrameEncapsulator(len(frames), 1, 0)
 	compressed := 0
 	for f := range frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		frame := samples[f*frameLen : (f+1)*frameLen]
 		if rgb {
-			frame = rgbToYBR(frame)
+			frame = pixelcodec.RGBToYBRFull(frame)
 		}
-		frames[f], err = compress.EncodeJPEGExtended(frame, info.Columns, info.Rows, info.SamplesPerPixel,
+		frames[f], err = compress.EncodeJPEGExtendedContext(ctx, frame, info.Columns, info.Rows, info.SamplesPerPixel,
 			precision, quality)
 		if err != nil {
 			return fmt.Errorf("compress: frame %d: %w", f, err)
 		}
 		compressed += len(frames[f])
+		// Each coded frame goes into the value as it is coded, and only
+		// there: the coder's own copy is let go.
+		if err := enc.Add(frames[f]); err != nil {
+			return fmt.Errorf("compress: %w", err)
+		}
+		frames[f] = nil
+	}
+
+	encapsulated, err := encapsulatedValue(enc)
+	if err != nil {
+		return fmt.Errorf("compress: %w", err)
 	}
 
 	// Everything that can fail has; from here the data set changes.
@@ -162,7 +172,7 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 		}
 	}
 	elem.SetVR(dataelem.OB) // encapsulated pixel data is OB (PS3.5 A.4)
-	if err := ds.SetValue(pixelData, encapsulateFrames(frames)); err != nil {
+	if err := ds.setValueOwned(pixelData, encapsulated); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	ds.SetTransferSyntaxUID(jpegExtendedSyntax)
@@ -187,6 +197,6 @@ func (ds *Dataset) compressJPEGExtended(quality int, allowFurtherLoss bool) erro
 	replaceElement(ds, tag.New(0x0028, 0x2110), dataelem.CS, []byte("01"))
 	ratio := float64(frameLen*info.NumberOfFrames) / math.Max(float64(compressed), 1)
 	appendValue(ds, tag.New(0x0028, 0x2112), dataelem.DS, fmt.Sprintf("%.2f", ratio))
-	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, "ISO_10918_1")
+	appendValue(ds, tag.New(0x0028, 0x2114), dataelem.CS, lossyMethod(jpegExtendedSyntax))
 	return nil
 }

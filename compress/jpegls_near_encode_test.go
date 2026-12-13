@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // Near-lossless JPEG-LS promises one thing: every decoded sample is within NEAR
@@ -171,13 +172,7 @@ func TestJPEGLSNearLosslessRefusesAnErrorOutOfRange(t *testing.T) {
 // JPEG-LS reconstruction is integer arithmetic, so two correct decoders agree
 // exactly. Skipped, saying so, where pylibjpeg-libjpeg is not installed.
 func TestJPEGLSNearLosslessIsReadByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import libjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg-libjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "libjpeg", "numpy")
 	dir := t.TempDir()
 	var args []string
 	for i, tc := range []struct{ w, h, comps, bits, near int }{

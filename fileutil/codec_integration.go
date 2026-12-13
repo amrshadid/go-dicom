@@ -387,23 +387,11 @@ func (ci *CodecIntegration) GetTransferSyntaxSupport(uidStr string) TransferSynt
 		name = uidInfo.Name
 		description = uidInfo.Description
 
-		// Map transfer syntaxes to compression types
-		if uid.IsCompressed(u) {
-			// Determine specific compression type for known compressed syntaxes
-			switch uidStr {
-			case "1.2.840.10008.1.2.5": // RLE Lossless
-				compressionType = compress.RLE
-			case "1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51", // JPEG Baseline, Extended
-				"1.2.840.10008.1.2.4.57", "1.2.840.10008.1.2.4.70": // JPEG Lossless
-				compressionType = compress.JPEG
-			case "1.2.840.10008.1.2.1.99": // Deflated Explicit VR
-				compressionType = compress.DEFLATE
-			default:
-				// Other compressed syntaxes (may need additional handlers)
-				compressionType = compress.UNCOMPRESSED // Default to uncompressed if not recognized
-			}
-		} else {
-			compressionType = compress.UNCOMPRESSED
+		// The compression type is compress's, the one mapping of a transfer
+		// syntax to its codec. A syntax it does not know, JPIP or video, has
+		// no pixel codec here and is reported as UNCOMPRESSED, as before.
+		if ct, err := compress.TransferSyntaxToCompressionType(uidStr); err == nil {
+			compressionType = ct
 		}
 	} else if !u.IsValid() {
 		// Invalid UID

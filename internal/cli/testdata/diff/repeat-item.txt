@@ -1,0 +1,6 @@
+--- <repeats>/item-a.dcm
++++ <repeats>/item-b.dcm
+(0008,1115)[0]/(0020,000E) Series Instance UID
+- UI 1.2.6
++ UI 1.2.7
+exit 1

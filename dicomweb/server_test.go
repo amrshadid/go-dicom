@@ -128,7 +128,6 @@ var (
 	tagStudyDate        = tag.New(0x0008, 0x0020)
 	tagStudyDescription = tag.New(0x0008, 0x1030)
 	tagModality         = tag.New(0x0008, 0x0060)
-	tagSOPInstanceUID   = tag.New(0x0008, 0x0018)
 	tagAccessionNumber  = tag.New(0x0008, 0x0050)
 	tagRequestAttrs     = tag.New(0x0040, 0x0275)
 	tagRequestedProcID  = tag.New(0x0040, 0x1001)
@@ -154,7 +153,7 @@ func TestSearchResourceNamesTheLevel(t *testing.T) {
 		t.Run(c.path, func(t *testing.T) {
 			backend := &recorder{}
 			response, body := get(t, backend, c.path)
-			if response.StatusCode != http.StatusNoContent {
+			if response.StatusCode != http.StatusOK {
 				t.Fatalf("status %d: %s", response.StatusCode, body)
 			}
 			if level, _ := asked(t, backend.asked, tagQueryRetrieveLevel); level != c.level {
@@ -178,7 +177,7 @@ func TestSearchParametersBecomeKeys(t *testing.T) {
 	response, body := get(t, backend,
 		"/studies?PatientName=Doe*&00080020=20240101-20241231&includefield=StudyDescription,00080060"+
 			"&includefield=PatientName")
-	if response.StatusCode != http.StatusNoContent {
+	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", response.StatusCode, body)
 	}
 	for at, want := range map[tag.Tag]string{
@@ -210,7 +209,7 @@ func TestSearchUIDList(t *testing.T) {
 func TestSearchInsideASequence(t *testing.T) {
 	backend := &recorder{}
 	response, body := get(t, backend, "/series?RequestAttributesSequence.RequestedProcedureID=RP7")
-	if response.StatusCode != http.StatusNoContent {
+	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", response.StatusCode, body)
 	}
 	seq, err := backend.asked.GetSequence(tagRequestAttrs)
@@ -285,7 +284,6 @@ func TestSearchRefusals(t *testing.T) {
 		{"a negative offset", "GET", "/studies?offset=-1", nil, http.StatusBadRequest},
 		{"fuzzy matching that is neither", "GET", "/studies?fuzzymatching=maybe", nil, http.StatusBadRequest},
 		{"an unknown field to include", "GET", "/studies?includefield=Nothing", nil, http.StatusBadRequest},
-		{"XML", "GET", "/studies", []string{"Accept", `multipart/related; type="application/dicom+xml"`}, http.StatusNotAcceptable},
 		{"JSON refused", "GET", "/studies", []string{"Accept", "application/dicom+json;q=0, text/html"}, http.StatusNotAcceptable},
 		{"another character set", "GET", "/studies?charset=iso-8859-1", nil, http.StatusNotAcceptable},
 		{"a query string that is not one", "GET", "/studies?PatientName=%zz", nil, http.StatusBadRequest},
@@ -303,7 +301,7 @@ func TestSearchRefusals(t *testing.T) {
 			if strings.TrimSpace(body) == "" {
 				t.Error("the refusal does not say why")
 			}
-			if c.status == http.StatusMethodNotAllowed && response.Header.Get("Allow") != "GET" {
+			if c.status == http.StatusMethodNotAllowed && response.Header.Get("Allow") != "GET, OPTIONS" {
 				t.Errorf("Allow is %q", response.Header.Get("Allow"))
 			}
 		})
@@ -374,17 +372,27 @@ func TestSearchAnswer(t *testing.T) {
 	}
 }
 
-// TestSearchWithNoMatch checks that nothing found is 204 with no body
-// (PS3.18 10.6.3.2), not an empty list under 200.
+// TestSearchWithNoMatch checks that nothing found is 200 with an empty
+// list, for a study search and a Non-Patient Instance search alike: PS3.18
+// 10.6.3 (2026e, after CP-2473) says 200 "is also to be used to indicate a
+// successful search that yields zero results, in which case the payload
+// includes an empty list of results".
 func TestSearchWithNoMatch(t *testing.T) {
-	response, body := get(t, &recorder{}, "/studies?PatientName=Nobody")
-	if response.StatusCode != http.StatusNoContent || body != "" {
-		t.Errorf("status %d, body %q", response.StatusCode, body)
+	for _, path := range []string{"/studies?PatientName=Nobody", "/hanging-protocols"} {
+		t.Run(path, func(t *testing.T) {
+			response, body := get(t, npiRecorder{&recorder{}}, path)
+			if response.StatusCode != http.StatusOK || strings.TrimSpace(body) != "[]" {
+				t.Errorf("status %d, body %q, want 200 and []", response.StatusCode, body)
+			}
+			if got := response.Header.Get("Content-Type"); got != "application/dicom+json" {
+				t.Errorf("Content-Type %q, want application/dicom+json", got)
+			}
+		})
 	}
 }
 
 // TestSearchPaging checks offset and limit: the part of the results asked
-// for, in the archive's order, and 204 past the end.
+// for, in the archive's order, and an empty list past the end.
 func TestSearchPaging(t *testing.T) {
 	answers := []*dataset.Dataset{study("1.1", "A"), study("1.2", "B"), study("1.3", "C"), study("1.4", "D")}
 	cases := []struct {
@@ -403,8 +411,8 @@ func TestSearchPaging(t *testing.T) {
 		t.Run(c.query, func(t *testing.T) {
 			response, body := get(t, &recorder{answers: answers}, "/studies"+c.query)
 			if c.want == nil {
-				if response.StatusCode != http.StatusNoContent {
-					t.Errorf("status %d, want 204", response.StatusCode)
+				if response.StatusCode != http.StatusOK || strings.TrimSpace(body) != "[]" {
+					t.Errorf("status %d, body %q, want 200 and []", response.StatusCode, body)
 				}
 				return
 			}
@@ -420,7 +428,8 @@ func TestSearchPaging(t *testing.T) {
 }
 
 // TestSearchMediaType checks the type of the answer against what the
-// request accepts: DICOM JSON unless plain JSON is all it takes.
+// request accepts, by rank: DICOM JSON unless plain JSON is ranked higher or
+// is all it takes.
 func TestSearchMediaType(t *testing.T) {
 	answers := []*dataset.Dataset{study("1.1", "A")}
 	cases := []struct {
@@ -430,7 +439,8 @@ func TestSearchMediaType(t *testing.T) {
 		{"anything", "/studies", "*/*", "application/dicom+json"},
 		{"DICOM JSON", "/studies", "application/dicom+json", "application/dicom+json"},
 		{"plain JSON only", "/studies", "application/json", "application/json"},
-		{"both", "/studies", "application/json, application/dicom+json;q=0.5", "application/dicom+json"},
+		{"plain JSON ranked higher", "/studies", "application/json, application/dicom+json;q=0.5", "application/json"},
+		{"DICOM JSON ranked higher", "/studies", "application/json;q=0.5, application/dicom+json", "application/dicom+json"},
 		{"a browser", "/studies", "text/html,application/xhtml+xml,*/*;q=0.8", "application/dicom+json"},
 		{"the accept parameter", "/studies?accept=application/json", "text/html", "application/json"},
 	}

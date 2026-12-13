@@ -54,11 +54,11 @@ jobs:
         id: decide
         run: |
           case "${{ github.event_name }}" in
-            workflow_dispatch) ./scripts/release-tag.sh dispatch >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch) ./scripts/lib/sh/release-tag.sh dispatch >> "$GITHUB_OUTPUT" ;;
             push)
               case "${{ github.ref }}" in
-                refs/tags/*) ./scripts/release-tag.sh tag "${{ github.ref_name }}" >> "$GITHUB_OUTPUT" ;;
-                *)           ./scripts/release-tag.sh main >> "$GITHUB_OUTPUT" ;;
+                refs/tags/*) ./scripts/lib/sh/release-tag.sh tag "${{ github.ref_name }}" >> "$GITHUB_OUTPUT" ;;
+                *)           ./scripts/lib/sh/release-tag.sh main >> "$GITHUB_OUTPUT" ;;
               esac ;;
           esac
           cat "$GITHUB_OUTPUT"
@@ -107,7 +107,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
 
       - name: Download dependencies
         run: go mod download

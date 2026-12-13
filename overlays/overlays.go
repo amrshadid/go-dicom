@@ -8,6 +8,8 @@ import (
 
 // OverlayGroup represents a DICOM overlay group (60xx,3000 onwards)
 type OverlayGroup struct {
+	// GroupNumber is the overlay's own group, 0x6000 to 0x601E, even, when
+	// FromDataset fills it; a group made by hand may use any non-zero number.
 	GroupNumber          uint16    // Overlay group number (0001-FFFF)
 	OverlayRows          int       // Number of rows in overlay
 	OverlayColumns       int       // Number of columns in overlay
@@ -22,6 +24,13 @@ type OverlayGroup struct {
 	OverlayDate          string    // Creation date (YYYYMMDD)
 	OverlayTime          string    // Creation time (HHMMSS.frac)
 	CreationDateTime     time.Time // Parsed creation time
+	// OriginRow and OriginColumn are Overlay Origin (60xx,0050), the image
+	// pixel of the plane's first point, 1 and 1 for the top left
+	// (FromDataset fills them; 0 for a group made by hand).
+	OriginRow, OriginColumn int
+	// Frames is Number of Frames in Overlay (60xx,0015) and FirstFrame
+	// Image Frame Origin (60xx,0051), counted from 1 (PS3.3 C.9.3.1.1).
+	Frames, FirstFrame int
 }
 
 // OverlayROI represents a Region of Interest overlay

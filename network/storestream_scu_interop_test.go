@@ -3,6 +3,7 @@ package network_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 )
 
@@ -76,7 +78,7 @@ func sendStream(ctx context.Context, t *testing.T, addr, calledAE string, req ne
 // that is not DICOM.
 func TestStoreStreamRequestFromFile(t *testing.T) {
 	dir := corpusDir(t)
-	requirePynetdicom(t)
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "offset.py")
 	const offsetScript = `
 import sys
@@ -92,7 +94,7 @@ print(offset, ds.file_meta.MediaStorageSOPClassUID, ds.file_meta.MediaStorageSOP
 	for _, name := range storeStreamCorpus {
 		t.Run(name, func(t *testing.T) {
 			req, file := openStoreStream(t, filepath.Join(dir, name))
-			out, err := exec.Command("python3", script, filepath.Join(dir, name)).CombinedOutput()
+			out, err := exec.Command(python, script, filepath.Join(dir, name)).CombinedOutput()
 			if err != nil {
 				t.Fatalf("pydicom: %v\n%s", err, out)
 			}
@@ -150,8 +152,8 @@ print("%s: %d data set bytes identical" % (sys.argv[1].rsplit("/", 1)[-1], len(a
 // received it, stores the bytes of each corpus file's data set unchanged.
 func TestStoreStreamToDcmtk(t *testing.T) {
 	dir := corpusDir(t)
-	storescp := dcmtkTool(t, "storescp")
-	requirePynetdicom(t)
+	storescp := outsidetools.Dcmtk(t, "storescp")
+	python := outsidetools.Pynetdicom(t)
 	script := filepath.Join(t.TempDir(), "compare.py")
 	if err := os.WriteFile(script, []byte(compareStoredScript), 0o600); err != nil {
 		t.Fatal(err)
@@ -177,7 +179,7 @@ func TestStoreStreamToDcmtk(t *testing.T) {
 			if len(stored) != 1 {
 				t.Fatalf("storescp wrote %v, want one file", stored)
 			}
-			out, err := exec.Command("python3", script, filepath.Join(dir, name), stored[0]).CombinedOutput()
+			out, err := exec.Command(python, script, filepath.Join(dir, name), stored[0]).CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -248,7 +250,8 @@ func TestStoreStreamToPynetdicom(t *testing.T) {
 
 // TestStoreStreamReportsAWarningFromPynetdicom: an SCP that stores the
 // instance and answers 0xB000, coercion of data elements, gives StoreStream
-// the status 0xB000 and a nil error: a warning is a stored instance.
+// the status 0xB000 and a nil error: a warning is a stored instance. A
+// failure, 0xA700, comes back with its status and a *DIMSEError carrying it.
 func TestStoreStreamReportsAWarningFromPynetdicom(t *testing.T) {
 	dir := corpusDir(t)
 	for _, status := range []uint16{0xB000, 0xB006, 0xB007, 0xA700} {
@@ -258,7 +261,9 @@ func TestStoreStreamReportsAWarningFromPynetdicom(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		got, err := sendStream(ctx, t, addr, "PYSTORE", req)
 		cancel()
-		if err != nil || got != status {
+		var dimse *network.DIMSEError
+		failed := errors.As(err, &dimse) && dimse.Status == status
+		if got != status || (network.IsFailure(status) != failed) || (!failed && err != nil) {
 			t.Errorf("pynetdicom answered 0x%04X: StoreStream returned 0x%04X, %v", status, got, err)
 		}
 	}

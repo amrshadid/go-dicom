@@ -53,6 +53,7 @@ func storeImage(t *testing.T) *dcmstore.Store {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.Store(context.Background(), imageInstance()); err != nil {
 		t.Fatalf("Store: %v", err)
 	}

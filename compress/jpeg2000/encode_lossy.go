@@ -1,8 +1,11 @@
 package jpeg2000
 
 import (
+	"context"
 	"math"
 	"sort"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Lossy encoding: the irreversible 9/7 wavelet (F.4.8.2), the irreversible
@@ -93,6 +96,28 @@ const maxLayers = 32
 // records as Photometric Interpretation YBR_ICT, or YBR_RCT when reversible
 // (PS3.5 8.2.4).
 func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
+	return EncodeLossyContext(context.Background(), img, options)
+}
+
+// EncodeLossyContext is EncodeLossy, stopped once ctx is done: it returns
+// ctx's error, as errors.Is reports it, and no codestream. It looks before
+// each code-block of every trial coding, every 64 lines of the wavelet
+// transform, and inside each trial decode (DecodeContext).
+func EncodeLossyContext(ctx context.Context, img *Image, options LossyOptions) ([]byte, error) {
+	stream, err := encodeLossy(ctx, img, options)
+	// A trial cut short can be passed over as a worse candidate; a cancel
+	// still wins, whatever was kept.
+	if done := ctxcheck.Poll(ctx); done != nil {
+		return nil, done
+	}
+	return stream, err
+}
+
+// encodeLossy is EncodeLossyContext before its last look at ctx.
+func encodeLossy(ctx context.Context, img *Image, options LossyOptions) ([]byte, error) {
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, err
+	}
 	if err := checkEncodable(img); err != nil {
 		return nil, err
 	}
@@ -111,7 +136,7 @@ func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
 	if options.HighThroughput && (options.Reversible || options.Layers > 1) {
 		return nil, errorf("a lossy HT encode is irreversible and in one layer")
 	}
-	l, err := newLossyEncoder(img, options)
+	l, err := newLossyEncoder(ctx, img, options)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +167,7 @@ func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
 			if stream, err = l.encode(base); err != nil {
 				return nil, err
 			}
-			got, err := decodedPSNR(img, stream)
+			got, err := decodedPSNR(ctx, img, stream)
 			if err != nil {
 				return nil, err
 			}
@@ -173,8 +198,8 @@ func EncodeLossy(img *Image, options LossyOptions) ([]byte, error) {
 		// truncation's 85.2. There, the step is searched too and the
 		// codestream that decodes nearer the image is kept.
 		if alt, err := l.encodeByStep(target, options.Ratio); err == nil {
-			mine, err1 := decodedPSNR(img, stream)
-			theirs, err2 := decodedPSNR(img, alt)
+			mine, err1 := decodedPSNR(ctx, img, stream)
+			theirs, err2 := decodedPSNR(ctx, img, alt)
 			if err1 == nil && err2 == nil && theirs > mine {
 				stream = alt
 			}
@@ -225,12 +250,12 @@ func (l *lossyEncoder) encodeByStep(target, ratio float64) ([]byte, error) {
 }
 
 // decodedPSNR is the PSNR of img as this package decodes stream.
-func decodedPSNR(img *Image, stream []byte) (float64, error) {
+func decodedPSNR(ctx context.Context, img *Image, stream []byte) (float64, error) {
 	c, err := ParseCodestream(stream)
 	if err != nil {
 		return 0, err
 	}
-	got, err := Decode(c)
+	got, err := DecodeContext(ctx, c)
 	if err != nil {
 		return 0, err
 	}
@@ -251,6 +276,9 @@ func decodedPSNR(img *Image, stream []byte) (float64, error) {
 // lossyEncoder holds what every trial of the search shares: the transformed
 // coefficients and each subband's norm.
 type lossyEncoder struct {
+	// check is the context of the encode, looked at before each block.
+	check *ctxcheck.Check
+
 	c      *Codestream
 	depth  int
 	levels int
@@ -276,7 +304,7 @@ type lossyComponent struct {
 	bands map[int]map[int]*subbandGrid
 }
 
-func newLossyEncoder(img *Image, options LossyOptions) (*lossyEncoder, error) {
+func newLossyEncoder(ctx context.Context, img *Image, options LossyOptions) (*lossyEncoder, error) {
 	depth, signed := img.Depths[0], img.Signed[0]
 	components := len(img.Components)
 	levels := 0
@@ -307,7 +335,7 @@ func newLossyEncoder(img *Image, options LossyOptions) (*lossyEncoder, error) {
 	if options.Part2 && options.HighThroughput {
 		return nil, errorf("a Part 2 codestream with HT code-blocks is not written")
 	}
-	l := &lossyEncoder{c: c, depth: depth, levels: levels, pixels: img.Width * img.Height,
+	l := &lossyEncoder{check: ctxcheck.New(ctx), c: c, depth: depth, levels: levels, pixels: img.Width * img.Height,
 		reversible: options.Reversible, ht: options.HighThroughput, part2: options.Part2}
 	for range planes {
 		l.componentWeights = append(l.componentWeights, 1)
@@ -332,7 +360,7 @@ func newLossyEncoder(img *Image, options LossyOptions) (*lossyEncoder, error) {
 		if err != nil {
 			return nil, err
 		}
-		bands, err := forwardDWTFilter(tc, planes[comp], !options.Reversible)
+		bands, err := forwardDWTFilter(l.check, tc, planes[comp], !options.Reversible)
 		if err != nil {
 			return nil, err
 		}
@@ -437,6 +465,9 @@ func (l *lossyEncoder) encode(base float64) ([]byte, error) {
 				}
 				grid := comp.bands[r][band.Type]
 				for _, block := range band.Blocks {
+					if err := l.check.Now(); err != nil {
+						return nil, err
+					}
 					q := make([]int32, 0, block.Width()*block.Height())
 					for y := block.Y0; y < block.Y1; y++ {
 						for x := block.X0; x < block.X1; x++ {
@@ -526,6 +557,9 @@ func (l *lossyEncoder) codeForTruncation(base float64) (*truncatedCode, error) {
 				weight := step * step * norm * norm * l.componentWeights[ci]
 				grid := comp.bands[r][band.Type]
 				for _, block := range band.Blocks {
+					if err := l.check.Now(); err != nil {
+						return nil, err
+					}
 					n := block.Width() * block.Height()
 					q := make([]int32, 0, n)
 					exact := make([]float64, 0, n)

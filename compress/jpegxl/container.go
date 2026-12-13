@@ -26,20 +26,25 @@ func IsJPEGXL(data []byte) bool {
 	return bytes.HasPrefix(data, containerSignature)
 }
 
-// codestream returns the bare codestream of a container or of a codestream.
-func codestream(data []byte) ([]byte, error) {
-	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0x0A {
-		return data, nil
-	}
+// Box is one ISO BMFF box of a JPEG XL container: its four-character type and
+// where it lies. Start is the offset of the box's header, Body of its
+// contents, and End of the byte after them.
+type Box struct {
+	Type             string
+	Start, Body, End int
+}
+
+// Boxes lists the boxes of a container, the signature box first. A single
+// zero byte after the last box is the pad that makes a DICOM fragment even
+// (PS3.5 A.4) and is not a box. It returns an error for data that is not a
+// container or whose boxes are cut short or overlong.
+func Boxes(data []byte) ([]Box, error) {
 	if !bytes.HasPrefix(data, containerSignature) {
 		return nil, errors.New("jpegxl: not a JPEG XL codestream or container")
 	}
-	var parts [][]byte
-	sawJXLC := false
-	lastPart := false
-	expectIndex := uint32(0)
-	rest := data
-	for len(rest) > 0 {
+	var boxes []Box
+	for at := 0; at < len(data); {
+		rest := data[at:]
 		// A DICOM fragment is of even length (PS3.5 §A.4), so a container
 		// of odd length arrives with a zero byte after its last box. One
 		// trailing zero is that padding, not a truncated box.
@@ -67,8 +72,27 @@ func codestream(data []byte) ([]byte, error) {
 		if size < hdr || size > uint64(len(rest)) {
 			return nil, fmt.Errorf("jpegxl: container box %q has an invalid size", typ)
 		}
-		body := rest[hdr:size]
-		rest = rest[size:]
+		boxes = append(boxes, Box{Type: typ, Start: at, Body: at + int(hdr), End: at + int(size)})
+		at += int(size)
+	}
+	return boxes, nil
+}
+
+// codestream returns the bare codestream of a container or of a codestream.
+func codestream(data []byte) ([]byte, error) {
+	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0x0A {
+		return data, nil
+	}
+	boxes, err := Boxes(data)
+	if err != nil {
+		return nil, err
+	}
+	var parts [][]byte
+	sawJXLC := false
+	lastPart := false
+	expectIndex := uint32(0)
+	for _, box := range boxes {
+		typ, body := box.Type, data[box.Body:box.End]
 		switch typ {
 		case "jxlc":
 			if sawJXLC || len(parts) > 0 {

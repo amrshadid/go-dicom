@@ -565,3 +565,23 @@ func TestEncapsulateExtendedBufferMultipleFrames(t *testing.T) {
 		t.Errorf("Total read: %d, expected %d", totalRead, buf.Length())
 	}
 }
+
+// TestEncapsulationLeavesTheCallersArrayAlone: padding an odd-length frame
+// once appended to the caller's slice, which wrote a 0x00 into the caller's
+// array when the slice had spare capacity.
+func TestEncapsulationLeavesTheCallersArrayAlone(t *testing.T) {
+	backing := []byte{1, 2, 3, 0xAA}
+	frame := backing[:3]
+	if _, err := compress.EncapsulateFrames([][]byte{frame}, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compress.FragmentFrame(frame, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := compress.EncapsulateExtended([][]byte{frame}); err != nil {
+		t.Fatal(err)
+	}
+	if backing[3] != 0xAA {
+		t.Fatalf("the caller's array was written: % x", backing)
+	}
+}

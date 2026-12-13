@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // endsOnFF are images whose JPEG-LS scan, before the fix, ended on a byte of
@@ -69,13 +70,7 @@ func TestJPEGLSScanDoesNotEndOnFF(t *testing.T) {
 // pylibjpeg-libjpeg, returns every sample of the images whose scans used to end
 // on 0xFF. Skipped, saying so, where it is not installed.
 func TestJPEGLSScanEndingOnFFIsReadByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import libjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg-libjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "libjpeg", "numpy")
 	dir := t.TempDir()
 	var args []string
 	for i, im := range endsOnFF {

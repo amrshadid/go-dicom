@@ -29,13 +29,16 @@
 // (server) over the DICOM Upper Layer Protocol.
 //
 //	go-dicom echoscu pacs.hospital.com:11112              # C-ECHO verification
-//	go-dicom echoscp -port 11112                          # verification server
+//	go-dicom echoscp -bind 127.0.0.1 -port 11112          # verification server
 //	go-dicom storescu -aec PACS pacs:11112 study/*.dcm    # send files
-//	go-dicom storescp -port 11112 -output ./received/     # receive and save files
+//	go-dicom storescp -allow 10.0.0.5 -output ./received/ # receive and save files
 //	go-dicom findscu -patient-name "Smith*" pacs:11112    # query
 //	go-dicom movescu -dest MY_SCP -study 1.2.3.4 pacs:11112
 //	go-dicom getscu -study 1.2.3.4 pacs:11112
-//	go-dicom qrscp -port 11112                            # combined store + Q/R server
+//	go-dicom qrscp -bind 127.0.0.1 -port 11112            # combined store + Q/R server
+//
+// A server on a network address needs -allow, -access or -tls, or
+// -allow-any to start open; "go-dicom help access-check" checks a policy.
 //
 // Run "go-dicom help <command>" for the flags a given subcommand accepts.
 //

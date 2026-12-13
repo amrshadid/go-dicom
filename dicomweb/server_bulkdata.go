@@ -1,6 +1,7 @@
 package dicomweb
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -13,6 +14,8 @@ import (
 	"github.com/amrshadid/go-dicom/dataset"
 	"github.com/amrshadid/go-dicom/filebase"
 	"github.com/amrshadid/go-dicom/filereader"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
+	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
 )
 
@@ -100,23 +103,19 @@ func (p bulkPath) find(elements []*filereader.DataElementValue) *filereader.Data
 // isBulkVR reports whether a VR is one whose value is bytes, which is what
 // bulk data is. A value nobody gave a VR may be either.
 func isBulkVR(vr string) bool {
-	switch vr {
-	case "OB", "OD", "OF", "OL", "OV", "OW", "UN", "", "OB or OW":
-		return true
-	}
-	return false
+	return vrfacts.IsBinary(vr) || vr == "" || vr == "OB or OW"
 }
 
 // bulkdata answers a request for one bulk value of an instance.
 func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retrieveTarget) {
 	path, refused := bulkPathOf(target.bulkdata)
 	if refused != nil {
-		s.fail(w, refused)
+		s.fail(w, r, refused)
 		return
 	}
 	file, err := s.openInstance(r, target)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -126,10 +125,20 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 	// or all of them uncompressed in one part.
 	if len(path.tags) == 1 && path.tags[0] == tagPixelData {
 		source, err := openFrames(file)
-		if err != nil {
-			s.fail(w, err)
+		if errors.Is(err, filereader.ErrVideoFrames) && s.serveVideo(w, r, file, true, true, true) {
+			// The Pixel Data of a video is its stream, in its media type,
+			// bare or in a multipart body, and also when the request says
+			// nothing.
 			return
 		}
+		if err != nil {
+			source, err = openVideoFrames(r.Context(), file, err)
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer source.close()
 		numbers := make([]int, source.count())
 		for i := range numbers {
 			numbers[i] = i + 1
@@ -144,24 +153,24 @@ func (s *Server) bulkdata(w http.ResponseWriter, r *http.Request, target retriev
 		uncompressed = uncompressed || want.media == ""
 	}
 	if !uncompressed {
-		s.fail(w, refuse(http.StatusNotAcceptable,
+		s.fail(w, r, refuse(http.StatusNotAcceptable,
 			"bulk data other than Pixel Data is %s; the request accepts %q", mediaOctetStream, accept))
 		return
 	}
 	parsed, err := filereader.ReadDICOMFileWithOptions(filebase.NewFileReader(file),
 		filereader.ReadOptions{SkipBulkData: true, BulkDataThreshold: metadataThreshold})
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	element := path.find(parsed.DataElements)
 	if element == nil || element.UndefinedLength || element.VR == "SQ" || !isBulkVR(element.VR) {
-		s.fail(w, refuse(http.StatusNotFound, "the instance has no bulk value at %s", path))
+		s.fail(w, r, refuse(http.StatusNotFound, "the instance has no bulk value at %s", path))
 		return
 	}
 	value, err := bulkValue(file, parsed, path, element)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 
@@ -212,17 +221,17 @@ func readerAtOf(file io.ReadSeeker) io.ReaderAt {
 	return readerAt{file}
 }
 
-// bulkDataURIs puts a BulkDataURI in metadata where each value was left in
-// the file (PS3.18 F.2.6): elements are the file's, read with its bulk data
-// skipped, and described is the DICOM JSON made of them. It returns the
-// paths it named, in the order of the data set, which is the order the bulk
-// data of a study, a series or an instance sends them in.
-func bulkDataURIs(described map[string]dataset.DICOMJSONElement, elements []*filereader.DataElementValue,
+// bulkDataURIs gives each value left in the file a BulkDataURI (PS3.18
+// F.2.6), which the DICOM JSON and the Native DICOM Model of ds then carry in
+// its place: elements are the file's, read with its bulk data skipped, and
+// ds the data set made of them. It returns the paths it named, in the order
+// of the data set, which is the order the bulk data of a study, a series or
+// an instance sends them in.
+func bulkDataURIs(ds *dataset.Dataset, elements []*filereader.DataElementValue,
 	base string, path bulkPath) []bulkPath {
 	var named []bulkPath
 	for _, element := range elements {
-		key := fmt.Sprintf("%04X%04X", element.Tag.Group(), element.Tag.Element())
-		entry, ok := described[key]
+		entry, ok := ds.Get(element.Tag)
 		if !ok {
 			continue
 		}
@@ -232,15 +241,19 @@ func bulkDataURIs(described map[string]dataset.DICOMJSONElement, elements []*fil
 		nestedFragments := len(at.tags) > 1 && element.UndefinedLength
 		if element.ValueSkipped && !nestedFragments {
 			entry.BulkDataURI = base + "/bulkdata/" + at.String()
-			described[key] = entry
 			named = append(named, at)
 			continue
 		}
+		seq, ok := entry.GetValue().(*sequence.Sequence)
+		if !ok {
+			continue
+		}
 		for i, item := range element.Items {
-			if i >= len(entry.Value) {
+			got, err := seq.Get(i)
+			if err != nil {
 				break
 			}
-			nested, ok := entry.Value[i].(map[string]dataset.DICOMJSONElement)
+			nested, ok := got.(*dataset.Dataset)
 			if !ok {
 				continue
 			}

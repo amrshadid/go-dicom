@@ -345,21 +345,25 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 	// leaving the stream positioned inside a message with no way to
 	// resynchronize — so a cancellation that never fires costs nothing, while a
 	// poll that fires at the wrong moment corrupts the association.
+	//
+	// The interruption is retired when the read returns. The read can end on
+	// its own deadline a moment before the context's timer runs the
+	// interruption, and an interruption that ran after that would move the
+	// deadline of the next read, someone else's, into the past.
 	var idle *idleInterrupt
 	if ctx.Done() != nil {
+		interrupt := &idleInterrupt{conn: t.conn, deadline: deadline, wholeWithin: timeout, armed: true}
 		if ctx.Value(idleInterruptKey{}) != nil {
 			// Only while the connection is idle: once the first byte of a PDU
 			// is in, the PDU is read whole, so the stream is never left inside
 			// one (see idleInterrupt).
-			idle = &idleInterrupt{conn: t.conn, deadline: deadline, wholeWithin: timeout, armed: true}
-			stop := context.AfterFunc(ctx, idle.fire)
-			defer stop()
-		} else {
-			stop := context.AfterFunc(ctx, func() {
-				_ = t.conn.SetReadDeadline(time.Now())
-			})
-			defer stop()
+			idle = interrupt
 		}
+		stop := context.AfterFunc(ctx, interrupt.fire)
+		defer func() {
+			stop()
+			interrupt.retire()
+		}()
 	}
 
 	t.mu.Lock()
@@ -392,6 +396,12 @@ func (t *Transport) ReadPDU(ctx context.Context) (PDU, error) {
 			// slow when in fact the caller itself stopped waiting.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
+			}
+			// The context's deadline is the socket's too, and the socket's
+			// can pass a moment before the context's own timer marks it
+			// done: that is the context ending, not the peer being silent.
+			if ctxDeadline, ok := ctx.Deadline(); ok && !time.Now().Before(ctxDeadline) {
+				return nil, context.DeadlineExceeded
 			}
 			if timeout > 0 {
 				return nil, NewTimeoutError("read", fmt.Sprintf("no PDU from the peer within %v", timeout))
@@ -439,6 +449,15 @@ func (i *idleInterrupt) fire() {
 	if i.armed {
 		_ = i.conn.SetReadDeadline(time.Now())
 	}
+}
+
+// retire ends the interruption's power once its read has returned, leaving
+// the deadline to the next read. A fire running meanwhile has finished when
+// retire returns.
+func (i *idleInterrupt) retire() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.armed = false
 }
 
 // disarm ends the interruption's power, and puts back the deadline the read

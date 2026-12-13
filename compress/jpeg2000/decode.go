@@ -1,9 +1,12 @@
 package jpeg2000
 
 import (
+	"context"
 	"math"
 	"runtime"
 	"sync"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Decoding a codestream to samples, PS 15444-1 Annexes E and G.
@@ -66,6 +69,16 @@ func (c *Codestream) componentBounds(comp int) (x0, y0, x1, y1 int) {
 // its coordinates give, which is what makes a tiled file work without any
 // special handling: a tile knows where it belongs.
 func Decode(c *Codestream) (*Image, error) {
+	return DecodeContext(context.Background(), c)
+}
+
+// DecodeContext is Decode, stopped once ctx is done: it returns ctx's error,
+// as errors.Is reports it, and no image. It looks before each tile's
+// packets and each packet, before each component of a tile, before each
+// code-block, which several goroutines decode at once, every 64 lines of the
+// inverse wavelet transform and of the write-out, and once more before it
+// returns, so a large frame stops within a few milliseconds of the cancel.
+func DecodeContext(ctx context.Context, c *Codestream) (*Image, error) {
 	if c == nil {
 		return nil, errorf("no codestream")
 	}
@@ -82,7 +95,7 @@ func Decode(c *Codestream) (*Image, error) {
 	tiles := make([]*TileData, c.NumTiles())
 	tileBytes, tileHeaders := c.tileData()
 	for tile, bytes := range tileBytes {
-		data, err := c.readTilePackets(tile, bytes, tileHeaders[tile])
+		data, err := c.readTilePackets(ctx, tile, bytes, tileHeaders[tile])
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +103,7 @@ func Decode(c *Codestream) (*Image, error) {
 	}
 
 	if c.part2 != nil && c.part2.outputs != nil {
-		return c.decodePart2(tiles, width, height)
+		return c.decodePart2(ctx, tiles, width, height)
 	}
 
 	img := &Image{Width: width, Height: height}
@@ -112,10 +125,15 @@ func Decode(c *Codestream) (*Image, error) {
 	}
 
 	for tile, data := range tiles {
-		if err := c.decodeTile(tile, data, img); err != nil {
+		if err := c.decodeTile(ctx, tile, data, img); err != nil {
 			return nil, err
 		}
 		tiles[tile] = nil // its coefficients are in the image now
+	}
+	// A cancel during the last tile's write-out still wins: the caller
+	// asked for no image.
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, err
 	}
 	return img, nil
 }
@@ -151,8 +169,8 @@ func checkImageSize(c *Codestream) error {
 
 // decodeTile decodes one tile from its packets and writes its samples into the
 // image.
-func (c *Codestream) decodeTile(tile int, data *TileData, img *Image) error {
-	planes, err := c.tilePlanes(tile, data)
+func (c *Codestream) decodeTile(ctx context.Context, tile int, data *TileData, img *Image) error {
+	planes, err := c.tilePlanes(ctx, tile, data)
 	if err != nil {
 		return err
 	}
@@ -179,6 +197,11 @@ func (c *Codestream) decodeTile(tile int, data *TileData, img *Image) error {
 		ox, oy, _, _ := c.componentBounds(comp)
 		pw, ph := img.ComponentSize(comp)
 		for y := tc.Y0; y < tc.Y1; y++ {
+			if (y-tc.Y0)%synthesisLines == 0 {
+				if err := ctxcheck.Poll(ctx); err != nil {
+					return err
+				}
+			}
 			row := y - oy
 			if row < 0 || row >= ph {
 				continue
@@ -199,19 +222,22 @@ func (c *Codestream) decodeTile(tile int, data *TileData, img *Image) error {
 // tilePlanes decodes each component of a tile to its samples before any
 // component transform or level shift: tier-1, dequantization and the inverse
 // wavelet transform.
-func (c *Codestream) tilePlanes(tile int, data *TileData) ([][]float32, error) {
+func (c *Codestream) tilePlanes(ctx context.Context, tile int, data *TileData) ([][]float32, error) {
 	planes := make([][]float32, len(c.Components))
 	for comp := range c.Components {
+		if err := ctxcheck.Poll(ctx); err != nil {
+			return nil, err
+		}
 		tc := data.Components[comp]
 		style := c.CodingForTile(tile, comp)
 		quant := c.QuantForTile(tile, comp)
 		reversible := style.Wavelet == Wavelet53Reversible
 
-		bands, err := c.subbandsOf(tile, comp, tc, quant, style, data.Blocks)
+		bands, err := c.subbandsOf(ctx, tile, comp, tc, quant, style, data.Blocks)
 		if err != nil {
 			return nil, err
 		}
-		samples, err := inverseDWT(tc, bands, reversible)
+		samples, err := inverseDWT(ctx, tc, bands, reversible)
 		if err != nil {
 			return nil, err
 		}
@@ -222,7 +248,7 @@ func (c *Codestream) tilePlanes(tile int, data *TileData) ([][]float32, error) {
 
 // subbandsOf decodes every code-block of one tile-component and lays the
 // dequantized coefficients out band by band.
-func (c *Codestream) subbandsOf(tile, comp int, tc TileComponent, quant Quantization,
+func (c *Codestream) subbandsOf(ctx context.Context, tile, comp int, tc TileComponent, quant Quantization,
 	style CodingStyle, blocks []CodeBlockData) (map[int]map[int]*subbandGrid, error) {
 
 	bands := map[int]map[int]*subbandGrid{}
@@ -258,7 +284,11 @@ func (c *Codestream) subbandsOf(tile, comp int, tc TileComponent, quant Quantiza
 		go func() {
 			defer wg.Done()
 			for i := range next {
-				errs[i] = c.decodeBlockInto(bands, tc, quant, style, comp, roiShift, mine[i])
+				// Once the context is done every block left is skipped, and
+				// each reports it.
+				if errs[i] = ctxcheck.Poll(ctx); errs[i] == nil {
+					errs[i] = c.decodeBlockInto(bands, tc, quant, style, comp, roiShift, mine[i])
+				}
 			}
 		}()
 	}
@@ -439,7 +469,13 @@ func inverseComponentTransform(planes [][]float32, reversible bool) error {
 			planes[2][i] = float32(int32(y1) + g)
 			continue
 		}
-		// ICT (G.3.2).
+		// ICT (T.800 Annex G, G.3.2). The coefficients are YBR_FULL's, but
+		// this is not internal/pixelcodec.YBRFullToRGB and must not call
+		// it: it runs in float32 on samples still centered on 0 (the DC
+		// level shift of G.1.2 comes after it, so there is no 128 to take
+		// off), and rounding (roundSample, to even) and clamping
+		// (sampleRange, to the component's depth) are later steps, not
+		// this one's. In float64 a sample on a half could round the other way.
 		planes[0][i] = y0 + 1.402*y2
 		planes[1][i] = y0 - 0.344136*y1 - 0.714136*y2
 		planes[2][i] = y0 + 1.772*y1
@@ -480,7 +516,7 @@ func floorDiv4Int(x int32) int32 { return x >> 2 }
 // decodePart2 is Decode for a codestream with a Part 2 multiple component
 // transformation (mct.go): the image is the transform's outputs, which the
 // CBD segment declares, and not the codestream components.
-func (c *Codestream) decodePart2(tiles []*TileData, width, height int) (*Image, error) {
+func (c *Codestream) decodePart2(ctx context.Context, tiles []*TileData, width, height int) (*Image, error) {
 	// The stages of every tile, and what applying them costs, before the
 	// image is made: the arithmetic is the sender's to ask for, and held to
 	// a limit like everything else it may cost.
@@ -509,7 +545,7 @@ func (c *Codestream) decodePart2(tiles []*TileData, width, height int) (*Image, 
 		img.Signed = append(img.Signed, comp.Signed)
 	}
 	for tile, data := range tiles {
-		planes, err := c.tilePlanes(tile, data)
+		planes, err := c.tilePlanes(ctx, tile, data)
 		if err != nil {
 			return nil, err
 		}
@@ -529,6 +565,11 @@ func (c *Codestream) decodePart2(tiles []*TileData, width, height int) (*Image, 
 		for comp, plane := range outputs {
 			lo, hi := sampleRange(c.part2.outputs[comp])
 			for y := tc.Y0; y < tc.Y1; y++ {
+				if (y-tc.Y0)%synthesisLines == 0 {
+					if err := ctxcheck.Poll(ctx); err != nil {
+						return nil, err
+					}
+				}
 				row := y - oy
 				if row < 0 || row >= height {
 					continue
@@ -544,6 +585,9 @@ func (c *Codestream) decodePart2(tiles []*TileData, width, height int) (*Image, 
 				}
 			}
 		}
+	}
+	if err := ctxcheck.Poll(ctx); err != nil {
+		return nil, err
 	}
 	return img, nil
 }

@@ -1,7 +1,6 @@
 package validate
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 	"regexp"
@@ -9,10 +8,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amrshadid/go-dicom/charset"
+	"github.com/amrshadid/go-dicom/codes"
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	vrfacts "github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Severity is how much a finding matters.
@@ -65,6 +68,11 @@ type Finding struct {
 	// "Defined Terms", "Value Multiplicity", "Items", "Usage C".
 	Rule    string `json:"rule"`
 	Message string `json:"message"`
+	// Code names the finding for a program to test, for the rules that
+	// have one: the video rules' "video-rows-mismatch",
+	// "video-frames-mismatch" and the others Video lists. Empty for the
+	// rest.
+	Code string `json:"code,omitempty"`
 }
 
 // Report is what Dataset found for one instance.
@@ -107,7 +115,10 @@ var (
 // every module the IOD uses, and in each module every attribute's Type,
 // value multiplicity (from the dictionary), Enumerated Values and Defined
 // Terms, and the number of items of a sequence where PS3.3 states it, into
-// sequences at any depth.
+// sequences at any depth. It is DatasetWithOptions with the zero Options, so
+// the form of every value (its value representation), the context groups of
+// coded attributes, the rules between attributes and retired attributes are
+// checked too.
 //
 // A module is checked when it is Mandatory, and when it is Conditional or a
 // User Option and one of its attributes is present. Whatever PS3.3 states in
@@ -118,14 +129,7 @@ var (
 // It is an error when the data set has no SOP Class UID, or one whose IOD this
 // package has no rules for.
 func Dataset(ds *dataset.Dataset) (*Report, error) {
-	if ds == nil {
-		return nil, fmt.Errorf("validate: no data set")
-	}
-	sopClass := text(ds, tagSOPClassUID)
-	if sopClass == "" {
-		return nil, fmt.Errorf("validate: the data set has no SOP Class UID (0008,0016), so its IOD is not known")
-	}
-	return DatasetAs(ds, sopClass)
+	return DatasetWithOptions(ds, "", Options{})
 }
 
 // DatasetAs is Dataset for the IOD of the SOP class given, for a data set
@@ -136,47 +140,120 @@ func DatasetAs(ds *dataset.Dataset, sopClass string) (*Report, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("validate: no data set")
 	}
+	return check(ds, sopClass, Options{}, false)
+}
+
+// DatasetWithOptions is Dataset with the checks beyond the module tables
+// chosen by opts, or, when sopClass is not empty, DatasetAs.
+func DatasetWithOptions(ds *dataset.Dataset, sopClass string, opts Options) (*Report, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("validate: no data set")
+	}
+	if sopClass != "" {
+		return check(ds, sopClass, opts, false)
+	}
+	raw := text(ds, tagSOPClassUID)
+	// A UI may not begin with a space (PS3.5 Table 6.2-1). It is reported, and
+	// the IOD is still chosen by the value without it, so one stray character
+	// does not cost every check of the data set.
+	sopClass = strings.TrimLeft(raw, " ")
+	if sopClass == "" {
+		return nil, fmt.Errorf("validate: the data set has no SOP Class UID (0008,0016), so its IOD is not known")
+	}
+	report, err := check(ds, sopClass, opts, sopClass != raw)
+	if err != nil || sopClass == raw {
+		return report, err
+	}
+	report.Findings = append(report.Findings, Finding{Severity: Error, Tag: tagSOPClassUID.String(),
+		Path: tagSOPClassUID.String(), Name: "SOP Class UID", Module: "SOP Common", Reference: "PS3.5 Table 6.2-1",
+		Rule: RuleVR, Message: "a UI value has a leading space, which PS3.5 6.2 does not allow; " +
+			"the IOD was chosen by the value without it"})
+	report.Sort()
+	return report, nil
+}
+
+// check checks a data set against the IOD of a SOP class. spacedClass is
+// set when the SOP Class UID has a leading space, which the caller reports.
+func check(ds *dataset.Dataset, sopClass string, opts Options, spacedClass bool) (*Report, error) {
 	iod, ok := IODForSOPClass(sopClass)
 	if !ok {
 		return nil, fmt.Errorf("validate: no IOD rules for SOP class %s: it is not a Storage SOP class of PS3.4 "+
 			"Table B.5-1 whose IOD this package was generated with (PS3.3 %s)", sopClass, standardEdition)
 	}
 
-	c := &checker{findings: map[string]bool{}}
+	c := &checker{findings: map[string]bool{}, opts: opts, spacedClass: spacedClass, top: ds,
+		overridden: map[uint32]bool{}}
 	c.report = &Report{SOPClassUID: sopClass, IOD: iod.Name, IODSection: iod.Section, Edition: standardEdition}
 
 	// Each module's table, and how many modules of the IOD name each tag at
 	// the top level, for telling whether an optional module is there.
 	roots := make([][]*node, len(iod.Modules))
 	named := map[uint32]int{}
+	mandatory := map[uint32]bool{} // named by a Mandatory module
 	for i, use := range iod.Modules {
 		roots[i] = tree(use.Table)
 		for t := range topLevelTags(roots[i]) {
 			named[t]++
+			if use.Usage == Mandatory {
+				mandatory[t] = true
+			}
+		}
+		if use.Usage == Mandatory {
+			for _, n := range roots[i] {
+				if !n.deeper && n.row.Depth == 0 && n.row.OverridesType {
+					c.overridden[n.row.Tag] = true
+				}
+			}
 		}
 	}
+	others := make([]map[uint32]int, len(iod.Modules))
+	for i := range iod.Modules {
+		others[i] = map[uint32]int{}
+		own := topLevelTags(roots[i])
+		for t, n := range named {
+			if own[t] {
+				n--
+			}
+			others[i][t] = n
+		}
+	}
+	c.required = c.requiredByIOD(ds, iod, roots, others, mandatory)
 	for i, use := range iod.Modules {
 		if _, ok := tables[use.Table]; !ok {
 			c.add(Finding{Severity: NotChecked, Module: use.Module, Reference: "PS3.3 " + iod.Section + " Table " + iod.Table,
 				Rule: "Usage " + use.Usage.String(), Message: "the module's attribute table was not generated, so it was not checked"})
 			continue
 		}
-		others := map[uint32]int{}
-		own := topLevelTags(roots[i])
-		for t, n := range named {
-			if own[t] {
-				n--
-			}
-			others[t] = n
-		}
-		c.module(ds, iod, use, roots[i], others)
+		c.module(ds, iod, use, roots[i], others[i], mandatory)
 	}
+	c.beyondTables(ds, named)
 	return c.report, nil
 }
 
 type checker struct {
 	report   *Report
 	findings map[string]bool // reported already, so a rule in two modules is said once
+	opts     Options
+	// spacedClass is set when the SOP Class UID has a leading space, which
+	// Dataset reports in its own words: the IOD was chosen without it.
+	spacedClass bool
+
+	// Where the attributes being checked are, for the conditions that ask:
+	// the number of the item they are in, counted from 1, or 0 at the top
+	// level; the frame's item of the Per-Frame Functional Groups Sequence and
+	// the shared item, when they are in a functional group; and the top
+	// level of the data set.
+	item          int
+	frame, shared *dataset.Dataset
+	top           *dataset.Dataset
+
+	// overridden are the top-level attributes whose Type a row of a
+	// Mandatory module of the IOD overrides (Row.OverridesType).
+	overridden map[uint32]bool
+
+	// required are the attributes the IOD requires of this instance
+	// (requiredByIOD), for NotRequiredByIOD.
+	required map[uint32]bool
 }
 
 // add records a finding unless the same one is already there. What was not
@@ -223,6 +300,11 @@ type node struct {
 	// deeper marks where the expansion stopped: Include names the table
 	// that would have been included again.
 	deeper bool
+	// peers are the rows of the same table level with this one's tag,
+	// itself included: an attribute several conditional inclusions name,
+	// such as Referenced SOP Sequence in the content items of an SR, whose
+	// items may hold what any of them says.
+	peers []*node
 }
 
 // expand flattens a table, its includes resolved, into rows at absolute
@@ -241,7 +323,7 @@ func expand(label string, depth int, groups []*group, seen map[string]int, out *
 	for _, r := range t.Rows {
 		if r.Include != "" {
 			inner := groups
-			if r.Condition != "" {
+			if r.Condition != "" && !includedUnconditionally(r.Condition) {
 				if included, ok := tables[r.Include]; ok {
 					inner = append(append([]*group(nil), groups...), &group{table: included, condition: r.Condition})
 				}
@@ -291,8 +373,9 @@ func topLevelTags(roots []*node) map[uint32]bool {
 }
 
 // module checks one module of the IOD. others are the top-level tags of the
-// IOD's other modules.
-func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots []*node, others map[uint32]int) {
+// IOD's other modules, and mandatory those a Mandatory module of it names.
+func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots []*node, others map[uint32]int,
+	mandatory map[uint32]bool) {
 	table := tables[use.Table]
 	ref := "PS3.3 " + iod.Section + " Table " + iod.Table
 
@@ -301,26 +384,14 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 	// Pixel Spacing is in the SC Image module as well as Image Plane, and
 	// taking it for Image Plane reported a secondary capture for lacking
 	// Image Position (Patient).
-	present, anyPresent, own := false, false, 0
-	for _, n := range roots {
-		if n.deeper {
-			continue
-		}
-		_, ok := find(ds, n.row)
-		shared := n.row.Mask == 0 && others[n.row.Tag] > 0
-		if !shared {
-			own++
-		}
-		if ok {
-			anyPresent = true
-			if !shared {
-				present = true
-			}
-		}
-	}
-	if own == 0 {
-		present = anyPresent
-	}
+	//
+	// A module all of whose attributes others name too is there when one of
+	// them is, unless a Mandatory module names it: that module accounts for
+	// it. Enhanced General Equipment (PS3.3 C.7.5.2), a User Option of the
+	// Legacy Converted Enhanced IODs, names only what General Equipment
+	// (C.7.5.1, Mandatory) names, and taking its Manufacturer for it required
+	// a Device Serial Number of every such instance.
+	present, anyPresent := modulePresent(ds, roots, others, mandatory)
 
 	switch use.Usage {
 	case UserOption:
@@ -328,7 +399,10 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 			return
 		}
 	case Conditional:
-		holds, known, why := evaluate(ds, use.When, nil)
+		holds, known, why := c.evaluate(ds, use.When, nil)
+		if use.When != nil && use.When.Test == RecordedOnlyHere {
+			holds, known = present, true
+		}
 		f := Finding{Severity: Error, Module: use.Module, Reference: ref, Rule: "Usage C"}
 		switch {
 		case known && holds && !anyPresent:
@@ -375,6 +449,97 @@ func (c *checker) module(ds *dataset.Dataset, iod *IOD, use ModuleUsage, roots [
 	}
 }
 
+// modulePresent says whether a module that need not be there is (present),
+// and whether any attribute its table names is (anyPresent), as module
+// explains.
+func modulePresent(ds *dataset.Dataset, roots []*node, others map[uint32]int, mandatory map[uint32]bool) (present,
+	anyPresent bool) {
+	own, unaccounted := 0, false
+	for _, n := range roots {
+		if n.deeper {
+			continue
+		}
+		_, ok := find(ds, n.row)
+		shared := n.row.Mask == 0 && others[n.row.Tag] > 0
+		if !shared {
+			own++
+		}
+		if ok {
+			anyPresent = true
+			if !shared {
+				present = true
+			}
+			if n.row.Mask != 0 || !mandatory[n.row.Tag] {
+				unaccounted = true
+			}
+		}
+	}
+	if own == 0 {
+		present = unaccounted
+	}
+	return present, anyPresent
+}
+
+// requiredByIOD are the attributes the IOD requires of this instance, for
+// NotRequiredByIOD: those named, at any depth and as Type 1, 1C, 2 or 2C, by
+// a module the instance uses (Mandatory, or Conditional or a User Option and
+// there or, for a Conditional one, with its condition known to hold) or by a
+// Functional Group Macro it uses (Mandatory, or there in the shared item or
+// a per-frame item, or Conditional with its condition known to hold).
+func (c *checker) requiredByIOD(ds *dataset.Dataset, iod *IOD, roots [][]*node, others []map[uint32]int,
+	mandatory map[uint32]bool) map[uint32]bool {
+	required := map[uint32]bool{}
+	var collect func([]*node)
+	collect = func(nodes []*node) {
+		for _, n := range nodes {
+			if !n.deeper && n.row.Mask == 0 && n.row.Type != Type3 {
+				required[n.row.Tag] = true
+			}
+			collect(n.children)
+		}
+	}
+	holds := func(when *Condition) bool {
+		h, known, _ := c.evaluate(ds, when, nil)
+		return known && h
+	}
+	for i, use := range iod.Modules {
+		used := use.Usage == Mandatory
+		if !used {
+			present, _ := modulePresent(ds, roots[i], others[i], mandatory)
+			used = present || use.Usage == Conditional && use.When != nil && use.When.Test != RecordedOnlyHere && holds(use.When)
+		}
+		if used {
+			collect(roots[i])
+		}
+	}
+	var items []*dataset.Dataset
+	for _, t := range []tag.Tag{tagSharedGroups, tagPerFrameGroups} {
+		if seq := sequenceOf(ds, t); seq != nil {
+			for _, raw := range seq.Items() {
+				if item, ok := raw.(*dataset.Dataset); ok {
+					items = append(items, item)
+				}
+			}
+		}
+	}
+	for _, fg := range iod.FunctionalGroups {
+		fgRoots := tree(fg.Table)
+		used := fg.Usage == Mandatory ||
+			fg.Usage == Conditional && fg.When != nil && fg.When.Test != RecordedOnlyHere && holds(fg.When)
+		for t := range topLevelTags(fgRoots) {
+			for _, item := range items {
+				if _, ok := item.Get(tag.Tag(t)); ok {
+					used = true
+				}
+			}
+		}
+		if used {
+			collect(fgRoots)
+		}
+	}
+	return required
+}
+
 var (
 	tagSharedGroups   = tag.New(0x5200, 0x9229)
 	tagPerFrameGroups = tag.New(0x5200, 0x9230)
@@ -405,7 +570,8 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 
 	// "The number of Items shall be the same as the number of Frames in the
 	// Multi-frame Image" (Table C.7.6.16-1).
-	if n, err := strconv.Atoi(text(ds, tagNumberOfFrames)); err == nil && frames != nil && len(frames) != n {
+	// Number of Frames is an IS: PS3.5 Table 6.2-1 allows leading spaces.
+	if n, err := strconv.Atoi(strings.TrimSpace(text(ds, tagNumberOfFrames))); err == nil && frames != nil && len(frames) != n {
 		c.add(Finding{Severity: Error, Tag: tagPerFrameGroups.String(), Path: tagPerFrameGroups.String(),
 			Name: "Per-Frame Functional Groups Sequence", Module: multiFrameFunctionalGroups, Reference: moduleRef,
 			Rule: "Items", Message: fmt.Sprintf("%d item(s); the sequence holds one for each frame, and Number of "+
@@ -463,7 +629,10 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 
 		required := fg.Usage == Mandatory
 		if fg.Usage == Conditional {
-			h, known, why := evaluate(ds, fg.When, nil)
+			h, known, why := c.evaluate(ds, fg.When, nil)
+			if fg.When != nil && fg.When.Test == RecordedOnlyHere {
+				h, known = present, true
+			}
 			switch {
 			case known && h:
 				required = true
@@ -498,10 +667,12 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 		}
 
 		if inShared {
+			c.frame, c.shared = shared, shared
 			c.attributes(shared, roots, tagSharedGroups.String()+"[1] ", module, table)
+			c.frame, c.shared = nil, nil
 		}
 		if len(with) > 0 {
-			c.perFrame(frames, with, roots, module, table)
+			c.perFrame(frames, with, shared, roots, module, table)
 		}
 	}
 }
@@ -509,9 +680,11 @@ func (c *checker) functionalGroups(ds *dataset.Dataset, iod *IOD) {
 // perFrame checks a macro in the per-frame items that hold it. What is wrong
 // in many frames is said once, with how many: an image of a thousand frames
 // missing one attribute in each is one finding, not a thousand.
-func (c *checker) perFrame(frames []*dataset.Dataset, with []int, roots []*node, module string, table *Table) {
-	sub := &checker{report: &Report{}, findings: map[string]bool{}}
+func (c *checker) perFrame(frames []*dataset.Dataset, with []int, shared *dataset.Dataset, roots []*node, module string,
+	table *Table) {
+	sub := &checker{report: &Report{}, findings: map[string]bool{}, shared: shared, top: c.top, required: c.required}
 	for _, i := range with {
+		sub.frame = frames[i-1]
 		sub.attributes(frames[i-1], roots, fmt.Sprintf("%s[%d] ", tagPerFrameGroups, i), module, table)
 	}
 	type seen struct {
@@ -606,6 +779,14 @@ func (c *checker) attributes(ds *dataset.Dataset, nodes []*node, path, module st
 	// data set (the top level, an enclosing item), and which one is not
 	// said; it is not evaluated. At the top level the whole data set is in
 	// reach.
+	byTag := map[uint32][]*node{}
+	for _, n := range nodes {
+		byTag[n.row.Tag] = append(byTag[n.row.Tag], n)
+	}
+	for _, n := range nodes {
+		n.peers = byTag[n.row.Tag]
+	}
+
 	var siblings map[uint32]bool
 	if path != "" {
 		siblings = map[uint32]bool{}
@@ -704,11 +885,11 @@ func repeatingGroupsOf(ds *dataset.Dataset, r Row) []uint16 {
 }
 
 // inRepeatingGroup reports whether a tag is in one of the groups a repeating
-// row's pattern stands for (see repeatingGroupsOf).
+// row's pattern stands for (see repeatingGroupsOf): the row's fixed part of
+// the group, and a repeating group of PS3.5 7.6 (tag.IsRepeatingGroup).
 func inRepeatingGroup(r Row, t tag.Tag) bool {
 	groupMask := r.Mask >> 16
-	free := uint32(t.Group()) &^ groupMask
-	return uint32(t.Group())&groupMask == (r.Tag>>16)&groupMask && free%2 == 0 && free <= 0x1E
+	return uint32(t.Group())&groupMask == (r.Tag>>16)&groupMask && tag.IsRepeatingGroup(t.Group())
 }
 
 // inGroup is a repeating row's tag in group g: (60xx,0010) in 6002 is
@@ -727,14 +908,21 @@ func (c *checker) attribute(ds *dataset.Dataset, n *node, t tag.Tag, path, modul
 	f := Finding{Tag: t.String(), Path: where, Name: r.Name, Module: module, Reference: ref,
 		Rule: "Type " + r.Type.String()}
 
+	// Another module's row overrides this one's Type: that row says
+	// whether the attribute is required.
+	typed := path != "" || !c.overridden[uint32(t)] || r.OverridesType
+
 	elem, ok := ds.Get(t)
 	if !ok {
+		if !typed {
+			return
+		}
 		switch r.Type {
 		case Type1, Type2:
 			f.Severity, f.Message = Error, "absent; a Type "+r.Type.String()+" attribute is required"
 			c.add(f)
 		case Type1C, Type2C:
-			holds, known, why := evaluate(ds, r.When, siblings)
+			holds, known, why := c.evaluate(ds, r.When, siblings)
 			switch {
 			case known && holds:
 				f.Severity = Error
@@ -759,7 +947,7 @@ func (c *checker) attribute(ds *dataset.Dataset, n *node, t tag.Tag, path, modul
 	// it may be present otherwise: PS3.5 7.4.2 and 7.4.4 say it shall
 	// not be included.
 	if (r.Type == Type1C || r.Type == Type2C) && r.When != nil && !r.When.Otherwise {
-		if holds, known, _ := evaluate(ds, r.When, siblings); known && !holds {
+		if holds, known, _ := c.evaluate(ds, r.When, siblings); known && !holds {
 			g := f
 			g.Severity = Error
 			g.Message = "present; the condition does not hold, and PS3.3 does not say it may be present " +
@@ -770,7 +958,7 @@ func (c *checker) attribute(ds *dataset.Dataset, n *node, t tag.Tag, path, modul
 
 	seq, isSeq := elem.GetValue().(*sequence.Sequence)
 	empty := isEmpty(elem, isSeq, seq)
-	if empty && (r.Type == Type1 || r.Type == Type1C) {
+	if typed && empty && (r.Type == Type1 || r.Type == Type1C) {
 		f.Severity = Error
 		f.Message = "present and empty; a Type " + r.Type.String() + " attribute has a value"
 		if isSeq {
@@ -795,18 +983,20 @@ func (c *checker) attribute(ds *dataset.Dataset, n *node, t tag.Tag, path, modul
 // condition is prose (no Condition), it names an attribute outside the item
 // (siblings, when not nil, are the attributes in reach), or the value it
 // tests is not one value of text or numbers.
-func evaluate(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
+func (c *checker) evaluate(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
 	if cond == nil {
 		return false, false, ""
 	}
 	// Clauses joined by "and": one that does not hold decides it, even when
 	// another cannot be decided; it holds only when every one is known to.
-	holds, known, why = evaluateClause(ds, cond, siblings)
+	// A clause may be several joined by "or" itself (any of several codes),
+	// so each is decided as a condition.
+	holds, known, why = c.evaluateClause(ds, cond, siblings)
 	for i := range cond.And {
 		if known && !holds {
 			return false, true, ""
 		}
-		h, k, w := evaluateClause(ds, &cond.And[i], siblings)
+		h, k, w := c.evaluate(ds, &cond.And[i], siblings)
 		switch {
 		case k && !h:
 			return false, true, ""
@@ -816,27 +1006,86 @@ func evaluate(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (h
 			holds = holds && h
 		}
 	}
+	// Clauses joined by "or": one that holds decides it; it does not hold
+	// only when every one is known not to.
+	for i := range cond.Or {
+		if known && holds {
+			return true, true, ""
+		}
+		h, k, w := c.evaluate(ds, &cond.Or[i], siblings)
+		switch {
+		case k && h:
+			return true, true, ""
+		case !k && known:
+			holds, known, why = false, false, w
+		}
+	}
 	return holds, known, why
 }
 
 // evaluateClause decides one clause of a condition, as evaluate does.
-func evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
+func (c *checker) evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bool) (holds, known bool, why string) {
+	if cond.Test == IsFirstItem {
+		if c.item == 0 {
+			return false, false, " (the condition is on the item, and the attribute is not in one)"
+		}
+		return c.item == 1, true, ""
+	}
+	if cond.Test == IsPairedStructure {
+		return c.pairedStructure(ds)
+	}
+	if cond.Test == RecordedOnlyHere && cond.Tag == 0 {
+		return false, false, ""
+	}
+	if cond.Test == NotRequiredByIOD {
+		if c.required == nil {
+			return false, false, " (the IOD of the instance is not known here)"
+		}
+		return !c.required[cond.Tag], true, ""
+	}
 	t := tag.Tag(cond.Tag)
+	if cond.InFrame {
+		ds, siblings = c.inFrame(t), nil
+	}
 	if siblings != nil && !siblings[cond.Tag] {
 		return false, false, " (the condition names " + t.String() + ", which is not in this item)"
 	}
 	elem, present := ds.Get(t)
 	switch cond.Test {
-	case IsPresent:
+	case IsPresent, RecordedOnlyHere:
 		return present, true, ""
 	case IsAbsent:
 		return !present, true, ""
-	case HasValue, IsPresentWithValue:
+	case IsNotEmpty:
+		if !present {
+			return false, true, ""
+		}
+		seq, isSeq := elem.GetValue().(*sequence.Sequence)
+		return !isEmpty(elem, isSeq, seq), true, ""
+	case ContainsCode:
+		if !present {
+			return false, true, ""
+		}
+		seq, isSeq := elem.GetValue().(*sequence.Sequence)
+		if !isSeq || len(cond.Values) != 2 {
+			return false, false, " (the condition tests a code, and " + t.String() + " is not a sequence)"
+		}
+		for _, raw := range seq.Items() {
+			if item, ok := raw.(*dataset.Dataset); ok && strings.TrimSpace(text(item, tagCodeValue)) == cond.Values[0] &&
+				strings.TrimSpace(text(item, tagCodingScheme)) == cond.Values[1] {
+				return true, true, ""
+			}
+		}
+		return false, true, ""
+	case HasValue, IsPresentWithValue, IsNotValue, HasValueOtherThan, IsGreaterThan, IncludesValue:
 	default:
 		return false, false, ""
 	}
+	// What an absent or empty attribute is: it has no value, so it is not
+	// any value.
+	none := cond.Test == IsNotValue
 	if !present {
-		return false, true, ""
+		return none, true, ""
 	}
 	if _, isSeq := elem.GetValue().(*sequence.Sequence); isSeq {
 		return false, false, " (the condition tests the value of " + t.String() + ", a sequence)"
@@ -845,10 +1094,18 @@ func evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bo
 	if values == nil {
 		return false, false, " (the value of " + t.String() + " is not text or numbers)"
 	}
+	if cond.Test == IncludesValue {
+		for _, v := range values {
+			if v != "" && matchesTerm(v, cond.Values) {
+				return true, true, ""
+			}
+		}
+		return false, true, ""
+	}
 	var v string
 	switch {
 	case cond.Value > 0 && cond.Value > len(values):
-		return false, true, ""
+		return none, true, ""
 	case cond.Value > 0:
 		v = values[cond.Value-1]
 	case len(values) > 1:
@@ -858,7 +1115,90 @@ func evaluateClause(ds *dataset.Dataset, cond *Condition, siblings map[uint32]bo
 	default:
 		v = values[0]
 	}
+	switch cond.Test {
+	case IsNotValue:
+		return v == "" || !matchesTerm(v, cond.Values), true, ""
+	case HasValueOtherThan:
+		return v != "" && !matchesTerm(v, cond.Values), true, ""
+	case IsGreaterThan:
+		n, ok := number(v)
+		limit, limitOK := number(cond.Values[0])
+		if v == "" {
+			return false, true, ""
+		}
+		if !ok || !limitOK {
+			return false, false, " (the value of " + t.String() + " is not a number)"
+		}
+		return n > limit, true, ""
+	}
 	return v != "" && matchesTerm(v, cond.Values), true, ""
+}
+
+// pairedStructure decides whether the body part examined is a paired
+// structure (IsPairedStructure): Body Part Examined (0018,0015) as the
+// concept PS3.16 Table L-1 gives it, or else the code of the first item of
+// Anatomic Region Sequence (0008,2218), as PS3.16 Table L-5 says. The data
+// set the condition is read in is looked at, then the top level.
+func (c *checker) pairedStructure(ds *dataset.Dataset) (holds, known bool, why string) {
+	for _, src := range []*dataset.Dataset{ds, c.top} {
+		if src == nil {
+			continue
+		}
+		if part := strings.TrimSpace(text(src, tagBodyPartExamined)); part != "" {
+			if code, ok := codes.BodyPart(part); ok {
+				if paired, known := codes.Paired(code); known {
+					return paired, true, ""
+				}
+			}
+			return false, false, " (PS3.16 Table L-5 does not say whether Body Part Examined " + part + " is paired)"
+		}
+		if seq := sequenceOf(src, tagAnatomicRegion); seq != nil && seq.Length() > 0 {
+			if item, ok := seq.Items()[0].(*dataset.Dataset); ok {
+				code := codes.Code{Value: strings.TrimSpace(text(item, tagCodeValue)),
+					SchemeDesignator: strings.TrimSpace(text(item, tagCodingScheme))}
+				if paired, known := codes.Paired(code); known {
+					return paired, true, ""
+				}
+			}
+			return false, false, " (PS3.16 Table L-5 does not say whether the Anatomic Region Sequence's code is paired)"
+		}
+	}
+	return false, false, " (no Body Part Examined (0018,0015) or Anatomic Region Sequence (0008,2218) says what the body part is)"
+}
+
+var (
+	tagBodyPartExamined = tag.New(0x0018, 0x0015)
+	tagAnatomicRegion   = tag.New(0x0008, 0x2218)
+)
+
+// inFrame is the data set that holds an attribute "of this Frame": the
+// frame's item of the Per-Frame Functional Groups Sequence or an item of one
+// of its functional group sequences, then the same of the shared item, then
+// the top level. An empty data set when none holds it.
+func (c *checker) inFrame(t tag.Tag) *dataset.Dataset {
+	for _, src := range []*dataset.Dataset{c.frame, c.shared} {
+		if src == nil {
+			continue
+		}
+		if _, ok := src.Get(t); ok {
+			return src
+		}
+		for _, g := range src.Tags() {
+			if seq := sequenceOf(src, g); seq != nil && seq.Length() > 0 {
+				if item, ok := seq.Items()[0].(*dataset.Dataset); ok {
+					if _, ok := item.Get(t); ok {
+						return item
+					}
+				}
+			}
+		}
+	}
+	if c.top != nil {
+		if _, ok := c.top.Get(t); ok {
+			return c.top
+		}
+	}
+	return dataset.NewDataset()
 }
 
 // firstAbsent is the outermost conditional inclusion of groups none of whose
@@ -884,12 +1224,47 @@ func (c *checker) items(seq *sequence.Sequence, n *node, where, module, ref stri
 				Message: fmt.Sprintf("%d item(s); the sequence holds %s", count, itemRange(ic))})
 		}
 	}
+	if n.row.ContextGroup != 0 && !c.opts.SkipContextGroups {
+		items := make([]any, 0, seq.Length())
+		for _, it := range seq.Items() {
+			items = append(items, it)
+		}
+		c.contextGroup(items, n, where, module)
+	}
+
+	// What an item may hold is the sequence's table, unless that table was
+	// cut short where it includes itself again.
+	var named map[uint32]bool
+	if c.opts.NotInIOD {
+		named = map[uint32]bool{}
+		peers := n.peers
+		if len(peers) == 0 {
+			peers = []*node{n}
+		}
+	all:
+		for _, p := range peers {
+			for _, child := range p.children {
+				if child.deeper {
+					named = nil
+					break all
+				}
+				named[child.row.Tag] = true
+			}
+		}
+	}
 	for i, raw := range seq.Items() {
 		item, ok := raw.(*dataset.Dataset)
 		if !ok {
 			continue
 		}
-		c.attributes(item, n.children, fmt.Sprintf("%s[%d] ", where, i+1), module, moduleTable)
+		path := fmt.Sprintf("%s[%d] ", where, i+1)
+		outer := c.item
+		c.item = i + 1
+		c.attributes(item, n.children, path, module, moduleTable)
+		c.item = outer
+		if named != nil && len(n.children) > 0 {
+			c.notInIOD(item, path, func(t tag.Tag) bool { return named[uint32(t)] })
+		}
 	}
 }
 
@@ -1064,17 +1439,20 @@ func valuesOf(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement) []stri
 		return nil
 	}
 	vr := ds.ResolveVR(t, elem)
-	switch vr {
-	case dataelem.LT, dataelem.ST, dataelem.UT, dataelem.UR:
+	switch {
+	case vrfacts.IsSingleValued(string(vr)):
 		return []string{strings.TrimRight(string(raw), " \x00")}
-	case dataelem.US, dataelem.SS, dataelem.UL, dataelem.SL, dataelem.FL, dataelem.FD,
-		dataelem.UV, dataelem.SV, dataelem.AT:
+	case vrfacts.IsBinaryNumber(string(vr)) || vr == dataelem.AT:
 		return binaryValues(vr, raw)
 	}
 	if !dataelem.IsTextVR(vr) {
 		return nil
 	}
-	parts := strings.Split(strings.TrimRight(string(raw), " \x00"), `\`)
+	var encodings []string
+	if cs := ds.GetCharacterSet(); cs != nil {
+		encodings = cs.Encodings
+	}
+	parts := charset.SplitValues([]byte(strings.TrimRight(string(raw), " \x00")), encodings)
 	for i := range parts {
 		parts[i] = strings.Trim(parts[i], " \x00")
 	}
@@ -1083,53 +1461,59 @@ func valuesOf(ds *dataset.Dataset, t tag.Tag, elem *dataelem.DataElement) []stri
 
 // binaryValues renders the numbers of a binary VR as decimal text.
 func binaryValues(vr dataelem.VR, raw []byte) []string {
-	size := map[dataelem.VR]int{dataelem.US: 2, dataelem.SS: 2, dataelem.UL: 4, dataelem.SL: 4,
-		dataelem.FL: 4, dataelem.FD: 8, dataelem.UV: 8, dataelem.SV: 8, dataelem.AT: 4}[vr]
+	size := vrfacts.ValueSize(string(vr))
 	if size == 0 || len(raw)%size != 0 {
 		return nil
 	}
-	out := make([]string, 0, len(raw)/size)
-	for off := 0; off < len(raw); off += size {
-		b := raw[off : off+size]
-		var s string
-		switch vr {
-		case dataelem.US:
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
-		case dataelem.SS:
-			s = strconv.FormatInt(int64(int16(binary.LittleEndian.Uint16(b))), 10)
-		case dataelem.AT:
-			// A group and an element, as PS3.3 writes a tag in a list of
-			// terms: 00181063 for (0018,1063).
-			s = fmt.Sprintf("%04X%04X", binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint16(b[2:]))
-		case dataelem.UL:
-			s = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b)), 10)
-		case dataelem.SL:
-			s = strconv.FormatInt(int64(int32(binary.LittleEndian.Uint32(b))), 10)
-		case dataelem.FL:
-			s = strconv.FormatFloat(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), 'g', -1, 32)
-		case dataelem.FD:
-			s = strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 'g', -1, 64)
-		case dataelem.UV:
-			s = strconv.FormatUint(binary.LittleEndian.Uint64(b), 10)
-		case dataelem.SV:
-			s = strconv.FormatInt(int64(binary.LittleEndian.Uint64(b)), 10)
+	// The numbers are values.DecodeNumbers', the one decoder; an AT is read
+	// as the unsigned words of its group and element.
+	name := string(vr)
+	if vr == dataelem.AT {
+		name = "US"
+	}
+	n, err := values.DecodeNumbers(name, raw, true)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, n.Len())
+	switch {
+	case vr == dataelem.AT:
+		// A group and an element, as PS3.3 writes a tag in a list of
+		// terms: 00181063 for (0018,1063).
+		for i := 0; i+1 < len(n.Unsigned); i += 2 {
+			out = append(out, fmt.Sprintf("%04X%04X", n.Unsigned[i], n.Unsigned[i+1]))
 		}
-		out = append(out, s)
+	case vr == dataelem.FL || vr == dataelem.FD:
+		bits := 64
+		if vr == dataelem.FL {
+			bits = 32
+		}
+		for _, v := range n.Float {
+			out = append(out, strconv.FormatFloat(v, 'g', -1, bits))
+		}
+	case n.Signed != nil:
+		for _, v := range n.Signed {
+			out = append(out, strconv.FormatInt(v, 10))
+		}
+	default:
+		for _, v := range n.Unsigned {
+			out = append(out, strconv.FormatUint(v, 10))
+		}
 	}
 	return out
 }
 
-// text reads a text value without its padding.
+// text reads a text value without the padding at its end, through
+// dataelem.DataElement.Text. A leading space stays: PS3.5 Table 6.2-1 makes it
+// content for most VRs and an error in a UID (PS3.5 9.1), and trimming it hid
+// that. A caller of a VR that allows leading spaces (an IS) trims them.
 func text(ds *dataset.Dataset, t tag.Tag) string {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return ""
 	}
-	raw, ok := elem.Bytes()
-	if !ok {
-		return ""
-	}
-	return strings.Trim(string(raw), " \x00")
+	s, _ := elem.Text()
+	return s
 }
 
 // Sort orders the findings: errors first, then warnings, then what was not

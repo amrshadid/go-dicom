@@ -32,19 +32,45 @@ func main() {
 }
 ```
 
-## Profiles
+## Options and profiles
 
-| Profile | Description |
-|---------|-------------|
-| `BasicProfile` | Standard PS3.15 Annex E basic profile |
-| `CleanDescriptorsProfile` | Clean description fields instead of removing |
-| `CleanGraphicsProfile` | Record the Clean Graphics Option (113103); changes no attribute itself |
-| `CleanStructuredContentProfile` | Clean structured content |
-| `RetainLongFullDatesProfile` | Keep Study Date and Study Time; other dates follow the Basic Profile |
-| `RetainPatientCharsProfile` | Keep age, sex, size, weight |
-| `RetainDeviceIdentProfile` | Keep device information |
-| `RetainUIDsProfile` | Keep original UIDs |
-| `RetainSafePrivateProfile` | Keep safe private tags |
+The options of PS3.15 Table E.1-1 combine, each applied from its whole
+column of the table:
+
+```go
+anon, err := anonymize.New(anonymize.Config{Options: anonymize.Options{
+    RetainUIDs:           true,
+    RetainDeviceIdentity: true,
+    Dates:                anonymize.DatesFull,
+}})
+```
+
+The fields are `RetainSafePrivate`, `RetainUIDs`, `RetainDeviceIdentity`,
+`RetainInstitutionIdentity`, `RetainPatientCharacteristics`, `Dates`
+(`DatesBasic`, `DatesFull`, `DatesModified`), `CleanDescriptors`,
+`CleanStructuredContent` and `CleanGraphics`. A custom action wins over the
+options, the options over `SetRetainPatientName` / `SetRetainPatientID`, and
+those over the Basic Profile; an attribute the table does not list is kept.
+`Explain(tag)` reports the code applied, the column it came from and the
+action. Modified Dates needs a date shifter, which cannot be given yet:
+`Anonymize` returns `ErrNoDateShifter` for it.
+
+A `Profile` is the Basic Profile with at most one option, and
+`NewAnonymizer(p)` is `New(Config{Options: p.Options()})`:
+
+| Profile | Option |
+|---------|--------|
+| `BasicProfile` | none |
+| `CleanDescriptorsProfile` | Clean Descriptors |
+| `CleanGraphicsProfile` | Clean Graphics |
+| `CleanStructuredContentProfile` | Clean Structured Content |
+| `RetainLongFullDatesProfile` | Retain Longitudinal Temporal Information with Full Dates |
+| `RetainLongModifiedDatesProfile` | Retain Longitudinal Temporal Information with Modified Dates |
+| `RetainPatientCharsProfile` | Retain Patient Characteristics |
+| `RetainDeviceIdentProfile` | Retain Device Identity |
+| `RetainInstitutionIdentityProfile` | Retain Institution Identity |
+| `RetainUIDsProfile` | Retain UIDs |
+| `RetainSafePrivateProfile` | Retain Safe Private |
 
 ## Actions
 
@@ -54,9 +80,27 @@ func main() {
 | `ActionEmpty` | Replace with zero-length value |
 | `ActionReplace` | Replace with dummy value |
 | `ActionKeep` | Keep unchanged |
-| `ActionClean` | Clean (context-dependent) |
+| `ActionClean` | Clean by the value's VR: text through the `TextCleaner`, AE to a dummy or pseudonym, UI replaced, other values a dummy |
 | `ActionUID` | Replace UID with remapped UID |
-| `ActionDummy` | Replace with default value for VR |
+| `ActionDummy` | Replace with a non-empty value of the VR (`DummyValue`); a UID gets its new UID |
+
+## UIDs
+
+UIDs are replaced consistently within one Anonymizer, each value of a
+multi-valued attribute on its own. `Config.UIDs` takes the `UIDMapper`:
+a `UIDMap` (the default: random `2.25` UIDs kept in memory, which can be
+shared between Anonymizers, seeded, loaded and saved as JSON) or
+`NewKeyedUIDs(key)`, which derives each UID from the original with
+HMAC-SHA256 under a key of at least 16 bytes, the same in every process.
+The map, and the key, link the output back to the originals.
+
+## Private attributes
+
+Every private element is removed unless Retain Safe Private keeps it (PS3.15
+Table E.3.10-1, looked up by creator) or the caller keeps it:
+`SetPrivateAction(group, creator, element, action)` names it by creator, in
+whichever block the file put it; `SetCustomAction` on a private tag names one
+block.
 
 ## Templates
 
@@ -84,9 +128,9 @@ anon.Anonymize(ds)
 ### Pre-built Templates
 
 - `BasicProfileTemplate()` - every attribute of PS3.15 Table E.1-1, with the action the Basic Profile applies
-- `CleanDescriptorsTemplate()` - Cleans descriptions instead of removing
-- `RetainDatesTemplate()` - Keeps full dates
-- `RetainDeviceTemplate()` - Keeps device identity
+- `CleanDescriptorsTemplate()` - the Clean Descriptors column of Table E.1-1
+- `RetainDatesTemplate()` - the Retain Longitudinal Temporal Information with Full Dates column
+- `RetainDeviceTemplate()` - the Retain Device Identity column
 
 ## The Standard's Table as Data
 
@@ -96,7 +140,7 @@ code in the Basic Profile column and its code in each option column, as the
 standard writes them (`X/Z/D`, `X/D`, `Z/D`, `X/Z` and `X/Z/U*` are not
 resolved). `ProfileEntries()` yields the same rows one at a time,
 `LookupProfileEntry(tag)` finds one, and `ProfileTableEdition` names the
-edition of the standard the table was generated from (`scripts/ps315-table.py`
+edition of the standard the table was generated from (`scripts/gen/ps315-table.py`
 regenerates it). What comes back is a copy; changing it does not change the
 library.
 
@@ -110,7 +154,7 @@ The private attributes that `RetainSafePrivateProfile` keeps are PS3.15
 Table E.3.10-1, readable the same way: `LookupSafePrivate(group, creator,
 element)` says whether the table lists an attribute as safe and returns its
 value representation, `SafePrivateEntries()` iterates the 479 rows, and
-`SafePrivateEdition` names the edition (`scripts/safe-private-table.py`
+`SafePrivateEdition` names the edition (`scripts/gen/safe-private-table.py`
 regenerates it).
 
 ## Recording the Method

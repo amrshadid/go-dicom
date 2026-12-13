@@ -8,6 +8,7 @@ import (
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"github.com/amrshadid/go-dicom/network"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -423,7 +424,7 @@ func (h *nRecorder) expect(t *testing.T, want []nEvent) {
 // recorder, and returns its address.
 func serveRecorder(t *testing.T, recorder *nRecorder, classes ...string) string {
 	t.Helper()
-	requirePynetdicom(t)
+	outsidetools.Pynetdicom(t)
 	scp := network.NewSCP(network.SCPConfig{AETitle: "GO_NSCP", Port: freePort(t), BindAddress: "127.0.0.1"})
 	scp.SetHandler(recorder)
 	scp.SetSupportedAbstractSyntaxes(classes)

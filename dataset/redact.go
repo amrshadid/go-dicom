@@ -131,13 +131,8 @@ func (ds *Dataset) redactWith(frame int, regions []PixelRegion, options *RedactO
 		if err != nil {
 			return err
 		}
-		vr := ds.ResolveVR(pixelData, elem)
-		as := ds.cloneWithoutPixelData()
-		p := &pendingRedaction{
-			ref: ref, vr: vr, before: as, view: as,
-			infoBefore: info, infoAfter: info, fills: []*regionFill{fill},
-		}
-		elem.SetVR(vr)
+		p := ds.pendingInFile(elem, ref, info)
+		p.fills = []*regionFill{fill}
 		elem.SetValue(p.stream())
 		return nil
 	}

@@ -1,0 +1,1324 @@
+{
+  "schemaVersion": 1,
+  "a": "<corpus>/CT_small.dcm",
+  "b": "<corpus>/MR_small.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [
+    "(0010,0010)"
+  ],
+  "ignoredFileMeta": true,
+  "ignoredPrivate": true,
+  "differences": [
+    {
+      "path": "(0008,0005)",
+      "tag": "(0008,0005)",
+      "keyword": "SpecificCharacterSet",
+      "name": "Specific Character Set",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "CS",
+        "value": "ISO_IR 100",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0008,0008)",
+      "tag": "(0008,0008)",
+      "keyword": "ImageType",
+      "name": "Image Type",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "ORIGINAL\\PRIMARY\\AXIAL",
+        "length": 22
+      },
+      "b": {
+        "vr": "CS",
+        "value": "DERIVED\\SECONDARY\\OTHER",
+        "length": 24
+      }
+    },
+    {
+      "path": "(0008,0012)",
+      "tag": "(0008,0012)",
+      "keyword": "InstanceCreationDate",
+      "name": "Instance Creation Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "20040119",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "20040826",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0013)",
+      "tag": "(0008,0013)",
+      "keyword": "InstanceCreationTime",
+      "name": "Instance Creation Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "072731",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "185434",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,0016)",
+      "tag": "(0008,0016)",
+      "keyword": "SOPClassUID",
+      "name": "SOP Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.2",
+        "length": 26
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.2.840.10008.5.1.4.1.1.4",
+        "length": 26
+      }
+    },
+    {
+      "path": "(0008,0018)",
+      "tag": "(0008,0018)",
+      "keyword": "SOPInstanceUID",
+      "name": "SOP Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.1.1.1.1.20040119072730.12322",
+        "length": 48
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.1.4.1.1.20040826185059.5457",
+        "length": 46
+      }
+    },
+    {
+      "path": "(0008,0020)",
+      "tag": "(0008,0020)",
+      "keyword": "StudyDate",
+      "name": "Study Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "20040119",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "20040826",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0021)",
+      "tag": "(0008,0021)",
+      "keyword": "SeriesDate",
+      "name": "Series Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "19970430",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0022)",
+      "tag": "(0008,0022)",
+      "keyword": "AcquisitionDate",
+      "name": "Acquisition Date",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DA",
+        "value": "19970430",
+        "length": 8
+      },
+      "b": {
+        "vr": "DA",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0023)",
+      "tag": "(0008,0023)",
+      "keyword": "ContentDate",
+      "name": "Content Date",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DA",
+        "value": "19970430",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0030)",
+      "tag": "(0008,0030)",
+      "keyword": "StudyTime",
+      "name": "Study Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "072730",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "185059",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,0031)",
+      "tag": "(0008,0031)",
+      "keyword": "SeriesTime",
+      "name": "Series Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "112749",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0032)",
+      "tag": "(0008,0032)",
+      "keyword": "AcquisitionTime",
+      "name": "Acquisition Time",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "TM",
+        "value": "112936",
+        "length": 6
+      },
+      "b": {
+        "vr": "TM",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0008,0033)",
+      "tag": "(0008,0033)",
+      "keyword": "ContentTime",
+      "name": "Content Time",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "TM",
+        "value": "113008",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,0060)",
+      "tag": "(0008,0060)",
+      "keyword": "Modality",
+      "name": "Modality",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "CT",
+        "length": 2
+      },
+      "b": {
+        "vr": "CS",
+        "value": "MR",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0008,0070)",
+      "tag": "(0008,0070)",
+      "keyword": "Manufacturer",
+      "name": "Manufacturer",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "GE MEDICAL SYSTEMS",
+        "length": 18
+      },
+      "b": {
+        "vr": "LO",
+        "value": "TOSHIBA_MEC",
+        "length": 12
+      }
+    },
+    {
+      "path": "(0008,0080)",
+      "tag": "(0008,0080)",
+      "keyword": "InstitutionName",
+      "name": "Institution Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "JFK IMAGING CENTER",
+        "length": 18
+      },
+      "b": {
+        "vr": "LO",
+        "value": "TOSHIBA",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0008,0201)",
+      "tag": "(0008,0201)",
+      "keyword": "TimezoneOffsetFromUTC",
+      "name": "Timezone Offset From UTC",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "-0500",
+        "length": 6
+      },
+      "b": {
+        "vr": "SH",
+        "value": "-0400",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,1010)",
+      "tag": "(0008,1010)",
+      "keyword": "StationName",
+      "name": "Station Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "CT01_OC0",
+        "length": 8
+      },
+      "b": {
+        "vr": "SH",
+        "value": "000000000",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0008,1030)",
+      "tag": "(0008,1030)",
+      "keyword": "StudyDescription",
+      "name": "Study Description",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "e+1",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0008,1060)",
+      "tag": "(0008,1060)",
+      "keyword": "NameOfPhysiciansReadingStudy",
+      "name": "Name of Physician(s) Reading Study",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "PN",
+        "value": "----",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0008,1070)",
+      "tag": "(0008,1070)",
+      "keyword": "OperatorsName",
+      "name": "Operators' Name",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "PN",
+        "value": "----",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0008,1090)",
+      "tag": "(0008,1090)",
+      "keyword": "ManufacturerModelName",
+      "name": "Manufacturer's Model Name",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "RHAPSODE",
+        "length": 8
+      },
+      "b": {
+        "vr": "LO",
+        "value": "MRT50H1",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0010,0020)",
+      "tag": "(0010,0020)",
+      "keyword": "PatientID",
+      "name": "Patient ID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "1CT1",
+        "length": 4
+      },
+      "b": {
+        "vr": "LO",
+        "value": "4MR1",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0010,0040)",
+      "tag": "(0010,0040)",
+      "keyword": "PatientSex",
+      "name": "Patient's Sex",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "O",
+        "length": 2
+      },
+      "b": {
+        "vr": "CS",
+        "value": "F",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0010,1002)",
+      "tag": "(0010,1002)",
+      "keyword": "OtherPatientIDsSequence",
+      "name": "Other Patient IDs Sequence",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 2
+      }
+    },
+    {
+      "path": "(0010,1010)",
+      "tag": "(0010,1010)",
+      "keyword": "PatientAge",
+      "name": "Patient's Age",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "AS",
+        "value": "000Y",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0010,1020)",
+      "tag": "(0010,1020)",
+      "keyword": "PatientSize",
+      "name": "Patient's Size",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0010,1030)",
+      "tag": "(0010,1030)",
+      "keyword": "PatientWeight",
+      "name": "Patient's Weight",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "0.000000",
+        "length": 8
+      },
+      "b": {
+        "vr": "DS",
+        "value": "80.0000",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0010,21B0)",
+      "tag": "(0010,21B0)",
+      "keyword": "AdditionalPatientHistory",
+      "name": "Additional Patient History",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LT",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0018,0010)",
+      "tag": "(0018,0010)",
+      "keyword": "ContrastBolusAgent",
+      "name": "Contrast/Bolus Agent",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "ISOVUE300/100",
+        "length": 14
+      },
+      "b": {
+        "vr": "LO",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0018,0020)",
+      "tag": "(0018,0020)",
+      "keyword": "ScanningSequence",
+      "name": "Scanning Sequence",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "CS",
+        "value": "SE",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,0021)",
+      "tag": "(0018,0021)",
+      "keyword": "SequenceVariant",
+      "name": "Sequence Variant",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "CS",
+        "value": "NONE",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0018,0022)",
+      "tag": "(0018,0022)",
+      "keyword": "ScanOptions",
+      "name": "Scan Options",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "HELICAL MODE",
+        "length": 12
+      },
+      "b": {
+        "vr": "CS",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0018,0023)",
+      "tag": "(0018,0023)",
+      "keyword": "MRAcquisitionType",
+      "name": "MR Acquisition Type",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "CS",
+        "value": "3D",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,0050)",
+      "tag": "(0018,0050)",
+      "keyword": "SliceThickness",
+      "name": "Slice Thickness",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "5.000000",
+        "length": 8
+      },
+      "b": {
+        "vr": "DS",
+        "value": "0.8000",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0018,0060)",
+      "tag": "(0018,0060)",
+      "keyword": "KVP",
+      "name": "KVP",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "120",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0018,0080)",
+      "tag": "(0018,0080)",
+      "keyword": "RepetitionTime",
+      "name": "Repetition Time",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "4000.0000",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,0081)",
+      "tag": "(0018,0081)",
+      "keyword": "EchoTime",
+      "name": "Echo Time",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "240.0000",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,0083)",
+      "tag": "(0018,0083)",
+      "keyword": "NumberOfAverages",
+      "name": "Number of Averages",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "1.0000",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0018,0084)",
+      "tag": "(0018,0084)",
+      "keyword": "ImagingFrequency",
+      "name": "Imaging Frequency",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "63.92433900",
+        "length": 12
+      }
+    },
+    {
+      "path": "(0018,0085)",
+      "tag": "(0018,0085)",
+      "keyword": "ImagedNucleus",
+      "name": "Imaged Nucleus",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SH",
+        "value": "H",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,0086)",
+      "tag": "(0018,0086)",
+      "keyword": "EchoNumbers",
+      "name": "Echo Number(s)",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "IS",
+        "value": "1",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,0088)",
+      "tag": "(0018,0088)",
+      "keyword": "SpacingBetweenSlices",
+      "name": "Spacing Between Slices",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "5.000000",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,0090)",
+      "tag": "(0018,0090)",
+      "keyword": "DataCollectionDiameter",
+      "name": "Data Collection Diameter",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "480.000000",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,0091)",
+      "tag": "(0018,0091)",
+      "keyword": "EchoTrainLength",
+      "name": "Echo Train Length",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "IS",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0018,1000)",
+      "tag": "(0018,1000)",
+      "keyword": "DeviceSerialNumber",
+      "name": "Device Serial Number",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "LO",
+        "value": "-0000200",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,1020)",
+      "tag": "(0018,1020)",
+      "keyword": "SoftwareVersions",
+      "name": "Software Versions",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "05",
+        "length": 2
+      },
+      "b": {
+        "vr": "LO",
+        "value": "V3.51*P25",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,1040)",
+      "tag": "(0018,1040)",
+      "keyword": "ContrastBolusRoute",
+      "name": "Contrast/Bolus Route",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "IV",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,1100)",
+      "tag": "(0018,1100)",
+      "keyword": "ReconstructionDiameter",
+      "name": "Reconstruction Diameter",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "338.671600",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,1110)",
+      "tag": "(0018,1110)",
+      "keyword": "DistanceSourceToDetector",
+      "name": "Distance Source to Detector",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "1099.3100585938",
+        "length": 16
+      }
+    },
+    {
+      "path": "(0018,1111)",
+      "tag": "(0018,1111)",
+      "keyword": "DistanceSourceToPatient",
+      "name": "Distance Source to Patient",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "630.000000",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,1120)",
+      "tag": "(0018,1120)",
+      "keyword": "GantryDetectorTilt",
+      "name": "Gantry/Detector Tilt",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "0.000000",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,1130)",
+      "tag": "(0018,1130)",
+      "keyword": "TableHeight",
+      "name": "Table Height",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "133.699997",
+        "length": 10
+      }
+    },
+    {
+      "path": "(0018,1150)",
+      "tag": "(0018,1150)",
+      "keyword": "ExposureTime",
+      "name": "Exposure Time",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "IS",
+        "value": "1601",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0018,1151)",
+      "tag": "(0018,1151)",
+      "keyword": "XRayTubeCurrent",
+      "name": "X-Ray Tube Current",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "IS",
+        "value": "170",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0018,1152)",
+      "tag": "(0018,1152)",
+      "keyword": "Exposure",
+      "name": "Exposure",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "IS",
+        "value": "170",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0018,1160)",
+      "tag": "(0018,1160)",
+      "keyword": "FilterType",
+      "name": "Filter Type",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SH",
+        "value": "LARGE BOWTIE FIL",
+        "length": 16
+      }
+    },
+    {
+      "path": "(0018,1190)",
+      "tag": "(0018,1190)",
+      "keyword": "FocalSpots",
+      "name": "Focal Spot(s)",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "0.700000",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,1210)",
+      "tag": "(0018,1210)",
+      "keyword": "ConvolutionKernel",
+      "name": "Convolution Kernel",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SH",
+        "value": "STANDARD",
+        "length": 8
+      }
+    },
+    {
+      "path": "(0018,1314)",
+      "tag": "(0018,1314)",
+      "keyword": "FlipAngle",
+      "name": "Flip Angle",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "90",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0018,5100)",
+      "tag": "(0018,5100)",
+      "keyword": "PatientPosition",
+      "name": "Patient Position",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "CS",
+        "value": "FFS",
+        "length": 4
+      },
+      "b": {
+        "vr": "CS",
+        "value": "HFS",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0020,000D)",
+      "tag": "(0020,000D)",
+      "keyword": "StudyInstanceUID",
+      "name": "Study Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.2.1.20040119072730.12322",
+        "length": 44
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.2.4.20040826185059.5457",
+        "length": 42
+      }
+    },
+    {
+      "path": "(0020,000E)",
+      "tag": "(0020,000E)",
+      "keyword": "SeriesInstanceUID",
+      "name": "Series Instance UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.3.1.1.20040119072730.12322",
+        "length": 46
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.3.4.1.20040826185059.5457",
+        "length": 44
+      }
+    },
+    {
+      "path": "(0020,0010)",
+      "tag": "(0020,0010)",
+      "keyword": "StudyID",
+      "name": "Study ID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "SH",
+        "value": "1CT1",
+        "length": 4
+      },
+      "b": {
+        "vr": "SH",
+        "value": "4MR1",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0020,0012)",
+      "tag": "(0020,0012)",
+      "keyword": "AcquisitionNumber",
+      "name": "Acquisition Number",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "IS",
+        "value": "2",
+        "length": 2
+      },
+      "b": {
+        "vr": "IS",
+        "value": "0",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0020,0032)",
+      "tag": "(0020,0032)",
+      "keyword": "ImagePositionPatient",
+      "name": "Image Position (Patient)",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "-158.135803\\-179.035797\\-75.699997",
+        "length": 34
+      },
+      "b": {
+        "vr": "DS",
+        "value": "-83.9063\\-91.2000\\6.6406",
+        "length": 24
+      }
+    },
+    {
+      "path": "(0020,0037)",
+      "tag": "(0020,0037)",
+      "keyword": "ImageOrientationPatient",
+      "name": "Image Orientation (Patient)",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "1.000000\\0.000000\\0.000000\\0.000000\\1.000000\\0.000000",
+        "length": 54
+      },
+      "b": {
+        "vr": "DS",
+        "value": "1.0000\\0.0000\\0.0000\\0.0000\\1.0000\\0.0000",
+        "length": 42
+      }
+    },
+    {
+      "path": "(0020,0052)",
+      "tag": "(0020,0052)",
+      "keyword": "FrameOfReferenceUID",
+      "name": "Frame of Reference UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.4.1.1.20040119072730.12322",
+        "length": 46
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.3.6.1.4.1.5962.1.4.4.1.20040826185059.5457",
+        "length": 44
+      }
+    },
+    {
+      "path": "(0020,1040)",
+      "tag": "(0020,1040)",
+      "keyword": "PositionReferenceIndicator",
+      "name": "Position Reference Indicator",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "SN",
+        "length": 2
+      },
+      "b": {
+        "vr": "LO",
+        "value": "",
+        "length": 0
+      }
+    },
+    {
+      "path": "(0020,1041)",
+      "tag": "(0020,1041)",
+      "keyword": "SliceLocation",
+      "name": "Slice Location",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "-77.2040634155",
+        "length": 14
+      },
+      "b": {
+        "vr": "DS",
+        "value": "0.0000",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0028,0010)",
+      "tag": "(0028,0010)",
+      "keyword": "Rows",
+      "name": "Rows",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "US",
+        "value": "128",
+        "length": 2
+      },
+      "b": {
+        "vr": "US",
+        "value": "64",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0028,0011)",
+      "tag": "(0028,0011)",
+      "keyword": "Columns",
+      "name": "Columns",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "US",
+        "value": "128",
+        "length": 2
+      },
+      "b": {
+        "vr": "US",
+        "value": "64",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0028,0030)",
+      "tag": "(0028,0030)",
+      "keyword": "PixelSpacing",
+      "name": "Pixel Spacing",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "DS",
+        "value": "0.661468\\0.661468",
+        "length": 18
+      },
+      "b": {
+        "vr": "DS",
+        "value": "0.3125\\0.3125",
+        "length": 14
+      }
+    },
+    {
+      "path": "(0028,0106)",
+      "tag": "(0028,0106)",
+      "keyword": "SmallestImagePixelValue",
+      "name": "Smallest Image Pixel Value",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SS",
+        "value": "0",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0028,0107)",
+      "tag": "(0028,0107)",
+      "keyword": "LargestImagePixelValue",
+      "name": "Largest Image Pixel Value",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "SS",
+        "value": "4000",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0028,0120)",
+      "tag": "(0028,0120)",
+      "keyword": "PixelPaddingValue",
+      "name": "Pixel Padding Value",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "SS",
+        "value": "-2000",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0028,1050)",
+      "tag": "(0028,1050)",
+      "keyword": "WindowCenter",
+      "name": "Window Center",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "600",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0028,1051)",
+      "tag": "(0028,1051)",
+      "keyword": "WindowWidth",
+      "name": "Window Width",
+      "kind": "onlyInB",
+      "b": {
+        "vr": "DS",
+        "value": "1600",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0028,1052)",
+      "tag": "(0028,1052)",
+      "keyword": "RescaleIntercept",
+      "name": "Rescale Intercept",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "-1024",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0028,1053)",
+      "tag": "(0028,1053)",
+      "keyword": "RescaleSlope",
+      "name": "Rescale Slope",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "DS",
+        "value": "1",
+        "length": 2
+      }
+    },
+    {
+      "path": "(7FE0,0010)",
+      "tag": "(7FE0,0010)",
+      "keyword": "PixelData",
+      "name": "Pixel Data",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "OW",
+        "length": 32768
+      },
+      "b": {
+        "vr": "OW",
+        "length": 8192
+      },
+      "firstDifference": 0
+    },
+    {
+      "path": "(FFFC,FFFC)",
+      "tag": "(FFFC,FFFC)",
+      "keyword": "DataSetTrailingPadding",
+      "name": "Data Set Trailing Padding",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "OB",
+        "length": 126
+      },
+      "b": {
+        "vr": "OB",
+        "length": 126
+      },
+      "firstDifference": 82
+    }
+  ]
+}
+exit 1

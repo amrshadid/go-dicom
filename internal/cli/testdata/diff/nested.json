@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "a": "<dir>/a.dcm",
+  "b": "<dir>/b.dcm",
+  "equal": false,
+  "warnings": {
+    "a": [],
+    "b": []
+  },
+  "ignoredTags": [],
+  "ignoredFileMeta": false,
+  "ignoredPrivate": false,
+  "differences": [
+    {
+      "path": "(0008,1115)[0]/(0008,1140)[0]/(0008,1150)",
+      "tag": "(0008,1150)",
+      "keyword": "ReferencedSOPClassUID",
+      "name": "Referenced SOP Class UID",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "UI",
+        "value": "1.1.1",
+        "length": 6
+      },
+      "b": {
+        "vr": "UI",
+        "value": "1.1.2",
+        "length": 6
+      }
+    },
+    {
+      "path": "(0008,1115)[0]/(0008,1140)[1]",
+      "tag": "(0008,1140)",
+      "keyword": "ReferencedImageSequence",
+      "name": "Referenced Image Sequence",
+      "kind": "onlyInB",
+      "item": 1,
+      "b": {
+        "vr": "SQ",
+        "length": 0,
+        "items": 2
+      }
+    },
+    {
+      "path": "(0009,1001)",
+      "tag": "(0009,1001)",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "LO",
+        "value": "alpha",
+        "length": 6
+      },
+      "b": {
+        "vr": "LO",
+        "value": "beta",
+        "length": 4
+      }
+    },
+    {
+      "path": "(0009,1002)",
+      "tag": "(0009,1002)",
+      "kind": "changed",
+      "differs": [
+        "value"
+      ],
+      "a": {
+        "vr": "US",
+        "value": "7",
+        "length": 2
+      },
+      "b": {
+        "vr": "US",
+        "value": "8",
+        "length": 2
+      }
+    },
+    {
+      "path": "(0009,1003)",
+      "tag": "(0009,1003)",
+      "kind": "onlyInA",
+      "a": {
+        "vr": "LO",
+        "value": "only here",
+        "length": 10
+      }
+    }
+  ]
+}
+exit 1

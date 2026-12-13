@@ -28,22 +28,25 @@ var (
 // that the image holds none once they are filled, so they have to cover all
 // of it.
 //
-// Compressed pixel data is decompressed, as [dataset.Dataset.DecompressInPlace]
-// does, and stays native: the images that carry burned-in text are mostly
-// stored compressed (#240). Nothing is encoded again, so cleaning adds no
-// loss of its own, and the data set grows. See
-// [dataset.Dataset.RedactPixelRegions] for the layouts that are refused. On
-// an error the data set is left as it was, compressed if it was.
+// Compressed pixel data in a lossless transfer syntax keeps it: each frame
+// is decoded, filled and coded again in that syntax, losslessly, a frame at
+// a time ([dataset.Dataset.RecompressRedactingRegionsWith]), so memory is
+// the stored image, the result and a frame's work. Pixel data in a lossy
+// syntax, or one the library has no coder for, is decompressed and stays
+// native: coding it again would add a loss of its own, and the data set
+// grows. The images that carry burned-in text are mostly stored compressed
+// (#240). See [dataset.Dataset.RedactPixelRegions] for the layouts that are
+// refused. On an error the data set is left as it was, compressed if it
+// was.
 //
-// The image is worked on a frame at a time. Each compressed frame is decoded,
-// filled and kept before the next is decoded, so memory is the native image
-// that results and one frame, and not those and every frame decoded first.
 // Pixel data that was left in the file the data set was read from
 // (filereader.DICOMFile.GetDatasetWithValuesInFile) is not read here at all:
-// the regions are filled, and a compressed image decoded, as filewriter
-// copies the pixels into the output, a frame at a time, so a multi-gigabyte
-// image is redacted while it is written and never held. An image whose frames
-// will not decode is then refused when it is written, and not here.
+// the regions are filled, and a compressed image decoded and, in a lossless
+// syntax, coded in it again, as filewriter copies the pixels into the
+// output, a frame at a time, so a multi-gigabyte image is redacted while it
+// is written and never held. The file written is the same either way. An
+// image whose frames will not decode is then refused when it is written,
+// and not here.
 //
 // It is independent of Anonymize and may run before or after it. Alone it
 // does not set Patient Identity Removed, which is the profile's to say.
@@ -78,13 +81,17 @@ func (a *Anonymizer) CleanPixelData(ds *dataset.Dataset, regions ...dataset.Pixe
 	})
 }
 
-// redactRegions fills the regions with black in every frame of ds,
-// decompressing it as it goes when it is compressed, one frame at a time
-// (dataset.Dataset.DecompressRedactingRegions). A data set that does not
-// change on an error, and that holds nothing of the decompressed image but
-// the frame being filled.
+// redactRegions fills the regions with black in every frame of ds, one
+// frame at a time, keeping a lossless transfer syntax and decompressing any
+// other (dataset.Dataset.RecompressRedactingRegionsWith). A data set that
+// does not change on an error.
 func redactRegions(ds *dataset.Dataset, regions []dataset.PixelRegion) error {
-	return ds.DecompressRedactingRegions(regions...)
+	if len(regions) == 0 {
+		// No region: answered as it always was.
+		return ds.DecompressRedactingRegions()
+	}
+	_, err := ds.RecompressRedactingRegionsWith(dataset.RedactOptions{}, regions...)
+	return err
 }
 
 // AutomaticRedactionNote is what De-identification Method (0012,0063) says
@@ -152,7 +159,7 @@ func (a *Anonymizer) redactDetected(ds *dataset.Dataset, regions []dataset.Pixel
 // hasAutomaticNote reports whether ds says its text was redacted
 // automatically.
 func hasAutomaticNote(ds *dataset.Dataset) bool {
-	for _, value := range strings.Split(textOf(ds, tagMethod), `\`) {
+	for _, value := range strings.Split(ds.TextOrEmpty(tagMethod), `\`) {
 		if strings.TrimSpace(value) == AutomaticRedactionNote {
 			return true
 		}
@@ -167,7 +174,7 @@ func noteAutomaticRedaction(ds *dataset.Dataset) error {
 		return nil
 	}
 	value := AutomaticRedactionNote
-	if existing := textOf(ds, tagMethod); existing != "" {
+	if existing := ds.TextOrEmpty(tagMethod); existing != "" {
 		value = existing + `\` + value
 	}
 	ds.Remove(tagMethod)
@@ -191,9 +198,9 @@ func recordedMethodCodes(ds *dataset.Dataset) []MethodCode {
 	for _, item := range seq.Items() {
 		if recorded, ok := item.(*dataset.Dataset); ok {
 			codes = append(codes, MethodCode{
-				Value:   textOf(recorded, tag.New(0x0008, 0x0100)),
-				Scheme:  textOf(recorded, tag.New(0x0008, 0x0102)),
-				Meaning: textOf(recorded, tag.New(0x0008, 0x0104)),
+				Value:   recorded.TextOrEmpty(tag.New(0x0008, 0x0100)),
+				Scheme:  recorded.TextOrEmpty(tag.New(0x0008, 0x0102)),
+				Meaning: recorded.TextOrEmpty(tag.New(0x0008, 0x0104)),
 			})
 		}
 	}
@@ -290,12 +297,12 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if _, ok := ds.Get(tag.New(0x7FE0, 0x0010)); !ok {
 		return false, BurnedInNone
 	}
-	declared := strings.ToUpper(textOf(ds, tagBurnedInAnnotation))
+	declared := strings.ToUpper(ds.TextOrEmpty(tagBurnedInAnnotation))
 	if declared == "YES" {
 		return true, BurnedInDeclared
 	}
 
-	sopClass := textOf(ds, tag.New(0x0008, 0x0016))
+	sopClass := ds.TextOrEmpty(tag.New(0x0008, 0x0016))
 	if sopClass == wholeSlideClass {
 		// Burned In Annotation is Type 1 in a whole slide image, so it is
 		// always there and "NO" always an answer; but a label says NO and
@@ -305,13 +312,13 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 		// Burned In Annotation says. The pyramid of a slide is the specimen,
 		// whatever the modality says; only its label and overview are
 		// photographs of the glass.
-		for _, value := range strings.Split(textOf(ds, tag.New(0x0008, 0x0008)), `\`) {
+		for _, value := range strings.Split(ds.TextOrEmpty(tag.New(0x0008, 0x0008)), `\`) {
 			switch strings.ToUpper(strings.TrimSpace(value)) {
 			case "LABEL", "OVERVIEW":
 				return true, BurnedInSlideLabel
 			}
 		}
-		if strings.ToUpper(textOf(ds, tag.New(0x0048, 0x0010))) == "YES" {
+		if strings.ToUpper(ds.TextOrEmpty(tag.New(0x0048, 0x0010))) == "YES" {
 			return true, BurnedInSlideLabel
 		}
 		return false, BurnedInNone
@@ -323,7 +330,7 @@ func BurnedInRiskReason(ds *dataset.Dataset) (risk bool, code BurnedInReason) {
 	if sopClass == secondaryCaptureClasses || strings.HasPrefix(sopClass, secondaryCaptureClasses+".") {
 		return true, BurnedInSecondaryCapture
 	}
-	if _, ok := drawnOnModalities[strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))]; ok {
+	if _, ok := drawnOnModalities[strings.ToUpper(ds.TextOrEmpty(tag.New(0x0008, 0x0060)))]; ok {
 		return true, BurnedInModality
 	}
 	if _, ok := drawnOnClasses[sopClass]; ok {
@@ -352,10 +359,10 @@ func BurnedInRisk(ds *dataset.Dataset) (risk bool, reason string) {
 	case BurnedInSecondaryCapture:
 		return true, "it is a secondary capture, " + unsaid
 	case BurnedInSOPClass:
-		return true, fmt.Sprintf("its SOP class is %s, %s", drawnOnClasses[textOf(ds, tag.New(0x0008, 0x0016))], unsaid)
+		return true, fmt.Sprintf("its SOP class is %s, %s", drawnOnClasses[ds.TextOrEmpty(tag.New(0x0008, 0x0016))], unsaid)
 	case BurnedInSlideLabel:
 		return true, "it is a whole slide LABEL or OVERVIEW image, which photographs the slide's label, " + unsaid
 	}
-	modality := strings.ToUpper(textOf(ds, tag.New(0x0008, 0x0060)))
+	modality := strings.ToUpper(ds.TextOrEmpty(tag.New(0x0008, 0x0060)))
 	return true, fmt.Sprintf("its modality is %s (%s), %s", modality, drawnOnModalities[modality], unsaid)
 }

@@ -310,10 +310,12 @@ An archive that sends the bytes it stored wants neither. `SCU.StoreStream` sends
 the data set from a reader, as it is, on the presentation context for the SOP
 class in exactly that transfer syntax (the error names both when the peer
 accepted none), and holds two PDUs of it however large it is. It returns the
-peer's status word, a warning or a refusal included, with a nil error: the error
-is for a failed transport or a failed reader. A reader that fails before its end
-gets an A-ABORT, never a last fragment, so the peer is not handed a data set cut
-short.
+peer's status word, a warning or a refusal included. The error follows the rule
+every store, move and get call follows: nil for Success and Warning, a
+`*DIMSEError` carrying the status for a Failure or Cancel, and any other error
+when no status was obtained (`network.IsTransportError`): a failed transport or
+a failed reader. A reader that fails before its end gets an A-ABORT, never a
+last fragment, so the peer is not handed a data set cut short.
 
 ```go
 f, _ := os.Open(path)
@@ -407,8 +409,8 @@ go build -o go-dicom .
 # Send DICOM files (any format: .dcm, .ima, etc.)
 ./go-dicom storescu -aec PACS pacs:11112 study/*.dcm
 
-# Receive DICOM files
-./go-dicom storescp -port 11112 -output ./received/
+# Receive DICOM files, on this machine only (or name the callers with -allow)
+./go-dicom storescp -port 11112 -bind 127.0.0.1 -output ./received/
 
 # Query for studies
 ./go-dicom findscu -patient-name "Smith*" -level STUDY pacs:11112

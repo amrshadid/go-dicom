@@ -1,0 +1,5 @@
+--- <repeats>/once.dcm
++++ <repeats>/twice.dcm
+(0010,0010) Patient's Name
++ PN BBB
+exit 1

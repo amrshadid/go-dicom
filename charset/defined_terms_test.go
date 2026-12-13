@@ -51,7 +51,8 @@ func TestEncodeAcceptsDefinedTerms(t *testing.T) {
 }
 
 // TestEncodeUnencodableWarnsOrRaises checks the modes for a character the
-// declared set cannot hold: RAISE returns an error, WARN logs and carries on.
+// declared set cannot hold: RAISE returns an error, WARN logs and writes "?"
+// for each such character (it wrote the value as UTF-8 under the declared set).
 func TestEncodeUnencodableWarnsOrRaises(t *testing.T) {
 	ctx := config.WithWritingValidationMode(context.Background(), config.RAISE)
 	if _, err := EncodeStringWithContext(ctx, "山田", []string{"ISO_IR 100"}); err == nil {
@@ -61,10 +62,14 @@ func TestEncodeUnencodableWarnsOrRaises(t *testing.T) {
 	var logged bytes.Buffer
 	ctx = config.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&logged, nil)))
 	ctx = config.WithWritingValidationMode(ctx, config.WARN)
-	if _, err := EncodeStringWithContext(ctx, "山田", []string{"ISO_IR 100"}); err != nil {
+	got, err := EncodeStringWithContext(ctx, "山田", []string{"ISO_IR 100"})
+	if err != nil {
 		t.Errorf("WARN: %v", err)
 	}
-	if !strings.Contains(logged.String(), "UTF-8") {
-		t.Errorf("WARN: the log does not say the value was written as UTF-8: %q", logged.String())
+	if string(got) != "??" {
+		t.Errorf("WARN: wrote % x, want \"??\"", got)
+	}
+	if !strings.Contains(logged.String(), "?") {
+		t.Errorf("WARN: the log does not say \"?\" was written: %q", logged.String())
 	}
 }

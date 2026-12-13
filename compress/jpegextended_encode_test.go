@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/amrshadid/go-dicom/compress"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The JPEG Extended encoder is lossy, so these tests bound the loss: the PSNR
@@ -159,13 +160,7 @@ func TestEncodeJPEGExtendedRefuses(t *testing.T) {
 // original at quality 90. The IDCTs differ in rounding, so not exactly.
 // Skipped, saying so, where pylibjpeg-libjpeg is not installed.
 func TestJPEGExtendedOutputIsReadByLibjpeg(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH, so libjpeg cannot be asked to read the output")
-	}
-	if err := exec.Command(python, "-c", "import libjpeg, numpy").Run(); err != nil {
-		t.Skip("pylibjpeg-libjpeg is not installed; install it to verify the encoder against libjpeg")
-	}
+	python := outsidetools.PythonWith(t, "libjpeg", "numpy")
 	dir := t.TempDir()
 	var args []string
 	for i, c := range []struct{ w, h, comps, depth int }{{64, 48, 1, 12}, {37, 29, 1, 12}, {50, 30, 3, 8}} {

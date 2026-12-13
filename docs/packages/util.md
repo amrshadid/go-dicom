@@ -5,6 +5,14 @@ attributes, and a fix for values that use the wrong separator.
 
 `import "github.com/amrshadid/go-dicom/util"` · [pkg.go.dev](https://pkg.go.dev/github.com/amrshadid/go-dicom/util)
 
+> [!WARNING]
+> **Legacy.** This package is deprecated: nothing else in the module uses
+> it, and new code should not. Use `encoding/hex` for hex dumps,
+> `Dataset.String` or the command line's `show` to print a data set,
+> `Dataset.GetStringByKeyword` and `GetPixelDataInfo` for its attributes, and
+> `Dataset.ForEach` and `SetValue` to repair a value. It stays so that
+> programs using it still build.
+
 ## When to use it
 
 When you are looking at bytes or a data set by hand: a hex dump of the start

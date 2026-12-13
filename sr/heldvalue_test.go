@@ -2,6 +2,7 @@ package sr_test
 
 import (
 	"fmt"
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,10 +34,7 @@ func describeTree(item *sr.ContentItem, depth int, out *strings.Builder) {
 // by-reference relationship, and FromDataset read a []string as its first
 // value and a string untrimmed (#420).
 func TestAReportHeldAsGoValuesReadsAsTheFile(t *testing.T) {
-	corpus := os.Getenv("GODICOM_PYDICOM_DATA")
-	if corpus == "" {
-		t.Skip("set GODICOM_PYDICOM_DATA to pydicom's test_files directory to run this")
-	}
+	corpus := outsidetools.PydicomData(t)
 	for _, name := range []string{"test-SR.dcm", "reportsi.dcm", "reportsi_with_empty_number_tags.dcm"} {
 		f, err := os.Open(filepath.Join(corpus, name))
 		if err != nil {

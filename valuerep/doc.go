@@ -115,8 +115,12 @@
 // The package provides multi-level validation:
 //
 //  1. ValidateType: Checks if value matches VR type (string, binary, etc)
-//  2. ValidateVRLength: Verifies value doesn't exceed max length
-//  3. ValidateRegex: Validates format using VR-specific regular expressions
+//  2. ValidateVRLength: Verifies the length of a value against the VR's
+//     maximum, counted in characters for LO, LT, PN, SH and ST and in bytes
+//     for the rest, and against its size for the fixed-size binary VRs (US,
+//     SS, UL, SL, FL, FD, AT, SV, UV), which must hold a whole number of values
+//  3. ValidateRegex: Validates format using VR-specific regular expressions;
+//     a DA or DT must also name a day that exists, leap years included
 //  4. ValidateValue: Combined validation of all three levels
 //
 // # Data Types
@@ -205,7 +209,9 @@
 //
 // ## Length Validation
 //
-//	// Check if value exceeds VR max length
+//	// Check if value exceeds VR max length (in characters for LO, LT, PN,
+//	// SH and ST, in bytes for AE; a fixed-size binary VR such as US is
+//	// checked for a whole number of 2-byte values instead)
 //	value := "12345678901234567" // 17 chars
 //	valid, msg := valuerep.ValidateVRLength("AE", value) // AE max = 16
 //	if !valid {

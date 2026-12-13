@@ -3,8 +3,9 @@ package jpeg2000
 import (
 	"math"
 	"math/rand"
-	"os/exec"
 	"testing"
+
+	"github.com/amrshadid/go-dicom/internal/outsidetools"
 )
 
 // The lossy encoder is held to what a caller is promised: the ratio met, the
@@ -179,9 +180,7 @@ func TestEncodeLossyRefuses(t *testing.T) {
 // may land either side of a half. Skipped where opj_decompress is not on
 // PATH.
 func TestOpenJPEGDecodesWhatEncodeLossyWrites(t *testing.T) {
-	if _, err := exec.LookPath("opj_decompress"); err != nil {
-		t.Skip("opj_decompress is not on PATH")
-	}
+	outsidetools.OpenJPEG(t, "opj_decompress")
 	dir := t.TempDir()
 	for _, c := range []struct {
 		w, h, comps, depth int

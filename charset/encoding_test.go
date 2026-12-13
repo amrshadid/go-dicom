@@ -179,7 +179,7 @@ func TestEscapeSequences(t *testing.T) {
 		{
 			name:           "ISO-2022-JP requires tail escape",
 			goEncoding:     "ISO-2022-JP",
-			wantEscapeLen:  4, // Returns 4-byte escape from IR 159 (last mapped)
+			wantEscapeLen:  3, // ESC $ B, IR 87's; IR 159 has a name of its own
 			wantTailEscape: true,
 		},
 		{

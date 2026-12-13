@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand"
-	"os/exec"
 	"testing"
 )
 
@@ -237,9 +236,6 @@ func TestPartOneIsUnchangedByHT(t *testing.T) {
 // OpenJPEG returns every sample of a lossless HT codestream, in both forms,
 // and a lossy one within a step of this package's decoder.
 func TestOpenJPEGDecodesWhatHTEncodeWrites(t *testing.T) {
-	if _, err := exec.LookPath("opj_decompress"); err != nil {
-		t.Skip("opj_decompress is not on PATH")
-	}
 	requireOpenJPEG(t)
 	random := rand.New(rand.NewSource(15445))
 	checked := 0

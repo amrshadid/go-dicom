@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/amrshadid/go-dicom/dataelem"
 	"github.com/amrshadid/go-dicom/dataset"
@@ -17,6 +20,7 @@ import (
 	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/fileutil"
 	"github.com/amrshadid/go-dicom/filewriter"
+	"github.com/amrshadid/go-dicom/internal/atomicfile"
 	"github.com/amrshadid/go-dicom/internal/attrmatch"
 	"github.com/amrshadid/go-dicom/tag"
 )
@@ -29,6 +33,11 @@ const indexFileName = "index.json"
 type Instance struct {
 	SOPClassUID    string `json:"sopClassUID"`
 	SOPInstanceUID string `json:"sopInstanceUID"`
+
+	// TransferSyntaxUID is the transfer syntax of the instance's file, which
+	// a retrieval sends its bytes in. An index written before it was kept
+	// has it empty, and a retrieval then reads it from the file.
+	TransferSyntaxUID string `json:"transferSyntaxUID,omitempty"`
 
 	// Path is relative to the store's root, so the store survives being moved.
 	Path string `json:"path"`
@@ -84,6 +93,17 @@ type Store struct {
 	journal sync.Mutex
 	seq     uint64
 	records int
+
+	// generation counts the changes to the index, and views keeps the
+	// Query/Retrieve Views made of it (view.go) for the generation they
+	// were made from.
+	generation atomic.Uint64
+	views      viewCache
+
+	// lockFile holds the lock of the directory (lock.go) until Close, and
+	// closed refuses changes after it.
+	lockFile *os.File
+	closed   atomic.Bool
 }
 
 // lockUID locks the writers of one SOP Instance UID and returns the unlock.
@@ -101,6 +121,18 @@ func (s *Store) lockUID(uid string) func() {
 // The index is loaded from dir if it is there. If it is missing or unreadable the
 // tree is walked and the index rebuilt, so a store remains usable after the index
 // is lost — losing an index should cost a slow start, not the archive.
+//
+// Open locks the directory (a file named .lock in it), so that one Store at a
+// time keeps it: a second Open of the directory, in this process or another,
+// fails with a *LockedError, which matches ErrLocked, until the first Store is
+// closed or its process ends. Close the Store when done with it. The lock is
+// the operating system's (flock on Unix, LockFileEx on Windows), so a process
+// that crashes leaves none behind; where the standard library has no file
+// lock (Plan 9, WebAssembly, AIX, Solaris), none is taken.
+//
+// The index is held in memory, for each instance its path and the attributes
+// it is queried by, so the memory a Store uses grows with the number of
+// instances it holds.
 func Open(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("the store directory is empty")
@@ -110,6 +142,9 @@ func Open(dir string) (*Store, error) {
 	}
 
 	s := &Store{root: dir, instances: make(map[string]*Instance)}
+	if err := s.lock(); err != nil {
+		return nil, err
+	}
 
 	if err := s.loadIndex(); err == nil {
 		return s, nil
@@ -117,9 +152,26 @@ func Open(dir string) (*Store, error) {
 
 	// No usable index. Rebuild from the files themselves.
 	if err := s.Rebuild(context.Background()); err != nil {
+		_ = s.Close()
 		return nil, fmt.Errorf("rebuilding the index for %q: %w", dir, err)
 	}
 	return s, nil
+}
+
+// syncDir makes the entry of a file just renamed into dir durable: a rename
+// is a change to the directory, which a crash can lose after the file's own
+// contents were synced, leaving the old file, or none, at the path. Windows
+// cannot open a directory to sync it, and NTFS journals the rename itself,
+// so it is skipped there. A failure is logged and not returned: the file is
+// in place and indexed, and refusing the instance now would refuse one the
+// store keeps.
+func (s *Store) syncDir(ctx context.Context, dir string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		logf(ctx, slog.LevelWarn, "dcmstore: could not sync the directory %s after a rename: %v", dir, err)
+	}
 }
 
 // Root returns the directory the store is rooted at.
@@ -164,8 +216,21 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 		return nil, fmt.Errorf("the data set has no SOP Instance UID (0008,0018)")
 	}
 
+	return s.put(ctx, sopClassUID, sopInstanceUID, filewriter.StorageTransferSyntax(ds), ds, func(path string) error {
+		return writeInstance(path, sopClassUID, sopInstanceUID, ds)
+	})
+}
+
+// put files an instance and indexes it: place puts its file at the path
+// the instance belongs at, which the data set's study and series decide, and
+// ds is what it is indexed by. syntax is the transfer syntax of the file.
+func (s *Store) put(ctx context.Context, sopClassUID, sopInstanceUID, syntax string, ds *dataset.Dataset,
+	place func(path string) error) (*Instance, error) {
 	s.ops.RLock()
 	defer s.ops.RUnlock()
+	if s.closed.Load() {
+		return nil, ErrClosed
+	}
 	defer s.lockUID(sopInstanceUID)()
 
 	// The UID names a file, and it came from a peer. fileutil.InstanceFilePath
@@ -196,21 +261,24 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := writeInstance(path, sopClassUID, sopInstanceUID, ds); err != nil {
+	if err := place(path); err != nil {
 		return nil, err
 	}
+	s.syncDir(ctx, filepath.Dir(path))
 
 	inst := &Instance{
-		SOPClassUID:    sopClassUID,
-		SOPInstanceUID: sopInstanceUID,
-		Path:           filepath.ToSlash(relative),
-		Keys:           indexKeys(ds),
-		Sequences:      indexSequences(ds),
+		SOPClassUID:       sopClassUID,
+		SOPInstanceUID:    sopInstanceUID,
+		TransferSyntaxUID: syntax,
+		Path:              filepath.ToSlash(relative),
+		Keys:              indexKeys(ds),
+		Sequences:         indexSequences(ds),
 	}
 
 	s.mu.Lock()
 	previous := s.instances[sopInstanceUID]
 	s.instances[sopInstanceUID] = inst
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Stored again under another study or series, the instance has a new path.
@@ -219,7 +287,7 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 	if previous != nil && previous.Path != inst.Path {
 		old := filepath.Join(s.root, filepath.FromSlash(previous.Path))
 		if err := os.Remove(old); err != nil && !os.IsNotExist(err) {
-			storeLogger.Warn("dcmstore: could not remove the replaced copy %s: %v", old, err)
+			logf(ctx, slog.LevelWarn, "dcmstore: could not remove the replaced copy %s: %v", old, err)
 		}
 	}
 
@@ -227,7 +295,7 @@ func (s *Store) store(ctx context.Context, ds *dataset.Dataset) (*Instance, erro
 	// disk, its begin is in the journal, and the next Open indexes it from the
 	// file. Reporting it would have the SCP refuse an instance it has kept.
 	if _, err := s.appendJournal(journalRecord{Seq: seq, Op: recordPut, Instance: inst}, false); err != nil {
-		storeLogger.Warn("dcmstore: could not record %s in the index journal; the next Open reads it from its file: %v",
+		logf(ctx, slog.LevelWarn, "dcmstore: could not record %s in the index journal; the next Open reads it from its file: %v",
 			sopInstanceUID, err)
 	}
 
@@ -323,6 +391,9 @@ func (s *Store) Remove(sopInstanceUID string) error {
 func (s *Store) remove(sopInstanceUID string) error {
 	s.ops.RLock()
 	defer s.ops.RUnlock()
+	if s.closed.Load() {
+		return ErrClosed
+	}
 	defer s.lockUID(sopInstanceUID)()
 
 	inst, ok := s.Instance(sopInstanceUID)
@@ -342,10 +413,11 @@ func (s *Store) remove(sopInstanceUID string) error {
 	}
 	s.mu.Lock()
 	delete(s.instances, sopInstanceUID)
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if _, err := s.appendJournal(journalRecord{Seq: seq, Op: recordRemove, UID: sopInstanceUID, Path: inst.Path}, false); err != nil {
-		storeLogger.Warn("dcmstore: could not record the removal of %s; the next Open finds its file gone: %v",
+		logf(context.Background(), slog.LevelWarn, "dcmstore: could not record the removal of %s; the next Open finds its file gone: %v",
 			sopInstanceUID, err)
 	}
 	return nil
@@ -359,6 +431,9 @@ func (s *Store) remove(sopInstanceUID string) error {
 func (s *Store) Rebuild(ctx context.Context) error {
 	s.ops.Lock()
 	defer s.ops.Unlock()
+	if s.closed.Load() {
+		return ErrClosed
+	}
 
 	rebuilt := make(map[string]*Instance)
 	modified := make(map[string]int64) // by SOP Instance UID, for duplicates
@@ -378,7 +453,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 		// replacing. Rebuild holds the store exclusively, so none is in use.
 		if name := entry.Name(); strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
 			if err := os.Remove(path); err != nil {
-				storeLogger.Warn("dcmstore: could not remove the interrupted write %s: %v", path, err)
+				logf(ctx, slog.LevelWarn, "dcmstore: could not remove the interrupted write %s: %v", path, err)
 			}
 			return nil
 		}
@@ -389,7 +464,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 		inst, readErr := s.readInstance(path)
 		if readErr != nil {
 			skipped++
-			storeLogger.Warn("dcmstore: skipping %s during the rebuild: %v", path, readErr)
+			logf(ctx, slog.LevelWarn, "dcmstore: skipping %s during the rebuild: %v", path, readErr)
 			return nil
 		}
 		// Two files for one UID can only be left by a version that did not
@@ -401,7 +476,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 		}
 		stamp := info.ModTime().UnixNano()
 		if _, seen := rebuilt[inst.SOPInstanceUID]; seen {
-			storeLogger.Warn("dcmstore: %s has more than one file; keeping the newer", inst.SOPInstanceUID)
+			logf(ctx, slog.LevelWarn, "dcmstore: %s has more than one file; keeping the newer", inst.SOPInstanceUID)
 			if stamp < modified[inst.SOPInstanceUID] {
 				return nil
 			}
@@ -417,10 +492,11 @@ func (s *Store) Rebuild(ctx context.Context) error {
 	count := len(rebuilt)
 	s.mu.Lock()
 	s.instances = rebuilt
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	if skipped > 0 {
-		storeLogger.Warn("dcmstore: rebuilt the index of %s with %d instances, skipping %d unreadable file(s)",
+		logf(ctx, slog.LevelWarn, "dcmstore: rebuilt the index of %s with %d instances, skipping %d unreadable file(s)",
 			s.root, count, skipped)
 	}
 
@@ -462,12 +538,17 @@ func (s *Store) readInstance(path string) (*Instance, error) {
 		return nil, err
 	}
 
+	syntax := ""
+	if df.FileMetaInfo != nil {
+		syntax = df.FileMetaInfo.TransferSyntaxUID
+	}
 	return &Instance{
-		SOPClassUID:    sopClassUID,
-		SOPInstanceUID: sopInstanceUID,
-		Path:           filepath.ToSlash(relative),
-		Keys:           indexKeys(ds),
-		Sequences:      indexSequences(ds),
+		SOPClassUID:       sopClassUID,
+		SOPInstanceUID:    sopInstanceUID,
+		TransferSyntaxUID: syntax,
+		Path:              filepath.ToSlash(relative),
+		Keys:              indexKeys(ds),
+		Sequences:         indexSequences(ds),
 	}, nil
 }
 
@@ -528,6 +609,7 @@ func (s *Store) loadIndex() error {
 
 	s.mu.Lock()
 	s.instances = loaded
+	s.generation.Add(1)
 	s.mu.Unlock()
 
 	// Written as 4 before anything is journaled, so that a version reading 3
@@ -555,51 +637,49 @@ func (s *Store) loadIndex() error {
 // left an empty or partial file where a good one had been.
 func writeInstance(path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
 	// Not ending in .dcm, so Rebuild passes over one a crash leaves behind.
-	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	// Readable by the owner alone: a stored instance holds patient data.
+	file, err := atomicfile.Create(path, "."+filepath.Base(path)+".*.tmp", instanceFileMode)
 	if err != nil {
 		return fmt.Errorf("creating a file beside %q: %w", path, err)
 	}
-	temporary := file.Name()
-	if err := writePart10(file, temporary, sopClassUID, sopInstanceUID, ds); err != nil {
-		_ = os.Remove(temporary)
+	defer file.Abort()
+	if err := writePart10(file.File, file.Name(), sopClassUID, sopInstanceUID, ds); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
+	// Synced first, so the rename never puts a file in place whose contents
+	// are not yet on disk.
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("syncing %q: %w", file.Name(), err)
+	}
+	if err := file.Rename(); err != nil {
 		return fmt.Errorf("moving %q into place: %w", path, err)
 	}
 	return nil
 }
 
-// writePart10 writes the file and syncs it, so the rename that follows never
-// puts a file in place whose contents are not yet on disk.
+// instanceFileMode is the permission a stored instance is written with:
+// readable and writable by the store's owner alone, as os.CreateTemp made
+// it when the store wrote through one directly.
+const instanceFileMode os.FileMode = 0o600
+
+// writePart10 writes the Part 10 file into file, which path names in an
+// error, through filewriter.Write. What a data set read from a file did
+// not change is kept as it was read (WriteOptions.Preserve) when the
+// syntax it is stored in is the one it was read in.
+//
+// Store is given a data set, which holds no File Meta Information, so the
+// meta is filewriter.MetaForDataset's for a data set with no file. An
+// instance whose meta is to be kept as it came, AE titles and Private
+// Information included, is stored through PutStream, which keeps the file
+// as it was sent; the DIMSE handler stores that way (HandleCStoreStream),
+// with the association's AE titles in the meta.
 func writePart10(file *os.File, path, sopClassUID, sopInstanceUID string, ds *dataset.Dataset) error {
-
-	w := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(file))
-	w.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClassUID,
-		MediaStorageSOPInstanceUID: sopInstanceUID,
-		TransferSyntaxUID:          filewriter.StorageTransferSyntax(ds),
-	})
-
-	// ElementsFromDataset descends into sequences. Copying Value and ignoring
-	// Items writes a file that looks complete with every nested item missing.
-	for _, elem := range filewriter.ElementsFromDataset(ds) {
-		if err := w.AddDataElement(elem); err != nil {
-			_ = w.Close()
-			return fmt.Errorf("adding %s: %w", elem.Tag, err)
-		}
-	}
-
-	if err := w.Write(); err != nil {
-		_ = w.Close()
+	meta := filewriter.MetaForDataset(nil, ds)
+	meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID = sopClassUID, sopInstanceUID
+	if err := filewriter.Write(context.Background(), file, meta, ds, filewriter.WriteOptions{Preserve: true}); err != nil {
 		return fmt.Errorf("writing %q: %w", path, err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = w.Close()
-		return fmt.Errorf("syncing %q: %w", path, err)
-	}
-	return w.Close()
+	return nil
 }
 
 // stringValue reads an element's value as the string form matching uses.

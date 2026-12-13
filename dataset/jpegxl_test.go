@@ -177,13 +177,13 @@ func TestJPEGXLSignedSamples(t *testing.T) {
 	}
 }
 
-// TestJPEGXLUnsupportedIsNotDecoded: a frame using a JPEG XL feature the
-// codec does not decode (here the HLG transfer function) is refused as a
-// syntax not decoded is, ErrUndecodedSyntax, by every job that needs its
-// pixels, and the data set is left as it was, so it is still carried and
-// sent as stored.
+// TestJPEGXLUnsupportedIsNotDecoded: a frame the codec does not decode into
+// the data set (here floating point samples, which integer Pixel Data cannot
+// hold) is refused as a syntax not decoded is, ErrUndecodedSyntax, by every
+// job that needs its pixels, and the data set is left as it was, so it is
+// still carried and sent as stored.
 func TestJPEGXLUnsupportedIsNotDecoded(t *testing.T) {
-	ds := jpegXLImage(t, jpegXLFixture(t, "hlg_gray"), "1.2.840.10008.1.2.4.112", 8, false)
+	ds := jpegXLImage(t, jpegXLFixture(t, "float_gray"), "1.2.840.10008.1.2.4.112", 32, false)
 	before := append([]byte(nil), storedPixels(t, ds)...)
 	for job, run := range map[string]func() error{
 		"DecompressInPlace": ds.DecompressInPlace,
@@ -199,14 +199,14 @@ func TestJPEGXLUnsupportedIsNotDecoded(t *testing.T) {
 			if err == nil {
 				t.Errorf("%s: no error", job)
 			}
-		} else if !errors.Is(err, dataset.ErrUndecodedSyntax) || !strings.Contains(err.Error(), "transfer function") {
-			t.Errorf("%s: %v, want ErrUndecodedSyntax naming the transfer function", job, err)
+		} else if !errors.Is(err, dataset.ErrUndecodedSyntax) || !strings.Contains(err.Error(), "float samples") {
+			t.Errorf("%s: %v, want ErrUndecodedSyntax naming the float samples", job, err)
 		}
 		if !bytes.Equal(storedPixels(t, ds), before) || ds.TransferSyntaxUID() != "1.2.840.10008.1.2.4.112" {
 			t.Errorf("%s changed the data set it refused", job)
 		}
 	}
-	frame := jpegXLFixture(t, "hlg_gray")
+	frame := jpegXLFixture(t, "float_gray")
 	if _, err := ds.DecodeFrame(frame); !errors.Is(err, dataset.ErrUndecodedSyntax) {
 		t.Errorf("DecodeFrame: %v, want ErrUndecodedSyntax", err)
 	}

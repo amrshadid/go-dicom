@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -16,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/amrshadid/go-dicom/dataset"
-	"github.com/amrshadid/go-dicom/filebase"
+	"github.com/amrshadid/go-dicom/filereader"
 	"github.com/amrshadid/go-dicom/filewriter"
 	"github.com/amrshadid/go-dicom/sequence"
 	"github.com/amrshadid/go-dicom/tag"
@@ -81,7 +82,7 @@ func (c *Client) Store(ctx context.Context, studyUID string, files ...[]byte) (*
 	}
 
 	u, contentType := c.storeTarget(studyUID, writer.Boundary())
-	response, err := c.send(ctx, http.MethodPost, u, jsonMedia, contentType, &body)
+	response, err := c.send(ctx, http.MethodPost, u, c.storeAccept(), contentType, &body)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +113,11 @@ func (c *Client) storeResponse(u *url.URL, response *http.Response) (*StoreResul
 	}
 	var result *StoreResult
 	ds := dataset.NewDataset()
-	if len(bytes.TrimSpace(data)) > 0 && ds.FromDICOMJSONString(string(data)) == nil {
+	read := func() error { return ds.FromDICOMJSONString(string(data)) }
+	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); media == mediaDICOMXML {
+		read = func() error { return ds.FromDICOMXML(data) }
+	}
+	if len(bytes.TrimSpace(data)) > 0 && read() == nil {
 		result = storeResult(ds)
 	}
 
@@ -120,7 +125,7 @@ func (c *Client) storeResponse(u *url.URL, response *http.Response) (*StoreResul
 	case http.StatusOK, http.StatusAccepted:
 		if result == nil {
 			if len(bytes.TrimSpace(data)) > 0 {
-				return nil, fmt.Errorf("dicomweb: the store response is not DICOM JSON")
+				return nil, fmt.Errorf("dicomweb: the store response is neither DICOM JSON nor the Native DICOM Model")
 			}
 			// Stored, and the server did not say more.
 			result = &StoreResult{}
@@ -183,7 +188,7 @@ func (c *Client) StoreStream(ctx context.Context, studyUID string, next func() (
 	}()
 
 	u, contentType := c.storeTarget(studyUID, writer.Boundary())
-	response, err := c.send(ctx, http.MethodPost, u, jsonMedia, contentType, pipeReader)
+	response, err := c.send(ctx, http.MethodPost, u, c.storeAccept(), contentType, pipeReader)
 	// The body is no longer wanted, whatever came back: a server may answer
 	// before it has read it all. Closing makes the producer's next write fail
 	// so that it stops, and waiting makes sure it has.
@@ -318,36 +323,29 @@ func items(ds *dataset.Dataset, t tag.Tag) []*dataset.Dataset {
 	return out
 }
 
-// text reads a text value without its padding.
+// text reads a text value without its padding, through
+// dataelem.DataElement.Text, so a value held as bytes, a string or a list of
+// strings reads alike.
 func text(ds *dataset.Dataset, t tag.Tag) string {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return ""
 	}
-	switch v := elem.GetValue().(type) {
-	case []byte:
-		return strings.TrimRight(string(v), " \x00")
-	case string:
-		return strings.TrimRight(v, " \x00")
-	}
-	return ""
+	s, _ := elem.Text()
+	return s
 }
 
-// number reads an unsigned short, however a JSON-built data set holds it.
+// number reads an unsigned short, however a JSON-built data set holds it. It
+// stays beside text and does not read through DataElement.Bytes: a data set
+// built from a JSON response holds a US as a json.Number or a decimal string,
+// which ValueBytes does not parse as a number, so Bytes would read it as bytes
+// of text. The bytes of a file and a Go number are read as they are held.
 func number(ds *dataset.Dataset, t tag.Tag) uint16 {
 	elem, ok := ds.Get(t)
 	if !ok {
 		return 0
 	}
 	switch v := elem.GetValue().(type) {
-	case []byte:
-		if len(v) >= 2 {
-			return binary.LittleEndian.Uint16(v)
-		}
-	case uint16:
-		return v
-	case int:
-		return uint16(v)
 	case json.Number:
 		n, _ := strconv.ParseUint(v.String(), 10, 16)
 		return uint16(n)
@@ -355,7 +353,11 @@ func number(ds *dataset.Dataset, t tag.Tag) uint16 {
 		n, _ := strconv.ParseUint(strings.TrimSpace(v), 10, 16)
 		return uint16(n)
 	}
-	return 0
+	b, ok := elem.Bytes()
+	if !ok || len(b) < 2 {
+		return 0
+	}
+	return binary.LittleEndian.Uint16(b)
 }
 
 // encodeFile writes a data set as a DICOM Part 10 file.
@@ -363,65 +365,31 @@ func encodeFile(ds *dataset.Dataset) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
-	return encodeFileIn(ds, filewriter.StorageTransferSyntax(ds))
+	return encodeFileIn(nil, ds, filewriter.StorageTransferSyntax(ds))
 }
 
 // encodeFileIn writes a data set as a DICOM Part 10 file in the transfer
 // syntax given, which for encapsulated pixel data must be the data set's own.
-func encodeFileIn(ds *dataset.Dataset, syntax string) ([]byte, error) {
+// from is the file ds was read from, nil for none: its meta, AE titles and
+// Private Information among it, is the new file's (filewriter.MetaForDataset).
+func encodeFileIn(from *filereader.DICOMFile, ds *dataset.Dataset, syntax string) ([]byte, error) {
 	if ds == nil {
 		return nil, fmt.Errorf("no data set")
 	}
+	var out bytes.Buffer
+	if err := writeFileIn(&out, from, ds, syntax); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// writeFileIn is encodeFileIn writing to w.
+func writeFileIn(w io.Writer, from *filereader.DICOMFile, ds *dataset.Dataset, syntax string) error {
 	sopClass, sopInstance := text(ds, tag.New(0x0008, 0x0016)), text(ds, tag.New(0x0008, 0x0018))
 	if sopClass == "" || sopInstance == "" {
-		return nil, fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
+		return fmt.Errorf("the data set has no SOP Class UID or SOP Instance UID, so it is not an instance")
 	}
-	out := &memoryFile{}
-	writer := filewriter.NewDICOMFileWriter(filebase.NewFileWriter(out))
-	writer.SetFileMetaInfo(&filewriter.FileMetaInfo{
-		MediaStorageSOPClassUID:    sopClass,
-		MediaStorageSOPInstanceUID: sopInstance,
-		TransferSyntaxUID:          syntax,
-	})
-	if err := writer.AddDataElements(filewriter.ElementsFromDataset(ds)); err != nil {
-		return nil, err
-	}
-	if err := writer.Write(); err != nil {
-		return nil, err
-	}
-	return out.data, nil
-}
-
-// memoryFile is an in-memory io.WriteSeeker, which the file writer needs to
-// go back and fill in the group length it could not know up front.
-type memoryFile struct {
-	data []byte
-	pos  int64
-}
-
-func (m *memoryFile) Write(p []byte) (int, error) {
-	end := m.pos + int64(len(p))
-	if end > int64(len(m.data)) {
-		grown := make([]byte, end)
-		copy(grown, m.data)
-		m.data = grown
-	}
-	copy(m.data[m.pos:], p)
-	m.pos = end
-	return len(p), nil
-}
-
-func (m *memoryFile) Seek(offset int64, whence int) (int64, error) {
-	next := offset
-	switch whence {
-	case io.SeekCurrent:
-		next = m.pos + offset
-	case io.SeekEnd:
-		next = int64(len(m.data)) + offset
-	}
-	if next < 0 {
-		return 0, fmt.Errorf("seek to %d, before the start", next)
-	}
-	m.pos = next
-	return next, nil
+	meta := filewriter.MetaForDataset(from, ds)
+	meta.TransferSyntaxUID = syntax
+	return filewriter.Write(context.Background(), w, meta, ds, filewriter.WriteOptions{})
 }

@@ -18,6 +18,14 @@ func TestCategorizeStatus(t *testing.T) {
 		{StatusOutOfResources, StatusCategoryFailure},
 		{StatusMoveDestUnknown, StatusCategoryFailure},
 		{StatusClassNotSupported, StatusCategoryFailure},
+		// PS3.7 Annex C: 0107 (Attribute list error) and 0116 (Attribute
+		// Value out of range) are warnings, the only 01xx codes that are not
+		// failures.
+		{0x0107, StatusCategoryWarning},
+		{0x0116, StatusCategoryWarning},
+		{0x0106, StatusCategoryFailure},
+		{0x0110, StatusCategoryFailure},
+		{0x0211, StatusCategoryFailure},
 	}
 
 	for _, tt := range tests {

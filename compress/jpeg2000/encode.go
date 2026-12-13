@@ -1,7 +1,10 @@
 package jpeg2000
 
 import (
+	"context"
 	"encoding/binary"
+
+	"github.com/amrshadid/go-dicom/internal/ctxcheck"
 )
 
 // Encoding samples to a codestream, lossless: the other half of decode.go.
@@ -80,6 +83,17 @@ func Encode(img *Image) ([]byte, error) {
 
 // EncodeWithOptions is Encode with the choices of EncodeOptions.
 func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
+	return EncodeWithOptionsContext(context.Background(), img, options)
+}
+
+// EncodeWithOptionsContext is EncodeWithOptions, stopped once ctx is done:
+// it returns ctx's error, as errors.Is reports it, and no codestream. It
+// looks before each code-block and every 64 lines of the wavelet transform.
+func EncodeWithOptionsContext(ctx context.Context, img *Image, options EncodeOptions) ([]byte, error) {
+	check := ctxcheck.New(ctx)
+	if err := check.Now(); err != nil {
+		return nil, err
+	}
 	if err := checkEncodable(img); err != nil {
 		return nil, err
 	}
@@ -141,7 +155,7 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		bands, err := forwardDWT(tc, planes[comp])
+		bands, err := forwardDWTFilter(check, tc, planes[comp], false)
 		if err != nil {
 			return nil, err
 		}
@@ -153,6 +167,9 @@ func EncodeWithOptions(img *Image, options EncodeOptions) ([]byte, error) {
 				grid := bands[r][band.Type]
 				nominal := nominalMagnitudeBits(depth, band.Type)
 				for _, block := range band.Blocks {
+					if err := check.Now(); err != nil {
+						return nil, err
+					}
 					encoded, err := codeBlock(blockCoefficients(grid, block), block.Width(), block.Height(), band.Type)
 					if err != nil {
 						return nil, err

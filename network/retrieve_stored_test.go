@@ -24,11 +24,14 @@ type storedInstance struct {
 	data               []byte
 	// openErr makes opening it fail.
 	openErr error
+	// maxBytes is its Request.MaxBytes.
+	maxBytes int64
 }
 
 func (i storedInstance) item(opened, closed *int32, mu *sync.Mutex) RetrieveItem {
 	return RetrieveItem{
-		Request: StoreStreamRequest{SOPClassUID: i.class, SOPInstanceUID: i.uid, TransferSyntaxUID: i.syntax},
+		Request: StoreStreamRequest{SOPClassUID: i.class, SOPInstanceUID: i.uid, TransferSyntaxUID: i.syntax,
+			MaxBytes: i.maxBytes},
 		Open: func(context.Context) (io.ReadCloser, error) {
 			if i.openErr != nil {
 				return nil, i.openErr

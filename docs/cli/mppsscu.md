@@ -108,6 +108,8 @@ and any the SCP returns.
 
 ## Notes
 
+- `-user`, `-password`, `-jwt` and `-pos-response` present a user identity
+  to the peer, as for [echoscu](echoscu.md#as-a-user).
 - Without `-complete` or `-discontinue` the command creates a step. Modality
   defaults to `OT`, the Performed Procedure Step ID is made from the time,
   and the scheduled Study Instance UID is generated unless `-study-uid`

@@ -6,7 +6,7 @@
 // the elements a file was read as, and neither may link what the other needs:
 // the data set package brings every image codec with it, and a program that
 // only wants the JSON of a header should not carry them. So this package
-// imports nothing but tag and the VR rules, and both callers give it their data
+// imports nothing but tag, the VR rules and values, and both callers give it their data
 // set in the one shape it reads, Item.
 //
 // The model is the interchange format: what DICOMweb serves, what pydicom's
@@ -30,16 +30,18 @@
 package dicomjson
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/amrshadid/go-dicom/internal/vr"
 	"github.com/amrshadid/go-dicom/tag"
+	"github.com/amrshadid/go-dicom/values"
 )
 
 // Element is one element in the DICOM JSON Model.
@@ -105,6 +107,17 @@ type Attribute struct {
 	// attribute that was not read from a file, and Length how many bytes a
 	// value left in the file has.
 	Offset, Length int64
+
+	// BulkDataURI is the reference the element was read with, when its value
+	// was held elsewhere. It is written in place of a value only while the
+	// element has none: a value fetched or set since is the value.
+	BulkDataURI string
+	// Shown, when set, is written in place of Value's text. It is the
+	// Specific Character Set (0008,0005) the source file declared, which the
+	// model carries (PS3.18 F.2, PS3.19 A.1), where the data set now says
+	// ISO_IR 192 for the UTF-8 it decoded the text to; the rules and the
+	// conversion of text still read Value.
+	Shown []byte
 }
 
 // bytes is what the VR rules may read of the attribute.
@@ -258,7 +271,10 @@ func convertAttribute(item *Item, a *Attribute, opts Options, outers []vr.Scope,
 		}
 	}
 	if len(raw) == 0 && !a.InFile {
-		return out, true, nil // no Value member at all, which is what empty means here
+		// No Value member at all, which is what empty means here, or the
+		// reference the value was read by (PS3.18 F.2.6).
+		out.BulkDataURI = a.BulkDataURI
+		return out, true, nil
 	}
 
 	if opts.Bulk != nil {
@@ -288,6 +304,9 @@ func convertAttribute(item *Item, a *Attribute, opts Options, outers []vr.Scope,
 		return out, true, nil
 	}
 
+	if a.Shown != nil {
+		raw = a.Shown
+	}
 	values, err := renderValues(resolved, raw)
 	if err != nil {
 		return out, false, fmt.Errorf("%s %s: %w", Key(a.Tag), resolved, err)
@@ -321,17 +340,50 @@ func resolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
 	}
 	raw, ok := a.bytes()
 	if a.VR == "" || a.VR == "UN" {
-		if private := vr.PrivateVR(a.Tag, raw, ok, item); private != "" {
+		if private := vr.PrivateVR(a.Tag, raw, ok, item); private != "" &&
+			(!vr.IsText(private) || !ok || IsText(raw)) {
 			return private
 		}
-		if known := a.Tag.GetVR(); known != "" && known != "UN" {
-			if !vr.IsBinary(known) && known != "SQ" && !vr.OffersChoice(known) {
-				return known
-			}
+		if known := DictionaryTextVR(a.Tag); known != "" && (!ok || IsText(raw)) {
+			return known
 		}
 		return "UN"
 	}
 	return vr.Resolve(a.Tag, a.VR, false, raw, ok, item, outers)
+}
+
+// IsText reports whether raw, without its padding, is UTF-8 with no control
+// character but the ones text VRs allow (TAB, LF, FF, CR, ESC): bytes that
+// are not text, written under a text VR, read back as other bytes.
+func IsText(raw []byte) bool {
+	raw = bytes.TrimRight(raw, " \x00")
+	if !utf8.Valid(raw) {
+		return false
+	}
+	for _, b := range raw {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\f' && b != '\r' && b != 0x1B {
+			return false
+		}
+	}
+	return true
+}
+
+// DictionaryTextVR is the VR an element of t that came with no usable VR is
+// taken as: the dictionary's, when it is a text VR and the only one the tag
+// may have; "" otherwise, and the element stays UN. The writer resolves an
+// untyped element so, and the readers of DICOM JSON and XML read one so, so
+// that what one writes the other reads back the same.
+//
+// A private creator is LO by definition (PS3.5 7.8.1), as the writer has it.
+func DictionaryTextVR(t tag.Tag) string {
+	if t.IsPrivateCreator() {
+		return "LO"
+	}
+	known := t.GetVR()
+	if known == "" || known == "UN" || vr.IsBinary(known) || known == "SQ" || vr.OffersChoice(known) {
+		return ""
+	}
+	return known
 }
 
 // ResolveVR is the VR an attribute of item is written with, by the rules
@@ -342,12 +394,20 @@ func ResolveVR(item *Item, a *Attribute, outers []vr.Scope) string {
 	return resolveVR(item, a, outers)
 }
 
+// RenderValues renders the stored bytes of a non-sequence, non-binary value as
+// the Value array of the model, nil for an element with no value. It is the
+// rendering Convert uses, for a caller holding one element rather than an
+// Item: dataelem's own JSON, which has to agree with the data set's.
+func RenderValues(vrName string, raw []byte) ([]any, error) {
+	return renderValues(vrName, raw)
+}
+
 // renderValues renders a non-sequence, non-binary value.
 func renderValues(vrName string, raw []byte) ([]any, error) {
-	switch vrName {
-	case "AT":
+	switch {
+	case vrName == "AT":
 		return attributeTagValues(raw)
-	case "US", "SS", "UL", "SL", "SV", "UV", "FL", "FD":
+	case vr.IsBinaryNumber(vrName):
 		return binaryNumberValues(vrName, raw)
 	}
 
@@ -364,8 +424,7 @@ func renderValues(vrName string, raw []byte) ([]any, error) {
 	// character, not a separator (PS3.5 6.2). Splitting them turned the XML in
 	// examples_ybr_color.dcm's private UT into 17 values with every backslash
 	// gone, and trimming the pieces changed the text besides (#121).
-	switch vrName {
-	case "LT", "ST", "UT", "UR":
+	if vr.IsSingleValued(vrName) {
 		return []any{text}, nil
 	}
 
@@ -390,19 +449,17 @@ func renderValues(vrName string, raw []byte) ([]any, error) {
 				out = append(out, nil)
 				continue
 			}
-			if vrName == "IS" {
-				if n, err := strconv.ParseInt(p, 10, 64); err == nil {
-					out = append(out, n)
-					continue
+			// One number at a time, so that a part that is not one stays
+			// as it is and the others are numbers all the same. Infinity
+			// and NaN are not a number to DecodeNumbers: JSON has no
+			// literal for them, and null would lose the distinction from
+			// an empty value, so the text that was there is kept.
+			if n, err := values.DecodeNumbers(vrName, []byte(p), true); err == nil {
+				if vrName == "IS" {
+					out = append(out, n.Signed[0])
+				} else {
+					out = append(out, n.Float[0])
 				}
-			} else if f, err := strconv.ParseFloat(p, 64); err == nil {
-				if math.IsInf(f, 0) || math.IsNaN(f) {
-					// Not representable in JSON, and silently turning it into
-					// null would lose the distinction from an empty value.
-					out = append(out, p)
-					continue
-				}
-				out = append(out, f)
 				continue
 			}
 			// Not a number. The standard has no encoding for that, and files
@@ -437,11 +494,7 @@ func attributeTagValues(raw []byte) ([]any, error) {
 
 // binaryNumberValues renders the fixed-width numeric VRs.
 func binaryNumberValues(vrName string, raw []byte) ([]any, error) {
-	width := map[string]int{
-		"US": 2, "SS": 2,
-		"UL": 4, "SL": 4, "FL": 4,
-		"SV": 8, "UV": 8, "FD": 8,
-	}[vrName]
+	width := vr.ValueSize(vrName)
 	if width == 0 {
 		return nil, fmt.Errorf("no width known for %s", vrName)
 	}
@@ -450,28 +503,32 @@ func binaryNumberValues(vrName string, raw []byte) ([]any, error) {
 			vrName, len(raw), width)
 	}
 
-	out := make([]any, 0, len(raw)/width)
-	for i := 0; i+width <= len(raw); i += width {
-		chunk := raw[i : i+width]
+	n, err := values.DecodeNumbers(vrName, raw, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, n.Len())
+	for _, v := range n.Float {
+		out = append(out, safeFloat(v))
+	}
+	for _, v := range n.Signed {
+		switch vrName {
+		case "SS":
+			out = append(out, int16(v))
+		case "SL":
+			out = append(out, int32(v))
+		default:
+			out = append(out, v)
+		}
+	}
+	for _, v := range n.Unsigned {
 		switch vrName {
 		case "US":
-			out = append(out, binary.LittleEndian.Uint16(chunk))
-		case "SS":
-			out = append(out, int16(binary.LittleEndian.Uint16(chunk)))
+			out = append(out, uint16(v))
 		case "UL":
-			out = append(out, binary.LittleEndian.Uint32(chunk))
-		case "SL":
-			out = append(out, int32(binary.LittleEndian.Uint32(chunk)))
-		case "UV":
-			out = append(out, binary.LittleEndian.Uint64(chunk))
-		case "SV":
-			out = append(out, int64(binary.LittleEndian.Uint64(chunk)))
-		case "FL":
-			f := float64(math.Float32frombits(binary.LittleEndian.Uint32(chunk)))
-			out = append(out, safeFloat(f))
-		case "FD":
-			f := math.Float64frombits(binary.LittleEndian.Uint64(chunk))
-			out = append(out, safeFloat(f))
+			out = append(out, uint32(v))
+		default:
+			out = append(out, v)
 		}
 	}
 	return out, nil

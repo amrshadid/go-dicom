@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"00010010\":{\"InlineBinary\":\"0700\"}}")

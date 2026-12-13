@@ -324,9 +324,11 @@ func (h *concurrentArchive) HandleCStore(_ context.Context, req *CStoreRequest) 
 }
 
 // TestTheWindowIsLoweredToMaxOperationsPerformed: the requestor may invoke
-// no more operations than the SCP performs at once; an SCP performing one at
-// a time agrees what it is offered, as before. (An unlimited offer, zero, is
-// lowered the same way; this package's SCU never makes one.)
+// no more operations than the SCP performs at once, and an SCP performing
+// one at a time agrees 1 (PS3.7 D.3.3.3); it agreed what it was offered,
+// which the requestor took as leave to have several outstanding (R4
+// review). (An unlimited offer, zero, is lowered the same way; this
+// package's SCU never makes one.)
 func TestTheWindowIsLoweredToMaxOperationsPerformed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -334,7 +336,7 @@ func TestTheWindowIsLoweredToMaxOperationsPerformed(t *testing.T) {
 		performed       int
 		offered, agreed uint16
 	}{
-		{4, 16, 4}, {4, 2, 2}, {0, 16, 16}, {1, 8, 8},
+		{4, 16, 4}, {4, 2, 2}, {0, 16, 1}, {1, 8, 1},
 	} {
 		server := startWindowSCP(t, ctx, c.performed, &QueryRetrieveHandler{})
 		scu := windowSCU(t, ctx, server.Addr(), c.offered, nil)

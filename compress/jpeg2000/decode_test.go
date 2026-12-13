@@ -16,7 +16,7 @@ import (
 // The samples are not committed. Five megabytes of arrays in a Go module is
 // five megabytes every caller of the library downloads, and a digest is exactly
 // as strong. dataset/pydicompixels_table_test.go already keeps the corpus at
-// large this way; regenerate this table with scripts/jpeg2000-reference.py.
+// large this way; regenerate this table with scripts/fixtures/jpeg2000-reference.py.
 type pydicomFrame struct {
 	file           string
 	components     int

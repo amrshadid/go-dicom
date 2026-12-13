@@ -86,7 +86,7 @@ or the version, download the script and run it yourself:
 ```bash
 curl -fsSL -O https://raw.githubusercontent.com/amrshadid/go-dicom/main/install.sh
 less install.sh                          # about a hundred lines
-sh install.sh v1.12.1                    # a given release
+sh install.sh v1.13.0                    # a given release
 PREFIX=/usr/local/bin sh install.sh      # a given directory
 ```
 
@@ -215,6 +215,27 @@ Tag          VR  Length  Value
 sequence. `show file::Element` takes a keyword, a tag (`0010,0010`) or the
 dictionary name, and prints that one element whole.
 
+`go-dicom version -v` also prints the edition of the DICOM Standard the
+dictionary, UID registry, IOD tables and de-identification tables come from,
+and the source of the private dictionary:
+
+```console
+$ go-dicom version -v
+go-dicom version 1.12.1
+DICOM Standard edition: 2026e (PS3.3, PS3.4, PS3.6, PS3.15)
+Private dictionary: pydicom v3.0.2 (GDCM)
+```
+
+A dictionary file of your own is loaded with the global `-dict <file>`, given
+before the command's name and repeatable, or with `GO_DICOM_DICT`, a list of
+files separated as `PATH` is. A `.json` file is go-dicom's JSON format, any
+other DCMTK's `.dic` format (DCMTK's `private.dic` loads whole). Its private
+attributes name and type the private elements read after it:
+
+```console
+$ go-dicom -dict private.dic show scan.dcm
+```
+
 ## Change an attribute and write the file
 
 In Go, change the data set and write it with `filewriter`:
@@ -282,9 +303,6 @@ Wrote ct-changed.dcm: 2 change(s), transfer syntax 1.2.840.10008.1.2.1
 $ go-dicom diff ct.dcm ct-changed.dcm --ignore-meta
 --- ct.dcm
 +++ ct-changed.dcm
-(0008,0005) Specific Character Set
-- CS ISO_IR 100
-+ CS ISO_IR 192
 (0010,0010) Patient's Name
 - PN CompressedSamples^CT1
 + PN Roe^Richard
@@ -292,9 +310,10 @@ $ go-dicom diff ct.dcm ct-changed.dcm --ignore-meta
 - DA
 ```
 
-The Specific Character Set changes because text is read into UTF-8 and
-written back as UTF-8; [Character sets](guides/character-sets.md) explains
-why.
+Only the edited attributes differ: `modify` writes everything else as it was
+read, the file's `ISO_IR 100` declaration included, because the new name fits
+that set. [Character sets](guides/character-sets.md) explains what happens to
+text a file's set cannot hold.
 
 ## Limits and gotchas
 

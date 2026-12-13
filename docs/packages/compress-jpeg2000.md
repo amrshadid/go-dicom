@@ -22,11 +22,11 @@ and return native Pixel Data bytes and set the attributes that go with them.
 | Name | What it is for |
 |---|---|
 | [`ParseCodestream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#ParseCodestream), [`Codestream`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Codestream) | Read the main header (size, components, tiles, coding style) without decoding. |
-| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Decode) | Decode a parsed codestream into an `Image`. |
+| [`Decode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Decode), [`DecodeContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#DecodeContext) | Decode a parsed codestream into an `Image`; under a context, stopped within a code-block or 64 lines of the wavelet transform of a cancel, with `ctx.Err()` and no image. |
 | [`Image`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Image) | One plane of `int32` samples per component, with each component's depth and sign. |
 | [`Encode`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Encode) | Code an image losslessly (5/3 wavelet, RCT for three components). |
-| [`EncodeWithOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeWithOptions), [`EncodeOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeOptions) | The same as HTJ2K, in RPCL order, as Part 2, or without the component transform. |
-| [`EncodeLossy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeLossy), [`LossyOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#LossyOptions) | Code to a compression ratio or a PSNR, in layers, optionally HTJ2K. |
+| [`EncodeWithOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeWithOptions), [`EncodeWithOptionsContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeWithOptionsContext), [`EncodeOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeOptions) | The same as HTJ2K, in RPCL order, as Part 2, or without the component transform. |
+| [`EncodeLossy`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeLossy), [`EncodeLossyContext`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#EncodeLossyContext), [`LossyOptions`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#LossyOptions) | Code to a compression ratio or a PSNR, in layers, optionally HTJ2K; the `Context` variants stop with the context. |
 | [`ErrUnsupported`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#ErrUnsupported) | A feature outside what is decoded, refused by name. |
 | [`Component`](https://pkg.go.dev/github.com/amrshadid/go-dicom/compress/jpeg2000#Component) | One component of the SIZ segment: depth, sign, subsampling. |
 

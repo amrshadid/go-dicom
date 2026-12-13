@@ -237,3 +237,28 @@ func TestGetTransferSyntaxSupport(t *testing.T) {
 		t.Error("expected transfer syntax support")
 	}
 }
+
+// GetTransferSyntaxSupport named a compression type for six syntaxes and
+// reported UNCOMPRESSED for JPEG-LS, JPEG 2000, HTJ2K, JPEG XL and the JPEG
+// processes it did not list. It reads compress.TransferSyntaxToCompressionType.
+func TestGetTransferSyntaxSupportNamesTheCodecOfEverySyntax(t *testing.T) {
+	ci := fileutil.NewCodecIntegration()
+	for uid, want := range map[string]compress.CompressionType{
+		"1.2.840.10008.1.2":       compress.UNCOMPRESSED,
+		"1.2.840.10008.1.2.1.99":  compress.DEFLATE,
+		"1.2.840.10008.1.2.4.50":  compress.JPEG,
+		"1.2.840.10008.1.2.4.57":  compress.JPEG_LOSSLESS,
+		"1.2.840.10008.1.2.4.70":  compress.JPEG_LOSSLESS,
+		"1.2.840.10008.1.2.4.80":  compress.JPEG_LS,
+		"1.2.840.10008.1.2.4.81":  compress.JPEG_LS,
+		"1.2.840.10008.1.2.4.90":  compress.JPEG_2000,
+		"1.2.840.10008.1.2.4.201": compress.JPEG_2000,
+		"1.2.840.10008.1.2.4.112": compress.JPEG_XL,
+		"1.2.840.10008.1.2.5":     compress.RLE,
+		"1.2.840.10008.1.2.8.1":   compress.DEFLATED_IMAGE_FRAME,
+	} {
+		if got := ci.GetTransferSyntaxSupport(uid).CompressionType; got != want {
+			t.Errorf("%s: %s, want %s", uid, got, want)
+		}
+	}
+}

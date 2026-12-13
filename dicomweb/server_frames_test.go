@@ -22,7 +22,7 @@ import (
 
 // A frame is sent as the bytes that hold it, so these tests compare bytes:
 // against the frame the library finds by reading the whole file, and, in
-// scripts/interop-test.sh, against what pydicom divides out of the same
+// scripts/check/interop.sh, against what pydicom divides out of the same
 // file and what Orthanc sends for it.
 
 const (
@@ -213,6 +213,10 @@ func TestFramesRefusals(t *testing.T) {
 		{heldInstances + "1.2.3.7/frames/+1", http.StatusBadRequest},
 		{heldInstances + "1.2.3.7/frames/4", http.StatusNotFound},
 		{heldInstances + "1.2.3.7/frames/1,4", http.StatusNotFound},
+		// More frames listed than the instance has: a URL repeating a
+		// frame asked for many times the instance (R4 review).
+		{heldInstances + "1.2.3.7/frames/1,1,1,1", http.StatusBadRequest},
+		{heldInstances + "1.2.3.7/frames/1,1,1", http.StatusOK},
 		{heldInstances + "1.2.3.6/frames/1", http.StatusNotFound},
 		{heldInstances + "1.2.3.1/frames/1", http.StatusNotFound},
 		{heldInstances + "1.2.3.x/frames/1", http.StatusBadRequest},

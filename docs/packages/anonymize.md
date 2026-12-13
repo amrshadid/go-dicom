@@ -34,18 +34,20 @@ new UIDs.
 
 | Name | What it is for |
 |---|---|
-| [`NewAnonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#NewAnonymizer), [`Anonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer) | One per study: the profile, overrides and UID map. |
+| [`New`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#New), [`Options`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Options), [`Anonymizer`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer) | One per study: the options, overrides and UID map. |
+| [`Anonymizer.Explain`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.Explain) | The code, column and action decided for a tag. |
 | [`Anonymizer.Anonymize`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.Anonymize) | De-identify a data set in place and record the method in (0012,0062)–(0012,0064). |
 | [`Anonymizer.AnonymizeFileMeta`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.AnonymizeFileMeta) | Give the file meta the same remapped SOP Instance UID. |
-| [`Profile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Profile), [`BasicProfile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#BasicProfile) | The basic profile or one option on top of it. |
+| [`Profile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Profile), [`BasicProfile`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#BasicProfile) | The basic profile or one option on top of it; `NewAnonymizer(p)` is `New` with `p.Options()`. |
 | [`Action`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Action), [`Anonymizer.SetCustomAction`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.SetCustomAction) | Remove, empty, replace, keep, clean, remap or dummy one tag. |
 | [`Template`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Template), [`RetainDatesTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RetainDatesTemplate), [`Anonymizer.ApplyTemplate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.ApplyTemplate) | Actions and replacement values as data. |
 | [`Anonymizer.GetUIDMapping`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.GetUIDMapping), [`Anonymizer.RemapUID`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.RemapUID) | The map from old UIDs to new; one UID remapped by hand. |
 | [`BurnedInRisk`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#BurnedInRisk) | Whether an image is of a kind that often carries burned-in text, and why. |
 | [`NewTextDetector`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#NewTextDetector), [`TextDetector`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#TextDetector) | Find lettering in a picture; supply your own detector through the interface. |
 | [`Anonymizer.RedactDetectedText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.RedactDetectedText), [`Anonymizer.CleanPixelData`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.CleanPixelData) | Fill what was found, or the regions you name. |
-| [`RemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RemoveJPEGText), [`Anonymizer.SetRemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.SetRemoveJPEGText) | Remove COM and APPn text from JPEG frames without re-coding them. |
-| [`ProfileTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#ProfileTable), [`LookupSafePrivate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#LookupSafePrivate) | PS3.15 Tables E.1-1 and E.3.10-1 as data. |
+| [`RemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RemoveJPEGText), [`Anonymizer.SetRemoveJPEGText`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Anonymizer.SetRemoveJPEGText) | Remove COM and APPn text from JPEG, COM from JPEG 2000 and HTJ2K, and metadata boxes from JPEG XL, without re-coding. |
+| [`ProfileTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#ProfileTable), [`LookupSafePrivate`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#LookupSafePrivate), [`ContentItemTable`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#ContentItemTable) | PS3.15 Tables E.1-1, E.3.10-1 and E.3.4-1 as data. |
+| [`Reidentify`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Reidentify), [`Config.Recipients`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#Config) | Keep the originals encrypted for recipients (Encrypted Attributes Sequence), and restore them with a private key. |
 | [`RecordDeidentificationMethod`](https://pkg.go.dev/github.com/amrshadid/go-dicom/anonymize#RecordDeidentificationMethod) | Record the method for de-identification done by your own rules. |
 
 ## Example

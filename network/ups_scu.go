@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/amrshadid/go-dicom/dataelem"
@@ -239,7 +240,7 @@ func (s *SCU) ReceiveUPSEvent(ctx context.Context) (*UPSEvent, error) {
 		}
 		sopClass, _ := GetAffectedSOPClassUID(cmdDS)
 		if msg.commandField != CommandNEventReportRQ || !upsClasses[sopClass] {
-			if rsp := offContextResponse(msg.commandField, msg.messageID, sopClass, cmdDS); rsp != nil {
+			if rsp := offContextResponse(msg.commandField, msg.messageID, sopClass, cmdDS, StatusRefusedSOPClassNotSupported); rsp != nil {
 				if encoded, err := EncodeCommandDataset(rsp); err == nil {
 					if err := s.sendMessage(ctx, assoc, msg.contextID, encoded, nil, false); err != nil {
 						return nil, err
@@ -324,7 +325,11 @@ func receivePeerRequest(ctx context.Context, assoc *Association) (*dimseMessage,
 		msg, stopped, err := readIdleMessage(ctx, assoc)
 		if stopped {
 			<-router.reading
-			return nil, ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// Stopped by ctx's deadline a moment before ctx says so.
+			return nil, context.DeadlineExceeded
 		}
 		if err != nil {
 			router.fail(err)
@@ -344,7 +349,9 @@ func readIdleMessage(ctx context.Context, assoc *Association) (msg *dimseMessage
 	idle := withIdleInterrupt(withoutReadTimeout(ctx))
 	contextID, commandBytes, isCommand, err := assoc.ReceivePData(idle)
 	if err != nil {
-		if ctx.Err() != nil {
+		// The read reports ctx's deadline as soon as it passes, which may be
+		// before ctx says so itself.
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			return nil, true, nil
 		}
 		return nil, false, err

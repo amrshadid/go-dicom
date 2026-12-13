@@ -72,12 +72,15 @@ func TestParseRenderAccessors(t *testing.T) {
 	if p3, err := ParseRender(r, false); err != nil || p3.ColorSpace() != dataset.RenderDisplayP3 || p3.ICCProfile() {
 		t.Errorf("iccprofile=displayp3: %v, %v", p3, err)
 	}
-	if w := render.Warnings(); len(w) != 1 || !strings.Contains(w[0], "annotation") {
-		t.Errorf("warnings %q", w)
+	if w := render.Warnings(); len(w) != 0 || render.Annotation() != dataset.AnnotatePatient {
+		t.Errorf("annotation %v, warnings %q", render.Annotation(), w)
+	}
+	if render.SetAnnotation(render.Annotation() &^ dataset.AnnotatePatient); render.Annotation() != 0 {
+		t.Errorf("annotation %v after SetAnnotation without patient, want none", render.Annotation())
 	}
 	render.WarnNoProfile(nil)
 	render.WarnNoProfile(nil)
-	if len(render.Warnings()) != 2 {
+	if w := render.Warnings(); len(w) != 1 || !strings.Contains(w[0], "no ICC Profile") {
 		t.Errorf("a warning is added once: %q", render.Warnings())
 	}
 }

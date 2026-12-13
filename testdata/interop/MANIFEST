@@ -1,0 +1,8 @@
+# Instances written by other tools, pinned by SHA-256 (see
+# internal/outsidetools/corpus.go for the format):
+#
+#   <sha256> <name> <license> <source>
+#
+# A source of "-" is a file committed beside this one; a URL is a file too
+# large to commit, downloaded by the network job and never committed.
+# Attributions are in THIRD_PARTY_NOTICES.
