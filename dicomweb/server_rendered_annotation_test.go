@@ -56,8 +56,8 @@ func annotatedInstance(t *testing.T, uid string) *dataset.Dataset {
 
 // TestRenderedAnnotation: annotation=patient,technique burns in the text
 // Dataset.AnnotatePicture draws, with the window asked for named, and no
-// warning; the text follows a viewport's size; a value that is not a
-// keyword is refused; WADO-URI draws it too.
+// warning, on a server that allows both; the text follows a viewport's
+// size; a value that is not a keyword is refused; WADO-URI draws it too.
 func TestRenderedAnnotation(t *testing.T) {
 	ds := annotatedInstance(t, "1.2.3.81")
 	file, err := encodeFile(ds)
@@ -71,6 +71,7 @@ func TestRenderedAnnotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	both := []ServerOption{WithRenderedAnnotation(dataset.AnnotatePatient | dataset.AnnotateTechnique)}
 	plain := grayPixels(want)
 	report := ds.AnnotatePicture(want.(imagedraw.Image), 0, dataset.AnnotatePatient|dataset.AnnotateTechnique,
 		&dataset.RenderOptions{Window: window})
@@ -82,7 +83,7 @@ func TestRenderedAnnotation(t *testing.T) {
 		"/?requestType=WADO&studyUID=1.2.3.100&seriesUID=1.2.3.9&objectUID=1.2.3.81&contentType=image/png" +
 			"&annotation=patient,technique&windowCenter=100&windowWidth=200",
 	} {
-		response, body := get(t, backend, target, "Accept", mediaPNG)
+		response, body := getWith(t, backend, both, target, "Accept", mediaPNG)
 		if response.StatusCode != http.StatusOK || response.Header.Get("Warning") != "" {
 			t.Fatalf("%s: status %d, Warning %q: %.200s", target, response.StatusCode, response.Header.Get("Warning"), body)
 		}
@@ -100,7 +101,7 @@ func TestRenderedAnnotation(t *testing.T) {
 	}
 	// Fitted to a viewport four times the size, the text is drawn after
 	// the fit, at the picture's own scale, and still fits.
-	response, body := get(t, backend, heldInstances+"1.2.3.81/rendered?annotation=patient&viewport=1024,800", "Accept", mediaPNG)
+	response, body := getWith(t, backend, both, heldInstances+"1.2.3.81/rendered?annotation=patient&viewport=1024,800", "Accept", mediaPNG)
 	if response.StatusCode != http.StatusOK || response.Header.Get("Warning") != "" {
 		t.Fatalf("viewport: status %d, Warning %q", response.StatusCode, response.Header.Get("Warning"))
 	}
@@ -164,6 +165,48 @@ func TestRenderedAnnotationTheServerRefuses(t *testing.T) {
 			if !bytes.Equal(grayPixels(img), want) {
 				t.Errorf("allowing %d, %s: not the picture with only the allowed text", c.allowed, target)
 			}
+		}
+	}
+}
+
+// TestRenderedAnnotationLeavesThePatientOutByDefault: a server given no
+// WithRenderedAnnotation draws technique text alone for
+// annotation=patient,technique, and says in a Warning that the patient's is
+// not drawn, so identifiers reach the pixels only when the server is told
+// to draw them. WADO-URI follows the same default.
+func TestRenderedAnnotationLeavesThePatientOutByDefault(t *testing.T) {
+	ds := annotatedInstance(t, "1.2.3.81")
+	file, err := encodeFile(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &recorder{}
+	backend.hold("1.2.3.81", file)
+	window := &dataset.Window{Center: 100, Width: 200, Function: "LINEAR"}
+	img, err := ds.RenderFrame(0, &dataset.RenderOptions{Window: window, StoredRange: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.AnnotatePicture(img.(imagedraw.Image), 0, dataset.AnnotateTechnique, &dataset.RenderOptions{Window: window})
+	want := grayPixels(img)
+	for _, target := range []string{
+		heldInstances + "1.2.3.81/frames/1/rendered?annotation=patient,technique&window=100,200,linear",
+		"/?requestType=WADO&studyUID=1.2.3.100&seriesUID=1.2.3.9&objectUID=1.2.3.81&contentType=image/png" +
+			"&annotation=patient,technique&windowCenter=100&windowWidth=200",
+	} {
+		response, body := get(t, backend, target, "Accept", mediaPNG)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d: %.200s", target, response.StatusCode, body)
+		}
+		if warning := strings.Join(response.Header.Values("Warning"), "; "); !strings.Contains(warning, "patient is not drawn") {
+			t.Errorf("%s: Warning %q, want one saying the patient is not drawn", target, warning)
+		}
+		picture, err := png.Decode(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(grayPixels(picture), want) {
+			t.Errorf("%s: not the picture with technique text alone", target)
 		}
 	}
 }

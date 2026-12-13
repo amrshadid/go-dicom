@@ -452,13 +452,14 @@ client certificate. See [TLS and security](tls-and-security.md#dicomweb-over-htt
   changes it.
 
   The patient keyword draws Patient's Name, ID, Birth Date and Sex into the
-  pixels, where no header filter can take them out again. A server whose
-  pictures may go where identifiers must not limits it:
-  `WithRenderedAnnotation(dataset.AnnotateTechnique)` draws technique text
-  alone, and `WithRenderedAnnotation(0)` none. A keyword held back is named
-  in a `Warning: 299` and the picture is sent without it, as v1.12.1 did for
-  the whole parameter. Add `WithRenderedOverlays(false)`, since an overlay
-  plane can hold text too.
+  pixels, where no header filter can take them out again, so by default the
+  server draws technique text alone. A keyword held back is named in a
+  `Warning: 299` and the picture is sent without it, as v1.12.1 did for the
+  whole parameter. A server whose pictures may show the patient's identity
+  gives `WithRenderedAnnotation(dataset.AnnotatePatient|dataset.AnnotateTechnique)`;
+  `WithRenderedAnnotation(0)` draws no text. A server whose pictures go
+  where identifiers must not also gives `WithRenderedOverlays(false)`, since
+  an overlay plane can hold text too.
 - **STOW failure reasons are A900H, C000H and 0110H.** A900H means the
   instance is not of the study in the path. C000H means its metadata and
   bulk data could not be made one instance: a value it references was not

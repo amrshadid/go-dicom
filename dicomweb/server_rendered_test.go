@@ -271,7 +271,7 @@ func TestRenderedRefusals(t *testing.T) {
 
 	// annotation on a picture too small to hold it: the picture, and a
 	// warning that says no text was drawn.
-	response, _ := get(t, backend, frame+"?annotation=patient,technique")
+	response, _ := get(t, backend, frame+"?annotation=technique")
 	if warning := response.Header.Get("Warning"); response.StatusCode != http.StatusOK || !strings.HasPrefix(warning, "299 ") ||
 		!strings.Contains(warning, "less than 64 pixels") {
 		t.Errorf("annotation: status %d, Warning %q", response.StatusCode, warning)

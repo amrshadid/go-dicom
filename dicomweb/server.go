@@ -175,15 +175,16 @@ func WithRenderedOverlays(on bool) ServerOption {
 // WithRenderedAnnotation says which text the annotation parameter of
 // rendered pictures and thumbnails, and of WADO-URI pictures, may burn in
 // (PS3.18 8.3.5.1.1): dataset.AnnotatePatient, dataset.AnnotateTechnique,
-// both, or 0 for none. Both are drawn by default. A keyword asked for and
-// not allowed is left out and named in a Warning header, as a parameter
-// the server does not apply, and the picture is made without it.
+// both, or 0 for none. By default technique text alone is drawn. A keyword
+// asked for and not allowed is left out and named in a Warning header, as a
+// parameter the server does not apply, and the picture is made without it.
 //
 // The patient keyword draws Patient's Name, ID, Birth Date and Sex into the
-// pixels: a server whose pictures go where identifiers must not, such as
-// de-identified views, gives WithRenderedAnnotation(dataset.AnnotateTechnique)
-// or 0, and WithRenderedOverlays(false) for overlay planes that may hold
-// text. Render.SetAnnotation decides it for one request.
+// pixels, where no header filter can take them out again, so a server draws
+// it only when told to:
+// WithRenderedAnnotation(dataset.AnnotatePatient|dataset.AnnotateTechnique).
+// WithRenderedOverlays(false) leaves out overlay planes, which may hold
+// text too. Render.SetAnnotation decides it for one request.
 func WithRenderedAnnotation(allowed dataset.Annotation) ServerOption {
 	return func(server *Server) {
 		server.refusedAnnotation = (dataset.AnnotatePatient | dataset.AnnotateTechnique) &^ allowed
@@ -253,7 +254,8 @@ func WithMaxSearchResults(n int) ServerOption {
 func NewServer(backend Backend, options ...ServerOption) *Server {
 	server := &Server{backend: backend, maxStore: DefaultMaxStoreBytes, maxHeader: DefaultMaxHeaderBytes,
 		encoding: DefaultFrameEncoding, maxPart: DefaultMaxPartBytes, maxSearch: DefaultMaxSearchResults,
-		renderFrames: DefaultRenderFrames, renderBytes: DefaultRenderBytes}
+		renderFrames: DefaultRenderFrames, renderBytes: DefaultRenderBytes,
+		refusedAnnotation: dataset.AnnotatePatient}
 	for _, option := range options {
 		option(server)
 	}

@@ -250,7 +250,7 @@ func TestWADOURIRendered(t *testing.T) {
 		t.Errorf("several frames as one JPEG: status %d: %s", response.StatusCode, body)
 	}
 
-	response, body = get(t, backend, uriOf("1.2.3.46", "contentType", "image/gif", "annotation", "patient,technique"))
+	response, body = get(t, backend, uriOf("1.2.3.46", "contentType", "image/gif", "annotation", "technique"))
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("gif: status %d: %s", response.StatusCode, body)
 	}

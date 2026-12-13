@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `*DIMSEError` carrying the peer's Failure or Cancel status.
 - **`dicomweb.WithRenderedAnnotation` and `Render.SetAnnotation`.** Which
   text the annotation parameter of rendered pictures, thumbnails and
-  WADO-URI pictures may burn in: patient, technique, both (the default) or
+  WADO-URI pictures may burn in: patient, technique (the default), both or
   none. A keyword held back is named in a `Warning: 299` and the picture is
   sent without it. With `WithRenderedOverlays(false)` this keeps patient
   identity out of the pixels a server sends.
@@ -603,7 +603,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dataset.Annotation` (`AnnotatePatient`, `AnnotateTechnique`),
   `RenderOptions.Annotate`, `Dataset.AnnotatePicture` and
   `AnnotationReport`; `dicomweb.Render.Annotation`. The DICOMweb rendered
-  resources and WADO-URI draw `annotation=patient,technique`.
+  resources and WADO-URI draw `annotation=technique`, and `patient` too
+  when the server allows it (`WithRenderedAnnotation`).
 - **JPEG XL.** Lossy JPEG XL (`.112`) is written: `jpegxl.EncodeLossy`,
   `EncodeLossyContext`, `LossyOptions` (`Distance`, `Step`, `MaxDistance`),
   `compress.EncodeJPEGXL` and `EncodeJPEGXLContext`,
@@ -1082,16 +1083,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says; a header refused is one with about an eighth as many elements as
   before for the same bound. `dcmstore`'s bound of 256 MiB takes about half
   a million elements.
-- **Privacy: rendered pictures can carry the patient's identity in their
-  pixels.** DICOMweb's rendered pictures, thumbnails and WADO-URI pictures
-  draw `annotation=patient` (Patient's Name, ID, Birth Date and Sex) and
-  `technique` (Study Date among it) into the picture, where the parameter
-  was ignored with a Warning; a Warning 299 now says what could not be
-  drawn. They also draw the instance's overlay planes by default, an overlay
+- **Privacy: rendered pictures can carry text in their pixels.** DICOMweb's
+  rendered pictures, thumbnails and WADO-URI pictures draw
+  `annotation=technique` (Study Date among it) into the picture, where the
+  parameter was ignored with a Warning; a Warning 299 now says what could
+  not be drawn. `annotation=patient` (Patient's Name, ID, Birth Date and
+  Sex) is still left out with a Warning, as before, unless the server is
+  given `WithRenderedAnnotation(dataset.AnnotatePatient|dataset.AnnotateTechnique)`:
+  identifiers reach the pixels only when a server asks for them. The
+  pictures also draw the instance's overlay planes by default, an overlay
   embedded in the samples' unused bits included, and an overlay can hold
-  text. A server whose pictures go where identifiers must not gives
-  `WithRenderedAnnotation(dataset.AnnotateTechnique)` or `(0)` and
-  `WithRenderedOverlays(false)`.
+  text: a server whose pictures go where identifiers must not also gives
+  `WithRenderedOverlays(false)`, and `WithRenderedAnnotation(0)` for no text
+  at all.
 - `RenderFrame` applies an ICC profile of lookup tables, where it refused it
   with `ErrUnsupportedICCProfile`; it renders 64-bit samples, a Presentation
   LUT Shape of LIN OD and the retired color photometrics, which it refused.
